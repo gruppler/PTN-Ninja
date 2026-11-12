@@ -90,6 +90,19 @@ test.describe("board view", () => {
     const row = page.locator('.settings-dialog [data-setting="ui:board3D"]');
     await expect(row).toBeVisible();
     await expect(row.locator(".setting-hotkey")).toHaveText("D");
+    // It's sized and colored like the hints on toggle rows
+    const style = (locator) =>
+      locator.evaluate((el) => {
+        const { fontSize, color } = getComputedStyle(el);
+        return { fontSize, color };
+      });
+    expect(await style(row.locator(".setting-hotkey"))).toEqual(
+      await style(
+        page
+          .locator('.settings-dialog [data-setting="ui:axisLabels"]')
+          .locator(".setting-hotkey")
+      )
+    );
   });
 
   test("tilt settings are disabled in 2D", async ({ page }) => {

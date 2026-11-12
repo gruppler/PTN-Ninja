@@ -275,4 +275,15 @@ export default {
   opacity: 0.7;
   white-space: nowrap;
 }
+
+// In a select's after slot the hint would take the field's size and color.
+// Give it the size and color it has in a toggle row's item (14px, like
+// .q-item, and white or black like .q-item--dark or not).
+.setting-row .q-field__after .setting-hotkey {
+  font-size: calc(14px * 0.8);
+  color: rgba(0, 0, 0, 0.87);
+}
+.setting-row .q-field--dark .q-field__after .setting-hotkey {
+  color: #fff;
+}
 </style>
