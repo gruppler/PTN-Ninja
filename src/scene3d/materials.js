@@ -1,11 +1,6 @@
 // three.js: the scene's lit materials. Colors are `#rrggbb` (sRGB), which
 // Color.set converts to the renderer's linear space.
-import {
-  Color,
-  MeshPhysicalMaterial,
-  MeshStandardMaterial,
-  Vector3,
-} from "three";
+import { Color, MeshPhysicalMaterial, Vector3 } from "three";
 import {
   CAP_DIAMETER,
   CAP_HEIGHT,
@@ -16,6 +11,15 @@ import {
 
 // How much of three.js's default specular (F0 0.04) a piece keeps
 const PIECE_SPECULAR = 0.2;
+
+// How much of it the board, panel, frame and table keep. The highest that
+// leaves the lamps' and the environment's white reflection, nearly all a
+// black surface shows, at most 8 levels on aether's black squares. Measured
+// from straight above on a 6x6 board at 1280x800 on the GPU, with LIGHT_SCALE
+// (lights.js): aether's squares read 8 (40 at full specular) and its grid
+// lines 52 for 51; classic's, aaron's, bubbletron's and terra's squares,
+// grounds, panel and the frame's top within 6 levels of their colors.
+const SURFACE_SPECULAR = 0.12;
 
 // The distance from a piece's outline and faces at the middle of a 0.05
 // rounded edge (0.05 * (1 - cos 45°)), where the rim begins: a width of 0
@@ -141,5 +145,7 @@ export function setPieceColors(
 
 // The board, panel, frame and table
 export function surfaceMaterial(color, roughness) {
-  return new MeshStandardMaterial({ color, roughness, metalness: 0 });
+  const material = new MeshPhysicalMaterial({ color, roughness, metalness: 0 });
+  material.specularIntensity = SURFACE_SPECULAR;
+  return material;
 }

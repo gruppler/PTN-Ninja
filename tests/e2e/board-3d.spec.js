@@ -270,6 +270,46 @@ test("each square shows its theme's shape", async ({ page }) => {
   await dropScene(page);
 });
 
+test("dark board colours stay dark", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  // From straight above: the centres of c4 (a light square) and d4 (a dark
+  // one), with what the theme gives for each
+  const squares = (theme) =>
+    page.evaluate(async (theme) => {
+      const s = await window.app.$scene3d();
+      const { scene, project } = window.__scene;
+      const colors = s.theme.sceneTheme(
+        window.app.$store.getters["ui/theme"](theme)
+      );
+      scene.setTheme(colors);
+      const hex = (color) =>
+        [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+      return {
+        light: scene.readPixel(...project([0, 0], [-0.5, 0, -0.5])),
+        dark: scene.readPixel(...project([0, 0], [0.5, 0, -0.5])),
+        expected: colors.squares.map(hex),
+      };
+    }, theme);
+  const off = (color, expected) =>
+    Math.max(...color.map((value, i) => Math.abs(value - expected[i])));
+  await page.evaluate(() => {
+    const { scene, camera } = window.__scene;
+    scene.setCamera(camera([0, 0]));
+  });
+  const aether = await squares("aether");
+  expect(aether.expected).toEqual([
+    [0, 0, 0],
+    [0, 0, 0],
+  ]);
+  expect(Math.max(...aether.light)).toBeLessThanOrEqual(8);
+  const classic = await squares("classic");
+  expect(off(classic.light, classic.expected[0])).toBeLessThanOrEqual(6);
+  expect(off(classic.dark, classic.expected[1])).toBeLessThanOrEqual(6);
+  await dropScene(page);
+});
+
 const choose = (page, value) =>
   page.evaluate((value) => {
     const r = window.app.$settingsRegistry;
