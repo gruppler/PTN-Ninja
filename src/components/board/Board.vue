@@ -744,6 +744,12 @@ export default {
       this.sceneState = "loading";
       this.$scene3d().then(
         ({ BoardScene, layout, camera, dimensions }) => {
+          if (!this.sceneWanted) {
+            // 3D was left while it loaded: make nothing now, and load it
+            // again (from the cache) when 3D is chosen again
+            this.sceneState = "idle";
+            return;
+          }
           this.scene3d = Object.freeze({
             BoardScene,
             layout,
@@ -990,6 +996,11 @@ export default {
   },
   created() {
     this.zoomFit = throttle(this.zoomFit, 10);
+    // Not data: the frame that turns sceneSwitching off
+    this.sceneSwitchFrame = null;
+  },
+  beforeDestroy() {
+    cancelAnimationFrame(this.sceneSwitchFrame);
   },
   watch: {
     isPortrait(isPortrait) {
@@ -1042,7 +1053,9 @@ export default {
         if (this.$refs.container) {
           getComputedStyle(this.$refs.container).transform;
         }
-        requestAnimationFrame(() => {
+        cancelAnimationFrame(this.sceneSwitchFrame);
+        this.sceneSwitchFrame = requestAnimationFrame(() => {
+          this.sceneSwitchFrame = null;
           this.sceneSwitching = false;
         });
       });

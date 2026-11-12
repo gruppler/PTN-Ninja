@@ -294,6 +294,66 @@ test("without WebGL the 2.5D board shows, and says so once", async ({
   await fresh.close();
 });
 
+test("a scene that loads after 3D was left isn't made", async ({ page }) => {
+  const fresh = await page.context().newPage();
+  const errors = [];
+  fresh.on("pageerror", (error) => errors.push(error.message));
+  await fresh.addInitScript(blockWebGL);
+  // Hold the scene's chunk until the view has gone back to 2D
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  let requested = false;
+  await fresh.route(/scene3d/, async (route) => {
+    requested = true;
+    await held;
+    await route.continue();
+  });
+  await openApp(fresh);
+  await fresh.evaluate((source) => {
+    window.__notices = 0;
+    new MutationObserver((records) =>
+      records.forEach((record) =>
+        record.addedNodes.forEach((node) => {
+          if (node.nodeType === 1 && new RegExp(source).test(node.textContent))
+            window.__notices++;
+        })
+      )
+    ).observe(document.body, { childList: true, subtree: true });
+  }, NOTICE.source);
+  const notices = () => fresh.evaluate(() => window.__notices);
+  await choose(fresh, "3d");
+  await expect.poll(() => requested).toBe(true);
+  await choose(fresh, "2d");
+  const finished = fresh.waitForEvent("requestfinished", (request) =>
+    /scene3d/.test(request.url())
+  );
+  release();
+  await finished;
+  // The chunk has run, and Board has had its answer and a frame to show it
+  await expect
+    .poll(() => sceneRequests(fresh), { timeout: 30000 })
+    .toBeGreaterThan(0);
+  await fresh.evaluate(async () => {
+    await window.app.$scene3d();
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    );
+  });
+  expect(await notices()).toBe(0);
+  await expect(fresh.locator(".board-scene-canvas")).toHaveCount(0);
+  // Asked for again, it is made, and says it can't draw
+  await choose(fresh, "3d");
+  await expect.poll(notices, { timeout: 30000 }).toBe(1);
+  await expect(fresh.locator(".board-space.board-3D")).toHaveCount(1);
+  await expect(showing(fresh)).toHaveCount(0);
+  await expect(fresh.locator(".board-container .stone").first()).toBeVisible();
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await choose(fresh, "2d");
+  await fresh.close();
+});
+
 test("an embed without WebGL shows 2.5D", async ({ page }) => {
   const host = await page.context().newPage();
   const errors = [];

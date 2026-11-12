@@ -60,29 +60,30 @@ export default {
     },
   },
   methods: {
-    // Each hands one part to the scene, once there is one to hand
+    // Each hands one part to the scene, once there is one to hand. Not while
+    // the context is lost: its restoration hands every part over again.
     giveSize(metrics) {
-      if (!this.scene || !this.wanted || !metrics) return;
+      if (!this.scene || this.lost || !this.wanted || !metrics) return;
       this.scene.setSize(metrics.space.width, metrics.space.height);
       this.given("size");
     },
     giveLayout(layout) {
-      if (!this.scene || !this.wanted || !layout) return;
+      if (!this.scene || this.lost || !this.wanted || !layout) return;
       this.scene.setLayout(layout);
       this.given("layout");
     },
     giveTheme(colors) {
-      if (!this.scene || !colors) return;
+      if (!this.scene || this.lost || !colors) return;
       this.scene.setTheme(colors);
       this.given("theme");
     },
     giveSquares(squares) {
-      if (!this.scene || !squares) return;
+      if (!this.scene || this.lost || !squares) return;
       this.scene.setSquares(squares);
       this.given("squares");
     },
     givePieces(pieces) {
-      if (!this.scene || !pieces) return;
+      if (!this.scene || this.lost || !pieces) return;
       this.scene.setPieces(pieces, this.$store.state.game.config.pieceCounts);
       this.given("pieces");
     },
