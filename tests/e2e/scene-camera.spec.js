@@ -1,0 +1,315 @@
+// @ts-check
+const { test, expect, openApp, loadPTN } = require("./helpers");
+const { setUI, A, expectClose } = require("./scene-helpers");
+
+test.beforeEach(async ({ page }) => {
+  await openApp(page); // in 2D
+});
+
+test.afterEach(async ({ page }) => {
+  await setUI(page, "board3D", false);
+  await setUI(page, "board25D", false);
+  await setUI(page, "boardTransform", [0, 0]);
+});
+
+const TILTS = [
+  [0, 0],
+  [0, 0.65],
+  [0.5, 0.7],
+  [-1, 1],
+  [1.3, 1.2],
+];
+
+test("the transform and its matrix are what the browser makes of them", async ({
+  page,
+}) => {
+  const worst = await page.evaluate(async (TILTS) => {
+    const { camera } = await window.app.$scene3d();
+    let worst = 0;
+    for (const rotation of TILTS) {
+      const args = { rotation, scale: 0.8, x: 12, y: -30 };
+      const dom = new DOMMatrix(camera.cssTransform(args)).toFloat64Array();
+      camera
+        .cssMatrix(args)
+        .forEach((v, i) => (worst = Math.max(worst, Math.abs(v - dom[i]))));
+    }
+    return worst;
+  }, TILTS);
+  expect(worst).toBeLessThan(1e-9);
+  expect(
+    await page.evaluate(async () =>
+      (await window.app.$scene3d()).camera.cssTransform({ rotation: [0, 0] })
+    )
+  ).toBe(
+    "translate(0px, 0px) scale3d(1, 1, 1) rotateZ(0deg) rotate3d(0, 0, 0, 0deg)"
+  );
+});
+
+test("the camera sees what CSS draws", async ({ page }) => {
+  // CSS's own arithmetic, written out with DOMMatrix: transform about the
+  // container's center, then perspective from the center of the space
+  const worst = await page.evaluate(
+    async ([A, TILTS]) => {
+      const { layout, camera } = await window.app.$scene3d();
+      const L = layout.boardLayout(A, { size: 6 });
+      let worst = 0;
+      for (const rotation of TILTS)
+        for (const scale of [0.7, 1, 1.2])
+          for (const d of [0, 800, 1385.6406, 2400]) {
+            const args = { rotation, scale, x: 9, y: -14 };
+            const M = new DOMMatrix(camera.cssTransform(args));
+            const cam = camera.cameraFor({
+              matrix: camera.cssMatrix(args),
+              metrics: A,
+              layout: L,
+              perspective: d,
+            });
+            for (const p of [
+              [-3, 0, -3],
+              [3, 0, 3],
+              [0, 1.5, 0],
+              [L.panel.x1, 0.5, -3],
+              [L.frame.x0, 0.05, L.frame.z1],
+            ]) {
+              const q = M.transformPoint(
+                new DOMPoint(
+                  L.board.x + L.unit * p[0],
+                  L.board.y + L.unit * p[2],
+                  L.unit * p[1]
+                )
+              );
+              const k = d ? d / (d - q.z) : 1;
+              const css = [
+                640 + (A.origin.x + q.x - 640) * k,
+                291 + (A.origin.y + q.y - 291) * k,
+              ];
+              const mine = camera.project(cam, p);
+              worst = Math.max(
+                worst,
+                Math.abs(css[0] - mine[0]),
+                Math.abs(css[1] - mine[1])
+              );
+            }
+          }
+      return worst;
+    },
+    [A, TILTS]
+  );
+  expect(worst).toBeLessThan(0.01);
+});
+
+test("the camera's numbers", async ({ page }) => {
+  const [persp, ortho, distance] = await page.evaluate(async (A) => {
+    const { layout, camera } = await window.app.$scene3d();
+    const L = layout.boardLayout(A, { size: 6 });
+    const matrix = camera.cssMatrix({ rotation: [0, 0] });
+    return [
+      camera.cameraFor({
+        matrix,
+        metrics: A,
+        layout: L,
+        perspective: 1385.6406,
+      }),
+      camera.cameraFor({ matrix, metrics: A, layout: L, perspective: 0 }),
+      [
+        camera.perspectiveDistance({
+          screenHeight: 800,
+          perspective: 5,
+          orthographic: false,
+        }),
+        camera.perspectiveDistance({
+          screenHeight: 800,
+          perspective: 5,
+          orthographic: true,
+        }),
+        camera.perspectiveDistance({
+          screenHeight: 800,
+          perspective: 10,
+          orthographic: false,
+        }),
+      ],
+    ];
+  }, A);
+  // Straight above the board's center, looking down, the top of the screen
+  // toward -z. A quaternion and its negation are the same turn.
+  persp.quaternion = persp.quaternion.map(
+    (v) => v * Math.sign(persp.quaternion[3])
+  );
+  expectClose(
+    persp,
+    {
+      position: [0.8751, 17.4351, -0.2953],
+      quaternion: [-0.7071, 0, 0, 0.7071],
+      fov: 23.7208,
+      aspect: 2.1993,
+      orthographic: false,
+      width: 1280,
+      height: 582,
+    },
+    3
+  );
+  expect(ortho.orthographic).toBe(true);
+  expect(ortho.halfHeight).toBeCloseTo(3.6616, 3);
+  expectClose(distance, [1385.6406, 0, 800], 3);
+});
+
+test("from straight above it is the 2D board", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  const viewport = page.viewportSize();
+  for (const size of [viewport, { width: 740, height: 400 }]) {
+    await page.setViewportSize(size);
+    await page.waitForTimeout(600);
+    const worst = await page.evaluate(async () => {
+      const { layout, camera } = await window.app.$scene3d();
+      const space = document.querySelector(".board-space");
+      const metrics = layout.measure(
+        space,
+        document.querySelector(".board-container")
+      );
+      const L = layout.boardLayout(metrics, { size: 6 });
+      const cam = camera.cameraFor({
+        matrix: camera.cssMatrix({ rotation: [0, 0] }),
+        metrics,
+        layout: L,
+        perspective: camera.perspectiveDistance({
+          screenHeight: window.innerHeight,
+          perspective: 5,
+          orthographic: false,
+        }),
+      });
+      const s = space.getBoundingClientRect();
+      const off = (rect, selector) => {
+        const b = document.querySelector(selector).getBoundingClientRect();
+        const [x0, y0] = camera.project(cam, [rect.x0, 0, rect.z0]),
+          [x1, y1] = camera.project(cam, [rect.x1, 0, rect.z1]);
+        return Math.max(
+          Math.abs(s.left + x0 - b.left),
+          Math.abs(s.top + y0 - b.top),
+          Math.abs(s.left + x1 - b.right),
+          Math.abs(s.top + y1 - b.bottom)
+        );
+      };
+      const square = (coord) => {
+        const q = layout
+          .squares({ size: 6, transform: [0, 0] })
+          .find((q) => q.coord === coord);
+        return { x0: q.x - 0.5, z0: q.z - 0.5, x1: q.x + 0.5, z1: q.z + 0.5 };
+      };
+      return Math.max(
+        off(square("a1"), '.square[data-coord="a1"]'),
+        off(square("f6"), '.square[data-coord="f6"]'),
+        off(L.panel, ".unplayed-bg"),
+        off(L.bounds, ".board-container")
+      );
+    });
+    expect(worst, JSON.stringify(size)).toBeLessThan(0.1);
+  }
+  await page.setViewportSize(viewport);
+});
+
+test("the camera sees what the browser draws", async ({ page }) => {
+  // A real element: give the 2.5D board the scene's transform for a moment
+  // and compare where its .board lands with the camera's projection
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await setUI(page, "board25D", true);
+  await setUI(page, "board3D", true);
+  await page.waitForTimeout(600);
+  const worst = await page.evaluate(async (TILTS) => {
+    const { layout, camera } = await window.app.$scene3d();
+    const space = document.querySelector(".board-space"),
+      el = document.querySelector(".board-container");
+    const metrics = layout.measure(space, el);
+    const L = layout.boardLayout(metrics, { size: 6 });
+    const perspective = parseFloat(getComputedStyle(space).perspective);
+    const s = space.getBoundingClientRect();
+    const before = [el.style.transition, el.style.transform];
+    let worst = 0;
+    for (const rotation of TILTS) {
+      const args = { rotation, scale: 0.85, x: 6, y: -9 };
+      el.style.transition = "none";
+      el.style.transform = camera.cssTransform(args);
+      const cam = camera.cameraFor({
+        matrix: camera.cssMatrix(args),
+        metrics,
+        layout: L,
+        perspective,
+      });
+      const pts = [
+        [-3, -3],
+        [3, -3],
+        [-3, 3],
+        [3, 3],
+      ].map(([x, z]) => camera.project(cam, [x, 0, z]));
+      const b = document.querySelector(".board").getBoundingClientRect();
+      const xs = pts.map((p) => s.left + p[0]),
+        ys = pts.map((p) => s.top + p[1]);
+      worst = Math.max(
+        worst,
+        Math.abs(Math.min(...xs) - b.left),
+        Math.abs(Math.max(...xs) - b.right),
+        Math.abs(Math.min(...ys) - b.top),
+        Math.abs(Math.max(...ys) - b.bottom)
+      );
+    }
+    [el.style.transition, el.style.transform] = before;
+    return worst;
+  }, TILTS);
+  expect(worst).toBeLessThan(0.05);
+});
+
+test("the fit fills the space under tilt and is the 2D position without", async ({
+  page,
+}) => {
+  const CASES = [
+    [[0, 0], 1385.6406, { scale: 1, x: 0, y: 0 }],
+    [[0, 0.65], 1385.6406, { scale: 0.9656, x: 0, y: -17.88 }],
+    [[0.5, 0.7], 1385.6406, { scale: 0.7988, x: -4.03, y: -28.87 }],
+    [[-1, 1], 800, { scale: 0.7487, x: -6.73, y: -57.35 }],
+    [[0.4, 0.9], 0, { scale: 0.8159, x: 0.43, y: -3.17 }],
+    [[0, 0.15], 1385.6406, { scale: 0.9597, x: 0, y: -1.8 }], // half way to the 2D position
+  ];
+  const results = await page.evaluate(
+    async ([A, CASES]) => {
+      const { layout, camera } = await window.app.$scene3d();
+      const L = layout.boardLayout(A, { size: 6 });
+      return CASES.map(([rotation, perspective]) => {
+        const f = camera.fit({ rotation, metrics: A, layout: L, perspective });
+        const cam = camera.cameraFor({
+          matrix: camera.cssMatrix({ rotation, ...f }),
+          metrics: A,
+          layout: L,
+          perspective,
+        });
+        const pts = camera.fitPoints(L).map((p) => camera.project(cam, p));
+        const xs = pts.map((p) => p[0]),
+          ys = pts.map((p) => p[1]);
+        return {
+          f,
+          box: [
+            Math.min(...xs),
+            Math.min(...ys),
+            Math.max(...xs),
+            Math.max(...ys),
+          ],
+          points: pts.length,
+        };
+      });
+    },
+    [A, CASES]
+  );
+  results.forEach(({ f, box, points }, i) => {
+    const [rotation, , expected] = CASES[i];
+    expect(points).toBe(12);
+    expect(f.scale, `${rotation} scale`).toBeCloseTo(expected.scale, 2);
+    expect(Math.abs(f.x - expected.x), `${rotation} x`).toBeLessThan(0.3);
+    expect(Math.abs(f.y - expected.y), `${rotation} y`).toBeLessThan(0.3);
+    if (Math.hypot(...rotation) >= 0.3) {
+      // Inside the space less 5% of its shorter side all round, touching top and bottom, centered
+      expect(box[0]).toBeGreaterThan(29.1 - 0.5);
+      expect(box[2]).toBeLessThan(1250.9 + 0.5);
+      expect(box[1]).toBeCloseTo(29.1, 0);
+      expect(box[3]).toBeCloseTo(552.9, 0);
+      expect((box[0] + box[2]) / 2).toBeCloseTo(640, 0);
+    }
+  });
+});
