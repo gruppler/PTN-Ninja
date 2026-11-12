@@ -117,6 +117,18 @@ const dropScene = (page) =>
     window.__scene = null;
   });
 const luminance = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+// classic with another board style and a board2 far from board1
+const styled = (page, boardStyle) =>
+  page.evaluate(async (boardStyle) => {
+    const classic = window.app.$store.getters["ui/theme"]("classic");
+    return {
+      ...classic,
+      id: "styled",
+      boardStyle,
+      boardChecker: false,
+      colors: { ...classic.colors, board2: "#263238" },
+    };
+  }, boardStyle);
 
 test("without WebGL there is no scene, and no error", async ({ page }) => {
   const fresh = await page.context().newPage();
@@ -216,6 +228,45 @@ test("more pieces don't cost more draws", async ({ page }) => {
       return scene.stats().calls;
     }, fewer);
   expect(await calls(false)).toBe(await calls(true));
+  await dropScene(page);
+});
+
+test("each square shows its theme's shape", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+  expect(await buildScene(page)).toBe(true);
+  expect(await page.evaluate(() => window.__scene.scene.stats().insets)).toBe(
+    0
+  ); // classic is blank
+  const show = (theme) =>
+    page.evaluate(async (theme) => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      scene.setTheme(s.theme.sceneTheme(theme));
+      scene.render();
+      return scene.stats().insets;
+    }, theme);
+  const at = (point) =>
+    page.evaluate((point) => {
+      const { scene, project } = window.__scene;
+      return scene.readPixel(...project([0, 0.3], point));
+    }, point);
+  // d3 is bare, and spans 0 to 1 in x and z
+  const middle = [0.5, 0, 0.5];
+  expect(await show(await styled(page, "diamonds3"))).toBe(36);
+  // A circle: light in the middle, the dark ground in the corner
+  expect(luminance(await at(middle))).toBeGreaterThan(
+    luminance(await at([0.04, 0, 0.04])) + 10
+  );
+  expect(await show(await styled(page, "grid3"))).toBe(36);
+  // A rounded square 0.06 in from each edge
+  expect(luminance(await at(middle))).toBeGreaterThan(
+    luminance(await at([0.5, 0, 0.02])) + 10
+  );
+  expect(luminance(await at([0.5, 0, 0.1]))).toBeGreaterThan(
+    luminance(await at([0.5, 0, 0.02])) + 10
+  );
+  expect(await show(await styled(page, "blank"))).toBe(0);
   await dropScene(page);
 });
 
@@ -699,5 +750,55 @@ test.describe("with WebGL", () => {
     );
     await setUI(page, "stackCounts", false);
     await setUI(page, "axisLabelsSmall", true);
+  });
+
+  test("in-board labels keep clear of the board style", async ({ page }) => {
+    const original = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.app.$store.state.ui.theme))
+    );
+    // How far in from its corner the bottom-row label of b1 sits, in its own ems
+    const shift = () =>
+      page
+        .locator('.scene-overlay [data-coord="b1"] .axis-col')
+        .evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [
+            parseFloat(style.right) / parseFloat(style.fontSize),
+            parseFloat(style.bottom) / parseFloat(style.fontSize),
+          ];
+        });
+    try {
+      for (const [boardStyle, expected] of [
+        ["blank", 0],
+        ["diamonds1", 0],
+        ["diamonds2", 0.5],
+        ["diamonds3", 0],
+        ["grid1", 0],
+        ["grid2", 0.25],
+        ["grid3", 0.5],
+      ]) {
+        const theme = await styled(page, boardStyle);
+        await page.evaluate(
+          (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
+          theme
+        );
+        await expect
+          .poll(async () => (await shift())[0], { message: boardStyle })
+          .toBeCloseTo(expected, 2);
+        expect((await shift())[1], boardStyle).toBeCloseTo(expected, 2);
+        await expect
+          .poll(
+            () =>
+              page.evaluate(() => window.__vm.BoardScene.scene.stats().insets),
+            { timeout: 30000, message: boardStyle }
+          )
+          .toBe(boardStyle === "blank" ? 0 : 36);
+      }
+    } finally {
+      await page.evaluate(
+        (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
+        original
+      );
+    }
   });
 });

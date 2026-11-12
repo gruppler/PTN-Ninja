@@ -6,6 +6,7 @@ import {
   Path,
   PlaneGeometry,
   Shape,
+  ShapeGeometry,
   Vector2,
 } from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -57,6 +58,31 @@ export function capGeometry() {
 // A plane of the given size lying at y = 0, facing up
 export function flatPlane(width, depth) {
   return new PlaneGeometry(width, depth).rotateX(-Math.PI / 2);
+}
+
+// The shape a board style insets on each square: a flat rounded square of
+// side 1 - 2 * inset and corner radius `radius`, centered on the origin and
+// facing up. Its corners are circular arcs, as CSS's border-radius draws them,
+// so a radius of half the side is a circle and a radius of 0 a plain square.
+export function insetGeometry({ inset, radius }) {
+  const h = 0.5 - inset;
+  const r = Math.min(Math.max(radius, 0), h);
+  const shape = new Shape();
+  if (r > 0) {
+    shape.moveTo(-h + r, -h);
+    shape.absarc(h - r, -h + r, r, -Math.PI / 2, 0);
+    shape.absarc(h - r, h - r, r, 0, Math.PI / 2);
+    shape.absarc(-h + r, h - r, r, Math.PI / 2, Math.PI);
+    shape.absarc(-h + r, -h + r, r, Math.PI, (3 * Math.PI) / 2);
+  } else {
+    shape.moveTo(-h, -h);
+    shape.lineTo(h, -h);
+    shape.lineTo(h, h);
+    shape.lineTo(-h, h);
+  }
+  shape.closePath();
+  // The shape's y becomes -z, so it faces up once laid flat
+  return new ShapeGeometry(shape, 16).rotateX(-Math.PI / 2);
 }
 
 // The outline of a rect in a shape's plane, where the shape's y is -z so

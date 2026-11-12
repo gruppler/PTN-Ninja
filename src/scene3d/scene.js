@@ -24,6 +24,7 @@ import {
   flatGeometry,
   flatPlane,
   frameGeometry,
+  insetGeometry,
 } from "./geometry";
 import { createLabels } from "./labels";
 import { createLights, disposeLights } from "./lights";
@@ -39,6 +40,8 @@ const PLACEHOLDER = "#808080";
 // color all over and a wall the wall color all over. Capstones are the wall
 // color either way.
 const TWO_TONE = true;
+// How far the board style's shapes sit above the squares' ground
+const INSET_LIFT = 0.001;
 
 export function createScene(
   canvas,
@@ -96,8 +99,10 @@ export function createScene(
   const tableMaterial = surfaceMaterial(PLACEHOLDER, 0.9);
   const frameMaterial = surfaceMaterial(PLACEHOLDER, 0.6);
   const panelMaterial = surfaceMaterial(PLACEHOLDER, 0.8);
-  // The squares take their colors from instance colors
+  // The squares take their colors from instance colors: the ground from
+  // `grounds`, and the board style's shape on it from `squares`
   const boardMaterial = surfaceMaterial("#ffffff", 0.8);
+  const insetMaterial = surfaceMaterial("#ffffff", 0.8);
 
   const table = new Mesh(flatPlane(TABLE_SIZE, TABLE_SIZE), tableMaterial);
   table.position.y = LIP - FRAME_DEPTH;
@@ -108,8 +113,12 @@ export function createScene(
   let panel = null;
   let lights = null;
   let board = null;
+  // The board style's shapes, one per square, or null for a blank style
+  let insets = null;
+  let squareShape = null;
   let squareList = [];
   let squareColors = [PLACEHOLDER, PLACEHOLDER];
+  let groundColors = [PLACEHOLDER, PLACEHOLDER];
   let layout = null;
   // The coordinates on the frame, as last given
   let labelList = [];
@@ -212,17 +221,30 @@ export function createScene(
     return null;
   };
 
-  const colorSquares = () => {
-    if (!board) {
+  const tint = new Color();
+  const colorLayer = (mesh, colors) => {
+    if (!mesh) {
       return;
     }
-    const color = new Color();
     squareList.forEach((square, i) => {
-      board.setColorAt(i, color.set(squareColors[square.dark ? 1 : 0]));
+      mesh.setColorAt(i, tint.set(colors[square.dark ? 1 : 0]));
     });
-    if (board.instanceColor) {
-      board.instanceColor.needsUpdate = true;
+    if (mesh.instanceColor) {
+      mesh.instanceColor.needsUpdate = true;
     }
+  };
+  const colorSquares = () => {
+    colorLayer(board, groundColors);
+    colorLayer(insets, squareColors);
+  };
+
+  const removeInsets = () => {
+    if (insets) {
+      scene.remove(insets);
+      insets.dispose();
+      insets.geometry.dispose();
+    }
+    return null;
   };
 
   const matrix = new Matrix4();
@@ -233,6 +255,32 @@ export function createScene(
   const Y = new Vector3(0, 1, 0);
   const Z = new Vector3(0, 0, 1);
   const onEdge = new Quaternion().setFromAxisAngle(Z, Math.PI / 2);
+
+  // Lays the board style's shapes on squareList, one above each square's
+  // ground, making their mesh anew when the number of squares changes; with a
+  // blank style there are none
+  const placeInsets = () => {
+    if (!squareShape || !squareList.length) {
+      insets = removeInsets();
+      return;
+    }
+    if (!insets || insets.instanceMatrix.count !== squareList.length) {
+      insets = removeInsets();
+      insets = new InstancedMesh(
+        insetGeometry(squareShape),
+        insetMaterial,
+        squareList.length
+      );
+      insets.frustumCulled = false;
+      insets.receiveShadow = true;
+      scene.add(insets);
+    }
+    squareList.forEach((square, i) => {
+      position.set(square.x, INSET_LIFT, square.z);
+      insets.setMatrixAt(i, matrix.makeTranslation(position));
+    });
+    insets.instanceMatrix.needsUpdate = true;
+  };
 
   const pieceMatrix = ({ kind, x, y, z, yaw }) => {
     quaternion.setFromAxisAngle(Y, yaw || 0);
@@ -340,6 +388,18 @@ export function createScene(
         });
       });
       squareColors = theme.squares;
+      groundColors = theme.grounds;
+      const shape = theme.squareShape;
+      if (
+        !shape ||
+        !squareShape ||
+        shape.inset !== squareShape.inset ||
+        shape.radius !== squareShape.radius
+      ) {
+        insets = removeInsets();
+      }
+      squareShape = shape ? { ...shape } : null;
+      placeInsets();
       colorSquares();
       shadowsDirty = true;
       invalidate();
@@ -370,6 +430,7 @@ export function createScene(
         board.setMatrixAt(i, matrix.makeTranslation(position));
       });
       board.instanceMatrix.needsUpdate = true;
+      placeInsets();
       colorSquares();
       invalidate();
     },
@@ -462,7 +523,11 @@ export function createScene(
     render,
 
     stats() {
-      return { ...counts, labels: labels.count() };
+      return {
+        ...counts,
+        labels: labels.count(),
+        insets: insets ? insets.count : 0,
+      };
     },
 
     readPixel(x, y) {
@@ -503,6 +568,7 @@ export function createScene(
         board.dispose();
         board.geometry.dispose();
       }
+      insets = removeInsets();
       [frame, panel, table].forEach((mesh) => mesh && mesh.geometry.dispose());
       if (lights) {
         disposeLights(lights);
@@ -515,6 +581,7 @@ export function createScene(
         frameMaterial,
         panelMaterial,
         boardMaterial,
+        insetMaterial,
       ].forEach((material) => material.dispose());
       if (environment) {
         environment.dispose();

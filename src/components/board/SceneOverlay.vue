@@ -1,5 +1,5 @@
 <template>
-  <div class="scene-overlay">
+  <div class="scene-overlay" :class="boardStyle">
     <div
       v-for="cell in cells"
       :key="cell.coord"
@@ -51,11 +51,17 @@ export default {
         transform: state.ui.boardTransform,
       });
     },
-    // The text color for each of the scene's two square colors
+    boardStyle() {
+      const theme = this.$store.state.ui.theme;
+      return (theme && theme.boardStyle) || "blank";
+    },
+    // The text color for each of the scene's two square colors. In diamonds3
+    // the labels sit in the corners, outside the circle, on the ground.
     squareText() {
-      return sceneTheme(this.$store.state.ui.theme).squares.map((color) =>
-        isDark(color) ? LIGHT : DARK
-      );
+      const theme = sceneTheme(this.$store.state.ui.theme);
+      return (
+        this.boardStyle === "diamonds3" ? theme.grounds : theme.squares
+      ).map((color) => (isDark(color) ? LIGHT : DARK));
     },
     cells() {
       const { state, getters } = this.$store;
@@ -168,6 +174,30 @@ export default {
   .stack-count-corner {
     right: 0;
     bottom: 0;
+  }
+  // As Square.vue moves them inward, clear of the board style's shape
+  &.diamonds2,
+  &.grid3 {
+    .axis-row {
+      left: 0.5em;
+      top: 0.5em;
+    }
+    .axis-col,
+    .stack-count-corner {
+      right: 0.5em;
+      bottom: 0.5em;
+    }
+  }
+  &.grid2 {
+    .axis-row {
+      left: 0.25em;
+      top: 0.25em;
+    }
+    .axis-col,
+    .stack-count-corner {
+      right: 0.25em;
+      bottom: 0.25em;
+    }
   }
 
   // As Piece.vue sizes its centered count
