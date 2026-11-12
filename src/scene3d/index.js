@@ -5,3 +5,4 @@ export { REVISION as THREE_REVISION } from "three";
 export * as dimensions from "./dimensions";
 export * as layout from "./layout";
 export * as camera from "./camera";
+export * as theme from "./theme";
