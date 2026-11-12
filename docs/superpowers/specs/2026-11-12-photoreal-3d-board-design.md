@@ -125,7 +125,9 @@ One square is the unit. _(All from the prototype, at Craig's direction.)_
   the stone, 0.05 of a square) on every edge, and **0.1875 of a square
   thick**: the width of the 2D wall.
 - **Walls** are that same flat stood on edge and turned 45°, each player's
-  the opposite way, as in 2D. From above, a wall is exactly the 2D wall.
+  the opposite way, as in 2D. From above, a wall is exactly the 2D wall. It
+  is the same two-toned piece as the flat (section 5), so standing it up
+  changes which color faces up, not the piece.
 - **Capstones** are half a square across and about as tall, with a rounded
   top edge.
 - **Stacks** are real: each piece rests on the one below. A stack over the
@@ -241,11 +243,20 @@ gets a faithful translation computed from what it already has:
 | `rings`, ring colors, `rings-opacity`      | The same tint, on the board's surface  |
 | `board3`                                   | The unplayed-pieces panel              |
 | `secondary`                                | The frame, and darker, the table       |
-| player flat and special colors             | Flats; walls and capstones             |
-| player border colors, `piece-border-width` | A darker rim on each piece             |
+| player flat color                          | A flat's or wall's two broad faces     |
+| player special color                       | Its four edge faces; capstones         |
+| player border colors, `piece-border-width` | A rim along each piece's outline       |
 | `primary`                                  | Last-move highlight and turn indicator |
 | player road colors                         | Road indication                        |
 | text colors                                | Coordinates and header text            |
+
+**Flats and walls are one two-toned piece** _(Craig's decision, from the
+renders)_. Its broad faces take the flat color and its edge faces the special
+color, lying or standing. A flat seen from above is the flat color, and a
+wall seen from above shows its top edge, the special color, so both match
+2D. The rim follows the same rule: the flat's border color where it borders
+a broad face, the special border color on the edges. It runs along the
+piece's rounded outline at an even width, corners included.
 
 With no texture set, a theme looks like itself, lit. The frame takes the page
 background's color because the header and coordinates sit on that color in
@@ -397,8 +408,9 @@ that was audibly or measurably wrong.)_
   order, as each drop lands. In 2D and 2.5D, where the pieces all arrive
   together, the drops follow each other 90 ms apart. _(My call.)_
 - A stack moved by taps on the board is set down by those taps, before the
-  move is complete. Only its last landing sounds, when the move completes.
-  _(My call. Sounding each drop as it is tapped is a later refinement.)_
+  move is complete. Each tap sounds what it sets down, as it lands.
+  _(Craig's direction, after using the first version, which sounded only
+  the last landing.)_
 - A move that arrives while eight or more landings are still to sound is
   silent, so a burst of moves after a reconnect doesn't rattle. _(My call.)_
 - A capstone flattening a wall plays the flattened-wall sound in place of the
@@ -539,6 +551,10 @@ By Craig:
   the sound prototype, measured from his recording, is the standard.
 - A textured piece in 3D makes its texture's sound; everything else makes the
   measured one.
+- Flats and walls are one two-toned piece: flat color on the broad faces,
+  special color on the edges. A piece's border is a rim that follows its
+  rounded outline.
+- A stack moved by taps sounds each piece as it is set down.
 - From the 3D prototype: piece dimensions that match the 2D board from above,
   the 2D layout, the 2.5D tilt controls, a light centered above the board,
   and controls for pattern visibility, uniqueness, stacking and sheen.
@@ -557,8 +573,7 @@ Calls made in writing this up, each marked _(my call)_ above:
 - Sound is synced and applies in all three views.
 - A piece landing on a stack sounds different from one landing on the board.
 - Every move is the default sound choice; embeds are silent unless asked.
-- In 2D and 2.5D a spread stack's drops sound 90 ms apart; a stack moved by
-  taps sounds only its last landing.
+- In 2D and 2.5D a spread stack's drops sound 90 ms apart.
 - A landing takes the texture of the piece that lands, not of what it lands
   on.
 - Users get no sound tuning controls.
