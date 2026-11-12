@@ -42,7 +42,7 @@ Board styles (blank, diamonds, grid) are step 6 in the design's order but are dr
 
 ## Global Constraints
 
-- **Nothing for people who never open 3D.** No three.js in any script the page loads at the start; no new work on the 2D or 2.5D paths (no watcher, measurement or computed property that runs unless the 3D view is chosen).
+- **Nothing for people who never open 3D.** No three.js in any script the page loads at the start; no new work on the 2D or 2.5D paths. While the 3D view is not chosen, the only new code that runs is the check of whether it is: the computed `sceneWanted` (a getter and a boolean), and watchers and handlers that read it, or `sceneShowing`, and return at once. Nothing is measured, laid out, loaded, followed or drawn for the scene unless the 3D view is chosen (Task 6 lists each watcher and handler).
 - **A board at rest draws nothing.** No animation-frame loop runs while nothing changes. Shadow maps are redrawn only when a piece, the layout or the theme changes, never for a tilt.
 - **No post-processing passes.** Neutral white light, no tone curve (`NoToneMapping`).
 - **Everything the scene loads is same-origin** and generated: no CDN, no image or font files added. The app is cross-origin isolated.
@@ -61,7 +61,7 @@ Board styles (blank, diamonds, grid) are step 6 in the design's order but are dr
 ## Review Focus
 
 - **A browser with no WebGL** (some embedded browsers): choosing 3D shows the 2.5D board with its pieces, throws nothing, and says so once. Task 6, tests "without WebGL the 2.5D board shows, and says so once" and "an embed without WebGL shows 2.5D".
-- **Someone who never chooses 3D** pays nothing: the chunk is not requested, and a build that lets three.js into an initial script fails. Task 1, test "the scene's code isn't fetched until it's asked for", and the build guard; Task 6, test "choosing 3D is what loads the scene".
+- **Someone who never chooses 3D** pays nothing: the chunk is not requested, and a build that lets three.js into an initial script fails. Task 1, test "the scene's code isn't fetched until it's asked for", and the build guard; Task 6, tests "choosing 3D is what loads the scene" and "out of 3D nothing is measured or followed for the scene".
 - **A phone held upright** (vertical layout, the default there): 3D shows 2.5D until plan 6, without loading the scene or erroring. Task 6, test "a vertical layout shows the 2.5D board".
 - **A position reached by navigating**, a different game, a different board size, custom piece counts, a stack far over the carry limit: every piece is drawn where it is, with none left over from before. Task 2, tests "pieces sit where the 2.5D board puts them" and "odd games still place every piece"; Task 6, test "the scene follows the position".
 - **A theme whose squares are all one color** (thirteen of the eighteen built-in themes: a grid or diamond style and no checker): every square still shows, as its style's shape on the other board color. Task 4, tests "each board style is the 2D board's" and "every built-in theme's squares can be told apart"; Task 8, "each square shows its theme's shape".
@@ -286,12 +286,13 @@ git commit -m "Bundle three.js in a chunk of its own"
 
 - Create: `src/scene3d/dimensions.js`, `src/scene3d/layout.js`
 - Modify: `src/scene3d/index.js`
-- Test: `tests/e2e/scene-layout.spec.js` (new)
+- Test: `tests/e2e/scene-layout.spec.js` (new), `tests/e2e/scene-helpers.js` (new: helpers shared by the scene's specs, not a spec), `tests/e2e/board-3d.spec.js` (its `setUI` moves to `scene-helpers.js`)
 
 **Interfaces:**
 
 - Consumes: `window.app.$scene3d()` (Task 1); `transformBoardXY(x, y, size, transform)` from `src/utils/boardTransform.js`, which gives the column and row a square is drawn at, exactly as `Piece.vue:239-259` computes them.
 - Produces, from `src/scene3d/index.js`: `export * as dimensions from "./dimensions"; export * as layout from "./layout";`
+- Produces, from `tests/e2e/scene-helpers.js`: `setUI(page, key, value)`, `A` (a measured `Metrics`) and `expectClose(actual, expected, digits, label)`. Every later spec that needs one of these requires it from there and never writes it out again.
 
 **World coordinates** (all later tasks): one square is 1. The origin is the board's center on its top surface. `x` runs to the right of the screen, `z` toward the bottom of the screen, `y` up out of the board. A rect is `{ x0, z0, x1, z1 }`.
 
@@ -362,9 +363,20 @@ git commit -m "Bundle three.js in a chunk of its own"
 
 - [ ] **Step 1: Write the failing tests**
 
-`tests/e2e/scene-layout.spec.js`, using `test`, `expect`, `openApp` and `loadPTN` from `./helpers`, with `setUI` as in `board-3d.spec.js`. A `beforeEach` opens the app in 2D; an `afterEach` restores `board3D`, `board25D`, `boardTransform` (`[0, 0]`), `axisLabelsSmall` (`true`) and `unplayedPieces` (`true`).
+First the shared helpers, `tests/e2e/scene-helpers.js`:
 
 ```js
+// @ts-check
+// Helpers for the 3D board's specs. Not a spec itself.
+const { expect } = require("./helpers");
+
+const setUI = (page, key, value) =>
+  page.evaluate(
+    ([key, value]) => window.app.$store.dispatch("ui/SET_UI", [key, value]),
+    [key, value]
+  );
+
+// The 2D board as measure() reads it at 1280 x 582
 const A = {
   space: { width: 1280, height: 582 },
   origin: { x: 640, y: 291 },
@@ -374,6 +386,30 @@ const A = {
   rows: [0, 46.9375, 476.844, 0, 0],
   em: 20.8687,
 };
+
+// Walks `expected`: toBeCloseTo for a number, itself for each entry of an
+// array or object, toBe for anything else (null, booleans)
+const expectClose = (actual, expected, digits, label = "") => {
+  if (typeof expected === "number") {
+    expect(actual, label).toBeCloseTo(expected, digits);
+  } else if (expected && typeof expected === "object") {
+    expect(actual, label).toBeTruthy();
+    Object.keys(expected).forEach((key) =>
+      expectClose(actual[key], expected[key], digits, `${label}.${key}`)
+    );
+  } else {
+    expect(actual, label).toBe(expected);
+  }
+};
+
+module.exports = { setUI, A, expectClose };
+```
+
+In `tests/e2e/board-3d.spec.js`, delete its own `setUI` and require it instead: `const { setUI } = require("./scene-helpers");` under the `./helpers` line.
+
+Then `tests/e2e/scene-layout.spec.js`, using `test`, `expect`, `openApp` and `loadPTN` from `./helpers`, and `setUI`, `A` and `expectClose` from `./scene-helpers`. A `beforeEach` opens the app in 2D; an `afterEach` restores `board3D`, `board25D`, `boardTransform` (`[0, 0]`), `axisLabelsSmall` (`true`) and `unplayedPieces` (`true`).
+
+```js
 // Coordinates on the frame, and one with no panel, 4px from the top of the space
 const B = {
   space: { width: 1280, height: 502 },
@@ -434,8 +470,6 @@ test("a measured board is laid out in squares", async ({ page }) => {
   expect(actual[2].frame).toEqual(actual[2].bounds);
 });
 ```
-
-`expectClose(actual, expected, digits, label)` walks `expected`: `toBeCloseTo` for a number, itself for each entry of an array or object, `toBe` for anything else (`null`, booleans).
 
 ```js
 test("the layout lands on the 2D board", async ({ page }) => {
@@ -519,27 +553,85 @@ test("squares follow the board transform", async ({ page }) => {
 });
 ```
 
-"pieces sit where the 2.5D board puts them": switch to 2.5D (`board25D` then `board3D` true), and for each game below and each `boardTransform` of `[0, 0]`, `[1, 0]`, `[2, 1]`, `[3, 1]`, compare every piece with the DOM. The 2.5D board gives each `.piece` element the inline variables `--x` (`100 × col` %), `--y` (`−100 × row` %) and `--z` (`level / 5` em); reach the element as `board.$refs[id][0].$el`, where `board` is the component named `Board` (walk `window.app.$children` by `$options.name`).
+"pieces sit where the 2.5D board puts them" compares each piece with its own element on the 2.5D board, so it needs no precomputed numbers. The 2.5D board gives each `.piece` element the inline variables `--x` (`100 × col` %), `--y` (`−100 × row` %) and `--z` (`level / 5` em: a played piece at level 0 has `0.0001em`, which rounds to 0); the element is `board.$refs[id][0].$el`, where `board` is the component named `Board`. (Checked against the running app: all three variables are set on every piece, played or not, under every transform, and `$refs` holds every key of `state.game.board.pieces`.)
 
 ```js
-const GAMES = [
-  '[Size "3"]\n\n1. a1 c3 2. b2',
-  '[Size "4"]\n\n1. a1 d4',
-  '[Size "5"]\n\n1. a1 e5 2. c3 Cd4 3. c4 Sb2 4. c3+ c3',
-  '[Size "6"]\n\n1. a1 f6 2. c3 d4 3. c4 c5 4. Cb2 Sd3 5. c3+ c3 6. 2c4+ b5',
-  '[Size "7"]\n\n1. a1 g7 2. Cd4',
-  '[Size "8"]\n\n1. a1 h8 2. Cd4 Ce5',
-  '[Size "6"]\n[Opening "no-swap"]\n\n1. a1 f6 2. b2',
-  '[Size "6"]\n[Opening "double black stack"]\n\n1. a1',
-];
-// in the page, for each piece p of pieceTransforms(...) and its element el:
-//   col = p.x + (S - 1) / 2, row = (S - 1) / 2 - p.z
-//   expect col  ≈ parseFloat(--x) / 100      (1e-9)
-//   expect row  ≈ -parseFloat(--y) / 100     (1e-9)
-//   level = Math.round(parseFloat(--z) * 5)
-//   expect p.y  ≈ level * 0.1875, except an unplayed capstone:
-//          p.y  ≈ ((counts.cap - piece.index - 1) % S) * 0.5
-// and expect one entry per key of state.game.board.pieces
+const MIDGAME =
+  '[Size "6"]\n\n1. a1 f6 2. c3 d4 3. c4 c5 4. Cb2 Sd3 5. c3+ c3 6. 2c4+ b5';
+
+test("pieces sit where the 2.5D board puts them", async ({ page }) => {
+  const CASES = [
+    // Stacks of two and three, a capstone and a wall, under each transform
+    [MIDGAME, [0, 0]],
+    [MIDGAME, [1, 0]],
+    [MIDGAME, [2, 1]],
+    [MIDGAME, [3, 1]],
+    ['[Size "3"]\n\n1. a1 c3 2. b2', [0, 0]], // no capstones
+    ['[Size "8"]\n\n1. a1 h8 2. Cd4 Ce5', [1, 0]], // two capstones each
+    ['[Size "6"]\n[Opening "no-swap"]\n\n1. a1 f6 2. b2', [0, 0]],
+    ['[Size "6"]\n[Opening "double black stack"]\n\n1. a1', [2, 1]],
+  ];
+  await setUI(page, "unplayedPieces", true);
+  await setUI(page, "board25D", true);
+  await setUI(page, "board3D", true);
+  for (const [ptn, transform] of CASES) {
+    const label = `${ptn.split("\n\n")[0]} ${transform}`;
+    await loadPTN(page, ptn);
+    await setUI(page, "boardTransform", transform);
+    const result = await page.evaluate(async () => {
+      const { layout, dimensions } = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      const { pieces } = state.game.board;
+      const { config } = state.game;
+      const S = config.size;
+      const dbs = config.openingDoubleBlackStack ? 1 : 0;
+      const walk = (vm) =>
+        vm.$options.name === "Board"
+          ? vm
+          : vm.$children.map(walk).find(Boolean);
+      const board = walk(window.app);
+      const list = layout.pieceTransforms({
+        pieces,
+        config,
+        transform: state.ui.boardTransform,
+        showUnplayed: true,
+      });
+      const wrong = [];
+      for (const p of list) {
+        const piece = pieces[p.id];
+        const style = board.$refs[p.id][0].$el.style;
+        const [x, y, z] = ["--x", "--y", "--z"].map((name) =>
+          parseFloat(style.getPropertyValue(name))
+        );
+        const col = x / 100,
+          row = -y / 100,
+          level = Math.round(z * 5);
+        // An unplayed capstone stands CAP_HEIGHT on the one below it, and
+        // never floats the extra level 2.5D gives it in a double black stack
+        const height =
+          !piece.square && piece.isCapstone
+            ? ((level - dbs + S) % S) * dimensions.CAP_HEIGHT
+            : level * dimensions.FLAT_THICKNESS;
+        const off = Math.max(
+          Math.abs(p.x + (S - 1) / 2 - col),
+          Math.abs((S - 1) / 2 - p.z - row),
+          Math.abs(p.y - height)
+        );
+        if (!(off < 1e-9) || p.color !== piece.color) {
+          wrong.push({ ...p, col, row, level });
+        }
+      }
+      return {
+        ids: list.map((p) => p.id).sort(),
+        keys: Object.keys(pieces).sort(),
+        wrong,
+      };
+    });
+    expect(result.keys.length, label).toBeGreaterThan(0);
+    expect(result.ids, label).toEqual(result.keys); // each piece once
+    expect(result.wrong, label).toEqual([]);
+  }
+});
 ```
 
 ```js
@@ -642,7 +734,7 @@ Expected: PASS.
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/scene3d/dimensions.js src/scene3d/layout.js src/scene3d/index.js tests/e2e/scene-layout.spec.js
+git add src/scene3d/dimensions.js src/scene3d/layout.js src/scene3d/index.js tests/e2e/scene-layout.spec.js tests/e2e/scene-helpers.js tests/e2e/board-3d.spec.js
 git commit -m "Lay out the 3D board from the 2D board's measurements"
 ```
 
@@ -658,7 +750,7 @@ git commit -m "Lay out the 3D board from the 2D board's measurements"
 
 **Interfaces:**
 
-- Consumes: `Metrics` and `Layout` from Task 2 (`layout.measure`, `layout.boardLayout`); `dimensions.LIP`, `FRAME_DEPTH`, `FLAT_THICKNESS`. three.js's `Matrix4`, `Vector3`, `Quaternion` for the arithmetic (they need no GPU).
+- Consumes: `Metrics` and `Layout` from Task 2 (`layout.measure`, `layout.boardLayout`); `dimensions.LIP`, `FRAME_DEPTH`, `FLAT_THICKNESS`; `setUI`, `A` and `expectClose` from `tests/e2e/scene-helpers.js` (Task 2). three.js's `Matrix4`, `Vector3`, `Quaternion` for the arithmetic (they need no GPU).
 - Produces, from `src/scene3d/index.js`: `export * as camera from "./camera";` with:
 
   - `perspectiveDistance({ screenHeight, perspective, orthographic }) => number`: `0` when orthographic, else `screenHeight × 3^(1 − perspective / 10)` (`Board.vue:397-400`).
@@ -716,7 +808,7 @@ return { scale: 1 + (scale - 1) * w, x: x * w, y: y * w };
 
 - [ ] **Step 1: Write the failing tests**
 
-`tests/e2e/scene-camera.spec.js`, with the same head, `beforeEach` and `afterEach` as `scene-layout.spec.js`, and its `A` and `expectClose`. `TILTS` is `[[0, 0], [0, 0.65], [0.5, 0.7], [-1, 1], [1.3, 1.2]]` (the last is a drag past the end).
+`tests/e2e/scene-camera.spec.js`, with the same `require` lines, `beforeEach` and `afterEach` as `scene-layout.spec.js`: `setUI`, `A` and `expectClose` come from `./scene-helpers`, not written out again. `TILTS` is `[[0, 0], [0, 0.65], [0.5, 0.7], [-1, 1], [1.3, 1.2]]` (the last is a drag past the end).
 
 ```js
 test("the transform and its matrix are what the browser makes of them", async ({
@@ -1064,7 +1156,7 @@ git commit -m "Find the camera that matches the tilted board, and its fit"
   | `panel`                  | `board3` over `frame`                                                                                                                                 |
   | `text`                   | `textLight` if `secondaryDark` (or, when that flag is absent, `isDark(secondary)`), else `textDark`, over `frame`                                     |
   | `pieces[1]`, `pieces[2]` | `{ flat, special, flatRim, specialRim }`: `player{n}flat` and `player{n}special` with alpha dropped; each rim is `player{n}border` over that color    |
-  | `rimWidth`               | `vars["piece-border-width"] × 0.013` squares (`Piece.vue:531`); `1` when the var is absent                                                            |
+  | `rimWidth`               | `vars["piece-border-width"] × 0.013` squares (`Piece.vue:531`), the var counting as `1` when it or `theme.vars` itself is absent                      |
 
   The 2D board draws a styled square as `board2` with the shape in `board1` over it; with the checker on, a dark square is instead bare (the board's own `board1` shows) with the shape in `board2` (`Square.vue:482-504`, `Board.vue:1052`). So, with `base` = `board1` over `frame`:
 
@@ -1326,6 +1418,7 @@ git commit -m "Translate a theme's colors for the 3D board"
 
 - Consumes: `Layout` and `squares()` and `pieceTransforms()` output (Task 2); `Camera` (Task 3); `SceneTheme` (Task 4); `dimensions` (Task 2). `RoundedBoxGeometry` from `three/examples/jsm/geometries/RoundedBoxGeometry.js`, `RoomEnvironment` from `three/examples/jsm/environments/RoomEnvironment.js`.
 - Produces, from `src/scene3d/index.js`: `export { createScene } from "./scene";`
+- Produces, in `tests/e2e/board-3d.spec.js` (Step 1), for Tasks 6 and 8: `hasWebGL`, `blockWebGL`, `buildScene`, `dropScene`, `luminance`.
 
   `createScene(canvas, { pixelRatio = Math.min(window.devicePixelRatio, 1.5), shadowSize = 1024, rig = "soft", onContextLost, onContextRestored } = {}) => Scene | null`
 
@@ -1369,7 +1462,7 @@ git commit -m "Translate a theme's colors for the 3D board"
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `tests/e2e/board-3d.spec.js`:
+In `tests/e2e/board-3d.spec.js`, add `loadPTN` to the `require("./helpers")` line, which becomes `const { test, expect, openApp, loadPTN } = require("./helpers");`, and add:
 
 ```js
 const hasWebGL = (page) =>
@@ -1591,8 +1684,9 @@ git commit -m "Draw the board, pieces, light and shadow with three.js"
 
 **Interfaces:**
 
-- Consumes: `this.$scene3d()` (Task 1); `layout.measure`, `layout.boardLayout`, `layout.squares`, `layout.pieceTransforms` (Task 2); `camera.perspectiveDistance`, `camera.cssTransform`, `camera.fit`, `camera.cameraFor` (Task 3); `theme.sceneTheme` (Task 4); `createScene` and its `Scene` (Task 5). The getter `ui/boardView` (`"2d" | "2.5d" | "3d"`). `this.notifyWarning(key)` (`src/boot/utilities.js`), which looks the key up under `warning` in i18n.
+- Consumes: `this.$scene3d()` (Task 1); `layout.measure`, `layout.boardLayout`, `layout.squares`, `layout.pieceTransforms` (Task 2); `camera.perspectiveDistance`, `camera.cssTransform`, `camera.fit`, `camera.cameraFor` (Task 3); `theme.sceneTheme` (Task 4); `createScene` and its `Scene` (Task 5). The getter `ui/boardView` (`"2d" | "2.5d" | "3d"`). `this.notifyWarning(key)` (`src/boot/utilities.js`), which looks the key up under `warning` in i18n. In the tests: `setUI` (from `tests/e2e/scene-helpers.js`, Task 2), `sceneRequests` (Task 1), `hasWebGL` and `blockWebGL` (Task 5).
 - Produces:
+  - In `tests/e2e/board-3d.spec.js` (Step 1), for Tasks 7 and 8: `choose`, `find`, `showing`, `NOTICE`, and the `describe("with WebGL")` block, whose `beforeEach` leaves `window.__vm.Board` and `window.__vm.BoardScene` set.
   - `src/scene3d/index.js`: `export { default as BoardScene } from "../components/board/BoardScene.vue";`
   - `BoardScene.vue`, name `"BoardScene"`, root `<canvas class="board-scene-canvas">`. Props: `wanted: Boolean`, `metrics: Object`, `layout: Object`, `perspective: Number`, `transform: String`, `container: Function` (returns `.board-container`). Emits `ready` (after its first frame, and again after a restored context), `unavailable` (no WebGL), `lost` (context lost). Plain instance properties, set in `mounted`, not in `data`: `scene` (the `Scene`) and `camera` (the last `Camera` given to it). Tests and plan 3 read them.
   - `Board.vue`: data `scene3d` (`null`, then a frozen `{ BoardScene, layout, camera, dimensions }` from the module), `sceneState` (`"idle" | "loading" | "loaded" | "ready" | "lost" | "failed"`), `sceneMetrics`; computed `sceneWanted`, `sceneShowing`, `sceneLayout`, `scenePerspective`, `sceneFit`. The class `board-scene` on `.board-space` while `sceneShowing`.
@@ -1610,10 +1704,22 @@ git commit -m "Draw the board, pieces, light and shadow with three.js"
 
 **`Board.vue`, what changes** (line numbers are today's):
 
-- **Loading** (new method `loadScene`): if `sceneState` is `"idle"`, set `"loading"` and call `this.$scene3d()`; on success `this.scene3d = Object.freeze({ BoardScene, layout, camera, dimensions })` (frozen so Vue doesn't walk three.js) and `"loaded"`; on failure `"failed"`. A watcher on `sceneWanted`, `immediate`, calls it when true.
+- **Loading** (new method `loadScene`): if `sceneState` is `"idle"`, set `"loading"` and call `this.$scene3d()`; on success `this.scene3d = Object.freeze({ BoardScene, layout, camera, dimensions })` (frozen so Vue doesn't walk three.js) and `"loaded"`; on failure `"failed"`. The watcher on `sceneWanted`, `immediate`, calls it when true.
 - **`sceneWanted`**: `this.$store.getters["ui/boardView"] === "3d" && !this.isVertical`.
 - **`sceneShowing`**: `sceneWanted && sceneState === "ready" && Boolean(sceneLayout)`.
-- **Measuring** (new method `measureScene`): returns at once unless `sceneWanted && scene3d`; else `this.sceneMetrics = Object.freeze(this.scene3d.layout.measure(this.$refs.wrapper, this.$refs.container))`. Called at the end of `resizeSquare`, `resizeBoard` and `resizeSpace` (640-656), on the next tick after `sceneWanted` or `staticRatio` changes, and when the chunk loads. `sceneLayout` is `boardLayout(sceneMetrics, { size: config.size })`, or `null` before either exists.
+- **Measuring** (new method `measureScene`): returns at once unless `sceneWanted && scene3d`; else `this.sceneMetrics = Object.freeze(this.scene3d.layout.measure(this.$refs.wrapper, this.$refs.container))`. Called at the end of `resizeSquare`, `resizeBoard` and `resizeSpace` (640-656), on the next tick after `sceneWanted` turns true or `staticRatio` changes while `sceneWanted`, and when the chunk loads. `sceneLayout` is `boardLayout(sceneMetrics, { size: config.size })` while `sceneWanted`, else `null` (and `null` before either exists). `scenePerspective` (below) is likewise `0` unless `sceneWanted`.
+- **Out of 3D, every new watcher and handler stops at the check**, so in 2D and 2.5D nothing is measured, laid out or followed (Global Constraints):
+
+  | Watcher or handler                                   | When `sceneWanted` is false                                                                      |
+  | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+  | watcher on `sceneWanted` (`immediate`)               | returns. When true: `loadScene()`, then `measureScene` on the next tick.                         |
+  | watcher on `staticRatio`                             | returns. When true: `measureScene` on the next tick.                                             |
+  | watcher on `sceneShowing`                            | never fires: `sceneShowing` stays `false`. It fires only on entering or leaving the scene.       |
+  | `resizeSquare`, `resizeBoard`, `resizeSpace`         | their `measureScene()` call returns at once.                                                     |
+  | `CSS3DTransform`, `zoomFit`                          | read `sceneShowing` (`false`) and go on as today.                                                |
+  | `sceneShowing`, `sceneLayout`, `scenePerspective`    | `false`, `null`, `0`, without evaluating anything else (`sceneWanted` is tested first).          |
+  | `BoardScene`'s computeds and watchers (once mounted) | `pieces`, `squares`, `colors` are `null`; its watchers, but the one on `wanted`, return at once. |
+
 - **The transform** (`CSS3DTransform`, 543-557): when `sceneShowing`, return `scene3d.camera.cssTransform({ rotation: this.boardRotation, ...this.sceneFit })`, where `sceneFit` is `camera.fit({ rotation: boardRotation, metrics: sceneMetrics, layout: sceneLayout, perspective: scenePerspective })` and `scenePerspective` is `camera.perspectiveDistance({ screenHeight: this.$q.screen.height, perspective: this.$store.state.ui.perspective, orthographic: this.orthographic })`. Otherwise unchanged. The drag, the reset and the stored rotation are untouched: they only ever set `boardRotation`.
 - **The 2.5D fit must not run on the scene:** `zoomFit` (784) starts with `if (this.sceneShowing) return;` (it measures stones that are not there). A watcher on `sceneShowing` calls `zoomFitAfterDelay()` when it turns false.
 - **The switch is immediate:** when `sceneShowing` changes, the container's `transform` transition is off for that update (a class for one animation frame, as `rotating` does at 944), because the 2.5D and 3D transforms are not the same kind and must not be blended. _(Plan 6 replaces this with the cross-fade.)_
@@ -1627,8 +1733,8 @@ git commit -m "Draw the board, pieces, light and shadow with three.js"
 
 - Reads the store only while `wanted`: computed `pieces` (`pieceTransforms` of `state.game.board.pieces`, `state.game.config`, `state.ui.boardTransform`, `state.ui.unplayedPieces`), `squares` (`layout.squares` of the size and `boardTransform`) and `colors` (`sceneTheme(state.ui.theme)`) each return `null` when `wanted` is false, so that in 2D and 2.5D they depend on nothing and never recompute.
 - `mounted`: `this.scene = createScene(this.$el, { onContextLost, onContextRestored })`. If `null`, emit `unavailable` and stop.
-- Watchers pass each of `layout`, `colors`, `squares`, `pieces` and the canvas's size (`metrics.space`) to its setter when it changes and is not `null`. `setPaused(!wanted)`. When everything has been given once, `render()` and emit `ready`.
-- **The camera follows the DOM.** Whenever `transform`, `metrics`, `layout` or `perspective` changes, start following: on each animation frame, read `new DOMMatrix(getComputedStyle(this.container()).transform).toFloat64Array()`; if it differs from the last one read, `this.camera = cameraFor({ matrix, metrics, layout, perspective })` and `scene.setCamera(this.camera)`; stop after two frames with no change. This is what keeps the canvas on the DOM during the tilt's CSS transition, and it is the only time frames follow one another.
+- Watchers hand each to its setter, exactly as Task 5 declares them, when it changes and is not `null`: `setLayout(layout)`, `setTheme(colors)`, `setSquares(squares)`, `setPieces(pieces, state.game.config.pieceCounts)`, and the canvas's size as `setSize(metrics.space.width, metrics.space.height)`. A watcher on `wanted` calls `setPaused(!wanted)`. When everything has been given once, `render()` and emit `ready`.
+- **The camera follows the DOM.** Whenever `transform`, `metrics`, `layout` or `perspective` changes while `wanted` (the watchers return at once otherwise: in 2.5D `transform` changes with every tilt), start following: on each animation frame, read `new DOMMatrix(getComputedStyle(this.container()).transform).toFloat64Array()`; if it differs from the last one read, `this.camera = cameraFor({ matrix, metrics, layout, perspective })` and `scene.setCamera(this.camera)`; stop after two frames with no change. This is what keeps the canvas on the DOM during the tilt's CSS transition, and it is the only time frames follow one another.
 - `onContextLost` emits `lost`; `onContextRestored` gives the scene everything again, renders, and emits `ready`.
 - `beforeDestroy`: `scene.dispose()`.
 
@@ -1636,7 +1742,7 @@ The scene is made once and kept while `Board` lives; out of the 3D view it is pa
 
 - [ ] **Step 1: Write the failing tests**
 
-Add to `tests/e2e/board-3d.spec.js` (it now also needs `loadPTN` and `lz-string`'s `compressToEncodedURIComponent`, as `board-view.spec.js` has):
+Add to `tests/e2e/board-3d.spec.js`, with `const { compressToEncodedURIComponent: compress } = require("lz-string");` at its head, as `board-view.spec.js:2` has:
 
 ```js
 const choose = (page, value) =>
@@ -1941,6 +2047,41 @@ test.describe("with WebGL", () => {
       await page.evaluate(() => window.__vm.BoardScene.scene.stats().frames)
     ).toBe(frames);
   });
+
+  test("out of 3D nothing is measured or followed for the scene", async ({
+    page,
+  }) => {
+    for (const view of ["2.5d", "2d"]) {
+      await choose(page, view);
+      await expect(showing(page)).toHaveCount(0);
+      await page.evaluate(() => {
+        const { Board, BoardScene } = window.__vm;
+        window.__before = {
+          metrics: Board.sceneMetrics,
+          camera: BoardScene.camera,
+        };
+      });
+      // A resize, a tilt and a move: in 3D each would measure or follow
+      await setUI(page, "showPTN", true);
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0.3, 0.9]));
+      await page.evaluate(() => window.app.$store.dispatch("game/PREV", {}));
+      await page.waitForTimeout(800);
+      expect(
+        await page.evaluate(() => {
+          const { Board, BoardScene } = window.__vm;
+          return [
+            Board.sceneMetrics === window.__before.metrics, // measure never ran
+            BoardScene.camera === window.__before.camera, // nothing followed
+            Board.sceneLayout,
+            Board.scenePerspective,
+          ];
+        }),
+        view
+      ).toEqual([true, true, null, 0]);
+      await setUI(page, "showPTN", false);
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+    }
+  });
 });
 ```
 
@@ -2012,8 +2153,8 @@ git commit -m "Show the scene in the 3D view, and the 2.5D board where it can't 
 - **Frame coordinates** (`labels.js`): the prototype's `textPlane` (`main.js:409-424`): text drawn on a 2D canvas, used as the map of a transparent, shadow-receiving `MeshStandardMaterial` on a plane at `y = LIP + 0.0015`. One plane for the band under the board and one for the band beside it, redrawn when layout, labels or color change. Font: `400 ${em}px ${font}`, awaited with `document.fonts.load` before drawing; fill `color`; no text shadow. `BoardScene` passes `frameLabels(…)` when `state.ui.axisLabels && !state.ui.axisLabelsSmall`, else `[]`, with `colors.text`, the container's computed `fontFamily`, and `metrics.em / layout.unit`. In `Board.vue`, under `.board-space.board-scene`, `.x-axis, .y-axis { visibility: hidden; }`: they must keep their place in the grid, which the layout is measured from.
 - **`SceneOverlay`** goes inside `.board`, after the `v-if`'d `.squares` and `.pieces`: `<component :is="scene3d.SceneOverlay" v-if="sceneShowing" />`. It fills `.board` (`position: absolute`, all four sides 0, `transform-style: preserve-3d`, `pointer-events: none`) and holds one `<div class="scene-square" :data-coord>` per square that has something to show, placed at `left: col / size`, `bottom: row / size`, one square in size, `font-size: var(--square-size)`:
 
-  - `<span class="axis-label axis-row">` at the top left of each square in the left column, and `<span class="axis-label axis-col">` at the bottom right of each in the bottom row, when `axisLabels && axisLabelsSmall` (the texts are `axisLabels().y[row]` and `.x[col]`). Sizes as `Square.vue:614-645`: font `min(0.15em, 15px)`, boxes `1.5em` square.
-  - A stack count, when `state.ui.stackCounts` is on, `game/disabledOptions` does not include `"stackCounts"`, and the square holds more than one piece: the number of pieces. Centered, `<span class="stack-count">`, when `centerStackCounts || (axisLabels && axisLabelsSmall)` (`Piece.vue:173-179`), with `transform: translateZ(calc(var(--square-size) * ${top}))`, where `top` is the top piece's `y + PIECE_HEIGHT[kind]`, and sized as `Piece.vue:662-675`; otherwise `<span class="stack-count-corner">` at the bottom right, on the board.
+  - `<span class="axis-label axis-row">` at the top left of each square in the left column, and `<span class="axis-label axis-col">` at the bottom right of each in the bottom row, when `axisLabels && axisLabelsSmall` (the texts are `axisLabels().y[row]` and `.x[col]`). Sizes and positions as `Square.vue:614-645`: font `min(0.15em, 15px)`, boxes `1.5em` square. Each `.scene-square` is `position: absolute`; each label is `position: absolute`, `.axis-row` with `left: 0; top: 0` and `.axis-col` with `right: 0; bottom: 0`, so that their computed offsets are lengths (Task 8's test reads `right` and `bottom`, and Task 8 moves them inward by changing these offsets).
+  - A stack count, when `state.ui.stackCounts` is on, `game/disabledOptions` does not include `"stackCounts"`, and the square holds more than one piece: the number of pieces. Centered, `<span class="stack-count">`, when `centerStackCounts || (axisLabels && axisLabelsSmall)` (`Piece.vue:173-179`), with `transform: translateZ(calc(var(--square-size) * ${top}))`, where `top` is the top piece's `y + PIECE_HEIGHT[kind]`, and sized as `Piece.vue:662-675`; otherwise `<span class="stack-count-corner">` at the bottom right, on the board, `position: absolute; right: 0; bottom: 0`.
   - Colors: a centered count is `var(--q-color-textLight)` if the theme flag `player{color}{Special|Flat}Dark` of the top piece is set (special for walls and capstones), else `textDark` (`Piece.vue:223-232`). Axis labels and corner counts are `textLight` if `isDark` of the square's color in the scene (`sceneTheme(…).squares[dark ? 1 : 0]`), else `textDark`.
   - Hover and mid-move counts are plan 3's. Task 8 moves the labels inward, and recolors them, for board styles that need it.
 
@@ -2358,7 +2499,7 @@ git commit -m "Draw each theme's board style on the 3D board"
 ## After the last task (the controller, not an implementer)
 
 - **The whole suite:** `npx playwright test -c playwright.worktree.config.js --trace off`, with and without `WEBGL_ARGS="--use-angle=gl"`.
-- **The production build**, in a scratch worktree, never in this one: `git worktree add --detach` from `board-views`, hard-link `node_modules` (`cp -al`, then delete its `.cache`), copy `.env`, and run `NODE_OPTIONS=--openssl-legacy-provider npx quasar build -m pwa`. Expect: the build passes (the precache check and the three.js guard are both silent); `dist/pwa/js/scene3d.*.js` is about 0.6 to 0.7 MB; `dist/pwa/index.html` does not mention `scene3d`; `dist/pwa/service-worker.js` does; `vendor.*.js` is no larger than before this plan (about 2.13 MB). Remove the worktree.
+- **The production build**, in a scratch worktree, never in this one: `git worktree add --detach` from `board-views`, hard-link `node_modules` (`cp -al`, then delete its `.cache`), copy `.env`, and run `NODE_OPTIONS=--openssl-legacy-provider npx quasar build -m pwa`. Expect: the build passes (the precache check and the three.js guard are both silent); `dist/pwa/js/scene3d.*.js` is about 0.6 to 0.7 MB; `dist/pwa/index.html` does not mention `scene3d`; `dist/pwa/service-worker.js` does; `vendor.*.js` is about 2.17 MB, as in the spike with `vendor.remove`, and nowhere near the 2.77 MB it reached with three.js inside it. Remove the worktree.
 - **The changelog entry.** Implementers do not touch it. Proposed text for `changelog/unreleased/board-views.json`, for Craig to approve or reword (it describes the branch as it stands after this plan, and plans 3 and 6 will revise it):
 
   ```json
