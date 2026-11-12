@@ -771,8 +771,9 @@ export default {
           this.measureScene();
         },
         () => {
-          // The 2.5D board stays, silently
-          this.sceneState = "failed";
+          // The 2.5D board stays, silently, and the next time 3D is chosen
+          // it is loaded again
+          this.sceneState = "idle";
         }
       );
     },
@@ -1044,6 +1045,12 @@ export default {
       immediate: true,
       handler(wanted) {
         if (!wanted) {
+          // Back in 3D, the scene shows once it has been measured again and
+          // has drawn what is current, as the first time
+          this.sceneMetrics = null;
+          if (this.sceneState === "ready") {
+            this.sceneState = "loaded";
+          }
           return;
         }
         this.loadScene();

@@ -214,6 +214,29 @@ test("frames are drawn on demand, and shadows only when the scene changes", asyn
   await dropScene(page);
 });
 
+test("a scene can let its context go when it is disposed", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  const result = await page.evaluate(async () => {
+    const s = await window.app.$scene3d();
+    const canvas = document.createElement("canvas");
+    let lost = 0;
+    const kept = s.createScene(canvas, { onContextLost: () => lost++ });
+    kept.dispose();
+    const keptLost = canvas.getContext("webgl2").isContextLost();
+    const other = document.createElement("canvas");
+    const released = s.createScene(other, { onContextLost: () => lost++ });
+    released.dispose({ releaseContext: true });
+    // The context-lost event is dispatched after a task
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return {
+      keptLost,
+      releasedLost: other.getContext("webgl2").isContextLost(),
+      lost,
+    };
+  });
+  expect(result).toEqual({ keptLost: false, releasedLost: true, lost: 0 });
+});
+
 test("more pieces don't cost more draws", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. Cc3 Cd4 4. Sb2 Se5');
@@ -453,6 +476,55 @@ test("a scene that loads after 3D was left isn't made", async ({ page }) => {
   await fresh.close();
 });
 
+test("a scene that fails to load is tried again the next time", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  const fresh = await page.context().newPage();
+  const errors = [];
+  fresh.on("pageerror", (error) => errors.push(error.message));
+  let failed = 0;
+  await fresh.route(/scene3d/, (route) => {
+    failed++;
+    return route.abort();
+  });
+  await openApp(fresh);
+  await fresh.evaluate((source) => {
+    window.__notices = 0;
+    new MutationObserver((records) =>
+      records.forEach((record) =>
+        record.addedNodes.forEach((node) => {
+          if (node.nodeType === 1 && new RegExp(source).test(node.textContent))
+            window.__notices++;
+        })
+      )
+    ).observe(document.body, { childList: true, subtree: true });
+  }, NOTICE.source);
+  await choose(fresh, "3d");
+  await expect.poll(() => failed).toBeGreaterThan(0);
+  // The import has failed, and Board has had its answer
+  await find(fresh, "Board");
+  await expect
+    .poll(() => fresh.evaluate(() => window.__vm.Board.sceneState), {
+      timeout: 30000,
+    })
+    .not.toBe("loading");
+  await expect(fresh.locator(".board-space.board-3D")).toHaveCount(1);
+  await expect(showing(fresh)).toHaveCount(0);
+  await expect(fresh.locator(".board-container .stone").first()).toBeVisible();
+  await choose(fresh, "2d");
+  await fresh.unroute(/scene3d/);
+  await choose(fresh, "3d");
+  await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
+  await expect(fresh.locator(".board-scene-canvas")).toBeVisible();
+  expect(await fresh.evaluate(() => window.__notices)).toBe(0);
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await choose(fresh, "2d");
+  await fresh.close();
+});
+
 test("an embed without WebGL shows 2.5D", async ({ page }) => {
   const host = await page.context().newPage();
   const errors = [];
@@ -662,6 +734,55 @@ test.describe("with WebGL", () => {
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
   });
 
+  test("a resize keeps the lamps, and draws the coordinates once", async ({
+    page,
+  }) => {
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    await setUI(page, "axisLabelsSmall", false);
+    await expect
+      .poll(async () => (await stats()).labels, { timeout: 30000 })
+      .toBe(12);
+    const before = await stats();
+    const viewport = page.viewportSize();
+    try {
+      // Smaller each time, so that the board, and its coordinates, shrink
+      for (const scale of [0.9, 0.8]) {
+        const layouts = (await stats()).layouts;
+        await page.setViewportSize({
+          width: Math.round(viewport.width * scale),
+          height: Math.round(viewport.height * scale),
+        });
+        await expect
+          .poll(async () => (await stats()).layouts, { timeout: 30000 })
+          .toBeGreaterThan(layouts);
+      }
+      // Come to rest: the same layout count half a second apart
+      let last = -1;
+      await expect
+        .poll(
+          async () => {
+            const { layouts } = await stats();
+            const same = layouts === last;
+            last = layouts;
+            return same;
+          },
+          { timeout: 30000, intervals: [500] }
+        )
+        .toBe(true);
+      const after = await stats();
+      expect(after.lampsBuilt).toBe(1);
+      expect(after.labels).toBe(12);
+      // Each new size drew them anew, but no layout drew them twice
+      const builds = after.labelBuilds - before.labelBuilds;
+      expect(builds).toBeGreaterThanOrEqual(2);
+      expect(builds).toBeLessThanOrEqual(after.layouts - before.layouts);
+    } finally {
+      await page.setViewportSize(viewport);
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+
   test("a lost context falls back and comes back", async ({ page }) => {
     const lose = await page.evaluate(() => {
       const gl = window.__vm.BoardScene.$el.getContext("webgl2");
@@ -697,6 +818,79 @@ test.describe("with WebGL", () => {
     expect(
       await page.evaluate(() => window.__vm.BoardScene.scene.stats().frames)
     ).toBe(frames);
+  });
+
+  test("back in 3D, the scene shows the position as it is now", async ({
+    page,
+  }) => {
+    // Only the pieces on the board, so that a count tells positions apart
+    await setUI(page, "unplayedPieces", false);
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    await expect
+      .poll(async () => (await stats()).pieces, { timeout: 30000 })
+      .toBe(6);
+    const viewport = page.viewportSize();
+    try {
+      await choose(page, "2d");
+      await expect(showing(page)).toHaveCount(0);
+      // Back to after 1. a1 f6, at another size
+      for (let i = 0; i < 4; i++) {
+        await page.evaluate(() => window.app.$store.dispatch("game/PREV", {}));
+      }
+      await page.setViewportSize({
+        width: Math.round(viewport.width * 0.85),
+        height: Math.round(viewport.height * 0.85),
+      });
+      // The 2D board has taken up the new size
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const { space } = window.__vm.Board;
+              const el = document.querySelector(".board-space");
+              return (
+                space.width === el.offsetWidth &&
+                space.height === el.offsetHeight
+              );
+            }),
+          { timeout: 30000 }
+        )
+        .toBe(true);
+      // What the scene has drawn, the moment it shows
+      await page.evaluate(() => {
+        const space = document.querySelector(".board-space");
+        window.__shown = null;
+        const observer = new MutationObserver(() => {
+          if (space.classList.contains("board-scene")) {
+            observer.disconnect();
+            const { BoardScene } = window.__vm;
+            window.__shown = {
+              pieces: BoardScene.scene.stats().pieces,
+              // The space the scene was drawn and fitted for
+              space: BoardScene.metrics && BoardScene.metrics.space,
+            };
+          }
+        });
+        observer.observe(space, {
+          attributes: true,
+          attributeFilter: ["class"],
+        });
+      });
+      await choose(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      const shown = await page.evaluate(() => window.__shown);
+      expect(shown.pieces).toBe(2);
+      // Fitted to the space as it is now, not as it was before 2D
+      await expect
+        .poll(() => page.evaluate(() => window.__vm.Board.sceneMetrics.space), {
+          timeout: 30000,
+        })
+        .toEqual(shown.space);
+    } finally {
+      await page.setViewportSize(viewport);
+      await setUI(page, "unplayedPieces", true);
+    }
   });
 
   test("out of 3D nothing is measured or followed for the scene", async ({

@@ -27,7 +27,7 @@ import {
   insetGeometry,
 } from "./geometry";
 import { createLabels } from "./labels";
-import { createLights, disposeLights } from "./lights";
+import { createLights, disposeLights, updateLights } from "./lights";
 import { pieceMaterial, setPieceColors, surfaceMaterial } from "./materials";
 
 const TABLE_SIZE = 400;
@@ -117,9 +117,6 @@ export function createScene(
   let squareColors = [PLACEHOLDER, PLACEHOLDER];
   let groundColors = [PLACEHOLDER, PLACEHOLDER];
   let layout = null;
-  // The coordinates on the frame, as last given
-  let labelList = [];
-  let labelStyle = null;
 
   // Pieces: one instanced mesh per player and kind
   const flat = flatGeometry();
@@ -143,7 +140,16 @@ export function createScene(
   let lost = false;
   let disposed = false;
   let shadowsDirty = true;
-  const counts = { frames: 0, shadowFrames: 0, calls: 0, triangles: 0 };
+  const counts = {
+    frames: 0,
+    shadowFrames: 0,
+    calls: 0,
+    triangles: 0,
+    layouts: 0,
+    lampsBuilt: 0,
+    // The pieces in the last frame drawn
+    pieces: 0,
+  };
 
   const draw = () => {
     if (lost || disposed) {
@@ -156,6 +162,10 @@ export function createScene(
     }
     renderer.render(scene, camera);
     counts.frames++;
+    counts.pieces = Object.values(meshes).reduce(
+      (sum, mesh) => sum + (mesh.visible ? mesh.count : 0),
+      0
+    );
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
   };
@@ -184,6 +194,9 @@ export function createScene(
 
   // Context loss
   const contextLost = (event) => {
+    if (disposed) {
+      return;
+    }
     event.preventDefault();
     lost = true;
     cancel();
@@ -192,6 +205,9 @@ export function createScene(
     }
   };
   const contextRestored = () => {
+    if (disposed) {
+      return;
+    }
     lost = false;
     makeEnvironment();
     shadowsDirty = true;
@@ -204,11 +220,6 @@ export function createScene(
   canvas.addEventListener("webglcontextrestored", contextRestored);
 
   const labels = createLabels(scene, invalidate);
-  const drawLabels = () => {
-    if (layout && labelStyle) {
-      labels.set(layout, labelList, labelStyle);
-    }
-  };
 
   const removeMesh = (mesh) => {
     if (mesh) {
@@ -312,6 +323,7 @@ export function createScene(
         return;
       }
       layout = next;
+      counts.layouts++;
       frame = removeMesh(frame);
       frame = new Mesh(frameGeometry(layout), frameMaterial);
       frame.castShadow = true;
@@ -330,28 +342,30 @@ export function createScene(
       table.position.x = layout.center.x;
       table.position.z = layout.center.z;
 
+      // The lamps and their shadow maps are made once, then only moved
       if (lights) {
-        scene.remove(lights);
-        disposeLights(lights);
+        updateLights(lights, layout);
+      } else {
+        lights = createLights(layout, { rig, shadowSize });
+        counts.lampsBuilt++;
+        scene.add(lights);
       }
-      lights = createLights(layout, { rig, shadowSize });
-      scene.add(lights);
 
-      drawLabels();
+      // The coordinates wait for setLabels: the list they have was made for
+      // the last layout
       shadowsDirty = true;
       invalidate();
     },
 
-    // The coordinates on the frame: `list` from layout.frameLabels (or []),
-    // `font` a CSS font-family, `em` in squares. They cast no shadow, so the
-    // shadow maps are left alone.
+    // The coordinates on the frame: `list` from layout.frameLabels (or []) for
+    // the layout last given, `font` a CSS font-family, `em` in squares. A new
+    // layout leaves them for this to draw, with a list made for it. They cast
+    // no shadow, so the shadow maps are left alone.
     setLabels(list, { color, font, em }) {
       if (disposed) {
         return;
       }
-      labelList = list || [];
-      labelStyle = { color, font, em };
-      drawLabels();
+      labels.set(layout, list || [], { color, font, em });
     },
 
     setTheme(theme) {
@@ -517,6 +531,7 @@ export function createScene(
       return {
         ...counts,
         labels: labels.count(),
+        labelBuilds: labels.builds(),
         insets: insets ? insets.count : 0,
       };
     },
@@ -544,9 +559,9 @@ export function createScene(
     },
 
     // Frees everything and cancels a pending frame. After this every setter
-    // does nothing. It does not release the WebGL context, which lives as
-    // long as the canvas does.
-    dispose() {
+    // does nothing. The WebGL context lives as long as the canvas does, unless
+    // `releaseContext` lets it go now, for a canvas that is going away.
+    dispose({ releaseContext = false } = {}) {
       if (disposed) {
         return;
       }
@@ -579,6 +594,10 @@ export function createScene(
         environment.dispose();
       }
       renderer.dispose();
+      // The listeners are gone, so the loss this causes reaches no one
+      if (releaseContext) {
+        renderer.forceContextLoss();
+      }
     },
   };
 }

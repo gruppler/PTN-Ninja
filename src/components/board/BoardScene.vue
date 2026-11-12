@@ -220,10 +220,12 @@ export default {
       this.scene.setPaused(!wanted);
       if (!wanted) {
         this.stopFollowing();
-      } else if (!this.started) {
-        this.giveAll();
+        // Back in 3D, every part is given again before the first frame and
+        // `ready`
+        this.started = false;
+        this.parts = {};
       } else {
-        this.follow();
+        this.giveAll();
       }
     },
     metrics(metrics) {
@@ -276,7 +278,8 @@ export default {
   beforeDestroy() {
     this.stopFollowing();
     if (this.scene) {
-      this.scene.dispose();
+      // The canvas is going away, and its context with it
+      this.scene.dispose({ releaseContext: true });
     }
   },
 };

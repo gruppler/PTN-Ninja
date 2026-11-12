@@ -92,6 +92,8 @@ export function createLabels(parent, invalidate) {
   let planes = [];
   let key = null;
   let drawn = 0;
+  // How many times the planes have been made
+  let built = 0;
   let disposed = false;
   // Which call to `set` a pending font load belongs to
   let generation = 0;
@@ -134,6 +136,7 @@ export function createLabels(parent, invalidate) {
         }
       });
       planes = rects.map(makePlane);
+      built++;
       planes.forEach((mesh) => parent.add(mesh));
       const draw = () => {
         planes.forEach((mesh, i) => paint(mesh, groups[i], style));
@@ -158,6 +161,10 @@ export function createLabels(parent, invalidate) {
 
     count() {
       return drawn;
+    },
+
+    builds() {
+      return built;
     },
 
     dispose() {
