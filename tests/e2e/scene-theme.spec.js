@@ -207,3 +207,82 @@ test("every built-in theme's squares can be told apart", async ({ page }) => {
     expect(Boolean(t.squareShape), t.id).toBe(t.style !== "blank");
   }
 });
+
+test("an incomplete or odd theme still yields colors", async ({ page }) => {
+  const results = await page.evaluate(async () => {
+    const { theme } = await window.app.$scene3d();
+    const classic = window.app.$store.getters["ui/theme"]("classic");
+    const keys = [
+      "secondary",
+      "board1",
+      "board2",
+      "board3",
+      "textLight",
+      "textDark",
+      "player1flat",
+      "player1special",
+      "player1border",
+      "player2flat",
+      "player2special",
+      "player2border",
+    ];
+    const without = (key) => {
+      const colors = { ...classic.colors };
+      delete colors[key];
+      return { ...classic, colors };
+    };
+    const cases = {
+      empty: {},
+      "no colors": { colors: {} },
+      "null colors": { colors: null },
+      undefined: undefined,
+      "rgb color": {
+        ...classic,
+        colors: { ...classic.colors, board1: "rgb(255, 0, 0)" },
+      },
+      "named color": {
+        ...classic,
+        colors: { ...classic.colors, secondary: "red", player1flat: 5 },
+      },
+      constructor: { ...classic, boardStyle: "constructor" },
+      "null secondaryDark": {
+        ...classic,
+        colors: { ...classic.colors, secondaryDark: null },
+      },
+    };
+    keys.forEach((key) => (cases["no " + key] = without(key)));
+    const out = {};
+    for (const [name, t] of Object.entries(cases)) {
+      try {
+        const r = theme.sceneTheme(t);
+        out[name] = {
+          colors: [
+            r.frame,
+            r.table,
+            ...r.squares,
+            ...r.grounds,
+            r.panel,
+            r.text,
+            ...Object.values(r.pieces[1]),
+            ...Object.values(r.pieces[2]),
+          ],
+          squares: r.squares.length,
+          grounds: r.grounds.length,
+          same: r.squares === r.grounds,
+          shape: r.squareShape,
+        };
+      } catch (e) {
+        out[name] = { error: String(e) };
+      }
+    }
+    return out;
+  });
+  for (const [name, r] of Object.entries(results)) {
+    expect(r.error, name).toBeUndefined();
+    r.colors.forEach((c) => expect(c, name).toMatch(/^#[0-9a-f]{6}$/));
+    expect(r.squares, name).toBe(2);
+    expect(r.grounds, name).toBe(2);
+    expect(r.same, name).toBe(false);
+  }
+  expect(results.constructor.shape).toBe(null);
+});
