@@ -13,6 +13,9 @@ import {
   FLAT_THICKNESS,
 } from "./dimensions";
 
+// How much of three.js's default specular (F0 0.04) a piece keeps
+const PIECE_SPECULAR = 0.2;
+
 // The distance from a piece's faces at the middle of a 0.05 rounded edge
 // (0.05 * (1 - cos 45°)), where the rim begins: a width of 0 shows none
 const RIM_START = 0.0146;
@@ -48,6 +51,10 @@ const RIM_FRAGMENT = /* glsl */ `
 // afterwards with setPieceColors, which needs no recompiling.
 export function pieceMaterial({ color, rim, rimWidth, shape }) {
   const material = new MeshPhysicalMaterial({ roughness: 0.5, metalness: 0 });
+  // A faint specular, so that the lamps' highlight and the environment's
+  // reflection, which are white whatever the piece, don't lift a dark color
+  // away from the theme's. Settled with LIGHT_SCALE (see lights.js).
+  material.specularIntensity = PIECE_SPECULAR;
   const cylinder = shape === "cylinder";
   const uniforms = {
     uRimColor: { value: new Color() },

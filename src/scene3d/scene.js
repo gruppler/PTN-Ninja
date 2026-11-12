@@ -229,12 +229,21 @@ export function createScene(
   };
 
   return {
+    // Sizes the drawing buffer for a canvas of this CSS size, but leaves the
+    // canvas's style alone: its owner sizes it. readPixel takes CSS px, so it
+    // relies on the canvas really being this size.
     setSize(width, height) {
+      if (disposed) {
+        return;
+      }
       renderer.setSize(width, height, false);
       invalidate();
     },
 
     setLayout(layout) {
+      if (disposed) {
+        return;
+      }
       if (!layout) {
         return;
       }
@@ -268,6 +277,9 @@ export function createScene(
     },
 
     setTheme(theme) {
+      if (disposed) {
+        return;
+      }
       renderer.setClearColor(theme.table);
       tableMaterial.color.set(theme.table);
       frameMaterial.color.set(theme.frame);
@@ -290,6 +302,9 @@ export function createScene(
     },
 
     setSquares(squares) {
+      if (disposed) {
+        return;
+      }
       if (!board || board.instanceMatrix.count !== squares.length) {
         if (board) {
           scene.remove(board);
@@ -316,6 +331,9 @@ export function createScene(
     },
 
     setPieces(pieces, pieceCounts) {
+      if (disposed) {
+        return;
+      }
       const groups = {};
       pieces.forEach((piece) => {
         const key = piece.color + piece.kind;
@@ -358,6 +376,9 @@ export function createScene(
     },
 
     setCamera(view) {
+      if (disposed) {
+        return;
+      }
       if (view.orthographic) {
         const h = view.halfHeight;
         const w = h * view.aspect;
@@ -382,6 +403,9 @@ export function createScene(
     },
 
     setPaused(value) {
+      if (disposed) {
+        return;
+      }
       paused = Boolean(value);
       if (paused) {
         cancel();
@@ -398,6 +422,9 @@ export function createScene(
     },
 
     readPixel(x, y) {
+      if (disposed) {
+        return null;
+      }
       render();
       const gl = renderer.getContext();
       const ratio = renderer.getPixelRatio();
@@ -415,7 +442,13 @@ export function createScene(
       return [pixel[0], pixel[1], pixel[2]];
     },
 
+    // Frees everything and cancels a pending frame. After this every setter
+    // does nothing. It does not release the WebGL context, which lives as
+    // long as the canvas does.
     dispose() {
+      if (disposed) {
+        return;
+      }
       cancel();
       disposed = true;
       canvas.removeEventListener("webglcontextlost", contextLost);
