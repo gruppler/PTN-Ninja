@@ -84,7 +84,7 @@ test("the layout lands on the 2D board", async ({ page }) => {
     await setUI(page, "axisLabelsSmall", small);
     await setUI(page, "unplayedPieces", unplayed);
     await page.waitForTimeout(600); // the board's width transition
-    const worst = await page.evaluate(async () => {
+    const result = await page.evaluate(async () => {
       const { layout } = await window.app.$scene3d();
       const space = document.querySelector(".board-space");
       const m = layout.measure(
@@ -92,6 +92,7 @@ test("the layout lands on the 2D board", async ({ page }) => {
         document.querySelector(".board-container")
       );
       const L = layout.boardLayout(m, { size: 6 });
+      const inline = document.querySelector(".board-container").style.marginTop;
       const s = space.getBoundingClientRect();
       const px = (r) => [
         s.left + m.origin.x + L.board.x + L.unit * r.x0,
@@ -107,12 +108,21 @@ test("the layout lands on the 2D board", async ({ page }) => {
           )
         );
       };
-      return Math.max(
-        off(L.bounds, ".board-container"),
-        off({ x0: -3, z0: -3, x1: 3, z1: 3 }, ".board"),
-        L.panel ? off(L.panel, ".unplayed-bg") : 0
-      );
+      return {
+        inline,
+        worst: Math.max(
+          off(L.bounds, ".board-container"),
+          off({ x0: -3, z0: -3, x1: 3, z1: 3 }, ".board"),
+          L.panel ? off(L.panel, ".unplayed-bg") : 0
+        ),
+      };
     });
+    // measure() reads the container's inline margin-top (see Board.vue)
+    expect(
+      result.inline,
+      "Board.vue's inline margin-top must be auto or a px length"
+    ).toMatch(/^(auto|-?[\d.]+px)$/);
+    const worst = result.worst;
     expect(worst, `small ${small}, unplayed ${unplayed}`).toBeLessThan(0.1);
   }
 });

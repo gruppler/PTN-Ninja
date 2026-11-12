@@ -28,9 +28,12 @@ export function measure(space, container) {
   const style = getComputedStyle(container);
   const width = parseFloat(style.width);
   const height = parseFloat(style.height);
-  // An auto margin (both are auto when the board has no dead space above it)
-  // centers the container, but Chromium sometimes reports it as 0px for a
-  // while, so work it out rather than read it
+  // Board.vue sets margin-top inline: a px length when there is dead space
+  // above the board, else "auto" (with margin-bottom auto) to center it. This
+  // reads that inline value, so it must stay inline (see the comment in
+  // Board.vue). The computed value isn't used for the centered case because
+  // Chromium sometimes reports an auto margin as 0px for a while, so the
+  // centered margin is worked out from the space's and container's heights.
   const marginTop =
     container.style.marginTop === "auto"
       ? Math.max(0, (rect.height - height) / 2)

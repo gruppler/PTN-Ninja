@@ -13,6 +13,9 @@
     @wheel="scroll"
     ref="wrapper"
   >
+    <!-- src/scene3d/layout.js (measure) reads the inline margin-top below to
+      tell a centred board from one with a fixed top margin: keep it inline,
+      and 'auto' for the centred case -->
     <div
       ref="container"
       class="board-container"
