@@ -7,3 +7,4 @@ export * as layout from "./layout";
 export * as camera from "./camera";
 export * as theme from "./theme";
 export { createScene } from "./scene";
+export { default as BoardScene } from "../components/board/BoardScene.vue";

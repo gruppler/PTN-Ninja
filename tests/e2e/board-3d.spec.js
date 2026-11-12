@@ -1,4 +1,5 @@
 // @ts-check
+const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { test, expect, openApp, loadPTN } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
@@ -216,4 +217,349 @@ test("more pieces don't cost more draws", async ({ page }) => {
     }, fewer);
   expect(await calls(false)).toBe(await calls(true));
   await dropScene(page);
+});
+
+const choose = (page, value) =>
+  page.evaluate((value) => {
+    const r = window.app.$settingsRegistry;
+    return r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
+  }, value);
+// The component with this name, as window.__vm[name]
+const find = (page, name) =>
+  page.evaluate((name) => {
+    const walk = (vm) =>
+      vm.$options.name === name ? vm : vm.$children.map(walk).find(Boolean);
+    window.__vm = { ...(window.__vm || {}), [name]: walk(window.app) };
+    return Boolean(window.__vm[name]);
+  }, name);
+const showing = (page) => page.locator(".board-space.board-scene");
+const NOTICE = /can't draw the 3D board/;
+
+test("choosing 3D is what loads the scene", async ({ page }) => {
+  await setUI(page, "board3D", false);
+  await openApp(page);
+  await choose(page, "2.5d");
+  await page.waitForTimeout(500);
+  expect(await sceneRequests(page)).toBe(0);
+  await choose(page, "3d");
+  // Drawing the first frame keeps the page busy, for seconds where WebGL is
+  // software
+  await expect
+    .poll(() => sceneRequests(page), { timeout: 30000 })
+    .toBeGreaterThan(0);
+});
+
+test("without WebGL the 2.5D board shows, and says so once", async ({
+  page,
+}) => {
+  const fresh = await page.context().newPage();
+  const errors = [];
+  fresh.on("pageerror", (error) => errors.push(error.message));
+  await fresh.addInitScript(blockWebGL);
+  await openApp(fresh);
+  // Count the notices as they appear: one that has timed out still counts
+  await fresh.evaluate((source) => {
+    window.__notices = 0;
+    new MutationObserver((records) =>
+      records.forEach((record) =>
+        record.addedNodes.forEach((node) => {
+          if (node.nodeType === 1 && new RegExp(source).test(node.textContent))
+            window.__notices++;
+        })
+      )
+    ).observe(document.body, { childList: true, subtree: true });
+  }, NOTICE.source);
+  const notices = () => fresh.evaluate(() => window.__notices);
+  await choose(fresh, "3d");
+  await expect.poll(notices).toBe(1);
+  await expect(
+    fresh.locator(".q-notification", { hasText: NOTICE })
+  ).toHaveCount(1);
+  await expect(fresh.locator(".board-space.board-3D")).toHaveCount(1);
+  await expect(showing(fresh)).toHaveCount(0);
+  expect(
+    await fresh.locator(".board-container .stone").count()
+  ).toBeGreaterThan(0);
+  expect(
+    await fresh.locator(".board-container").evaluate((el) => el.style.transform)
+  ).toContain("scale(");
+  await choose(fresh, "2d");
+  await choose(fresh, "3d");
+  await fresh.waitForTimeout(500);
+  expect(await notices()).toBe(1);
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await choose(fresh, "2d");
+  await fresh.close();
+});
+
+test("an embed without WebGL shows 2.5D", async ({ page }) => {
+  const host = await page.context().newPage();
+  const errors = [];
+  host.on("pageerror", (error) => errors.push(error.message));
+  await host.addInitScript(blockWebGL); // runs in the frame too
+  await host.route("**/embed-host", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<iframe id="embed" style="width:900px;height:700px" src="/${compress(
+        '[Size "5"]\n\n1. a1 e5'
+      )}&board3D=true"></iframe>`,
+    })
+  );
+  await host.goto("/embed-host");
+  const frame = host.frameLocator("#embed");
+  await expect(frame.locator(".board-space.board-3D")).toHaveCount(1);
+  await expect(frame.locator(".board-container .stone").first()).toBeVisible();
+  await expect(frame.locator(".board-space.board-scene")).toHaveCount(0);
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await host.close();
+});
+
+test("a vertical layout shows the 2.5D board", async ({ page }) => {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 500, height: 800 });
+  await setUI(page, "board3D", false);
+  await openApp(page);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$store.state.ui.isVertical))
+    .toBe(true);
+  await choose(page, "3d");
+  await page.waitForTimeout(800);
+  expect(await sceneRequests(page)).toBe(0);
+  await expect(showing(page)).toHaveCount(0);
+  expect(await page.locator(".board-container .stone").count()).toBeGreaterThan(
+    0
+  );
+  await page.setViewportSize(viewport);
+});
+
+test.describe("with WebGL", () => {
+  // Each step can wait 30 s for software rendering
+  test.describe.configure({ timeout: 180000 });
+  test.beforeEach(async ({ page }) => {
+    test.skip(!(await hasWebGL(page)), "no WebGL");
+    await setUI(page, "showPTN", false);
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. b2 Sd3');
+    await choose(page, "3d");
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await find(page, "Board");
+    await find(page, "BoardScene");
+  });
+
+  test("3D shows the scene in place of the DOM board", async ({ page }) => {
+    await expect(page.locator(".board-scene-canvas")).toBeVisible();
+    await expect(page.locator(".board-container .stone")).toHaveCount(0);
+    await expect(page.locator(".board-container .square")).toHaveCount(0);
+    await expect(page.locator(".turn-indicator")).toBeVisible();
+    await expect(page.locator(".board-space.board-3D")).toHaveCount(1);
+    expect(
+      await page
+        .locator(".board-container")
+        .evaluate((el) => el.style.transform)
+    ).toContain("scale3d(");
+    expect(
+      await page.evaluate(() => window.__vm.BoardScene.scene.stats().frames)
+    ).toBeGreaterThan(0);
+    // The canvas fills the space
+    const box = (selector) =>
+      page.locator(selector).evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        return [b.left, b.top, b.width, b.height];
+      });
+    expect(await box(".board-scene-canvas")).toEqual(await box(".board-space"));
+  });
+
+  test("the DOM over the canvas lines up with the scene", async ({ page }) => {
+    const worst = () =>
+      page.evaluate(async () => {
+        const { camera } = await window.app.$scene3d();
+        const s = document
+          .querySelector(".board-space")
+          .getBoundingClientRect();
+        const b = document.querySelector(".board").getBoundingClientRect();
+        const pts = [
+          [-3, -3],
+          [3, -3],
+          [-3, 3],
+          [3, 3],
+        ].map(([x, z]) =>
+          camera.project(window.__vm.BoardScene.camera, [x, 0, z])
+        );
+        const xs = pts.map((p) => s.left + p[0]),
+          ys = pts.map((p) => s.top + p[1]);
+        return Math.max(
+          Math.abs(Math.min(...xs) - b.left),
+          Math.abs(Math.max(...xs) - b.right),
+          Math.abs(Math.min(...ys) - b.top),
+          Math.abs(Math.max(...ys) - b.bottom)
+        );
+      });
+    for (const rotation of [
+      [0, 0.65],
+      [0.6, 0.8],
+      [1.2, 1.1],
+      [0, 0],
+    ]) {
+      await page.evaluate(
+        (rotation) => (window.__vm.Board.boardRotation = rotation),
+        rotation
+      );
+      // The tilt eases; the camera follows it to the end
+      await expect
+        .poll(worst, { timeout: 30000, message: String(rotation) })
+        .toBeLessThan(0.5);
+    }
+    // After a resize, too
+    await setUI(page, "showPTN", true);
+    await page.waitForTimeout(800);
+    await expect.poll(worst, { timeout: 30000 }).toBeLessThan(0.5);
+    // At no tilt the board is where the 2D board is
+    const scene = await page.locator(".board").evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return [b.left, b.top, b.width];
+    });
+    await choose(page, "2d");
+    const flat = await page.locator(".board").evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return [b.left, b.top, b.width];
+    });
+    flat.forEach((v, i) => expect(Math.abs(v - scene[i])).toBeLessThan(0.5));
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  test("the scene follows the position", async ({ page }) => {
+    // On top of b2, where white's third flat lands
+    const b2 = () =>
+      page.evaluate(async () => {
+        const { camera } = await window.app.$scene3d();
+        const { scene, camera: cam } = window.__vm.BoardScene;
+        const [r, g, b] = scene.readPixel(
+          ...camera.project(cam, [-1.5, 0.19, 1.5])
+        );
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      });
+    const withFlat = await b2();
+    await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+    await expect
+      .poll(async () => withFlat - (await b2()), { timeout: 30000 })
+      .toBeGreaterThan(10);
+    await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+    await expect
+      .poll(async () => Math.abs(withFlat - (await b2())), { timeout: 30000 })
+      .toBeLessThan(3);
+    // Another game, another size: the scene has that board, and nothing throws
+    await loadPTN(page, '[Size "8"]\n\n1. a1 h8 2. Cd4');
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.sceneLayout.size))
+      .toBe(8);
+    await expect(showing(page)).toHaveCount(1);
+  });
+
+  test("a board at rest draws nothing, and a tilt leaves the shadows alone", async ({
+    page,
+  }) => {
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    // Wait for it to come to rest: the same frame count half a second apart
+    let last = -1;
+    await expect
+      .poll(
+        async () => {
+          const { frames } = await stats();
+          const same = frames === last;
+          last = frames;
+          return same;
+        },
+        { timeout: 30000, intervals: [500] }
+      )
+      .toBe(true);
+    const before = await stats();
+    await page.waitForTimeout(800);
+    expect((await stats()).frames).toBe(before.frames);
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0.3, 0.9]));
+    await expect
+      .poll(async () => (await stats()).frames, { timeout: 30000 })
+      .toBeGreaterThan(before.frames);
+    expect((await stats()).shadowFrames).toBe(before.shadowFrames);
+    await page.evaluate(() => window.app.$store.dispatch("game/PREV", {}));
+    await expect
+      .poll(async () => (await stats()).shadowFrames, { timeout: 30000 })
+      .toBeGreaterThan(before.shadowFrames);
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  test("a lost context falls back and comes back", async ({ page }) => {
+    const lose = await page.evaluate(() => {
+      const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+      window.__lose = gl.getExtension("WEBGL_lose_context");
+      if (window.__lose) window.__lose.loseContext();
+      return Boolean(window.__lose);
+    });
+    test.skip(!lose, "this browser can't lose a context on request");
+    await expect(showing(page)).toHaveCount(0);
+    await expect(page.locator(".board-container .stone").first()).toBeVisible();
+    await page.evaluate(() => window.__lose.restoreContext());
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await expect(page.locator(".board-container .stone")).toHaveCount(0);
+  });
+
+  test("leaving 3D gives the 2.5D board back", async ({ page }) => {
+    await choose(page, "2.5d");
+    await expect(showing(page)).toHaveCount(0);
+    await expect(page.locator(".board-scene-canvas")).toBeHidden();
+    expect(
+      await page.locator(".board-container .stone").count()
+    ).toBeGreaterThan(0);
+    await expect
+      .poll(() =>
+        page.locator(".board-container").evaluate((el) => el.style.transform)
+      )
+      .toContain("scale(");
+    const frames = await page.evaluate(
+      () => window.__vm.BoardScene.scene.stats().frames
+    );
+    await page.evaluate(() => window.app.$store.dispatch("game/PREV", {}));
+    await page.waitForTimeout(600);
+    expect(
+      await page.evaluate(() => window.__vm.BoardScene.scene.stats().frames)
+    ).toBe(frames);
+  });
+
+  test("out of 3D nothing is measured or followed for the scene", async ({
+    page,
+  }) => {
+    for (const view of ["2.5d", "2d"]) {
+      await choose(page, view);
+      await expect(showing(page)).toHaveCount(0);
+      await page.evaluate(() => {
+        const { Board, BoardScene } = window.__vm;
+        window.__before = {
+          metrics: Board.sceneMetrics,
+          camera: BoardScene.camera,
+        };
+      });
+      // A resize, a tilt and a move: in 3D each would measure or follow
+      await setUI(page, "showPTN", true);
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0.3, 0.9]));
+      await page.evaluate(() => window.app.$store.dispatch("game/PREV", {}));
+      await page.waitForTimeout(800);
+      expect(
+        await page.evaluate(() => {
+          const { Board, BoardScene } = window.__vm;
+          return [
+            Board.sceneMetrics === window.__before.metrics, // measure never ran
+            BoardScene.camera === window.__before.camera, // nothing followed
+            Board.sceneLayout,
+            Board.scenePerspective,
+          ];
+        }),
+        view
+      ).toEqual([true, true, null, 0]);
+      await setUI(page, "showPTN", false);
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+    }
+  });
 });

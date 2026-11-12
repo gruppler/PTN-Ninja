@@ -1,7 +1,7 @@
 <template>
   <div
     class="board-space absolute-fit"
-    :class="{ 'board-3D': board3D, orthographic }"
+    :class="{ 'board-3D': board3D, 'board-scene': sceneShowing, orthographic }"
     :style="{
       perspective,
       '--board-size': config.size,
@@ -13,6 +13,20 @@
     @wheel="scroll"
     ref="wrapper"
   >
+    <component
+      :is="scene3d.BoardScene"
+      v-if="scene3d"
+      v-show="sceneShowing"
+      :wanted="sceneWanted"
+      :metrics="sceneMetrics"
+      :layout="sceneLayout"
+      :perspective="scenePerspective"
+      :transform="CSS3DTransform"
+      :container="() => $refs.container"
+      @ready="sceneState = 'ready'"
+      @lost="sceneState = 'lost'"
+      @unavailable="sceneUnavailable"
+    />
     <!-- src/scene3d/layout.js (measure) reads the inline margin-top below to
       tell a centred board from one with a fixed top margin: keep it inline,
       and 'auto' for the centred case -->
@@ -39,6 +53,7 @@
         flip: transform[1] === 1,
         scrubbing,
         rotating,
+        'scene-switching': sceneSwitching,
         horizontal: !isVertical,
         vertical: isVertical,
       }"
@@ -76,7 +91,7 @@
         @mousedown.stop
       >
         <div
-          v-if="showEvaluation && boardEvalWdl"
+          v-if="showEvaluation && boardEvalWdl && !sceneShowing"
           @click.self="dropPiece"
           class="evaluation"
         >
@@ -97,10 +112,13 @@
         @pointerdown="highlightStart"
         @pointermove="highlightMove"
       >
-        <div class="squares absolute-fit column reverse-wrap">
+        <div
+          v-if="!sceneShowing"
+          class="squares absolute-fit column reverse-wrap"
+        >
           <Square v-for="coord in squares" :key="coord" :coord="coord" />
         </div>
-        <div class="pieces absolute-fit no-pointer-events">
+        <div v-if="!sceneShowing" class="pieces absolute-fit no-pointer-events">
           <Piece
             v-for="(piece, id) in board.pieces"
             :key="id"
@@ -108,7 +126,7 @@
             :id="id"
           />
         </div>
-        <AnalysisOverlay />
+        <AnalysisOverlay v-if="!sceneShowing" />
         <q-resize-observer class="absolute-fit" @resize="resizeSquare" />
       </div>
 
@@ -151,7 +169,7 @@ import {
   getSelectedSuggestionForTps,
 } from "../../utils/evalDisplaySource";
 
-import { forEach, throttle } from "lodash";
+import { forEach, isEqual, throttle } from "lodash";
 import { wheelDeltaY } from "../../utilities";
 
 const MAX_ANGLE = 30;
@@ -168,6 +186,9 @@ const BOARD_TOGGLES_HEIGHT_SM = 34;
 // squareSize ≈ boardTrackWidth / boardSize
 // => font-size ≈ boardTrackWidth * 0.04375
 const EMK = 0.04375;
+
+// The notice that the 3D board can't be drawn is shown once per page load
+let noWebGLNoticed = false;
 
 export default {
   name: "Board",
@@ -198,6 +219,14 @@ export default {
       boardRotation: this.$store.state.ui.boardRotation,
       zoomFitTimer: null,
       hotkeys: HOTKEYS.MOVES,
+      // The 3D scene: its module once loaded (frozen, so Vue doesn't walk
+      // three.js), how far it has got, and the 2D board as measured for it
+      scene3d: null,
+      sceneState: "idle", // idle | loading | loaded | ready | lost | failed
+      sceneMetrics: null,
+      // On for the update that switches between the 2.5D board and the
+      // scene, whose transforms must not be blended
+      sceneSwitching: false,
     };
   },
   computed: {
@@ -543,7 +572,55 @@ export default {
         return "80%";
       }
     },
+    // Outside the 3D view, this is all the scene costs: every watcher and
+    // handler for it reads this first and returns
+    sceneWanted() {
+      return this.$store.getters["ui/boardView"] === "3d" && !this.isVertical;
+    },
+    sceneShowing() {
+      return (
+        this.sceneWanted &&
+        this.sceneState === "ready" &&
+        Boolean(this.sceneLayout)
+      );
+    },
+    sceneLayout() {
+      if (!this.sceneWanted || !this.scene3d || !this.sceneMetrics) {
+        return null;
+      }
+      return this.scene3d.layout.boardLayout(this.sceneMetrics, {
+        size: this.config.size,
+      });
+    },
+    scenePerspective() {
+      if (!this.sceneWanted || !this.scene3d) {
+        return 0;
+      }
+      return this.scene3d.camera.perspectiveDistance({
+        screenHeight: this.$q.screen.height,
+        perspective: this.$store.state.ui.perspective,
+        orthographic: this.orthographic,
+      });
+    },
+    // The scale and offset that fit the scene's board into the space
+    sceneFit() {
+      if (!this.sceneShowing) {
+        return null;
+      }
+      return this.scene3d.camera.fit({
+        rotation: this.boardRotation,
+        metrics: this.sceneMetrics,
+        layout: this.sceneLayout,
+        perspective: this.scenePerspective,
+      });
+    },
     CSS3DTransform() {
+      if (this.sceneShowing) {
+        return this.scene3d.camera.cssTransform({
+          rotation: this.boardRotation,
+          ...this.sceneFit,
+        });
+      }
       const x = this.boardRotation[0];
       const y = this.boardRotation[1];
       const magnitude = Math.sqrt(x * x + y * y);
@@ -645,6 +722,7 @@ export default {
       if (Math.abs(size.width - this.squareSize) > 1) {
         this.squareSize = size.width;
       }
+      this.measureScene();
     },
     resizeBoard(size) {
       this.size = size;
@@ -652,10 +730,54 @@ export default {
       if (this.$store.state.ui.isVertical !== this.isVertical) {
         this.$store.commit("ui/SET_UI", ["isVertical", this.isVertical]);
       }
+      this.measureScene();
     },
     resizeSpace(size) {
       this.space = size;
       this.$store.commit("ui/SET_UI", ["boardSpace", size]);
+      this.measureScene();
+    },
+    loadScene() {
+      if (this.sceneState !== "idle") {
+        return;
+      }
+      this.sceneState = "loading";
+      this.$scene3d().then(
+        ({ BoardScene, layout, camera, dimensions }) => {
+          this.scene3d = Object.freeze({
+            BoardScene,
+            layout,
+            camera,
+            dimensions,
+          });
+          this.sceneState = "loaded";
+          this.measureScene();
+        },
+        () => {
+          // The 2.5D board stays, silently
+          this.sceneState = "failed";
+        }
+      );
+    },
+    measureScene() {
+      if (!this.sceneWanted || !this.scene3d) {
+        return;
+      }
+      const metrics = this.scene3d.layout.measure(
+        this.$refs.wrapper,
+        this.$refs.container
+      );
+      // The same measurements again would only rebuild the scene's frame
+      if (!isEqual(metrics, this.sceneMetrics)) {
+        this.sceneMetrics = Object.freeze(metrics);
+      }
+    },
+    sceneUnavailable() {
+      this.sceneState = "failed";
+      if (!noWebGLNoticed) {
+        noWebGLNoticed = true;
+        this.notifyWarning("noWebGL");
+      }
     },
     resetBoardRotation() {
       if (this.board3D) {
@@ -785,6 +907,10 @@ export default {
       }
     },
     zoomFit() {
+      // The scene has its own fit, and none of these stones
+      if (this.sceneShowing) {
+        return;
+      }
       let nodes = [this.$refs.container];
       if (this.$store.state.ui.unplayedPieces) {
         forEach(this.board.pieces, (piece, id) => {
@@ -892,6 +1018,38 @@ export default {
     transform: "zoomFitAfterDelay",
     board3D: "zoomFitAfterTransition",
     orthographic: "zoomFitNextTick",
+    sceneWanted: {
+      immediate: true,
+      handler(wanted) {
+        if (!wanted) {
+          return;
+        }
+        this.loadScene();
+        this.$nextTick(this.measureScene);
+      },
+    },
+    staticRatio() {
+      if (!this.sceneWanted) {
+        return;
+      }
+      this.$nextTick(this.measureScene);
+    },
+    sceneShowing(showing) {
+      // No transition between the 2.5D board's transform and the scene's:
+      // the class is on for this update, and off once its style has applied
+      this.sceneSwitching = true;
+      this.$nextTick(() => {
+        if (this.$refs.container) {
+          getComputedStyle(this.$refs.container).transform;
+        }
+        requestAnimationFrame(() => {
+          this.sceneSwitching = false;
+        });
+      });
+      if (!showing) {
+        this.zoomFitAfterDelay();
+      }
+    },
   },
 };
 </script>
@@ -944,7 +1102,8 @@ $radius: 0.35em;
     grid-template-rows: auto auto var(--board-size-grid) 1fr auto;
   }
 
-  &.rotating {
+  &.rotating,
+  &.scene-switching {
     transition: none !important;
   }
   &.scrubbing,
@@ -985,6 +1144,27 @@ $radius: 0.35em;
   &.flip.rotate-3 .squares {
     transform: scaleX(-1) rotateZ(270deg);
   }
+}
+
+// The scene shows through the DOM board, which keeps its header, coordinates
+// and frame over the canvas
+.board-space.board-scene {
+  // Its width must not ease, or the scene's frame lags the header
+  .board-container {
+    transition-property: transform;
+  }
+  .board,
+  .unplayed-bg {
+    background: none;
+  }
+}
+.board-scene-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .move-number-container {

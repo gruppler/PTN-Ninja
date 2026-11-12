@@ -1,0 +1,249 @@
+<template>
+  <canvas class="board-scene-canvas" />
+</template>
+
+<script>
+// The 3D board's canvas. It reads the store, hands what it reads to the
+// scene's setters, and keeps the scene's camera on the transform the DOM board
+// over it is given. It imports the scene's modules directly: the chunk's index
+// imports this component.
+import { cameraFor } from "../../scene3d/camera";
+import {
+  pieceTransforms,
+  squares as squareTransforms,
+} from "../../scene3d/layout";
+import { createScene } from "../../scene3d/scene";
+import { sceneTheme } from "../../scene3d/theme";
+
+// What the scene must have been given before its first frame
+const PARTS = ["size", "layout", "theme", "squares", "pieces"];
+
+// The camera stops following the DOM after this many frames without change
+const STILL_FRAMES = 2;
+
+export default {
+  name: "BoardScene",
+  props: {
+    wanted: Boolean,
+    metrics: Object,
+    layout: Object,
+    perspective: Number,
+    transform: String,
+    container: Function,
+  },
+  computed: {
+    // Each is null outside the 3D view, so that there it depends on nothing
+    pieces() {
+      if (!this.wanted) {
+        return null;
+      }
+      const { state } = this.$store;
+      return pieceTransforms({
+        pieces: state.game.board.pieces,
+        config: state.game.config,
+        transform: state.ui.boardTransform,
+        showUnplayed: state.ui.unplayedPieces,
+      });
+    },
+    squares() {
+      if (!this.wanted) {
+        return null;
+      }
+      const { state } = this.$store;
+      return squareTransforms({
+        size: state.game.config.size,
+        transform: state.ui.boardTransform,
+      });
+    },
+    colors() {
+      return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
+    },
+  },
+  methods: {
+    // Each hands one part to the scene, once there is one to hand
+    giveSize(metrics) {
+      if (!this.scene || !this.wanted || !metrics) return;
+      this.scene.setSize(metrics.space.width, metrics.space.height);
+      this.given("size");
+    },
+    giveLayout(layout) {
+      if (!this.scene || !this.wanted || !layout) return;
+      this.scene.setLayout(layout);
+      this.given("layout");
+    },
+    giveTheme(colors) {
+      if (!this.scene || !colors) return;
+      this.scene.setTheme(colors);
+      this.given("theme");
+    },
+    giveSquares(squares) {
+      if (!this.scene || !squares) return;
+      this.scene.setSquares(squares);
+      this.given("squares");
+    },
+    givePieces(pieces) {
+      if (!this.scene || !pieces) return;
+      this.scene.setPieces(pieces, this.$store.state.game.config.pieceCounts);
+      this.given("pieces");
+    },
+    giveAll() {
+      this.giveSize(this.metrics);
+      this.giveLayout(this.layout);
+      this.giveTheme(this.colors);
+      this.giveSquares(this.squares);
+      this.givePieces(this.pieces);
+    },
+    // Draws the first frame once every part has been given
+    given(part) {
+      this.parts[part] = true;
+      if (
+        this.started ||
+        this.lost ||
+        !PARTS.every((name) => this.parts[name])
+      ) {
+        return;
+      }
+      this.started = true;
+      this.lastMatrix = null;
+      this.updateCamera(true);
+      this.scene.render();
+      this.$emit("ready");
+    },
+    // The camera for the container's transform as the browser has it now
+    // (mid-transition, if it is easing). Returns whether it changed.
+    updateCamera(force) {
+      const container = this.container();
+      if (!container || !this.metrics || !this.layout) {
+        return false;
+      }
+      const matrix = Array.from(
+        new DOMMatrix(getComputedStyle(container).transform).toFloat64Array()
+      );
+      if (
+        !force &&
+        this.lastMatrix &&
+        matrix.every((value, i) => value === this.lastMatrix[i])
+      ) {
+        return false;
+      }
+      this.lastMatrix = matrix;
+      this.camera = cameraFor({
+        matrix,
+        metrics: this.metrics,
+        layout: this.layout,
+        perspective: this.perspective,
+      });
+      this.scene.setCamera(this.camera);
+      return true;
+    },
+    // Follows the container's transform, a frame at a time, until it has
+    // been still for STILL_FRAMES frames
+    follow() {
+      if (!this.scene || !this.wanted || !this.started || this.lost) {
+        return;
+      }
+      this.force = true;
+      this.still = 0;
+      if (this.frame === null) {
+        this.frame = requestAnimationFrame(this.followFrame);
+      }
+    },
+    followFrame() {
+      this.frame = null;
+      if (!this.wanted || !this.started || this.lost) {
+        return;
+      }
+      const force = this.force;
+      this.force = false;
+      if (this.updateCamera(force)) {
+        // Drawn now, so that the canvas and the DOM show the same frame
+        this.scene.render();
+        this.still = 0;
+      } else {
+        this.still++;
+      }
+      if (this.still < STILL_FRAMES) {
+        this.frame = requestAnimationFrame(this.followFrame);
+      }
+    },
+    stopFollowing() {
+      if (this.frame !== null) {
+        cancelAnimationFrame(this.frame);
+        this.frame = null;
+      }
+    },
+    onContextLost() {
+      this.lost = true;
+      this.stopFollowing();
+      this.$emit("lost");
+    },
+    onContextRestored() {
+      this.lost = false;
+      this.started = false;
+      this.parts = {};
+      this.giveAll();
+    },
+  },
+  watch: {
+    wanted(wanted) {
+      if (!this.scene) return;
+      this.scene.setPaused(!wanted);
+      if (!wanted) {
+        this.stopFollowing();
+      } else if (!this.started) {
+        this.giveAll();
+      } else {
+        this.follow();
+      }
+    },
+    metrics(metrics) {
+      if (!this.wanted) return;
+      this.giveSize(metrics);
+      this.follow();
+    },
+    layout(layout) {
+      if (!this.wanted) return;
+      this.giveLayout(layout);
+      this.follow();
+    },
+    colors: "giveTheme",
+    squares: "giveSquares",
+    pieces: "givePieces",
+    transform() {
+      if (!this.wanted) return;
+      this.follow();
+    },
+    perspective() {
+      if (!this.wanted) return;
+      this.follow();
+    },
+  },
+  mounted() {
+    // Plain properties, not data: Vue must not walk three.js
+    this.camera = null;
+    this.parts = {};
+    this.started = false;
+    this.lost = false;
+    this.frame = null;
+    this.force = false;
+    this.still = 0;
+    this.lastMatrix = null;
+    this.scene = createScene(this.$el, {
+      onContextLost: this.onContextLost,
+      onContextRestored: this.onContextRestored,
+    });
+    if (!this.scene) {
+      this.$emit("unavailable");
+      return;
+    }
+    this.scene.setPaused(!this.wanted);
+    this.giveAll();
+  },
+  beforeDestroy() {
+    this.stopFollowing();
+    if (this.scene) {
+      this.scene.dispose();
+    }
+  },
+};
+</script>

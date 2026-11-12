@@ -187,7 +187,7 @@ If you want to preserve a transformation, you can apply it to the game notation.
 
 ## Board Views
 
-While the 2D view gives a more analytical view of the board, the 2.5D view tilts it to offer some semblance of how the game might look on a physical board.
+While the 2D view gives a more analytical view of the board, the 2.5D view tilts it, and the 3D view shows it as a lit board with solid pieces, to offer some semblance of how the game might look on a physical board.
 
 :::
 

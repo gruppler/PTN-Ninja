@@ -564,6 +564,8 @@ export default {
     fullyAnalyzed: "There's nothing left to analyze.",
     logIn:
       "Logging in will abandon all private games! Register an account to keep them.",
+    noWebGL:
+      "This browser can't draw the 3D board, so the 2.5D board is shown instead.",
     trimToBoard: "Can't trim to board for ongoing games.",
     trimToPly: "Can't trim to ply for ongoing games.",
     undoSyncedMainline: "Can't undo a change to the synced main branch.",
