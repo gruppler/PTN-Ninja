@@ -1,0 +1,204 @@
+// Plain functions that lay the 3D board out from what the 2D board measures.
+// No GPU and no three.js in here.
+//
+// World coordinates: one square is 1. The origin is the board's center on its
+// top surface. x runs to the right of the screen, z toward the bottom of the
+// screen, y up out of the board. A rect is { x0, z0, x1, z1 }.
+import { transformBoardXY } from "../utils/boardTransform";
+import {
+  CAP_HEIGHT,
+  FLAT_THICKNESS,
+  FRAME_GAP_PX,
+  FRAME_MARGIN,
+  WALL_YAW,
+} from "./dimensions";
+
+const COLUMNS = "abcdefgh";
+
+const numbers = (value) =>
+  String(value)
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((v) => parseFloat(v) || 0);
+
+// Reads the 2D board's layout (never its transform). `space` is
+// .board-space, `container` is .board-container.
+export function measure(space, container) {
+  const rect = space.getBoundingClientRect();
+  const style = getComputedStyle(container);
+  const width = parseFloat(style.width);
+  const height = parseFloat(style.height);
+  // An auto margin (both are auto when the board has no dead space above it)
+  // centers the container, but Chromium sometimes reports it as 0px for a
+  // while, so work it out rather than read it
+  const marginTop =
+    container.style.marginTop === "auto"
+      ? Math.max(0, (rect.height - height) / 2)
+      : parseFloat(style.marginTop) || 0;
+  return {
+    space: { width: rect.width, height: rect.height },
+    width,
+    height,
+    origin: {
+      x: rect.width / 2,
+      y: marginTop + height / 2,
+    },
+    cols: numbers(style.gridTemplateColumns),
+    rows: numbers(style.gridTemplateRows),
+    em: parseFloat(style.fontSize),
+  };
+}
+
+// The board, panel and frame in squares, for the horizontal layout, or null
+// while the board has no width
+export function boardLayout(metrics, { size }) {
+  const { cols, rows, em } = metrics;
+  const w = metrics.width;
+  const h = metrics.height;
+  if (!cols[1]) {
+    return null;
+  }
+  const unit = cols[1] / size;
+  const board = {
+    x: cols[0] + cols[1] / 2 - w / 2,
+    y: rows[0] + rows[1] + rows[2] / 2 - h / 2,
+  };
+  const bounds = {
+    x0: (-w / 2 - board.x) / unit,
+    z0: (-h / 2 - board.y) / unit,
+    x1: (w / 2 - board.x) / unit,
+    z1: (h / 2 - board.y) / unit,
+  };
+  const panel = cols[2]
+    ? {
+        x0: size / 2,
+        z0: -size / 2,
+        x1: size / 2 + cols[2] / unit,
+        z1: size / 2,
+      }
+    : null;
+  const hole = {
+    x0: -size / 2,
+    z0: -size / 2,
+    x1: panel ? panel.x1 : size / 2,
+    z1: size / 2,
+  };
+  // The smallest distance from the container's box to an edge of the space
+  const gap = Math.min(
+    metrics.origin.x - w / 2,
+    metrics.space.width - (metrics.origin.x + w / 2),
+    metrics.origin.y - h / 2,
+    metrics.space.height - (metrics.origin.y + h / 2)
+  );
+  const margin =
+    Math.max(0, Math.min(FRAME_MARGIN * unit, gap - FRAME_GAP_PX)) / unit;
+  return {
+    size,
+    unit,
+    board,
+    bounds,
+    panel,
+    hole,
+    panelRadius: (0.35 * em) / unit,
+    margin,
+    frame: {
+      x0: bounds.x0 - margin,
+      z0: bounds.z0 - margin,
+      x1: bounds.x1 + margin,
+      z1: bounds.z1 + margin,
+    },
+    center: {
+      x: (bounds.x0 + bounds.x1) / 2,
+      z: (bounds.z0 + bounds.z1) / 2,
+    },
+  };
+}
+
+// One entry per square, where the board draws it
+export function squares({ size, transform }) {
+  const list = [];
+  for (let rank = 0; rank < size; rank++) {
+    for (let file = 0; file < size; file++) {
+      const { x: col, y: row } = transformBoardXY(file, rank, size, transform);
+      list.push({
+        coord: COLUMNS[file] + (rank + 1),
+        x: col - (size - 1) / 2,
+        z: (size - 1) / 2 - row,
+        dark: file % 2 === rank % 2,
+      });
+    }
+  }
+  return list;
+}
+
+// Ported from Piece.vue: which player's column an unplayed piece waits in
+// (the opening swap lends each player the other's first flat)
+function stackColor(piece, id, config) {
+  if (config.openingSwap && piece.type !== "cap") {
+    if (id === "1f1" || id === "2f1") {
+      return piece.color === 1 ? 2 : 1;
+    }
+    if (config.openingDoubleBlackStack && id === "2f2") {
+      return 1;
+    }
+  }
+  return piece.color;
+}
+
+// Ported from Piece.vue: its place in that column
+function stackIndex(piece, color, config) {
+  if (config.openingDoubleBlackStack && piece.type !== "cap") {
+    if (piece.color === 1 && color === 1) return piece.index + 1;
+    if (piece.color === 2 && color === 2) return piece.index + 1;
+  }
+  return piece.index;
+}
+
+// Every piece's base, in squares: { id, color, kind, x, y, z, yaw }
+export function pieceTransforms({ pieces, config, transform, showUnplayed }) {
+  const size = config.size;
+  const dbs = config.openingDoubleBlackStack ? 1 : 0;
+  const list = [];
+  Object.keys(pieces).forEach((id) => {
+    const piece = pieces[id];
+    let col, row, y;
+    if (piece.square) {
+      ({ x: col, y: row } = transformBoardXY(
+        piece.x,
+        piece.y,
+        size,
+        transform
+      ));
+      y = piece.z * FLAT_THICKNESS;
+    } else if (!showUnplayed) {
+      return;
+    } else {
+      const color = stackColor(piece, id, config);
+      const index = stackIndex(piece, color, config);
+      const counts = config.pieceCounts[color];
+      const slot = counts[piece.type] - index - 1 + dbs;
+      col = size + (color === 2 ? 0.75 : 0);
+      if (piece.isCapstone) {
+        row = size - 1;
+        // A capstone can't float: no dbs here, unlike the 2.5D board
+        y = ((counts.cap - piece.index - 1) % size) * CAP_HEIGHT;
+      } else {
+        const groups =
+          Math.ceil((counts.flat + dbs) / size) - (counts.cap ? 0 : 1);
+        row = ((size - 1) * Math.floor(slot / size)) / (groups || 1);
+        y = (slot % size) * FLAT_THICKNESS;
+      }
+    }
+    const kind = piece.isCapstone ? "cap" : piece.isStanding ? "wall" : "flat";
+    list.push({
+      id,
+      color: piece.color,
+      kind,
+      x: col - (size - 1) / 2,
+      y,
+      z: (size - 1) / 2 - row,
+      yaw: kind === "wall" ? WALL_YAW[piece.color] : 0,
+    });
+  });
+  return list;
+}

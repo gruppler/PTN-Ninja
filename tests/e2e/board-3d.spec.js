@@ -1,5 +1,6 @@
 // @ts-check
 const { test, expect, openApp } = require("./helpers");
+const { setUI } = require("./scene-helpers");
 
 // Tests that need a WebGL context skip where there is none. Where headless
 // Chromium only has software rendering, WEBGL_ARGS="--use-angle=gl" runs them
@@ -17,11 +18,6 @@ if (process.env.WEBGL_ARGS) {
   });
 }
 
-const setUI = (page, key, value) =>
-  page.evaluate(
-    ([key, value]) => window.app.$store.dispatch("ui/SET_UI", [key, value]),
-    [key, value]
-  );
 const sceneRequests = (page) =>
   page.evaluate(
     () =>

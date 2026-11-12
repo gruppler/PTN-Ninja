@@ -1,0 +1,311 @@
+// @ts-check
+const { test, expect, openApp, loadPTN } = require("./helpers");
+const { setUI, A, expectClose } = require("./scene-helpers");
+
+test.beforeEach(async ({ page }) => {
+  await openApp(page); // in 2D
+});
+
+test.afterEach(async ({ page }) => {
+  await setUI(page, "board3D", false);
+  await setUI(page, "board25D", false);
+  await setUI(page, "boardTransform", [0, 0]);
+  await setUI(page, "axisLabelsSmall", true);
+  await setUI(page, "unplayedPieces", true);
+});
+
+// Coordinates on the frame, and one with no panel, 4px from the top of the space
+const B = {
+  space: { width: 1280, height: 502 },
+  origin: { x: 640, y: 251 },
+  width: 526.7811,
+  height: 451.7656,
+  cols: [25.4531, 388.125, 113.203],
+  rows: [0, 38.1875, 388.125, 0, 25.4531],
+  em: 16.975,
+};
+const C = {
+  ...B,
+  origin: { x: 640, y: 229.8828 },
+  width: 413.5781,
+  cols: [25.4531, 388.125, 0],
+};
+const EXPECTED = {
+  A: {
+    unit: 79.474,
+    board: { x: -69.547, y: 23.4688 },
+    bounds: { x0: -3, z0: -3.5906, x1: 4.7502, z1: 3 },
+    panel: { x0: 3, z0: -3, x1: 4.7502, z1: 3 },
+    hole: { x0: -3, z0: -3, x1: 4.7502, z1: 3 },
+    panelRadius: 0.0919,
+    margin: 0.2908,
+    frame: { x0: -3.2908, z0: -3.8814, x1: 5.041, z1: 3.2908 },
+    center: { x: 0.8751, z: -0.2953 },
+  },
+  B: {
+    unit: 64.6875,
+    board: { x: -43.875, y: 6.3672 },
+    bounds: { x0: -3.3935, z0: -3.5903, x1: 4.75, z1: 3.3935 },
+    margin: 0.2955,
+    frame: { x0: -3.689, z0: -3.8859, x1: 5.0455, z1: 3.689 },
+    center: { x: 0.6783, z: -0.0984 },
+  },
+  C: {
+    board: { x: 12.7266, y: 6.3672 },
+    bounds: { x0: -3.3935, z0: -3.5903, x1: 3, z1: 3.3935 },
+    panel: null,
+    hole: { x0: -3, z0: -3, x1: 3, z1: 3 },
+    margin: 0,
+  },
+};
+
+test("a measured board is laid out in squares", async ({ page }) => {
+  const actual = await page.evaluate(
+    async (all) => {
+      const { layout } = await window.app.$scene3d();
+      return all.map((metrics) => layout.boardLayout(metrics, { size: 6 }));
+    },
+    [A, B, C]
+  );
+  // Every number in EXPECTED, to 3 decimal places; null where it says null
+  ["A", "B", "C"].forEach((name, i) =>
+    expectClose(actual[i], EXPECTED[name], 3, name)
+  );
+  expect(actual[2].frame).toEqual(actual[2].bounds);
+});
+
+test("the layout lands on the 2D board", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  for (const [small, unplayed] of [
+    [true, true],
+    [false, true],
+    [true, false],
+  ]) {
+    await setUI(page, "axisLabelsSmall", small);
+    await setUI(page, "unplayedPieces", unplayed);
+    await page.waitForTimeout(600); // the board's width transition
+    const worst = await page.evaluate(async () => {
+      const { layout } = await window.app.$scene3d();
+      const space = document.querySelector(".board-space");
+      const m = layout.measure(
+        space,
+        document.querySelector(".board-container")
+      );
+      const L = layout.boardLayout(m, { size: 6 });
+      const s = space.getBoundingClientRect();
+      const px = (r) => [
+        s.left + m.origin.x + L.board.x + L.unit * r.x0,
+        s.top + m.origin.y + L.board.y + L.unit * r.z0,
+        s.left + m.origin.x + L.board.x + L.unit * r.x1,
+        s.top + m.origin.y + L.board.y + L.unit * r.z1,
+      ];
+      const off = (r, selector) => {
+        const b = document.querySelector(selector).getBoundingClientRect();
+        return Math.max(
+          ...px(r).map((v, i) =>
+            Math.abs(v - [b.left, b.top, b.right, b.bottom][i])
+          )
+        );
+      };
+      return Math.max(
+        off(L.bounds, ".board-container"),
+        off({ x0: -3, z0: -3, x1: 3, z1: 3 }, ".board"),
+        L.panel ? off(L.panel, ".unplayed-bg") : 0
+      );
+    });
+    expect(worst, `small ${small}, unplayed ${unplayed}`).toBeLessThan(0.1);
+  }
+});
+
+test("squares follow the board transform", async ({ page }) => {
+  const at = (transform, coord) =>
+    page.evaluate(
+      async ([transform, coord]) => {
+        const { layout } = await window.app.$scene3d();
+        return layout
+          .squares({ size: 6, transform })
+          .find((s) => s.coord === coord);
+      },
+      [transform, coord]
+    );
+  expect(await at([0, 0], "a1")).toEqual({
+    coord: "a1",
+    x: -2.5,
+    z: 2.5,
+    dark: true,
+  });
+  expect(await at([0, 0], "b1")).toEqual({
+    coord: "b1",
+    x: -1.5,
+    z: 2.5,
+    dark: false,
+  });
+  expect(await at([1, 0], "a1")).toEqual({
+    coord: "a1",
+    x: -2.5,
+    z: -2.5,
+    dark: true,
+  });
+  expect(await at([0, 1], "a1")).toEqual({
+    coord: "a1",
+    x: 2.5,
+    z: 2.5,
+    dark: true,
+  });
+});
+
+const MIDGAME =
+  '[Size "6"]\n\n1. a1 f6 2. c3 d4 3. c4 c5 4. Cb2 Sd3 5. c3+ c3 6. 2c4+ b5';
+
+test("pieces sit where the 2.5D board puts them", async ({ page }) => {
+  const CASES = [
+    // Stacks of two and three, a capstone and a wall, under each transform
+    [MIDGAME, [0, 0]],
+    [MIDGAME, [1, 0]],
+    [MIDGAME, [2, 1]],
+    [MIDGAME, [3, 1]],
+    ['[Size "3"]\n\n1. a1 c3 2. b2', [0, 0]], // no capstones
+    ['[Size "8"]\n\n1. a1 h8 2. Cd4 Ce5', [1, 0]], // two capstones each
+    ['[Size "6"]\n[Opening "no-swap"]\n\n1. a1 f6 2. b2', [0, 0]],
+    ['[Size "6"]\n[Opening "double black stack"]\n\n1. a1', [2, 1]],
+  ];
+  await setUI(page, "unplayedPieces", true);
+  await setUI(page, "board25D", true);
+  await setUI(page, "board3D", true);
+  for (const [ptn, transform] of CASES) {
+    const label = `${ptn.split("\n\n")[0]} ${transform}`;
+    await loadPTN(page, ptn);
+    await setUI(page, "boardTransform", transform);
+    const result = await page.evaluate(async () => {
+      const { layout, dimensions } = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      const { pieces } = state.game.board;
+      const { config } = state.game;
+      const S = config.size;
+      const dbs = config.openingDoubleBlackStack ? 1 : 0;
+      const walk = (vm) =>
+        vm.$options.name === "Board"
+          ? vm
+          : vm.$children.map(walk).find(Boolean);
+      const board = walk(window.app);
+      const list = layout.pieceTransforms({
+        pieces,
+        config,
+        transform: state.ui.boardTransform,
+        showUnplayed: true,
+      });
+      const wrong = [];
+      for (const p of list) {
+        const piece = pieces[p.id];
+        const style = board.$refs[p.id][0].$el.style;
+        const [x, y, z] = ["--x", "--y", "--z"].map((name) =>
+          parseFloat(style.getPropertyValue(name))
+        );
+        const col = x / 100,
+          row = -y / 100,
+          level = Math.round(z * 5);
+        // An unplayed capstone stands CAP_HEIGHT on the one below it, and
+        // never floats the extra level 2.5D gives it in a double black stack
+        const height =
+          !piece.square && piece.isCapstone
+            ? ((level - dbs + S) % S) * dimensions.CAP_HEIGHT
+            : level * dimensions.FLAT_THICKNESS;
+        const off = Math.max(
+          Math.abs(p.x + (S - 1) / 2 - col),
+          Math.abs((S - 1) / 2 - p.z - row),
+          Math.abs(p.y - height)
+        );
+        if (!(off < 1e-9) || p.color !== piece.color) {
+          wrong.push({ ...p, col, row, level });
+        }
+      }
+      return {
+        ids: list.map((p) => p.id).sort(),
+        keys: Object.keys(pieces).sort(),
+        wrong,
+      };
+    });
+    expect(result.keys.length, label).toBeGreaterThan(0);
+    expect(result.ids, label).toEqual(result.keys); // each piece once
+    expect(result.wrong, label).toEqual([]);
+  }
+});
+
+test("odd games still place every piece", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n[Flats "12"]\n[Caps "3"]\n\n1. a1 e5');
+  const list = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const args = {
+      pieces: state.game.board.pieces,
+      config: state.game.config,
+      transform: [0, 0],
+    };
+    return {
+      all: layout.pieceTransforms({ ...args, showUnplayed: true }),
+      played: layout.pieceTransforms({ ...args, showUnplayed: false }),
+    };
+  });
+  expect(list.all).toHaveLength(30);
+  expect(
+    list.all.every((p) => [p.x, p.y, p.z, p.yaw].every(Number.isFinite))
+  ).toBe(true);
+  // Three capstones stand on each other at the far end of white's column
+  expect(
+    list.all
+      .filter((p) => p.kind === "cap" && p.color === 1)
+      .map((p) => [p.x, p.y, p.z])
+      .sort((a, b) => a[1] - b[1])
+  ).toEqual([
+    [3, 0, -2],
+    [3, 0.5, -2],
+    [3, 1, -2],
+  ]);
+  expect(list.played.map((p) => p.id).sort()).toEqual(["1f1", "2f1"]);
+});
+
+test("walls lean each player's way, and a tall stack is simply tall", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "3"]\n\n1. a1 c3 2. b2 Sa3');
+  const list = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    // A stack no size-3 game could carry: seven of white's flats on b2
+    const pieces = { ...state.game.board.pieces };
+    Object.keys(pieces)
+      .filter((id) => /^1f/.test(id))
+      .slice(0, 7)
+      .forEach(
+        (id, z) =>
+          (pieces[id] = {
+            ...pieces[id],
+            square: "b2",
+            x: 1,
+            y: 1,
+            z,
+            isImmovable: z < 4,
+          })
+      );
+    return layout.pieceTransforms({
+      pieces,
+      config: state.game.config,
+      transform: [0, 0],
+      showUnplayed: false,
+    });
+  });
+  const wall = list.find((p) => p.kind === "wall");
+  expect(wall).toMatchObject({
+    color: 2,
+    x: -1,
+    z: -1,
+    y: 0,
+    yaw: -Math.PI / 4,
+  });
+  expect(
+    list
+      .filter((p) => p.x === 0 && p.z === 0)
+      .map((p) => p.y)
+      .sort((a, b) => a - b)
+  ).toEqual([0, 0.1875, 0.375, 0.5625, 0.75, 0.9375, 1.125]);
+});

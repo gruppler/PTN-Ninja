@@ -2,3 +2,5 @@
 // `$scene3d` (see boot/globalComponents.js), so that three.js is fetched only
 // when the 3D view is used.
 export { REVISION as THREE_REVISION } from "three";
+export * as dimensions from "./dimensions";
+export * as layout from "./layout";
