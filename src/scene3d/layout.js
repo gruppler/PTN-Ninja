@@ -134,6 +134,48 @@ export function squares({ size, transform }) {
   return list;
 }
 
+// The coordinates beside the board: `x` left to right under it, `y` bottom to
+// top beside it, as Board.vue's xAxis and yAxis give them
+export function axisLabels({ size, transform }) {
+  const cols = COLUMNS.substring(0, size).split("");
+  const rows = "12345678".substring(0, size).split("");
+  const y = transform[0] % 2 ? cols : rows;
+  const x = transform[0] % 2 ? rows : cols;
+  if (transform[0] === 1 || transform[0] === 2) {
+    y.reverse();
+  }
+  if (
+    transform[1]
+      ? transform[0] === 0 || transform[0] === 1
+      : transform[0] === 2 || transform[0] === 3
+  ) {
+    x.reverse();
+  }
+  return { x, y };
+}
+
+// Where each coordinate sits on the frame, in squares: `{ text, x, z, align }`.
+// A file's letter is centered on its column, in the middle of a line one em
+// high on the bottom of the band under the board (as .x-axis aligns it). A
+// rank's number starts at the band's left edge, centered on its row.
+export function frameLabels(layout, metrics, labels) {
+  const { size, unit, bounds } = layout;
+  const half = (size - 1) / 2;
+  const list = [];
+  labels.x.forEach((text, i) => {
+    list.push({
+      text,
+      x: i - half,
+      z: size / 2 + ((1.5 - 0.5) * metrics.em) / unit,
+      align: "center",
+    });
+  });
+  labels.y.forEach((text, i) => {
+    list.push({ text, x: bounds.x0, z: half - i, align: "left" });
+  });
+  return list;
+}
+
 // Ported from Piece.vue: which player's column an unplayed piece waits in
 // (the opening swap lends each player the other's first flat)
 function stackColor(piece, id, config) {

@@ -319,3 +319,73 @@ test("walls lean each player's way, and a tall stack is simply tall", async ({
       .sort((a, b) => a - b)
   ).toEqual([0, 0.1875, 0.375, 0.5625, 0.75, 0.9375, 1.125]);
 });
+
+test("coordinates follow the board transform", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await setUI(page, "axisLabelsSmall", false);
+  for (const transform of [
+    [0, 0],
+    [1, 0],
+    [2, 1],
+    [3, 1],
+  ]) {
+    await setUI(page, "boardTransform", transform);
+    const [mine, dom] = await page.evaluate(async (transform) => {
+      const { layout } = await window.app.$scene3d();
+      const texts = (selector) =>
+        [...document.querySelectorAll(selector)].map((el) =>
+          el.textContent.trim()
+        );
+      // .y-axis is a reversed column: its first child is at the bottom
+      return [
+        layout.axisLabels({ size: 6, transform }),
+        { x: texts(".x-axis div"), y: texts(".y-axis div") },
+      ];
+    }, transform);
+    expect(mine, String(transform)).toEqual(dom);
+  }
+});
+
+test("coordinates are placed where the 2D board has them", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await setUI(page, "axisLabelsSmall", false);
+  // The board's width eases when the coordinates come: wait for it to settle
+  const measure = () =>
+    page.evaluate(async () => {
+      const { layout } = await window.app.$scene3d();
+      const space = document.querySelector(".board-space");
+      const m = layout.measure(
+        space,
+        document.querySelector(".board-container")
+      );
+      const L = layout.boardLayout(m, { size: 6 });
+      const s = space.getBoundingClientRect();
+      const px = (x, z) => [
+        s.left + m.origin.x + L.board.x + L.unit * x,
+        s.top + m.origin.y + L.board.y + L.unit * z,
+      ];
+      const list = layout.frameLabels(
+        L,
+        m,
+        layout.axisLabels({ size: 6, transform: [0, 0] })
+      );
+      const els = [...document.querySelectorAll(".x-axis div, .y-axis div")];
+      let worst = 0;
+      for (const label of list) {
+        const b = els
+          .find((el) => el.textContent.trim() === label.text)
+          .getBoundingClientRect();
+        const [x, y] = px(label.x, label.z);
+        worst = Math.max(
+          worst,
+          Math.abs(y - (b.top + b.height / 2)),
+          Math.abs(x - (label.align === "left" ? b.left : b.left + b.width / 2))
+        );
+      }
+      return [worst, list.length];
+    });
+  expect((await measure())[1]).toBe(12);
+  await expect
+    .poll(async () => (await measure())[0], { timeout: 30000 })
+    .toBeLessThan(2);
+});

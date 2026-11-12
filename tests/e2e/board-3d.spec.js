@@ -622,4 +622,82 @@ test.describe("with WebGL", () => {
       await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
     }
   });
+
+  test("counts and coordinates lie over the scene", async ({ page }) => {
+    // b2 ends three high: white's flat, black's flat, black's wall
+    await loadPTN(
+      page,
+      '[Size "6"]\n\n1. a1 f6 2. b2 c2 3. b1 c2< 4. a2 Sc2 5. a3 c2<'
+    );
+    await setUI(page, "stackCounts", true);
+    const unit = await page.evaluate(() => window.__vm.Board.sceneLayout.unit);
+    const z = (locator) =>
+      locator.evaluate(
+        (el) => new DOMMatrix(getComputedStyle(el).transform).m43
+      );
+    // In the board (the default): the count sits on top of the stack
+    const count = page.locator('.scene-overlay [data-coord="b2"] .stack-count');
+    await expect(count).toHaveText("3");
+    expect(await z(count)).toBeCloseTo((2 * 0.1875 + 0.5) * unit, 0);
+    await expect(page.locator(".scene-overlay .stack-count")).toHaveCount(1);
+    expect(
+      await page
+        .locator(".scene-overlay .axis-col")
+        .allTextContents()
+        .then((t) => t.map((s) => s.trim()).sort())
+    ).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(await page.locator(".scene-overlay .axis-row").count()).toBe(6);
+    // A cell of the overlay is on its square
+    const off = await page.evaluate(async () => {
+      const { camera } = await window.app.$scene3d();
+      const s = document.querySelector(".board-space").getBoundingClientRect();
+      const b = document
+        .querySelector('.scene-overlay [data-coord="b2"]')
+        .getBoundingClientRect();
+      const pts = [
+        [-2, 1],
+        [-1, 1],
+        [-2, 2],
+        [-1, 2],
+      ].map(([x, z]) =>
+        camera.project(window.__vm.BoardScene.camera, [x, 0, z])
+      );
+      const xs = pts.map((p) => s.left + p[0]),
+        ys = pts.map((p) => s.top + p[1]);
+      return Math.max(
+        Math.abs(Math.min(...xs) - b.left),
+        Math.abs(Math.max(...xs) - b.right),
+        Math.abs(Math.min(...ys) - b.top),
+        Math.abs(Math.max(...ys) - b.bottom)
+      );
+    });
+    expect(off).toBeLessThan(1);
+    // On the frame: coordinates move into the scene, counts to the corner
+    await setUI(page, "axisLabelsSmall", false);
+    await expect(
+      page.locator('.scene-overlay [data-coord="b2"] .stack-count-corner')
+    ).toHaveText("3");
+    await expect(page.locator(".scene-overlay .axis-label")).toHaveCount(0);
+    await expect
+      .poll(
+        () => page.evaluate(() => window.__vm.BoardScene.scene.stats().labels),
+        { timeout: 30000 }
+      )
+      .toBe(12);
+    expect(
+      await page
+        .locator(".x-axis")
+        .evaluate((el) => [
+          getComputedStyle(el).visibility,
+          el.getBoundingClientRect().height > 0,
+        ])
+    ).toEqual(["hidden", true]);
+    // The header rides on the frame
+    expect(await z(page.locator(".turn-indicator"))).toBeCloseTo(
+      0.05 * unit,
+      0
+    );
+    await setUI(page, "stackCounts", false);
+    await setUI(page, "axisLabelsSmall", true);
+  });
 });

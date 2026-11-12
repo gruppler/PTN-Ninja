@@ -9,13 +9,17 @@
 // imports this component.
 import { cameraFor } from "../../scene3d/camera";
 import {
+  axisLabels,
+  frameLabels,
   pieceTransforms,
   squares as squareTransforms,
 } from "../../scene3d/layout";
 import { createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 
-// What the scene must have been given before its first frame
+// What the scene must have been given before its first frame. Not the
+// coordinates on the frame: their font may still be loading, and the scene
+// draws them again when it has.
 const PARTS = ["size", "layout", "theme", "squares", "pieces"];
 
 // The camera stops following the DOM after this many frames without change
@@ -58,6 +62,21 @@ export default {
     colors() {
       return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
     },
+    // The coordinates on the frame: none while they're in the board or off
+    labels() {
+      if (!this.wanted || !this.layout || !this.metrics) {
+        return null;
+      }
+      const { ui } = this.$store.state;
+      if (!ui.axisLabels || ui.axisLabelsSmall) {
+        return [];
+      }
+      return frameLabels(
+        this.layout,
+        this.metrics,
+        axisLabels({ size: this.layout.size, transform: ui.boardTransform })
+      );
+    },
   },
   methods: {
     // Each hands one part to the scene, once there is one to hand. Not while
@@ -87,11 +106,21 @@ export default {
       this.scene.setPieces(pieces, this.$store.state.game.config.pieceCounts);
       this.given("pieces");
     },
+    giveLabels(labels) {
+      if (!this.scene || this.lost || !labels || !this.colors) return;
+      const container = this.container();
+      this.scene.setLabels(labels, {
+        color: this.colors.text,
+        font: container ? getComputedStyle(container).fontFamily : "sans-serif",
+        em: this.metrics.em / this.layout.unit,
+      });
+    },
     giveAll() {
       this.giveSize(this.metrics);
       this.giveLayout(this.layout);
       this.giveTheme(this.colors);
       this.giveSquares(this.squares);
+      this.giveLabels(this.labels);
       this.givePieces(this.pieces);
     },
     // Draws the first frame once every part has been given
@@ -207,7 +236,11 @@ export default {
       this.giveLayout(layout);
       this.follow();
     },
-    colors: "giveTheme",
+    colors(colors) {
+      this.giveTheme(colors);
+      this.giveLabels(this.labels);
+    },
+    labels: "giveLabels",
     squares: "giveSquares",
     pieces: "givePieces",
     transform() {

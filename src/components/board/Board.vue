@@ -7,6 +7,7 @@
       '--board-size': config.size,
       '--square-size': `calc(${squareSize || 100}px / ${config.size})`,
       '--board-size-grid': config.size + 'fr',
+      '--frame-lip': frameLip,
     }"
     v-touch-pan.prevent.mouse="board3D ? rotateBoard : null"
     @click.right.self.prevent="resetBoardRotation"
@@ -126,6 +127,7 @@
             :id="id"
           />
         </div>
+        <component :is="scene3d.SceneOverlay" v-if="sceneShowing" />
         <AnalysisOverlay v-if="!sceneShowing" />
         <q-resize-observer class="absolute-fit" @resize="resizeSquare" />
       </div>
@@ -602,6 +604,14 @@ export default {
         orthographic: this.orthographic,
       });
     },
+    // How far the frame's top stands above the board, for the header that
+    // sits on it
+    frameLip() {
+      if (!this.sceneShowing) {
+        return null;
+      }
+      return this.scene3d.dimensions.LIP * this.sceneLayout.unit + "px";
+    },
     // The scale and offset that fit the scene's board into the space
     sceneFit() {
       if (!this.sceneShowing) {
@@ -743,7 +753,7 @@ export default {
       }
       this.sceneState = "loading";
       this.$scene3d().then(
-        ({ BoardScene, layout, camera, dimensions }) => {
+        ({ BoardScene, SceneOverlay, layout, camera, dimensions }) => {
           if (!this.sceneWanted) {
             // 3D was left while it loaded: make nothing now, and load it
             // again (from the cache) when 3D is chosen again
@@ -752,6 +762,7 @@ export default {
           }
           this.scene3d = Object.freeze({
             BoardScene,
+            SceneOverlay,
             layout,
             camera,
             dimensions,
@@ -1169,6 +1180,18 @@ $radius: 0.35em;
   .board,
   .unplayed-bg {
     background: none;
+  }
+  // The header rides on the frame's top
+  .turn-indicator,
+  .game-timer-container:not(.inline),
+  .move-number-container {
+    transform: translateZ(var(--frame-lip));
+  }
+  // The scene draws the coordinates on its frame; these keep their place in
+  // the grid, which the scene's layout is measured from
+  .x-axis,
+  .y-axis {
+    visibility: hidden;
   }
 }
 .board-scene-canvas {

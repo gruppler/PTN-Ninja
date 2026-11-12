@@ -25,6 +25,7 @@ import {
   flatPlane,
   frameGeometry,
 } from "./geometry";
+import { createLabels } from "./labels";
 import { createLights, disposeLights } from "./lights";
 import { pieceMaterial, setPieceColors, surfaceMaterial } from "./materials";
 
@@ -109,6 +110,10 @@ export function createScene(
   let board = null;
   let squareList = [];
   let squareColors = [PLACEHOLDER, PLACEHOLDER];
+  let layout = null;
+  // The coordinates on the frame, as last given
+  let labelList = [];
+  let labelStyle = null;
 
   // Pieces: one instanced mesh per player and kind
   const flat = flatGeometry();
@@ -192,6 +197,13 @@ export function createScene(
   canvas.addEventListener("webglcontextlost", contextLost);
   canvas.addEventListener("webglcontextrestored", contextRestored);
 
+  const labels = createLabels(scene, invalidate);
+  const drawLabels = () => {
+    if (layout && labelStyle) {
+      labels.set(layout, labelList, labelStyle);
+    }
+  };
+
   const removeMesh = (mesh) => {
     if (mesh) {
       scene.remove(mesh);
@@ -247,13 +259,14 @@ export function createScene(
       invalidate();
     },
 
-    setLayout(layout) {
+    setLayout(next) {
       if (disposed) {
         return;
       }
-      if (!layout) {
+      if (!next) {
         return;
       }
+      layout = next;
       frame = removeMesh(frame);
       frame = new Mesh(frameGeometry(layout), frameMaterial);
       frame.castShadow = true;
@@ -279,8 +292,21 @@ export function createScene(
       lights = createLights(layout, { rig, shadowSize });
       scene.add(lights);
 
+      drawLabels();
       shadowsDirty = true;
       invalidate();
+    },
+
+    // The coordinates on the frame: `list` from layout.frameLabels (or []),
+    // `font` a CSS font-family, `em` in squares. They cast no shadow, so the
+    // shadow maps are left alone.
+    setLabels(list, { color, font, em }) {
+      if (disposed) {
+        return;
+      }
+      labelList = list || [];
+      labelStyle = { color, font, em };
+      drawLabels();
     },
 
     setTheme(theme) {
@@ -436,7 +462,7 @@ export function createScene(
     render,
 
     stats() {
-      return { ...counts };
+      return { ...counts, labels: labels.count() };
     },
 
     readPixel(x, y) {
@@ -471,6 +497,7 @@ export function createScene(
       disposed = true;
       canvas.removeEventListener("webglcontextlost", contextLost);
       canvas.removeEventListener("webglcontextrestored", contextRestored);
+      labels.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());
       if (board) {
         board.dispose();
