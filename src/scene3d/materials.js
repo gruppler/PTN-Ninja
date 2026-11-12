@@ -12,14 +12,15 @@ import {
 // How much of three.js's default specular (F0 0.04) a piece keeps
 const PIECE_SPECULAR = 0.2;
 
-// How much of it the board, panel, frame and table keep. The highest that
-// leaves the lamps' and the environment's white reflection, nearly all a
-// black surface shows, at most 8 levels on aether's black squares. Measured
+// How much of it the board, panel, frame and table keep. The lamps' and the
+// environment's white reflection is nearly all a black surface shows, so this
+// keeps aether's black squares under 8 levels with room to spare. Measured
 // from straight above on a 6x6 board at 1280x800 on the GPU, with LIGHT_SCALE
-// (lights.js): aether's squares read 8 (40 at full specular) and its grid
-// lines 52 for 51; classic's, aaron's, bubbletron's and terra's squares,
-// grounds, panel and the frame's top within 6 levels of their colors.
-const SURFACE_SPECULAR = 0.12;
+// (lights.js): aether's squares read 7 (40 at full specular, 6 at the default
+// tilt) and its grid lines 51-52 for 51; classic's, aaron's, bubbletron's and
+// terra's squares, grounds, panel and the frame's top within 6 levels of
+// their colors.
+const SURFACE_SPECULAR = 0.1;
 
 // The distance from a piece's outline and faces at the middle of a 0.05
 // rounded edge (0.05 * (1 - cos 45°)), where the rim begins: a width of 0
