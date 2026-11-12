@@ -9,6 +9,7 @@ import {
 import {
   CAP_DIAMETER,
   CAP_HEIGHT,
+  FLAT_RADIUS,
   FLAT_SIZE,
   FLAT_THICKNESS,
 } from "./dimensions";
@@ -16,14 +17,17 @@ import {
 // How much of three.js's default specular (F0 0.04) a piece keeps
 const PIECE_SPECULAR = 0.2;
 
-// The distance from a piece's faces at the middle of a 0.05 rounded edge
-// (0.05 * (1 - cos 45°)), where the rim begins: a width of 0 shows none
+// The distance from a piece's outline and faces at the middle of a 0.05
+// rounded edge (0.05 * (1 - cos 45°)), where the rim begins: a width of 0
+// shows none
 const RIM_START = 0.0146;
 
-// The rim: in the piece's own coordinates, the distances from the fragment to
-// the faces of its bounding box (for a capstone, to its side and to the
-// nearer of top and base). Where the second-smallest is within the rim's
-// width the surface is the rim color, with an edge a pixel soft.
+// The rim: in the piece's own coordinates, the fragment's distance inward
+// from the piece's outline in plan (a rounded square for flats and walls, a
+// circle for capstones) and its distance to the nearer of top and base. Where
+// the larger of the two is within the rim's width the surface is the rim
+// color, with an edge a pixel soft. So the band keeps its width round the
+// corners, as a 2D border does, and runs along the top and bottom edges.
 const RIM_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vRimPos = position;
@@ -31,15 +35,17 @@ const RIM_VERTEX = /* glsl */ `
 const RIM_FRAGMENT = /* glsl */ `
   #include <color_fragment>
   #ifdef RIM_CYLINDER
-    vec2 rimD = vec2(
-      uRimSize.x - length(vRimPos.xz),
-      min(vRimPos.y, uRimSize.y - vRimPos.y)
-    );
-    float rimD2 = max(rimD.x, rimD.y);
+    // uRimSize: radius, height
+    float rimSide = uRimSize.x - length(vRimPos.xz);
+    float rimEnds = min(vRimPos.y, uRimSize.y - vRimPos.y);
   #else
-    vec3 rimD = uRimSize - abs(vRimPos);
-    float rimD2 = max(min(rimD.x, rimD.y), min(max(rimD.x, rimD.y), rimD.z));
+    // uRimSize: half the width, half the thickness, the corners' radius
+    vec2 rimQ = abs(vRimPos.xz) - (uRimSize.x - uRimSize.z);
+    float rimSide = uRimSize.z
+      - length(max(rimQ, 0.0)) - min(max(rimQ.x, rimQ.y), 0.0);
+    float rimEnds = uRimSize.y - abs(vRimPos.y);
   #endif
+  float rimD2 = max(rimSide, rimEnds);
   float rimEdge = ${RIM_START} + uRimWidth;
   float rimSoft = fwidth(rimD2);
   float rimAmount = 1.0 - smoothstep(rimEdge - rimSoft, rimEdge, rimD2);
@@ -62,7 +68,7 @@ export function pieceMaterial({ color, rim, rimWidth, shape }) {
     uRimSize: {
       value: cylinder
         ? new Vector3(CAP_DIAMETER / 2, CAP_HEIGHT, 0)
-        : new Vector3(FLAT_SIZE / 2, FLAT_THICKNESS / 2, FLAT_SIZE / 2),
+        : new Vector3(FLAT_SIZE / 2, FLAT_THICKNESS / 2, FLAT_RADIUS),
     },
   };
   material.userData.uniforms = uniforms;
