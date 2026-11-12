@@ -28,12 +28,19 @@ const RIM_START = 0.0146;
 // the larger of the two is within the rim's width the surface is the rim
 // color, with an edge a pixel soft. So the band keeps its width round the
 // corners, as a 2D border does, and runs along the top and bottom edges.
+//
+// A box-shaped piece is two-toned: its broad faces (its own top and bottom)
+// are `color` and `rim`, its four edge faces `edge` and `edgeRim`, blended
+// by the surface's normal in the piece's own frame across the rounding
+// between them, where the rim band (when its width is above 0) also lies.
 const RIM_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vRimPos = position;
+  vRimNormal = normal;
 `;
 const RIM_FRAGMENT = /* glsl */ `
   #include <color_fragment>
+  vec3 rimColor = uRimColor;
   #ifdef RIM_CYLINDER
     // uRimSize: radius, height
     float rimSide = uRimSize.x - length(vRimPos.xz);
@@ -44,18 +51,35 @@ const RIM_FRAGMENT = /* glsl */ `
     float rimSide = uRimSize.z
       - length(max(rimQ, 0.0)) - min(max(rimQ.x, rimQ.y), 0.0);
     float rimEnds = uRimSize.y - abs(vRimPos.y);
+    // 1 on the broad faces, 0 on the edge faces, half-way at 45°
+    float rimFace = smoothstep(
+      ${Math.cos((3 * Math.PI) / 8).toFixed(4)},
+      ${Math.cos(Math.PI / 8).toFixed(4)},
+      abs(normalize(vRimNormal).y)
+    );
+    diffuseColor.rgb = mix(uEdgeColor, diffuseColor.rgb, rimFace);
+    rimColor = mix(uEdgeRim, uRimColor, rimFace);
   #endif
   float rimD2 = max(rimSide, rimEnds);
   float rimEdge = ${RIM_START} + uRimWidth;
   float rimSoft = fwidth(rimD2);
   float rimAmount = 1.0 - smoothstep(rimEdge - rimSoft, rimEdge, rimD2);
-  diffuseColor.rgb = mix(diffuseColor.rgb, uRimColor, rimAmount);
+  diffuseColor.rgb = mix(diffuseColor.rgb, rimColor, rimAmount);
 `;
 
 // A piece's material. `shape` is "box" (flats and walls, centered on their
-// middle) or "cylinder" (capstones, base at the origin). Change its colors
-// afterwards with setPieceColors, which needs no recompiling.
-export function pieceMaterial({ color, rim, rimWidth, shape }) {
+// middle) or "cylinder" (capstones, base at the origin). `edge` and `edgeRim`
+// color a box's edge faces, and default to `color` and `rim`; a cylinder is
+// one color. Change its colors afterwards with setPieceColors, which needs no
+// recompiling.
+export function pieceMaterial({
+  color,
+  rim,
+  rimWidth,
+  shape,
+  edge = color,
+  edgeRim = rim,
+}) {
   const material = new MeshPhysicalMaterial({ roughness: 0.5, metalness: 0 });
   // A faint specular, so that the lamps' highlight and the environment's
   // reflection, which are white whatever the piece, don't lift a dark color
@@ -64,6 +88,8 @@ export function pieceMaterial({ color, rim, rimWidth, shape }) {
   const cylinder = shape === "cylinder";
   const uniforms = {
     uRimColor: { value: new Color() },
+    uEdgeColor: { value: new Color() },
+    uEdgeRim: { value: new Color() },
     uRimWidth: { value: 0 },
     uRimSize: {
       value: cylinder
@@ -78,27 +104,38 @@ export function pieceMaterial({ color, rim, rimWidth, shape }) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vRimPos;")
+      .replace(
+        "#include <common>",
+        "#include <common>\nvarying vec3 vRimPos;\nvarying vec3 vRimNormal;"
+      )
       .replace("#include <begin_vertex>", RIM_VERTEX);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         `#include <common>
         varying vec3 vRimPos;
+        varying vec3 vRimNormal;
         uniform vec3 uRimColor;
+        uniform vec3 uEdgeColor;
+        uniform vec3 uEdgeRim;
         uniform float uRimWidth;
         uniform vec3 uRimSize;`
       )
       .replace("#include <color_fragment>", RIM_FRAGMENT);
   };
-  setPieceColors(material, { color, rim, rimWidth });
+  setPieceColors(material, { color, rim, rimWidth, edge, edgeRim });
   return material;
 }
 
-export function setPieceColors(material, { color, rim, rimWidth }) {
+export function setPieceColors(
+  material,
+  { color, rim, rimWidth, edge = color, edgeRim = rim }
+) {
   const { uniforms } = material.userData;
   material.color.set(color);
   uniforms.uRimColor.value.set(rim);
+  uniforms.uEdgeColor.value.set(edge);
+  uniforms.uEdgeRim.value.set(edgeRim);
   uniforms.uRimWidth.value = rimWidth;
 }
 

@@ -31,6 +31,13 @@ import { pieceMaterial, setPieceColors, surfaceMaterial } from "./materials";
 const TABLE_SIZE = 400;
 const KINDS = ["flat", "wall", "cap"];
 const PLACEHOLDER = "#808080";
+// A flat and a wall are the same piece, lying or standing: with this on, both
+// have the player's flat color on their broad faces and the wall color on
+// their edges (so from above a flat shows the flat color and a wall its edge
+// in the wall color, as the 2D board draws them). Off, a flat is the flat
+// color all over and a wall the wall color all over. Capstones are the wall
+// color either way.
+const TWO_TONE = true;
 
 export function createScene(
   canvas,
@@ -287,10 +294,21 @@ export function createScene(
       [1, 2].forEach((color) => {
         const colors = theme.pieces[color];
         KINDS.forEach((kind) => {
-          const special = kind !== "flat";
+          const flats = { color: colors.flat, rim: colors.flatRim };
+          const walls = { color: colors.special, rim: colors.specialRim };
+          const [faces, edges] =
+            kind === "cap"
+              ? [walls, walls]
+              : TWO_TONE
+              ? [flats, walls]
+              : kind === "wall"
+              ? [walls, walls]
+              : [flats, flats];
           setPieceColors(materials[color + kind], {
-            color: special ? colors.special : colors.flat,
-            rim: special ? colors.specialRim : colors.flatRim,
+            color: faces.color,
+            rim: faces.rim,
+            edge: edges.color,
+            edgeRim: edges.rim,
             rimWidth: theme.rimWidth,
           });
         });
