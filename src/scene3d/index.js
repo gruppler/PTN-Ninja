@@ -1,0 +1,4 @@
+// The 3D board's lazy chunk. This module must only ever be imported through
+// `$scene3d` (see boot/globalComponents.js), so that three.js is fetched only
+// when the 3D view is used.
+export { REVISION as THREE_REVISION } from "three";

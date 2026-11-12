@@ -26,6 +26,13 @@ module.exports = function (ctx) {
 
     extras: ["roboto-font", "mdi-v5"],
 
+    // Quasar puts everything from node_modules in the vendor script, which the
+    // page loads first. three.js is only for the 3D board, so it's kept out
+    // and travels with the scene's own chunk.
+    vendor: {
+      remove: ["[\\\\/]node_modules[\\\\/]three[\\\\/]"],
+    },
+
     framework: {
       importStrategy: "auto",
       autoImportComponentCase: "kebab",
@@ -64,6 +71,31 @@ module.exports = function (ctx) {
           process: require.resolve("process/browser"),
         };
 
+        // three.js is for the 3D board alone: fail the build if it ends up in
+        // a script the page loads at the start
+        cfg.plugins.push({
+          apply(compiler) {
+            compiler.hooks.emit.tap("ThreeStaysLazy", (compilation) => {
+              const isThree = (module) =>
+                /[\\/]node_modules[\\/]three[\\/]/.test(
+                  module.resource || ""
+                ) || (module.modules || []).some(isThree);
+              compilation.chunks.forEach((chunk) => {
+                if (
+                  chunk.canBeInitial() &&
+                  Array.from(chunk.modulesIterable).some(isThree)
+                ) {
+                  compilation.errors.push(
+                    new Error(
+                      `three.js is in "${chunk.name}", which the page loads at the start. It must stay in the 3D scene's own chunk.`
+                    )
+                  );
+                }
+              });
+            });
+          },
+        });
+
         cfg.module.rules.push(
           {
             enforce: "pre",
@@ -77,6 +109,22 @@ module.exports = function (ctx) {
           {
             test: /\.js$/,
             loader: require.resolve("@open-wc/webpack-import-meta-loader"),
+          },
+          // three.js uses class syntax that webpack 4 can't parse
+          {
+            test: /\.js$/,
+            include: /[\\/]node_modules[\\/]three[\\/]/,
+            loader: "babel-loader",
+            options: {
+              babelrc: false,
+              configFile: false,
+              compact: false,
+              plugins: [
+                "@babel/plugin-transform-class-static-block",
+                "@babel/plugin-transform-private-methods",
+                "@babel/plugin-transform-class-properties",
+              ],
+            },
           }
         );
       },

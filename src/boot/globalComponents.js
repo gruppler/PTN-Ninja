@@ -30,4 +30,6 @@ export default ({ Vue }) => {
 
   Vue.prototype.$settingsRegistry = settingsRegistry;
   Vue.prototype.$sound = sound;
+  Vue.prototype.$scene3d = () =>
+    import(/* webpackChunkName: "scene3d" */ "../scene3d");
 };
