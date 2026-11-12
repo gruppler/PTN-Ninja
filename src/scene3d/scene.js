@@ -1,0 +1,447 @@
+// three.js: the scene, which owns the renderer, the scene graph and when a
+// frame is drawn. There is no frame loop: a frame is drawn only when a setter
+// or `invalidate` asks for one, or by `render`. The shadow maps are redrawn
+// only when a piece, the layout or the theme changes.
+import {
+  Color,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  NoToneMapping,
+  OrthographicCamera,
+  PMREMGenerator,
+  PerspectiveCamera,
+  Quaternion,
+  Scene,
+  Vector3,
+  VSMShadowMap,
+  WebGLRenderer,
+} from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { FLAT_SIZE, FLAT_THICKNESS, FRAME_DEPTH, LIP } from "./dimensions";
+import {
+  capGeometry,
+  flatGeometry,
+  flatPlane,
+  frameGeometry,
+} from "./geometry";
+import { createLights, disposeLights } from "./lights";
+import { pieceMaterial, setPieceColors, surfaceMaterial } from "./materials";
+
+const TABLE_SIZE = 400;
+const KINDS = ["flat", "wall", "cap"];
+const PLACEHOLDER = "#808080";
+
+export function createScene(
+  canvas,
+  {
+    pixelRatio = Math.min(window.devicePixelRatio, 1.5),
+    shadowSize = 1024,
+    rig = "soft",
+    onContextLost,
+    onContextRestored,
+  } = {}
+) {
+  const context = canvas.getContext("webgl2", {
+    antialias: true,
+    alpha: false,
+    powerPreference: "high-performance",
+  });
+  if (!context) {
+    return null;
+  }
+
+  const renderer = new WebGLRenderer({
+    canvas,
+    context,
+    antialias: true,
+    alpha: false,
+    powerPreference: "high-performance",
+  });
+  renderer.setPixelRatio(pixelRatio);
+  renderer.toneMapping = NoToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = VSMShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+
+  const scene = new Scene();
+  scene.environmentIntensity = 0.3;
+  let environment = null;
+  const makeEnvironment = () => {
+    if (environment) {
+      environment.dispose();
+    }
+    const generator = new PMREMGenerator(renderer);
+    const room = new RoomEnvironment();
+    environment = generator.fromScene(room, 0.04);
+    scene.environment = environment.texture;
+    room.dispose();
+    generator.dispose();
+  };
+  makeEnvironment();
+
+  const perspectiveCamera = new PerspectiveCamera(30, 1, 0.5, 200);
+  const orthographicCamera = new OrthographicCamera(-1, 1, 1, -1, 1, 400);
+  let camera = perspectiveCamera;
+
+  // Surfaces
+  const tableMaterial = surfaceMaterial(PLACEHOLDER, 0.9);
+  const frameMaterial = surfaceMaterial(PLACEHOLDER, 0.6);
+  const panelMaterial = surfaceMaterial(PLACEHOLDER, 0.8);
+  // The squares take their colors from instance colors
+  const boardMaterial = surfaceMaterial("#ffffff", 0.8);
+
+  const table = new Mesh(flatPlane(TABLE_SIZE, TABLE_SIZE), tableMaterial);
+  table.position.y = LIP - FRAME_DEPTH;
+  table.receiveShadow = true;
+  scene.add(table);
+
+  let frame = null;
+  let panel = null;
+  let lights = null;
+  let board = null;
+  let squareList = [];
+  let squareColors = [PLACEHOLDER, PLACEHOLDER];
+
+  // Pieces: one instanced mesh per player and kind
+  const flat = flatGeometry();
+  const cap = capGeometry();
+  const materials = {};
+  const meshes = {};
+  [1, 2].forEach((color) => {
+    KINDS.forEach((kind) => {
+      materials[color + kind] = pieceMaterial({
+        color: PLACEHOLDER,
+        rim: PLACEHOLDER,
+        rimWidth: 0,
+        shape: kind === "cap" ? "cylinder" : "box",
+      });
+    });
+  });
+
+  // Frames
+  let pending = null;
+  let paused = false;
+  let lost = false;
+  let disposed = false;
+  let shadowsDirty = true;
+  const counts = { frames: 0, shadowFrames: 0, calls: 0, triangles: 0 };
+
+  const draw = () => {
+    if (lost || disposed) {
+      return;
+    }
+    if (shadowsDirty) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowsDirty = false;
+      counts.shadowFrames++;
+    }
+    renderer.render(scene, camera);
+    counts.frames++;
+    counts.calls = renderer.info.render.calls;
+    counts.triangles = renderer.info.render.triangles;
+  };
+
+  const cancel = () => {
+    if (pending !== null) {
+      cancelAnimationFrame(pending);
+      pending = null;
+    }
+  };
+
+  const invalidate = () => {
+    if (paused || disposed || pending !== null) {
+      return;
+    }
+    pending = requestAnimationFrame(() => {
+      pending = null;
+      draw();
+    });
+  };
+
+  const render = () => {
+    cancel();
+    draw();
+  };
+
+  // Context loss
+  const contextLost = (event) => {
+    event.preventDefault();
+    lost = true;
+    cancel();
+    if (onContextLost) {
+      onContextLost();
+    }
+  };
+  const contextRestored = () => {
+    lost = false;
+    makeEnvironment();
+    shadowsDirty = true;
+    if (onContextRestored) {
+      onContextRestored();
+    }
+    invalidate();
+  };
+  canvas.addEventListener("webglcontextlost", contextLost);
+  canvas.addEventListener("webglcontextrestored", contextRestored);
+
+  const removeMesh = (mesh) => {
+    if (mesh) {
+      scene.remove(mesh);
+      mesh.geometry.dispose();
+    }
+    return null;
+  };
+
+  const colorSquares = () => {
+    if (!board) {
+      return;
+    }
+    const color = new Color();
+    squareList.forEach((square, i) => {
+      board.setColorAt(i, color.set(squareColors[square.dark ? 1 : 0]));
+    });
+    if (board.instanceColor) {
+      board.instanceColor.needsUpdate = true;
+    }
+  };
+
+  const matrix = new Matrix4();
+  const position = new Vector3();
+  const quaternion = new Quaternion();
+  const turn = new Quaternion();
+  const one = new Vector3(1, 1, 1);
+  const Y = new Vector3(0, 1, 0);
+  const Z = new Vector3(0, 0, 1);
+  const onEdge = new Quaternion().setFromAxisAngle(Z, Math.PI / 2);
+
+  const pieceMatrix = ({ kind, x, y, z, yaw }) => {
+    quaternion.setFromAxisAngle(Y, yaw || 0);
+    if (kind === "flat") {
+      position.set(x, y + FLAT_THICKNESS / 2, z);
+    } else if (kind === "wall") {
+      position.set(x, y + FLAT_SIZE / 2, z);
+      quaternion.multiply(turn.copy(onEdge));
+    } else {
+      position.set(x, y, z);
+    }
+    return matrix.compose(position, quaternion, one);
+  };
+
+  return {
+    setSize(width, height) {
+      renderer.setSize(width, height, false);
+      invalidate();
+    },
+
+    setLayout(layout) {
+      if (!layout) {
+        return;
+      }
+      frame = removeMesh(frame);
+      frame = new Mesh(frameGeometry(layout), frameMaterial);
+      frame.castShadow = true;
+      frame.receiveShadow = true;
+      scene.add(frame);
+
+      panel = removeMesh(panel);
+      if (layout.panel) {
+        const { x0, z0, x1, z1 } = layout.panel;
+        panel = new Mesh(flatPlane(x1 - x0, z1 - z0), panelMaterial);
+        panel.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+        panel.receiveShadow = true;
+        scene.add(panel);
+      }
+
+      table.position.x = layout.center.x;
+      table.position.z = layout.center.z;
+
+      if (lights) {
+        scene.remove(lights);
+        disposeLights(lights);
+      }
+      lights = createLights(layout, { rig, shadowSize });
+      scene.add(lights);
+
+      shadowsDirty = true;
+      invalidate();
+    },
+
+    setTheme(theme) {
+      renderer.setClearColor(theme.table);
+      tableMaterial.color.set(theme.table);
+      frameMaterial.color.set(theme.frame);
+      panelMaterial.color.set(theme.panel);
+      [1, 2].forEach((color) => {
+        const colors = theme.pieces[color];
+        KINDS.forEach((kind) => {
+          const special = kind !== "flat";
+          setPieceColors(materials[color + kind], {
+            color: special ? colors.special : colors.flat,
+            rim: special ? colors.specialRim : colors.flatRim,
+            rimWidth: theme.rimWidth,
+          });
+        });
+      });
+      squareColors = theme.squares;
+      colorSquares();
+      shadowsDirty = true;
+      invalidate();
+    },
+
+    setSquares(squares) {
+      if (!board || board.instanceMatrix.count !== squares.length) {
+        if (board) {
+          scene.remove(board);
+          board.dispose();
+          board.geometry.dispose();
+        }
+        board = new InstancedMesh(
+          flatPlane(1, 1),
+          boardMaterial,
+          squares.length
+        );
+        board.frustumCulled = false;
+        board.receiveShadow = true;
+        scene.add(board);
+      }
+      squareList = squares;
+      squares.forEach((square, i) => {
+        position.set(square.x, 0, square.z);
+        board.setMatrixAt(i, matrix.makeTranslation(position));
+      });
+      board.instanceMatrix.needsUpdate = true;
+      colorSquares();
+      invalidate();
+    },
+
+    setPieces(pieces, pieceCounts) {
+      const groups = {};
+      pieces.forEach((piece) => {
+        const key = piece.color + piece.kind;
+        (groups[key] = groups[key] || []).push(piece);
+      });
+      Object.keys(materials).forEach((key) => {
+        const color = Number(key[0]);
+        const kind = key.slice(1);
+        const list = groups[key] || [];
+        const counts = (pieceCounts && pieceCounts[color]) || {};
+        const capacity = Math.max(
+          (kind === "cap" ? counts.cap : counts.flat) || 0,
+          list.length
+        );
+        let mesh = meshes[key];
+        if (!mesh || mesh.userData.capacity !== capacity) {
+          if (mesh) {
+            scene.remove(mesh);
+            mesh.dispose();
+          }
+          mesh = new InstancedMesh(
+            kind === "cap" ? cap : flat,
+            materials[key],
+            capacity
+          );
+          mesh.userData.capacity = capacity;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          mesh.frustumCulled = false;
+          meshes[key] = mesh;
+          scene.add(mesh);
+        }
+        list.forEach((piece, i) => mesh.setMatrixAt(i, pieceMatrix(piece)));
+        mesh.count = list.length;
+        mesh.visible = list.length > 0;
+        mesh.instanceMatrix.needsUpdate = true;
+      });
+      shadowsDirty = true;
+      invalidate();
+    },
+
+    setCamera(view) {
+      if (view.orthographic) {
+        const h = view.halfHeight;
+        const w = h * view.aspect;
+        Object.assign(orthographicCamera, {
+          left: -w,
+          right: w,
+          top: h,
+          bottom: -h,
+        });
+        camera = orthographicCamera;
+      } else {
+        perspectiveCamera.fov = view.fov;
+        perspectiveCamera.aspect = view.aspect;
+        camera = perspectiveCamera;
+      }
+      camera.near = view.near;
+      camera.far = view.far;
+      camera.position.fromArray(view.position);
+      camera.quaternion.fromArray(view.quaternion);
+      camera.updateProjectionMatrix();
+      invalidate();
+    },
+
+    setPaused(value) {
+      paused = Boolean(value);
+      if (paused) {
+        cancel();
+      } else {
+        invalidate();
+      }
+    },
+
+    invalidate,
+    render,
+
+    stats() {
+      return { ...counts };
+    },
+
+    readPixel(x, y) {
+      render();
+      const gl = renderer.getContext();
+      const ratio = renderer.getPixelRatio();
+      const pixel = new Uint8Array(4);
+      renderer.setRenderTarget(null);
+      gl.readPixels(
+        Math.floor(x * ratio),
+        gl.drawingBufferHeight - 1 - Math.floor(y * ratio),
+        1,
+        1,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        pixel
+      );
+      return [pixel[0], pixel[1], pixel[2]];
+    },
+
+    dispose() {
+      cancel();
+      disposed = true;
+      canvas.removeEventListener("webglcontextlost", contextLost);
+      canvas.removeEventListener("webglcontextrestored", contextRestored);
+      Object.values(meshes).forEach((mesh) => mesh.dispose());
+      if (board) {
+        board.dispose();
+        board.geometry.dispose();
+      }
+      [frame, panel, table].forEach((mesh) => mesh && mesh.geometry.dispose());
+      if (lights) {
+        disposeLights(lights);
+      }
+      flat.dispose();
+      cap.dispose();
+      [
+        ...Object.values(materials),
+        tableMaterial,
+        frameMaterial,
+        panelMaterial,
+        boardMaterial,
+      ].forEach((material) => material.dispose());
+      if (environment) {
+        environment.dispose();
+      }
+      renderer.dispose();
+    },
+  };
+}
