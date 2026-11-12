@@ -16,6 +16,7 @@ const defaultState = {
   axisLabels: true,
   axisLabelsSmall: true,
   board3D: false,
+  board25D: false,
   boardEvalBar: true,
   boardMenuSections: {
     onBoard: true,

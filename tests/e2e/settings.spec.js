@@ -857,7 +857,8 @@ test.describe("board menu", () => {
     const orthoToggle = ortho.locator('[role="switch"]').first();
     await expect(ortho).toBeVisible();
     await expect(orthoToggle).toHaveAttribute("aria-disabled", "true");
-    await toggle(page, "ui:board3D").click();
+    await page.locator('.q-menu [data-setting="ui:board3D"] .q-select').click();
+    await page.locator(".q-menu .q-item", { hasText: /^2\.5D$/ }).click();
     await expect(orthoToggle).not.toHaveAttribute("aria-disabled", "true");
   });
 

@@ -33,6 +33,11 @@
 
 import { HOTKEYS } from "../keymap";
 import {
+  BOARD_VIEW_OPTIONS,
+  boardViewFlags,
+  getBoardView,
+} from "../utils/boardView";
+import {
   MOVE_HIGHLIGHT_OPTIONS,
   getMoveHighlight,
   moveHighlightFlags,
@@ -257,10 +262,18 @@ export const SETTINGS = [
     sync: "layout",
   }),
   ui("board3D", {
-    label: "3D Board",
+    label: "Board View",
+    keywords: ["3D", "2.5D", "tilt", "perspective"],
+    control: "select",
+    options: BOARD_VIEW_OPTIONS,
     category: "board",
     section: "view",
     hotkey: "board3D",
+    get: (rootState) => getBoardView(rootState.ui),
+    set: (dispatch, value) =>
+      Object.entries(boardViewFlags(value)).forEach((flag) =>
+        dispatch("ui/SET_UI", flag)
+      ),
     sync: "board3D",
   }),
   ui("orthographic", {
@@ -268,6 +281,7 @@ export const SETTINGS = [
     category: "board",
     section: "view",
     dependsOn: "ui:board3D",
+    disabledWhen: (rootState) => !rootState.ui.board3D,
     sync: "board3D",
   }),
   ui("perspective", {
@@ -279,7 +293,8 @@ export const SETTINGS = [
     category: "board",
     section: "view",
     dependsOn: "ui:board3D",
-    disabledWhen: (rootState) => Boolean(rootState.ui.orthographic),
+    disabledWhen: (rootState) =>
+      !rootState.ui.board3D || Boolean(rootState.ui.orthographic),
     sync: "board3D",
   }),
 
@@ -603,6 +618,7 @@ export const SETTINGS = [
  */
 export const UNLISTED = {
   "ui:analysisSections": "layout",
+  "ui:board25D": "board3D",
   "ui:boardMenuSections": "never",
   "ui:boardRotation": "board3D",
   "ui:boardSize": "never",

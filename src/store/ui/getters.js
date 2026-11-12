@@ -5,6 +5,7 @@ import { THEMES, themeForExport } from "../../themes";
 import { notifyError } from "../../utilities";
 import { i18n } from "../../boot/i18n";
 import { GIF_URL, PNG_URL, SHORTENER_SERVICE } from "../../constants";
+import { getBoardView } from "../../utils/boardView";
 import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
 
 THEMES.forEach((theme) => {
@@ -263,3 +264,5 @@ export const urlUnshort = () => async (id) => {
     return null;
   }
 };
+
+export const boardView = (state) => getBoardView(state);

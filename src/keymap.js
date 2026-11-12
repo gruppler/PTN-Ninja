@@ -214,7 +214,7 @@ export const HOTKEY_NAMES = {
     showToolbarAnalysis: "Suggestion Bar",
     showAllBranches: "Show All Branches",
     axisLabels: "Axis Labels",
-    board3D: "3D Board",
+    board3D: "Tilt Board",
     showRoads: "Road Connections",
     stackCounts: "Stack Counts",
     showMove: "Current Move",

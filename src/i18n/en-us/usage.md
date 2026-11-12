@@ -185,13 +185,13 @@ If you want to preserve a transformation, you can apply it to the game notation.
 
 :::
 
-## 3D Mode
+## Board Views
 
-While 2D mode gives a more analytical view of the board, 3D mode offers some semblance of how the game might look on a physical board.
+While the 2D view gives a more analytical view of the board, the 2.5D view tilts it to offer some semblance of how the game might look on a physical board.
 
 :::
 
-- Toggle 3D/2D mode using the **Board Preferences** button in the corner of the board area, or using the hotkey <kbd>D</kbd>.
+- Choose the view under **Board Preferences**, in the corner of the board area, or switch between 2D and the tilted view you used last with the hotkey <kbd>D</kbd>.
 - Rotate the board by dragging in the space around it.
 - Reset the board rotation by **right-clicking** in the space around the board.
 
