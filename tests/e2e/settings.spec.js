@@ -845,7 +845,7 @@ test.describe("board menu", () => {
     ).toBeVisible();
   });
 
-  test("3D camera rows are disabled without 3D", async ({ page }) => {
+  test("tilt camera rows are disabled in 2D", async ({ page }) => {
     await setUI(page, {
       boardMenuSections: { ...DEFAULT_SECTIONS, view: true },
     });
@@ -860,6 +860,7 @@ test.describe("board menu", () => {
     await page.locator('.q-menu [data-setting="ui:board3D"] .q-select').click();
     await page.locator(".q-menu .q-item", { hasText: /^2\.5D$/ }).click();
     await expect(orthoToggle).not.toHaveAttribute("aria-disabled", "true");
+    await setUI(page, { board3D: false, board25D: false });
   });
 
   test("All settings opens the Board category", async ({ page }) => {

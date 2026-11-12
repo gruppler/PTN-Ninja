@@ -49,7 +49,11 @@
         map-options
         emit-value
         filled
-      />
+      >
+        <template v-if="hotkey" #after>
+          <span class="setting-hotkey">{{ hotkey }}</span>
+        </template>
+      </q-select>
     </div>
 
     <!-- Slider -->

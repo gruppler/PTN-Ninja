@@ -263,7 +263,7 @@ export const SETTINGS = [
   }),
   ui("board3D", {
     label: "Board View",
-    keywords: ["3D", "2.5D", "tilt", "perspective"],
+    keywords: ["2D", "3D", "2.5D", "tilt", "perspective"],
     control: "select",
     options: BOARD_VIEW_OPTIONS,
     category: "board",

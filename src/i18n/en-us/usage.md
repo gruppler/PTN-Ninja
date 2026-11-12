@@ -90,7 +90,7 @@ A followed game is an ordinary game in every other respect; you can annotate it,
 
 # The Board
 
-PTN Ninja's board offers a 2D representation of the 3D game. To accommodate large stacks, any pieces beyond the carry limit are displayed in a small stack to the right of the movable stack. Only the top 10 of these pieces are displayed, should a stack grow into a tower. In 3D mode, all pieces beyond the carry limit are displayed as normal, but translucent.
+PTN Ninja's board offers a 2D representation of the 3D game. To accommodate large stacks, any pieces beyond the carry limit are displayed in a small stack to the right of the movable stack. Only the top 10 of these pieces are displayed, should a stack grow into a tower. In the 2.5D view, all pieces beyond the carry limit are displayed as normal, but translucent.
 
 ## Place a Stone
 

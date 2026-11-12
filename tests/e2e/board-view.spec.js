@@ -37,6 +37,12 @@ const choose = (page, value) =>
   }, value);
 
 test.describe("board view", () => {
+  test.afterEach(async ({ page }) => {
+    // The page is shared by the worker's tests
+    await setUI(page, "board3D", false);
+    await setUI(page, "board25D", false);
+  });
+
   test.beforeEach(async ({ page }) => {
     await openApp(page);
     await setUI(page, "board3D", false);
@@ -77,6 +83,15 @@ test.describe("board view", () => {
     expect(await page.locator(".board-space.board-3D").count()).toBe(1);
   });
 
+  test("the Board View row shows its hotkey", async ({ page }) => {
+    await page.evaluate(async () => {
+      await window.app.$router.push("/settings/board/view").catch(() => {});
+    });
+    const row = page.locator('.settings-dialog [data-setting="ui:board3D"]');
+    await expect(row).toBeVisible();
+    await expect(row.locator(".setting-hotkey")).toHaveText("D");
+  });
+
   test("tilt settings are disabled in 2D", async ({ page }) => {
     await choose(page, "2d");
     expect((await row(page, "ui:orthographic")).disabled).toBe(true);
@@ -107,6 +122,8 @@ test("D returns to the tilted view used last", async ({ page }) => {
   await expect.poll(() => view(page)).toBe("2d");
   await page.keyboard.press("d");
   await expect.poll(() => view(page)).toBe("3d");
+  await setUI(page, "board3D", false);
+  await setUI(page, "board25D", false);
 });
 
 test("an embed's URL chooses the view", async ({ page }) => {
