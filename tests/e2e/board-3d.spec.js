@@ -19,6 +19,10 @@ if (process.env.WEBGL_ARGS) {
   });
 }
 
+// Software rendering can take seconds to draw a frame, and tests here run in
+// parallel, so no test may count on finishing within the default 30 s
+test.describe.configure({ timeout: 180000 });
+
 const sceneRequests = (page) =>
   page.evaluate(
     () =>
@@ -304,9 +308,13 @@ test("dark board colours stay dark", async ({ page }) => {
     [0, 0, 0],
   ]);
   expect(Math.max(...aether.light)).toBeLessThanOrEqual(8);
+  expect(Math.max(...aether.dark)).toBeLessThanOrEqual(8);
   const classic = await squares("classic");
   expect(off(classic.light, classic.expected[0])).toBeLessThanOrEqual(6);
   expect(off(classic.dark, classic.expected[1])).toBeLessThanOrEqual(6);
+  // The two are only a few levels apart, so check they aren't swapped
+  const sum = (color) => color[0] + color[1] + color[2];
+  expect(sum(classic.light)).toBeGreaterThan(sum(classic.dark));
   await dropScene(page);
 });
 
@@ -488,8 +496,6 @@ test("a vertical layout shows the 2.5D board", async ({ page }) => {
 });
 
 test.describe("with WebGL", () => {
-  // Each step can wait 30 s for software rendering
-  test.describe.configure({ timeout: 180000 });
   test.beforeEach(async ({ page }) => {
     test.skip(!(await hasWebGL(page)), "no WebGL");
     await setUI(page, "showPTN", false);
