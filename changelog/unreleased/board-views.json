@@ -1,6 +1,10 @@
 {
-  "bump": "patch",
+  "bump": "minor",
   "changes": [
+    {
+      "type": "added",
+      "description": "A 3D board view, with solid pieces, light and shadow, in your theme's colors."
+    },
     {
       "type": "changed",
       "description": "The 3D board is now called 2.5D, and is chosen with a new Board View setting."
