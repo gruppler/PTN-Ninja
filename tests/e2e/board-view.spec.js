@@ -90,19 +90,41 @@ test.describe("board view", () => {
     const row = page.locator('.settings-dialog [data-setting="ui:board3D"]');
     await expect(row).toBeVisible();
     await expect(row.locator(".setting-hotkey")).toHaveText("D");
-    // It's sized and colored like the hints on toggle rows
+    // It's sized and colored like the hints on toggle rows, in a dark theme
+    // and a light one
     const style = (locator) =>
       locator.evaluate((el) => {
         const { fontSize, color } = getComputedStyle(el);
         return { fontSize, color };
       });
-    expect(await style(row.locator(".setting-hotkey"))).toEqual(
-      await style(
-        page
-          .locator('.settings-dialog [data-setting="ui:axisLabels"]')
-          .locator(".setting-hotkey")
-      )
-    );
+    try {
+      for (const id of ["classic", "fresh"]) {
+        await setUI(page, "themeID", id);
+        await expect
+          .poll(() => page.evaluate(() => window.app.$store.state.ui.themeID))
+          .toBe(id);
+        const hint = (setting) =>
+          page
+            .locator(`.settings-dialog [data-setting="${setting}"]`)
+            .locator(".setting-hotkey");
+        await expect
+          .poll(
+            async () =>
+              (await style(hint("ui:board3D"))).color ===
+                (
+                  await style(hint("ui:axisLabels"))
+                ).color &&
+              (await style(hint("ui:board3D"))).fontSize ===
+                (
+                  await style(hint("ui:axisLabels"))
+                ).fontSize,
+            { message: id }
+          )
+          .toBe(true);
+      }
+    } finally {
+      await setUI(page, "themeID", "classic");
+    }
   });
 
   test("tilt settings are disabled in 2D", async ({ page }) => {

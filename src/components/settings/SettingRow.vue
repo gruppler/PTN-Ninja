@@ -33,6 +33,7 @@
       v-else-if="entry.control === 'select'"
       :data-setting="entry.id"
       :style="indent"
+      :class="{ 'setting-select-hotkey-row': hotkey }"
     >
       <q-select
         :value="state.value"
@@ -49,11 +50,13 @@
         map-options
         emit-value
         filled
-      >
-        <template v-if="hotkey" #after>
-          <span class="setting-hotkey">{{ hotkey }}</span>
-        </template>
-      </q-select>
+      />
+      <!-- A q-item, so the hint takes the same size and color as a toggle row's -->
+      <q-item v-if="hotkey" class="setting-select-hotkey">
+        <q-item-section class="setting-hotkey" side>
+          {{ hotkey }}
+        </q-item-section>
+      </q-item>
     </div>
 
     <!-- Slider -->
@@ -276,14 +279,20 @@ export default {
   white-space: nowrap;
 }
 
-// In a select's after slot the hint would take the field's size and color.
-// Give it the size and color it has in a toggle row's item (14px, like
-// .q-item, and white or black like .q-item--dark or not).
-.setting-row .q-field__after .setting-hotkey {
-  font-size: calc(14px * 0.8);
-  color: rgba(0, 0, 0, 0.87);
-}
-.setting-row .q-field--dark .q-field__after .setting-hotkey {
-  color: #fff;
+// A select's hint sits to the right of the field
+.setting-row .setting-select-hotkey-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  .q-select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .setting-select-hotkey {
+    min-height: 0;
+    padding: 0;
+  }
 }
 </style>
