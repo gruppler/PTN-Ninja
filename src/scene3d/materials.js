@@ -41,7 +41,9 @@ const RIM_START = 0.0146;
 const RIM_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vRimPos = position;
-  vRimNormal = normal;
+  #ifndef RIM_CYLINDER
+    vRimNormal = normal;
+  #endif
 `;
 const RIM_FRAGMENT = /* glsl */ `
   #include <color_fragment>
@@ -111,7 +113,11 @@ export function pieceMaterial({
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nvarying vec3 vRimPos;\nvarying vec3 vRimNormal;"
+        `#include <common>
+        varying vec3 vRimPos;
+        #ifndef RIM_CYLINDER
+          varying vec3 vRimNormal;
+        #endif`
       )
       .replace("#include <begin_vertex>", RIM_VERTEX);
     shader.fragmentShader = shader.fragmentShader
@@ -119,7 +125,9 @@ export function pieceMaterial({
         "#include <common>",
         `#include <common>
         varying vec3 vRimPos;
-        varying vec3 vRimNormal;
+        #ifndef RIM_CYLINDER
+          varying vec3 vRimNormal;
+        #endif
         uniform vec3 uRimColor;
         uniform vec3 uEdgeColor;
         uniform vec3 uEdgeRim;

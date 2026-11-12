@@ -2,9 +2,10 @@
 // moves, so a tilt (which only moves the camera) never changes a shadow.
 import { Group, HemisphereLight, SpotLight } from "three";
 
-// The lamps' brightness. Set by measurement, with no tone mapping and the
-// pieces' specular at PIECE_SPECULAR (materials.js), on a 6x6 board in the
-// Soft rig: the tops of a classic white flat (#cfd8dc) on d3 and black flat
+// The lamps' brightness. Set by measurement, with no tone mapping, the
+// pieces' specular at PIECE_SPECULAR and the board's and frame's at
+// SURFACE_SPECULAR 0.10 (both in materials.js), on a 6x6 board in the Soft
+// rig: the tops of a classic white flat (#cfd8dc) on d3 and black flat
 // (#546e7a) on f6 read (207, 216, 220) and (85, 109, 120) from straight
 // above, and (207, 216, 220) and (83, 108, 119) tilted to [0, 0.65].
 export const LIGHT_SCALE = 0.39;

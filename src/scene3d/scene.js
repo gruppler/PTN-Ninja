@@ -521,8 +521,9 @@ export function createScene(
       };
     },
 
+    // [r, g, b] at CSS px (x, y), drawn afresh; null while the context is lost
     readPixel(x, y) {
-      if (disposed) {
+      if (disposed || lost) {
         return null;
       }
       render();

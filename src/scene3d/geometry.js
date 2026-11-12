@@ -65,7 +65,8 @@ export function flatPlane(width, depth) {
 // facing up. Its corners are circular arcs, as CSS's border-radius draws them,
 // so a radius of half the side is a circle and a radius of 0 a plain square.
 export function insetGeometry({ inset, radius }) {
-  const h = 0.5 - inset;
+  // Half a square or more would turn the shape inside out: keep a sliver
+  const h = Math.max(0.5 - inset, 0.001);
   const r = Math.min(Math.max(radius, 0), h);
   const shape = new Shape();
   if (r > 0) {

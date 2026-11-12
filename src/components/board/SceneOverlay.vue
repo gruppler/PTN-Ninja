@@ -34,8 +34,7 @@
 // they're in the board. It lies on the board's surface, inside .board, so it
 // takes the transform the scene's camera follows.
 import { isDark } from "../../themes";
-import { FLAT_THICKNESS, PIECE_HEIGHT } from "../../scene3d/dimensions";
-import { axisLabels, squares } from "../../scene3d/layout";
+import { axisLabels, pieceKind, pieceTop, squares } from "../../scene3d/layout";
 import { sceneTheme } from "../../scene3d/theme";
 
 const LIGHT = "var(--q-color-textLight)";
@@ -96,12 +95,8 @@ export default {
         if (showCounts && pieces.length > 1) {
           const piece = board.pieces[pieces[pieces.length - 1]];
           if (centered) {
-            const kind = piece.isCapstone
-              ? "cap"
-              : piece.isStanding
-              ? "wall"
-              : "flat";
-            const top = piece.z * FLAT_THICKNESS + PIECE_HEIGHT[kind];
+            const kind = pieceKind(piece);
+            const top = pieceTop(piece);
             const dark =
               theme[
                 `player${piece.color}${

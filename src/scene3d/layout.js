@@ -10,6 +10,7 @@ import {
   FLAT_THICKNESS,
   FRAME_GAP_PX,
   FRAME_MARGIN,
+  PIECE_HEIGHT,
   WALL_YAW,
 } from "./dimensions";
 
@@ -199,6 +200,17 @@ function stackIndex(piece, color, config) {
   return piece.index;
 }
 
+// A piece's kind: "flat", "wall" or "cap"
+export const pieceKind = (piece) =>
+  piece.isCapstone ? "cap" : piece.isStanding ? "wall" : "flat";
+
+// How high the base of a piece on the board sits, in squares
+const pieceBase = (piece) => piece.z * FLAT_THICKNESS;
+
+// How high the top face of a piece on the board sits, in squares
+export const pieceTop = (piece) =>
+  pieceBase(piece) + PIECE_HEIGHT[pieceKind(piece)];
+
 // Every piece's base, in squares: { id, color, kind, x, y, z, yaw }
 export function pieceTransforms({ pieces, config, transform, showUnplayed }) {
   const size = config.size;
@@ -214,7 +226,7 @@ export function pieceTransforms({ pieces, config, transform, showUnplayed }) {
         size,
         transform
       ));
-      y = piece.z * FLAT_THICKNESS;
+      y = pieceBase(piece);
     } else if (!showUnplayed) {
       return;
     } else {
@@ -234,7 +246,7 @@ export function pieceTransforms({ pieces, config, transform, showUnplayed }) {
         y = (slot % size) * FLAT_THICKNESS;
       }
     }
-    const kind = piece.isCapstone ? "cap" : piece.isStanding ? "wall" : "flat";
+    const kind = pieceKind(piece);
     list.push({
       id,
       color: piece.color,

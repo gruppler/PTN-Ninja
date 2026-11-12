@@ -569,20 +569,32 @@ test.describe("with WebGL", () => {
         .poll(worst, { timeout: 30000, message: String(rotation) })
         .toBeLessThan(0.5);
     }
-    // After a resize, too
+    const board = () =>
+      page.locator(".board").evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        return [b.left, b.top, b.width];
+      });
+    // After a resize, too: the drawer slides open, and the board moves until
+    // it has come to rest
+    const before = await board();
     await setUI(page, "showPTN", true);
-    await page.waitForTimeout(800);
-    await expect.poll(worst, { timeout: 30000 }).toBeLessThan(0.5);
+    let last = null;
+    await expect
+      .poll(
+        async () => {
+          const now = await board();
+          const moved = now.some((v, i) => v !== before[i]);
+          const still = last && now.every((v, i) => v === last[i]);
+          last = now;
+          return moved && still && (await worst()) < 0.5;
+        },
+        { timeout: 30000, intervals: [500] }
+      )
+      .toBe(true);
     // At no tilt the board is where the 2D board is
-    const scene = await page.locator(".board").evaluate((el) => {
-      const b = el.getBoundingClientRect();
-      return [b.left, b.top, b.width];
-    });
+    const scene = await board();
     await choose(page, "2d");
-    const flat = await page.locator(".board").evaluate((el) => {
-      const b = el.getBoundingClientRect();
-      return [b.left, b.top, b.width];
-    });
+    const flat = await board();
     flat.forEach((v, i) => expect(Math.abs(v - scene[i])).toBeLessThan(0.5));
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
   });
@@ -610,9 +622,11 @@ test.describe("with WebGL", () => {
     // Another game, another size: the scene has that board, and nothing throws
     await loadPTN(page, '[Size "8"]\n\n1. a1 h8 2. Cd4');
     await expect
-      .poll(() => page.evaluate(() => window.__vm.Board.sceneLayout.size))
+      .poll(() => page.evaluate(() => window.__vm.Board.sceneLayout.size), {
+        timeout: 30000,
+      })
       .toBe(8);
-    await expect(showing(page)).toHaveCount(1);
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
   });
 
   test("a board at rest draws nothing, and a tilt leaves the shadows alone", async ({
@@ -799,39 +813,62 @@ test.describe("with WebGL", () => {
   });
 
   test("in-board labels keep clear of the board style", async ({ page }) => {
+    // b2 ends two high, for a count in its corner
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b2 c2 3. b1 c2<');
     const original = await page.evaluate(() =>
       JSON.parse(JSON.stringify(window.app.$store.state.ui.theme))
     );
-    // How far in from its corner the bottom-row label of b1 sits, in its own ems
-    const shift = () =>
-      page
-        .locator('.scene-overlay [data-coord="b1"] .axis-col')
-        .evaluate((el) => {
-          const style = getComputedStyle(el);
-          return [
-            parseFloat(style.right) / parseFloat(style.fontSize),
-            parseFloat(style.bottom) / parseFloat(style.fontSize),
-          ];
-        });
-    try {
-      for (const [boardStyle, expected] of [
-        ["blank", 0],
-        ["diamonds1", 0],
-        ["diamonds2", 0.5],
-        ["diamonds3", 0],
-        ["grid1", 0],
-        ["grid2", 0.25],
-        ["grid3", 0.5],
-      ]) {
-        const theme = await styled(page, boardStyle);
-        await page.evaluate(
-          (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
-          theme
+    // How far in from its corner an overlay element sits, in its own ems
+    const shift = (selector, sides) =>
+      page.locator(`.scene-overlay ${selector}`).evaluate((el, sides) => {
+        const style = getComputedStyle(el);
+        return sides.map(
+          (side) => parseFloat(style[side]) / parseFloat(style.fontSize)
         );
+      }, sides);
+    const color = (selector) =>
+      page
+        .locator(`.scene-overlay ${selector}`)
+        .evaluate((el) => el.style.color);
+    // Each style, how far it moves labels and corner counts in, and the text
+    // color of its labels: with board1 light, the shapes are light on a dark
+    // ground, and diamonds3's labels sit on the ground, outside its circle
+    const STYLES = [
+      ["blank", 0, "textDark"],
+      ["diamonds1", 0, "textDark"],
+      ["diamonds2", 0.5, "textDark"],
+      ["diamonds3", 0, "textLight"],
+      ["grid1", 0, "textDark"],
+      ["grid2", 0.25, "textDark"],
+      ["grid3", 0.5, "textDark"],
+    ];
+    const setStyle = async (boardStyle) => {
+      const theme = await styled(page, boardStyle);
+      theme.colors = { ...theme.colors, board1: "#eceff1" };
+      await page.evaluate(
+        (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
+        theme
+      );
+    };
+    const col = '[data-coord="b1"] .axis-col';
+    const row = '[data-coord="a2"] .axis-row';
+    try {
+      for (const [boardStyle, expected, text] of STYLES) {
+        await setStyle(boardStyle);
         await expect
-          .poll(async () => (await shift())[0], { message: boardStyle })
+          .poll(async () => (await shift(col, ["right"]))[0], {
+            message: boardStyle,
+          })
           .toBeCloseTo(expected, 2);
-        expect((await shift())[1], boardStyle).toBeCloseTo(expected, 2);
+        expect((await shift(col, ["bottom"]))[0], boardStyle).toBeCloseTo(
+          expected,
+          2
+        );
+        const [left, top] = await shift(row, ["left", "top"]);
+        expect(left, boardStyle).toBeCloseTo(expected, 2);
+        expect(top, boardStyle).toBeCloseTo(expected, 2);
+        expect(await color(col), boardStyle).toContain(text);
+        expect(await color(row), boardStyle).toContain(text);
         await expect
           .poll(
             () =>
@@ -840,7 +877,25 @@ test.describe("with WebGL", () => {
           )
           .toBe(boardStyle === "blank" ? 0 : 36);
       }
+      // Counts in the corner, with the coordinates on the frame
+      await setUI(page, "stackCounts", true);
+      await setUI(page, "axisLabelsSmall", false);
+      const corner = '[data-coord="b2"] .stack-count-corner';
+      for (const [boardStyle, expected] of STYLES) {
+        await setStyle(boardStyle);
+        await expect
+          .poll(async () => (await shift(corner, ["right"]))[0], {
+            message: boardStyle,
+          })
+          .toBeCloseTo(expected, 2);
+        expect((await shift(corner, ["bottom"]))[0], boardStyle).toBeCloseTo(
+          expected,
+          2
+        );
+      }
     } finally {
+      await setUI(page, "stackCounts", false);
+      await setUI(page, "axisLabelsSmall", true);
       await page.evaluate(
         (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
         original
