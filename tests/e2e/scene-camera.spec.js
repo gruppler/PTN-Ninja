@@ -443,6 +443,22 @@ test("a steep tilt is fitted whole and held at 80°", async ({ page }) => {
   });
 });
 
+test("the fit of a tilt that isn't a number is the 2D position", async ({
+  page,
+}) => {
+  const fits = await page.evaluate(async (A) => {
+    const { layout, camera } = await window.app.$scene3d();
+    const L = layout.boardLayout(A, { size: 6 });
+    return [
+      [NaN, 1],
+      [0, Infinity],
+    ].map((rotation) =>
+      camera.fit({ rotation, metrics: A, layout: L, perspective: 1200 })
+    );
+  }, A);
+  fits.forEach((f) => expect(f).toEqual({ scale: 1, x: 0, y: 0 }));
+});
+
 test("zoom scales about the board's centre", async ({ page }) => {
   const ROTATIONS = [
     [0, 0],

@@ -263,6 +263,9 @@ export function fit({ rotation, metrics, layout, perspective }) {
         break;
       }
     }
+    // Stalled short of done: no step brings it nearer. Every step taken
+    // brought it nearer, so `at` is the best found yet, and that is the
+    // fit, not quite settled.
     if (!(far(n) < far(m))) {
       break;
     }
@@ -271,7 +274,11 @@ export function fit({ rotation, metrics, layout, perspective }) {
   }
   const scale = Math.exp(at[0]);
   const [, x, y] = at;
-  return { scale: 1 + (scale - 1) * w, x: x * w, y: y * w };
+  const result = { scale: 1 + (scale - 1) * w, x: x * w, y: y * w };
+  // Never a transform that can't be drawn: the starting guess instead
+  return Object.values(result).every(Number.isFinite) && result.scale > 0
+    ? result
+    : { scale: 1, x: 0, y: 0 };
 }
 
 // `base` (fit()'s transform) zoomed by `zoom` about the board's centre: the

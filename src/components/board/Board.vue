@@ -199,6 +199,19 @@ const clampZoom = (zoom) =>
   typeof zoom === "number" && Number.isFinite(zoom)
     ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom))
     : 1;
+// A tilt the board can show, whatever was saved (in storage, by sync, or in
+// an embed's settings): x within [-1, 1], y within [0, SCENE_MAX_TILT] (the
+// 2.5D board shows no more than 1 of it), and `fallback` for anything not a
+// pair of numbers
+const clampTilt = (rotation, fallback) =>
+  Array.isArray(rotation) &&
+  rotation.length === 2 &&
+  rotation.every((v) => typeof v === "number" && Number.isFinite(v))
+    ? [
+        Math.max(-1, Math.min(1, rotation[0])),
+        Math.max(0, Math.min(SCENE_MAX_TILT, rotation[1])),
+      ]
+    : [fallback[0], fallback[1]];
 const BOARD_DEAD_SPACE_MD = 36;
 const BOARD_DEAD_SPACE_SM = 28;
 const BOARD_TOGGLES_WIDTH_MD = 208;
@@ -252,7 +265,10 @@ export default {
       rotating: false,
       isSlowScrub: false,
       prevBoardRotation: null,
-      boardRotation: this.$store.state.ui.boardRotation,
+      boardRotation: clampTilt(
+        this.$store.state.ui.boardRotation,
+        this.$store.state.ui.defaults.boardRotation
+      ),
       zoomFitTimer: null,
       hotkeys: HOTKEYS.MOVES,
       // The 3D scene: its module once loaded (frozen, so Vue doesn't walk
@@ -968,12 +984,14 @@ export default {
     // Brings a tilt let go of within its limits, and saves it. In 3D, the
     // scene's camera holds it at 80° from straight above, and it is saved
     // as held.
-    restTilt([x, y]) {
+    // `scene` says whose limits apply: the 3D view's while it shows, or
+    // where a tilt it began ends as it leaves
+    restTilt([x, y], scene = this.sceneShowing) {
       let rotation = [
         Math.max(-1, Math.min(1, x)),
-        Math.max(0, Math.min(this.sceneShowing ? SCENE_MAX_TILT : 1, y)),
+        Math.max(0, Math.min(scene ? SCENE_MAX_TILT : 1, y)),
       ];
-      if (this.sceneShowing) {
+      if (scene) {
         rotation = this.scene3d.camera.heldTilt(rotation);
       }
       this.boardRotation = rotation;
@@ -1082,14 +1100,13 @@ export default {
         this.pinchDistance = null;
         this.pinching = false;
         this.zooming = false;
-        // A tilt the scene leaves under way is dropped: it is saved as it
-        // was, and not brought to 2.5D's limit
-        if (this.pinchTilt || this.middleFrom) {
+        // A tilt the scene leaves under way ends there, saved as a release
+        // in 3D saves it (the 2.5D board shows no more than its limit)
+        if (this.pinchTilt) {
           this.pinchTilt = null;
-          this.middleEnd();
-          this.rotating = false;
-          this.boardRotation = this.$store.state.ui.boardRotation;
+          this.restTilt(this.boardRotation, true);
         }
+        this.middleRelease(true);
       }
     },
     pinchStart(event) {
@@ -1172,10 +1189,30 @@ export default {
       this.middleLastX = event.clientX;
       window.addEventListener("mousemove", this.middleMove, true);
       window.addEventListener("mouseup", this.middleUp, true);
+      window.addEventListener("blur", this.middleBlur);
       this.rotateBoard(this.middlePan(event, true, false));
     },
     middleMove(event) {
+      // The button let go where the page didn't see it
+      if (!(event.buttons & 4)) {
+        this.middleRelease();
+        return;
+      }
       this.rotateBoard(this.middlePan(event, false, false));
+    },
+    // Focus lost mid-drag: its release may never come
+    middleBlur() {
+      this.middleRelease();
+    },
+    // Ends a middle-button drag whose release was lost, or that the scene
+    // leaves (`scene`), as a release where it is would end it
+    middleRelease(scene = this.sceneShowing) {
+      if (!this.middleFrom) {
+        return;
+      }
+      this.middleEnd();
+      this.rotating = false;
+      this.restTilt(this.boardRotation, scene);
     },
     middleUp(event) {
       if (event.button !== 1) {
@@ -1209,6 +1246,7 @@ export default {
       this.middleFrom = null;
       window.removeEventListener("mousemove", this.middleMove, true);
       window.removeEventListener("mouseup", this.middleUp, true);
+      window.removeEventListener("blur", this.middleBlur);
     },
     gestureStart(event) {
       event.preventDefault();
@@ -1429,6 +1467,20 @@ export default {
           this.$refs.scene.giveFront();
         }
       });
+    },
+    // A tilt saved elsewhere (sync, another tab's setting), shown within the
+    // limits, unless one is being made here
+    "$store.state.ui.boardRotation"(rotation) {
+      if (this.rotating || this.pinchTilt) {
+        return;
+      }
+      const tilt = clampTilt(
+        rotation,
+        this.$store.state.ui.defaults.boardRotation
+      );
+      if (!isEqual(tilt, this.boardRotation)) {
+        this.boardRotation = tilt;
+      }
     },
     "$store.state.ui.board3DZoom"(zoom) {
       if (!this.zooming) {

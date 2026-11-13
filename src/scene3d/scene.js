@@ -162,7 +162,9 @@ export function createScene(
   // edge-on, the lowest tilt with the strongest perspective, where the view
   // reaches its edge or the horizon past it, no line shows where it ends.
   // Nearer the board it is as it was. Blended before the output's colour
-  // space, as the clear colour is given.
+  // space, as the clear colour is given. The changed shader gives the table
+  // a program of its own, not shared with the frame and the other surfaces
+  // (compiled once; it costs no draw calls).
   tableMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.tableFadeColor = { value: clearColor };
     shader.vertexShader = shader.vertexShader

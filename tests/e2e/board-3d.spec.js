@@ -840,6 +840,27 @@ const sceneAtRest = async (page) => {
     .toBe(true);
 };
 
+// Records, until stopped, whether each middle-button press on the board kept
+// the page's own default, as the board itself, where it is pressed, sees it
+// (the board container stops it from going further)
+const probeMiddle = (page) =>
+  page.evaluate(() => {
+    window.__middle = [];
+    window.__middleProbe = (event) => {
+      if (event.button === 1) window.__middle.push(event.defaultPrevented);
+    };
+    document
+      .querySelector(".board")
+      .addEventListener("mousedown", window.__middleProbe);
+  });
+const stopProbingMiddle = (page) =>
+  page.evaluate(() => {
+    document
+      .querySelector(".board")
+      .removeEventListener("mousedown", window.__middleProbe);
+    return window.__middle;
+  });
+
 test.describe("with WebGL", () => {
   test.beforeEach(async ({ page }) => {
     test.skip(!(await hasWebGL(page)), "no WebGL");
@@ -1128,23 +1149,14 @@ test.describe("with WebGL", () => {
         const { ui, game } = window.app.$store.state;
         return {
           rotation: [...ui.boardRotation],
+          zoom: ui.board3DZoom,
           ply: game.position.plyID,
           selected: JSON.stringify(game.selected),
           text: String(window.getSelection()),
         };
       });
-    await page.evaluate(() => {
-      window.__vm.Board.boardRotation = [0, 0.65];
-      // Whether the page kept the middle button's own default, as the board
-      // itself, where it is pressed, sees it (the board container stops it
-      // from going further)
-      window.__middle = [];
-      document
-        .querySelector(".board")
-        .addEventListener("mousedown", (event) => {
-          if (event.button === 1) window.__middle.push(event.defaultPrevented);
-        });
-    });
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+    await probeMiddle(page);
     await sceneAtRest(page);
     const box = await page.locator(".board").boundingBox();
     const cx = box.x + box.width / 2;
@@ -1170,10 +1182,11 @@ test.describe("with WebGL", () => {
       .poll(async () => (await state()).rotation[1], { timeout: 30000 })
       .toBeGreaterThan(before.rotation[1] + 0.2);
     const after = await state();
+    expect(after.zoom).toBe(before.zoom);
     expect(after.ply).toBe(before.ply);
     expect(after.selected).toBe(before.selected);
     expect(after.text).toBe("");
-    expect(await page.evaluate(() => window.__middle)).toEqual([true]);
+    expect(await stopProbingMiddle(page)).toEqual([true]);
     await page.evaluate(() => {
       window.__vm.Board.boardRotation = [0, 0.65];
       return window.app.$store.dispatch("ui/SET_UI", [
@@ -1181,6 +1194,152 @@ test.describe("with WebGL", () => {
         [0, 0.65],
       ]);
     });
+  });
+
+  test("a middle drag whose release is lost ends", async ({ page }) => {
+    const board = () =>
+      page.evaluate(() => {
+        const { Board } = window.__vm;
+        return {
+          rotation: [...Board.boardRotation],
+          rotating: Board.rotating,
+          stored: [...window.app.$store.state.ui.boardRotation],
+        };
+      });
+    // Once the view has settled, and nothing (the loading overlay as it
+    // fades) lies over the board's centre but the space's own content
+    await sceneAtRest(page);
+    const box = await page.locator(".board").boundingBox();
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            ([x, y]) =>
+              document
+                .querySelector(".board-space")
+                .contains(document.elementFromPoint(x, y)),
+            [box.x + box.width / 2, box.y + box.height / 2]
+          ),
+        { timeout: 30000 }
+      )
+      .toBe(true);
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    // The release lost to the window losing focus, and to the button let go
+    // where the page didn't see it (the next move has no button held)
+    const losses = {
+      blur: () => page.evaluate(() => window.dispatchEvent(new Event("blur"))),
+      "no button": () =>
+        page.evaluate(
+          ([x, y]) =>
+            window.dispatchEvent(
+              new MouseEvent("mousemove", {
+                clientX: x,
+                clientY: y,
+                buttons: 0,
+              })
+            ),
+          [cx, cy - 60]
+        ),
+    };
+    try {
+      for (const [name, lose] of Object.entries(losses)) {
+        await page.evaluate(() => {
+          window.__vm.Board.boardRotation = [0, 0.65];
+          return window.app.$store.dispatch("ui/SET_UI", [
+            "boardRotation",
+            [0, 0.65],
+          ]);
+        });
+        await page.mouse.move(cx, cy);
+        await page.mouse.down({ button: "middle" });
+        for (let dy = 20; dy <= 60; dy += 20) {
+          await page.mouse.move(cx, cy - dy);
+        }
+        await lose();
+        const ended = await board();
+        expect(ended.rotating, name).toBe(false);
+        // Saved as a release saves it
+        expect(ended.stored, name).toEqual(ended.rotation);
+        expect(ended.rotation[1], name).toBeGreaterThan(0.65);
+        // Moves from here on tilt nothing
+        for (let dy = 80; dy <= 160; dy += 40) {
+          await page.mouse.move(cx, cy - dy);
+        }
+        expect((await board()).rotation, name).toEqual(ended.rotation);
+        await page.mouse.up({ button: "middle" });
+        // The next middle press is the page's again
+        await probeMiddle(page);
+        await page.mouse.move(cx, cy);
+        await page.mouse.down({ button: "middle" });
+        await page.mouse.up({ button: "middle" });
+        expect(await stopProbingMiddle(page), name).toEqual([true]);
+      }
+    } finally {
+      await page.evaluate(() => {
+        window.__vm.Board.boardRotation = [0, 0.65];
+        return window.app.$store.dispatch("ui/SET_UI", [
+          "boardRotation",
+          [0, 0.65],
+        ]);
+      });
+    }
+  });
+
+  test("a stored tilt is shown within the limits", async ({ page }) => {
+    // The container's transform as the browser writes it back, and as
+    // cssTransform gives it for `rotation` in the view as it is
+    const shown = (rotation) =>
+      page.evaluate(async (rotation) => {
+        const { camera } = await window.app.$scene3d();
+        const { Board } = window.__vm;
+        const probe = document.createElement("div");
+        probe.style.transform = camera.cssTransform({
+          rotation,
+          ...Board.sceneView,
+        });
+        return {
+          tilt: [...Board.boardRotation],
+          same:
+            document.querySelector(".board-container").style.transform ===
+            probe.style.transform,
+          finite: Object.values(Board.sceneView).every(Number.isFinite),
+        };
+      }, rotation);
+    const defaultRotation = await page.evaluate(
+      () => window.app.$store.state.ui.defaults.boardRotation
+    );
+    try {
+      for (const [stored, expected] of [
+        [
+          [0, 3],
+          [0, 2.5],
+        ],
+        [
+          [0, -1],
+          [0, 0],
+        ],
+        [
+          [2, 1],
+          [1, 1],
+        ],
+        [["a", null], defaultRotation],
+      ]) {
+        await setUI(page, "boardRotation", stored);
+        await expect
+          .poll(() => shown(expected), {
+            timeout: 30000,
+            message: JSON.stringify(stored),
+          })
+          .toEqual({ tilt: expected, same: true, finite: true });
+        // Read, not rewritten
+        expect(
+          await page.evaluate(() => window.app.$store.state.ui.boardRotation)
+        ).toEqual(stored);
+      }
+    } finally {
+      await setUI(page, "boardRotation", [0, 0.65]);
+    }
   });
 
   test("the DOM and the scene ease together, on a slow machine too", async ({
