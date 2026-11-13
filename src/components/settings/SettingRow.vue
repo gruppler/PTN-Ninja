@@ -53,7 +53,7 @@
         filled
       />
       <!-- A q-item, so the hint takes the same size and color as a toggle row's -->
-      <q-item v-if="hotkey" class="setting-select-hotkey">
+      <q-item v-if="hotkey" class="setting-select-hotkey" :dark="dark">
         <q-item-section class="setting-hotkey" side>
           {{ hotkey }}
         </q-item-section>
