@@ -56,7 +56,12 @@ import {
 import { createLabels } from "./labels";
 import { contactShades, onBoard, turnLift, turnNeed } from "./layout";
 import { createLights, disposeLights, updateLights } from "./lights";
-import { pieceMaterial, setPieceColors, surfaceMaterial } from "./materials";
+import {
+  pieceMaterial,
+  setPieceBorders,
+  setPieceColors,
+  surfaceMaterial,
+} from "./materials";
 import {
   TURN_DURATION,
   bodyAt,
@@ -891,6 +896,17 @@ export function createScene(
       }));
       const { font, light, dark, size } = style;
       stackCounts.set(countList, { font, light, dark, size });
+    },
+
+    // Whether the pieces show the theme's borders: a frame, no new shadows
+    setPieceBorders(on) {
+      if (disposed) {
+        return;
+      }
+      Object.values(materials).forEach((material) =>
+        setPieceBorders(material, on)
+      );
+      invalidate();
     },
 
     setTheme(theme) {

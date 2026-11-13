@@ -59,6 +59,11 @@ test.describe("settings registry", () => {
         in2D: zoom.disabledWhen(view(false, false)),
         in25D: zoom.disabledWhen(view(true, true)),
         in3D: zoom.disabledWhen(view(true, false)),
+        borders: {
+          default: window.app.$store.state.ui.defaults.board3DPieceBorders,
+          in2D: byId("ui:board3DPieceBorders").disabledWhen(view(false, false)),
+          in3D: byId("ui:board3DPieceBorders").disabledWhen(view(true, false)),
+        },
         interfaceOnTop: Boolean(byId("ui:board3DInterfaceOnTop")),
         stored: "board3DInterfaceOnTop" in window.app.$store.state.ui.defaults,
       };
@@ -69,6 +74,7 @@ test.describe("settings registry", () => {
       "ui:board3DZoom",
       "ui:orthographic",
       "ui:perspective",
+      "ui:board3DPieceBorders",
     ]);
     expect(result.inView).toEqual([
       "ui:animateBoard",
@@ -86,6 +92,7 @@ test.describe("settings registry", () => {
       in25D: true,
       in3D: false,
     });
+    expect(result.borders).toEqual({ default: true, in2D: true, in3D: false });
     // The pieces are always in front of the interface
     expect(result.interfaceOnTop).toBe(false);
     expect(result.stored).toBe(false);

@@ -178,6 +178,91 @@ test("a position is drawn in the theme's colors", async ({ page }) => {
   await dropScene(page);
 });
 
+test("piece borders can be turned off", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // White's flat on b1
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+  expect(await buildScene(page)).toBe(true);
+  // Close up on b1, orthographic, seen at 45°: its top face and the edge
+  // face toward the viewer, each across the middle of the rim (on the
+  // rounded edge: RIM_START + half the rim's width from the outline)
+  const read = () =>
+    page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 1.5], scale: 8, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const centre = [-1.5, 0.09, 2.5];
+      const at = s.camera.project(make(0, 0), centre);
+      const cam = make(400 - at[0], 250 - at[1]);
+      scene.setCamera(cam);
+      const d = 0.0146 + 0.013 / 2;
+      const drop = 0.05 - Math.sqrt(0.05 ** 2 - (0.05 - d) ** 2);
+      const points = {
+        top: [-1.5, 0.1875 - drop, 2.75 - d],
+        edge: [-1.5, 0.1875 - d, 2.75 - drop],
+      };
+      const out = {};
+      for (const [name, p] of Object.entries(points)) {
+        out[name] = scene.readPixel(...s.camera.project(cam, p));
+      }
+      return out;
+    });
+  const theme = (border) =>
+    page.evaluate(async (border) => {
+      const s = await window.app.$scene3d();
+      const classic = window.app.$store.getters["ui/theme"]("classic");
+      const colors = { ...classic.colors };
+      if (border) colors.player1border = border;
+      window.__scene.scene.setTheme(s.theme.sceneTheme({ ...classic, colors }));
+    }, border);
+  const borders = (on) =>
+    page.evaluate((on) => window.__scene.scene.setPieceBorders(on), on);
+  try {
+    await theme(null);
+    const on = await read();
+    const before = await page.evaluate(() => window.__scene.scene.stats());
+    await borders(false);
+    const after = await page.evaluate(() => window.__scene.scene.stats());
+    const off = await read();
+    // The faces as they are without a rim: a border that isn't there
+    await borders(true);
+    await theme("#00000000");
+    const bare = await read();
+    for (const face of ["top", "edge"]) {
+      // On: the border's colour, as today
+      expect(luminance(bare[face]) - luminance(on[face]), face).toBeGreaterThan(
+        20
+      );
+      // Off: the face's own colour, flat on top and special on the edge
+      off[face].forEach((v, i) =>
+        expect(Math.abs(v - bare[face][i]), `${face} ${i}`).toBeLessThanOrEqual(
+          3
+        )
+      );
+    }
+    // Turning them off is a frame, not new shadows
+    expect(after.shadowFrames).toBe(before.shadowFrames);
+  } finally {
+    await dropScene(page);
+  }
+});
+
 test("pieces darken the board where they touch it", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
@@ -1498,6 +1583,27 @@ test.describe("with WebGL", () => {
       )
     ).toBe(1);
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  test("turning piece borders off draws one frame and no shadows", async ({
+    page,
+  }) => {
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    await sceneAtRest(page);
+    const before = await stats();
+    try {
+      await setUI(page, "board3DPieceBorders", false);
+      await expect
+        .poll(async () => (await stats()).frames, { timeout: 30000 })
+        .toBeGreaterThan(before.frames);
+      await sceneAtRest(page);
+      const after = await stats();
+      expect(after.frames).toBe(before.frames + 1);
+      expect(after.shadowFrames).toBe(before.shadowFrames);
+    } finally {
+      await setUI(page, "board3DPieceBorders", true);
+    }
   });
 
   test("page controls stay over the pieces in front, orthographic too", async ({

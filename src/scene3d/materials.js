@@ -70,7 +70,10 @@ const RIM_FRAGMENT = /* glsl */ `
   float rimD2 = max(rimSide, rimEnds);
   float rimEdge = ${RIM_START} + uRimWidth;
   float rimSoft = fwidth(rimD2);
-  float rimAmount = 1.0 - smoothstep(rimEdge - rimSoft, rimEdge, rimD2);
+  // uRimOn is 0 with the piece borders off: no rim at all, not even on the
+  // rounded edge, and the faces keep their two tones
+  float rimAmount =
+    uRimOn * (1.0 - smoothstep(rimEdge - rimSoft, rimEdge, rimD2));
   diffuseColor.rgb = mix(diffuseColor.rgb, rimColor, rimAmount);
 `;
 
@@ -98,6 +101,7 @@ export function pieceMaterial({
     uEdgeColor: { value: new Color() },
     uEdgeRim: { value: new Color() },
     uRimWidth: { value: 0 },
+    uRimOn: { value: 1 },
     uRimSize: {
       value: cylinder
         ? new Vector3(CAP_DIAMETER / 2, CAP_HEIGHT, 0)
@@ -132,6 +136,7 @@ export function pieceMaterial({
         uniform vec3 uEdgeColor;
         uniform vec3 uEdgeRim;
         uniform float uRimWidth;
+        uniform float uRimOn;
         uniform vec3 uRimSize;`
       )
       .replace("#include <color_fragment>", RIM_FRAGMENT);
@@ -150,6 +155,11 @@ export function setPieceColors(
   uniforms.uEdgeColor.value.set(edge);
   uniforms.uEdgeRim.value.set(edgeRim);
   uniforms.uRimWidth.value = rimWidth;
+}
+
+// Whether a piece's material draws its rim (the theme's piece border) at all
+export function setPieceBorders(material, on) {
+  material.userData.uniforms.uRimOn.value = on ? 1 : 0;
 }
 
 // The board, panel, frame and table

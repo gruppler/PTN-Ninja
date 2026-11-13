@@ -330,6 +330,16 @@ export const SETTINGS = [
     sync: "board3D",
   }),
 
+  ui("board3DPieceBorders", {
+    label: "Piece Borders",
+    keywords: ["outline", "rim", "edge"],
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "board3D",
+  }),
+
   // Board / Sound
   ui("sound", {
     label: "Piece Sounds",

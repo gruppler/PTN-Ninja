@@ -216,6 +216,7 @@ export default {
   "Parent Main Branch": "Parent Main Branch",
   Password: "Password",
   Perspective: "Perspective",
+  "Piece Borders": "Piece Borders",
   "Piece Shadows": "Piece Shadows",
   "Piece Sounds": "Piece Sounds",
   Pieces: "Pieces",

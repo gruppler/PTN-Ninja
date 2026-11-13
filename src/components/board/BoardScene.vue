@@ -174,6 +174,12 @@ export default {
         em: this.metrics.em / this.layout.unit,
       });
     },
+    // Whether the pieces show the theme's borders (a 3D setting, not the
+    // theme's)
+    giveBorders(on) {
+      if (!this.scene || this.lost || !this.wanted) return;
+      this.scene.setPieceBorders(on);
+    },
     giveCounts(counts) {
       if (!this.scene || this.lost || !counts || !this.colors || !this.layout) {
         return;
@@ -197,6 +203,7 @@ export default {
       this.giveSize(this.metrics);
       this.giveLayout(this.layout);
       this.giveTheme(this.colors);
+      this.giveBorders(this.$store.state.ui.board3DPieceBorders);
       this.giveSquares(this.squares);
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
@@ -342,6 +349,7 @@ export default {
       this.giveCounts(this.counts);
     },
     counts: "giveCounts",
+    "$store.state.ui.board3DPieceBorders": "giveBorders",
     // Before squares and pieces: Vue runs the watchers of one flush in the
     // order they were made
     "$store.state.ui.boardTransform"(next, previous) {
