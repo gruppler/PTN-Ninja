@@ -73,6 +73,18 @@ const hasWebGL = (page) =>
   page.evaluate(() =>
     Boolean(document.createElement("canvas").getContext("webgl2"))
   );
+// Whether WebGL is drawn in software (SwiftShader), not on a GPU
+const softwareWebGL = (page) =>
+  page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = info
+      ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL)
+      : gl
+      ? gl.getParameter(gl.RENDERER)
+      : "";
+    return /swiftshader|software|llvmpipe/i.test(renderer);
+  });
 // Board, as window.__board
 const findBoard = (page) =>
   page.evaluate(() => {
@@ -185,6 +197,7 @@ test("the board rests where it did after a resize", async ({ page }) => {
   // 12 cases in 5 views, each set up and resized
   test.setTimeout(1200000);
   const webgl = await hasWebGL(page);
+  const software = webgl && (await softwareWebGL(page));
   const record = Boolean(process.env.RECORD_BOARD_RESIZE);
   const expected = record ? {} : JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
   const found = {};
@@ -237,7 +250,13 @@ test("the board rests where it did after a resize", async ({ page }) => {
           Math.abs(squareSize[0] - squareSize[1]),
           `${key} square size ${squareSize}`
         ).toBeLessThanOrEqual(1);
-        if (!record) {
+        // Where 3D gives way to 2.5D (the vertical layout), the old board
+        // had no stable result under software rendering: while the scene
+        // loads slowly, the 2.5D fit runs, and that fit is not a fixed
+        // point (it corrects from the scale it starts at), so where it
+        // rests depends on how slowly. Compared on a GPU only.
+        const unstable = software && win.width === 560 && v.view === "3d";
+        if (!record && !unstable) {
           expect(found[key].scene, key).toBe(expected[key].scene);
           // Every part within a pixel (the view's scale within 0.01) of
           // where the old board rested, or of its other outcome
