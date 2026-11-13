@@ -160,7 +160,7 @@
       <q-resize-observer class="absolute-fit" @resize="resizeBoard" />
     </div>
     <!-- The scene draws its pieces here too, over the header and coordinates -->
-    <canvas ref="sceneFront" class="board-scene-front" v-if="sceneFront" />
+    <canvas ref="sceneFront" class="board-scene-front" v-if="sceneShowing" />
     <q-resize-observer @resize="resizeSpace" />
   </div>
 </template>
@@ -666,11 +666,6 @@ export default {
         this.sceneState === "ready" &&
         Boolean(this.sceneLayout)
       );
-    },
-    // Whether the scene's pieces are drawn over the DOM over it: whenever it
-    // shows
-    sceneFront() {
-      return this.sceneShowing;
     },
     // The turntable's view, in 3D with the turntable chosen, or null
     sceneTurntable() {
@@ -1558,13 +1553,6 @@ export default {
       }
       this.$nextTick(this.measureScene);
     },
-    sceneFront() {
-      this.$nextTick(() => {
-        if (this.$refs.scene) {
-          this.$refs.scene.giveFront();
-        }
-      });
-    },
     // A tilt saved elsewhere (sync, another tab's setting), shown within the
     // limits, unless one is being made here
     "$store.state.ui.boardRotation"(rotation) {
@@ -1599,6 +1587,13 @@ export default {
     },
     sceneShowing(showing) {
       this.listenForPinch(showing);
+      // The front canvas comes and goes with the scene: hand it over (or
+      // take it back) once it is in the DOM (or gone)
+      this.$nextTick(() => {
+        if (this.$refs.scene) {
+          this.$refs.scene.giveFront();
+        }
+      });
       if (!showing) {
         this.sceneTurning = false;
       }

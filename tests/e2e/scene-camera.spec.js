@@ -987,3 +987,61 @@ test("the 3D tilt turns from one into the other without a jump", async ({
     expect(agree, label).toBeLessThan(1e-9);
   });
 });
+
+test("no view is drawn more than 80° from straight above, or from under the table", async ({
+  page,
+}) => {
+  // A drag past the limit goes on a third as far until released: in tilt
+  // the y passes 2.5 (and x passes ±1, sideways), in turntable the elevation
+  // passes 75°. However far, the view drawn stops at 80°.
+  const results = await page.evaluate(async (A) => {
+    const { layout, camera, dimensions } = await window.app.$scene3d();
+    const L = layout.boardLayout(A, { size: 6 });
+    const table = dimensions.LIP - dimensions.FRAME_DEPTH;
+    const views = [];
+    for (let y = 2.5; y <= 4.0001; y += 0.25)
+      for (const x of [-1.3, -0.5, 0, 0.5, 1, 1.3])
+        views.push({ rotation: [x, y] });
+    for (const y of [0, 0.5, 1, 1.25, 1.5])
+      for (const x of [-3.5, -2.5, 2.5, 3.5]) views.push({ rotation: [x, y] });
+    for (let elevation = 75; elevation <= 120.0001; elevation += 5)
+      for (const azimuth of [0, 45, 90, 180, 300])
+        views.push({ turntable: [azimuth, elevation] });
+    const results = [];
+    for (const view of views)
+      for (const perspective of [1200, 500, 0]) {
+        const f = camera.fit({ ...view, metrics: A, layout: L, perspective });
+        for (const zoom of [1, 3]) {
+          const t = camera.zoomed({
+            base: f,
+            zoom,
+            ...view,
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const cam = camera.cameraFor({
+            matrix: camera.cssMatrix({ ...view, ...t }),
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          // The camera's back, in the world: its height is the cosine of the
+          // view's angle from straight above
+          const [qx, qy, qz, qw] = cam.quaternion;
+          const back = 2 * (qy * qz - qw * qx);
+          results.push({
+            label: `${JSON.stringify(view)} ${perspective} ×${zoom}`,
+            angle: (Math.acos(Math.max(-1, Math.min(1, back))) * 180) / Math.PI,
+            above: cam.position[1] - table,
+          });
+        }
+      }
+    return results;
+  }, A);
+  expect(results.length).toBeGreaterThan(300);
+  results.forEach(({ label, angle, above }) => {
+    expect(angle, label).toBeLessThanOrEqual(80 + 1e-6);
+    expect(above, label).toBeGreaterThan(0);
+  });
+});

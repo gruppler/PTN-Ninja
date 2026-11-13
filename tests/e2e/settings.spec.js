@@ -64,6 +64,15 @@ test.describe("settings registry", () => {
           in2D: byId("ui:board3DPieceBorders").disabledWhen(view(false, false)),
           in3D: byId("ui:board3DPieceBorders").disabledWhen(view(true, false)),
         },
+        // Each row stands on its own: none takes Board View's state
+        children: SETTINGS.filter(
+          (e) => e.section === "scene3d" && e.dependsOn
+        ).map(({ id }) => id),
+        camera: ["ui:orthographic", "ui:perspective"].map((id) =>
+          [view(false, false), view(true, true), view(true, false)].map(
+            (state) => byId(id).disabledWhen(state)
+          )
+        ),
         interfaceOnTop: Boolean(byId("ui:board3DInterfaceOnTop")),
         stored: "board3DInterfaceOnTop" in window.app.$store.state.ui.defaults,
       };
@@ -81,6 +90,12 @@ test.describe("settings registry", () => {
       "ui:animateScrub",
       "ui:verticalLayout",
       "ui:verticalLayoutAuto",
+    ]);
+    expect(result.children).toEqual([]);
+    // Orthographic and Perspective: disabled in 2D, enabled in 2.5D and 3D
+    expect(result.camera).toEqual([
+      [true, false, false],
+      [true, false, false],
     ]);
     expect(result.in2D).toBe(true);
     expect(result.in25D).toBe(true);
@@ -966,6 +981,45 @@ test.describe("board menu", () => {
         '.q-menu [data-setting="ui:axisLabels"], .q-menu [data-setting="ui:axisLabelsSmall"]'
       )
     ).toHaveCount(0);
+    await host.close();
+  });
+
+  test("a URL that sets the view leaves Rotation and Zoom to change", async ({
+    page,
+  }) => {
+    // A page embedding the app in the 3D view, the way the parent site would
+    const host = await page.context().newPage();
+    await host.route("**/embed-host", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body:
+          '<iframe id="embed" style="width:900px;height:700px" ' +
+          `src="/${compress('[Size "5"]\n\n1. a1 e5')}` +
+          '&board3D=true&showBoardPrefsBtn=true"></iframe>',
+      })
+    );
+    await host.goto("/embed-host");
+    const frame = host.frameLocator("#embed");
+    await openMenu(frame);
+    await header(frame, "3D").click();
+    const row = (id) => frame.locator(`.q-menu [data-setting="${id}"]`);
+    // The view itself is the URL's
+    await expect(row("ui:orthographic")).toBeVisible();
+    await expect(row("ui:board3D")).toHaveCount(0);
+    // Rotation and Zoom are the viewer's, level with the rows around them
+    await expect(row("ui:board3DRotation")).toBeVisible();
+    await expect(row("ui:board3DZoom")).toBeVisible();
+    await expect(
+      row("ui:board3DRotation").locator(".q-field--disabled")
+    ).toHaveCount(0);
+    await expect(
+      row("ui:board3DZoom").locator('[role="slider"]')
+    ).not.toHaveAttribute("aria-disabled", "true");
+    // Not indented under Board View
+    const indent = (id) =>
+      row(id).evaluate((el) => getComputedStyle(el).paddingLeft);
+    expect(await indent("ui:board3DZoom")).toBe(await indent("ui:perspective"));
+    expect(await indent("ui:board3DRotation")).toBe("0px");
     await host.close();
   });
 });

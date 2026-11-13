@@ -3027,6 +3027,112 @@ test.describe("with WebGL", () => {
     }
   });
 
+  test("a drag past the limit is never drawn lower than 80°, and rests at the limit", async ({
+    page,
+  }) => {
+    // How far from straight above the view is drawn: by the DOM board's
+    // transform, and by the scene's camera
+    const drawn = () =>
+      page.evaluate(() => {
+        const m = new DOMMatrix(
+          getComputedStyle(document.querySelector(".board-container")).transform
+        );
+        const dom = Math.hypot(m.m31, m.m32, m.m33);
+        const [x, y, z, w] = window.__vm.BoardScene.camera.quaternion;
+        const back = 2 * (y * z - w * x);
+        const degrees = (c) =>
+          (Math.acos(Math.max(-1, Math.min(1, c))) * 180) / Math.PI;
+        return {
+          dom: degrees(m.m33 / dom),
+          scene: degrees(back),
+        };
+      });
+    const shown = () =>
+      page.evaluate(() => {
+        const { Board } = window.__vm;
+        return Board.sceneTurntable
+          ? Board.sceneTurntable[1]
+          : Board.boardRotation[1] * 30;
+      });
+    const stored = () =>
+      page.evaluate(() => {
+        const { ui } = window.app.$store.state;
+        return ui.board3DRotation === "turntable"
+          ? ui.board3DTurntable[1]
+          : ui.boardRotation[1] * 30;
+      });
+    try {
+      for (const mode of ["tilt", "turntable"]) {
+        await setUI(page, "board3DRotation", mode);
+        if (mode === "tilt") {
+          await tilt(page, [0, 2.5]);
+        } else {
+          await page.evaluate(() => {
+            window.__vm.Board.turntable = [0, 75];
+            return window.app.$store.dispatch("ui/SET_UI", [
+              "board3DTurntable",
+              [0, 75],
+            ]);
+          });
+        }
+        await expect
+          .poll(() => settled(page), { timeout: 30000, message: mode })
+          .toEqual({ transform: true, camera: true });
+        const [x, y] = await emptySpace(page);
+        const height = await page.evaluate(
+          () =>
+            document.querySelector(".board-space").getBoundingClientRect()
+              .height
+        );
+        // A full space-height further up, and held there
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        for (let i = 1; i <= 8; i++) {
+          await page.mouse.move(x, y - (height * i) / 8);
+        }
+        await expect
+          .poll(shown, { timeout: 30000, message: mode })
+          .toBeGreaterThan(85);
+        await expect
+          .poll(() => settled(page), { timeout: 30000, message: mode })
+          .toEqual({ transform: true, camera: true });
+        const mid = await drawn();
+        expect(mid.dom, mode).toBeLessThanOrEqual(80.001);
+        expect(mid.scene, mode).toBeLessThanOrEqual(80.001);
+        // Held at the most, not short of it
+        expect(mid.dom, mode).toBeGreaterThan(79.99);
+        await page.mouse.up();
+        // Let go of: brought back to the limit, and saved there
+        await expect
+          .poll(shown, { timeout: 30000, message: mode })
+          .toBeCloseTo(75, 9);
+        expect(await stored(), mode).toBeCloseTo(75, 9);
+        await expect
+          .poll(() => settled(page), { timeout: 30000, message: mode })
+          .toEqual({ transform: true, camera: true });
+        const rest = await drawn();
+        expect(rest.dom, mode).toBeCloseTo(75, 3);
+        expect(rest.scene, mode).toBeCloseTo(75, 3);
+        await expect
+          .poll(() => page.evaluate(misalignment), {
+            timeout: 30000,
+            message: mode,
+          })
+          .toBeLessThan(0.5);
+      }
+    } finally {
+      await page.evaluate(() => {
+        window.__vm.Board.turntable = [0, 19.5];
+        return window.app.$store.dispatch("ui/SET_UI", [
+          "board3DTurntable",
+          [0, 19.5],
+        ]);
+      });
+      await setUI(page, "board3DRotation", "tilt");
+      await tilt(page, [0, 0.65]);
+    }
+  });
+
   test.describe("turntable", () => {
     // The view as the scene shows it, and as stored
     const turntable = (page) =>
@@ -3252,8 +3358,22 @@ test.describe("with WebGL", () => {
         )
         .toBe(true);
       await setUI(page, "board3DRotation", "tilt");
-      await page.waitForTimeout(300);
-      expect(await transform()).toBe(turned);
+      // Nothing changes over the next few frames
+      const frames = await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const seen = [];
+            const frame = () => {
+              seen.push(
+                document.querySelector(".board-container").style.transform
+              );
+              if (seen.length >= 6) resolve(seen);
+              else requestAnimationFrame(frame);
+            };
+            requestAnimationFrame(frame);
+          })
+      );
+      expect(frames).toEqual(Array(6).fill(turned));
       await setUI(page, "board3DRotation", "turntable");
       await choose(page, "3d");
       await expect(showing(page)).toHaveCount(1, { timeout: 30000 });

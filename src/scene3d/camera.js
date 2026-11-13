@@ -15,6 +15,11 @@ const DEGREES = 180 / Math.PI;
 // in 3D, to half a unit past it
 const BLEND_START = 1;
 const BLEND_END = 1.5;
+// The most any view is drawn from straight above, in degrees. Views rest
+// within 75°, but a drag past a limit goes on a third as far until it is
+// released, and that is drawn up to here and no further: never edge-on, never
+// from under the table.
+const HELD_ANGLE = 80;
 
 // How far in front of the screen CSS puts the eye, in px (Board.vue)
 export function perspectiveDistance({
@@ -42,7 +47,11 @@ function tiltParts([rx, ry]) {
 // straight above, about the screen's horizontal axis, so that it never rolls.
 // An azimuth of 0 is the 2D board's way up; a positive one turns the board
 // clockwise on the screen, its near edge to the left.
-function turntableRotation([azimuth, elevation]) {
+function turntableRotation([azimuth, rawElevation]) {
+  // (A view that isn't a number stays one, for the fit to refuse)
+  const elevation = Number.isFinite(rawElevation)
+    ? Math.max(-HELD_ANGLE, Math.min(HELD_ANGLE, rawElevation))
+    : rawElevation;
   return {
     css: `rotateX(${elevation}deg) rotateZ(${azimuth}deg)`,
     matrix: new Matrix4()
@@ -51,10 +60,22 @@ function turntableRotation([azimuth, elevation]) {
   };
 }
 
-// The 2.5D board's tilt, as the 3D view had it up to y = 1. Chromium keeps
-// rotate3d's axis as 32-bit floats, so it is rounded the same way here.
+// A tilt [x, y] tilted no more than HELD_ANGLE: past it, the pair scaled back
+// to it, keeping its direction
+function heldTilt([rx, ry]) {
+  const angle = Math.hypot(rx, ry) * MAX_ANGLE;
+  if (!(angle > HELD_ANGLE) || !Number.isFinite(angle)) {
+    return [rx, ry];
+  }
+  const k = HELD_ANGLE / angle;
+  return [rx * k, ry * k];
+}
+
+// The 2.5D board's tilt, as the 3D view had it up to y = 1, held at
+// HELD_ANGLE (which only a sideways drag far past the limit reaches). Chromium
+// keeps rotate3d's axis as 32-bit floats, so it is rounded the same way here.
 function plainTilt(rotation) {
-  const { rx, ry, spin, angle } = tiltParts(rotation);
+  const { rx, ry, spin, angle } = tiltParts(heldTilt(rotation));
   const matrix = new Matrix4().makeRotationZ(spin / DEGREES);
   if (angle) {
     const axis = new Vector3(Math.fround(ry), Math.fround(rx), 0).normalize();
