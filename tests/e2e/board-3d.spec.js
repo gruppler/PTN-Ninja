@@ -2877,13 +2877,23 @@ test.describe("with WebGL", () => {
           ].map(([x, z]) => camera.project(BoardScene.camera, [x, 0, z]));
           const xs = pts.map((p) => c.left + (p[0] * c.width) / bw);
           const ys = pts.map((p) => c.top + (p[1] * c.height) / bh);
-          sampling.apart = Math.max(
-            sampling.apart,
+          const apart = Math.max(
             Math.abs(Math.min(...xs) - b.left),
             Math.abs(Math.max(...xs) - b.right),
             Math.abs(Math.min(...ys) - b.top),
             Math.abs(Math.max(...ys) - b.bottom)
           );
+          if (apart > sampling.apart) {
+            // The worst frame, to say what was apart
+            const s = canvas.parentNode.getBoundingClientRect();
+            sampling.worst = JSON.stringify({
+              space: [s.left, s.top, s.width, s.height],
+              canvas: [c.left, c.top, c.width, c.height],
+              board: [b.left, b.top, b.width, b.height],
+              scene: [Math.min(...xs), Math.min(...ys)],
+            });
+          }
+          sampling.apart = Math.max(sampling.apart, apart);
           sampling.samples++;
           requestAnimationFrame(frame);
         };
@@ -2892,8 +2902,8 @@ test.describe("with WebGL", () => {
     const stop = () =>
       page.evaluate(() => {
         window.__resizing.on = false;
-        const { stretch, apart, samples } = window.__resizing;
-        return { stretch, apart, samples };
+        const { stretch, apart, samples, worst } = window.__resizing;
+        return { stretch, apart, samples, worst };
       });
     // Until the board has stayed where it is for a second
     const still = async () => {
@@ -2932,10 +2942,10 @@ test.describe("with WebGL", () => {
           await setUI(page, "showPTN", step === "open");
         }
         await still();
-        const { stretch, apart, samples } = await stop();
+        const { stretch, apart, samples, worst } = await stop();
         expect(samples, step).toBeGreaterThan(5);
         expect(stretch, step).toBeLessThanOrEqual(1);
-        expect(apart, step).toBeLessThanOrEqual(1.5);
+        expect(apart, `${step}: ${worst}`).toBeLessThanOrEqual(1.5);
       }
     } finally {
       await setUI(page, "showPTN", false);

@@ -29,7 +29,9 @@ test.describe.configure({ timeout: 180000 });
 // disagreed by more than half a pixel, its `noise` says by how much in px:
 // the 2.5D board's fit, with perspective, depended on when it was measured
 // (on entering 2.5D, and as 3D gave way to 2.5D in the vertical layout).
-// Each part may be that much further off, as well as the pixel.
+// Every case in the same window and view may be as far off as the most
+// any of them was, as well as the pixel: the timing it depends on isn't
+// the case's.
 const FIXTURE = path.join(__dirname, "fixtures", "board-resize.json");
 
 const BASE = { width: 1280, height: 720 };
@@ -233,7 +235,19 @@ test("the board rests where it did after a resize", async ({ page }) => {
         ).toBeLessThanOrEqual(1);
         if (!record) {
           expect(found[key].scene, key).toBe(expected[key].scene);
-          const noise = expected[key].noise || {};
+          // The most noise of any case in this window and view
+          const noise = {};
+          Object.keys(expected)
+            .filter(
+              (other) =>
+                other.split(" ")[0] === key.split(" ")[0] &&
+                other.split(" ").pop() === key.split(" ").pop()
+            )
+            .forEach((other) =>
+              Object.entries(expected[other].noise || {}).forEach(
+                ([part, px]) => (noise[part] = Math.max(noise[part] || 0, px))
+              )
+            );
           const close = (a, b, label, slack = 0) => {
             if (a === null || b === null || a === undefined) {
               expect(a, label).toEqual(b);

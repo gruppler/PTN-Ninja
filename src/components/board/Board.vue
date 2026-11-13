@@ -949,6 +949,8 @@ export default {
         size.width === this.space.width &&
         size.height === this.space.height
       ) {
+        // What was left unmeasured while it waited
+        this.measureScene();
         return;
       }
       const first = !this.space;
@@ -977,35 +979,50 @@ export default {
           unplayed: this.$store.state.ui.unplayedPieces && !this.isVertical,
         });
       }
+      // Once rendered, the board itself has the last word on the square
+      // size, should the grid ever not be as boardSize.js has it: corrected
+      // in the same pass, before anything is measured from it
       this.$nextTick(() => {
-        const container = this.$refs.container;
-        if (!container) {
-          return;
-        }
-        const after = [container.offsetWidth, container.offsetHeight];
-        if (this.sceneShowing) {
-          this.measureScene();
-          // The scene takes it in the next flush: drawn after that
-          this.$nextTick(() => {
-            if (this.$refs.scene && this.sceneShowing) {
-              this.$refs.scene.drawNow();
-            }
-          });
-        } else if (this.board3D && !isEqual(before, after)) {
-          // Fitted now, as it would be once the board's observer had seen
-          // its new size, and not again then
-          this.fitted = { width: after[0], height: after[1] };
-          clearTimeout(this.zoomFitTimer);
-          this.zoomFitTimer = null;
-          this.$options.methods.zoomFit.call(this);
+        const board = this.$refs.container
+          ? this.$refs.container.querySelector(".board")
+          : null;
+        if (board && Math.abs(board.offsetWidth - this.squareSize) > 1) {
+          this.squareSize = board.offsetWidth;
+          this.$nextTick(() => this.resized(before));
         } else {
-          this.measureScene();
+          this.resized(before);
         }
-        cancelAnimationFrame(this.resizeFrame);
-        this.resizeFrame = requestAnimationFrame(() => {
-          this.resizeFrame = null;
-          this.resizing = false;
+      });
+    },
+    // The rest of resizeSpace's pass, once the board has its new size
+    resized(before) {
+      const container = this.$refs.container;
+      if (!container) {
+        return;
+      }
+      const after = [container.offsetWidth, container.offsetHeight];
+      if (this.sceneShowing) {
+        this.measureScene();
+        // The scene takes it in the next flush: drawn after that
+        this.$nextTick(() => {
+          if (this.$refs.scene && this.sceneShowing) {
+            this.$refs.scene.drawNow();
+          }
         });
+      } else if (this.board3D && !isEqual(before, after)) {
+        // Fitted now, as it would be once the board's observer had seen
+        // its new size, and not again then
+        this.fitted = { width: after[0], height: after[1] };
+        clearTimeout(this.zoomFitTimer);
+        this.zoomFitTimer = null;
+        this.$options.methods.zoomFit.call(this);
+      } else {
+        this.measureScene();
+      }
+      cancelAnimationFrame(this.resizeFrame);
+      this.resizeFrame = requestAnimationFrame(() => {
+        this.resizeFrame = null;
+        this.resizing = false;
       });
     },
     watchSpace(watch) {
@@ -1055,8 +1072,10 @@ export default {
         }
       );
     },
+    // Not while the space's new size waits to be taken: the container still
+    // has the old one, and resizeSpace measures them both together
     measureScene() {
-      if (!this.sceneWanted || !this.scene3d) {
+      if (!this.sceneWanted || !this.scene3d || this.spaceFrame !== null) {
         return;
       }
       const metrics = this.scene3d.layout.measure(
@@ -1736,11 +1755,12 @@ export default {
         this.turntable = shown;
       }
     },
-    // The screen's height without a change of the space's size, which
-    // brings it otherwise
+    // A screen's height that comes after the space's size (or without it):
+    // taken in a pass of its own, as a new size would be. While the space's
+    // size is pending, it is taken with it.
     "$q.screen.height"(height) {
-      if (this.spaceFrame === null) {
-        this.screenHeight = height;
+      if (this.spaceFrame === null && height !== this.screenHeight) {
+        this.spaceChanged();
       }
     },
     "$store.state.ui.board3DZoom"(zoom) {
