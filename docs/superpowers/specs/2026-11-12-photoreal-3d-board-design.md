@@ -1,6 +1,9 @@
 # Photorealistic 3D board
 
-**Status:** approved by Craig on 2026-11-12. Not yet built.
+**Status:** approved by Craig on 2026-11-12. Steps 1, 2 and 5 are built.
+Amended the same day after Craig saw the static board: contact shading,
+pieces in front of the interface, zoom, animated rotations, and 3D playable
+at its first release.
 
 ## Why
 
@@ -168,6 +171,23 @@ Consequences worth keeping:
   what lets parts of the existing board be layered over the canvas (see 6).
 - `orthographic` uses an orthographic camera with the same tilt.
 
+**Zoom** _(Craig's direction)_: a slider in the 3D settings, a pinch on a
+touchscreen, and on a desktop Ctrl- or Cmd-scrolling, which is also how
+browsers deliver a trackpad pinch, so that the plain wheel still steps
+through the game.
+
+- It scales the view about the board's centre and never pans; it ranges
+  from 0.5× to 3×; it is remembered and synced like the tilt. Right-click
+  resets tilt and zoom, and a double-click or double-tap on the space around
+  the board resets the zoom. _(Controller's calls.)_
+- It is a factor on the container's transform, applied after the fit, so the
+  camera and the DOM layered with the canvas follow it unchanged. It is 3D's
+  alone: the 2.5D board refits by measuring its own transformed stones on
+  every ply and tilt, so a zoom there would fight its fit, and 2.5D stays as
+  it is. _(Planner's call.)_
+- A pinch never tilts, selects or moves anything, and a one-finger drag
+  still tilts.
+
 **Size and position.** _(My call.)_
 
 - **At zero tilt the 2D board governs.** Squares, header, coordinate bands and
@@ -207,8 +227,18 @@ makes both immediate.
   made soft shadows affordable on a phone.)_ While a piece is animating they
   update each frame, for that animation only.
 - **No post-processing passes** at any quality tier. _(From the prototype.)_
-  Contact darkening comes from the soft rig, not from screen-space ambient
-  occlusion.
+- **Contact shading** _(Craig's direction: the shadow must be clearly dark
+  where a piece meets the board)_. Each piece at rest lays a soft shade on
+  whatever it stands on, darkest at its edge and gone about a tenth of a
+  square out. It is a decal (one instanced draw for every piece), not
+  screen-space ambient occlusion. The lamps hang nearly overhead, so a
+  flat's own shadow reaches less than a tenth of a square past it, and the
+  fill light (environment and hemisphere) casts no shadow at all: the shade
+  is what makes a piece sit. It leaves the open board and everything seen
+  from straight above as they were. _(Planner's call.)_
+- **Lighting is customisable** in the 3D settings, as materials are
+  _(Craig's direction)_. The prototype's one lighting control was the rig;
+  which further parameters are offered is settled with step 4.
 
 ### 5. Themes and textures
 
@@ -273,6 +303,9 @@ settings of the 3D view:
   copied.
 - They sit in their own 3D section of Settings and the board menu, where the
   board itself is the preview, and are synced with the other 3D settings.
+  The section comes first with the zoom and the interface switch (section
+  6); the material and lighting controls join it. The material controls
+  are the prototype's _(Craig's direction)_.
 - A URL can set them like any other board setting, so an embed can ask for
   them.
 - The theme editor, exported themes and TPS-Ninja are untouched.
@@ -308,16 +341,30 @@ cover. Taps then go through the same store actions as today, so rules,
 undo and keyboard handling are untouched. Unplayed pieces are tappable as
 they are now.
 
-**Layered over the canvas** with the 2.5D transform, as DOM, for the first
+**Layered with the canvas** with the 2.5D transform, as DOM, for the first
 release _(my call)_:
 
 - The header: flat counts, player names, clocks, komi and move number, using
   today's components.
 - The analysis overlay's arrows and ghost pieces.
-- Stack counts and the small in-board coordinates.
+- The small in-board coordinates, and stack counts in a square's corner.
 
-These line up exactly but aren't lit, and a tall stack near an edge can pass
-behind them. Moving them into the scene is later work, not part of this.
+These line up exactly but aren't lit.
+
+**Pieces are in front of the interface** by default _(Craig's direction)_:
+a tall stack, a lifted piece or a piece in flight covers the header and the
+coordinates, as a solid thing between the eye and a printed label would. A
+setting, **Interface Over Pieces** (off by default, in the 3D section), puts
+them back on top. The scene draws its pieces a second time, with the board,
+frame and panel only as depth, into a transparent layer above the DOM,
+copied from the same WebGL context: no second context and no second set of
+shadow maps. _(Planner's call.)_ The header stays DOM: its clocks change
+every frame while they run, and in the scene they would keep a board at
+rest drawing.
+
+**Counts on stacks are in the scene** _(planner's call)_: a centred stack
+count, and a stack's count while it is hovered or in hand, lies on the top
+piece, so a nearer stack hides it as it hides the piece.
 
 Where today's component can't be reused as it is, a 3D-specific one is
 written rather than bending the 2D one. Stack counts and small coordinates
@@ -340,11 +387,27 @@ lines _(Craig's direction)_:
 - A capstone flattening a wall lands on it as the wall falls flat.
 - Lifting pieces to select them, and setting them back, is a short straight
   move rather than an arc.
-- Undoing or stepping back plays the same arcs in reverse.
+- Stepping back plays the same arcs in reverse. An undo is immediate, as
+  on the 2D board, which turns animation off for it. _(Planner's call.)_
 - Durations follow the 2D board's transitions, so the three views keep pace
   with each other and with playback. `animateBoard` and `animateScrub` are
   honored; a new move arriving mid-flight sends pieces to their new places
   from wherever they are.
+- A move's pieces land when its sounds play (section 7): 0.3 s after it
+  starts, and a spread stack's later drops 90 ms apart, so a piece carried
+  further flies longer. _(Planner's call.)_
+- **Board rotations animate** _(Craig's direction)_: 90° either way, 180°,
+  and both flips. In a turn the board's contents turn about its centre,
+  drawing in as they turn (by 1/(|cos α| + |sin α|)) so that no piece
+  crosses the frame or the reserve. A flip is a mirror, which no turn of a
+  solid board gives: the contents fold onto the mirror line, each piece
+  shrinking to nothing as it reaches it, and open out mirrored. Gliding
+  pieces to their mirrored squares was considered and dropped: every pair
+  of pieces on a line through the mirror would pass through each other.
+  _(Planner's calls.)_ Square colours cross-fade, and the in-board
+  coordinates and corner counts fade out for the turn and back when it
+  ends. A turn ends exactly where an unanimated turn puts everything, and
+  is immediate when board animation is off.
 
 ### 7. Sound
 
@@ -502,11 +565,15 @@ Each step leaves the app releasable.
    fit, translated themes without textures, light and shadow, the
    layered header and stack counts, lazy loading, WebGL fallback. Positions
    display in full; nothing is interactive.
-3. **Play.** Pointer input, selection, square highlights, roads, the
-   last-move outline, arced move animation, render on demand, quality tiers.
+3. **View controls and play.** Contact shading, pieces in front of the
+   interface, zoom and animated rotations; then pointer input, selection,
+   square highlights, roads, the last-move outline and arced move
+   animation. 3D merges once it can be played on _(Craig's decision)_.
 4. **Textures.** Stone, wood and metal, pattern and uniqueness, the light
-   rig and the stacking setting, in a 3D section of Settings. Once sound is
-   in, a textured piece takes its material's sound.
+   rig and lighting controls, the stacking setting, and quality tiers
+   (moved here from step 3, since what they vary is mostly pattern detail;
+   _planner's call_), in the 3D section of Settings. Once sound is in, a
+   textured piece takes its material's sound.
 5. **Sound.** The synthesized sounds, from the sound prototype's tables, in
    all three materials; the setting; and their timing in all three views.
    This step doesn't depend on the 3D view and can be built at any point;
@@ -558,6 +625,14 @@ By Craig:
 - From the 3D prototype: piece dimensions that match the 2D board from above,
   the 2D layout, the 2.5D tilt controls, a light centered above the board,
   and controls for pattern visibility, uniqueness, stacking and sheen.
+- After seeing the static board: contact shadows clearly dark next to the
+  piece; pieces drawn in front of the header and coordinates by default,
+  with a setting to put the interface back on top; zoom by slider, by pinch,
+  and on a desktop by a gesture that leaves the wheel to game navigation;
+  animated rotations and flips; the prototype's material controls, and
+  lighting controls, in the 3D settings.
+- 3D is playable at its first release: the branch merges once it can be
+  played on.
 
 Calls made in writing this up, each marked _(my call)_ above:
 
@@ -578,4 +653,22 @@ Calls made in writing this up, each marked _(my call)_ above:
   on.
 - Users get no sound tuning controls.
 
-Nothing is left open.
+Calls made with the view controls and play (plan 3), marked in the text:
+
+- Zoom is about the board's centre with no panning, 0.5× to 3×, remembered
+  like the tilt, and reset by right-click or a double-tap off the board
+  _(controller's calls)_.
+- Zoom is a factor on the 3D container's transform, and 3D's alone
+  _(planner's call)_.
+- Contact shading is a decal under each resting piece _(planner's call)_.
+- Pieces in front of the interface are a second pass of the same context,
+  copied into a layer above the DOM; counts on stacks move into the scene
+  _(planner's calls)_.
+- Turns draw the contents in as they turn; flips fold onto the mirror line
+  _(planner's calls)_.
+- Arcs land when the sounds play: 0.3 s, then 90 ms per further drop
+  _(planner's call)_.
+- Quality tiers move to step 4 _(planner's call)_.
+
+One thing is open: which lighting parameters, beyond the rig, the lighting
+controls offer. It is settled with step 4.
