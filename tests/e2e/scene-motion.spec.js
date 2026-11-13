@@ -212,12 +212,30 @@ test("a turn carries the board as one body, lifted clear", async ({ page }) => {
       const distance = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
       [Math.PI / 2, -Math.PI / 2, Math.PI].forEach((angle) => {
         const plan = motion.planTurn(angle, lift, need);
-        if (
-          !(plan.duration >= motion.TURN_DURATION) ||
-          !(plan.duration <= motion.TURN_DURATION_MAX)
-        ) {
+        if (plan.duration !== motion.TURN_DURATION) {
           failures.push(`${angle}: lasts ${plan.duration}`);
         }
+        // It turns from the moment it is clear of the frame, early on, while
+        // it still rises, until it starts to come down below that again near
+        // the end: lifting and turning are one motion, with no long wait at
+        // either end
+        if (!(plan.lead > 0 && plan.lead <= 0.12)) {
+          failures.push(`${angle}: starts turning at ${plan.lead}`);
+        }
+        const rising =
+          motion.bodyAt(plan, plan.lead + 0.01).lift >
+          motion.bodyAt(plan, plan.lead).lift;
+        if (!rising) {
+          failures.push(`${angle}: no longer rising as it starts to turn`);
+        }
+        const falling =
+          motion.bodyAt(plan, 1 - plan.lead - 0.01).lift >
+          motion.bodyAt(plan, 1 - plan.lead).lift;
+        if (!falling) {
+          failures.push(`${angle}: not yet coming down as it stops turning`);
+        }
+        let lastAngle = 0;
+        let highest = 0;
         const to = on.map((p) => ({
           ...p,
           x: p.x * Math.cos(angle) - p.z * Math.sin(angle),
@@ -228,6 +246,14 @@ test("a turn carries the board as one body, lifted clear", async ({ page }) => {
           const t = Math.min(1, (k + 0.37) / 400);
           const label = `${angle} t ${t.toFixed(4)}`;
           const body = motion.bodyAt(plan, t);
+          // Turning all the time from its lead to as long before the end
+          if (t > plan.lead && t < 1 - plan.lead) {
+            if (!(Math.abs(body.angle) > Math.abs(lastAngle))) {
+              failures.push(`${label}: not turning`);
+            }
+            lastAngle = body.angle;
+          }
+          if (t < 1) highest = Math.max(highest, body.lift);
           const at = on.map((p, i) => motion.turnAt(p, to[i], plan, t));
           at.forEach((p, i) => {
             if ((p.scale === undefined ? 1 : p.scale) !== 1) {
@@ -273,6 +299,10 @@ test("a turn carries the board as one body, lifted clear", async ({ page }) => {
         if (end.lift !== 0 || end.angle !== angle) {
           failures.push(`${angle}: the body ends away from rest`);
         }
+        // Highest in the middle
+        if (Math.abs(motion.bodyAt(plan, 0.5).lift - highest) > 1e-9) {
+          failures.push(`${angle}: not highest in the middle`);
+        }
         on.forEach((p, i) => {
           if (motion.turnAt(p, to[i], plan, 1) !== to[i]) {
             failures.push(`${angle}: t 1 isn't \`to\``);
@@ -286,21 +316,31 @@ test("a turn carries the board as one body, lifted clear", async ({ page }) => {
   expect(failures).toEqual([]);
 });
 
-test("a turn lasts longer for a higher lift, up to a ceiling", async ({
+test("a turn takes as long whatever its lift, and turns early on", async ({
   page,
 }) => {
   const result = await page.evaluate(async () => {
     const { motion } = await window.app.$scene3d();
-    return [0.1, 0.5, 1, 2, 5, 20].map(
-      (lift) => motion.planTurn(Math.PI / 2, lift).duration
-    );
+    return [0.1, 0.5, 1, 2, 5, 20].map((lift) => {
+      const plan = motion.planTurn(Math.PI / 2, lift);
+      return {
+        duration: plan.duration,
+        lead: plan.lead,
+        start: motion.bodyAt(plan, 0).lift,
+        end: motion.bodyAt(plan, 1).lift,
+      };
+    });
   });
-  result.forEach((duration, i) => {
-    if (i) expect(duration).toBeGreaterThanOrEqual(result[i - 1]);
+  const turn = await page.evaluate(
+    async () => (await window.app.$scene3d()).motion.TURN_DURATION
+  );
+  result.forEach(({ duration, lead, start, end }) => {
+    expect(duration).toBe(turn);
+    expect(lead).toBeGreaterThan(0);
+    expect(lead).toBeLessThanOrEqual(0.12);
+    expect(start).toBe(0);
+    expect(end).toBe(0);
   });
-  expect(result[0]).toBeGreaterThan(0.4);
-  expect(result[3]).toBeGreaterThan(result[0]);
-  expect(result[5]).toBe(result[4]);
 });
 
 test("a wall keeps its lean in the room through a quarter turn", async ({
