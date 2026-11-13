@@ -187,6 +187,12 @@ const ROTATE_SENSITIVITY = 3;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const WHEEL_ZOOM = 0.002;
+// A zoom the scene can use, whatever was saved (in storage, by sync, or in
+// an embed's settings): within the range, and 1 for anything not a number
+const clampZoom = (zoom) =>
+  typeof zoom === "number" && Number.isFinite(zoom)
+    ? Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom))
+    : 1;
 const BOARD_DEAD_SPACE_MD = 36;
 const BOARD_DEAD_SPACE_SM = 28;
 const BOARD_TOGGLES_WIDTH_MD = 208;
@@ -249,7 +255,7 @@ export default {
       sceneSwitching: false,
       // The 3D board's zoom, as shown; ui.board3DZoom is it as saved. While
       // a pinch or the wheel zooms, it is ahead of the saved one.
-      zoom: this.$store.state.ui.board3DZoom,
+      zoom: clampZoom(this.$store.state.ui.board3DZoom),
       zooming: false,
       pinching: false,
     };
@@ -954,7 +960,7 @@ export default {
     },
     // Shows the zoom, clamped, and saves it if `save`
     setZoom(value, save) {
-      let zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
+      let zoom = clampZoom(value);
       if (save) {
         // Saved to the hundredth, as the setting shows it
         zoom = Math.round(zoom * 100) / 100;
@@ -1259,11 +1265,18 @@ export default {
     },
     "$store.state.ui.board3DZoom"(zoom) {
       if (!this.zooming) {
-        this.zoom = zoom;
+        this.zoom = clampZoom(zoom);
       }
     },
     sceneShowing(showing) {
       this.listenForPinch(showing);
+      if (!showing && this.wheelZoomTimer) {
+        // Saved now, rather than lost with the scene
+        clearTimeout(this.wheelZoomTimer);
+        this.wheelZoomTimer = null;
+        this.setZoom(this.zoom, true);
+        this.zooming = false;
+      }
       // No transition between the 2.5D board's transform and the scene's:
       // the class is on for this update, and off once its style has applied
       this.sceneSwitching = true;

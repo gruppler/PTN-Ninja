@@ -1,5 +1,6 @@
 // @ts-check
 const { compressToEncodedURIComponent: compress } = require("lz-string");
+const { devices } = require("@playwright/test");
 const { test, expect, openApp, loadPTN } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
@@ -40,7 +41,7 @@ test("the scene's code isn't fetched until it's asked for", async ({
   page,
 }) => {
   await setUI(page, "board3D", false);
-  await openApp(page); // a fresh document, in 2D
+  await openApp(page, { timeout: 120000 }); // a fresh document, in 2D
   expect(await sceneRequests(page)).toBe(0);
   expect(
     await page.evaluate(
@@ -141,7 +142,7 @@ test("without WebGL there is no scene, and no error", async ({ page }) => {
   const errors = [];
   fresh.on("pageerror", (error) => errors.push(error.message));
   await fresh.addInitScript(blockWebGL);
-  await openApp(fresh);
+  await openApp(fresh, { timeout: 120000 });
   expect(
     await fresh.evaluate(async () => {
       const { createScene } = await window.app.$scene3d();
@@ -458,7 +459,7 @@ const NOTICE = /can't draw the 3D board/;
 
 test("choosing 3D is what loads the scene", async ({ page }) => {
   await setUI(page, "board3D", false);
-  await openApp(page);
+  await openApp(page, { timeout: 120000 });
   await choose(page, "2.5d");
   await page.waitForTimeout(500);
   expect(await sceneRequests(page)).toBe(0);
@@ -477,7 +478,7 @@ test("without WebGL the 2.5D board shows, and says so once", async ({
   const errors = [];
   fresh.on("pageerror", (error) => errors.push(error.message));
   await fresh.addInitScript(blockWebGL);
-  await openApp(fresh);
+  await openApp(fresh, { timeout: 120000 });
   // Count the notices as they appear: one that has timed out still counts
   await fresh.evaluate((source) => {
     window.__notices = 0;
@@ -529,7 +530,7 @@ test("a scene that loads after 3D was left isn't made", async ({ page }) => {
     await held;
     await route.continue();
   });
-  await openApp(fresh);
+  await openApp(fresh, { timeout: 120000 });
   await fresh.evaluate((source) => {
     window.__notices = 0;
     new MutationObserver((records) =>
@@ -587,7 +588,7 @@ test("a scene that fails to load is tried again the next time", async ({
     failed++;
     return route.abort();
   });
-  await openApp(fresh);
+  await openApp(fresh, { timeout: 120000 });
   await fresh.evaluate((source) => {
     window.__notices = 0;
     new MutationObserver((records) =>
@@ -652,7 +653,7 @@ test("a vertical layout shows the 2.5D board", async ({ page }) => {
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 500, height: 800 });
   await setUI(page, "board3D", false);
-  await openApp(page);
+  await openApp(page, { timeout: 120000 });
   await expect
     .poll(() => page.evaluate(() => window.app.$store.state.ui.isVertical), {
       timeout: 30000,
@@ -1184,27 +1185,25 @@ test.describe("with WebGL", () => {
     await tilt(page, [0, 0.65]);
   });
 
-  test("a pinch zooms and doesn't tilt", async ({ page }) => {
-    // It opens the app twice, and draws the scene each time
-    test.setTimeout(360000);
-    const cdp = await page.context().newCDPSession(page);
-    // A touchscreen from the start: Quasar's v-touch-pan listens for touches
-    // only where the page found one when it loaded
-    await cdp.send("Emulation.setTouchEmulationEnabled", {
-      enabled: true,
-      maxTouchPoints: 5,
+  test("a pinch zooms and doesn't tilt", async ({ browser, baseURL }) => {
+    // A touchscreen from the start, in a page of its own: Quasar's
+    // v-touch-pan listens for touches only where the page found one when it
+    // loaded. The browser keeps its launch args (WebGL, web security).
+    const context = await browser.newContext({
+      ...devices["Desktop Chrome"],
+      hasTouch: true,
+      baseURL,
     });
-    const reopen = async () => {
-      await openApp(page);
+    const page = await context.newPage();
+    try {
+      const cdp = await context.newCDPSession(page);
+      await openApp(page, { timeout: 120000 });
       await setUI(page, "showPTN", false);
       await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. b2 Sd3');
       await choose(page, "3d");
       await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
       await find(page, "Board");
       await find(page, "BoardScene");
-    };
-    try {
-      await reopen();
       expect(await page.evaluate(() => window.app.$q.platform.has.touch)).toBe(
         true
       );
@@ -1269,14 +1268,75 @@ test.describe("with WebGL", () => {
       await touch("touchEnd", []);
       await expect.poll(rotation, { timeout: 30000 }).not.toEqual(tiltBefore);
     } finally {
+      await context.close();
+    }
+  });
+
+  test("a saved zoom out of range is brought into it", async ({ page }) => {
+    // The container's transform and the scene's camera for a zoom, as the
+    // given one would make them, and as they are
+    const view = (zoom) =>
+      page.evaluate(async (zoom) => {
+        const { camera } = await window.app.$scene3d();
+        const B = window.__vm.Board;
+        const rotation = B.boardRotation;
+        const transform = {
+          rotation,
+          ...camera.zoomed({
+            base: B.sceneFit,
+            zoom,
+            rotation,
+            metrics: B.sceneMetrics,
+            layout: B.sceneLayout,
+            perspective: B.scenePerspective,
+          }),
+        };
+        const expected = camera.cameraFor({
+          matrix: camera.cssMatrix(transform),
+          metrics: B.sceneMetrics,
+          layout: B.sceneLayout,
+          perspective: B.scenePerspective,
+        });
+        const actual = window.__vm.BoardScene.camera;
+        const points = [
+          [-3, 0, -3],
+          [3, 0, 3],
+        ];
+        // As the browser writes it back
+        const probe = document.createElement("div");
+        probe.style.transform = camera.cssTransform(transform);
+        return {
+          css: probe.style.transform,
+          style: document.querySelector(".board-container").style.transform,
+          worst: Math.max(
+            ...points.flatMap((p) => {
+              const a = camera.project(actual, p);
+              const e = camera.project(expected, p);
+              return [Math.abs(a[0] - e[0]), Math.abs(a[1] - e[1])];
+            })
+          ),
+        };
+      }, zoom);
+    try {
+      for (const [saved, zoom] of [
+        [0, 0.5],
+        [10, 3],
+        ["big", 1],
+      ]) {
+        await setUI(page, "board3DZoom", 2);
+        await setUI(page, "board3DZoom", saved);
+        await expect
+          .poll(
+            async () => {
+              const { css, style, worst } = await view(zoom);
+              return css === style && worst < 0.5;
+            },
+            { timeout: 30000, message: `${saved} as ${zoom}` }
+          )
+          .toBe(true);
+      }
+    } finally {
       await setUI(page, "board3DZoom", 1);
-      await tilt(page, [0, 0.65]);
-      // The next test gets the desktop page it expects
-      await cdp.send("Emulation.setTouchEmulationEnabled", {
-        enabled: false,
-      });
-      await cdp.detach();
-      await reopen();
     }
   });
 
@@ -1340,7 +1400,7 @@ test.describe("with WebGL", () => {
     await tilt(page, [0, 0.65]);
     // Kept across a reload
     await setUI(page, "board3DZoom", 1.5);
-    await openApp(page);
+    await openApp(page, { timeout: 120000 });
     await choose(page, "3d");
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     expect((await ui(page)).zoom).toBe(1.5);

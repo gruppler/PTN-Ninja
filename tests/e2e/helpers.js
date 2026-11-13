@@ -13,13 +13,16 @@ const { test: base, expect, devices } = require("@playwright/test");
 // list and IndexedDB disagree about a name.
 const IGNORED_PAGE_ERRORS = [/Game not found/];
 
-/** Open the app and wait until the store and a game exist */
-async function openApp(page) {
-  await page.goto("/");
+/**
+ * Open the app and wait until the store and a game exist. `timeout` is for
+ * pages that boot slowly, such as under software WebGL with tests in parallel.
+ */
+async function openApp(page, { timeout = 30000 } = {}) {
+  await page.goto("/", { timeout });
   await page.waitForFunction(
     () => window.app && window.app.$store && window.app.$game,
     null,
-    { timeout: 30000 }
+    { timeout }
   );
   await installProbe(page);
 }
