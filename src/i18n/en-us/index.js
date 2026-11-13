@@ -274,6 +274,7 @@ export default {
   "Rotate 180": "Rotate 180°",
   "Rotate Left": "Rotate Left",
   "Rotate Right": "Rotate Right",
+  Rotation: "Rotation",
   Round: "Round",
   Save: "Save",
   "Save All": "Save All",
@@ -342,6 +343,7 @@ export default {
   Tak: "Tak",
   "Text Size": "Text Size",
   Theme: "Theme",
+  Tilt: "Tilt",
   "Tilt Board": "Tilt Board",
   Time: "Time",
   Type: "Type",
@@ -358,6 +360,7 @@ export default {
   "Trim to Current Board": "Trim to Current Board",
   "Trim to Current Ply": "Trim to Current Ply",
   "Turn Indicator": "Turn Indicator",
+  Turntable: "Turntable",
   UI: "UI", // User Interface
   "UI Hints": "UI Hints",
   "UI Options": "UI Options",

@@ -41,7 +41,15 @@ test.describe("settings registry", () => {
       const { SETTINGS, byId } = window.app.$settingsRegistry;
       const view = (board3D, board25D) => ({ ui: { board3D, board25D } });
       const zoom = byId("ui:board3DZoom");
+      const rotation = byId("ui:board3DRotation");
       return {
+        rotation: rotation && {
+          options: rotation.options.map(({ value }) => value),
+          default: window.app.$store.state.ui.defaults.board3DRotation,
+          in2D: rotation.disabledWhen(view(false, false)),
+          in25D: rotation.disabledWhen(view(true, true)),
+          in3D: rotation.disabledWhen(view(true, false)),
+        },
         ids: SETTINGS.filter(
           (e) => e.category === "board" && e.section === "scene3d"
         ).map(({ id }) => id),
@@ -57,6 +65,7 @@ test.describe("settings registry", () => {
     });
     expect(result.ids).toEqual([
       "ui:board3D",
+      "ui:board3DRotation",
       "ui:board3DZoom",
       "ui:orthographic",
       "ui:perspective",
@@ -70,6 +79,13 @@ test.describe("settings registry", () => {
     expect(result.in2D).toBe(true);
     expect(result.in25D).toBe(true);
     expect(result.in3D).toBe(false);
+    expect(result.rotation).toEqual({
+      options: ["tilt", "turntable"],
+      default: "tilt",
+      in2D: true,
+      in25D: true,
+      in3D: false,
+    });
     // The pieces are always in front of the interface
     expect(result.interfaceOnTop).toBe(false);
     expect(result.stored).toBe(false);

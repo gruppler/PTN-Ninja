@@ -6,11 +6,15 @@
 import { Matrix4, Quaternion, Vector3 } from "three";
 import { FLAT_THICKNESS, FRAME_DEPTH, LIP } from "./dimensions";
 
-// Degrees of tilt per unit of rotation, and the most the 3D view tilts (the
-// 2.5D board's limit, 1 unit, is Board.vue's)
+// Degrees of tilt per unit of rotation (the 2.5D board's limit, 1 unit, and
+// the 3D view's, are Board.vue's)
 const MAX_ANGLE = 30;
-export const HELD_ANGLE = 80;
 const DEGREES = 180 / Math.PI;
+// Where the 3D view's tilt turns into a turntable's view, in y: from the
+// 2.5D board's limit, so that every tilt the 2.5D board can show is the same
+// in 3D, to half a unit past it
+const BLEND_START = 1;
+const BLEND_END = 1.5;
 
 // How far in front of the screen CSS puts the eye, in px (Board.vue)
 export function perspectiveDistance({
@@ -21,23 +25,11 @@ export function perspectiveDistance({
   return orthographic ? 0 : screenHeight * Math.pow(3, 1 - perspective / 10);
 }
 
-// A rotation [x, y] as the 3D view tilts by it: past HELD_ANGLE from straight
-// above, the pair scaled back to it, keeping its direction
-export function heldTilt([rx, ry]) {
-  const angle = Math.hypot(rx, ry) * MAX_ANGLE;
-  if (angle <= HELD_ANGLE) {
-    return [rx, ry];
-  }
-  const k = HELD_ANGLE / angle;
-  return [rx * k, ry * k];
-}
-
 // The turn about the screen's normal, in degrees, and the tilt's angle. Up to
 // y = 1 the turn is the 2.5D board's -x·y·45°. Past it, that product would
 // spin the board onto its side; instead the tilt's axis stays where y = 1 put
 // it on the screen (within 4° of level), and only the angle grows.
-function tiltParts(rotation) {
-  const [rx, ry] = heldTilt(rotation);
+function tiltParts([rx, ry]) {
   const spin =
     ry <= 1
       ? -rx * ry * 45
@@ -45,19 +37,91 @@ function tiltParts(rotation) {
   return { rx, ry, spin, angle: Math.hypot(rx, ry) * MAX_ANGLE };
 }
 
-// The container's transform, as Board.vue writes it (with scale3d)
-export function cssTransform({ rotation, scale = 1, x = 0, y = 0 }) {
+// A turntable's view, [azimuth, elevation] in degrees: the board spun by the
+// azimuth about its vertical axis, then tilted back by the elevation from
+// straight above, about the screen's horizontal axis, so that it never rolls.
+// An azimuth of 0 is the 2D board's way up; a positive one turns the board
+// clockwise on the screen, its near edge to the left.
+function turntableRotation([azimuth, elevation]) {
+  return {
+    css: `rotateX(${elevation}deg) rotateZ(${azimuth}deg)`,
+    matrix: new Matrix4()
+      .makeRotationX(elevation / DEGREES)
+      .multiply(new Matrix4().makeRotationZ(azimuth / DEGREES)),
+  };
+}
+
+// The 2.5D board's tilt, as the 3D view had it up to y = 1. Chromium keeps
+// rotate3d's axis as 32-bit floats, so it is rounded the same way here.
+function plainTilt(rotation) {
   const { rx, ry, spin, angle } = tiltParts(rotation);
-  return `translate(${x}px, ${y}px) scale3d(${scale}, ${scale}, ${scale}) rotateZ(${spin}deg) rotate3d(${ry}, ${rx}, 0, ${angle}deg)`;
+  const matrix = new Matrix4().makeRotationZ(spin / DEGREES);
+  if (angle) {
+    const axis = new Vector3(Math.fround(ry), Math.fround(rx), 0).normalize();
+    matrix.multiply(new Matrix4().makeRotationAxis(axis, angle / DEGREES));
+  }
+  return {
+    css: `rotateZ(${spin}deg) rotate3d(${ry}, ${rx}, 0, ${angle}deg)`,
+    matrix,
+  };
+}
+
+// The turntable's view the 3D view's tilt [x, y] is from BLEND_END on: y
+// sets the elevation, 30° a unit, and x the azimuth, the 2.5D board's spin of
+// 45° a unit
+export function tiltTurntable([x, y]) {
+  return [-45 * x, MAX_ANGLE * y];
+}
+
+// The 3D view's tilt: the 2.5D board's up to BLEND_START, where a sideways
+// drag spins the board about the screen's normal; a turntable's view from
+// BLEND_END, where it turns the board about its own vertical axis and never
+// rolls it; and between them, the one turned toward the other, as rotate3d.
+function tiltRotation(rotation) {
+  const w = smoothstep(BLEND_START, BLEND_END, rotation[1]);
+  if (!(w > 0)) {
+    return plainTilt(rotation);
+  }
+  const turned = turntableRotation(tiltTurntable(rotation));
+  if (w >= 1) {
+    return turned;
+  }
+  const q = new Quaternion()
+    .setFromRotationMatrix(plainTilt(rotation).matrix)
+    .slerp(new Quaternion().setFromRotationMatrix(turned.matrix), w);
+  if (q.w < 0) {
+    q.set(-q.x, -q.y, -q.z, -q.w);
+  }
+  // The blend is always well past straight above, so its angle is never 0
+  const half = Math.acos(Math.min(1, q.w));
+  const sin = Math.sin(half);
+  const axis = [q.x / sin, q.y / sin, q.z / sin].map(Math.fround);
+  const angle = 2 * half * DEGREES;
+  return {
+    css: `rotate3d(${axis[0]}, ${axis[1]}, ${axis[2]}, ${angle}deg)`,
+    matrix: new Matrix4().makeRotationAxis(
+      new Vector3(...axis).normalize(),
+      angle / DEGREES
+    ),
+  };
+}
+
+// The view's rotation: the tilt's `rotation`, or the turntable's
+// `turntable` where it has one
+const rotationOf = ({ rotation, turntable }) =>
+  turntable ? turntableRotation(turntable) : tiltRotation(rotation);
+
+// The container's transform, as Board.vue writes it (with scale3d)
+export function cssTransform({ rotation, turntable, scale = 1, x = 0, y = 0 }) {
+  return `translate(${x}px, ${y}px) scale3d(${scale}, ${scale}, ${scale}) ${
+    rotationOf({ rotation, turntable }).css
+  }`;
 }
 
 // The same transform as a column-major matrix in CSS's space. Chromium keeps
-// scale3d's factors and rotate3d's axis as 32-bit floats, so they are rounded
-// the same way here to agree with it to rounding error.
-export function cssMatrix({ rotation, scale = 1, x = 0, y = 0 }) {
-  const parts = tiltParts(rotation);
-  const { rx, ry } = parts;
-  const angle = parts.angle / DEGREES;
+// scale3d's factors as 32-bit floats, so they are rounded the same way here
+// to agree with it to rounding error.
+export function cssMatrix({ rotation, turntable, scale = 1, x = 0, y = 0 }) {
   const m = new Matrix4().makeTranslation(x, y, 0);
   m.multiply(
     new Matrix4().makeScale(
@@ -66,11 +130,7 @@ export function cssMatrix({ rotation, scale = 1, x = 0, y = 0 }) {
       Math.fround(scale)
     )
   );
-  m.multiply(new Matrix4().makeRotationZ(parts.spin / DEGREES));
-  if (angle) {
-    const axis = new Vector3(Math.fround(ry), Math.fround(rx), 0).normalize();
-    m.multiply(new Matrix4().makeRotationAxis(axis, angle));
-  }
+  m.multiply(rotationOf({ rotation, turntable }).matrix);
   return m.toArray();
 }
 
@@ -189,9 +249,24 @@ function solve3(A, b) {
   );
 }
 
-export function fit({ rotation, metrics, layout, perspective }) {
+// How far a view is from straight above with the 2D board's way up, from 0
+// (there) to 1 (9° or more away, by tilt, elevation or azimuth), by which
+// the fit moves the board from the 2D position to its own
+function fitWeight(rotation, turntable) {
+  if (!turntable) {
+    return smoothstep(0, 0.3, Math.hypot(...rotation));
+  }
+  const [azimuth, elevation] = turntable;
+  const turned = Math.abs((((azimuth % 360) + 540) % 360) - 180);
+  return Math.max(
+    smoothstep(0, 0.3 * MAX_ANGLE, elevation),
+    smoothstep(0, 0.3 * MAX_ANGLE, turned)
+  );
+}
+
+export function fit({ rotation, turntable, metrics, layout, perspective }) {
   const { space } = metrics;
-  const w = smoothstep(0, 0.3, Math.hypot(...rotation));
+  const w = fitWeight(rotation, turntable);
   if (w === 0) {
     return { scale: 1, x: 0, y: 0 };
   }
@@ -202,7 +277,13 @@ export function fit({ rotation, metrics, layout, perspective }) {
   // centre it, in px
   const miss = ([logScale, x, y]) => {
     const cam = cameraFor({
-      matrix: cssMatrix({ rotation, scale: Math.exp(logScale), x, y }),
+      matrix: cssMatrix({
+        rotation,
+        turntable,
+        scale: Math.exp(logScale),
+        x,
+        y,
+      }),
       metrics,
       layout,
       perspective,
@@ -285,14 +366,22 @@ export function fit({ rotation, metrics, layout, perspective }) {
 // scale times `zoom`, and x, y moved so that world [0, 0, 0] is drawn where
 // `base` draws it. The first guess scales x, y with it; perspective puts that
 // slightly off, and each step moves it by what is left.
-export function zoomed({ base, zoom, rotation, metrics, layout, perspective }) {
+export function zoomed({
+  base,
+  zoom,
+  rotation,
+  turntable,
+  metrics,
+  layout,
+  perspective,
+}) {
   if (zoom === 1) {
     return base;
   }
   const centre = (transform) =>
     project(
       cameraFor({
-        matrix: cssMatrix({ rotation, ...transform }),
+        matrix: cssMatrix({ rotation, turntable, ...transform }),
         metrics,
         layout,
         perspective,

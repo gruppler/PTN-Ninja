@@ -280,6 +280,21 @@ export const SETTINGS = [
       ),
     sync: "board3D",
   }),
+  ui("board3DRotation", {
+    label: "Rotation",
+    keywords: ["turntable", "tilt", "orbit", "spin"],
+    control: "select",
+    options: [
+      { label: "Tilt", value: "tilt" },
+      { label: "Turntable", value: "turntable" },
+    ],
+    category: "board",
+    section: "scene3d",
+    dependsOn: "ui:board3D",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "board3D",
+  }),
   ui("board3DZoom", {
     label: "Zoom",
     control: "slider",
@@ -636,6 +651,7 @@ export const SETTINGS = [
 export const UNLISTED = {
   "ui:analysisSections": "layout",
   "ui:board25D": "board3D",
+  "ui:board3DTurntable": "board3D",
   "ui:boardMenuSections": "never",
   "ui:boardRotation": "board3D",
   "ui:boardSize": "never",

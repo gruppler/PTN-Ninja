@@ -314,8 +314,11 @@ test("the fit fills the space under tilt and is the 2D position without", async 
   });
 });
 
-test("a steep tilt is fitted whole and held at 80°", async ({ page }) => {
-  // The 3D view's tilts past the 2.5D board's limit; [1, 2.5] would be 81°.
+test("a steep tilt is fitted whole, as a turntable's view", async ({
+  page,
+}) => {
+  // The 3D view's tilts past the 2.5D board's limit, where the view is a
+  // turntable's.
   // With the strongest perspective a short window gives, too, where the fit
   // has the most trouble settling.
   const STEEP = [
@@ -385,11 +388,12 @@ test("a steep tilt is fitted whole and held at 80°", async ({ page }) => {
               Math.abs(css[1] - mine[1])
             );
           }
-          const angle = Number(
-            /rotate3d\([^)]*, ([-\d.e]+)deg\)/.exec(
-              camera.cssTransform(args)
-            )[1]
-          );
+          const turntable =
+            camera.cssTransform(args) ===
+            camera.cssTransform({
+              turntable: [-45 * rotation[0], 30 * rotation[1]],
+              ...f,
+            });
           results.push({
             label: `${rotation} ${perspective}`,
             rotation,
@@ -402,7 +406,7 @@ test("a steep tilt is fitted whole and held at 80°", async ({ page }) => {
             ],
             matrix,
             seen,
-            angle,
+            turntable,
           });
         }
       return results;
@@ -410,7 +414,7 @@ test("a steep tilt is fitted whole and held at 80°", async ({ page }) => {
     [A, STEEP]
   );
   expect(results).toHaveLength(16);
-  results.forEach(({ label, rotation, f, box, matrix, seen, angle }) => {
+  results.forEach(({ label, f, box, matrix, seen, turntable }) => {
     expect(Number.isFinite(f.scale) && f.scale > 0, label).toBe(true);
     // Inside the space less 5% of its shorter side all round, centered, as
     // "the fit fills the space under tilt"; touching top and bottom, or,
@@ -435,11 +439,8 @@ test("a steep tilt is fitted whole and held at 80°", async ({ page }) => {
     );
     expect(matrix, label).toBeLessThan(1e-9);
     expect(seen, label).toBeLessThan(0.01);
-    // One unit of tilt is 30°, up to 80°
-    expect(angle, label).toBeCloseTo(
-      Math.min(80, Math.hypot(...rotation) * 30),
-      6
-    );
+    // One unit of tilt is 30° from straight above, one across it 45° round
+    expect(turntable, label).toBe(true);
   });
 });
 
@@ -521,5 +522,468 @@ test("zoom scales about the board's centre", async ({ page }) => {
     if (r.flat) {
       expect(Math.abs(r.span - r.expectedSpan), r.label).toBeLessThan(0.01);
     }
+  });
+});
+
+// A turntable's views, [azimuth, elevation] in degrees
+const TURNTABLES = [];
+for (const azimuth of [0, 45, 90, 180, 270])
+  for (const elevation of [0, 40, 75]) TURNTABLES.push([azimuth, elevation]);
+
+test("the turntable's transform is what the browser and the camera make of it", async ({
+  page,
+}) => {
+  const { matrix, seen, text } = await page.evaluate(
+    async ([A, TURNTABLES]) => {
+      const { layout, camera } = await window.app.$scene3d();
+      const L = layout.boardLayout(A, { size: 6 });
+      let matrix = 0,
+        seen = 0;
+      for (const turntable of [...TURNTABLES, [-30, 20], [400, 60]])
+        for (const d of [0, 800, 1385.6406]) {
+          const args = { turntable, scale: 0.8, x: 12, y: -30 };
+          const M = new DOMMatrix(camera.cssTransform(args));
+          const m = camera.cssMatrix(args);
+          M.toFloat64Array().forEach(
+            (v, i) => (matrix = Math.max(matrix, Math.abs(v - m[i])))
+          );
+          // As "the camera sees what CSS draws" works it out
+          const cam = camera.cameraFor({
+            matrix: m,
+            metrics: A,
+            layout: L,
+            perspective: d,
+          });
+          for (const p of [
+            [-3, 0, -3],
+            [3, 0, 3],
+            [0, 1.5, 0],
+            [L.panel.x1, 0.5, -3],
+            [L.frame.x0, 0.05, L.frame.z1],
+          ]) {
+            const q = M.transformPoint(
+              new DOMPoint(
+                L.board.x + L.unit * p[0],
+                L.board.y + L.unit * p[2],
+                L.unit * p[1]
+              )
+            );
+            const k = d ? d / (d - q.z) : 1;
+            const css = [
+              640 + (A.origin.x + q.x - 640) * k,
+              291 + (A.origin.y + q.y - 291) * k,
+            ];
+            const mine = camera.project(cam, p);
+            seen = Math.max(
+              seen,
+              Math.abs(css[0] - mine[0]),
+              Math.abs(css[1] - mine[1])
+            );
+          }
+        }
+      return {
+        matrix,
+        seen,
+        text: camera.cssTransform({ turntable: [45, 30] }),
+      };
+    },
+    [A, TURNTABLES]
+  );
+  expect(matrix).toBeLessThan(1e-9);
+  expect(seen).toBeLessThan(0.01);
+  expect(text).toBe(
+    "translate(0px, 0px) scale3d(1, 1, 1) rotateX(30deg) rotateZ(45deg)"
+  );
+});
+
+test("the turntable's fit keeps the board in the space from every side", async ({
+  page,
+}) => {
+  const results = await page.evaluate(
+    async ([A, TURNTABLES]) => {
+      const { layout, camera } = await window.app.$scene3d();
+      const L = layout.boardLayout(A, { size: 6 });
+      const results = [];
+      for (const turntable of TURNTABLES)
+        for (const perspective of [1385.6406, 800, 0]) {
+          const f = camera.fit({
+            turntable,
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const cam = camera.cameraFor({
+            matrix: camera.cssMatrix({ turntable, ...f }),
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const pts = camera.fitPoints(L).map((p) => camera.project(cam, p));
+          const xs = pts.map((p) => p[0]),
+            ys = pts.map((p) => p[1]);
+          results.push({
+            label: `${turntable} ${perspective}`,
+            flat: turntable[0] === 0 && turntable[1] === 0,
+            f,
+            box: [
+              Math.min(...xs),
+              Math.min(...ys),
+              Math.max(...xs),
+              Math.max(...ys),
+            ],
+          });
+        }
+      return results;
+    },
+    [A, TURNTABLES]
+  );
+  expect(results).toHaveLength(45);
+  results.forEach(({ label, flat, f, box }) => {
+    if (flat) {
+      // Straight above, the 2D board's way up: the 2D position, whose frame
+      // runs to the space's edge as the 2D board's does
+      expect(f, label).toEqual({ scale: 1, x: 0, y: 0 });
+      return;
+    }
+    // Inside the space less 5% of its shorter side all round
+    expect(box[0], label).toBeGreaterThan(29.1 - 0.5);
+    expect(box[2], label).toBeLessThan(1250.9 + 0.5);
+    expect(box[1], label).toBeGreaterThan(29.1 - 0.5);
+    expect(box[3], label).toBeLessThan(552.9 + 0.5);
+    // Centred, and touching top and bottom or the sides
+    expect((box[0] + box[2]) / 2, label).toBeCloseTo(640, 0);
+    expect((box[1] + box[3]) / 2, label).toBeCloseTo(291, 0);
+    const touches = (a, b) => Math.abs(a - b) < 0.5;
+    expect(
+      (touches(box[1], 29.1) && touches(box[3], 552.9)) ||
+        (touches(box[0], 29.1) && touches(box[2], 1250.9)),
+      `${label} ${box}`
+    ).toBe(true);
+  });
+});
+
+test("the turntable's fit of a view that isn't a number is the 2D position", async ({
+  page,
+}) => {
+  const fits = await page.evaluate(async (A) => {
+    const { layout, camera } = await window.app.$scene3d();
+    const L = layout.boardLayout(A, { size: 6 });
+    return [
+      [NaN, 30],
+      [45, Infinity],
+    ].map((turntable) =>
+      camera.fit({ turntable, metrics: A, layout: L, perspective: 1200 })
+    );
+  }, A);
+  fits.forEach((f) => expect(f).toEqual({ scale: 1, x: 0, y: 0 }));
+});
+
+test("zoom keeps the turntable board's centre", async ({ page }) => {
+  const results = await page.evaluate(
+    async ([A, TURNTABLES]) => {
+      const { layout, camera } = await window.app.$scene3d();
+      const L = layout.boardLayout(A, { size: 6 });
+      const results = [];
+      for (const turntable of TURNTABLES)
+        for (const perspective of [1200, 0]) {
+          const args = { turntable, metrics: A, layout: L, perspective };
+          const base = camera.fit(args);
+          const at = (t) =>
+            camera.project(
+              camera.cameraFor({
+                matrix: camera.cssMatrix({ turntable, ...t }),
+                metrics: A,
+                layout: L,
+                perspective,
+              }),
+              [0, 0, 0]
+            );
+          const centre = at(base);
+          for (const zoom of [0.5, 2, 3]) {
+            const z = camera.zoomed({ base, zoom, ...args });
+            const moved = at(z);
+            results.push({
+              label: `${turntable} ${perspective} ${zoom}`,
+              moved: Math.hypot(moved[0] - centre[0], moved[1] - centre[1]),
+              scale: z.scale / base.scale,
+              zoom,
+            });
+          }
+        }
+      return results;
+    },
+    [A, TURNTABLES]
+  );
+  expect(results).toHaveLength(90);
+  results.forEach((r) => {
+    expect(r.scale, r.label).toBeCloseTo(r.zoom, 6);
+    expect(r.moved, r.label).toBeLessThan(0.05);
+  });
+});
+
+test("the turntable never rolls, and is isometric at 45° and 54.7°", async ({
+  page,
+}) => {
+  const results = await page.evaluate(async (A) => {
+    const { layout, camera } = await window.app.$scene3d();
+    const L = layout.boardLayout(A, { size: 6 });
+    const results = [];
+    // Turned to 45°, then lowered to the limit; and the reverse
+    const paths = [
+      [
+        [0, 20],
+        [45, 20],
+        [45, 54.7356],
+        [45, 75],
+      ],
+      [
+        [0, 20],
+        [0, 75],
+        [45, 75],
+        [45, 54.7356],
+      ],
+    ];
+    for (const path of paths)
+      for (const turntable of path)
+        for (const perspective of [1200, 0]) {
+          const f = camera.fit({
+            turntable,
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const cam = camera.cameraFor({
+            matrix: camera.cssMatrix({ turntable, ...f }),
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          // The camera's own right, in the world: level with the table
+          const [x, y, z, w] = cam.quaternion;
+          const right = [
+            1 - 2 * (y * y + z * z),
+            2 * (x * y + w * z),
+            2 * (x * z - w * y),
+          ];
+          // The board's three axes as drawn, from its centre
+          const o = camera.project(cam, [0, 0, 0]);
+          const axis = (p) => {
+            const q = camera.project(cam, p);
+            return [q[0] - o[0], q[1] - o[1]];
+          };
+          results.push({
+            label: `${path[0]}→${turntable} ${perspective}`,
+            turntable,
+            perspective,
+            roll: right[1],
+            up: axis([0, 1, 0]),
+            lengths: [axis([1, 0, 0]), axis([0, 1, 0]), axis([0, 0, 1])].map(
+              (v) => Math.hypot(...v)
+            ),
+          });
+        }
+    return results;
+  }, A);
+  expect(results).toHaveLength(16);
+  results.forEach(({ label, turntable, perspective, roll, up, lengths }) => {
+    expect(Math.abs(roll), label).toBeLessThan(1e-9);
+    if (!perspective) {
+      // The board's vertical axis drawn straight up the screen
+      expect(Math.abs(up[0]), label).toBeLessThan(1e-6);
+      if (turntable[0] === 45 && turntable[1] === 54.7356) {
+        expect(lengths[1] / lengths[0], label).toBeCloseTo(1, 4);
+        expect(lengths[2] / lengths[0], label).toBeCloseTo(1, 4);
+      }
+    }
+  });
+});
+
+test("a turntable eases the shorter way round", async ({ page }) => {
+  const views = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    const view = (turntable) => ({
+      rotation: [0, 0],
+      turntable,
+      scale: 1,
+      x: 0,
+      y: 0,
+    });
+    return [
+      [350, 10],
+      [10, 350],
+      [370, 10],
+      [0, 180 + 90],
+      [720 + 30, 60],
+    ].map(([from, to]) => ({
+      from,
+      to,
+      half: motion.viewAt(view([from, 30]), view([to, 50]), 0.5).turntable,
+      end: motion.viewAt(view([from, 30]), view([to, 50]), 1).turntable,
+    }));
+  });
+  const turned = (a, b) => ((((b - a) % 360) + 540) % 360) - 180;
+  views.forEach(({ from, to, half, end }) => {
+    const way = turned(from, to);
+    // Part of the way from `from` toward `to`, the shorter way round
+    const gone = half[0] - from;
+    expect(Math.sign(gone) || 0, `${from}→${to}`).toBe(Math.sign(way) || 0);
+    expect(Math.abs(gone), `${from}→${to}`).toBeLessThanOrEqual(
+      Math.abs(way) + 1e-9
+    );
+    expect(half[1]).toBeGreaterThan(30);
+    expect(half[1]).toBeLessThan(50);
+    expect(end).toEqual([to, 50]);
+  });
+});
+
+// The 3D view's tilt [x, y]: today's up to y = 1 (all the 2.5D board can
+// show), a turntable's view from y = 1.5 (elevation 30°·y, azimuth 45°·x),
+// and between them the one turned into the other
+test("up to the 2.5D board's limit the 3D tilt is as it was", async ({
+  page,
+}) => {
+  const results = await page.evaluate(async () => {
+    const { camera } = await window.app.$scene3d();
+    const results = [];
+    for (const x of [-1, -0.6, 0, 0.3, 1])
+      for (const y of [0, 0.3, 0.65, 0.9, 1]) {
+        const args = { rotation: [x, y], scale: 0.9, x: 5, y: -7 };
+        // As the previous transform wrote it
+        const was = `translate(5px, -7px) scale3d(0.9, 0.9, 0.9) rotateZ(${
+          -x * y * 45
+        }deg) rotate3d(${y}, ${x}, 0, ${Math.hypot(x, y) * 30}deg)`;
+        const dom = new DOMMatrix(was).toFloat64Array();
+        let matrix = 0;
+        camera
+          .cssMatrix(args)
+          .forEach((v, i) => (matrix = Math.max(matrix, Math.abs(v - dom[i]))));
+        results.push({
+          label: `${x}, ${y}`,
+          same: camera.cssTransform(args) === was,
+          matrix,
+        });
+      }
+    return results;
+  });
+  results.forEach(({ label, same, matrix }) => {
+    expect(same, label).toBe(true);
+    expect(matrix, label).toBeLessThan(1e-9);
+  });
+});
+
+test("low down the 3D tilt is a turntable: level, turned 45° per unit, isometric", async ({
+  page,
+}) => {
+  const results = await page.evaluate(async (A) => {
+    const { layout, camera } = await window.app.$scene3d();
+    const L = layout.boardLayout(A, { size: 6 });
+    const results = [];
+    // To x = 1 high up, then down to the limit; and the reverse; and on the
+    // way, the elevation where an orthographic view is isometric
+    const ISO = Math.acos(1 / Math.sqrt(3)) * (180 / Math.PI);
+    const paths = [
+      [
+        [1, 1.5],
+        [1, ISO / 30],
+        [1, 2.5],
+      ],
+      [
+        [0, 2.5],
+        [0.5, 2.5],
+        [1, 2.5],
+        [1, 2],
+        [-1, 1.5],
+        [-0.5, 2.2],
+      ],
+    ];
+    for (const path of paths)
+      for (const rotation of path)
+        for (const perspective of [1200, 0]) {
+          const f = camera.fit({
+            rotation,
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const args = { rotation, ...f };
+          const [x, y] = rotation;
+          const turntable = { turntable: [-45 * x, 30 * y], ...f };
+          const cam = camera.cameraFor({
+            matrix: camera.cssMatrix(args),
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const [qx, qy, qz, qw] = cam.quaternion;
+          // The camera's right, in the world: level with the table
+          const roll = 2 * (qx * qy + qw * qz);
+          const o = camera.project(cam, [0, 0, 0]);
+          const axis = (p) => {
+            const q = camera.project(cam, p);
+            return [q[0] - o[0], q[1] - o[1]];
+          };
+          results.push({
+            label: `${rotation} ${perspective}`,
+            iso: Math.abs(y - ISO / 30) < 1e-9 && x === 1,
+            perspective,
+            same: camera.cssTransform(args) === camera.cssTransform(turntable),
+            roll,
+            up: axis([0, 1, 0]),
+            lengths: [axis([1, 0, 0]), axis([0, 1, 0]), axis([0, 0, 1])].map(
+              (v) => Math.hypot(...v)
+            ),
+          });
+        }
+    return results;
+  }, A);
+  expect(results).toHaveLength(18);
+  results.forEach(({ label, iso, perspective, same, roll, up, lengths }) => {
+    expect(same, label).toBe(true);
+    expect(Math.abs(roll), label).toBeLessThan(1e-9);
+    if (!perspective) {
+      expect(Math.abs(up[0]), label).toBeLessThan(1e-6);
+    }
+    if (iso && !perspective) {
+      expect(lengths[1] / lengths[0], label).toBeCloseTo(1, 4);
+      expect(lengths[2] / lengths[0], label).toBeCloseTo(1, 4);
+    }
+  });
+});
+
+test("the 3D tilt turns from one into the other without a jump", async ({
+  page,
+}) => {
+  const results = await page.evaluate(async () => {
+    const { camera } = await window.app.$scene3d();
+    const step = 0.005;
+    const results = [];
+    // Up the tilt at several x, and across it at several y, the largest
+    // change of the rotation's matrix from one step to the next, and whether
+    // the browser and the matrix agree on the way
+    const walk = (label, at) => {
+      let worst = 0,
+        agree = 0,
+        last = null;
+      for (let t = 0; t <= 1 + 1e-9; t += step / 2.5) {
+        const args = { rotation: at(t) };
+        const m = camera.cssMatrix(args);
+        if (last) {
+          m.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - last[i]))));
+        }
+        const dom = new DOMMatrix(camera.cssTransform(args)).toFloat64Array();
+        m.forEach((v, i) => (agree = Math.max(agree, Math.abs(v - dom[i]))));
+        last = m;
+      }
+      results.push({ label, worst, agree });
+    };
+    for (const x of [-1, -0.4, 0, 0.7, 1]) walk(`x ${x}`, (t) => [x, t * 2.5]);
+    for (const y of [1, 1.1, 1.25, 1.4, 1.5])
+      walk(`y ${y}`, (t) => [-1 + 2 * t, y]);
+    return results;
+  });
+  results.forEach(({ label, worst, agree }) => {
+    // A step of 0.005 turns the view by well under a degree
+    expect(worst, label).toBeLessThan(0.02);
+    expect(agree, label).toBeLessThan(1e-9);
   });
 });

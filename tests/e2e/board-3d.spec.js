@@ -1065,9 +1065,13 @@ test.describe("with WebGL", () => {
         });
         const style =
           document.querySelector(".board-container").style.transform;
+        // Past the blend, a turntable's: tilted from straight above, then
+        // turned about the board's vertical axis
+        const turntable =
+          /rotateX\(([-\d.e]+)deg\) rotateZ\(([-\d.e]+)deg\)/.exec(style);
         return {
           same: style === probe.style.transform,
-          angle: Number(/rotate3d\([^)]*, ([-\d.e]+)deg\)/.exec(style)[1]),
+          turntable: turntable && [Number(turntable[1]), Number(turntable[2])],
         };
       });
     const set = (rotation) =>
@@ -1085,12 +1089,12 @@ test.describe("with WebGL", () => {
       await set([0, 2.5]);
       await expect
         .poll(shown, { timeout: 30000 })
-        .toEqual({ same: true, angle: 75 });
-      // In a corner, held at 80°
+        .toEqual({ same: true, turntable: [75, 0] });
+      // In a corner, 75° too, turned 45° round
       await set([1, 2.5]);
       await expect
         .poll(shown, { timeout: 30000 })
-        .toEqual({ same: true, angle: 80 });
+        .toEqual({ same: true, turntable: [75, -45] });
 
       // A drag upward from a tilt of 1 goes past it, and is saved there
       await set([0, 1]);
@@ -1126,7 +1130,7 @@ test.describe("with WebGL", () => {
       await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
       await expect
         .poll(shown, { timeout: 30000 })
-        .toEqual({ same: true, angle: 75 });
+        .toEqual({ same: true, turntable: [75, 0] });
 
       // A right-click on the space returns to the default tilt
       const defaultRotation = await page.evaluate(
@@ -2259,6 +2263,45 @@ test.describe("with WebGL", () => {
       expect(
         Math.abs(after.rotation[1] - before.rotation[1] - oneFinger)
       ).toBeLessThan(0.02);
+
+      // In turntable mode, two fingers turn the turntable: up, the
+      // elevation; sideways, the azimuth; and the tilt not at all
+      await reset();
+      await setUI(page, "board3DRotation", "turntable");
+      const turntable = () =>
+        page.evaluate(() => [...window.app.$store.state.ui.board3DTurntable]);
+      const turnedFrom = await turntable();
+      await fingers(
+        [
+          [cx - 60, cy],
+          [cx + 60, cy],
+        ],
+        [
+          [cx - 60, cy - 100],
+          [cx + 60, cy - 100],
+        ]
+      );
+      await expect
+        .poll(async () => (await turntable())[1], { timeout: 30000 })
+        .toBeGreaterThan(turnedFrom[1] + 5);
+      expect((await turntable())[0]).toBe(turnedFrom[0]);
+      const raised = await turntable();
+      await fingers(
+        [
+          [cx - 60, cy],
+          [cx + 60, cy],
+        ],
+        [
+          [cx + 40, cy],
+          [cx + 160, cy],
+        ]
+      );
+      await expect
+        .poll(async () => (await turntable())[0], { timeout: 30000 })
+        .not.toBe(raised[0]);
+      expect((await turntable())[1]).toBe(raised[1]);
+      expect((await ui(page)).rotation).toEqual([0, 0.65]);
+      await setUI(page, "board3DRotation", "tilt");
     } finally {
       await context.close();
     }
@@ -2800,5 +2843,333 @@ test.describe("with WebGL", () => {
         original
       );
     }
+  });
+
+  test("the header stays on the scene as the tilt turns into a turntable", async ({
+    page,
+  }) => {
+    test.setTimeout(400000);
+    try {
+      await tilt(page, [1, 0.65]);
+      await sceneAtRest(page);
+      // Eased all the way through the blend, from y = 1 to 1.5
+      await slowView(page, SLOW);
+      await startSampling(page);
+      await tilt(page, [1, 2.5]);
+      await sampleOnTheWay(page);
+      await sceneAtRest(page);
+      const sampled = await stopSampling(page);
+      expect(sampled.midway).toBeGreaterThanOrEqual(5);
+      expect(sampled.worst).toBeLessThan(1.5);
+      expect(await settled(page)).toEqual({ transform: true, camera: true });
+      // And at rest at points along it
+      for (const y of [1, 1.15, 1.3, 1.5, 2]) {
+        await tilt(page, [1, y]);
+        await expect
+          .poll(() => page.evaluate(misalignment), {
+            timeout: 30000,
+            message: `${y}`,
+          })
+          .toBeLessThan(0.5);
+      }
+    } finally {
+      await tilt(page, [0, 0.65]);
+    }
+  });
+
+  test("turned to the side high up and lowered, the tilt is the turntable's 45°", async ({
+    page,
+  }) => {
+    const shown = () =>
+      page.evaluate(async () => {
+        const { camera } = await window.app.$scene3d();
+        const { Board } = window.__vm;
+        const probe = document.createElement("div");
+        probe.style.transform = camera.cssTransform({
+          turntable: [-45, 75],
+          ...Board.sceneView,
+        });
+        return (
+          document.querySelector(".board-container").style.transform ===
+          probe.style.transform
+        );
+      });
+    try {
+      await tilt(page, [0, 0.65]);
+      await sceneAtRest(page);
+      const [x, y] = await emptySpace(page);
+      const drag = async (dx, dy) => {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        for (let i = 1; i <= 6; i++) {
+          await page.mouse.move(x + (dx * i) / 6, y + (dy * i) / 6);
+        }
+        await page.mouse.up();
+      };
+      // Sideways as far as it goes, then down to the limit
+      await drag(600, 0);
+      await expect
+        .poll(async () => (await ui(page)).rotation[0], { timeout: 30000 })
+        .toBe(1);
+      await drag(0, -500);
+      await expect
+        .poll(async () => (await ui(page)).rotation, { timeout: 30000 })
+        .toEqual([1, 2.5]);
+      await expect.poll(shown, { timeout: 30000 }).toBe(true);
+    } finally {
+      await tilt(page, [0, 0.65]);
+    }
+  });
+
+  test.describe("turntable", () => {
+    // The view as the scene shows it, and as stored
+    const turntable = (page) =>
+      page.evaluate(() => ({
+        shown: [...window.__vm.Board.turntable],
+        stored: [...window.app.$store.state.ui.board3DTurntable],
+        rotation: [...window.app.$store.state.ui.boardRotation],
+      }));
+    const turn = (page, view) =>
+      page.evaluate((view) => {
+        window.__vm.Board.turntable = view;
+        return window.app.$store.dispatch("ui/SET_UI", [
+          "board3DTurntable",
+          view,
+        ]);
+      }, view);
+    const turnedBy = (a, b) => ((((b - a) % 360) + 540) % 360) - 180;
+
+    test.beforeEach(async ({ page }) => {
+      await setUI(page, "board3DRotation", "turntable");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    });
+    test.afterEach(async ({ page }) => {
+      await turn(page, [0, 19.5]);
+      await setUI(page, "board3DRotation", "tilt");
+    });
+
+    test("the DOM over the canvas lines up with the turntable's scene", async ({
+      page,
+    }) => {
+      for (const view of [
+        [0, 50],
+        [90, 50],
+        [135, 50],
+        [180, 50],
+        [225, 75],
+      ]) {
+        await turn(page, view);
+        await expect
+          .poll(() => page.evaluate(misalignment), {
+            timeout: 30000,
+            message: `${view}`,
+          })
+          .toBeLessThan(0.5);
+        await expect
+          .poll(() => settled(page), { timeout: 30000, message: `${view}` })
+          .toEqual({ transform: true, camera: true });
+      }
+    });
+
+    test("a drag turns the turntable: sideways round, up and down to the limits", async ({
+      page,
+    }) => {
+      await turn(page, [30, 40]);
+      await sceneAtRest(page);
+      const [x, y] = await emptySpace(page);
+      const drag = async (dx, dy, button = "left") => {
+        await page.mouse.move(x, y);
+        await page.mouse.down({ button });
+        for (let i = 1; i <= 5; i++) {
+          await page.mouse.move(x + (dx * i) / 5, y + (dy * i) / 5);
+        }
+        await page.mouse.up({ button });
+      };
+      // Sideways: the azimuth alone, the near edge following the pointer
+      // Saved as it comes to rest
+      const rested = async () => {
+        await expect
+          .poll(
+            async () => {
+              const { stored, shown } = await turntable(page);
+              return stored.every((v, i) => v === shown[i]);
+            },
+            { timeout: 30000 }
+          )
+          .toBe(true);
+        return turntable(page);
+      };
+      await drag(100, 0);
+      let after = await rested();
+      expect(turnedBy(30, after.stored[0])).toBeLessThan(-5);
+      expect(after.stored[1]).toBe(40);
+      // Up: the elevation alone
+      let before = after;
+      await drag(0, -80);
+      after = await rested();
+      expect(after.stored[0]).toBe(before.stored[0]);
+      expect(after.stored[1]).toBeGreaterThan(45);
+      // Past the limits, brought back to them: 75° and straight above
+      await drag(0, -600);
+      await expect
+        .poll(async () => (await turntable(page)).stored[1], {
+          timeout: 30000,
+        })
+        .toBe(75);
+      await drag(0, 900);
+      await expect
+        .poll(async () => (await turntable(page)).stored[1], {
+          timeout: 30000,
+        })
+        .toBe(0);
+      // The middle button turns it too, over the board
+      await turn(page, [30, 40]);
+      const box = await page.locator(".board").boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down({ button: "middle" });
+      await page.mouse.move(
+        box.x + box.width / 2 - 100,
+        box.y + box.height / 2
+      );
+      await page.mouse.up({ button: "middle" });
+      after = await rested();
+      expect(turnedBy(30, after.stored[0])).toBeGreaterThan(5);
+      expect(after.stored[1]).toBe(40);
+      // None of it touched the tilt
+      expect(after.rotation).toEqual([0, 0.65]);
+    });
+
+    test("more than a full turn wraps round without a jump", async ({
+      page,
+    }) => {
+      test.setTimeout(400000);
+      await turn(page, [10, 50]);
+      await sceneAtRest(page);
+      const [x, y] = await emptySpace(page);
+      const width = await page.evaluate(() => window.__vm.Board.size.width);
+      // The azimuth shown in every frame, until stopped
+      await page.evaluate(() => {
+        window.__azimuths = [];
+        const frame = () => {
+          if (!window.__azimuths) return;
+          const shown = window.__vm.BoardScene.shown;
+          window.__azimuths.push(shown.turntable[0]);
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      });
+      // Two drags, each most of the way across the space, the same way
+      for (let i = 0; i < 2; i++) {
+        const before = (await turntable(page)).stored[0];
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        for (let step = 1; step <= 20; step++) {
+          await page.mouse.move(x + (width * 1.1 * step) / 20, y);
+        }
+        await page.mouse.up();
+        await expect
+          .poll(async () => (await turntable(page)).stored[0], {
+            timeout: 30000,
+          })
+          .not.toBe(before);
+        const after = (await turntable(page)).stored[0];
+        expect(after).toBeGreaterThanOrEqual(0);
+        expect(after).toBeLessThan(360);
+      }
+      await sceneAtRest(page);
+      const azimuths = await page.evaluate(() => {
+        const a = window.__azimuths;
+        window.__azimuths = null;
+        return a;
+      });
+      // Round more than once, and never a frame more than a step apart
+      // from the last, mod 360
+      const steps = azimuths
+        .slice(1)
+        .map((a, i) => Math.abs(turnedBy(azimuths[i], a)));
+      const travelled = azimuths
+        .slice(1)
+        .reduce((sum, a, i) => sum + turnedBy(azimuths[i], a), 0);
+      expect(Math.abs(travelled)).toBeGreaterThan(360);
+      expect(Math.max(...steps)).toBeLessThan(60);
+      expect(await settled(page)).toEqual({ transform: true, camera: true });
+      expect(await page.evaluate(misalignment)).toBeLessThan(0.5);
+    });
+
+    test("each rotation keeps its own view, 2.5D always tilts, and a right-click resets", async ({
+      page,
+    }) => {
+      await turn(page, [100, 40]);
+      await tilt(page, [0.3, 0.9]);
+      await expect
+        .poll(() => page.evaluate(misalignment), { timeout: 30000 })
+        .toBeLessThan(0.5);
+      // Tilt shows the tilt; back to the turntable, its own view
+      await setUI(page, "board3DRotation", "tilt");
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const t = window.__vm.Board.sceneTarget;
+              return [t.turntable || null, t.rotation];
+            }),
+          { timeout: 30000 }
+        )
+        .toEqual([null, [0.3, 0.9]]);
+      await setUI(page, "board3DRotation", "turntable");
+      await expect
+        .poll(
+          () => page.evaluate(() => window.__vm.Board.sceneTarget.turntable),
+          { timeout: 30000 }
+        )
+        .toEqual([100, 40]);
+      expect((await turntable(page)).stored).toEqual([100, 40]);
+      await expect
+        .poll(() => page.evaluate(misalignment), { timeout: 30000 })
+        .toBeLessThan(0.5);
+      // In 2.5D the setting changes nothing
+      await choose(page, "2.5d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      const transform = () =>
+        page.locator(".board-container").evaluate((el) => el.style.transform);
+      // Once the 2.5D board has been fitted and is still
+      let turned = null;
+      await expect
+        .poll(
+          async () => {
+            const now = await transform();
+            const still = now === turned && now.includes("rotate3d(");
+            turned = now;
+            return still;
+          },
+          { timeout: 30000, intervals: [500] }
+        )
+        .toBe(true);
+      await setUI(page, "board3DRotation", "tilt");
+      await page.waitForTimeout(300);
+      expect(await transform()).toBe(turned);
+      await setUI(page, "board3DRotation", "turntable");
+      await choose(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      // A right-click on the space: the default view, and zoom 1
+      await setUI(page, "board3DZoom", 2);
+      await expect
+        .poll(() => page.evaluate(() => window.__vm.Board.zoom), {
+          timeout: 30000,
+        })
+        .toBe(2);
+      const at = await outside(page);
+      await page.mouse.click(at.x, at.y, { button: "right" });
+      await expect
+        .poll(async () => (await turntable(page)).stored, { timeout: 30000 })
+        .toEqual(
+          await page.evaluate(
+            () => window.app.$store.state.ui.defaults.board3DTurntable
+          )
+        );
+      expect((await ui(page)).zoom).toBe(1);
+      expect((await turntable(page)).rotation).toEqual([0.3, 0.9]);
+      await tilt(page, [0, 0.65]);
+    });
   });
 });

@@ -16,6 +16,12 @@ const defaultState = {
   axisLabels: true,
   axisLabelsSmall: true,
   board3D: false,
+  // How the 3D view turns: "tilt", as 2.5D near straight above and a
+  // turntable lower down, or "turntable", with its own view
+  board3DRotation: "tilt",
+  // The turntable's view: [azimuth, elevation] in degrees, the elevation
+  // from straight above (the default tilt's)
+  board3DTurntable: [0, 19.5],
   board3DZoom: 1,
   board25D: false,
   boardEvalBar: true,

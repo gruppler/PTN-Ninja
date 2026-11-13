@@ -569,16 +569,18 @@ export function flipAt(from, to, plan, t) {
   };
 }
 
-// A view ({ rotation: [x, y], scale, x, y }, as camera.cssTransform takes it)
-// part-way, by `t` in [0, 1] of VIEW_DURATION, from `from` to `to`: each
-// number eased along easeView
+// A view ({ rotation: [x, y], scale, x, y }, or with a turntable's
+// turntable: [azimuth, elevation], as camera.cssTransform takes it) part-way,
+// by `t` in [0, 1] of VIEW_DURATION, from `from` to `to`: each number eased
+// along easeView, the azimuth the shorter way round. Between a tilt and a
+// turntable, which share no numbers, it is `to` at once.
 export function viewAt(from, to, t) {
-  if (t >= 1) {
+  if (t >= 1 || Boolean(from.turntable) !== Boolean(to.turntable)) {
     return to;
   }
   const e = easeView(t);
   const mix = (a, b) => a + (b - a) * e;
-  return {
+  const view = {
     rotation: [
       mix(from.rotation[0], to.rotation[0]),
       mix(from.rotation[1], to.rotation[1]),
@@ -587,4 +589,12 @@ export function viewAt(from, to, t) {
     x: mix(from.x, to.x),
     y: mix(from.y, to.y),
   };
+  if (to.turntable) {
+    const [a, elevation] = from.turntable;
+    const [b] = to.turntable;
+    // From `a` to the `b` within half a turn of it
+    const turn = ((((b - a) % 360) + 540) % 360) - 180;
+    view.turntable = [a + turn * e, mix(elevation, to.turntable[1])];
+  }
+  return view;
 }

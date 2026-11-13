@@ -26,12 +26,15 @@ import { sceneTheme } from "../../scene3d/theme";
 // loading, and the scene draws them again when it has.
 const PARTS = ["size", "layout", "theme", "squares", "pieces"];
 
+const sameTurntable = (a, b) =>
+  a === b || (Boolean(a) && Boolean(b) && a[0] === b[0] && a[1] === b[1]);
 const sameView = (a, b) =>
   a === b ||
   (Boolean(a) &&
     Boolean(b) &&
     a.rotation[0] === b.rotation[0] &&
     a.rotation[1] === b.rotation[1] &&
+    sameTurntable(a.turntable, b.turntable) &&
     a.scale === b.scale &&
     a.x === b.x &&
     a.y === b.y);
@@ -43,8 +46,8 @@ export default {
     metrics: Object,
     layout: Object,
     perspective: Number,
-    // The view to show, { rotation, scale, x, y } as camera.cssTransform
-    // takes it, or null
+    // The view to show, { rotation, turntable?, scale, x, y } as
+    // camera.cssTransform takes it, or null
     view: Object,
     // Whether the DOM board's transform is this component's to set: while the
     // scene shows

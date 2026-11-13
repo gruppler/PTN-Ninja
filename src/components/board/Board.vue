@@ -189,6 +189,11 @@ const ROTATE_SENSITIVITY = 3;
 // How far up the 3D view tilts, in the same units: 75° from straight above
 // (the 2.5D board stops at 1, 30°)
 const SCENE_MAX_TILT = 2.5;
+// The turntable's limits and drag: its elevation in degrees from straight
+// above, up to the 3D view's tilt's, and how far a drag across the board's
+// width turns it, in degrees
+const MAX_ELEVATION = SCENE_MAX_TILT * MAX_ANGLE;
+const TURN_SENSITIVITY = 180;
 // The 3D board's zoom: its range, and how far a wheel's pixel zooms it
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
@@ -210,6 +215,18 @@ const clampTilt = (rotation, fallback) =>
     ? [
         Math.max(-1, Math.min(1, rotation[0])),
         Math.max(0, Math.min(SCENE_MAX_TILT, rotation[1])),
+      ]
+    : [fallback[0], fallback[1]];
+// A turntable's view the scene can show, whatever was saved: the azimuth
+// within [0, 360), the elevation within [0, MAX_ELEVATION], and `fallback`
+// for anything not a pair of numbers
+const clampTurntable = (view, fallback) =>
+  Array.isArray(view) &&
+  view.length === 2 &&
+  view.every((v) => typeof v === "number" && Number.isFinite(v))
+    ? [
+        ((view[0] % 360) + 360) % 360,
+        Math.max(0, Math.min(MAX_ELEVATION, view[1])),
       ]
     : [fallback[0], fallback[1]];
 const BOARD_DEAD_SPACE_MD = 36;
@@ -268,6 +285,12 @@ export default {
       boardRotation: clampTilt(
         this.$store.state.ui.boardRotation,
         this.$store.state.ui.defaults.boardRotation
+      ),
+      // The 3D view's turntable, [azimuth, elevation] in degrees, as shown;
+      // ui.board3DTurntable is it as saved
+      turntable: clampTurntable(
+        this.$store.state.ui.board3DTurntable,
+        this.$store.state.ui.defaults.board3DTurntable
       ),
       zoomFitTimer: null,
       hotkeys: HOTKEYS.MOVES,
@@ -649,6 +672,16 @@ export default {
     sceneFront() {
       return this.sceneShowing;
     },
+    // The turntable's view, in 3D with the turntable chosen, or null
+    sceneTurntable() {
+      if (
+        !this.sceneWanted ||
+        this.$store.state.ui.board3DRotation !== "turntable"
+      ) {
+        return null;
+      }
+      return this.turntable;
+    },
     sceneLayout() {
       if (!this.sceneWanted || !this.scene3d || !this.sceneMetrics) {
         return null;
@@ -683,6 +716,7 @@ export default {
       }
       return this.scene3d.camera.fit({
         rotation: this.boardRotation,
+        turntable: this.sceneTurntable,
         metrics: this.sceneMetrics,
         layout: this.sceneLayout,
         perspective: this.scenePerspective,
@@ -697,6 +731,7 @@ export default {
         base: this.sceneFit,
         zoom: this.zoom,
         rotation: this.boardRotation,
+        turntable: this.sceneTurntable,
         metrics: this.sceneMetrics,
         layout: this.sceneLayout,
         perspective: this.scenePerspective,
@@ -707,6 +742,13 @@ export default {
     sceneTarget() {
       if (!this.sceneView) {
         return null;
+      }
+      if (this.sceneTurntable) {
+        return {
+          rotation: [0, 0],
+          turntable: [this.sceneTurntable[0], this.sceneTurntable[1]],
+          ...this.sceneView,
+        };
       }
       return {
         rotation: [this.boardRotation[0], this.boardRotation[1]],
@@ -914,7 +956,9 @@ export default {
     },
     resetBoardRotation() {
       this.resetZoom();
-      if (this.board3D) {
+      if (this.sceneTurntable) {
+        this.restTurntable(this.$store.state.ui.defaults.board3DTurntable);
+      } else if (this.board3D) {
         this.boardRotation = this.$store.state.ui.defaults.boardRotation;
         this.$store.dispatch("ui/SET_UI", [
           "boardRotation",
@@ -939,11 +983,22 @@ export default {
       if (event.isFirst) {
         this.rotating = true;
         this.prevBoardRotation = this.shownTilt();
+        this.prevTurntable = [this.turntable[0], this.turntable[1]];
+        // In 3D with the turntable chosen, every tilt turns the turntable
+        this.dragTurntable = Boolean(this.sceneShowing && this.sceneTurntable);
       }
       if (event.isFinal) {
         this.rotating = false;
       }
 
+      if (this.dragTurntable) {
+        const view = this.turntableFrom(this.prevTurntable, event.offset);
+        this.turntable = view;
+        if (event.isFinal) {
+          this.$nextTick(() => this.restTurntable(view));
+        }
+        return;
+      }
       const [x, y] = this.tiltFrom(
         this.prevBoardRotation,
         event.offset,
@@ -982,20 +1037,45 @@ export default {
       }
       return [x, y];
     },
-    // Brings a tilt let go of within its limits, and saves it. In 3D, the
-    // scene's camera holds it at 80° from straight above, and it is saved
-    // as held.
+    // The turntable `start` dragged by `offset` px: sideways round, without
+    // limit, the board's near edge following; up and down from straight
+    // above to MAX_ELEVATION, and past them a third as far, until released
+    turntableFrom(start, offset) {
+      const azimuth =
+        start[0] - (TURN_SENSITIVITY * offset.x) / this.size.width;
+      let elevation =
+        start[1] -
+        (ROTATE_SENSITIVITY * MAX_ANGLE * offset.y) / this.size.width;
+      if (elevation > MAX_ELEVATION) {
+        elevation = MAX_ELEVATION + (elevation - MAX_ELEVATION) / 3;
+      } else if (elevation < 0) {
+        elevation /= 3;
+      }
+      return [azimuth, elevation];
+    },
+    // Brings a turntable let go of within its limits, its azimuth within one
+    // turn (the same view, so the scene eases only the elevation back), and
+    // saves it
+    restTurntable(view) {
+      this.turntable = clampTurntable(view, this.turntable);
+      this.$store.dispatch("ui/SET_UI", ["board3DTurntable", this.turntable]);
+    },
+    // Ends the drag under way, turntable or tilt, as its release would
+    restView(scene = this.sceneShowing) {
+      if (this.dragTurntable) {
+        this.restTurntable(this.turntable);
+      } else {
+        this.restTilt(this.boardRotation, scene);
+      }
+    },
+    // Brings a tilt let go of within its limits, and saves it.
     // `scene` says whose limits apply: the 3D view's while it shows, or
     // where a tilt it began ends as it leaves
     restTilt([x, y], scene = this.sceneShowing) {
-      let rotation = [
+      this.boardRotation = [
         Math.max(-1, Math.min(1, x)),
         Math.max(0, Math.min(scene ? SCENE_MAX_TILT : 1, y)),
       ];
-      if (scene) {
-        rotation = this.scene3d.camera.heldTilt(rotation);
-      }
-      this.boardRotation = rotation;
       this.$store.dispatch("ui/SET_UI", ["boardRotation", this.boardRotation]);
       this.zoomFitAfterTransition();
     },
@@ -1105,7 +1185,7 @@ export default {
         // in 3D saves it (the 2.5D board shows no more than its limit)
         if (this.pinchTilt) {
           this.pinchTilt = null;
-          this.restTilt(this.boardRotation, true);
+          this.restView(true);
         }
         this.middleRelease(true);
       }
@@ -1120,12 +1200,15 @@ export default {
         this.pinching = true;
         this.zooming = true;
         // The first finger may have begun to tilt the board
-        if (this.rotating && this.prevBoardRotation) {
+        if (this.rotating && this.dragTurntable && this.prevTurntable) {
+          this.turntable = [this.prevTurntable[0], this.prevTurntable[1]];
+        } else if (this.rotating && this.prevBoardRotation) {
           this.boardRotation = [
             this.prevBoardRotation[0],
             this.prevBoardRotation[1],
           ];
         }
+        this.dragTurntable = Boolean(this.sceneTurntable);
       }
       // From here, with these two fingers: how far apart they are sets the
       // zoom, and where their middle is, the tilt
@@ -1133,7 +1216,9 @@ export default {
       this.pinchZoom = this.zoom;
       this.pinchMiddle = touchMiddle(event.touches);
       this.pinchLastX = this.pinchMiddle.x;
-      this.pinchTilt = [this.boardRotation[0], this.boardRotation[1]];
+      this.pinchTilt = this.dragTurntable
+        ? [this.turntable[0], this.turntable[1]]
+        : [this.boardRotation[0], this.boardRotation[1]];
     },
     pinchMove(event) {
       if (!this.pinching || event.touches.length < 2 || !this.pinchDistance) {
@@ -1144,11 +1229,19 @@ export default {
         (this.pinchZoom * touchDistance(event.touches)) / this.pinchDistance
       );
       const middle = touchMiddle(event.touches);
-      this.boardRotation = this.tiltFrom(
-        this.pinchTilt,
-        { x: middle.x - this.pinchMiddle.x, y: middle.y - this.pinchMiddle.y },
-        middle.x - this.pinchLastX < 2
-      );
+      const offset = {
+        x: middle.x - this.pinchMiddle.x,
+        y: middle.y - this.pinchMiddle.y,
+      };
+      if (this.dragTurntable) {
+        this.turntable = this.turntableFrom(this.pinchTilt, offset);
+      } else {
+        this.boardRotation = this.tiltFrom(
+          this.pinchTilt,
+          offset,
+          middle.x - this.pinchLastX < 2
+        );
+      }
       this.pinchLastX = middle.x;
     },
     pinchEnd(event) {
@@ -1173,7 +1266,7 @@ export default {
           this.zooming = false;
           if (this.pinchTilt) {
             this.pinchTilt = null;
-            this.restTilt(this.boardRotation);
+            this.restView();
           }
         });
       }
@@ -1213,7 +1306,7 @@ export default {
       }
       this.middleEnd();
       this.rotating = false;
-      this.restTilt(this.boardRotation, scene);
+      this.restView(scene);
     },
     middleUp(event) {
       if (event.button !== 1) {
@@ -1387,8 +1480,11 @@ export default {
     this.pinchZoom = 1;
     this.pinchMiddle = null;
     this.pinchLastX = 0;
-    // The tilt two fingers began from, while they tilt
+    // The tilt (or turntable) two fingers began from, while they turn it
     this.pinchTilt = null;
+    // Whether the drag under way turns the turntable, and where it began
+    this.dragTurntable = false;
+    this.prevTurntable = null;
     // Where a middle-button drag began, while it goes on
     this.middleFrom = null;
     this.middleLastX = 0;
@@ -1481,6 +1577,19 @@ export default {
       );
       if (!isEqual(tilt, this.boardRotation)) {
         this.boardRotation = tilt;
+      }
+    },
+    // A turntable saved elsewhere, likewise
+    "$store.state.ui.board3DTurntable"(view) {
+      if (this.rotating || this.pinchTilt) {
+        return;
+      }
+      const shown = clampTurntable(
+        view,
+        this.$store.state.ui.defaults.board3DTurntable
+      );
+      if (!isEqual(shown, this.turntable)) {
+        this.turntable = shown;
       }
     },
     "$store.state.ui.board3DZoom"(zoom) {
