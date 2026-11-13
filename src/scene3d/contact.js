@@ -20,7 +20,9 @@ import {
 } from "three";
 import { flatPlane } from "./geometry";
 
-// The share of light taken at the footprint's edge
+// The share of light taken at the footprint's edge. The blend multiplies the
+// sRGB-encoded values in the framebuffer, so 0.55 takes about 80% of the
+// linear light there.
 export const CONTACT_STRENGTH = 0.55;
 // Squares from the edge to nothing
 export const CONTACT_SPREAD = 0.12;
@@ -115,12 +117,13 @@ export function createContactShade(parent) {
     }
   };
 
-  // Makes a mesh with room for `capacity` shades, keeping the one there if
-  // it has room
-  const reserve = (capacity) => {
-    if (mesh && mesh.userData.capacity >= capacity) {
+  // Makes a mesh with room for `count` shades, keeping the one there if it
+  // has room. It grows in powers of two, so a piece more is seldom a rebuild.
+  const reserve = (count) => {
+    if (mesh && mesh.userData.capacity >= count) {
       return;
     }
+    const capacity = Math.pow(2, Math.ceil(Math.log2(count)));
     remove();
     const geometry = flatPlane(1, 1);
     ["footprint", "support"].forEach((name) =>

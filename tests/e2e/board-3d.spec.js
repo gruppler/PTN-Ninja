@@ -84,12 +84,13 @@ const buildScene = (page) =>
       em: 15.75,
     };
     const layout = s.layout.boardLayout(metrics, { size: 6 });
-    const camera = (rotation) =>
+    // `perspective` 0 gives the orthographic camera
+    const camera = (rotation, perspective = 1200) =>
       s.camera.cameraFor({
         matrix: s.camera.cssMatrix({ rotation }),
         metrics,
         layout,
-        perspective: 1200,
+        perspective,
       });
     const pieces = () =>
       s.layout.pieceTransforms({
@@ -109,7 +110,8 @@ const buildScene = (page) =>
       canvas,
       camera,
       pieces,
-      project: (rotation, p) => s.camera.project(camera(rotation), p),
+      project: (rotation, p, perspective) =>
+        s.camera.project(camera(rotation, perspective), p),
     };
     return true;
   });
@@ -225,6 +227,50 @@ test("pieces darken the board where they touch it", async ({ page }) => {
   expect(given.snapshot.contacts).toBe(given.given);
   expect(given.snapshot.ids).toEqual(given.snapshot.expected);
   expect(given.snapshot.scales).toEqual([1]);
+  await dropScene(page);
+});
+
+test("from straight above, the shade darkens the board style's shapes too", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+  expect(await buildScene(page)).toBe(true);
+  const theme = await styled(page, "grid1");
+  // Just past b1's edge, on b1's inset shape, in each camera
+  const NEAR = [-1.5 + 0.28, 0, 2.5];
+  const read = (without) =>
+    page.evaluate(
+      async ([theme, near, without]) => {
+        const s = await window.app.$scene3d();
+        const { scene, camera, pieces, project } = window.__scene;
+        scene.setTheme(s.theme.sceneTheme(theme));
+        const board = window.app.$store.state.game.board.pieces;
+        const b1 = Object.keys(board).find((id) => board[id].square === "b1");
+        scene.setPieces(
+          pieces().filter((p) => !without || p.id !== b1),
+          window.app.$store.state.game.config.pieceCounts
+        );
+        return [1200, 0].map((perspective) => {
+          scene.setCamera(camera([0, 0], perspective));
+          return scene.readPixel(...project([0, 0], near, perspective));
+        });
+      },
+      [theme, NEAR, without]
+    );
+  expect(
+    await page.evaluate(() =>
+      [1200, 0].map((p) => window.__scene.camera([0, 0], p).orthographic)
+    )
+  ).toEqual([false, true]);
+  const withPiece = (await read(false)).map(luminance);
+  const without = (await read(true)).map(luminance);
+  expect
+    .soft(without[0] - withPiece[0], "perspective")
+    .toBeGreaterThanOrEqual(25);
+  expect
+    .soft(without[1] - withPiece[1], "orthographic")
+    .toBeGreaterThanOrEqual(25);
   await dropScene(page);
 });
 

@@ -20,6 +20,9 @@ export const PIECE_HEIGHT = { flat: 0.1875, wall: 0.5, cap: 0.5 };
 // A wall's turn about the vertical: player 1 leans \, player 2 leans /
 export const WALL_YAW = { 1: Math.PI / 4, 2: -Math.PI / 4 };
 
+// How far the board style's shapes sit above the squares' ground
+export const INSET_LIFT = 0.001;
+
 // How far the board's surface stands above the frame's inner edge
 export const LIP = 0.05;
 // How deep the frame is, below the board's surface

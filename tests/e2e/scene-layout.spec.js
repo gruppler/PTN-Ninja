@@ -344,6 +344,11 @@ test("each piece's contact shade is its footprint", async ({ page }) => {
     const stacked = placements.find((p) => p.kind === "flat" && p.y > 0);
     return {
       stacked: shades.find((s) => s.id === stacked.id),
+      stackedY: stacked.y,
+      // A flat above the board with nothing under it has no shade
+      floating: layout.contactShades([
+        { ...stacked, id: "floating", x: 10, z: 10 },
+      ]),
       placementIds: placements.map((p) => p.id),
       shadeIds: shades.map((s) => s.id),
       b1: on("b1"),
@@ -354,7 +359,8 @@ test("each piece's contact shade is its footprint", async ({ page }) => {
   expect(result.shadeIds).toEqual(result.placementIds);
   expectClose(
     result.b1.shade,
-    { x: -1.5, y: 0.0005, z: 2.5, width: 0.5, depth: 0.5, radius: 0.05 },
+    // Above the board style's shapes, which lie 0.001 above the squares
+    { x: -1.5, y: 0.0015, z: 2.5, width: 0.5, depth: 0.5, radius: 0.05 },
     6,
     "b1"
   );
@@ -372,6 +378,9 @@ test("each piece's contact shade is its footprint", async ({ page }) => {
     6,
     "stacked"
   );
+  // A shade on a piece lies just above it
+  expect(result.stacked.y).toBeCloseTo(result.stackedY + 0.0005, 6);
+  expect(result.floating).toEqual([]);
   expect(result.d4.placement.kind).toBe("wall");
   expectClose(
     result.d4.shade,

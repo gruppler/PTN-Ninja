@@ -19,7 +19,13 @@ import {
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { createContactShade } from "./contact";
-import { FLAT_SIZE, FLAT_THICKNESS, FRAME_DEPTH, LIP } from "./dimensions";
+import {
+  FLAT_SIZE,
+  FLAT_THICKNESS,
+  FRAME_DEPTH,
+  INSET_LIFT,
+  LIP,
+} from "./dimensions";
 import {
   capGeometry,
   flatGeometry,
@@ -39,8 +45,6 @@ const PLACEHOLDER = "#808080";
 // player's flat color on their broad faces and the wall color on their edges
 // (so from above a flat shows the flat color and a wall its edge in the wall
 // color, as the 2D board draws them). A capstone is the wall color all over.
-// How far the board style's shapes sit above the squares' ground
-const INSET_LIFT = 0.001;
 
 export function createScene(
   canvas,

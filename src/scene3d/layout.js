@@ -13,6 +13,7 @@ import {
   FLAT_THICKNESS,
   FRAME_GAP_PX,
   FRAME_MARGIN,
+  INSET_LIFT,
   PIECE_HEIGHT,
   WALL_YAW,
 } from "./dimensions";
@@ -263,7 +264,8 @@ export function pieceTransforms({ pieces, config, transform, showUnplayed }) {
   return list;
 }
 
-// How far a contact shade lies above what its piece stands on
+// How far a contact shade lies above what its piece stands on. On the board
+// that is the board style's shapes, which lie INSET_LIFT above the squares.
 const CONTACT_LIFT = 0.0005;
 
 // What each kind of piece covers of what it stands on, in squares, before
@@ -274,18 +276,20 @@ const FOOTPRINTS = {
   cap: { width: CAP_DIAMETER, depth: CAP_DIAMETER, radius: CAP_DIAMETER / 2 },
 };
 
-// One contact shade per placement (pieceTransforms' output), lying on what
-// the piece stands on: { id, x, y, z, yaw, width, depth, radius, support }.
-// `support` is the footprint of the piece it stands on ({ width, depth,
-// radius }, centered under it and unturned), past which the shade must not
-// spread, or null for a piece on the board.
+// A contact shade for each placement (pieceTransforms' output) that rests on
+// something, lying on what the piece stands on: { id, x, y, z, yaw, width,
+// depth, radius, support }. `support` is the footprint of the piece it stands
+// on ({ width, depth, radius }, centered under it and unturned), past which
+// the shade must not spread, or null for a piece on the board. A piece above
+// the board with nothing under it has no shade.
 export function contactShades(placements) {
   const columns = {};
   const where = ({ x, z }) => `${x.toFixed(4)},${z.toFixed(4)}`;
   placements.forEach((p) =>
     (columns[where(p)] = columns[where(p)] || []).push(p)
   );
-  return placements.map(({ id, kind, x, y, z, yaw }) => {
+  const shades = [];
+  placements.forEach(({ id, kind, x, y, z, yaw }) => {
     let below = null;
     if (y > 0) {
       columns[where({ x, z })].forEach((p) => {
@@ -293,15 +297,19 @@ export function contactShades(placements) {
           below = p;
         }
       });
+      if (!below) {
+        return;
+      }
     }
-    return {
+    shades.push({
       id,
       x,
-      y: y + CONTACT_LIFT,
+      y: (below ? y : INSET_LIFT) + CONTACT_LIFT,
       z,
       yaw: yaw || 0,
       ...FOOTPRINTS[kind],
       support: below ? { ...FOOTPRINTS[below.kind] } : null,
-    };
+    });
   });
+  return shades;
 }
