@@ -168,10 +168,55 @@ export function boardTurn(from, to) {
   // M = To · From⁻¹; From is orthogonal, so its inverse is its transpose
   const [[a, b], [c, d]] = axes(from);
   const [[e, f], [g, h]] = axes(to);
-  const m00 = e * a + f * b;
-  const m01 = e * c + f * d;
-  const m10 = g * a + h * b;
-  const m11 = g * c + h * d;
+  return turnOf([
+    [e * a + f * b, e * c + f * d],
+    [g * a + h * b, g * c + h * d],
+  ]);
+}
+
+// The matrix of a turn as boardTurn gives it: how it moves [x, z]
+const matrixOf = (turn) => {
+  if (!turn) {
+    return [
+      [1, 0],
+      [0, 1],
+    ];
+  }
+  if (turn.kind === "turn") {
+    const cos = Math.cos(turn.angle);
+    const sin = Math.sin(turn.angle);
+    return [
+      [cos, -sin],
+      [sin, cos],
+    ];
+  }
+  const [nx, nz] = turn.normal;
+  return [
+    [1 - 2 * nx * nx, -2 * nx * nz],
+    [-2 * nx * nz, 1 - 2 * nz * nz],
+  ];
+};
+
+// The turn that `first` and then `then` (each boardTurn's, or null) make
+// together, as boardTurn gives it, or null where they undo each other
+export function composeTurns(first, then) {
+  const [[a, b], [c, d]] = matrixOf(first);
+  const [[e, f], [g, h]] = matrixOf(then);
+  const m = [
+    [e * a + f * c, e * b + f * d],
+    [g * a + h * c, g * b + h * d],
+  ];
+  const still =
+    Math.abs(m[0][0] - 1) +
+      Math.abs(m[0][1]) +
+      Math.abs(m[1][0]) +
+      Math.abs(m[1][1] - 1) <
+    1e-9;
+  return still ? null : turnOf(m);
+}
+
+// The turn or flip that a 2 × 2 orthogonal matrix on [x, z] is
+const turnOf = ([[m00, m01], [m10, m11]]) => {
   if (m00 * m11 - m01 * m10 > 0) {
     const angle = Math.atan2(m10, m00);
     return { kind: "turn", angle: Math.abs(angle) > 3 ? Math.PI : angle };
@@ -188,7 +233,7 @@ export function boardTurn(from, to) {
       : columns[1];
   const length = Math.hypot(nx, nz);
   return { kind: "flip", normal: [nx / length, nz / length] };
-}
+};
 
 // The coordinates beside the board: `x` left to right under it, `y` bottom to
 // top beside it, as Board.vue's xAxis and yAxis give them

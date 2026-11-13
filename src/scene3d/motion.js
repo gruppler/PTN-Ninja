@@ -19,6 +19,9 @@ export const TURN_DURATION = 0.4;
 // while it still rises, until it comes down below it again
 const TURN_RISE = 0.15;
 const TURN_PEAK = 1.25;
+// A turn taking over from another starts at the pace that one had, and
+// comes round to its own over this share of it
+const TURN_BLEND = 0.25;
 
 // How long a change of the 3D view eases, in seconds: the duration of
 // $generic-hover-transition, the 2.5D board's transform transition
@@ -84,54 +87,112 @@ const clamp01 = (x) => Math.min(Math.max(x, 0), 1);
 const squared = (angle) => Math.abs(Math.sin(2 * angle)) < 1e-9;
 
 // The board as a body part-way, by `t` in [0, 1] of plan.duration, through
-// a turn planned by planTurn: { angle, lift, progress }. It rises to the
-// plan's `lift` over the first TURN_RISE of the turn, and settles from it to
-// rest over the last; it turns by angle × ease between the plan's `lead` and
-// as long before the end. `progress` is how far it has turned, from 0 to 1.
+// a turn planned by planTurn: { angle, lift, progress }. It rises from the
+// plan's `start` to its `lift` over the first TURN_RISE of the turn, and
+// settles from it to rest over the last; it turns by angle × ease from the
+// plan's `lead` to its `trail` before the end, starting, over the first
+// TURN_BLEND, at the plan's `spin` instead of ease's own pace. `progress` is
+// how far it has eased, from 0 to 1.
 export function bodyAt(plan, t) {
   if (t >= 1) {
     return { angle: plan.angle, lift: 0, progress: 1 };
   }
   const s = Math.max(t, 0);
+  const start = plan.start || 0;
   const lift =
-    plan.lift * Math.min(smooth(s / TURN_RISE), smooth((1 - s) / TURN_RISE));
-  const progress = ease(clamp01((s - plan.lead) / (1 - 2 * plan.lead)));
-  return { angle: plan.angle * progress, lift, progress };
+    s < TURN_RISE
+      ? start + (plan.lift - start) * smooth(s / TURN_RISE)
+      : plan.lift * smooth((1 - s) / TURN_RISE);
+  const span = 1 - plan.lead - plan.trail;
+  const progress = ease(clamp01((s - plan.lead) / span));
+  // How far from ease's start it starts: none unless it turns at once
+  const blend =
+    plan.spin && !plan.lead && s < TURN_BLEND
+      ? (plan.spin - plan.angle / span) * s * (1 - s / TURN_BLEND) ** 2
+      : 0;
+  return { angle: plan.angle * progress + blend, lift, progress };
 }
 
 // A turn of the board by `angle` (layout.boardTurn's), which must be lifted
 // `lift` squares (layout.turnLift's) to turn clear of what it sweeps:
-// { angle, lift, lead, duration }, with `lead` a share of the duration.
-// `need` (layout.turnNeed's) says how high the board must be when turned by
-// an angle from where it comes to rest; the turn starts as early as that
-// leaves it high enough at every moment.
-export function planTurn(angle, lift, need) {
+// { angle, lift, start, lead, trail, duration }, with `lead` and `trail`
+// shares of the duration. `need` (layout.turnNeed's) says how high the board
+// must be when turned by an angle from where it comes to rest; the turn
+// starts as early, and ends as late, as that leaves it high enough at every
+// moment. `start` is how high the board is to begin with, 0 at rest: a turn
+// taking over from another starts where that one has the board, and stays
+// at least that high until it comes down at the end, and `spin` how fast it
+// is turning then, in radians a whole turn's time.
+export function planTurn(angle, lift, need, start = 0, spin = 0) {
   const needs = need || ((a) => (squared(a) ? 0 : lift));
-  const plan = (lead) => ({
+  const plan = (lead, trail) => ({
     angle,
-    lift: TURN_PEAK * lift,
+    lift: Math.max(TURN_PEAK * lift, start),
+    start,
+    spin,
     lead,
+    trail,
     duration: TURN_DURATION,
   });
   const STEPS = 30;
   const SAMPLES = 240;
-  // The latest lead it could need: once the board is all the way up
-  const latest = TURN_RISE * 0.999;
-  for (let i = 0; i < STEPS; i++) {
-    const candidate = plan((latest * i) / STEPS);
-    const times = [candidate.lead, 1 - candidate.lead];
+  const clear = (candidate) => {
+    const times = [candidate.lead, 1 - candidate.trail];
     for (let k = 0; k < SAMPLES; k++) {
       times.push(k / SAMPLES);
     }
-    const clear = times.every((t) => {
+    return times.every((t) => {
       const body = bodyAt(candidate, t);
       return body.lift >= needs(body.angle - angle);
     });
-    if (clear) {
-      return candidate;
+  };
+  // The latest it could need to start: once the board is all the way up
+  const latest = TURN_RISE * 0.999;
+  const leads = [];
+  for (let i = 0; i < STEPS; i++) {
+    leads.push((latest * i) / STEPS);
+  }
+  // Already up, it turns on at once if it can, and waits only at the end
+  if (start > 0) {
+    const found = leads.find((trail) => clear(plan(0, trail)));
+    if (found !== undefined) {
+      return plan(0, found);
     }
   }
-  return plan(latest);
+  const found = leads.find((lead) => clear(plan(lead, lead)));
+  return found === undefined ? plan(latest, latest) : plan(found, found);
+}
+
+// A turn taking over at `t` from the turn planned as `plan`, to turn the
+// board `angle` on from where that one would have left it (with `lift` and
+// `need` as planTurn's): planTurn's plan, from the board as it is at `t`,
+// turned, lifted and turning, to the new end. It goes the shorter way round;
+// but when it is asked to go on the way the board turns, or half a turn, it
+// never turns the board back: it goes on round, and once more if it turns
+// so fast that a nearer end would stop it short.
+export function planTurnOn(plan, t, angle, lift, need) {
+  const body = bodyAt(plan, t);
+  const step = 1e-4;
+  const spin =
+    (bodyAt(plan, Math.min(t + step, 1 - 1e-9)).angle -
+      bodyAt(plan, Math.max(t - step, 0)).angle) /
+    (Math.min(t + step, 1 - 1e-9) - Math.max(t - step, 0));
+  const way = Math.sign(plan.angle);
+  let total = plan.angle - body.angle + angle;
+  total -= 2 * Math.PI * Math.round(total / (2 * Math.PI));
+  const on =
+    Math.abs(Math.abs(angle) - Math.PI) < 1e-9 || Math.sign(angle) === way;
+  if (on) {
+    if (total * way <= 1e-9) {
+      total += 2 * Math.PI * way;
+    }
+    // ease starts at the pace of `angle` a whole turn's time
+    const further = total + 2 * Math.PI * way;
+    if (Math.abs(further - spin) < Math.abs(total - spin)) {
+      total = further;
+    }
+  }
+  return planTurn(total, lift, need, body.lift, spin);
 }
 
 // How far a wall must turn back by the end of a turn by `angle` to lean as

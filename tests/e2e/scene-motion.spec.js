@@ -343,6 +343,153 @@ test("a turn takes as long whatever its lift, and turns early on", async ({
   });
 });
 
+test("a turn taken over mid-way carries on from where the board is", async ({
+  page,
+}) => {
+  const failures = await page.evaluate(
+    async ([TURN_BOARD]) => {
+      const { dimensions, layout, motion } = await window.app.$scene3d();
+      const { BODY_THICKNESS, LIP } = dimensions;
+      const all = new Function(`return (${TURN_BOARD})`)()(dimensions);
+      const size = 6;
+      const on = all.filter((p) => Math.abs(p.x) < 3 && Math.abs(p.z) < 3);
+      const lift = layout.turnLift(size, all);
+      const need = layout.turnNeed(size, all);
+      const turn = (p, a) => ({
+        ...p,
+        x: p.x * Math.cos(a) - p.z * Math.sin(a),
+        z: p.x * Math.sin(a) + p.z * Math.cos(a),
+      });
+      // An angle within half a turn of 0
+      const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+      const apart = (p, q) =>
+        Math.abs(p.x - q.x) + Math.abs(p.y - q.y) + Math.abs(p.z - q.z);
+      const Q = Math.PI / 2;
+      // A first turn, and each turn after it asked for at `t` of the one
+      // before: [angle, t]
+      const CASES = {
+        "before it turns": [[Q, 0.01], [Q]],
+        "as it starts to turn": [[Q, 0.05], [Q]],
+        "on the same way": [[Q, 0.4], [Q]],
+        back: [[Q, 0.4], [-Q]],
+        "half a turn more": [[-Q, 0.6], [Math.PI]],
+        "near its end": [[Math.PI, 0.9], [Q]],
+        // A held key: another quarter turn every tenth of a turn
+        held: [[Q, 0.1], [Q, 0.1], [Q, 0.1], [Q, 0.1], [Q, 0.1], [Q, 0.1], [Q]],
+      };
+      const failures = [];
+      Object.keys(CASES).forEach((name) => {
+        const chain = CASES[name];
+        let total = chain[0][0];
+        let plan = motion.planTurn(total, lift, need);
+        let from = on;
+        let to = on.map((p) => turn(p, total));
+        for (let i = 1; i < chain.length; i++) {
+          const label = `${name} ${i}`;
+          const t = chain[i - 1][1];
+          const angle = chain[i][0];
+          const body = motion.bodyAt(plan, t);
+          const pose = from.map((p, k) => motion.turnAt(p, to[k], plan, t));
+          const next = motion.planTurnOn(plan, t, angle, lift, need);
+          total += angle;
+          const nextTo = on.map((p) => turn(p, total));
+          const nextFrom = pose.map((p) => ({ ...p, y: p.y - body.lift }));
+          // The board and every piece on it take up where they are
+          const start = motion.bodyAt(next, 0);
+          if (Math.abs(start.lift - body.lift) > 1e-9) {
+            failures.push(`${label}: the lift jumps`);
+          }
+          if (
+            Math.abs(wrap(body.angle - plan.angle - angle + next.angle)) > 1e-9
+          ) {
+            failures.push(`${label}: the board jumps round`);
+          }
+          pose.forEach((p, k) => {
+            const q = motion.turnAt(nextFrom[k], nextTo[k], next, 0);
+            if (apart(p, q) > 1e-9 || Math.abs(p.yaw - q.yaw) > 1e-9) {
+              failures.push(`${label}: ${p.id} jumps`);
+            }
+          });
+          // At the pace it had, give or take a little, unless it must rise
+          // further before it turns on: then it waits where it is
+          const pace = (plan, t) =>
+            (motion.bodyAt(plan, t + 1e-5).angle -
+              motion.bodyAt(plan, t).angle) /
+            1e-5;
+          if (
+            Math.abs(pace(next, 0) - (next.lead ? 0 : pace(plan, t))) > 0.05
+          ) {
+            failures.push(
+              `${label}: from ${pace(plan, t)} a turn's time to ${pace(
+                next,
+                0
+              )}`
+            );
+          }
+          // Asked to go on the way it turns, it never turns back
+          const onward =
+            Math.sign(angle) === Math.sign(plan.angle) ||
+            Math.abs(angle) === Math.PI;
+          if (onward && Math.sign(next.angle) !== Math.sign(plan.angle)) {
+            failures.push(`${label}: turns back`);
+          }
+          if (!(Math.abs(next.angle) <= 4 * Math.PI)) {
+            failures.push(`${label}: turns ${next.angle}`);
+          }
+          let last = 0;
+          // Up as high until it comes down at the end, clear of the frame
+          for (let k = 0; k <= 200; k++) {
+            const s = Math.min(1, (k + 0.37) / 200);
+            const b = motion.bodyAt(next, s);
+            if (onward && (b.angle - last) * Math.sign(next.angle) < -1e-9) {
+              failures.push(`${label} t ${s}: turns back`);
+            }
+            last = b.angle;
+            if (s < 0.85 && b.lift < body.lift - 1e-9) {
+              failures.push(`${label} t ${s}: comes down early`);
+            }
+            const off = b.angle - next.angle;
+            const over = [
+              [-3, -3],
+              [3, -3],
+              [3, 3],
+              [-3, 3],
+            ].some(
+              ([x, z]) =>
+                Math.max(
+                  Math.abs(x * Math.cos(off) - z * Math.sin(off)),
+                  Math.abs(x * Math.sin(off) + z * Math.cos(off))
+                ) >
+                3 + 1e-9
+            );
+            if (over && b.lift - BODY_THICKNESS < LIP) {
+              failures.push(`${label} t ${s}: the body cuts the frame`);
+            }
+          }
+          // It ends where the turns, each done in full, would
+          nextFrom.forEach((p, k) => {
+            if (
+              apart(motion.turnAt(p, nextTo[k], next, 0.99999), nextTo[k]) >
+              1e-3
+            ) {
+              failures.push(`${label}: ${p.id} ends away from its place`);
+            }
+            if (motion.turnAt(p, nextTo[k], next, 1) !== nextTo[k]) {
+              failures.push(`${label}: t 1 isn't \`to\``);
+            }
+          });
+          plan = next;
+          from = nextFrom;
+          to = nextTo;
+        }
+      });
+      return failures;
+    },
+    [TURN_BOARD.toString()]
+  );
+  expect(failures).toEqual([]);
+});
+
 test("a wall keeps its lean in the room through a quarter turn", async ({
   page,
 }) => {

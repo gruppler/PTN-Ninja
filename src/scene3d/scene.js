@@ -56,7 +56,13 @@ import {
   insetGeometry,
 } from "./geometry";
 import { createLabels } from "./labels";
-import { contactShades, onBoard, turnLift, turnNeed } from "./layout";
+import {
+  composeTurns,
+  contactShades,
+  onBoard,
+  turnLift,
+  turnNeed,
+} from "./layout";
 import { createLights, disposeLights, updateLights } from "./lights";
 import {
   fadedPieceMaterial,
@@ -72,6 +78,7 @@ import {
   flipAt,
   planFlip,
   planTurn,
+  planTurnOn,
   turnAt,
 } from "./motion";
 
@@ -318,8 +325,13 @@ export function createScene(
   // The running animations, each { step(now) → finished, finish() }; one of
   // a turn has the `turn` it was started for
   let animations = [];
-  // A turn cut short by a new one: it is drawn at its end at once
-  let cutTurn = null;
+  // What waits for the turns under way to end, to be shown turning on from
+  // there: { turn, last, squares, pieces, pieceCounts }, with `turn` every
+  // waiting turn as one (composeTurns'), `last` the last of them, and the
+  // squares and pieces as they will be; or null
+  let queued = null;
+  // How the last turn given is shown, decide's: { turn, how }, or null
+  let decision = null;
   // The view's step, step(now) → finished, or null; and whether it is
   // running, when the camera it sets asks for no frame of its own
   let driver = null;
@@ -413,6 +425,9 @@ export function createScene(
     }
     if (animations.length) {
       animations = animations.filter((animation) => !animation.step(now));
+      if (!animations.length && queued) {
+        startQueued();
+      }
       settled = !animations.length;
     }
     writeMoved();
@@ -505,26 +520,104 @@ export function createScene(
     }
   };
 
-  // Ends the animations of every turn but `keep`'s at once, with everything
-  // where it ends. Returns whether there were any.
-  const finishTurns = (keep = null) => {
-    const ended = animations.filter(
-      (animation) => animation.turn && animation.turn !== keep
-    );
-    if (!ended.length) {
+  // Ends the animations of every turn at once, with everything where it
+  // ends, and puts what waited for them where it belongs. Returns whether
+  // there were any.
+  const finishTurns = () => {
+    const ended = animations.filter((animation) => animation.turn);
+    const waiting = queued;
+    if (!ended.length && !waiting) {
       return false;
     }
     animations = animations.filter((animation) => !ended.includes(animation));
     ended.forEach((animation) => animation.finish());
+    queued = null;
+    decision = null;
+    if (waiting && waiting.squares) {
+      api.setSquares(waiting.squares);
+    }
+    if (waiting && waiting.pieces) {
+      api.setPieces(waiting.pieces, waiting.pieceCounts);
+    }
     writeMoved();
     return true;
   };
   // As finishTurns, and says so if nothing animates now
-  const finishTurnsAndSettle = (keep) => {
-    if (finishTurns(keep) && !animations.length && onSettled) {
+  const finishTurnsAndSettle = () => {
+    if (finishTurns() && !animations.length && onSettled) {
       onSettled();
     }
   };
+
+  // Whether a turn is under way or waits to be
+  const turning = () =>
+    queued !== null || animations.some((animation) => animation.turn);
+
+  // How a change of the squares or the pieces for `turn` (layout.boardTurn's,
+  // or null) is shown, the same for both of a turn's: "fresh", animated from
+  // the board at rest; "on", a turn taking over from the turn under way, from
+  // where it has the board; "queue", once the turns under way have ended,
+  // turning on from there; or "snap", at once, with every turn ended. A flip
+  // is never taken over: it, or a turn during it, waits.
+  const decide = (turn, animate) => {
+    if (turn && decision && decision.turn === turn) {
+      return decision.how;
+    }
+    let how = "snap";
+    if (turn && animate && !paused && !lost) {
+      const running = animations.filter((animation) => animation.turn);
+      if (queued) {
+        how = "queue";
+      } else if (!running.length) {
+        how = "fresh";
+      } else if (
+        turn.kind === "turn" &&
+        running.every((animation) => animation.turn.kind === "turn")
+      ) {
+        how = "on";
+      } else {
+        how = "queue";
+      }
+    }
+    if (turn) {
+      decision = { turn, how };
+    }
+    return how;
+  };
+  // Keeps `turn`'s change to show once the turns under way have ended, as
+  // one turn with any already waiting
+  const enqueue = (turn) => {
+    if (!queued) {
+      queued = { turn, last: turn };
+    } else if (queued.last !== turn) {
+      queued.turn = composeTurns(queued.turn, turn);
+      queued.last = turn;
+    }
+    return queued;
+  };
+  // Starts what waited for the turns that have just ended
+  const startQueued = () => {
+    const { turn, squares, pieces, pieceCounts } = queued;
+    queued = null;
+    decision = null;
+    if (squares) {
+      api.setSquares(squares, { turn, animate: true });
+    }
+    if (pieces) {
+      api.setPieces(pieces, pieceCounts, { turn, animate: true });
+    }
+  };
+  // Whether two lists hold the same things: objects with the same fields
+  const sameList = (a, b) =>
+    a.length === b.length &&
+    a.every((item, i) => {
+      const keys = Object.keys(item);
+      return (
+        keys.length === Object.keys(b[i]).length &&
+        keys.every((key) => item[key] === b[i][key])
+      );
+    });
+  const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
   // Context loss
   const contextLost = (event) => {
@@ -755,25 +848,31 @@ export function createScene(
   // The squares lie where the turn leaves them, the same picture turned (see
   // layout.squares): the body is turned back by what is left of the turn.
   // Its lift is worked out from the pieces beside the board, which a turn
-  // leaves where they are.
+  // leaves where they are. A turn while another runs takes over from it,
+  // from the board as that one has it now (planTurnOn).
   const startTurn = (turn) => {
-    const running = animations.find(
-      (animation) => animation.turn === turn && animation.riders
-    );
-    if (running) {
+    const running = animations.find((animation) => animation.riders);
+    if (running && running.turn === turn) {
       return running;
     }
     const start = clock();
     const size = boardSize();
     makeWell(size);
     const beside = placed.filter((piece) => !onBoard(size, piece));
-    const plan = planTurn(
-      turn.angle,
-      turnLift(size, beside),
-      turnNeed(size, beside)
-    );
+    const lift = turnLift(size, beside);
+    const need = turnNeed(size, beside);
+    let plan;
+    if (running) {
+      const t = running.now();
+      running.refresh();
+      plan = planTurnOn(running.plan, t, turn.angle, lift, need);
+      animations = animations.filter((animation) => animation !== running);
+    } else {
+      plan = planTurn(turn.angle, lift, need);
+    }
     const animation = {
       turn,
+      plan,
       riders: [],
       step(now) {
         const t = (now - start) / plan.duration;
@@ -783,9 +882,13 @@ export function createScene(
       finish() {
         pose(1);
       },
+      // How far through it is now, short of its end
+      now() {
+        return Math.min((clock() - start) / plan.duration, 1 - 1e-9);
+      },
       // Places the body and its riders where they are now
       refresh() {
-        pose(Math.min((clock() - start) / plan.duration, 1 - 1e-9));
+        pose(this.now());
       },
     };
     const pose = (t) => {
@@ -844,7 +947,7 @@ export function createScene(
     });
   };
 
-  return {
+  const api = {
     // Sizes the drawing buffer for a canvas of this CSS size, but leaves the
     // canvas's style alone: its owner sizes it. readPixel takes CSS px, so it
     // relies on the canvas really being this size.
@@ -985,16 +1088,27 @@ export function createScene(
     },
 
     // With `animate` and a `turn` (layout.boardTurn), each place's colors
-    // cross-fade from what it showed to what it shows now. A new turn while
-    // one runs ends that one at once, and is drawn at its end.
+    // cross-fade from what it showed to what it shows now, or, for a turn of
+    // the board, the board turns. A turn while another runs takes over from
+    // it, or waits for it (see decide). Without a turn, the same squares
+    // again change nothing, and other squares end every turn at once.
     setSquares(squares, { turn = null, animate = false } = {}) {
       if (disposed) {
         return;
       }
-      const cut = finishTurns();
-      if (cut) {
-        cutTurn = turn;
+      const how = decide(turn, animate);
+      if (how === "queue") {
+        enqueue(turn).squares = squares;
+        return;
       }
+      if (
+        !turn &&
+        turning() &&
+        sameList(squares, (queued && queued.squares) || squareList)
+      ) {
+        return;
+      }
+      const cut = how === "snap" && finishTurns();
       const where = ({ x, z }) => `${x},${z}`;
       const before = new Map(
         squareList.map((square, i) => [
@@ -1026,7 +1140,7 @@ export function createScene(
       placeInsets();
       fadeFrom = null;
       fade = 1;
-      if (turn && animate && !cut && !paused && !lost) {
+      if (how === "fresh" || how === "on") {
         if (turn.kind === "turn") {
           startTurn(turn);
         } else {
@@ -1045,15 +1159,35 @@ export function createScene(
 
     // With `animate` and a `turn` (layout.boardTurn), the pieces whose
     // placement has changed follow it from where they are drawn: those on the
-    // board, since the reserve's don't change. Anything else, and any call
-    // while a turn runs, puts every piece where it belongs at once. A piece
+    // board, since the reserve's don't change; a turn while another runs
+    // takes over from it, or waits for it, as setSquares's. Without a turn,
+    // the same pieces again change nothing while a turn runs; anything else
+    // puts every piece where it belongs at once, and ends every turn. A piece
     // placed `faded` (layout.pieceTransforms) is drawn see-through, casts no
     // shadow, and has no contact shade, nor holds one up.
     setPieces(pieces, pieceCounts, { turn = null, animate = false } = {}) {
       if (disposed) {
         return;
       }
-      const cut = finishTurns(turn);
+      const how = decide(turn, animate);
+      if (how === "queue") {
+        Object.assign(enqueue(turn), { pieces, pieceCounts });
+        return;
+      }
+      const next = pieces.map((piece) => ({ ...piece })).sort(byId);
+      if (
+        !turn &&
+        turning() &&
+        sameList(
+          next,
+          queued && queued.pieces
+            ? queued.pieces.map((piece) => ({ ...piece })).sort(byId)
+            : placed
+        )
+      ) {
+        return;
+      }
+      const cut = how === "snap" && finishTurns();
       const groups = {};
       pieces.forEach((piece) => {
         const key = piece.color + piece.kind;
@@ -1092,28 +1226,29 @@ export function createScene(
           scene.add(mesh);
         });
       });
+      // A turn taking over has the pieces where they are now, first
+      const turned =
+        (how === "fresh" || how === "on") && turn.kind === "turn"
+          ? startTurn(turn)
+          : null;
       const before = shown;
-      placed = pieces
-        .map((piece) => ({ ...piece }))
-        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      placed = next;
       shown = new Map(placed.map((piece) => [piece.id, piece]));
-      const animated =
-        turn && animate && !cut && turn !== cutTurn && !paused && !lost;
-      cutTurn = null;
-      if (animated && turn.kind === "turn") {
-        // Every piece on the board rides it, the one at its centre too
+      if (turned) {
+        // Every piece on the board rides it, the one at its centre too: from
+        // where it is, less the lift the board starts from
         const size = boardSize();
+        const lift = turned.plan.start || 0;
         const riders = [];
         placed.forEach((to) => {
           const from = before.get(to.id);
           if (from && onBoard(size, to)) {
-            riders.push({ from, to });
+            riders.push({ from: { ...from, y: from.y - lift }, to });
           }
         });
-        const turning = startTurn(turn);
-        turning.riders = riders;
-        turning.refresh();
-      } else if (animated) {
+        turned.riders = riders;
+        turned.refresh();
+      } else if (how === "fresh") {
         const size = boardSize();
         const movers = [];
         const still = [];
@@ -1381,4 +1516,5 @@ export function createScene(
       }
     },
   };
+  return api;
 }

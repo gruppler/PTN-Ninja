@@ -2352,6 +2352,181 @@ test.describe("with WebGL", () => {
     await setUI(page, "boardTransform", [0, 0]);
   });
 
+  test("a second turn carries on from the first, and the labels come back once", async ({
+    page,
+  }) => {
+    await setUI(page, "axisLabelsSmall", true);
+    await setUI(page, "boardTransform", [0, 0]);
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    await expect
+      .poll(async () => (await stats()).animating, { timeout: 30000 })
+      .toBe(false);
+    // Two presses 150 ms apart: the second comes while the first turns
+    const during = await page.evaluate(async () => {
+      const vm = window.__vm.BoardScene;
+      window.__settled = 0;
+      vm.$on("settled", () => window.__settled++);
+      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      await window.app.$nextTick();
+      return {
+        animating: vm.scene.stats().animating,
+        body: Boolean(vm.scene.snapshot().body),
+      };
+    });
+    // Not snapped to the end: the board still turns, lifted
+    expect(during).toEqual({ animating: true, body: true });
+    await expect
+      .poll(async () => (await stats()).animating, { timeout: 60000 })
+      .toBe(false);
+    const animated = await page.evaluate(() =>
+      window.__vm.BoardScene.scene.snapshot()
+    );
+    expect(animated.body).toBe(undefined);
+    expect(
+      await page.evaluate(() => window.app.$store.state.ui.boardTransform)
+    ).toEqual([2, 0]);
+    // The labels are shown at rest, after one end of the turning
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => ({
+            overlay: document
+              .querySelector(".scene-overlay")
+              .classList.contains("turning"),
+            board: window.__vm.Board.sceneTurning,
+            labels:
+              document.querySelector(".scene-overlay").textContent.trim()
+                .length > 0,
+          })),
+        { timeout: 30000 }
+      )
+      .toEqual({ overlay: false, board: false, labels: true });
+    expect(await page.evaluate(() => window.__settled)).toBe(1);
+    // Where a half turn at once leaves the board
+    await setUI(page, "animateBoard", false);
+    await setUI(page, "boardTransform", [0, 0]);
+    await setUI(page, "boardTransform", [2, 0]);
+    const unanimated = await page.evaluate(() =>
+      window.__vm.BoardScene.scene.snapshot()
+    );
+    expect(animated).toEqual(unanimated);
+    await setUI(page, "boardTransform", [0, 0]);
+    await setUI(page, "animateBoard", true);
+  });
+
+  test("however a turn is interrupted, nothing is left turning", async ({
+    page,
+  }) => {
+    await setUI(page, "axisLabelsSmall", true);
+    await setUI(page, "boardTransform", [0, 0]);
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    const atRest = async (label) => {
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => ({
+              animating: window.__vm.BoardScene.scene.stats().animating,
+              board: window.__vm.Board.sceneTurning,
+              overlay: document
+                .querySelector(".scene-overlay")
+                .classList.contains("turning"),
+            })),
+          { timeout: 60000, message: label }
+        )
+        .toEqual({ animating: false, board: false, overlay: false });
+    };
+    await atRest("before");
+    // Slow, so that each change comes mid-way
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.1));
+
+    // The same transform again, mid-turn: the turn goes on
+    const same = await page.evaluate(async () => {
+      const { scene } = window.__vm.BoardScene;
+      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      await window.app.$nextTick();
+      window.app.$store.dispatch("ui/SET_UI", [
+        "boardTransform",
+        [...window.app.$store.state.ui.boardTransform],
+      ]);
+      await window.app.$nextTick();
+      return {
+        animating: scene.stats().animating,
+        body: Boolean(scene.snapshot().body),
+      };
+    });
+    expect(same).toEqual({ animating: true, body: true });
+    await atRest("the same transform");
+    expect(
+      await page.evaluate(() => window.app.$store.state.ui.boardTransform)
+    ).toEqual([1, 0]);
+
+    // Three changes, a flip among them, each in its own flush within one
+    // frame: the board ends where the last puts it
+    await page.evaluate(async () => {
+      const { $store } = window.app;
+      $store.dispatch("ui/ROTATE_RIGHT");
+      await window.app.$nextTick();
+      $store.dispatch("ui/FLIP_HORIZONTAL");
+      await window.app.$nextTick();
+      $store.dispatch("ui/ROTATE_LEFT");
+      await window.app.$nextTick();
+    });
+    expect((await stats()).animating).toBe(true);
+    await atRest("three changes");
+    const animated = await page.evaluate(() =>
+      window.__vm.BoardScene.scene.snapshot()
+    );
+    const transform = await page.evaluate(
+      () => window.app.$store.state.ui.boardTransform
+    );
+    await setUI(page, "animateBoard", false);
+    await setUI(page, "boardTransform", [0, 0]);
+    await setUI(page, "boardTransform", transform);
+    expect(animated).toEqual(
+      await page.evaluate(() => window.__vm.BoardScene.scene.snapshot())
+    );
+    await setUI(page, "animateBoard", true);
+
+    // 3D left mid-turn, and chosen again
+    await page.evaluate(async () => {
+      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      await window.app.$nextTick();
+    });
+    expect((await stats()).animating).toBe(true);
+    await choose(page, "2.5d");
+    await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+    expect(await page.evaluate(() => window.__vm.Board.sceneTurning)).toBe(
+      false
+    );
+    await choose(page, "3d");
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await find(page, "Board");
+    await find(page, "BoardScene");
+    await atRest("3D left");
+
+    // The board's size changed mid-turn
+    await page.evaluate(async () => {
+      window.__vm.BoardScene.scene.setTimeScale(0.1);
+      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      await window.app.$nextTick();
+    });
+    expect((await stats()).animating).toBe(true);
+    await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. b2');
+    await find(page, "Board");
+    await find(page, "BoardScene");
+    await atRest("a new size");
+    const squares = await page.evaluate(
+      () => window.__vm.BoardScene.scene.snapshot().squares.length
+    );
+    expect(squares).toBe(25);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await setUI(page, "boardTransform", [0, 0]);
+  });
+
   // Where the scene's camera draws world [0, 0, 0], and how far apart it
   // draws the board's left and right edges
   const centre = (page) =>
