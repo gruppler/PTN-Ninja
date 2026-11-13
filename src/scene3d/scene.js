@@ -68,6 +68,9 @@ import {
 } from "./motion";
 
 const TABLE_SIZE = 400;
+// From and to how far from the board's centre the table fades into the clear
+// colour: beyond what any view but a low one shows, and done before its edge
+const TABLE_FADE = [40, TABLE_SIZE / 2 - 10];
 const KINDS = ["flat", "wall", "cap"];
 const PLACEHOLDER = "#808080";
 // A flat and a wall are the same piece, lying or standing: both have the
@@ -155,6 +158,36 @@ export function createScene(
   const bodyMaterials = [boardMaterial, insetMaterial, slabMaterial];
   const clearColor = new Color(PLACEHOLDER);
 
+  // Far out, the table fades into the clear colour, so that seen nearly
+  // edge-on, the lowest tilt with the strongest perspective, where the view
+  // reaches its edge or the horizon past it, no line shows where it ends.
+  // Nearer the board it is as it was. Blended before the output's colour
+  // space, as the clear colour is given.
+  tableMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.tableFadeColor = { value: clearColor };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nvarying vec2 vTableOffset;"
+      )
+      .replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvTableOffset = position.xz;"
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nuniform vec3 tableFadeColor;\nvarying vec2 vTableOffset;"
+      )
+      .replace(
+        "#include <colorspace_fragment>",
+        `gl_FragColor.rgb = mix(gl_FragColor.rgb, tableFadeColor, smoothstep(${TABLE_FADE[0].toFixed(
+          1
+        )}, ${TABLE_FADE[1].toFixed(
+          1
+        )}, length(vTableOffset)));\n#include <colorspace_fragment>`
+      );
+  };
   const table = new Mesh(flatPlane(TABLE_SIZE, TABLE_SIZE), tableMaterial);
   table.position.y = LIP - FRAME_DEPTH;
   table.receiveShadow = true;

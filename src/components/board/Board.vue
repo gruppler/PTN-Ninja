@@ -186,6 +186,9 @@ import { wheelDeltaY } from "../../utilities";
 
 const MAX_ANGLE = 30;
 const ROTATE_SENSITIVITY = 3;
+// How far up the 3D view tilts, in the same units: 75° from straight above
+// (the 2.5D board stops at 1, 30°)
+const SCENE_MAX_TILT = 2.5;
 // The 3D board's zoom: its range, and how far a wheel's pixel zooms it
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
@@ -209,12 +212,16 @@ const BOARD_TOGGLES_HEIGHT_SM = 34;
 // => font-size ≈ boardTrackWidth * 0.04375
 const EMK = 0.04375;
 
-// How far apart the first two fingers are
+// How far apart the first two fingers are, and the point half way
 const touchDistance = (touches) =>
   Math.hypot(
     touches[0].clientX - touches[1].clientX,
     touches[0].clientY - touches[1].clientY
   );
+const touchMiddle = (touches) => ({
+  x: (touches[0].clientX + touches[1].clientX) / 2,
+  y: (touches[0].clientY + touches[1].clientY) / 2,
+});
 
 // The notice that the 3D board can't be drawn is shown once per page load
 let noWebGLNoticed = false;
@@ -712,10 +719,14 @@ export default {
       }
       return style;
     },
-    // The 2.5D board's transform (the scene's is set by BoardScene)
+    // The 2.5D board's transform (the scene's is set by BoardScene). A tilt
+    // past the 2.5D board's limit, from the 3D view, shows at the limit,
+    // and stays as it is until it is tilted here.
     CSS3DTransform() {
       const x = this.boardRotation[0];
-      const y = this.boardRotation[1];
+      const y = this.rotating
+        ? this.boardRotation[1]
+        : Math.min(1, this.boardRotation[1]);
       const magnitude = Math.sqrt(x * x + y * y);
       const scale = this.scale;
       const translate = `${this.x}px, ${this.y}px`;
@@ -899,7 +910,8 @@ export default {
       if (!this.board3D) {
         return;
       }
-      // Two fingers zoom; the pan they began, or end, tilts nothing
+      // Two fingers zoom and tilt by themselves; the pan they began, or end,
+      // tilts nothing
       if (this.pinching) {
         if (event.isFinal) {
           this.rotating = false;
@@ -909,48 +921,64 @@ export default {
 
       if (event.isFirst) {
         this.rotating = true;
-        this.prevBoardRotation = { ...this.boardRotation };
+        this.prevBoardRotation = this.shownTilt();
       }
       if (event.isFinal) {
         this.rotating = false;
       }
 
-      let x =
-        this.prevBoardRotation[0] +
-        (ROTATE_SENSITIVITY * event.offset.x) / this.size.width;
+      const [x, y] = this.tiltFrom(
+        this.prevBoardRotation,
+        event.offset,
+        event.delta.x < 2
+      );
+      this.boardRotation = [x, y];
+      if (event.isFinal) {
+        this.$nextTick(() => this.restTilt([x, y]));
+      }
+    },
+    // The tilt as shown: in 2.5D, no more than its limit
+    shownTilt() {
+      const [x, y] = this.boardRotation;
+      return [x, this.sceneShowing ? y : Math.min(1, y)];
+    },
+    // The tilt `start` dragged by `offset` px. Past its limits it goes on a
+    // third as far, until released; near 0, x keeps to 0 while `snap`.
+    tiltFrom(start, offset, snap) {
+      const max = this.sceneShowing ? SCENE_MAX_TILT : 1;
+      let x = start[0] + (ROTATE_SENSITIVITY * offset.x) / this.size.width;
       if (x > 1) {
         x = 1 + (x - 1) / 3;
       } else if (x < -1) {
         x = -1 + (x + 1) / 3;
       }
 
-      let y =
-        this.prevBoardRotation[1] -
-        (ROTATE_SENSITIVITY * event.offset.y) / this.size.width;
-      if (y > 1) {
-        y = 1 + (y - 1) / 3;
+      let y = start[1] - (ROTATE_SENSITIVITY * offset.y) / this.size.width;
+      if (y > max) {
+        y = max + (y - max) / 3;
       } else if (y < 0) {
         y /= 3;
       }
 
-      if (event.delta.x < 2 && Math.abs(x) < 0.05) {
+      if (snap && Math.abs(x) < 0.05) {
         x = 0;
       }
-
-      this.boardRotation = [x, y];
-      if (event.isFinal) {
-        this.$nextTick(() => {
-          this.boardRotation = [
-            Math.max(-1, Math.min(1, x)),
-            Math.max(0, Math.min(1, y)),
-          ];
-          this.$store.dispatch("ui/SET_UI", [
-            "boardRotation",
-            this.boardRotation,
-          ]);
-          this.zoomFitAfterTransition();
-        });
+      return [x, y];
+    },
+    // Brings a tilt let go of within its limits, and saves it. In 3D, the
+    // scene's camera holds it at 80° from straight above, and it is saved
+    // as held.
+    restTilt([x, y]) {
+      let rotation = [
+        Math.max(-1, Math.min(1, x)),
+        Math.max(0, Math.min(this.sceneShowing ? SCENE_MAX_TILT : 1, y)),
+      ];
+      if (this.sceneShowing) {
+        rotation = this.scene3d.camera.heldTilt(rotation);
       }
+      this.boardRotation = rotation;
+      this.$store.dispatch("ui/SET_UI", ["boardRotation", this.boardRotation]);
+      this.zoomFitAfterTransition();
     },
     scroll(event) {
       // Ctrl or Cmd with the wheel zooms the scene (and a trackpad's pinch,
@@ -1027,8 +1055,8 @@ export default {
         this.zooming = false;
       }, 300);
     },
-    // Listens for two fingers (and Safari's trackpad pinch) while the scene
-    // shows, and only then
+    // Listens for two fingers (and Safari's trackpad pinch) and the middle
+    // button while the scene shows, and only then
     listenForPinch(listen) {
       const wrapper = this.$refs.wrapper;
       if (!wrapper || listen === this.pinchListening) {
@@ -1046,12 +1074,22 @@ export default {
         wrapper[method]("gesturechange", this.gestureChange, options);
         wrapper[method]("gestureend", this.gestureEnd, options);
       }
+      wrapper[method]("mousedown", this.middleStart, options);
+      wrapper[method]("auxclick", this.middleClick, options);
       if (!listen) {
         cancelAnimationFrame(this.pinchFrame);
         this.pinchFrame = null;
         this.pinchDistance = null;
         this.pinching = false;
         this.zooming = false;
+        // A tilt the scene leaves under way is dropped: it is saved as it
+        // was, and not brought to 2.5D's limit
+        if (this.pinchTilt || this.middleFrom) {
+          this.pinchTilt = null;
+          this.middleEnd();
+          this.rotating = false;
+          this.boardRotation = this.$store.state.ui.boardRotation;
+        }
       }
     },
     pinchStart(event) {
@@ -1071,9 +1109,13 @@ export default {
           ];
         }
       }
-      // From here, with these two fingers
+      // From here, with these two fingers: how far apart they are sets the
+      // zoom, and where their middle is, the tilt
       this.pinchDistance = touchDistance(event.touches);
       this.pinchZoom = this.zoom;
+      this.pinchMiddle = touchMiddle(event.touches);
+      this.pinchLastX = this.pinchMiddle.x;
+      this.pinchTilt = [this.boardRotation[0], this.boardRotation[1]];
     },
     pinchMove(event) {
       if (!this.pinching || event.touches.length < 2 || !this.pinchDistance) {
@@ -1083,6 +1125,13 @@ export default {
       this.setZoom(
         (this.pinchZoom * touchDistance(event.touches)) / this.pinchDistance
       );
+      const middle = touchMiddle(event.touches);
+      this.boardRotation = this.tiltFrom(
+        this.pinchTilt,
+        { x: middle.x - this.pinchMiddle.x, y: middle.y - this.pinchMiddle.y },
+        middle.x - this.pinchLastX < 2
+      );
+      this.pinchLastX = middle.x;
     },
     pinchEnd(event) {
       if (!this.pinching) {
@@ -1097,14 +1146,69 @@ export default {
         this.setZoom(this.zoom, true);
       }
       if (event.touches.length === 0) {
-        // After the pan's own last event, which comes after this one
+        // After the pan's own last event, which comes after this one; the
+        // tilt then eases back within its limits, and is saved
         cancelAnimationFrame(this.pinchFrame);
         this.pinchFrame = requestAnimationFrame(() => {
           this.pinchFrame = null;
           this.pinching = false;
           this.zooming = false;
+          if (this.pinchTilt) {
+            this.pinchTilt = null;
+            this.restTilt(this.boardRotation);
+          }
         });
       }
+    },
+    // The middle button tilts the board from anywhere in the space, as the
+    // left one does from the space around it: without the browser's own
+    // scrolling, pasting or opening of links
+    middleStart(event) {
+      if (event.button !== 1 || this.middleFrom || !this.board3D) {
+        return;
+      }
+      event.preventDefault();
+      this.middleFrom = { x: event.clientX, y: event.clientY };
+      this.middleLastX = event.clientX;
+      window.addEventListener("mousemove", this.middleMove, true);
+      window.addEventListener("mouseup", this.middleUp, true);
+      this.rotateBoard(this.middlePan(event, true, false));
+    },
+    middleMove(event) {
+      this.rotateBoard(this.middlePan(event, false, false));
+    },
+    middleUp(event) {
+      if (event.button !== 1) {
+        return;
+      }
+      event.preventDefault();
+      const pan = this.middlePan(event, false, true);
+      this.middleEnd();
+      this.rotateBoard(pan);
+    },
+    middleClick(event) {
+      if (event.button === 1) {
+        event.preventDefault();
+      }
+    },
+    // A middle-button drag as v-touch-pan would describe it
+    middlePan(event, isFirst, isFinal) {
+      const pan = {
+        isFirst,
+        isFinal,
+        offset: {
+          x: event.clientX - this.middleFrom.x,
+          y: event.clientY - this.middleFrom.y,
+        },
+        delta: { x: event.clientX - this.middleLastX, y: 0 },
+      };
+      this.middleLastX = event.clientX;
+      return pan;
+    },
+    middleEnd() {
+      this.middleFrom = null;
+      window.removeEventListener("mousemove", this.middleMove, true);
+      window.removeEventListener("mouseup", this.middleUp, true);
     },
     gestureStart(event) {
       event.preventDefault();
@@ -1242,6 +1346,13 @@ export default {
     this.pinchFrame = null;
     this.pinchDistance = null;
     this.pinchZoom = 1;
+    this.pinchMiddle = null;
+    this.pinchLastX = 0;
+    // The tilt two fingers began from, while they tilt
+    this.pinchTilt = null;
+    // Where a middle-button drag began, while it goes on
+    this.middleFrom = null;
+    this.middleLastX = 0;
   },
   beforeDestroy() {
     cancelAnimationFrame(this.sceneSwitchFrame);

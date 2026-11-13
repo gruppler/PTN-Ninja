@@ -910,11 +910,15 @@ test.describe("with WebGL", () => {
         );
       });
     const tilts = async (zoom) => {
-      for (const rotation of [
-        [0, 0.65],
-        [0.6, 0.8],
-        [1.2, 1.1],
-        [0, 0],
+      // Last, the 3D view's own tilts, past the 2.5D board's limit, where
+      // the board is seen nearly edge-on and its box is less exact
+      for (const [rotation, within] of [
+        [[0, 0.65], 0.5],
+        [[0.6, 0.8], 0.5],
+        [[1.2, 1.1], 0.5],
+        [[0, 0], 0.5],
+        [[0, 2.5], 1],
+        [[0.5, 2], 1],
       ]) {
         await page.evaluate(
           (rotation) => (window.__vm.Board.boardRotation = rotation),
@@ -926,7 +930,7 @@ test.describe("with WebGL", () => {
             timeout: 30000,
             message: `${rotation} at zoom ${zoom}`,
           })
-          .toBeLessThan(0.5);
+          .toBeLessThan(within);
       }
     };
     await tilts(1);
@@ -944,6 +948,7 @@ test.describe("with WebGL", () => {
       .toBeCloseTo(2, 6);
     await tilts(2);
     await setUI(page, "board3DZoom", 1);
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0]));
     const board = () =>
       page.locator(".board").evaluate((el) => {
         const b = el.getBoundingClientRect();
@@ -979,9 +984,10 @@ test.describe("with WebGL", () => {
   }) => {
     test.setTimeout(400000);
     const [x, y] = await emptySpace(page);
-    // Released at once, and after holding still past the limit
+    // Released at once, and after holding still past the limit: in 3D,
+    // SCENE_MAX_TILT (2.5)
     for (const hold of [false, true]) {
-      await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 1.5]));
       await sceneAtRest(page);
       await page.mouse.move(x, y);
       await page.mouse.down();
@@ -990,7 +996,7 @@ test.describe("with WebGL", () => {
       }
       expect(
         await page.evaluate(() => window.__vm.Board.boardRotation[1])
-      ).toBeGreaterThan(1);
+      ).toBeGreaterThan(2.5);
       if (hold) {
         await sceneAtRest(page);
       }
@@ -1001,7 +1007,7 @@ test.describe("with WebGL", () => {
         .poll(() => page.evaluate(() => window.__vm.Board.boardRotation[1]), {
           timeout: 30000,
         })
-        .toBe(1);
+        .toBe(2.5);
       await sampleOnTheWay(page);
       await sceneAtRest(page);
       const sampled = await stopSampling(page);
@@ -1022,6 +1028,159 @@ test.describe("with WebGL", () => {
       ).toBeLessThan(0.5);
     }
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  test("3D tilts closer to the table than 2.5D", async ({ page }) => {
+    // The container's transform as the browser writes it back, and what
+    // cssTransform gives for the view the scene is to show
+    const shown = () =>
+      page.evaluate(async () => {
+        const { camera } = await window.app.$scene3d();
+        const { Board } = window.__vm;
+        const probe = document.createElement("div");
+        probe.style.transform = camera.cssTransform({
+          rotation: [...Board.boardRotation],
+          ...Board.sceneView,
+        });
+        const style =
+          document.querySelector(".board-container").style.transform;
+        return {
+          same: style === probe.style.transform,
+          angle: Number(/rotate3d\([^)]*, ([-\d.e]+)deg\)/.exec(style)[1]),
+        };
+      });
+    const set = (rotation) =>
+      page.evaluate((rotation) => {
+        window.__vm.Board.boardRotation = rotation;
+        return window.app.$store.dispatch("ui/SET_UI", [
+          "boardRotation",
+          rotation,
+        ]);
+      }, rotation);
+    const stored = () =>
+      page.evaluate(() => [...window.app.$store.state.ui.boardRotation]);
+    try {
+      // Straight up to 75°
+      await set([0, 2.5]);
+      await expect
+        .poll(shown, { timeout: 30000 })
+        .toEqual({ same: true, angle: 75 });
+      // In a corner, held at 80°
+      await set([1, 2.5]);
+      await expect
+        .poll(shown, { timeout: 30000 })
+        .toEqual({ same: true, angle: 80 });
+
+      // A drag upward from a tilt of 1 goes past it, and is saved there
+      await set([0, 1]);
+      await sceneAtRest(page);
+      const [x, y] = await emptySpace(page);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      for (let i = 1; i <= 3; i++) {
+        await page.mouse.move(x, y - i * 30);
+      }
+      await page.mouse.up();
+      await expect
+        .poll(async () => (await stored())[1], { timeout: 30000 })
+        .toBeGreaterThan(1.2);
+      expect((await stored())[1]).toBeLessThan(2.5);
+
+      // 2.5D shows a stored tilt past its limit at its limit, and leaves it
+      // stored
+      await set([0, 2.5]);
+      await choose(page, "2.5d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      await expect
+        .poll(
+          () =>
+            page
+              .locator(".board-container")
+              .evaluate((el) => el.style.transform),
+          { timeout: 30000 }
+        )
+        .toContain("rotate3d(1, 0, 0, 30deg)");
+      expect(await stored()).toEqual([0, 2.5]);
+      await choose(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      await expect
+        .poll(shown, { timeout: 30000 })
+        .toEqual({ same: true, angle: 75 });
+
+      // A right-click on the space returns to the default tilt
+      const defaultRotation = await page.evaluate(
+        () => window.app.$store.state.ui.defaults.boardRotation
+      );
+      const at = await emptySpace(page);
+      await page.mouse.click(at[0], at[1], { button: "right" });
+      await expect.poll(stored, { timeout: 30000 }).toEqual(defaultRotation);
+      await expect
+        .poll(async () => (await shown()).same, { timeout: 30000 })
+        .toBe(true);
+    } finally {
+      await set([0, 0.65]);
+    }
+  });
+
+  test("a middle-button drag tilts, over the board too", async ({ page }) => {
+    const state = () =>
+      page.evaluate(() => {
+        const { ui, game } = window.app.$store.state;
+        return {
+          rotation: [...ui.boardRotation],
+          ply: game.position.plyID,
+          selected: JSON.stringify(game.selected),
+          text: String(window.getSelection()),
+        };
+      });
+    await page.evaluate(() => {
+      window.__vm.Board.boardRotation = [0, 0.65];
+      // Whether the page kept the middle button's own default, as the board
+      // itself, where it is pressed, sees it (the board container stops it
+      // from going further)
+      window.__middle = [];
+      document
+        .querySelector(".board")
+        .addEventListener("mousedown", (event) => {
+          if (event.button === 1) window.__middle.push(event.defaultPrevented);
+        });
+    });
+    await sceneAtRest(page);
+    const box = await page.locator(".board").boundingBox();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const before = await state();
+    const drag = async (button) => {
+      await page.mouse.move(cx, cy);
+      await page.mouse.down({ button });
+      for (let dy = 20; dy <= 100; dy += 20) {
+        await page.mouse.move(cx, cy - dy);
+      }
+      await page.mouse.up({ button });
+    };
+    // The left button there tilts nothing
+    await drag("left");
+    expect((await state()).rotation).toEqual(before.rotation);
+    expect(await page.evaluate(() => window.__vm.Board.boardRotation[1])).toBe(
+      before.rotation[1]
+    );
+    // The middle one tilts, and does nothing else
+    await drag("middle");
+    await expect
+      .poll(async () => (await state()).rotation[1], { timeout: 30000 })
+      .toBeGreaterThan(before.rotation[1] + 0.2);
+    const after = await state();
+    expect(after.ply).toBe(before.ply);
+    expect(after.selected).toBe(before.selected);
+    expect(after.text).toBe("");
+    expect(await page.evaluate(() => window.__middle)).toEqual([true]);
+    await page.evaluate(() => {
+      window.__vm.Board.boardRotation = [0, 0.65];
+      return window.app.$store.dispatch("ui/SET_UI", [
+        "boardRotation",
+        [0, 0.65],
+      ]);
+    });
   });
 
   test("the DOM and the scene ease together, on a slow machine too", async ({
@@ -1810,7 +1969,7 @@ test.describe("with WebGL", () => {
     await tilt(page, [0, 0.65]);
   });
 
-  test("a pinch zooms and doesn't tilt", async ({ browser, baseURL }) => {
+  test("two fingers zoom and tilt", async ({ browser, baseURL }) => {
     // A touchscreen from the start, in a page of its own: Quasar's
     // v-touch-pan listens for touches only where the page found one when it
     // loaded. The browser keeps its launch args (WebGL, web security).
@@ -1833,65 +1992,143 @@ test.describe("with WebGL", () => {
         true
       );
       await settledCentre(page);
-      const before = await ui(page);
-      const box = await page.locator(".board").boundingBox();
-      const cx = box.x + box.width / 2;
-      const cy = box.y + box.height / 2;
       const touch = (type, points) =>
         cdp.send("Input.dispatchTouchEvent", {
           type,
           touchPoints: points.map(([x, y], id) => ({ x, y, id })),
         });
-      const apart = (d) => [
-        [cx - d, cy],
-        [cx + d, cy],
-      ];
-      await touch("touchStart", apart(50));
-      for (const d of [60, 70, 80, 90, 100]) {
-        await touch("touchMove", apart(d));
-      }
-      await touch("touchEnd", []);
-      await expect
-        .poll(async () => Math.abs((await ui(page)).zoom - 2), {
-          timeout: 30000,
-        })
-        .toBeLessThan(0.05);
-      const after = await ui(page);
-      expect(after.rotation).toEqual(before.rotation);
+      // Two fingers from `from` to `to`, each [[x, y], [x, y]], in five steps
+      const fingers = async (from, to) => {
+        await touch("touchStart", from);
+        for (let i = 1; i <= 5; i++) {
+          await touch(
+            "touchMove",
+            from.map(([x, y], f) => [
+              x + ((to[f][0] - x) * i) / 5,
+              y + ((to[f][1] - y) * i) / 5,
+            ])
+          );
+        }
+        await touch("touchEnd", []);
+      };
+      const near = (a, b) =>
+        a.every((v, i) => Math.abs(v - b[i]) < 0.02) || `${a} vs ${b}`;
+      // Once the gesture is saved: the zoom and tilt stored, and the tilt
+      // shown the one stored
+      const saved = async () => {
+        await expect
+          .poll(
+            () =>
+              page.evaluate(() => {
+                const { Board } = window.__vm;
+                const { ui } = window.app.$store.state;
+                return (
+                  !Board.pinching &&
+                  Board.zoom === ui.board3DZoom &&
+                  Board.boardRotation.every((v, i) => v === ui.boardRotation[i])
+                );
+              }),
+            { timeout: 30000 }
+          )
+          .toBe(true);
+        return ui(page);
+      };
+      const reset = async () => {
+        await tilt(page, [0, 0.65]);
+        await setUI(page, "board3DZoom", 1);
+        await settledCentre(page);
+        return ui(page);
+      };
+      const box = await page.locator(".board").boundingBox();
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+
+      // Fingers moving apart about a still midpoint zoom, and tilt nothing
+      let before = await reset();
+      await fingers(
+        [
+          [cx - 50, cy],
+          [cx + 50, cy],
+        ],
+        [
+          [cx - 100, cy],
+          [cx + 100, cy],
+        ]
+      );
+      let after = await saved();
+      expect(Math.abs(after.zoom - 2)).toBeLessThan(0.05);
+      expect(near(after.rotation, before.rotation)).toBe(true);
       expect(after.ply).toBe(before.ply);
 
-      // Out in the space, where one finger tilts, two zoom (and pinching
-      // in, the fingers move up and down, which one finger would tilt by)
+      // Out in the space too, pinching in up and down, which one finger
+      // would tilt by
       const start = await outside(page);
-      const around = (d) => [
-        [start.x, start.y - d],
-        [start.x, start.y + d],
-      ];
-      await touch("touchStart", around(100));
-      for (const d of [90, 80, 70, 60, 50]) {
-        await touch("touchMove", around(d));
-      }
-      await touch("touchEnd", []);
-      await expect
-        .poll(async () => Math.abs((await ui(page)).zoom - 1), {
-          timeout: 30000,
-        })
-        .toBeLessThan(0.05);
-      expect((await ui(page)).rotation).toEqual(before.rotation);
-      expect(
-        await page.evaluate(() => [...window.__vm.Board.boardRotation])
-      ).toEqual(before.rotation);
+      before = after;
+      await fingers(
+        [
+          [start.x, start.y - 100],
+          [start.x, start.y + 100],
+        ],
+        [
+          [start.x, start.y - 50],
+          [start.x, start.y + 50],
+        ]
+      );
+      after = await saved();
+      expect(Math.abs(after.zoom - 1)).toBeLessThan(0.05);
+      expect(near(after.rotation, before.rotation)).toBe(true);
 
-      // One finger there still tilts the board
-      const rotation = () =>
-        page.evaluate(() => [...window.__vm.Board.boardRotation]);
-      const tiltBefore = await rotation();
+      // One finger 100 px up the space tilts the board
+      before = await reset();
       await touch("touchStart", [[start.x, start.y]]);
       for (let dy = 20; dy <= 100; dy += 20) {
         await touch("touchMove", [[start.x, start.y - dy]]);
       }
       await touch("touchEnd", []);
-      await expect.poll(rotation, { timeout: 30000 }).not.toEqual(tiltBefore);
+      after = await saved();
+      const oneFinger = after.rotation[1] - before.rotation[1];
+      expect(oneFinger).toBeGreaterThan(0.2);
+
+      // Two fingers 100 px up, as far apart as they began, tilt it as far,
+      // and zoom nothing
+      before = await reset();
+      await fingers(
+        [
+          [cx - 60, cy],
+          [cx + 60, cy],
+        ],
+        [
+          [cx - 60, cy - 100],
+          [cx + 60, cy - 100],
+        ]
+      );
+      after = await saved();
+      expect(
+        Math.abs(after.rotation[1] - before.rotation[1] - oneFinger)
+      ).toBeLessThan(0.02);
+      expect(Math.abs(after.rotation[0] - before.rotation[0])).toBeLessThan(
+        0.02
+      );
+      expect(Math.abs(after.zoom - before.zoom)).toBeLessThan(0.02);
+      expect(after.ply).toBe(before.ply);
+
+      // Both at once: apart and up
+      before = await reset();
+      await fingers(
+        [
+          [cx - 50, cy],
+          [cx + 50, cy],
+        ],
+        [
+          [cx - 100, cy - 100],
+          [cx + 100, cy - 100],
+        ]
+      );
+      after = await saved();
+      expect(Math.abs(after.zoom - 2)).toBeLessThan(0.05);
+      expect(
+        Math.abs(after.rotation[1] - before.rotation[1] - oneFinger)
+      ).toBeLessThan(0.02);
     } finally {
       await context.close();
     }

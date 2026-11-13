@@ -314,6 +314,135 @@ test("the fit fills the space under tilt and is the 2D position without", async 
   });
 });
 
+test("a steep tilt is fitted whole and held at 80°", async ({ page }) => {
+  // The 3D view's tilts past the 2.5D board's limit; [1, 2.5] would be 81°.
+  // With the strongest perspective a short window gives, too, where the fit
+  // has the most trouble settling.
+  const STEEP = [
+    [0, 1.5],
+    [0, 2.5],
+    [1, 2.5],
+    [-0.7, 2],
+  ];
+  const results = await page.evaluate(
+    async ([A, STEEP]) => {
+      const { layout, camera } = await window.app.$scene3d();
+      const L = layout.boardLayout(A, { size: 6 });
+      const results = [];
+      for (const rotation of STEEP)
+        for (const perspective of [1200, 800, 500, 0]) {
+          const f = camera.fit({
+            rotation,
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const args = { rotation, ...f };
+          const cam = camera.cameraFor({
+            matrix: camera.cssMatrix(args),
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const pts = camera.fitPoints(L).map((p) => camera.project(cam, p));
+          const xs = pts.map((p) => p[0]),
+            ys = pts.map((p) => p[1]);
+          // The matrix is what the browser makes of the transform (whose
+          // lengths it keeps as 32-bit floats, as the fit's aren't)
+          const exact = { ...args, x: Math.fround(f.x), y: Math.fround(f.y) };
+          const dom = new DOMMatrix(camera.cssTransform(exact));
+          let matrix = 0;
+          const m = camera.cssMatrix(exact);
+          dom
+            .toFloat64Array()
+            .forEach((v, i) => (matrix = Math.max(matrix, Math.abs(v - m[i]))));
+          // The camera sees what CSS draws, as "the camera sees what CSS
+          // draws" works it out
+          let seen = 0;
+          for (const p of [
+            [-3, 0, -3],
+            [3, 0, 3],
+            [0, 1.5, 0],
+            [L.panel.x1, 0.5, -3],
+            [L.frame.x0, 0.05, L.frame.z1],
+          ]) {
+            const q = dom.transformPoint(
+              new DOMPoint(
+                L.board.x + L.unit * p[0],
+                L.board.y + L.unit * p[2],
+                L.unit * p[1]
+              )
+            );
+            const k = perspective ? perspective / (perspective - q.z) : 1;
+            const css = [
+              640 + (A.origin.x + q.x - 640) * k,
+              291 + (A.origin.y + q.y - 291) * k,
+            ];
+            const mine = camera.project(cam, p);
+            seen = Math.max(
+              seen,
+              Math.abs(css[0] - mine[0]),
+              Math.abs(css[1] - mine[1])
+            );
+          }
+          const angle = Number(
+            /rotate3d\([^)]*, ([-\d.e]+)deg\)/.exec(
+              camera.cssTransform(args)
+            )[1]
+          );
+          results.push({
+            label: `${rotation} ${perspective}`,
+            rotation,
+            f,
+            box: [
+              Math.min(...xs),
+              Math.min(...ys),
+              Math.max(...xs),
+              Math.max(...ys),
+            ],
+            matrix,
+            seen,
+            angle,
+          });
+        }
+      return results;
+    },
+    [A, STEEP]
+  );
+  expect(results).toHaveLength(16);
+  results.forEach(({ label, rotation, f, box, matrix, seen, angle }) => {
+    expect(Number.isFinite(f.scale) && f.scale > 0, label).toBe(true);
+    // Inside the space less 5% of its shorter side all round, centered, as
+    // "the fit fills the space under tilt"; touching top and bottom, or,
+    // where the board seen low down is wider than the space allows, the
+    // sides
+    expect(box[0], label).toBeGreaterThan(29.1 - 0.5);
+    expect(box[2], label).toBeLessThan(1250.9 + 0.5);
+    expect(box[1], label).toBeGreaterThan(29.1 - 0.5);
+    expect(box[3], label).toBeLessThan(552.9 + 0.5);
+    expect((box[0] + box[2]) / 2, label).toBeCloseTo(640, 0);
+    expect((box[1] + box[3]) / 2, label).toBeCloseTo(291, 0);
+    const touches = (a, b) => Math.abs(a - b) < 0.5;
+    expect(
+      (touches(box[1], 29.1) && touches(box[3], 552.9)) ||
+        (touches(box[0], 29.1) && touches(box[2], 1250.9)),
+      `${label} ${box}`
+    ).toBe(true);
+    // Seen from the side the tilt is toward, as at a lower tilt, and not
+    // spun onto its edge by the turn about the screen's normal
+    expect(Math.abs(box[2] - box[0]), label).toBeGreaterThan(
+      Math.abs(box[3] - box[1])
+    );
+    expect(matrix, label).toBeLessThan(1e-9);
+    expect(seen, label).toBeLessThan(0.01);
+    // One unit of tilt is 30°, up to 80°
+    expect(angle, label).toBeCloseTo(
+      Math.min(80, Math.hypot(...rotation) * 30),
+      6
+    );
+  });
+});
+
 test("zoom scales about the board's centre", async ({ page }) => {
   const ROTATIONS = [
     [0, 0],
