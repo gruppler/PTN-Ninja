@@ -270,24 +270,25 @@ function solve3(A, b) {
   );
 }
 
-// How far a view is from straight above with the 2D board's way up, from 0
-// (there) to 1 (9° or more away, by tilt, elevation or azimuth), by which
-// the fit moves the board from the 2D position to its own
-function fitWeight(rotation, turntable) {
-  if (!turntable) {
-    return smoothstep(0, 0.3, Math.hypot(...rotation));
-  }
-  const [azimuth, elevation] = turntable;
-  const turned = Math.abs((((azimuth % 360) + 540) % 360) - 180);
-  return Math.max(
-    smoothstep(0, 0.3 * MAX_ANGLE, elevation),
-    smoothstep(0, 0.3 * MAX_ANGLE, turned)
-  );
+// How far a tilt is from straight above, from 0 (there) to 1 (0.3 or more
+// away), by which the fit moves the board from the 2D position to its own
+function fitWeight(rotation) {
+  return smoothstep(0, 0.3, Math.hypot(...rotation));
 }
 
+// The transform that fits the board into the space. A tilt is fitted at
+// every angle, the board filling the space as it tilts. A turntable keeps
+// the size the straight-down view is fitted at, the 2D position, from every
+// side: the board turns about its centre, which stays where the 2D board's
+// is, and the camera stays as far from it, so that it doesn't grow and shrink
+// as it turns. Only the space, the board and the perspective change that
+// size; the zoom multiplies it.
 export function fit({ rotation, turntable, metrics, layout, perspective }) {
+  if (turntable) {
+    return fit({ rotation: [0, 0], metrics, layout, perspective });
+  }
   const { space } = metrics;
-  const w = fitWeight(rotation, turntable);
+  const w = fitWeight(rotation);
   if (w === 0) {
     return { scale: 1, x: 0, y: 0 };
   }
@@ -300,7 +301,6 @@ export function fit({ rotation, turntable, metrics, layout, perspective }) {
     const cam = cameraFor({
       matrix: cssMatrix({
         rotation,
-        turntable,
         scale: Math.exp(logScale),
         x,
         y,

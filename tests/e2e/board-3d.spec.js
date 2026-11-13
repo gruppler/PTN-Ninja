@@ -3726,6 +3726,89 @@ test.describe("with WebGL", () => {
       }
     });
 
+    test("the board keeps its size as it turns, and eases to and from Tilt's", async ({
+      page,
+    }) => {
+      test.setTimeout(400000);
+      // The view as drawn: its scale, how far the camera is from the board's
+      // centre (or the frustum's half height), and where that centre is
+      // drawn against the space's middle
+      const drawn = () =>
+        page.evaluate(async () => {
+          const { camera } = await window.app.$scene3d();
+          const { Board, BoardScene } = window.__vm;
+          const cam = BoardScene.camera;
+          const { center } = Board.sceneLayout;
+          const centre = [center.x, 0, center.z];
+          const at = camera.project(cam, centre);
+          const { space, origin } = Board.sceneMetrics;
+          return {
+            scale: BoardScene.shown.scale,
+            reach: cam.orthographic
+              ? cam.halfHeight
+              : Math.hypot(...cam.position.map((v, i) => v - centre[i])),
+            off: Math.hypot(at[0] - origin.x, at[1] - origin.y),
+            middle: Math.hypot(
+              origin.x - space.width / 2,
+              origin.y - space.height / 2
+            ),
+          };
+        });
+      const views = [];
+      for (const view of [
+        [0, 0],
+        [90, 40],
+        [200, 75],
+        [315, 20],
+      ]) {
+        await turn(page, view);
+        await expect
+          .poll(() => settled(page), { timeout: 30000, message: `${view}` })
+          .toEqual({ transform: true, camera: true });
+        views.push({ view, ...(await drawn()) });
+      }
+      // From straight above, the 2D board's size
+      expect(views[0].scale).toBe(1);
+      views.forEach(({ view, scale, reach, off, middle }) => {
+        expect(scale, `${view}`).toBe(views[0].scale);
+        expect(reach / views[0].reach, `${view}`).toBeCloseTo(1, 6);
+        // The board's centre is drawn where the container's is, the space's
+        // middle
+        expect(off, `${view}`).toBeLessThan(0.01);
+        expect(middle, `${view}`).toBeLessThan(0.5);
+      });
+      // From [315, 20], to Tilt and back: the size eases, DOM and scene
+      // together
+      await setUI(page, "boardRotation", [0.6, 1]);
+      for (const mode of ["tilt", "turntable"]) {
+        await sceneAtRest(page);
+        const from = (await drawn()).scale;
+        await slowView(page, SLOW);
+        await startSampling(page);
+        await setUI(page, "board3DRotation", mode);
+        await expect
+          .poll(() => page.evaluate(() => window.__sampling.seen.size - 1), {
+            timeout: 120000,
+            message: mode,
+          })
+          .toBeGreaterThanOrEqual(5);
+        const mid = (await drawn()).scale;
+        const to = await page.evaluate(
+          () => window.__vm.Board.sceneTarget.scale
+        );
+        await slowView(page, 1);
+        await sceneAtRest(page);
+        const sampled = await stopSampling(page);
+        expect(Math.abs(to - from), mode).toBeGreaterThan(0.05);
+        expect(Math.abs(mid - from), mode).toBeGreaterThan(0);
+        expect(Math.abs(mid - from), mode).toBeLessThan(Math.abs(to - from));
+        expect(Math.sign(mid - from), mode).toBe(Math.sign(to - from));
+        expect(sampled.worst, mode).toBeLessThan(1.5);
+        expect((await drawn()).scale, mode).toBe(to);
+      }
+      await setUI(page, "boardRotation", [0, 0.65]);
+    });
+
     test("a drag turns the turntable: sideways round, up and down to the limits", async ({
       page,
     }) => {

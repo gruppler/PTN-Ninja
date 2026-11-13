@@ -596,70 +596,98 @@ test("the turntable's transform is what the browser and the camera make of it", 
   );
 });
 
-test("the turntable's fit keeps the board in the space from every side", async ({
+test("the turntable keeps the top view's size from every side", async ({
   page,
 }) => {
   const results = await page.evaluate(
     async ([A, TURNTABLES]) => {
       const { layout, camera } = await window.app.$scene3d();
-      const L = layout.boardLayout(A, { size: 6 });
       const results = [];
-      for (const turntable of TURNTABLES)
-        for (const perspective of [1385.6406, 800, 0]) {
-          const f = camera.fit({
-            turntable,
-            metrics: A,
-            layout: L,
-            perspective,
-          });
-          const cam = camera.cameraFor({
-            matrix: camera.cssMatrix({ turntable, ...f }),
-            metrics: A,
-            layout: L,
-            perspective,
-          });
-          const pts = camera.fitPoints(L).map((p) => camera.project(cam, p));
-          const xs = pts.map((p) => p[0]),
-            ys = pts.map((p) => p[1]);
-          results.push({
-            label: `${turntable} ${perspective}`,
-            flat: turntable[0] === 0 && turntable[1] === 0,
-            f,
-            box: [
-              Math.min(...xs),
-              Math.min(...ys),
-              Math.max(...xs),
-              Math.max(...ys),
-            ],
-          });
-        }
+      // A wide space and a narrow one, a small board and a large one
+      const NARROW = {
+        ...A,
+        space: { width: 420, height: 760 },
+        origin: { x: 210, y: 380 },
+      };
+      for (const metrics of [A, NARROW])
+        for (const size of [3, 6, 8])
+          for (const perspective of [1385.6406, 800, 0]) {
+            const L = layout.boardLayout(metrics, { size });
+            const args = { metrics, layout: L, perspective };
+            // The straight-down view's fit, as Tilt has it there
+            const top = camera.fit({ rotation: [0, 0], ...args });
+            const camOf = (turntable, f) =>
+              camera.cameraFor({
+                matrix: camera.cssMatrix({ turntable, ...f }),
+                ...args,
+              });
+            // The board's centre, the frame's, and how far the camera is from
+            // it: in the world for a perspective camera, the frustum's half
+            // height for an orthographic one
+            const centre = [L.center.x, 0, L.center.z];
+            const reach = (cam) =>
+              cam.orthographic
+                ? cam.halfHeight
+                : Math.hypot(...cam.position.map((v, i) => v - centre[i]));
+            const topReach = reach(camOf([0, 0], top));
+            for (const turntable of TURNTABLES) {
+              const f = camera.fit({ turntable, ...args });
+              const cam = camOf(turntable, f);
+              results.push({
+                label: `${metrics.space.width} ${size} ${perspective} ${turntable}`,
+                f,
+                top,
+                reach: reach(cam) / topReach,
+                drawn: camera.project(cam, centre),
+                middle: [metrics.space.width / 2, metrics.space.height / 2],
+              });
+            }
+          }
       return results;
     },
     [A, TURNTABLES]
   );
-  expect(results).toHaveLength(45);
-  results.forEach(({ label, flat, f, box }) => {
-    if (flat) {
-      // Straight above, the 2D board's way up: the 2D position, whose frame
-      // runs to the space's edge as the 2D board's does
-      expect(f, label).toEqual({ scale: 1, x: 0, y: 0 });
-      return;
-    }
-    // Inside the space less 5% of its shorter side all round
-    expect(box[0], label).toBeGreaterThan(29.1 - 0.5);
-    expect(box[2], label).toBeLessThan(1250.9 + 0.5);
-    expect(box[1], label).toBeGreaterThan(29.1 - 0.5);
-    expect(box[3], label).toBeLessThan(552.9 + 0.5);
-    // Centred, and touching top and bottom or the sides
-    expect((box[0] + box[2]) / 2, label).toBeCloseTo(640, 0);
-    expect((box[1] + box[3]) / 2, label).toBeCloseTo(291, 0);
-    const touches = (a, b) => Math.abs(a - b) < 0.5;
-    expect(
-      (touches(box[1], 29.1) && touches(box[3], 552.9)) ||
-        (touches(box[0], 29.1) && touches(box[2], 1250.9)),
-      `${label} ${box}`
-    ).toBe(true);
+  expect(results).toHaveLength(2 * 3 * 3 * 15);
+  results.forEach(({ label, f, top, reach, drawn, middle }) => {
+    // The top view's fit, the 2D position, at every azimuth and elevation
+    expect(top, label).toEqual({ scale: 1, x: 0, y: 0 });
+    expect(f, label).toEqual(top);
+    // The camera as far from the board's centre as from straight above
+    expect(reach, label).toBeCloseTo(1, 9);
+    // The board's centre drawn at the canvas's
+    expect(Math.abs(drawn[0] - middle[0]), label).toBeLessThan(1e-6);
+    expect(Math.abs(drawn[1] - middle[1]), label).toBeLessThan(1e-6);
   });
+});
+
+test("the tilt's fit has no jump where it turns into a turntable's view", async ({
+  page,
+}) => {
+  const worst = await page.evaluate(async (A) => {
+    const { layout, camera } = await window.app.$scene3d();
+    const L = layout.boardLayout(A, { size: 6 });
+    let worst = 0;
+    for (const x of [-1, 0, 0.6])
+      for (const perspective of [1385.6406, 0]) {
+        let last = null;
+        // Across the hand-over, y from 0.9 to 1.6
+        for (let y = 0.9; y <= 1.6 + 1e-9; y += 0.01) {
+          const f = camera.fit({
+            rotation: [x, y],
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          if (last) {
+            worst = Math.max(worst, Math.abs(Math.log(f.scale / last.scale)));
+          }
+          last = f;
+        }
+      }
+    return worst;
+  }, A);
+  // A step of 0.01 changes the size by well under a percent
+  expect(worst).toBeLessThan(0.01);
 });
 
 test("the turntable's fit of a view that isn't a number is the 2D position", async ({

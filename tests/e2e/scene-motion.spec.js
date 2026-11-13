@@ -92,6 +92,47 @@ test("the view eases on the board's transform transition", async ({ page }) => {
   expect(result.end).toBe(true);
 });
 
+test("between a tilt and a turntable the size eases and the angle doesn't", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    const tilt = { rotation: [0.4, 1.2], scale: 0.8, x: 6, y: -24 };
+    const turntable = {
+      rotation: [0, 0],
+      turntable: [30, 40],
+      scale: 1,
+      x: 0,
+      y: 0,
+    };
+    const e = motion.easeView(0.5);
+    return [
+      [tilt, turntable],
+      [turntable, tilt],
+    ].map(([from, to]) => {
+      const half = motion.viewAt(from, to, 0.5);
+      return {
+        // The angle is the new one's at once
+        rotation: half.rotation,
+        turntable: half.turntable,
+        expected: { rotation: to.rotation, turntable: to.turntable },
+        // The size and place part of the way, along the curve
+        errors: ["scale", "x", "y"].map((key) =>
+          Math.abs(half[key] - (from[key] + (to[key] - from[key]) * e))
+        ),
+        moved: half.scale !== to.scale && half.scale !== from.scale,
+        end: motion.viewAt(from, to, 1) === to,
+      };
+    });
+  });
+  result.forEach(({ rotation, turntable, expected, errors, moved, end }) => {
+    expect({ rotation, turntable }).toEqual(expected);
+    errors.forEach((error) => expect(error).toBeLessThan(1e-9));
+    expect(moved).toBe(true);
+    expect(end).toBe(true);
+  });
+});
+
 // Run in the page: boxes of placements, and whether two of them meet. A
 // piece's box is its footprint turned by its yaw (a wall is a flat stood on
 // edge about z, a capstone its square of CAP_DIAMETER), from its base to its
