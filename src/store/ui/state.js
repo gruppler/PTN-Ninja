@@ -16,7 +16,6 @@ const defaultState = {
   axisLabels: true,
   axisLabelsSmall: true,
   board3D: false,
-  board3DInterfaceOnTop: false,
   board3DZoom: 1,
   board25D: false,
   boardEvalBar: true,

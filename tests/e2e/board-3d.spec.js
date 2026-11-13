@@ -1496,35 +1496,6 @@ test.describe("with WebGL", () => {
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
   });
 
-  test("the interface can go back on top", async ({ page }) => {
-    await loadPTN(page, TALL);
-    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 1]));
-    const stats = () =>
-      page.evaluate(() => window.__vm.BoardScene.scene.stats());
-    try {
-      await setUI(page, "board3DInterfaceOnTop", true);
-      await expect(page.locator(".board-scene-front")).toHaveCount(0, {
-        timeout: 30000,
-      });
-      const frames = (await stats()).frames;
-      await page.evaluate(() => window.__vm.BoardScene.scene.invalidate());
-      await expect
-        .poll(async () => (await stats()).frames, { timeout: 30000 })
-        .toBeGreaterThan(frames);
-      expect((await stats()).frontCalls).toBe(0);
-      await setUI(page, "board3DInterfaceOnTop", false);
-      await expect(page.locator(".board-scene-front")).toHaveCount(1, {
-        timeout: 30000,
-      });
-      await expect
-        .poll(async () => (await front(page)).top, { timeout: 30000 })
-        .toBe(255);
-    } finally {
-      await setUI(page, "board3DInterfaceOnTop", false);
-      await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
-    }
-  });
-
   test("page controls stay over the pieces in front, orthographic too", async ({
     page,
   }) => {

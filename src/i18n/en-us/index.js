@@ -145,7 +145,6 @@ export default {
   Import: "Import",
   "Import from Clipboard": "Import from Clipboard",
   "Import Theme": "Import Theme",
-  "Interface Over Pieces": "Interface Over Pieces",
   "Player Names": "Player Names",
   "Join Game": "Join Game",
   Key: "Key",

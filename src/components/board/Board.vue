@@ -644,9 +644,10 @@ export default {
         Boolean(this.sceneLayout)
       );
     },
-    // Whether the scene's pieces are drawn over the DOM over it
+    // Whether the scene's pieces are drawn over the DOM over it: whenever it
+    // shows
     sceneFront() {
-      return this.sceneShowing && !this.$store.state.ui.board3DInterfaceOnTop;
+      return this.sceneShowing;
     },
     sceneLayout() {
       if (!this.sceneWanted || !this.scene3d || !this.sceneMetrics) {

@@ -38,18 +38,41 @@ test.describe("settings registry", () => {
 
   test("the 3D section holds the 3D settings", async ({ page }) => {
     const result = await page.evaluate(() => {
-      const { entriesIn, byId } = window.app.$settingsRegistry;
-      const entry = byId("ui:board3DInterfaceOnTop");
+      const { SETTINGS, byId } = window.app.$settingsRegistry;
       const view = (board3D, board25D) => ({ ui: { board3D, board25D } });
+      const zoom = byId("ui:board3DZoom");
       return {
-        ids: entriesIn("board", "scene3d").map(({ id }) => id),
-        in2D: entry.disabledWhen(view(false, false)),
-        in3D: entry.disabledWhen(view(true, false)),
+        ids: SETTINGS.filter(
+          (e) => e.category === "board" && e.section === "scene3d"
+        ).map(({ id }) => id),
+        inView: SETTINGS.filter(
+          (e) => e.category === "board" && e.section === "view"
+        ).map(({ id }) => id),
+        in2D: zoom.disabledWhen(view(false, false)),
+        in25D: zoom.disabledWhen(view(true, true)),
+        in3D: zoom.disabledWhen(view(true, false)),
+        interfaceOnTop: Boolean(byId("ui:board3DInterfaceOnTop")),
+        stored: "board3DInterfaceOnTop" in window.app.$store.state.ui.defaults,
       };
     });
-    expect(result.ids).toContain("ui:board3DInterfaceOnTop");
+    expect(result.ids).toEqual([
+      "ui:board3D",
+      "ui:board3DZoom",
+      "ui:orthographic",
+      "ui:perspective",
+    ]);
+    expect(result.inView).toEqual([
+      "ui:animateBoard",
+      "ui:animateScrub",
+      "ui:verticalLayout",
+      "ui:verticalLayoutAuto",
+    ]);
     expect(result.in2D).toBe(true);
+    expect(result.in25D).toBe(true);
     expect(result.in3D).toBe(false);
+    // The pieces are always in front of the interface
+    expect(result.interfaceOnTop).toBe(false);
+    expect(result.stored).toBe(false);
   });
 
   test("children sit with their parent", async ({ page }) => {
@@ -865,7 +888,7 @@ test.describe("board menu", () => {
 
   test("tilt camera rows are disabled in 2D", async ({ page }) => {
     await setUI(page, {
-      boardMenuSections: { ...DEFAULT_SECTIONS, view: true },
+      boardMenuSections: { ...DEFAULT_SECTIONS, scene3d: true },
     });
     await openMenu(page);
     const ortho = page.locator('.q-menu [data-setting="ui:orthographic"]');

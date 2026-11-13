@@ -262,13 +262,16 @@ export const SETTINGS = [
     dependsOn: "ui:verticalLayout",
     sync: "layout",
   }),
+
+  // Board / 3D: every setting of the tilted views. Orthographic and
+  // Perspective apply to 2.5D as well; the rest only to the 3D view.
   ui("board3D", {
     label: "Board View",
     keywords: ["2D", "3D", "2.5D", "tilt", "perspective"],
     control: "select",
     options: BOARD_VIEW_OPTIONS,
     category: "board",
-    section: "view",
+    section: "scene3d",
     hotkey: "board3D",
     get: (rootState) => getBoardView(rootState.ui),
     set: (dispatch, value) =>
@@ -277,10 +280,23 @@ export const SETTINGS = [
       ),
     sync: "board3D",
   }),
+  ui("board3DZoom", {
+    label: "Zoom",
+    control: "slider",
+    min: 0.5,
+    max: 3,
+    step: 0.1,
+    category: "board",
+    section: "scene3d",
+    dependsOn: "ui:board3D",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "board3D",
+  }),
   ui("orthographic", {
     label: "Orthographic",
     category: "board",
-    section: "view",
+    section: "scene3d",
     dependsOn: "ui:board3D",
     disabledWhen: (rootState) => !rootState.ui.board3D,
     sync: "board3D",
@@ -292,32 +308,10 @@ export const SETTINGS = [
     max: 10,
     step: 1,
     category: "board",
-    section: "view",
+    section: "scene3d",
     dependsOn: "ui:board3D",
     disabledWhen: (rootState) =>
       !rootState.ui.board3D || Boolean(rootState.ui.orthographic),
-    sync: "board3D",
-  }),
-
-  // Board / 3D
-  ui("board3DZoom", {
-    label: "Zoom",
-    control: "slider",
-    min: 0.5,
-    max: 3,
-    step: 0.1,
-    category: "board",
-    section: "scene3d",
-    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
-    disabledHint: "settings.requires3D",
-    sync: "board3D",
-  }),
-  ui("board3DInterfaceOnTop", {
-    label: "Interface Over Pieces",
-    category: "board",
-    section: "scene3d",
-    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
-    disabledHint: "settings.requires3D",
     sync: "board3D",
   }),
 

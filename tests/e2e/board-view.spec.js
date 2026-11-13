@@ -85,7 +85,7 @@ test.describe("board view", () => {
 
   test("the Board View row shows its hotkey", async ({ page }) => {
     await page.evaluate(async () => {
-      await window.app.$router.push("/settings/board/view").catch(() => {});
+      await window.app.$router.push("/settings/board/scene3d").catch(() => {});
     });
     const row = page.locator('.settings-dialog [data-setting="ui:board3D"]');
     await expect(row).toBeVisible();
