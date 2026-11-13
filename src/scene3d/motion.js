@@ -5,6 +5,9 @@
 // How long a turn or a flip of the board takes, in seconds
 export const TURN_DURATION = 0.4;
 
+// How long a change of the 3D view eases, in seconds: $transition-duration
+export const VIEW_DURATION = 0.3;
+
 // The board's CSS easing, $transition-easing: cubic-bezier(0.3, 0.3, 0.5, 1)
 const X1 = 0.3;
 const Y1 = 0.3;
@@ -87,5 +90,25 @@ export function flipAt(from, to, t) {
     y: like.y * scale,
     z: from.z + e * (to.z - from.z),
     scale,
+  };
+}
+
+// A view ({ rotation: [x, y], scale, x, y }, as camera.cssTransform takes it)
+// part-way, by `t` in [0, 1] of VIEW_DURATION, from `from` to `to`: each
+// number eased along the board's curve
+export function viewAt(from, to, t) {
+  if (t >= 1) {
+    return to;
+  }
+  const e = ease(t);
+  const mix = (a, b) => a + (b - a) * e;
+  return {
+    rotation: [
+      mix(from.rotation[0], to.rotation[0]),
+      mix(from.rotation[1], to.rotation[1]),
+    ],
+    scale: mix(from.scale, to.scale),
+    x: mix(from.x, to.x),
+    y: mix(from.y, to.y),
   };
 }

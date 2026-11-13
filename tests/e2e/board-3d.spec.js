@@ -691,6 +691,78 @@ test("outside 3D the wheel is as it was", async ({ page }) => {
   ).not.toContain("scale3d");
 });
 
+// How far apart, in px, the DOM board (.board) and the board as the scene's
+// camera draws it are now: the worst of its four edges. Run in the page.
+const misalignment = async () => {
+  const { camera } = await window.app.$scene3d();
+  const s = document.querySelector(".board-space").getBoundingClientRect();
+  const b = document.querySelector(".board").getBoundingClientRect();
+  const pts = [
+    [-3, -3],
+    [3, -3],
+    [-3, 3],
+    [3, 3],
+  ].map(([x, z]) => camera.project(window.__vm.BoardScene.camera, [x, 0, z]));
+  const xs = pts.map((p) => s.left + p[0]),
+    ys = pts.map((p) => s.top + p[1]);
+  return Math.max(
+    Math.abs(Math.min(...xs) - b.left),
+    Math.abs(Math.max(...xs) - b.right),
+    Math.abs(Math.min(...ys) - b.top),
+    Math.abs(Math.max(...ys) - b.bottom)
+  );
+};
+// Samples the misalignment at the start of every frame until stopped: what
+// the DOM board shows then against the camera the scene last drew with.
+// Started before the view changes, so that its frame callback runs before
+// any the change makes.
+const startSampling = (page) =>
+  page.evaluate(async (source) => {
+    const measure = eval(`(${source})`);
+    await measure(); // the module is loaded before the first frame
+    const sampling = { worst: 0, samples: 0, moved: 0, on: true, last: null };
+    window.__sampling = sampling;
+    const frame = async () => {
+      if (!sampling.on) return;
+      const now = await measure();
+      const transform = getComputedStyle(
+        document.querySelector(".board-container")
+      ).transform;
+      sampling.samples++;
+      if (sampling.last !== null && transform !== sampling.last) {
+        sampling.moved++;
+      }
+      sampling.last = transform;
+      sampling.worst = Math.max(sampling.worst, now);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }, misalignment.toString());
+const stopSampling = (page) =>
+  page.evaluate(() => {
+    window.__sampling.on = false;
+    const { worst, samples, moved } = window.__sampling;
+    return { worst, samples, moved };
+  });
+// Waits until the scene has drawn nothing for a second
+const sceneAtRest = async (page) => {
+  let last = -1;
+  let still = 0;
+  await expect
+    .poll(
+      async () => {
+        const { frames } = await page.evaluate(() =>
+          window.__vm.BoardScene.scene.stats()
+        );
+        still = frames === last ? still + 1 : 0;
+        last = frames;
+        return still >= 2;
+      },
+      { timeout: 60000, intervals: [500] }
+    )
+    .toBe(true);
+};
+
 test.describe("with WebGL", () => {
   test.beforeEach(async ({ page }) => {
     test.skip(!(await hasWebGL(page)), "no WebGL");
@@ -823,6 +895,104 @@ test.describe("with WebGL", () => {
     const flat = await board();
     flat.forEach((v, i) => expect(Math.abs(v - scene[i])).toBeLessThan(0.5));
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  test("a tilt dragged past its limit comes to rest with the scene", async ({
+    page,
+  }) => {
+    test.setTimeout(400000);
+    const space = await page.locator(".board-space").boundingBox();
+    // Empty space, left of the board, low down
+    const x = space.x + 40;
+    const y = space.y + space.height * 0.8;
+    expect(
+      await page.evaluate(
+        ([x, y]) =>
+          document.elementFromPoint(x, y).classList.contains("board-space"),
+        [x, y]
+      )
+    ).toBe(true);
+    // Released at once, and after holding still past the limit
+    for (const hold of [false, true, false, true]) {
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+      await sceneAtRest(page);
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      for (let i = 1; i <= 14; i++) {
+        await page.mouse.move(x, y - i * 25);
+      }
+      expect(
+        await page.evaluate(() => window.__vm.Board.boardRotation[1])
+      ).toBeGreaterThan(1);
+      if (hold) {
+        await sceneAtRest(page);
+      }
+      await startSampling(page);
+      await page.mouse.up();
+      await expect
+        .poll(() => page.evaluate(() => window.__vm.Board.boardRotation[1]), {
+          timeout: 30000,
+        })
+        .toBe(1);
+      await sceneAtRest(page);
+      const sampled = await stopSampling(page);
+      const label = hold ? "held, then released" : "released";
+      // On its way back and at rest, the scene is where the DOM is
+      expect(sampled.worst, `${label}, on the way`).toBeLessThan(1.5);
+      expect(
+        await page.evaluate(misalignment),
+        `${label}, at rest`
+      ).toBeLessThan(0.5);
+    }
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  test("the DOM and the scene ease together, on a slow machine too", async ({
+    page,
+  }) => {
+    test.setTimeout(400000);
+    const cdp = await page.context().newCDPSession(page);
+    const space = await page.locator(".board-space").boundingBox();
+    const changes = {
+      tilt: () =>
+        page.evaluate(() => (window.__vm.Board.boardRotation = [0, 1])),
+      // A right click on the empty space
+      reset: () =>
+        page.mouse.click(space.x + 40, space.y + space.height * 0.8, {
+          button: "right",
+        }),
+      zoom: () => setUI(page, "board3DZoom", 2),
+    };
+    const starts = { tilt: [0, 0], reset: [0.6, 1], zoom: [0, 0.65] };
+    try {
+      for (const name of Object.keys(changes)) {
+        await setUI(page, "board3DZoom", 1);
+        await page.evaluate(
+          (rotation) => (window.__vm.Board.boardRotation = rotation),
+          starts[name]
+        );
+        await sceneAtRest(page);
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+        await startSampling(page);
+        await changes[name]();
+        await sceneAtRest(page);
+        const sampled = await stopSampling(page);
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+        // It moved, in at least one frame drawn, and DOM and scene agreed in
+        // every frame, mid-way and at rest
+        expect(sampled.moved, name).toBeGreaterThan(0);
+        expect(sampled.worst, `${name}, on the way`).toBeLessThan(1.5);
+        expect(
+          await page.evaluate(misalignment),
+          `${name}, at rest`
+        ).toBeLessThan(0.5);
+      }
+    } finally {
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      await cdp.detach();
+      await setUI(page, "board3DZoom", 1);
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+    }
   });
 
   test("the scene follows the position", async ({ page }) => {

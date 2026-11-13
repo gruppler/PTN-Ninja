@@ -23,7 +23,9 @@
       :metrics="sceneMetrics"
       :layout="sceneLayout"
       :perspective="scenePerspective"
-      :transform="CSS3DTransform"
+      :view="sceneTarget"
+      :showing="sceneShowing"
+      :ease="sceneEases"
       :container="() => $refs.container"
       :front="() => $refs.sceneFront || null"
       :animate="!disableAnimations"
@@ -64,12 +66,7 @@
         horizontal: !isVertical,
         vertical: isVertical,
       }"
-      :style="{
-        width,
-        transform: CSS3DTransform,
-        'margin-top': topDeadSpace ? topDeadSpace + 'px' : 'auto',
-        'margin-bottom': 'auto',
-      }"
+      :style="containerStyle"
       @click.right.self.prevent="resetBoardRotation"
       @dblclick.self="resetZoom"
       v-shortkey="disableHotkeys ? null : hotkeys"
@@ -654,9 +651,10 @@ export default {
       }
       return this.scene3d.dimensions.LIP * this.sceneLayout.unit + "px";
     },
-    // The scale and offset that fit the scene's board into the space
+    // The scale and offset that fit the scene's board into the space, from
+    // when the scene has been measured, for its first frame
     sceneFit() {
-      if (!this.sceneShowing) {
+      if (!this.sceneLayout) {
         return null;
       }
       return this.scene3d.camera.fit({
@@ -668,7 +666,7 @@ export default {
     },
     // The fit, zoomed about the board's centre
     sceneView() {
-      if (!this.sceneShowing) {
+      if (!this.sceneLayout) {
         return null;
       }
       return this.scene3d.camera.zoomed({
@@ -680,13 +678,42 @@ export default {
         perspective: this.scenePerspective,
       });
     },
-    CSS3DTransform() {
-      if (this.sceneShowing) {
-        return this.scene3d.camera.cssTransform({
-          rotation: this.boardRotation,
-          ...this.sceneView,
-        });
+    // The view the scene is to show, which BoardScene moves the container
+    // and the camera to together
+    sceneTarget() {
+      if (!this.sceneView) {
+        return null;
       }
+      return {
+        rotation: [this.boardRotation[0], this.boardRotation[1]],
+        ...this.sceneView,
+      };
+    },
+    // Whether the view eases to a change, where the 2.5D board's transform
+    // would have its transition
+    sceneEases() {
+      return (
+        !this.disableAnimations &&
+        !this.scrubbing &&
+        !this.rotating &&
+        !this.zooming
+      );
+    },
+    // While the scene shows, BoardScene sets the container's transform, and
+    // the transform has no key here, so that no update clears it
+    containerStyle() {
+      const style = {
+        width: this.width,
+        "margin-top": this.topDeadSpace ? this.topDeadSpace + "px" : "auto",
+        "margin-bottom": "auto",
+      };
+      if (!this.sceneShowing) {
+        style.transform = this.CSS3DTransform;
+      }
+      return style;
+    },
+    // The 2.5D board's transform (the scene's is set by BoardScene)
+    CSS3DTransform() {
       const x = this.boardRotation[0];
       const y = this.boardRotation[1];
       const magnitude = Math.sqrt(x * x + y * y);
@@ -1428,9 +1455,10 @@ $radius: 0.35em;
   // (.board-scene-front) stay under the page's controls, even orthographic,
   // where the space has no perspective to make one
   isolation: isolate;
-  // Its width must not ease, or the scene's frame lags the header
+  // Nothing of it eases by CSS: its width would lag the scene's frame, and
+  // BoardScene eases its transform with the camera, a frame at a time
   .board-container {
-    transition-property: transform;
+    transition: none;
   }
   .board,
   .unplayed-bg {

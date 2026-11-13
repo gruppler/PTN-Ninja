@@ -4,10 +4,11 @@
 
 <script>
 // The 3D board's canvas. It reads the store, hands what it reads to the
-// scene's setters, and keeps the scene's camera on the transform the DOM board
-// over it is given. It imports the scene's modules directly: the chunk's index
-// imports this component.
-import { cameraFor } from "../../scene3d/camera";
+// scene's setters, and moves the view: in each frame the scene draws while the
+// view changes, it sets the DOM board's transform and the scene's camera from
+// the same values, so that the two are never seen apart. It imports the
+// scene's modules directly: the chunk's index imports this component.
+import { cameraFor, cssMatrix, cssTransform } from "../../scene3d/camera";
 import {
   axisLabels,
   boardTurn,
@@ -16,6 +17,7 @@ import {
   squares as squareTransforms,
 } from "../../scene3d/layout";
 import { stackCounts } from "../../scene3d/marks";
+import { VIEW_DURATION, viewAt } from "../../scene3d/motion";
 import { createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 
@@ -24,8 +26,15 @@ import { sceneTheme } from "../../scene3d/theme";
 // loading, and the scene draws them again when it has.
 const PARTS = ["size", "layout", "theme", "squares", "pieces"];
 
-// The camera stops following the DOM after this many frames without change
-const STILL_FRAMES = 2;
+const sameView = (a, b) =>
+  a === b ||
+  (Boolean(a) &&
+    Boolean(b) &&
+    a.rotation[0] === b.rotation[0] &&
+    a.rotation[1] === b.rotation[1] &&
+    a.scale === b.scale &&
+    a.x === b.x &&
+    a.y === b.y);
 
 export default {
   name: "BoardScene",
@@ -34,7 +43,14 @@ export default {
     metrics: Object,
     layout: Object,
     perspective: Number,
-    transform: String,
+    // The view to show, { rotation, scale, x, y } as camera.cssTransform
+    // takes it, or null
+    view: Object,
+    // Whether the DOM board's transform is this component's to set: while the
+    // scene shows
+    showing: Boolean,
+    // Whether a change of view eases, as the 2.5D board's transition would
+    ease: Boolean,
     container: Function,
     // The canvas above the DOM for the pieces to be drawn on, or null
     front: Function,
@@ -195,72 +211,74 @@ export default {
         return;
       }
       this.started = true;
-      this.lastMatrix = null;
-      this.updateCamera(true);
+      // The first frame shows the view as it is, eased from nothing
+      this.easing = null;
+      this.shown = this.view;
+      this.showView(this.shown);
       this.scene.render();
       this.$emit("ready");
     },
-    // The camera for the container's transform as the browser has it now
-    // (mid-transition, if it is easing). Returns whether it changed.
-    updateCamera(force) {
+    // Sets the camera for `view`, and, while the scene shows, the DOM board's
+    // transform: both from the same values, so that whatever frame shows one
+    // shows the other
+    showView(view) {
       const container = this.container();
-      if (!container || !this.metrics || !this.layout) {
-        return false;
+      if (!view || !this.metrics || !this.layout) {
+        return;
       }
-      const matrix = Array.from(
-        new DOMMatrix(getComputedStyle(container).transform).toFloat64Array()
-      );
-      if (
-        !force &&
-        this.lastMatrix &&
-        matrix.every((value, i) => value === this.lastMatrix[i])
-      ) {
-        return false;
+      if (this.showing && container) {
+        container.style.transform = cssTransform(view);
       }
-      this.lastMatrix = matrix;
       this.camera = cameraFor({
-        matrix,
+        matrix: cssMatrix(view),
         metrics: this.metrics,
         layout: this.layout,
         perspective: this.perspective,
       });
       this.scene.setCamera(this.camera);
-      return true;
     },
-    // Follows the container's transform, a frame at a time, until it has
-    // been still for STILL_FRAMES frames
-    follow() {
+    // The scene's frame loop runs this at the start of each frame until the
+    // view is where it is going: it moves the view to where it is at `now`
+    stepView(now) {
+      const easing = this.easing;
+      if (easing) {
+        if (easing.start === null) {
+          easing.start = now;
+        }
+        const t = (now - easing.start) / VIEW_DURATION;
+        this.shown = viewAt(easing.from, this.view, t);
+        if (t >= 1) {
+          this.easing = null;
+        }
+      } else {
+        this.shown = this.view;
+      }
+      this.showView(this.shown);
+      return !this.easing;
+    },
+    // Moves the view toward `view`: eased from where it is shown if `ease`,
+    // else at once, in the scene's next frame
+    moveView(ease) {
       if (!this.scene || !this.wanted || !this.started || this.lost) {
         return;
       }
-      this.force = true;
-      this.still = 0;
-      if (this.frame === null) {
-        this.frame = requestAnimationFrame(this.followFrame);
-      }
+      this.easing =
+        ease && this.shown && this.view
+          ? { from: this.shown, start: null }
+          : null;
+      this.scene.drive(this.stepView);
     },
-    followFrame() {
-      this.frame = null;
-      if (!this.wanted || !this.started || this.lost) {
+    // Shows the view again in the scene's next frame, easing on if it is
+    redrawView() {
+      if (!this.scene || !this.wanted || !this.started || this.lost) {
         return;
       }
-      const force = this.force;
-      this.force = false;
-      if (this.updateCamera(force)) {
-        // Drawn now, so that the canvas and the DOM show the same frame
-        this.scene.render();
-        this.still = 0;
-      } else {
-        this.still++;
-      }
-      if (this.still < STILL_FRAMES) {
-        this.frame = requestAnimationFrame(this.followFrame);
-      }
+      this.scene.drive(this.stepView);
     },
-    stopFollowing() {
-      if (this.frame !== null) {
-        cancelAnimationFrame(this.frame);
-        this.frame = null;
+    stopView() {
+      this.easing = null;
+      if (this.scene) {
+        this.scene.drive(null);
       }
     },
     onSettled() {
@@ -279,7 +297,7 @@ export default {
     onContextLost() {
       this.lost = true;
       this.forgetTurn();
-      this.stopFollowing();
+      this.stopView();
       this.$emit("lost");
     },
     onContextRestored() {
@@ -295,7 +313,7 @@ export default {
       this.scene.setPaused(!wanted);
       if (!wanted) {
         this.forgetTurn();
-        this.stopFollowing();
+        this.stopView();
         // Back in 3D, every part is given again before the first frame and
         // `ready`
         this.started = false;
@@ -304,16 +322,18 @@ export default {
         this.giveAll();
       }
     },
+    // The camera for the view shown depends on these too: shown again in the
+    // next frame, still easing if it was
     metrics(metrics) {
       if (!this.wanted) return;
       this.giveSize(metrics);
-      this.follow();
+      this.redrawView();
     },
     layout(layout) {
       if (!this.wanted) return;
       this.giveLayout(layout);
       this.giveCounts(this.counts);
-      this.follow();
+      this.redrawView();
     },
     colors(colors) {
       this.giveTheme(colors);
@@ -335,13 +355,19 @@ export default {
     pieces: "givePieces",
     // After pieces, so that labels for a turn wait for its end
     labels: "giveLabels",
-    transform() {
-      if (!this.wanted) return;
-      this.follow();
+    view(view, previous) {
+      if (!this.wanted || sameView(view, previous)) return;
+      this.moveView(this.ease);
     },
     perspective() {
       if (!this.wanted) return;
-      this.follow();
+      this.redrawView();
+    },
+    // The DOM board's transform is set here from now on, at once, to the
+    // view the scene has drawn
+    showing(showing) {
+      if (!showing || !this.started || this.lost) return;
+      this.showView(this.shown);
     },
   },
   mounted() {
@@ -350,10 +376,10 @@ export default {
     this.parts = {};
     this.started = false;
     this.lost = false;
-    this.frame = null;
-    this.force = false;
-    this.still = 0;
-    this.lastMatrix = null;
+    // The view as shown, and the easing toward `view`: { from, start }, or
+    // null
+    this.shown = null;
+    this.easing = null;
     // The turn waiting to be given with the squares and with the pieces, and
     // whether one is being drawn
     this.squaresTurn = null;
@@ -373,7 +399,7 @@ export default {
     this.giveAll();
   },
   beforeDestroy() {
-    this.stopFollowing();
+    this.stopView();
     if (this.scene) {
       // The canvas is going away, and its context with it
       this.scene.dispose({ releaseContext: true });

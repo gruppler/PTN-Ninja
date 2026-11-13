@@ -5,6 +5,10 @@
 // redrawn only when a piece, the layout or the theme changes, and every frame
 // while pieces move.
 //
+// The view can be driven too (`drive`): a step its owner gives, run at the
+// start of every frame the loop draws, which sets the camera (and whatever
+// else must move with it) for that frame, until it says it is done.
+//
 // With a front canvas (`setFront`), each frame is drawn twice: first only the
 // pieces and what lies on them, on a transparent clear, copied to the front
 // canvas, which lies above the DOM over the board; then the whole scene.
@@ -195,6 +199,10 @@ export function createScene(
   let animations = [];
   // A turn cut short by a new one: it is drawn at its end at once
   let cutTurn = null;
+  // The view's step, step(now) → finished, or null; and whether it is
+  // running, when the camera it sets asks for no frame of its own
+  let driver = null;
+  let stepping = false;
   // The animations' clock, in seconds, running timeScale times as fast
   let timeScale = 1;
   let clockBase = 0;
@@ -265,8 +273,18 @@ export function createScene(
       return;
     }
     let settled = false;
+    const now = clock();
+    if (driver) {
+      stepping = true;
+      try {
+        if (driver(now)) {
+          driver = null;
+        }
+      } finally {
+        stepping = false;
+      }
+    }
     if (animations.length) {
-      const now = clock();
       animations = animations.filter((animation) => !animation.step(now));
       settled = !animations.length;
     }
@@ -304,16 +322,19 @@ export function createScene(
     }
   };
 
+  // Whether the frame loop runs: while something animates or the view moves
+  const busy = () => (animations.length > 0 || driver !== null) && !lost;
+
   // Asks for a frame. While something animates, this is the frame loop:
   // each frame asks for the next until the last animation has ended.
   const invalidate = () => {
-    if (paused || disposed || pending !== null) {
+    if (paused || disposed || stepping || pending !== null) {
       return;
     }
     pending = requestAnimationFrame(() => {
       pending = null;
       draw();
-      if (animations.length && !lost) {
+      if (busy()) {
         invalidate();
       }
     });
@@ -323,7 +344,7 @@ export function createScene(
   const drawNow = () => {
     cancel();
     draw();
-    if (animations.length && !lost) {
+    if (busy()) {
       invalidate();
     }
   };
@@ -331,7 +352,7 @@ export function createScene(
   // Draws a frame now, or, while the frame loop runs, leaves it to the loop's
   // next frame, so that no frame is drawn twice
   const render = () => {
-    if (animations.length) {
+    if (busy()) {
       invalidate();
     } else {
       drawNow();
@@ -869,6 +890,20 @@ export function createScene(
       invalidate();
     },
 
+    // Has `step(now)`, with now the animations' clock in seconds, run at the
+    // start of every frame drawn, before anything moves or is drawn, until it
+    // returns true; the frame loop runs meanwhile. The step sets the camera
+    // for the frame it starts. A new step replaces the last; null stops it.
+    drive(step) {
+      if (disposed) {
+        return;
+      }
+      driver = step || null;
+      if (driver) {
+        invalidate();
+      }
+    },
+
     setPaused(value) {
       if (disposed) {
         return;
@@ -876,6 +911,7 @@ export function createScene(
       paused = Boolean(value);
       if (paused) {
         cancel();
+        driver = null;
         clearFront();
         // Its owner knows it has left: no piece waits mid-way to be seen
         finishTurns();
@@ -946,6 +982,8 @@ export function createScene(
         ...counts,
         moving,
         animating: animations.length > 0,
+        // Whether the view is being driven
+        driving: driver !== null,
         labels: labels.count(),
         labelBuilds: labels.builds(),
         insets: insets ? insets.count : 0,
@@ -984,6 +1022,7 @@ export function createScene(
       cancel();
       clearFront();
       animations = [];
+      driver = null;
       front = null;
       frontContext = null;
       disposed = true;
