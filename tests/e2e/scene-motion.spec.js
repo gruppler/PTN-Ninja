@@ -41,6 +41,57 @@ test("ease is the board's CSS easing", async ({ page }) => {
   result.errors.forEach((error) => expect(error).toBeLessThan(0.002));
 });
 
+test("the view eases on the board's transform transition", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    // cubic-bezier(.25, .8, .5, 1), $generic-hover-transition: y at the s
+    // where x(s) = t
+    const bezier = (a, b, s) =>
+      3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s;
+    const reference = (t) => {
+      let lo = 0;
+      let hi = 1;
+      for (let i = 0; i < 60; i++) {
+        const mid = (lo + hi) / 2;
+        if (bezier(0.25, 0.5, mid) < t) lo = mid;
+        else hi = mid;
+      }
+      return bezier(0.8, 1, (lo + hi) / 2);
+    };
+    const samples = [];
+    for (let i = 0; i <= 100; i++) {
+      samples.push(motion.easeView(i / 100));
+    }
+    const from = { rotation: [0, 0], scale: 1, x: 0, y: 0 };
+    const to = { rotation: [0.6, 1], scale: 3, x: 40, y: -20 };
+    const half = motion.viewAt(from, to, 0.5);
+    const e = reference(0.5);
+    return {
+      at0: motion.easeView(0),
+      at1: motion.easeView(1),
+      monotonic: samples.every((v, i) => i === 0 || v >= samples[i - 1]),
+      errors: [0.25, 0.5, 0.75].map((t) =>
+        Math.abs(motion.easeView(t) - reference(t))
+      ),
+      // How far each number has gone of its way, against the curve
+      half: [
+        half.rotation[0] / 0.6,
+        half.rotation[1],
+        (half.scale - 1) / 2,
+        half.x / 40,
+        half.y / -20,
+      ].map((fraction) => Math.abs(fraction - e)),
+      end: motion.viewAt(from, to, 1) === to,
+    };
+  });
+  expect(result.at0).toBe(0);
+  expect(result.at1).toBe(1);
+  expect(result.monotonic).toBe(true);
+  result.errors.forEach((error) => expect(error).toBeLessThan(0.002));
+  result.half.forEach((error) => expect(error).toBeLessThan(0.002));
+  expect(result.end).toBe(true);
+});
+
 // A full 6×6 board, one flat per square, run in the page: the placements
 // `from` and the ones `to` that `map` gives each [x, z]
 const BOARD = () => {

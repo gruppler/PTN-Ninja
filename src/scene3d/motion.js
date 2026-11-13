@@ -5,53 +5,60 @@
 // How long a turn or a flip of the board takes, in seconds
 export const TURN_DURATION = 0.4;
 
-// How long a change of the 3D view eases, in seconds: $transition-duration
+// How long a change of the 3D view eases, in seconds: the duration of
+// $generic-hover-transition, the 2.5D board's transform transition
 export const VIEW_DURATION = 0.3;
 
-// The board's CSS easing, $transition-easing: cubic-bezier(0.3, 0.3, 0.5, 1)
-const X1 = 0.3;
-const Y1 = 0.3;
-const X2 = 0.5;
-const Y2 = 1;
-const bezier = (a, b, s) =>
-  3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s;
-const slope = (a, b, s) =>
-  3 * (1 - s) * (1 - s) * a + 6 * (1 - s) * s * (b - a) + 3 * s * s * (1 - b);
+// The CSS timing function cubic-bezier(x1, y1, x2, y2), as a function of t
+const cubicBezier = (x1, y1, x2, y2) => {
+  const bezier = (a, b, s) =>
+    3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s;
+  const slope = (a, b, s) =>
+    3 * (1 - s) * (1 - s) * a + 6 * (1 - s) * s * (b - a) + 3 * s * s * (1 - b);
+  return (t) => {
+    if (t <= 0) {
+      return 0;
+    }
+    if (t >= 1) {
+      return 1;
+    }
+    // The curve's parameter s where its x is t: Newton's method, falling
+    // back to bisection where the slope is too flat
+    let s = t;
+    for (let i = 0; i < 8; i++) {
+      const error = bezier(x1, x2, s) - t;
+      if (Math.abs(error) < 1e-7) {
+        return bezier(y1, y2, s);
+      }
+      const d = slope(x1, x2, s);
+      if (Math.abs(d) < 1e-6) {
+        break;
+      }
+      s -= error / d;
+    }
+    let lo = 0;
+    let hi = 1;
+    s = t;
+    for (let i = 0; i < 40; i++) {
+      if (bezier(x1, x2, s) < t) {
+        lo = s;
+      } else {
+        hi = s;
+      }
+      s = (lo + hi) / 2;
+    }
+    return bezier(y1, y2, s);
+  };
+};
 
-export function ease(t) {
-  if (t <= 0) {
-    return 0;
-  }
-  if (t >= 1) {
-    return 1;
-  }
-  // The curve's parameter s where its x is t: Newton's method, falling back
-  // to bisection where the slope is too flat
-  let s = t;
-  for (let i = 0; i < 8; i++) {
-    const error = bezier(X1, X2, s) - t;
-    if (Math.abs(error) < 1e-7) {
-      return bezier(Y1, Y2, s);
-    }
-    const d = slope(X1, X2, s);
-    if (Math.abs(d) < 1e-6) {
-      break;
-    }
-    s -= error / d;
-  }
-  let lo = 0;
-  let hi = 1;
-  s = t;
-  for (let i = 0; i < 40; i++) {
-    if (bezier(X1, X2, s) < t) {
-      lo = s;
-    } else {
-      hi = s;
-    }
-    s = (lo + hi) / 2;
-  }
-  return bezier(Y1, Y2, s);
-}
+// The board's CSS easing, $transition-easing: cubic-bezier(0.3, 0.3, 0.5, 1).
+// Turns and flips take it.
+export const ease = cubicBezier(0.3, 0.3, 0.5, 1);
+
+// The easing of the 2.5D board's transform transition,
+// $generic-hover-transition: cubic-bezier(.25, .8, .5, 1). The 3D view takes
+// it.
+export const easeView = cubicBezier(0.25, 0.8, 0.5, 1);
 
 // A board piece part-way through a turn by `angle` about the board's centre:
 // its [x, z] turned by α = angle · ease(t), and drawn in by 1 / (|cos α| +
@@ -95,12 +102,12 @@ export function flipAt(from, to, t) {
 
 // A view ({ rotation: [x, y], scale, x, y }, as camera.cssTransform takes it)
 // part-way, by `t` in [0, 1] of VIEW_DURATION, from `from` to `to`: each
-// number eased along the board's curve
+// number eased along easeView
 export function viewAt(from, to, t) {
   if (t >= 1) {
     return to;
   }
-  const e = ease(t);
+  const e = easeView(t);
   const mix = (a, b) => a + (b - a) * e;
   return {
     rotation: [

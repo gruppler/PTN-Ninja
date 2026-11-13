@@ -1209,8 +1209,10 @@ export default {
         }, 300);
       }
     },
+    // Not while the scene shows: its transform has no transition to end, and
+    // zoomFit leaves it to the scene
     zoomFitAfterTransition() {
-      if (this.board3D) {
+      if (this.board3D && !this.sceneShowing) {
         if (this.$store.state.ui.animateBoard) {
           if (this.zoomFitTimer) {
             clearTimeout(this.zoomFitTimer);

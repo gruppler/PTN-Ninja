@@ -940,6 +940,9 @@ export function createScene(
     invalidate,
     render,
 
+    // The animations' clock now, in seconds, as `drive`'s step is given it
+    now: clock,
+
     // Time runs k times as fast for the animations, for looks and tests
     setTimeScale(k) {
       clockBase = clock();

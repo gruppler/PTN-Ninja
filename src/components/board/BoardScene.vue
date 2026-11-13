@@ -242,9 +242,6 @@ export default {
     stepView(now) {
       const easing = this.easing;
       if (easing) {
-        if (easing.start === null) {
-          easing.start = now;
-        }
         const t = (now - easing.start) / VIEW_DURATION;
         this.shown = viewAt(easing.from, this.view, t);
         if (t >= 1) {
@@ -257,14 +254,15 @@ export default {
       return !this.easing;
     },
     // Moves the view toward `view`: eased from where it is shown if `ease`,
-    // else at once, in the scene's next frame
+    // from now, as a CSS transition starts when it is asked for; else at
+    // once, in the scene's next frame
     moveView(ease) {
       if (!this.scene || !this.wanted || !this.started || this.lost) {
         return;
       }
       this.easing =
         ease && this.shown && this.view
-          ? { from: this.shown, start: null }
+          ? { from: this.shown, start: this.scene.now() }
           : null;
       this.scene.drive(this.stepView);
     },
@@ -376,8 +374,8 @@ export default {
     this.parts = {};
     this.started = false;
     this.lost = false;
-    // The view as shown, and the easing toward `view`: { from, start }, or
-    // null
+    // The view as shown, and the easing toward `view`: { from, start }, with
+    // start on the scene's clock, or null
     this.shown = null;
     this.easing = null;
     // The turn waiting to be given with the squares and with the pieces, and

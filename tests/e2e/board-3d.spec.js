@@ -720,7 +720,15 @@ const startSampling = (page) =>
   page.evaluate(async (source) => {
     const measure = eval(`(${source})`);
     await measure(); // the module is loaded before the first frame
-    const sampling = { worst: 0, samples: 0, moved: 0, on: true, last: null };
+    const sampling = {
+      worst: 0,
+      samples: 0,
+      moved: 0,
+      on: true,
+      last: null,
+      first: null,
+      seen: new Set(),
+    };
     window.__sampling = sampling;
     const frame = async () => {
       if (!sampling.on) return;
@@ -733,6 +741,8 @@ const startSampling = (page) =>
         sampling.moved++;
       }
       sampling.last = transform;
+      if (sampling.first === null) sampling.first = transform;
+      sampling.seen.add(transform);
       sampling.worst = Math.max(sampling.worst, now);
       requestAnimationFrame(frame);
     };
@@ -740,10 +750,77 @@ const startSampling = (page) =>
   }, misalignment.toString());
 const stopSampling = (page) =>
   page.evaluate(() => {
-    window.__sampling.on = false;
-    const { worst, samples, moved } = window.__sampling;
-    return { worst, samples, moved };
+    const sampling = window.__sampling;
+    sampling.on = false;
+    const { worst, samples, moved, first, seen } = sampling;
+    const end = getComputedStyle(
+      document.querySelector(".board-container")
+    ).transform;
+    // The views sampled on the way: neither where it began nor where it ended
+    const midway = [...seen].filter((t) => t !== first && t !== end).length;
+    return { worst, samples, moved, midway };
   });
+// Whether, at rest, the container's transform and the scene's camera are
+// exactly the settled view's
+const settled = (page) =>
+  page.evaluate(async () => {
+    const { camera } = await window.app.$scene3d();
+    const { Board, BoardScene } = window.__vm;
+    const view = Board.sceneTarget;
+    const expected = camera.cameraFor({
+      matrix: camera.cssMatrix(view),
+      metrics: Board.sceneMetrics,
+      layout: Board.sceneLayout,
+      perspective: Board.scenePerspective,
+    });
+    // As the browser writes it back
+    const probe = document.createElement("div");
+    probe.style.transform = camera.cssTransform(view);
+    return {
+      transform:
+        document.querySelector(".board-container").style.transform ===
+        probe.style.transform,
+      camera: JSON.stringify(BoardScene.camera) === JSON.stringify(expected),
+    };
+  });
+// A point of the empty space beside the board, low down and left of it,
+// where nothing (a move shown at the corner, a toggle) lies over the space
+const emptySpace = async (page) => {
+  const find = () =>
+    page.evaluate(() => {
+      const space = document
+        .querySelector(".board-space")
+        .getBoundingClientRect();
+      for (const fy of [0.8, 0.7, 0.6, 0.5]) {
+        for (const dx of [40, 80, 120]) {
+          const x = space.left + dx;
+          const y = space.top + space.height * fy;
+          const at = document.elementFromPoint(x, y);
+          if (at && at.classList.contains("board-space")) {
+            return [x, y];
+          }
+        }
+      }
+      return null;
+    });
+  // Until whatever lies over it for a moment (a tooltip, a drag's end) goes
+  await expect.poll(find, { timeout: 30000 }).not.toBe(null);
+  return find();
+};
+// The view's easing slowed k times (1 restores it)
+const slowView = (page, k) =>
+  page.evaluate((k) => window.__vm.BoardScene.scene.setTimeScale(k), k);
+// Holds the view's easing nearly still until five frames have been sampled
+// on the way, however long each takes to draw, then lets it go on
+const SLOW = 0.001;
+const sampleOnTheWay = async (page) => {
+  await expect
+    .poll(() => page.evaluate(() => window.__sampling.seen.size - 1), {
+      timeout: 120000,
+    })
+    .toBeGreaterThanOrEqual(5);
+  await slowView(page, 1);
+};
 // Waits until the scene has drawn nothing for a second
 const sceneAtRest = async (page) => {
   let last = -1;
@@ -901,25 +978,15 @@ test.describe("with WebGL", () => {
     page,
   }) => {
     test.setTimeout(400000);
-    const space = await page.locator(".board-space").boundingBox();
-    // Empty space, left of the board, low down
-    const x = space.x + 40;
-    const y = space.y + space.height * 0.8;
-    expect(
-      await page.evaluate(
-        ([x, y]) =>
-          document.elementFromPoint(x, y).classList.contains("board-space"),
-        [x, y]
-      )
-    ).toBe(true);
+    const [x, y] = await emptySpace(page);
     // Released at once, and after holding still past the limit
-    for (const hold of [false, true, false, true]) {
+    for (const hold of [false, true]) {
       await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
       await sceneAtRest(page);
       await page.mouse.move(x, y);
       await page.mouse.down();
-      for (let i = 1; i <= 14; i++) {
-        await page.mouse.move(x, y - i * 25);
+      for (let i = 1; i <= 7; i++) {
+        await page.mouse.move(x, y - i * 50);
       }
       expect(
         await page.evaluate(() => window.__vm.Board.boardRotation[1])
@@ -927,6 +994,7 @@ test.describe("with WebGL", () => {
       if (hold) {
         await sceneAtRest(page);
       }
+      await slowView(page, SLOW);
       await startSampling(page);
       await page.mouse.up();
       await expect
@@ -934,11 +1002,20 @@ test.describe("with WebGL", () => {
           timeout: 30000,
         })
         .toBe(1);
+      await sampleOnTheWay(page);
       await sceneAtRest(page);
       const sampled = await stopSampling(page);
       const label = hold ? "held, then released" : "released";
       // On its way back and at rest, the scene is where the DOM is
+      expect(
+        sampled.midway,
+        `${label}, frames on the way`
+      ).toBeGreaterThanOrEqual(5);
       expect(sampled.worst, `${label}, on the way`).toBeLessThan(1.5);
+      expect(await settled(page), `${label}, settled`).toEqual({
+        transform: true,
+        camera: true,
+      });
       expect(
         await page.evaluate(misalignment),
         `${label}, at rest`
@@ -952,15 +1029,12 @@ test.describe("with WebGL", () => {
   }) => {
     test.setTimeout(400000);
     const cdp = await page.context().newCDPSession(page);
-    const space = await page.locator(".board-space").boundingBox();
+    const [x, y] = await emptySpace(page);
     const changes = {
       tilt: () =>
         page.evaluate(() => (window.__vm.Board.boardRotation = [0, 1])),
       // A right click on the empty space
-      reset: () =>
-        page.mouse.click(space.x + 40, space.y + space.height * 0.8, {
-          button: "right",
-        }),
+      reset: () => page.mouse.click(x, y, { button: "right" }),
       zoom: () => setUI(page, "board3DZoom", 2),
     };
     const starts = { tilt: [0, 0], reset: [0.6, 1], zoom: [0, 0.65] };
@@ -973,21 +1047,31 @@ test.describe("with WebGL", () => {
         );
         await sceneAtRest(page);
         await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+        await slowView(page, SLOW);
         await startSampling(page);
         await changes[name]();
+        await sampleOnTheWay(page);
         await sceneAtRest(page);
         const sampled = await stopSampling(page);
         await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-        // It moved, in at least one frame drawn, and DOM and scene agreed in
-        // every frame, mid-way and at rest
-        expect(sampled.moved, name).toBeGreaterThan(0);
+        // Frames drawn on the way, and DOM and scene agreed in every one, and
+        // at rest
+        expect(
+          sampled.midway,
+          `${name}, frames on the way`
+        ).toBeGreaterThanOrEqual(5);
         expect(sampled.worst, `${name}, on the way`).toBeLessThan(1.5);
+        expect(await settled(page), `${name}, settled`).toEqual({
+          transform: true,
+          camera: true,
+        });
         expect(
           await page.evaluate(misalignment),
           `${name}, at rest`
         ).toBeLessThan(0.5);
       }
     } finally {
+      await slowView(page, 1);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       await cdp.detach();
       await setUI(page, "board3DZoom", 1);
