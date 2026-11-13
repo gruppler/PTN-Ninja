@@ -23,6 +23,7 @@ import {
   BoxGeometry,
   Color,
   Group,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -69,6 +70,7 @@ import {
   pieceMaterial,
   setPieceBorders,
   setPieceColors,
+  STACK_KINDS,
   surfaceMaterial,
 } from "./materials";
 import {
@@ -89,6 +91,8 @@ const TABLE_FADE = [40, TABLE_SIZE / 2 - 10];
 const KINDS = ["flat", "wall", "cap"];
 // The faded pieces' meshes' keys end in this
 const FADED = "faded";
+// How near a piece's base must be to another's top, in squares, to lie on it
+const STACK_TOLERANCE = 0.01;
 const PLACEHOLDER = "#808080";
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -757,6 +761,27 @@ export function createScene(
       const key = piece.color + piece.kind + (placed[i].faded ? FADED : "");
       (groups[key] = groups[key] || []).push(piece);
     });
+    // What lies on each solid piece as drawn: the solid piece whose base is
+    // its top, in the same place
+    const columns = {};
+    drawn.forEach((piece, i) => {
+      if (!placed[i].faded) {
+        const where = `${piece.x.toFixed(3)},${piece.z.toFixed(3)}`;
+        (columns[where] = columns[where] || []).push(piece);
+      }
+    });
+    const above = new Map();
+    Object.values(columns).forEach((column) =>
+      column.forEach((lower) => {
+        const top = lower.y + PIECE_HEIGHT[lower.kind] * (lower.scale || 1);
+        const upper = column.find(
+          (piece) => Math.abs(piece.y - top) < STACK_TOLERANCE
+        );
+        if (upper) {
+          above.set(lower.id, upper);
+        }
+      })
+    );
     Object.keys(meshes).forEach((key) => {
       const mesh = meshes[key];
       const list = (groups[key] || []).slice(0, mesh.userData.capacity);
@@ -764,6 +789,18 @@ export function createScene(
       mesh.count = list.length;
       mesh.visible = list.length > 0;
       mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) {
+        list.forEach((piece, i) => {
+          const upper = above.get(piece.id);
+          mesh.instanceColor.setXYZ(
+            i,
+            upper ? STACK_KINDS[upper.kind] : 0,
+            upper ? upper.yaw || 0 : 0,
+            0
+          );
+        });
+        mesh.instanceColor.needsUpdate = true;
+      }
     });
     const shades = contactShades(
       drawn.filter((piece, i) => piece === placed[i])
@@ -1219,6 +1256,13 @@ export function createScene(
             capacity
           );
           mesh.userData.capacity = capacity;
+          if (!faded) {
+            // What lies on each piece, for its stack contact (materials.js)
+            mesh.instanceColor = new InstancedBufferAttribute(
+              new Float32Array(capacity * 3),
+              3
+            );
+          }
           mesh.castShadow = !faded;
           mesh.receiveShadow = true;
           mesh.frustumCulled = false;

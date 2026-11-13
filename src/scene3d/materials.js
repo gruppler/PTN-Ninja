@@ -23,6 +23,18 @@ const PIECE_SPECULAR = 0.2;
 // their colors.
 const SURFACE_SPECULAR = 0.1;
 
+// The stack contact: where a piece rests on another, the lower piece darkens
+// in the groove between them, its top face and upper rounded edge under the
+// footprint of the piece above, the deeper the darker. The lamps' shadow maps
+// can't resolve a gap that thin. How much of the color is taken away at the
+// top, and how far down (in squares) it fades to nothing. Settled by eye on
+// two 6-high stacks seen from low down.
+export const STACK_CONTACT_STRENGTH = 0.6;
+export const STACK_CONTACT_REACH = 0.09;
+
+// What can lie on a piece, as the stack contact knows it (STACK_FRAGMENT)
+export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
+
 // The rim (the theme's piece border) is drawn as the 2D board draws its
 // border, as seen along the axis of the piece that points up in the room
 // (a flat's top, a wall's edge, a capstone's top): a band `uRimWidth` wide
@@ -58,17 +70,23 @@ const RIM_HEAD = /* glsl */ `
 const RIM_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vRimPos = position;
+  mat4 rimModel = modelMatrix;
+  #ifdef USE_INSTANCING
+    rimModel = rimModel * instanceMatrix;
+  #endif
   #ifndef RIM_CYLINDER
     // The room's up in the piece's own coordinates
-    mat3 rimFrame = mat3(modelMatrix);
-    #ifdef USE_INSTANCING
-      rimFrame = rimFrame * mat3(instanceMatrix);
-    #endif
-    vRimUp = vec3(0.0, 1.0, 0.0) * rimFrame;
+    vRimUp = vec3(0.0, 1.0, 0.0) * mat3(rimModel);
   #endif
+  // Where this is from the middle of the piece's top, in the room: a box's
+  // half thickness or a cylinder's height above its origin
+  vStackRel = (rimModel * vec4(position, 1.0)).xyz
+    - (rimModel * vec4(0.0, uRimSize.y, 0.0, 1.0)).xyz;
 `;
+// The pieces have no vertex colors: the instance color, when the mesh has
+// one, is what lies on each piece (STACK_FRAGMENT), not a color, so
+// <color_fragment> is left out
 const RIM_FRAGMENT = /* glsl */ `
-  #include <color_fragment>
   float rimBand;
   #ifdef RIM_CYLINDER
     // uRimSize: radius, height, the top's rounding
@@ -116,6 +134,45 @@ const RIM_FRAGMENT = /* glsl */ `
   diffuseColor.rgb = mix(diffuseColor.rgb, rimColor, rimAmount);
 `;
 
+// The stack contact. The instance color holds what lies on the piece: its
+// kind (0 for nothing, else STACK_KINDS) and its yaw in the room. Within the
+// footprint of that piece, widened by the depth below it (so that from
+// straight above, where only what lies outside the footprint shows, nothing
+// is darker), the color is darkened by uStackStrength at the top, fading to
+// nothing uStackReach below it.
+const glslShape = (width, depth, radius) =>
+  `vec3(${[width / 2, depth / 2, radius].map((v) => v.toFixed(5)).join(", ")})`;
+// Each kind's footprint on what it lies on, before its yaw: half its width
+// and depth and its corners' radius (a wall is a flat stood on edge about z)
+const STACK_SHAPES = {
+  flat: glslShape(FLAT_SIZE, FLAT_SIZE, FLAT_RADIUS),
+  wall: glslShape(FLAT_THICKNESS, FLAT_SIZE, FLAT_RADIUS),
+  cap: glslShape(CAP_DIAMETER, CAP_DIAMETER, CAP_DIAMETER / 2),
+};
+const STACK_FRAGMENT = /* glsl */ `
+  #ifdef USE_COLOR
+    float stackKind = floor(vColor.r + 0.5);
+    if (stackKind > 0.5) {
+      vec3 stackShape = stackKind < 1.5
+        ? ${STACK_SHAPES.flat}
+        : stackKind < 2.5 ? ${STACK_SHAPES.wall} : ${STACK_SHAPES.cap};
+      // Into the frame of the piece above, turned by its yaw
+      float stackCos = cos(vColor.g);
+      float stackSin = sin(vColor.g);
+      vec2 stackP = vec2(
+        vStackRel.x * stackCos - vStackRel.z * stackSin,
+        vStackRel.x * stackSin + vStackRel.z * stackCos
+      );
+      float stackIn = rimInset(abs(stackP), stackShape.xy, stackShape.z);
+      float stackGap = max(-vStackRel.y, 0.0);
+      float stackSoft = max(fwidth(stackIn), 1e-5);
+      float stackUnder = smoothstep(-stackGap, stackSoft, stackIn);
+      diffuseColor.rgb *= 1.0 - uStackStrength * stackUnder
+        * (1.0 - smoothstep(0.0, max(uStackReach, 1e-5), stackGap));
+    }
+  #endif
+`;
+
 // A piece's material. `shape` is "box" (flats and walls, centered on their
 // middle) or "cylinder" (capstones, base at the origin). `edge` and `edgeRim`
 // color a box's edge faces, and default to `color` and `rim`; a cylinder is
@@ -141,6 +198,8 @@ export function pieceMaterial({
     uEdgeRim: { value: new Color() },
     uRimWidth: { value: 0 },
     uRimOn: { value: 1 },
+    uStackStrength: { value: STACK_CONTACT_STRENGTH },
+    uStackReach: { value: STACK_CONTACT_REACH },
     uRimSize: {
       value: cylinder
         ? new Vector3(CAP_DIAMETER / 2, CAP_HEIGHT, CAP_RADIUS)
@@ -158,6 +217,8 @@ export function pieceMaterial({
         "#include <common>",
         `#include <common>
         varying vec3 vRimPos;
+        varying vec3 vStackRel;
+        uniform vec3 uRimSize;
         #ifndef RIM_CYLINDER
           varying vec3 vRimUp;
         #endif`
@@ -168,6 +229,7 @@ export function pieceMaterial({
         "#include <common>",
         `#include <common>
         varying vec3 vRimPos;
+        varying vec3 vStackRel;
         #ifndef RIM_CYLINDER
           varying vec3 vRimUp;
         #endif
@@ -177,9 +239,11 @@ export function pieceMaterial({
         uniform float uRimWidth;
         uniform float uRimOn;
         uniform vec3 uRimSize;
+        uniform float uStackStrength;
+        uniform float uStackReach;
         ${RIM_HEAD}`
       )
-      .replace("#include <color_fragment>", RIM_FRAGMENT);
+      .replace("#include <color_fragment>", RIM_FRAGMENT + STACK_FRAGMENT);
   };
   setPieceColors(material, { color, rim, rimWidth, edge, edgeRim });
   return material;

@@ -577,6 +577,75 @@ test("pieces darken the board where they touch it", async ({ page }) => {
   await dropScene(page);
 });
 
+test("a piece on another darkens the groove between them", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // b1: white's flat under black's
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,12,x4 1 2"]');
+  expect(await buildScene(page)).toBe(true);
+  // Close up on b1, orthographic, seen at 45°: the white flat's upper
+  // rounded edge toward the viewer, 0.008 below its top (inside its border,
+  // and in the groove under the black flat), and the middle of its side
+  const read = () =>
+    page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 1.5], scale: 8, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const gap = 0.008;
+      const sin = 1 - gap / 0.05;
+      const inward = 0.05 * (1 - Math.sqrt(1 - sin * sin));
+      const points = {
+        groove: [-1.5, 0.1875 - gap, 2.75 - inward],
+        side: [-1.5, 0.1875 / 2, 2.75],
+      };
+      const at = s.camera.project(make(0, 0), points.groove);
+      const cam = make(400 - at[0], 250 - at[1]);
+      scene.setCamera(cam);
+      const out = {};
+      for (const [name, p] of Object.entries(points)) {
+        out[name] = luminance(scene.readPixel(...s.camera.project(cam, p)));
+      }
+      return out;
+      function luminance([r, g, b]) {
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+    });
+  try {
+    const stacked = await read();
+    await page.evaluate(() => {
+      const { scene, pieces } = window.__scene;
+      const board = window.app.$store.state.game.board.pieces;
+      const upper = Object.keys(board).find((id) => board[id].z === 1);
+      scene.setPieces(
+        pieces().filter((p) => p.id !== upper),
+        window.app.$store.state.game.config.pieceCounts
+      );
+    });
+    const alone = await read();
+    // The lamps' shadow maps alone darken the groove by about 14
+    expect(alone.groove - stacked.groove).toBeGreaterThan(25);
+    // The side, below the reach, is as it was
+    expect(Math.abs(alone.side - stacked.side)).toBeLessThanOrEqual(4);
+  } finally {
+    await dropScene(page);
+  }
+});
+
 test("from straight above, the shade darkens the board style's shapes too", async ({
   page,
 }) => {
