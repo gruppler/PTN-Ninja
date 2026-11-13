@@ -21,10 +21,11 @@ import {
 import { flatPlane } from "./geometry";
 
 // How much darker the footprint's edge is drawn: the blend multiplies the
-// sRGB-encoded values in the framebuffer by one minus this. Craig found 0.55
-// over 0.12 of a square much too dark, 0.28 over 0.08 still a little too
+// sRGB-encoded values in the framebuffer by one minus this. It is meant to be
+// about as subtle as the 2D board's drop shadow under a piece: Craig found
+// 0.55 over 0.12 of a square much too dark, 0.28 and 0.2 over 0.08 still too
 // dark, and the lamps' shadow alone too pale.
-export const CONTACT_STRENGTH = 0.2;
+export const CONTACT_STRENGTH = 0.1;
 // Squares from the edge to nothing
 export const CONTACT_SPREAD = 0.08;
 
