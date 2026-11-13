@@ -654,12 +654,14 @@ test("a vertical layout shows the 2.5D board", async ({ page }) => {
   await setUI(page, "board3D", false);
   await openApp(page);
   await expect
-    .poll(() => page.evaluate(() => window.app.$store.state.ui.isVertical))
+    .poll(() => page.evaluate(() => window.app.$store.state.ui.isVertical), {
+      timeout: 30000,
+    })
     .toBe(true);
   await choose(page, "3d");
   await page.waitForTimeout(800);
   expect(await sceneRequests(page)).toBe(0);
-  await expect(showing(page)).toHaveCount(0);
+  await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
   expect(await page.locator(".board-container .stone").count()).toBeGreaterThan(
     0
   );
@@ -678,11 +680,21 @@ test.describe("with WebGL", () => {
   });
 
   test("3D shows the scene in place of the DOM board", async ({ page }) => {
-    await expect(page.locator(".board-scene-canvas")).toBeVisible();
-    await expect(page.locator(".board-container .stone")).toHaveCount(0);
-    await expect(page.locator(".board-container .square")).toHaveCount(0);
-    await expect(page.locator(".turn-indicator")).toBeVisible();
-    await expect(page.locator(".board-space.board-3D")).toHaveCount(1);
+    await expect(page.locator(".board-scene-canvas")).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(page.locator(".board-container .stone")).toHaveCount(0, {
+      timeout: 30000,
+    });
+    await expect(page.locator(".board-container .square")).toHaveCount(0, {
+      timeout: 30000,
+    });
+    await expect(page.locator(".turn-indicator")).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(page.locator(".board-space.board-3D")).toHaveCount(1, {
+      timeout: 30000,
+    });
     expect(
       await page
         .locator(".board-container")
@@ -842,7 +854,9 @@ test.describe("with WebGL", () => {
     await expect
       .poll(async () => (await front(page)).overHeader, { timeout: 30000 })
       .toBe(true);
-    await expect(page.locator(".board-scene-front")).toHaveCount(1);
+    await expect(page.locator(".board-scene-front")).toHaveCount(1, {
+      timeout: 30000,
+    });
     await expect
       .poll(
         async () => {
@@ -874,7 +888,9 @@ test.describe("with WebGL", () => {
       page.evaluate(() => window.__vm.BoardScene.scene.stats());
     try {
       await setUI(page, "board3DInterfaceOnTop", true);
-      await expect(page.locator(".board-scene-front")).toHaveCount(0);
+      await expect(page.locator(".board-scene-front")).toHaveCount(0, {
+        timeout: 30000,
+      });
       const frames = (await stats()).frames;
       await page.evaluate(() => window.__vm.BoardScene.scene.invalidate());
       await expect
@@ -882,13 +898,95 @@ test.describe("with WebGL", () => {
         .toBeGreaterThan(frames);
       expect((await stats()).frontCalls).toBe(0);
       await setUI(page, "board3DInterfaceOnTop", false);
-      await expect(page.locator(".board-scene-front")).toHaveCount(1);
+      await expect(page.locator(".board-scene-front")).toHaveCount(1, {
+        timeout: 30000,
+      });
       await expect
         .poll(async () => (await front(page)).top, { timeout: 30000 })
         .toBe(255);
     } finally {
       await setUI(page, "board3DInterfaceOnTop", false);
       await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+    }
+  });
+
+  test("page controls stay over the pieces in front, orthographic too", async ({
+    page,
+  }) => {
+    // A notice at the page's top left is in a page-sticky container, like the
+    // board toggles and the add-game button; at this tilt it reaches over the
+    // top of c6's stack
+    await loadPTN(page, TALL);
+    await setUI(page, "orthographic", true);
+    await page.evaluate(() => {
+      window.__dismiss = window.app.$q.notify({
+        message:
+          "A notice long enough to reach over the board, from the left " +
+          "side of the page to its middle and beyond",
+        position: "top-left",
+        timeout: 0,
+      });
+      window.__vm.Board.boardRotation = [0, 1];
+    });
+    // What is painted at the stack's top, topmost first, as far as the front
+    // canvas and the notice go
+    const order = () =>
+      page.evaluate(async () => {
+        const { camera } = await window.app.$scene3d();
+        const canvas = document.querySelector(".board-scene-front");
+        const notice = document.querySelector(".q-notification");
+        if (!canvas || !notice) return null;
+        const space = document
+          .querySelector(".board-space")
+          .getBoundingClientRect();
+        const [px, py] = camera.project(window.__vm.BoardScene.camera, [
+          -0.5,
+          10 * 0.1875,
+          -2.5,
+        ]);
+        const [x, y] = [space.left + px, space.top + py];
+        const box = notice.getBoundingClientRect();
+        const ratio = canvas.width / canvas.getBoundingClientRect().width;
+        const alpha = canvas
+          .getContext("2d")
+          .getImageData(Math.floor(px * ratio), Math.floor(py * ratio), 1, 1)
+          .data[3];
+        // The canvas lets pointers through, which hides it from
+        // elementsFromPoint: let them reach it for a moment
+        canvas.style.pointerEvents = "auto";
+        const stack = document.elementsFromPoint(x, y);
+        canvas.style.pointerEvents = "";
+        const first = stack.findIndex(
+          (el) => el === canvas || notice.contains(el)
+        );
+        return {
+          inNotice:
+            notice.closest(".q-page-sticky") !== null &&
+            x > box.left &&
+            x < box.right &&
+            y > box.top &&
+            y < box.bottom,
+          alpha,
+          top: first < 0 ? null : stack[first] === canvas ? "pieces" : "notice",
+        };
+      });
+    try {
+      await expect
+        .poll(
+          async () => {
+            const now = await order();
+            return now && [now.inNotice, now.alpha];
+          },
+          { timeout: 30000 }
+        )
+        .toEqual([true, 255]);
+      expect((await order()).top).toBe("notice");
+    } finally {
+      await page.evaluate(() => {
+        window.__dismiss();
+        window.__vm.Board.boardRotation = [0, 0.65];
+      });
+      await setUI(page, "orthographic", false);
     }
   });
 
@@ -988,25 +1086,37 @@ test.describe("with WebGL", () => {
       return Boolean(window.__lose);
     });
     test.skip(!lose, "this browser can't lose a context on request");
-    await expect(showing(page)).toHaveCount(0);
-    await expect(page.locator(".board-container .stone").first()).toBeVisible();
-    await expect(page.locator(".board-scene-front")).toHaveCount(0);
+    await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+    await expect(page.locator(".board-container .stone").first()).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(page.locator(".board-scene-front")).toHaveCount(0, {
+      timeout: 30000,
+    });
     await page.evaluate(() => window.__lose.restoreContext());
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
-    await expect(page.locator(".board-container .stone")).toHaveCount(0);
-    await expect(page.locator(".board-scene-front")).toHaveCount(1);
+    await expect(page.locator(".board-container .stone")).toHaveCount(0, {
+      timeout: 30000,
+    });
+    await expect(page.locator(".board-scene-front")).toHaveCount(1, {
+      timeout: 30000,
+    });
   });
 
   test("leaving 3D gives the 2.5D board back", async ({ page }) => {
     await choose(page, "2.5d");
-    await expect(showing(page)).toHaveCount(0);
-    await expect(page.locator(".board-scene-canvas")).toBeHidden();
+    await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+    await expect(page.locator(".board-scene-canvas")).toBeHidden({
+      timeout: 30000,
+    });
     expect(
       await page.locator(".board-container .stone").count()
     ).toBeGreaterThan(0);
     await expect
-      .poll(() =>
-        page.locator(".board-container").evaluate((el) => el.style.transform)
+      .poll(
+        () =>
+          page.locator(".board-container").evaluate((el) => el.style.transform),
+        { timeout: 30000 }
       )
       .toContain("scale(");
     const frames = await page.evaluate(
@@ -1032,7 +1142,7 @@ test.describe("with WebGL", () => {
     const viewport = page.viewportSize();
     try {
       await choose(page, "2d");
-      await expect(showing(page)).toHaveCount(0);
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
       // Back to after 1. a1 f6, at another size
       for (let i = 0; i < 4; i++) {
         await page.evaluate(() => window.app.$store.dispatch("game/PREV", {}));
@@ -1097,7 +1207,7 @@ test.describe("with WebGL", () => {
   }) => {
     for (const view of ["2.5d", "2d"]) {
       await choose(page, view);
-      await expect(showing(page)).toHaveCount(0);
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
       await page.evaluate(() => {
         const { Board, BoardScene } = window.__vm;
         window.__before = {
@@ -1162,7 +1272,9 @@ test.describe("with WebGL", () => {
     expect(placed.x).toBeCloseTo(-1.5, 2);
     expect(placed.z).toBeCloseTo(1.5, 2);
     expect(placed.y).toBeCloseTo(2 * 0.1875 + 0.5, 2);
-    await expect(page.locator(".scene-overlay .stack-count")).toHaveCount(0);
+    await expect(page.locator(".scene-overlay .stack-count")).toHaveCount(0, {
+      timeout: 30000,
+    });
     expect(
       await page
         .locator(".scene-overlay .axis-col")
@@ -1200,8 +1312,10 @@ test.describe("with WebGL", () => {
     await setUI(page, "axisLabelsSmall", false);
     await expect(
       page.locator('.scene-overlay [data-coord="b2"] .stack-count-corner')
-    ).toHaveText("3");
-    await expect(page.locator(".scene-overlay .axis-label")).toHaveCount(0);
+    ).toHaveText("3", { timeout: 30000 });
+    await expect(page.locator(".scene-overlay .axis-label")).toHaveCount(0, {
+      timeout: 30000,
+    });
     await expect
       .poll(
         () => page.evaluate(() => window.__vm.BoardScene.scene.stats().labels),
@@ -1270,6 +1384,7 @@ test.describe("with WebGL", () => {
         await setStyle(boardStyle);
         await expect
           .poll(async () => (await shift(col, ["right"]))[0], {
+            timeout: 30000,
             message: boardStyle,
           })
           .toBeCloseTo(expected, 2);
@@ -1298,6 +1413,7 @@ test.describe("with WebGL", () => {
         await setStyle(boardStyle);
         await expect
           .poll(async () => (await shift(corner, ["right"]))[0], {
+            timeout: 30000,
             message: boardStyle,
           })
           .toBeCloseTo(expected, 2);

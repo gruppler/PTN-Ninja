@@ -1195,6 +1195,10 @@ $radius: 0.35em;
 // The scene shows through the DOM board, which keeps its header, coordinates
 // and frame over the canvas
 .board-space.board-scene {
+  // Its own stacking context, so that the pieces drawn over the DOM
+  // (.board-scene-front) stay under the page's controls, even orthographic,
+  // where the space has no perspective to make one
+  isolation: isolate;
   // Its width must not ease, or the scene's frame lags the header
   .board-container {
     transition-property: transform;

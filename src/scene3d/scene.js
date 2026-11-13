@@ -217,11 +217,15 @@ export function createScene(
     renderer.setClearColor(clearColor, 0);
     surfaces.forEach((material) => (material.colorWrite = false));
     labelGroup.visible = false;
-    renderer.render(scene, camera);
-    counts.frontCalls = renderer.info.render.calls;
-    surfaces.forEach((material) => (material.colorWrite = true));
-    labelGroup.visible = true;
-    renderer.setClearColor(clearColor, 1);
+    try {
+      renderer.render(scene, camera);
+      counts.frontCalls = renderer.info.render.calls;
+    } finally {
+      // Whatever happens, the whole frame keeps its board
+      surfaces.forEach((material) => (material.colorWrite = true));
+      labelGroup.visible = true;
+      renderer.setClearColor(clearColor, 1);
+    }
     frontContext.globalCompositeOperation = "copy";
     frontContext.drawImage(canvas, 0, 0);
     counts.frontFrames++;

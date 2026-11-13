@@ -649,7 +649,7 @@ test.describe("settings dialog", () => {
 
 /**
  * The board menu: the gear button's quick menu, with the theme selector and
- * four collapsible sections.
+ * six collapsible sections.
  */
 test.describe("board menu", () => {
   const DEFAULT_SECTIONS = {
