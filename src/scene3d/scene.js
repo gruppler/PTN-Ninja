@@ -18,6 +18,7 @@ import {
   WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { createContactShade } from "./contact";
 import { FLAT_SIZE, FLAT_THICKNESS, FRAME_DEPTH, LIP } from "./dimensions";
 import {
   capGeometry,
@@ -27,6 +28,7 @@ import {
   insetGeometry,
 } from "./geometry";
 import { createLabels } from "./labels";
+import { contactShades } from "./layout";
 import { createLights, disposeLights, updateLights } from "./lights";
 import { pieceMaterial, setPieceColors, surfaceMaterial } from "./materials";
 
@@ -118,6 +120,8 @@ export function createScene(
   let groundColors = [PLACEHOLDER, PLACEHOLDER];
   let layout = null;
 
+  // The pieces as last given, sorted by id
+  let placed = [];
   // Pieces: one instanced mesh per player and kind
   const flat = flatGeometry();
   const cap = capGeometry();
@@ -149,6 +153,8 @@ export function createScene(
     lampsBuilt: 0,
     // The pieces in the last frame drawn
     pieces: 0,
+    // The contact shades in the last frame drawn
+    contacts: 0,
   };
 
   const draw = () => {
@@ -166,6 +172,7 @@ export function createScene(
       (sum, mesh) => sum + (mesh.visible ? mesh.count : 0),
       0
     );
+    counts.contacts = contact.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
   };
@@ -220,6 +227,7 @@ export function createScene(
   canvas.addEventListener("webglcontextrestored", contextRestored);
 
   const labels = createLabels(scene, invalidate);
+  const contact = createContactShade(scene);
 
   const removeMesh = (mesh) => {
     if (mesh) {
@@ -481,6 +489,10 @@ export function createScene(
         mesh.visible = list.length > 0;
         mesh.instanceMatrix.needsUpdate = true;
       });
+      contact.set(contactShades(pieces));
+      placed = pieces
+        .map((piece) => ({ ...piece }))
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       shadowsDirty = true;
       invalidate();
     },
@@ -527,6 +539,15 @@ export function createScene(
     invalidate,
     render,
 
+    // The pieces as drawn now, sorted by id: every field each placement was
+    // given, and its scale; and the number of contact shades
+    snapshot() {
+      return {
+        pieces: placed.map((piece) => ({ ...piece, scale: 1 })),
+        contacts: contact.count(),
+      };
+    },
+
     stats() {
       return {
         ...counts,
@@ -570,6 +591,7 @@ export function createScene(
       canvas.removeEventListener("webglcontextlost", contextLost);
       canvas.removeEventListener("webglcontextrestored", contextRestored);
       labels.dispose();
+      contact.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());
       if (board) {
         board.dispose();

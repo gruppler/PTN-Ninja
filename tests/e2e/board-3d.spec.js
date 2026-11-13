@@ -175,6 +175,59 @@ test("a position is drawn in the theme's colors", async ({ page }) => {
   await dropScene(page);
 });
 
+test("pieces darken the board where they touch it", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+  expect(await buildScene(page)).toBe(true);
+  // Just past b1's edge, on the side toward the lamps, and a quarter square
+  // further on
+  const NEAR = [-1.5 + 0.28, 0, 2.5];
+  const FAR = [-1.5 + 0.55, 0, 2.5];
+  const read = () =>
+    page.evaluate(
+      ([near, far]) => {
+        const { scene, project } = window.__scene;
+        return [near, far].map((p) => scene.readPixel(...project([0, 0.3], p)));
+      },
+      [NEAR, FAR]
+    );
+  const [nearWith, farWith] = (await read()).map(luminance);
+  const given = await page.evaluate(() => {
+    const { scene, pieces } = window.__scene;
+    const all = pieces();
+    const { pieces: drawn, contacts } = scene.snapshot();
+    return {
+      given: all.length,
+      contacts: scene.stats().contacts,
+      snapshot: {
+        contacts,
+        ids: drawn.map((p) => p.id),
+        expected: all.map((p) => p.id).sort(),
+        scales: [...new Set(drawn.map((p) => p.scale))],
+      },
+    };
+  });
+  await page.evaluate(() => {
+    const { scene, pieces } = window.__scene;
+    const board = window.app.$store.state.game.board.pieces;
+    const b1 = Object.keys(board).find((id) => board[id].square === "b1");
+    scene.setPieces(
+      pieces().filter((p) => p.id !== b1),
+      window.app.$store.state.game.config.pieceCounts
+    );
+    scene.render();
+  });
+  const [nearWithout, farWithout] = (await read()).map(luminance);
+  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(25);
+  expect(Math.abs(farWithout - farWith)).toBeLessThanOrEqual(4);
+  expect(given.contacts).toBe(given.given);
+  // snapshot() has every piece given, sorted by id, at its full size
+  expect(given.snapshot.contacts).toBe(given.given);
+  expect(given.snapshot.ids).toEqual(given.snapshot.expected);
+  expect(given.snapshot.scales).toEqual([1]);
+  await dropScene(page);
+});
+
 test("frames are drawn on demand, and shadows only when the scene changes", async ({
   page,
 }) => {

@@ -320,6 +320,72 @@ test("walls lean each player's way, and a tall stack is simply tall", async ({
   ).toEqual([0, 0.1875, 0.375, 0.5625, 0.75, 0.9375, 1.125]);
 });
 
+test("each piece's contact shade is its footprint", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. Cc3 Sd4');
+  const result = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const { pieces } = state.game.board;
+    const placements = layout.pieceTransforms({
+      pieces,
+      config: state.game.config,
+      transform: [0, 0],
+      showUnplayed: true,
+    });
+    const shades = layout.contactShades(placements);
+    const on = (square) => {
+      const id = Object.keys(pieces).find((id) => pieces[id].square === square);
+      return {
+        placement: placements.find((p) => p.id === id),
+        shade: shades.find((s) => s.id === id),
+      };
+    };
+    // A flat waiting in a reserve stack, on another
+    const stacked = placements.find((p) => p.kind === "flat" && p.y > 0);
+    return {
+      stacked: shades.find((s) => s.id === stacked.id),
+      placementIds: placements.map((p) => p.id),
+      shadeIds: shades.map((s) => s.id),
+      b1: on("b1"),
+      c3: on("c3"),
+      d4: on("d4"),
+    };
+  });
+  expect(result.shadeIds).toEqual(result.placementIds);
+  expectClose(
+    result.b1.shade,
+    { x: -1.5, y: 0.0005, z: 2.5, width: 0.5, depth: 0.5, radius: 0.05 },
+    6,
+    "b1"
+  );
+  expectClose(
+    result.c3.shade,
+    { width: 0.5, depth: 0.5, radius: 0.25 },
+    6,
+    "c3"
+  );
+  // A shade stops at the edge of the piece below; on the board nothing stops it
+  expect(result.b1.shade.support).toBe(null);
+  expectClose(
+    result.stacked.support,
+    { width: 0.5, depth: 0.5, radius: 0.05 },
+    6,
+    "stacked"
+  );
+  expect(result.d4.placement.kind).toBe("wall");
+  expectClose(
+    result.d4.shade,
+    {
+      width: 0.1875,
+      depth: 0.5,
+      radius: 0.05,
+      yaw: result.d4.placement.yaw,
+    },
+    6,
+    "d4"
+  );
+});
+
 test("coordinates follow the board transform", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await setUI(page, "axisLabelsSmall", false);
