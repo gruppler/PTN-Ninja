@@ -8,6 +8,7 @@
 // view changes, it sets the DOM board's transform and the scene's camera from
 // the same values, so that the two are never seen apart. It imports the
 // scene's modules directly: the chunk's index imports this component.
+import Vue from "vue";
 import { cameraFor, cssMatrix, cssTransform } from "../../scene3d/camera";
 import {
   axisLabels,
@@ -18,8 +19,9 @@ import {
 } from "../../scene3d/layout";
 import { stackCounts } from "../../scene3d/marks";
 import { VIEW_DURATION, viewAt } from "../../scene3d/motion";
-import { createScene } from "../../scene3d/scene";
+import { TUNING_DEFAULTS, createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
+import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
 
 // What the scene must have been given before its first frame. Not the
 // coordinates on the frame or the stack counts: their font may still be
@@ -336,6 +338,29 @@ export default {
       this.parts = {};
       this.giveAll();
     },
+    // The developer's tuning panel (SceneTuning.vue), in a chunk of its own,
+    // laid over the board space's corner
+    openTuning(values) {
+      import(/* webpackChunkName: "tune3d" */ "./SceneTuning.vue").then(
+        ({ default: SceneTuning }) => {
+          if (this.tuning || !this.scene || !this.$el.parentNode) return;
+          const scene = this.scene;
+          this.tuning = new Vue({
+            parent: this,
+            render: (h) =>
+              h(SceneTuning, {
+                props: {
+                  defaults: TUNING_DEFAULTS,
+                  initial: values,
+                  apply: (next) => scene.setTuning(next),
+                },
+              }),
+          }).$mount();
+          this.tuning.$el.style.display = this.showing ? "" : "none";
+          this.$el.parentNode.appendChild(this.tuning.$el);
+        }
+      );
+    },
   },
   watch: {
     wanted(wanted) {
@@ -397,6 +422,9 @@ export default {
     // The DOM board's transform is set here from now on, at once, to the
     // view the scene has drawn
     showing(showing) {
+      if (this.tuning) {
+        this.tuning.$el.style.display = showing ? "" : "none";
+      }
       if (!showing || !this.started || this.lost) return;
       this.showView(this.shown);
     },
@@ -427,9 +455,21 @@ export default {
       return;
     }
     this.scene.setPaused(!this.wanted);
+    this.tuning = null;
+    if (tuningEnabled()) {
+      // The values saved by the tuning panel, read only while it is on
+      const values = storedTuning();
+      this.scene.setTuning(values);
+      this.openTuning(values);
+    }
     this.giveAll();
   },
   beforeDestroy() {
+    if (this.tuning) {
+      this.tuning.$el.remove();
+      this.tuning.$destroy();
+      this.tuning = null;
+    }
     this.stopView();
     if (this.scene) {
       // The canvas is going away, and its context with it

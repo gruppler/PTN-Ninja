@@ -286,6 +286,17 @@ export function setPieceColors(
   uniforms.uRimWidth.value = rimWidth;
 }
 
+// How dark a piece's stack contact is and how far down it reaches
+// (STACK_CONTACT_STRENGTH and STACK_CONTACT_REACH by default)
+export function setStackContact(
+  material,
+  { strength = STACK_CONTACT_STRENGTH, reach = STACK_CONTACT_REACH }
+) {
+  const { uniforms } = material.userData;
+  uniforms.uStackStrength.value = strength;
+  uniforms.uStackReach.value = reach;
+}
+
 // Whether a piece's material draws its rim (the theme's piece border) at all
 export function setPieceBorders(material, on) {
   material.userData.uniforms.uRimOn.value = on ? 1 : 0;

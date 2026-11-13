@@ -107,6 +107,9 @@ export function createContactShade(parent) {
   });
 
   let mesh = null;
+  // The shades as last set, and how far each spreads
+  let last = [];
+  let spread = CONTACT_SPREAD;
   const matrix = new Matrix4();
   const position = new Vector3();
   const quaternion = new Quaternion();
@@ -153,6 +156,7 @@ export function createContactShade(parent) {
   return {
     // `shades` from layout.contactShades; a support may have a `yaw`
     set(shades) {
+      last = shades;
       if (!shades.length) {
         if (mesh) {
           mesh.count = 0;
@@ -166,11 +170,7 @@ export function createContactShade(parent) {
       shades.forEach((shade, i) => {
         position.set(shade.x, shade.y, shade.z);
         quaternion.setFromAxisAngle(Y, shade.yaw || 0);
-        scale.set(
-          shade.width + 2 * CONTACT_SPREAD,
-          1,
-          shade.depth + 2 * CONTACT_SPREAD
-        );
+        scale.set(shade.width + 2 * spread, 1, shade.depth + 2 * spread);
         mesh.setMatrixAt(i, matrix.compose(position, quaternion, scale));
         footprint.setXYZ(i, shade.width / 2, shade.depth / 2, shade.radius);
         const below = shade.support;
@@ -191,6 +191,23 @@ export function createContactShade(parent) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.count = shades.length;
       mesh.visible = true;
+    },
+
+    // How dark the shades are and how far they spread (CONTACT_STRENGTH and
+    // CONTACT_SPREAD by default), and what they are now
+    setLook({ strength = CONTACT_STRENGTH, spread: next = CONTACT_SPREAD }) {
+      material.uniforms.strength.value = strength;
+      material.uniforms.spread.value = next;
+      if (next !== spread) {
+        spread = next;
+        this.set(last);
+      }
+    },
+    look() {
+      return {
+        strength: material.uniforms.strength.value,
+        spread: material.uniforms.spread.value,
+      };
     },
 
     // The shades drawn

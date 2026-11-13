@@ -38,7 +38,11 @@ import {
   WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { createContactShade } from "./contact";
+import {
+  CONTACT_SPREAD,
+  CONTACT_STRENGTH,
+  createContactShade,
+} from "./contact";
 import { COUNT_LIFT, createCounts } from "./counts";
 import {
   BODY_THICKNESS,
@@ -64,12 +68,26 @@ import {
   turnLift,
   turnNeed,
 } from "./layout";
-import { createLights, disposeLights, updateLights } from "./lights";
+import {
+  AMBIENT,
+  FILL_LAMPS,
+  KEY_LAMP,
+  SHADOW_RADIUS,
+  SHADOW_STRENGTH,
+  createLights,
+  disposeLights,
+  lightLook,
+  setLightLook,
+  updateLights,
+} from "./lights";
 import {
   fadedPieceMaterial,
   pieceMaterial,
   setPieceBorders,
   setPieceColors,
+  setStackContact,
+  STACK_CONTACT_REACH,
+  STACK_CONTACT_STRENGTH,
   STACK_KINDS,
   surfaceMaterial,
 } from "./materials";
@@ -94,6 +112,27 @@ const FADED = "faded";
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
 const PLACEHOLDER = "#808080";
+// How much the environment's reflection lights everything: shadowless
+const ENVIRONMENT = 0.3;
+
+// The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
+// developer only) sets them with setTuning: today's values. The lamps'
+// brightness as fractions of their power (lights.js), the shadow's strength
+// (three.js's shadow intensity: the share of a lamp's light a shadow takes
+// away) and blur, the contact shade on the board (contact.js) and the stack
+// contact (materials.js).
+export const TUNING_DEFAULTS = Object.freeze({
+  ambient: AMBIENT,
+  environment: ENVIRONMENT,
+  keyLamp: KEY_LAMP,
+  fillLamps: FILL_LAMPS,
+  shadowStrength: SHADOW_STRENGTH,
+  shadowRadius: SHADOW_RADIUS,
+  contactStrength: CONTACT_STRENGTH,
+  contactSpread: CONTACT_SPREAD,
+  stackStrength: STACK_CONTACT_STRENGTH,
+  stackReach: STACK_CONTACT_REACH,
+});
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
 // (so from above a flat shows the flat color and a wall its edge in the wall
@@ -136,7 +175,7 @@ export function createScene(
   renderer.shadowMap.autoUpdate = false;
 
   const scene = new Scene();
-  scene.environmentIntensity = 0.3;
+  scene.environmentIntensity = ENVIRONMENT;
   let environment = null;
   const makeEnvironment = () => {
     if (environment) {
@@ -284,6 +323,9 @@ export function createScene(
   let fadeFrom = null;
   let fade = 1;
   let layout = null;
+
+  // The light and shade as last given to setTuning
+  let tuning = { ...TUNING_DEFAULTS };
 
   // The pieces as last given (their targets), sorted by id, and each as it
   // is drawn now, by id: the target itself when the piece is at rest
@@ -1029,7 +1071,7 @@ export function createScene(
       if (lights) {
         updateLights(lights, layout);
       } else {
-        lights = createLights(layout, { rig, shadowSize });
+        lights = createLights(layout, { rig, shadowSize, look: tuning });
         counts.lampsBuilt++;
         scene.add(lights);
       }
@@ -1078,6 +1120,57 @@ export function createScene(
         setPieceBorders(material, on)
       );
       invalidate();
+    },
+
+    // The light and shade: `values` as TUNING_DEFAULTS has them, any left
+    // out at its default. Draws one frame.
+    setTuning(values = {}) {
+      if (disposed) {
+        return;
+      }
+      const next = { ...TUNING_DEFAULTS };
+      Object.keys(next).forEach((key) => {
+        const value = values && values[key];
+        if (typeof value === "number" && Number.isFinite(value)) {
+          next[key] = Math.max(0, value);
+        }
+      });
+      // A blur of another radius needs the shadow maps drawn again
+      if (next.shadowRadius !== tuning.shadowRadius) {
+        shadowsDirty = true;
+      }
+      tuning = next;
+      scene.environmentIntensity = tuning.environment;
+      if (lights) {
+        setLightLook(lights, tuning);
+      }
+      contact.setLook({
+        strength: tuning.contactStrength,
+        spread: tuning.contactSpread,
+      });
+      Object.values(materials).forEach((material) =>
+        setStackContact(material, {
+          strength: tuning.stackStrength,
+          reach: tuning.stackReach,
+        })
+      );
+      invalidate();
+    },
+
+    // The light and shade in use, as setTuning takes them, read from the
+    // scene's lights and materials
+    tuning() {
+      const stack = Object.values(materials)[0].userData.uniforms;
+      const shade = contact.look();
+      return {
+        ...tuning,
+        ...(lights ? lightLook(lights) : {}),
+        environment: scene.environmentIntensity,
+        contactStrength: shade.strength,
+        contactSpread: shade.spread,
+        stackStrength: stack.uStackStrength.value,
+        stackReach: stack.uStackReach.value,
+      };
     },
 
     setTheme(theme) {
