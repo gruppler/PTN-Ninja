@@ -194,38 +194,31 @@ export function arcAt(from, to, peak, e) {
   };
 }
 
-// A flip. Every stack off the mirror line goes to its mirrored square along
-// the line through it across the mirror, and the lines are independent: no
-// piece on one line comes near a piece on the next. On a line, its pairs
-// (a stack and the one on its mirrored square) go in turn, outermost first,
-// each starting as early as it meets nothing. In a pair, the taller stack A
-// rises, goes over to the other's square and comes down there; the other, B,
-// first slides along the board just out of A's way, under it, then rises
-// over to A's empty square once A is past. A stack on its own goes the same
-// way as A. So a stack in the air only ever passes over stacks standing on
-// the board (B among them, while it slides), never over another in the air,
-// and it rises just clear of the tallest of them, or by arcHeight of its way
-// if that is higher: never more than ARC_CEILING above the tallest stack on
-// its line.
+// A flip. Every stack off the mirror line leaves its square at the same
+// moment and comes to rest on its mirrored square at the same moment, all
+// eased alike. On the way it bows out a little, in the board's plane, away
+// from the board's centre line across the mirror: the stacks on either side
+// of it bow toward their own edge, those on it toward the viewer (or, if the
+// line runs across the view, to the right), and the further out a line, the
+// more its stacks bow. So the stacks of one line (a row, for a flip left to
+// right) keep to one path, and those of different lines keep apart. Along
+// one line, every stack is at the middle of the board half-way: stacks
+// there pass over one another, each above all it passes, taller ones lower,
+// rising and falling as they go, and a stack that passes nothing stays on
+// the board. A flip across a diagonal goes straight across, without bowing.
 
-// The room a stack in the air leaves over what it passes, in squares
+// How far the stacks of the outermost line bow out, in squares, at most:
+// less where that would take a piece over the frame
+const FLIP_BULGE = 0.35;
+// The room a stack leaves over what it passes, in squares
 const FLIP_CLEARANCE = 0.02;
-// How long, in seconds, a stack takes to rise to `height` (and to come down
-// from it), to go `distance` squares across, and to slide out of the way
-const riseTime = (height) => 0.04 + 0.04 * height;
-const carryTime = (distance) => 0.06 + 0.03 * distance;
-const SLIDE_TIME = 0.06;
-// The steps, in seconds, that a flip is planned and checked in, and how far
-// a pair's start is put off at a time when it would meet something
-const FLIP_STEP = 0.004;
-const DELAY_STEPS = 5;
-const DELAY_MAX = 20;
-// The longest a flip lasts, in seconds: a longer plan is played faster, all
-// of it alike, which keeps every piece clear of every other
+// How much longer than a turn a flip lasts for each square of the longest
+// way across beyond the first three, and for each square the highest stack
+// rises, in seconds
+const FLIP_PER_SQUARE = 0.03;
+const FLIP_PER_LIFT = 0.08;
+// The longest a flip lasts, in seconds
 export const FLIP_DURATION_MAX = 1.2;
-
-// x in [0, 1] where smooth(x) is y
-const smoothInverse = (y) => 0.5 - Math.sin(Math.asin(1 - 2 * clamp01(y)) / 3);
 
 // A piece's footprint before its yaw, as layout.contactShades has it
 const FOOTPRINT = {
@@ -243,327 +236,142 @@ const extent = ({ kind, yaw = 0 }, [nx, nz]) => {
   );
 };
 
-// 0 before `phase` [start, end], 1 after it, and smooth between
-const across = ([start, end], time) =>
-  end > start ? smooth((time - start) / (end - start)) : time >= end ? 1 : 0;
-
-// Where a stack is along its way at `time`: how far it has gone, and how
-// high its base is
-const hopAt = (hop, time) => ({
-  d:
-    hop.slide * across(hop.sliding, time) +
-    (hop.length - hop.slide) * across(hop.carrying, time),
-  y: hop.height * (across(hop.rising, time) - across(hop.falling, time)),
-});
-
 // A flip of the board's stacks: `movers` [{ from, to }] the pieces that move
-// (to their mirrored places), `still` the pieces on the mirror line. Gives
-// { duration, hops }: how long it lasts, in seconds, and each moving piece's
-// hop by id, for flipAt.
-export function planFlip(movers, still = []) {
-  const hops = new Map();
+// (to their mirrored places), `still` the pieces on the mirror line, on a
+// board `size` squares across (by default, as far out as the pieces go).
+// Gives { duration, paths }: how long it lasts, in seconds, and each moving
+// piece's path by id, { bulge: [x, z], lift }, for flipAt.
+export function planFlip(movers, still = [], size = 0) {
+  const paths = new Map();
   if (!movers.length) {
-    return { duration: 0, pace: 1, hops };
+    return { duration: 0, paths };
   }
-  // The mirror's normal, and the direction along it
+  // The mirror's normal, the way the stacks go, and the direction along it
   const first = movers[0];
   const dx = first.to.x - first.from.x;
   const dz = first.to.z - first.from.z;
   const n = [dx / Math.hypot(dx, dz), dz / Math.hypot(dx, dz)];
   const m = [-n[1], n[0]];
 
-  // Stacks, by square: where along the normal they start and end, how tall
-  // they are and how far they reach along it
+  // Stacks, by square: where they are along the normal (`s`) and across it
+  // (`w`), how tall they are, and how far they reach along and across it
   const key = ({ x, z }) => `${x.toFixed(4)},${z.toFixed(4)}`;
   const stacks = new Map();
-  const add = (from, to) => {
+  let half = size / 2;
+  const add = (from, moves) => {
     const k = key(from);
     let stack = stacks.get(k);
     if (!stack) {
       stack = {
         ids: [],
-        line: (from.x * m[0] + from.z * m[1]).toFixed(3),
-        start: from.x * n[0] + from.z * n[1],
-        end: to.x * n[0] + to.z * n[1],
+        moves,
+        s: from.x * n[0] + from.z * n[1],
+        w: from.x * m[0] + from.z * m[1],
         top: 0,
-        reach: 0,
-        hop: null,
+        along: 0,
+        across: 0,
+        lift: 0,
       };
       stacks.set(k, stack);
     }
     stack.ids.push(from.id);
     stack.top = Math.max(stack.top, from.y + PIECE_HEIGHT[from.kind]);
-    stack.reach = Math.max(stack.reach, extent(from, n));
+    stack.along = Math.max(stack.along, extent(from, n));
+    stack.across = Math.max(stack.across, extent(from, m));
+    half = Math.max(half, Math.abs(from.x) + 0.5, Math.abs(from.z) + 0.5);
     return stack;
   };
-  movers.forEach(({ from, to }) => add(from, to));
-  still.forEach((p) => add(p, p));
+  movers.forEach(({ from }) => add(from, true));
+  still.forEach((p) => add(p, false));
+
+  // How far each line bows: in proportion to how far out it is, the line on
+  // the centre line as one half a square out, all scaled alike so that no
+  // piece passes over the frame. Only a flip across a row or a column bows.
+  const square = Math.abs(n[0]) < 1e-9 || Math.abs(n[1]) < 1e-9;
+  const out = (stack) => Math.max(Math.abs(stack.w), 0.5);
+  let scale = 0;
+  if (square) {
+    let outer = 0;
+    stacks.forEach((stack) => {
+      if (stack.moves) outer = Math.max(outer, out(stack));
+    });
+    scale = FLIP_BULGE / outer;
+    stacks.forEach((stack) => {
+      if (stack.moves) {
+        const room = half - Math.abs(stack.w) - stack.across - 0.005;
+        scale = Math.max(0, Math.min(scale, room / out(stack)));
+      }
+    });
+  }
+  // The side of the centre line a stack bows toward: its own, or, on the
+  // line, the viewer's (+z), or the right (+x) if the line runs along z
+  const toward = m[1] > 1e-9 || (Math.abs(m[1]) < 1e-9 && m[0] > 0) ? 1 : -1;
+  const side = (stack) => (stack.w > 1e-9 ? 1 : stack.w < -1e-9 ? -1 : toward);
+
+  // The lines, and on each, the stacks that pass over others: those that
+  // stay first, then the taller first, each above all before it wherever
+  // the two meet. Two stacks of a line `d` apart along it, reaching `r`
+  // between them, meet while they are within `r` of each other, which is
+  // while 4e(1 − e), their rise, is over 1 − (r / d)²: there, the higher
+  // must be over the lower's top.
   const lines = new Map();
   stacks.forEach((stack) => {
-    stack.moves = Math.abs(stack.end - stack.start) > 1e-9;
-    const line = lines.get(stack.line) || [];
-    line.push(stack);
-    lines.set(stack.line, line);
+    const line = stack.w.toFixed(3);
+    const list = lines.get(line) || [];
+    list.push(stack);
+    lines.set(line, list);
   });
-
-  // Where a stack is along the normal at `time`, and its base's height
-  const track = (stack, time) => {
-    if (!stack.hop) {
-      return { s: stack.start, y: 0 };
-    }
-    const { d, y } = hopAt(stack.hop, time);
-    return { s: stack.start + Math.sign(stack.end - stack.start) * d, y };
-  };
-  // Whether two stacks on a line meet between two moments, given where each
-  // is at both ({ s, y }): they overlap along it and either both are up or
-  // their heights overlap
-  const meet = (a, a0, a1, b, b0, b1) => {
-    const g0 = a0.s - b0.s;
-    const g1 = a1.s - b1.s;
-    const gap = g0 * g1 <= 0 ? 0 : Math.min(Math.abs(g0), Math.abs(g1));
-    if (gap >= a.reach + b.reach - 1e-9) {
-      return false;
-    }
-    if ((a0.y > 1e-9 || a1.y > 1e-9) && (b0.y > 1e-9 || b1.y > 1e-9)) {
-      return true;
-    }
-    const aLow = Math.min(a0.y, a1.y);
-    const bLow = Math.min(b0.y, b1.y);
-    const aHigh = Math.max(a0.y, a1.y) + a.top;
-    const bHigh = Math.max(b0.y, b1.y) + b.top;
-    return aLow < bHigh - 1e-9 && bLow < aHigh - 1e-9;
-  };
-  // Where each stack is at each step, once its hop is settled
-  const memo = new Map();
-  const pointAt = (stack, i) => {
-    let list = memo.get(stack);
-    if (!list) {
-      list = [];
-      memo.set(stack, list);
-    }
-    return list[i] || (list[i] = track(stack, i * FLIP_STEP));
-  };
-
-  // The tallest stack of `line` but `skip` at a place strictly between `p`
-  // and `q`, where it starts or ends
-  const tallestBetween = (line, skip, p, q) => {
-    const lo = Math.min(p, q) + 1e-9;
-    const hi = Math.max(p, q) - 1e-9;
-    let top = 0;
-    line.forEach((other) => {
-      if (skip.includes(other)) return;
-      if (
-        (other.start > lo && other.start < hi) ||
-        (other.end > lo && other.end < hi)
-      ) {
-        top = Math.max(top, other.top);
-      }
-    });
-    return top;
-  };
-  // How far a stack going from `p` to `q` along the normal can go before it
-  // comes over a place in `places` ([{ s, reach }]), and how far from `q` it
-  // may be once it is past all of them
-  const room = (reach, p, q, places) => {
-    const dir = Math.sign(q - p);
-    const length = Math.abs(q - p);
-    let start = length;
-    let end = length;
-    places.forEach(({ s, reach: other }) => {
-      const ahead = (s - p) * dir;
-      const behind = (q - s) * dir;
-      if (ahead > 0 && behind > -(reach + other)) {
-        start = Math.min(start, Math.max(0, ahead - reach - other));
-      }
-      if (behind > 0 && ahead > -(reach + other)) {
-        end = Math.min(end, Math.max(0, behind - reach - other));
-      }
-    });
-    return { start, end, length };
-  };
-  // The places of `line`'s stacks but `skip`: where each starts and ends
-  const places = (line, skip) => {
-    const list = [];
-    line.forEach((other) => {
-      if (skip.includes(other)) return;
-      list.push({ s: other.start, reach: other.reach });
-      if (other.moves) list.push({ s: other.end, reach: other.reach });
-    });
-    return list;
-  };
-  // A hop from `p` to `q` (along the normal) rising `height`, starting at
-  // `t0` and lifting only once past what is near its start and coming down
-  // only once past what is near its end (`free`, room's); `slide` is how far
-  // it has slid before, between `slid` [start, end]
-  const hop = (t0, height, free, slide = 0, slid = [0, 0]) => {
-    const rise = riseTime(height);
-    const across = free.length - slide;
-    const carry = carryTime(across);
-    const rising = [t0, t0 + rise];
-    const lift = across > 0 ? clamp01(free.start / across) : 1;
-    // A step to spare where one motion must be over before the next starts
-    const c0 =
-      lift > 0
-        ? Math.max(t0, t0 + rise - carry * smoothInverse(lift))
-        : t0 + rise + 2 * FLIP_STEP;
-    const carrying = [c0, c0 + carry];
-    const land = across > 0 ? clamp01(1 - free.end / across) : 0;
-    const f0 = Math.max(
-      t0 + rise,
-      c0 + carry - rise,
-      land < 1 ? c0 + carry * smoothInverse(land) : c0 + carry + 2 * FLIP_STEP
-    );
-    return {
-      length: free.length,
-      height,
-      slide,
-      sliding: slid,
-      rising,
-      carrying,
-      falling: [f0, f0 + rise],
-      end: Math.max(f0 + rise, carrying[1]),
-    };
-  };
-
-  let duration = 0;
+  let longest = 0;
+  let highest = 0;
   lines.forEach((line) => {
-    // The pairs, outermost first
-    const moving = line
-      .filter((stack) => stack.moves)
-      .sort(
-        (a, b) => Math.abs(b.start) - Math.abs(a.start) || a.start - b.start
-      );
-    const pairs = [];
-    const paired = new Set();
-    moving.forEach((stack) => {
-      if (paired.has(stack)) return;
-      const partner = moving.find(
-        (other) => other !== stack && Math.abs(other.start - stack.end) < 1e-6
-      );
-      paired.add(stack);
-      if (partner) paired.add(partner);
-      pairs.push(
-        !partner || stack.top >= partner.top
-          ? [stack, partner]
-          : [partner, stack]
-      );
-    });
-    pairs.forEach(([a, b]) => {
-      // A: over the other stacks between, and B, to B's square
-      const aOver = Math.max(
-        tallestBetween(line, [a, b], a.start, a.end),
-        b ? b.top : 0
-      );
-      const aHeight = Math.max(
-        arcHeight(Math.abs(a.end - a.start)),
-        aOver + FLIP_CLEARANCE
-      );
-      const aPlaces = places(line, [a, b]);
-      let bSlide = 0;
-      let bFrom = 0;
-      if (b) {
-        // B slides toward A's square until A clears it
-        bSlide = a.reach + b.reach;
-        bFrom = b.start + Math.sign(b.end - b.start) * bSlide;
-        aPlaces.push({ s: bFrom, reach: b.reach });
-      }
-      const plan = (delay) => {
-        a.hop = hop(delay, aHeight, room(a.reach, a.start, a.end, aPlaces));
-        if (b) {
-          const bPlaces = places(line, [a, b]);
-          const bHeight = Math.max(
-            arcHeight(Math.abs(b.end - b.start)),
-            tallestBetween(line, [a, b], bFrom, b.end) + FLIP_CLEARANCE
-          );
-          const free = room(b.reach, bFrom, b.end, bPlaces);
-          // B rises once A is over its square
-          b.hop = hop(
-            Math.max(delay + SLIDE_TIME, a.hop.carrying[1] + 2 * FLIP_STEP),
-            bHeight,
-            { ...free, length: free.length + bSlide },
-            bSlide,
-            [delay, delay + SLIDE_TIME]
-          );
-        }
-      };
-      const mine = b ? [a, b] : [a];
-      // Where along the line each of the others can ever be
-      const span = (stack) => [
-        Math.min(stack.start, stack.end) - stack.reach,
-        Math.max(stack.start, stack.end) + stack.reach,
-      ];
-      const lo = Math.min(...mine.map((stack) => span(stack)[0]));
-      const hi = Math.max(...mine.map((stack) => span(stack)[1]));
-      const others = line.filter((other) => {
-        const [p, q] = span(other);
-        return q > lo && p < hi;
-      });
-      const clear = (delay) => {
-        plan(delay * FLIP_STEP);
-        // Until the last of the line's hops so far has ended: one that ends
-        // later may come over these where they land
-        const end = Math.ceil(
-          Math.max(...line.map((stack) => (stack.hop ? stack.hop.end : 0))) /
-            FLIP_STEP
+    line.sort((a, b) => a.moves - b.moves || b.top - a.top);
+    line.forEach((stack, i) => {
+      if (!stack.moves) return;
+      for (let j = 0; j < i; j++) {
+        const below = line[j];
+        const d = Math.abs(stack.s - below.s);
+        const r = stack.along + below.along;
+        if (d <= r) continue;
+        const rise = 1 - (r / d) ** 2;
+        stack.lift = Math.max(
+          stack.lift,
+          below.lift + (below.top + FLIP_CLEARANCE) / rise
         );
-        const points = mine.map(() => []);
-        const point = (k, i) =>
-          points[k][i] || (points[k][i] = track(mine[k], i * FLIP_STEP));
-        for (let i = delay; i < end; i++) {
-          for (let k = 0; k < mine.length; k++) {
-            const stack = mine[k];
-            for (const other of others) {
-              if (other === stack) continue;
-              const j = mine.indexOf(other);
-              const [o0, o1] =
-                j < 0
-                  ? [pointAt(other, i), pointAt(other, i + 1)]
-                  : [point(j, i), point(j, i + 1)];
-              if (meet(stack, point(k, i), point(k, i + 1), other, o0, o1)) {
-                return false;
-              }
-            }
-          }
-        }
-        return true;
-      };
-      let delay = 0;
-      while (!clear(delay) && delay * FLIP_STEP < DELAY_MAX) {
-        delay += DELAY_STEPS;
       }
-      mine.forEach((stack) => memo.delete(stack));
-      mine.forEach((stack) => {
-        duration = Math.max(duration, stack.hop.end);
-        stack.ids.forEach((id) => hops.set(id, stack.hop));
-      });
+      const bulge = side(stack) * scale * out(stack);
+      const path = { bulge: [m[0] * bulge, m[1] * bulge], lift: stack.lift };
+      stack.ids.forEach((id) => paths.set(id, path));
+      longest = Math.max(longest, 2 * Math.abs(stack.s));
+      highest = Math.max(highest, stack.lift);
     });
   });
-  // A flip never plays shorter than a turn or longer than FLIP_DURATION_MAX,
-  // however few or many pieces there are to cross
-  const played = Math.min(Math.max(duration, TURN_DURATION), FLIP_DURATION_MAX);
-  return {
-    duration: played,
-    // How much faster (or, under 1, slower) than planned it plays
-    pace: duration / played,
-    hops,
-  };
+  // Longer for a longer way or a higher rise, but never shorter than a turn
+  // or longer than FLIP_DURATION_MAX
+  const duration = Math.min(
+    TURN_DURATION +
+      FLIP_PER_SQUARE * Math.max(0, longest - 3) +
+      FLIP_PER_LIFT * highest,
+    FLIP_DURATION_MAX
+  );
+  return { duration, paths };
 }
 
 // A board piece part-way, by `t` in [0, 1] of plan.duration, through a flip
-// planned by planFlip: on its stack's hop from `from` to its mirrored place
-// `to`, keeping its size, kind and yaw
+// planned by planFlip: on its stack's path from `from` to its mirrored place
+// `to`, keeping its size, kind and yaw. It goes `ease` of the way, out by
+// its path's bulge and up by its lift times 4e(1 − e), and lands at `to`.
 export function flipAt(from, to, plan, t) {
-  const hop = plan.hops.get(from.id);
-  if (t >= 1 || !hop) {
+  const path = plan.paths.get(from.id);
+  if (t >= 1 || !path) {
     return to;
   }
-  const { d, y } = hopAt(hop, Math.max(t, 0) * plan.duration * plan.pace);
-  const k = hop.length > 0 ? d / hop.length : 1;
+  const e = ease(Math.max(t, 0));
+  const rise = 4 * e * (1 - e);
   return {
     ...from,
-    x: from.x + (to.x - from.x) * k,
-    y: from.y + y,
-    z: from.z + (to.z - from.z) * k,
+    x: from.x + (to.x - from.x) * e + path.bulge[0] * rise,
+    y: from.y + path.lift * rise,
+    z: from.z + (to.z - from.z) * e + path.bulge[1] * rise,
     scale: 1,
   };
 }

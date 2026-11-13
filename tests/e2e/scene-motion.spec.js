@@ -410,7 +410,7 @@ const FLIP_BOARD = (dimensions, size, height, top) => {
   return list;
 };
 
-test("a flip hops the pieces of each line in turn, never piled up", async ({
+test("a flip moves every stack at once, on a slight arc, never through another", async ({
   page,
 }) => {
   test.setTimeout(120000);
@@ -421,138 +421,173 @@ test("a flip hops the pieces of each line in turn, never piled up", async ({
         dimensions
       );
       const board = new Function(`return (${FLIP_BOARD})`)();
-      const { PIECE_HEIGHT } = dimensions;
+      const { LIP, PIECE_HEIGHT } = dimensions;
       const tops = ["flat", "wall", "cap"];
       const BOARDS = {
         // Five flats on every square
-        five: [() => 5, () => "flat"],
+        five: [8, () => 5, () => "flat"],
         // Singles, five-stacks and ten-stacks, topped by every kind
         mix: [
+          8,
           (i, j) => [1, 5, 10][(i * 7 + j * 3) % 3],
           (i, j) => tops[(i + 2 * j) % 3],
         ],
+        // A 6x6 game: a few short stacks and some empty squares
+        game: [
+          6,
+          (i, j) => [0, 1, 0, 2, 1, 0, 3][(i * 5 + j * 3) % 7],
+          (i, j) => tops[(i * j) % 3],
+        ],
+        // A 5x5 of tall stacks, with a centre row and column
+        tall: [
+          5,
+          (i, j) => [12, 3, 20, 7][(i + 3 * j) % 4],
+          (i, j) => tops[(2 * i + j) % 3],
+        ],
       };
+      // Each mirror, and the line of a stack: across the direction of travel
+      // (`w`, with the side a stack's path should bulge toward), or null
+      // where paths may run straight
       const MIRRORS = {
-        // Across x = 0: a line is a row, z
-        horizontal: [(p) => ({ ...p, x: -p.x }), (p) => p.z],
-        // Across x = z: a line runs along x + z
-        diagonal: [(p) => ({ ...p, x: p.z, z: p.x }), (p) => p.x + p.z],
+        // Across x = 0: a line is a row, and the lower half (+z, nearer the
+        // viewer) bulges toward the lower edge, the upper half toward the
+        // upper, the centre row toward the viewer
+        horizontal: [(p) => ({ ...p, x: -p.x }), (p) => [p.z, 1]],
+        // Across z = 0: the same with the axes swapped
+        vertical: [(p) => ({ ...p, z: -p.z }), (p) => [p.x, 0]],
+        // Across x = z
+        diagonal: [(p) => ({ ...p, x: p.z, z: p.x }), null],
       };
       const failures = [];
       const durations = {};
-      [6, 8].forEach((size) =>
-        Object.keys(BOARDS).forEach((name) =>
-          Object.keys(MIRRORS).forEach((mirrorName) => {
-            const label = `${size} ${name} ${mirrorName}`;
-            const [mirror, lineOf] = MIRRORS[mirrorName];
-            const from = board(dimensions, size, ...BOARDS[name]);
-            const to = from.map(mirror);
-            const movers = [];
-            const still = [];
-            from.forEach((p, i) => {
-              if (p.x === to[i].x && p.z === to[i].z) still.push(p);
-              else movers.push({ from: p, to: to[i] });
-            });
-            if (mirrorName === "diagonal" && !still.length) {
-              failures.push(`${label}: nothing on the mirror line`);
+      Object.keys(BOARDS).forEach((name) =>
+        Object.keys(MIRRORS).forEach((mirrorName) => {
+          const [size, height, top] = BOARDS[name];
+          const label = `${size} ${name} ${mirrorName}`;
+          const [mirror, lineOf] = MIRRORS[mirrorName];
+          const from = board(dimensions, size, height, top);
+          const to = from.map(mirror);
+          const movers = [];
+          const still = [];
+          from.forEach((p, i) => {
+            if (p.x === to[i].x && p.z === to[i].z) still.push(p);
+            else movers.push({ from: p, to: to[i] });
+          });
+          const plan = motion.planFlip(movers, still);
+          durations[label] = plan.duration;
+          if (
+            !(plan.duration >= motion.TURN_DURATION) ||
+            !(plan.duration <= motion.FLIP_DURATION_MAX)
+          ) {
+            failures.push(`${label}: lasts ${plan.duration}`);
+          }
+          // Stacks, by square: their pieces and their height
+          const square = (p) => `${p.x},${p.z}`;
+          const stacks = new Map();
+          from.forEach((p) => {
+            const key = square(p);
+            const stack = stacks.get(key) || { pieces: [], height: 0 };
+            stack.pieces.push(p);
+            stack.height = Math.max(stack.height, p.y + PIECE_HEIGHT[p.kind]);
+            stacks.set(key, stack);
+          });
+          const index = new Map(movers.map(({ from }, i) => [from.id, i]));
+          const at = (p, t) =>
+            index.has(p.id)
+              ? motion.flipAt(p, movers[index.get(p.id)].to, plan, t)
+              : p;
+          // Every mover on its way from the first moment to the last
+          movers.forEach(({ from, to }) => {
+            const first = at(from, 0.002);
+            const last = at(from, 0.998);
+            if (first.x === from.x && first.z === from.z) {
+              failures.push(`${label}: ${from.id} waits to start`);
             }
-            const plan = motion.planFlip(movers, still);
-            durations[label] = plan.duration;
-            // Stacks, by square: their pieces, their height, their line
-            const square = (p) => `${p.x},${p.z}`;
-            const stacks = new Map();
-            from.forEach((p) => {
-              const key = square(p);
-              const stack = stacks.get(key) || { pieces: [], height: 0 };
-              stack.pieces.push(p);
-              stack.height = Math.max(stack.height, p.y + PIECE_HEIGHT[p.kind]);
-              stack.line = lineOf(p).toFixed(4);
-              stacks.set(key, stack);
-            });
-            const tallest = {};
-            stacks.forEach(({ line, height }) => {
-              tallest[line] = Math.max(tallest[line] || 0, height);
-            });
-            const index = new Map(movers.map(({ from }, i) => [from.id, i]));
-            const peak = new Map();
-            for (let k = 0; k <= 160; k++) {
-              const t = Math.min(1, (k + 0.43) / 160);
-              const at = (p) =>
-                index.has(p.id)
-                  ? motion.flipAt(p, movers[index.get(p.id)].to, plan, t)
-                  : p;
-              const boxes = [];
-              stacks.forEach((stack, key) => {
-                const placed = stack.pieces.map(at);
-                const base = placed[0];
-                placed.forEach((q, i) => {
-                  const p = stack.pieces[i];
-                  if ((q.scale === undefined ? 1 : q.scale) !== 1) {
-                    failures.push(`${label} t ${t}: ${q.id} scaled`);
-                  }
-                  if (
-                    Math.abs(q.x - base.x) +
-                      Math.abs(q.z - base.z) +
-                      Math.abs(q.y - base.y - p.y) >
-                    1e-9
-                  ) {
-                    failures.push(`${label} t ${t}: ${q.id} leaves its stack`);
-                  }
-                });
-                peak.set(key, Math.max(peak.get(key) || 0, base.y));
-                // The stack's bounds: a flat's square holds every piece's
-                // footprint
-                boxes.push({
-                  key,
-                  placed,
-                  y0: base.y,
-                  y1: base.y + stack.height,
-                  outline: corners({ kind: "flat", x: base.x, z: base.z }),
-                });
+            if (Math.abs(last.x - to.x) + Math.abs(last.z - to.z) < 1e-12) {
+              failures.push(`${label}: ${from.id} arrives early`);
+            }
+          });
+          for (let k = 0; k <= 160; k++) {
+            const t = Math.min(1, (k + 0.43) / 160);
+            const boxes = [];
+            stacks.forEach((stack, key) => {
+              const placed = stack.pieces.map((p) => at(p, t));
+              const base = placed[0];
+              placed.forEach((q, i) => {
+                const p = stack.pieces[i];
+                if ((q.scale === undefined ? 1 : q.scale) !== 1) {
+                  failures.push(`${label} t ${t}: ${q.id} scaled`);
+                }
+                if (
+                  Math.abs(q.x - base.x) +
+                    Math.abs(q.z - base.z) +
+                    Math.abs(q.y - base.y - p.y) >
+                  1e-9
+                ) {
+                  failures.push(`${label} t ${t}: ${q.id} leaves its stack`);
+                }
+                // Below the frame's lip, within the board's square
+                if (
+                  q.y < LIP &&
+                  corners(q).some(
+                    ([x, z]) => Math.max(Math.abs(x), Math.abs(z)) > size / 2
+                  )
+                ) {
+                  failures.push(`${label} t ${t}: ${q.id} cuts the frame`);
+                }
               });
-              for (let i = 0; i < boxes.length; i++) {
-                for (let j = i + 1; j < boxes.length; j++) {
-                  const a = boxes[i];
-                  const b = boxes[j];
-                  // Where the bounds meet, piece by piece
-                  if (
-                    a.y0 < b.y1 - 1e-9 &&
-                    b.y0 < a.y1 - 1e-9 &&
-                    overlap(a.outline, b.outline) &&
-                    a.placed.some((p) => b.placed.some((q) => meet(p, q)))
-                  ) {
-                    failures.push(`${label} t ${t}: ${a.key} meets ${b.key}`);
+              boxes.push({
+                key,
+                placed,
+                y0: base.y,
+                y1: base.y + stack.height,
+                outline: corners({ kind: "flat", x: base.x, z: base.z }),
+              });
+              // Half-way, a stack that moves is off the straight line from
+              // its square to the mirrored one, toward its side
+              if (lineOf && t > 0.49 && t < 0.51) {
+                const p = stack.pieces[0];
+                const q = mirror(p);
+                if (p.x !== q.x || p.z !== q.z) {
+                  const [w, axis] = lineOf(p);
+                  const off = axis ? base.z - p.z : base.x - p.x;
+                  const side = w > 0 ? 1 : w < 0 ? -1 : 1;
+                  if (!(off * side > 0.02)) {
+                    failures.push(`${label}: ${key} bulges ${off}`);
                   }
                 }
               }
+            });
+            for (let i = 0; i < boxes.length; i++) {
+              for (let j = i + 1; j < boxes.length; j++) {
+                const a = boxes[i];
+                const b = boxes[j];
+                // Where the bounds meet, piece by piece
+                if (
+                  a.y0 < b.y1 - 1e-9 &&
+                  b.y0 < a.y1 - 1e-9 &&
+                  overlap(a.outline, b.outline) &&
+                  a.placed.some((p) => b.placed.some((q) => meet(p, q)))
+                ) {
+                  failures.push(`${label} t ${t}: ${a.key} meets ${b.key}`);
+                }
+              }
             }
-            stacks.forEach((stack, key) => {
-              const bound = motion.ARC_CEILING + tallest[stack.line];
-              if (peak.get(key) > bound + 1e-9) {
-                failures.push(
-                  `${label}: ${key} peaks at ${peak
-                    .get(key)
-                    .toFixed(2)}, over ${bound.toFixed(2)}`
-                );
-              }
-            });
-            movers.forEach(({ from, to }) => {
-              if (motion.flipAt(from, to, plan, 1) !== to) {
-                failures.push(
-                  `${label}: ${from.id} doesn't land on its target`
-                );
-              }
-              const start = motion.flipAt(from, to, plan, 0);
-              if (
-                start.x !== from.x ||
-                start.y !== from.y ||
-                start.z !== from.z
-              ) {
-                failures.push(`${label}: t 0 isn't \`from\``);
-              }
-            });
-          })
-        )
+          }
+          movers.forEach(({ from, to }) => {
+            if (motion.flipAt(from, to, plan, 1) !== to) {
+              failures.push(`${label}: ${from.id} doesn't land on its target`);
+            }
+            const start = motion.flipAt(from, to, plan, 0);
+            if (
+              start.x !== from.x ||
+              start.y !== from.y ||
+              start.z !== from.z
+            ) {
+              failures.push(`${label}: t 0 isn't \`from\``);
+            }
+          });
+        })
       );
       return {
         failures: failures.slice(0, 40),
@@ -621,6 +656,10 @@ test("a flip is never shorter than a turn or longer than its cap", async ({
         end: motion.flipAt(mover.from, mover.to, plan, 1) === mover.to,
         // Half-way through the time played, it is on its way
         moving: half.x > mover.from.x && half.x < mover.to.x,
+        // Alone on its line, it has nothing to rise over
+        low: [0.1, 0.3, 0.5, 0.7, 0.9].every(
+          (t) => motion.flipAt(mover.from, mover.to, plan, t).y === 0
+        ),
       };
     };
     return {
@@ -636,6 +675,7 @@ test("a flip is never shorter than a turn or longer than its cap", async ({
     expect(result[name].duration, name).toBeLessThanOrEqual(result.cap);
     expect(result[name].end, name).toBe(true);
     expect(result[name].moving, name).toBe(true);
+    expect(result[name].low, name).toBe(true);
   }
   expect(result.none).toBe(0);
 });

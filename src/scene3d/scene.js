@@ -714,11 +714,11 @@ export function createScene(
   // The size of the board given to setSquares
   const boardSize = () => Math.round(Math.sqrt(squareList.length));
 
-  // Hops `movers` ([{ from, to }]) to their places across the mirror of a
-  // flip, from now, over `still`, the board's pieces that stay
+  // Moves `movers` ([{ from, to }]) to their places across the mirror of a
+  // flip, all at once from now, over `still`, the board's pieces that stay
   const startFlip = (turn, movers, still) => {
     const start = clock();
-    const plan = planFlip(movers, still);
+    const plan = planFlip(movers, still, boardSize());
     moving = movers.length;
     // The squares' colours fade over the whole flip
     animations.forEach((animation) => {
