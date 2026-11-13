@@ -72,6 +72,7 @@ export default {
         config: state.game.config,
         transform: state.ui.boardTransform,
         showUnplayed: state.ui.unplayedPieces,
+        fade: state.ui.board3DFadeBuried,
       });
     },
     squares() {

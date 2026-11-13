@@ -335,6 +335,15 @@ export const SETTINGS = [
     disabledHint: "settings.requires3D",
     sync: "board3D",
   }),
+  ui("board3DFadeBuried", {
+    label: "Fade Buried Pieces",
+    keywords: ["captives", "carry limit", "immovable", "transparent"],
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "board3D",
+  }),
 
   // Board / Sound
   ui("sound", {

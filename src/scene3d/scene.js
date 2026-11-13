@@ -16,7 +16,9 @@
 // would hide, and the contact shades on the board, which multiply the colour
 // beneath them, leave the transparent clear as it is. While the board turns,
 // the square part of it, lifted with its pieces, is drawn in the first pass
-// too: it is one thing, in front of the interface or not at all.
+// too: it is one thing, in front of the interface or not at all. The faded
+// pieces (see `setPieces`), which are see-through, are drawn in the first
+// pass only, over everything under them, so that they show once.
 import {
   BoxGeometry,
   Color,
@@ -57,6 +59,7 @@ import { createLabels } from "./labels";
 import { contactShades, onBoard, turnLift, turnNeed } from "./layout";
 import { createLights, disposeLights, updateLights } from "./lights";
 import {
+  fadedPieceMaterial,
   pieceMaterial,
   setPieceBorders,
   setPieceColors,
@@ -77,6 +80,8 @@ const TABLE_SIZE = 400;
 // colour: beyond what any view but a low one shows, and done before its edge
 const TABLE_FADE = [40, TABLE_SIZE / 2 - 10];
 const KINDS = ["flat", "wall", "cap"];
+// The faded pieces' meshes' keys end in this
+const FADED = "faded";
 const PLACEHOLDER = "#808080";
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -283,19 +288,24 @@ export function createScene(
   // The stack counts as last given, and where each piece's top face is
   let countList = [];
   let tops = new Map();
-  // Pieces: one instanced mesh per player and kind
+  // Pieces: one instanced mesh per player and kind, and one more of each for
+  // the faded pieces (keyed with FADED), see-through, which cast no shadow
+  // and, like 2.5D's, show what is behind them
   const flat = flatGeometry();
   const cap = capGeometry();
   const materials = {};
+  const fadedMaterials = {};
   const meshes = {};
   [1, 2].forEach((color) => {
     KINDS.forEach((kind) => {
-      materials[color + kind] = pieceMaterial({
+      const material = pieceMaterial({
         color: PLACEHOLDER,
         rim: PLACEHOLDER,
         rimWidth: 0,
         shape: kind === "cap" ? "cylinder" : "box",
       });
+      materials[color + kind] = material;
+      fadedMaterials[color + kind] = fadedPieceMaterial(material);
     });
   });
 
@@ -331,8 +341,9 @@ export function createScene(
     triangles: 0,
     layouts: 0,
     lampsBuilt: 0,
-    // The pieces in the last frame drawn
+    // The pieces in the last frame drawn, and how many of them were faded
     pieces: 0,
+    faded: 0,
     // The contact shades in the last frame drawn
     contacts: 0,
     // The stack counts in the last frame drawn
@@ -416,10 +427,29 @@ export function createScene(
     } else {
       counts.frontCalls = 0;
     }
-    renderer.render(scene, camera);
+    // The faded pieces are see-through: drawn twice, in front and here, they
+    // would show twice as strong. With a front canvas they are drawn there
+    // only, over the interface and the whole frame under it.
+    const hidden = frontContext
+      ? Object.keys(meshes).filter(
+          (key) => key.endsWith(FADED) && meshes[key].visible
+        )
+      : [];
+    hidden.forEach((key) => (meshes[key].visible = false));
+    try {
+      renderer.render(scene, camera);
+    } finally {
+      hidden.forEach((key) => (meshes[key].visible = true));
+    }
     counts.frames++;
     counts.pieces = Object.values(meshes).reduce(
       (sum, mesh) => sum + (mesh.visible ? mesh.count : 0),
+      0
+    );
+    counts.faded = Object.keys(meshes).reduce(
+      (sum, key) =>
+        sum +
+        (key.endsWith(FADED) && meshes[key].visible ? meshes[key].count : 0),
       0
     );
     counts.contacts = contact.count();
@@ -629,8 +659,9 @@ export function createScene(
   const writePieces = () => {
     const groups = {};
     const drawn = placed.map((piece) => shown.get(piece.id) || piece);
-    drawn.forEach((piece) => {
-      const key = piece.color + piece.kind;
+    // Faded or not as placed: a piece keeps it all the way to its place
+    drawn.forEach((piece, i) => {
+      const key = piece.color + piece.kind + (placed[i].faded ? FADED : "");
       (groups[key] = groups[key] || []).push(piece);
     });
     Object.keys(meshes).forEach((key) => {
@@ -1015,7 +1046,9 @@ export function createScene(
     // With `animate` and a `turn` (layout.boardTurn), the pieces whose
     // placement has changed follow it from where they are drawn: those on the
     // board, since the reserve's don't change. Anything else, and any call
-    // while a turn runs, puts every piece where it belongs at once.
+    // while a turn runs, puts every piece where it belongs at once. A piece
+    // placed `faded` (layout.pieceTransforms) is drawn see-through, casts no
+    // shadow, and has no contact shade, nor holds one up.
     setPieces(pieces, pieceCounts, { turn = null, animate = false } = {}) {
       if (disposed) {
         return;
@@ -1031,28 +1064,33 @@ export function createScene(
         const kind = key.slice(1);
         const list = groups[key] || [];
         const counts = (pieceCounts && pieceCounts[color]) || {};
+        // The faded mesh holds as many, so that it is rarely made again
         const capacity = Math.max(
           (kind === "cap" ? counts.cap : counts.flat) || 0,
           list.length
         );
-        let mesh = meshes[key];
-        if (!mesh || mesh.userData.capacity !== capacity) {
+        [false, true].forEach((faded) => {
+          const name = key + (faded ? FADED : "");
+          let mesh = meshes[name];
+          if (mesh && mesh.userData.capacity === capacity) {
+            return;
+          }
           if (mesh) {
             scene.remove(mesh);
             mesh.dispose();
           }
           mesh = new InstancedMesh(
             kind === "cap" ? cap : flat,
-            materials[key],
+            (faded ? fadedMaterials : materials)[key],
             capacity
           );
           mesh.userData.capacity = capacity;
-          mesh.castShadow = true;
+          mesh.castShadow = !faded;
           mesh.receiveShadow = true;
           mesh.frustumCulled = false;
-          meshes[key] = mesh;
+          meshes[name] = mesh;
           scene.add(mesh);
-        }
+        });
       });
       const before = shown;
       placed = pieces
@@ -1262,6 +1300,38 @@ export function createScene(
       return [pixel[0], pixel[1], pixel[2]];
     },
 
+    // [[r, g, b, a], …] of the CSS px from (x, y), `width` by `height`, row
+    // by row from the top, drawn afresh; null while the context is lost
+    readPixels(x, y, width, height) {
+      if (disposed || lost) {
+        return null;
+      }
+      drawNow();
+      const gl = renderer.getContext();
+      const ratio = renderer.getPixelRatio();
+      const w = Math.round(width * ratio);
+      const h = Math.round(height * ratio);
+      const data = new Uint8Array(w * h * 4);
+      renderer.setRenderTarget(null);
+      gl.readPixels(
+        Math.floor(x * ratio),
+        gl.drawingBufferHeight - Math.floor(y * ratio) - h,
+        w,
+        h,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        data
+      );
+      const pixels = [];
+      for (let row = h - 1; row >= 0; row--) {
+        for (let col = 0; col < w; col++) {
+          const i = (row * w + col) * 4;
+          pixels.push([data[i], data[i + 1], data[i + 2], data[i + 3]]);
+        }
+      }
+      return pixels;
+    },
+
     // Frees everything and cancels a pending frame. After this every setter
     // does nothing. The WebGL context lives as long as the canvas does, unless
     // `releaseContext` lets it go now, for a canvas that is going away.
@@ -1294,9 +1364,11 @@ export function createScene(
       }
       flat.dispose();
       cap.dispose();
-      [...Object.values(materials), ...surfaces].forEach((material) =>
-        material.dispose()
-      );
+      [
+        ...Object.values(materials),
+        ...Object.values(fadedMaterials),
+        ...surfaces,
+      ].forEach((material) => material.dispose());
       if (environment) {
         environment.dispose();
       }

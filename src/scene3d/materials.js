@@ -145,6 +145,31 @@ export function pieceMaterial({
   return material;
 }
 
+// How much of a faded piece shows: the 2.5D board's opacity for the pieces
+// buried past the carry limit (Piece.vue)
+export const FADED_OPACITY = 0.35;
+
+// The faded twin of a piece's material: see-through, as the 2.5D board's
+// faded pieces are. It writes no depth, so that whatever lies behind it
+// shows through, and is drawn after the solid pieces, which it depth-tests
+// against. It shares the material's colors and uniforms, so that
+// setPieceColors and setPieceBorders on the material set it too.
+export function fadedPieceMaterial(material) {
+  const faded = new MeshPhysicalMaterial({
+    roughness: material.roughness,
+    metalness: material.metalness,
+    transparent: true,
+    opacity: FADED_OPACITY,
+    depthWrite: false,
+  });
+  faded.specularIntensity = material.specularIntensity;
+  faded.color = material.color;
+  faded.userData.uniforms = material.userData.uniforms;
+  faded.defines = { ...material.defines };
+  faded.onBeforeCompile = material.onBeforeCompile;
+  return faded;
+}
+
 export function setPieceColors(
   material,
   { color, rim, rimWidth, edge = color, edgeRim = rim }

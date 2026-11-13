@@ -64,6 +64,14 @@ test.describe("settings registry", () => {
           in2D: byId("ui:board3DPieceBorders").disabledWhen(view(false, false)),
           in3D: byId("ui:board3DPieceBorders").disabledWhen(view(true, false)),
         },
+        fade: byId("ui:board3DFadeBuried") && {
+          label: byId("ui:board3DFadeBuried").label,
+          default: window.app.$store.state.ui.defaults.board3DFadeBuried,
+          in2D: byId("ui:board3DFadeBuried").disabledWhen(view(false, false)),
+          in25D: byId("ui:board3DFadeBuried").disabledWhen(view(true, true)),
+          in3D: byId("ui:board3DFadeBuried").disabledWhen(view(true, false)),
+          sync: byId("ui:board3DFadeBuried").sync,
+        },
         // Each row stands on its own: none takes Board View's state
         children: SETTINGS.filter(
           (e) => e.section === "scene3d" && e.dependsOn
@@ -84,6 +92,7 @@ test.describe("settings registry", () => {
       "ui:orthographic",
       "ui:perspective",
       "ui:board3DPieceBorders",
+      "ui:board3DFadeBuried",
     ]);
     expect(result.inView).toEqual([
       "ui:animateBoard",
@@ -108,6 +117,14 @@ test.describe("settings registry", () => {
       in3D: false,
     });
     expect(result.borders).toEqual({ default: true, in2D: true, in3D: false });
+    expect(result.fade).toEqual({
+      label: "Fade Buried Pieces",
+      default: false,
+      in2D: true,
+      in25D: true,
+      in3D: false,
+      sync: "board3D",
+    });
     // The pieces are always in front of the interface
     expect(result.interfaceOnTop).toBe(false);
     expect(result.stored).toBe(false);

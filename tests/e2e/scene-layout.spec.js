@@ -537,6 +537,76 @@ test("each piece's contact shade is its footprint", async ({ page }) => {
   );
 });
 
+test("the pieces buried past the carry limit fade, and take and give no shade", async ({
+  page,
+}) => {
+  // 5×5: a stack of 7 (two past the carry limit) on a5, 9 (four past) on
+  // b5, 5 (at it) on c5
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "2121212,212121212,12121,x2/x5/x5/x5/x5 1 12"]'
+  );
+  const result = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const { pieces } = state.game.board;
+    const place = (fade) =>
+      layout.pieceTransforms({
+        pieces,
+        config: state.game.config,
+        transform: [0, 0],
+        showUnplayed: true,
+        fade,
+      });
+    const on = place(true);
+    const off = place(false);
+    const byLevel = (list, square) =>
+      Object.keys(pieces)
+        .filter((id) => pieces[id].square === square)
+        .sort((a, b) => pieces[a].z - pieces[b].z)
+        .map((id) => list.find((p) => p.id === id));
+    const shades = layout.contactShades(on);
+    const shaded = (square) =>
+      byLevel(on, square).map((p) => shades.some((s) => s.id === p.id));
+    return {
+      // As the 2.5D board fades them: by the piece's own isImmovable
+      immovable: Object.keys(pieces)
+        .filter((id) => pieces[id].square && pieces[id].isImmovable)
+        .sort(),
+      faded: on
+        .filter((p) => p.faded)
+        .map((p) => p.id)
+        .sort(),
+      fadedOff: off.filter((p) => "faded" in p).length,
+      a5: byLevel(on, "a5").map((p) => Boolean(p.faded)),
+      b5: byLevel(on, "b5").map((p) => Boolean(p.faded)),
+      c5: byLevel(on, "c5").map((p) => Boolean(p.faded)),
+      // Off, the placements are as they were
+      same: JSON.stringify(off) === JSON.stringify(place(undefined)),
+      shades: { a5: shaded("a5"), b5: shaded("b5"), c5: shaded("c5") },
+      // and every other shade is as without fading: 3 fewer on a5, 5 on b5
+      others: layout.contactShades(off).length - shades.length,
+    };
+  });
+  expect(result.faded).toEqual(result.immovable);
+  expect(result.a5).toEqual([true, true, false, false, false, false, false]);
+  expect(result.b5).toEqual([
+    ...[true, true, true, true],
+    ...[false, false, false, false, false],
+  ]);
+  expect(result.c5).toEqual([false, false, false, false, false]);
+  expect(result.fadedOff).toBe(0);
+  expect(result.same).toBe(true);
+  // No shade under a faded piece, nor on one: only from the third piece
+  // over the last faded one up
+  expect(result.shades).toEqual({
+    a5: [false, false, false, true, true, true, true],
+    b5: [false, false, false, false, false, true, true, true, true],
+    c5: [true, true, true, true, true],
+  });
+  expect(result.others).toBe(8);
+});
+
 test("coordinates follow the board transform", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await setUI(page, "axisLabelsSmall", false);

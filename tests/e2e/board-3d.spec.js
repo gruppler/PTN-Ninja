@@ -263,6 +263,130 @@ test("piece borders can be turned off", async ({ page }) => {
   }
 });
 
+test("buried pieces fade, in front as on the canvas", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // A stack of 8 on c1, two past the carry limit, its bottom two black
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,22121212,x3 1 10"]');
+  expect(await buildScene(page)).toBe(true);
+  // Close up on the side of c1's bottom piece, toward the viewer, at 45°,
+  // orthographic: an 8 px square there, as the canvas and the front canvas
+  // over it show it together
+  const read = (placements, withFront) =>
+    page.evaluate(
+      async ([placements, withFront]) => {
+        const s = await window.app.$scene3d();
+        const { FLAT_SIZE, FLAT_THICKNESS } = s.dimensions;
+        const { scene, pieces } = window.__scene;
+        const metrics = {
+          space: { width: 800, height: 500 },
+          origin: { x: 400, y: 250 },
+          width: 465,
+          height: 395.2,
+          cols: [0, 360, 105],
+          rows: [0, 35.2, 360, 0, 0],
+          em: 15.75,
+        };
+        const layout = s.layout.boardLayout(metrics, { size: 6 });
+        const make = (x, y) =>
+          s.camera.cameraFor({
+            matrix: s.camera.cssMatrix({ rotation: [0, 1.5], scale: 3, x, y }),
+            metrics,
+            layout,
+            perspective: 0,
+          });
+        const side = [-0.5, FLAT_THICKNESS / 2, 2.5 + FLAT_SIZE / 2];
+        const at = s.camera.project(make(0, 0), side);
+        scene.setCamera(make(400 - at[0], 250 - at[1]));
+        scene.setFront(withFront ? window.__front : null);
+        const list =
+          placements === "without"
+            ? // Without the two, the rest left where they are, casting the
+              // same shadow
+              pieces().filter((p) => p.x !== -0.5 || p.z !== 2.5 || p.y > 0.3)
+            : window.__fade(placements === "faded");
+        scene.setPieces(list, window.app.$store.state.game.config.pieceCounts);
+        const canvas = scene.readPixels(396, 246, 8, 8);
+        const front = withFront
+          ? window.__front.getContext("2d").getImageData(396, 246, 8, 8).data
+          : null;
+        // The front canvas's pixel over the canvas's
+        const shown = canvas.map((p, i) => {
+          if (!front) return p.slice(0, 3);
+          const a = front[i * 4 + 3] / 255;
+          return [0, 1, 2].map((c) => front[i * 4 + c] * a + p[c] * (1 - a));
+        });
+        const { pieces: drawn, contacts } = scene.snapshot();
+        return {
+          shown,
+          alpha: front ? canvas.map((_, i) => front[i * 4 + 3]) : null,
+          faded: drawn
+            .filter((p) => p.faded)
+            .map((p) => p.y)
+            .sort((a, b) => a - b),
+          drawn: scene.stats().faded,
+          contacts,
+        };
+      },
+      [placements, withFront]
+    );
+  try {
+    await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      window.__fade = (fade) =>
+        s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: true,
+          fade,
+        });
+      const front = document.createElement("canvas");
+      front.style.cssText =
+        "position:fixed;left:0;top:0;width:800px;height:500px;z-index:10000";
+      document.body.appendChild(front);
+      window.__front = front;
+    });
+    const solid = await read("solid", true);
+    const faded = await read("faded", true);
+    const alone = await read("faded", false);
+    const bare = await read("without", false);
+    // The bottom two are faded, with the setting; none without
+    expect(solid.faded).toEqual([]);
+    expect(faded.faded).toEqual([0, 0.1875]);
+    expect(faded.drawn).toBe(2);
+    expect(solid.drawn).toBe(0);
+    // Neither has a shade, nor the piece on them
+    expect(solid.contacts - faded.contacts).toBe(3);
+    // Through the side of the faded piece: between the piece and what is
+    // behind it
+    const mean = (patch) =>
+      patch.reduce((sum, p) => sum + luminance(p), 0) / patch.length;
+    const [piece, through, behind] = [solid, faded, bare].map((r) =>
+      mean(r.shown)
+    );
+    expect(Math.abs(behind - piece)).toBeGreaterThan(40);
+    const share = (through - piece) / (behind - piece);
+    expect(share).toBeGreaterThan(0.5);
+    expect(share).toBeLessThan(0.8);
+    // In front, it is drawn there only, see-through: shown the same as on
+    // the canvas without a front canvas, not twice as strong
+    expect(Math.abs(mean(alone.shown) - through)).toBeLessThan(3);
+    faded.alpha.forEach((a, i) => {
+      expect(a, `${i}`).toBeGreaterThan(255 * 0.25);
+      expect(a, `${i}`).toBeLessThan(255 * 0.5);
+    });
+    // Solid, the piece is opaque in front
+    expect(solid.alpha.every((a) => a === 255)).toBe(true);
+  } finally {
+    await page.evaluate(() => {
+      if (window.__front) window.__front.remove();
+      window.__front = null;
+    });
+    await dropScene(page);
+  }
+});
+
 test("pieces darken the board where they touch it", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
@@ -1603,6 +1727,128 @@ test.describe("with WebGL", () => {
       expect(after.shadowFrames).toBe(before.shadowFrames);
     } finally {
       await setUI(page, "board3DPieceBorders", true);
+    }
+  });
+
+  test("buried pieces fade with the setting, through a move, a turn and a flip", async ({
+    page,
+  }) => {
+    test.setTimeout(400000);
+    // A stack of 8 on c1, and one of 6 on d1 with white's flat on d2 to move
+    // onto it
+    await loadPTN(
+      page,
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x3,1,x2/x2,22121212,212121,x2 1 12"]'
+    );
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await find(page, "BoardScene");
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    // The faded pieces' ids, and the shades, as drawn now
+    const faded = () =>
+      page.evaluate(() => {
+        const { scene } = window.__vm.BoardScene;
+        const { pieces, contacts } = scene.snapshot();
+        return {
+          ids: pieces
+            .filter((p) => p.faded)
+            .map((p) => p.id)
+            .sort(),
+          drawn: scene.stats().faded,
+          contacts,
+        };
+      });
+    // The pieces the 2.5D board fades
+    const immovable = () =>
+      page.evaluate(() => {
+        const { pieces } = window.app.$store.state.game.board;
+        return Object.keys(pieces)
+          .filter((id) => pieces[id].square && pieces[id].isImmovable)
+          .sort();
+      });
+    try {
+      await sceneAtRest(page);
+      const solid = await faded();
+      expect(solid.ids).toEqual([]);
+      // Turned on: one frame, the bottom two of c1 faded
+      let before = await stats();
+      await setUI(page, "board3DFadeBuried", true);
+      await expect
+        .poll(async () => (await faded()).drawn, { timeout: 30000 })
+        .toBe(2);
+      await sceneAtRest(page);
+      let after = await stats();
+      expect(after.frames).toBe(before.frames + 1);
+      const on = await faded();
+      expect(on.ids).toEqual(await immovable());
+      expect(on.ids).toHaveLength(2);
+      expect(solid.contacts - on.contacts).toBe(3);
+      // d1 crosses the limit: its bottom piece fades too
+      await page.evaluate(() =>
+        window.app.$store.dispatch("game/APPEND_PLY", "d2-")
+      );
+      await expect
+        .poll(async () => (await faded()).drawn, { timeout: 30000 })
+        .toBe(3);
+      expect((await faded()).ids).toEqual(await immovable());
+      await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+      await expect
+        .poll(async () => (await faded()).drawn, { timeout: 30000 })
+        .toBe(2);
+      await sceneAtRest(page);
+      // Mid-way through a turn and a flip, still the same two, and their
+      // shades still gone
+      for (const action of ["ui/ROTATE_RIGHT", "ui/FLIP_HORIZONTAL"]) {
+        const start = (await stats()).frames;
+        await page.evaluate(async (action) => {
+          const { scene } = window.__vm.BoardScene;
+          scene.setTimeScale(0.001);
+          window.app.$store.dispatch(action);
+          await window.app.$nextTick();
+        }, action);
+        await expect
+          .poll(async () => (await stats()).frames, {
+            timeout: 30000,
+            message: action,
+          })
+          .toBeGreaterThan(start + 1);
+        const mid = await faded();
+        expect((await stats()).moving, action).toBeGreaterThan(0);
+        expect(mid.ids, action).toEqual(on.ids);
+        expect(mid.drawn, action).toBe(2);
+        // A turn carries the shades with the board; a flip leaves out those
+        // of the pieces on their way
+        if (action === "ui/ROTATE_RIGHT") {
+          expect(mid.contacts, action).toBe(on.contacts);
+        } else {
+          expect(mid.contacts, action).toBeLessThan(on.contacts);
+        }
+        await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+        await expect
+          .poll(async () => (await stats()).animating, {
+            timeout: 30000,
+            message: action,
+          })
+          .toBe(false);
+        const end = await faded();
+        expect(end.ids, action).toEqual(on.ids);
+        expect(end.contacts, action).toBe(on.contacts);
+      }
+      // Turned off: one frame, every piece solid
+      await sceneAtRest(page);
+      before = await stats();
+      await setUI(page, "board3DFadeBuried", false);
+      await expect
+        .poll(async () => (await faded()).drawn, { timeout: 30000 })
+        .toBe(0);
+      await sceneAtRest(page);
+      after = await stats();
+      expect(after.frames).toBe(before.frames + 1);
+      expect((await faded()).ids).toEqual([]);
+    } finally {
+      await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+      await setUI(page, "board3DFadeBuried", false);
+      await setUI(page, "boardTransform", [0, 0]);
     }
   });
 

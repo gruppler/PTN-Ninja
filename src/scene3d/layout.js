@@ -266,8 +266,16 @@ const pieceBase = (piece) => piece.z * FLAT_THICKNESS;
 export const pieceTop = (piece) =>
   pieceBase(piece) + PIECE_HEIGHT[pieceKind(piece)];
 
-// Every piece's base, in squares: { id, color, kind, x, y, z, yaw }
-export function pieceTransforms({ pieces, config, transform, showUnplayed }) {
+// Every piece's base, in squares: { id, color, kind, x, y, z, yaw }, and
+// `faded: true` with `fade` for a piece the 2.5D board fades: one on the
+// board buried below the top `size` of its stack (Piece.vue's immovable)
+export function pieceTransforms({
+  pieces,
+  config,
+  transform,
+  showUnplayed,
+  fade = false,
+}) {
   const size = config.size;
   const dbs = config.openingDoubleBlackStack ? 1 : 0;
   const list = [];
@@ -310,6 +318,7 @@ export function pieceTransforms({ pieces, config, transform, showUnplayed }) {
       y,
       z: (size - 1) / 2 - row,
       yaw: kind === "wall" ? WALL_YAW[piece.color] : 0,
+      ...(fade && piece.square && piece.isImmovable ? { faded: true } : {}),
     });
   });
   return list;
@@ -332,8 +341,10 @@ const FOOTPRINTS = {
 // depth, radius, support }. `support` is the footprint of the piece it stands
 // on ({ width, depth, radius }, centered under it and unturned), past which
 // the shade must not spread, or null for a piece on the board. A piece above
-// the board with nothing under it has no shade.
-export function contactShades(placements) {
+// the board with nothing under it has no shade. A faded piece has none, and
+// holds none up: seen through it, a shade would be a dark slab in the stack.
+export function contactShades(all) {
+  const placements = all.filter((p) => !p.faded);
   const columns = {};
   const where = ({ x, z }) => `${x.toFixed(4)},${z.toFixed(4)}`;
   placements.forEach((p) =>

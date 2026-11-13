@@ -105,6 +105,7 @@ export default {
   "Expand All": "Expand All",
   "Export Image": "Export Image",
   "Export PTN File": "Export PTN File",
+  "Fade Buried Pieces": "Fade Buried Pieces",
   Files: "Files",
   "First Branch": "First Branch",
   Fixed: "Fixed",
