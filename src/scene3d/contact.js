@@ -20,12 +20,12 @@ import {
 } from "three";
 import { flatPlane } from "./geometry";
 
-// The share of light taken at the footprint's edge. The blend multiplies the
-// sRGB-encoded values in the framebuffer, so 0.55 takes about 80% of the
-// linear light there.
-export const CONTACT_STRENGTH = 0.55;
+// How much darker the footprint's edge is drawn: the blend multiplies the
+// sRGB-encoded values in the framebuffer by one minus this. Craig found 0.55
+// over 0.12 of a square much too dark, and the lamps' shadow alone too pale.
+export const CONTACT_STRENGTH = 0.28;
 // Squares from the edge to nothing
-export const CONTACT_SPREAD = 0.12;
+export const CONTACT_SPREAD = 0.08;
 
 // What nothing below a piece limits a shade to: far more than any spread
 const UNSUPPORTED = 1000;
