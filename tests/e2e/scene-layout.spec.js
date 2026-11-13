@@ -221,6 +221,90 @@ test("boardTurn says how each square moves", async ({ page }) => {
   expect(failures).toEqual([]);
 });
 
+test("a turned board shows the same picture, turned", async ({ page }) => {
+  // Each square keeps its place in the list and its colour, so the squares
+  // as a turn leaves them, turned back, are the squares before it
+  const failures = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const failures = [];
+    for (let size = 3; size <= 8; size++) {
+      for (let r = 0; r < 4; r++) {
+        for (let f = 0; f < 2; f++) {
+          for (let k = 1; k < 4; k++) {
+            const from = [r, f];
+            const to = [(r + k) % 4, f];
+            const { angle } = layout.boardTurn(from, to);
+            const before = layout.squares({ size, transform: from });
+            const after = layout.squares({ size, transform: to });
+            before.forEach((s, i) => {
+              const x = s.x * Math.cos(angle) - s.z * Math.sin(angle);
+              const z = s.x * Math.sin(angle) + s.z * Math.cos(angle);
+              const a = after[i];
+              if (
+                a.coord !== s.coord ||
+                a.dark !== s.dark ||
+                Math.abs(a.x - x) > 1e-9 ||
+                Math.abs(a.z - z) > 1e-9
+              ) {
+                failures.push(`${size} ${from} -> ${to}: ${s.coord}`);
+              }
+            });
+          }
+        }
+      }
+    }
+    return failures;
+  });
+  expect(failures).toEqual([]);
+});
+
+test("a turning board lifts just clear of what its corners sweep", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { dimensions, layout } = await window.app.$scene3d();
+    const { FLAT_THICKNESS, LIP, PIECE_HEIGHT } = dimensions;
+    const flats = (id, x, z, n) =>
+      new Array(n).fill(0).map((_, i) => ({
+        id: `${id}${i}`,
+        color: 1,
+        kind: "flat",
+        x,
+        y: i * FLAT_THICKNESS,
+        z,
+        yaw: 0,
+      }));
+    const board = [...flats("a", -2.5, 2.5, 5), ...flats("b", 0.5, 0.5, 9)];
+    // 3.5 from the centre of a 6×6 board, whose corners sweep 4.24 from it
+    const inside = flats("in", 3.5, -1.25, 6);
+    // Its nearest corner 4.6 from the centre
+    const outside = flats("out", 4.25, 2.5, 12);
+    // Its nearest corner just inside the circle
+    const edge = flats("edge", 4.25, 1.25, 3);
+    const lift = (list) => layout.turnLift(6, list);
+    return {
+      clearance: layout.TURN_CLEARANCE,
+      lip: LIP,
+      empty: lift(board),
+      none: lift([]),
+      inside: lift([...board, ...inside]),
+      insideTop: 5 * FLAT_THICKNESS + PIECE_HEIGHT.flat,
+      outside: lift([...board, ...outside]),
+      edge: lift([...board, ...outside, ...edge]),
+      edgeTop: 2 * FLAT_THICKNESS + PIECE_HEIGHT.flat,
+    };
+  });
+  // Nothing beside the board: just clear of the frame's lip
+  expect(result.empty).toBeCloseTo(result.lip + result.clearance, 9);
+  expect(result.none).toBeCloseTo(result.lip + result.clearance, 9);
+  // A tall stack where the corners pass: its top
+  expect(result.inside).toBeCloseTo(result.insideTop + result.clearance, 9);
+  // A taller one beyond them doesn't count
+  expect(result.outside).toBeCloseTo(result.lip + result.clearance, 9);
+  // One that the corners only just reach does
+  expect(result.edge).toBeCloseTo(result.edgeTop + result.clearance, 9);
+});
+
 const MIDGAME =
   '[Size "6"]\n\n1. a1 f6 2. c3 d4 3. c4 c5 4. Cb2 Sd3 5. c3+ c3 6. 2c4+ b5';
 

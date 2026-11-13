@@ -14,6 +14,7 @@ import {
   FRAME_GAP_PX,
   FRAME_MARGIN,
   INSET_LIFT,
+  LIP,
   PIECE_HEIGHT,
   WALL_YAW,
 } from "./dimensions";
@@ -361,4 +362,72 @@ export function contactShades(placements) {
     });
   });
   return shades;
+}
+
+// How far a turning board clears what it passes over, in squares
+export const TURN_CLEARANCE = 0.05;
+
+// Whether a placement stands on the board of this size
+export const onBoard = (size, { x, z }) =>
+  Math.abs(x) < size / 2 && Math.abs(z) < size / 2;
+
+// The radius about a placement's centre that its footprint lies within,
+// whatever its yaw
+const reach = ({ kind }) =>
+  Math.hypot(FOOTPRINTS[kind].width, FOOTPRINTS[kind].depth) / 2;
+
+// The pieces beside a board of this size (pieceTransforms' output), each as
+// { x, z, reach, top }
+const obstacles = (size, placements) =>
+  placements
+    .filter((p) => !onBoard(size, p))
+    .map((p) => ({
+      x: p.x,
+      z: p.z,
+      reach: reach(p),
+      top: p.y + PIECE_HEIGHT[p.kind],
+    }));
+
+// How high the squares of a board of this size must be lifted to turn in
+// place, in squares: clear of the frame's lip, and of the tallest piece
+// beside the board (in `placements`, pieceTransforms' output) that stands
+// where the board's corners sweep, a circle of radius size / √2 about its
+// centre, with TURN_CLEARANCE to spare
+export function turnLift(size, placements) {
+  const radius = size / Math.SQRT2;
+  let lift = LIP;
+  obstacles(size, placements).forEach(({ x, z, reach, top }) => {
+    if (Math.hypot(x, z) - reach < radius) {
+      lift = Math.max(lift, top);
+    }
+  });
+  return lift + TURN_CLEARANCE;
+}
+
+// As turnLift, for the board turned by just `angle` about its centre: a
+// function of the angle that gives how high the squares must be to lie
+// there. Nothing at a quarter turn, where they lie in their hole again.
+export function turnNeed(size, placements) {
+  const half = size / 2;
+  const list = obstacles(size, placements);
+  return (angle) => {
+    if (Math.abs(Math.sin(2 * angle)) < 1e-9) {
+      return 0;
+    }
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    let need = LIP;
+    list.forEach(({ x, z, reach, top }) => {
+      // The piece's centre in the turned board's frame, and how far it lies
+      // from the board's square there
+      const u = x * cos + z * sin;
+      const v = -x * sin + z * cos;
+      const dx = Math.max(Math.abs(u) - half, 0);
+      const dz = Math.max(Math.abs(v) - half, 0);
+      if (Math.hypot(dx, dz) < reach) {
+        need = Math.max(need, top);
+      }
+    });
+    return need + TURN_CLEARANCE;
+  };
 }

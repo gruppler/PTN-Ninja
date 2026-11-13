@@ -1416,6 +1416,74 @@ test.describe("with WebGL", () => {
     await setUI(page, "animateBoard", true);
   });
 
+  test("a turn lifts the board and turns it with its pieces", async ({
+    page,
+  }) => {
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    const snapshot = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.snapshot());
+    await expect
+      .poll(async () => (await stats()).animating, { timeout: 30000 })
+      .toBe(false);
+    await sceneAtRest(page);
+    const before = await snapshot();
+    const calls = (await stats()).calls;
+    expect(before.body).toBe(undefined);
+    // Slow enough that, however long a frame takes, some are drawn mid-way
+    await page.evaluate(() => {
+      window.__vm.BoardScene.scene.setTimeScale(0.02);
+      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+    });
+    let mid = null;
+    await expect
+      .poll(
+        async () => {
+          mid = await snapshot();
+          const { body } = mid;
+          return Boolean(
+            body &&
+              body.lift > 0.5 &&
+              Math.abs(body.angle) > 0.2 &&
+              Math.abs(body.angle) < Math.PI / 2 - 0.2
+          );
+        },
+        { timeout: 120000 }
+      )
+      .toBe(true);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    const { angle, lift } = mid.body;
+    const onBoard = (p) => Math.abs(p.x) < 3 && Math.abs(p.z) < 3;
+    const old = new Map(before.pieces.map((p) => [p.id, p]));
+    mid.pieces.forEach((p) => {
+      const q = old.get(p.id);
+      expect(p.scale, p.id).toBe(1);
+      if (!onBoard(q)) {
+        // The reserve stays where it is
+        expect(p, p.id).toEqual(q);
+        return;
+      }
+      // On the body: turned about the centre and lifted with it
+      const x = q.x * Math.cos(angle) - q.z * Math.sin(angle);
+      const z = q.x * Math.sin(angle) + q.z * Math.cos(angle);
+      expect(p.x, p.id).toBeCloseTo(x, 6);
+      expect(p.z, p.id).toBeCloseTo(z, 6);
+      expect(p.y, p.id).toBeCloseTo(q.y + lift, 6);
+    });
+    // Every shade still lies under its piece, on the body too
+    expect(mid.contacts).toBe(before.contacts);
+    await expect
+      .poll(async () => (await stats()).animating, { timeout: 30000 })
+      .toBe(false);
+    await sceneAtRest(page);
+    const after = await snapshot();
+    expect(after.body).toBe(undefined);
+    expect(after.contacts).toBe(before.contacts);
+    // At rest the scene draws as it did before
+    expect((await stats()).calls).toBe(calls);
+    await setUI(page, "boardTransform", [0, 0]);
+  });
+
   test("the in-board labels are hidden while the board turns", async ({
     page,
   }) => {

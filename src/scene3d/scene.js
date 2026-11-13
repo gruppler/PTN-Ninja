@@ -50,10 +50,18 @@ import {
   insetGeometry,
 } from "./geometry";
 import { createLabels } from "./labels";
-import { contactShades } from "./layout";
+import { contactShades, onBoard, turnLift, turnNeed } from "./layout";
 import { createLights, disposeLights, updateLights } from "./lights";
 import { pieceMaterial, setPieceColors, surfaceMaterial } from "./materials";
-import { TURN_DURATION, ease, flipAt, turnAt } from "./motion";
+import {
+  TURN_DURATION,
+  bodyAt,
+  ease,
+  flipAt,
+  hopPeaks,
+  planTurn,
+  turnAt,
+} from "./motion";
 
 const TABLE_SIZE = 400;
 const KINDS = ["flat", "wall", "cap"];
@@ -142,6 +150,11 @@ export function createScene(
   table.receiveShadow = true;
   scene.add(table);
 
+  // The square part of the board: the squares' ground and the board style's
+  // shapes on it. At rest it lies as it is; a turn lifts and turns it.
+  const body = new Group();
+  scene.add(body);
+
   let frame = null;
   let panel = null;
   let lights = null;
@@ -167,6 +180,9 @@ export function createScene(
   let shown = new Map();
   // Whether a piece has been moved since its matrix was last written
   let piecesMoved = false;
+  // While the board turns, the pieces riding it as they were before it
+  // turned, and where the body is: { from, angle, lift }; else null
+  let ride = null;
   // The pieces in motion
   let moving = 0;
   // The stack counts as last given, and where each piece's top face is
@@ -452,7 +468,7 @@ export function createScene(
 
   const removeInsets = () => {
     if (insets) {
-      scene.remove(insets);
+      body.remove(insets);
       insets.dispose();
       insets.geometry.dispose();
     }
@@ -485,7 +501,7 @@ export function createScene(
       );
       insets.frustumCulled = false;
       insets.receiveShadow = true;
-      scene.add(insets);
+      body.add(insets);
     }
     squareList.forEach((square, i) => {
       position.set(square.x, INSET_LIFT, square.z);
@@ -525,7 +541,28 @@ export function createScene(
       mesh.visible = list.length > 0;
       mesh.instanceMatrix.needsUpdate = true;
     });
-    contact.set(contactShades(drawn.filter((piece, i) => piece === placed[i])));
+    const shades = contactShades(
+      drawn.filter((piece, i) => piece === placed[i])
+    );
+    if (ride) {
+      // The shades of the pieces riding the board, as they lay before it
+      // turned, carried with it: each turned with its piece, on a piece
+      // below that turns with the board
+      const cos = Math.cos(ride.angle);
+      const sin = Math.sin(ride.angle);
+      contactShades(ride.from).forEach((shade) => {
+        const piece = shown.get(shade.id);
+        shades.push({
+          ...shade,
+          x: shade.x * cos - shade.z * sin,
+          y: shade.y + ride.lift,
+          z: shade.x * sin + shade.z * cos,
+          yaw: piece ? piece.yaw || 0 : shade.yaw - ride.angle,
+          support: shade.support && { ...shade.support, yaw: -ride.angle },
+        });
+      });
+    }
+    contact.set(shades);
     tops = new Map(
       drawn.map(({ id, kind, x, y, z, scale = 1 }) => [
         id,
@@ -543,18 +580,18 @@ export function createScene(
     }
   };
 
-  // Moves `movers` ([{ from, to }]) along `turn`, from now
-  const startPieceTurn = (turn, movers) => {
+  // The size of the board given to setSquares
+  const boardSize = () => Math.round(Math.sqrt(squareList.length));
+
+  // Hops `movers` ([{ from, to }]) to their places across the mirror of a
+  // flip, from now, over `still`, the board's pieces that stay
+  const startFlip = (turn, movers, still) => {
     const start = clock();
+    const peaks = hopPeaks(movers, still);
     moving = movers.length;
     const place = (t) => {
       movers.forEach(({ from, to }) =>
-        shown.set(
-          to.id,
-          turn.kind === "turn"
-            ? turnAt(from, to, turn.angle, t)
-            : flipAt(from, to, t)
-        )
+        shown.set(to.id, flipAt(from, to, peaks.get(from.id), t))
       );
       piecesMoved = true;
     };
@@ -574,6 +611,68 @@ export function createScene(
         moving = 0;
       },
     });
+  };
+
+  // Lifts and turns the square part of the board for a `turn`, from now,
+  // with its pieces, `riders` ([{ from, to }]), which setPieces gives it.
+  // The squares lie where the turn leaves them, the same picture turned (see
+  // layout.squares): the body is turned back by what is left of the turn.
+  // Its lift is worked out from the pieces beside the board, which a turn
+  // leaves where they are.
+  const startTurn = (turn) => {
+    const running = animations.find(
+      (animation) => animation.turn === turn && animation.riders
+    );
+    if (running) {
+      return running;
+    }
+    const start = clock();
+    const size = boardSize();
+    const beside = placed.filter((piece) => !onBoard(size, piece));
+    const plan = planTurn(
+      turn.angle,
+      turnLift(size, beside),
+      turnNeed(size, beside)
+    );
+    const animation = {
+      turn,
+      riders: [],
+      step(now) {
+        const t = (now - start) / plan.duration;
+        pose(t);
+        return t >= 1;
+      },
+      finish() {
+        pose(1);
+      },
+      // Places the body and its riders where they are now
+      refresh() {
+        pose(Math.min((clock() - start) / plan.duration, 1 - 1e-9));
+      },
+    };
+    const pose = (t) => {
+      const done = t >= 1;
+      const { angle, lift } = bodyAt(plan, t);
+      // [x, z] turned by a is three.js's yaw of −a
+      body.rotation.y = done ? 0 : plan.angle - angle;
+      body.position.y = done ? 0 : lift;
+      // While it is up, it casts its shadow on what is below it
+      if (board) {
+        board.castShadow = !done;
+      }
+      animation.riders.forEach(({ from, to }) =>
+        shown.set(to.id, turnAt(from, to, plan, t))
+      );
+      ride = done
+        ? null
+        : { from: animation.riders.map(({ from }) => from), angle, lift };
+      moving = done ? 0 : animation.riders.length;
+      piecesMoved = true;
+      shadowsDirty = true;
+    };
+    animations.push(animation);
+    pose(0);
+    return animation;
   };
 
   // Cross-fades the squares' colors, by place, from `from`, from now
@@ -750,7 +849,7 @@ export function createScene(
       );
       if (!board || board.instanceMatrix.count !== squares.length) {
         if (board) {
-          scene.remove(board);
+          body.remove(board);
           board.dispose();
           board.geometry.dispose();
         }
@@ -761,7 +860,7 @@ export function createScene(
         );
         board.frustumCulled = false;
         board.receiveShadow = true;
-        scene.add(board);
+        body.add(board);
       }
       squareList = squares;
       squares.forEach((square, i) => {
@@ -773,9 +872,13 @@ export function createScene(
       fadeFrom = null;
       fade = 1;
       if (turn && animate && !cut && !paused && !lost) {
-        const from = squares.map((square) => before.get(where(square)));
-        if (from.every(Boolean)) {
-          startSquareFade(turn, from);
+        if (turn.kind === "turn") {
+          startTurn(turn);
+        } else {
+          const from = squares.map((square) => before.get(where(square)));
+          if (from.every(Boolean)) {
+            startSquareFade(turn, from);
+          }
         }
       }
       colorSquares();
@@ -835,8 +938,23 @@ export function createScene(
       const animated =
         turn && animate && !cut && turn !== cutTurn && !paused && !lost;
       cutTurn = null;
-      const movers = [];
-      if (animated) {
+      if (animated && turn.kind === "turn") {
+        // Every piece on the board rides it, the one at its centre too
+        const size = boardSize();
+        const riders = [];
+        placed.forEach((to) => {
+          const from = before.get(to.id);
+          if (from && onBoard(size, to)) {
+            riders.push({ from, to });
+          }
+        });
+        const turning = startTurn(turn);
+        turning.riders = riders;
+        turning.refresh();
+      } else if (animated) {
+        const size = boardSize();
+        const movers = [];
+        const still = [];
         placed.forEach((to) => {
           const from = before.get(to.id);
           if (
@@ -849,11 +967,13 @@ export function createScene(
           ) {
             movers.push({ from, to });
             shown.set(to.id, from);
+          } else if (onBoard(size, to)) {
+            still.push(to);
           }
         });
-      }
-      if (movers.length) {
-        startPieceTurn(turn, movers);
+        if (movers.length) {
+          startFlip(turn, movers, still);
+        }
       }
       piecesMoved = true;
       writeMoved();
@@ -952,8 +1072,9 @@ export function createScene(
 
     // The pieces as drawn now, sorted by id: every field each placement was
     // given, and its scale; the number of contact shades; the stack counts on
-    // the pieces, where each lies; each square's ground as drawn; and the
-    // pieces in motion
+    // the pieces, where each lies; each square's ground as drawn (where it
+    // lies at rest); the pieces in motion; and, only while the board turns,
+    // the `body`: { angle, lift }
     snapshot() {
       return {
         pieces: placed.map((piece) => {
@@ -977,6 +1098,8 @@ export function createScene(
           color: "#" + groundShown[i].getHexString(),
         })),
         moving,
+        // While the board turns, how far it has turned and how high it is
+        ...(ride ? { body: { angle: ride.angle, lift: ride.lift } } : {}),
       };
     },
 

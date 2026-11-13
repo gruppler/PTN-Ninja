@@ -92,127 +92,393 @@ test("the view eases on the board's transform transition", async ({ page }) => {
   expect(result.end).toBe(true);
 });
 
-// A full 6×6 board, one flat per square, run in the page: the placements
-// `from` and the ones `to` that `map` gives each [x, z]
-const BOARD = () => {
+// Run in the page: boxes of placements, and whether two of them meet. A
+// piece's box is its footprint turned by its yaw (a wall is a flat stood on
+// edge about z, a capstone its square of CAP_DIAMETER), from its base to its
+// top.
+const GEOMETRY = (dimensions) => {
+  const { CAP_DIAMETER, FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } = dimensions;
+  const SIZES = {
+    flat: [FLAT_SIZE, FLAT_SIZE],
+    wall: [FLAT_THICKNESS, FLAT_SIZE],
+    cap: [CAP_DIAMETER, CAP_DIAMETER],
+  };
+  // The footprint's corners, as three.js turns a yaw about y
+  const corners = ({ kind, x, z, yaw = 0 }) => {
+    const [w, d] = SIZES[kind];
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    return [
+      [-w / 2, -d / 2],
+      [w / 2, -d / 2],
+      [w / 2, d / 2],
+      [-w / 2, d / 2],
+    ].map(([u, v]) => [x + u * c + v * s, z - u * s + v * c]);
+  };
+  // Whether two convex outlines overlap by more than `slack`
+  const overlap = (a, b, slack = 1e-9) => {
+    for (const shape of [a, b]) {
+      for (let i = 0; i < shape.length; i++) {
+        const [x0, z0] = shape[i];
+        const [x1, z1] = shape[(i + 1) % shape.length];
+        const axis = [z0 - z1, x1 - x0];
+        const project = (points) =>
+          points.map(([x, z]) => x * axis[0] + z * axis[1]);
+        const pa = project(a);
+        const pb = project(b);
+        const length = Math.hypot(...axis);
+        if (
+          Math.min(...pa) >= Math.max(...pb) - slack * length ||
+          Math.min(...pb) >= Math.max(...pa) - slack * length
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  const top = (p) => p.y + PIECE_HEIGHT[p.kind];
+  // Whether two pieces' boxes meet
+  const meet = (p, q) =>
+    p.y < top(q) - 1e-9 &&
+    q.y < top(p) - 1e-9 &&
+    overlap(corners(p), corners(q));
+  return { corners, overlap, top, meet };
+};
+
+// The pieces of a 6×6 game with stacks, walls and capstones, and its
+// reserve: two stacks of flats as tall as each other, one where the board's
+// corners sweep as it turns and one beyond them
+const TURN_BOARD = (dimensions) => {
+  const { FLAT_THICKNESS, WALL_YAW } = dimensions;
   const list = [];
-  for (let i = 0; i < 6; i++) {
-    for (let j = 0; j < 6; j++) {
+  const stack = (id, x, z, kinds, color = 1) =>
+    kinds.forEach((kind, i) =>
       list.push({
-        id: `p${i}${j}`,
-        kind: "flat",
-        x: i - 2.5,
-        y: 0,
-        z: j - 2.5,
-        yaw: 0,
+        id: `${id}${i}`,
+        color,
+        kind,
+        x,
+        y: i * FLAT_THICKNESS,
+        z,
+        yaw: kind === "wall" ? WALL_YAW[color] : 0,
+      })
+    );
+  stack("a", -2.5, 2.5, ["flat"]);
+  stack("b", -1.5, 1.5, ["flat", "flat", "flat", "cap"], 2);
+  stack("c", 0.5, -0.5, ["flat", "wall"]);
+  stack("d", 2.5, -2.5, ["wall"], 2);
+  stack("e", 1.5, 2.5, ["flat", "flat"]);
+  const flats = (n) => new Array(n).fill("flat");
+  // 3.5 from the centre, inside the swept circle's 4.24
+  stack("in", 3.5, 0, flats(8));
+  // 4.25 across and 2.5 down: 4.93 from the centre, its near corner 4.58
+  stack("out", 4.25, 2.5, flats(12));
+  return list;
+};
+
+test("a turn carries the board as one body, lifted clear", async ({ page }) => {
+  const failures = await page.evaluate(
+    async ([GEOMETRY, TURN_BOARD]) => {
+      const { dimensions, layout, motion } = await window.app.$scene3d();
+      const { meet, top, corners, overlap } = new Function(
+        `return (${GEOMETRY})`
+      )()(dimensions);
+      const all = new Function(`return (${TURN_BOARD})`)()(dimensions);
+      const size = 6;
+      const on = all.filter((p) => Math.abs(p.x) < 3 && Math.abs(p.z) < 3);
+      const off = all.filter((p) => !on.includes(p));
+      const lift = layout.turnLift(size, all);
+      const need = layout.turnNeed(size, all);
+      const failures = [];
+      // The tall stack inside the circle, plus the clearance
+      const expected =
+        Math.max(...off.filter((p) => p.id.startsWith("in")).map(top)) +
+        layout.TURN_CLEARANCE;
+      if (Math.abs(lift - expected) > 1e-9) {
+        failures.push(`lift ${lift}, not ${expected}`);
+      }
+      const square = (angle) =>
+        [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ].map(([x, z]) => [
+          x * Math.cos(angle) - z * Math.sin(angle),
+          x * Math.sin(angle) + z * Math.cos(angle),
+        ]);
+      const distance = (p, q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+      [Math.PI / 2, -Math.PI / 2, Math.PI].forEach((angle) => {
+        const plan = motion.planTurn(angle, lift, need);
+        if (
+          !(plan.duration >= motion.TURN_DURATION) ||
+          !(plan.duration <= motion.TURN_DURATION_MAX)
+        ) {
+          failures.push(`${angle}: lasts ${plan.duration}`);
+        }
+        const to = on.map((p) => ({
+          ...p,
+          x: p.x * Math.cos(angle) - p.z * Math.sin(angle),
+          z: p.x * Math.sin(angle) + p.z * Math.cos(angle),
+        }));
+        // Off the step of any sampling of the plan
+        for (let k = 0; k <= 400; k++) {
+          const t = Math.min(1, (k + 0.37) / 400);
+          const label = `${angle} t ${t.toFixed(4)}`;
+          const body = motion.bodyAt(plan, t);
+          const at = on.map((p, i) => motion.turnAt(p, to[i], plan, t));
+          at.forEach((p, i) => {
+            if ((p.scale === undefined ? 1 : p.scale) !== 1) {
+              failures.push(`${label}: ${p.id} scaled`);
+            }
+            if (t < 1 && Math.abs(p.y - on[i].y - body.lift) > 1e-9) {
+              failures.push(`${label}: ${p.id} isn't on the body`);
+            }
+            for (let j = i + 1; j < at.length; j++) {
+              const d = distance(p, at[j]) - distance(on[i], on[j]);
+              if (Math.abs(d) > 1e-9) {
+                failures.push(`${label}: ${p.id} moves from ${at[j].id}`);
+              }
+            }
+            off.forEach((q) => {
+              if (meet(p, q)) failures.push(`${label}: ${p.id} meets ${q.id}`);
+            });
+          });
+          // The body's own square, lying at its lift
+          const outline = square(body.angle);
+          const over = outline.some(
+            ([x, z]) => Math.max(Math.abs(x), Math.abs(z)) > 3 + 1e-9
+          );
+          if (over && body.lift < dimensions.LIP) {
+            failures.push(`${label}: the body cuts the frame`);
+          }
+          off.forEach((q) => {
+            if (
+              overlap(outline, corners(q)) &&
+              body.lift < top(q) &&
+              body.lift + 1e-9 > q.y
+            ) {
+              failures.push(`${label}: the body cuts ${q.id}`);
+            }
+          });
+        }
+        const start = motion.bodyAt(plan, 0);
+        if (start.lift !== 0 || start.angle !== 0) {
+          failures.push(`${angle}: the body starts away from rest`);
+        }
+        const end = motion.bodyAt(plan, 1);
+        if (end.lift !== 0 || end.angle !== angle) {
+          failures.push(`${angle}: the body ends away from rest`);
+        }
+        on.forEach((p, i) => {
+          if (motion.turnAt(p, to[i], plan, 1) !== to[i]) {
+            failures.push(`${angle}: t 1 isn't \`to\``);
+          }
+        });
       });
+      return failures;
+    },
+    [GEOMETRY.toString(), TURN_BOARD.toString()]
+  );
+  expect(failures).toEqual([]);
+});
+
+test("a turn lasts longer for a higher lift, up to a ceiling", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    return [0.1, 0.5, 1, 2, 5, 20].map(
+      (lift) => motion.planTurn(Math.PI / 2, lift).duration
+    );
+  });
+  result.forEach((duration, i) => {
+    if (i) expect(duration).toBeGreaterThanOrEqual(result[i - 1]);
+  });
+  expect(result[0]).toBeGreaterThan(0.4);
+  expect(result[3]).toBeGreaterThan(result[0]);
+  expect(result[5]).toBe(result[4]);
+});
+
+test("a wall keeps its lean in the room through a quarter turn", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { dimensions, motion } = await window.app.$scene3d();
+    const wall = {
+      id: "w",
+      color: 1,
+      kind: "wall",
+      x: 1.5,
+      y: 0,
+      z: 0.5,
+      yaw: dimensions.WALL_YAW[1],
+    };
+    return [Math.PI / 2, -Math.PI / 2, Math.PI].map((angle) => {
+      const to = {
+        ...wall,
+        x: wall.x * Math.cos(angle) - wall.z * Math.sin(angle),
+        z: wall.x * Math.sin(angle) + wall.z * Math.cos(angle),
+      };
+      const plan = motion.planTurn(angle, 0.5);
+      const yaws = [0.25, 0.5, 0.75].map(
+        (t) => motion.turnAt(wall, to, plan, t).yaw
+      );
+      const angles = [0.25, 0.5, 0.75].map((t) => motion.bodyAt(plan, t).angle);
+      return { angle, yaws, angles, start: wall.yaw };
+    });
+  });
+  result.forEach(({ angle, yaws, angles, start }) => {
+    yaws.forEach((yaw, i) => {
+      // A quarter turn leaves the wall leaning the other way: it turns back
+      // as the board turns, and so keeps its lean in the room. Half a turn
+      // leaves it as it was: it turns with the board.
+      const expected =
+        Math.abs(angle) === Math.PI / 2 ? start : start - angles[i];
+      expect(yaw, `${angle} ${i}`).toBeCloseTo(expected, 9);
+    });
+  });
+});
+
+// A full 6×6 board for a flip: on every square a stack, a wall or a
+// capstone on some, two or three flats under others
+const FLIP_BOARD = (dimensions, size = 6) => {
+  const { FLAT_THICKNESS, WALL_YAW } = dimensions;
+  const list = [];
+  for (let i = 0; i < size; i++) {
+    for (let j = 0; j < size; j++) {
+      const height = (i * 7 + j * 3) % 4;
+      const tops = ["flat", "wall", "cap"];
+      const kinds = [...new Array(height).fill("flat"), tops[(i + 2 * j) % 3]];
+      const color = ((i + j) % 2) + 1;
+      kinds.forEach((kind, k) =>
+        list.push({
+          id: `p${i}${j}-${k}`,
+          color,
+          kind,
+          x: i - (size - 1) / 2,
+          y: k * FLAT_THICKNESS,
+          z: j - (size - 1) / 2,
+          yaw: kind === "wall" ? WALL_YAW[color] : 0,
+        })
+      );
     }
   }
   return list;
 };
 
-test("a turn keeps the pieces on the board and apart", async ({ page }) => {
-  const failures = await page.evaluate(async (BOARD) => {
-    const { motion } = await window.app.$scene3d();
-    const board = new Function(`return (${BOARD})()`)();
-    const failures = [];
-    [Math.PI / 2, -Math.PI / 2, Math.PI].forEach((angle) => {
-      const to = board.map((p) => ({
-        ...p,
-        x: p.x * Math.cos(angle) - p.z * Math.sin(angle),
-        z: p.x * Math.sin(angle) + p.z * Math.cos(angle),
-      }));
-      for (let k = 0; k <= 20; k++) {
-        const t = k / 20;
-        const at = board.map((p, i) => motion.turnAt(p, to[i], angle, t));
-        at.forEach((p, i) => {
-          if (Math.abs(p.x) + 0.25 > 3 || Math.abs(p.z) + 0.25 > 3) {
-            failures.push(`${angle} t ${t}: ${p.id} off the board`);
-          }
-          for (let j = i + 1; j < at.length; j++) {
-            const q = at[j];
-            const apart = Math.max(
-              Math.abs(p.x - q.x) - 0.5,
-              Math.abs(p.z - q.z) - 0.5
-            );
-            if (!(apart > 1e-9)) {
-              failures.push(`${angle} t ${t}: ${p.id} meets ${q.id}`);
+test("a flip hops each piece over the others to its mirrored square", async ({
+  page,
+}) => {
+  const failures = await page.evaluate(
+    async ([GEOMETRY, FLIP_BOARD]) => {
+      const { dimensions, motion } = await window.app.$scene3d();
+      const { meet } = new Function(`return (${GEOMETRY})`)()(dimensions);
+      const board = new Function(`return (${FLIP_BOARD})`)();
+      const failures = [];
+      [
+        ["across x, 6", 6, (p) => ({ ...p, x: -p.x })],
+        ["across z, 5", 5, (p) => ({ ...p, z: -p.z })],
+        ["diagonal, 6", 6, (p) => ({ ...p, x: p.z, z: p.x })],
+        ["antidiagonal, 5", 5, (p) => ({ ...p, x: -p.z, z: -p.x })],
+      ].forEach(([name, size, mirror]) => {
+        const from = board(dimensions, size);
+        const to = from.map(mirror);
+        const movers = [];
+        const still = [];
+        from.forEach((p, i) => {
+          if (p.x === to[i].x && p.z === to[i].z) still.push(p);
+          else movers.push({ from: p, to: to[i] });
+        });
+        const peaks = motion.hopPeaks(movers, still);
+        for (let k = 0; k <= 200; k++) {
+          const t = Math.min(1, (k + 0.43) / 200);
+          const label = `${name} t ${t.toFixed(4)}`;
+          const at = [
+            ...movers.map(({ from, to }) =>
+              motion.flipAt(from, to, peaks.get(from.id), t)
+            ),
+            ...still,
+          ];
+          at.forEach((p, i) => {
+            if ((p.scale === undefined ? 1 : p.scale) !== 1) {
+              failures.push(`${label}: ${p.id} scaled`);
             }
+            for (let j = i + 1; j < at.length; j++) {
+              if (meet(p, at[j])) {
+                failures.push(`${label}: ${p.id} meets ${at[j].id}`);
+              }
+            }
+          });
+          // A stack travels as one
+          movers.forEach(({ from: p }, i) => {
+            if (p.id.endsWith("-0")) return;
+            const base = movers.findIndex(
+              ({ from: q }) => q.id === p.id.replace(/-\d+$/, "-0")
+            );
+            const a = at[i];
+            const b = at[base];
+            const dy = a.y - b.y - (p.y - movers[base].from.y);
+            if (
+              Math.abs(a.x - b.x) + Math.abs(a.z - b.z) + Math.abs(dy) >
+              1e-9
+            ) {
+              failures.push(`${label}: ${p.id} leaves its stack`);
+            }
+          });
+        }
+        if (!movers.length) failures.push(`${name}: nothing moves`);
+        if (size % 2 && !still.length) failures.push(`${name}: none stay`);
+        movers.forEach(({ from, to }) => {
+          if (motion.flipAt(from, to, peaks.get(from.id), 1) !== to) {
+            failures.push(`${name}: t 1 isn't \`to\``);
+          }
+          const start = motion.flipAt(from, to, peaks.get(from.id), 0);
+          if (start.x !== from.x || start.y !== from.y || start.z !== from.z) {
+            failures.push(`${name}: t 0 isn't \`from\``);
           }
         });
-      }
-      board.forEach((p, i) => {
-        if (motion.turnAt(p, to[i], angle, 1) !== to[i]) {
-          failures.push(`${angle}: t 1 isn't \`to\``);
-        }
       });
-    });
-    return failures;
-  }, BOARD.toString());
+      return failures;
+    },
+    [GEOMETRY.toString(), FLIP_BOARD.toString()]
+  );
   expect(failures).toEqual([]);
 });
 
-test("a flip folds onto the mirror line", async ({ page }) => {
-  const failures = await page.evaluate(async (BOARD) => {
+test("an arc rises with the distance, between a floor and a ceiling", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
     const { motion } = await window.app.$scene3d();
-    const board = new Function(`return (${BOARD})()`)();
-    // The flip's middle: where ease(t) is a half
-    let lo = 0;
-    let hi = 1;
-    for (let i = 0; i < 60; i++) {
-      const mid = (lo + hi) / 2;
-      if (motion.ease(mid) < 0.5) lo = mid;
-      else hi = mid;
-    }
-    const half = (lo + hi) / 2;
-    const failures = [];
-    [
-      // Across x: the mirror line is x = 0
-      ["x", (p) => ({ ...p, x: -p.x }), (p) => Math.abs(p.x)],
-      // Across the diagonal x = z
-      [
-        "diagonal",
-        (p) => ({ ...p, x: p.z, z: p.x }),
-        (p) => Math.abs(p.x - p.z),
-      ],
-    ].forEach(([name, mirror, offLine]) => {
-      const to = board.map(mirror);
-      board.forEach((p, i) => {
-        const mid = motion.flipAt(p, to[i], half);
-        if (Math.abs(mid.scale) > 1e-6) {
-          failures.push(
-            `${name}: ${p.id} has scale ${mid.scale} at the middle`
-          );
-        }
-        if (offLine(mid) > 1e-6) {
-          failures.push(`${name}: ${p.id} off the line at the middle`);
-        }
-      });
-      for (let k = 0; k <= 20; k++) {
-        const t = k / 20;
-        const at = board.map((p, i) => motion.flipAt(p, to[i], t));
-        at.forEach((p, i) => {
-          for (let j = i + 1; j < at.length; j++) {
-            const q = at[j];
-            const scale = (r) => (r.scale === undefined ? 1 : r.scale);
-            const reach = 0.25 * scale(p) + 0.25 * scale(q);
-            const apart = Math.max(
-              Math.abs(p.x - q.x) - reach,
-              Math.abs(p.z - q.z) - reach
-            );
-            if (!(apart > 1e-9)) {
-              failures.push(`${name} t ${t}: ${p.id} meets ${q.id}`);
-            }
-          }
-        });
-      }
-      board.forEach((p, i) => {
-        if (motion.flipAt(p, to[i], 1) !== to[i]) {
-          failures.push(`${name}: t 1 isn't \`to\``);
-        }
-      });
-    });
-    return failures;
-  }, BOARD.toString());
-  expect(failures).toEqual([]);
+    const from = { x: 0, y: 0.2, z: 0 };
+    const to = { x: 3, y: 0.6, z: 4 };
+    const peak = motion.arcHeight(5);
+    return {
+      heights: [0, 0.5, 1, 2, 3, 4, 5, 6, 7, 10].map(motion.arcHeight),
+      floor: motion.ARC_FLOOR,
+      ceiling: motion.ARC_CEILING,
+      start: motion.arcAt(from, to, peak, 0),
+      middle: motion.arcAt(from, to, peak, 0.5),
+      end: motion.arcAt(from, to, peak, 1),
+      peak,
+    };
+  });
+  const { heights, floor, ceiling } = result;
+  heights.forEach((h, i) => {
+    expect(h).toBeGreaterThanOrEqual(floor);
+    expect(h).toBeLessThanOrEqual(ceiling);
+    if (i) expect(h).toBeGreaterThanOrEqual(heights[i - 1]);
+  });
+  // A one-square hop is the floor; one of three rises above it; one across
+  // the board stops at the ceiling
+  expect(heights[2]).toBe(floor);
+  expect(heights[4]).toBeGreaterThan(floor);
+  expect(heights[9]).toBe(ceiling);
+  expect(result.start).toEqual({ x: 0, y: 0.2, z: 0 });
+  expect(result.end).toEqual({ x: 3, y: 0.6, z: 4 });
+  expect(result.middle.x).toBeCloseTo(1.5, 9);
+  expect(result.middle.z).toBeCloseTo(2, 9);
+  expect(result.middle.y).toBeCloseTo(0.4 + result.peak, 9);
 });

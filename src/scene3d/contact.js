@@ -43,7 +43,7 @@ const ROUNDED_RECT = /* glsl */ `
 
 const vertexShader = /* glsl */ `
   attribute vec3 footprint;
-  attribute vec3 support;
+  attribute vec4 support;
   uniform float spread;
   varying vec2 local;
   varying vec2 offset;
@@ -53,11 +53,14 @@ const vertexShader = /* glsl */ `
     // The unit plane runs from -0.5 to 0.5; the instance's scale stretches it
     // over the footprint and the spread on every side
     local = position.xz * 2.0 * (footprint.xy + spread);
-    // The same point unturned, for the piece below, which has no yaw
+    // The same point in the frame of the piece below, turned by its yaw
     vec4 world = instanceMatrix * vec4(position, 1.0);
-    offset = world.xz - instanceMatrix[3].xz;
+    vec2 o = world.xz - instanceMatrix[3].xz;
+    float c = cos(support.w);
+    float s = sin(support.w);
+    offset = vec2(o.x * c - o.y * s, o.x * s + o.y * c);
     shape = footprint;
-    below = support;
+    below = support.xyz;
     gl_Position = projectionMatrix * modelViewMatrix * world;
   }
 `;
@@ -128,10 +131,13 @@ export function createContactShade(parent) {
     const capacity = Math.pow(2, Math.ceil(Math.log2(count)));
     remove();
     const geometry = flatPlane(1, 1);
-    ["footprint", "support"].forEach((name) =>
+    [
+      ["footprint", 3],
+      ["support", 4],
+    ].forEach(([name, size]) =>
       geometry.setAttribute(
         name,
-        new InstancedBufferAttribute(new Float32Array(capacity * 3), 3)
+        new InstancedBufferAttribute(new Float32Array(capacity * size), size)
       )
     );
     mesh = new InstancedMesh(geometry, material, capacity);
@@ -145,7 +151,7 @@ export function createContactShade(parent) {
   };
 
   return {
-    // `shades` from layout.contactShades
+    // `shades` from layout.contactShades; a support may have a `yaw`
     set(shades) {
       if (!shades.length) {
         if (mesh) {
@@ -169,9 +175,15 @@ export function createContactShade(parent) {
         footprint.setXYZ(i, shade.width / 2, shade.depth / 2, shade.radius);
         const below = shade.support;
         if (below) {
-          support.setXYZ(i, below.width / 2, below.depth / 2, below.radius);
+          support.setXYZW(
+            i,
+            below.width / 2,
+            below.depth / 2,
+            below.radius,
+            below.yaw || 0
+          );
         } else {
-          support.setXYZ(i, UNSUPPORTED, UNSUPPORTED, 0);
+          support.setXYZW(i, UNSUPPORTED, UNSUPPORTED, 0, 0);
         }
       });
       footprint.needsUpdate = true;
