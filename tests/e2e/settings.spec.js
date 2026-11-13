@@ -71,6 +71,7 @@ test.describe("settings registry", () => {
           in25D: byId("ui:board3DFadeBuried").disabledWhen(view(true, true)),
           in3D: byId("ui:board3DFadeBuried").disabledWhen(view(true, false)),
           sync: byId("ui:board3DFadeBuried").sync,
+          hint: byId("ui:board3DFadeBuried").disabledHint,
         },
         // Each row stands on its own: none takes Board View's state
         children: SETTINGS.filter(
@@ -117,13 +118,15 @@ test.describe("settings registry", () => {
       in3D: false,
     });
     expect(result.borders).toEqual({ default: true, in2D: true, in3D: false });
+    // On by default, for 2.5D and 3D alike
     expect(result.fade).toEqual({
       label: "Fade Buried Pieces",
-      default: false,
+      default: true,
       in2D: true,
-      in25D: true,
+      in25D: false,
       in3D: false,
       sync: "board3D",
+      hint: "settings.requiresTiltedView",
     });
     // The pieces are always in front of the interface
     expect(result.interfaceOnTop).toBe(false);

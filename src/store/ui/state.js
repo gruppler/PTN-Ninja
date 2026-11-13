@@ -16,7 +16,7 @@ const defaultState = {
   axisLabels: true,
   axisLabelsSmall: true,
   board3D: false,
-  board3DFadeBuried: false,
+  board3DFadeBuried: true,
   board3DPieceBorders: true,
   // How the 3D view turns: "tilt", as 2.5D near straight above and a
   // turntable lower down, or "turntable", with its own view

@@ -1,6 +1,6 @@
 // @ts-check
 const { compressToEncodedURIComponent: compress } = require("lz-string");
-const { test, expect, openApp } = require("./helpers");
+const { test, expect, openApp, loadPTN } = require("./helpers");
 
 /**
  * The board is shown in one of three views: 2D, 2.5D (the CSS-tilted board)
@@ -134,6 +134,41 @@ test.describe("board view", () => {
     await choose(page, "2.5d");
     expect((await row(page, "ui:orthographic")).disabled).toBe(false);
     expect(await page.locator(".board-space.board-3D").count()).toBe(1);
+  });
+
+  test("buried pieces fade in 2.5D with the setting, never in 2D", async ({
+    page,
+  }) => {
+    // A stack of 8 on c1, its bottom two past the carry limit
+    await loadPTN(
+      page,
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,22121212,x3 1 10"]'
+    );
+    // The opacity of each buried piece on the board, and how many there are
+    const buried = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll(".board-space .stone.immovable")].map(
+          (stone) => Number(getComputedStyle(stone).opacity)
+        )
+      );
+    try {
+      expect(
+        await page.evaluate(() => window.app.$store.state.ui.board3DFadeBuried)
+      ).toBe(true);
+      // 2.5D, on by default: faded
+      await choose(page, "2.5d");
+      await expect.poll(buried).toEqual([0.35, 0.35]);
+      // Turned off: solid
+      await setUI(page, "board3DFadeBuried", false);
+      await expect.poll(buried).toEqual([1, 1]);
+      // 2D, on or off: never faded
+      await choose(page, "2d");
+      await expect.poll(buried).toEqual([1, 1]);
+      await setUI(page, "board3DFadeBuried", true);
+      await expect.poll(buried).toEqual([1, 1]);
+    } finally {
+      await setUI(page, "board3DFadeBuried", true);
+    }
   });
 });
 

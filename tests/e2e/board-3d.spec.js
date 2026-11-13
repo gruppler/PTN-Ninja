@@ -1767,6 +1767,18 @@ test.describe("with WebGL", () => {
           .sort();
       });
     try {
+      // On by default: the bottom two of c1 faded
+      await sceneAtRest(page);
+      expect(
+        await page.evaluate(() => window.app.$store.state.ui.board3DFadeBuried)
+      ).toBe(true);
+      expect((await faded()).ids).toEqual(await immovable());
+      expect((await faded()).drawn).toBe(2);
+      // Turned off: every piece solid
+      await setUI(page, "board3DFadeBuried", false);
+      await expect
+        .poll(async () => (await faded()).drawn, { timeout: 30000 })
+        .toBe(0);
       await sceneAtRest(page);
       const solid = await faded();
       expect(solid.ids).toEqual([]);
@@ -1847,7 +1859,7 @@ test.describe("with WebGL", () => {
       expect((await faded()).ids).toEqual([]);
     } finally {
       await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
-      await setUI(page, "board3DFadeBuried", false);
+      await setUI(page, "board3DFadeBuried", true);
       await setUI(page, "boardTransform", [0, 0]);
     }
   });

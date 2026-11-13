@@ -771,6 +771,7 @@ export default {
     noResults: 'No settings match "{query}"',
     notSignedIn: "Not signed in",
     requires3D: "Requires the 3D View",
+    requiresTiltedView: "Requires the 2.5D or 3D View",
     requiresUnplayedPieces: "Requires Unplayed Pieces",
     "Search Settings": "Search Settings",
     sections: {

@@ -263,8 +263,9 @@ export const SETTINGS = [
     sync: "layout",
   }),
 
-  // Board / 3D: every setting of the tilted views. Orthographic and
-  // Perspective apply to 2.5D as well; the rest only to the 3D view.
+  // Board / 3D: every setting of the tilted views. Orthographic, Perspective
+  // and Fade Buried Pieces apply to 2.5D as well; the rest only to the 3D
+  // view.
   ui("board3D", {
     label: "Board View",
     keywords: ["2D", "3D", "2.5D", "tilt", "perspective"],
@@ -340,8 +341,8 @@ export const SETTINGS = [
     keywords: ["captives", "carry limit", "immovable", "transparent"],
     category: "board",
     section: "scene3d",
-    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
-    disabledHint: "settings.requires3D",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) === "2d",
+    disabledHint: "settings.requiresTiltedView",
     sync: "board3D",
   }),
 

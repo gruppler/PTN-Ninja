@@ -16,6 +16,7 @@
         unplayed: !square,
         firstSelected,
         immovable,
+        'fade-buried': fadeBuried,
         selectable,
         ply: isPlyPiece,
         'instant-radius': instantRadius,
@@ -135,6 +136,9 @@ export default {
     },
     board3D() {
       return this.$store.state.ui.board3D;
+    },
+    fadeBuried() {
+      return this.$store.state.ui.board3DFadeBuried;
     },
     // Whether this piece belongs to the current ply, when those are being
     // highlighted. Each such piece wears a ring of its own, on top of it.
@@ -634,7 +638,7 @@ export default {
       border-radius: 15%/30%;
     }
 
-    .board-space.board-3D &.immovable {
+    .board-space.board-3D &.immovable.fade-buried {
       opacity: 0.35;
     }
 
