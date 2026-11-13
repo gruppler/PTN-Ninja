@@ -800,6 +800,98 @@ test.describe("with WebGL", () => {
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
   });
 
+  // The top of c6's stack and the middle of e2, each as the canvas over the
+  // DOM has it: whether the point is over the turn indicator, and its alpha
+  const front = (page) =>
+    page.evaluate(async () => {
+      const { camera } = await window.app.$scene3d();
+      const canvas = document.querySelector(".board-scene-front");
+      const space = document
+        .querySelector(".board-space")
+        .getBoundingClientRect();
+      const header = document
+        .querySelector(".turn-indicator")
+        .getBoundingClientRect();
+      const cam = window.__vm.BoardScene.camera;
+      const top = camera.project(cam, [-0.5, 10 * 0.1875, -2.5]);
+      const e2 = camera.project(cam, [1.5, 0, 1.5]);
+      const alpha = ([x, y]) => {
+        if (!canvas) return null;
+        const ratio = canvas.width / canvas.getBoundingClientRect().width;
+        return canvas
+          .getContext("2d")
+          .getImageData(Math.floor(x * ratio), Math.floor(y * ratio), 1, 1)
+          .data[3];
+      };
+      const [x, y] = [space.left + top[0], space.top + top[1]];
+      return {
+        overHeader:
+          x > header.left &&
+          x < header.right &&
+          y > header.top &&
+          y < header.bottom,
+        top: alpha(top),
+        e2: alpha(e2),
+      };
+    });
+  const TALL = '[Size "6"]\n[TPS "x2,1212121212,x3/x6/x6/x6/x6/x6 1 6"]';
+
+  test("pieces are drawn in front of the interface", async ({ page }) => {
+    await loadPTN(page, TALL);
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 1]));
+    await expect
+      .poll(async () => (await front(page)).overHeader, { timeout: 30000 })
+      .toBe(true);
+    await expect(page.locator(".board-scene-front")).toHaveCount(1);
+    await expect
+      .poll(
+        async () => {
+          const { top, e2 } = await front(page);
+          return [top, e2];
+        },
+        { timeout: 30000 }
+      )
+      .toEqual([255, 0]);
+    expect(
+      await page.evaluate(() => window.__vm.BoardScene.scene.stats().frontCalls)
+    ).toBeGreaterThan(0);
+    // No second WebGL context
+    expect(
+      await page.evaluate(
+        () =>
+          [...document.querySelectorAll(".board-space canvas")].filter(
+            (canvas) => canvas.getContext("webgl2") !== null
+          ).length
+      )
+    ).toBe(1);
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  test("the interface can go back on top", async ({ page }) => {
+    await loadPTN(page, TALL);
+    await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 1]));
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    try {
+      await setUI(page, "board3DInterfaceOnTop", true);
+      await expect(page.locator(".board-scene-front")).toHaveCount(0);
+      const frames = (await stats()).frames;
+      await page.evaluate(() => window.__vm.BoardScene.scene.invalidate());
+      await expect
+        .poll(async () => (await stats()).frames, { timeout: 30000 })
+        .toBeGreaterThan(frames);
+      expect((await stats()).frontCalls).toBe(0);
+      await setUI(page, "board3DInterfaceOnTop", false);
+      await expect(page.locator(".board-scene-front")).toHaveCount(1);
+      await expect
+        .poll(async () => (await front(page)).top, { timeout: 30000 })
+        .toBe(255);
+    } finally {
+      await setUI(page, "board3DInterfaceOnTop", false);
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+    }
+  });
+
   test("a board at rest draws nothing, and a tilt leaves the shadows alone", async ({
     page,
   }) => {
@@ -821,11 +913,17 @@ test.describe("with WebGL", () => {
     const before = await stats();
     await page.waitForTimeout(800);
     expect((await stats()).frames).toBe(before.frames);
+    expect((await stats()).frontFrames).toBe(before.frontFrames);
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0.3, 0.9]));
     await expect
       .poll(async () => (await stats()).frames, { timeout: 30000 })
       .toBeGreaterThan(before.frames);
     expect((await stats()).shadowFrames).toBe(before.shadowFrames);
+    // Every frame drawn with the pieces in front, the front pass too
+    const after = await stats();
+    expect(after.frontFrames - before.frontFrames).toBe(
+      after.frames - before.frames
+    );
     await page.evaluate(() => window.app.$store.dispatch("game/PREV", {}));
     await expect
       .poll(async () => (await stats()).shadowFrames, { timeout: 30000 })
@@ -892,9 +990,11 @@ test.describe("with WebGL", () => {
     test.skip(!lose, "this browser can't lose a context on request");
     await expect(showing(page)).toHaveCount(0);
     await expect(page.locator(".board-container .stone").first()).toBeVisible();
+    await expect(page.locator(".board-scene-front")).toHaveCount(0);
     await page.evaluate(() => window.__lose.restoreContext());
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     await expect(page.locator(".board-container .stone")).toHaveCount(0);
+    await expect(page.locator(".board-scene-front")).toHaveCount(1);
   });
 
   test("leaving 3D gives the 2.5D board back", async ({ page }) => {

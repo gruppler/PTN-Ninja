@@ -2,8 +2,16 @@
 // frame is drawn. There is no frame loop: a frame is drawn only when a setter
 // or `invalidate` asks for one, or by `render`. The shadow maps are redrawn
 // only when a piece, the layout or the theme changes.
+//
+// With a front canvas (`setFront`), each frame is drawn twice: first only the
+// pieces and what lies on them, on a transparent clear, copied to the front
+// canvas, which lies above the DOM over the board; then the whole scene.
+// The surfaces still write depth in the first pass, so they hide what they
+// would hide, and the contact shades on the board, which multiply the colour
+// beneath them, leave the transparent clear as it is.
 import {
   Color,
+  Group,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -58,9 +66,11 @@ export function createScene(
     onContextRestored,
   } = {}
 ) {
+  // With alpha, for the front pass's transparent clear; the whole frame clears
+  // opaque and stays so
   const context = canvas.getContext("webgl2", {
     antialias: true,
-    alpha: false,
+    alpha: true,
     powerPreference: "high-performance",
   });
   if (!context) {
@@ -71,7 +81,7 @@ export function createScene(
     canvas,
     context,
     antialias: true,
-    alpha: false,
+    alpha: true,
     powerPreference: "high-performance",
   });
   renderer.setPixelRatio(pixelRatio);
@@ -108,6 +118,15 @@ export function createScene(
   // `grounds`, and the board style's shape on it from `squares`
   const boardMaterial = surfaceMaterial("#ffffff", 0.8);
   const insetMaterial = surfaceMaterial("#ffffff", 0.8);
+  // What the front pass draws in depth only
+  const surfaces = [
+    tableMaterial,
+    frameMaterial,
+    panelMaterial,
+    boardMaterial,
+    insetMaterial,
+  ];
+  const clearColor = new Color(PLACEHOLDER);
 
   const table = new Mesh(flatPlane(TABLE_SIZE, TABLE_SIZE), tableMaterial);
   table.position.y = LIP - FRAME_DEPTH;
@@ -147,6 +166,10 @@ export function createScene(
     });
   });
 
+  // The front canvas and its 2D context, or null
+  let front = null;
+  let frontContext = null;
+
   // Frames
   let pending = null;
   let paused = false;
@@ -166,6 +189,42 @@ export function createScene(
     contacts: 0,
     // The stack counts in the last frame drawn
     counts: 0,
+    // The frames drawn with a front pass
+    frontFrames: 0,
+    // The draw calls of the last front pass, 0 without one
+    frontCalls: 0,
+  };
+
+  const clearFront = () => {
+    if (frontContext) {
+      frontContext.clearRect(0, 0, front.width, front.height);
+    }
+  };
+
+  // The front canvas has the drawing buffer's size
+  const sizeFront = () => {
+    if (!front) {
+      return;
+    }
+    if (front.width !== canvas.width || front.height !== canvas.height) {
+      front.width = canvas.width;
+      front.height = canvas.height;
+    }
+  };
+
+  // Only the pieces and what lies on them, copied to the front canvas
+  const drawFront = () => {
+    renderer.setClearColor(clearColor, 0);
+    surfaces.forEach((material) => (material.colorWrite = false));
+    labelGroup.visible = false;
+    renderer.render(scene, camera);
+    counts.frontCalls = renderer.info.render.calls;
+    surfaces.forEach((material) => (material.colorWrite = true));
+    labelGroup.visible = true;
+    renderer.setClearColor(clearColor, 1);
+    frontContext.globalCompositeOperation = "copy";
+    frontContext.drawImage(canvas, 0, 0);
+    counts.frontFrames++;
   };
 
   const draw = () => {
@@ -176,6 +235,12 @@ export function createScene(
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
       counts.shadowFrames++;
+    }
+    // The first render updates the shadow maps, if they need it
+    if (frontContext) {
+      drawFront();
+    } else {
+      counts.frontCalls = 0;
     }
     renderer.render(scene, camera);
     counts.frames++;
@@ -219,6 +284,7 @@ export function createScene(
     event.preventDefault();
     lost = true;
     cancel();
+    clearFront();
     if (onContextLost) {
       onContextLost();
     }
@@ -238,7 +304,10 @@ export function createScene(
   canvas.addEventListener("webglcontextlost", contextLost);
   canvas.addEventListener("webglcontextrestored", contextRestored);
 
-  const labels = createLabels(scene, invalidate);
+  // The coordinates on the frame, which the front pass hides
+  const labelGroup = new Group();
+  scene.add(labelGroup);
+  const labels = createLabels(labelGroup, invalidate);
   const contact = createContactShade(scene);
   const stackCounts = createCounts(scene, invalidate);
 
@@ -333,6 +402,7 @@ export function createScene(
         return;
       }
       renderer.setSize(width, height, false);
+      sizeFront();
       invalidate();
     },
 
@@ -411,7 +481,8 @@ export function createScene(
       if (disposed) {
         return;
       }
-      renderer.setClearColor(theme.table);
+      clearColor.set(theme.table);
+      renderer.setClearColor(clearColor, 1);
       tableMaterial.color.set(theme.table);
       frameMaterial.color.set(theme.frame);
       panelMaterial.color.set(theme.panel);
@@ -569,9 +640,27 @@ export function createScene(
       paused = Boolean(value);
       if (paused) {
         cancel();
+        clearFront();
       } else {
         invalidate();
       }
+    },
+
+    // A 2D canvas above the DOM over the board, for the pieces to be drawn
+    // on too, or null for none. The scene sizes its drawing buffer; its CSS
+    // size is its owner's.
+    setFront(canvas2d) {
+      if (disposed) {
+        return;
+      }
+      if (canvas2d === front) {
+        return;
+      }
+      clearFront();
+      front = canvas2d || null;
+      frontContext = front ? front.getContext("2d") : null;
+      sizeFront();
+      invalidate();
     },
 
     invalidate,
@@ -632,6 +721,9 @@ export function createScene(
         return;
       }
       cancel();
+      clearFront();
+      front = null;
+      frontContext = null;
       disposed = true;
       canvas.removeEventListener("webglcontextlost", contextLost);
       canvas.removeEventListener("webglcontextrestored", contextRestored);
@@ -650,14 +742,9 @@ export function createScene(
       }
       flat.dispose();
       cap.dispose();
-      [
-        ...Object.values(materials),
-        tableMaterial,
-        frameMaterial,
-        panelMaterial,
-        boardMaterial,
-        insetMaterial,
-      ].forEach((material) => material.dispose());
+      [...Object.values(materials), ...surfaces].forEach((material) =>
+        material.dispose()
+      );
       if (environment) {
         environment.dispose();
       }

@@ -24,6 +24,8 @@
       :perspective="scenePerspective"
       :transform="CSS3DTransform"
       :container="() => $refs.container"
+      :front="() => $refs.sceneFront || null"
+      ref="scene"
       @ready="sceneState = 'ready'"
       @lost="sceneState = 'lost'"
       @unavailable="sceneUnavailable"
@@ -151,6 +153,8 @@
 
       <q-resize-observer class="absolute-fit" @resize="resizeBoard" />
     </div>
+    <!-- The scene draws its pieces here too, over the header and coordinates -->
+    <canvas ref="sceneFront" class="board-scene-front" v-if="sceneFront" />
     <q-resize-observer @resize="resizeSpace" />
   </div>
 </template>
@@ -585,6 +589,10 @@ export default {
         this.sceneState === "ready" &&
         Boolean(this.sceneLayout)
       );
+    },
+    // Whether the scene's pieces are drawn over the DOM over it
+    sceneFront() {
+      return this.sceneShowing && !this.$store.state.ui.board3DInterfaceOnTop;
     },
     sceneLayout() {
       if (!this.sceneWanted || !this.scene3d || !this.sceneMetrics) {
@@ -1063,6 +1071,13 @@ export default {
       }
       this.$nextTick(this.measureScene);
     },
+    sceneFront() {
+      this.$nextTick(() => {
+        if (this.$refs.scene) {
+          this.$refs.scene.giveFront();
+        }
+      });
+    },
     sceneShowing(showing) {
       // No transition between the 2.5D board's transform and the scene's:
       // the class is on for this update, and off once its style has applied
@@ -1200,6 +1215,14 @@ $radius: 0.35em;
   .y-axis {
     visibility: hidden;
   }
+}
+.board-scene-front {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
 }
 .board-scene-canvas {
   position: absolute;

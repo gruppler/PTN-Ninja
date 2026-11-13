@@ -233,6 +233,7 @@ const SECTIONS = [
     section: "view",
     omit: ["ui:animateScrub"],
   },
+  { key: "scene3d", category: "board", section: "scene3d" },
   { key: "sound", category: "board", section: "sound" },
 ];
 

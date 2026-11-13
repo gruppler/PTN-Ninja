@@ -145,6 +145,7 @@ export default {
   Import: "Import",
   "Import from Clipboard": "Import from Clipboard",
   "Import Theme": "Import Theme",
+  "Interface Over Pieces": "Interface Over Pieces",
   "Player Names": "Player Names",
   "Join Game": "Join Game",
   Key: "Key",
@@ -764,6 +765,7 @@ export default {
     lockedBySmallAxisLabels: "Locked by Small Axis Labels",
     noResults: 'No settings match "{query}"',
     notSignedIn: "Not signed in",
+    requires3D: "Requires the 3D View",
     requiresUnplayedPieces: "Requires Unplayed Pieces",
     "Search Settings": "Search Settings",
     sections: {
@@ -781,6 +783,7 @@ export default {
       board: {
         aroundBoard: "Around the Board",
         onBoard: "On the Board",
+        scene3d: "3D",
         sound: "Sound",
         theme: "Theme",
         view: "View",

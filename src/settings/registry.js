@@ -55,6 +55,7 @@ export const CATEGORIES = [
       { id: "onBoard", label: "settings.sections.board.onBoard" },
       { id: "aroundBoard", label: "settings.sections.board.aroundBoard" },
       { id: "view", label: "settings.sections.board.view" },
+      { id: "scene3d", label: "settings.sections.board.scene3d" },
       { id: "sound", label: "settings.sections.board.sound" },
     ],
   },
@@ -295,6 +296,16 @@ export const SETTINGS = [
     dependsOn: "ui:board3D",
     disabledWhen: (rootState) =>
       !rootState.ui.board3D || Boolean(rootState.ui.orthographic),
+    sync: "board3D",
+  }),
+
+  // Board / 3D
+  ui("board3DInterfaceOnTop", {
+    label: "Interface Over Pieces",
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
     sync: "board3D",
   }),
 

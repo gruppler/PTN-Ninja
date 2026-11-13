@@ -35,6 +35,8 @@ export default {
     perspective: Number,
     transform: String,
     container: Function,
+    // The canvas above the DOM for the pieces to be drawn on, or null
+    front: Function,
   },
   computed: {
     // Each is null outside the 3D view, so that there it depends on nothing
@@ -141,6 +143,12 @@ export default {
         size: Math.min(0.15, 15 / this.layout.unit),
       });
     },
+    // Hands the front canvas, or null, to the scene. Board asks for this when
+    // the canvas comes or goes.
+    giveFront() {
+      if (!this.scene || this.lost) return;
+      this.scene.setFront(this.front ? this.front() : null);
+    },
     giveAll() {
       this.giveSize(this.metrics);
       this.giveLayout(this.layout);
@@ -149,6 +157,7 @@ export default {
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
       this.giveCounts(this.counts);
+      this.giveFront();
     },
     // Draws the first frame once every part has been given
     given(part) {

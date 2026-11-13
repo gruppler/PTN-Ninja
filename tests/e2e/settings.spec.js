@@ -36,6 +36,22 @@ test.describe("settings registry", () => {
     expect(result).toEqual({ missing: [], unknown: [], duplicates: [] });
   });
 
+  test("the 3D section holds the 3D settings", async ({ page }) => {
+    const result = await page.evaluate(() => {
+      const { entriesIn, byId } = window.app.$settingsRegistry;
+      const entry = byId("ui:board3DInterfaceOnTop");
+      const view = (board3D, board25D) => ({ ui: { board3D, board25D } });
+      return {
+        ids: entriesIn("board", "scene3d").map(({ id }) => id),
+        in2D: entry.disabledWhen(view(false, false)),
+        in3D: entry.disabledWhen(view(true, false)),
+      };
+    });
+    expect(result.ids).toContain("ui:board3DInterfaceOnTop");
+    expect(result.in2D).toBe(true);
+    expect(result.in3D).toBe(false);
+  });
+
   test("children sit with their parent", async ({ page }) => {
     const problems = await page.evaluate(() => {
       const { SETTINGS, byId } = window.app.$settingsRegistry;
@@ -641,6 +657,7 @@ test.describe("board menu", () => {
     aroundBoard: false,
     analysis: false,
     view: false,
+    scene3d: false,
     sound: false,
   };
 
@@ -679,7 +696,7 @@ test.describe("board menu", () => {
   const header = (root, text) =>
     root.locator(".q-menu .settings-section-header", { hasText: text });
 
-  test("board menu has theme then five sections", async ({ page }) => {
+  test("board menu has theme then six sections", async ({ page }) => {
     await openMenu(page);
     const menu = page.locator(".q-menu");
     await expect(menu.locator(".q-select").first()).toBeVisible();
@@ -688,6 +705,7 @@ test.describe("board menu", () => {
       /Around the Board/i,
       /Analysis/i,
       /View/i,
+      /3D/i,
       /Sound/i,
     ]);
     await expect(menu.getByText("All Settings", { exact: true })).toBeVisible();

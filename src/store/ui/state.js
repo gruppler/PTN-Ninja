@@ -16,6 +16,7 @@ const defaultState = {
   axisLabels: true,
   axisLabelsSmall: true,
   board3D: false,
+  board3DInterfaceOnTop: false,
   board25D: false,
   boardEvalBar: true,
   boardMenuSections: {
@@ -23,6 +24,7 @@ const defaultState = {
     aroundBoard: false,
     analysis: false,
     view: false,
+    scene3d: false,
     sound: false,
   },
   boardRotation: [0, 0.65],
