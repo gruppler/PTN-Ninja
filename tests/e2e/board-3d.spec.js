@@ -668,6 +668,26 @@ test("a vertical layout shows the 2.5D board", async ({ page }) => {
   await page.setViewportSize(viewport);
 });
 
+test("outside 3D the wheel is as it was", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. b2 Sd3');
+  await choose(page, "2.5d");
+  const zoom = await page.evaluate(
+    () => window.app.$store.state.ui.board3DZoom
+  );
+  const box = await page.locator(".board").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -200);
+  await page.keyboard.up("Control");
+  await page.waitForTimeout(500);
+  expect(
+    await page.evaluate(() => window.app.$store.state.ui.board3DZoom)
+  ).toBe(zoom);
+  expect(
+    await page.locator(".board-container").evaluate((el) => el.style.transform)
+  ).not.toContain("scale3d");
+});
+
 test.describe("with WebGL", () => {
   test.beforeEach(async ({ page }) => {
     test.skip(!(await hasWebGL(page)), "no WebGL");
@@ -737,21 +757,41 @@ test.describe("with WebGL", () => {
           Math.abs(Math.max(...ys) - b.bottom)
         );
       });
-    for (const rotation of [
-      [0, 0.65],
-      [0.6, 0.8],
-      [1.2, 1.1],
-      [0, 0],
-    ]) {
-      await page.evaluate(
-        (rotation) => (window.__vm.Board.boardRotation = rotation),
-        rotation
-      );
-      // The tilt eases; the camera follows it to the end
-      await expect
-        .poll(worst, { timeout: 30000, message: String(rotation) })
-        .toBeLessThan(0.5);
-    }
+    const tilts = async (zoom) => {
+      for (const rotation of [
+        [0, 0.65],
+        [0.6, 0.8],
+        [1.2, 1.1],
+        [0, 0],
+      ]) {
+        await page.evaluate(
+          (rotation) => (window.__vm.Board.boardRotation = rotation),
+          rotation
+        );
+        // The tilt eases; the camera follows it to the end
+        await expect
+          .poll(worst, {
+            timeout: 30000,
+            message: `${rotation} at zoom ${zoom}`,
+          })
+          .toBeLessThan(0.5);
+      }
+    };
+    await tilts(1);
+    // Zoomed in, too
+    await setUI(page, "board3DZoom", 2);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const { sceneView, sceneFit } = window.__vm.Board;
+            return sceneView.scale / sceneFit.scale;
+          }),
+        { timeout: 30000 }
+      )
+      .toBeCloseTo(2, 6);
+    await tilts(2);
+    await setUI(page, "board3DZoom", 1);
     const board = () =>
       page.locator(".board").evaluate((el) => {
         const b = el.getBoundingClientRect();
@@ -990,24 +1030,27 @@ test.describe("with WebGL", () => {
     }
   });
 
-  test("a board at rest draws nothing, and a tilt leaves the shadows alone", async ({
+  test("a board at rest draws nothing, and a tilt or zoom leaves the shadows alone", async ({
     page,
   }) => {
     const stats = () =>
       page.evaluate(() => window.__vm.BoardScene.scene.stats());
     // Wait for it to come to rest: the same frame count half a second apart
-    let last = -1;
-    await expect
-      .poll(
-        async () => {
-          const { frames } = await stats();
-          const same = frames === last;
-          last = frames;
-          return same;
-        },
-        { timeout: 30000, intervals: [500] }
-      )
-      .toBe(true);
+    const rest = async () => {
+      let last = -1;
+      await expect
+        .poll(
+          async () => {
+            const { frames } = await stats();
+            const same = frames === last;
+            last = frames;
+            return same;
+          },
+          { timeout: 30000, intervals: [500] }
+        )
+        .toBe(true);
+    };
+    await rest();
     const before = await stats();
     await page.waitForTimeout(800);
     expect((await stats()).frames).toBe(before.frames);
@@ -1022,11 +1065,286 @@ test.describe("with WebGL", () => {
     expect(after.frontFrames - before.frontFrames).toBe(
       after.frames - before.frames
     );
+    // A zoom leaves them alone too
+    await rest();
+    const tilted = await stats();
+    await setUI(page, "board3DZoom", 2);
+    await expect
+      .poll(async () => (await stats()).frames, { timeout: 30000 })
+      .toBeGreaterThan(tilted.frames);
+    expect((await stats()).shadowFrames).toBe(before.shadowFrames);
+    await setUI(page, "board3DZoom", 1);
     await page.evaluate(() => window.app.$store.dispatch("game/PREV", {}));
     await expect
       .poll(async () => (await stats()).shadowFrames, { timeout: 30000 })
       .toBeGreaterThan(before.shadowFrames);
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  // Where the scene's camera draws world [0, 0, 0], and how far apart it
+  // draws the board's left and right edges
+  const centre = (page) =>
+    page.evaluate(async () => {
+      const { camera } = await window.app.$scene3d();
+      const cam = window.__vm.BoardScene.camera;
+      const [l, r] = [-3, 3].map((x) => camera.project(cam, [x, 0, 0]));
+      return {
+        at: camera.project(cam, [0, 0, 0]),
+        span: Math.hypot(r[0] - l[0], r[1] - l[1]),
+      };
+    });
+  // The centre once the camera has come to rest: two equal readings half a
+  // second apart
+  const settledCentre = async (page) => {
+    let last = null;
+    await expect
+      .poll(
+        async () => {
+          const now = await centre(page);
+          const same =
+            last &&
+            now.span === last.span &&
+            now.at.every((v, i) => v === last.at[i]);
+          last = now;
+          return Boolean(same);
+        },
+        { timeout: 30000, intervals: [500] }
+      )
+      .toBe(true);
+    return last;
+  };
+  const ui = (page) =>
+    page.evaluate(() => {
+      const { ui, game } = window.app.$store.state;
+      return {
+        zoom: ui.board3DZoom,
+        rotation: ui.boardRotation,
+        ply: game.position.plyID,
+      };
+    });
+  // A point on the space itself, by its left edge: clear of the board
+  // container, zoomed in to 2 or not, of the controls along that edge, and
+  // of the loading overlay as it fades out
+  const outside = async (page) => {
+    const find = () =>
+      page.evaluate(() => {
+        const space = document.querySelector(".board-space");
+        const s = space.getBoundingClientRect();
+        const y = s.top + s.height / 2;
+        for (let x = s.left + 5; x < s.left + s.width / 4; x += 5) {
+          if (document.elementFromPoint(x, y) === space) {
+            return { x, y };
+          }
+        }
+        return null;
+      });
+    await expect.poll(find, { timeout: 30000 }).not.toBeNull();
+    return find();
+  };
+  const tilt = (page, rotation) =>
+    page.evaluate((rotation) => {
+      window.__vm.Board.boardRotation = rotation;
+      return window.app.$store.dispatch("ui/SET_UI", [
+        "boardRotation",
+        rotation,
+      ]);
+    }, rotation);
+
+  test("zoom keeps the board's centre", async ({ page }) => {
+    await tilt(page, [0, 0.65]);
+    const before = await settledCentre(page);
+    await setUI(page, "board3DZoom", 2);
+    await expect
+      .poll(
+        async () => {
+          const { at, span } = await centre(page);
+          return (
+            // Zoomed (not quite twice as wide, under perspective)
+            span / before.span > 1.9 &&
+            Math.hypot(at[0] - before.at[0], at[1] - before.at[1])
+          );
+        },
+        { timeout: 30000 }
+      )
+      .toBeLessThan(0.5);
+    // Flat, the DOM board doubles
+    await setUI(page, "board3DZoom", 1);
+    await tilt(page, [0, 0]);
+    await settledCentre(page);
+    const width = () =>
+      page.locator(".board").evaluate((el) => el.getBoundingClientRect().width);
+    const flat = await width();
+    await setUI(page, "board3DZoom", 2);
+    await expect
+      .poll(async () => Math.abs((await width()) - 2 * flat), {
+        timeout: 30000,
+      })
+      .toBeLessThan(2);
+    await setUI(page, "board3DZoom", 1);
+    await tilt(page, [0, 0.65]);
+  });
+
+  test("a pinch zooms and doesn't tilt", async ({ page }) => {
+    // It opens the app twice, and draws the scene each time
+    test.setTimeout(360000);
+    const cdp = await page.context().newCDPSession(page);
+    // A touchscreen from the start: Quasar's v-touch-pan listens for touches
+    // only where the page found one when it loaded
+    await cdp.send("Emulation.setTouchEmulationEnabled", {
+      enabled: true,
+      maxTouchPoints: 5,
+    });
+    const reopen = async () => {
+      await openApp(page);
+      await setUI(page, "showPTN", false);
+      await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. b2 Sd3');
+      await choose(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      await find(page, "Board");
+      await find(page, "BoardScene");
+    };
+    try {
+      await reopen();
+      expect(await page.evaluate(() => window.app.$q.platform.has.touch)).toBe(
+        true
+      );
+      await settledCentre(page);
+      const before = await ui(page);
+      const box = await page.locator(".board").boundingBox();
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      const touch = (type, points) =>
+        cdp.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+        });
+      const apart = (d) => [
+        [cx - d, cy],
+        [cx + d, cy],
+      ];
+      await touch("touchStart", apart(50));
+      for (const d of [60, 70, 80, 90, 100]) {
+        await touch("touchMove", apart(d));
+      }
+      await touch("touchEnd", []);
+      await expect
+        .poll(async () => Math.abs((await ui(page)).zoom - 2), {
+          timeout: 30000,
+        })
+        .toBeLessThan(0.05);
+      const after = await ui(page);
+      expect(after.rotation).toEqual(before.rotation);
+      expect(after.ply).toBe(before.ply);
+
+      // Out in the space, where one finger tilts, two zoom (and pinching
+      // in, the fingers move up and down, which one finger would tilt by)
+      const start = await outside(page);
+      const around = (d) => [
+        [start.x, start.y - d],
+        [start.x, start.y + d],
+      ];
+      await touch("touchStart", around(100));
+      for (const d of [90, 80, 70, 60, 50]) {
+        await touch("touchMove", around(d));
+      }
+      await touch("touchEnd", []);
+      await expect
+        .poll(async () => Math.abs((await ui(page)).zoom - 1), {
+          timeout: 30000,
+        })
+        .toBeLessThan(0.05);
+      expect((await ui(page)).rotation).toEqual(before.rotation);
+      expect(
+        await page.evaluate(() => [...window.__vm.Board.boardRotation])
+      ).toEqual(before.rotation);
+
+      // One finger there still tilts the board
+      const rotation = () =>
+        page.evaluate(() => [...window.__vm.Board.boardRotation]);
+      const tiltBefore = await rotation();
+      await touch("touchStart", [[start.x, start.y]]);
+      for (let dy = 20; dy <= 100; dy += 20) {
+        await touch("touchMove", [[start.x, start.y - dy]]);
+      }
+      await touch("touchEnd", []);
+      await expect.poll(rotation, { timeout: 30000 }).not.toEqual(tiltBefore);
+    } finally {
+      await setUI(page, "board3DZoom", 1);
+      await tilt(page, [0, 0.65]);
+      // The next test gets the desktop page it expects
+      await cdp.send("Emulation.setTouchEmulationEnabled", {
+        enabled: false,
+      });
+      await cdp.detach();
+      await reopen();
+    }
+  });
+
+  test("Ctrl+wheel zooms and the wheel navigates", async ({ page }) => {
+    await setUI(page, "scrollNavigation", true);
+    // Mid-game, where a step forward is a new ply
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/GO_TO_PLY", { plyID: 2, isDone: true })
+    );
+    const before = await ui(page);
+    const box = await page.locator(".board").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -200);
+    await page.keyboard.up("Control");
+    await expect
+      .poll(async () => (await ui(page)).zoom, { timeout: 30000 })
+      .toBeGreaterThan(1.1);
+    expect((await ui(page)).ply).toBe(before.ply);
+    const zoomed = (await ui(page)).zoom;
+    await page.mouse.wheel(0, 300);
+    await expect
+      .poll(async () => (await ui(page)).ply, { timeout: 30000 })
+      .not.toBe(before.ply);
+    expect((await ui(page)).zoom).toBe(zoomed);
+    await setUI(page, "board3DZoom", 1);
+  });
+
+  test("zoom is reset and remembered", async ({ page }) => {
+    const defaultRotation = await page.evaluate(
+      () => window.app.$store.state.ui.defaults.boardRotation
+    );
+    // A right-click resets the zoom and the tilt
+    await tilt(page, [0.3, 0.9]);
+    await setUI(page, "board3DZoom", 2);
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.zoom), {
+        timeout: 30000,
+      })
+      .toBe(2);
+    let at = await outside(page);
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    await expect
+      .poll(async () => (await ui(page)).zoom, { timeout: 30000 })
+      .toBe(1);
+    expect((await ui(page)).rotation).toEqual(defaultRotation);
+    // A double-click, the zoom alone
+    await tilt(page, [0.3, 0.9]);
+    await setUI(page, "board3DZoom", 2);
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.zoom), {
+        timeout: 30000,
+      })
+      .toBe(2);
+    at = await outside(page);
+    await page.mouse.dblclick(at.x, at.y);
+    await expect
+      .poll(async () => (await ui(page)).zoom, { timeout: 30000 })
+      .toBe(1);
+    expect((await ui(page)).rotation).toEqual([0.3, 0.9]);
+    await tilt(page, [0, 0.65]);
+    // Kept across a reload
+    await setUI(page, "board3DZoom", 1.5);
+    await openApp(page);
+    await choose(page, "3d");
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    expect((await ui(page)).zoom).toBe(1.5);
+    await setUI(page, "board3DZoom", 1);
   });
 
   test("a resize keeps the lamps, and draws the coordinates once", async ({

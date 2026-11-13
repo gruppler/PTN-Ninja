@@ -185,3 +185,38 @@ export function fit({ rotation, metrics, layout, perspective }) {
   }
   return { scale: 1 + (scale - 1) * w, x: x * w, y: y * w };
 }
+
+// `base` (fit()'s transform) zoomed by `zoom` about the board's centre: the
+// scale times `zoom`, and x, y moved so that world [0, 0, 0] is drawn where
+// `base` draws it. The first guess scales x, y with it; perspective puts that
+// slightly off, and each step moves it by what is left.
+export function zoomed({ base, zoom, rotation, metrics, layout, perspective }) {
+  if (zoom === 1) {
+    return base;
+  }
+  const centre = (transform) =>
+    project(
+      cameraFor({
+        matrix: cssMatrix({ rotation, ...transform }),
+        metrics,
+        layout,
+        perspective,
+      }),
+      [0, 0, 0]
+    );
+  const target = centre(base);
+  const scale = base.scale * zoom;
+  let x = base.x * zoom,
+    y = base.y * zoom;
+  for (let i = 0; i < 20; i++) {
+    const [px, py] = centre({ scale, x, y });
+    const dx = target[0] - px,
+      dy = target[1] - py;
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+      break;
+    }
+    x += dx;
+    y += dy;
+  }
+  return { scale, x, y };
+}

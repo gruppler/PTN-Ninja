@@ -11,6 +11,7 @@
     }"
     v-touch-pan.prevent.mouse="board3D ? rotateBoard : null"
     @click.right.self.prevent="resetBoardRotation"
+    @dblclick.self="resetZoom"
     @wheel="scroll"
     ref="wrapper"
   >
@@ -56,6 +57,7 @@
         flip: transform[1] === 1,
         scrubbing,
         rotating,
+        zooming,
         'scene-switching': sceneSwitching,
         horizontal: !isVertical,
         vertical: isVertical,
@@ -67,6 +69,7 @@
         'margin-bottom': 'auto',
       }"
       @click.right.self.prevent="resetBoardRotation"
+      @dblclick.self="resetZoom"
       v-shortkey="disableHotkeys ? null : hotkeys"
       @shortkey="shortkey"
     >
@@ -180,6 +183,10 @@ import { wheelDeltaY } from "../../utilities";
 
 const MAX_ANGLE = 30;
 const ROTATE_SENSITIVITY = 3;
+// The 3D board's zoom: its range, and how far a wheel's pixel zooms it
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 3;
+const WHEEL_ZOOM = 0.002;
 const BOARD_DEAD_SPACE_MD = 36;
 const BOARD_DEAD_SPACE_SM = 28;
 const BOARD_TOGGLES_WIDTH_MD = 208;
@@ -192,6 +199,13 @@ const BOARD_TOGGLES_HEIGHT_SM = 34;
 // squareSize ≈ boardTrackWidth / boardSize
 // => font-size ≈ boardTrackWidth * 0.04375
 const EMK = 0.04375;
+
+// How far apart the first two fingers are
+const touchDistance = (touches) =>
+  Math.hypot(
+    touches[0].clientX - touches[1].clientX,
+    touches[0].clientY - touches[1].clientY
+  );
 
 // The notice that the 3D board can't be drawn is shown once per page load
 let noWebGLNoticed = false;
@@ -233,6 +247,11 @@ export default {
       // On for the update that switches between the 2.5D board and the
       // scene, whose transforms must not be blended
       sceneSwitching: false,
+      // The 3D board's zoom, as shown; ui.board3DZoom is it as saved. While
+      // a pinch or the wheel zooms, it is ahead of the saved one.
+      zoom: this.$store.state.ui.board3DZoom,
+      zooming: false,
+      pinching: false,
     };
   },
   computed: {
@@ -632,11 +651,25 @@ export default {
         perspective: this.scenePerspective,
       });
     },
+    // The fit, zoomed about the board's centre
+    sceneView() {
+      if (!this.sceneShowing) {
+        return null;
+      }
+      return this.scene3d.camera.zoomed({
+        base: this.sceneFit,
+        zoom: this.zoom,
+        rotation: this.boardRotation,
+        metrics: this.sceneMetrics,
+        layout: this.sceneLayout,
+        perspective: this.scenePerspective,
+      });
+    },
     CSS3DTransform() {
       if (this.sceneShowing) {
         return this.scene3d.camera.cssTransform({
           rotation: this.boardRotation,
-          ...this.sceneFit,
+          ...this.sceneView,
         });
       }
       const x = this.boardRotation[0];
@@ -806,6 +839,7 @@ export default {
       }
     },
     resetBoardRotation() {
+      this.resetZoom();
       if (this.board3D) {
         this.boardRotation = this.$store.state.ui.defaults.boardRotation;
         this.$store.dispatch("ui/SET_UI", [
@@ -817,6 +851,13 @@ export default {
     },
     rotateBoard(event) {
       if (!this.board3D) {
+        return;
+      }
+      // Two fingers zoom; the pan they began, or end, tilts nothing
+      if (this.pinching) {
+        if (event.isFinal) {
+          this.rotating = false;
+        }
         return;
       }
 
@@ -866,6 +907,13 @@ export default {
       }
     },
     scroll(event) {
+      // Ctrl or Cmd with the wheel zooms the scene (and a trackpad's pinch,
+      // which Chromium and Firefox send as one), in place of the page
+      if (this.sceneShowing && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        this.wheelZoom(event);
+        return;
+      }
       if (this.$store.state.ui.embed) {
         return;
       }
@@ -903,6 +951,128 @@ export default {
           this.deltaY = 0;
         }, 300);
       }
+    },
+    // Shows the zoom, clamped, and saves it if `save`
+    setZoom(value, save) {
+      let zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
+      if (save) {
+        // Saved to the hundredth, as the setting shows it
+        zoom = Math.round(zoom * 100) / 100;
+        this.zoom = zoom;
+        if (zoom !== this.$store.state.ui.board3DZoom) {
+          this.$store.dispatch("ui/SET_UI", ["board3DZoom", zoom]);
+        }
+      } else {
+        this.zoom = zoom;
+      }
+    },
+    resetZoom() {
+      if (this.sceneShowing) {
+        this.setZoom(1, true);
+      }
+    },
+    wheelZoom(event) {
+      this.zooming = true;
+      this.setZoom(this.zoom * Math.exp(-wheelDeltaY(event) * WHEEL_ZOOM));
+      clearTimeout(this.wheelZoomTimer);
+      this.wheelZoomTimer = setTimeout(() => {
+        this.wheelZoomTimer = null;
+        this.setZoom(this.zoom, true);
+        this.zooming = false;
+      }, 300);
+    },
+    // Listens for two fingers (and Safari's trackpad pinch) while the scene
+    // shows, and only then
+    listenForPinch(listen) {
+      const wrapper = this.$refs.wrapper;
+      if (!wrapper || listen === this.pinchListening) {
+        return;
+      }
+      this.pinchListening = listen;
+      const method = listen ? "addEventListener" : "removeEventListener";
+      const options = { capture: true, passive: false };
+      wrapper[method]("touchstart", this.pinchStart, options);
+      wrapper[method]("touchmove", this.pinchMove, options);
+      wrapper[method]("touchend", this.pinchEnd, options);
+      wrapper[method]("touchcancel", this.pinchEnd, options);
+      if ("ongesturechange" in window && !("ontouchstart" in window)) {
+        wrapper[method]("gesturestart", this.gestureStart, options);
+        wrapper[method]("gesturechange", this.gestureChange, options);
+        wrapper[method]("gestureend", this.gestureEnd, options);
+      }
+      if (!listen) {
+        cancelAnimationFrame(this.pinchFrame);
+        this.pinchFrame = null;
+        this.pinchDistance = null;
+        this.pinching = false;
+        this.zooming = false;
+      }
+    },
+    pinchStart(event) {
+      if (event.touches.length < 2) {
+        return;
+      }
+      if (!this.pinching) {
+        cancelAnimationFrame(this.pinchFrame);
+        this.pinchFrame = null;
+        this.pinching = true;
+        this.zooming = true;
+        // The first finger may have begun to tilt the board
+        if (this.rotating && this.prevBoardRotation) {
+          this.boardRotation = [
+            this.prevBoardRotation[0],
+            this.prevBoardRotation[1],
+          ];
+        }
+      }
+      // From here, with these two fingers
+      this.pinchDistance = touchDistance(event.touches);
+      this.pinchZoom = this.zoom;
+    },
+    pinchMove(event) {
+      if (!this.pinching || event.touches.length < 2 || !this.pinchDistance) {
+        return;
+      }
+      event.preventDefault();
+      this.setZoom(
+        (this.pinchZoom * touchDistance(event.touches)) / this.pinchDistance
+      );
+    },
+    pinchEnd(event) {
+      if (!this.pinching) {
+        return;
+      }
+      if (event.touches.length >= 2) {
+        this.pinchStart(event);
+        return;
+      }
+      if (this.pinchDistance) {
+        this.pinchDistance = null;
+        this.setZoom(this.zoom, true);
+      }
+      if (event.touches.length === 0) {
+        // After the pan's own last event, which comes after this one
+        cancelAnimationFrame(this.pinchFrame);
+        this.pinchFrame = requestAnimationFrame(() => {
+          this.pinchFrame = null;
+          this.pinching = false;
+          this.zooming = false;
+        });
+      }
+    },
+    gestureStart(event) {
+      event.preventDefault();
+      this.zooming = true;
+      this.pinchZoom = this.zoom;
+    },
+    gestureChange(event) {
+      event.preventDefault();
+      this.setZoom(this.pinchZoom * event.scale);
+    },
+    gestureEnd(event) {
+      event.preventDefault();
+      this.setZoom(this.zoom, true);
+      this.zooming = false;
     },
     getBounds(nodes) {
       if (nodes.length === 1) {
@@ -1016,11 +1186,20 @@ export default {
   },
   created() {
     this.zoomFit = throttle(this.zoomFit, 10);
-    // Not data: the frame that turns sceneSwitching off
+    // Not data: the frame that turns sceneSwitching off, and the zoom's
+    // gestures as they go
     this.sceneSwitchFrame = null;
+    this.wheelZoomTimer = null;
+    this.pinchListening = false;
+    this.pinchFrame = null;
+    this.pinchDistance = null;
+    this.pinchZoom = 1;
   },
   beforeDestroy() {
     cancelAnimationFrame(this.sceneSwitchFrame);
+    cancelAnimationFrame(this.pinchFrame);
+    clearTimeout(this.wheelZoomTimer);
+    this.listenForPinch(false);
   },
   watch: {
     isPortrait(isPortrait) {
@@ -1078,7 +1257,13 @@ export default {
         }
       });
     },
+    "$store.state.ui.board3DZoom"(zoom) {
+      if (!this.zooming) {
+        this.zoom = zoom;
+      }
+    },
     sceneShowing(showing) {
+      this.listenForPinch(showing);
       // No transition between the 2.5D board's transform and the scene's:
       // the class is on for this update, and off once its style has applied
       this.sceneSwitching = true;
@@ -1149,6 +1334,7 @@ $radius: 0.35em;
   }
 
   &.rotating,
+  &.zooming,
   &.scene-switching {
     transition: none !important;
   }

@@ -313,3 +313,68 @@ test("the fit fills the space under tilt and is the 2D position without", async 
     }
   });
 });
+
+test("zoom scales about the board's centre", async ({ page }) => {
+  const ROTATIONS = [
+    [0, 0],
+    [0, 0.65],
+    [0.6, 0.8],
+    [-1, 1],
+  ];
+  const results = await page.evaluate(
+    async ([A, ROTATIONS]) => {
+      const { layout, camera } = await window.app.$scene3d();
+      const L = layout.boardLayout(A, { size: 6 });
+      const results = [];
+      ROTATIONS.forEach((rotation) => {
+        [1200, 0].forEach((perspective) => {
+          const args = { rotation, metrics: A, layout: L, perspective };
+          const base = camera.fit(args);
+          const cam = (t) =>
+            camera.cameraFor({
+              matrix: camera.cssMatrix({ rotation, ...t }),
+              metrics: A,
+              layout: L,
+              perspective,
+            });
+          const span = (c) =>
+            Math.hypot(
+              ...[0, 1].map(
+                (i) =>
+                  camera.project(c, [3, 0, 0])[i] -
+                  camera.project(c, [-3, 0, 0])[i]
+              )
+            );
+          const centre = camera.project(cam(base), [0, 0, 0]);
+          const same = camera.zoomed({ base, zoom: 1, ...args });
+          [0.5, 2, 3].forEach((zoom) => {
+            const z = camera.zoomed({ base, zoom, ...args });
+            const c = cam(z);
+            const at = camera.project(c, [0, 0, 0]);
+            results.push({
+              label: `${rotation} ${perspective} ${zoom}`,
+              flat: rotation[0] === 0 && rotation[1] === 0,
+              moved: Math.hypot(at[0] - centre[0], at[1] - centre[1]),
+              span: span(c),
+              expectedSpan: zoom * span(cam(base)),
+              scale: z.scale / base.scale,
+              zoom,
+              same: same === base,
+            });
+          });
+        });
+      });
+      return results;
+    },
+    [A, ROTATIONS]
+  );
+  expect(results).toHaveLength(24);
+  results.forEach((r) => {
+    expect(r.same, r.label).toBe(true);
+    expect(r.scale, r.label).toBeCloseTo(r.zoom, 6);
+    expect(r.moved, r.label).toBeLessThan(0.05);
+    if (r.flat) {
+      expect(Math.abs(r.span - r.expectedSpan), r.label).toBeLessThan(0.01);
+    }
+  });
+});

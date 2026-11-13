@@ -300,6 +300,18 @@ export const SETTINGS = [
   }),
 
   // Board / 3D
+  ui("board3DZoom", {
+    label: "Zoom",
+    control: "slider",
+    min: 0.5,
+    max: 3,
+    step: 0.1,
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "board3D",
+  }),
   ui("board3DInterfaceOnTop", {
     label: "Interface Over Pieces",
     category: "board",

@@ -378,6 +378,7 @@ export default {
   Volume: "Volume",
   Walls: "Walls",
   Width: "Width",
+  Zoom: "Zoom",
   Normal: "Normal",
   yesterday: "yesterday",
   "?": "?",
