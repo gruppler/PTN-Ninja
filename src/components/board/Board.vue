@@ -236,6 +236,10 @@ const clampTurntable = (view, fallback) =>
         Math.max(0, Math.min(MAX_ELEVATION, view[1])),
       ]
     : [fallback[0], fallback[1]];
+// How long a space that keeps changing size (a window dragged without a
+// pause) waits before the board takes its size anyway, in ms: longer than
+// a drawer's slide, so that a drawer still takes one pass
+const SPACE_WAIT_MAX = 200;
 const BOARD_DEAD_SPACE_MD = 36;
 const BOARD_DEAD_SPACE_SM = 28;
 const BOARD_TOGGLES_WIDTH_MD = 208;
@@ -921,14 +925,21 @@ export default {
     // change. The first size is taken at once.
     spaceChanged() {
       cancelAnimationFrame(this.spaceFrame);
-      if (!this.space) {
-        this.spaceFrame = null;
+      this.spaceFrame = null;
+      const now = performance.now();
+      if (this.spaceSince === null) {
+        this.spaceSince = now;
+      }
+      // The first size, or one that has kept changing too long: taken now
+      if (!this.space || now - this.spaceSince >= SPACE_WAIT_MAX) {
+        this.spaceSince = null;
         this.resizeSpace();
         return;
       }
       this.spaceFrame = requestAnimationFrame(() => {
         this.spaceFrame = requestAnimationFrame(() => {
           this.spaceFrame = null;
+          this.spaceSince = null;
           this.resizeSpace();
         });
       });
@@ -943,6 +954,11 @@ export default {
         return;
       }
       const size = { width: wrapper.offsetWidth, height: wrapper.offsetHeight };
+      // Hidden, or not laid out yet: nothing to size the board to. Its
+      // observer says when it has a size.
+      if (!size.width || !size.height) {
+        return;
+      }
       if (
         this.space &&
         this.screenHeight === this.$q.screen.height &&
@@ -955,17 +971,26 @@ export default {
       }
       const first = !this.space;
       this.screenHeight = this.$q.screen.height;
+      // The 2.5D board's size as it was, to tell whether it needs a new fit
+      // (only the 2.5D board reads its layout here)
       const container = this.$refs.container;
-      const before = container
-        ? [container.offsetWidth, container.offsetHeight]
-        : null;
+      const before =
+        container && this.board3D && !this.sceneShowing
+          ? [container.offsetWidth, container.offsetHeight]
+          : null;
       this.space = size;
       this.$store.commit("ui/SET_UI", ["boardSpace", size]);
       if (first || !this.size) {
         this.measureScene();
         return;
       }
+      // Off again in the next frame, whatever happens in this one
       this.resizing = true;
+      cancelAnimationFrame(this.resizeFrame);
+      this.resizeFrame = requestAnimationFrame(() => {
+        this.resizeFrame = null;
+        this.resizing = false;
+      });
       // The square size the board will have: its width, as the observer on
       // it would find it
       const width = /px$/.test(this.width) ? parseFloat(this.width) : 0;
@@ -979,20 +1004,7 @@ export default {
           unplayed: this.$store.state.ui.unplayedPieces && !this.isVertical,
         });
       }
-      // Once rendered, the board itself has the last word on the square
-      // size, should the grid ever not be as boardSize.js has it: corrected
-      // in the same pass, before anything is measured from it
-      this.$nextTick(() => {
-        const board = this.$refs.container
-          ? this.$refs.container.querySelector(".board")
-          : null;
-        if (board && Math.abs(board.offsetWidth - this.squareSize) > 1) {
-          this.squareSize = board.offsetWidth;
-          this.$nextTick(() => this.resized(before));
-        } else {
-          this.resized(before);
-        }
-      });
+      this.$nextTick(() => this.resized(before));
     },
     // The rest of resizeSpace's pass, once the board has its new size
     resized(before) {
@@ -1000,7 +1012,9 @@ export default {
       if (!container) {
         return;
       }
-      const after = [container.offsetWidth, container.offsetHeight];
+      if (process.env.DEV) {
+        this.checkSquareSize();
+      }
       if (this.sceneShowing) {
         this.measureScene();
         // The scene takes it in the next flush: drawn after that
@@ -1009,21 +1023,31 @@ export default {
             this.$refs.scene.drawNow();
           }
         });
-      } else if (this.board3D && !isEqual(before, after)) {
-        // Fitted now, as it would be once the board's observer had seen
-        // its new size, and not again then
-        this.fitted = { width: after[0], height: after[1] };
-        clearTimeout(this.zoomFitTimer);
-        this.zoomFitTimer = null;
-        this.$options.methods.zoomFit.call(this);
+      } else if (this.board3D) {
+        // The 2.5D board: fitted now, if its size changed, as it would be
+        // once the board's observer had seen its new size, and not again then
+        const after = [container.offsetWidth, container.offsetHeight];
+        if (!isEqual(before, after)) {
+          this.fitted = { width: after[0], height: after[1] };
+          clearTimeout(this.zoomFitTimer);
+          this.zoomFitTimer = null;
+          this.zoomFitNow();
+        }
       } else {
         this.measureScene();
       }
-      cancelAnimationFrame(this.resizeFrame);
-      this.resizeFrame = requestAnimationFrame(() => {
-        this.resizeFrame = null;
-        this.resizing = false;
-      });
+    },
+    // In development only: whether the board has the square size
+    // boardSize.js gave it. It is never corrected here; a miss is counted
+    // (squareSizeMisses, which the tests read) and said.
+    checkSquareSize() {
+      const board = this.$refs.container.querySelector(".board");
+      if (board && Math.abs(board.offsetWidth - this.squareSize) > 1) {
+        this.squareSizeMisses++;
+        console.warn(
+          `boardSize.js gave the board ${this.squareSize}px, it has ${board.offsetWidth}px`
+        );
+      }
     },
     watchSpace(watch) {
       if (this.spaceObserver) {
@@ -1528,7 +1552,8 @@ export default {
         return bbAll;
       }
     },
-    zoomFit() {
+    // Fits the 2.5D board into the space now (zoomFit is this, throttled)
+    zoomFitNow() {
       // The scene has its own fit, and none of these stones
       if (this.sceneShowing) {
         return;
@@ -1613,7 +1638,7 @@ export default {
     },
   },
   created() {
-    this.zoomFit = throttle(this.zoomFit, 10);
+    this.zoomFit = throttle(this.zoomFitNow, 10);
     // Not data: the frame that turns sceneSwitching off, and the zoom's
     // gestures as they go
     this.sceneSwitchFrame = null;
@@ -1639,6 +1664,10 @@ export default {
     this.spaceFrame = null;
     this.resizeFrame = null;
     this.fitted = null;
+    // When the space began to change, while it waits to be taken
+    this.spaceSince = null;
+    // How often the board's square size wasn't boardSize.js's (development)
+    this.squareSizeMisses = 0;
   },
   mounted() {
     this.watchSpace(true);

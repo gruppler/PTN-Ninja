@@ -25,14 +25,14 @@ test.describe.configure({ timeout: 180000 });
 
 // Where the board rested, in every case below, before it was sized in one
 // pass. RECORD_BOARD_RESIZE=1 writes it anew from what the board does now
-// (or =<file> writes it there). Where two recordings of the old board
-// disagreed by more than half a pixel, its `noise` says by how much in px:
-// the 2.5D board's fit, with perspective, depended on when it was measured
-// (on entering 2.5D, and as 3D gave way to 2.5D in the vertical layout).
-// Every case in the same window and view may be as far off as the most
-// any of them was, as well as the pixel: the timing it depends on isn't
-// the case's.
+// (or =<file> writes it there). Two recordings of the old board disagreed
+// in two cases, where the 2.5D board's fit, with perspective, depended on
+// when it was measured (on entering 2.5D, and as 3D gave way to 2.5D in the
+// vertical layout): those have the second recording's outcome as their
+// `alternative`, and either will do.
 const FIXTURE = path.join(__dirname, "fixtures", "board-resize.json");
+// What is compared of each case
+const PARTS = ["board", "container", "square", "stone", "unplayed", "view"];
 
 const BASE = { width: 1280, height: 720 };
 // The last is narrow enough for the vertical layout
@@ -223,53 +223,49 @@ test("the board rests where it did after a resize", async ({ page }) => {
         await page.setViewportSize(win);
         await rest(page);
         found[key] = await where(page);
-        // The square size the board was given is the one it has: no
-        // observer has a correction to make
+        // The square size boardSize.js gave the board is the one it has,
+        // and Board's own check never found otherwise
         const squareSize = await page.evaluate(() => [
           window.__board.squareSize,
           document.querySelector(".board").offsetWidth,
+          window.__board.squareSizeMisses,
         ]);
+        if (!record) {
+          expect(squareSize[2], `${key} square size misses`).toBe(0);
+        }
         expect(
           Math.abs(squareSize[0] - squareSize[1]),
           `${key} square size ${squareSize}`
         ).toBeLessThanOrEqual(1);
         if (!record) {
           expect(found[key].scene, key).toBe(expected[key].scene);
-          // The most noise of any case in this window and view
-          const noise = {};
-          Object.keys(expected)
-            .filter(
-              (other) =>
-                other.split(" ")[0] === key.split(" ")[0] &&
-                other.split(" ").pop() === key.split(" ").pop()
-            )
-            .forEach((other) =>
-              Object.entries(expected[other].noise || {}).forEach(
-                ([part, px]) => (noise[part] = Math.max(noise[part] || 0, px))
-              )
-            );
-          const close = (a, b, label, slack = 0) => {
-            if (a === null || b === null || a === undefined) {
-              expect(a, label).toEqual(b);
-              return;
-            }
-            a.forEach((value, j) =>
-              expect(
-                Math.abs(value - b[j]),
-                `${label}[${j}]: ${a} against ${b}`
-              ).toBeLessThanOrEqual(1 + slack)
-            );
-          };
-          for (const part of ["board", "square", "stone", "unplayed"]) {
-            if (part in expected[key]) {
-              close(
-                found[key][part],
-                expected[key][part],
-                `${key} ${part}`,
-                noise[part]
+          // Every part within a pixel (the view's scale within 0.01) of
+          // where the old board rested, or of its other outcome
+          const off = (outcome) => {
+            for (const part of PARTS) {
+              const a = found[key][part];
+              const b = outcome[part];
+              if (b === undefined) continue;
+              if (!a || !b) {
+                if (a !== b) return `${part}: ${a} against ${b}`;
+                continue;
+              }
+              const bad = a.findIndex(
+                (v, j) =>
+                  Math.abs(v - b[j]) > (part === "view" && j === 0 ? 0.01 : 1)
               );
+              if (bad >= 0) return `${part}[${bad}]: ${a} against ${b}`;
             }
-          }
+            return null;
+          };
+          const outcomes = [expected[key], expected[key].alternative].filter(
+            Boolean
+          );
+          const misses = outcomes.map(off);
+          expect(
+            misses.some((miss) => miss === null),
+            `${key}: ${misses.join("; or ")}`
+          ).toBe(true);
         }
         await choose(page, "2d");
       }
@@ -348,6 +344,91 @@ for (const v of [VIEWS[0], VIEWS[1], VIEWS[3]]) {
       expect(after.board[2]).not.toBeCloseTo(before.board[2], 0);
       expect(frames).toBeGreaterThan(5);
       expect(changes, `drawer ${open ? "opening" : "closing"}`).toBe(1);
+    }
+  });
+}
+
+for (const v of [VIEWS[0], VIEWS[1], VIEWS[3]]) {
+  test(`in ${v.name}, a space that never stops changing still re-fits the board`, async ({
+    page,
+  }) => {
+    if (v.view === "3d") {
+      test.skip(!(await hasWebGL(page)), "no WebGL");
+    }
+    await page.setViewportSize({ width: 900, height: 720 });
+    await setUI(page, "showPTN", false);
+    await setUI(page, "showText", false);
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. b2 Sd3');
+    await findBoard(page);
+    if (v.rotation) {
+      await setUI(page, "boardRotation", v.rotation);
+      await setUI(page, "orthographic", v.orthographic);
+    }
+    await choose(page, v.view);
+    if (v.view === "3d") {
+      await expect(page.locator(".board-space.board-scene")).toHaveCount(1, {
+        timeout: 30000,
+      });
+    }
+    await rest(page);
+    try {
+      // The space made 4px shorter in every frame, 50 frames running, as a
+      // window dragged without a pause would; meanwhile, every frame, the
+      // board's size and (in 3D) how far the canvas's box is from its
+      // buffer's aspect
+      const { sizes, stretch, applied } = await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const space = document.querySelector(".board-space");
+            const sizes = [];
+            let stretch = 0;
+            let step = 0;
+            const frame = () => {
+              const b = document
+                .querySelector(".board")
+                .getBoundingClientRect();
+              sizes.push([b.width, b.height]);
+              const canvas = document.querySelector(
+                ".board-space.board-scene .board-scene-canvas"
+              );
+              if (canvas) {
+                const c = canvas.getBoundingClientRect();
+                const ratio = Math.min(window.devicePixelRatio, 1.5);
+                const bw = canvas.width / ratio;
+                const bh = canvas.height / ratio;
+                stretch = Math.max(
+                  stretch,
+                  Math.abs(c.width / c.height - bw / bh) * c.height
+                );
+              }
+              if (step < 50) {
+                space.style.bottom = 4 * ++step + "px";
+                requestAnimationFrame(frame);
+              } else {
+                resolve({
+                  sizes,
+                  stretch,
+                  applied: window.__board.space.height,
+                });
+              }
+            };
+            requestAnimationFrame(frame);
+          })
+      );
+      let changes = 0;
+      sizes.forEach(([w, h], i) => {
+        const [pw, ph] = sizes[i - 1] || [w, h];
+        if (Math.abs(w - pw) > 0.5 || Math.abs(h - ph) > 0.5) changes++;
+      });
+      // It was re-fitted on the way, not only at the end
+      expect(changes, JSON.stringify(sizes)).toBeGreaterThanOrEqual(2);
+      expect(applied).toBeLessThan(502);
+      expect(stretch).toBeLessThanOrEqual(1);
+    } finally {
+      await page.evaluate(
+        () => (document.querySelector(".board-space").style.bottom = "")
+      );
+      await rest(page);
     }
   });
 }
