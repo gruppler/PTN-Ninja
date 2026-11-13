@@ -114,6 +114,9 @@ export const sceneTheme = (input) => {
     grounds,
     panel: over(frame, c.board3),
     text: over(frame, secondaryDark ? c.textLight : c.textDark),
+    // The text on a dark piece, and on a light one
+    textLight: opaque(c.textLight),
+    textDark: opaque(c.textDark),
     pieces: { 1: piece(c, 1), 2: piece(c, 2) },
     rimWidth:
       (typeof width === "number" && isFinite(width) ? width : 1) * RIM_WIDTH,

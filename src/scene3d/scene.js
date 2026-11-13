@@ -19,12 +19,14 @@ import {
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { createContactShade } from "./contact";
+import { COUNT_LIFT, createCounts } from "./counts";
 import {
   FLAT_SIZE,
   FLAT_THICKNESS,
   FRAME_DEPTH,
   INSET_LIFT,
   LIP,
+  PIECE_HEIGHT,
 } from "./dimensions";
 import {
   capGeometry,
@@ -126,6 +128,9 @@ export function createScene(
 
   // The pieces as last given, sorted by id
   let placed = [];
+  // The stack counts as last given, and where each piece's top face is
+  let countList = [];
+  let tops = new Map();
   // Pieces: one instanced mesh per player and kind
   const flat = flatGeometry();
   const cap = capGeometry();
@@ -159,6 +164,8 @@ export function createScene(
     pieces: 0,
     // The contact shades in the last frame drawn
     contacts: 0,
+    // The stack counts in the last frame drawn
+    counts: 0,
   };
 
   const draw = () => {
@@ -177,6 +184,7 @@ export function createScene(
       0
     );
     counts.contacts = contact.count();
+    counts.counts = stackCounts.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
   };
@@ -232,6 +240,7 @@ export function createScene(
 
   const labels = createLabels(scene, invalidate);
   const contact = createContactShade(scene);
+  const stackCounts = createCounts(scene, invalidate);
 
   const removeMesh = (mesh) => {
     if (mesh) {
@@ -380,6 +389,24 @@ export function createScene(
       labels.set(layout, list || [], { color, font, em });
     },
 
+    // The stack counts that lie on their stacks: `list` is [{ pieceId, text,
+    // dark }]; `font` a CSS font-family; `light` and `dark` the text on a
+    // dark piece and on a light one; `size` the text's height in squares.
+    // They cast no shadow, so the shadow maps are left alone, and nothing is
+    // drawn if nothing changed.
+    setCounts(list, style) {
+      if (disposed) {
+        return;
+      }
+      countList = (list || []).map(({ pieceId, text, dark }) => ({
+        pieceId,
+        text,
+        dark,
+      }));
+      const { font, light, dark, size } = style;
+      stackCounts.set(countList, { font, light, dark, size });
+    },
+
     setTheme(theme) {
       if (disposed) {
         return;
@@ -494,6 +521,13 @@ export function createScene(
         mesh.instanceMatrix.needsUpdate = true;
       });
       contact.set(contactShades(pieces));
+      tops = new Map(
+        pieces.map(({ id, kind, x, y, z }) => [
+          id,
+          { x, top: y + PIECE_HEIGHT[kind], z, scale: 1 },
+        ])
+      );
+      stackCounts.place(tops);
       placed = pieces
         .map((piece) => ({ ...piece }))
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -544,11 +578,18 @@ export function createScene(
     render,
 
     // The pieces as drawn now, sorted by id: every field each placement was
-    // given, and its scale; and the number of contact shades
+    // given, and its scale; the number of contact shades; and the stack
+    // counts on the pieces, where each lies
     snapshot() {
       return {
         pieces: placed.map((piece) => ({ ...piece, scale: 1 })),
         contacts: contact.count(),
+        counts: countList
+          .filter(({ pieceId }) => tops.has(pieceId))
+          .map(({ pieceId, text }) => {
+            const { x, top, z } = tops.get(pieceId);
+            return { pieceId, text, x, y: top + COUNT_LIFT, z };
+          }),
       };
     },
 
@@ -596,6 +637,7 @@ export function createScene(
       canvas.removeEventListener("webglcontextrestored", contextRestored);
       labels.dispose();
       contact.dispose();
+      stackCounts.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());
       if (board) {
         board.dispose();

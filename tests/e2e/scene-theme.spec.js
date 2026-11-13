@@ -14,6 +14,8 @@ const EXPECTED = {
     squareShape: null,
     panel: "#78909c",
     text: "#dce1e4",
+    textLight: "#fafafa",
+    textDark: "#212121",
     rimWidth: 0.013,
     pieces: {
       1: {
@@ -40,6 +42,8 @@ const EXPECTED = {
     squareShape: { inset: 0, radius: 0.1 },
     panel: "#821a32",
     text: "#d6c7ae",
+    textLight: "#fff7d1",
+    textDark: "#212121",
     rimWidth: 0.026,
     pieces: {
       1: {
@@ -66,6 +70,8 @@ const EXPECTED = {
     squareShape: { inset: 0, radius: 0.5 },
     panel: "#282033",
     text: "#d1cfd3",
+    textLight: "#fafafa",
+    textDark: "#282033",
     rimWidth: 0.026,
     pieces: {
       1: {

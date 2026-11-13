@@ -21,20 +21,22 @@
       >
       <span
         v-if="cell.count"
-        :class="cell.count.class"
-        :style="cell.count.style"
-        >{{ cell.count.text }}</span
+        class="stack-count-corner"
+        :style="{ color: cell.color }"
+        >{{ cell.count }}</span
       >
     </div>
   </div>
 </template>
 
 <script>
-// The DOM over the 3D board's canvas: stack counts, and the coordinates when
-// they're in the board. It lies on the board's surface, inside .board, so it
-// takes the transform the scene's camera follows.
+// The DOM over the 3D board's canvas: stack counts in the corner of their
+// squares, and the coordinates when they're in the board. The centred counts
+// lie on their stacks in the scene. It lies on the board's surface, inside
+// .board, so it takes the transform the scene's camera follows.
 import { isDark } from "../../themes";
-import { axisLabels, pieceKind, pieceTop, squares } from "../../scene3d/layout";
+import { axisLabels, squares } from "../../scene3d/layout";
+import { stackCounts } from "../../scene3d/marks";
 import { sceneTheme } from "../../scene3d/theme";
 
 const LIGHT = "var(--q-color-textLight)";
@@ -65,18 +67,18 @@ export default {
     cells() {
       const { state, getters } = this.$store;
       const { ui } = state;
-      const { board } = state.game;
       const size = state.game.config.size;
       const half = (size - 1) / 2;
       const smallLabels = ui.axisLabels && ui.axisLabelsSmall;
       const labels = smallLabels
         ? axisLabels({ size, transform: ui.boardTransform })
         : null;
-      const disabled = getters["game/disabledOptions"];
-      const showCounts =
-        ui.stackCounts && !(disabled && disabled.includes("stackCounts"));
-      const centered = ui.centerStackCounts || smallLabels;
-      const theme = ui.theme || {};
+      const corner = {};
+      stackCounts({
+        ui,
+        game: state.game,
+        disabled: getters["game/disabledOptions"],
+      }).corner.forEach(({ coord, text }) => (corner[coord] = text));
 
       const cells = [];
       this.sceneSquares.forEach((square) => {
@@ -86,39 +88,9 @@ export default {
           coord: square.coord,
           row: labels && col === 0 ? labels.y[row] : "",
           col: labels && row === 0 ? labels.x[col] : "",
-          count: null,
+          count: corner[square.coord] || "",
           color: this.squareText[square.dark ? 1 : 0],
         };
-        const pieces = board.squares[square.coord]
-          ? board.squares[square.coord].pieces
-          : [];
-        if (showCounts && pieces.length > 1) {
-          const piece = board.pieces[pieces[pieces.length - 1]];
-          if (centered) {
-            const kind = pieceKind(piece);
-            const top = pieceTop(piece);
-            const dark =
-              theme[
-                `player${piece.color}${
-                  kind === "flat" ? "Flat" : "Special"
-                }Dark`
-              ];
-            cell.count = {
-              class: "stack-count",
-              text: pieces.length,
-              style: {
-                color: dark ? LIGHT : DARK,
-                transform: `translateZ(calc(var(--square-size) * ${top}))`,
-              },
-            };
-          } else {
-            cell.count = {
-              class: "stack-count-corner",
-              text: pieces.length,
-              style: { color: cell.color },
-            };
-          }
-        }
         if (cell.row || cell.col || cell.count) {
           cell.style = {
             left: (100 * col) / size + "%",
@@ -193,20 +165,6 @@ export default {
       right: 0.25em;
       bottom: 0.25em;
     }
-  }
-
-  // As Piece.vue sizes its centered count
-  .stack-count {
-    position: absolute;
-    bottom: 25%;
-    left: 0;
-    right: 0;
-    height: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: min(0.15em, 15px);
-    line-height: 1;
   }
 }
 </style>

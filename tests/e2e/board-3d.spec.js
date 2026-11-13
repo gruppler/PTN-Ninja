@@ -1039,11 +1039,30 @@ test.describe("with WebGL", () => {
       locator.evaluate(
         (el) => new DOMMatrix(getComputedStyle(el).transform).m43
       );
-    // In the board (the default): the count sits on top of the stack
-    const count = page.locator('.scene-overlay [data-coord="b2"] .stack-count');
-    await expect(count).toHaveText("3");
-    expect(await z(count)).toBeCloseTo((2 * 0.1875 + 0.5) * unit, 0);
-    await expect(page.locator(".scene-overlay .stack-count")).toHaveCount(1);
+    // In the board (the default): the count lies on top of the stack, in the
+    // scene
+    const b2Top = await page.evaluate(() => {
+      const pieces = window.app.$store.state.game.board.squares.b2.pieces;
+      return pieces[pieces.length - 1];
+    });
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            window.__vm.BoardScene.scene
+              .snapshot()
+              .counts.map(({ pieceId, text }) => ({ pieceId, text }))
+          ),
+        { timeout: 30000 }
+      )
+      .toEqual([{ pieceId: b2Top, text: "3" }]);
+    const [placed] = await page.evaluate(
+      () => window.__vm.BoardScene.scene.snapshot().counts
+    );
+    expect(placed.x).toBeCloseTo(-1.5, 2);
+    expect(placed.z).toBeCloseTo(1.5, 2);
+    expect(placed.y).toBeCloseTo(2 * 0.1875 + 0.5, 2);
+    await expect(page.locator(".scene-overlay .stack-count")).toHaveCount(0);
     expect(
       await page
         .locator(".scene-overlay .axis-col")
@@ -1051,18 +1070,19 @@ test.describe("with WebGL", () => {
         .then((t) => t.map((s) => s.trim()).sort())
     ).toEqual(["a", "b", "c", "d", "e", "f"]);
     expect(await page.locator(".scene-overlay .axis-row").count()).toBe(6);
-    // A cell of the overlay is on its square
+    // A cell of the overlay is on its square (a1's, which holds coordinates:
+    // b2's count is in the scene, so b2 has no cell)
     const off = await page.evaluate(async () => {
       const { camera } = await window.app.$scene3d();
       const s = document.querySelector(".board-space").getBoundingClientRect();
       const b = document
-        .querySelector('.scene-overlay [data-coord="b2"]')
+        .querySelector('.scene-overlay [data-coord="a1"]')
         .getBoundingClientRect();
       const pts = [
-        [-2, 1],
-        [-1, 1],
+        [-3, 2],
         [-2, 2],
-        [-1, 2],
+        [-3, 3],
+        [-2, 3],
       ].map(([x, z]) =>
         camera.project(window.__vm.BoardScene.camera, [x, 0, z])
       );

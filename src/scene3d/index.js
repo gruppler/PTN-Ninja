@@ -6,6 +6,7 @@ export * as dimensions from "./dimensions";
 export * as layout from "./layout";
 export * as camera from "./camera";
 export * as theme from "./theme";
+export * as marks from "./marks";
 export { createScene } from "./scene";
 export { default as BoardScene } from "../components/board/BoardScene.vue";
 export { default as SceneOverlay } from "../components/board/SceneOverlay.vue";

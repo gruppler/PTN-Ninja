@@ -14,12 +14,13 @@ import {
   pieceTransforms,
   squares as squareTransforms,
 } from "../../scene3d/layout";
+import { stackCounts } from "../../scene3d/marks";
 import { createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 
 // What the scene must have been given before its first frame. Not the
-// coordinates on the frame: their font may still be loading, and the scene
-// draws them again when it has.
+// coordinates on the frame or the stack counts: their font may still be
+// loading, and the scene draws them again when it has.
 const PARTS = ["size", "layout", "theme", "squares", "pieces"];
 
 // The camera stops following the DOM after this many frames without change
@@ -61,6 +62,18 @@ export default {
     },
     colors() {
       return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
+    },
+    // The stack counts that lie on their stacks
+    counts() {
+      if (!this.wanted) {
+        return null;
+      }
+      const { state, getters } = this.$store;
+      return stackCounts({
+        ui: state.ui,
+        game: state.game,
+        disabled: getters["game/disabledOptions"],
+      }).centered;
     },
     // The coordinates on the frame: none while they're in the board or off
     labels() {
@@ -115,6 +128,19 @@ export default {
         em: this.metrics.em / this.layout.unit,
       });
     },
+    giveCounts(counts) {
+      if (!this.scene || this.lost || !counts || !this.colors || !this.layout) {
+        return;
+      }
+      const container = this.container();
+      this.scene.setCounts(counts, {
+        font: container ? getComputedStyle(container).fontFamily : "sans-serif",
+        light: this.colors.textLight,
+        dark: this.colors.textDark,
+        // As the 2D board's min(0.15em, 15px) on a square
+        size: Math.min(0.15, 15 / this.layout.unit),
+      });
+    },
     giveAll() {
       this.giveSize(this.metrics);
       this.giveLayout(this.layout);
@@ -122,6 +148,7 @@ export default {
       this.giveSquares(this.squares);
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
+      this.giveCounts(this.counts);
     },
     // Draws the first frame once every part has been given
     given(part) {
@@ -236,12 +263,15 @@ export default {
     layout(layout) {
       if (!this.wanted) return;
       this.giveLayout(layout);
+      this.giveCounts(this.counts);
       this.follow();
     },
     colors(colors) {
       this.giveTheme(colors);
       this.giveLabels(this.labels);
+      this.giveCounts(this.counts);
     },
+    counts: "giveCounts",
     labels: "giveLabels",
     squares: "giveSquares",
     pieces: "givePieces",
