@@ -560,3 +560,42 @@ test("an arc rises with the distance, between a floor and a ceiling", async ({
   expect(result.middle.z).toBeCloseTo(2, 9);
   expect(result.middle.y).toBeCloseTo(0.4 + result.peak, 9);
 });
+
+test("a flip is never shorter than a turn or longer than its cap", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    const piece = (id, x, z) => ({ id, kind: "flat", x, y: 0, z, yaw: 0 });
+    // One piece crossing a 6x6 board, and one hopping to the next square
+    const far = { from: piece("a", -2.5, 0.5), to: piece("a", 2.5, 0.5) };
+    const near = { from: piece("b", -0.5, 0.5), to: piece("b", 0.5, 0.5) };
+    const plans = {
+      far: motion.planFlip([far]),
+      near: motion.planFlip([near]),
+      none: motion.planFlip([]),
+    };
+    const landed = (mover, plan) => {
+      const half = motion.flipAt(mover.from, mover.to, plan, 0.5);
+      return {
+        end: motion.flipAt(mover.from, mover.to, plan, 1) === mover.to,
+        // Half-way through the time played, it is on its way
+        moving: half.x > mover.from.x && half.x < mover.to.x,
+      };
+    };
+    return {
+      turn: motion.TURN_DURATION,
+      cap: motion.FLIP_DURATION_MAX,
+      far: { duration: plans.far.duration, ...landed(far, plans.far) },
+      near: { duration: plans.near.duration, ...landed(near, plans.near) },
+      none: plans.none.duration,
+    };
+  });
+  for (const name of ["far", "near"]) {
+    expect(result[name].duration, name).toBeGreaterThanOrEqual(result.turn);
+    expect(result[name].duration, name).toBeLessThanOrEqual(result.cap);
+    expect(result[name].end, name).toBe(true);
+    expect(result[name].moving, name).toBe(true);
+  }
+  expect(result.none).toBe(0);
+});

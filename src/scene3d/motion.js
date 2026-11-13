@@ -539,10 +539,13 @@ export function planFlip(movers, still = []) {
       });
     });
   });
+  // A flip never plays shorter than a turn or longer than FLIP_DURATION_MAX,
+  // however few or many pieces there are to cross
+  const played = Math.min(Math.max(duration, TURN_DURATION), FLIP_DURATION_MAX);
   return {
-    duration: Math.min(duration, FLIP_DURATION_MAX),
-    // How much faster than planned it plays
-    pace: duration > FLIP_DURATION_MAX ? duration / FLIP_DURATION_MAX : 1,
+    duration: played,
+    // How much faster (or, under 1, slower) than planned it plays
+    pace: duration / played,
     hops,
   };
 }
