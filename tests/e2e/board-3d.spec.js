@@ -183,9 +183,10 @@ test("piece borders can be turned off", async ({ page }) => {
   // White's flat on b1
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
   expect(await buildScene(page)).toBe(true);
-  // Close up on b1, orthographic, seen at 45°: its top face and the edge
-  // face toward the viewer, each across the middle of the rim (on the
-  // rounded edge: RIM_START + half the rim's width from the outline)
+  // Close up on b1, orthographic, seen at 45°: the rounded edges along the
+  // top and the bottom of its face toward the viewer, each across the middle
+  // of the rim (half the rim's width in from the outline in plan), and the
+  // middle of that face, where there is no rim
   const read = () =>
     page.evaluate(async () => {
       const s = await window.app.$scene3d();
@@ -211,11 +212,13 @@ test("piece borders can be turned off", async ({ page }) => {
       const at = s.camera.project(make(0, 0), centre);
       const cam = make(400 - at[0], 250 - at[1]);
       scene.setCamera(cam);
-      const d = 0.0146 + 0.013 / 2;
+      const d = 0.013 / 2;
+      // How far the rounded edge is from the top (or the base) there
       const drop = 0.05 - Math.sqrt(0.05 ** 2 - (0.05 - d) ** 2);
       const points = {
         top: [-1.5, 0.1875 - drop, 2.75 - d],
-        edge: [-1.5, 0.1875 - d, 2.75 - drop],
+        bottom: [-1.5, drop, 2.75 - d],
+        side: [-1.5, 0.1875 / 2, 2.75],
       };
       const out = {};
       for (const [name, p] of Object.entries(points)) {
@@ -244,12 +247,20 @@ test("piece borders can be turned off", async ({ page }) => {
     await borders(true);
     await theme("#00000000");
     const bare = await read();
-    for (const face of ["top", "edge"]) {
-      // On: the border's colour, as today
-      expect(luminance(bare[face]) - luminance(on[face]), face).toBeGreaterThan(
-        20
-      );
-      // Off: the face's own colour, flat on top and special on the edge
+    for (const face of ["top", "bottom", "side"]) {
+      // On: the border's colour on the rounded edges, none mid-face
+      if (face === "side") {
+        on[face].forEach((v, i) =>
+          expect(Math.abs(v - bare[face][i]), `on ${i}`).toBeLessThanOrEqual(3)
+        );
+      } else {
+        expect(
+          luminance(bare[face]) - luminance(on[face]),
+          face
+        ).toBeGreaterThan(20);
+      }
+      // Off: the face's own colour, flat on its top and bottom and special
+      // on its side
       off[face].forEach((v, i) =>
         expect(Math.abs(v - bare[face][i]), `${face} ${i}`).toBeLessThanOrEqual(
           3
@@ -260,6 +271,131 @@ test("piece borders can be turned off", async ({ page }) => {
     expect(after.shadowFrames).toBe(before.shadowFrames);
   } finally {
     await dropScene(page);
+  }
+});
+
+test("from straight above, a piece's border is where 2D draws it", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // A wide-border theme. White's flat on a1, wall on c1, capstone on e1.
+  await setUI(page, "themeID", "paper");
+  try {
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/1,x,1S,x,1C,x 2 2"]');
+    // 2D's border, from its CSS, in squares: a stone is half a square wide.
+    // The browser draws a border a whole number of pixels wide, so its width
+    // comes from the rule (Piece.vue's --stroke-width), not from the box.
+    const css = await page.evaluate(() => {
+      const stone = document.querySelector(
+        ".stone.p1:not(.S):not(.C):not(.ring):not(.immovable)"
+      );
+      const style = getComputedStyle(stone);
+      const size = stone.getBoundingClientRect().width;
+      const em = parseFloat(style.fontSize);
+      const width = parseFloat(style.getPropertyValue("--piece-border-width"));
+      const radius = style.borderTopLeftRadius;
+      return {
+        border: ((width * 0.013 * em) / size) * 0.5,
+        radius: /%$/.test(radius)
+          ? (parseFloat(radius) / 100) * 0.5
+          : (parseFloat(radius) / size) * 0.5,
+      };
+    });
+    // paper's 2 * 0.013, and 10% of the stone
+    expect(css.border).toBeCloseTo(0.026, 3);
+    expect(css.radius).toBeCloseTo(0.05, 3);
+    expect(await buildScene(page)).toBe(true);
+    // Just inside and just outside the inner outline of 2D's border: within
+    // a pixel of a 600 px board (a square about 85 px)
+    const near = 0.008;
+    const inner = 0.25 - css.border;
+    // Its corners have CSS's radius, the outer one less the border's width,
+    // and cross the diagonal this far from the centre
+    const corner =
+      inner * Math.SQRT2 -
+      Math.max(0, css.radius - css.border) * (Math.SQRT2 - 1);
+    const diagonal = [Math.SQRT1_2, -Math.SQRT1_2];
+    // A wall's length runs along x = z for player 1 (WALL_YAW)
+    const along = [Math.SQRT1_2, Math.SQRT1_2];
+    const probes = [
+      ["flat side", [-2.5, 2.5], [1, 0], inner],
+      ["flat corner", [-2.5, 2.5], diagonal, corner],
+      ["wall end", [-0.5, 2.5], along, inner],
+      ["capstone side", [1.5, 2.5], [1, 0], inner],
+    ];
+    const read = () =>
+      page.evaluate(
+        ([probes, near]) => {
+          const { scene } = window.__scene;
+          return window.app.$scene3d().then((lib) => {
+            const metrics = {
+              space: { width: 800, height: 500 },
+              origin: { x: 400, y: 250 },
+              width: 465,
+              height: 395.2,
+              cols: [0, 360, 105],
+              rows: [0, 35.2, 360, 0, 0],
+              em: 15.75,
+            };
+            const layout = lib.layout.boardLayout(metrics, { size: 6 });
+            // Orthographic, straight above, 600 px a square
+            const make = (x, y) =>
+              lib.camera.cameraFor({
+                matrix: lib.camera.cssMatrix({
+                  rotation: [0, 0],
+                  scale: 10,
+                  x,
+                  y,
+                }),
+                metrics,
+                layout,
+                perspective: 0,
+              });
+            const out = {};
+            for (const [name, [cx, cz], [ux, uz], t] of probes) {
+              const at = lib.camera.project(make(0, 0), [cx, 0.2, cz]);
+              const cam = make(400 - at[0], 250 - at[1]);
+              scene.setCamera(cam);
+              const pixel = (t) =>
+                scene.readPixel(
+                  ...lib.camera.project(cam, [cx + ux * t, 0.2, cz + uz * t])
+                );
+              out[name] = { border: pixel(t + near), face: pixel(t - near) };
+            }
+            return out;
+          });
+        },
+        [probes, near]
+      );
+    const theme = (border) =>
+      page.evaluate(async (border) => {
+        const s = await window.app.$scene3d();
+        const paper = window.app.$store.getters["ui/theme"]("paper");
+        const colors = { ...paper.colors };
+        if (border) colors.player1border = border;
+        window.__scene.scene.setTheme(s.theme.sceneTheme({ ...paper, colors }));
+      }, border);
+    await theme(null);
+    const on = await read();
+    // The same with a border that isn't there
+    await theme("#00000000");
+    const bare = await read();
+    for (const [name] of probes) {
+      // Just outside the inner outline, the border; just inside, the face
+      expect(
+        luminance(bare[name].border) - luminance(on[name].border),
+        `${name}: border`
+      ).toBeGreaterThan(40);
+      on[name].face.forEach((v, i) =>
+        expect(
+          Math.abs(v - bare[name].face[i]),
+          `${name}: face ${i}`
+        ).toBeLessThanOrEqual(4)
+      );
+    }
+  } finally {
+    await dropScene(page);
+    await setUI(page, "themeID", "classic");
   }
 });
 

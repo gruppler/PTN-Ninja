@@ -4,6 +4,7 @@ import { Color, MeshPhysicalMaterial, Vector3 } from "three";
 import {
   CAP_DIAMETER,
   CAP_HEIGHT,
+  CAP_RADIUS,
   FLAT_RADIUS,
   FLAT_SIZE,
   FLAT_THICKNESS,
@@ -22,58 +23,96 @@ const PIECE_SPECULAR = 0.2;
 // their colors.
 const SURFACE_SPECULAR = 0.1;
 
-// The distance from a piece's outline and faces at the middle of a 0.05
-// rounded edge (0.05 * (1 - cos 45°)), where the rim begins: a width of 0
-// shows none
-const RIM_START = 0.0146;
-
-// The rim: in the piece's own coordinates, the fragment's distance inward
-// from the piece's outline in plan (a rounded square for flats and walls, a
-// circle for capstones) and its distance to the nearer of top and base. Where
-// the larger of the two is within the rim's width the surface is the rim
-// color, with an edge a pixel soft. So the band keeps its width round the
-// corners, as a 2D border does, and runs along the top and bottom edges.
+// The rim (the theme's piece border) is drawn as the 2D board draws its
+// border, as seen along the axis of the piece that points up in the room
+// (a flat's top, a wall's edge, a capstone's top): a band `uRimWidth` wide
+// inward from the piece's outline in plan, so from straight above its inner
+// outline is 2D's, and its inner corners have 2D's radius, the outer one less
+// the width (as CSS draws a border's inner corners). The band lies on the
+// rounded edge (and past it, for a width above the rounding).
+//
+// In the piece's own coordinates every surface point is near one or more
+// pairs of faces: within the rounding's radius of them. Near the up pair
+// (that cap: the faces and their rounded edges), the band is measured in the
+// up axis's plan; else, near a box's broad faces, in their plan (so a wall's
+// broad faces, seen face on, have the same border); else in the plan of the
+// face it is on. A capstone is a cylinder: its top's cap, then its side.
 //
 // A box-shaped piece is two-toned: its broad faces (its own top and bottom)
-// are `color` and `rim`, its four edge faces `edge` and `edgeRim`, blended
-// by the surface's normal in the piece's own frame across the rounding
-// between them, where the rim band (when its width is above 0) also lies.
+// are `color` and `rim`, its four edge faces `edge` and `edgeRim`; each
+// colors the cap it decides, its rounded edges included, so that from above
+// a piece is one color inside its border, as in 2D.
+const RIM_HEAD = /* glsl */ `
+  // 1 below edge, 0 past it, over a pixel
+  float rimUnder(float d, float edge) {
+    float soft = max(fwidth(d), 1e-5);
+    return 1.0 - smoothstep(edge - soft, edge, d);
+  }
+  // How far p (made positive) is inward from the outline of a rounded
+  // rectangle of half sizes size and corner radius radius
+  float rimInset(vec2 p, vec2 size, float radius) {
+    vec2 q = p - (size - radius);
+    return radius - length(max(q, 0.0)) - min(max(q.x, q.y), 0.0);
+  }
+`;
 const RIM_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vRimPos = position;
   #ifndef RIM_CYLINDER
-    vRimNormal = normal;
+    // The room's up in the piece's own coordinates
+    mat3 rimFrame = mat3(modelMatrix);
+    #ifdef USE_INSTANCING
+      rimFrame = rimFrame * mat3(instanceMatrix);
+    #endif
+    vRimUp = vec3(0.0, 1.0, 0.0) * rimFrame;
   #endif
 `;
 const RIM_FRAGMENT = /* glsl */ `
   #include <color_fragment>
-  vec3 rimColor = uRimColor;
+  float rimBand;
   #ifdef RIM_CYLINDER
-    // uRimSize: radius, height
-    float rimSide = uRimSize.x - length(vRimPos.xz);
-    float rimEnds = min(vRimPos.y, uRimSize.y - vRimPos.y);
+    // uRimSize: radius, height, the top's rounding
+    float rimTop = uRimSize.y - vRimPos.y;
+    float rimInTop = rimUnder(rimTop, uRimSize.z);
+    rimBand = mix(
+      rimUnder(min(vRimPos.y, rimTop), uRimWidth),
+      rimUnder(uRimSize.x - length(vRimPos.xz), uRimWidth),
+      rimInTop
+    );
+    vec3 rimColor = uRimColor;
   #else
     // uRimSize: half the width, half the thickness, the corners' radius
-    vec2 rimQ = abs(vRimPos.xz) - (uRimSize.x - uRimSize.z);
-    float rimSide = uRimSize.z
-      - length(max(rimQ, 0.0)) - min(max(rimQ.x, rimQ.y), 0.0);
-    float rimEnds = uRimSize.y - abs(vRimPos.y);
-    // 1 on the broad faces, 0 on the edge faces, half-way at 45°
-    float rimFace = smoothstep(
-      ${Math.cos((3 * Math.PI) / 8).toFixed(4)},
-      ${Math.cos(Math.PI / 8).toFixed(4)},
-      abs(normalize(vRimNormal).y)
+    vec3 rimHalf = uRimSize.xyx;
+    float rimRadius = uRimSize.z;
+    vec3 rimA = abs(vRimPos);
+    // Distances to each pair of faces, and inward from the outline of the
+    // plan along each axis
+    vec3 rimE = rimHalf - rimA;
+    vec3 rimD = vec3(
+      rimInset(rimA.yz, rimHalf.yz, rimRadius),
+      rimInset(rimA.xz, rimHalf.xz, rimRadius),
+      rimInset(rimA.xy, rimHalf.xy, rimRadius)
     );
+    vec3 rimUp = abs(vRimUp);
+    vec3 rimU = rimUp.y >= max(rimUp.x, rimUp.z)
+      ? vec3(0.0, 1.0, 0.0)
+      : rimUp.x >= rimUp.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    vec3 rimF = rimE.y <= min(rimE.x, rimE.z)
+      ? vec3(0.0, 1.0, 0.0)
+      : rimE.x <= rimE.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+    float rimInU = rimUnder(dot(rimE, rimU), rimRadius);
+    float rimInY = (1.0 - rimInU) * rimUnder(rimE.y, rimRadius);
+    float rimInF = 1.0 - rimInU - rimInY;
+    rimBand = rimInU * rimUnder(dot(rimD, rimU), uRimWidth)
+      + rimInY * rimUnder(rimD.y, uRimWidth)
+      + rimInF * rimUnder(dot(rimD, rimF), uRimWidth);
+    // 1 where the broad faces' colors are, 0 where the edge faces' are
+    float rimFace = rimInU * rimU.y + rimInY + rimInF * rimF.y;
     diffuseColor.rgb = mix(uEdgeColor, diffuseColor.rgb, rimFace);
-    rimColor = mix(uEdgeRim, uRimColor, rimFace);
+    vec3 rimColor = mix(uEdgeRim, uRimColor, rimFace);
   #endif
-  float rimD2 = max(rimSide, rimEnds);
-  float rimEdge = ${RIM_START} + uRimWidth;
-  float rimSoft = fwidth(rimD2);
-  // uRimOn is 0 with the piece borders off: no rim at all, not even on the
-  // rounded edge, and the faces keep their two tones
-  float rimAmount =
-    uRimOn * (1.0 - smoothstep(rimEdge - rimSoft, rimEdge, rimD2));
+  // uRimOn is 0 with the piece borders off, and a width of 0 draws none
+  float rimAmount = uRimOn * step(1e-6, uRimWidth) * rimBand;
   diffuseColor.rgb = mix(diffuseColor.rgb, rimColor, rimAmount);
 `;
 
@@ -104,7 +143,7 @@ export function pieceMaterial({
     uRimOn: { value: 1 },
     uRimSize: {
       value: cylinder
-        ? new Vector3(CAP_DIAMETER / 2, CAP_HEIGHT, 0)
+        ? new Vector3(CAP_DIAMETER / 2, CAP_HEIGHT, CAP_RADIUS)
         : new Vector3(FLAT_SIZE / 2, FLAT_THICKNESS / 2, FLAT_RADIUS),
     },
   };
@@ -120,7 +159,7 @@ export function pieceMaterial({
         `#include <common>
         varying vec3 vRimPos;
         #ifndef RIM_CYLINDER
-          varying vec3 vRimNormal;
+          varying vec3 vRimUp;
         #endif`
       )
       .replace("#include <begin_vertex>", RIM_VERTEX);
@@ -130,14 +169,15 @@ export function pieceMaterial({
         `#include <common>
         varying vec3 vRimPos;
         #ifndef RIM_CYLINDER
-          varying vec3 vRimNormal;
+          varying vec3 vRimUp;
         #endif
         uniform vec3 uRimColor;
         uniform vec3 uEdgeColor;
         uniform vec3 uEdgeRim;
         uniform float uRimWidth;
         uniform float uRimOn;
-        uniform vec3 uRimSize;`
+        uniform vec3 uRimSize;
+        ${RIM_HEAD}`
       )
       .replace("#include <color_fragment>", RIM_FRAGMENT);
   };
