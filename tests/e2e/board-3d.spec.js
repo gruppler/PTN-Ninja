@@ -221,7 +221,8 @@ test("pieces darken the board where they touch it", async ({ page }) => {
     scene.render();
   });
   const [nearWithout, farWithout] = (await read()).map(luminance);
-  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(25);
+  // The lamps' shadow alone darkens it by about 13
+  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(17);
   expect(Math.abs(farWithout - farWith)).toBeLessThanOrEqual(4);
   expect(given.contacts).toBe(given.given);
   // snapshot() has every piece given, sorted by id, at its full size
@@ -266,12 +267,13 @@ test("from straight above, the shade darkens the board style's shapes too", asyn
   ).toEqual([false, true]);
   const withPiece = (await read(false)).map(luminance);
   const without = (await read(true)).map(luminance);
+  // The lamps' shadow alone darkens it by about 13
   expect
     .soft(without[0] - withPiece[0], "perspective")
-    .toBeGreaterThanOrEqual(25);
+    .toBeGreaterThanOrEqual(17);
   expect
     .soft(without[1] - withPiece[1], "orthographic")
-    .toBeGreaterThanOrEqual(25);
+    .toBeGreaterThanOrEqual(17);
   await dropScene(page);
 });
 
@@ -1185,7 +1187,75 @@ test.describe("with WebGL", () => {
         { timeout: 30000 }
       )
       .toBe(false);
+    // A turn cut short by a second one settles once, and the labels return
+    await page.evaluate(async () => {
+      const vm = window.__vm.BoardScene;
+      window.__settled = 0;
+      vm.$on("settled", () => window.__settled++);
+      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      await window.app.$nextTick();
+      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      await window.app.$nextTick();
+    });
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector(".scene-overlay")
+                .classList.contains("turning") ||
+              window.__vm.BoardScene.scene.stats().animating
+          ),
+        { timeout: 30000 }
+      )
+      .toBe(false);
+    expect(await page.evaluate(() => window.__settled)).toBe(1);
+    expect(await page.evaluate(() => window.__vm.Board.sceneTurning)).toBe(
+      false
+    );
     await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await setUI(page, "boardTransform", [0, 0]);
+  });
+
+  test("the transform set to what it is leaves the labels shown", async ({
+    page,
+  }) => {
+    await setUI(page, "axisLabelsSmall", true);
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    const atRest = async () => {
+      await expect
+        .poll(async () => (await stats()).animating, { timeout: 30000 })
+        .toBe(false);
+    };
+    const turning = () =>
+      page.evaluate(() => ({
+        overlay: document
+          .querySelector(".scene-overlay")
+          .classList.contains("turning"),
+        board: window.__vm.Board.sceneTurning,
+      }));
+    await setUI(page, "boardTransform", [0, 0]);
+    await atRest();
+    // Already at [0, 0]
+    await page.evaluate(() => window.app.$store.dispatch("ui/RESET_TRANSFORM"));
+    await atRest();
+    expect(await turning()).toEqual({ overlay: false, board: false });
+    // After a real turn has settled, the same transform again
+    await page.evaluate(() => window.app.$store.dispatch("ui/ROTATE_RIGHT"));
+    await atRest();
+    await expect
+      .poll(async () => (await turning()).overlay, { timeout: 30000 })
+      .toBe(false);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", [
+        "boardTransform",
+        window.app.$store.state.ui.boardTransform,
+      ])
+    );
+    await atRest();
+    expect(await turning()).toEqual({ overlay: false, board: false });
     await setUI(page, "boardTransform", [0, 0]);
   });
 

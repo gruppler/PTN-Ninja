@@ -1246,9 +1246,16 @@ export default {
     boardRotation: "zoomFitNextTick",
     // Made before any child's watchers, so the overlay hides in the flush
     // that gives it the new labels
-    transform() {
+    // A turn is what layout.boardTurn says it is, as BoardScene reads it:
+    // the same transform again turns nothing
+    transform(next, previous) {
       this.zoomFitAfterDelay();
-      if (this.sceneShowing && !this.disableAnimations) {
+      if (
+        this.sceneShowing &&
+        !this.disableAnimations &&
+        previous &&
+        this.scene3d.layout.boardTurn(previous, next)
+      ) {
         this.sceneTurning = true;
       }
     },

@@ -137,8 +137,9 @@ export default {
       this.given("pieces");
       if (this.scene.stats().animating) {
         if (turn) this.turning = true;
-      } else if (turn || this.turning) {
-        // Nothing to animate: the turn is over already
+      } else if ((turn && !this.turnSettled) || this.turning) {
+        // Asked to turn, and nothing animates: the turn is over already,
+        // unless the scene has said so in this flush
         this.onSettled();
       }
     },
@@ -264,6 +265,7 @@ export default {
     },
     onSettled() {
       this.turning = false;
+      this.turnSettled = true;
       this.giveLabels(this.labels);
       this.$emit("settled");
     },
@@ -326,6 +328,8 @@ export default {
       const turn = previous ? boardTurn(previous, next) : null;
       this.squaresTurn = turn;
       this.piecesTurn = turn;
+      // Whether this turn's end has been told yet
+      this.turnSettled = false;
     },
     squares: "giveSquares",
     pieces: "givePieces",
@@ -355,6 +359,7 @@ export default {
     this.squaresTurn = null;
     this.piecesTurn = null;
     this.turning = false;
+    this.turnSettled = false;
     this.scene = createScene(this.$el, {
       onContextLost: this.onContextLost,
       onContextRestored: this.onContextRestored,
