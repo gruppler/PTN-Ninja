@@ -23,6 +23,10 @@ export const WALL_YAW = { 1: Math.PI / 4, 2: -Math.PI / 4 };
 // How far the board style's shapes sit above the squares' ground
 export const INSET_LIFT = 0.001;
 
+// How thick the square part of the board is, below its surface: seen only
+// while it is lifted to turn, when it rises out of a well this deep
+export const BODY_THICKNESS = 0.1;
+
 // How far the board's surface stands above the frame's inner edge
 export const LIP = 0.05;
 // How deep the frame is, below the board's surface

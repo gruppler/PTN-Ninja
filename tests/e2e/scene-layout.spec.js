@@ -283,7 +283,8 @@ test("a turning board lifts just clear of what its corners sweep", async ({
     const edge = flats("edge", 4.25, 1.25, 3);
     const lift = (list) => layout.turnLift(6, list);
     return {
-      clearance: layout.TURN_CLEARANCE,
+      // The lift clears the underside of the body, this far below its squares
+      clearance: layout.TURN_CLEARANCE + dimensions.BODY_THICKNESS,
       lip: LIP,
       empty: lift(board),
       none: lift([]),

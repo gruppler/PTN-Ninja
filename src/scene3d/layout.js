@@ -6,6 +6,7 @@
 // screen, y up out of the board. A rect is { x0, z0, x1, z1 }.
 import { transformBoardXY } from "../utils/boardTransform";
 import {
+  BODY_THICKNESS,
   CAP_DIAMETER,
   CAP_HEIGHT,
   FLAT_RADIUS,
@@ -389,10 +390,11 @@ const obstacles = (size, placements) =>
     }));
 
 // How high the squares of a board of this size must be lifted to turn in
-// place, in squares: clear of the frame's lip, and of the tallest piece
-// beside the board (in `placements`, pieceTransforms' output) that stands
-// where the board's corners sweep, a circle of radius size / √2 about its
-// centre, with TURN_CLEARANCE to spare
+// place, in squares: the underside of the body, BODY_THICKNESS below them,
+// clear of the frame's lip, and of the tallest piece beside the board (in
+// `placements`, pieceTransforms' output) that stands where the board's
+// corners sweep, a circle of radius size / √2 about its centre, with
+// TURN_CLEARANCE to spare
 export function turnLift(size, placements) {
   const radius = size / Math.SQRT2;
   let lift = LIP;
@@ -401,7 +403,7 @@ export function turnLift(size, placements) {
       lift = Math.max(lift, top);
     }
   });
-  return lift + TURN_CLEARANCE;
+  return lift + TURN_CLEARANCE + BODY_THICKNESS;
 }
 
 // As turnLift, for the board turned by just `angle` about its centre: a
@@ -428,6 +430,6 @@ export function turnNeed(size, placements) {
         need = Math.max(need, top);
       }
     });
-    return need + TURN_CLEARANCE;
+    return need + TURN_CLEARANCE + BODY_THICKNESS;
   };
 }

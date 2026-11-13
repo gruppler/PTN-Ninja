@@ -194,8 +194,9 @@ test("a turn carries the board as one body, lifted clear", async ({ page }) => {
       // The tall stack inside the circle, plus the clearance
       const expected =
         Math.max(...off.filter((p) => p.id.startsWith("in")).map(top)) +
-        layout.TURN_CLEARANCE;
-      if (Math.abs(lift - expected) > 1e-9) {
+        layout.TURN_CLEARANCE +
+        dimensions.BODY_THICKNESS;
+      if (!(Math.abs(lift - expected) <= 1e-9)) {
         failures.push(`lift ${lift}, not ${expected}`);
       }
       const square = (angle) =>
@@ -245,18 +246,19 @@ test("a turn carries the board as one body, lifted clear", async ({ page }) => {
               if (meet(p, q)) failures.push(`${label}: ${p.id} meets ${q.id}`);
             });
           });
-          // The body's own square, lying at its lift
+          // The body's own square, lying at its lift, and its underside
           const outline = square(body.angle);
+          const under = body.lift - dimensions.BODY_THICKNESS;
           const over = outline.some(
             ([x, z]) => Math.max(Math.abs(x), Math.abs(z)) > 3 + 1e-9
           );
-          if (over && body.lift < dimensions.LIP) {
+          if (over && under < dimensions.LIP) {
             failures.push(`${label}: the body cuts the frame`);
           }
           off.forEach((q) => {
             if (
               overlap(outline, corners(q)) &&
-              body.lift < top(q) &&
+              under < top(q) &&
               body.lift + 1e-9 > q.y
             ) {
               failures.push(`${label}: the body cuts ${q.id}`);
@@ -341,110 +343,186 @@ test("a wall keeps its lean in the room through a quarter turn", async ({
   });
 });
 
-// A full 6×6 board for a flip: on every square a stack, a wall or a
-// capstone on some, two or three flats under others
-const FLIP_BOARD = (dimensions, size = 6) => {
+// A full board for a flip, in the page: on every square a stack of
+// `height(i, j)` pieces, all flats but its top, which is a flat, a wall or a
+// capstone by `top(i, j)`
+const FLIP_BOARD = (dimensions, size, height, top) => {
   const { FLAT_THICKNESS, WALL_YAW } = dimensions;
   const list = [];
   for (let i = 0; i < size; i++) {
     for (let j = 0; j < size; j++) {
-      const height = (i * 7 + j * 3) % 4;
-      const tops = ["flat", "wall", "cap"];
-      const kinds = [...new Array(height).fill("flat"), tops[(i + 2 * j) % 3]];
+      const n = height(i, j);
       const color = ((i + j) % 2) + 1;
-      kinds.forEach((kind, k) =>
+      for (let k = 0; k < n; k++) {
+        const kind = k === n - 1 ? top(i, j) : "flat";
         list.push({
-          id: `p${i}${j}-${k}`,
+          id: `p${i}-${j}-${k}`,
           color,
           kind,
           x: i - (size - 1) / 2,
           y: k * FLAT_THICKNESS,
           z: j - (size - 1) / 2,
           yaw: kind === "wall" ? WALL_YAW[color] : 0,
-        })
-      );
+        });
+      }
     }
   }
   return list;
 };
 
-test("a flip hops each piece over the others to its mirrored square", async ({
+test("a flip hops the pieces of each line in turn, never piled up", async ({
   page,
 }) => {
-  const failures = await page.evaluate(
+  test.setTimeout(120000);
+  const result = await page.evaluate(
     async ([GEOMETRY, FLIP_BOARD]) => {
       const { dimensions, motion } = await window.app.$scene3d();
-      const { meet } = new Function(`return (${GEOMETRY})`)()(dimensions);
+      const { overlap, corners, meet } = new Function(`return (${GEOMETRY})`)()(
+        dimensions
+      );
       const board = new Function(`return (${FLIP_BOARD})`)();
+      const { PIECE_HEIGHT } = dimensions;
+      const tops = ["flat", "wall", "cap"];
+      const BOARDS = {
+        // Five flats on every square
+        five: [() => 5, () => "flat"],
+        // Singles, five-stacks and ten-stacks, topped by every kind
+        mix: [
+          (i, j) => [1, 5, 10][(i * 7 + j * 3) % 3],
+          (i, j) => tops[(i + 2 * j) % 3],
+        ],
+      };
+      const MIRRORS = {
+        // Across x = 0: a line is a row, z
+        horizontal: [(p) => ({ ...p, x: -p.x }), (p) => p.z],
+        // Across x = z: a line runs along x + z
+        diagonal: [(p) => ({ ...p, x: p.z, z: p.x }), (p) => p.x + p.z],
+      };
       const failures = [];
-      [
-        ["across x, 6", 6, (p) => ({ ...p, x: -p.x })],
-        ["across z, 5", 5, (p) => ({ ...p, z: -p.z })],
-        ["diagonal, 6", 6, (p) => ({ ...p, x: p.z, z: p.x })],
-        ["antidiagonal, 5", 5, (p) => ({ ...p, x: -p.z, z: -p.x })],
-      ].forEach(([name, size, mirror]) => {
-        const from = board(dimensions, size);
-        const to = from.map(mirror);
-        const movers = [];
-        const still = [];
-        from.forEach((p, i) => {
-          if (p.x === to[i].x && p.z === to[i].z) still.push(p);
-          else movers.push({ from: p, to: to[i] });
-        });
-        const peaks = motion.hopPeaks(movers, still);
-        for (let k = 0; k <= 200; k++) {
-          const t = Math.min(1, (k + 0.43) / 200);
-          const label = `${name} t ${t.toFixed(4)}`;
-          const at = [
-            ...movers.map(({ from, to }) =>
-              motion.flipAt(from, to, peaks.get(from.id), t)
-            ),
-            ...still,
-          ];
-          at.forEach((p, i) => {
-            if ((p.scale === undefined ? 1 : p.scale) !== 1) {
-              failures.push(`${label}: ${p.id} scaled`);
+      const durations = {};
+      [6, 8].forEach((size) =>
+        Object.keys(BOARDS).forEach((name) =>
+          Object.keys(MIRRORS).forEach((mirrorName) => {
+            const label = `${size} ${name} ${mirrorName}`;
+            const [mirror, lineOf] = MIRRORS[mirrorName];
+            const from = board(dimensions, size, ...BOARDS[name]);
+            const to = from.map(mirror);
+            const movers = [];
+            const still = [];
+            from.forEach((p, i) => {
+              if (p.x === to[i].x && p.z === to[i].z) still.push(p);
+              else movers.push({ from: p, to: to[i] });
+            });
+            if (mirrorName === "diagonal" && !still.length) {
+              failures.push(`${label}: nothing on the mirror line`);
             }
-            for (let j = i + 1; j < at.length; j++) {
-              if (meet(p, at[j])) {
-                failures.push(`${label}: ${p.id} meets ${at[j].id}`);
+            const plan = motion.planFlip(movers, still);
+            durations[label] = plan.duration;
+            // Stacks, by square: their pieces, their height, their line
+            const square = (p) => `${p.x},${p.z}`;
+            const stacks = new Map();
+            from.forEach((p) => {
+              const key = square(p);
+              const stack = stacks.get(key) || { pieces: [], height: 0 };
+              stack.pieces.push(p);
+              stack.height = Math.max(stack.height, p.y + PIECE_HEIGHT[p.kind]);
+              stack.line = lineOf(p).toFixed(4);
+              stacks.set(key, stack);
+            });
+            const tallest = {};
+            stacks.forEach(({ line, height }) => {
+              tallest[line] = Math.max(tallest[line] || 0, height);
+            });
+            const index = new Map(movers.map(({ from }, i) => [from.id, i]));
+            const peak = new Map();
+            for (let k = 0; k <= 160; k++) {
+              const t = Math.min(1, (k + 0.43) / 160);
+              const at = (p) =>
+                index.has(p.id)
+                  ? motion.flipAt(p, movers[index.get(p.id)].to, plan, t)
+                  : p;
+              const boxes = [];
+              stacks.forEach((stack, key) => {
+                const placed = stack.pieces.map(at);
+                const base = placed[0];
+                placed.forEach((q, i) => {
+                  const p = stack.pieces[i];
+                  if ((q.scale === undefined ? 1 : q.scale) !== 1) {
+                    failures.push(`${label} t ${t}: ${q.id} scaled`);
+                  }
+                  if (
+                    Math.abs(q.x - base.x) +
+                      Math.abs(q.z - base.z) +
+                      Math.abs(q.y - base.y - p.y) >
+                    1e-9
+                  ) {
+                    failures.push(`${label} t ${t}: ${q.id} leaves its stack`);
+                  }
+                });
+                peak.set(key, Math.max(peak.get(key) || 0, base.y));
+                // The stack's bounds: a flat's square holds every piece's
+                // footprint
+                boxes.push({
+                  key,
+                  placed,
+                  y0: base.y,
+                  y1: base.y + stack.height,
+                  outline: corners({ kind: "flat", x: base.x, z: base.z }),
+                });
+              });
+              for (let i = 0; i < boxes.length; i++) {
+                for (let j = i + 1; j < boxes.length; j++) {
+                  const a = boxes[i];
+                  const b = boxes[j];
+                  // Where the bounds meet, piece by piece
+                  if (
+                    a.y0 < b.y1 - 1e-9 &&
+                    b.y0 < a.y1 - 1e-9 &&
+                    overlap(a.outline, b.outline) &&
+                    a.placed.some((p) => b.placed.some((q) => meet(p, q)))
+                  ) {
+                    failures.push(`${label} t ${t}: ${a.key} meets ${b.key}`);
+                  }
+                }
               }
             }
-          });
-          // A stack travels as one
-          movers.forEach(({ from: p }, i) => {
-            if (p.id.endsWith("-0")) return;
-            const base = movers.findIndex(
-              ({ from: q }) => q.id === p.id.replace(/-\d+$/, "-0")
-            );
-            const a = at[i];
-            const b = at[base];
-            const dy = a.y - b.y - (p.y - movers[base].from.y);
-            if (
-              Math.abs(a.x - b.x) + Math.abs(a.z - b.z) + Math.abs(dy) >
-              1e-9
-            ) {
-              failures.push(`${label}: ${p.id} leaves its stack`);
-            }
-          });
-        }
-        if (!movers.length) failures.push(`${name}: nothing moves`);
-        if (size % 2 && !still.length) failures.push(`${name}: none stay`);
-        movers.forEach(({ from, to }) => {
-          if (motion.flipAt(from, to, peaks.get(from.id), 1) !== to) {
-            failures.push(`${name}: t 1 isn't \`to\``);
-          }
-          const start = motion.flipAt(from, to, peaks.get(from.id), 0);
-          if (start.x !== from.x || start.y !== from.y || start.z !== from.z) {
-            failures.push(`${name}: t 0 isn't \`from\``);
-          }
-        });
-      });
-      return failures;
+            stacks.forEach((stack, key) => {
+              const bound = motion.ARC_CEILING + tallest[stack.line];
+              if (peak.get(key) > bound + 1e-9) {
+                failures.push(
+                  `${label}: ${key} peaks at ${peak
+                    .get(key)
+                    .toFixed(2)}, over ${bound.toFixed(2)}`
+                );
+              }
+            });
+            movers.forEach(({ from, to }) => {
+              if (motion.flipAt(from, to, plan, 1) !== to) {
+                failures.push(
+                  `${label}: ${from.id} doesn't land on its target`
+                );
+              }
+              const start = motion.flipAt(from, to, plan, 0);
+              if (
+                start.x !== from.x ||
+                start.y !== from.y ||
+                start.z !== from.z
+              ) {
+                failures.push(`${label}: t 0 isn't \`from\``);
+              }
+            });
+          })
+        )
+      );
+      return {
+        failures: failures.slice(0, 40),
+        count: failures.length,
+        durations,
+      };
     },
     [GEOMETRY.toString(), FLIP_BOARD.toString()]
   );
-  expect(failures).toEqual([]);
+  expect(result.failures).toEqual([]);
 });
 
 test("an arc rises with the distance, between a floor and a ceiling", async ({

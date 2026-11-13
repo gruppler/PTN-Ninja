@@ -14,8 +14,11 @@
 // canvas, which lies above the DOM over the board; then the whole scene.
 // The surfaces still write depth in the first pass, so they hide what they
 // would hide, and the contact shades on the board, which multiply the colour
-// beneath them, leave the transparent clear as it is.
+// beneath them, leave the transparent clear as it is. While the board turns,
+// the square part of it, lifted with its pieces, is drawn in the first pass
+// too: it is one thing, in front of the interface or not at all.
 import {
+  BoxGeometry,
   Color,
   Group,
   InstancedMesh,
@@ -35,6 +38,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { createContactShade } from "./contact";
 import { COUNT_LIFT, createCounts } from "./counts";
 import {
+  BODY_THICKNESS,
   FLAT_SIZE,
   FLAT_THICKNESS,
   FRAME_DEPTH,
@@ -58,7 +62,7 @@ import {
   bodyAt,
   ease,
   flipAt,
-  hopPeaks,
+  planFlip,
   planTurn,
   turnAt,
 } from "./motion";
@@ -135,14 +139,20 @@ export function createScene(
   // `grounds`, and the board style's shape on it from `squares`
   const boardMaterial = surfaceMaterial("#ffffff", 0.8);
   const insetMaterial = surfaceMaterial("#ffffff", 0.8);
-  // What the front pass draws in depth only
+  // The sides and underside of the square part of the board, in the frame's
+  // colour
+  const slabMaterial = surfaceMaterial(PLACEHOLDER, 0.6);
+  // What the front pass draws in depth only, but for the body's while it
+  // turns
   const surfaces = [
     tableMaterial,
     frameMaterial,
     panelMaterial,
     boardMaterial,
     insetMaterial,
+    slabMaterial,
   ];
+  const bodyMaterials = [boardMaterial, insetMaterial, slabMaterial];
   const clearColor = new Color(PLACEHOLDER);
 
   const table = new Mesh(flatPlane(TABLE_SIZE, TABLE_SIZE), tableMaterial);
@@ -151,9 +161,54 @@ export function createScene(
   scene.add(table);
 
   // The square part of the board: the squares' ground and the board style's
-  // shapes on it. At rest it lies as it is; a turn lifts and turns it.
+  // shapes on it. At rest it lies as it is; a turn lifts and turns it, and
+  // then it shows its thickness, the slab under the squares, and the floor
+  // of the well it lies in. They are drawn only while it turns.
   const body = new Group();
   scene.add(body);
+  let slab = null;
+  let well = null;
+  let wellSize = 0;
+  const removeWell = () => {
+    if (slab) {
+      body.remove(slab);
+      slab.geometry.dispose();
+      scene.remove(well);
+      well.geometry.dispose();
+    }
+    slab = null;
+    well = null;
+    wellSize = 0;
+  };
+  // The slab and the well's floor for a board of this size
+  const makeWell = (size) => {
+    if (slab && wellSize === size) {
+      return;
+    }
+    removeWell();
+    const box = new BoxGeometry(size, BODY_THICKNESS, size).translate(
+      0,
+      -BODY_THICKNESS / 2,
+      0
+    );
+    // Without its top, which the squares are: the third of its faces
+    const top = box.groups[2];
+    const index = Array.from(box.index.array);
+    index.splice(top.start, top.count);
+    box.setIndex(index);
+    box.clearGroups();
+    slab = new Mesh(box, slabMaterial);
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    slab.visible = false;
+    body.add(slab);
+    well = new Mesh(flatPlane(size, size), frameMaterial);
+    well.position.y = -BODY_THICKNESS;
+    well.receiveShadow = true;
+    well.visible = false;
+    scene.add(well);
+    wellSize = size;
+  };
 
   let frame = null;
   let panel = null;
@@ -268,7 +323,12 @@ export function createScene(
   // Only the pieces and what lies on them, copied to the front canvas
   const drawFront = () => {
     renderer.setClearColor(clearColor, 0);
-    surfaces.forEach((material) => (material.colorWrite = false));
+    // While the board turns, all of it is in front: it is one thing
+    surfaces.forEach(
+      (material) =>
+        (material.colorWrite =
+          Boolean(ride) && bodyMaterials.includes(material))
+    );
     labelGroup.visible = false;
     try {
       renderer.render(scene, camera);
@@ -587,18 +647,24 @@ export function createScene(
   // flip, from now, over `still`, the board's pieces that stay
   const startFlip = (turn, movers, still) => {
     const start = clock();
-    const peaks = hopPeaks(movers, still);
+    const plan = planFlip(movers, still);
     moving = movers.length;
+    // The squares' colours fade over the whole flip
+    animations.forEach((animation) => {
+      if (animation.turn === turn && animation.fade) {
+        animation.duration = plan.duration;
+      }
+    });
     const place = (t) => {
       movers.forEach(({ from, to }) =>
-        shown.set(to.id, flipAt(from, to, peaks.get(from.id), t))
+        shown.set(to.id, flipAt(from, to, plan, t))
       );
       piecesMoved = true;
     };
     animations.push({
       turn,
       step(now) {
-        const t = (now - start) / TURN_DURATION;
+        const t = (now - start) / plan.duration;
         place(t);
         if (t >= 1) {
           moving = 0;
@@ -628,6 +694,7 @@ export function createScene(
     }
     const start = clock();
     const size = boardSize();
+    makeWell(size);
     const beside = placed.filter((piece) => !onBoard(size, piece));
     const plan = planTurn(
       turn.angle,
@@ -660,6 +727,8 @@ export function createScene(
       if (board) {
         board.castShadow = !done;
       }
+      slab.visible = !done;
+      well.visible = !done;
       animation.riders.forEach(({ from, to }) =>
         shown.set(to.id, turnAt(from, to, plan, t))
       );
@@ -687,8 +756,11 @@ export function createScene(
     };
     animations.push({
       turn,
+      fade: true,
+      // A flip sets this to its own
+      duration: TURN_DURATION,
       step(now) {
-        const t = (now - start) / TURN_DURATION;
+        const t = (now - start) / this.duration;
         if (t >= 1) {
           end();
           return true;
@@ -794,6 +866,7 @@ export function createScene(
       renderer.setClearColor(clearColor, 1);
       tableMaterial.color.set(theme.table);
       frameMaterial.color.set(theme.frame);
+      slabMaterial.color.set(theme.frame);
       panelMaterial.color.set(theme.panel);
       [1, 2].forEach((color) => {
         const colors = theme.pieces[color];
@@ -1163,6 +1236,7 @@ export function createScene(
         board.geometry.dispose();
       }
       insets = removeInsets();
+      removeWell();
       [frame, panel, table].forEach((mesh) => mesh && mesh.geometry.dispose());
       if (lights) {
         disposeLights(lights);

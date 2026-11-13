@@ -1435,11 +1435,63 @@ test.describe("with WebGL", () => {
       window.__vm.BoardScene.scene.setTimeScale(0.02);
       window.app.$store.dispatch("ui/ROTATE_RIGHT");
     });
+    // The front canvas's alpha where c4, an empty square, is drawn: lying at
+    // `lift`, turned by `angle` from where it lay before the turn
+    const c4 = before.squares.find((square) => square.coord === "c4");
+    const frontAlpha = (page, square, angle, lift) =>
+      page.evaluate(
+        async ([square, angle, lift]) => {
+          const { camera } = await window.app.$scene3d();
+          const canvas = document.querySelector(".board-scene-front");
+          const x = square.x * Math.cos(angle) - square.z * Math.sin(angle);
+          const z = square.x * Math.sin(angle) + square.z * Math.cos(angle);
+          const [px, py] = camera.project(window.__vm.BoardScene.camera, [
+            x,
+            lift,
+            z,
+          ]);
+          const ratio = canvas.width / canvas.getBoundingClientRect().width;
+          return canvas
+            .getContext("2d")
+            .getImageData(Math.floor(px * ratio), Math.floor(py * ratio), 1, 1)
+            .data[3];
+        },
+        [square, angle, lift]
+      );
     let mid = null;
+    let alpha = null;
     await expect
       .poll(
         async () => {
-          mid = await snapshot();
+          // The snapshot and the front canvas, from the same frame
+          [mid, alpha] = await page.evaluate(
+            async ([square]) => {
+              const { camera } = await window.app.$scene3d();
+              const snapshot = window.__vm.BoardScene.scene.snapshot();
+              const { body } = snapshot;
+              if (!body) return [snapshot, null];
+              const canvas = document.querySelector(".board-scene-front");
+              const { angle, lift } = body;
+              const x = square.x * Math.cos(angle) - square.z * Math.sin(angle);
+              const z = square.x * Math.sin(angle) + square.z * Math.cos(angle);
+              const [px, py] = camera.project(window.__vm.BoardScene.camera, [
+                x,
+                lift,
+                z,
+              ]);
+              const ratio = canvas.width / canvas.getBoundingClientRect().width;
+              const pixel = canvas
+                .getContext("2d")
+                .getImageData(
+                  Math.floor(px * ratio),
+                  Math.floor(py * ratio),
+                  1,
+                  1
+                ).data;
+              return [snapshot, pixel[3]];
+            },
+            [c4]
+          );
           const { body } = mid;
           return Boolean(
             body &&
@@ -1451,6 +1503,8 @@ test.describe("with WebGL", () => {
         { timeout: 120000 }
       )
       .toBe(true);
+    // The lifted body is drawn in front of the interface, its squares too
+    expect(alpha).toBe(255);
     await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
     const { angle, lift } = mid.body;
     const onBoard = (p) => Math.abs(p.x) < 3 && Math.abs(p.z) < 3;
@@ -1479,8 +1533,80 @@ test.describe("with WebGL", () => {
     const after = await snapshot();
     expect(after.body).toBe(undefined);
     expect(after.contacts).toBe(before.contacts);
-    // At rest the scene draws as it did before
+    // At rest the scene draws as it did before, and only the pieces in front
     expect((await stats()).calls).toBe(calls);
+    const c4After = after.squares.find((square) => square.coord === "c4");
+    expect(await frontAlpha(page, c4After, 0, 0)).toBe(0);
+    await setUI(page, "boardTransform", [0, 0]);
+  });
+
+  test("a flip leaves the pieces on the mirror line where they are", async ({
+    page,
+  }) => {
+    // a1 and b2 lie on a diagonal, which [1, 1] may mirror the board across;
+    // which pieces lie on the mirror line is worked out below
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b2 e5 3. Cc3 Sd4 4. c3> e4');
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await find(page, "BoardScene");
+    await setUI(page, "boardTransform", [0, 0]);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => window.__vm.BoardScene.scene.stats().animating),
+        { timeout: 30000 }
+      )
+      .toBe(false);
+    const result = await page.evaluate(async () => {
+      const { layout } = await window.app.$scene3d();
+      const { scene } = window.__vm.BoardScene;
+      const { state } = window.app.$store;
+      const place = (transform) =>
+        layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform,
+          showUnplayed: true,
+        });
+      const before = place([0, 0]);
+      const after = place([1, 1]);
+      const onLine = after
+        .filter((p, i) => p.x === before[i].x && p.z === before[i].z)
+        .filter((p) => Math.abs(p.x) < 3 && Math.abs(p.z) < 3)
+        .map((p) => p.id);
+      const changed = after.filter(
+        (p, i) => p.x !== before[i].x || p.z !== before[i].z
+      ).length;
+      scene.setTimeScale(0.1);
+      window.app.$store.dispatch("ui/SET_UI", ["boardTransform", [1, 1]]);
+      await window.app.$nextTick();
+      const snapshot = scene.snapshot();
+      const shown = new Map(snapshot.pieces.map((p) => [p.id, p]));
+      const target = new Map(after.map((p) => [p.id, p]));
+      return {
+        kind: layout.boardTurn([0, 0], [1, 1]).kind,
+        onLine,
+        changed,
+        moving: snapshot.moving,
+        // Each piece on the line, drawn exactly where it rests
+        still: onLine.every((id) => {
+          const { x, y, z } = shown.get(id);
+          const p = target.get(id);
+          return x === p.x && y === p.y && z === p.z;
+        }),
+      };
+    });
+    expect(result.kind).toBe("flip");
+    expect(result.onLine.length).toBeGreaterThan(0);
+    expect(result.moving).toBe(result.changed);
+    expect(result.still).toBe(true);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => window.__vm.BoardScene.scene.stats().animating),
+        { timeout: 60000 }
+      )
+      .toBe(false);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
     await setUI(page, "boardTransform", [0, 0]);
   });
 
