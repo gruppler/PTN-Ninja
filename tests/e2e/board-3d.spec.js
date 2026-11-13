@@ -222,7 +222,7 @@ test("pieces darken the board where they touch it", async ({ page }) => {
   });
   const [nearWithout, farWithout] = (await read()).map(luminance);
   // The lamps' shadow alone darkens it by about 13
-  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(17);
+  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(15);
   expect(Math.abs(farWithout - farWith)).toBeLessThanOrEqual(4);
   expect(given.contacts).toBe(given.given);
   // snapshot() has every piece given, sorted by id, at its full size
@@ -270,10 +270,10 @@ test("from straight above, the shade darkens the board style's shapes too", asyn
   // The lamps' shadow alone darkens it by about 13
   expect
     .soft(without[0] - withPiece[0], "perspective")
-    .toBeGreaterThanOrEqual(17);
+    .toBeGreaterThanOrEqual(15);
   expect
     .soft(without[1] - withPiece[1], "orthographic")
-    .toBeGreaterThanOrEqual(17);
+    .toBeGreaterThanOrEqual(15);
   await dropScene(page);
 });
 

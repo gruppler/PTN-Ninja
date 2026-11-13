@@ -162,6 +162,8 @@ test("D returns to the tilted view used last", async ({ page }) => {
 });
 
 test("an embed's URL chooses the view", async ({ page }) => {
+  // Three embeds, each a fresh app, slow to load under software rendering
+  test.setTimeout(360000);
   for (const [params, expected] of [
     ["&board3D=true", "3d"],
     ["&board3D=true&board25D=true", "2.5d"],
@@ -176,17 +178,20 @@ test("an embed's URL chooses the view", async ({ page }) => {
           `src="/${compress('[Size "5"]\n\n1. a1 e5')}${params}"></iframe>`,
       })
     );
-    await host.goto("/embed-host");
+    await host.goto("/embed-host", { timeout: 120000 });
     const frame = host.frameLocator("#embed");
     await expect
-      .poll(() =>
-        frame
-          .locator("body")
-          .evaluate(() => window.app.$store.getters["ui/boardView"])
+      .poll(
+        () =>
+          frame
+            .locator("body")
+            .evaluate(() => window.app.$store.getters["ui/boardView"]),
+        { timeout: 120000 }
       )
       .toBe(expected);
     await expect(frame.locator(".board-space.board-3D")).toHaveCount(
-      expected === "2d" ? 0 : 1
+      expected === "2d" ? 0 : 1,
+      { timeout: 30000 }
     );
     await host.close();
   }
