@@ -1,13 +1,19 @@
 <template>
   <div
     class="board-space absolute-fit"
-    :class="{ 'board-3D': board3D, 'board-scene': sceneShowing, orthographic }"
+    :class="{
+      'board-3D': board3D,
+      'board-scene': sceneShowing,
+      orthographic,
+      'top-anchored': Boolean(topDeadSpace),
+    }"
     :style="{
       perspective,
       '--board-size': config.size,
       '--square-size': `calc(${squareSize || 100}px / ${config.size})`,
       '--board-size-grid': config.size + 'fr',
       '--frame-lip': frameLip,
+      'perspective-origin': sceneOrigin,
     }"
     v-touch-pan.prevent.mouse="board3D ? rotateBoard : null"
     @click.right.self.prevent="resetBoardRotation"
@@ -62,6 +68,7 @@
         scrubbing,
         rotating,
         zooming,
+        resizing,
         'scene-switching': sceneSwitching,
         horizontal: !isVertical,
         vertical: isVertical,
@@ -161,7 +168,6 @@
     </div>
     <!-- The scene draws its pieces here too, over the header and coordinates -->
     <canvas ref="sceneFront" class="board-scene-front" v-if="sceneShowing" />
-    <q-resize-observer @resize="resizeSpace" />
   </div>
 </template>
 
@@ -183,6 +189,7 @@ import {
 
 import { forEach, isEqual, throttle } from "lodash";
 import { wheelDeltaY } from "../../utilities";
+import { EMK, boardWidth } from "./boardSize";
 
 const MAX_ANGLE = 30;
 const ROTATE_SENSITIVITY = 3;
@@ -239,8 +246,7 @@ const BOARD_TOGGLES_HEIGHT_SM = 34;
 // 1em ≈ EMK * boardTrackWidth (derived from font-size formula)
 // font-size = min(30px, squareSize * 0.21875 * boardSize / 5)
 // squareSize ≈ boardTrackWidth / boardSize
-// => font-size ≈ boardTrackWidth * 0.04375
-const EMK = 0.04375;
+// => font-size ≈ boardTrackWidth * 0.04375 (EMK, from ./boardSize)
 
 // How far apart the first two fingers are, and the point half way
 const touchDistance = (touches) =>
@@ -310,6 +316,13 @@ export default {
       // While the scene draws a rotation or flip of the board, whose
       // in-board labels are hidden till it ends
       sceneTurning: false,
+      // On for the update that gives the board its new space, whose size
+      // and place it takes at once, without a transition
+      resizing: false,
+      // The window's height that the perspective is worked out from: the
+      // screen's, taken with the space's size, so that the board's
+      // perspective changes with its size and place, in the same pass
+      screenHeight: this.$q.screen.height,
     };
   },
   computed: {
@@ -511,7 +524,7 @@ export default {
     },
     perspective() {
       const factor = 1 - this.$store.state.ui.perspective / 10;
-      return this.$q.screen.height * Math.pow(3, factor) + "px";
+      return this.screenHeight * Math.pow(3, factor) + "px";
     },
     // Static aspect ratio computed from grid structure and stable settings.
     // All proportional to the board track width (B), using EMK for em units.
@@ -690,7 +703,7 @@ export default {
         return 0;
       }
       return this.scene3d.camera.perspectiveDistance({
-        screenHeight: this.$q.screen.height,
+        screenHeight: this.screenHeight,
         perspective: this.$store.state.ui.perspective,
         orthographic: this.orthographic,
       });
@@ -702,6 +715,17 @@ export default {
         return null;
       }
       return this.scene3d.dimensions.LIP * this.sceneLayout.unit + "px";
+    },
+    // Where the scene's camera is, as the DOM's perspective-origin: with the
+    // board at the space's top, as far down as the space it was measured in
+    // was high, so that while the space changes height, the DOM is seen from
+    // where the canvas, at the space's top too, was drawn from. Else, the
+    // centre, as the canvas and board are.
+    sceneOrigin() {
+      if (!this.sceneShowing || !this.topDeadSpace) {
+        return null;
+      }
+      return `50% ${this.sceneMetrics.space.height / 2}px`;
     },
     // The scale and offset that fit the scene's board into the space, from
     // when the scene has been measured, for its first frame
@@ -757,7 +781,8 @@ export default {
         !this.disableAnimations &&
         !this.scrubbing &&
         !this.rotating &&
-        !this.zooming
+        !this.zooming &&
+        !this.resizing
       );
     },
     // While the scene shows, BoardScene sets the container's transform, and
@@ -890,10 +915,115 @@ export default {
       }
       this.measureScene();
     },
-    resizeSpace(size) {
+    // The space's ResizeObserver: while it changes size (a drawer sliding,
+    // the window dragged) the board stays as it is, centred in it, and the
+    // board takes the space's size once a whole frame has gone by without a
+    // change. The first size is taken at once.
+    spaceChanged() {
+      cancelAnimationFrame(this.spaceFrame);
+      if (!this.space) {
+        this.spaceFrame = null;
+        this.resizeSpace();
+        return;
+      }
+      this.spaceFrame = requestAnimationFrame(() => {
+        this.spaceFrame = requestAnimationFrame(() => {
+          this.spaceFrame = null;
+          this.resizeSpace();
+        });
+      });
+    },
+    // Gives the board its space's size in one pass, before the frame is
+    // drawn: the container's width and the square size from the space, then,
+    // once they're rendered, the 2.5D board's fit or the scene's layout and
+    // view, each measured once, and the scene drawn, all without a transition
+    resizeSpace() {
+      const wrapper = this.$refs.wrapper;
+      if (!wrapper) {
+        return;
+      }
+      const size = { width: wrapper.offsetWidth, height: wrapper.offsetHeight };
+      if (
+        this.space &&
+        this.screenHeight === this.$q.screen.height &&
+        size.width === this.space.width &&
+        size.height === this.space.height
+      ) {
+        return;
+      }
+      const first = !this.space;
+      this.screenHeight = this.$q.screen.height;
+      const container = this.$refs.container;
+      const before = container
+        ? [container.offsetWidth, container.offsetHeight]
+        : null;
       this.space = size;
       this.$store.commit("ui/SET_UI", ["boardSpace", size]);
-      this.measureScene();
+      if (first || !this.size) {
+        this.measureScene();
+        return;
+      }
+      this.resizing = true;
+      // The square size the board will have: its width, as the observer on
+      // it would find it
+      const width = /px$/.test(this.width) ? parseFloat(this.width) : 0;
+      if (width) {
+        this.squareSize = boardWidth({
+          width,
+          size: this.config.size,
+          axisLabels:
+            this.$store.state.ui.axisLabels &&
+            !this.$store.state.ui.axisLabelsSmall,
+          unplayed: this.$store.state.ui.unplayedPieces && !this.isVertical,
+        });
+      }
+      this.$nextTick(() => {
+        const container = this.$refs.container;
+        if (!container) {
+          return;
+        }
+        const after = [container.offsetWidth, container.offsetHeight];
+        if (this.sceneShowing) {
+          this.measureScene();
+          // The scene takes it in the next flush: drawn after that
+          this.$nextTick(() => {
+            if (this.$refs.scene && this.sceneShowing) {
+              this.$refs.scene.drawNow();
+            }
+          });
+        } else if (this.board3D && !isEqual(before, after)) {
+          // Fitted now, as it would be once the board's observer had seen
+          // its new size, and not again then
+          this.fitted = { width: after[0], height: after[1] };
+          clearTimeout(this.zoomFitTimer);
+          this.zoomFitTimer = null;
+          this.$options.methods.zoomFit.call(this);
+        } else {
+          this.measureScene();
+        }
+        cancelAnimationFrame(this.resizeFrame);
+        this.resizeFrame = requestAnimationFrame(() => {
+          this.resizeFrame = null;
+          this.resizing = false;
+        });
+      });
+    },
+    watchSpace(watch) {
+      if (this.spaceObserver) {
+        this.spaceObserver.disconnect();
+        this.spaceObserver = null;
+      }
+      window.removeEventListener("resize", this.spaceChanged);
+      if (!watch) {
+        return;
+      }
+      if (typeof ResizeObserver === "undefined") {
+        window.addEventListener("resize", this.spaceChanged);
+        this.spaceChanged();
+        return;
+      }
+      this.spaceObserver = new ResizeObserver(this.spaceChanged);
+      this.spaceObserver.observe(this.$refs.wrapper);
     },
     loadScene() {
       if (this.sceneState !== "idle") {
@@ -1483,8 +1613,21 @@ export default {
     // Where a middle-button drag began, while it goes on
     this.middleFrom = null;
     this.middleLastX = 0;
+    // The space's observer, the frames that wait for it to settle and for
+    // its update to have been drawn, and the container's size that its fit
+    // was made for
+    this.spaceObserver = null;
+    this.spaceFrame = null;
+    this.resizeFrame = null;
+    this.fitted = null;
+  },
+  mounted() {
+    this.watchSpace(true);
   },
   beforeDestroy() {
+    this.watchSpace(false);
+    cancelAnimationFrame(this.spaceFrame);
+    cancelAnimationFrame(this.resizeFrame);
     cancelAnimationFrame(this.sceneSwitchFrame);
     cancelAnimationFrame(this.pinchFrame);
     clearTimeout(this.wheelZoomTimer);
@@ -1512,7 +1655,20 @@ export default {
       }
     },
     boardPly: "zoomFitAfterTransition",
-    size: "zoomFitAfterDelay",
+    // Not for the size a resize of the space has fitted the board to already
+    size(size) {
+      const fitted = this.fitted;
+      this.fitted = null;
+      if (
+        fitted &&
+        size &&
+        fitted.width === size.width &&
+        fitted.height === size.height
+      ) {
+        return;
+      }
+      this.zoomFitAfterDelay();
+    },
     boardRotation: "zoomFitNextTick",
     // Made before any child's watchers, so the overlay hides in the flush
     // that gives it the new labels
@@ -1578,6 +1734,13 @@ export default {
       );
       if (!isEqual(shown, this.turntable)) {
         this.turntable = shown;
+      }
+    },
+    // The screen's height without a change of the space's size, which
+    // brings it otherwise
+    "$q.screen.height"(height) {
+      if (this.spaceFrame === null) {
+        this.screenHeight = height;
       }
     },
     "$store.state.ui.board3DZoom"(zoom) {
@@ -1679,6 +1842,7 @@ $radius: 0.35em;
     transition: none !important;
   }
   &.scrubbing,
+  &.resizing,
   &.no-animations {
     &,
     .piece,
@@ -1725,6 +1889,15 @@ $radius: 0.35em;
   // (.board-scene-front) stay under the page's controls, even orthographic,
   // where the space has no perspective to make one
   isolation: isolate;
+  // The canvases keep their size till the scene takes the space's: while
+  // the space shrinks, they are cut at its edges
+  overflow: clip;
+  // A centred board stays centred in a space it overflows, as the canvases
+  // do, until the scene takes the space's size (its auto margins centre it
+  // only in a space it fits)
+  &:not(.top-anchored) {
+    justify-content: center;
+  }
   // Nothing of it eases by CSS: its width would lag the scene's frame, and
   // BoardScene eases its transform with the camera, a frame at a time
   .board-container {
@@ -1747,21 +1920,25 @@ $radius: 0.35em;
     visibility: hidden;
   }
 }
-.board-scene-front {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 1;
-  pointer-events: none;
-}
+// Both canvases are the size the scene was drawn for (BoardScene sets it),
+// never stretched to the space: while the space changes size, they stay
+// centred in it, as the board is, or at its top with the board
+.board-scene-front,
 .board-scene-canvas {
   position: absolute;
-  top: 0;
-  left: 0;
+  left: 50%;
+  top: 50%;
   width: 100%;
   height: 100%;
+  transform: translate(-50%, -50%);
   pointer-events: none;
+  .board-space.top-anchored & {
+    top: 0;
+    transform: translateX(-50%);
+  }
+}
+.board-scene-front {
+  z-index: 1;
 }
 
 .move-number-container {

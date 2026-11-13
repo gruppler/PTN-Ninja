@@ -119,10 +119,19 @@ export default {
   methods: {
     // Each hands one part to the scene, once there is one to hand. Not while
     // the context is lost: its restoration hands every part over again.
+    // The canvases' CSS size goes with their drawing buffers': whatever
+    // frame shows one size shows the other
     giveSize(metrics) {
       if (!this.scene || this.lost || !this.wanted || !metrics) return;
       this.scene.setSize(metrics.space.width, metrics.space.height);
+      this.sizeCanvas(this.$el);
+      this.sizeCanvas(this.front ? this.front() : null);
       this.given("size");
+    },
+    sizeCanvas(canvas) {
+      if (!canvas || !this.metrics) return;
+      canvas.style.width = this.metrics.space.width + "px";
+      canvas.style.height = this.metrics.space.height + "px";
     },
     giveLayout(layout) {
       if (!this.scene || this.lost || !this.wanted || !layout) return;
@@ -198,7 +207,9 @@ export default {
     // the canvas comes or goes.
     giveFront() {
       if (!this.scene || this.lost) return;
-      this.scene.setFront(this.front ? this.front() : null);
+      const front = this.front ? this.front() : null;
+      this.sizeCanvas(front);
+      this.scene.setFront(front);
     },
     giveAll() {
       this.giveSize(this.metrics);
@@ -283,6 +294,16 @@ export default {
         return;
       }
       this.scene.drive(this.stepView);
+    },
+    // Draws the frame now, with the view where it is going: for a resize,
+    // whose DOM changes in this frame
+    drawNow() {
+      if (!this.scene || !this.wanted || !this.started || this.lost) {
+        return;
+      }
+      this.easing = null;
+      this.scene.drive(this.stepView);
+      this.scene.drawNow();
     },
     stopView() {
       this.easing = null;

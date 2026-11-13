@@ -2843,6 +2843,106 @@ test.describe("with WebGL", () => {
     }
   });
 
+  test("a resize never stretches the canvas or parts the DOM from the scene", async ({
+    page,
+  }) => {
+    // Samples, at the start of every frame until stopped, how far the
+    // canvas's box is from its drawing buffer's aspect (in px of its height),
+    // and how far the DOM board is from the board as the canvas shows it
+    // (the camera's picture, where the canvas is and at the size it is shown)
+    const start = () =>
+      page.evaluate(async () => {
+        const { camera } = await window.app.$scene3d();
+        const { Board, BoardScene } = window.__vm;
+        const sampling = { on: true, stretch: 0, apart: 0, samples: 0 };
+        window.__resizing = sampling;
+        const frame = () => {
+          if (!sampling.on) return;
+          const canvas = document.querySelector(".board-scene-canvas");
+          const c = canvas.getBoundingClientRect();
+          const ratio = Math.min(window.devicePixelRatio, 1.5);
+          const bw = canvas.width / ratio;
+          const bh = canvas.height / ratio;
+          sampling.stretch = Math.max(
+            sampling.stretch,
+            Math.abs(c.width / c.height - bw / bh) * c.height
+          );
+          const b = document.querySelector(".board").getBoundingClientRect();
+          const n = Board.config.size / 2;
+          const pts = [
+            [-n, -n],
+            [n, -n],
+            [-n, n],
+            [n, n],
+          ].map(([x, z]) => camera.project(BoardScene.camera, [x, 0, z]));
+          const xs = pts.map((p) => c.left + (p[0] * c.width) / bw);
+          const ys = pts.map((p) => c.top + (p[1] * c.height) / bh);
+          sampling.apart = Math.max(
+            sampling.apart,
+            Math.abs(Math.min(...xs) - b.left),
+            Math.abs(Math.max(...xs) - b.right),
+            Math.abs(Math.min(...ys) - b.top),
+            Math.abs(Math.max(...ys) - b.bottom)
+          );
+          sampling.samples++;
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      });
+    const stop = () =>
+      page.evaluate(() => {
+        window.__resizing.on = false;
+        const { stretch, apart, samples } = window.__resizing;
+        return { stretch, apart, samples };
+      });
+    // Until the board has stayed where it is for a second
+    const still = async () => {
+      let last = null;
+      let same = 0;
+      await expect
+        .poll(
+          async () => {
+            const now = await page
+              .locator(".board")
+              .evaluate((el) => JSON.stringify(el.getBoundingClientRect()));
+            same = now === last ? same + 1 : 0;
+            last = now;
+            return same >= 2;
+          },
+          { timeout: 30000, intervals: [500] }
+        )
+        .toBe(true);
+    };
+    const viewport = page.viewportSize();
+    try {
+      // Where the drawer leaves the board less width, so that it shrinks
+      await page.setViewportSize({ width: 900, height: 720 });
+      await still();
+      for (const step of ["open", "close", "window"]) {
+        await start();
+        if (step === "window") {
+          // The window dragged smaller, a step every frame or so
+          for (let i = 1; i <= 6; i++) {
+            await page.setViewportSize({
+              width: 900 - 30 * i,
+              height: 720 - 20 * i,
+            });
+          }
+        } else {
+          await setUI(page, "showPTN", step === "open");
+        }
+        await still();
+        const { stretch, apart, samples } = await stop();
+        expect(samples, step).toBeGreaterThan(5);
+        expect(stretch, step).toBeLessThanOrEqual(1);
+        expect(apart, step).toBeLessThanOrEqual(1.5);
+      }
+    } finally {
+      await setUI(page, "showPTN", false);
+      await page.setViewportSize(viewport);
+    }
+  });
+
   test("a lost context falls back and comes back", async ({ page }) => {
     const lose = await page.evaluate(() => {
       const gl = window.__vm.BoardScene.$el.getContext("webgl2");

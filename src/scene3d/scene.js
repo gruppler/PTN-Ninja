@@ -1221,6 +1221,8 @@ export function createScene(
 
     invalidate,
     render,
+    // Draws a frame now, whatever is under way: the view's step included
+    drawNow,
 
     // The animations' clock now, in seconds, as `drive`'s step is given it
     now: clock,
