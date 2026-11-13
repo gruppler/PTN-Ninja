@@ -139,6 +139,55 @@ export function squares({ size, transform }) {
   return list;
 }
 
+// Where a transform takes the board's file and rank axes, as the columns of
+// a 2 × 2 matrix on [x, z] about the centre: [[a, b], [c, d]]
+const axes = (transform) => {
+  const at = (file, rank) => {
+    const { x, y } = transformBoardXY(file, rank, 3, transform);
+    return [x - 1, 1 - y];
+  };
+  const [fx, fz] = at(2, 1);
+  const [rx, rz] = at(1, 2);
+  return [
+    [fx, rx],
+    [fz, rz],
+  ];
+};
+
+// How the board's squares move from transform `from` to `to` (each a
+// boardTransform [r, f]): a turn by `angle` (±π/2 or π) about the centre,
+// rotate([x, z], a) = [x cos a − z sin a, x sin a + z cos a]; a flip across
+// the line through the centre with unit normal `normal`, p' = p − 2 (p · n) n;
+// or null when from equals to
+export function boardTurn(from, to) {
+  if (from[0] === to[0] && from[1] === to[1]) {
+    return null;
+  }
+  // M = To · From⁻¹; From is orthogonal, so its inverse is its transpose
+  const [[a, b], [c, d]] = axes(from);
+  const [[e, f], [g, h]] = axes(to);
+  const m00 = e * a + f * b;
+  const m01 = e * c + f * d;
+  const m10 = g * a + h * b;
+  const m11 = g * c + h * d;
+  if (m00 * m11 - m01 * m10 > 0) {
+    const angle = Math.atan2(m10, m00);
+    return { kind: "turn", angle: Math.abs(angle) > 3 ? Math.PI : angle };
+  }
+  // A reflection is I − 2 n nᵀ: its columns less I's are −2 n times n's
+  // components, so the longer one points along n
+  const columns = [
+    [m00 - 1, m10],
+    [m01, m11 - 1],
+  ];
+  const [nx, nz] =
+    Math.hypot(...columns[0]) >= Math.hypot(...columns[1])
+      ? columns[0]
+      : columns[1];
+  const length = Math.hypot(nx, nz);
+  return { kind: "flip", normal: [nx / length, nz / length] };
+}
+
 // The coordinates beside the board: `x` left to right under it, `y` bottom to
 // top beside it, as Board.vue's xAxis and yAxis give them
 export function axisLabels({ size, transform }) {

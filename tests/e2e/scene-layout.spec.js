@@ -164,6 +164,63 @@ test("squares follow the board transform", async ({ page }) => {
   });
 });
 
+test("boardTurn says how each square moves", async ({ page }) => {
+  const failures = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const transforms = [];
+    for (let r = 0; r < 4; r++) {
+      for (let f = 0; f < 2; f++) {
+        transforms.push([r, f]);
+      }
+    }
+    const rotate = ([x, z], a) => [
+      x * Math.cos(a) - z * Math.sin(a),
+      x * Math.sin(a) + z * Math.cos(a),
+    ];
+    const reflect = ([x, z], [nx, nz]) => {
+      const d = x * nx + z * nz;
+      return [x - 2 * d * nx, z - 2 * d * nz];
+    };
+    const failures = [];
+    transforms.forEach((from) => {
+      transforms.forEach((to) => {
+        const label = `${from} -> ${to}`;
+        const turn = layout.boardTurn(from, to);
+        const equal = from[0] === to[0] && from[1] === to[1];
+        if (equal) {
+          if (turn !== null) failures.push(`${label}: not null`);
+          return;
+        }
+        if (!turn) {
+          failures.push(`${label}: null`);
+          return;
+        }
+        const kind = from[1] === to[1] ? "turn" : "flip";
+        if (turn.kind !== kind) {
+          failures.push(`${label}: ${turn.kind}, not ${kind}`);
+          return;
+        }
+        const after = {};
+        layout
+          .squares({ size: 5, transform: to })
+          .forEach((s) => (after[s.coord] = [s.x, s.z]));
+        layout.squares({ size: 5, transform: from }).forEach((s) => {
+          const p =
+            kind === "turn"
+              ? rotate([s.x, s.z], turn.angle)
+              : reflect([s.x, s.z], turn.normal);
+          const q = after[s.coord];
+          if (Math.abs(p[0] - q[0]) > 1e-9 || Math.abs(p[1] - q[1]) > 1e-9) {
+            failures.push(`${label}: ${s.coord} at ${p}, not ${q}`);
+          }
+        });
+      });
+    });
+    return failures;
+  });
+  expect(failures).toEqual([]);
+});
+
 const MIDGAME =
   '[Size "6"]\n\n1. a1 f6 2. c3 d4 3. c4 c5 4. Cb2 Sd3 5. c3+ c3 6. 2c4+ b5';
 

@@ -1079,7 +1079,114 @@ test.describe("with WebGL", () => {
     await expect
       .poll(async () => (await stats()).shadowFrames, { timeout: 30000 })
       .toBeGreaterThan(before.shadowFrames);
+    // After a turn the frame loop stops: once it has settled, no frame is
+    // drawn for a second
+    await page.evaluate(() => window.app.$store.dispatch("ui/ROTATE_RIGHT"));
+    await expect
+      .poll(async () => (await stats()).animating, { timeout: 30000 })
+      .toBe(false);
+    let last = -1;
+    let still = 0;
+    await expect
+      .poll(
+        async () => {
+          const { frames } = await stats();
+          still = frames === last ? still + 1 : 0;
+          last = frames;
+          return still >= 2;
+        },
+        { timeout: 30000, intervals: [500] }
+      )
+      .toBe(true);
+    await setUI(page, "boardTransform", [0, 0]);
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  });
+
+  test("every turn ends where an unanimated turn would", async ({ page }) => {
+    // Six turns, each seconds long under software rendering in parallel
+    test.setTimeout(400000);
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b2 e5 3. Cc3 Sd4 4. c3> e4');
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await find(page, "BoardScene");
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    const snapshot = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.snapshot());
+    const CASES = [
+      ["ui/ROTATE_RIGHT", [0, 0]],
+      ["ui/ROTATE_LEFT", [0, 0]],
+      ["ui/ROTATE_180", [0, 0]],
+      ["ui/FLIP_HORIZONTAL", [0, 0]],
+      ["ui/FLIP_VERTICAL", [0, 0]],
+      ["ui/ROTATE_RIGHT", [0, 1]],
+    ];
+    for (const [action, from] of CASES) {
+      const label = `${action} from ${from}`;
+      await setUI(page, "animateBoard", false);
+      await setUI(page, "boardTransform", from);
+      await setUI(page, "animateBoard", true);
+      await expect
+        .poll(async () => (await stats()).animating, { timeout: 30000 })
+        .toBe(false);
+      // The turn starts in the flush that gives the pieces
+      const moving = await page.evaluate(async (action) => {
+        const { scene } = window.__vm.BoardScene;
+        scene.setTimeScale(0.1);
+        window.app.$store.dispatch(action);
+        await window.app.$nextTick();
+        return scene.stats().moving;
+      }, action);
+      expect(moving, label).toBeGreaterThan(0);
+      await expect
+        .poll(async () => (await stats()).animating, {
+          timeout: 30000,
+          message: label,
+        })
+        .toBe(false);
+      const animated = await snapshot();
+      await setUI(page, "animateBoard", false);
+      await setUI(page, "boardTransform", from);
+      const unanimated = await page.evaluate(async (action) => {
+        const { scene } = window.__vm.BoardScene;
+        window.app.$store.dispatch(action);
+        await window.app.$nextTick();
+        return scene.stats().moving;
+      }, action);
+      expect(unanimated, label).toBe(0);
+      expect(await snapshot(), label).toEqual(animated);
+    }
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await setUI(page, "boardTransform", [0, 0]);
+    await setUI(page, "animateBoard", true);
+  });
+
+  test("the in-board labels are hidden while the board turns", async ({
+    page,
+  }) => {
+    await setUI(page, "axisLabelsSmall", true);
+    const turning = await page.evaluate(async () => {
+      const { scene } = window.__vm.BoardScene;
+      scene.setTimeScale(0.1);
+      window.app.$store.dispatch("ui/ROTATE_180");
+      await window.app.$nextTick();
+      return [...document.querySelector(".scene-overlay").classList];
+    });
+    expect(turning).toContain("turning");
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector(".scene-overlay")
+                .classList.contains("turning") ||
+              window.__vm.BoardScene.scene.stats().animating
+          ),
+        { timeout: 30000 }
+      )
+      .toBe(false);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await setUI(page, "boardTransform", [0, 0]);
   });
 
   // Where the scene's camera draws world [0, 0, 0], and how far apart it

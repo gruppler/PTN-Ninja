@@ -10,6 +10,7 @@
 import { cameraFor } from "../../scene3d/camera";
 import {
   axisLabels,
+  boardTurn,
   frameLabels,
   pieceTransforms,
   squares as squareTransforms,
@@ -37,6 +38,8 @@ export default {
     container: Function,
     // The canvas above the DOM for the pieces to be drawn on, or null
     front: Function,
+    // Whether a rotation or flip of the board animates
+    animate: Boolean,
   },
   computed: {
     // Each is null outside the 3D view, so that there it depends on nothing
@@ -111,18 +114,39 @@ export default {
       this.scene.setTheme(colors);
       this.given("theme");
     },
+    // A turn of the board, if one is pending, goes with the squares and the
+    // pieces it moves. Nothing animates before the first frame.
     giveSquares(squares) {
       if (!this.scene || this.lost || !squares) return;
-      this.scene.setSquares(squares);
+      const turn = this.squaresTurn;
+      this.squaresTurn = null;
+      this.scene.setSquares(squares, {
+        turn,
+        animate: this.animate && this.started,
+      });
       this.given("squares");
     },
     givePieces(pieces) {
       if (!this.scene || this.lost || !pieces) return;
-      this.scene.setPieces(pieces, this.$store.state.game.config.pieceCounts);
+      const turn = this.piecesTurn;
+      this.piecesTurn = null;
+      this.scene.setPieces(pieces, this.$store.state.game.config.pieceCounts, {
+        turn,
+        animate: this.animate && this.started,
+      });
       this.given("pieces");
+      if (this.scene.stats().animating) {
+        if (turn) this.turning = true;
+      } else if (turn || this.turning) {
+        // Nothing to animate: the turn is over already
+        this.onSettled();
+      }
     },
+    // The coordinates on the frame wait for the end of a turn: until then
+    // they would name the squares as the board will be
     giveLabels(labels) {
       if (!this.scene || this.lost || !labels || !this.colors) return;
+      if (this.turning) return;
       const container = this.container();
       this.scene.setLabels(labels, {
         color: this.colors.text,
@@ -238,8 +262,21 @@ export default {
         this.frame = null;
       }
     },
+    onSettled() {
+      this.turning = false;
+      this.giveLabels(this.labels);
+      this.$emit("settled");
+    },
+    // A turn that ends with the scene's leaving or loss is drawn at its end;
+    // the scene says nothing of it
+    forgetTurn() {
+      this.turning = false;
+      this.squaresTurn = null;
+      this.piecesTurn = null;
+    },
     onContextLost() {
       this.lost = true;
+      this.forgetTurn();
       this.stopFollowing();
       this.$emit("lost");
     },
@@ -255,6 +292,7 @@ export default {
       if (!this.scene) return;
       this.scene.setPaused(!wanted);
       if (!wanted) {
+        this.forgetTurn();
         this.stopFollowing();
         // Back in 3D, every part is given again before the first frame and
         // `ready`
@@ -281,9 +319,18 @@ export default {
       this.giveCounts(this.counts);
     },
     counts: "giveCounts",
-    labels: "giveLabels",
+    // Before squares and pieces: Vue runs the watchers of one flush in the
+    // order they were made
+    "$store.state.ui.boardTransform"(next, previous) {
+      if (!this.wanted) return;
+      const turn = previous ? boardTurn(previous, next) : null;
+      this.squaresTurn = turn;
+      this.piecesTurn = turn;
+    },
     squares: "giveSquares",
     pieces: "givePieces",
+    // After pieces, so that labels for a turn wait for its end
+    labels: "giveLabels",
     transform() {
       if (!this.wanted) return;
       this.follow();
@@ -303,9 +350,15 @@ export default {
     this.force = false;
     this.still = 0;
     this.lastMatrix = null;
+    // The turn waiting to be given with the squares and with the pieces, and
+    // whether one is being drawn
+    this.squaresTurn = null;
+    this.piecesTurn = null;
+    this.turning = false;
     this.scene = createScene(this.$el, {
       onContextLost: this.onContextLost,
       onContextRestored: this.onContextRestored,
+      onSettled: this.onSettled,
     });
     if (!this.scene) {
       this.$emit("unavailable");

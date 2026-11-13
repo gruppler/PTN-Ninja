@@ -26,9 +26,11 @@
       :transform="CSS3DTransform"
       :container="() => $refs.container"
       :front="() => $refs.sceneFront || null"
+      :animate="!disableAnimations"
       ref="scene"
       @ready="sceneState = 'ready'"
-      @lost="sceneState = 'lost'"
+      @lost="sceneLost"
+      @settled="sceneTurning = false"
       @unavailable="sceneUnavailable"
     />
     <!-- src/scene3d/layout.js (measure) reads the inline margin-top below to
@@ -132,7 +134,11 @@
             :id="id"
           />
         </div>
-        <component :is="scene3d.SceneOverlay" v-if="sceneShowing" />
+        <component
+          :is="scene3d.SceneOverlay"
+          v-if="sceneShowing"
+          :hidden="sceneTurning"
+        />
         <AnalysisOverlay v-if="!sceneShowing" />
         <q-resize-observer class="absolute-fit" @resize="resizeSquare" />
       </div>
@@ -258,6 +264,9 @@ export default {
       zoom: clampZoom(this.$store.state.ui.board3DZoom),
       zooming: false,
       pinching: false,
+      // While the scene draws a rotation or flip of the board, whose
+      // in-board labels are hidden till it ends
+      sceneTurning: false,
     };
   },
   computed: {
@@ -837,6 +846,10 @@ export default {
         this.sceneMetrics = Object.freeze(metrics);
       }
     },
+    sceneLost() {
+      this.sceneState = "lost";
+      this.sceneTurning = false;
+    },
     sceneUnavailable() {
       this.sceneState = "failed";
       if (!noWebGLNoticed) {
@@ -1231,7 +1244,14 @@ export default {
     boardPly: "zoomFitAfterTransition",
     size: "zoomFitAfterDelay",
     boardRotation: "zoomFitNextTick",
-    transform: "zoomFitAfterDelay",
+    // Made before any child's watchers, so the overlay hides in the flush
+    // that gives it the new labels
+    transform() {
+      this.zoomFitAfterDelay();
+      if (this.sceneShowing && !this.disableAnimations) {
+        this.sceneTurning = true;
+      }
+    },
     board3D: "zoomFitAfterTransition",
     orthographic: "zoomFitNextTick",
     sceneWanted: {
@@ -1270,6 +1290,9 @@ export default {
     },
     sceneShowing(showing) {
       this.listenForPinch(showing);
+      if (!showing) {
+        this.sceneTurning = false;
+      }
       if (!showing && this.wheelZoomTimer) {
         // Saved now, rather than lost with the scene
         clearTimeout(this.wheelZoomTimer);

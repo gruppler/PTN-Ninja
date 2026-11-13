@@ -1,7 +1,9 @@
 // three.js: the scene, which owns the renderer, the scene graph and when a
-// frame is drawn. There is no frame loop: a frame is drawn only when a setter
-// or `invalidate` asks for one, or by `render`. The shadow maps are redrawn
-// only when a piece, the layout or the theme changes.
+// frame is drawn. A frame is drawn only when a setter or `invalidate` asks
+// for one, or by `render`, except while something animates: then a frame
+// loop draws every frame until the last animation ends. The shadow maps are
+// redrawn only when a piece, the layout or the theme changes, and every frame
+// while pieces move.
 //
 // With a front canvas (`setFront`), each frame is drawn twice: first only the
 // pieces and what lies on them, on a transparent clear, copied to the front
@@ -47,6 +49,7 @@ import { createLabels } from "./labels";
 import { contactShades } from "./layout";
 import { createLights, disposeLights, updateLights } from "./lights";
 import { pieceMaterial, setPieceColors, surfaceMaterial } from "./materials";
+import { TURN_DURATION, ease, flipAt, turnAt } from "./motion";
 
 const TABLE_SIZE = 400;
 const KINDS = ["flat", "wall", "cap"];
@@ -64,6 +67,8 @@ export function createScene(
     rig = "soft",
     onContextLost,
     onContextRestored,
+    // Called when the last animation ends
+    onSettled,
   } = {}
 ) {
   // With alpha, for the front pass's transparent clear; the whole frame clears
@@ -143,10 +148,23 @@ export function createScene(
   let squareList = [];
   let squareColors = [PLACEHOLDER, PLACEHOLDER];
   let groundColors = [PLACEHOLDER, PLACEHOLDER];
+  // Each square's ground and shape colors as drawn, by squareList's index;
+  // during a turn, what each place showed before it ({ ground, inset }), and
+  // how far the colors have come from that
+  let groundShown = [];
+  let insetShown = [];
+  let fadeFrom = null;
+  let fade = 1;
   let layout = null;
 
-  // The pieces as last given, sorted by id
+  // The pieces as last given (their targets), sorted by id, and each as it
+  // is drawn now, by id: the target itself when the piece is at rest
   let placed = [];
+  let shown = new Map();
+  // Whether a piece has been moved since its matrix was last written
+  let piecesMoved = false;
+  // The pieces in motion
+  let moving = 0;
   // The stack counts as last given, and where each piece's top face is
   let countList = [];
   let tops = new Map();
@@ -172,6 +190,17 @@ export function createScene(
 
   // Frames
   let pending = null;
+  // The running animations, each { step(now) → finished, finish() }; one of
+  // a turn has the `turn` it was started for
+  let animations = [];
+  // A turn cut short by a new one: it is drawn at its end at once
+  let cutTurn = null;
+  // The animations' clock, in seconds, running timeScale times as fast
+  let timeScale = 1;
+  let clockBase = 0;
+  let clockStart = performance.now();
+  const clock = () =>
+    clockBase + ((performance.now() - clockStart) / 1000) * timeScale;
   let paused = false;
   let lost = false;
   let disposed = false;
@@ -235,6 +264,13 @@ export function createScene(
     if (lost || disposed) {
       return;
     }
+    let settled = false;
+    if (animations.length) {
+      const now = clock();
+      animations = animations.filter((animation) => !animation.step(now));
+      settled = !animations.length;
+    }
+    writeMoved();
     if (shadowsDirty) {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
@@ -256,6 +292,9 @@ export function createScene(
     counts.counts = stackCounts.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
+    if (settled && onSettled) {
+      onSettled();
+    }
   };
 
   const cancel = () => {
@@ -265,6 +304,8 @@ export function createScene(
     }
   };
 
+  // Asks for a frame. While something animates, this is the frame loop:
+  // each frame asks for the next until the last animation has ended.
   const invalidate = () => {
     if (paused || disposed || pending !== null) {
       return;
@@ -272,12 +313,50 @@ export function createScene(
     pending = requestAnimationFrame(() => {
       pending = null;
       draw();
+      if (animations.length && !lost) {
+        invalidate();
+      }
     });
   };
 
-  const render = () => {
+  // Draws a frame now
+  const drawNow = () => {
     cancel();
     draw();
+    if (animations.length && !lost) {
+      invalidate();
+    }
+  };
+
+  // Draws a frame now, or, while the frame loop runs, leaves it to the loop's
+  // next frame, so that no frame is drawn twice
+  const render = () => {
+    if (animations.length) {
+      invalidate();
+    } else {
+      drawNow();
+    }
+  };
+
+  // Ends the animations of every turn but `keep`'s at once, with everything
+  // where it ends. Returns whether there were any.
+  const finishTurns = (keep = null) => {
+    const ended = animations.filter(
+      (animation) => animation.turn && animation.turn !== keep
+    );
+    if (!ended.length) {
+      return false;
+    }
+    animations = animations.filter((animation) => !ended.includes(animation));
+    ended.forEach((animation) => animation.finish());
+    writeMoved();
+    return true;
+  };
+  // As finishTurns, and says so if nothing animates now
+  const finishTurnsAndSettle = (keep) => {
+    if (finishTurns(keep) && !animations.length && onSettled) {
+      onSettled();
+    }
   };
 
   // Context loss
@@ -289,6 +368,8 @@ export function createScene(
     lost = true;
     cancel();
     clearFront();
+    // Its owner hears of the loss, not of the turn's end
+    finishTurns();
     if (onContextLost) {
       onContextLost();
     }
@@ -324,20 +405,28 @@ export function createScene(
   };
 
   const tint = new Color();
-  const colorLayer = (mesh, colors) => {
-    if (!mesh) {
-      return;
-    }
+  // Each square's color in a layer, `name` "ground" or "inset", into `shown`:
+  // the theme's, or part-way to it from what its place showed before
+  const colorLayer = (mesh, colors, name, shown) => {
     squareList.forEach((square, i) => {
-      mesh.setColorAt(i, tint.set(colors[square.dark ? 1 : 0]));
+      tint.set(colors[square.dark ? 1 : 0]);
+      const from = fadeFrom && fadeFrom[i];
+      if (from && fade < 1) {
+        tint.lerpColors(from[name], tint, fade);
+      }
+      shown[i] = (shown[i] || new Color()).copy(tint);
+      if (mesh) {
+        mesh.setColorAt(i, tint);
+      }
     });
-    if (mesh.instanceColor) {
+    shown.length = squareList.length;
+    if (mesh && mesh.instanceColor) {
       mesh.instanceColor.needsUpdate = true;
     }
   };
   const colorSquares = () => {
-    colorLayer(board, groundColors);
-    colorLayer(insets, squareColors);
+    colorLayer(board, groundColors, "ground", groundShown);
+    colorLayer(insets, squareColors, "inset", insetShown);
   };
 
   const removeInsets = () => {
@@ -352,8 +441,8 @@ export function createScene(
   const matrix = new Matrix4();
   const position = new Vector3();
   const quaternion = new Quaternion();
-  const turn = new Quaternion();
-  const one = new Vector3(1, 1, 1);
+  const standing = new Quaternion();
+  const sized = new Vector3(1, 1, 1);
   const Y = new Vector3(0, 1, 0);
   const Z = new Vector3(0, 0, 1);
   const onEdge = new Quaternion().setFromAxisAngle(Z, Math.PI / 2);
@@ -384,17 +473,112 @@ export function createScene(
     insets.instanceMatrix.needsUpdate = true;
   };
 
-  const pieceMatrix = ({ kind, x, y, z, yaw }) => {
+  // A placement's matrix: `scale` (default 1) scales the piece about its base
+  const pieceMatrix = ({ kind, x, y, z, yaw, scale = 1 }) => {
     quaternion.setFromAxisAngle(Y, yaw || 0);
     if (kind === "flat") {
-      position.set(x, y + FLAT_THICKNESS / 2, z);
+      position.set(x, y + (FLAT_THICKNESS / 2) * scale, z);
     } else if (kind === "wall") {
-      position.set(x, y + FLAT_SIZE / 2, z);
-      quaternion.multiply(turn.copy(onEdge));
+      position.set(x, y + (FLAT_SIZE / 2) * scale, z);
+      quaternion.multiply(standing.copy(onEdge));
     } else {
       position.set(x, y, z);
     }
-    return matrix.compose(position, quaternion, one);
+    return matrix.compose(position, quaternion, sized.setScalar(scale));
+  };
+
+  // Writes every piece as drawn now into its mesh, with the contact shades of
+  // the pieces at rest and the counts on the pieces where they are drawn
+  const writePieces = () => {
+    const groups = {};
+    const drawn = placed.map((piece) => shown.get(piece.id) || piece);
+    drawn.forEach((piece) => {
+      const key = piece.color + piece.kind;
+      (groups[key] = groups[key] || []).push(piece);
+    });
+    Object.keys(meshes).forEach((key) => {
+      const mesh = meshes[key];
+      const list = (groups[key] || []).slice(0, mesh.userData.capacity);
+      list.forEach((piece, i) => mesh.setMatrixAt(i, pieceMatrix(piece)));
+      mesh.count = list.length;
+      mesh.visible = list.length > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+    });
+    contact.set(contactShades(drawn.filter((piece, i) => piece === placed[i])));
+    tops = new Map(
+      drawn.map(({ id, kind, x, y, z, scale = 1 }) => [
+        id,
+        { x, top: y + PIECE_HEIGHT[kind] * scale, z, scale },
+      ])
+    );
+    stackCounts.place(tops);
+  };
+  // Writes the pieces if any has moved, and has the shadows follow
+  const writeMoved = () => {
+    if (piecesMoved) {
+      piecesMoved = false;
+      writePieces();
+      shadowsDirty = true;
+    }
+  };
+
+  // Moves `movers` ([{ from, to }]) along `turn`, from now
+  const startPieceTurn = (turn, movers) => {
+    const start = clock();
+    moving = movers.length;
+    const place = (t) => {
+      movers.forEach(({ from, to }) =>
+        shown.set(
+          to.id,
+          turn.kind === "turn"
+            ? turnAt(from, to, turn.angle, t)
+            : flipAt(from, to, t)
+        )
+      );
+      piecesMoved = true;
+    };
+    animations.push({
+      turn,
+      step(now) {
+        const t = (now - start) / TURN_DURATION;
+        place(t);
+        if (t >= 1) {
+          moving = 0;
+          return true;
+        }
+        return false;
+      },
+      finish() {
+        place(1);
+        moving = 0;
+      },
+    });
+  };
+
+  // Cross-fades the squares' colors, by place, from `from`, from now
+  const startSquareFade = (turn, from) => {
+    const start = clock();
+    fadeFrom = from;
+    fade = 0;
+    const end = () => {
+      fadeFrom = null;
+      fade = 1;
+      colorSquares();
+    };
+    animations.push({
+      turn,
+      step(now) {
+        const t = (now - start) / TURN_DURATION;
+        if (t >= 1) {
+          end();
+          return true;
+        }
+        fade = ease(t);
+        colorSquares();
+        return false;
+      },
+      finish: end,
+    });
   };
 
   return {
@@ -417,6 +601,7 @@ export function createScene(
       if (!next) {
         return;
       }
+      finishTurnsAndSettle();
       layout = next;
       counts.layouts++;
       frame = removeMesh(frame);
@@ -524,10 +709,24 @@ export function createScene(
       invalidate();
     },
 
-    setSquares(squares) {
+    // With `animate` and a `turn` (layout.boardTurn), each place's colors
+    // cross-fade from what it showed to what it shows now. A new turn while
+    // one runs ends that one at once, and is drawn at its end.
+    setSquares(squares, { turn = null, animate = false } = {}) {
       if (disposed) {
         return;
       }
+      const cut = finishTurns();
+      if (cut) {
+        cutTurn = turn;
+      }
+      const where = ({ x, z }) => `${x},${z}`;
+      const before = new Map(
+        squareList.map((square, i) => [
+          where(square),
+          { ground: groundShown[i].clone(), inset: insetShown[i].clone() },
+        ])
+      );
       if (!board || board.instanceMatrix.count !== squares.length) {
         if (board) {
           scene.remove(board);
@@ -550,14 +749,30 @@ export function createScene(
       });
       board.instanceMatrix.needsUpdate = true;
       placeInsets();
+      fadeFrom = null;
+      fade = 1;
+      if (turn && animate && !cut && !paused && !lost) {
+        const from = squares.map((square) => before.get(where(square)));
+        if (from.every(Boolean)) {
+          startSquareFade(turn, from);
+        }
+      }
       colorSquares();
+      if (cut && !animations.length && onSettled) {
+        onSettled();
+      }
       invalidate();
     },
 
-    setPieces(pieces, pieceCounts) {
+    // With `animate` and a `turn` (layout.boardTurn), the pieces whose
+    // placement has changed follow it from where they are drawn: those on the
+    // board, since the reserve's don't change. Anything else, and any call
+    // while a turn runs, puts every piece where it belongs at once.
+    setPieces(pieces, pieceCounts, { turn = null, animate = false } = {}) {
       if (disposed) {
         return;
       }
+      const cut = finishTurns(turn);
       const groups = {};
       pieces.forEach((piece) => {
         const key = piece.color + piece.kind;
@@ -590,23 +805,40 @@ export function createScene(
           meshes[key] = mesh;
           scene.add(mesh);
         }
-        list.forEach((piece, i) => mesh.setMatrixAt(i, pieceMatrix(piece)));
-        mesh.count = list.length;
-        mesh.visible = list.length > 0;
-        mesh.instanceMatrix.needsUpdate = true;
       });
-      contact.set(contactShades(pieces));
-      tops = new Map(
-        pieces.map(({ id, kind, x, y, z }) => [
-          id,
-          { x, top: y + PIECE_HEIGHT[kind], z, scale: 1 },
-        ])
-      );
-      stackCounts.place(tops);
+      const before = shown;
       placed = pieces
         .map((piece) => ({ ...piece }))
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      shadowsDirty = true;
+      shown = new Map(placed.map((piece) => [piece.id, piece]));
+      const animated =
+        turn && animate && !cut && turn !== cutTurn && !paused && !lost;
+      cutTurn = null;
+      const movers = [];
+      if (animated) {
+        placed.forEach((to) => {
+          const from = before.get(to.id);
+          if (
+            from &&
+            (from.x !== to.x ||
+              from.y !== to.y ||
+              from.z !== to.z ||
+              from.kind !== to.kind ||
+              from.yaw !== to.yaw)
+          ) {
+            movers.push({ from, to });
+            shown.set(to.id, from);
+          }
+        });
+      }
+      if (movers.length) {
+        startPieceTurn(turn, movers);
+      }
+      piecesMoved = true;
+      writeMoved();
+      if (cut && !animations.length && onSettled) {
+        onSettled();
+      }
       invalidate();
     },
 
@@ -645,6 +877,8 @@ export function createScene(
       if (paused) {
         cancel();
         clearFront();
+        // Its owner knows it has left: no piece waits mid-way to be seen
+        finishTurns();
       } else {
         invalidate();
       }
@@ -670,12 +904,26 @@ export function createScene(
     invalidate,
     render,
 
+    // Time runs k times as fast for the animations, for looks and tests
+    setTimeScale(k) {
+      clockBase = clock();
+      clockStart = performance.now();
+      timeScale = k;
+    },
+
     // The pieces as drawn now, sorted by id: every field each placement was
-    // given, and its scale; the number of contact shades; and the stack
-    // counts on the pieces, where each lies
+    // given, and its scale; the number of contact shades; the stack counts on
+    // the pieces, where each lies; each square's ground as drawn; and the
+    // pieces in motion
     snapshot() {
       return {
-        pieces: placed.map((piece) => ({ ...piece, scale: 1 })),
+        pieces: placed.map((piece) => {
+          const drawn = shown.get(piece.id) || piece;
+          return {
+            ...drawn,
+            scale: drawn.scale === undefined ? 1 : drawn.scale,
+          };
+        }),
         contacts: contact.count(),
         counts: countList
           .filter(({ pieceId }) => tops.has(pieceId))
@@ -683,12 +931,21 @@ export function createScene(
             const { x, top, z } = tops.get(pieceId);
             return { pieceId, text, x, y: top + COUNT_LIFT, z };
           }),
+        squares: squareList.map(({ coord, x, z }, i) => ({
+          coord,
+          x,
+          z,
+          color: "#" + groundShown[i].getHexString(),
+        })),
+        moving,
       };
     },
 
     stats() {
       return {
         ...counts,
+        moving,
+        animating: animations.length > 0,
         labels: labels.count(),
         labelBuilds: labels.builds(),
         insets: insets ? insets.count : 0,
@@ -700,7 +957,7 @@ export function createScene(
       if (disposed || lost) {
         return null;
       }
-      render();
+      drawNow();
       const gl = renderer.getContext();
       const ratio = renderer.getPixelRatio();
       const pixel = new Uint8Array(4);
@@ -726,6 +983,7 @@ export function createScene(
       }
       cancel();
       clearFront();
+      animations = [];
       front = null;
       frontContext = null;
       disposed = true;

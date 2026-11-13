@@ -1,5 +1,5 @@
 <template>
-  <div class="scene-overlay" :class="boardStyle">
+  <div class="scene-overlay" :class="[boardStyle, { turning: hidden }]">
     <div
       v-for="cell in cells"
       :key="cell.coord"
@@ -44,6 +44,10 @@ const DARK = "var(--q-color-textDark)";
 
 export default {
   name: "SceneOverlay",
+  props: {
+    // While the board turns: the labels would name the squares wrongly
+    hidden: Boolean,
+  },
   computed: {
     sceneSquares() {
       const { state } = this.$store;
@@ -114,6 +118,11 @@ export default {
   left: 0;
   transform-style: preserve-3d;
   pointer-events: none;
+  transition: opacity 0.15s;
+  &.turning {
+    opacity: 0;
+    transition: none;
+  }
 
   .scene-square {
     position: absolute;
