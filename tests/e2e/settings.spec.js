@@ -310,6 +310,49 @@ async function openSettings(page, path = "/settings") {
 
 const row = (page, id) => page.locator(`[data-setting="${id}"]`).first();
 const toggle = (page, id) => row(page, id).locator('[role="switch"]').first();
+// The buttons of a select row shown as a row of buttons
+const buttonsOf = (row) => row.locator(".setting-buttons button");
+
+/**
+ * Each visible row of buttons within `root`: whether it overflows its row,
+ * wraps onto a second line, or cuts a label short
+ */
+const buttonRowsFit = (root) =>
+  root.locator(".setting-buttons").evaluateAll((rows) =>
+    rows
+      .filter((el) => el.offsetParent)
+      .map((el) => {
+        const buttons = [...el.querySelectorAll("button")];
+        const tops = new Set(
+          buttons.map((b) => Math.round(b.getBoundingClientRect().top))
+        );
+        const row = el.closest("[data-setting]");
+        return {
+          id: row.dataset.setting,
+          overflows:
+            el.scrollWidth > el.clientWidth ||
+            row.scrollWidth > row.clientWidth,
+          wraps: tops.size > 1,
+          cut: buttons
+            .map((b) => b.querySelector(".block") || b)
+            .filter((label) => label.scrollWidth > label.clientWidth)
+            .map((label) => label.textContent),
+        };
+      })
+  );
+
+/** The select rows, with their option counts and where Settings shows them */
+const selectEntries = (page) =>
+  page.evaluate(() =>
+    window.app.$settingsRegistry.SETTINGS.filter(
+      (entry) => entry.control === "select"
+    ).map(({ id, category, section, options, dropdown }) => ({
+      id,
+      path: `/settings/${category}/${section}`,
+      count: options.length,
+      dropdown: Boolean(dropdown),
+    }))
+  );
 
 test.describe("settings dialog", () => {
   test.beforeEach(async ({ page }) => {
@@ -495,11 +538,12 @@ test.describe("settings dialog", () => {
 
     // Buried Pieces offers its three choices; the slider is for Fade alone
     const choose = async (label) => {
-      await row(page, "ui:board3DBuried").locator(".q-select").click();
-      const items = page.locator(".q-menu .q-item");
-      await expect(items).toHaveText(["Fade", "Mini", "Full Size"]);
-      await items.filter({ hasText: new RegExp(`^${label}$`) }).click();
-      await expect(page.locator(".q-menu")).toHaveCount(0);
+      const buttons = buttonsOf(row(page, "ui:board3DBuried"));
+      await expect(buttons).toHaveText(["Fade", "Mini", "Full Size"]);
+      await buttons.filter({ hasText: new RegExp(`^${label}$`) }).click();
+      await expect(
+        buttons.filter({ hasText: new RegExp(`^${label}$`) })
+      ).toHaveAttribute("aria-pressed", "true");
     };
     await choose("Mini");
     await expect.poll(() => getUI(page, "board3DBuried")).toBe("mini");
@@ -520,6 +564,123 @@ test.describe("settings dialog", () => {
     await openURL(page, "/");
     expect(await getUI(page, "board3DFadeBuriedOpacity")).toBe(chosen);
     await setUI(page, { board3DFadeBuriedOpacity: 0.35 });
+  });
+
+  test("a select with three or fewer options is a row of buttons", async ({
+    page,
+  }) => {
+    // Every such row, where Settings shows it
+    const entries = await selectEntries(page);
+    const short = entries.filter((e) => e.count <= 3 && !e.dropdown);
+    expect(short.map((e) => e.id)).toEqual(
+      expect.arrayContaining(["ui:board3D", "ui:board3DBuried", "ui:sound"])
+    );
+    for (const { id, path, count } of short) {
+      await openSettings(page, path);
+      await expect(buttonsOf(row(page, id)), id).toHaveCount(count);
+      await expect(row(page, id).locator(".q-select"), id).toHaveCount(0);
+    }
+    for (const { id, path } of entries.filter((e) => e.dropdown)) {
+      await openSettings(page, path);
+      await expect(row(page, id).locator(".q-select"), id).toHaveCount(1);
+      await expect(buttonsOf(row(page, id)), id).toHaveCount(0);
+    }
+
+    await setUI(page, { board3D: true, board25D: true, board3DBuried: "fade" });
+    await openSettings(page, "/settings/board/scene3d");
+    const buried = row(page, "ui:board3DBuried");
+    const buttons = buttonsOf(buried);
+    await expect(buried).toContainText("Buried Pieces");
+    await expect(buttons).toHaveText(["Fade", "Mini", "Full Size"]);
+    await expect(buttons.nth(0)).toHaveAttribute("aria-pressed", "true");
+
+    // Clicking a button stores its value
+    await buttons.nth(1).click();
+    await expect.poll(() => getUI(page, "board3DBuried")).toBe("mini");
+    await expect(buttons.nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(buttons.nth(0)).toHaveAttribute("aria-pressed", "false");
+
+    // The keyboard: arrows move between the buttons, Space and Enter choose
+    await buttons.nth(1).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(buttons.nth(2)).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect.poll(() => getUI(page, "board3DBuried")).toBe("full");
+    await page.keyboard.press("ArrowRight");
+    await expect(buttons.nth(0)).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(buttons.nth(2)).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(buttons.nth(1)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => getUI(page, "board3DBuried")).toBe("mini");
+    // Focus is visible
+    await expect(buttons.nth(1)).toBeFocused();
+    expect(
+      await buttons.nth(1).evaluate((el) => getComputedStyle(el).outlineStyle)
+    ).toBe("solid");
+
+    // Board View keeps its hotkey hint
+    await expect(row(page, "ui:board3D").locator(".setting-hotkey")).toHaveText(
+      "D"
+    );
+    await setUI(page, { board3D: false, board25D: false });
+    await setUI(page, { board3DBuried: "fade" });
+  });
+
+  test("a select with more than three options keeps its menu", async ({
+    page,
+  }) => {
+    await openSettings(page, "/settings/board/scene3d");
+    // A row like Buried Pieces with a fourth option, made in the page
+    const controls = await page.evaluate(async () => {
+      const app = window.app;
+      const SettingRow = app.constructor.component("setting-row");
+      const entry = app.$settingsRegistry.byId("ui:board3DBuried");
+      const make = (options) => {
+        const vm = new SettingRow({
+          parent: app,
+          propsData: { entry: { ...entry, options } },
+        }).$mount();
+        const found = {
+          select: vm.$el.querySelectorAll(".q-select").length,
+          buttons: vm.$el.querySelectorAll(".setting-buttons button").length,
+        };
+        vm.$destroy();
+        return found;
+      };
+      return {
+        four: make([...entry.options, { label: "Off", value: "off" }]),
+        three: make(entry.options),
+      };
+    });
+    expect(controls.four).toEqual({ select: 1, buttons: 0 });
+    expect(controls.three).toEqual({ select: 0, buttons: 3 });
+  });
+
+  test("a disabled row of buttons says why", async ({ page }) => {
+    await setUI(page, { board3D: false, board25D: false });
+    await openSettings(page, "/settings/board/scene3d");
+    for (const [id, why] of [
+      ["ui:board3DBuried", /requires the 2\.5D or 3D view/i],
+      ["ui:board3DRotation", /requires the 3D view/i],
+    ]) {
+      const buttons = buttonsOf(row(page, id));
+      await expect(buttons.first()).toBeVisible();
+      const count = await buttons.count();
+      for (let i = 0; i < count; i++) {
+        await expect(buttons.nth(i)).toBeDisabled();
+      }
+      await expect(row(page, id)).toContainText(why);
+    }
+    // And enabled again in 3D, the hint gone
+    await setUI(page, { board3D: true });
+    const buttons = buttonsOf(row(page, "ui:board3DRotation"));
+    await expect(buttons.first()).toBeEnabled();
+    await expect(row(page, "ui:board3DRotation")).not.toContainText(
+      /requires the 3D view/i
+    );
+    await setUI(page, { board3D: false });
   });
 
   test("vertical layout requires unplayed pieces", async ({ page }) => {
@@ -1021,12 +1182,13 @@ test.describe("board menu", () => {
       ).size;
     };
 
-    // On the Board is the widest section and Sound the narrowest
-    const narrowing = await widths("Sound");
+    // View is narrower than On the Board, and Sound, with its row of
+    // buttons, the widest
+    const narrowing = await widths("View");
     expect(narrowing[narrowing.length - 1]).toBeLessThan(narrowing[0]);
     expect(between(narrowing)).toBeGreaterThan(3);
 
-    const widening = await widths("On the Board");
+    const widening = await widths("Sound");
     expect(widening[widening.length - 1]).toBeGreaterThan(widening[0]);
     expect(between(widening)).toBeGreaterThan(3);
   });
@@ -1093,10 +1255,51 @@ test.describe("board menu", () => {
     const orthoToggle = ortho.locator('[role="switch"]').first();
     await expect(ortho).toBeVisible();
     await expect(orthoToggle).toHaveAttribute("aria-disabled", "true");
-    await page.locator('.q-menu [data-setting="ui:board3D"] .q-select').click();
-    await page.locator(".q-menu .q-item", { hasText: /^2\.5D$/ }).click();
+    await buttonsOf(page.locator('.q-menu [data-setting="ui:board3D"]'))
+      .filter({ hasText: /^2\.5D$/ })
+      .click();
     await expect(orthoToggle).not.toHaveAttribute("aria-disabled", "true");
     await setUI(page, { board3D: false, board25D: false });
+  });
+
+  test("rows of buttons fit the menu", async ({ page }) => {
+    await setUI(page, { board3D: true, board25D: false });
+    await openMenu(page);
+    const seen = [];
+    // On the Board starts open; opening another closes it
+    for (const [title, id] of [
+      ["On the Board", "board/onBoard"],
+      ["3D", "board/scene3d"],
+      ["Sound", "board/sound"],
+    ]) {
+      if (title !== "On the Board") {
+        await header(page, title).click();
+      }
+      await expect(
+        section(page, id).locator(".setting-buttons").first()
+      ).toBeVisible();
+      // After the menu's width has eased to the open section's
+      await page.waitForTimeout(600);
+      for (const fit of await buttonRowsFit(page.locator(".q-menu"))) {
+        seen.push(fit.id);
+        expect(fit, fit.id).toEqual({
+          id: fit.id,
+          overflows: false,
+          wraps: false,
+          cut: [],
+        });
+      }
+    }
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        "ui:highlightSquares",
+        "ui:board3D",
+        "ui:board3DRotation",
+        "ui:board3DBuried",
+        "ui:sound",
+      ])
+    );
+    await setUI(page, { board3D: false });
   });
 
   test("All settings opens the Board category", async ({ page }) => {
@@ -1193,8 +1396,9 @@ test.describe("board menu", () => {
     // Rotation and Zoom are the viewer's, level with the rows around them
     await expect(row("ui:board3DRotation")).toBeVisible();
     await expect(row("ui:board3DZoom")).toBeVisible();
+    await expect(buttonsOf(row("ui:board3DRotation"))).toHaveCount(2);
     await expect(
-      row("ui:board3DRotation").locator(".q-field--disabled")
+      row("ui:board3DRotation").locator("button[disabled]")
     ).toHaveCount(0);
     await expect(
       row("ui:board3DZoom").locator('[role="slider"]')
@@ -1203,7 +1407,9 @@ test.describe("board menu", () => {
     const indent = (id) =>
       row(id).evaluate((el) => getComputedStyle(el).paddingLeft);
     expect(await indent("ui:board3DZoom")).toBe(await indent("ui:perspective"));
-    expect(await indent("ui:board3DRotation")).toBe("0px");
+    expect(await indent("ui:board3DRotation")).toBe(
+      await indent("ui:orthographic")
+    );
     await host.close();
   });
 });
