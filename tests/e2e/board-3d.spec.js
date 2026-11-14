@@ -1089,13 +1089,19 @@ test("from straight above, the shade darkens the board style's shapes too", asyn
   ).toEqual([false, true]);
   const withPiece = (await read(false)).map(luminance);
   const without = (await read(true)).map(luminance);
-  // The lamps' shadow alone darkens it by about 9 there
-  expect
-    .soft(without[0] - withPiece[0], "perspective")
-    .toBeGreaterThanOrEqual(15);
-  expect
-    .soft(without[1] - withPiece[1], "orthographic")
-    .toBeGreaterThanOrEqual(15);
+  // and the same with no contact shade: what the shade alone takes away
+  await page.evaluate(() =>
+    window.__scene.scene.setTuning({ contactStrength: 0 })
+  );
+  const unshaded = (await read(false)).map(luminance);
+  ["perspective", "orthographic"].forEach((camera, i) => {
+    // The lamps' shadow and the shade together
+    expect.soft(without[i] - withPiece[i], camera).toBeGreaterThanOrEqual(12);
+    // The shade on the shape: with Craig's feather, wider than its spread,
+    // it is already part-way out at the footprint's edge, so it is a few
+    // levels a pixel or so beyond it
+    expect.soft(unshaded[i] - withPiece[i], camera).toBeGreaterThanOrEqual(2);
+  });
   await dropScene(page);
 });
 
