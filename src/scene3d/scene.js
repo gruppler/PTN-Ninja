@@ -142,7 +142,9 @@ export const TUNING_DEFAULTS = Object.freeze({
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
 // (so from above a flat shows the flat color and a wall its edge in the wall
-// color, as the 2D board draws them). A capstone is the wall color all over.
+// color, as the 2D board draws them). Each has its own border color, as in
+// 2D: a flat's the flat border, a wall's the wall border, in the same place.
+// A capstone is the wall color all over.
 
 export function createScene(
   canvas,
@@ -1200,7 +1202,9 @@ export function createScene(
             kind === "cap" ? [walls, walls] : [flats, walls];
           setPieceColors(materials[color + kind], {
             color: faces.color,
-            rim: faces.rim,
+            // A wall's border is the wall's, as 2D draws it, though it lies
+            // where a flat's does
+            rim: kind === "flat" ? flats.rim : walls.rim,
             edge: edges.color,
             rimWidth: theme.rimWidth,
           });

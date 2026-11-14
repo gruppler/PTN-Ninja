@@ -431,6 +431,14 @@ test("a piece's border is where 2D draws it, and a wall's is a flat's", async ({
     // And with a red wall color: the narrow faces' color
     await theme({ player1special: "#ff0000" });
     const red = await read();
+    // And with a see-through border over a red flat and a blue wall: a red
+    // flat border and a blue wall border
+    await theme({
+      player1flat: "#ff0000",
+      player1special: "#0000ff",
+      player1border: "#00000080",
+    });
+    const tinted = await read();
     for (const [name] of plain) {
       on[name].forEach((v, i) =>
         expect(Math.abs(v - bare[name][i]), `${name} ${i}`).toBeLessThanOrEqual(
@@ -443,6 +451,15 @@ test("a piece's border is where 2D draws it, and a wall's is a flat's", async ({
     expect(r - g, "flat's narrow side in the wall color").toBeGreaterThan(60);
     const [wr, wg] = red["wall face's middle"];
     expect(Math.abs(wr - wg), "wall face in the flat color").toBeLessThan(10);
+    // Each piece's border in its own border color, as 2D draws it
+    for (const name of ["flat side", "flat corner"]) {
+      const [r, , b] = tinted[name].border;
+      expect(r - b, `${name}: the flat border`).toBeGreaterThan(30);
+    }
+    for (const name of ["wall face's end", "wall face's top"]) {
+      const [r, , b] = tinted[name].border;
+      expect(b - r, `${name}: the wall border`).toBeGreaterThan(30);
+    }
     for (const [name] of probes) {
       // Just outside the inner outline, the border; just inside, the face
       expect(
