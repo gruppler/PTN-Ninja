@@ -63,7 +63,12 @@ import { storeTuning } from "../../scene3d/tuning";
 
 const SLIDERS = [
   { key: "ambient", label: "Ambient (hemisphere)", max: 2, step: 0.01 },
-  { key: "environment", label: "Ambient (environment)", max: 1, step: 0.01 },
+  {
+    key: "environment",
+    label: "Environment (fill, reflections)",
+    max: 1,
+    step: 0.01,
+  },
   { key: "keyLamp", label: "Key lamp", max: 8, step: 0.01 },
   { key: "fillLamps", label: "Fill lamps", max: 2, step: 0.01 },
   { key: "shadowStrength", label: "Shadow strength", max: 1, step: 0.01 },

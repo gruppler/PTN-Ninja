@@ -117,7 +117,9 @@ const FADED = "faded";
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
 const PLACEHOLDER = "#808080";
-// How much the environment's reflection lights everything: shadowless
+// How much the environment lights the scene: its reflections, and as much
+// light from above as it gives a face looking up, by the hemisphere light
+// (lights.js)
 const ENVIRONMENT = 0.3;
 
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the

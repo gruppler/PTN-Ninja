@@ -1,6 +1,21 @@
 // three.js: the lamps over the board. They are fixed to the board, which never
 // moves, so a tilt (which only moves the camera) never changes a shadow.
-import { Group, HemisphereLight, SpotLight } from "three";
+//
+// Only the lamps and the hemisphere light light a surface: the room
+// environment (scene.js) only reflects. Its light comes from fixed places
+// round the room, brightest from the left and the front, while the lamps
+// hang over the board: lighting by it, a stack's face turned to its own
+// shadow could be its brightest. What it gave a face looking up, the
+// hemisphere gives instead, from above, evenly round every piece.
+import { Group, HemisphereLight, ShaderChunk, SpotLight } from "three";
+
+const ROOM_DIFFUSE = "iblIrradiance += getIBLIrradiance( geometryNormal );";
+if (ShaderChunk.lights_fragment_maps.includes(ROOM_DIFFUSE)) {
+  ShaderChunk.lights_fragment_maps = ShaderChunk.lights_fragment_maps.replace(
+    ROOM_DIFFUSE,
+    ""
+  );
+}
 
 // The lamps' brightness. Set by measurement, with no tone mapping, the
 // pieces' specular at PIECE_SPECULAR and the board's and frame's at
@@ -17,7 +32,8 @@ const WHITE = "#ffffff";
 // lightNormal): Craig's tuning
 export const KEY_LAMP = 4;
 export const FILL_LAMPS = 0.85;
-// The hemisphere light's intensity: the shadowless fill
+// The hemisphere light's intensity: the shadowless fill, to which the
+// environment's light from above is added (see setLightLook)
 export const AMBIENT = 1;
 // How far the lamps' shadow maps are blurred (VSM), in texels of each map
 export const SHADOW_RADIUS = 4.5;
@@ -153,7 +169,11 @@ export function setLightLook(group, look = {}) {
   group.userData.scale = { key, fill, normal };
   group.children.forEach((light) => {
     if (light.userData.ambient) {
-      light.intensity = value("ambient", AMBIENT) * normal;
+      // With what the environment no longer lights (see above)
+      light.intensity =
+        (value("ambient", AMBIENT) + value("environment", 0) * ROOM_UP) *
+        normal;
+      group.userData.ambient = value("ambient", AMBIENT);
     } else if (light.userData.lamp) {
       light.shadow.intensity = value("shadowStrength", SHADOW_STRENGTH);
       const radius = Math.min(
@@ -185,7 +205,7 @@ export function lightLook(group) {
   const normal = lightScale(group);
   group.children.forEach((light) => {
     if (light.userData.ambient) {
-      look.ambient = light.intensity / normal;
+      look.ambient = group.userData.ambient;
     } else if (light.userData.lamp && light.userData.power) {
       const { lamp, power } = light.userData;
       const scale = light.intensity / (lamp.intensity * power * normal);

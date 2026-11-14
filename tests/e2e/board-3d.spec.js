@@ -844,6 +844,100 @@ const lineFromAbove = (page, centre, u, ts) =>
     [centre, u, ts]
   );
 
+test("a stack's faces are lit from the lamp that casts its shadow", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // A tall stack on b2, alone: each of its four sides seen face on, from
+  // the default tilt's angle, turned round to it
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x,12121212,x4/x6 1 6"]');
+  expect(await buildScene(page)).toBe(true);
+  const result = await page.evaluate(async () => {
+    const s = await window.app.$scene3d();
+    const { scene } = window.__scene;
+    const metrics = {
+      space: { width: 800, height: 500 },
+      origin: { x: 400, y: 250 },
+      width: 465,
+      height: 395.2,
+      cols: [0, 360, 105],
+      rows: [0, 35.2, 360, 0, 0],
+      em: 15.75,
+    };
+    const layout = s.layout.boardLayout(metrics, { size: 6 });
+    const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const [x, z] = [-1.5, 1.5];
+    // The middle of the fifth flat's edge
+    const y = 4.5 * s.dimensions.FLAT_THICKNESS;
+    const half = s.dimensions.FLAT_SIZE / 2;
+    // The lamps hang over the middle of the board and frame: the shadow
+    // falls away from it
+    const { center } = layout;
+    const length = Math.hypot(x - center.x, z - center.z);
+    const away = [(x - center.x) / length, (z - center.z) / length];
+    const view = (azimuth) =>
+      s.camera.cameraFor({
+        matrix: s.camera.cssMatrix({ turntable: [azimuth, 20] }),
+        metrics,
+        layout,
+        perspective: 1200,
+      });
+    const views = [0, 90, 180, 270].map(view);
+    const faces = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ].map(([nx, nz]) => {
+      const point = [x + nx * half, y, z + nz * half];
+      // The view that sees it most face on
+      const cam = views
+        .map((v) => {
+          const [cx, , cz] = v.position;
+          const dx = cx - point[0];
+          const dz = cz - point[2];
+          return { v, facing: (nx * dx + nz * dz) / Math.hypot(dx, dz) };
+        })
+        .sort((a, b) => b.facing - a.facing)[0].v;
+      scene.setCamera(cam);
+      return {
+        toShadow: nx * away[0] + nz * away[1],
+        lum: lum(scene.readPixel(...s.camera.project(cam, point))),
+      };
+    });
+    // The shadow on the board, from straight above: out from the stack, and
+    // across from it as far
+    const above = view(0);
+    const top = s.camera.cameraFor({
+      matrix: s.camera.cssMatrix({ rotation: [0, 0] }),
+      metrics,
+      layout,
+      perspective: 0,
+    });
+    scene.setCamera(top);
+    const board = ([ux, uz]) =>
+      lum(
+        scene.readPixel(
+          ...s.camera.project(top, [x + ux * 0.45, 0, z + uz * 0.45])
+        )
+      );
+    return {
+      above: Boolean(above),
+      faces: faces.sort((a, b) => a.toShadow - b.toShadow),
+      shadow: board(away),
+      across: board([away[1], -away[0]]),
+    };
+  });
+  // The shadow falls away from the lamps
+  expect(result.across - result.shadow).toBeGreaterThan(10);
+  // The face turned furthest from it is the brightest, the face turned to
+  // it the darkest
+  const lums = result.faces.map((face) => face.lum);
+  expect(lums[0], JSON.stringify(result.faces)).toBe(Math.max(...lums));
+  expect(lums[3], JSON.stringify(result.faces)).toBe(Math.min(...lums));
+  await dropScene(page);
+});
+
 test("the board's contact shade fades out smoothly round a corner, and feather doesn't move its edge", async ({
   page,
 }) => {
