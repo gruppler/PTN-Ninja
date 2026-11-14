@@ -265,7 +265,7 @@ export const SETTINGS = [
   }),
 
   // Board / 3D: every setting of the tilted views. Orthographic, Perspective
-  // and Fade Buried Pieces apply to 2.5D as well; the rest only to the 3D
+  // and Buried Pieces apply to 2.5D as well; the rest only to the 3D
   // view.
   ui("board3D", {
     label: "Board View",
@@ -342,9 +342,15 @@ export const SETTINGS = [
     disabledHint: "settings.requires3D",
     sync: "board3D",
   }),
-  ui("board3DFadeBuried", {
-    label: "Fade Buried Pieces",
+  ui("board3DBuried", {
+    label: "Buried Pieces",
     keywords: ["captives", "carry limit", "immovable", "transparent"],
+    control: "select",
+    options: [
+      { label: "Fade", value: "fade" },
+      { label: "Mini", value: "mini" },
+      { label: "Full Size", value: "full" },
+    ],
     category: "board",
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) === "2d",
@@ -360,9 +366,15 @@ export const SETTINGS = [
     step: 0.05,
     category: "board",
     section: "scene3d",
-    dependsOn: "ui:board3DFadeBuried",
-    disabledWhen: (rootState) => getBoardView(rootState.ui) === "2d",
-    disabledHint: "settings.requiresTiltedView",
+    dependsOn: "ui:board3DBuried",
+    // Only for faded pieces
+    disabledWhen: (rootState) =>
+      getBoardView(rootState.ui) === "2d" ||
+      rootState.ui.board3DBuried !== "fade",
+    disabledHint: (rootState) =>
+      getBoardView(rootState.ui) === "2d"
+        ? "settings.requiresTiltedView"
+        : null,
     sync: "board3D",
   }),
 

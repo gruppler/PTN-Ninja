@@ -1,7 +1,9 @@
 // Plain functions: the easing and the paths of animated pieces. No GPU and no
 // three.js in here. A placement is pieceTransforms' { id, color, kind, x, y,
 // z, yaw }, with a `scale` (default 1) that scales the piece about its base.
-// Nothing here changes a piece's scale: a solid thing keeps its size.
+// Nothing here changes a piece's scale, a solid thing keeps its size, but
+// restackAt: a piece drawn small as it is buried, or full size as it is
+// freed, grows or shrinks as the 2D board's does.
 import {
   CAP_DIAMETER,
   FLAT_SIZE,
@@ -229,13 +231,23 @@ export function turnAt(from, to, plan, t) {
   if (from.kind === "wall") {
     yaw += wallReturn(from, to, plan.angle) * progress;
   }
+  // A piece not where the whole turn takes it (a mini piece, which keeps to
+  // the right of its square as it is seen) makes up the difference as the
+  // board turns, in the board's frame
+  const endCos = Math.cos(plan.angle);
+  const endSin = Math.sin(plan.angle);
+  const dx = to.x - (from.x * endCos - from.z * endSin);
+  const dz = to.z - (from.x * endSin + from.z * endCos);
+  const back = angle - plan.angle;
+  const offX = (dx * Math.cos(back) - dz * Math.sin(back)) * progress;
+  const offZ = (dx * Math.sin(back) + dz * Math.cos(back)) * progress;
   return {
     ...from,
-    x: from.x * cos - from.z * sin,
+    x: from.x * cos - from.z * sin + offX,
     y: from.y + lift,
-    z: from.x * sin + from.z * cos,
+    z: from.x * sin + from.z * cos + offZ,
     yaw,
-    scale: 1,
+    scale: from.scale === undefined ? 1 : from.scale,
   };
 }
 
@@ -454,7 +466,7 @@ export function flipAt(from, to, plan, t) {
     x: from.x + (to.x - from.x) * e + path.bulge[0] * rise,
     y: from.y + path.lift * rise,
     z: from.z + (to.z - from.z) * e + path.bulge[1] * rise,
-    scale: 1,
+    scale: from.scale === undefined ? 1 : from.scale,
   };
 }
 
@@ -495,4 +507,29 @@ export function viewAt(from, to, t) {
     view.turntable = [a + turn * e, mix(elevation, to.turntable[1])];
   }
   return view;
+}
+
+// How long a piece takes to find its new place in its own stack, when the
+// pieces of a stack are buried or freed and drawn small beside it ("mini"):
+// the 2D board's transition ($transition-duration), on ease
+export const RESTACK_DURATION = 0.3;
+
+// A piece part-way, by `t` in [0, 1] of RESTACK_DURATION, from `from` to
+// `to` in its square: straight there, growing or shrinking on the way. The
+// one motion that changes a piece's size, as the 2D board's does.
+export function restackAt(from, to, t) {
+  if (t >= 1) {
+    return to;
+  }
+  const e = ease(Math.max(t, 0));
+  const mix = (a, b) => a + (b - a) * e;
+  const fromScale = from.scale === undefined ? 1 : from.scale;
+  const toScale = to.scale === undefined ? 1 : to.scale;
+  return {
+    ...to,
+    x: mix(from.x, to.x),
+    y: mix(from.y, to.y),
+    z: mix(from.z, to.z),
+    scale: mix(fromScale, toScale),
+  };
 }

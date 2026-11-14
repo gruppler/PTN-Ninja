@@ -16,7 +16,8 @@
         unplayed: !square,
         firstSelected,
         immovable,
-        'fade-buried': fadeBuried,
+        'fade-buried': buried === 'fade',
+        'mini-buried': buried === 'mini',
         selectable,
         ply: isPlyPiece,
         'instant-radius': instantRadius,
@@ -47,6 +48,9 @@ import { pieceIsSelectable, selectReservePiece } from "./boardInput";
 
 const SELECTED_GAP = 3;
 const SPACING = 7;
+// How far above the one before it, in pieces, the tilted board draws a
+// buried piece it draws as 2D does: enough to keep them in order
+const MINI_DEPTH = 0.05;
 
 export default {
   name: "Piece",
@@ -130,8 +134,21 @@ export default {
     board3D() {
       return this.$store.state.ui.board3D;
     },
-    fadeBuried() {
-      return this.$store.state.ui.board3DFadeBuried;
+    // How the tilted views draw the pieces buried past the carry limit
+    buried() {
+      return this.$store.state.ui.board3DBuried;
+    },
+    // Whether the tilted board draws this piece as the 2D board does, small
+    // beside its stack
+    mini() {
+      return this.board3D && this.immovable && this.buried === "mini";
+    },
+    // How many of this piece's stack are buried, with "mini": the pieces on
+    // them start from the board, as in 2D
+    buriedBelow() {
+      return this.board3D && this.buried === "mini" && !this.immovable
+        ? Math.max(0, this.square.pieces.length - this.config.size)
+        : 0;
     },
     // Whether this piece belongs to the current ply, when those are being
     // highlighted. Each such piece wears a ring of its own, on top of it.
@@ -309,8 +326,8 @@ export default {
       if (this.square) {
         // Played piece
         y = 100 * this.row;
-        if (!this.board3D) {
-          // 2D
+        if (!this.board3D || this.mini) {
+          // 2D, or a buried piece the tilted board draws as 2D does
           y += this.stackOffset(this.piece);
         }
       } else {
@@ -391,6 +408,11 @@ export default {
           if (this.piece.isImmovable) {
             z -= this.overflow;
           }
+        } else if (this.mini) {
+          // Lying on the board, each a little over the one before
+          z = (this.piece.z - this.overflow) * MINI_DEPTH;
+        } else {
+          z -= this.buriedBelow;
         }
       } else {
         // Unplayed piece
@@ -609,7 +631,8 @@ export default {
       }
     }
 
-    .board-space:not(.board-3D) &.immovable {
+    .board-space:not(.board-3D) &.immovable,
+    .board-space.board-3D &.immovable.mini-buried {
       bottom: 0;
       left: 50%;
       width: 15%;

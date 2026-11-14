@@ -392,23 +392,49 @@ const pieceBase = (piece) => piece.z * FLAT_THICKNESS;
 export const pieceTop = (piece) =>
   pieceBase(piece) + PIECE_HEIGHT[pieceKind(piece)];
 
+// The pieces buried past the carry limit, with `buried` "mini", are drawn as
+// the 2D board draws them (Piece.vue's immovable): each a flat 15% of a square
+// wide, scaled down whole, in a pile on the board at the right of its square,
+// its middle where the 2D board's lowest one is: across, at 75% to 90% of the
+// square; up the square, 25% to 33%
+export const MINI_SCALE = 0.15 / FLAT_SIZE;
+export const MINI_OFFSET = { x: 0.75 + 0.15 / 2 - 0.5, z: 0.5 - (0.25 + 0.04) };
+// As the 2D board, at most this many more than the board's size of a stack
+// are drawn: its lowest pieces past that are hidden (Piece.vue's overflow)
+const SHOWN_PAST_SIZE = 10;
+
 // Every piece's base, in squares: { id, color, kind, square, x, y, z, yaw },
-// `square` its coord on the board or null for an unplayed piece, and
-// `faded: true` with `fade` for a piece the 2.5D board fades: one on the
-// board buried below the top `size` of its stack (Piece.vue's immovable)
+// `square` its coord on the board or null for an unplayed piece. The pieces
+// on the board buried below the top `size` of their stack (Piece.vue's
+// immovable) are drawn as `buried` says: "fade", each `faded: true`, as the
+// 2.5D board fades them; "mini", each `mini: true` with `scale` MINI_SCALE,
+// beside the rest of its stack, which stands on the board, and the lowest of
+// a tall stack left out as the 2D board leaves them out; or "full", as any
+// other piece.
 export function pieceTransforms({
   pieces,
   config,
   transform,
   showUnplayed,
-  fade = false,
+  buried = "full",
 }) {
   const size = config.size;
   const dbs = config.openingDoubleBlackStack ? 1 : 0;
+  const mini = buried === "mini";
+  // How many pieces each square holds
+  const heights = {};
+  if (mini) {
+    Object.values(pieces).forEach((piece) => {
+      if (piece.square) {
+        heights[piece.square] = (heights[piece.square] || 0) + 1;
+      }
+    });
+  }
   const list = [];
   Object.keys(pieces).forEach((id) => {
     const piece = pieces[id];
     let col, row, y;
+    let small = false;
     if (piece.square) {
       ({ x: col, y: row } = transformBoardXY(
         piece.x,
@@ -417,6 +443,23 @@ export function pieceTransforms({
         transform
       ));
       y = pieceBase(piece);
+      if (mini) {
+        const height = heights[piece.square];
+        const under = Math.max(0, height - size);
+        const hidden = Math.max(0, height - SHOWN_PAST_SIZE - size);
+        if (piece.isImmovable) {
+          if (piece.z < hidden) {
+            return;
+          }
+          small = true;
+          col += MINI_OFFSET.x;
+          // Rows count up the board, toward the far side
+          row -= MINI_OFFSET.z;
+          y = (piece.z - hidden) * FLAT_THICKNESS * MINI_SCALE;
+        } else {
+          y = (piece.z - under) * FLAT_THICKNESS;
+        }
+      }
     } else if (!showUnplayed) {
       return;
     } else {
@@ -446,7 +489,10 @@ export function pieceTransforms({
       y,
       z: (size - 1) / 2 - row,
       yaw: kind === "wall" ? WALL_YAW[piece.color] : 0,
-      ...(fade && piece.square && piece.isImmovable ? { faded: true } : {}),
+      ...(buried === "fade" && piece.square && piece.isImmovable
+        ? { faded: true }
+        : {}),
+      ...(small ? { mini: true, scale: MINI_SCALE } : {}),
     });
   });
   return list;
@@ -454,8 +500,9 @@ export function pieceTransforms({
 
 // What can be picked (pick.js), from the placements as they are going
 // (pieceTransforms' output), the squares (squares()'s) and the layout:
-// { size, squares: [{ coord, x, z }], columns: [{ coord, x, z, top }], one
-// per occupied square, `top` the highest point of its pieces; reserve:
+// { size, squares: [{ coord, x, z }], columns: [{ coord, x, z, top, half }],
+// one per occupied square, `top` the highest point of its pieces and `half`
+// half its width, and one more for a square's pile of mini pieces; reserve:
 // [{ id, x, z, top }], one per stack of unplayed pieces, `id` its top
 // piece's; panel: the layout's panel, or null }
 export function pickTargets({ placements, squares: list, layout }) {
@@ -464,19 +511,22 @@ export function pickTargets({ placements, squares: list, layout }) {
   const columns = {};
   const stacks = {};
   (placements || []).forEach((p) => {
-    const top = p.y + PIECE_HEIGHT[p.kind];
+    const top = p.y + PIECE_HEIGHT[p.kind] * (p.scale || 1);
     if (p.square) {
       const square = where[p.square];
       if (!square) {
         return;
       }
-      const column = columns[p.square];
+      // A pile of mini pieces is a column of its own, where it lies
+      const key = p.mini ? p.square + " mini" : p.square;
+      const column = columns[key];
       if (!column) {
-        columns[p.square] = {
+        columns[key] = {
           coord: p.square,
-          x: square.x,
-          z: square.z,
+          x: p.mini ? p.x : square.x,
+          z: p.mini ? p.z : square.z,
           top,
+          half: (FLAT_SIZE * (p.scale || 1)) / 2,
         };
       } else if (top > column.top) {
         column.top = top;
@@ -520,14 +570,19 @@ const FOOTPRINTS = {
 export function contactShades(all) {
   return all
     .filter((p) => !p.faded && p.y <= 0)
-    .map(({ id, kind, x, z, yaw }) => ({
-      id,
-      x,
-      y: INSET_LIFT + CONTACT_LIFT,
-      z,
-      yaw: yaw || 0,
-      ...FOOTPRINTS[kind],
-    }));
+    .map(({ id, kind, x, z, yaw, scale = 1 }) => {
+      const { width, depth, radius } = FOOTPRINTS[kind];
+      return {
+        id,
+        x,
+        y: INSET_LIFT + CONTACT_LIFT,
+        z,
+        yaw: yaw || 0,
+        width: width * scale,
+        depth: depth * scale,
+        radius: radius * scale,
+      };
+    });
 }
 
 // How far a turning board clears what it passes over, in squares

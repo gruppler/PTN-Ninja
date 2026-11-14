@@ -651,7 +651,7 @@ test("the pieces buried past the carry limit fade, and take and give no shade", 
         config: state.game.config,
         transform: [0, 0],
         showUnplayed: true,
-        fade,
+        buried: fade ? "fade" : "full",
       });
     const on = place(true);
     const off = place(false);
@@ -677,7 +677,16 @@ test("the pieces buried past the carry limit fade, and take and give no shade", 
       b5: byLevel(on, "b5").map((p) => Boolean(p.faded)),
       c5: byLevel(on, "c5").map((p) => Boolean(p.faded)),
       // Off, the placements are as they were
-      same: JSON.stringify(off) === JSON.stringify(place(undefined)),
+      same:
+        JSON.stringify(off) ===
+        JSON.stringify(
+          layout.pieceTransforms({
+            pieces,
+            config: state.game.config,
+            transform: [0, 0],
+            showUnplayed: true,
+          })
+        ),
       shades: { a5: shaded("a5"), b5: shaded("b5"), c5: shaded("c5") },
       others: layout.contactShades(off).length - shades.length,
     };
@@ -699,6 +708,154 @@ test("the pieces buried past the carry limit fade, and take and give no shade", 
   });
   // and every other shade is as without fading: a5's and b5's bottom pieces
   expect(result.others).toBe(2);
+});
+
+test("buried pieces drawn mini lie small beside their stack, as in 2D", async ({
+  page,
+}) => {
+  // 5×5: 7 on a5 (two buried), 17 on b5 (twelve buried, of which 2D hides
+  // the lowest two: it shows 10 more than the board's size), 5 on c5
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "2121212,12121212121212121,12121,x2/x5/x5/x5/x5 1 12"]'
+  );
+  const result = await page.evaluate(async () => {
+    const s = await window.app.$scene3d();
+    const { layout, dimensions } = s;
+    const { state } = window.app.$store;
+    const { pieces } = state.game.board;
+    const place = (buried) =>
+      layout.pieceTransforms({
+        pieces,
+        config: state.game.config,
+        transform: [0, 0],
+        showUnplayed: false,
+        buried,
+      });
+    const squares = layout.squares({ size: 5, transform: [0, 0] });
+    const at = (coord) => squares.find((q) => q.coord === coord);
+    // Each square's pieces, bottom up, as [dx, y, dz, scale, mini, faded]
+    // from the square's centre, or null for one left out
+    const levels = (list, coord) =>
+      Object.keys(pieces)
+        .filter((id) => pieces[id].square === coord)
+        .sort((a, b) => pieces[a].z - pieces[b].z)
+        .map((id) => {
+          const p = list.find((q) => q.id === id);
+          if (!p) return null;
+          const r = (v) => Math.round(v * 10000) / 10000;
+          return [
+            r(p.x - at(coord).x),
+            r(p.y),
+            r(p.z - at(coord).z),
+            p.scale === undefined ? 1 : p.scale,
+            Boolean(p.mini),
+            Boolean(p.faded),
+          ];
+        });
+    const all = {};
+    ["mini", "full", "fade"].forEach((buried) => {
+      const list = place(buried);
+      all[buried] = {
+        a5: levels(list, "a5"),
+        b5: levels(list, "b5"),
+        c5: levels(list, "c5"),
+        shades: layout
+          .contactShades(list)
+          .map(({ x, z, width, depth, radius }) => [
+            Math.round(
+              (x - at(list.find((p) => p.x === x && p.z === z).square).x) * 1000
+            ) / 1000,
+            width,
+            depth,
+            radius,
+          ]),
+        columns: layout
+          .pickTargets({
+            placements: list,
+            squares,
+            layout: { size: 5, panel: null },
+          })
+          .columns.map(({ coord, x, z, top, half }) => ({
+            coord,
+            dx: Math.round((x - at(coord).x) * 1000) / 1000,
+            dz: Math.round((z - at(coord).z) * 1000) / 1000,
+            top: Math.round(top * 10000) / 10000,
+            half: Math.round(half * 10000) / 10000,
+          })),
+      };
+    });
+    return {
+      all,
+      FLAT_THICKNESS: dimensions.FLAT_THICKNESS,
+      MINI: layout.MINI_SCALE,
+    };
+  });
+  const { all, FLAT_THICKNESS, MINI } = result;
+  const r = (v) => Math.round(v * 10000) / 10000;
+  // A mini piece: 15% of a square wide, centred 82.5% across the square
+  // and 29% up it (2D's lowest bar: 75% to 90% across, 25% to 33% up)
+  expect(MINI).toBeCloseTo(0.3, 10);
+  const mini = (level) => [
+    0.325,
+    r(level * FLAT_THICKNESS * MINI),
+    0.21,
+    MINI,
+    true,
+    false,
+  ];
+  const piece = (level) => [0, r(level * FLAT_THICKNESS), 0, 1, false, false];
+  // a5: the two buried mini beside it, the five above them from the board
+  expect(all.mini.a5).toEqual([
+    mini(0),
+    mini(1),
+    ...[0, 1, 2, 3, 4].map(piece),
+  ]);
+  // b5: the lowest two left out, the next ten mini, the five from the board
+  expect(all.mini.b5).toEqual([
+    null,
+    null,
+    ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(mini),
+    ...[0, 1, 2, 3, 4].map(piece),
+  ]);
+  // c5, at the carry limit, as it ever was
+  expect(all.mini.c5).toEqual([0, 1, 2, 3, 4].map(piece));
+  // Full size: one pile, every piece where its level puts it
+  expect(all.full.a5).toEqual([0, 1, 2, 3, 4, 5, 6].map(piece));
+  expect(all.full.b5).toEqual([...Array(17).keys()].map(piece));
+  // Faded: the same pile, the buried faded
+  expect(all.fade.a5).toEqual(
+    [0, 1, 2, 3, 4, 5, 6].map((level) => {
+      const p = piece(level);
+      p[5] = level < 2;
+      return p;
+    })
+  );
+  // Each pile's bottom piece has a shade its own size: the minis' small
+  expect(all.mini.shades.sort()).toEqual(
+    [
+      [0, 0.5, 0.5, 0.05],
+      [0, 0.5, 0.5, 0.05],
+      [0, 0.5, 0.5, 0.05],
+      [0.325, 0.15, 0.15, 0.015],
+      [0.325, 0.15, 0.15, 0.015],
+    ].sort()
+  );
+  // A pile of minis can be picked, for its square, where it lies
+  const columns = (coord) => all.mini.columns.filter((c) => c.coord === coord);
+  expect(columns("a5")).toEqual([
+    {
+      coord: "a5",
+      dx: 0.325,
+      dz: 0.21,
+      top: r(2 * FLAT_THICKNESS * MINI),
+      half: 0.075,
+    },
+    { coord: "a5", dx: 0, dz: 0, top: r(5 * FLAT_THICKNESS), half: 0.25 },
+  ]);
+  expect(columns("c5")).toEqual([
+    { coord: "c5", dx: 0, dz: 0, top: r(5 * FLAT_THICKNESS), half: 0.25 },
+  ]);
 });
 
 test("coordinates follow the board transform", async ({ page }) => {

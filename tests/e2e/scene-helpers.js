@@ -108,7 +108,7 @@ async function resetView3D(page) {
       "orthographic",
       "perspective",
       "animateBoard",
-      "board3DFadeBuried",
+      "board3DBuried",
       "board3DFadeBuriedOpacity",
       "board3DPieceBorders",
     ]) {

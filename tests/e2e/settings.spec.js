@@ -64,14 +64,17 @@ test.describe("settings registry", () => {
           in2D: byId("ui:board3DPieceBorders").disabledWhen(view(false, false)),
           in3D: byId("ui:board3DPieceBorders").disabledWhen(view(true, false)),
         },
-        fade: byId("ui:board3DFadeBuried") && {
-          label: byId("ui:board3DFadeBuried").label,
-          default: window.app.$store.state.ui.defaults.board3DFadeBuried,
-          in2D: byId("ui:board3DFadeBuried").disabledWhen(view(false, false)),
-          in25D: byId("ui:board3DFadeBuried").disabledWhen(view(true, true)),
-          in3D: byId("ui:board3DFadeBuried").disabledWhen(view(true, false)),
-          sync: byId("ui:board3DFadeBuried").sync,
-          hint: byId("ui:board3DFadeBuried").disabledHint,
+        buried: byId("ui:board3DBuried") && {
+          label: byId("ui:board3DBuried").label,
+          control: byId("ui:board3DBuried").control,
+          options: byId("ui:board3DBuried").options,
+          default: window.app.$store.state.ui.defaults.board3DBuried,
+          in2D: byId("ui:board3DBuried").disabledWhen(view(false, false)),
+          in25D: byId("ui:board3DBuried").disabledWhen(view(true, true)),
+          in3D: byId("ui:board3DBuried").disabledWhen(view(true, false)),
+          sync: byId("ui:board3DBuried").sync,
+          hint: byId("ui:board3DBuried").disabledHint,
+          stored: "board3DFadeBuried" in window.app.$store.state.ui.defaults,
         },
         opacity: byId("ui:board3DFadeBuriedOpacity") && {
           label: byId("ui:board3DFadeBuriedOpacity").label,
@@ -80,21 +83,29 @@ test.describe("settings registry", () => {
             (key) => byId("ui:board3DFadeBuriedOpacity")[key]
           ),
           default: window.app.$store.state.ui.defaults.board3DFadeBuriedOpacity,
-          in2D: byId("ui:board3DFadeBuriedOpacity").disabledWhen(
-            view(false, false)
+          // In each view, with each choice of Buried Pieces
+          disabled: [
+            view(false, false),
+            view(true, true),
+            view(true, false),
+          ].map((state) =>
+            ["fade", "mini", "full"].map((board3DBuried) =>
+              byId("ui:board3DFadeBuriedOpacity").disabledWhen({
+                ui: { ...state.ui, board3DBuried },
+              })
+            )
           ),
-          in25D: byId("ui:board3DFadeBuriedOpacity").disabledWhen(
-            view(true, true)
-          ),
-          in3D: byId("ui:board3DFadeBuriedOpacity").disabledWhen(
-            view(true, false)
+          hints: [view(false, false), view(true, false)].map((state) =>
+            disabledHintOf(
+              { ui: { ...state.ui, board3DBuried: "mini" } },
+              byId("ui:board3DFadeBuriedOpacity")
+            )
           ),
           sync: byId("ui:board3DFadeBuriedOpacity").sync,
-          hint: byId("ui:board3DFadeBuriedOpacity").disabledHint,
           hotkey: byId("ui:board3DFadeBuriedOpacity").hotkey,
         },
         // No row takes Board View's state: only the opacity of the faded
-        // pieces is another's child, Fade Buried Pieces'
+        // pieces is another's child, Buried Pieces'
         children: SETTINGS.filter(
           (e) => e.section === "scene3d" && e.dependsOn
         ).map(({ id }) => id),
@@ -125,7 +136,7 @@ test.describe("settings registry", () => {
       "ui:orthographic",
       "ui:perspective",
       "ui:board3DPieceBorders",
-      "ui:board3DFadeBuried",
+      "ui:board3DBuried",
       "ui:board3DFadeBuriedOpacity",
     ]);
     expect(result.inView).toEqual([
@@ -155,27 +166,37 @@ test.describe("settings registry", () => {
       in3D: false,
     });
     expect(result.borders).toEqual({ default: true, in2D: true, in3D: false });
-    // On by default, for 2.5D and 3D alike
-    expect(result.fade).toEqual({
-      label: "Fade Buried Pieces",
-      default: true,
+    // Faded by default, for 2.5D and 3D alike; the old toggle is gone
+    expect(result.buried).toEqual({
+      label: "Buried Pieces",
+      control: "select",
+      options: [
+        { label: "Fade", value: "fade" },
+        { label: "Mini", value: "mini" },
+        { label: "Full Size", value: "full" },
+      ],
+      default: "fade",
       in2D: true,
       in25D: false,
       in3D: false,
       sync: "board3D",
       hint: "settings.requiresTiltedView",
+      stored: false,
     });
-    // How much of a faded piece shows: the 2.5D board's 0.35 by default
+    // How much of a faded piece shows: the 2.5D board's 0.35 by default,
+    // only for faded pieces, in 2.5D and 3D
     expect(result.opacity).toEqual({
       label: "Buried Piece Opacity",
       control: "slider",
       range: [0.05, 0.95, 0.05],
       default: 0.35,
-      in2D: true,
-      in25D: false,
-      in3D: false,
+      disabled: [
+        [true, true, true],
+        [false, true, true],
+        [false, true, true],
+      ],
+      hints: ["settings.requiresTiltedView", null],
       sync: "board3D",
-      hint: "settings.requiresTiltedView",
       hotkey: undefined,
     });
     // The pieces are always in front of the interface
@@ -435,13 +456,13 @@ test.describe("settings dialog", () => {
     await expect.poll(overlays).toEqual([true, true, true]);
   });
 
-  test("buried piece opacity sits under Fade Buried Pieces", async ({
+  test("buried piece opacity sits under Buried Pieces, for Fade only", async ({
     page,
   }) => {
     await setUI(page, {
       board3D: true,
       board25D: true,
-      board3DFadeBuried: true,
+      board3DBuried: "fade",
       board3DFadeBuriedOpacity: 0.35,
     });
     await openSettings(page, "/settings/board/scene3d");
@@ -451,7 +472,7 @@ test.describe("settings dialog", () => {
     await expect(slider).not.toHaveAttribute("aria-disabled", "true");
     // Under its parent, indented
     const [parentBox, box] = await Promise.all([
-      row(page, "ui:board3DFadeBuried").boundingBox(),
+      row(page, "ui:board3DBuried").boundingBox(),
       opacity.boundingBox(),
     ]);
     expect(box.y).toBeGreaterThan(parentBox.y);
@@ -460,7 +481,7 @@ test.describe("settings dialog", () => {
         parseFloat(getComputedStyle(el).paddingLeft)
       );
     expect(await indent("ui:board3DFadeBuriedOpacity")).toBeGreaterThan(
-      await indent("ui:board3DFadeBuried")
+      await indent("ui:board3DBuried")
     );
     // The slider writes through the store: near its right end, near the most
     const track = await slider.boundingBox();
@@ -472,11 +493,22 @@ test.describe("settings dialog", () => {
       .toBeGreaterThan(0.8);
     const chosen = await getUI(page, "board3DFadeBuriedOpacity");
 
-    // Disabled with the fading off
-    await row(page, "ui:board3DFadeBuried").click();
-    await expect.poll(() => getUI(page, "board3DFadeBuried")).toBe(false);
+    // Buried Pieces offers its three choices; the slider is for Fade alone
+    const choose = async (label) => {
+      await row(page, "ui:board3DBuried").locator(".q-select").click();
+      const items = page.locator(".q-menu .q-item");
+      await expect(items).toHaveText(["Fade", "Mini", "Full Size"]);
+      await items.filter({ hasText: new RegExp(`^${label}$`) }).click();
+      await expect(page.locator(".q-menu")).toHaveCount(0);
+    };
+    await choose("Mini");
+    await expect.poll(() => getUI(page, "board3DBuried")).toBe("mini");
     await expect(slider).toHaveAttribute("aria-disabled", "true");
-    await row(page, "ui:board3DFadeBuried").click();
+    await choose("Full Size");
+    await expect.poll(() => getUI(page, "board3DBuried")).toBe("full");
+    await expect(slider).toHaveAttribute("aria-disabled", "true");
+    await choose("Fade");
+    await expect.poll(() => getUI(page, "board3DBuried")).toBe("fade");
     await expect(slider).not.toHaveAttribute("aria-disabled", "true");
 
     // Disabled in 2D, saying why

@@ -587,6 +587,220 @@ test("hover follows a turn of the board under a still mouse", async ({
   await expect.poll(async () => (await store(page)).hovered).toBe(under.square);
 });
 
+// Buried pieces drawn mini, as the 2D board draws them: a stack of 8 on c1,
+// its bottom two buried, white's on top, white to move
+const MINI_STACK = '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,21212121,x3 1 10"]';
+// The mini pieces as the scene draws them now, bottom up
+const minis = (page) =>
+  page.evaluate(() =>
+    window.__vm.BoardScene.scene
+      .snapshot()
+      .pieces.filter((p) => p.mini)
+      .sort((a, b) => a.y - b.y)
+  );
+
+test.describe("mini buried pieces", () => {
+  test("a tap on the mini pile selects its square", async ({ page }) => {
+    await loadPTN(page, MINI_STACK);
+    await setUI(page, "board3DBuried", "mini");
+    await enter3D(page);
+    const pile = await minis(page);
+    expect(pile).toHaveLength(2);
+    const { dimensions } = { dimensions: { FLAT_THICKNESS: 0.1875 } };
+    const top = pile[1];
+    const at = await drawnAt(page, [
+      top.x,
+      top.y + dimensions.FLAT_THICKNESS * top.scale,
+      top.z,
+    ]);
+    // Picked as its square, though the square's middle is elsewhere
+    expect(
+      await page.evaluate(({ x, y }) => window.__vm.BoardScene.pickAt(x, y), at)
+    ).toEqual({ square: "c1" });
+    await page.mouse.click(at.x, at.y);
+    await expect
+      .poll(async () => (await store(page)).selected, { timeout: 30000 })
+      .toBe(6);
+  });
+
+  test("from straight above, the mini pile is where 2D draws its lowest piece", async ({
+    page,
+  }) => {
+    // c1: black's buried on top of the mini pile, white's on top of the
+    // stack, so that the pile stands out from the stack and the square
+    await loadPTN(
+      page,
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,12121211,x3 1 10"]'
+    );
+    await setUI(page, "board3DBuried", "mini");
+    // In 2D: the lowest buried piece's left and right, in squares from c1's
+    // left edge, once it has come to rest
+    await choose(page, "2d");
+    const bar = () =>
+      page.evaluate(() => {
+        const square = document
+          .querySelector('.board-container .square[data-coord="c1"]')
+          .getBoundingClientRect();
+        const bars = [...document.querySelectorAll(".stone.immovable")].map(
+          (el) => el.getBoundingClientRect()
+        );
+        if (bars.length !== 2) return null;
+        const lowest = bars.sort((a, b) => b.bottom - a.bottom)[0];
+        return {
+          left: (lowest.left - square.left) / square.width,
+          right: (lowest.right - square.left) / square.width,
+          px: square.width,
+        };
+      });
+    let last = null;
+    await expect
+      .poll(
+        async () => {
+          const now = await bar();
+          const same = JSON.stringify(now) === JSON.stringify(last);
+          last = now;
+          return Boolean(now) && same;
+        },
+        { timeout: 30000 }
+      )
+      .toBe(true);
+    const flat = last;
+    // In 3D, straight above, orthographic, so that nothing leans: the dark
+    // run across the square's right half through the pile's middle
+    await setUI(page, "orthographic", true);
+    try {
+      await enter3D(page, [0, 0]);
+      const shown = await page.evaluate(async () => {
+        const { camera, dimensions } = await window.app.$scene3d();
+        const { scene, camera: cam } = window.__vm.BoardScene;
+        const shot = scene.snapshot();
+        const square = shot.squares.find((q) => q.coord === "c1");
+        const pile = shot.pieces
+          .filter((p) => p.mini)
+          .sort((a, b) => b.y - a.y)[0];
+        const top = pile.y + dimensions.FLAT_THICKNESS * pile.scale;
+        const [x0, y] = camera.project(cam, [square.x - 0.5, top, pile.z]);
+        const [x1] = camera.project(cam, [square.x + 0.5, top, pile.z]);
+        const unit = x1 - x0;
+        const from = Math.round(x0 + unit * 0.6);
+        const to = Math.round(x0 + unit * 0.98);
+        const dark = scene
+          .readPixels(from, Math.round(y), to - from, 1)
+          .map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b < 120);
+        // The last dark run: the pile, the rightmost thing there
+        const right = dark.lastIndexOf(true);
+        let left = right;
+        while (left > 0 && dark[left - 1]) left--;
+        return {
+          left: (from + left - x0) / unit,
+          right: (from + right + 1 - x0) / unit,
+          px: unit,
+        };
+      });
+      // Within two pixels of the 2D board's, at either's size
+      const slack = 2 / Math.min(flat.px, shown.px);
+      expect(
+        Math.abs(shown.left - flat.left),
+        JSON.stringify({ flat, shown })
+      ).toBeLessThan(slack);
+      expect(
+        Math.abs(shown.right - flat.right),
+        JSON.stringify({ flat, shown })
+      ).toBeLessThan(slack);
+    } finally {
+      await setUI(page, "orthographic", false);
+    }
+  });
+
+  test("a buried or freed piece moves and resizes as 2D's, or jumps", async ({
+    page,
+  }) => {
+    // c1 holds six, white's b1 flat joins them: the bottom one is buried
+    await loadPTN(
+      page,
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,1,212121,x3 1 10"]'
+    );
+    await setUI(page, "board3DBuried", "mini");
+    await enter3D(page);
+    expect(await minis(page)).toHaveLength(0);
+    // Slowed, so that a frame in the middle can be seen
+    await page.evaluate(() => {
+      window.__vm.BoardScene.scene.setTimeScale(0.05);
+      return window.app.$store.dispatch("game/APPEND_PLY", "b1>");
+    });
+    await expect
+      .poll(
+        async () => {
+          const bottom = await page.evaluate(() =>
+            window.__vm.BoardScene.scene
+              .snapshot()
+              .pieces.filter((p) => p.square === "c1")
+              .sort((a, b) => a.x - b.x)
+              .pop()
+          );
+          return bottom.scale > 0.35 && bottom.scale < 0.95;
+        },
+        { timeout: 30000 }
+      )
+      .toBe(true);
+    expect(
+      await page.evaluate(() => window.__vm.BoardScene.scene.stats().moving)
+    ).toBeGreaterThan(0);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await atRest(page);
+    let pile = await minis(page);
+    expect(pile).toHaveLength(1);
+    expect(pile[0].scale).toBeCloseTo(0.3, 10);
+    // Back, with board animation off: freed at once
+    await setUI(page, "animateBoard", false);
+    try {
+      await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+      await expect.poll(() => minis(page), { timeout: 30000 }).toEqual([]);
+      const stats = await page.evaluate(() =>
+        window.__vm.BoardScene.scene.stats()
+      );
+      expect(stats.animating).toBe(false);
+      expect(stats.moving).toBe(0);
+    } finally {
+      await setUI(page, "animateBoard", true);
+    }
+  });
+
+  test("a turn of the board leaves the pile at its square's right", async ({
+    page,
+  }) => {
+    await loadPTN(page, MINI_STACK);
+    await setUI(page, "board3DBuried", "mini");
+    await enter3D(page);
+    try {
+      for (const transform of [
+        [1, 0],
+        [2, 0],
+        [2, 1],
+      ]) {
+        await setUI(page, "boardTransform", transform);
+        await atRest(page);
+        const offsets = await page.evaluate(() => {
+          const shot = window.__vm.BoardScene.scene.snapshot();
+          const square = shot.squares.find((q) => q.coord === "c1");
+          return shot.pieces
+            .filter((p) => p.mini)
+            .map((p) => [
+              Math.round((p.x - square.x) * 1000) / 1000,
+              Math.round((p.z - square.z) * 1000) / 1000,
+            ]);
+        });
+        expect(offsets, String(transform)).toEqual([
+          [0.325, 0.21],
+          [0.325, 0.21],
+        ]);
+      }
+    } finally {
+      await setUI(page, "boardTransform", [0, 0]);
+    }
+  });
+});
+
 test("a touch forgets where the mouse was", async ({ browser, baseURL }) => {
   // A touchscreen with a mouse, from the start, as the pinch's
   const context = await browser.newContext({

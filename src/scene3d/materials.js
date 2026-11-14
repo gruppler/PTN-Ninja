@@ -116,7 +116,9 @@ const RIM_FRAGMENT = /* glsl */ `
 `;
 
 // The stack contact. The instance color holds what lies on the piece: its
-// kind (0 for nothing, else STACK_KINDS) and its yaw in the room. The color
+// kind (0 for nothing, else STACK_KINDS), its yaw in the room and its scale
+// (0 for 1: a mini piece's, layout.MINI_SCALE, which scales its footprint
+// and the contact's reach alike). The color
 // is darkened by uStackStrength at that piece's footprint, where it rests,
 // fading to nothing uStackReach away from it, over the last uStackFeather of
 // that, measured in the room: across
@@ -134,9 +136,10 @@ const STACK_FRAGMENT = /* glsl */ `
   #ifdef USE_COLOR
     float stackKind = floor(vColor.r + 0.5);
     if (stackKind > 0.5) {
-      vec3 stackShape = stackKind < 1.5
+      float stackScale = vColor.b > 0.0 ? vColor.b : 1.0;
+      vec3 stackShape = stackScale * (stackKind < 1.5
         ? ${STACK_SHAPES.flat}
-        : stackKind < 2.5 ? ${STACK_SHAPES.wall} : ${STACK_SHAPES.cap};
+        : stackKind < 2.5 ? ${STACK_SHAPES.wall} : ${STACK_SHAPES.cap});
       // Into the frame of the piece above, turned by its yaw
       float stackCos = cos(vColor.g);
       float stackSin = sin(vColor.g);
@@ -151,9 +154,13 @@ const STACK_FRAGMENT = /* glsl */ `
       );
       float stackGap = max(-vStackRel.y, 0.0);
       float stackDistance = length(vec2(stackOut, stackGap));
-      float stackRamp = max(uStackFeather, fwidth(stackDistance) + 1e-5);
+      float stackReach = uStackReach * stackScale;
+      float stackRamp = max(
+        uStackFeather * stackScale,
+        fwidth(stackDistance) + 1e-5
+      );
       diffuseColor.rgb *= 1.0 - uStackStrength * (1.0
-        - smoothstep(uStackReach - stackRamp, uStackReach, stackDistance));
+        - smoothstep(stackReach - stackRamp, stackReach, stackDistance));
     }
   #endif
 `;

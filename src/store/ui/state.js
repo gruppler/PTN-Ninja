@@ -16,8 +16,11 @@ const defaultState = {
   axisLabels: true,
   axisLabelsSmall: true,
   board3D: false,
-  board3DFadeBuried: true,
-  // How much of a faded buried piece shows, in 2.5D and 3D
+  // How the 2.5D and 3D views draw the pieces buried past the carry limit:
+  // "fade", see-through, "mini", small beside their stack as the 2D board
+  // draws them, or "full", as any other piece
+  board3DBuried: "fade",
+  // How much of a faded buried piece shows
   board3DFadeBuriedOpacity: 0.35,
   board3DPieceBorders: true,
   // How the 3D view turns: "tilt", as 2.5D near straight above and a

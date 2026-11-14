@@ -611,7 +611,7 @@ test("buried pieces fade, in front as on the canvas", async ({ page }) => {
           config: state.game.config,
           transform: [0, 0],
           showUnplayed: true,
-          fade,
+          buried: fade ? "fade" : "full",
         });
       const front = document.createElement("canvas");
       front.style.cssText =
@@ -700,7 +700,7 @@ test("a faded piece shows as much as Buried Piece Opacity says", async ({
           config: state.game.config,
           transform: [0, 0],
           showUnplayed: true,
-          fade,
+          buried: fade ? "fade" : "full",
         });
     });
     // The pieces faded or not
@@ -3131,12 +3131,12 @@ test.describe("with WebGL", () => {
       // On by default: the bottom two of c1 faded
       await sceneAtRest(page);
       expect(
-        await page.evaluate(() => window.app.$store.state.ui.board3DFadeBuried)
-      ).toBe(true);
+        await page.evaluate(() => window.app.$store.state.ui.board3DBuried)
+      ).toBe("fade");
       expect((await faded()).ids).toEqual(await immovable());
       expect((await faded()).drawn).toBe(2);
       // Turned off: every piece solid
-      await setUI(page, "board3DFadeBuried", false);
+      await setUI(page, "board3DBuried", "full");
       await expect
         .poll(async () => (await faded()).drawn, { timeout: 30000 })
         .toBe(0);
@@ -3145,7 +3145,7 @@ test.describe("with WebGL", () => {
       expect(solid.ids).toEqual([]);
       // Turned on: one frame, the bottom two of c1 faded
       let before = await stats();
-      await setUI(page, "board3DFadeBuried", true);
+      await setUI(page, "board3DBuried", "fade");
       await expect
         .poll(async () => (await faded()).drawn, { timeout: 30000 })
         .toBe(2);
@@ -3211,7 +3211,7 @@ test.describe("with WebGL", () => {
       // Turned off: one frame, every piece solid
       await sceneAtRest(page);
       before = await stats();
-      await setUI(page, "board3DFadeBuried", false);
+      await setUI(page, "board3DBuried", "full");
       await expect
         .poll(async () => (await faded()).drawn, { timeout: 30000 })
         .toBe(0);
@@ -3221,7 +3221,7 @@ test.describe("with WebGL", () => {
       expect((await faded()).ids).toEqual([]);
     } finally {
       await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
-      await setUI(page, "board3DFadeBuried", true);
+      await setUI(page, "board3DBuried", "fade");
       await setUI(page, "boardTransform", [0, 0]);
     }
   });

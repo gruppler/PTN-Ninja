@@ -172,7 +172,7 @@ test("a stack is picked where it is drawn", async ({ page }) => {
   results.forEach((result, i) => {
     const name = label(CAMERAS[i]);
     expect(result.columns, name).toEqual([
-      { coord: "b2", x: -1.5, z: 1.5, top: 1.875 },
+      { coord: "b2", x: -1.5, z: 1.5, top: 1.875, half: 0.25 },
     ]);
     expect(result.top, name).toEqual({ square: "b2" });
     // Without the column, what lies under its top is another square, or

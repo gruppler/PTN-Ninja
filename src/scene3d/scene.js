@@ -103,6 +103,7 @@ import {
   surfaceMaterial,
 } from "./materials";
 import {
+  RESTACK_DURATION,
   TURN_DURATION,
   bodyAt,
   ease,
@@ -110,6 +111,7 @@ import {
   planFlip,
   planTurn,
   planTurnOn,
+  restackAt,
   turnAt,
 } from "./motion";
 
@@ -937,11 +939,13 @@ export function createScene(
         for (let i = 0; i < count; i++) {
           const piece = list[i];
           const upper = above.get(piece.id);
+          // A mini piece's on a mini piece is as much smaller (0 for 1)
+          const scale = upper && upper.scale !== undefined ? upper.scale : 1;
           mesh.instanceColor.setXYZ(
             i,
             upper ? STACK_KINDS[upper.kind] : 0,
             upper ? upper.yaw || 0 : 0,
-            0
+            scale === 1 ? 0 : scale
           );
         }
         mesh.instanceColor.needsUpdate = true;
@@ -1007,6 +1011,38 @@ export function createScene(
       turn,
       step(now) {
         const t = (now - start) / plan.duration;
+        place(t);
+        if (t >= 1) {
+          moving = 0;
+          return true;
+        }
+        return false;
+      },
+      finish() {
+        place(1);
+        moving = 0;
+      },
+    });
+  };
+
+  // Moves `movers` ([{ from, to }]), pieces that stay in their square, to
+  // their new places in it, from now: the pieces of a stack whose buried
+  // pieces are drawn small beside it, as some are buried or freed. One that
+  // takes over from another starts from where that one has them.
+  const startRestack = (movers) => {
+    animations = animations.filter((animation) => !animation.restack);
+    const start = clock();
+    moving = movers.length;
+    const place = (t) => {
+      movers.forEach(({ from, to }) =>
+        shown.set(to.id, restackAt(from, to, t))
+      );
+      piecesMoved = true;
+    };
+    animations.push({
+      restack: true,
+      step(now) {
+        const t = (now - start) / RESTACK_DURATION;
         place(t);
         if (t >= 1) {
           moving = 0;
@@ -1515,6 +1551,14 @@ export function createScene(
           ? startTurn(turn)
           : null;
       const before = shown;
+      // Pieces finding their place in a stack go on from where they are, or
+      // are where they now belong
+      if (animations.some((animation) => animation.restack)) {
+        animations = animations.filter((animation) => !animation.restack);
+        if (!animations.length) {
+          moving = 0;
+        }
+      }
       placed = next;
       shown = new Map(placed.map((piece) => [piece.id, piece]));
       if (turned) {
@@ -1553,6 +1597,29 @@ export function createScene(
         });
         if (movers.length) {
           startFlip(turn, movers, still);
+        }
+      } else if (!turn && animate && !paused && !lost) {
+        // A piece that stays in its square and has a new place there moves
+        // to it: one buried or freed, and the pieces of its stack. Pieces
+        // carried to another square are where they go at once.
+        const movers = [];
+        placed.forEach((to) => {
+          const from = before.get(to.id);
+          if (
+            from &&
+            to.square &&
+            from.square === to.square &&
+            (from.x !== to.x ||
+              from.y !== to.y ||
+              from.z !== to.z ||
+              (from.scale || 1) !== (to.scale || 1))
+          ) {
+            movers.push({ from, to });
+            shown.set(to.id, from);
+          }
+        });
+        if (movers.length) {
+          startRestack(movers);
         }
       }
       piecesMoved = true;

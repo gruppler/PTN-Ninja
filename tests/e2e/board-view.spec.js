@@ -162,8 +162,8 @@ test.describe("board view", () => {
       );
     try {
       expect(
-        await page.evaluate(() => window.app.$store.state.ui.board3DFadeBuried)
-      ).toBe(true);
+        await page.evaluate(() => window.app.$store.state.ui.board3DBuried)
+      ).toBe("fade");
       // 2.5D, on by default: faded
       await choose(page, "2.5d");
       await expect.poll(buried, { timeout: 30000 }).toEqual([0.35, 0.35]);
@@ -173,16 +173,75 @@ test.describe("board view", () => {
       await setUI(page, "board3DFadeBuriedOpacity", 0.15);
       await expect.poll(buried, { timeout: 30000 }).toEqual([0.15, 0.15]);
       // Turned off: solid
-      await setUI(page, "board3DFadeBuried", false);
+      await setUI(page, "board3DBuried", "full");
       await expect.poll(buried, { timeout: 30000 }).toEqual([1, 1]);
       // 2D, on or off: never faded
       await choose(page, "2d");
       await expect.poll(buried, { timeout: 30000 }).toEqual([1, 1]);
-      await setUI(page, "board3DFadeBuried", true);
+      await setUI(page, "board3DBuried", "fade");
       await expect.poll(buried, { timeout: 30000 }).toEqual([1, 1]);
     } finally {
-      await setUI(page, "board3DFadeBuried", true);
+      await setUI(page, "board3DBuried", "fade");
       await setUI(page, "board3DFadeBuriedOpacity", 0.35);
+    }
+  });
+  test("buried pieces drawn mini in 2.5D are 2D's, and the rest start from the board", async ({
+    page,
+  }) => {
+    // A stack of 8 on c1, its bottom two past the carry limit
+    await loadPTN(
+      page,
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,22121212,x3 1 10"]'
+    );
+    // Each of c1's stones, bottom up: its size (a bar 15% of the square
+    // wide, or a stone 50%, against its piece's box, the square's size), its
+    // height (the piece's --z, in em) and its opacity
+    const stones = () =>
+      page.evaluate(() => {
+        const { pieces } = window.app.$store.state.game.board;
+        return [...document.querySelectorAll(".board-space .piece")]
+          .map((el) => el.__vue__)
+          .filter((vm) => vm && pieces[vm.id] && pieces[vm.id].square === "c1")
+          .sort((a, b) => pieces[a.id].z - pieces[b.id].z)
+          .map((vm) => {
+            const stone = vm.$refs.stone;
+            return {
+              width:
+                stone.getBoundingClientRect().width /
+                  vm.$el.getBoundingClientRect().width <
+                0.3
+                  ? "bar"
+                  : "stone",
+              z: parseFloat(getComputedStyle(vm.$el).getPropertyValue("--z")),
+              opacity: Number(getComputedStyle(stone).opacity),
+            };
+          });
+      });
+    try {
+      await setUI(page, "board3DBuried", "mini");
+      await choose(page, "2.5d");
+      await expect
+        .poll(async () => (await stones()).map((s) => s.width), {
+          timeout: 30000,
+        })
+        .toEqual(["bar", "bar", ...Array(6).fill("stone")]);
+      const shown = await stones();
+      // The bars lie on the board, solid; the rest stand on it, a fifth of
+      // an em a piece
+      expect(shown.slice(0, 2).every((s) => s.z < 0.05)).toBe(true);
+      expect(shown.slice(2).map((s) => s.z)).toEqual([
+        0.0001, 0.2, 0.4, 0.6, 0.8, 1,
+      ]);
+      expect(shown.every((s) => s.opacity === 1)).toBe(true);
+      // As 2D draws them: the same size there
+      await choose(page, "2d");
+      await expect
+        .poll(async () => (await stones()).map((s) => s.width), {
+          timeout: 30000,
+        })
+        .toEqual(["bar", "bar", ...Array(6).fill("stone")]);
+    } finally {
+      await setUI(page, "board3DBuried", "fade");
     }
   });
 });
