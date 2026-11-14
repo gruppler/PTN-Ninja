@@ -658,8 +658,10 @@ test("pieces darken the board where they touch it", async ({ page }) => {
     scene.render();
   });
   const [nearWithout, farWithout] = (await read()).map(luminance);
-  // The lamps' shadow alone darkens it by about 12
-  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(15);
+  // Tracks the tuned defaults (contact strength 0.5, softness 6.5): the
+  // lamps' shadow alone darkens it by about 8 and the contact shade by about
+  // 5 more, 13 in all, so a bound of 12 still needs the contact shade
+  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(12);
   expect(Math.abs(farWithout - farWith)).toBeLessThanOrEqual(4);
   expect(given.bottom).toBeLessThan(given.given);
   expect(given.contacts).toBe(given.bottom);
@@ -954,11 +956,25 @@ test("a stack's faces are lit from the lamp that casts its shadow", async ({
   });
   // The shadow falls away from the lamps
   expect(result.across - result.shadow).toBeGreaterThan(10);
-  // The face turned furthest from it is the brightest, the face turned to
-  // it the darkest
-  const lums = result.faces.map((face) => face.lum);
-  expect(lums[0], JSON.stringify(result.faces)).toBe(Math.max(...lums));
-  expect(lums[3], JSON.stringify(result.faces)).toBe(Math.min(...lums));
+  // Every face turned from the shadow (toward the lamps) is brighter than
+  // every face turned to it. Faces turned to it equally (the stack is on a
+  // diagonal, so they come in pairs) are not ordered: each pair within a
+  // level and a half
+  const message = JSON.stringify(result.faces);
+  const lit = result.faces.filter((face) => face.toShadow < 0);
+  const dark = result.faces.filter((face) => face.toShadow > 0);
+  expect(lit.length, message).toBeGreaterThan(0);
+  expect(dark.length, message).toBeGreaterThan(0);
+  expect(Math.min(...lit.map((face) => face.lum)), message).toBeGreaterThan(
+    Math.max(...dark.map((face) => face.lum))
+  );
+  result.faces.forEach((a) =>
+    result.faces.forEach((b) => {
+      if (Math.abs(a.toShadow - b.toShadow) < 1e-6) {
+        expect(Math.abs(a.lum - b.lum), message).toBeLessThanOrEqual(1.5);
+      }
+    })
+  );
   await dropScene(page);
 });
 
@@ -1048,28 +1064,40 @@ test("a soft cast shadow fades out with no edge", async ({ page }) => {
     });
     // Out from the wall every 45°, from just past it to clear of its shadow
     const ts = [...Array(52).keys()].map((i) => 0.27 + i * 0.0025);
+    const lines = [];
     for (let k = 0; k < 8; k++) {
       const a = (k * Math.PI) / 4;
-      const line = await lineFromAbove(
-        page,
-        [-0.5, 0, 0.5],
-        [Math.cos(a), 0, Math.sin(a)],
-        ts
+      lines.push(
+        await lineFromAbove(
+          page,
+          [-0.5, 0, 0.5],
+          [Math.cos(a), 0, Math.sin(a)],
+          ts
+        )
       );
-      // Lighter and lighter (a level or so for rounding) in steps of two
-      // levels at most. A bias too small for the VSM map's half floats drew
-      // a dip and a step of 4 here.
+    }
+    // The shadow's depth: the clear board less its darkest. A step may be
+    // as large a share of it as 2.5 levels were of the 22 it was under the
+    // first tuned defaults (31 under today's, so 3.5)
+    const all = lines.flat();
+    const depth = Math.max(...all) - Math.min(...all);
+    const step = (2.5 * depth) / 22;
+    lines.forEach((line, k) => {
+      // Lighter and lighter (a level or so for rounding) in small steps. A
+      // bias too small for the VSM map's half floats drew a dip and a step
+      // of 4 here, under lighter lamps.
       line.forEach((v, i) => {
         if (i) {
           expect(v, `${k * 45}° at ${i}`).toBeGreaterThanOrEqual(
             line[i - 1] - 1.5
           );
-          expect(v - line[i - 1], `${k * 45}° at ${i}`).toBeLessThanOrEqual(
-            2.5
-          );
+          expect(
+            v - line[i - 1],
+            `${k * 45}° at ${i} (depth ${depth})`
+          ).toBeLessThanOrEqual(step);
         }
       });
-    }
+    });
   } finally {
     await dropScene(page);
   }
