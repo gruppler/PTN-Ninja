@@ -1932,8 +1932,8 @@ $radius: 0.35em;
   }
   // Just over the container's own plane, as the squares are over the board,
   // so that a pointer over the board finds the board: in one plane the two
-  // tie, and with the view about the squares' centre the browser's hit test
-  // gave much of the board to the container
+  // tie, and with a px transform-origin the browser's hit test gave much of
+  // the board to the container
   .board {
     transform: translateZ(0.001px);
   }

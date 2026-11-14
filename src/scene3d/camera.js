@@ -155,18 +155,21 @@ export function cssMatrix({ rotation, turntable, scale = 1, x = 0, y = 0 }) {
   return m.toArray();
 }
 
-// The point the view turns, tilts and scales about: the centre of the
-// squares, the playable area, not the container's (whose header and side
-// panel would swing it round as it turned). The container's CSS
-// transform-origin, `layout.board` px from its centre, where cameraFor puts
-// it too: in px from its corner as `metrics` measured it, never a
-// percentage, so that the pivot moves only when it is set, with the
-// transform and the camera, not when the container's size changes before
-// them.
-export function transformOrigin(metrics, layout) {
-  return `${metrics.width / 2 + layout.board.x}px ${
-    metrics.height / 2 + layout.board.y
-  }px`;
+// The point the view turns, tilts and scales about: the centre of the whole
+// board, the container with everything on it (squares, side panel, header),
+// so that the whole board turns about its own middle and no part of it
+// swings wide. In the world it is layout.center, on the squares' plane. The
+// container's CSS transform-origin, where cameraFor puts it too: in px from
+// its corner as `metrics` measured it, never a percentage, so that the pivot
+// moves only when it is set, with the transform and the camera, not when the
+// container's size changes before them.
+export function transformOrigin(metrics) {
+  return `${metrics.width / 2}px ${metrics.height / 2}px`;
+}
+
+// The pivot (transformOrigin) as a world point
+export function pivot(layout) {
+  return [layout.center.x, 0, layout.center.z];
 }
 
 // `matrix` (cssMatrix's) applied about the container's transform-origin
@@ -205,11 +208,7 @@ export function cameraFor({ matrix, metrics, layout, perspective }) {
         -D
       )
     )
-    .multiply(new Matrix4().makeTranslation(layout.board.x, layout.board.y, 0))
     .multiply(M)
-    .multiply(
-      new Matrix4().makeTranslation(-layout.board.x, -layout.board.y, 0)
-    )
     .multiply(B);
   const world = view.invert();
   const position = new Vector3();
@@ -298,15 +297,18 @@ function fitWeight(rotation) {
 // The turntable's transform: the size the straight-down view is fitted at,
 // the 2D board's, from every side, so that the board doesn't grow and shrink
 // as it turns; only the space, the board and the perspective change that
-// size. Looked at from lower down, the board's near side is drawn larger
-// than its far side, and its frame stands up from the table, so that with
-// the squares' centre, its pivot, held where the 2D board has it, it would
-// sit low in the space: it is moved up or down by as much as centres the
-// board, unturned, seen from that elevation, as a tilt's fit centres it.
-// The move depends on the elevation alone, so the board turns in place, its
-// squares' centre drawn at one point from every side; from straight above
-// it is none, the 2D position, and it comes in over the first 9°, as a
-// tilt's fit does over its first 0.3.
+// size. It turns about the whole board's centre (transformOrigin), drawn in
+// the middle of the space across, and so in the middle of the board's box
+// across, but for what perspective makes of a board that isn't square.
+// Looked at from lower down, the board's near side is drawn larger than its
+// far side, and its frame stands up from the table, so that with its centre
+// held in the middle of the space it would sit low: it is moved up or down
+// by as much as centres the board, unturned, seen from that elevation, as a
+// tilt's fit centres it (which also brings a board drawn at the top of its
+// space to the middle). The move depends on the elevation alone, so the
+// board turns in place, its centre drawn at one point from every side; from
+// straight above it is none, the 2D position, and it comes in over the
+// first 9°, as a tilt's fit does over its first 0.3.
 function turntableFit({ turntable, metrics, layout, perspective }) {
   const still = { scale: 1, x: 0, y: 0 };
   const [azimuth, elevation] = turntable;
@@ -351,10 +353,11 @@ function turntableFit({ turntable, metrics, layout, perspective }) {
 // The transform that fits the board into the space. A tilt is fitted at
 // every angle, the board filling the space as it tilts. A turntable keeps
 // the size the straight-down view is fitted at (turntableFit). The zoom
-// multiplies either. Both turn about the squares' centre (transformOrigin),
-// which is drawn where the 2D board has it moved by the fit's x, y alone; a
-// tilt's fit moves and scales the board anew at every angle to fill the
-// space, so as a tilt turns, that centre moves with the fit, not the turn.
+// multiplies either. Both turn about the whole board's centre
+// (transformOrigin), which is drawn where the 2D board has it moved by the
+// fit's x, y alone; a tilt's fit moves and scales the board anew at every
+// angle to fill the space, so as a tilt turns, that centre moves with the
+// fit, not the turn.
 export function fit({ rotation, turntable, metrics, layout, perspective }) {
   if (turntable) {
     return turntableFit({ turntable, metrics, layout, perspective });
@@ -455,8 +458,8 @@ export function fit({ rotation, turntable, metrics, layout, perspective }) {
     : { scale: 1, x: 0, y: 0 };
 }
 
-// `base` (fit()'s transform) zoomed by `zoom` about the squares' centre: the
-// scale times `zoom`, and x, y such that world [0, 0, 0], that centre, is
+// `base` (fit()'s transform) zoomed by `zoom` about the whole board's
+// centre: the scale times `zoom`, and x, y such that that centre (pivot) is
 // drawn where `base` draws it. It is the view's pivot, which no scale moves,
 // so the first guess, base's x, y, is it; each step would move it by what
 // is left.
@@ -480,7 +483,7 @@ export function zoomed({
         layout,
         perspective,
       }),
-      [0, 0, 0]
+      pivot(layout)
     );
   const target = centre(base);
   const scale = base.scale * zoom;

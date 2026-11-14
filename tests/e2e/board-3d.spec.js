@@ -1929,8 +1929,9 @@ test.describe("with WebGL", () => {
       for (const [width, height] of [
         [1280, 720],
         [650, 720],
-        // Portrait
+        // Portrait, and a phone's
         [800, 1000],
+        [450, 1000],
       ]) {
         await page.setViewportSize({ width, height });
         for (const mode of ["tilt", "turntable"]) {
@@ -3370,15 +3371,16 @@ test.describe("with WebGL", () => {
     await setUI(page, "boardTransform", [0, 0]);
   });
 
-  // Where the scene's camera draws world [0, 0, 0], and how far apart it
-  // draws the board's left and right edges
+  // Where the scene's camera draws the whole board's centre, the view's
+  // pivot, and how far apart it draws the board's left and right edges
   const centre = (page) =>
     page.evaluate(async () => {
       const { camera } = await window.app.$scene3d();
       const cam = window.__vm.BoardScene.camera;
+      const { center } = window.__vm.Board.sceneLayout;
       const [l, r] = [-3, 3].map((x) => camera.project(cam, [x, 0, 0]));
       return {
-        at: camera.project(cam, [0, 0, 0]),
+        at: camera.project(cam, [center.x, 0, center.z]),
         span: Math.hypot(r[0] - l[0], r[1] - l[1]),
       };
     });
@@ -4819,8 +4821,8 @@ test.describe("with WebGL", () => {
       page,
     }) => {
       test.setTimeout(400000);
-      // The view as drawn: its scale, how far the camera is from the
-      // squares' centre, the view's pivot (or the frustum's half height),
+      // The view as drawn: its scale, how far the camera is from the whole
+      // board's centre, the view's pivot (or the frustum's half height),
       // where that centre is drawn against where the 2D board has it moved
       // by the view's offset (none from straight above; lower down, as much
       // as centres the board), and that offset
@@ -4829,8 +4831,8 @@ test.describe("with WebGL", () => {
           const { camera } = await window.app.$scene3d();
           const { Board, BoardScene } = window.__vm;
           const cam = BoardScene.camera;
-          const { board } = Board.sceneLayout;
-          const centre = [0, 0, 0];
+          const { center } = Board.sceneLayout;
+          const centre = [center.x, 0, center.z];
           const at = camera.project(cam, centre);
           const { space, origin } = Board.sceneMetrics;
           const { x, y } = BoardScene.shown;
@@ -4839,10 +4841,7 @@ test.describe("with WebGL", () => {
             reach: cam.orthographic
               ? cam.halfHeight
               : Math.hypot(...cam.position.map((v, i) => v - centre[i])),
-            off: Math.hypot(
-              at[0] - origin.x - board.x - x,
-              at[1] - origin.y - board.y - y
-            ),
+            off: Math.hypot(at[0] - origin.x - x, at[1] - origin.y - y),
             offset: [x, y],
             middle: Math.hypot(
               origin.x - space.width / 2,
@@ -4870,8 +4869,8 @@ test.describe("with WebGL", () => {
         expect(scale, `${view}`).toBe(views[0].scale);
         // Moved up or down only
         expect(offset[0], `${view}`).toBe(0);
-        // The squares' centre is drawn where the 2D board has it, moved by
-        // the offset; the container's centre is the space's middle
+        // The whole board's centre is drawn where the 2D board has it,
+        // moved by the offset; it is the space's middle
         expect(off, `${view}`).toBeLessThan(0.01);
         expect(middle, `${view}`).toBeLessThan(0.5);
       });

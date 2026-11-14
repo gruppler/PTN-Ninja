@@ -303,10 +303,7 @@ export default {
         return;
       }
       if (this.showing && container) {
-        container.style.transformOrigin = transformOrigin(
-          this.metrics,
-          this.layout
-        );
+        container.style.transformOrigin = transformOrigin(this.metrics);
         container.style.transform = cssTransform(view);
       }
       this.camera = cameraFor({
