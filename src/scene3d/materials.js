@@ -35,25 +35,20 @@ export const STACK_CONTACT_REACH = 0.09;
 // What can lie on a piece, as the stack contact knows it (STACK_FRAGMENT)
 export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
 
-// The rim (the theme's piece border) is drawn as the 2D board draws its
-// border, as seen along the axis of the piece that points up in the room
-// (a flat's top, a wall's edge, a capstone's top): a band `uRimWidth` wide
-// inward from the piece's outline in plan, so from straight above its inner
-// outline is 2D's, and its inner corners have 2D's radius, the outer one less
-// the width (as CSS draws a border's inner corners). The band lies on the
-// rounded edge (and past it, for a width above the rounding).
+// The rim (the theme's piece border). A flat and a wall are one object, a
+// flat stood on its edge, with one pattern. The border is the rim of each of
+// its two broad faces, as the 2D board draws its border seen face on: a band
+// `uRimWidth` wide inward from the outline in their plan, so that a flat from
+// straight above has 2D's inner outline, and inner corners of 2D's radius,
+// the outer one less the width (as CSS draws a border's inner corners). It
+// lies on the rounding of the broad face and goes no further than the
+// rounding goes (or onto the face, for a width above the rounding): the four
+// narrow faces between are the edge color. A capstone is a cylinder: the band
+// on the rim of its top seen from above, and one at its base.
 //
-// In the piece's own coordinates every surface point is near one or more
-// pairs of faces: within the rounding's radius of them. Near the up pair
-// (that cap: the faces and their rounded edges), the band is measured in the
-// up axis's plan; else, near a box's broad faces, in their plan (so a wall's
-// broad faces, seen face on, have the same border); else in the plan of the
-// face it is on. A capstone is a cylinder: its top's cap, then its side.
-//
-// A box-shaped piece is two-toned: its broad faces (its own top and bottom)
-// are `color` and `rim`, its four edge faces `edge` and `edgeRim`; each
-// colors the cap it decides, its rounded edges included, so that from above
-// a piece is one color inside its border, as in 2D.
+// A box-shaped piece is two-toned: its broad faces are `color`, its narrow
+// faces `edge`, blended across the outer half of the rounding between them,
+// where the border lies when it is drawn; the border is `rim`.
 const RIM_HEAD = /* glsl */ `
   // 1 below edge, 0 past it, over a pixel
   float rimUnder(float d, float edge) {
@@ -73,10 +68,6 @@ const RIM_VERTEX = /* glsl */ `
   mat4 rimModel = modelMatrix;
   #ifdef USE_INSTANCING
     rimModel = rimModel * instanceMatrix;
-  #endif
-  #ifndef RIM_CYLINDER
-    // The room's up in the piece's own coordinates
-    vRimUp = vec3(0.0, 1.0, 0.0) * mat3(rimModel);
   #endif
   // Where this is from the middle of the piece's top, in the room: a box's
   // half thickness or a cylinder's height above its origin
@@ -100,34 +91,17 @@ const RIM_FRAGMENT = /* glsl */ `
     vec3 rimColor = uRimColor;
   #else
     // uRimSize: half the width, half the thickness, the corners' radius
-    vec3 rimHalf = uRimSize.xyx;
     float rimRadius = uRimSize.z;
     vec3 rimA = abs(vRimPos);
-    // Distances to each pair of faces, and inward from the outline of the
-    // plan along each axis
-    vec3 rimE = rimHalf - rimA;
-    vec3 rimD = vec3(
-      rimInset(rimA.yz, rimHalf.yz, rimRadius),
-      rimInset(rimA.xz, rimHalf.xz, rimRadius),
-      rimInset(rimA.xy, rimHalf.xy, rimRadius)
-    );
-    vec3 rimUp = abs(vRimUp);
-    vec3 rimU = rimUp.y >= max(rimUp.x, rimUp.z)
-      ? vec3(0.0, 1.0, 0.0)
-      : rimUp.x >= rimUp.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
-    vec3 rimF = rimE.y <= min(rimE.x, rimE.z)
-      ? vec3(0.0, 1.0, 0.0)
-      : rimE.x <= rimE.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
-    float rimInU = rimUnder(dot(rimE, rimU), rimRadius);
-    float rimInY = (1.0 - rimInU) * rimUnder(rimE.y, rimRadius);
-    float rimInF = 1.0 - rimInU - rimInY;
-    rimBand = rimInU * rimUnder(dot(rimD, rimU), uRimWidth)
-      + rimInY * rimUnder(rimD.y, uRimWidth)
-      + rimInF * rimUnder(dot(rimD, rimF), uRimWidth);
-    // 1 where the broad faces' colors are, 0 where the edge faces' are
-    float rimFace = rimInU * rimU.y + rimInY + rimInF * rimF.y;
+    // How far from the nearer broad face's plane, and inward from the
+    // outline in that plane
+    float rimE = uRimSize.y - rimA.y;
+    float rimD = rimInset(rimA.xz, uRimSize.xx, rimRadius);
+    rimBand = rimUnder(rimE, rimRadius) * rimUnder(rimD, uRimWidth);
+    // 1 where the broad faces' color is, 0 where the edge's
+    float rimFace = 1.0 - smoothstep(0.5 * rimRadius, rimRadius, rimE);
     diffuseColor.rgb = mix(uEdgeColor, diffuseColor.rgb, rimFace);
-    vec3 rimColor = mix(uEdgeRim, uRimColor, rimFace);
+    vec3 rimColor = uRimColor;
   #endif
   // uRimOn is 0 with the piece borders off, and a width of 0 draws none
   float rimAmount = uRimOn * step(1e-6, uRimWidth) * rimBand;
@@ -174,18 +148,10 @@ const STACK_FRAGMENT = /* glsl */ `
 `;
 
 // A piece's material. `shape` is "box" (flats and walls, centered on their
-// middle) or "cylinder" (capstones, base at the origin). `edge` and `edgeRim`
-// color a box's edge faces, and default to `color` and `rim`; a cylinder is
-// one color. Change its colors afterwards with setPieceColors, which needs no
+// middle) or "cylinder" (capstones, base at the origin). `edge` colors a
+// box's edge faces, and defaults to `color`; a cylinder is one color. Change its colors afterwards with setPieceColors, which needs no
 // recompiling.
-export function pieceMaterial({
-  color,
-  rim,
-  rimWidth,
-  shape,
-  edge = color,
-  edgeRim = rim,
-}) {
+export function pieceMaterial({ color, rim, rimWidth, shape, edge = color }) {
   const material = new MeshPhysicalMaterial({ roughness: 0.5, metalness: 0 });
   // A faint specular, so that the lamps' highlight and the environment's
   // reflection, which are white whatever the piece, don't lift a dark color
@@ -195,7 +161,6 @@ export function pieceMaterial({
   const uniforms = {
     uRimColor: { value: new Color() },
     uEdgeColor: { value: new Color() },
-    uEdgeRim: { value: new Color() },
     uRimWidth: { value: 0 },
     uRimOn: { value: 1 },
     uStackStrength: { value: STACK_CONTACT_STRENGTH },
@@ -218,10 +183,7 @@ export function pieceMaterial({
         `#include <common>
         varying vec3 vRimPos;
         varying vec3 vStackRel;
-        uniform vec3 uRimSize;
-        #ifndef RIM_CYLINDER
-          varying vec3 vRimUp;
-        #endif`
+        uniform vec3 uRimSize;`
       )
       .replace("#include <begin_vertex>", RIM_VERTEX);
     shader.fragmentShader = shader.fragmentShader
@@ -230,12 +192,8 @@ export function pieceMaterial({
         `#include <common>
         varying vec3 vRimPos;
         varying vec3 vStackRel;
-        #ifndef RIM_CYLINDER
-          varying vec3 vRimUp;
-        #endif
         uniform vec3 uRimColor;
         uniform vec3 uEdgeColor;
-        uniform vec3 uEdgeRim;
         uniform float uRimWidth;
         uniform float uRimOn;
         uniform vec3 uRimSize;
@@ -245,7 +203,7 @@ export function pieceMaterial({
       )
       .replace("#include <color_fragment>", RIM_FRAGMENT + STACK_FRAGMENT);
   };
-  setPieceColors(material, { color, rim, rimWidth, edge, edgeRim });
+  setPieceColors(material, { color, rim, rimWidth, edge });
   return material;
 }
 
@@ -276,13 +234,12 @@ export function fadedPieceMaterial(material) {
 
 export function setPieceColors(
   material,
-  { color, rim, rimWidth, edge = color, edgeRim = rim }
+  { color, rim, rimWidth, edge = color }
 ) {
   const { uniforms } = material.userData;
   material.color.set(color);
   uniforms.uRimColor.value.set(rim);
   uniforms.uEdgeColor.value.set(edge);
-  uniforms.uEdgeRim.value.set(edgeRim);
   uniforms.uRimWidth.value = rimWidth;
 }
 

@@ -1194,7 +1194,6 @@ export function createScene(
             color: faces.color,
             rim: faces.rim,
             edge: edges.color,
-            edgeRim: edges.rim,
             rimWidth: theme.rimWidth,
           });
         });

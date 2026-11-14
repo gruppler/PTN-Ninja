@@ -274,11 +274,13 @@ test("piece borders can be turned off", async ({ page }) => {
   }
 });
 
-test("from straight above, a piece's border is where 2D draws it", async ({
+test("a piece's border is where 2D draws it, and a wall's is a flat's", async ({
   page,
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   // A wide-border theme. White's flat on a1, wall on c1, capstone on e1.
+  // From straight above, the flat's and the capstone's borders are 2D's; a
+  // wall, a flat stood on edge, has a flat's border on its broad faces.
   await setUI(page, "themeID", "paper");
   try {
     await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/1,x,1S,x,1C,x 2 2"]');
@@ -314,18 +316,36 @@ test("from straight above, a piece's border is where 2D draws it", async ({
     const corner =
       inner * Math.SQRT2 -
       Math.max(0, css.radius - css.border) * (Math.SQRT2 - 1);
-    const diagonal = [Math.SQRT1_2, -Math.SQRT1_2];
-    // A wall's length runs along x = z for player 1 (WALL_YAW)
-    const along = [Math.SQRT1_2, Math.SQRT1_2];
+    const diagonal = [Math.SQRT1_2, 0, -Math.SQRT1_2];
+    // A wall is a flat stood on its edge: seen face on, its broad face has
+    // the border a flat has from above. Player 1's wall runs along x = z
+    // (WALL_YAW); its broad faces face along x = -z (seen from the -x side,
+    // away from the reserve), and its middle is a quarter of a square up.
+    const wall = [-0.5, 0.25, 2.5];
+    const along = [Math.SQRT1_2, 0, Math.SQRT1_2];
+    const up = [0, 1, 0];
+    const slant = [0.5, Math.SQRT1_2, 0.5];
+    const facing = [-Math.SQRT1_2, Math.SQRT1_2];
+    // [name, view (null: straight above; else the horizontal normal the
+    // camera looks back along), centre, direction, distance of 2D's inner
+    // outline from the centre]
     const probes = [
-      ["flat side", [-2.5, 2.5], [1, 0], inner],
-      ["flat corner", [-2.5, 2.5], diagonal, corner],
-      ["wall end", [-0.5, 2.5], along, inner],
-      ["capstone side", [1.5, 2.5], [1, 0], inner],
+      ["flat side", null, [-2.5, 0.2, 2.5], [1, 0, 0], inner],
+      ["flat corner", null, [-2.5, 0.2, 2.5], diagonal, corner],
+      ["capstone side", null, [1.5, 0.6, 2.5], [1, 0, 0], inner],
+      ["wall face's end", facing, wall, along, inner],
+      ["wall face's top", facing, wall, up, inner],
+      ["wall face's corner", facing, wall, slant, corner],
+    ];
+    // Points with no border: the middle of the wall's broad face, and of a
+    // flat's narrow side, seen face on
+    const plain = [
+      ["wall face's middle", facing, wall],
+      ["flat's narrow side", [0, 1], [-2.5, 0.1875 / 2, 2.75]],
     ];
     const read = () =>
       page.evaluate(
-        ([probes, near]) => {
+        ([probes, plain, near]) => {
           const { scene } = window.__scene;
           return window.app.$scene3d().then((lib) => {
             const metrics = {
@@ -338,48 +358,90 @@ test("from straight above, a piece's border is where 2D draws it", async ({
               em: 15.75,
             };
             const layout = lib.layout.boardLayout(metrics, { size: 6 });
-            // Orthographic, straight above, 600 px a square
-            const make = (x, y) =>
-              lib.camera.cameraFor({
-                matrix: lib.camera.cssMatrix({
-                  rotation: [0, 0],
-                  scale: 10,
-                  x,
-                  y,
-                }),
-                metrics,
-                layout,
-                perspective: 0,
-              });
+            // Orthographic, 600 px a square: straight above, or level,
+            // looking back along a horizontal normal at `centre`
+            const camera = (view, centre) => {
+              if (!view) {
+                const make = (x, y) =>
+                  lib.camera.cameraFor({
+                    matrix: lib.camera.cssMatrix({
+                      rotation: [0, 0],
+                      scale: 10,
+                      x,
+                      y,
+                    }),
+                    metrics,
+                    layout,
+                    perspective: 0,
+                  });
+                const at = lib.camera.project(make(0, 0), centre);
+                return make(400 - at[0], 250 - at[1]);
+              }
+              const [nx, nz] = view;
+              const turn = Math.atan2(nx, nz);
+              return {
+                position: [centre[0] + nx * 10, centre[1], centre[2] + nz * 10],
+                quaternion: [0, Math.sin(turn / 2), 0, Math.cos(turn / 2)],
+                orthographic: true,
+                fov: 0,
+                aspect: 800 / 500,
+                halfHeight: 250 / 600,
+                near: 1,
+                far: 30,
+                width: 800,
+                height: 500,
+              };
+            };
             const out = {};
-            for (const [name, [cx, cz], [ux, uz], t] of probes) {
-              const at = lib.camera.project(make(0, 0), [cx, 0.2, cz]);
-              const cam = make(400 - at[0], 250 - at[1]);
+            for (const [name, view, c, u, t] of probes) {
+              const cam = camera(view, c);
               scene.setCamera(cam);
               const pixel = (t) =>
                 scene.readPixel(
-                  ...lib.camera.project(cam, [cx + ux * t, 0.2, cz + uz * t])
+                  ...lib.camera.project(
+                    cam,
+                    c.map((v, i) => v + u[i] * t)
+                  )
                 );
               out[name] = { border: pixel(t + near), face: pixel(t - near) };
+            }
+            for (const [name, view, c] of plain) {
+              const cam = camera(view, c);
+              scene.setCamera(cam);
+              out[name] = scene.readPixel(...lib.camera.project(cam, c));
             }
             return out;
           });
         },
-        [probes, near]
+        [probes, plain, near]
       );
-    const theme = (border) =>
-      page.evaluate(async (border) => {
+    const theme = (changes) =>
+      page.evaluate(async (changes) => {
         const s = await window.app.$scene3d();
         const paper = window.app.$store.getters["ui/theme"]("paper");
-        const colors = { ...paper.colors };
-        if (border) colors.player1border = border;
+        const colors = { ...paper.colors, ...changes };
         window.__scene.scene.setTheme(s.theme.sceneTheme({ ...paper, colors }));
-      }, border);
-    await theme(null);
+      }, changes);
+    await theme({});
     const on = await read();
     // The same with a border that isn't there
-    await theme("#00000000");
+    await theme({ player1border: "#00000000" });
     const bare = await read();
+    // And with a red wall color: the narrow faces' color
+    await theme({ player1special: "#ff0000" });
+    const red = await read();
+    for (const [name] of plain) {
+      on[name].forEach((v, i) =>
+        expect(Math.abs(v - bare[name][i]), `${name} ${i}`).toBeLessThanOrEqual(
+          4
+        )
+      );
+    }
+    // The wall's broad face is the flat color, its narrow sides the wall's
+    const [r, g] = red["flat's narrow side"];
+    expect(r - g, "flat's narrow side in the wall color").toBeGreaterThan(60);
+    const [wr, wg] = red["wall face's middle"];
+    expect(Math.abs(wr - wg), "wall face in the flat color").toBeLessThan(10);
     for (const [name] of probes) {
       // Just outside the inner outline, the border; just inside, the face
       expect(
