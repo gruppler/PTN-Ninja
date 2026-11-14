@@ -1024,6 +1024,16 @@ test.describe("board menu", () => {
   }) => {
     // A page embedding the app in the 3D view, the way the parent site would
     const host = await page.context().newPage();
+    // Making and drawing the scene keeps the embedded app busy for seconds,
+    // and many more under load, where WebGL is software. The rows depend on
+    // the view chosen, not on the scene: none is made here, and the 2.5D
+    // board shows in its place.
+    await host.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+        return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
+      };
+    });
     await host.route("**/embed-host", (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -1033,8 +1043,25 @@ test.describe("board menu", () => {
           '&board3D=true&showBoardPrefsBtn=true"></iframe>',
       })
     );
-    await host.goto("/embed-host");
+    await host.goto("/embed-host", { waitUntil: "commit" });
     const frame = host.frameLocator("#embed");
+    // The menu is opened once the 3D view has settled, the scene found
+    // not to be drawable: opened while the scene's chunk loads, the click
+    // and the menu wait on it
+    const sceneState = async () => {
+      const embedded = host.frames().find((f) => f !== host.mainFrame());
+      return embedded
+        ? embedded.evaluate(() => {
+            const walk = (vm) =>
+              vm.$options.name === "Board"
+                ? vm
+                : vm.$children.map(walk).find(Boolean);
+            const board = window.app && walk(window.app);
+            return board ? board.sceneState : null;
+          })
+        : null;
+    };
+    await expect.poll(sceneState, { timeout: 20000 }).toBe("failed");
     await openMenu(frame);
     await header(frame, "3D").click();
     const row = (id) => frame.locator(`.q-menu [data-setting="${id}"]`);
