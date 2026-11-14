@@ -74,42 +74,52 @@ const complete = (theme) => {
 // An alpha to 4 places: no more than a hex color's can say
 const round = (alpha) => Math.round(alpha * 10000) / 10000;
 
-// What the 2D board shows inside a stone's border (Piece.vue): its fill over
-// its border colour, which lies under the whole stone, as one color and its
-// alpha, over whatever is behind the stone
-const insideBorder = (fill, border) => {
-  const f = parseHexRgba(fill);
-  const b = parseHexRgba(border);
-  const alpha = round(f.a + (1 - f.a) * b.a);
+// `top` laid over `under`, either of them see-through, as one color and
+// its alpha, over whatever is behind them both
+const layered = (top, under) => {
+  const t = parseHexRgba(top);
+  const u = parseHexRgba(under);
+  const alpha = round(t.a + (1 - t.a) * u.a);
   if (alpha >= 1) {
-    return { color: over(opaque(border), fill), alpha: 1 };
+    return { color: over(opaque(under), top), alpha: 1 };
   }
   if (alpha <= 0) {
-    return { color: opaque(fill), alpha: 0 };
+    return { color: opaque(top), alpha: 0 };
   }
   const mix = (k) =>
-    Math.round((f[k] * f.a + b[k] * (1 - f.a) * b.a) / alpha)
+    Math.round((t[k] * t.a + u[k] * (1 - t.a) * u.a) / alpha)
       .toString(16)
       .padStart(2, "0");
   return { color: "#" + ["r", "g", "b"].map(mix).join(""), alpha };
 };
 
 // A player's pieces' colors: the faces of a flat (`flat`) and of a wall or a
-// capstone (`special`), each as the 2D board shows it inside the border, and
-// the border on each (`flatRim`, `specialRim`); and how opaque each is, in
-// `alpha`: { flat, special, rim }, 1 where opaque. A border that is opaque
-// is the border; one that isn't, its own color, see-through as in 2D.
+// capstone (`special`), and the border on each (`flatRim`, `specialRim`);
+// and how opaque each is, in `alpha`, keyed alike, 1 where opaque. A face is
+// its fill alone: a see-through one shows what is behind the piece, as a
+// pane of glass. The border is a band on the face, laid over its fill: a
+// see-through border shows the fill under it, an opaque one is the border.
 const piece = (c, n) => {
   const border = c[`player${n}border`];
-  const flat = insideBorder(c[`player${n}flat`], border);
-  const special = insideBorder(c[`player${n}special`], border);
-  const rimAlpha = round(parseHexRgba(border).a);
+  const face = (fill) => ({
+    color: opaque(fill),
+    alpha: round(parseHexRgba(fill).a),
+  });
+  const flat = face(c[`player${n}flat`]);
+  const special = face(c[`player${n}special`]);
+  const flatRim = layered(border, c[`player${n}flat`]);
+  const specialRim = layered(border, c[`player${n}special`]);
   return {
     flat: flat.color,
     special: special.color,
-    flatRim: rimAlpha < 1 ? opaque(border) : over(flat.color, border),
-    specialRim: rimAlpha < 1 ? opaque(border) : over(special.color, border),
-    alpha: { flat: flat.alpha, special: special.alpha, rim: rimAlpha },
+    flatRim: flatRim.color,
+    specialRim: specialRim.color,
+    alpha: {
+      flat: flat.alpha,
+      special: special.alpha,
+      flatRim: flatRim.alpha,
+      specialRim: specialRim.alpha,
+    },
   };
 };
 

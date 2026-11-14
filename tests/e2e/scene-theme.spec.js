@@ -26,14 +26,14 @@ const EXPECTED = {
         special: "#eceff1",
         flatRim: "#546e7a",
         specialRim: "#546e7a",
-        alpha: { flat: 1, special: 1, rim: 1 },
+        alpha: { flat: 1, special: 1, flatRim: 1, specialRim: 1 },
       },
       2: {
         flat: "#546e7a",
         special: "#455a64",
         flatRim: "#263238",
         specialRim: "#263238",
-        alpha: { flat: 1, special: 1, rim: 1 },
+        alpha: { flat: 1, special: 1, flatRim: 1, specialRim: 1 },
       },
     },
   },
@@ -56,14 +56,14 @@ const EXPECTED = {
         special: "#f6bd6f",
         flatRim: "#14000c",
         specialRim: "#14000c",
-        alpha: { flat: 1, special: 1, rim: 1 },
+        alpha: { flat: 1, special: 1, flatRim: 1, specialRim: 1 },
       },
       2: {
         flat: "#830f45",
         special: "#680132",
         flatRim: "#14000c",
         specialRim: "#14000c",
-        alpha: { flat: 1, special: 1, rim: 1 },
+        alpha: { flat: 1, special: 1, flatRim: 1, specialRim: 1 },
       },
     },
   },
@@ -80,23 +80,24 @@ const EXPECTED = {
     textLight: "#fafafa",
     textDark: "#282033",
     rimWidth: 0.026,
-    // As 2D shows a stone inside its border: its flat, #202b59cc, over its
-    // border, #e055c3cc (see-through, 0.8 + 0.2 × 0.8) or #50ffe1 (opaque);
-    // and the border, see-through or not, its own color
+    // A face is its fill alone, see-through: both players' flats #202b59cc.
+    // A border is laid over the face's fill: white's, #e055c3cc, over its
+    // flat's #202b59cc (0.8 + 0.2 × 0.8 opaque) and over its opaque wall;
+    // black's opaque #50ffe1 is itself
     pieces: {
       1: {
-        flat: "#40326b",
+        flat: "#202b59",
         special: "#e055c3",
-        flatRim: "#e055c3",
+        flatRim: "#c04eb1",
         specialRim: "#e055c3",
-        alpha: { flat: 0.96, special: 1, rim: 0.8 },
+        alpha: { flat: 0.8, special: 1, flatRim: 0.96, specialRim: 1 },
       },
       2: {
-        flat: "#2a5574",
+        flat: "#202b59",
         special: "#50ffe1",
         flatRim: "#50ffe1",
         specialRim: "#50ffe1",
-        alpha: { flat: 1, special: 1, rim: 1 },
+        alpha: { flat: 0.8, special: 1, flatRim: 1, specialRim: 1 },
       },
     },
   },
@@ -197,27 +198,29 @@ test("a piece color's alpha is kept apart", async ({ page }) => {
     }).pieces;
     return { seeThrough, glass };
   });
-  // Only Bubbletron's player 1 has see-through pieces, in their flats and
-  // borders (its player 2's flat lies over an opaque border)
+  // Only Bubbletron has see-through pieces: both players' flats, and
+  // white's border on them
   expect(result.seeThrough).toEqual([
-    "bubbletron 1 flat 0.96",
-    "bubbletron 1 rim 0.8",
+    "bubbletron 1 flat 0.8",
+    "bubbletron 1 flatRim 0.96",
+    "bubbletron 2 flat 0.8",
   ]);
-  // 128/255 over 128/255: 0.7520; 64/255 over it: 0.6270
+  // Each face its fill alone; the border, 128/255, over the flat's 128/255:
+  // 0.7520, and over the wall's 64/255: 0.6270
   expect(result.glass[1]).toEqual({
-    flat: "#aa0055",
-    special: "#006699",
-    flatRim: "#0000ff",
-    specialRim: "#0000ff",
-    alpha: { flat: 0.752, special: 0.627, rim: 0.502 },
+    flat: "#ff0000",
+    special: "#00ff00",
+    flatRim: "#5500aa",
+    specialRim: "#0033cc",
+    alpha: { flat: 0.502, special: 0.251, flatRim: 0.752, specialRim: 0.627 },
   });
-  // A border with no alpha at all leaves the flat its own
+  // A border with no alpha at all leaves each face its own
   expect(result.glass[2]).toEqual({
     flat: "#000000",
     special: "#000000",
-    flatRim: "#ffffff",
-    specialRim: "#ffffff",
-    alpha: { flat: 0.5333, special: 1, rim: 0 },
+    flatRim: "#000000",
+    specialRim: "#000000",
+    alpha: { flat: 0.5333, special: 1, flatRim: 0.5333, specialRim: 1 },
   });
 });
 
@@ -362,7 +365,7 @@ test("an incomplete or odd theme still yields colors", async ({ page }) => {
   for (const [name, r] of Object.entries(results)) {
     expect(r.error, name).toBeUndefined();
     r.colors.forEach((c) => expect(c, name).toMatch(/^#[0-9a-f]{6}$/));
-    expect(r.alphas, name).toHaveLength(6);
+    expect(r.alphas, name).toHaveLength(8);
     r.alphas.forEach((a) => {
       expect(a, name).toBeGreaterThanOrEqual(0);
       expect(a, name).toBeLessThanOrEqual(1);

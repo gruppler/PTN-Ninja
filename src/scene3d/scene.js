@@ -1418,7 +1418,7 @@ export function createScene(
       if (disposed) {
         return;
       }
-      const opaque = { flat: 1, special: 1, rim: 1 };
+      const opaque = { flat: 1, special: 1, flatRim: 1, specialRim: 1 };
       tableColor.set(theme.table);
       lightTable();
       frameMaterial.color.set(theme.frame);
@@ -1432,11 +1432,13 @@ export function createScene(
             color: colors.flat,
             rim: colors.flatRim,
             alpha: alpha.flat,
+            rimAlpha: alpha.flatRim,
           };
           const walls = {
             color: colors.special,
             rim: colors.specialRim,
             alpha: alpha.special,
+            rimAlpha: alpha.specialRim,
           };
           const [faces, edges] =
             kind === "cap" ? [walls, walls] : [flats, walls];
@@ -1447,7 +1449,11 @@ export function createScene(
             rim: kind === "flat" ? flats.rim : walls.rim,
             edge: edges.color,
             rimWidth: theme.rimWidth,
-            alpha: { face: faces.alpha, edge: edges.alpha, rim: alpha.rim },
+            alpha: {
+              face: faces.alpha,
+              edge: edges.alpha,
+              rim: kind === "flat" ? flats.rimAlpha : walls.rimAlpha,
+            },
           });
         });
       });

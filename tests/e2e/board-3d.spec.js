@@ -2,6 +2,7 @@
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { devices } = require("@playwright/test");
 const { test, expect, openApp, loadPTN } = require("./helpers");
+const { compositeColors } = require("../../src/themes.js");
 const {
   setUI,
   sceneQuality,
@@ -37,8 +38,8 @@ const FULL_QUALITY = [
   "the frame's lip hides the marks behind it at a low angle",
   "from straight above, a ringed board is the 2D board's colours",
   "from straight above, every square is the theme's colour",
-  "from straight above, a see-through piece is the 2D board's",
-  "from straight above, a flat's top is its colour, see-through or not",
+  "from straight above, a see-through piece shows the board through its fill",
+  "from straight above, an opaque flat's top is its colour",
 ];
 
 // Whether a channel the scene draws (0-255, sRGB) is the colour it should
@@ -500,8 +501,8 @@ test("a piece's border is where 2D draws it, and a wall's is a flat's", async ({
     await theme({ player1special: "#ff0000" });
     const red = await read();
     // And with a red border round a blue flat and wall; and with that border
-    // see-through, as 2D draws it: over what is behind the piece, not over
-    // the piece's own color
+    // see-through: laid over the piece's own fill, as 2D's outline band is
+    // drawn over the stone's fill
     await theme({
       player1flat: "#0000ff",
       player1special: "#0000ff",
@@ -539,14 +540,16 @@ test("a piece's border is where 2D draws it, and a wall's is a flat's", async ({
       const [fr, , fb] = tinted[name].face;
       expect(fb - fr, `${name}: the face`).toBeGreaterThan(30);
     }
-    // Seen from above, the see-through border is red over the board
+    // Seen from above, the see-through border is half red over the blue
+    // flat: red and blue alike, where the opaque border is red
     for (const name of ["flat side", "flat corner"]) {
       const [r, , b] = glassy[name].border;
-      expect(r - b, `${name}: the see-through border`).toBeGreaterThan(30);
+      const [tr, , tb] = tinted[name].border;
       expect(
-        luminance(glassy[name].border) - luminance(tinted[name].border),
-        `${name}: the board through the border`
-      ).toBeGreaterThan(20);
+        Math.abs(r - b),
+        `${name}: the see-through border ${glassy[name].border}`
+      ).toBeLessThan(0.25 * (tr - tb));
+      expect(b - tb, `${name}: the fill under the border`).toBeGreaterThan(30);
     }
     for (const [name] of probes) {
       // Just outside the inner outline, the border; just inside, the face
@@ -6123,49 +6126,6 @@ test.describe("with WebGL", () => {
   // 2D board and in the scene, as shown (the front canvas, where see-through
   // pieces are drawn, over the scene's)
   const topView = (page) => {
-    // The 2D board's pixel at the middle of each of `coords`
-    const pixels2D = async (coords) => {
-      await choose(page, "2d");
-      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
-      await expect(
-        page.locator(".board-container .square[data-coord='a1']")
-      ).toHaveCount(1, { timeout: 30000 });
-      await page.waitForFunction(
-        () =>
-          !document
-            .querySelector(".board-container")
-            .getAnimations({ subtree: true }).length
-      );
-      const out = [];
-      for (const coord of coords) {
-        const box = await page
-          .locator(`.board-container .square[data-coord='${coord}']`)
-          .boundingBox();
-        const png = await page.screenshot({
-          clip: {
-            x: Math.round(box.x + box.width / 2),
-            y: Math.round(box.y + box.height / 2),
-            width: 1,
-            height: 1,
-          },
-        });
-        out.push(
-          await page.evaluate(async (data) => {
-            const image = new Image();
-            image.src = "data:image/png;base64," + data;
-            await image.decode();
-            const canvas = document.createElement("canvas");
-            canvas.width = canvas.height = 1;
-            const context = canvas.getContext("2d");
-            context.drawImage(image, 0, 0);
-            return Array.from(
-              context.getImageData(0, 0, 1, 1).data.slice(0, 3)
-            );
-          }, png.toString("base64"))
-        );
-      }
-      return out;
-    };
     // Into 3D, straight above, at rest
     const enter3D = async () => {
       await choose(page, "3d");
@@ -6212,7 +6172,7 @@ test.describe("with WebGL", () => {
           );
         });
       }, spots);
-    return { pixels2D, enter3D, pixels3D };
+    return { enter3D, pixels3D };
   };
   const hexOf = (rgb) =>
     "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
@@ -6231,22 +6191,20 @@ test.describe("with WebGL", () => {
   };
 
   // An opaque flat's top is its theme colour: classic's white flat on d3 and
-  // black flat on f6, where lights.js measured them. Bubbletron's
-  // see-through white flat on a1 is the 2D board's colour there. The lamps'
-  // reflection lifts every piece's top a little, the same on any piece, and
-  // most in the middle of the board, by about 0.012 to 0.018 in linear light:
-  // unseen on a light top, several levels on a dark one (classic's black
-  // flat on d3 reads about 7 above its colour). Bubbletron's dark flats,
-  // its white one on d3 and its black one on f6, are 2D's colours with the
-  // lift classic's black flat has on the same square.
-  test("from straight above, a flat's top is its colour, see-through or not", async ({
+  // black flat on f6, where lights.js measured them. The lamps' reflection
+  // lifts every piece's top a little, the same on any piece, and most in the
+  // middle of the board, by about 0.012 to 0.018 in linear light: unseen on a
+  // light top, several levels on a dark one (classic's black flat on d3 reads
+  // about 7 above its colour). A see-through flat's top: "from straight
+  // above, a see-through piece shows the board through its fill".
+  test("from straight above, an opaque flat's top is its colour", async ({
     page,
   }) => {
     await expectFullQuality(page);
     const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 1600, height: 1200 });
-    const { pixels2D, enter3D, pixels3D } = topView(page);
+    const { enter3D, pixels3D } = topView(page);
     try {
       // classic: white's flat on d3, black's on f6
       await setUI(page, "themeID", "classic");
@@ -6258,9 +6216,6 @@ test.describe("with WebGL", () => {
         [0, 1, 2].map(
           (c) => toLinear(shown[c]) - toLinear(rgbOf("#546e7a")[c])
         );
-      const lifted = (rgb, lift) =>
-        rgb.map((v, c) => toLevel(toLinear(v) + lift[c]));
-      const liftF6 = liftOf(black);
       expect(
         colorMatches(white, rgbOf("#cfd8dc")),
         `classic white ${white}`
@@ -6278,38 +6233,6 @@ test.describe("with WebGL", () => {
         expect(v, `lift on d3 ${c}`).toBeGreaterThan(0.008);
         expect(v, `lift on d3 ${c}`).toBeLessThan(0.025);
       });
-
-      // Bubbletron: white's see-through flat on a1, black's on f6
-      await setUI(page, "themeID", "bubbletron");
-      await loadPTN(page, '[Size "6"]\n[TPS "x5,2/x6/x6/x6/x6/1,x5 1 3"]');
-      const corners2D = await pixels2D(["a1", "f6"]);
-      // 2D's white middle is the flat over its border over the board:
-      // #40326b, 96% opaque, over #202b59
-      expect(colorMatches(corners2D[0], [65, 51, 105])).toBe(true);
-      await enter3D();
-      const corners3D = await pixels3D([["a1"], ["f6"]]);
-      expect(
-        colorMatches(corners3D[0], corners2D[0]),
-        `bubbletron white on a1: 3D ${corners3D[0]}, 2D ${corners2D[0]}`
-      ).toBe(true);
-      const blackF6 = lifted(corners2D[1], liftF6);
-      expect(
-        colorMatches(corners3D[1], blackF6),
-        `bubbletron black on f6: 3D ${corners3D[1]}, 2D ${corners2D[1]}, ` +
-          `2D lifted ${blackF6}`
-      ).toBe(true);
-      // and white's on d3, in the middle: 2D's colour, lifted as classic's
-      // black flat is there
-      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,1,x2/x6/x6 1 3"]');
-      const [middle2D] = await pixels2D(["d3"]);
-      await enter3D();
-      const [middle3D] = await pixels3D([["d3"]]);
-      const expected = lifted(middle2D, liftD3);
-      expect(
-        colorMatches(middle3D, expected),
-        `bubbletron white on d3: 3D ${middle3D}, 2D ${middle2D}, ` +
-          `2D lifted ${expected}`
-      ).toBe(true);
     } finally {
       await page.setViewportSize(viewport);
       await setUI(page, "themeID", "classic");
@@ -6320,87 +6243,36 @@ test.describe("with WebGL", () => {
     }
   });
 
-  // Bubbletron's white flat is see-through (#202b59cc over a #e055c3cc
-  // border), its black flat opaque, over its opaque border: from straight
-  // above, the white flat's middle and border show what is under them as
-  // much as 2D's do, as an opaque flat of 2D's colours there would look
-  test("from straight above, a see-through piece is the 2D board's", async ({
+  // A see-through flat is a pane: its fill over what is behind it, and its
+  // border a band laid over the fill. White's flat on d3 in Bubbletron with
+  // a see-through amber fill (so that it can be told from the navy square
+  // and the pink border), from straight above: its middle is its fill, lit
+  // as a flat's top is there, over the board as the scene draws it under the
+  // flat; its border is what an opaque flat's border painted the border over
+  // the fill over the square is; and the border's colour, at the same alpha,
+  // changes nothing in its middle, from above or tilted.
+  test("from straight above, a see-through piece shows the board through its fill", async ({
     page,
   }) => {
     await expectFullQuality(page);
     const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 1600, height: 1200 });
-    const { pixels2D, enter3D, pixels3D } = topView(page);
+    const { enter3D, pixels3D } = topView(page);
     // A theme of Bubbletron's, saved by SET_THEME as the current one: taken
     // out again, whatever happens
-    const SOLID = "bubbletron-solid";
-    try {
-      await setUI(page, "themeID", "bubbletron");
-      // White's flat on c3
-      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1,x3/x6/x6 1 3"]');
-      await choose(page, "2d");
-      await expect(
-        page.locator(".board-container .square[data-coord='c3']")
-      ).toHaveCount(1, { timeout: 30000 });
-      // The white flat's border: the middle of its width on its left side,
-      // and how far that is from its middle in squares (a stone is half a
-      // square wide)
-      const border = await page.evaluate(() => {
-        const stone = document.querySelector(
-          ".board-container .stone.p1:not(.unplayed):not(.ring)"
-        );
-        const box = stone.getBoundingClientRect();
-        const style = getComputedStyle(stone);
-        const width =
-          parseFloat(style.getPropertyValue("--piece-border-width")) *
-          0.013 *
-          parseFloat(style.fontSize);
-        return {
-          point: [box.left + width / 2, box.top + box.height / 2],
-          inward: 0.25 - ((width / 2) * 0.5) / box.width,
-          px: width,
-        };
-      });
-      // Wide enough to sample its middle
-      expect(border.px).toBeGreaterThan(3);
-      const [middle2D] = await pixels2D(["c3"]);
-      const png = await page.screenshot({
-        clip: {
-          x: Math.round(border.point[0]),
-          y: Math.round(border.point[1]),
-          width: 1,
-          height: 1,
-        },
-      });
-      const border2D = await page.evaluate(async (data) => {
-        const image = new Image();
-        image.src = "data:image/png;base64," + data;
-        await image.decode();
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 1;
-        const context = canvas.getContext("2d");
-        context.drawImage(image, 0, 0);
-        return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
-      }, png.toString("base64"));
-      await enter3D();
-      const spots = [["c3"], ["c3", border.inward]];
-      const seeThrough = await pixels3D(spots);
-      const stats = await page.evaluate(() =>
-        window.__vm.BoardScene.scene.stats()
-      );
-      // White's flats, walls and capstones are see-through (its border
-      // is), black's not
-      expect(stats.seeThrough).toBe(3);
-      // The same, with white's flat and border opaque, the colours 2D
-      // shows at those points
-      await page.evaluate(
+    const GLASS = "bubbletron-glass";
+    const FILL = "#ffc1074d";
+    const BORDER = "#e055c3cc";
+    const square = "#202b59";
+    const useTheme = (flat, border) =>
+      page.evaluate(
         ([id, flat, border]) => {
           const theme = window.app.$store.getters["ui/theme"]("bubbletron");
           return window.app.$store.dispatch("ui/SET_THEME", {
             ...theme,
             id,
-            name: "Bubbletron Solid",
+            name: "Bubbletron Glass",
             isBuiltIn: false,
             colors: {
               ...theme.colors,
@@ -6409,28 +6281,94 @@ test.describe("with WebGL", () => {
             },
           });
         },
-        [SOLID, hexOf(middle2D), hexOf(border2D)]
+        [GLASS, flat, border]
       );
-      await expect
-        .poll(
-          () =>
-            page.evaluate(
-              () => window.__vm.BoardScene.scene.stats().seeThrough
-            ),
-          { timeout: 30000 }
-        )
-        .toBe(0);
+    // The theme set, then given to the scene and drawn
+    const themed = async (flat, border) => {
+      await useTheme(flat, border);
+      await page.evaluate(() => new Promise((r) => window.app.$nextTick(r)));
       await sceneAtRest(page);
-      const solid = await pixels3D(spots);
-      // White's see-through flat, middle and border, is what an opaque flat
-      // of the colours 2D shows there is: what is under it shows through as
-      // much as in 2D
-      ["middle", "border"].forEach((where, j) =>
+    };
+    try {
+      // The lamps' lift on d3, from classic's black flat there
+      await setUI(page, "themeID", "classic");
+      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,2,x2/x6/x6 1 3"]');
+      await enter3D();
+      const [blackD3] = await pixels3D([["d3"]]);
+      const lift = [0, 1, 2].map(
+        (c) => toLinear(blackD3[c]) - toLinear(rgbOf("#546e7a")[c])
+      );
+      const lifted = (rgb) => rgb.map((v, c) => toLevel(toLinear(v) + lift[c]));
+
+      // White's flat on d3: first with a fill and border that show nothing, for the
+      // board as the scene draws it under the flat (in the flat's shadow and
+      // contact shade), then see-through
+      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,1,x2/x6/x6 1 3"]');
+      await themed(FILL.slice(0, 7) + "00", BORDER.slice(0, 7) + "00");
+      const [under] = await pixels3D([["d3"]]);
+      await themed(FILL, BORDER);
+      // The middle of the border band, in from the flat's left edge
+      const { FLAT_SIZE } = await page.evaluate(
+        async () => (await window.app.$scene3d()).dimensions
+      );
+      const rimWidth = await page.evaluate(
+        async () =>
+          (
+            await window.app.$scene3d()
+          ).theme.sceneTheme(window.app.$store.state.ui.theme).rimWidth
+      );
+      const spots = [["d3"], ["d3", FLAT_SIZE / 2 - rimWidth / 2]];
+      const [middle, border] = await pixels3D(spots);
+      // Its middle: the fill, lit as a flat's top is there, over that
+      const fill = lifted(rgbOf(FILL.slice(0, 7)));
+      const wanted = rgbOf(
+        compositeColors(
+          hexOf(under),
+          hexOf(fill),
+          parseInt(FILL.slice(7), 16) / 255
+        )
+      );
+      expect(
+        colorMatches(middle, wanted),
+        `middle ${middle}, wanted ${wanted} (the fill over ${under})`
+      ).toBe(true);
+
+      // Its border: as an opaque flat's border painted the border over the
+      // fill over the square, where the scene's light falls alike
+      const middleColor = compositeColors(square, FILL);
+      await themed(middleColor, compositeColors(middleColor, BORDER));
+      const [, solidBorder] = await pixels3D(spots);
+      expect(
+        colorMatches(border, solidBorder),
+        `border: see-through ${border}, opaque ${solidBorder}`
+      ).toBe(true);
+
+      // Another border colour, as see-through, leaves the middle as it was,
+      // from above and tilted
+      const middles = async () => {
+        const out = [];
+        for (const rotation of [
+          [0, 0],
+          [0.3, 0.8],
+        ]) {
+          await page.evaluate((rotation) => {
+            window.__vm.Board.boardRotation = rotation;
+          }, rotation);
+          await sceneAtRest(page);
+          out.push((await pixels3D([["d3"]]))[0]);
+        }
+        return out;
+      };
+      await themed(FILL, BORDER);
+      const pink = await middles();
+      await themed(FILL, "#50ffe1cc");
+      const cyan = await middles();
+      pink.forEach((p, i) =>
         expect(
-          colorMatches(seeThrough[j], solid[j]),
-          `white's ${where}: see-through ${seeThrough[j]}, ` +
-            `opaque ${solid[j]}, 2D ${[middle2D, border2D][j]}`
-        ).toBe(true)
+          Math.max(...[0, 1, 2].map((c) => Math.abs(p[c] - cyan[i][c]))),
+          `${i ? "tilted" : "from above"}: ${p} with a pink border, ` +
+            `${cyan[i]} with a cyan one`
+        ).toBeLessThanOrEqual(3)
       );
     } finally {
       await page.setViewportSize(viewport);
@@ -6443,7 +6381,7 @@ test.describe("with WebGL", () => {
             state.ui.themes.filter((theme) => theme.id !== id),
           ]);
         }
-      }, SOLID);
+      }, GLASS);
       await page.evaluate((tilt) => {
         window.__vm.Board.boardRotation = tilt;
         return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
@@ -6461,7 +6399,7 @@ test.describe("with WebGL", () => {
             String(localStorage.getItem(key)).includes(id)
           ),
         };
-      }, SOLID)
+      }, GLASS)
     ).toEqual({
       current: "classic",
       themeID: "classic",
