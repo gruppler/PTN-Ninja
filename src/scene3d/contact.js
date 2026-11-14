@@ -1,7 +1,7 @@
 // three.js: the contact shade, which darkens what a piece stands on right
 // where it touches it. One instanced decal for every resting piece: a rounded
 // rectangle the size of the piece's footprint that fades to nothing
-// CONTACT_SPREAD beyond its edge. It multiplies the colour already drawn, so
+// CONTACT_SPREAD beyond its edge, over the last CONTACT_FEATHER of that. It multiplies the colour already drawn, so
 // it only darkens and never tints. Only a stack's bottom piece has one, on
 // the board or the table: a piece on another has the stack contact
 // (materials.js).
@@ -28,6 +28,9 @@ import { flatPlane } from "./geometry";
 export const CONTACT_STRENGTH = 0.07;
 // Squares from the edge to nothing
 export const CONTACT_SPREAD = 0.08;
+// How wide the soft ramp at the shade's outer boundary is, inward from it, in
+// squares: 0 is a hard edge; the spread, a ramp from the footprint's edge
+export const CONTACT_FEATHER = CONTACT_SPREAD;
 
 // The distance from a rounded rectangle centered on the origin, with these
 // half sizes and corner radius, negative inside it
@@ -56,12 +59,15 @@ const vertexShader = /* glsl */ `
 const fragmentShader = /* glsl */ `
   uniform float strength;
   uniform float spread;
+  uniform float feather;
   varying vec2 local;
   varying vec3 shape;
   ${ROUNDED_RECT}
   void main() {
     float d = roundedRect(local, shape.xy, shape.z);
-    float shade = 1.0 - strength * (1.0 - smoothstep(0.0, spread, d));
+    // At least a pixel wide, so that a hard edge is still smooth
+    float ramp = max(feather, fwidth(d));
+    float shade = 1.0 - strength * (1.0 - smoothstep(spread - ramp, spread, d));
     gl_FragColor = vec4(vec3(shade), 1.0);
   }
 `;
@@ -73,6 +79,7 @@ export function createContactShade(parent) {
     uniforms: {
       strength: { value: CONTACT_STRENGTH },
       spread: { value: CONTACT_SPREAD },
+      feather: { value: CONTACT_FEATHER },
     },
     // dst = dst × srcColor; the alpha already drawn is left alone
     blending: CustomBlending,
@@ -156,11 +163,17 @@ export function createContactShade(parent) {
       mesh.visible = true;
     },
 
-    // How dark the shades are and how far they spread (CONTACT_STRENGTH and
-    // CONTACT_SPREAD by default), and what they are now
-    setLook({ strength = CONTACT_STRENGTH, spread: next = CONTACT_SPREAD }) {
+    // How dark the shades are, how far they spread and how soft their edge
+    // is (CONTACT_STRENGTH, CONTACT_SPREAD and CONTACT_FEATHER by default),
+    // and what they are now
+    setLook({
+      strength = CONTACT_STRENGTH,
+      spread: next = CONTACT_SPREAD,
+      feather = CONTACT_FEATHER,
+    }) {
       material.uniforms.strength.value = strength;
       material.uniforms.spread.value = next;
+      material.uniforms.feather.value = feather;
       if (next !== spread) {
         spread = next;
         this.set(last);
@@ -170,6 +183,7 @@ export function createContactShade(parent) {
       return {
         strength: material.uniforms.strength.value,
         spread: material.uniforms.spread.value,
+        feather: material.uniforms.feather.value,
       };
     },
 

@@ -33,6 +33,9 @@ const SURFACE_SPECULAR = 0.1;
 // eye on two 6-high stacks seen from low down.
 export const STACK_CONTACT_STRENGTH = 0.6;
 export const STACK_CONTACT_REACH = 0.09;
+// How wide the soft ramp at its outer boundary is, inward from it: 0 is a
+// hard edge; the reach, a ramp from the footprint
+export const STACK_CONTACT_FEATHER = STACK_CONTACT_REACH;
 
 // What can lie on a piece, as the stack contact knows it (STACK_FRAGMENT)
 export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
@@ -113,7 +116,8 @@ const RIM_FRAGMENT = /* glsl */ `
 // The stack contact. The instance color holds what lies on the piece: its
 // kind (0 for nothing, else STACK_KINDS) and its yaw in the room. The color
 // is darkened by uStackStrength at that piece's footprint, where it rests,
-// fading to nothing uStackReach away from it, measured in the room: across
+// fading to nothing uStackReach away from it, over the last uStackFeather of
+// that, measured in the room: across
 // the top face beyond the footprint, and down the rounded edge below it.
 const glslShape = (width, depth, radius) =>
   `vec3(${[width / 2, depth / 2, radius].map((v) => v.toFixed(5)).join(", ")})`;
@@ -145,8 +149,9 @@ const STACK_FRAGMENT = /* glsl */ `
       );
       float stackGap = max(-vStackRel.y, 0.0);
       float stackDistance = length(vec2(stackOut, stackGap));
-      diffuseColor.rgb *= 1.0 - uStackStrength
-        * (1.0 - smoothstep(0.0, max(uStackReach, 1e-5), stackDistance));
+      float stackRamp = max(uStackFeather, fwidth(stackDistance) + 1e-5);
+      diffuseColor.rgb *= 1.0 - uStackStrength * (1.0
+        - smoothstep(uStackReach - stackRamp, uStackReach, stackDistance));
     }
   #endif
 `;
@@ -169,6 +174,7 @@ export function pieceMaterial({ color, rim, rimWidth, shape, edge = color }) {
     uRimOn: { value: 1 },
     uStackStrength: { value: STACK_CONTACT_STRENGTH },
     uStackReach: { value: STACK_CONTACT_REACH },
+    uStackFeather: { value: STACK_CONTACT_FEATHER },
     uRimSize: {
       value: cylinder
         ? new Vector3(CAP_DIAMETER / 2, CAP_HEIGHT, CAP_RADIUS)
@@ -203,6 +209,7 @@ export function pieceMaterial({ color, rim, rimWidth, shape, edge = color }) {
         uniform vec3 uRimSize;
         uniform float uStackStrength;
         uniform float uStackReach;
+        uniform float uStackFeather;
         ${RIM_HEAD}`
       )
       .replace("#include <color_fragment>", RIM_FRAGMENT + STACK_FRAGMENT);
@@ -247,15 +254,21 @@ export function setPieceColors(
   uniforms.uRimWidth.value = rimWidth;
 }
 
-// How dark a piece's stack contact is and how far down it reaches
-// (STACK_CONTACT_STRENGTH and STACK_CONTACT_REACH by default)
+// How dark a piece's stack contact is, how far it reaches and how soft its
+// edge is (STACK_CONTACT_STRENGTH, STACK_CONTACT_REACH and
+// STACK_CONTACT_FEATHER by default)
 export function setStackContact(
   material,
-  { strength = STACK_CONTACT_STRENGTH, reach = STACK_CONTACT_REACH }
+  {
+    strength = STACK_CONTACT_STRENGTH,
+    reach = STACK_CONTACT_REACH,
+    feather = STACK_CONTACT_FEATHER,
+  }
 ) {
   const { uniforms } = material.userData;
   uniforms.uStackStrength.value = strength;
   uniforms.uStackReach.value = reach;
+  uniforms.uStackFeather.value = feather;
 }
 
 // Whether a piece's material draws its rim (the theme's piece border) at all

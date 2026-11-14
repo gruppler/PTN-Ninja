@@ -62,7 +62,8 @@ const SLIDERS = [
   { key: "keyLamp", label: "Key lamp", max: 4, step: 0.01 },
   { key: "fillLamps", label: "Fill lamps", max: 2, step: 0.01 },
   { key: "shadowStrength", label: "Shadow strength", max: 1, step: 0.01 },
-  { key: "shadowRadius", label: "Shadow softness", max: 16, step: 0.5 },
+  // Up to lights.js's SHADOW_RADIUS_MAX
+  { key: "shadowRadius", label: "Shadow softness", max: 12, step: 0.5 },
   { key: "contactStrength", label: "Board contact", max: 0.5, step: 0.005 },
   {
     key: "contactSpread",
@@ -70,8 +71,20 @@ const SLIDERS = [
     max: 0.3,
     step: 0.005,
   },
+  {
+    key: "contactFeather",
+    label: "Board contact feather",
+    max: 0.3,
+    step: 0.005,
+  },
   { key: "stackStrength", label: "Stack contact", max: 1, step: 0.01 },
   { key: "stackReach", label: "Stack contact reach", max: 0.2, step: 0.005 },
+  {
+    key: "stackFeather",
+    label: "Stack contact feather",
+    max: 0.2,
+    step: 0.005,
+  },
 ].map((slider) => ({ min: 0, ...slider }));
 
 export default {

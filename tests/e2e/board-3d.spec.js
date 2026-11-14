@@ -64,16 +64,17 @@ const blockWebGL = () => {
 };
 // Builds a scene on a canvas of its own, 800 x 500, showing the current game
 // from above and a little tilted. Leaves it at window.__scene with what was
-// given to it, for the test to probe.
-const buildScene = (page) =>
-  page.evaluate(async () => {
+// given to it, for the test to probe. Its shadow maps are small (256), unless
+// `shadowSize` says otherwise.
+const buildScene = (page, { shadowSize = 256 } = {}) =>
+  page.evaluate(async (shadowSize) => {
     const s = await window.app.$scene3d();
     const { state, getters } = window.app.$store;
     const canvas = document.createElement("canvas");
     canvas.style.cssText =
       "position:fixed;left:0;top:0;width:800px;height:500px;z-index:9999";
     document.body.appendChild(canvas);
-    const scene = s.createScene(canvas, { pixelRatio: 1, shadowSize: 256 });
+    const scene = s.createScene(canvas, { pixelRatio: 1, shadowSize });
     if (!scene) return false;
     const metrics = {
       space: { width: 800, height: 500 },
@@ -115,7 +116,7 @@ const buildScene = (page) =>
         s.camera.project(camera(rotation, perspective), p),
     };
     return true;
-  });
+  }, shadowSize);
 const dropScene = (page) =>
   page.evaluate(() => {
     if (!window.__scene) return;
@@ -768,6 +769,166 @@ test("the stack contact spreads round a wall on a flat as round a flat", async (
     const plain = await read();
     expect(plain.near - shaded.near).toBeGreaterThan(15);
     expect(Math.abs(plain.past - shaded.past)).toBeLessThanOrEqual(2);
+  } finally {
+    await dropScene(page);
+  }
+});
+
+// Luminance along a line from `centre` in direction `u` (both in the room),
+// from straight above, orthographic at 600 px a square, at each of `ts`
+const lineFromAbove = (page, centre, u, ts) =>
+  page.evaluate(
+    async ([centre, u, ts]) => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 0], scale: 10, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const at = s.camera.project(make(0, 0), centre);
+      const cam = make(400 - at[0], 250 - at[1]);
+      scene.setCamera(cam);
+      // One frame for the whole line: the box round its points, read at once
+      const points = ts.map((t) =>
+        s.camera
+          .project(
+            cam,
+            centre.map((v, i) => v + u[i] * t)
+          )
+          .map(Math.floor)
+      );
+      const x0 = Math.min(...points.map((p) => p[0]));
+      const y0 = Math.min(...points.map((p) => p[1]));
+      const w = Math.max(...points.map((p) => p[0])) - x0 + 1;
+      const h = Math.max(...points.map((p) => p[1])) - y0 + 1;
+      const box = scene.readPixels(x0, y0, w, h);
+      return points.map(([x, y]) => {
+        const [r, g, b] = box[(y - y0) * w + (x - x0)];
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      });
+    },
+    [centre, u, ts]
+  );
+
+test("the board's contact shade fades out smoothly round a corner, and feather doesn't move its edge", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // White's flat on b2, alone
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1,x4/x6 2 2"]');
+  expect(await buildScene(page)).toBe(true);
+  // Out from the flat's corner, along the diagonal away from the lamps:
+  // the footprint's outline crosses it 0.3329 from the middle
+  const outline = 0.25 * Math.SQRT2 - 0.05 * (Math.SQRT2 - 1);
+  const centre = [-1.5, 0, 1.5];
+  const u = [-Math.SQRT1_2, 0, Math.SQRT1_2];
+  const ts = [...Array(60).keys()].map((i) => outline + 0.002 + i * 0.002);
+  const shade = async (values) => {
+    await page.evaluate(
+      (values) => window.__scene.scene.setTuning(values),
+      values
+    );
+    const shaded = await lineFromAbove(page, centre, u, ts);
+    await page.evaluate(
+      (values) =>
+        window.__scene.scene.setTuning({ ...values, contactStrength: 0 }),
+      values
+    );
+    const bare = await lineFromAbove(page, centre, u, ts);
+    // How much the shade takes away at each point
+    return bare.map((v, i) => v - shaded[i]);
+  };
+  try {
+    for (const values of [
+      // Craig's: strong, short; today's; and a short feather on today's
+      { contactStrength: 0.44, contactSpread: 0.015, contactFeather: 0.015 },
+      { contactStrength: 0.07 },
+      { contactStrength: 0.3, contactSpread: 0.08, contactFeather: 0.02 },
+    ]) {
+      const taken = await shade({ shadowRadius: 5.5, ...values });
+      const label = JSON.stringify(values);
+      const spread = values.contactSpread || 0.08;
+      // Falls all the way, never rising again (a level for rounding)
+      taken.forEach((v, i) => {
+        if (i) {
+          expect(v, `${label} at ${i}`).toBeLessThanOrEqual(taken[i - 1] + 1);
+        }
+      });
+      // and is nothing past the spread
+      ts.forEach((t, i) => {
+        if (t > outline + spread + 0.004) {
+          expect(
+            Math.abs(taken[i]),
+            `${label} past at ${i}`
+          ).toBeLessThanOrEqual(1);
+        }
+      });
+      expect(taken[0], label).toBeGreaterThan(3);
+      if (values.contactFeather === 0.02) {
+        // Full strength until the feather begins: the edge stays put
+        const inside = ts.findIndex((t) => t > outline + 0.04);
+        expect(taken[inside], label).toBeGreaterThan(0.8 * taken[0]);
+      }
+    }
+  } finally {
+    await dropScene(page);
+  }
+});
+
+test("a soft cast shadow fades out with no edge", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // White's wall on c3, alone, at a softness of 5.5, with no contact shade,
+  // on paper's light board
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1S,x3/x6/x6 2 2"]');
+  // The app's shadow maps
+  expect(await buildScene(page, { shadowSize: 1024 })).toBe(true);
+  try {
+    // On a light board, with its squares' shapes
+    await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      scene.setTheme(
+        s.theme.sceneTheme(window.app.$store.getters["ui/theme"]("paper"))
+      );
+      scene.setTuning({ shadowRadius: 5.5, contactStrength: 0 });
+    });
+    // Out from the wall every 45°, from just past it to clear of its shadow
+    const ts = [...Array(52).keys()].map((i) => 0.27 + i * 0.0025);
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const line = await lineFromAbove(
+        page,
+        [-0.5, 0, 0.5],
+        [Math.cos(a), 0, Math.sin(a)],
+        ts
+      );
+      // Lighter and lighter (a level or so for rounding) in steps of two
+      // levels at most. A bias too small for the VSM map's half floats drew
+      // a dip and a step of 4 here.
+      line.forEach((v, i) => {
+        if (i) {
+          expect(v, `${k * 45}° at ${i}`).toBeGreaterThanOrEqual(
+            line[i - 1] - 1.5
+          );
+          expect(v - line[i - 1], `${k * 45}° at ${i}`).toBeLessThanOrEqual(
+            2.5
+          );
+        }
+      });
+    }
   } finally {
     await dropScene(page);
   }

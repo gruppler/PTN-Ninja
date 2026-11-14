@@ -39,6 +39,7 @@ import {
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
+  CONTACT_FEATHER,
   CONTACT_SPREAD,
   CONTACT_STRENGTH,
   createContactShade,
@@ -86,6 +87,7 @@ import {
   setPieceBorders,
   setPieceColors,
   setStackContact,
+  STACK_CONTACT_FEATHER,
   STACK_CONTACT_REACH,
   STACK_CONTACT_STRENGTH,
   STACK_KINDS,
@@ -120,7 +122,8 @@ const ENVIRONMENT = 0.3;
 // brightness as fractions of their power (lights.js), the shadow's strength
 // (three.js's shadow intensity: the share of a lamp's light a shadow takes
 // away) and blur, the contact shade on the board (contact.js) and the stack
-// contact (materials.js).
+// contact (materials.js), each with its strength, its reach and the width of
+// the soft ramp at its edge.
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -130,8 +133,10 @@ export const TUNING_DEFAULTS = Object.freeze({
   shadowRadius: SHADOW_RADIUS,
   contactStrength: CONTACT_STRENGTH,
   contactSpread: CONTACT_SPREAD,
+  contactFeather: CONTACT_FEATHER,
   stackStrength: STACK_CONTACT_STRENGTH,
   stackReach: STACK_CONTACT_REACH,
+  stackFeather: STACK_CONTACT_FEATHER,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -1145,11 +1150,13 @@ export function createScene(
       contact.setLook({
         strength: tuning.contactStrength,
         spread: tuning.contactSpread,
+        feather: tuning.contactFeather,
       });
       Object.values(materials).forEach((material) =>
         setStackContact(material, {
           strength: tuning.stackStrength,
           reach: tuning.stackReach,
+          feather: tuning.stackFeather,
         })
       );
       invalidate();
@@ -1166,8 +1173,10 @@ export function createScene(
         environment: scene.environmentIntensity,
         contactStrength: shade.strength,
         contactSpread: shade.spread,
+        contactFeather: shade.feather,
         stackStrength: stack.uStackStrength.value,
         stackReach: stack.uStackReach.value,
+        stackFeather: stack.uStackFeather.value,
       };
     },
 

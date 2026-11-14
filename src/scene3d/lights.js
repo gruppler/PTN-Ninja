@@ -18,8 +18,24 @@ export const KEY_LAMP = 1.32;
 export const FILL_LAMPS = 0.569;
 // The hemisphere light's intensity: the shadowless fill
 export const AMBIENT = 0.2;
-// How far the lamps' shadow maps are blurred (VSM)
+// How far the lamps' shadow maps are blurred (VSM), in texels of each map
 export const SHADOW_RADIUS = 4;
+// The most it may be blurred: the tuning panel's limit
+export const SHADOW_RADIUS_MAX = 12;
+// How far a surface's depth is taken nearer the lamp before its shadow test.
+// A VSM map holds depths as half floats, about 0.0005 apart at the far end
+// of a lamp's range: a bias no larger left a bare board under each lamp
+// faintly shadowed by its own rounding, except where a piece's blurred
+// shadow raised the variance, so that a soft shadow ended in a hard outline
+// (sharpest at a softness of 5 or more) and a piece's top showed a faint
+// square. Three of those steps leave neither, and lift no shadow visibly off
+// the piece casting it.
+const SHADOW_BIAS = -0.0015;
+
+// How many samples the VSM blur takes across its width: a texel apart or
+// closer, so that a wide blur shows no bands, and never fewer than three.js's
+// default for this rig (12)
+const blurSamples = (radius) => Math.max(12, Math.ceil(2 * radius) + 1);
 // How dark a cast shadow is: three.js's shadow intensity, the share of a
 // lamp's light that a shadow takes away
 export const SHADOW_STRENGTH = 1;
@@ -63,8 +79,8 @@ export function createLights(
     light.castShadow = true;
     light.shadow.mapSize.set(mapSize, mapSize);
     light.shadow.radius = SHADOW_RADIUS;
-    light.shadow.blurSamples = 12;
-    light.shadow.bias = -0.0005;
+    light.shadow.blurSamples = blurSamples(SHADOW_RADIUS);
+    light.shadow.bias = SHADOW_BIAS;
     light.userData.lamp = lamp;
     group.add(light, light.target);
   });
@@ -90,7 +106,12 @@ export function setLightLook(group, look = {}) {
       light.intensity = value("ambient", AMBIENT);
     } else if (light.userData.lamp) {
       light.shadow.intensity = value("shadowStrength", SHADOW_STRENGTH);
-      light.shadow.radius = value("shadowRadius", SHADOW_RADIUS);
+      const radius = Math.min(
+        value("shadowRadius", SHADOW_RADIUS),
+        SHADOW_RADIUS_MAX
+      );
+      light.shadow.radius = radius;
+      light.shadow.blurSamples = blurSamples(radius);
       if (light.userData.power) {
         light.intensity = lampIntensity(group, light);
       }
