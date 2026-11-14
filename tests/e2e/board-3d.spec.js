@@ -39,6 +39,7 @@ const FULL_QUALITY = [
   "the table is close to the page's background",
   "the frame's lip hides the marks behind it at a low angle",
   "from straight above, a ringed board is the 2D board's colours",
+  "from straight above, every square is the theme's colour",
 ];
 
 // In each of FULL_QUALITY's tests: its scene is drawn as the app draws it,
@@ -916,9 +917,9 @@ test("a stack's faces are lit from the lamp that casts its shadow", async ({
     // The middle of the fifth flat's edge
     const y = 4.5 * s.dimensions.FLAT_THICKNESS;
     const half = s.dimensions.FLAT_SIZE / 2;
-    // The lamps hang over the middle of the board and frame: the shadow
+    // The lamps hang over the middle of the squares, the origin: the shadow
     // falls away from it
-    const { center } = layout;
+    const center = { x: 0, z: 0 };
     const length = Math.hypot(x - center.x, z - center.z);
     const away = [(x - center.x) / length, (z - center.z) / length];
     const view = (azimuth) =>
@@ -4727,10 +4728,10 @@ test.describe("with WebGL", () => {
         .map(([, i]) => i);
       expect(ink.length).toBeGreaterThan(3);
       // A tall stack on the mark's side away from the lamp, which hangs over
-      // the board's middle, throws its shadow over the mark
+      // the squares' middle (the origin), throws its shadow over the mark
       await page.evaluate((mark) => {
         const { scene } = window.__vm.BoardScene;
-        const { center } = window.__vm.Board.sceneLayout;
+        const center = { x: 0, z: 0 };
         const dx = mark.x - center.x;
         const dz = mark.z - center.z;
         const d = Math.hypot(dx, dz);
@@ -5114,11 +5115,13 @@ test.describe("with WebGL", () => {
     }
   });
 
-  // Two squares in each ring of a 6x6 board, a light one and a dark one:
-  // f3 f4 ring 1, e3 e4 ring 2, d3 d4 ring 3. On the board's lit side: the
-  // scene's top view darkens the squares by the frame's left and near edges
-  // more than the 6 levels these tests allow, rings or none.
-  const RING_SQUARES = ["f3", "f4", "e3", "e4", "d3", "d4"];
+  // Two squares in each ring of a 6x6 board, a dark one and a light one, on
+  // the near-left side and again on the far-right: a1 a2 and f6 f5 ring 1,
+  // b2 b3 and e5 e4 ring 2, c3 c4 and d4 d3 ring 3
+  const RING_SQUARES = [
+    ...["a1", "a2", "b2", "b3", "c3", "c4"],
+    ...["f6", "f5", "e5", "e4", "d4", "d3"],
+  ];
   // The 2D board's colour at the middle of each of RING_SQUARES, as the page
   // shows it
   const ringSquares2D = async (page) => {
@@ -5212,11 +5215,19 @@ test.describe("with WebGL", () => {
             ).toBeLessThanOrEqual(6)
           );
         });
-        // The rings are there to see: rings 1 and 3 differ
-        expect(
-          Math.max(...[0, 1, 2].map((c) => Math.abs(twoD[0][c] - twoD[4][c]))),
-          theme
-        ).toBeGreaterThan(10);
+        // The rings are there to see: rings 1 and 3 differ, a1 and c3 on
+        // the near-left side and f6 and d4 on the far-right
+        [
+          [0, 4],
+          [6, 10],
+        ].forEach(([outer, inner]) =>
+          expect(
+            Math.max(
+              ...[0, 1, 2].map((c) => Math.abs(twoD[outer][c] - twoD[inner][c]))
+            ),
+            `${theme} ${RING_SQUARES[outer]} ${RING_SQUARES[inner]}`
+          ).toBeGreaterThan(10)
+        );
       }
     } finally {
       await setUI(page, "themeID", "classic");
@@ -5224,6 +5235,139 @@ test.describe("with WebGL", () => {
         window.__vm.Board.boardRotation = tilt;
         return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
       }, tilt);
+    }
+  });
+
+  // From straight above, every square of an empty board of each size is
+  // its theme's colour, within the 6 levels of "dark board colours stay
+  // dark": in classic, a light theme (paper) and a dark one (stealth)
+  test("from straight above, every square is the theme's colour", async ({
+    page,
+  }) => {
+    await expectFullQuality(page);
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    // Each square's scene colour against the theme's, as "coord: 3D / theme"
+    // for each one further off than 6 in a channel
+    const off = (size) =>
+      page.evaluate(async (size) => {
+        const { camera, layout, theme } = await window.app.$scene3d();
+        const { scene, camera: cam } = window.__vm.BoardScene;
+        const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+        return layout
+          .squares({ size, transform: [0, 0] })
+          .map((square) => {
+            const ring = layout.shownRing(square.ring, size, colors.rings);
+            const hex = (colors.rings.squares[ring] || colors.squares)[
+              square.dark ? 1 : 0
+            ];
+            const wanted = [1, 3, 5].map((i) =>
+              parseInt(hex.slice(i, i + 2), 16)
+            );
+            const shown = scene.readPixel(
+              ...camera.project(cam, [square.x, 0, square.z])
+            );
+            const worst = Math.max(
+              ...wanted.map((value, c) => Math.abs(shown[c] - value))
+            );
+            return worst > 6
+              ? `${square.coord}: ${shown.slice(0, 3)} / ${wanted}`
+              : null;
+          })
+          .filter(Boolean);
+      }, size);
+    try {
+      await page.evaluate(() => {
+        window.__vm.Board.boardRotation = [0, 0];
+      });
+      for (const theme of ["classic", "paper", "stealth"]) {
+        await setUI(page, "themeID", theme);
+        for (let size = 3; size <= 8; size++) {
+          await loadPTN(page, `[Size "${size}"]`);
+          await expect
+            .poll(() =>
+              page.evaluate(
+                (size) => window.__vm.Board.sceneLayout.size === size,
+                size
+              )
+            )
+            .toBe(true);
+          await sceneAtRest(page);
+          expect(await off(size), `${theme} ${size}x${size}`).toEqual([]);
+        }
+      }
+    } finally {
+      await setUI(page, "themeID", "classic");
+      await page.evaluate((tilt) => {
+        window.__vm.Board.boardRotation = tilt;
+        return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
+      }, tilt);
+    }
+  });
+
+  // The lamps hang over the squares, but every lamp's shadow camera still
+  // sees the whole board, and its squares and reserves up to a square above
+  // them, at every size, where its cone lights them
+  test("the lamps' shadows reach the reserves at every size", async ({
+    page,
+  }) => {
+    for (let size = 3; size <= 8; size++) {
+      await loadPTN(page, `[Size "${size}"]`);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (size) => window.__vm.Board.sceneLayout.size === size,
+            size
+          )
+        )
+        .toBe(true);
+      const missed = await page.evaluate(async () => {
+        const { lights } = await window.app.$scene3d();
+        const layout = window.__vm.Board.sceneLayout;
+        const group = lights.createLights(layout);
+        group.updateMatrixWorld(true);
+        // The corners of the whole board on the table, and of the squares
+        // and reserves (layout.hole) up to a square above them
+        const corners = ({ x0, z0, x1, z1 }, heights) =>
+          heights.flatMap((y) => [
+            [x0, y, z0],
+            [x1, y, z0],
+            [x1, y, z1],
+            [x0, y, z1],
+          ]);
+        const points = [
+          ...corners(layout.bounds, [0]),
+          ...corners(layout.hole, [0, 1]),
+        ];
+        const missed = [];
+        group.children
+          .filter((light) => light.isSpotLight)
+          .forEach((light, i) => {
+            light.shadow.updateMatrices(light);
+            const { camera } = light.shadow;
+            points.forEach(([x, y, z]) => {
+              const point = light.position.clone().set(x, y, z);
+              const lamp = light.position.distanceTo(point);
+              const ndc = point.clone().project(camera);
+              const angle = point
+                .sub(light.position)
+                .angleTo(light.target.position.clone().sub(light.position));
+              if (
+                Math.abs(ndc.x) > 1 ||
+                Math.abs(ndc.y) > 1 ||
+                lamp < camera.near ||
+                lamp > camera.far ||
+                angle > light.angle
+              ) {
+                missed.push(
+                  `lamp ${i} at ${[x, y, z].map((v) => v.toFixed(2))}`
+                );
+              }
+            });
+          });
+        lights.disposeLights(group);
+        return missed;
+      });
+      expect(missed, `${size}x${size}`).toEqual([]);
     }
   });
 
@@ -5253,7 +5397,7 @@ test.describe("with WebGL", () => {
         )
       );
     };
-    // How far apart f3 and d3 are, rings 1 and 3, both light squares
+    // How far apart a1 and c3 are, rings 1 and 3, both dark squares
     const apart = async () => {
       const colors = await ringSquares3D(page);
       return Math.max(

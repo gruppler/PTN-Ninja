@@ -369,7 +369,8 @@ export function createScene(
       const y = LIP - FRAME_DEPTH;
       const x = (frame.x0 + frame.x1) / 2;
       const z = (frame.z0 + frame.z1) / 2;
-      const top = lightOn(lights, [center.x, 0, center.z]);
+      // Under the lamps, which hang over the squares' middle (lights.js)
+      const top = lightOn(lights, [0, 0, 0]);
       const near =
         [
           [frame.x0 - TABLE_NEAR, y, z],

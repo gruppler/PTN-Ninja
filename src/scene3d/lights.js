@@ -86,8 +86,14 @@ const blurSamples = (radius) => Math.max(12, Math.ceil(2 * radius) + 1);
 // lamp's light that a shadow takes away
 export const SHADOW_STRENGTH = 1;
 
+// The lamps' cone: its half-angle, which also sets the field of each lamp's
+// shadow camera, and how far inside its edge the squares must lie, so that
+// every square is in each lamp's full light (see updateLights)
+const LAMP_ANGLE = 0.62;
+const LAMP_EDGE = 0.02;
+
 // Each lamp, as fractions of the lamp height H and the power: where it hangs
-// (x and z off the board's center, and its height) and how bright it is
+// (x and z off the squares' center, and its height) and how bright it is
 const RIGS = {
   single: [{ dx: 0, dz: 0, height: 1, intensity: 3.47, full: true }],
   soft: [
@@ -129,7 +135,9 @@ const lookValue = (look, key, fallback) =>
 // the environment's intensity): each lamp's intensity over the square of its
 // distance, by the cosine of its angle from straight above (each lamp aims
 // at the middle, so its cone takes nothing there), the hemisphere's sky and
-// the room's light from above
+// the room's light from above. The lamps' light does not fall with distance
+// (see updateLights): each gives every face looking up what it gives the
+// middle, by the cosine of its angle, so the middle stands for the board.
 export function lightLevel(look = {}, rig = "soft") {
   const key = lookValue(look, "keyLamp", KEY_LAMP) / KEY_LAMP;
   const fill = lookValue(look, "fillLamps", FILL_LAMPS) / FILL_LAMPS;
@@ -172,7 +180,8 @@ export function createLights(
   group.userData.samples = shadowSamples;
   const half = Math.max(256, shadowSize / 2);
   (RIGS[rig] || RIGS.soft).forEach((lamp) => {
-    const light = new SpotLight(WHITE, 0, 0, 0.62, 1, 2);
+    // No decay: see updateLights
+    const light = new SpotLight(WHITE, 0, 0, LAMP_ANGLE, 1, 0);
     const mapSize = lamp.full ? shadowSize : half;
     light.castShadow = true;
     light.shadow.mapSize.set(mapSize, mapSize);
@@ -254,26 +263,61 @@ export function lightLook(group) {
   return look;
 }
 
-// Hangs the lamps over `layout`'s board: their places, aims, brightness and
-// shadow depth ranges. Their shadow maps are kept.
+// The widest angle, from the axis of a lamp at `position` aimed at the
+// squares' middle, to a corner of the squares of a board of `size`. The
+// squares are inside a cone round that axis if their corners are.
+const widestAngle = (position, size) => {
+  const [px, py, pz] = position;
+  const axis = Math.hypot(px, py, pz);
+  const half = size / 2;
+  return Math.max(
+    ...[
+      [-half, -half],
+      [half, -half],
+      [half, half],
+      [-half, half],
+    ].map(([x, z]) => {
+      const dx = x - px;
+      const dz = z - pz;
+      const d = Math.hypot(dx, py, dz);
+      const cos = (-px * dx + py * py - pz * dz) / (axis * d);
+      return Math.acos(Math.min(1, cos));
+    })
+  );
+};
+
+// Hangs the lamps over `layout`'s board: their places, aims, cones,
+// brightness and shadow depth ranges. Their shadow maps are kept.
+//
+// The 2D board is flat colour, and from straight above each square of the
+// 3D board must be its theme's colour too, wherever it is. So the lamps hang
+// over the squares' middle (the origin), not over the middle of the whole
+// board (layout.center, the view's pivot), which the reserves and the header
+// pull to the right and up. Their light falls toward the board's edges only
+// by the cosine of its angle: each lamp's cone gives all the squares its full
+// light, and fades only past them, over the frame and the table, and the
+// lamps' light does not fall with distance (decay 0), each lamp's intensity
+// being what it gave the middle at its distance. Across a board, falling
+// with distance took as much again as the angle does.
 export function updateLights(group, layout) {
-  const { bounds, center } = layout;
+  const { bounds, size } = layout;
   // The prototype's board, 12 high, scaled to this one
   const H =
     (2.24 * Math.hypot(bounds.x1 - bounds.x0, bounds.z1 - bounds.z0)) / 2;
-  const power = H * H * LIGHT_SCALE;
   group.children.forEach((light) => {
     const lamp = light.userData.lamp;
     if (!lamp) {
       return;
     }
-    light.position.set(
-      center.x + lamp.dx * H,
-      lamp.height * H,
-      center.z + lamp.dz * H
+    const position = [lamp.dx * H, lamp.height * H, lamp.dz * H];
+    light.position.set(...position);
+    light.target.position.set(0, 0, 0);
+    light.penumbra = Math.min(
+      1,
+      Math.max(0, 1 - (widestAngle(position, size) + LAMP_EDGE) / light.angle)
     );
-    light.target.position.set(center.x, 0, center.z);
-    light.userData.power = power;
+    light.userData.power =
+      LIGHT_SCALE / (lamp.dx * lamp.dx + lamp.dz * lamp.dz + lamp.height ** 2);
     light.intensity = lampIntensity(group, light);
     // A depth range that only just holds the scene keeps this kind of shadow
     // map from ringing where a piece meets the board
@@ -294,8 +338,9 @@ export function disposeLights(group) {
 
 // The light the lamps and the hemisphere put on a face looking up at
 // `point` ([x, y, z]), unshadowed, as three.js lights it: each lamp's
-// intensity over the square of its distance, by the cosine of its angle from
-// straight above and its cone's falloff, and the hemisphere's sky
+// intensity over its distance to the power of its decay, by the cosine of
+// its angle from straight above and its cone's falloff, and the hemisphere's
+// sky
 export function lightOn(group, [x, y, z]) {
   let sum = 0;
   group.children.forEach((light) => {
@@ -315,7 +360,9 @@ export function lightOn(group, [x, y, z]) {
       const inner = Math.cos(light.angle * (1 - light.penumbra));
       const t = Math.min(Math.max((angle - cone) / (inner - cone), 0), 1);
       const spot = t * t * (3 - 2 * t);
-      sum += (light.intensity * spot * Math.max(ly / d, 0)) / (d * d);
+      sum +=
+        (light.intensity * spot * Math.max(ly / d, 0)) /
+        Math.pow(d, light.decay);
     }
   });
   return sum;
