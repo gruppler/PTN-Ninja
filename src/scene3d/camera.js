@@ -139,13 +139,28 @@ export function cssTransform({ rotation, turntable, scale = 1, x = 0, y = 0 }) {
   }`;
 }
 
+// Reused by cssMatrix and cameraFor, which run in every frame the view moves,
+// and keep none of them past their return
+const scratch = {
+  css: new Matrix4(),
+  cssScale: new Matrix4(),
+  matrix: new Matrix4(),
+  board: new Matrix4(),
+  view: new Matrix4(),
+  flip: new Matrix4(),
+  shift: new Matrix4(),
+  position: new Vector3(),
+  quaternion: new Quaternion(),
+  scale: new Vector3(),
+};
+
 // The same transform as a column-major matrix in CSS's space. Chromium keeps
 // scale3d's factors as 32-bit floats, so they are rounded the same way here
 // to agree with it to rounding error.
 export function cssMatrix({ rotation, turntable, scale = 1, x = 0, y = 0 }) {
-  const m = new Matrix4().makeTranslation(x, y, 0);
+  const m = scratch.css.makeTranslation(x, y, 0);
   m.multiply(
-    new Matrix4().makeScale(
+    scratch.cssScale.makeScale(
       Math.fround(scale),
       Math.fround(scale),
       Math.fround(scale)
@@ -175,12 +190,12 @@ export function pivot(layout) {
 // `matrix` (cssMatrix's) applied about the container's transform-origin
 export function cameraFor({ matrix, metrics, layout, perspective }) {
   const { space, origin } = metrics;
-  const M = new Matrix4().fromArray(matrix);
+  const M = scratch.matrix.fromArray(matrix);
   const orthographic = !perspective;
   const unit = layout.unit;
   const k = unit * Math.hypot(matrix[0], matrix[1], matrix[2]);
   const D = orthographic ? 100 * k : perspective;
-  const B = new Matrix4().set(
+  const B = scratch.board.set(
     unit,
     0,
     0,
@@ -198,11 +213,11 @@ export function cameraFor({ matrix, metrics, layout, perspective }) {
     0,
     1
   );
-  const view = new Matrix4()
+  const view = scratch.view
     .makeScale(1 / k, 1 / k, 1 / k)
-    .multiply(new Matrix4().makeScale(1, -1, 1))
+    .multiply(scratch.flip.makeScale(1, -1, 1))
     .multiply(
-      new Matrix4().makeTranslation(
+      scratch.shift.makeTranslation(
         origin.x - space.width / 2,
         origin.y - space.height / 2,
         -D
@@ -211,9 +226,8 @@ export function cameraFor({ matrix, metrics, layout, perspective }) {
     .multiply(M)
     .multiply(B);
   const world = view.invert();
-  const position = new Vector3();
-  const quaternion = new Quaternion();
-  world.decompose(position, quaternion, new Vector3());
+  const { position, quaternion } = scratch;
+  world.decompose(position, quaternion, scratch.scale);
   const d = D / k;
   return {
     position: position.toArray(),

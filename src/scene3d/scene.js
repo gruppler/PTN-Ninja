@@ -410,7 +410,8 @@ export function createScene(
   let moving = 0;
   // The stack counts as last given, and where each piece's top face is
   let countList = [];
-  let tops = new Map();
+  // Rewritten in place in each frame a piece moves
+  const tops = new Map();
   // The marks printed on the board as last given
   let markList = [];
   // Pieces: one instanced mesh per player and kind, and one more of each for
@@ -876,10 +877,15 @@ export function createScene(
     return matrix.compose(position, quaternion, sized.setScalar(scale));
   };
 
+  // writePieces's scratch, emptied and filled again in each call: the
+  // pieces of each mesh, and what lies on each piece
+  const groups = {};
+  const above = new Map();
   // Writes every piece as drawn now into its mesh, with the contact shades of
   // the pieces at rest and the counts on the pieces where they are drawn
   const writePieces = () => {
-    const groups = {};
+    Object.values(groups).forEach((group) => (group.length = 0));
+    above.clear();
     const drawn = placed.map((piece) => shown.get(piece.id) || piece);
     // Faded or not as placed: a piece keeps it all the way to its place
     drawn.forEach((piece, i) => {
@@ -895,7 +901,6 @@ export function createScene(
         (columns[where] = columns[where] || []).push(piece);
       }
     });
-    const above = new Map();
     Object.values(columns).forEach((column) =>
       column.forEach((lower) => {
         const top = lower.y + PIECE_HEIGHT[lower.kind] * (lower.scale || 1);
@@ -909,13 +914,17 @@ export function createScene(
     );
     Object.keys(meshes).forEach((key) => {
       const mesh = meshes[key];
-      const list = (groups[key] || []).slice(0, mesh.userData.capacity);
-      list.forEach((piece, i) => mesh.setMatrixAt(i, pieceMatrix(piece)));
-      mesh.count = list.length;
-      mesh.visible = list.length > 0;
+      const list = groups[key] || [];
+      const count = Math.min(list.length, mesh.userData.capacity);
+      for (let i = 0; i < count; i++) {
+        mesh.setMatrixAt(i, pieceMatrix(list[i]));
+      }
+      mesh.count = count;
+      mesh.visible = count > 0;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) {
-        list.forEach((piece, i) => {
+        for (let i = 0; i < count; i++) {
+          const piece = list[i];
           const upper = above.get(piece.id);
           mesh.instanceColor.setXYZ(
             i,
@@ -923,7 +932,7 @@ export function createScene(
             upper ? upper.yaw || 0 : 0,
             0
           );
-        });
+        }
         mesh.instanceColor.needsUpdate = true;
       }
     });
@@ -947,11 +956,9 @@ export function createScene(
       });
     }
     contact.set(shades);
-    tops = new Map(
-      drawn.map(({ id, kind, x, y, z, scale = 1 }) => [
-        id,
-        { x, top: y + PIECE_HEIGHT[kind] * scale, z, scale },
-      ])
+    tops.clear();
+    drawn.forEach(({ id, kind, x, y, z, scale = 1 }) =>
+      tops.set(id, { x, top: y + PIECE_HEIGHT[kind] * scale, z, scale })
     );
     stackCounts.place(tops);
   };
