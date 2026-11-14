@@ -1025,9 +1025,11 @@ test("see-through pieces of every kind keep their order all the way round", asyn
             const i = Math.min(y, h - 1) * w + Math.min(x, w - 1);
             const differ = (p, q) =>
               Math.max(...[0, 1, 2].map((c) => Math.abs(p[c] - q[c])));
+            // (and where the two can be told apart)
             if (
               differ(nearOnly[i], none[i]) > 20 &&
-              differ(farOnly[i], none[i]) > 20
+              differ(farOnly[i], none[i]) > 20 &&
+              differ(nearOnly[i], farOnly[i]) > 12
             ) {
               shared.push(
                 [both[i], nearOnly[i], farOnly[i]].map((p) => p.slice(0, 3))
