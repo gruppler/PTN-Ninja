@@ -534,12 +534,22 @@ export default {
     this.piecesTurn = null;
     this.turning = false;
     this.turnSettled = false;
-    this.scene = createScene(this.$el, {
-      ...testQuality(),
-      onContextLost: this.onContextLost,
-      onContextRestored: this.onContextRestored,
-      onSettled: this.onSettled,
-    });
+    try {
+      this.scene = createScene(this.$el, {
+        ...testQuality(),
+        onContextLost: this.onContextLost,
+        onContextRestored: this.onContextRestored,
+        onSettled: this.onSettled,
+      });
+    } catch (error) {
+      // A context was made, but the renderer couldn't be set up on it (a
+      // weak or blocklisted GPU): let the context go, as without WebGL
+      console.warn(error);
+      this.scene = null;
+      const context = this.$el.getContext("webgl2");
+      const lose = context && context.getExtension("WEBGL_lose_context");
+      if (lose) lose.loseContext();
+    }
     if (!this.scene) {
       this.$emit("unavailable");
       return;

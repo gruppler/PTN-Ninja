@@ -1496,6 +1496,65 @@ test("a scene that loads after 3D was left isn't made", async ({ page }) => {
   await fresh.close();
 });
 
+// Run in a page before it loads: a WebGL2 context is made, but the renderer
+// throws as it sets itself up on it, as on a blocklisted GPU
+const breakWebGL = () => {
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    const context = getContext.call(this, type, ...rest);
+    if (context && type === "webgl2") {
+      context.getParameter = () => {
+        throw new Error("a broken GPU");
+      };
+    }
+    return context;
+  };
+};
+
+test("a scene that throws as it is made gives 2.5D, and says so once", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  const fresh = await page.context().newPage();
+  const errors = [];
+  fresh.on("pageerror", (error) => errors.push(error.message));
+  await fresh.addInitScript(breakWebGL);
+  await openApp(fresh, { timeout: 120000 });
+  await fresh.evaluate((source) => {
+    window.__notices = 0;
+    new MutationObserver((records) =>
+      records.forEach((record) =>
+        record.addedNodes.forEach((node) => {
+          if (node.nodeType === 1 && new RegExp(source).test(node.textContent))
+            window.__notices++;
+        })
+      )
+    ).observe(document.body, { childList: true, subtree: true });
+  }, NOTICE.source);
+  const notices = () => fresh.evaluate(() => window.__notices);
+  await choose(fresh, "3d");
+  await expect.poll(notices, { timeout: 30000 }).toBe(1);
+  await find(fresh, "Board");
+  expect(await fresh.evaluate(() => window.__vm.Board.sceneState)).toBe(
+    "failed"
+  );
+  await expect(fresh.locator(".board-space.board-3D")).toHaveCount(1);
+  await expect(showing(fresh)).toHaveCount(0);
+  await expect(fresh.locator(".board-container .stone").first()).toBeVisible();
+  expect(
+    await fresh.locator(".board-container").evaluate((el) => el.style.transform)
+  ).toContain("scale(");
+  await choose(fresh, "2d");
+  await choose(fresh, "3d");
+  await fresh.waitForTimeout(500);
+  expect(await notices()).toBe(1);
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await choose(fresh, "2d");
+  await fresh.close();
+});
+
 test("a scene that fails to load is tried again the next time", async ({
   page,
 }) => {
