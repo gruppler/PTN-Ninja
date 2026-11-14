@@ -350,7 +350,16 @@ export default {
     openTuning(values) {
       import(/* webpackChunkName: "tune3d" */ "./SceneTuning.vue").then(
         ({ default: SceneTuning }) => {
-          if (this.tuning || !this.scene || !this.$el.parentNode) return;
+          // Not after the scene has gone: the component destroyed, or the
+          // canvas taken out, while the chunk loaded
+          if (
+            this.isDestroyed ||
+            this.tuning ||
+            !this.scene ||
+            !this.$el.parentNode
+          ) {
+            return;
+          }
           const scene = this.scene;
           this.tuning = new Vue({
             parent: this,
@@ -463,6 +472,7 @@ export default {
     }
     this.scene.setPaused(!this.wanted);
     this.tuning = null;
+    this.isDestroyed = false;
     if (tuningEnabled()) {
       // The values saved by the tuning panel, read only while it is on
       const values = storedTuning();
@@ -472,6 +482,7 @@ export default {
     this.giveAll();
   },
   beforeDestroy() {
+    this.isDestroyed = true;
     if (this.tuning) {
       this.tuning.$el.remove();
       this.tuning.$destroy();

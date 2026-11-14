@@ -87,6 +87,7 @@ import {
   setPieceBorders,
   setPieceColors,
   setStackContact,
+  stackContact,
   STACK_CONTACT_FEATHER,
   STACK_CONTACT_REACH,
   STACK_CONTACT_STRENGTH,
@@ -354,6 +355,8 @@ export function createScene(
   const materials = {};
   const fadedMaterials = {};
   const meshes = {};
+  // The stack contact's uniforms, which every piece material shares
+  const stack = stackContact();
   [1, 2].forEach((color) => {
     KINDS.forEach((kind) => {
       const material = pieceMaterial({
@@ -361,6 +364,7 @@ export function createScene(
         rim: PLACEHOLDER,
         rimWidth: 0,
         shape: kind === "cap" ? "cylinder" : "box",
+        stack,
       });
       materials[color + kind] = material;
       fadedMaterials[color + kind] = fadedPieceMaterial(material);
@@ -1152,20 +1156,17 @@ export function createScene(
         spread: tuning.contactSpread,
         feather: tuning.contactFeather,
       });
-      Object.values(materials).forEach((material) =>
-        setStackContact(material, {
-          strength: tuning.stackStrength,
-          reach: tuning.stackReach,
-          feather: tuning.stackFeather,
-        })
-      );
+      setStackContact(stack, {
+        strength: tuning.stackStrength,
+        reach: tuning.stackReach,
+        feather: tuning.stackFeather,
+      });
       invalidate();
     },
 
     // The light and shade in use, as setTuning takes them, read from the
     // scene's lights and materials
     tuning() {
-      const stack = Object.values(materials)[0].userData.uniforms;
       const shade = contact.look();
       return {
         ...tuning,

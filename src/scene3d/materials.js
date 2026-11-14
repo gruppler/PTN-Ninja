@@ -160,7 +160,25 @@ const STACK_FRAGMENT = /* glsl */ `
 // middle) or "cylinder" (capstones, base at the origin). `edge` colors a
 // box's edge faces, and defaults to `color`; a cylinder is one color. Change its colors afterwards with setPieceColors, which needs no
 // recompiling.
-export function pieceMaterial({ color, rim, rimWidth, shape, edge = color }) {
+// The stack contact's uniforms, at their defaults: one set, which every
+// piece material of a scene shares (pieceMaterial's `stack`), so that
+// setStackContact sets them all at once
+export function stackContact() {
+  return {
+    uStackStrength: { value: STACK_CONTACT_STRENGTH },
+    uStackReach: { value: STACK_CONTACT_REACH },
+    uStackFeather: { value: STACK_CONTACT_FEATHER },
+  };
+}
+
+export function pieceMaterial({
+  color,
+  rim,
+  rimWidth,
+  shape,
+  edge = color,
+  stack = stackContact(),
+}) {
   const material = new MeshPhysicalMaterial({ roughness: 0.5, metalness: 0 });
   // A faint specular, so that the lamps' highlight and the environment's
   // reflection, which are white whatever the piece, don't lift a dark color
@@ -172,9 +190,7 @@ export function pieceMaterial({ color, rim, rimWidth, shape, edge = color }) {
     uEdgeColor: { value: new Color() },
     uRimWidth: { value: 0 },
     uRimOn: { value: 1 },
-    uStackStrength: { value: STACK_CONTACT_STRENGTH },
-    uStackReach: { value: STACK_CONTACT_REACH },
-    uStackFeather: { value: STACK_CONTACT_FEATHER },
+    ...stack,
     uRimSize: {
       value: cylinder
         ? new Vector3(CAP_DIAMETER / 2, CAP_HEIGHT, CAP_RADIUS)
@@ -254,21 +270,20 @@ export function setPieceColors(
   uniforms.uRimWidth.value = rimWidth;
 }
 
-// How dark a piece's stack contact is, how far it reaches and how soft its
-// edge is (STACK_CONTACT_STRENGTH, STACK_CONTACT_REACH and
-// STACK_CONTACT_FEATHER by default)
+// How dark the stack contact is, how far it reaches and how soft its edge is
+// (STACK_CONTACT_STRENGTH, STACK_CONTACT_REACH and STACK_CONTACT_FEATHER by
+// default), in `stack`, stackContact's uniforms
 export function setStackContact(
-  material,
+  stack,
   {
     strength = STACK_CONTACT_STRENGTH,
     reach = STACK_CONTACT_REACH,
     feather = STACK_CONTACT_FEATHER,
   }
 ) {
-  const { uniforms } = material.userData;
-  uniforms.uStackStrength.value = strength;
-  uniforms.uStackReach.value = reach;
-  uniforms.uStackFeather.value = feather;
+  stack.uStackStrength.value = strength;
+  stack.uStackReach.value = reach;
+  stack.uStackFeather.value = feather;
 }
 
 // Whether a piece's material draws its rim (the theme's piece border) at all

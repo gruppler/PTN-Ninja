@@ -1,14 +1,5 @@
 <template>
-  <div
-    class="scene-tuning"
-    @pointerdown.stop
-    @mousedown.stop
-    @touchstart.stop
-    @click.stop
-    @wheel.stop
-    @keydown.stop
-    @contextmenu.stop
-  >
+  <div class="scene-tuning" @click.stop>
     <div class="scene-tuning-head">
       <button
         type="button"
@@ -44,7 +35,21 @@
         <button type="button" class="scene-tuning-copy" @click="copy">
           {{ copied ? "Copied" : "Copy" }}
         </button>
+        <button type="button" class="scene-tuning-import" @click="importValues">
+          Import
+        </button>
       </div>
+      <div v-if="pasting" class="scene-tuning-paste">
+        <textarea
+          v-model="pasted"
+          rows="4"
+          placeholder="Paste the values copied from this panel"
+        />
+        <button type="button" class="scene-tuning-apply" @click="applyPasted">
+          Apply
+        </button>
+      </div>
+      <div v-if="message" class="scene-tuning-message">{{ message }}</div>
     </div>
   </div>
 </template>
@@ -87,6 +92,22 @@ const SLIDERS = [
   },
 ].map((slider) => ({ min: 0, ...slider }));
 
+// What the panel keeps from the board: everything the board or the app would
+// take from a press, a wheel or a key inside it. Stopped at the window, before
+// any listener of the board's (some listen in the capture phase); a click is
+// left to the panel's own buttons and stopped as it bubbles out.
+const BLOCKED = [
+  "pointerdown",
+  "mousedown",
+  "auxclick",
+  "touchstart",
+  "touchmove",
+  "wheel",
+  "keydown",
+  "contextmenu",
+  "gesturestart",
+];
+
 export default {
   name: "SceneTuning",
   props: {
@@ -100,9 +121,27 @@ export default {
     return {
       open: true,
       copied: false,
+      pasting: false,
+      pasted: "",
+      message: "",
       values: { ...this.defaults, ...this.initial },
       sliders: SLIDERS,
     };
+  },
+  mounted() {
+    this.block = (event) => {
+      if (this.$el.contains(event.target)) {
+        event.stopPropagation();
+      }
+    };
+    BLOCKED.forEach((type) =>
+      window.addEventListener(type, this.block, { capture: true })
+    );
+  },
+  beforeDestroy() {
+    BLOCKED.forEach((type) =>
+      window.removeEventListener(type, this.block, { capture: true })
+    );
   },
   methods: {
     shown(key) {
@@ -110,7 +149,11 @@ export default {
       return Number.isFinite(value) ? +value.toFixed(4) : "";
     },
     set(key, value) {
-      this.values = { ...this.values, [key]: Number(value) };
+      this.setAll({ ...this.values, [key]: Number(value) });
+    },
+    // Applies and saves a full set of values
+    setAll(values) {
+      this.values = values;
       this.apply(this.values);
       // Only what differs from the defaults is kept
       const changed = {};
@@ -125,6 +168,59 @@ export default {
       this.values = { ...this.defaults };
       this.apply(this.values);
       storeTuning(null);
+      this.message = "";
+    },
+    // Values from the clipboard, or, where it can't be read, from a box to
+    // paste them into
+    async importValues() {
+      this.message = "";
+      let text = null;
+      try {
+        text = await navigator.clipboard.readText();
+      } catch (error) {
+        text = null;
+      }
+      if (typeof text === "string" && text.trim()) {
+        this.take(text);
+      } else {
+        this.pasting = true;
+      }
+    },
+    applyPasted() {
+      if (this.take(this.pasted)) {
+        this.pasting = false;
+        this.pasted = "";
+      }
+    },
+    // Takes the sliders' values from JSON text: numbers only, each brought
+    // within its slider, anything else left out. Bad JSON changes nothing.
+    take(text) {
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (error) {
+        parsed = null;
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        this.message = "Not tuning values: paste the JSON that Copy gives.";
+        return false;
+      }
+      const next = { ...this.values };
+      let count = 0;
+      this.sliders.forEach(({ key, min, max }) => {
+        const value = parsed[key];
+        if (typeof value === "number" && Number.isFinite(value)) {
+          next[key] = Math.min(max, Math.max(min, value));
+          count++;
+        }
+      });
+      if (!count) {
+        this.message = "No tuning values found in that JSON.";
+        return false;
+      }
+      this.setAll(next);
+      this.message = `Imported ${count} value${count === 1 ? "" : "s"}.`;
+      return true;
     },
     async copy() {
       try {
@@ -179,6 +275,19 @@ export default {
   .scene-tuning-value {
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+  .scene-tuning-paste {
+    display: flex;
+    gap: 6px;
+    align-items: flex-end;
+    textarea {
+      flex: 1;
+      font: 11px/1.3 monospace;
+    }
+  }
+  .scene-tuning-message {
+    padding: 2px 0;
+    color: #ffd54f;
   }
   .scene-tuning-actions {
     display: flex;

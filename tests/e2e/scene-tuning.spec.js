@@ -149,3 +149,89 @@ test("without the flag the saved values are ignored and there is no panel", asyn
   // Its code isn't fetched
   expect(await tuneChunk(page)).toBe(0);
 });
+
+test("Import takes values from the clipboard, or from a pasted box", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: "http://localhost:8083",
+  });
+  test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+  const panel = page.locator(".scene-tuning");
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  const stored = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem("tune3d-values")));
+
+  // From the clipboard: unknown keys left out, numbers kept to each slider
+  await page.evaluate(() =>
+    navigator.clipboard.writeText(
+      JSON.stringify({ ambient: 0.4, keyLamp: 99, shadowRadius: -2, x: 1 })
+    )
+  );
+  await panel.locator(".scene-tuning-import").click();
+  await expect(panel.locator(".scene-tuning-message")).toContainText(
+    "Imported 3 values"
+  );
+  let values = await tuning(page);
+  expect(values.ambient).toBeCloseTo(0.4, 5);
+  expect(values.keyLamp).toBeCloseTo(4, 5);
+  expect(values.shadowRadius).toBe(0);
+  expect(values.stackStrength).toBeCloseTo(0.25, 5);
+  expect(await stored()).toEqual({
+    ambient: 0.4,
+    keyLamp: 4,
+    shadowRadius: 0,
+    stackStrength: 0.25,
+  });
+
+  // Where the clipboard can't be read, a box to paste into
+  await page.evaluate(() => {
+    navigator.clipboard.readText = () =>
+      Promise.reject(new Error("not allowed"));
+  });
+  await panel.locator(".scene-tuning-import").click();
+  const box = panel.locator(".scene-tuning-paste textarea");
+  await expect(box).toBeVisible();
+  // Bad JSON says so and changes nothing
+  await box.fill("{ambient: 1");
+  await panel.locator(".scene-tuning-apply").click();
+  await expect(panel.locator(".scene-tuning-message")).toContainText(
+    "Not tuning values"
+  );
+  expect((await tuning(page)).ambient).toBeCloseTo(0.4, 5);
+  await box.fill(JSON.stringify({ ambient: 0.7 }));
+  await panel.locator(".scene-tuning-apply").click();
+  await expect(box).toHaveCount(0);
+  values = await tuning(page);
+  expect(values.ambient).toBeCloseTo(0.7, 5);
+  expect((await stored()).ambient).toBe(0.7);
+});
+
+test("presses, wheels and keys in the panel don't reach the board", async ({
+  page,
+}) => {
+  test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+  const panel = page.locator(".scene-tuning");
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  const reached = await page.evaluate(() => {
+    const seen = [];
+    // As the board listens: on an ancestor of the panel, capturing
+    const space = document.querySelector(".board-space").parentNode;
+    const types = ["pointerdown", "mousedown", "touchstart", "wheel"];
+    types.forEach((type) =>
+      space.addEventListener(type, () => seen.push(type), { capture: true })
+    );
+    const target = document.querySelector(
+      '.scene-tuning input[name="ambient"]'
+    );
+    target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    target.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    // Outside the panel, it does
+    document
+      .querySelector(".board-space")
+      .dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    return seen;
+  });
+  expect(reached).toEqual(["mousedown"]);
+});
