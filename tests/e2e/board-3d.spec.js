@@ -1604,6 +1604,98 @@ test("a scene that fails to load is tried again the next time", async ({
   await fresh.close();
 });
 
+// Run in a page before it loads: keeps every WebGL context made, as
+// window.__contexts, and the listeners on the window and the document, as
+// window.__listeners
+const trackScene = () => {
+  window.__contexts = [];
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    const context = getContext.call(this, type, ...rest);
+    if (context && /webgl/.test(type) && !window.__contexts.includes(context)) {
+      window.__contexts.push(context);
+    }
+    return context;
+  };
+  window.__listeners = new Set();
+  const key = (target, type, listener, options) => [
+    target,
+    type,
+    listener,
+    Boolean(options && (options.capture || options === true)),
+  ];
+  const keys = new Map();
+  const find = (k) =>
+    [...keys.values()].find((other) => other.every((v, i) => v === k[i]));
+  const add = EventTarget.prototype.addEventListener;
+  const remove = EventTarget.prototype.removeEventListener;
+  EventTarget.prototype.addEventListener = function (...args) {
+    if (this === window || this === document) {
+      const k = key(this, ...args);
+      if (!find(k)) {
+        keys.set(k, k);
+        window.__listeners.add(k);
+      }
+    }
+    return add.apply(this, args);
+  };
+  EventTarget.prototype.removeEventListener = function (...args) {
+    if (this === window || this === document) {
+      const k = find(key(this, ...args));
+      if (k) {
+        keys.delete(k);
+        window.__listeners.delete(k);
+      }
+    }
+    return remove.apply(this, args);
+  };
+};
+
+test("leaving 3D lets the scene go, however often", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  const fresh = await page.context().newPage();
+  const errors = [];
+  fresh.on("pageerror", (error) => errors.push(error.message));
+  await fresh.addInitScript(trackScene);
+  await openApp(fresh, { timeout: 120000 });
+  await fresh.evaluate(
+    (options) => (window.__sceneTest = options),
+    CHEAP_SCENE
+  );
+  await fresh.evaluate(() => window.app.$scene3d());
+  const live = () =>
+    fresh.evaluate(
+      () =>
+        window.__contexts.filter((context) => !context.isContextLost()).length
+    );
+  const listeners = () => fresh.evaluate(() => window.__listeners.size);
+  const roundTrip = async () => {
+    await choose(fresh, "3d");
+    await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
+    expect(await live()).toBe(1);
+    await choose(fresh, "2d");
+    // Once the hand-over is over, the canvas and its context are gone
+    await expect(fresh.locator(".board-scene-canvas")).toHaveCount(0, {
+      timeout: 10000,
+    });
+    expect(await live()).toBe(0);
+  };
+  await roundTrip();
+  const first = await listeners();
+  for (let i = 1; i < 10; i++) {
+    await roundTrip();
+  }
+  expect(await listeners()).toBe(first);
+  expect(
+    await fresh.evaluate(() => window.__contexts.length),
+    "a context for each time in 3D"
+  ).toBe(10);
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await fresh.close();
+});
+
 test("an embed without WebGL shows 2.5D", async ({ page }) => {
   const host = await page.context().newPage();
   const errors = [];
@@ -4311,7 +4403,13 @@ test.describe("with WebGL", () => {
         const observer = new MutationObserver(() => {
           if (space.classList.contains("board-scene")) {
             observer.disconnect();
-            const { BoardScene } = window.__vm;
+            // The scene made again on the way back: the one left in 2D is
+            // let go
+            const walk = (vm) =>
+              vm.$options.name === "BoardScene"
+                ? vm
+                : vm.$children.map(walk).find(Boolean);
+            const BoardScene = walk(window.app);
             window.__shown = {
               pieces: BoardScene.scene.stats().pieces,
               // The space the scene was drawn and fitted for

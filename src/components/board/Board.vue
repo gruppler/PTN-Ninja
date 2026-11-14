@@ -23,7 +23,7 @@
   >
     <component
       :is="scene3d.BoardScene"
-      v-if="scene3d"
+      v-if="scene3d && sceneKept"
       v-show="sceneShowing"
       :wanted="sceneWanted"
       :metrics="sceneMetrics"
@@ -260,6 +260,10 @@ const touchMiddle = (touches) => ({
 // The notice that the 3D board can't be drawn is shown once per page load
 let noWebGLNoticed = false;
 
+// How long the scene, with its WebGL context, is kept after 3D is left:
+// past the hand-over to the other board, and a quick return to 3D
+const SCENE_RELEASE_DELAY = 1000;
+
 export default {
   name: "Board",
   components: {
@@ -303,6 +307,9 @@ export default {
       scene3d: null,
       sceneState: "idle", // idle | loading | loaded | ready | lost | failed
       sceneMetrics: null,
+      // Whether the scene's component is kept: from the time 3D is chosen
+      // until a while after it is left, when the scene is let go
+      sceneKept: false,
       // On for the update that switches between the 2.5D board and the
       // scene, whose transforms must not be blended
       sceneSwitching: false,
@@ -1104,6 +1111,15 @@ export default {
     sceneLost() {
       this.sceneState = "lost";
     },
+    // Destroys the scene's component, and with it the scene and its WebGL
+    // context; coming back to 3D makes them again
+    releaseScene() {
+      this.sceneReleaseTimer = null;
+      this.sceneKept = false;
+      if (this.sceneState === "lost") {
+        this.sceneState = "loaded";
+      }
+    },
     sceneUnavailable() {
       this.sceneState = "failed";
       if (!noWebGLNoticed) {
@@ -1631,6 +1647,7 @@ export default {
     // Not data: the frame that turns sceneSwitching off, and the zoom's
     // gestures as they go
     this.sceneSwitchFrame = null;
+    this.sceneReleaseTimer = null;
     this.wheelZoomTimer = null;
     this.pinchListening = false;
     this.pinchFrame = null;
@@ -1666,6 +1683,7 @@ export default {
     cancelAnimationFrame(this.spaceFrame);
     cancelAnimationFrame(this.resizeFrame);
     cancelAnimationFrame(this.sceneSwitchFrame);
+    clearTimeout(this.sceneReleaseTimer);
     cancelAnimationFrame(this.pinchFrame);
     clearTimeout(this.wheelZoomTimer);
     clearTimeout(this.zoomFitTimer);
@@ -1714,6 +1732,8 @@ export default {
     sceneWanted: {
       immediate: true,
       handler(wanted) {
+        clearTimeout(this.sceneReleaseTimer);
+        this.sceneReleaseTimer = null;
         if (!wanted) {
           // Back in 3D, the scene shows once it has been measured again and
           // has drawn what is current, as the first time
@@ -1721,8 +1741,16 @@ export default {
           if (this.sceneState === "ready") {
             this.sceneState = "loaded";
           }
+          if (this.sceneKept) {
+            this.sceneReleaseTimer = setTimeout(
+              this.releaseScene,
+              SCENE_RELEASE_DELAY
+            );
+          }
           return;
         }
+        // Not where it can't be made: it has said so once
+        this.sceneKept = this.sceneState !== "failed";
         this.loadScene();
         this.$nextTick(this.measureScene);
       },
