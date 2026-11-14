@@ -834,7 +834,7 @@ test("the tilt's fit has no jump where it turns into a turntable's view", async 
   const worst = await page.evaluate(async (A) => {
     const { layout, camera } = await window.app.$scene3d();
     const L = layout.boardLayout(A, { size: 6 });
-    let worst = 0;
+    const worst = { scale: 0, x: 0, y: 0 };
     for (const x of [-1, 0, 0.6])
       for (const perspective of [1385.6406, 0]) {
         let last = null;
@@ -847,15 +847,23 @@ test("the tilt's fit has no jump where it turns into a turntable's view", async 
             perspective,
           });
           if (last) {
-            worst = Math.max(worst, Math.abs(Math.log(f.scale / last.scale)));
+            worst.scale = Math.max(
+              worst.scale,
+              Math.abs(Math.log(f.scale / last.scale))
+            );
+            worst.x = Math.max(worst.x, Math.abs(f.x - last.x));
+            worst.y = Math.max(worst.y, Math.abs(f.y - last.y));
           }
           last = f;
         }
       }
     return worst;
   }, A);
-  // A step of 0.01 changes the size by well under a percent
-  expect(worst).toBeLessThan(0.01);
+  // A step of 0.01 changes the size by well under a percent, and moves the
+  // board by under a pixel either way: a jump would move it by many
+  expect(worst.scale).toBeLessThan(0.01);
+  expect(worst.x).toBeLessThan(1);
+  expect(worst.y).toBeLessThan(1);
 });
 
 test("the turntable's fit of a view that isn't a number is the 2D position", async ({
