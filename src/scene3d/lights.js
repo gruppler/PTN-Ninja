@@ -59,13 +59,13 @@ const WHITE = "#ffffff";
 // The soft rig's lamp in the middle and each lamp of the ring around it, as
 // fractions of the power (see RIGS), before the light is normalised (see
 // lightNormal): Craig's tuning
-export const KEY_LAMP = 4;
-export const FILL_LAMPS = 0.85;
+export const KEY_LAMP = 8;
+export const FILL_LAMPS = 1;
 // The hemisphere light's intensity: the shadowless fill, to which the
 // environment's light from above is added (see setLightLook)
-export const AMBIENT = 1;
+export const AMBIENT = 0.7;
 // How far the lamps' shadow maps are blurred (VSM), in texels of each map
-export const SHADOW_RADIUS = 4.5;
+export const SHADOW_RADIUS = 6.5;
 // The most it may be blurred: the tuning panel's limit
 export const SHADOW_RADIUS_MAX = 12;
 // How far a surface's depth is taken nearer the lamp before its shadow test.
