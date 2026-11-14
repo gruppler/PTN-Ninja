@@ -170,7 +170,12 @@ import ThemeSelector from "../controls/ThemeSelector";
 import { pick } from "lodash";
 import { themeForExport } from "../../themes";
 import { HOTKEYS_FORMATTED } from "../../keymap";
-import { childrenOf, entryState, setValue } from "../../settings/registry";
+import {
+  childrenOf,
+  disabledHintOf,
+  entryState,
+  setValue,
+} from "../../settings/registry";
 
 // Children's extra left padding, per level
 const INDENT = 24;
@@ -225,8 +230,10 @@ export default {
       return this.entry.hotkey ? HOTKEYS_FORMATTED.UI[this.entry.hotkey] : "";
     },
     hintText() {
-      if (this.state.locked && this.entry.disabledHint) {
-        return this.$t(this.entry.disabledHint);
+      const disabledHint =
+        this.state.locked && disabledHintOf(this.$store.state, this.entry);
+      if (disabledHint) {
+        return this.$t(disabledHint);
       }
       return this.entry.hint ? this.$t(this.entry.hint) : "";
     },

@@ -20,7 +20,8 @@
  *   dependsOn?    id of the parent, which must come before it in SETTINGS
  *   disabledWhen? (rootState) => boolean, disabled while true
  *   forcedValue?  the value shown while disabledWhen is true
- *   disabledHint? i18n key explaining why it is disabled
+ *   disabledHint? i18n key explaining why it is disabled, or
+ *                 (rootState) => that key, where the reason varies
  *   hotkey?       key of HOTKEYS.UI
  *   get?, set?    (rootState) => value and (dispatch, value), for a row
  *                 that stands for several settings rather than one key
@@ -312,6 +313,7 @@ export const SETTINGS = [
     category: "board",
     section: "scene3d",
     disabledWhen: (rootState) => !rootState.ui.board3D,
+    disabledHint: "settings.requiresTiltedView",
     sync: "board3D",
   }),
   ui("perspective", {
@@ -324,6 +326,10 @@ export const SETTINGS = [
     section: "scene3d",
     disabledWhen: (rootState) =>
       !rootState.ui.board3D || Boolean(rootState.ui.orthographic),
+    disabledHint: (rootState) =>
+      rootState.ui.board3D
+        ? "settings.lockedByOrthographic"
+        : "settings.requiresTiltedView",
     sync: "board3D",
   }),
 
@@ -865,6 +871,12 @@ export const entryState = (rootState, disabledOptions, entry) => {
     ),
   };
 };
+
+/** The i18n key of why a locked entry is disabled, if it gives one */
+export const disabledHintOf = (rootState, entry) =>
+  typeof entry.disabledHint === "function"
+    ? entry.disabledHint(rootState)
+    : entry.disabledHint;
 
 /** Write an entry's value through the store action that owns its module */
 export const setValue = (dispatch, entry, value) =>

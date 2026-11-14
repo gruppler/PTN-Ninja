@@ -38,7 +38,7 @@ test.describe("settings registry", () => {
 
   test("the 3D section holds the 3D settings", async ({ page }) => {
     const result = await page.evaluate(() => {
-      const { SETTINGS, byId } = window.app.$settingsRegistry;
+      const { SETTINGS, byId, disabledHintOf } = window.app.$settingsRegistry;
       const view = (board3D, board25D) => ({ ui: { board3D, board25D } });
       const zoom = byId("ui:board3DZoom");
       const rotation = byId("ui:board3DRotation");
@@ -82,6 +82,17 @@ test.describe("settings registry", () => {
             (state) => byId(id).disabledWhen(state)
           )
         ),
+        // Why each camera row is disabled: in 2D, and with Orthographic on
+        cameraHints: ["ui:orthographic", "ui:perspective"].map((id) =>
+          [
+            view(false, false),
+            { ui: { board3D: true, board25D: true, orthographic: true } },
+          ].map((state) =>
+            byId(id).disabledWhen(state)
+              ? disabledHintOf(state, byId(id))
+              : null
+          )
+        ),
         interfaceOnTop: Boolean(byId("ui:board3DInterfaceOnTop")),
         stored: "board3DInterfaceOnTop" in window.app.$store.state.ui.defaults,
       };
@@ -106,6 +117,10 @@ test.describe("settings registry", () => {
     expect(result.camera).toEqual([
       [true, false, false],
       [true, false, false],
+    ]);
+    expect(result.cameraHints).toEqual([
+      ["settings.requiresTiltedView", null],
+      ["settings.requiresTiltedView", "settings.lockedByOrthographic"],
     ]);
     expect(result.in2D).toBe(true);
     expect(result.in25D).toBe(true);

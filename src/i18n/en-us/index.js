@@ -767,6 +767,7 @@ export default {
       notifications: "Notifications",
     },
     hiddenEngines: "Hidden",
+    lockedByOrthographic: "Locked by Orthographic",
     lockedBySmallAxisLabels: "Locked by Small Axis Labels",
     noResults: 'No settings match "{query}"',
     notSignedIn: "Not signed in",
