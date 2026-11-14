@@ -41,14 +41,14 @@ const FULL_QUALITY = [
 
 // Whether a channel the scene draws (0-255, sRGB) is the colour it should
 // be, seen from straight above: within 6 levels, or, both below 24, within
-// 0.004 in linear light. The board's sheen (SURFACE_SPECULAR, materials.js)
+// 0.003 in linear light. The board's sheen (SURFACE_SPECULAR, materials.js)
 // adds about 0.002 in linear light to every channel, which can't be seen,
 // but sRGB stretches it to several levels near black only: aqua's b2, red 0,
 // reads 7 (0.0021 linear) while its green and blue, 88 and 107, move by a
 // level at most.
 const SRGB_LEVELS = 6;
 const NEAR_BLACK = 24;
-const NEAR_BLACK_LINEAR = 0.004;
+const NEAR_BLACK_LINEAR = 0.003;
 const linear = (level) => {
   const c = level / 255;
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -65,6 +65,13 @@ test("a top view's colour match allows only the sheen near black", () => {
   // Near black, the sheen's few levels pass; more than that doesn't
   expect(channelMatches(7, 0)).toBe(true);
   expect(channelMatches(0, 7)).toBe(true);
+  // 9 levels from black is the most (0.0027 linear); 10 (0.0030) is past it
+  expect(channelMatches(0, 9)).toBe(true);
+  expect(channelMatches(9, 0)).toBe(true);
+  expect(channelMatches(0, 10)).toBe(false);
+  expect(channelMatches(10, 0)).toBe(false);
+  expect(channelMatches(0, 12)).toBe(false);
+  expect(channelMatches(12, 0)).toBe(false);
   expect(channelMatches(30, 0)).toBe(false);
   expect(channelMatches(0, 30)).toBe(false);
   // Only when both are near black
@@ -996,7 +1003,7 @@ test("a stack's faces are lit from the lamp that casts its shadow", async ({
   // The shadow falls away from the lamps
   expect(result.across - result.shadow).toBeGreaterThan(10);
   // Every face turned from the shadow (toward the lamps) is brighter than
-  // every face turned to it. Faces turned to it equally (the stack is on a
+  // every face turned to it, by 3 levels at least. Faces turned to it equally (the stack is on a
   // diagonal, so they come in pairs) are not ordered: each pair within a
   // level and a half
   const message = JSON.stringify(result.faces);
@@ -1004,9 +1011,10 @@ test("a stack's faces are lit from the lamp that casts its shadow", async ({
   const dark = result.faces.filter((face) => face.toShadow > 0);
   expect(lit.length, message).toBeGreaterThan(0);
   expect(dark.length, message).toBeGreaterThan(0);
-  expect(Math.min(...lit.map((face) => face.lum)), message).toBeGreaterThan(
-    Math.max(...dark.map((face) => face.lum))
-  );
+  expect(
+    Math.min(...lit.map((face) => face.lum)),
+    message
+  ).toBeGreaterThanOrEqual(Math.max(...dark.map((face) => face.lum)) + 3);
   result.faces.forEach((a) =>
     result.faces.forEach((b) => {
       if (Math.abs(a.toShadow - b.toShadow) < 1e-6) {
