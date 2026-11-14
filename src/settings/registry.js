@@ -869,11 +869,18 @@ export const getValue = (rootState, entry) =>
  * - hidden: it's disabled by the game in an embed, or its parent is hidden.
  *   A row whose parent is off stays visible, disabled.
  *
- * `disabledOptions` is getters["game/disabledOptions"].
+ * `disabledOptions` is getters["game/disabledOptions"]. `lookup` finds the
+ * parent by id, for rows whose entries differ from the registry's (see
+ * settings/scope.js).
  */
-export const entryState = (rootState, disabledOptions, entry) => {
+export const entryState = (
+  rootState,
+  disabledOptions,
+  entry,
+  lookup = byId
+) => {
   const parent = entry.dependsOn
-    ? entryState(rootState, disabledOptions, byId(entry.dependsOn))
+    ? entryState(rootState, disabledOptions, lookup(entry.dependsOn), lookup)
     : null;
   const parentOff = Boolean(parent && !parent.value);
   const gameDisabled = Boolean(
