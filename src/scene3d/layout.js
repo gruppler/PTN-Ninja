@@ -124,7 +124,29 @@ export function boardLayout(metrics, { size }) {
   };
 }
 
-// One entry per square, where the board draws it
+// A square's ring, as the game numbers it (Game/Board/Square.js): 1 on the
+// edge, counting inward
+export const ringOf = (file, rank, size) => {
+  const offset = (size - 1) / 2;
+  const ring = (i) => 1 + Math.round(offset - Math.abs(i - offset));
+  return Math.min(ring(file), ring(rank));
+};
+
+// The ring a square of ring `ring` shows on a board of `size`, as Square.vue
+// has it: counted from the centre with `fromCenter`, and 0 (none) past the
+// theme's `count`
+export const shownRing = (
+  ring,
+  size,
+  { fromCenter = false, count = 0 } = {}
+) => {
+  if (fromCenter) {
+    ring = Math.round(size / 2) - ring + 1;
+  }
+  return ring > count ? 0 : ring;
+};
+
+// One entry per square, where the board draws it, with its ring (ringOf)
 export function squares({ size, transform }) {
   const list = [];
   for (let rank = 0; rank < size; rank++) {
@@ -135,6 +157,7 @@ export function squares({ size, transform }) {
         x: col - (size - 1) / 2,
         z: (size - 1) / 2 - row,
         dark: file % 2 === rank % 2,
+        ring: ringOf(file, rank, size),
       });
     }
   }

@@ -38,6 +38,7 @@ const FULL_QUALITY = [
   "a piece's shadow falls on the marks on the board",
   "the table is close to the page's background",
   "the frame's lip hides the marks behind it at a low angle",
+  "from straight above, a ringed board is the 2D board's colours",
 ];
 
 // In each of FULL_QUALITY's tests: its scene is drawn as the app draws it,
@@ -5110,6 +5111,175 @@ test.describe("with WebGL", () => {
       });
       await setUI(page, "board3DRotation", "tilt");
       await tilt(page, [0, 0.65]);
+    }
+  });
+
+  // Two squares in each ring of a 6x6 board, a light one and a dark one:
+  // f3 f4 ring 1, e3 e4 ring 2, d3 d4 ring 3. On the board's lit side: the
+  // scene's top view darkens the squares by the frame's left and near edges
+  // more than the 6 levels these tests allow, rings or none.
+  const RING_SQUARES = ["f3", "f4", "e3", "e4", "d3", "d4"];
+  // The 2D board's colour at the middle of each of RING_SQUARES, as the page
+  // shows it
+  const ringSquares2D = async (page) => {
+    const centres = await page.evaluate((coords) => {
+      return coords.map((coord) => {
+        const box = document
+          .querySelector(`.board-container .square[data-coord="${coord}"]`)
+          .getBoundingClientRect();
+        return [box.left + box.width / 2, box.top + box.height / 2];
+      });
+    }, RING_SQUARES);
+    const colors = [];
+    for (const [x, y] of centres) {
+      const png = await page.screenshot({
+        clip: { x: Math.round(x), y: Math.round(y), width: 1, height: 1 },
+      });
+      colors.push(
+        await page.evaluate(async (data) => {
+          const image = new Image();
+          image.src = "data:image/png;base64," + data;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext("2d");
+          context.drawImage(image, 0, 0);
+          return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+        }, png.toString("base64"))
+      );
+    }
+    return colors;
+  };
+  // The scene's colour at the middle of each of RING_SQUARES
+  const ringSquares3D = (page) =>
+    page.evaluate(async (coords) => {
+      const { camera, layout } = await window.app.$scene3d();
+      const { scene, camera: cam } = window.__vm.BoardScene;
+      const squares = layout.squares({ size: 6, transform: [0, 0] });
+      return coords.map((coord) => {
+        const { x, z } = squares.find((square) => square.coord === coord);
+        return scene.readPixel(...camera.project(cam, [x, 0, z]));
+      });
+    }, RING_SQUARES);
+
+  test("from straight above, a ringed board is the 2D board's colours", async ({
+    page,
+  }) => {
+    await expectFullQuality(page);
+    await loadPTN(page, '[Size "6"]');
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    try {
+      // essence counts its rings from the edge, aaron from the centre; aqua
+      // is checkered
+      for (const theme of ["essence", "aaron", "aqua"]) {
+        await setUI(page, "themeID", theme);
+        await choose(page, "2d");
+        await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+        await expect(
+          page.locator(".board-container .square[data-coord='a1']")
+        ).toHaveCount(1, { timeout: 30000 });
+        // The ring layers' fade in
+        await page.waitForFunction(
+          () =>
+            !document
+              .querySelector(".board-container")
+              .getAnimations({ subtree: true }).length
+        );
+        const twoD = await ringSquares2D(page);
+        await choose(page, "3d");
+        await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+        await find(page, "Board");
+        await find(page, "BoardScene");
+        await expect
+          .poll(
+            () => page.evaluate(() => Boolean(window.__vm.BoardScene.scene)),
+            {
+              timeout: 30000,
+            }
+          )
+          .toBe(true);
+        await page.evaluate(() => {
+          window.__vm.Board.boardRotation = [0, 0];
+        });
+        await sceneAtRest(page);
+        const threeD = await ringSquares3D(page);
+        RING_SQUARES.forEach((coord, i) => {
+          [0, 1, 2].forEach((c) =>
+            expect(
+              Math.abs(threeD[i][c] - twoD[i][c]),
+              `${theme} ${coord}: 3D ${threeD[i]}, 2D ${twoD[i]}`
+            ).toBeLessThanOrEqual(6)
+          );
+        });
+        // The rings are there to see: rings 1 and 3 differ
+        expect(
+          Math.max(...[0, 1, 2].map((c) => Math.abs(twoD[0][c] - twoD[4][c]))),
+          theme
+        ).toBeGreaterThan(10);
+      }
+    } finally {
+      await setUI(page, "themeID", "classic");
+      await page.evaluate((tilt) => {
+        window.__vm.Board.boardRotation = tilt;
+        return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
+      }, tilt);
+    }
+  });
+
+  test("the rings come and go with the theme", async ({ page }) => {
+    await loadPTN(page, '[Size "6"]');
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    // How far, at most, the scene's colour at the middle of each of
+    // RING_SQUARES is from the theme's for that square, from straight above
+    const off = async () => {
+      const shown = await ringSquares3D(page);
+      const wanted = await page.evaluate(async (coords) => {
+        const { layout, theme } = await window.app.$scene3d();
+        const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+        const squares = layout.squares({ size: 6, transform: [0, 0] });
+        return coords.map((coord) => {
+          const square = squares.find((square) => square.coord === coord);
+          const ring = layout.shownRing(square.ring, 6, colors.rings);
+          const hex = (colors.rings.squares[ring] || colors.squares)[
+            square.dark ? 1 : 0
+          ];
+          return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+        });
+      }, RING_SQUARES);
+      return Math.max(
+        ...shown.flatMap((color, i) =>
+          color.map((value, c) => Math.abs(value - wanted[i][c]))
+        )
+      );
+    };
+    // How far apart f3 and d3 are, rings 1 and 3, both light squares
+    const apart = async () => {
+      const colors = await ringSquares3D(page);
+      return Math.max(
+        ...[0, 1, 2].map((c) => Math.abs(colors[0][c] - colors[4][c]))
+      );
+    };
+    try {
+      await page.evaluate(() => {
+        window.__vm.Board.boardRotation = [0, 0];
+      });
+      await sceneAtRest(page);
+      const plain = await apart();
+      expect(await off()).toBeLessThanOrEqual(6);
+      await setUI(page, "themeID", "essence");
+      await expect.poll(off, { timeout: 30000 }).toBeLessThanOrEqual(6);
+      // essence's squares are all alike but for their rings
+      expect(await apart()).toBeGreaterThan(plain + 10);
+      await setUI(page, "themeID", "classic");
+      await expect.poll(off, { timeout: 30000 }).toBeLessThanOrEqual(6);
+      expect(await apart()).toBe(plain);
+    } finally {
+      await setUI(page, "themeID", "classic");
+      await page.evaluate((tilt) => {
+        window.__vm.Board.boardRotation = tilt;
+        return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
+      }, tilt);
     }
   });
 

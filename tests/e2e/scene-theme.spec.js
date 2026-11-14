@@ -1,5 +1,6 @@
 // @ts-check
 const { test, expect, openApp, resetView3D } = require("./helpers");
+const { compositeColors } = require("../../src/themes.js");
 
 test.beforeEach(async ({ page }) => {
   await openApp(page); // in 2D
@@ -98,6 +99,8 @@ test("themes translate to the scene's colors", async ({ page }) => {
       return theme.sceneTheme(window.app.$store.getters["ui/theme"](id));
     }, id);
     expect(actual.rimWidth, id).toBeCloseTo(expected.rimWidth, 6);
+    // The rings have tests of their own
+    delete actual.rings;
     expect({ ...actual, rimWidth: 0 }, id).toEqual({
       ...expected,
       rimWidth: 0,
@@ -292,4 +295,99 @@ test("an incomplete or odd theme still yields colors", async ({ page }) => {
     expect(r.same, name).toBe(false);
   }
   expect(results.constructor.shape).toBe(null);
+});
+
+// A theme's rings as the scene gets them: for each ring, the two squares'
+// colours and the two grounds', the ring's colour laid over each at
+// rings-opacity as Square.vue lays it (compositeColors)
+test("a theme's rings tint its squares as 2D tints them", async ({ page }) => {
+  const results = await page.evaluate(async () => {
+    const { theme } = await window.app.$scene3d();
+    const classic = window.app.$store.getters["ui/theme"]("classic");
+    const with_ = (changes, colors = {}) => ({
+      ...classic,
+      ...changes,
+      vars: { ...classic.vars, ...(changes.vars || {}) },
+      colors: { ...classic.colors, ...colors },
+    });
+    const ringed = with_(
+      { rings: 2, fromCenter: true, vars: { "rings-opacity": 0.5 } },
+      { ring1: "#ff0000", ring2: "#0000ff80", ring3: "#00ff00" }
+    );
+    const shaped = with_(
+      { boardStyle: "grid2", rings: 2, vars: { "rings-opacity": 0.5 } },
+      { ring1: "#ff0000", ring2: "#0000ff80" }
+    );
+    const plain = theme.sceneTheme(classic);
+    const plainShaped = theme.sceneTheme(with_({ boardStyle: "grid2" }));
+    const out = {
+      plain,
+      plainShaped,
+      ringed: theme.sceneTheme(ringed),
+      shaped: theme.sceneTheme(shaped),
+      noOpacity: theme.sceneTheme(
+        with_(
+          { rings: 1, vars: { "rings-opacity": undefined } },
+          {
+            ring1: "#ff0000",
+          }
+        )
+      ),
+      missing: theme.sceneTheme(
+        with_({ rings: 2 }, { ring1: undefined, ring2: "red" })
+      ),
+      none: theme.sceneTheme(with_({ rings: 0 }, { ring1: "#ff0000" })),
+      noCount: theme.sceneTheme(
+        (() => {
+          const t = with_({}, { ring1: "#ff0000" });
+          delete t.rings;
+          return t;
+        })()
+      ),
+    };
+    return out;
+  });
+  const { plain, plainShaped } = results;
+  const over = (colors, ring, opacity) =>
+    colors.map((c) => compositeColors(c, ring, opacity));
+  const expected = {
+    ringed: {
+      1: over(plain.squares, "#ff0000", 0.5),
+      2: over(plain.squares, "#0000ff80", 0.5),
+    },
+    shaped: {
+      1: over(plainShaped.squares, "#ff0000", 0.5),
+      2: over(plainShaped.squares, "#0000ff80", 0.5),
+    },
+    noOpacity: over(plain.squares, "#ff0000", 0.25),
+  };
+
+  // Blank: the ring tints the whole square, ground and all; ring3 is past
+  // the count
+  expect(results.ringed.rings).toEqual({
+    count: 2,
+    fromCenter: true,
+    squares: expected.ringed,
+    grounds: expected.ringed,
+  });
+  expect(results.ringed.squares).toEqual(plain.squares);
+  expect(expected.ringed[1]).not.toEqual(plain.squares);
+  // A board style: the ring tints its shape, and leaves the ground
+  expect(results.shaped.rings).toEqual({
+    count: 2,
+    fromCenter: false,
+    squares: expected.shaped,
+    grounds: { 1: plainShaped.grounds, 2: plainShaped.grounds },
+  });
+  // No rings-opacity: 0.25
+  expect(results.noOpacity.rings.squares[1]).toEqual(expected.noOpacity);
+  // A ring colour missing or not a hex colour, no rings, or no count: the
+  // plain squares
+  for (const name of ["missing", "none", "noCount"]) {
+    expect(results[name].rings.squares, name).toEqual({});
+    expect(results[name].rings.grounds, name).toEqual({});
+    expect(results[name].squares, name).toEqual(plain.squares);
+  }
+  expect(results.none.rings.count).toBe(0);
+  expect(results.noCount.rings.count).toBe(0);
 });

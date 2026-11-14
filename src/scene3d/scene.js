@@ -66,6 +66,7 @@ import {
   composeTurns,
   contactShades,
   onBoard,
+  shownRing,
   turnLift,
   turnNeed,
 } from "./layout";
@@ -342,6 +343,9 @@ export function createScene(
   let squareList = [];
   let squareColors = [PLACEHOLDER, PLACEHOLDER];
   let groundColors = [PLACEHOLDER, PLACEHOLDER];
+  // The theme's rings (theme.sceneTheme's `rings`): none until it is given
+  const NO_RINGS = { count: 0, fromCenter: false, squares: {}, grounds: {} };
+  let rings = NO_RINGS;
   // Each square's ground and shape colors as drawn, by squareList's index;
   // during a turn, what each place showed before it ({ ground, inset }), and
   // how far the colors have come from that
@@ -796,10 +800,13 @@ export function createScene(
 
   const tint = new Color();
   // Each square's color in a layer, `name` "ground" or "inset", into `shown`:
-  // the theme's, or part-way to it from what its place showed before
-  const colorLayer = (mesh, colors, name, shown) => {
+  // the theme's, tinted by its ring's, or part-way to it from what its place
+  // showed before
+  const colorLayer = (mesh, colors, ringColors, name, shown) => {
+    const size = Math.round(Math.sqrt(squareList.length));
     squareList.forEach((square, i) => {
-      tint.set(colors[square.dark ? 1 : 0]);
+      const ring = shownRing(square.ring, size, rings);
+      tint.set((ringColors[ring] || colors)[square.dark ? 1 : 0]);
       const from = fadeFrom && fadeFrom[i];
       if (from && fade < 1) {
         tint.lerpColors(from[name], tint, fade);
@@ -815,8 +822,8 @@ export function createScene(
     }
   };
   const colorSquares = () => {
-    colorLayer(board, groundColors, "ground", groundShown);
-    colorLayer(insets, squareColors, "inset", insetShown);
+    colorLayer(board, groundColors, rings.grounds, "ground", groundShown);
+    colorLayer(insets, squareColors, rings.squares, "inset", insetShown);
   };
 
   const removeInsets = () => {
@@ -1319,6 +1326,7 @@ export function createScene(
       });
       squareColors = theme.squares;
       groundColors = theme.grounds;
+      rings = theme.rings || NO_RINGS;
       const shape = theme.squareShape;
       if (
         !shape ||

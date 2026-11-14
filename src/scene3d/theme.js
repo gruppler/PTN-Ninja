@@ -13,6 +13,9 @@ const SQUARE_SHAPES = Object.freeze({
   grid3: { inset: 0.06, radius: 0.132 },
 });
 
+// Square.vue has a color for rings 1 to 4 only
+const MAX_RINGS = 4;
+
 // Piece.vue draws the border `piece-border-width` times this many squares wide
 const RIM_WIDTH = 0.013;
 
@@ -73,6 +76,38 @@ const piece = (c, n) => {
   };
 };
 
+// The rings Square.vue tints the squares in: `count` of them, numbered from
+// the centre with `fromCenter`, and for each ring with a hex color in the
+// theme, its color laid over each square's at `rings-opacity`. The tint
+// covers what Square.vue's ring layer covers: the board style's shape, or
+// with no style the whole square. `input` is the theme as given, before
+// complete() fills in a ring color it lacks.
+const ringTints = (input, theme, squares, grounds, shaped) => {
+  const count = Number(theme.rings);
+  const given = theme.vars["rings-opacity"];
+  const opacity =
+    given === undefined || given === null || !isFinite(Number(given))
+      ? 0.25
+      : Math.min(1, Math.max(0, Number(given)));
+  const tint = (colors, ring) =>
+    colors.map((color) => compositeColors(color, ring, opacity));
+  const colors = isObject(input) && isObject(input.colors) ? input.colors : {};
+  const rings = {
+    count: isFinite(count) && count > 0 ? Math.floor(count) : 0,
+    fromCenter: Boolean(theme.fromCenter),
+    squares: {},
+    grounds: {},
+  };
+  for (let n = 1; n <= Math.min(rings.count, MAX_RINGS); n++) {
+    const color = colors["ring" + n];
+    if (isString(color) && HEX.test(color)) {
+      rings.squares[n] = tint(squares, color);
+      rings.grounds[n] = shaped ? [...grounds] : tint(grounds, color);
+    }
+  }
+  return rings;
+};
+
 export const sceneTheme = (input) => {
   const theme = complete(input);
   const c = theme.colors;
@@ -112,6 +147,7 @@ export const sceneTheme = (input) => {
     squareShape,
     squares,
     grounds,
+    rings: ringTints(input, theme, squares, grounds, Boolean(squareShape)),
     panel: over(frame, c.board3),
     text: over(frame, secondaryDark ? c.textLight : c.textDark),
     // The text on a dark piece, and on a light one

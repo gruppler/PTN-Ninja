@@ -145,25 +145,95 @@ test("squares follow the board transform", async ({ page }) => {
     x: -2.5,
     z: 2.5,
     dark: true,
+    ring: 1,
   });
   expect(await at([0, 0], "b1")).toEqual({
     coord: "b1",
     x: -1.5,
     z: 2.5,
     dark: false,
+    ring: 1,
   });
   expect(await at([1, 0], "a1")).toEqual({
     coord: "a1",
     x: -2.5,
     z: -2.5,
     dark: true,
+    ring: 1,
   });
   expect(await at([0, 1], "a1")).toEqual({
     coord: "a1",
     x: 2.5,
     z: 2.5,
     dark: true,
+    ring: 1,
   });
+});
+
+// Each square's ring as the game numbers it (Game/Board/Square.js): 1 at the
+// edge, counting inward
+test("each square's ring is the game's", async ({ page }) => {
+  for (let size = 3; size <= 8; size++) {
+    await loadPTN(page, `[Size "${size}"]`);
+    const { game, scene } = await page.evaluate(async (size) => {
+      const { layout } = await window.app.$scene3d();
+      const game = {};
+      Object.values(window.app.$store.state.game.board.squares).forEach(
+        (square) => (game[square.static.coord] = square.static.ring)
+      );
+      const scene = {};
+      layout
+        .squares({ size, transform: [1, 1] })
+        .forEach((square) => (scene[square.coord] = square.ring));
+      return { game, scene };
+    }, size);
+    expect(Object.keys(scene), `${size}`).toHaveLength(size * size);
+    expect(scene, `${size}`).toEqual(game);
+  }
+});
+
+// Which ring a square shows, as Square.vue's ring: counted from the centre
+// with fromCenter, and none past the theme's count
+test("a square shows its ring as the 2D board does", async ({ page }) => {
+  const failures = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    // Square.vue's ring, with a ring of `ring` on a board of `size`
+    const twoD = (ring, size, { fromCenter, rings }) => {
+      if (fromCenter) ring = Math.round(size / 2) - ring + 1;
+      return ring > rings ? 0 : ring;
+    };
+    const failures = [];
+    for (let size = 3; size <= 8; size++) {
+      for (let ring = 1; ring <= Math.ceil(size / 2); ring++) {
+        for (const fromCenter of [false, true]) {
+          for (let rings = 0; rings <= 4; rings++) {
+            const shown = layout.shownRing(ring, size, {
+              fromCenter,
+              count: rings,
+            });
+            const expected = twoD(ring, size, { fromCenter, rings });
+            if (shown !== expected) {
+              failures.push({ size, ring, fromCenter, rings, shown, expected });
+            }
+          }
+        }
+      }
+    }
+    return failures;
+  });
+  expect(failures).toEqual([]);
+  // The centre counted as ring 1, and the theme's count as the cap
+  const shown = (ring, size, rings) =>
+    page.evaluate(
+      async (args) => (await window.app.$scene3d()).layout.shownRing(...args),
+      [ring, size, rings]
+    );
+  expect(await shown(3, 6, { fromCenter: true, count: 4 })).toBe(1);
+  expect(await shown(1, 6, { fromCenter: true, count: 4 })).toBe(3);
+  expect(await shown(1, 7, { fromCenter: true, count: 4 })).toBe(4);
+  expect(await shown(3, 6, { fromCenter: false, count: 2 })).toBe(0);
+  expect(await shown(1, 6, { fromCenter: true, count: 2 })).toBe(0);
+  expect(await shown(1, 6, {})).toBe(0);
 });
 
 test("boardTurn says how each square moves", async ({ page }) => {
