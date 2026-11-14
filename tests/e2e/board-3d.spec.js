@@ -2,7 +2,7 @@
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { devices } = require("@playwright/test");
 const { test, expect, openApp, loadPTN, resetView3D } = require("./helpers");
-const { setUI, sceneQuality } = require("./scene-helpers");
+const { setUI, sceneQuality, CHEAP_SCENE } = require("./scene-helpers");
 
 // Tests that need a WebGL context skip where there is none. Where headless
 // Chromium only has software rendering, WEBGL_ARGS="--use-angle=gl" runs them
@@ -3590,6 +3590,8 @@ test.describe("with WebGL", () => {
   });
 
   test("two fingers zoom and tilt", async ({ browser, baseURL }) => {
+    // A second app loaded beside the worker's own
+    test.setTimeout(400000);
     // A touchscreen from the start, in a page of its own: Quasar's
     // v-touch-pan listens for touches only where the page found one when it
     // loaded. The browser keeps its launch args (WebGL, web security).
@@ -3602,6 +3604,11 @@ test.describe("with WebGL", () => {
     try {
       const cdp = await context.newCDPSession(page);
       await openApp(page, { timeout: 120000 });
+      // Drawn cheaply: the test measures the view, not the picture
+      await page.evaluate(
+        (options) => (window.__sceneTest = options),
+        CHEAP_SCENE
+      );
       await setUI(page, "showPTN", false);
       await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. b2 Sd3');
       await choose(page, "3d");
