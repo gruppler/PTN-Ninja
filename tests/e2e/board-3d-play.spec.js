@@ -587,6 +587,63 @@ test("hover follows a turn of the board under a still mouse", async ({
   await expect.poll(async () => (await store(page)).hovered).toBe(under.square);
 });
 
+test("a touch forgets where the mouse was", async ({ browser, baseURL }) => {
+  // A touchscreen with a mouse, from the start, as the pinch's
+  const context = await browser.newContext({
+    ...devices["Desktop Chrome"],
+    hasTouch: true,
+    baseURL,
+  });
+  const page = await context.newPage();
+  try {
+    const cdp = await context.newCDPSession(page);
+    await openApp(page, { timeout: 120000 });
+    await page.evaluate(
+      (options) => (window.__sceneTest = options),
+      CHEAP_SCENE
+    );
+    await setUI(page, "showPTN", false);
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+    await enter3D(page);
+    // The mouse rests on a3
+    const a3 = await drawnAt(page, await squareTop(page, "a3"));
+    await page.mouse.move(a3.x, a3.y);
+    await expect.poll(async () => (await store(page)).hovered).toBe("a3");
+    const before = await store(page);
+    // Every square the hover is set to from here on
+    await page.evaluate(() => {
+      window.__hovered = [];
+      window.app.$store.watch(
+        (state) => state.game.hoveredSquare,
+        (coord) => window.__hovered.push(coord)
+      );
+    });
+    // A tap on d4 plays a flat there
+    const d4 = await drawnAt(page, await squareTop(page, "d4"));
+    const touch = (type, points) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      });
+    await touch("touchStart", [[d4.x, d4.y]]);
+    await touch("touchEnd", []);
+    await expect
+      .poll(async () => (await store(page)).ply, { timeout: 30000 })
+      .not.toBe(before.ply);
+    await atRest(page);
+    // The move put a stack where the pieces can be picked: the hover is not
+    // looked for again at the mouse's old place
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(resolve))
+    );
+    const hovered = await page.evaluate(() => window.__hovered);
+    expect(hovered).not.toContain("a3");
+    expect((await store(page)).hovered).not.toBe("a3");
+  } finally {
+    await context.close();
+  }
+});
+
 test("hover follows a move under a still mouse", async ({ page }) => {
   // b2's tall stack drawn over b3 or b4
   await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1212121211,x4/x6 1 6"]');

@@ -1040,6 +1040,12 @@ export default {
     scenePress(event) {
       this.panMoved = false;
       const touch = event.type === "touchstart";
+      // A touch forgets the mouse: where it rested, and what it hovered, are
+      // not looked at again once the board settles (sceneRehover)
+      if (touch && this.scenePointer) {
+        this.scenePointer = null;
+        this.sceneHover(null);
+      }
       if (touch ? event.touches.length !== 1 : event.button === 1) {
         return;
       }
