@@ -1,6 +1,5 @@
 // A theme's colors and square shapes, as the scene draws them: every color
 // opaque (`#rrggbb`), since the scene has no translucent surfaces.
-import { colors } from "quasar";
 import { cloneDeep, isObject, isString } from "lodash";
 import { THEMES, compositeColors, computeMissing, isDark } from "../themes";
 
@@ -108,7 +107,8 @@ export const sceneTheme = (input) => {
 
   return {
     frame,
-    table: colors.lighten(frame, -35),
+    // The page's background, which the table reads as beside the frame
+    table: frame,
     squareShape,
     squares,
     grounds,

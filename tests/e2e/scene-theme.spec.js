@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
 const EXPECTED = {
   classic: {
     frame: "#607d8b",
-    table: "#3e515a",
+    table: "#607d8b",
     squares: ["#90a4ae", "#8a9faa"],
     grounds: ["#90a4ae", "#8a9faa"],
     squareShape: null,
@@ -36,7 +36,7 @@ const EXPECTED = {
   // diamonds1 with the checker on
   ignis: {
     frame: "#330721",
-    table: "#210515",
+    table: "#330721",
     squares: ["#b01e32", "#a11b2f"],
     grounds: ["#a11b2f", "#8c172e"],
     squareShape: { inset: 0, radius: 0.1 },
@@ -64,7 +64,7 @@ const EXPECTED = {
   // diamonds3 with no checker, so every square is the same circle
   bubbletron: {
     frame: "#282033",
-    table: "#1a1521",
+    table: "#282033",
     squares: ["#202b59", "#202b59"],
     grounds: ["#282033", "#282033"],
     squareShape: { inset: 0, radius: 0.5 },

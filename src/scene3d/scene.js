@@ -79,6 +79,7 @@ import {
   disposeLights,
   lightLook,
   lightNormal,
+  lightOn,
   lightScale,
   setLightLook,
   updateLights,
@@ -111,6 +112,11 @@ const TABLE_SIZE = 400;
 // From and to how far from the board's centre the table fades into the clear
 // colour: beyond what any view but a low one shows, and done before its edge
 const TABLE_FADE = [40, TABLE_SIZE / 2 - 10];
+// The table: the page's background colour just beside the frame, past its
+// shadow, and this much of it (of its linear value) where the lamps no
+// longer reach, toward the view's edges, and in the clear colour beyond
+const TABLE_NEAR = 0.6;
+const TABLE_EDGE = 0.8;
 const KINDS = ["flat", "wall", "cap"];
 // The faded pieces' meshes' keys end in this
 const FADED = "faded";
@@ -228,6 +234,8 @@ export function createScene(
   ];
   const bodyMaterials = [boardMaterial, insetMaterial, slabMaterial];
   const clearColor = new Color(PLACEHOLDER);
+  // The page's background colour, which the table is lit to read as
+  const tableColor = new Color(PLACEHOLDER);
 
   // Far out, the table fades into the clear colour, so that seen nearly
   // edge-on, the lowest tilt with the strongest perspective, where the view
@@ -334,6 +342,42 @@ export function createScene(
   let fadeFrom = null;
   let fade = 1;
   let layout = null;
+
+  // The table's colours for the lights and the layout: part lit, for the
+  // frame's shadow and a gentle fall toward the edges, part its own (its
+  // emissive colour), so that it reads as the page's background beside the
+  // frame and TABLE_EDGE of it where only the hemisphere lights it, which is
+  // also the clear colour it fades into far out
+  const lightTable = () => {
+    let lit = 1;
+    let own = 0;
+    let edge = 1;
+    if (lights && layout) {
+      const { frame, center } = layout;
+      const y = LIP - FRAME_DEPTH;
+      const x = (frame.x0 + frame.x1) / 2;
+      const z = (frame.z0 + frame.z1) / 2;
+      const top = lightOn(lights, [center.x, 0, center.z]);
+      const near =
+        [
+          [frame.x0 - TABLE_NEAR, y, z],
+          [frame.x1 + TABLE_NEAR, y, z],
+          [x, y, frame.z0 - TABLE_NEAR],
+          [x, y, frame.z1 + TABLE_NEAR],
+        ].reduce((sum, point) => sum + lightOn(lights, point), 0) /
+        (4 * top);
+      const far =
+        lightOn(lights, [center.x + TABLE_FADE[0], y, center.z]) / top;
+      // lit × near + own = 1, lit × far + own = TABLE_EDGE
+      lit = near > far ? (1 - TABLE_EDGE) / (near - far) : 0;
+      own = Math.max(0, 1 - lit * near);
+      edge = lit * far + own;
+    }
+    tableMaterial.color.copy(tableColor).multiplyScalar(lit);
+    tableMaterial.emissive.copy(tableColor).multiplyScalar(own);
+    clearColor.copy(tableColor).multiplyScalar(edge);
+    renderer.setClearColor(clearColor, 1);
+  };
 
   // The light and shade as last given to setTuning
   let tuning = { ...TUNING_DEFAULTS };
@@ -1105,6 +1149,7 @@ export function createScene(
         scene.add(lights);
         lightEnvironment();
       }
+      lightTable();
 
       // The coordinates wait for setLabels: the list they have was made for
       // the last layout
@@ -1193,6 +1238,7 @@ export function createScene(
         setLightLook(lights, tuning);
       }
       lightEnvironment();
+      lightTable();
       contact.setLook({
         strength: tuning.contactStrength,
         spread: tuning.contactSpread,
@@ -1229,9 +1275,8 @@ export function createScene(
       if (disposed) {
         return;
       }
-      clearColor.set(theme.table);
-      renderer.setClearColor(clearColor, 1);
-      tableMaterial.color.set(theme.table);
+      tableColor.set(theme.table);
+      lightTable();
       frameMaterial.color.set(theme.frame);
       slabMaterial.color.set(theme.frame);
       panelMaterial.color.set(theme.panel);

@@ -4277,6 +4277,62 @@ test.describe("with WebGL", () => {
       { x0, x1, z0, z1, y }
     );
 
+  test("the table is close to the page's background", async ({ page }) => {
+    // The table's reading beside the frame, past its shadow, and at the
+    // canvas's left edge level with it, against the page's background (the
+    // theme's secondary), from straight above and at the default tilt
+    const read = () =>
+      page.evaluate(async () => {
+        const { camera, dimensions } = await window.app.$scene3d();
+        const { Board, BoardScene } = window.__vm;
+        const L = Board.sceneLayout;
+        const y = dimensions.LIP - dimensions.FRAME_DEPTH;
+        const z = (L.frame.z0 + L.frame.z1) / 2;
+        const near = camera.project(BoardScene.camera, [
+          L.frame.x0 - 0.6,
+          y,
+          z,
+        ]);
+        const hex = window.app.$store.state.ui.theme.colors.secondary;
+        return {
+          page: [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)),
+          near: BoardScene.scene.readPixel(...near),
+          edge: BoardScene.scene.readPixel(2, near[1]),
+        };
+      });
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    try {
+      for (const theme of ["classic", "paper", "aether"]) {
+        await setUI(page, "themeID", theme);
+        for (const rotation of [
+          [0, 0],
+          [0, 0.65],
+        ]) {
+          await page.evaluate((rotation) => {
+            window.__vm.Board.boardRotation = rotation;
+          }, rotation);
+          await sceneAtRest(page);
+          const label = `${theme} ${rotation}`;
+          const { page: bg, near, edge } = await read();
+          [0, 1, 2].forEach((i) => {
+            expect(
+              Math.abs(near[i] - bg[i]),
+              `${label} near`
+            ).toBeLessThanOrEqual(10);
+            expect(bg[i] - edge[i], `${label} edge`).toBeLessThanOrEqual(25);
+            // A gentle gradient: darker toward the edge, never lighter
+            expect(edge[i], `${label} edge`).toBeLessThanOrEqual(near[i] + 1);
+          });
+        }
+      }
+    } finally {
+      await setUI(page, "themeID", "classic");
+      await page.evaluate((tilt) => {
+        window.__vm.Board.boardRotation = tilt;
+      }, tilt);
+    }
+  });
+
   test("a piece's shadow falls on the marks on the board", async ({ page }) => {
     // Dark squares, for light marks: a shadow shows on them
     const original = await page.evaluate(() =>

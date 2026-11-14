@@ -258,3 +258,32 @@ export function disposeLights(group) {
     }
   });
 }
+
+// The light the lamps and the hemisphere put on a face looking up at
+// `point` ([x, y, z]), unshadowed, as three.js lights it: each lamp's
+// intensity over the square of its distance, by the cosine of its angle from
+// straight above and its cone's falloff, and the hemisphere's sky
+export function lightOn(group, [x, y, z]) {
+  let sum = 0;
+  group.children.forEach((light) => {
+    if (light.userData.ambient) {
+      sum += light.intensity;
+    } else if (light.isSpotLight) {
+      const lx = light.position.x - x;
+      const ly = light.position.y - y;
+      const lz = light.position.z - z;
+      const d = Math.hypot(lx, ly, lz);
+      const ax = light.position.x - light.target.position.x;
+      const ay = light.position.y - light.target.position.y;
+      const az = light.position.z - light.target.position.z;
+      const angle =
+        (lx * ax + ly * ay + lz * az) / (d * Math.hypot(ax, ay, az));
+      const cone = Math.cos(light.angle);
+      const inner = Math.cos(light.angle * (1 - light.penumbra));
+      const t = Math.min(Math.max((angle - cone) / (inner - cone), 0), 1);
+      const spot = t * t * (3 - 2 * t);
+      sum += (light.intensity * spot * Math.max(ly / d, 0)) / (d * d);
+    }
+  });
+  return sum;
+}
