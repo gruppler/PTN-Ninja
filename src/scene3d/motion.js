@@ -160,7 +160,13 @@ export function planTurn(angle, lift, need, start = 0, spin = 0) {
     }
   }
   const found = leads.find((lead) => clear(plan(lead, lead)));
-  return found === undefined ? plan(latest, latest) : plan(found, found);
+  // Never: the last lead tried turns the board once it is nearly all the
+  // way up, TURN_PEAK × the lift that clears it at every angle (or higher,
+  // where a turn it takes over from had it)
+  if (found === undefined) {
+    throw new Error(`planTurn: no lead clears a turn by ${angle}`);
+  }
+  return plan(found, found);
 }
 
 // A turn taking over at `t` from the turn planned as `plan`, to turn the
@@ -392,7 +398,13 @@ export function planFlip(movers, still = [], size = 0) {
         const below = line[j];
         const d = Math.abs(stack.s - below.s);
         const r = stack.along + below.along;
-        if (d <= r) continue;
+        // Never for two squares' stacks, a square or more apart along the
+        // line, and each reaching less than half a square along it
+        if (d <= r) {
+          throw new Error(
+            `planFlip: stacks ${d} apart along their line overlap (${r})`
+          );
+        }
         const rise = 1 - (r / d) ** 2;
         stack.lift = Math.max(
           stack.lift,

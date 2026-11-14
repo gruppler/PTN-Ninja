@@ -490,6 +490,12 @@ test("a turn taken over mid-way carries on from where the board is", async ({
               failures.push(`${label} t ${s}: comes down early`);
             }
             const off = b.angle - next.angle;
+            // As high as what it sweeps needs, at every moment
+            if (b.lift < need(off) - 1e-9) {
+              failures.push(
+                `${label} t ${s}: lift ${b.lift} under ${need(off)}`
+              );
+            }
             const over = [
               [-3, -3],
               [3, -3],
@@ -529,6 +535,49 @@ test("a turn taken over mid-way carries on from where the board is", async ({
     [TURN_BOARD.toString()]
   );
   expect(failures).toEqual([]);
+});
+
+test("a turn always finds a plan, and one that can't be cleared says so", async ({
+  page,
+}) => {
+  const result = await page.evaluate(
+    async ([TURN_BOARD]) => {
+      const { dimensions, layout, motion } = await window.app.$scene3d();
+      const all = new Function(`return (${TURN_BOARD})`)()(dimensions);
+      const size = 6;
+      const lift = layout.turnLift(size, all);
+      const need = layout.turnNeed(size, all);
+      const Q = Math.PI / 2;
+      const failures = [];
+      let plans = 0;
+      // Every turn, and every turn taken over from it every 1/40 of the way
+      // by every other
+      for (const first of [Q, -Q, Math.PI, -Math.PI])
+        for (let k = 0; k < 40; k++)
+          for (const angle of [Q, -Q, Math.PI]) {
+            const t = k / 40;
+            try {
+              const plan = motion.planTurn(first, lift, need);
+              motion.planTurnOn(plan, t, angle, lift, need);
+              plans += 2;
+            } catch (error) {
+              failures.push(`${first} then ${angle} at ${t}: ${error.message}`);
+            }
+          }
+      // A board that no lift can clear: no plan, said so
+      let impossible = null;
+      try {
+        motion.planTurn(Q, lift, () => Infinity);
+      } catch (error) {
+        impossible = error.message;
+      }
+      return { failures, plans, impossible };
+    },
+    [TURN_BOARD.toString()]
+  );
+  expect(result.failures).toEqual([]);
+  expect(result.plans).toBe(960);
+  expect(result.impossible).toMatch(/no lead/);
 });
 
 test("a wall keeps its lean in the room through a quarter turn", async ({
@@ -786,6 +835,33 @@ test("a flip moves every stack at once, on a slight arc, never through another",
     [GEOMETRY.toString(), FLIP_BOARD.toString()]
   );
   expect(result.failures).toEqual([]);
+});
+
+test("a flip of two stacks that overlap along their line says so", async ({
+  page,
+}) => {
+  const message = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    // Two flats on one row, 0.3 apart: their footprints (0.5 across)
+    // overlap along it, which no two squares' stacks do
+    const flat = (id, x) => ({ id, color: 1, kind: "flat", x, y: 0, z: 0.5 });
+    const a = flat("a", 0.15);
+    const b = flat("b", 0.45);
+    try {
+      motion.planFlip(
+        [
+          { from: a, to: { ...a, x: -a.x } },
+          { from: b, to: { ...b, x: -b.x } },
+        ],
+        [],
+        6
+      );
+    } catch (error) {
+      return error.message;
+    }
+    return null;
+  });
+  expect(message).toMatch(/overlap/);
 });
 
 test("an arc rises with the distance, between a floor and a ceiling", async ({
