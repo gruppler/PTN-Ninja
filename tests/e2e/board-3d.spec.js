@@ -40,6 +40,20 @@ const FULL_QUALITY = [
   "the frame's lip hides the marks behind it at a low angle",
 ];
 
+// In each of FULL_QUALITY's tests: its scene is drawn as the app draws it,
+// multisampled, so that a renamed test can't drop to the cheap scene unseen
+const expectFullQuality = async (page) =>
+  expect(
+    await page.evaluate(
+      () =>
+        document
+          .querySelector(".board-scene-canvas")
+          .getContext("webgl2")
+          .getContextAttributes().antialias
+    ),
+    "the scene drawn at full quality"
+  ).toBe(true);
+
 // The page is shared by the worker's tests: each starts from the view a
 // fresh app has, whatever ran before it
 test.beforeEach(async ({ page }) => {
@@ -4407,6 +4421,7 @@ test.describe("with WebGL", () => {
     );
 
   test("the table is close to the page's background", async ({ page }) => {
+    await expectFullQuality(page);
     // The table's reading beside the frame, past its shadow, and at the
     // canvas's left edge level with it, against the page's background (the
     // theme's secondary), from straight above and at the default tilt
@@ -4464,6 +4479,7 @@ test.describe("with WebGL", () => {
   });
 
   test("a piece's shadow falls on the marks on the board", async ({ page }) => {
+    await expectFullQuality(page);
     // Dark squares, for light marks: a shadow shows on them
     const original = await page.evaluate(() =>
       JSON.parse(JSON.stringify(window.app.$store.state.ui.theme))
@@ -4550,6 +4566,7 @@ test.describe("with WebGL", () => {
   test("the frame's lip hides the marks behind it at a low angle", async ({
     page,
   }) => {
+    await expectFullQuality(page);
     await setUI(page, "axisLabelsSmall", true);
     await expect
       .poll(() => marksDrawn(page), { timeout: 30000 })

@@ -34,7 +34,7 @@ import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
 // For tests only: a spec that sets window.__sceneTest before the scene is
 // made has it drawn as cheaply as that says, where it measures nothing that
 // changes. Never set by the app.
-const TEST_OPTIONS = ["pixelRatio", "shadowSize", "shadowSamples", "antialias"];
+const TEST_OPTIONS = ["shadowSize", "shadowSamples", "antialias"];
 const testQuality = () => {
   const test = window.__sceneTest;
   const options = {};
