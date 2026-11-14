@@ -29,13 +29,14 @@ const SURFACE_SPECULAR = 0.1;
 // (a wall or a capstone), the further the lighter, as the board's contact
 // shade does round a piece on the board. The lamps' shadow maps can't
 // resolve a gap that thin. How much of the color is taken away at the
-// footprint, and how far from it (in squares) it fades to nothing. Settled by
-// eye on two 6-high stacks seen from low down.
-export const STACK_CONTACT_STRENGTH = 0.6;
-export const STACK_CONTACT_REACH = 0.09;
+// footprint, and how far from it (in squares) it fades to nothing. Craig's
+// tuning, on two 6-high stacks seen from low down.
+export const STACK_CONTACT_STRENGTH = 1;
+export const STACK_CONTACT_REACH = 0.03;
 // How wide the soft ramp at its outer boundary is, inward from it: 0 is a
-// hard edge; the reach, a ramp from the footprint
-export const STACK_CONTACT_FEATHER = STACK_CONTACT_REACH;
+// hard edge; the reach, a ramp from the footprint; wider, one that starts
+// under it
+export const STACK_CONTACT_FEATHER = 0.05;
 
 // What can lie on a piece, as the stack contact knows it (STACK_FRAGMENT)
 export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };

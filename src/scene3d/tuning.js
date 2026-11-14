@@ -2,6 +2,11 @@
 // and the values saved for it. Plain: no three.js. Not a user setting: it is
 // on only with `?tune3d` in the page's URL or `tune3d` in localStorage, so
 // that it works in a production build too.
+//
+// The lights' values (ambient, environment, key and fill lamps) are ratios:
+// every light is scaled together so that a bare face looking up reads at its
+// theme colour from straight above (lights.js's lightNormal), so a slider
+// changes the balance and the shadows' contrast, not the level from above.
 
 // Where the panel keeps its values, as JSON
 export const TUNING_STORE = "tune3d-values";

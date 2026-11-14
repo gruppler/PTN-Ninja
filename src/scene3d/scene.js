@@ -78,6 +78,8 @@ import {
   createLights,
   disposeLights,
   lightLook,
+  lightNormal,
+  lightScale,
   setLightLook,
   updateLights,
 } from "./lights";
@@ -183,7 +185,6 @@ export function createScene(
   renderer.shadowMap.autoUpdate = false;
 
   const scene = new Scene();
-  scene.environmentIntensity = ENVIRONMENT;
   let environment = null;
   const makeEnvironment = () => {
     if (environment) {
@@ -334,6 +335,13 @@ export function createScene(
 
   // The light and shade as last given to setTuning
   let tuning = { ...TUNING_DEFAULTS };
+  // The environment's intensity, scaled as the lights are (lights.js's
+  // lightNormal), which count it in the level
+  const lightEnvironment = () => {
+    scene.environmentIntensity =
+      tuning.environment * (lights ? lightScale(lights) : lightNormal(tuning));
+  };
+  lightEnvironment();
 
   // The pieces as last given (their targets), sorted by id, and each as it
   // is drawn now, by id: the target itself when the piece is at rest
@@ -1093,6 +1101,7 @@ export function createScene(
         lights = createLights(layout, { rig, shadowSize, look: tuning });
         counts.lampsBuilt++;
         scene.add(lights);
+        lightEnvironment();
       }
 
       // The coordinates wait for setLabels: the list they have was made for
@@ -1178,10 +1187,10 @@ export function createScene(
         shadowsDirty = true;
       }
       tuning = next;
-      scene.environmentIntensity = tuning.environment;
       if (lights) {
         setLightLook(lights, tuning);
       }
+      lightEnvironment();
       contact.setLook({
         strength: tuning.contactStrength,
         spread: tuning.contactSpread,
@@ -1202,7 +1211,9 @@ export function createScene(
       return {
         ...tuning,
         ...(lights ? lightLook(lights) : {}),
-        environment: scene.environmentIntensity,
+        environment:
+          scene.environmentIntensity /
+          (lights ? lightScale(lights) : lightNormal(tuning)),
         contactStrength: shade.strength,
         contactSpread: shade.spread,
         contactFeather: shade.feather,

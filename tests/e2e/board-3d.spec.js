@@ -607,9 +607,9 @@ test("pieces darken the board where they touch it", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
   expect(await buildScene(page)).toBe(true);
-  // Just past b1's edge, on the side toward the lamps, and a quarter square
-  // further on
-  const NEAR = [-1.5 + 0.28, 0, 2.5];
+  // Just past b1's edge (0.25 from its middle), on the side toward the
+  // lamps, inside the contact shade's spread, and a quarter square further on
+  const NEAR = [-1.5 + 0.265, 0, 2.5];
   const FAR = [-1.5 + 0.55, 0, 2.5];
   const read = () =>
     page.evaluate(
@@ -648,7 +648,7 @@ test("pieces darken the board where they touch it", async ({ page }) => {
     scene.render();
   });
   const [nearWithout, farWithout] = (await read()).map(luminance);
-  // The lamps' shadow alone darkens it by about 13
+  // The lamps' shadow alone darkens it by about 12
   expect(nearWithout - nearWith).toBeGreaterThanOrEqual(15);
   expect(Math.abs(farWithout - farWith)).toBeLessThanOrEqual(4);
   expect(given.bottom).toBeLessThan(given.given);
@@ -773,7 +773,11 @@ test("the stack contact spreads round a wall on a flat as round a flat", async (
       ];
       const pixel = (t) =>
         luminance(scene.readPixel(...s.camera.project(cam, at45(t))));
-      return { near: pixel(half + 0.02), past: pixel(half + reach + 0.02) };
+      // A quarter of the reach out, well within its ramp
+      return {
+        near: pixel(half + reach / 4),
+        past: pixel(half + reach + 0.02),
+      };
       function luminance([r, g, b]) {
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
       }
@@ -870,14 +874,16 @@ test("the board's contact shade fades out smoothly round a corner, and feather d
   };
   try {
     for (const values of [
-      // Craig's: strong, short; today's; and a short feather on today's
+      // Strong and short; the defaults (Craig's tuning: a feather wider
+      // than the spread); the first defaults; and a short feather on those
       { contactStrength: 0.44, contactSpread: 0.015, contactFeather: 0.015 },
-      { contactStrength: 0.07 },
+      {},
+      { contactStrength: 0.07, contactSpread: 0.08, contactFeather: 0.08 },
       { contactStrength: 0.3, contactSpread: 0.08, contactFeather: 0.02 },
     ]) {
       const taken = await shade({ shadowRadius: 5.5, ...values });
       const label = JSON.stringify(values);
-      const spread = values.contactSpread || 0.08;
+      const spread = values.contactSpread || 0.03;
       // Falls all the way, never rising again (a level for rounding)
       taken.forEach((v, i) => {
         if (i) {

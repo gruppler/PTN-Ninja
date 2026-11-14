@@ -86,7 +86,7 @@ test("with ?tune3d the saved values light the scene, and the panel sets them", a
   expect(values.keyLamp).toBeCloseTo(2, 5);
   expect(values.stackStrength).toBeCloseTo(0.25, 5);
   // The rest as they were
-  expect(values.fillLamps).toBeCloseTo(0.569, 5);
+  expect(values.fillLamps).toBeCloseTo(0.85, 5);
   expect(values.shadowStrength).toBe(1);
   // The numbers shown
   await expect(panel).toContainText("0.55");
@@ -129,8 +129,8 @@ test("with ?tune3d the saved values light the scene, and the panel sets them", a
   await panel.locator(".scene-tuning-toggle").click();
   await panel.locator(".scene-tuning-reset").click();
   const reset = await tuning(page);
-  expect(reset.ambient).toBeCloseTo(0.2, 5);
-  expect(reset.contactStrength).toBeCloseTo(0.07, 5);
+  expect(reset.ambient).toBeCloseTo(1, 5);
+  expect(reset.contactStrength).toBeCloseTo(0.5, 5);
   expect(await page.evaluate(() => localStorage.getItem("tune3d-values"))).toBe(
     null
   );
@@ -141,9 +141,9 @@ test("without the flag the saved values are ignored and there is no panel", asyn
 }) => {
   test.skip(!(await open(page, "/")), "no WebGL");
   const values = await tuning(page);
-  expect(values.ambient).toBeCloseTo(0.2, 5);
-  expect(values.keyLamp).toBeCloseTo(1.32, 5);
-  expect(values.stackStrength).toBeCloseTo(0.6, 5);
+  expect(values.ambient).toBeCloseTo(1, 5);
+  expect(values.keyLamp).toBeCloseTo(4, 5);
+  expect(values.stackStrength).toBeCloseTo(1, 5);
   await page.waitForTimeout(1000);
   await expect(page.locator(".scene-tuning")).toHaveCount(0);
   // Its code isn't fetched
@@ -174,12 +174,12 @@ test("Import takes values from the clipboard, or from a pasted box", async ({
   );
   let values = await tuning(page);
   expect(values.ambient).toBeCloseTo(0.4, 5);
-  expect(values.keyLamp).toBeCloseTo(4, 5);
+  expect(values.keyLamp).toBeCloseTo(8, 5);
   expect(values.shadowRadius).toBe(0);
   expect(values.stackStrength).toBeCloseTo(0.25, 5);
   expect(await stored()).toEqual({
     ambient: 0.4,
-    keyLamp: 4,
+    keyLamp: 8,
     shadowRadius: 0,
     stackStrength: 0.25,
   });

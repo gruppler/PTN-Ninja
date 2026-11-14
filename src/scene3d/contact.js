@@ -21,16 +21,17 @@ import {
 import { flatPlane } from "./geometry";
 
 // How much darker the footprint's edge is drawn: the blend multiplies the
-// sRGB-encoded values in the framebuffer by one minus this. It is meant to be
-// about as subtle as the 2D board's drop shadow under a piece: Craig found
-// 0.55 over 0.12 of a square much too dark, 0.28, 0.2 and 0.1 over 0.08
-// still too dark, and the lamps' shadow alone too pale.
-export const CONTACT_STRENGTH = 0.07;
+// sRGB-encoded values in the framebuffer by one minus this, as far out as
+// its ramp lets it. Craig's tuning (in the tuning panel, with the lamps and
+// the stack contact): dark, but tight round the piece.
+export const CONTACT_STRENGTH = 0.5;
 // Squares from the edge to nothing
-export const CONTACT_SPREAD = 0.08;
+export const CONTACT_SPREAD = 0.03;
 // How wide the soft ramp at the shade's outer boundary is, inward from it, in
-// squares: 0 is a hard edge; the spread, a ramp from the footprint's edge
-export const CONTACT_FEATHER = CONTACT_SPREAD;
+// squares: 0 is a hard edge; the spread, a ramp from the footprint's edge;
+// wider than the spread, a ramp that starts under the piece, so that the
+// footprint's edge is already part-way out
+export const CONTACT_FEATHER = 0.1;
 
 // The distance from a rounded rectangle centered on the origin, with these
 // half sizes and corner radius, negative inside it

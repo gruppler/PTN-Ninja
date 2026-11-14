@@ -13,13 +13,14 @@ export const LIGHT_SCALE = 0.39;
 const WHITE = "#ffffff";
 
 // The soft rig's lamp in the middle and each lamp of the ring around it, as
-// fractions of the power (see RIGS)
-export const KEY_LAMP = 1.32;
-export const FILL_LAMPS = 0.569;
+// fractions of the power (see RIGS), before the light is normalised (see
+// lightNormal): Craig's tuning
+export const KEY_LAMP = 4;
+export const FILL_LAMPS = 0.85;
 // The hemisphere light's intensity: the shadowless fill
-export const AMBIENT = 0.2;
+export const AMBIENT = 1;
 // How far the lamps' shadow maps are blurred (VSM), in texels of each map
-export const SHADOW_RADIUS = 4;
+export const SHADOW_RADIUS = 4.5;
 // The most it may be blurred: the tuning panel's limit
 export const SHADOW_RADIUS_MAX = 12;
 // How far a surface's depth is taken nearer the lamp before its shadow test.
@@ -61,17 +62,65 @@ const RIGS = {
   ],
 };
 
+// The light the theme's colours were measured under (see LIGHT_SCALE): the
+// level that every look is brought to (lightNormal)
+const REFERENCE_LOOK = Object.freeze({
+  ambient: 0.2,
+  environment: 0.3,
+  keyLamp: 1.32,
+  fillLamps: 0.569,
+});
+// The room environment's (scene.js) light on a face looking up, per unit of
+// its intensity, in the hemisphere light's units: measured on the GPU from
+// straight above, a grey square in the environment alone against the
+// hemisphere light alone
+export const ROOM_UP = 5.28;
+
+const lookValue = (look, key, fallback) =>
+  look && Number.isFinite(look[key]) ? look[key] : fallback;
+
+// The light on a face looking up at the board's middle, in the hemisphere
+// light's units, for `look` (as setLightLook takes it, with `environment`
+// the environment's intensity): each lamp's intensity over the square of its
+// distance, by the cosine of its angle from straight above (each lamp aims
+// at the middle, so its cone takes nothing there), the hemisphere's sky and
+// the room's light from above
+export function lightLevel(look = {}, rig = "soft") {
+  const key = lookValue(look, "keyLamp", KEY_LAMP) / KEY_LAMP;
+  const fill = lookValue(look, "fillLamps", FILL_LAMPS) / FILL_LAMPS;
+  const lamps = (RIGS[rig] || RIGS.soft).reduce((sum, lamp) => {
+    const d2 = lamp.dx * lamp.dx + lamp.dz * lamp.dz + lamp.height ** 2;
+    const reach = (LIGHT_SCALE * lamp.height) / Math.pow(d2, 1.5);
+    return sum + lamp.intensity * (lamp.full ? key : fill) * reach;
+  }, 0);
+  return (
+    lamps +
+    lookValue(look, "ambient", AMBIENT) +
+    lookValue(look, "environment", 0) * ROOM_UP
+  );
+}
+
+// What every light of `look` is scaled by, so that a face looking up and
+// lit by everything reads as under REFERENCE_LOOK: the values set the
+// lights' balance and the shadows' contrast, never the level from above
+export function lightNormal(look = {}, rig = "soft") {
+  const level = lightLevel(look, rig);
+  return level > 0 ? lightLevel(REFERENCE_LOOK, "soft") / level : 1;
+}
+
 // `rig` is "single" (one lamp) or "soft" (a lamp and a ring of four around
 // it, whose shadows overlap into one soft edge). The group holds the lamps,
 // their targets and the fill light; `updateLights` hangs them over `layout`.
 // `look` may override AMBIENT, KEY_LAMP, FILL_LAMPS, SHADOW_STRENGTH and
 // SHADOW_RADIUS (as ambient, keyLamp, fillLamps, shadowStrength and
-// shadowRadius): see setLightLook.
+// shadowRadius), and give the environment's intensity (environment), which
+// the level counts: see setLightLook.
 export function createLights(
   layout,
   { rig = "soft", shadowSize = 1024, look = {} } = {}
 ) {
   const group = new Group();
+  group.userData.rig = rig;
   const half = Math.max(256, shadowSize / 2);
   (RIGS[rig] || RIGS.soft).forEach((lamp) => {
     const light = new SpotLight(WHITE, 0, 0, 0.62, 1, 2);
@@ -93,17 +142,18 @@ export function createLights(
 }
 
 // Sets the lights' brightness and shadows from `look` (see createLights),
-// the defaults for what it leaves out. A key or fill lamp's value scales the
-// rig's lamps of that kind as it scales the soft rig's.
+// the defaults for what it leaves out, every light scaled by lightNormal. A
+// key or fill lamp's value scales the rig's lamps of that kind as it scales
+// the soft rig's.
 export function setLightLook(group, look = {}) {
-  const value = (key, fallback) =>
-    Number.isFinite(look[key]) ? look[key] : fallback;
+  const value = (key, fallback) => lookValue(look, key, fallback);
   const key = value("keyLamp", KEY_LAMP) / KEY_LAMP;
   const fill = value("fillLamps", FILL_LAMPS) / FILL_LAMPS;
-  group.userData.scale = { key, fill };
+  const normal = lightNormal(look, group.userData.rig);
+  group.userData.scale = { key, fill, normal };
   group.children.forEach((light) => {
     if (light.userData.ambient) {
-      light.intensity = value("ambient", AMBIENT);
+      light.intensity = value("ambient", AMBIENT) * normal;
     } else if (light.userData.lamp) {
       light.shadow.intensity = value("shadowStrength", SHADOW_STRENGTH);
       const radius = Math.min(
@@ -121,19 +171,24 @@ export function setLightLook(group, look = {}) {
 
 const lampIntensity = (group, light) => {
   const { lamp, power } = light.userData;
-  const { key, fill } = group.userData.scale;
-  return lamp.intensity * power * (lamp.full ? key : fill);
+  const { key, fill, normal } = group.userData.scale;
+  return lamp.intensity * power * (lamp.full ? key : fill) * normal;
 };
 
-// What the lights are set to, as setLightLook takes it: read from the lights
+// What every light is scaled by now: lightNormal of the look last set
+export const lightScale = (group) => group.userData.scale.normal;
+
+// What the lights are set to, as setLightLook takes it: read from the
+// lights, less the scale they share
 export function lightLook(group) {
   const look = {};
+  const normal = lightScale(group);
   group.children.forEach((light) => {
     if (light.userData.ambient) {
-      look.ambient = light.intensity;
+      look.ambient = light.intensity / normal;
     } else if (light.userData.lamp && light.userData.power) {
       const { lamp, power } = light.userData;
-      const scale = light.intensity / (lamp.intensity * power);
+      const scale = light.intensity / (lamp.intensity * power * normal);
       if (lamp.full) {
         look.keyLamp = KEY_LAMP * scale;
         look.shadowStrength = light.shadow.intensity;

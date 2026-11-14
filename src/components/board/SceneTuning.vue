@@ -62,14 +62,14 @@
 import { storeTuning } from "../../scene3d/tuning";
 
 const SLIDERS = [
-  { key: "ambient", label: "Ambient (hemisphere)", max: 1, step: 0.01 },
+  { key: "ambient", label: "Ambient (hemisphere)", max: 2, step: 0.01 },
   { key: "environment", label: "Ambient (environment)", max: 1, step: 0.01 },
-  { key: "keyLamp", label: "Key lamp", max: 4, step: 0.01 },
+  { key: "keyLamp", label: "Key lamp", max: 8, step: 0.01 },
   { key: "fillLamps", label: "Fill lamps", max: 2, step: 0.01 },
   { key: "shadowStrength", label: "Shadow strength", max: 1, step: 0.01 },
   // Up to lights.js's SHADOW_RADIUS_MAX
   { key: "shadowRadius", label: "Shadow softness", max: 12, step: 0.5 },
-  { key: "contactStrength", label: "Board contact", max: 0.5, step: 0.005 },
+  { key: "contactStrength", label: "Board contact", max: 1, step: 0.005 },
   {
     key: "contactSpread",
     label: "Board contact spread",
