@@ -1,6 +1,7 @@
 // three.js: the shapes of the pieces and the frame. See layout.js for the
 // world's coordinates.
 import {
+  BufferAttribute,
   ExtrudeGeometry,
   LatheGeometry,
   Path,
@@ -8,6 +9,7 @@ import {
   Shape,
   ShapeGeometry,
   Vector2,
+  Vector3,
 } from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import {
@@ -102,6 +104,76 @@ function outline(path, { x0, z0, x1, z1 }, [r00, r10, r11, r01]) {
   return path;
 }
 
+// How far apart two faces' normals may be, in radians, and still be shaded as
+// one rounded surface: more than a bevel segment's or a rounded corner's
+// step, less than a corner's right angle
+const CREASE = (45 * Math.PI) / 180;
+
+// The normals of a non-indexed geometry with rounded edges (an extrusion's
+// bevels and rounded corners) shaded smoothly, its flat faces and its sharp
+// creases crisp. A face lying flat (a cap, facing straight up or down) keeps
+// its own normal; so does a wall (facing straight across), but for the
+// walls beside it within CREASE, round a rounded corner. A rounding face
+// between them takes, at each corner, the normal of the flat faces or walls
+// it meets there within CREASE, so that it meets them without a crease, as a
+// round edge meets the faces it rounds; elsewhere, the mean of the rounding
+// faces there within CREASE.
+function smoothBevels(geometry) {
+  const position = geometry.getAttribute("position");
+  const count = position.count;
+  const faces = count / 3;
+  const a = new Vector3();
+  const b = new Vector3();
+  const c = new Vector3();
+  const normals = [];
+  const kinds = [];
+  for (let f = 0; f < faces; f++) {
+    a.fromBufferAttribute(position, 3 * f);
+    b.fromBufferAttribute(position, 3 * f + 1);
+    c.fromBufferAttribute(position, 3 * f + 2);
+    const n = new Vector3()
+      .subVectors(c, b)
+      .cross(new Vector3().subVectors(a, b))
+      .normalize();
+    normals.push(n);
+    kinds.push(
+      Math.abs(n.y) > 1 - 1e-6 ? "cap" : Math.abs(n.y) < 1e-6 ? "wall" : "round"
+    );
+  }
+  // The faces at each point
+  const key = (i) =>
+    [position.getX(i), position.getY(i), position.getZ(i)]
+      .map((v) => Math.round(v * 1e4))
+      .join(",");
+  const at = new Map();
+  for (let i = 0; i < count; i++) {
+    const k = key(i);
+    if (!at.has(k)) at.set(k, []);
+    at.get(k).push(Math.floor(i / 3));
+  }
+  const cos = Math.cos(CREASE);
+  const mean = (list) =>
+    list.reduce((sum, f) => sum.add(normals[f]), new Vector3()).normalize();
+  const result = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const f = Math.floor(i / 3);
+    const n = normals[f];
+    const near = at.get(key(i)).filter((g) => normals[g].dot(n) > cos);
+    let normal = n;
+    if (kinds[f] === "wall") {
+      normal = mean(near.filter((g) => kinds[g] === "wall"));
+    } else if (kinds[f] === "round") {
+      const flat = near.filter((g) => kinds[g] !== "round");
+      normal = mean(flat.length ? flat : near);
+    }
+    result[3 * i] = normal.x;
+    result[3 * i + 1] = normal.y;
+    result[3 * i + 2] = normal.z;
+  }
+  geometry.setAttribute("normal", new BufferAttribute(result, 3));
+  return geometry;
+}
+
 // The frame around board and panel, its top at y = LIP
 export function frameGeometry(layout) {
   const { frame, hole } = layout;
@@ -130,7 +202,10 @@ export function frameGeometry(layout) {
   });
   // The extrusion runs from -bevel to depth + bevel; lay it flat with its
   // top at LIP
-  return geometry
-    .rotateX(-Math.PI / 2)
-    .translate(0, LIP - FRAME_DEPTH - FRAME_BEVEL, 0);
+  // Its bevels and rounded corners shaded as round, not as their facets
+  return smoothBevels(
+    geometry
+      .rotateX(-Math.PI / 2)
+      .translate(0, LIP - FRAME_DEPTH - FRAME_BEVEL, 0)
+  );
 }
