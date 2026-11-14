@@ -165,6 +165,10 @@ export function createScene(
     pixelRatio = Math.min(window.devicePixelRatio, 1.5),
     shadowSize = 1024,
     rig = "soft",
+    // For tests only, cheaper drawing: no multisampling, and this many
+    // samples across the shadows' blur (lights.js)
+    antialias = true,
+    shadowSamples = null,
     onContextLost,
     onContextRestored,
     // Called when the last animation ends
@@ -174,7 +178,7 @@ export function createScene(
   // With alpha, for the front pass's transparent clear; the whole frame clears
   // opaque and stays so
   const context = canvas.getContext("webgl2", {
-    antialias: true,
+    antialias,
     alpha: true,
     powerPreference: "high-performance",
   });
@@ -185,7 +189,7 @@ export function createScene(
   const renderer = new WebGLRenderer({
     canvas,
     context,
-    antialias: true,
+    antialias,
     alpha: true,
     powerPreference: "high-performance",
   });
@@ -1148,7 +1152,12 @@ export function createScene(
       if (lights) {
         updateLights(lights, layout);
       } else {
-        lights = createLights(layout, { rig, shadowSize, look: tuning });
+        lights = createLights(layout, {
+          rig,
+          shadowSize,
+          look: tuning,
+          shadowSamples,
+        });
         counts.lampsBuilt++;
         scene.add(lights);
         lightEnvironment();

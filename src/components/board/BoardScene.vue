@@ -31,6 +31,21 @@ import { TUNING_DEFAULTS, createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
 
+// For tests only: a spec that sets window.__sceneTest before the scene is
+// made has it drawn as cheaply as that says, where it measures nothing that
+// changes. Never set by the app.
+const TEST_OPTIONS = ["pixelRatio", "shadowSize", "shadowSamples", "antialias"];
+const testQuality = () => {
+  const test = window.__sceneTest;
+  const options = {};
+  if (test && typeof test === "object") {
+    TEST_OPTIONS.forEach((key) => {
+      if (key in test) options[key] = test[key];
+    });
+  }
+  return options;
+};
+
 // What the scene must have been given before its first frame. Not the
 // coordinates, the marks on the board or the stack counts: their font may
 // still be loading, and the scene draws them again when it has.
@@ -520,6 +535,7 @@ export default {
     this.turning = false;
     this.turnSettled = false;
     this.scene = createScene(this.$el, {
+      ...testQuality(),
       onContextLost: this.onContextLost,
       onContextRestored: this.onContextRestored,
       onSettled: this.onSettled,

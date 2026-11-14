@@ -2,7 +2,7 @@
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { devices } = require("@playwright/test");
 const { test, expect, openApp, loadPTN, resetView3D } = require("./helpers");
-const { setUI } = require("./scene-helpers");
+const { setUI, sceneQuality } = require("./scene-helpers");
 
 // Tests that need a WebGL context skip where there is none. Where headless
 // Chromium only has software rendering, WEBGL_ARGS="--use-angle=gl" runs them
@@ -32,9 +32,18 @@ const sceneRequests = (page) =>
         .filter((entry) => /scene3d/.test(entry.name)).length
   );
 
+// The tests that measure the scene's shadows or exact levels, and see it as
+// the app draws it; the others see it drawn cheaply (sceneQuality)
+const FULL_QUALITY = [
+  "a piece's shadow falls on the marks on the board",
+  "the table is close to the page's background",
+  "the frame's lip hides the marks behind it at a low angle",
+];
+
 // The page is shared by the worker's tests: each starts from the view a
 // fresh app has, whatever ran before it
 test.beforeEach(async ({ page }) => {
+  await sceneQuality(page, { full: FULL_QUALITY.includes(test.info().title) });
   await resetView3D(page);
 });
 

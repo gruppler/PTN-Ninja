@@ -1,6 +1,7 @@
 // @ts-check
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { test, expect, openApp, loadPTN, resetView3D } = require("./helpers");
+const { sceneQuality } = require("./scene-helpers");
 
 /**
  * The board is shown in one of three views: 2D, 2.5D (the CSS-tilted board)
@@ -46,6 +47,7 @@ test.describe("board view", () => {
   test.beforeEach(async ({ page }) => {
     await openApp(page);
     await resetView3D(page);
+    await sceneQuality(page);
   });
 
   test("the flags map to views", async ({ page }) => {

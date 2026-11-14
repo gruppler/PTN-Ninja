@@ -4,7 +4,7 @@
 const fs = require("fs");
 const path = require("path");
 const { test, expect, loadPTN, resetView3D } = require("./helpers");
-const { setUI } = require("./scene-helpers");
+const { setUI, sceneQuality } = require("./scene-helpers");
 
 // Where headless Chromium only has software rendering, WEBGL_ARGS runs the
 // 3D cases on the GPU
@@ -179,6 +179,7 @@ const resetUI = async (page) => {
 
 test.beforeEach(async ({ page }) => {
   await resetView3D(page);
+  await sceneQuality(page);
 });
 
 test.afterEach(async ({ page }) => {

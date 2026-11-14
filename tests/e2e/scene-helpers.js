@@ -1,6 +1,6 @@
 // @ts-check
 // Helpers for the 3D board's specs. Not a spec itself.
-const { expect } = require("./helpers");
+const { expect, openApp } = require("./helpers");
 
 const setUI = (page, key, value) =>
   page.evaluate(
@@ -34,4 +34,31 @@ const expectClose = (actual, expected, digits, label = "") => {
   }
 };
 
-module.exports = { setUI, A, expectClose };
+// The 3D board drawn cheaply, for tests that measure nothing it changes:
+// smaller shadow maps with fewer samples across their blur, and no
+// multisampling. BoardScene reads window.__sceneTest once, as it makes the
+// scene, which it then keeps for the page; the app never sets it.
+const CHEAP_SCENE = { shadowSize: 256, shadowSamples: 4, antialias: false };
+// Has the page's scene drawn cheaply, or with `full` as the app draws it.
+// Set before the scene is made; a page whose scene was made the other way
+// is opened again, for a scene made anew.
+const sceneQuality = async (page, { full = false } = {}) => {
+  const wanted = full ? null : CHEAP_SCENE;
+  const { made, current } = await page.evaluate(() => {
+    const walk = (vm) =>
+      vm.$options.name === "BoardScene"
+        ? vm
+        : vm.$children.map(walk).find(Boolean);
+    const scene = walk(window.app);
+    return {
+      made: Boolean(scene && scene.scene),
+      current: window.__sceneTest || null,
+    };
+  });
+  if (made && JSON.stringify(current) !== JSON.stringify(wanted)) {
+    await openApp(page, { timeout: 120000 });
+  }
+  await page.evaluate((options) => (window.__sceneTest = options), wanted);
+};
+
+module.exports = { setUI, A, expectClose, CHEAP_SCENE, sceneQuality };

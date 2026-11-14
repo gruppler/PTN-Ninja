@@ -161,13 +161,15 @@ export function lightNormal(look = {}, rig = "soft") {
 // `look` may override AMBIENT, KEY_LAMP, FILL_LAMPS, SHADOW_STRENGTH and
 // SHADOW_RADIUS (as ambient, keyLamp, fillLamps, shadowStrength and
 // shadowRadius), and give the environment's intensity (environment), which
-// the level counts: see setLightLook.
+// the level counts: see setLightLook. `shadowSamples`, for tests only, takes
+// that many samples across the blur, in place of blurSamples's.
 export function createLights(
   layout,
-  { rig = "soft", shadowSize = 1024, look = {} } = {}
+  { rig = "soft", shadowSize = 1024, look = {}, shadowSamples = null } = {}
 ) {
   const group = new Group();
   group.userData.rig = rig;
+  group.userData.samples = shadowSamples;
   const half = Math.max(256, shadowSize / 2);
   (RIGS[rig] || RIGS.soft).forEach((lamp) => {
     const light = new SpotLight(WHITE, 0, 0, 0.62, 1, 2);
@@ -175,7 +177,7 @@ export function createLights(
     light.castShadow = true;
     light.shadow.mapSize.set(mapSize, mapSize);
     light.shadow.radius = SHADOW_RADIUS;
-    light.shadow.blurSamples = blurSamples(SHADOW_RADIUS);
+    light.shadow.blurSamples = shadowSamples || blurSamples(SHADOW_RADIUS);
     light.shadow.bias = SHADOW_BIAS;
     light.userData.lamp = lamp;
     group.add(light, light.target);
@@ -212,7 +214,7 @@ export function setLightLook(group, look = {}) {
         SHADOW_RADIUS_MAX
       );
       light.shadow.radius = radius;
-      light.shadow.blurSamples = blurSamples(radius);
+      light.shadow.blurSamples = group.userData.samples || blurSamples(radius);
       if (light.userData.power) {
         light.intensity = lampIntensity(group, light);
       }
