@@ -19,6 +19,13 @@
 // too: it is one thing, in front of the interface or not at all. The faded
 // pieces (see `setPieces`), which are see-through, are drawn in the first
 // pass only, over everything under them, so that they show once.
+//
+// A see-through piece (faded, or of a see-through theme color) is drawn
+// twice: first its depth alone, then its colors depth-tested against that,
+// so that at each pixel only the nearest see-through surface is blended over
+// what is behind (the board and the opaque pieces), whatever the view: never
+// a see-through piece's own far side, nor one see-through piece through
+// another.
 import {
   BoxGeometry,
   Color,
@@ -91,6 +98,7 @@ import {
 import {
   FADED_OPACITY,
   fadedPieceMaterial,
+  nearSurfaceMaterial,
   pieceMaterial,
   setPieceBorders,
   setPieceColors,
@@ -429,6 +437,12 @@ export function createScene(
   const cap = capGeometry();
   const materials = {};
   const fadedMaterials = {};
+  // Each piece material's near-surface pass (nearSurfaceMaterial), keyed as
+  // the meshes are, and the meshes it is drawn with: one for each piece
+  // mesh, sharing its instances, drawn just before it while it is
+  // see-through
+  const nearMaterials = {};
+  const nearMeshes = {};
   // How much of a faded piece shows (setFadedOpacity)
   let fadedOpacity = FADED_OPACITY;
   const meshes = {};
@@ -445,6 +459,10 @@ export function createScene(
       });
       materials[color + kind] = material;
       fadedMaterials[color + kind] = fadedPieceMaterial(material);
+      nearMaterials[color + kind] = nearSurfaceMaterial(material);
+      nearMaterials[color + kind + FADED] = nearSurfaceMaterial(
+        fadedMaterials[color + kind]
+      );
     });
   });
 
@@ -496,10 +514,10 @@ export function createScene(
     marks: 0,
     // The frames drawn with a front pass
     frontFrames: 0,
-    // How many times the see-through pieces have been put in order
-    sorts: 0,
     // The draw calls of the last front pass, 0 without one
     frontCalls: 0,
+    // The see-through meshes whose near surface the last frame drew first
+    nearSurfaces: 0,
   };
 
   const clearFront = () => {
@@ -575,7 +593,7 @@ export function createScene(
       shadowsDirty = false;
       counts.shadowFrames++;
     }
-    sortSeeThrough();
+    showNear();
     // The first render updates the shadow maps, if they need it
     if (frontContext) {
       drawFront();
@@ -587,15 +605,17 @@ export function createScene(
     // strong. With a front canvas they are drawn there only, over the
     // interface and the whole frame under it.
     const hidden = frontContext
-      ? Object.keys(meshes).filter(
-          (key) => meshes[key].material.transparent && meshes[key].visible
-        )
+      ? Object.keys(meshes)
+          .filter(
+            (key) => meshes[key].material.transparent && meshes[key].visible
+          )
+          .flatMap((key) => [meshes[key], nearMeshes[key]])
       : [];
-    hidden.forEach((key) => (meshes[key].visible = false));
+    hidden.forEach((mesh) => (mesh.visible = false));
     try {
       renderer.render(scene, camera);
     } finally {
-      hidden.forEach((key) => (meshes[key].visible = true));
+      hidden.forEach((mesh) => (mesh.visible = true));
     }
     counts.frames++;
     counts.pieces = Object.values(meshes).reduce(
@@ -927,14 +947,14 @@ export function createScene(
     }
   };
 
-  // The order the see-through meshes are drawn in, after the opaque things:
-  // those of a see-through theme color, which write depth, then the faded
-  // pieces, which don't. So a piece of any kind behind a see-through one and
-  // drawn after it is hidden by it, never painted over it (what is behind a
-  // see-through piece shows through only when drawn first: the trade-off),
-  // and a faded piece blends over whatever lies behind it and is hidden by
-  // whatever lies in front. Both come before the stack counts (2, counts.js),
-  // which lie on top of the stacks. Opaque meshes keep three.js's own order.
+  // The order the see-through meshes are drawn in, after the opaque things
+  // and the contact shades (0.75, contact.js): each see-through mesh's near
+  // surface just before it, those of a see-through theme color first, then
+  // the faded pieces. So a see-through piece shows the board and the opaque
+  // pieces behind it, and hides any see-through piece behind it; a faded
+  // piece is hidden by a see-through one in front of it. Both come before
+  // the stack counts (2, counts.js), which lie on top of the stacks and so
+  // are never dimmed by them. Opaque meshes keep three.js's own order.
   const orderSeeThrough = () =>
     Object.keys(meshes).forEach((key) => {
       const mesh = meshes[key];
@@ -943,40 +963,20 @@ export function createScene(
         : key.endsWith(FADED)
         ? 1.5
         : 1;
+      nearMeshes[key].renderOrder = mesh.renderOrder - 0.1;
     });
 
-  // The see-through pieces (faded, or of a see-through theme color) are
-  // drawn after the opaque things, each mesh's pieces from the furthest to
-  // the nearest, so that each shows what is behind it in its own mesh.
-  // They are put in that order again before a frame whenever the camera or
-  // the pieces have changed since; with nothing see-through, never. The
-  // camera's matrix they were last put in order for, or null
-  let sortedFor = null;
-  const viewDepth = new Map();
-  const sortSeeThrough = () => {
-    const keys = Object.keys(meshes).filter(
-      (key) => meshes[key].material.transparent && meshes[key].count > 1
-    );
-    if (!keys.length) {
-      return;
-    }
-    camera.updateMatrixWorld();
-    const m = camera.matrixWorld.elements;
-    if (sortedFor && sortedFor.every((v, i) => v === m[i])) {
-      return;
-    }
-    sortedFor = m.slice();
-    const e = camera.matrixWorldInverse.elements;
-    keys.forEach((key) => {
-      viewDepth.clear();
-      groups[key].forEach((p) => {
-        const y = p.y + (PIECE_HEIGHT[p.kind] / 2) * (p.scale || 1);
-        viewDepth.set(p, -(e[2] * p.x + e[6] * y + e[10] * p.z + e[14]));
-      });
-      groups[key].sort((a, b) => viewDepth.get(b) - viewDepth.get(a));
-      writeMesh(key);
+  // Each near-surface mesh is drawn with its mesh while that is see-through,
+  // with as many pieces
+  const showNear = () => {
+    counts.nearSurfaces = 0;
+    Object.keys(meshes).forEach((key) => {
+      const mesh = meshes[key];
+      const near = nearMeshes[key];
+      near.count = mesh.count;
+      near.visible = mesh.visible && mesh.material.transparent;
+      counts.nearSurfaces += near.visible ? 1 : 0;
     });
-    counts.sorts++;
   };
 
   // Writes every piece as drawn now into its mesh, with the contact shades of
@@ -1011,7 +1011,6 @@ export function createScene(
       })
     );
     Object.keys(meshes).forEach(writeMesh);
-    sortedFor = null;
     const shades = contactShades(
       drawn.filter((piece, i) => piece === placed[i])
     );
@@ -1453,7 +1452,6 @@ export function createScene(
         });
       });
       orderSeeThrough();
-      sortedFor = null;
       squareColors = theme.squares;
       groundColors = theme.grounds;
       rings = theme.rings || NO_RINGS;
@@ -1596,8 +1594,9 @@ export function createScene(
             return;
           }
           if (mesh) {
-            scene.remove(mesh);
+            scene.remove(mesh, nearMeshes[name]);
             mesh.dispose();
+            nearMeshes[name].dispose();
           }
           mesh = new InstancedMesh(
             kind === "cap" ? cap : flat,
@@ -1616,7 +1615,20 @@ export function createScene(
           mesh.receiveShadow = true;
           mesh.frustumCulled = false;
           meshes[name] = mesh;
-          scene.add(mesh);
+          // Its near surface: the same pieces, from its own attributes, so
+          // the same shader program; casting no shadow of its own
+          const near = new InstancedMesh(
+            mesh.geometry,
+            nearMaterials[name],
+            capacity
+          );
+          near.instanceMatrix = mesh.instanceMatrix;
+          near.instanceColor = mesh.instanceColor;
+          near.receiveShadow = true;
+          near.frustumCulled = false;
+          near.visible = false;
+          nearMeshes[name] = near;
+          scene.add(mesh, near);
         });
       });
       orderSeeThrough();
@@ -1935,6 +1947,7 @@ export function createScene(
       contact.dispose();
       stackCounts.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());
+      Object.values(nearMeshes).forEach((mesh) => mesh.dispose());
       if (board) {
         board.dispose();
         board.geometry.dispose();
@@ -1950,6 +1963,7 @@ export function createScene(
       [
         ...Object.values(materials),
         ...Object.values(fadedMaterials),
+        ...Object.values(nearMaterials),
         ...surfaces,
       ].forEach((material) => material.dispose());
       if (environment) {

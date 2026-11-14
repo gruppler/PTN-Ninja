@@ -226,6 +226,9 @@ export function pieceMaterial({
       .replace(
         "#include <common>",
         `#include <common>
+        // The same position to the last bit in every program built from
+        // this, as the near-surface pass's depth needs (nearSurfaceMaterial)
+        invariant gl_Position;
         varying vec3 vRimPos;
         varying vec3 vStackRel;
         uniform vec3 uRimSize;`
@@ -263,9 +266,9 @@ export function pieceMaterial({
 export const FADED_OPACITY = 0.65;
 
 // The faded twin of a piece's material: see-through, as the 2.5D board's
-// faded pieces are. It writes no depth, so that whatever lies behind it
-// shows through, and is drawn after the solid pieces, which it depth-tests
-// against. It shares the material's colors and uniforms, so that
+// faded pieces are. It writes no depth (its near surface, drawn just before
+// it, does: nearSurfaceMaterial), and is drawn after the solid pieces, which
+// it depth-tests against. It shares the material's colors and uniforms, so that
 // setPieceColors and setPieceBorders on the material set it too.
 export function fadedPieceMaterial(material) {
   const faded = new MeshPhysicalMaterial({
@@ -283,11 +286,39 @@ export function fadedPieceMaterial(material) {
   return faded;
 }
 
+// The depth of a see-through piece's material (a faded one, or one of a
+// see-through theme color) and nothing else: no color written. Drawn before
+// the material itself, it leaves the depth of the nearest see-through surface
+// at each pixel, so that the material, depth-tested against it, blends that
+// surface alone over what is behind: never a see-through piece behind it, in
+// whatever order they are drawn. Its vertex shader is the material's, whose
+// position is invariant, so its depth is the material's to the last bit; its
+// fragment shader does nothing, as nothing it would work out is kept.
+const NO_COLOR = /* glsl */ `
+  void main() {}
+`;
+export function nearSurfaceMaterial(material) {
+  const near = new MeshPhysicalMaterial({
+    roughness: material.roughness,
+    metalness: material.metalness,
+    transparent: true,
+    colorWrite: false,
+  });
+  near.specularIntensity = material.specularIntensity;
+  near.color = material.color;
+  near.userData.uniforms = material.userData.uniforms;
+  near.defines = { ...material.defines };
+  near.onBeforeCompile = (shader) => {
+    material.onBeforeCompile(shader);
+    shader.fragmentShader = NO_COLOR;
+  };
+  return near;
+}
+
 // A piece's colors, and how opaque each is (`alpha`: { face, edge, rim }, 1
 // where left out). A material with any of them below 1 is see-through: drawn
-// after the opaque things, blending over what is behind it. It still writes
-// depth, unlike a faded piece's, so that what lies behind a see-through
-// piece and is drawn after it is hidden rather than painted over it.
+// after the opaque things, blending over what is behind it, its near
+// surface alone (nearSurfaceMaterial).
 export function setPieceColors(
   material,
   { color, rim, rimWidth, edge = color, alpha = {} }

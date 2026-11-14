@@ -880,7 +880,6 @@ test("a see-through stack shows the opaque piece behind it, all the way round", 
             both: read([...opaque, ...stack]),
             stack: read(stack),
             opaque: read(opaque),
-            sorts: scene.stats().sorts,
           });
         }
         return out;
@@ -900,8 +899,6 @@ test("a see-through stack shows the opaque piece behind it, all the way round", 
     expect(shots.some((shot) => distance(shot.both, shot.opaque) > 15)).toBe(
       true
     );
-    // The see-through pieces were put in order for each view
-    expect(shots[7].sorts).toBeGreaterThan(shots[0].sorts);
   } finally {
     await dropScene(page);
   }
@@ -1067,6 +1064,110 @@ test("see-through pieces of every kind keep their order all the way round", asyn
     await page.evaluate(() => {
       if (window.__scene) window.__scene.scene.setFadedOpacity(0.65);
     });
+    await dropScene(page);
+  }
+});
+
+test("a faded pile shows each piece's near side, all the way round", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // A stack of seven on c3, white and black in turn from the bottom, its
+    // lowest four faded (at the default opacity)
+    const T = 0.1875;
+    const stack = [0, 1, 2, 3, 4, 5, 6].map((level) => ({
+      id: (level % 2 ? "2f" : "1f") + (level + 1),
+      color: level % 2 ? 2 : 1,
+      kind: "flat",
+      square: null,
+      x: -0.5,
+      y: level * T,
+      z: 0.5,
+      yaw: 0,
+      ...(level < 4 ? { faded: true } : {}),
+    }));
+    // At each of 8 turns of the turntable, low down (25° above the table, as
+    // a phone held at the board shows it), the middle of each faded piece's
+    // side toward the viewer: as the pile draws it, and as that piece alone
+    // among the faded ones draws it, over the same board and under the same
+    // solid pieces (the faded ones cast no shadow)
+    const shots = await page.evaluate(
+      async ({ stack, T }) => {
+        const s = await window.app.$scene3d();
+        const { FLAT_SIZE } = s.dimensions;
+        const { scene } = window.__scene;
+        const metrics = {
+          space: { width: 800, height: 500 },
+          origin: { x: 400, y: 250 },
+          width: 465,
+          height: 395.2,
+          cols: [0, 360, 105],
+          rows: [0, 35.2, 360, 0, 0],
+          em: 15.75,
+        };
+        const layout = s.layout.boardLayout(metrics, { size: 6 });
+        const counts = { 1: { flat: 30, cap: 1 }, 2: { flat: 30, cap: 1 } };
+        const solid = stack.filter((p) => !p.faded);
+        const faded = stack.filter((p) => p.faded);
+        const out = [];
+        for (let step = 0; step < 8; step++) {
+          const camera = s.camera.cameraFor({
+            matrix: s.camera.cssMatrix({
+              rotation: [0, 0],
+              turntable: [step * 45 + 20, 65],
+            }),
+            metrics,
+            layout,
+            perspective: 1200,
+          });
+          scene.setCamera(camera);
+          // The side whose face is turned most toward the viewer
+          const dx = camera.position[0] - -0.5;
+          const dz = camera.position[2] - 0.5;
+          const side =
+            Math.abs(dx) > Math.abs(dz)
+              ? [Math.sign(dx) * (FLAT_SIZE / 2) * 0.98, 0]
+              : [0, Math.sign(dz) * (FLAT_SIZE / 2) * 0.98];
+          const points = faded.map((p) =>
+            s.camera
+              .project(camera, [p.x + side[0], p.y + T / 2, p.z + side[1]])
+              .map(Math.round)
+          );
+          const read = (pieces) => {
+            scene.setPieces(pieces, counts);
+            return points.map((at) => scene.readPixel(...at).slice(0, 3));
+          };
+          const pile = read(stack);
+          // white's and black's faded pieces, each near surface first
+          const near = scene.stats().nearSurfaces;
+          const alone = faded.map((p, i) => read([...solid, p])[i]);
+          const none = read(solid);
+          out.push({ pile, alone, none, near });
+        }
+        return out;
+      },
+      { stack, T }
+    );
+    const differ = (p, q) =>
+      Math.max(...[0, 1, 2].map((c) => Math.abs(p[c] - q[c])));
+    shots.forEach(({ near }) => expect(near).toBe(2));
+    shots.forEach(({ pile, alone, none }, step) =>
+      pile.forEach((shown, level) => {
+        const label = `${step * 45 + 20}°, faded piece ${level + 1}`;
+        // The piece shows there
+        expect(differ(alone[level], none[level]), label).toBeGreaterThan(10);
+        // as itself over what is behind the stack, never another faded
+        // piece's faces through it
+        expect(
+          differ(shown, alone[level]),
+          `${label}: ${shown} in the pile, ${alone[level]} alone`
+        ).toBeLessThanOrEqual(4);
+      })
+    );
+  } finally {
     await dropScene(page);
   }
 });
@@ -6369,10 +6470,11 @@ test.describe("with WebGL", () => {
     });
   });
 
-  test("an opaque theme's pieces are opaque, and never put in order", async ({
+  test("an opaque theme's pieces are opaque, and drawn once", async ({
     page,
   }) => {
-    // classic, with no piece buried: nothing see-through, whatever the view
+    // classic, with no piece buried: nothing see-through, whatever the view,
+    // so no piece's near surface drawn before it
     await sceneAtRest(page);
     const before = await page.evaluate(() =>
       window.__vm.BoardScene.scene.stats()
@@ -6388,8 +6490,9 @@ test.describe("with WebGL", () => {
         window.__vm.BoardScene.scene.stats()
       );
       expect(after.frames).toBeGreaterThan(before.frames);
-      expect(after.sorts).toBe(0);
       expect(after.seeThrough).toBe(0);
+      expect(after.nearSurfaces).toBe(0);
+      expect(after.calls).toBe(before.calls);
     } finally {
       await setUI(page, "board3DRotation", "tilt");
     }
