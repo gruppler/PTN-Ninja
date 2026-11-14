@@ -1610,9 +1610,9 @@ export function createScene(
 
     // The pieces as drawn now, sorted by id: every field each placement was
     // given, and its scale; the number of contact shades; the stack counts on
-    // the pieces, where each lies; the marks on the board, as given; each square's ground as drawn (where it
-    // lies at rest); the pieces in motion; and, only while the board turns,
-    // the `body`: { angle, lift }
+    // the pieces, where each lies; the marks on the board, as given; each
+    // square's ground as drawn (where it lies at rest); the pieces in motion;
+    // and, only while the board turns, the `body`: { angle, lift }
     snapshot() {
       return {
         pieces: placed.map((piece) => {

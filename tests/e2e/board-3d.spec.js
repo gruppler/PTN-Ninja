@@ -923,7 +923,6 @@ test("a stack's faces are lit from the lamp that casts its shadow", async ({
     });
     // The shadow on the board, from straight above: out from the stack, and
     // across from it as far
-    const above = view(0);
     const top = s.camera.cameraFor({
       matrix: s.camera.cssMatrix({ rotation: [0, 0] }),
       metrics,
@@ -938,7 +937,6 @@ test("a stack's faces are lit from the lamp that casts its shadow", async ({
         )
       );
     return {
-      above: Boolean(above),
       faces: faces.sort((a, b) => a.toShadow - b.toShadow),
       shadow: board(away),
       across: board([away[1], -away[0]]),
@@ -1074,16 +1072,40 @@ test("from straight above, the shade darkens the board style's shapes too", asyn
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
   expect(await buildScene(page)).toBe(true);
   const theme = await styled(page, "grid1");
-  // Just past b1's edge (0.25 from its middle), on b1's inset shape, in each
-  // camera: where the shade is darkest whatever its feather, which ramps it
-  // in from the outer edge of its spread. A pixel or so out, clear of the
-  // piece's own outline (a square is about 75 px).
-  const NEAR = [-1.5 + 0.265, 0, 2.5];
+  // The first whole pixel past b1's edge (0.25 from its middle), on b1's
+  // inset shape, from straight above in each camera, closed in on the edge
+  // (8 times, some 600 px a square) to resolve where the shade is darkest.
+  // Its ramp runs from `spread - feather` to `spread` from the footprint, so
+  // with the feather wider than the spread it peaks at the footprint's edge.
+  // The pixel's far side, in squares from the edge, sets the least it may
+  // take.
   const read = (without) =>
     page.evaluate(
-      async ([theme, near, without]) => {
+      async ([theme, without]) => {
         const s = await window.app.$scene3d();
-        const { scene, camera, pieces, project } = window.__scene;
+        const { scene, pieces } = window.__scene;
+        const metrics = {
+          space: { width: 800, height: 500 },
+          origin: { x: 400, y: 250 },
+          width: 465,
+          height: 395.2,
+          cols: [0, 360, 105],
+          rows: [0, 35.2, 360, 0, 0],
+          em: 15.75,
+        };
+        const layout = s.layout.boardLayout(metrics, { size: 6 });
+        const make = (perspective, x = 0, y = 0) =>
+          s.camera.cameraFor({
+            matrix: s.camera.cssMatrix({ rotation: [0, 0], scale: 8, x, y }),
+            metrics,
+            layout,
+            perspective,
+          });
+        // Closed in on the edge, in the middle of the canvas
+        const camera = (perspective) => {
+          const at = s.camera.project(make(perspective), [-1.25, 0, 2.5]);
+          return make(perspective, 400 - at[0], 250 - at[1]);
+        };
         scene.setTheme(s.theme.sceneTheme(theme));
         const board = window.app.$store.state.game.board.pieces;
         const b1 = Object.keys(board).find((id) => board[id].square === "b1");
@@ -1092,31 +1114,54 @@ test("from straight above, the shade darkens the board style's shapes too", asyn
           window.app.$store.state.game.config.pieceCounts
         );
         return [1200, 0].map((perspective) => {
-          scene.setCamera(camera([0, 0], perspective));
-          return scene.readPixel(...project([0, 0], near, perspective));
+          const cam = camera(perspective);
+          scene.setCamera(cam);
+          const [edge, y] = s.camera.project(cam, [-1.25, 0, 2.5]);
+          const perSquare =
+            (s.camera.project(cam, [-1.15, 0, 2.5])[0] - edge) / 0.1;
+          const x = Math.ceil(edge);
+          return {
+            pixel: scene.readPixel(x + 0.5, y),
+            far: (x + 1 - edge) / perSquare,
+          };
         });
       },
-      [theme, NEAR, without]
+      [theme, without]
     );
   expect(
     await page.evaluate(() =>
       [1200, 0].map((p) => window.__scene.camera([0, 0], p).orthographic)
     )
   ).toEqual([false, true]);
-  const withPiece = (await read(false)).map(luminance);
-  const without = (await read(true)).map(luminance);
+  const withPiece = await read(false);
+  const without = await read(true);
   // and the same with no contact shade: what the shade alone takes away
+  const look = await page.evaluate(() => window.__scene.scene.tuning());
   await page.evaluate(() =>
     window.__scene.scene.setTuning({ contactStrength: 0 })
   );
-  const unshaded = (await read(false)).map(luminance);
+  const unshaded = await read(false);
+  // What the shade takes away at `d` squares from the footprint: it
+  // multiplies the sRGB values beneath it
+  const taken = (d) => {
+    const { contactStrength, contactSpread, contactFeather } = look;
+    const t = Math.min(
+      Math.max((d - (contactSpread - contactFeather)) / contactFeather, 0),
+      1
+    );
+    return contactStrength * (1 - t * t * (3 - 2 * t));
+  };
   ["perspective", "orthographic"].forEach((camera, i) => {
+    const lum = (reading) => luminance(reading[i].pixel);
     // The lamps' shadow and the shade together
-    expect.soft(without[i] - withPiece[i], camera).toBeGreaterThanOrEqual(12);
-    // The shade on the shape: with Craig's feather, wider than its spread,
-    // it is already part-way out at the footprint's edge, so it is a few
-    // levels a pixel or so beyond it
-    expect.soft(unshaded[i] - withPiece[i], camera).toBeGreaterThanOrEqual(2);
+    expect
+      .soft(lum(without) - lum(withPiece), camera)
+      .toBeGreaterThanOrEqual(15);
+    // The shade alone: at least what it takes at the pixel's far side, less
+    // a level for rounding
+    expect
+      .soft(lum(unshaded) - lum(withPiece), camera)
+      .toBeGreaterThanOrEqual(lum(unshaded) * taken(withPiece[i].far) - 1);
   });
   await dropScene(page);
 });
@@ -4353,6 +4398,7 @@ test.describe("with WebGL", () => {
       await setUI(page, "themeID", "classic");
       await page.evaluate((tilt) => {
         window.__vm.Board.boardRotation = tilt;
+        return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
       }, tilt);
     }
   });
@@ -4487,6 +4533,7 @@ test.describe("with WebGL", () => {
     } finally {
       await page.evaluate((tilt) => {
         window.__vm.Board.boardRotation = tilt;
+        return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
       }, tilt);
     }
   });
