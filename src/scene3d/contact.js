@@ -133,8 +133,10 @@ export function createContactShade(parent) {
     mesh.frustumCulled = false;
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    // After the opaque meshes, so there is something to darken
-    mesh.renderOrder = 1;
+    // After the opaque meshes, so there is something to darken, and the
+    // board marks (0.5, counts.js) that lie on them; before the see-through
+    // pieces (1 and 1.5, scene.js), so they darken what shows through them
+    mesh.renderOrder = 0.75;
     parent.add(mesh);
   };
 

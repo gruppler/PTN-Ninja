@@ -358,7 +358,7 @@ export function createCounts(parent, invalidate) {
 // The marks printed on the board, added to and removed from `parent`.
 // `invalidate` asks the scene for a frame.
 export function createMarks(parent, invalidate) {
-  // After the opaque meshes they lie on, before the contact shades (1)
+  // After the opaque meshes they lie on, before the contact shades (0.75)
   const layer = glyphLayer(parent, invalidate, {
     lit: true,
     renderOrder: 0.5,

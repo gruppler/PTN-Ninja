@@ -330,7 +330,6 @@ export default {
       const theme = await this.$store.dispatch("ui/IMPORT_THEME", json);
       this.set(theme.id);
     },
-    // Arrow keys move between a row's buttons, wrapping around
     // A button clicked with a pointer gives its focus back, so that the app's
     // hotkeys, which skip a focused row of buttons, work again (shortkey.js).
     // Pressed with Space or Enter (no clicks counted), it keeps it. Quasar
@@ -349,6 +348,7 @@ export default {
         this.$nextTick(blur);
       }
     },
+    // Arrow keys move between a row's buttons, wrapping around
     moveFocus(event) {
       const step = {
         ArrowLeft: -1,

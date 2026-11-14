@@ -672,6 +672,22 @@ test.describe("settings dialog", () => {
         await expect(buttons.nth(i)).toBeDisabled();
       }
       await expect(row(page, id)).toContainText(why);
+      // The row fades once: its buttons are as faint as its label
+      const faded = await row(page, id).evaluate((el) => {
+        const opacity = (node) => {
+          let value = 1;
+          for (; node; node = node.parentElement) {
+            value *= parseFloat(getComputedStyle(node).opacity);
+          }
+          return value;
+        };
+        return {
+          label: opacity(el.querySelector(".q-item__label")),
+          button: opacity(el.querySelector(".setting-buttons button")),
+        };
+      });
+      expect(faded.label).toBeLessThan(1);
+      expect(faded.button).toBeCloseTo(faded.label, 3);
     }
     // And enabled again in 3D, the hint gone
     await setUI(page, { board3D: true });
