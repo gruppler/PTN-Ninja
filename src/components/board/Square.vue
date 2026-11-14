@@ -70,6 +70,7 @@
 import { last } from "lodash";
 import { isDark, compositeColors } from "src/themes";
 import { transformCoord } from "src/utils/boardTransform";
+import { hoverSquare, selectSquare, squareIsValid } from "./boardInput";
 
 export default {
   name: "Square",
@@ -163,23 +164,6 @@ export default {
     },
     isHighlighted() {
       return this.coord in (this.game.highlighterSquares || {});
-    },
-    isEditingTPS() {
-      return this.game.editingTPS !== undefined;
-    },
-    selectedPiece() {
-      return this.$store.state.ui.selectedPiece;
-    },
-    editingTPS: {
-      get() {
-        return this.game.editingTPS;
-      },
-      set(tps) {
-        this.$store.dispatch("game/EDIT_TPS", tps);
-      },
-    },
-    firstMoveNumber() {
-      return this.$store.state.ui.firstMoveNumber;
     },
     square() {
       return this.board.squares[this.coord];
@@ -424,45 +408,16 @@ export default {
   },
   methods: {
     mouseover() {
-      this.checkValid();
-      this.$store.dispatch("game/HOVER_SQUARE", this.coord);
+      this.valid = hoverSquare(this, this.coord);
     },
     mouseout() {
-      this.$store.dispatch("game/HOVER_SQUARE", null);
-    },
-    checkValid() {
-      this.valid =
-        !this.$store.state.ui.disableBoard &&
-        (this.isEditingTPS ||
-          this.$store.getters["ui/isValidSquare"](this.square));
+      hoverSquare(this, null);
     },
     select(alt = false) {
-      // Highlighter
-      if (this.isHighlighting) {
-        return;
+      if (!this.isHighlighting) {
+        this.valid = squareIsValid(this, this.coord);
       }
-
-      this.checkValid();
-      if (!this.valid) {
-        return;
-      }
-      if (alt && this.isEditingTPS && this.piece) {
-        this.$store.dispatch("ui/SET_UI", [
-          "selectedPiece",
-          { color: this.piece.color, type: this.piece.typeCode },
-        ]);
-      }
-      this.$store.dispatch("game/SELECT_SQUARE", {
-        square: this.square,
-        alt,
-        selectedPiece: this.selectedPiece,
-      });
-      if (this.isEditingTPS) {
-        this.editingTPS = this.$game.board.getTPS(
-          this.selectedPiece.color,
-          this.firstMoveNumber
-        );
-      }
+      selectSquare(this, this.coord, alt);
     },
   },
 };

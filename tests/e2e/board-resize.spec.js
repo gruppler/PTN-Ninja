@@ -3,8 +3,8 @@
 // 3D, and how it gets there: in one pass.
 const fs = require("fs");
 const path = require("path");
-const { test, expect, loadPTN, resetView3D } = require("./helpers");
-const { setUI, sceneQuality } = require("./scene-helpers");
+const { test, expect, loadPTN } = require("./helpers");
+const { setUI, sceneQuality, resetView3D } = require("./scene-helpers");
 
 // Where headless Chromium only has software rendering, WEBGL_ARGS runs the
 // 3D cases on the GPU

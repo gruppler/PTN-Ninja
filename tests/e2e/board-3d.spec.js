@@ -1,24 +1,21 @@
 // @ts-check
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { devices } = require("@playwright/test");
-const { test, expect, openApp, loadPTN, resetView3D } = require("./helpers");
-const { setUI, sceneQuality, CHEAP_SCENE } = require("./scene-helpers");
+const { test, expect, openApp, loadPTN } = require("./helpers");
+const {
+  setUI,
+  sceneQuality,
+  CHEAP_SCENE,
+  expectFullQuality,
+  resetView3D,
+  useWebGLArgs,
+  hasWebGL,
+  choose,
+  find,
+  showing,
+} = require("./scene-helpers");
 
-// Tests that need a WebGL context skip where there is none. Where headless
-// Chromium only has software rendering, WEBGL_ARGS="--use-angle=gl" runs them
-// on the GPU.
-if (process.env.WEBGL_ARGS) {
-  test.use({
-    launchOptions: async ({ launchOptions }, use) =>
-      use({
-        ...launchOptions,
-        args: [
-          ...(launchOptions.args || []),
-          ...process.env.WEBGL_ARGS.split(" "),
-        ],
-      }),
-  });
-}
+useWebGLArgs(test);
 
 // Software rendering can take seconds to draw a frame, and tests here run in
 // parallel, so no test may count on finishing within the default 30 s
@@ -41,20 +38,6 @@ const FULL_QUALITY = [
   "from straight above, a ringed board is the 2D board's colours",
   "from straight above, every square is the theme's colour",
 ];
-
-// In each of FULL_QUALITY's tests: its scene is drawn as the app draws it,
-// multisampled, so that a renamed test can't drop to the cheap scene unseen
-const expectFullQuality = async (page) =>
-  expect(
-    await page.evaluate(
-      () =>
-        document
-          .querySelector(".board-scene-canvas")
-          .getContext("webgl2")
-          .getContextAttributes().antialias
-    ),
-    "the scene drawn at full quality"
-  ).toBe(true);
 
 // The page is shared by the worker's tests: each starts from the view a
 // fresh app has, whatever ran before it
@@ -82,10 +65,6 @@ test("the scene's code isn't fetched until it's asked for", async ({
   expect(await sceneRequests(page)).toBeGreaterThan(0);
 });
 
-const hasWebGL = (page) =>
-  page.evaluate(() =>
-    Boolean(document.createElement("canvas").getContext("webgl2"))
-  );
 // Run in a page before it loads, so that no WebGL context can be made there
 const blockWebGL = () => {
   const getContext = HTMLCanvasElement.prototype.getContext;
@@ -1363,20 +1342,6 @@ test("dark board colours stay dark", async ({ page }) => {
   await dropScene(page);
 });
 
-const choose = (page, value) =>
-  page.evaluate((value) => {
-    const r = window.app.$settingsRegistry;
-    return r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
-  }, value);
-// The component with this name, as window.__vm[name]
-const find = (page, name) =>
-  page.evaluate((name) => {
-    const walk = (vm) =>
-      vm.$options.name === name ? vm : vm.$children.map(walk).find(Boolean);
-    window.__vm = { ...(window.__vm || {}), [name]: walk(window.app) };
-    return Boolean(window.__vm[name]);
-  }, name);
-const showing = (page) => page.locator(".board-space.board-scene");
 const NOTICE = /can't draw the 3D board/;
 
 test("choosing 3D is what loads the scene", async ({ page }) => {

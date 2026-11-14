@@ -14,10 +14,11 @@
       '--board-size-grid': config.size + 'fr',
       '--frame-lip': frameLip,
       'perspective-origin': sceneOrigin,
+      cursor: sceneCursor,
     }"
     v-touch-pan.prevent.mouse="board3D ? rotateBoard : null"
-    @click.right.self.prevent="resetBoardRotation"
-    @dblclick.self="resetZoom"
+    @click.right.self.prevent="sceneShowing || resetBoardRotation()"
+    @dblclick.self="sceneShowing || resetZoom()"
     @wheel="scroll"
     ref="wrapper"
   >
@@ -73,8 +74,8 @@
         vertical: isVertical,
       }"
       :style="containerStyle"
-      @click.right.self.prevent="resetBoardRotation"
-      @dblclick.self="resetZoom"
+      @click.right.self.prevent="sceneShowing || resetBoardRotation()"
+      @dblclick.self="sceneShowing || resetZoom()"
       v-shortkey="disableHotkeys ? null : hotkeys"
       @shortkey="shortkey"
     >
@@ -96,7 +97,7 @@
       <div
         class="unplayed-bg all-pointer-events"
         :class="{ vertical: isVertical, horizontal: !isVertical }"
-        @click.self="dropPiece"
+        @click.self="sceneShowing || dropPiece()"
         @click.right.prevent
         @touchstart.stop
         @mousedown.stop
@@ -182,6 +183,12 @@ import {
 } from "../../utils/evalDisplaySource";
 
 import { forEach, isEqual, throttle } from "lodash";
+import {
+  hoverSquare,
+  pieceIsSelectable,
+  selectReservePiece,
+  selectSquare,
+} from "./boardInput";
 import { wheelDeltaY } from "../../utilities";
 import { EMK, boardWidth } from "./boardSize";
 
@@ -257,6 +264,21 @@ const touchMiddle = (touches) => ({
   y: (touches[0].clientY + touches[1].clientY) / 2,
 });
 
+// The square a DOM event is on, on the 2D board, or undefined
+const squareTarget = (event) =>
+  event && event.target && event.target.dataset
+    ? event.target.dataset.coord
+    : undefined;
+
+// Whether two picks (BoardScene's pickAt) name the same thing
+const samePick = (a, b) =>
+  a === b ||
+  (Boolean(a) &&
+    Boolean(b) &&
+    a.square === b.square &&
+    a.piece === b.piece &&
+    a.panel === b.panel);
+
 // The notice that the 3D board can't be drawn is shown once per page load
 let noWebGLNoticed = false;
 
@@ -325,6 +347,14 @@ export default {
       // screen's, taken with the space's size, so that the board's
       // perspective changes with its size and place, in the same pass
       screenHeight: this.$q.screen.height,
+      // The square the pointer is over on the 3D board, and whether a click
+      // there would do anything
+      sceneHoverState: { coord: null, valid: false },
+      // The wrapper's cursor over the 3D board, or null
+      sceneCursor: null,
+      // Whether a tilt (or turntable) drag has moved since the last press:
+      // the click that ends it selects nothing
+      panMoved: false,
     };
   },
   computed: {
@@ -845,15 +875,19 @@ export default {
         }
       }
     },
-    highlightStart(event) {
-      if (!event || !event.target || !event.target.dataset.coord) {
+    // The highlighter's stroke begins on the square at `coord`: the 2D
+    // board's own under the pointer, or the 3D board's as picked
+    highlightStart(event, coord = squareTarget(event)) {
+      if (!event || !coord) {
         return;
       }
-      if (event.target.hasPointerCapture(event.pointerId)) {
+      if (
+        event.pointerId !== undefined &&
+        event.target.hasPointerCapture(event.pointerId)
+      ) {
         event.target.releasePointerCapture(event.pointerId);
       }
-      if (event.pointerType === "touch") {
-        const coord = event.target.dataset.coord;
+      if (event.pointerType === "touch" || event.type === "touchstart") {
         const color =
           this.$store.state.ui.highlighterColor ||
           this.$store.state.ui.theme.colors.primary;
@@ -864,18 +898,12 @@ export default {
         this.highlighting = event.which;
       }
       window.addEventListener("pointerup", this.highlightEnd);
-      this.highlightMove(event);
+      this.highlightMove(event, coord);
     },
-    highlightMove(event) {
-      if (
-        !event ||
-        !event.target ||
-        !event.target.dataset.coord ||
-        !this.highlighting
-      ) {
+    highlightMove(event, coord = squareTarget(event)) {
+      if (!coord || !this.highlighting) {
         return;
       }
-      const coord = event.target.dataset.coord;
       const color =
         this.$store.state.ui.highlighterColor ||
         this.$store.state.ui.theme.colors.primary;
@@ -900,6 +928,180 @@ export default {
         this.$store.dispatch("game/SELECT_PIECE", {
           type: this.selected.pieces[0].type,
         });
+      }
+    },
+    // The 3D board's input: what the 2D board's squares and stones do, at
+    // what is drawn under the pointer (BoardScene's pickAt). Listened for
+    // while the scene shows, and only then.
+    listenForScene(listen) {
+      const wrapper = this.$refs.wrapper;
+      if (!wrapper || listen === this.sceneListening) {
+        return;
+      }
+      this.sceneListening = listen;
+      const method = listen ? "addEventListener" : "removeEventListener";
+      wrapper[method]("click", this.sceneClick);
+      wrapper[method]("contextmenu", this.sceneContextMenu);
+      wrapper[method]("pointermove", this.scenePointerMove);
+      wrapper[method]("mouseleave", this.sceneLeave);
+      wrapper[method]("dblclick", this.sceneDoubleClick);
+      const capture = { capture: true, passive: false };
+      wrapper[method]("mousedown", this.scenePress, capture);
+      wrapper[method]("touchstart", this.scenePress, capture);
+      if (!listen) {
+        cancelAnimationFrame(this.sceneHoverFrame);
+        this.sceneHoverFrame = null;
+        this.sceneHoverEvent = null;
+        this.scenePressed = null;
+        this.panMoved = false;
+        this.sceneHover(null);
+      }
+    },
+    // What is drawn at a client point, or null; nothing while the board
+    // turns or flips, which is input's to wait out
+    scenePick(x, y) {
+      const scene = this.$refs.scene;
+      if (!scene || scene.isTurning()) {
+        return null;
+      }
+      return scene.pickAt(x, y);
+    },
+    sceneBusy() {
+      return !this.$refs.scene || this.$refs.scene.isTurning();
+    },
+    sceneClick(event) {
+      this.sceneTap(event, false);
+    },
+    sceneContextMenu(event) {
+      this.sceneTap(event, true);
+    },
+    // A click (or, with `alt`, a right click) on the 3D board
+    sceneTap(event, alt) {
+      const pressed = this.scenePressed;
+      if (!alt) {
+        this.scenePressed = null;
+        // The click that ends a drag of the view
+        if (this.panMoved) {
+          this.panMoved = false;
+          return;
+        }
+      }
+      if (this.sceneBusy()) {
+        if (alt) {
+          event.preventDefault();
+        }
+        return;
+      }
+      const hit = this.scenePick(event.clientX, event.clientY);
+      // As a click on the 2D board, one pressed on something else and let
+      // go here is a click on neither
+      if (!alt && pressed && !samePick(pressed.hit, hit)) {
+        return;
+      }
+      if (hit && alt) {
+        event.preventDefault();
+      }
+      if (hit && hit.square) {
+        selectSquare(this, hit.square, alt);
+      } else if (hit && hit.piece) {
+        if (pieceIsSelectable(this, hit.piece)) {
+          selectReservePiece(this, hit.piece, alt);
+        }
+      } else if (hit && hit.panel) {
+        if (!alt) {
+          this.dropPiece();
+        }
+      } else if (
+        alt &&
+        (event.target === this.$refs.wrapper ||
+          event.target === this.$refs.container)
+      ) {
+        event.preventDefault();
+        this.resetBoardRotation();
+      }
+    },
+    // A press on the 3D board: on anything that can be picked, not the start
+    // of a drag of the view, as no press on the 2D board is; with the
+    // highlighter, on a square, the start of its stroke
+    scenePress(event) {
+      this.panMoved = false;
+      const touch = event.type === "touchstart";
+      if (touch ? event.touches.length !== 1 : event.button === 1) {
+        return;
+      }
+      const point = touch ? event.touches[0] : event;
+      const hit = this.scenePick(point.clientX, point.clientY);
+      this.scenePressed = { hit };
+      if (!hit) {
+        return;
+      }
+      if (touch || event.button === 0) {
+        event.stopPropagation();
+      }
+      if (hit.square && this.isHighlighting) {
+        // A touch's stroke is the touch's alone: no mouse events after it
+        if (touch) {
+          event.preventDefault();
+        }
+        this.highlightStart(event, hit.square);
+      }
+    },
+    // A mouse's move hovers, one pick a frame; a stroke of the highlighter
+    // goes on under any pointer
+    scenePointerMove(event) {
+      if (event.pointerType !== "mouse" && !this.highlighting) {
+        return;
+      }
+      this.sceneHoverEvent = event;
+      if (this.sceneHoverFrame === null) {
+        this.sceneHoverFrame = requestAnimationFrame(() => {
+          this.sceneHoverFrame = null;
+          const latest = this.sceneHoverEvent;
+          this.sceneHoverEvent = null;
+          if (latest) {
+            this.sceneHover(latest);
+          }
+        });
+      }
+    },
+    sceneLeave() {
+      cancelAnimationFrame(this.sceneHoverFrame);
+      this.sceneHoverFrame = null;
+      this.sceneHoverEvent = null;
+      this.sceneHover(null);
+    },
+    // The pointer at `event`'s point, or gone (null). While the board turns
+    // or flips, nothing changes until the pointer next moves.
+    sceneHover(event) {
+      if (event && this.sceneBusy()) {
+        return;
+      }
+      const hit = event ? this.scenePick(event.clientX, event.clientY) : null;
+      const coord = hit && hit.square ? hit.square : null;
+      if (coord && this.highlighting) {
+        this.highlightMove(event, coord);
+      }
+      if (event && event.pointerType !== "mouse") {
+        return;
+      }
+      if (coord !== this.sceneHoverState.coord) {
+        this.sceneHoverState = { coord, valid: hoverSquare(this, coord) };
+      }
+      if (coord && this.isHighlighting) {
+        this.sceneCursor = "cell";
+      } else if (
+        (coord && this.sceneHoverState.valid) ||
+        (hit && hit.piece && pieceIsSelectable(this, hit.piece))
+      ) {
+        this.sceneCursor = "pointer";
+      } else {
+        this.sceneCursor = null;
+      }
+    },
+    // A double click resets the zoom where nothing is picked
+    sceneDoubleClick(event) {
+      if (!this.sceneBusy() && !this.scenePick(event.clientX, event.clientY)) {
+        this.resetZoom();
       }
     },
     resizeSquare(size) {
@@ -1155,6 +1357,7 @@ export default {
 
       if (event.isFirst) {
         this.rotating = true;
+        this.panMoved = true;
         this.prevBoardRotation = this.shownTilt();
         this.prevTurntable = [this.turntable[0], this.turntable[1]];
         // In 3D with the turntable chosen, every tilt turns the turntable
@@ -1660,6 +1863,13 @@ export default {
     // Whether the drag under way turns the turntable, and where it began
     this.dragTurntable = false;
     this.prevTurntable = null;
+    // The 3D board's input: whether it is listened for, the pick its last
+    // press was on ({ hit }), and the pointer's move waiting for its frame,
+    // and the frame
+    this.sceneListening = false;
+    this.scenePressed = null;
+    this.sceneHoverEvent = null;
+    this.sceneHoverFrame = null;
     // Where a middle-button drag began, while it goes on
     this.middleFrom = null;
     this.middleLastX = 0;
@@ -1688,6 +1898,7 @@ export default {
     clearTimeout(this.wheelZoomTimer);
     clearTimeout(this.zoomFitTimer);
     this.listenForPinch(false);
+    this.listenForScene(false);
   },
   watch: {
     isPortrait(isPortrait) {
@@ -1803,6 +2014,7 @@ export default {
     },
     sceneShowing(showing) {
       this.listenForPinch(showing);
+      this.listenForScene(showing);
       // The front canvas comes and goes with the scene: hand it over (or
       // take it back) once it is in the DOM (or gone)
       this.$nextTick(() => {

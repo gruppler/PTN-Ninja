@@ -1,5 +1,6 @@
 // @ts-check
-const { test, expect, openApp, resetView3D } = require("./helpers");
+const { test, expect, openApp } = require("./helpers");
+const { resetView3D } = require("./scene-helpers");
 const { compositeColors } = require("../../src/themes.js");
 
 test.beforeEach(async ({ page }) => {

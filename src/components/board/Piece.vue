@@ -43,6 +43,7 @@
 
 <script>
 import { last } from "lodash";
+import { pieceIsSelectable, selectReservePiece } from "./boardInput";
 
 const SELECTED_GAP = 3;
 const SPACING = 7;
@@ -111,15 +112,7 @@ export default {
       return this.square ? this.piece.isImmovable : false;
     },
     selectable() {
-      return (
-        !this.square &&
-        !this.$store.state.ui.disableBoard &&
-        (this.$store.state.game.editingTPS !== undefined ||
-          this.piece.color ===
-            this.game.position[
-              this.piece.index || this.piece.isCapstone ? "turn" : "color"
-            ])
-      );
+      return pieceIsSelectable(this, this.id);
     },
     overflow() {
       return this.square
@@ -482,21 +475,7 @@ export default {
       return y;
     },
     select(alt = false) {
-      if (this.$store.state.game.editingTPS !== undefined) {
-        let type = this.piece.typeCode;
-        if (alt && !this.piece.isCapstone) {
-          type = "S";
-        }
-        this.$store.dispatch("ui/SET_UI", [
-          "selectedPiece",
-          { color: this.piece.color, type },
-        ]);
-      } else {
-        this.$store.dispatch("game/SELECT_PIECE", {
-          type: this.piece.type,
-          alt: alt || this.isSelected,
-        });
-      }
+      selectReservePiece(this, this.id, alt);
     },
   },
 };

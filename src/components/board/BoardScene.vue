@@ -22,9 +22,11 @@ import {
   boardTurn,
   frameLabels,
   markSize,
+  pickTargets,
   pieceTransforms,
   squares as squareTransforms,
 } from "../../scene3d/layout";
+import { pickScene } from "../../scene3d/pick";
 import { stackCounts } from "../../scene3d/marks";
 import { VIEW_DURATION, viewAt } from "../../scene3d/motion";
 import { TUNING_DEFAULTS, createScene } from "../../scene3d/scene";
@@ -112,6 +114,17 @@ export default {
     },
     colors() {
       return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
+    },
+    // What can be picked, as the pieces and squares are going
+    targets() {
+      if (!this.pieces || !this.squares || !this.layout) {
+        return null;
+      }
+      return pickTargets({
+        placements: this.pieces,
+        squares: this.squares,
+        layout: this.layout,
+      });
     },
     // The stack counts, those that lie on their stacks and those in their
     // squares' corners
@@ -396,6 +409,24 @@ export default {
       if (this.scene) {
         this.scene.drive(null);
       }
+    },
+    // What is drawn at a client point: { square }, { piece }, { panel } or
+    // null (pick.js), through the camera the view was last shown with
+    pickAt(clientX, clientY) {
+      if (!this.camera || !this.targets || !this.started || this.lost) {
+        return null;
+      }
+      const rect = this.$el.getBoundingClientRect();
+      return pickScene(
+        this.camera,
+        [clientX - rect.left, clientY - rect.top],
+        this.targets
+      );
+    },
+    // Whether the board is turning or flipping, while what is drawn isn't
+    // yet where the targets are
+    isTurning() {
+      return this.turning;
     },
     onSettled() {
       this.turning = false;

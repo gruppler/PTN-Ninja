@@ -392,7 +392,8 @@ const pieceBase = (piece) => piece.z * FLAT_THICKNESS;
 export const pieceTop = (piece) =>
   pieceBase(piece) + PIECE_HEIGHT[pieceKind(piece)];
 
-// Every piece's base, in squares: { id, color, kind, x, y, z, yaw }, and
+// Every piece's base, in squares: { id, color, kind, square, x, y, z, yaw },
+// `square` its coord on the board or null for an unplayed piece, and
 // `faded: true` with `fade` for a piece the 2.5D board fades: one on the
 // board buried below the top `size` of its stack (Piece.vue's immovable)
 export function pieceTransforms({
@@ -440,6 +441,7 @@ export function pieceTransforms({
       id,
       color: piece.color,
       kind,
+      square: piece.square || null,
       x: col - (size - 1) / 2,
       y,
       z: (size - 1) / 2 - row,
@@ -448,6 +450,53 @@ export function pieceTransforms({
     });
   });
   return list;
+}
+
+// What can be picked (pick.js), from the placements as they are going
+// (pieceTransforms' output), the squares (squares()'s) and the layout:
+// { size, squares: [{ coord, x, z }], columns: [{ coord, x, z, top }], one
+// per occupied square, `top` the highest point of its pieces; reserve:
+// [{ id, x, z, top }], one per stack of unplayed pieces, `id` its top
+// piece's; panel: the layout's panel, or null }
+export function pickTargets({ placements, squares: list, layout }) {
+  const where = {};
+  list.forEach((square) => (where[square.coord] = square));
+  const columns = {};
+  const stacks = {};
+  (placements || []).forEach((p) => {
+    const top = p.y + PIECE_HEIGHT[p.kind];
+    if (p.square) {
+      const square = where[p.square];
+      if (!square) {
+        return;
+      }
+      const column = columns[p.square];
+      if (!column) {
+        columns[p.square] = {
+          coord: p.square,
+          x: square.x,
+          z: square.z,
+          top,
+        };
+      } else if (top > column.top) {
+        column.top = top;
+      }
+    } else {
+      // The pieces of one stack share their x and z, worked out alike
+      const key = p.x.toFixed(6) + "," + p.z.toFixed(6);
+      const stack = stacks[key];
+      if (!stack || top > stack.top) {
+        stacks[key] = { id: p.id, x: p.x, z: p.z, top };
+      }
+    }
+  });
+  return {
+    size: layout.size,
+    squares: list.map(({ coord, x, z }) => ({ coord, x, z })),
+    columns: Object.values(columns),
+    reserve: Object.values(stacks),
+    panel: layout.panel || null,
+  };
 }
 
 // How far a contact shade lies above what its piece stands on. On the board

@@ -61,4 +61,129 @@ const sceneQuality = async (page, { full = false } = {}) => {
   await page.evaluate((options) => (window.__sceneTest = options), wanted);
 };
 
-module.exports = { setUI, A, expectClose, CHEAP_SCENE, sceneQuality };
+// In each test that measures the scene's shadows or exact levels: its scene
+// is drawn as the app draws it, multisampled, so that a renamed test can't
+// drop to the cheap scene unseen
+const expectFullQuality = async (page) =>
+  expect(
+    await page.evaluate(
+      () =>
+        document
+          .querySelector(".board-scene-canvas")
+          .getContext("webgl2")
+          .getContextAttributes().antialias
+    ),
+    "the scene drawn at full quality"
+  ).toBe(true);
+
+/**
+ * Put the board's view back as a fresh app has it, in 2D, for a page the
+ * worker's tests share: the board view, the tilt (stored, and Board's own
+ * copy, which a test may set alone), the zoom, the rotation mode and the
+ * turntable's view, the transform, the projection, board animation, the 3D
+ * settings, and the tuning panel's overrides. A scene already made keeps its
+ * context but has its clock and tuning set back. Call it in `beforeEach`, so
+ * that no test depends on what ran before it.
+ */
+async function resetView3D(page) {
+  await page.evaluate(async () => {
+    try {
+      localStorage.removeItem("tune3d");
+      localStorage.removeItem("tune3d-values");
+    } catch (error) {
+      // No storage: nothing was saved
+    }
+    const { state, dispatch } = window.app.$store;
+    const defaults = state.ui.defaults;
+    // Out of 3D first, so that nothing below is animated
+    for (const key of ["board3D", "board25D"]) {
+      await dispatch("ui/SET_UI", [key, defaults[key]]);
+    }
+    for (const key of [
+      "boardRotation",
+      "board3DZoom",
+      "board3DRotation",
+      "board3DTurntable",
+      "boardTransform",
+      "orthographic",
+      "perspective",
+      "animateBoard",
+      "board3DFadeBuried",
+      "board3DPieceBorders",
+    ]) {
+      const value = defaults[key];
+      await dispatch("ui/SET_UI", [
+        key,
+        Array.isArray(value) ? [...value] : value,
+      ]);
+    }
+    const walk = (name) => {
+      const find = (vm) =>
+        vm.$options.name === name ? vm : vm.$children.map(find).find(Boolean);
+      return find(window.app);
+    };
+    const board = walk("Board");
+    if (board) {
+      board.boardRotation = [...defaults.boardRotation];
+    }
+    const boardScene = walk("BoardScene");
+    if (boardScene && boardScene.scene) {
+      boardScene.scene.setTimeScale(1);
+      boardScene.scene.setTuning({});
+    }
+  });
+}
+
+// Tests that need a WebGL context skip where there is none. Where headless
+// Chromium only has software rendering, WEBGL_ARGS="--use-angle=gl" runs them
+// on the GPU: a spec calls this with its `test` at its top.
+const useWebGLArgs = (test) => {
+  if (process.env.WEBGL_ARGS) {
+    test.use({
+      launchOptions: async ({ launchOptions }, use) =>
+        use({
+          ...launchOptions,
+          args: [
+            ...(launchOptions.args || []),
+            ...process.env.WEBGL_ARGS.split(" "),
+          ],
+        }),
+    });
+  }
+};
+
+const hasWebGL = (page) =>
+  page.evaluate(() =>
+    Boolean(document.createElement("canvas").getContext("webgl2"))
+  );
+
+// Chooses the board view ("2d", "2.5d" or "3d") as the setting does
+const choose = (page, value) =>
+  page.evaluate((value) => {
+    const r = window.app.$settingsRegistry;
+    return r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
+  }, value);
+// The component with this name, as window.__vm[name]
+const find = (page, name) =>
+  page.evaluate((name) => {
+    const walk = (vm) =>
+      vm.$options.name === name ? vm : vm.$children.map(walk).find(Boolean);
+    window.__vm = { ...(window.__vm || {}), [name]: walk(window.app) };
+    return Boolean(window.__vm[name]);
+  }, name);
+const showing = (page) => page.locator(".board-space.board-scene");
+
+module.exports = {
+  setUI,
+  A,
+  expectClose,
+  CHEAP_SCENE,
+  sceneQuality,
+  expectFullQuality,
+  resetView3D,
+  useWebGLArgs,
+  hasWebGL,
+  choose,
+  find,
+  showing,
+};

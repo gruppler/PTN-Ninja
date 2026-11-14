@@ -1,0 +1,539 @@
+// @ts-check
+// Playing on the 3D board: pointer positions picked against the scene and
+// handed to the 2D board's own actions
+const { devices } = require("@playwright/test");
+const { test, expect, openApp, loadPTN, branchLine } = require("./helpers");
+const {
+  setUI,
+  CHEAP_SCENE,
+  sceneQuality,
+  resetView3D,
+  useWebGLArgs,
+  hasWebGL,
+  choose,
+  find,
+  showing,
+} = require("./scene-helpers");
+
+useWebGLArgs(test);
+
+// Software rendering can take seconds to draw a frame, and tests here run in
+// parallel
+test.describe.configure({ timeout: 180000 });
+
+// Nothing here compares pixels: the scene is drawn cheaply
+test.beforeEach(async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await sceneQuality(page);
+  await resetView3D(page);
+  await setUI(page, "showPTN", false);
+});
+
+test.afterEach(async ({ page }) => {
+  await page.evaluate(async () => {
+    const { dispatch, commit, state } = window.app.$store;
+    await dispatch("ui/SET_UI", ["disableBoard", false]);
+    if (state.game.highlighterEnabled) {
+      await dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
+    }
+    if (state.game.editingTPS !== undefined) {
+      commit("game/EDIT_TPS", undefined);
+    }
+  });
+  await setUI(page, "board3D", false);
+  await setUI(page, "board25D", false);
+});
+
+// Into 3D at `rotation`, once the view has come to rest there
+const enter3D = async (page, rotation = [0, 0.65]) => {
+  await choose(page, "3d");
+  await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+  await find(page, "Board");
+  await find(page, "BoardScene");
+  // The loading overlay, as it fades out, takes the pointer's events
+  await expect(page.locator(".q-loading")).toHaveCount(0, { timeout: 30000 });
+  await page.evaluate(async (rotation) => {
+    window.__vm.Board.boardRotation = rotation;
+    await window.app.$store.dispatch("ui/SET_UI", ["boardRotation", rotation]);
+  }, rotation);
+  await atRest(page);
+};
+
+// Once the view is shown where it is going, and nothing on the board moves
+const atRest = (page) =>
+  expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const { camera } = await window.app.$scene3d();
+          const { Board, BoardScene } = window.__vm;
+          if (!BoardScene.scene || !Board.sceneTarget) return false;
+          const expected = camera.cameraFor({
+            matrix: camera.cssMatrix(Board.sceneTarget),
+            metrics: Board.sceneMetrics,
+            layout: Board.sceneLayout,
+            perspective: Board.scenePerspective,
+          });
+          const stats = BoardScene.scene.stats();
+          return (
+            JSON.stringify(BoardScene.camera) === JSON.stringify(expected) &&
+            !stats.animating &&
+            !stats.driving &&
+            !BoardScene.isTurning()
+          );
+        }),
+      { timeout: 30000 }
+    )
+    .toBe(true);
+
+// Where a world point is drawn, in the page's px
+const drawnAt = (page, point) =>
+  page.evaluate(async (point) => {
+    const { camera } = await window.app.$scene3d();
+    const { BoardScene } = window.__vm;
+    const rect = BoardScene.$el.getBoundingClientRect();
+    const [x, y] = camera.project(BoardScene.camera, point);
+    return { x: rect.left + x, y: rect.top + y };
+  }, point);
+
+// The top centre of what is on the square at `coord` (the square's centre
+// if nothing is), and of the piece `id`, as the scene draws them
+const squareTop = (page, coord) =>
+  page.evaluate(async (coord) => {
+    const { dimensions } = await window.app.$scene3d();
+    const shot = window.__vm.BoardScene.scene.snapshot();
+    const square = shot.squares.find((s) => s.coord === coord);
+    let top = 0;
+    shot.pieces
+      .filter((p) => p.square === coord)
+      .forEach(
+        (p) => (top = Math.max(top, p.y + dimensions.PIECE_HEIGHT[p.kind]))
+      );
+    return [square.x, top, square.z];
+  }, coord);
+const pieceTop = (page, id) =>
+  page.evaluate(async (id) => {
+    const { dimensions } = await window.app.$scene3d();
+    const piece = window.__vm.BoardScene.scene
+      .snapshot()
+      .pieces.find((p) => p.id === id);
+    return [piece.x, piece.y + dimensions.PIECE_HEIGHT[piece.kind], piece.z];
+  }, id);
+
+// Clicks the top centre of what is on a square, or of a piece, once the
+// board has come to rest
+const tapSquare = async (page, coord, button = "left") => {
+  await atRest(page);
+  const { x, y } = await drawnAt(page, await squareTop(page, coord));
+  await page.mouse.click(x, y, { button });
+};
+const tapPiece = async (page, id, button = "left") => {
+  await atRest(page);
+  const { x, y } = await drawnAt(page, await pieceTop(page, id));
+  await page.mouse.click(x, y, { button });
+};
+
+const store = (page) =>
+  page.evaluate(() => {
+    const { game, ui } = window.app.$store.state;
+    return {
+      ply: game.position.plyID,
+      selected: game.selected.pieces.length,
+      hovered: game.hoveredSquare,
+      editingTPS: game.editingTPS,
+      highlighted: Object.keys(game.highlighterSquares || {}).sort(),
+      rotation: [...ui.boardRotation],
+      zoom: ui.board3DZoom,
+    };
+  });
+
+// A point on the space itself, by its left edge: clear of the board
+// container and of the controls along that edge
+const outside = async (page) => {
+  const find = () =>
+    page.evaluate(() => {
+      const space = document.querySelector(".board-space");
+      const s = space.getBoundingClientRect();
+      const y = s.top + s.height / 2;
+      for (let x = s.left + 5; x < s.left + s.width / 4; x += 5) {
+        if (document.elementFromPoint(x, y) === space) {
+          return { x, y };
+        }
+      }
+      return null;
+    });
+  await expect.poll(find, { timeout: 30000 }).not.toBeNull();
+  return find();
+};
+
+// The moves both games are played with: [kind, target, button]
+const MOVES = [
+  ["square", "a1"],
+  ["square", "f6"],
+  ["square", "b1"],
+  ["square", "e6", "right"],
+  ["square", "c3"],
+  ["square", "c3"],
+  ["square", "e5"],
+  ["piece", "1c1"],
+  ["square", "d4"],
+  ["square", "e5"],
+  ["square", "e4"],
+  ["square", "b1"],
+  ["square", "b2"],
+];
+
+test("a game played by taps in 3D is the game played in 2D", async ({
+  page,
+}) => {
+  // In 2D, on the DOM squares and stones
+  await loadPTN(page, '[Size "6"]');
+  await choose(page, "2d");
+  await expect(page.locator(".board-container .square")).toHaveCount(36, {
+    timeout: 30000,
+  });
+  await find(page, "Board");
+  for (const [kind, target, button = "left"] of MOVES) {
+    if (kind === "square") {
+      await page
+        .locator(`.board-container .square[data-coord="${target}"]`)
+        .click({ button });
+    } else {
+      const box = await page.evaluate((id) => {
+        const b = window.__vm.Board.$refs[id][0].$refs.stone;
+        const r = b.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }, target);
+      await page.mouse.click(box.x, box.y, { button });
+    }
+  }
+  const flat = await branchLine(page, "");
+
+  // In 3D, from a fresh game
+  await loadPTN(page, '[Size "6"]');
+  await enter3D(page);
+  for (const [kind, target, button = "left"] of MOVES) {
+    if (kind === "square") {
+      await tapSquare(page, target, button);
+    } else {
+      await tapPiece(page, target, button);
+    }
+  }
+  const scene = await branchLine(page, "");
+  expect(scene).toEqual(flat);
+  expect(scene).toEqual([
+    "a1",
+    "f6",
+    "b1",
+    "Ce6",
+    "Sc3",
+    "e5",
+    "Cd4",
+    "e5-",
+    "b1+",
+  ]);
+});
+
+test("a tall stack is picked where it is drawn", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1212121211,x4/x6 1 6"]');
+  await enter3D(page);
+  await atRest(page);
+  const top = await drawnAt(page, await squareTop(page, "b2"));
+  // Precondition: the board's surface there is b3's or b4's
+  const under = await page.evaluate(async ({ x, y }) => {
+    const { pick } = await window.app.$scene3d();
+    const { BoardScene } = window.__vm;
+    const rect = BoardScene.$el.getBoundingClientRect();
+    const bare = { ...BoardScene.targets, columns: [], reserve: [] };
+    return pick.pickScene(
+      BoardScene.camera,
+      [x - rect.left, y - rect.top],
+      bare
+    );
+  }, top);
+  expect(["b3", "b4"]).toContain(under && under.square);
+  await page.mouse.click(top.x, top.y);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.app.$store.state.game.board.squares.b2.isSelected
+      )
+    )
+    .toBe(true);
+});
+
+test("hover follows the pointer", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page);
+  const a3 = await drawnAt(page, await squareTop(page, "a3"));
+  await page.mouse.move(a3.x, a3.y);
+  const cursor = () =>
+    page.evaluate(
+      () => getComputedStyle(document.querySelector(".board-space")).cursor
+    );
+  await expect.poll(async () => (await store(page)).hovered).toBe("a3");
+  await expect.poll(cursor).toBe("pointer");
+  const away = await outside(page);
+  await page.mouse.move(away.x, away.y);
+  await expect.poll(async () => (await store(page)).hovered).toBe(null);
+  await expect.poll(cursor).not.toBe("pointer");
+});
+
+test("a tilt drag that ends over a piece selects nothing", async ({ page }) => {
+  // White's flats down the board's left, white to move
+  await loadPTN(
+    page,
+    '[Size "6"]\n[TPS "x6/1,1,x4/1,1,x4/1,1,x4/1,1,x4/1,1,x4 1 10"]'
+  );
+  await enter3D(page);
+  const before = await store(page);
+  // Where a white flat (a3's) will be drawn once the drag has tilted the
+  // board, and the press 200 px left of it
+  const tilted = await page.evaluate(() => {
+    const { Board } = window.__vm;
+    return Board.tiltFrom(Board.shownTilt(), { x: 200, y: 0 }, false);
+  });
+  await page.evaluate((r) => (window.__vm.Board.boardRotation = r), tilted);
+  await atRest(page);
+  const a3 = await drawnAt(page, await squareTop(page, "a3"));
+  await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
+  await atRest(page);
+  const start = { x: a3.x - 200, y: a3.y };
+  expect(
+    await page.evaluate(
+      ({ x, y }) =>
+        document.elementFromPoint(x, y) ===
+        document.querySelector(".board-space"),
+      start
+    ),
+    "the press is on the space"
+  ).toBe(true);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) {
+    await page.mouse.move(start.x + 20 * i, start.y);
+  }
+  // Precondition: let go of over a white piece, the board drawn as tilted
+  // by now
+  await atRest(page);
+  const over = await page.evaluate(
+    ([x, y]) => {
+      const hit = window.__vm.BoardScene.pickAt(x, y);
+      const { board } = window.app.$store.state.game;
+      const square = hit && hit.square ? board.squares[hit.square] : null;
+      const piece = square && square.piece ? board.pieces[square.piece] : null;
+      return piece ? piece.color : null;
+    },
+    [start.x + 200, start.y]
+  );
+  if (over !== 1) {
+    await page.mouse.up();
+  }
+  expect(over).toBe(1);
+  await page.mouse.up();
+  // The drag's end is told a moment after the release, and saved
+  await expect
+    .poll(async () => (await store(page)).rotation, { timeout: 30000 })
+    .not.toEqual(before.rotation);
+  await atRest(page);
+  const after = await store(page);
+  expect(after.selected).toBe(0);
+  expect(after.ply).toBe(before.ply);
+});
+
+test("a pinch on a stack selects nothing", async ({ browser, baseURL }) => {
+  // A touchscreen from the start, in a page of its own: Quasar's
+  // v-touch-pan listens for touches only where the page found one when it
+  // loaded
+  const context = await browser.newContext({
+    ...devices["Desktop Chrome"],
+    hasTouch: true,
+    baseURL,
+  });
+  const page = await context.newPage();
+  try {
+    const cdp = await context.newCDPSession(page);
+    await openApp(page, { timeout: 120000 });
+    await page.evaluate(
+      (options) => (window.__sceneTest = options),
+      CHEAP_SCENE
+    );
+    await setUI(page, "showPTN", false);
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+    await enter3D(page);
+    const before = await store(page);
+    const b1 = await drawnAt(page, await squareTop(page, "b1"));
+    const touch = (type, points) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      });
+    await touch("touchStart", [[b1.x, b1.y]]);
+    await touch("touchStart", [
+      [b1.x, b1.y],
+      [b1.x + 100, b1.y],
+    ]);
+    for (let i = 1; i <= 5; i++) {
+      await touch("touchMove", [
+        [b1.x - 10 * i, b1.y],
+        [b1.x + 100 + 10 * i, b1.y],
+      ]);
+    }
+    await touch("touchEnd", []);
+    await expect
+      .poll(async () => (await store(page)).zoom, { timeout: 30000 })
+      .not.toBe(before.zoom);
+    await atRest(page);
+    const after = await store(page);
+    expect(after.selected).toBe(0);
+    expect(after.ply).toBe(before.ply);
+  } finally {
+    await context.close();
+  }
+});
+
+test("keyboard play works in 3D", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2');
+  await enter3D(page);
+  const c3 = await drawnAt(page, await squareTop(page, "c3"));
+  await page.mouse.move(c3.x, c3.y);
+  await expect.poll(async () => (await store(page)).hovered).toBe("c3");
+  await page.keyboard.press("2");
+  await expect.poll(async () => (await store(page)).selected).toBe(2);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await store(page)).selected).toBe(0);
+});
+
+test("TPS editing places pieces in 3D", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+  await enter3D(page);
+  const first = await page.evaluate(async () => {
+    await window.app.$store.dispatch(
+      "game/EDIT_TPS",
+      window.app.$game.board.tps
+    );
+    return window.app.$store.state.game.editingTPS;
+  });
+  expect(first).toBeTruthy();
+  await tapSquare(page, "a3");
+  await expect.poll(async () => (await store(page)).editingTPS).not.toBe(first);
+  await tapSquare(page, "a3", "right");
+  await expect.poll(async () => (await store(page)).editingTPS).toBe(first);
+});
+
+test("the highlighter paints in 3D", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page);
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
+  );
+  const at = async (coord) => drawnAt(page, await squareTop(page, coord));
+  const [a3, a4, a5] = [await at("a3"), await at("a4"), await at("a5")];
+  const stroke = async (button) => {
+    await page.mouse.move(a3.x, a3.y);
+    await page.mouse.down({ button });
+    for (const p of [a4, a5]) {
+      // A frame apart, as a hand moves
+      await page.mouse.move(p.x, p.y, { steps: 4 });
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(resolve))
+      );
+    }
+    await page.mouse.up({ button });
+  };
+  await stroke("left");
+  await expect
+    .poll(async () => (await store(page)).highlighted)
+    .toEqual(["a3", "a4", "a5"]);
+  // The right button erases, from a4 on
+  await page.mouse.move(a4.x, a4.y);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(a4.x + 1, a4.y);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(resolve))
+  );
+  await page.mouse.up({ button: "right" });
+  await expect
+    .poll(async () => (await store(page)).highlighted)
+    .toEqual(["a3", "a5"]);
+});
+
+test("a disabled board takes no taps", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page);
+  await setUI(page, "disableBoard", true);
+  const before = await store(page);
+  // Each click the board space has had (its own listener having run before
+  // this one), and each square selected
+  await page.evaluate(() => {
+    window.__clicks = 0;
+    window.__selects = 0;
+    document
+      .querySelector(".board-space")
+      .addEventListener("click", () => window.__clicks++);
+    window.__unsubscribe = window.app.$store.subscribeAction((action) => {
+      if (action.type === "game/SELECT_SQUARE") window.__selects++;
+    });
+  });
+  await tapSquare(page, "a3");
+  await expect.poll(() => page.evaluate(() => window.__clicks)).toBe(1);
+  expect(await page.evaluate(() => window.__selects)).toBe(0);
+  expect((await store(page)).ply).toBe(before.ply);
+  // And enabled again, the same tap places a stone
+  await setUI(page, "disableBoard", false);
+  await tapSquare(page, "a3");
+  await expect.poll(() => page.evaluate(() => window.__selects)).toBe(1);
+  await page.evaluate(() => window.__unsubscribe());
+});
+
+test("taps pick what is drawn in Turntable mode too", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+  await setUI(page, "board3DRotation", "turntable");
+  await setUI(page, "board3DTurntable", [200, 60]);
+  await enter3D(page);
+  // A press on a piece starts no orbit, and the tap selects it
+  const before = await store(page);
+  await tapSquare(page, "b1");
+  await expect.poll(async () => (await store(page)).selected).toBe(1);
+  expect((await store(page)).rotation).toEqual(before.rotation);
+  expect(
+    await page.evaluate(() => [...window.app.$store.state.ui.board3DTurntable])
+  ).toEqual([200, 60]);
+  await tapSquare(page, "b2");
+  await expect
+    .poll(() => branchLine(page, ""))
+    .toEqual(["a1", "f6", "b1", "e6", "b1+"]);
+});
+
+test("taps and hover wait for a turn to end", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page);
+  const a3 = await drawnAt(page, await squareTop(page, "a3"));
+  await page.mouse.move(a3.x, a3.y);
+  await expect.poll(async () => (await store(page)).hovered).toBe("a3");
+  // The board turned a quarter, slowly: what was a3 is drawn where a3 was
+  // until the turn ends
+  const before = await store(page);
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.001));
+  try {
+    await setUI(page, "boardTransform", [1, 0]);
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.BoardScene.isTurning()))
+      .toBe(true);
+    await page.mouse.click(a3.x, a3.y);
+    await page.mouse.move(a3.x + 1, a3.y);
+    expect((await store(page)).ply).toBe(before.ply);
+    expect((await store(page)).hovered).toBe("a3");
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  }
+  await atRest(page);
+  // Settled, the pointer's next move finds another square there, and a tap
+  // plays there
+  await page.mouse.move(a3.x, a3.y);
+  await expect.poll(async () => (await store(page)).hovered).not.toBe("a3");
+  const hovered = (await store(page)).hovered;
+  expect(hovered).toBeTruthy();
+  await page.mouse.click(a3.x, a3.y);
+  await expect.poll(() => branchLine(page, "")).toEqual(["a1", "f6", hovered]);
+});
