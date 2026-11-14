@@ -81,8 +81,11 @@ import {
   lightNormal,
   lightOn,
   lightScale,
+  measureRoomUp,
+  ROOM_UP,
   setLightLook,
   updateLights,
+  withoutRoomLight,
 } from "./lights";
 import {
   fadedPieceMaterial,
@@ -245,6 +248,7 @@ export function createScene(
   // a program of its own, not shared with the frame and the other surfaces
   // (compiled once; it costs no draw calls).
   tableMaterial.onBeforeCompile = (shader) => {
+    withoutRoomLight(shader);
     shader.uniforms.tableFadeColor = { value: clearColor };
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1648,6 +1652,19 @@ export function createScene(
         labels: labels.count(),
         labelBuilds: labels.builds(),
         insets: insets ? insets.count : 0,
+      };
+    },
+
+    // The room environment's light on a face looking up against the
+    // hemisphere's, measured now and as lights.js assumes it (ROOM_UP), for
+    // tests; null while the context is lost
+    roomUp() {
+      if (disposed || lost) {
+        return null;
+      }
+      return {
+        measured: measureRoomUp(renderer, environment.texture),
+        assumed: ROOM_UP,
       };
     },
 

@@ -844,6 +844,22 @@ const lineFromAbove = (page, centre, u, ts) =>
     [centre, u, ts]
   );
 
+test("the room's light from above is what the lights count it as", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // The hemisphere light gives what the room environment gave a face looking
+  // up (lights.js's ROOM_UP), which no lit material takes from the room any
+  // more: measured again, the room alone against the hemisphere alone
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  const { measured, assumed } = await page.evaluate(() =>
+    window.__scene.scene.roomUp()
+  );
+  expect(Math.abs(measured / assumed - 1)).toBeLessThan(0.02);
+  await dropScene(page);
+});
+
 test("a stack's faces are lit from the lamp that casts its shadow", async ({
   page,
 }) => {

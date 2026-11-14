@@ -6,14 +6,43 @@
 // round the room, brightest from the left and the front, while the lamps
 // hang over the board: lighting by it, a stack's face turned to its own
 // shadow could be its brightest. What it gave a face looking up, the
-// hemisphere gives instead, from above, evenly round every piece.
-import { Group, HemisphereLight, ShaderChunk, SpotLight } from "three";
+// hemisphere gives instead, from above, evenly round every piece. Each lit
+// material of the scene takes withoutRoomLight in its onBeforeCompile.
+import {
+  Group,
+  HemisphereLight,
+  Mesh,
+  MeshPhysicalMaterial,
+  OrthographicCamera,
+  PlaneGeometry,
+  FloatType,
+  Scene,
+  ShaderChunk,
+  SpotLight,
+  WebGLRenderTarget,
+} from "three";
 
+const MAPS_INCLUDE = "#include <lights_fragment_maps>";
 const ROOM_DIFFUSE = "iblIrradiance += getIBLIrradiance( geometryNormal );";
-if (ShaderChunk.lights_fragment_maps.includes(ROOM_DIFFUSE)) {
-  ShaderChunk.lights_fragment_maps = ShaderChunk.lights_fragment_maps.replace(
-    ROOM_DIFFUSE,
-    ""
+
+// A lit material's shader (onBeforeCompile's) without the room
+// environment's diffuse light: its reflections stay. Throws if three.js no
+// longer has the code this takes out, which would bring that light back.
+export function withoutRoomLight(shader) {
+  const chunk = ShaderChunk.lights_fragment_maps;
+  if (!shader.fragmentShader.includes(MAPS_INCLUDE)) {
+    throw new Error(
+      `scene3d: the lit material's shader has no ${MAPS_INCLUDE} to take the room's diffuse light out of`
+    );
+  }
+  if (!chunk.includes(ROOM_DIFFUSE)) {
+    throw new Error(
+      `scene3d: three.js's lights_fragment_maps no longer has "${ROOM_DIFFUSE}"`
+    );
+  }
+  shader.fragmentShader = shader.fragmentShader.replace(
+    MAPS_INCLUDE,
+    chunk.replace(ROOM_DIFFUSE, "")
   );
 }
 
@@ -87,10 +116,10 @@ const REFERENCE_LOOK = Object.freeze({
   fillLamps: 0.569,
 });
 // The room environment's (scene.js) light on a face looking up, per unit of
-// its intensity, in the hemisphere light's units: measured on the GPU from
-// straight above, a grey square in the environment alone against the
-// hemisphere light alone
-export const ROOM_UP = 5.28;
+// its intensity, in the hemisphere light's units: measureRoomUp's, a grey
+// square with no specular in the environment alone against the hemisphere
+// alone (5.10 on the GPU, 5.12 in software). A test measures it again.
+export const ROOM_UP = 5.1;
 
 const lookValue = (look, key, fallback) =>
   look && Number.isFinite(look[key]) ? look[key] : fallback;
@@ -118,7 +147,9 @@ export function lightLevel(look = {}, rig = "soft") {
 
 // What every light of `look` is scaled by, so that a face looking up and
 // lit by everything reads as under REFERENCE_LOOK: the values set the
-// lights' balance and the shadows' contrast, never the level from above
+// lights' balance and the shadows' contrast, never the level from above.
+// The level is always the soft rig's under REFERENCE_LOOK, whatever `rig`
+// is: the single rig is brought to it too, as its lamp was set to match.
 export function lightNormal(look = {}, rig = "soft") {
   const level = lightLevel(look, rig);
   return level > 0 ? lightLevel(REFERENCE_LOOK, "soft") / level : 1;
@@ -286,4 +317,48 @@ export function lightOn(group, [x, y, z]) {
     }
   });
   return sum;
+}
+
+// The room environment's light on a face looking up, against the
+// hemisphere light's at intensity 1: what ROOM_UP holds, measured by
+// `renderer` on a grey square with no specular, lit by `environment` (a
+// PMREM texture) alone and then by the hemisphere alone. For tests.
+export function measureRoomUp(renderer, environment) {
+  const target = new WebGLRenderTarget(1, 1, { type: FloatType });
+  const scene = new Scene();
+  const material = new MeshPhysicalMaterial({
+    color: "#808080",
+    roughness: 1,
+    metalness: 0,
+  });
+  material.specularIntensity = 0;
+  const plane = new Mesh(
+    new PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    material
+  );
+  scene.add(plane);
+  const camera = new OrthographicCamera(-0.1, 0.1, 0.1, -0.1, 0.1, 10);
+  camera.position.set(0, 1, 0);
+  camera.lookAt(0, 0, 0);
+  const pixel = new Float32Array(4);
+  const read = () => {
+    const previous = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, 1, 1, pixel);
+    renderer.setRenderTarget(previous);
+    return pixel[0];
+  };
+  scene.environment = environment;
+  scene.environmentIntensity = 1;
+  const room = read();
+  scene.environment = null;
+  const hemisphere = new HemisphereLight("#ffffff", "#000000", 1);
+  scene.add(hemisphere);
+  const sky = read();
+  hemisphere.dispose();
+  plane.geometry.dispose();
+  material.dispose();
+  target.dispose();
+  return room / sky;
 }

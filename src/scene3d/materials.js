@@ -1,6 +1,7 @@
 // three.js: the scene's lit materials. Colors are `#rrggbb` (sRGB), which
 // Color.set converts to the renderer's linear space.
 import { Color, MeshPhysicalMaterial, Vector3 } from "three";
+import { withoutRoomLight } from "./lights";
 import {
   CAP_DIAMETER,
   CAP_HEIGHT,
@@ -203,6 +204,7 @@ export function pieceMaterial({
     material.defines = { RIM_CYLINDER: "" };
   }
   material.onBeforeCompile = (shader) => {
+    withoutRoomLight(shader);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -296,5 +298,6 @@ export function setPieceBorders(material, on) {
 export function surfaceMaterial(color, roughness) {
   const material = new MeshPhysicalMaterial({ color, roughness, metalness: 0 });
   material.specularIntensity = SURFACE_SPECULAR;
+  material.onBeforeCompile = withoutRoomLight;
   return material;
 }
