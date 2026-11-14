@@ -1670,6 +1670,7 @@ export default {
     cancelAnimationFrame(this.sceneSwitchFrame);
     cancelAnimationFrame(this.pinchFrame);
     clearTimeout(this.wheelZoomTimer);
+    clearTimeout(this.zoomFitTimer);
     this.listenForPinch(false);
   },
   watch: {
