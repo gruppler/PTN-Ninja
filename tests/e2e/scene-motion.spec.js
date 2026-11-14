@@ -837,31 +837,48 @@ test("a flip moves every stack at once, on a slight arc, never through another",
   expect(result.failures).toEqual([]);
 });
 
-test("a flip of two stacks that overlap along their line says so", async ({
+test("a flip of two stacks that overlap along their line still plans, and says so once", async ({
   page,
 }) => {
-  const message = await page.evaluate(async () => {
+  const result = await page.evaluate(async () => {
     const { motion } = await window.app.$scene3d();
     // Two flats on one row, 0.3 apart: their footprints (0.5 across)
     // overlap along it, which no two squares' stacks do
     const flat = (id, x) => ({ id, color: 1, kind: "flat", x, y: 0, z: 0.5 });
     const a = flat("a", 0.15);
     const b = flat("b", 0.45);
+    const movers = [
+      { from: a, to: { ...a, x: -a.x } },
+      { from: b, to: { ...b, x: -b.x } },
+    ];
+    const warn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args.join(" "));
     try {
-      motion.planFlip(
-        [
-          { from: a, to: { ...a, x: -a.x } },
-          { from: b, to: { ...b, x: -b.x } },
-        ],
-        [],
-        6
-      );
-    } catch (error) {
-      return error.message;
+      const plans = [
+        motion.planFlip(movers, [], 6),
+        motion.planFlip(movers, [], 6),
+      ];
+      return {
+        warnings,
+        plans: plans.map(({ duration, paths }) => ({
+          duration,
+          ids: [...paths.keys()].sort(),
+          lifts: [...paths.values()].map((path) => path.lift),
+        })),
+      };
+    } finally {
+      console.warn = warn;
     }
-    return null;
   });
-  expect(message).toMatch(/overlap/);
+  expect(result.warnings).toHaveLength(1);
+  expect(result.warnings[0]).toMatch(/overlap/);
+  result.plans.forEach((plan) => {
+    expect(plan.ids).toEqual(["a", "b"]);
+    expect(Number.isFinite(plan.duration)).toBe(true);
+    expect(plan.duration).toBeGreaterThan(0);
+    plan.lifts.forEach((lift) => expect(Number.isFinite(lift)).toBe(true));
+  });
 });
 
 test("an arc rises with the distance, between a floor and a ceiling", async ({

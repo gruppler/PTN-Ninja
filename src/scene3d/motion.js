@@ -287,6 +287,9 @@ const FLIP_PER_LIFT = 0.08;
 // The longest a flip lasts, in seconds
 export const FLIP_DURATION_MAX = 1.2;
 
+// Whether planFlip has said that two stacks overlap along their line
+let overlapSaid = false;
+
 // A piece's footprint before its yaw, as layout.contactShades has it
 const FOOTPRINT = {
   flat: [FLAT_SIZE, FLAT_SIZE],
@@ -399,11 +402,17 @@ export function planFlip(movers, still = [], size = 0) {
         const d = Math.abs(stack.s - below.s);
         const r = stack.along + below.along;
         // Never for two squares' stacks, a square or more apart along the
-        // line, and each reaching less than half a square along it
+        // line, and each reaching less than half a square along it. Should
+        // it happen, the pair gets no clearance (no lift could clear them),
+        // and it is said once: the flip still goes ahead.
         if (d <= r) {
-          throw new Error(
-            `planFlip: stacks ${d} apart along their line overlap (${r})`
-          );
+          if (!overlapSaid) {
+            overlapSaid = true;
+            console.warn(
+              `planFlip: stacks ${d} apart along their line overlap (${r})`
+            );
+          }
+          continue;
         }
         const rise = 1 - (r / d) ** 2;
         stack.lift = Math.max(
