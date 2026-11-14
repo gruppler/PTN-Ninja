@@ -38,6 +38,8 @@
       :animate="!disableAnimations"
       ref="scene"
       @ready="sceneState = 'ready'"
+      @settled="sceneRehover"
+      @targets="sceneRehover"
       @lost="sceneLost"
       @unavailable="sceneUnavailable"
     />
@@ -954,6 +956,7 @@ export default {
         this.sceneHoverEvent = null;
         this.scenePressed = null;
         this.panMoved = false;
+        this.scenePointer = null;
         this.sceneHover(null);
       }
     },
@@ -980,7 +983,11 @@ export default {
       const pressed = this.scenePressed;
       if (!alt) {
         this.scenePressed = null;
-        // The click that ends a drag of the view
+        // The click that ends a drag of the view. Rarely reached: during a
+        // mouse drag Quasar's pan takes pointer events from the page, so
+        // that click lands on the body, and the press/click pairing below
+        // (a press on the space, a click on a piece) is what the tests'
+        // drags exercise. This guards a click that does arrive.
         if (this.panMoved) {
           this.panMoved = false;
           return;
@@ -1068,11 +1075,20 @@ export default {
       cancelAnimationFrame(this.sceneHoverFrame);
       this.sceneHoverFrame = null;
       this.sceneHoverEvent = null;
+      this.scenePointer = null;
       this.sceneHover(null);
     },
     // The pointer at `event`'s point, or gone (null). While the board turns
-    // or flips, nothing changes until the pointer next moves.
+    // or flips, nothing changes: the mouse, held still, is looked at again
+    // once the board has settled (sceneRehover).
     sceneHover(event) {
+      if (event && event.pointerType === "mouse") {
+        this.scenePointer = {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          pointerType: event.pointerType,
+        };
+      }
       if (event && this.sceneBusy()) {
         return;
       }
@@ -1096,6 +1112,14 @@ export default {
         this.sceneCursor = "pointer";
       } else {
         this.sceneCursor = null;
+      }
+    },
+    // What lies under a mouse held still over the 3D board, again: once a
+    // turn or flip has settled, and whenever what can be picked changes (a
+    // move puts a stack under it, or takes one away)
+    sceneRehover() {
+      if (this.sceneListening && this.scenePointer) {
+        this.sceneHover(this.scenePointer);
       }
     },
     // A double click resets the zoom where nothing is picked
@@ -1865,7 +1889,9 @@ export default {
     this.prevTurntable = null;
     // The 3D board's input: whether it is listened for, the pick its last
     // press was on ({ hit }), and the pointer's move waiting for its frame,
-    // and the frame
+    // and the frame; and where the mouse was last seen over the board, until
+    // it leaves
+    this.scenePointer = null;
     this.sceneListening = false;
     this.scenePressed = null;
     this.sceneHoverEvent = null;

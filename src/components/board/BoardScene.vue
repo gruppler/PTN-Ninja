@@ -552,6 +552,10 @@ export default {
     labels(labels, previous) {
       if (!this.justGiven(previous)) this.giveLabels(labels);
     },
+    // Board looks again at what lies under a mouse held still
+    targets(targets) {
+      if (targets) this.$emit("targets");
+    },
     view(view, previous) {
       if (!this.wanted || sameView(view, previous)) return;
       this.moveView(this.ease);

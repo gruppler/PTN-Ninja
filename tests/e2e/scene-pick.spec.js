@@ -92,20 +92,30 @@ test("rayAt undoes project", async ({ page }) => {
 test("a square is picked under its centre", async ({ page }) => {
   const results = await eachCamera(
     page,
-    `const { s, L, squares, camera, targets } = ctx;
-    const t = targets([]);
-    const wrong = squares
-      .map(({ coord, x, z }) => ({
-        coord,
-        picked: s.pick.pickScene(camera, s.camera.project(camera, [x, 0, z]), t),
-      }))
-      .filter(({ coord, picked }) => !picked || picked.square !== coord);
-    const outside = s.pick.pickScene(
-      camera,
-      s.camera.project(camera, [L.frame.x0 - 0.5, 0, 0]),
-      t
-    );
-    return { wrong, outside };`
+    `const { s, L, camera } = ctx;
+    // Under each of the board's 8 transforms (4 turns, each flipped or not)
+    const wrong = [];
+    let outside;
+    for (const transform of [0, 1, 2, 3].flatMap((r) => [[r, 0], [r, 1]])) {
+      const squares = s.layout.squares({ size: 6, transform });
+      const t = s.layout.pickTargets({ placements: [], squares, layout: L });
+      squares.forEach(({ coord, x, z }) => {
+        const picked = s.pick.pickScene(
+          camera,
+          s.camera.project(camera, [x, 0, z]),
+          t
+        );
+        if (!picked || picked.square !== coord) {
+          wrong.push({ transform, coord, picked });
+        }
+      });
+      outside = outside || s.pick.pickScene(
+        camera,
+        s.camera.project(camera, [L.frame.x0 - 0.5, 0, 0]),
+        t
+      );
+    }
+    return { wrong, outside: outside || null };`
   );
   results.forEach(({ wrong, outside }, i) => {
     expect(wrong, label(CAMERAS[i])).toEqual([]);
@@ -134,7 +144,23 @@ test("a stack is picked where it is drawn", async ({ page }) => {
     const without = targets([]);
     const top = s.camera.project(camera, [-1.5, 1.875, 1.5]);
     const c3 = s.camera.project(camera, [-0.5, 0, 0.5]);
+    // Whether the ray through c3's centre meets b2's box before the board,
+    // worked out here by slabs, apart from pick.js
+    const { origin: o, direction: d } = s.pick.rayAt(camera, c3);
+    const min = [-1.75, 0, 1.25];
+    const max = [-1.25, 1.875, 1.75];
+    let near = 0;
+    let far = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const a = (min[i] - o[i]) / d[i];
+      const b = (max[i] - o[i]) / d[i];
+      near = Math.max(near, Math.min(a, b));
+      far = Math.min(far, Math.max(a, b));
+    }
+    const board = -o[1] / d[1];
+    const hidden = near <= far && near <= board;
     return {
+      hidden,
       columns: withColumn.columns,
       top: s.pick.pickScene(camera, top, withColumn),
       under: s.pick.pickScene(camera, top, without),
@@ -159,14 +185,17 @@ test("a stack is picked where it is drawn", async ({ page }) => {
       expect(result.under, name).not.toEqual({ square: "b2" });
     }
     expect(result.c3Without, name).toEqual({ square: "c3" });
-    // From the brief's view, b2's stack stands clear of c3's centre; seen
-    // from b2's side, as [1, 1] sees it, it stands in front of it
+    // b2 where its stack stands in front of c3's centre (as [1, 1] sees
+    // it), else c3; from the brief's view, c3
+    expect(result.c3, name).toEqual({
+      square: result.hidden ? "b2" : "c3",
+    });
     if (view.rotation && view.rotation[0] === 0) {
-      expect(result.c3, name).toEqual({ square: "c3" });
-    } else {
-      expect(["c3", "b2"], name).toContain(result.c3 && result.c3.square);
+      expect(result.hidden, name).toBe(false);
     }
   });
+  // Some view does see c3 behind b2's stack
+  expect(results.some((result) => result.hidden)).toBe(true);
 });
 
 test("the reserve and the panel are picked", async ({ page }) => {
