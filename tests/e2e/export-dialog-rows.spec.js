@@ -16,15 +16,11 @@ const PTN = `[Date "2024.01.02"]
 
 1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2 5. 2c3<11`;
 
+// `nested`: the board options sit in config.ui
 const DIALOGS = [
-  { route: "image", config: "pngConfig", ui: (c) => c, name: "PNGConfig" },
-  { route: "gif", config: "gifConfig", ui: (c) => c, name: "GIFConfig" },
-  {
-    route: "embed",
-    config: "embedConfig",
-    ui: (c) => c.ui,
-    name: "EmbedConfig",
-  },
+  { route: "image", config: "pngConfig", nested: false },
+  { route: "gif", config: "gifConfig", nested: false },
+  { route: "embed", config: "embedConfig", nested: true },
 ];
 
 const openGame = async (page) => {
@@ -188,6 +184,241 @@ test.describe("export results", () => {
     );
     const config = await stored(page, "embedConfig");
     expect({ config, url: sha(url), code: sha(code) }).toEqual(PINNED.embed);
+  });
+});
+
+// The board options of a dialog's stored config, and the live ones
+const values = (page, { config, nested }, key) =>
+  page.evaluate(
+    ([config, nested, key]) => {
+      const ui = window.app.$store.state.ui;
+      const own = nested ? ui[config].ui : ui[config];
+      return { own: own[key], live: ui[key] };
+    },
+    [config, nested, key]
+  );
+
+const setLive = (page, key, value) =>
+  page.evaluate(
+    ([key, value]) => window.app.$store.dispatch("ui/SET_UI", [key, value]),
+    [key, value]
+  );
+
+// The shared rows of the open dialog, in order, with their section
+const dialogRows = (page) =>
+  page.evaluate(() =>
+    [
+      ...document.querySelectorAll(
+        ".q-dialog .settings-sections [data-setting]"
+      ),
+    ]
+      .filter((el) => !el.dataset.setting.startsWith("export:"))
+      .map((el) => ({
+        id: el.dataset.setting,
+        section: el.closest("[data-section]").dataset.section,
+      }))
+  );
+
+// Every row of the Settings dialog, category by category, in order
+const settingsRows = async (page) => {
+  const categories = await page.evaluate(() =>
+    window.app.$settingsRegistry.CATEGORIES.map(({ id }) => id)
+  );
+  const rows = [];
+  for (const category of categories) {
+    await page.evaluate((category) => {
+      window.app.$router.replace("/settings/" + category);
+    }, category);
+    await page
+      .locator(`.settings-dialog [data-section^="${category}/"]`)
+      .first()
+      .waitFor();
+    rows.push(
+      ...(await page.evaluate(() =>
+        [
+          ...document.querySelectorAll(
+            ".settings-dialog .settings-category [data-setting]"
+          ),
+        ].map((el) => ({
+          id: el.dataset.setting,
+          section: el.closest("[data-section]").dataset.section,
+        }))
+      ))
+    );
+  }
+  return rows;
+};
+
+// The row right after a row, if it is that row's child: inside its
+// .setting-row and indented
+const childAfter = (page, id) =>
+  page.evaluate((id) => {
+    const parent = document.querySelector(`.q-dialog [data-setting="${id}"]`);
+    const rows = [...document.querySelectorAll(".q-dialog [data-setting]")];
+    const next = rows[rows.indexOf(parent) + 1];
+    const indented =
+      parseFloat(getComputedStyle(next).paddingLeft) >
+      parseFloat(getComputedStyle(parent).paddingLeft);
+    return parent.parentElement.contains(next) && indented
+      ? next.dataset.setting
+      : null;
+  }, id);
+
+for (const dialog of DIALOGS) {
+  test.describe(`${dialog.route} dialog rows`, () => {
+    test.beforeEach(async ({ page }) => {
+      await openGame(page);
+    });
+
+    test("the shared rows follow the Settings dialog's sections and order", async ({
+      page,
+    }) => {
+      await openDialog(page, dialog.route);
+      const rows = await dialogRows(page);
+      expect(rows.length).toBeGreaterThan(10);
+      await page.evaluate(() => {
+        window.app.$router.back();
+      });
+      await expect(page.locator(".q-dialog")).toHaveCount(0);
+      const ids = rows.map(({ id }) => id);
+      const settings = (await settingsRows(page)).filter(({ id }) =>
+        ids.includes(id)
+      );
+      expect(rows).toEqual(settings);
+      // Each section is headed by its category and section
+      await openDialog(page, dialog.route);
+      const titles = await page
+        .locator(".q-dialog .settings-sections .settings-section-header")
+        .allInnerTexts();
+      expect(titles[0]).toBe("Board › On the Board");
+    });
+
+    test("a row changes the dialog's config, not the live settings", async ({
+      page,
+    }) => {
+      await openDialog(page, dialog.route);
+      const before = await values(page, dialog, "stackCounts");
+      await page
+        .locator('.q-dialog [data-setting="ui:stackCounts"] .q-toggle')
+        .click();
+      await expect
+        .poll(() => values(page, dialog, "stackCounts"))
+        .toEqual({ own: !before.own, live: before.live });
+    });
+
+    test("a row follows the dialog's value of the row it depends on", async ({
+      page,
+    }) => {
+      await setLive(page, "unplayedPieces", true);
+      await openDialog(page, dialog.route);
+      const vertical = page.locator(
+        '.q-dialog [data-setting="ui:verticalLayout"]'
+      );
+      await expect(vertical).not.toHaveClass(/disabled/);
+      await page
+        .locator('.q-dialog [data-setting="ui:unplayedPieces"] .q-toggle')
+        .click();
+      await expect(vertical).toHaveClass(/disabled/);
+      await expect(vertical).toContainText("Requires Unplayed Pieces");
+      // The GIF dialog stores its config a moment after a change
+      await expect
+        .poll(() => values(page, dialog, "unplayedPieces"))
+        .toEqual({ own: false, live: true });
+    });
+
+    test("no row shows a hotkey, and Highlight Last Move is a row of buttons", async ({
+      page,
+    }) => {
+      await openDialog(page, dialog.route);
+      await expect(
+        page.locator('.q-dialog [data-setting="ui:stackCounts"]')
+      ).toBeVisible();
+      await expect(page.locator(".q-dialog .setting-hotkey")).toHaveCount(0);
+      await expect(
+        page.locator(
+          '.q-dialog [data-setting="ui:highlightSquares"] .setting-buttons button'
+        )
+      ).toHaveCount(3);
+    });
+
+    test("nothing is wider than the dialog at a phone's width", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      await openDialog(page, dialog.route);
+      await page.locator(".q-dialog .settings-sections").waitFor();
+      const overflow = await page.evaluate(() => {
+        const list = document.querySelector(
+          ".q-dialog .settings-sections"
+        ).parentElement;
+        const { right } = list.getBoundingClientRect();
+        return [...list.querySelectorAll(".setting-row, .q-item")]
+          .filter((el) => el.getBoundingClientRect().right > right + 0.5)
+          .map((el) => el.dataset.setting || el.className);
+      });
+      expect(overflow).toEqual([]);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth
+        )
+      ).toBe(true);
+    });
+  });
+}
+
+test.describe("rules of the dialogs' own", () => {
+  test.beforeEach(async ({ page }) => {
+    await openGame(page);
+  });
+
+  for (const route of ["image", "gif"]) {
+    test(`${route}: the move number needs the turn indicator, and Player Names sits under it`, async ({
+      page,
+    }) => {
+      await openDialog(page, route);
+      const turn = page.locator('.q-dialog [data-setting="ui:turnIndicator"]');
+      const move = page.locator('.q-dialog [data-setting="ui:moveNumber"]');
+      expect(await childAfter(page, "ui:turnIndicator")).toBe(
+        "export:includeNames"
+      );
+      await expect(move).not.toHaveClass(/disabled/);
+      await turn.locator(".q-toggle").first().click();
+      await expect(move).toHaveClass(/disabled/);
+      await expect(move).toContainText("Requires Turn Indicator");
+      // Evaluation text and the bar don't need their live parents here
+      await expect(
+        page.locator('.q-dialog [data-setting="ui:evalText"]')
+      ).toContainText("Requires Turn Indicator");
+      await expect(
+        page.locator('.q-dialog [data-setting="ui:boardEvalBar"]')
+      ).not.toHaveClass(/disabled/);
+    });
+  }
+
+  test("gif: Delay Analysis sits under Visualize Suggestions", async ({
+    page,
+  }) => {
+    await openDialog(page, "gif");
+    expect(await childAfter(page, "ui:showAnalysisBoard")).toBe(
+      "export:delayAnalysis"
+    );
+  });
+
+  test("embed: Disable Navigation locks the navigation rows", async ({
+    page,
+  }) => {
+    await openDialog(page, "embed");
+    await toggle(page, "Disable Navigation");
+    for (const id of [
+      "ui:showControls",
+      "ui:showPlayButton",
+      "ui:playSpeed",
+      "ui:showScrubber",
+    ]) {
+      const row = page.locator(`.q-dialog [data-setting="${id}"]`).first();
+      await expect(row).toHaveClass(/disabled/);
+      await expect(row).toContainText("Locked by Disable Navigation");
+    }
   });
 });
 
