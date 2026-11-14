@@ -9,6 +9,7 @@
 // the same values, so that the two are never seen apart. It imports the
 // scene's modules directly: the chunk's index imports this component.
 import Vue from "vue";
+import { isDark } from "../../themes";
 import {
   cameraFor,
   cssMatrix,
@@ -17,8 +18,10 @@ import {
 } from "../../scene3d/camera";
 import {
   axisLabels,
+  boardMarks,
   boardTurn,
   frameLabels,
+  markSize,
   pieceTransforms,
   squares as squareTransforms,
 } from "../../scene3d/layout";
@@ -29,8 +32,8 @@ import { sceneTheme } from "../../scene3d/theme";
 import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
 
 // What the scene must have been given before its first frame. Not the
-// coordinates on the frame or the stack counts: their font may still be
-// loading, and the scene draws them again when it has.
+// coordinates, the marks on the board or the stack counts: their font may
+// still be loading, and the scene draws them again when it has.
 const PARTS = ["size", "layout", "theme", "squares", "pieces"];
 
 const sameTurntable = (a, b) =>
@@ -95,8 +98,9 @@ export default {
     colors() {
       return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
     },
-    // The stack counts that lie on their stacks
-    counts() {
+    // The stack counts, those that lie on their stacks and those in their
+    // squares' corners
+    stackCounts() {
       if (!this.wanted) {
         return null;
       }
@@ -105,7 +109,39 @@ export default {
         ui: state.ui,
         game: state.game,
         disabled: getters["game/disabledOptions"],
-      }).centered;
+      });
+    },
+    // The stack counts that lie on their stacks
+    counts() {
+      return this.stackCounts ? this.stackCounts.centered : null;
+    },
+    // The marks printed on the board: the coordinates when they're in the
+    // board, and the stack counts in the corner. Light or dark text against
+    // the square's shape, or, in diamonds3, where they sit outside its
+    // circle, against the ground.
+    marks() {
+      if (!this.wanted || !this.layout || !this.colors) {
+        return null;
+      }
+      const { ui, game } = this.$store.state;
+      const boardStyle = (ui.theme && ui.theme.boardStyle) || "blank";
+      const size = game.config.size;
+      const colors = this.colors;
+      return boardMarks({
+        size,
+        transform: ui.boardTransform,
+        unit: this.layout.unit,
+        boardStyle,
+        labels:
+          ui.axisLabels && ui.axisLabelsSmall
+            ? axisLabels({ size, transform: ui.boardTransform })
+            : null,
+        corner: this.stackCounts.corner,
+        colors: (boardStyle === "diamonds3"
+          ? colors.grounds
+          : colors.squares
+        ).map((color) => (isDark(color) ? colors.textLight : colors.textDark)),
+      });
     },
     // The coordinates on the frame: none while they're in the board or off
     labels() {
@@ -210,6 +246,15 @@ export default {
         size: Math.min(0.15, 15 / this.layout.unit),
       });
     },
+    // In-board marks are hidden by the scene while the board turns
+    giveMarks(marks) {
+      if (!this.scene || this.lost || !marks || !this.layout) return;
+      const container = this.container();
+      this.scene.setMarks(marks, {
+        font: container ? getComputedStyle(container).fontFamily : "sans-serif",
+        size: markSize(this.layout.unit),
+      });
+    },
     // Hands the front canvas, or null, to the scene. Board asks for this when
     // the canvas comes or goes.
     giveFront() {
@@ -227,6 +272,7 @@ export default {
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
       this.giveCounts(this.counts);
+      this.giveMarks(this.marks);
       this.giveFront();
     },
     // Draws the first frame once every part has been given
@@ -423,6 +469,7 @@ export default {
       this.giveCounts(this.counts);
     },
     counts: "giveCounts",
+    marks: "giveMarks",
     "$store.state.ui.board3DPieceBorders": "giveBorders",
     // Before squares and pieces: Vue runs the watchers of one flush in the
     // order they were made

@@ -1580,6 +1580,19 @@ const stopProbingMiddle = (page) =>
     return window.__middle;
   });
 
+// The marks on the board drawn in the scene's last frame
+const marksDrawn = (page) =>
+  page.evaluate(() => window.__vm.BoardScene.scene.stats().marks);
+// Whether nothing animates and the marks on the board are drawn, in a frame
+// drawn now
+const atRestWithMarks = (page) =>
+  page.evaluate(() => {
+    const { scene } = window.__vm.BoardScene;
+    if (scene.stats().animating) return false;
+    scene.drawNow();
+    return scene.stats().marks > 0;
+  });
+
 test.describe("with WebGL", () => {
   test.beforeEach(async ({ page }) => {
     test.skip(!(await hasWebGL(page)), "no WebGL");
@@ -3013,27 +3026,34 @@ test.describe("with WebGL", () => {
     page,
   }) => {
     await setUI(page, "axisLabelsSmall", true);
+    await expect
+      .poll(() => marksDrawn(page), { timeout: 30000 })
+      .toBeGreaterThan(0);
     const turning = await page.evaluate(async () => {
       const { scene } = window.__vm.BoardScene;
       scene.setTimeScale(0.1);
       window.app.$store.dispatch("ui/ROTATE_180");
       await window.app.$nextTick();
-      return [...document.querySelector(".scene-overlay").classList];
+      // The next frame drawn, mid-turn
+      scene.drawNow();
+      return { marks: scene.stats().marks, animating: scene.stats().animating };
     });
-    expect(turning).toContain("turning");
+    expect(turning).toEqual({ marks: 0, animating: true });
+    // A flip too
     await expect
-      .poll(
-        () =>
-          page.evaluate(
-            () =>
-              document
-                .querySelector(".scene-overlay")
-                .classList.contains("turning") ||
-              window.__vm.BoardScene.scene.stats().animating
-          ),
-        { timeout: 30000 }
-      )
-      .toBe(false);
+      .poll(() => atRestWithMarks(page), { timeout: 60000 })
+      .toBe(true);
+    const flipping = await page.evaluate(async () => {
+      const { scene } = window.__vm.BoardScene;
+      window.app.$store.dispatch("ui/FLIP_HORIZONTAL");
+      await window.app.$nextTick();
+      scene.drawNow();
+      return { marks: scene.stats().marks, animating: scene.stats().animating };
+    });
+    expect(flipping).toEqual({ marks: 0, animating: true });
+    await expect
+      .poll(() => atRestWithMarks(page), { timeout: 60000 })
+      .toBe(true);
     // A turn cut short by a second one settles once, and the labels return
     await page.evaluate(async () => {
       const vm = window.__vm.BoardScene;
@@ -3045,22 +3065,9 @@ test.describe("with WebGL", () => {
       await window.app.$nextTick();
     });
     await expect
-      .poll(
-        () =>
-          page.evaluate(
-            () =>
-              document
-                .querySelector(".scene-overlay")
-                .classList.contains("turning") ||
-              window.__vm.BoardScene.scene.stats().animating
-          ),
-        { timeout: 30000 }
-      )
-      .toBe(false);
+      .poll(() => atRestWithMarks(page), { timeout: 60000 })
+      .toBe(true);
     expect(await page.evaluate(() => window.__settled)).toBe(1);
-    expect(await page.evaluate(() => window.__vm.Board.sceneTurning)).toBe(
-      false
-    );
     await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
     await setUI(page, "boardTransform", [0, 0]);
   });
@@ -3076,25 +3083,23 @@ test.describe("with WebGL", () => {
         .poll(async () => (await stats()).animating, { timeout: 30000 })
         .toBe(false);
     };
+    // Whether the marks are hidden, in a frame drawn now
     const turning = () =>
-      page.evaluate(() => ({
-        overlay: document
-          .querySelector(".scene-overlay")
-          .classList.contains("turning"),
-        board: window.__vm.Board.sceneTurning,
-      }));
+      page.evaluate(() => {
+        const { scene } = window.__vm.BoardScene;
+        scene.drawNow();
+        return scene.stats().marks === 0;
+      });
     await setUI(page, "boardTransform", [0, 0]);
     await atRest();
     // Already at [0, 0]
     await page.evaluate(() => window.app.$store.dispatch("ui/RESET_TRANSFORM"));
     await atRest();
-    expect(await turning()).toEqual({ overlay: false, board: false });
+    expect(await turning()).toBe(false);
     // After a real turn has settled, the same transform again
     await page.evaluate(() => window.app.$store.dispatch("ui/ROTATE_RIGHT"));
     await atRest();
-    await expect
-      .poll(async () => (await turning()).overlay, { timeout: 30000 })
-      .toBe(false);
+    await expect.poll(turning, { timeout: 30000 }).toBe(false);
     await page.evaluate(() =>
       window.app.$store.dispatch("ui/SET_UI", [
         "boardTransform",
@@ -3102,7 +3107,7 @@ test.describe("with WebGL", () => {
       ])
     );
     await atRest();
-    expect(await turning()).toEqual({ overlay: false, board: false });
+    expect(await turning()).toBe(false);
     await setUI(page, "boardTransform", [0, 0]);
   });
 
@@ -3144,20 +3149,8 @@ test.describe("with WebGL", () => {
     ).toEqual([2, 0]);
     // The labels are shown at rest, after one end of the turning
     await expect
-      .poll(
-        () =>
-          page.evaluate(() => ({
-            overlay: document
-              .querySelector(".scene-overlay")
-              .classList.contains("turning"),
-            board: window.__vm.Board.sceneTurning,
-            labels:
-              document.querySelector(".scene-overlay").textContent.trim()
-                .length > 0,
-          })),
-        { timeout: 30000 }
-      )
-      .toEqual({ overlay: false, board: false, labels: true });
+      .poll(() => atRestWithMarks(page), { timeout: 30000 })
+      .toBe(true);
     expect(await page.evaluate(() => window.__settled)).toBe(1);
     // Where a half turn at once leaves the board
     await setUI(page, "animateBoard", false);
@@ -3180,18 +3173,8 @@ test.describe("with WebGL", () => {
       page.evaluate(() => window.__vm.BoardScene.scene.stats());
     const atRest = async (label) => {
       await expect
-        .poll(
-          () =>
-            page.evaluate(() => ({
-              animating: window.__vm.BoardScene.scene.stats().animating,
-              board: window.__vm.Board.sceneTurning,
-              overlay: document
-                .querySelector(".scene-overlay")
-                .classList.contains("turning"),
-            })),
-          { timeout: 60000, message: label }
-        )
-        .toEqual({ animating: false, board: false, overlay: false });
+        .poll(() => atRestWithMarks(page), { timeout: 60000, message: label })
+        .toBe(true);
     };
     await atRest("before");
     // Slow, so that each change comes mid-way
@@ -3253,9 +3236,6 @@ test.describe("with WebGL", () => {
     expect((await stats()).animating).toBe(true);
     await choose(page, "2.5d");
     await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
-    expect(await page.evaluate(() => window.__vm.Board.sceneTurning)).toBe(
-      false
-    );
     await choose(page, "3d");
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     await find(page, "Board");
@@ -4041,7 +4021,9 @@ test.describe("with WebGL", () => {
     }
   });
 
-  test("counts and coordinates lie over the scene", async ({ page }) => {
+  test("counts and coordinates are printed on the scene's board", async ({
+    page,
+  }) => {
     // b2 ends three high: white's flat, black's flat, black's wall
     await loadPTN(
       page,
@@ -4076,50 +4058,67 @@ test.describe("with WebGL", () => {
     expect(placed.x).toBeCloseTo(-1.5, 2);
     expect(placed.z).toBeCloseTo(1.5, 2);
     expect(placed.y).toBeCloseTo(2 * 0.1875 + 0.5, 2);
-    await expect(page.locator(".scene-overlay .stack-count")).toHaveCount(0, {
-      timeout: 30000,
-    });
-    expect(
-      await page
-        .locator(".scene-overlay .axis-col")
-        .allTextContents()
-        .then((t) => t.map((s) => s.trim()).sort())
-    ).toEqual(["a", "b", "c", "d", "e", "f"]);
-    expect(await page.locator(".scene-overlay .axis-row").count()).toBe(6);
-    // A cell of the overlay is on its square (a1's, which holds coordinates:
-    // b2's count is in the scene, so b2 has no cell)
-    const off = await page.evaluate(async () => {
-      const { camera } = await window.app.$scene3d();
-      const s = document.querySelector(".board-space").getBoundingClientRect();
-      const b = document
-        .querySelector('.scene-overlay [data-coord="a1"]')
-        .getBoundingClientRect();
-      const pts = [
-        [-3, 2],
-        [-2, 2],
-        [-3, 3],
-        [-2, 3],
-      ].map(([x, z]) =>
-        camera.project(window.__vm.BoardScene.camera, [x, 0, z])
-      );
-      const xs = pts.map((p) => s.left + p[0]),
-        ys = pts.map((p) => s.top + p[1]);
-      return Math.max(
-        Math.abs(Math.min(...xs) - b.left),
-        Math.abs(Math.max(...xs) - b.right),
-        Math.abs(Math.min(...ys) - b.top),
-        Math.abs(Math.max(...ys) - b.bottom)
-      );
-    });
-    expect(off).toBeLessThan(1);
-    // On the frame: coordinates move into the scene, counts to the corner
+    // The coordinates are printed on the board, in the scene: each file's
+    // letter at the bottom right of its square in the bottom row, each
+    // rank's number at the top left of its square in the left column, the
+    // middle of a box 1.5 of their ems wide in that corner
+    const em = Math.min(0.15, 15 / unit);
+    const marks = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.snapshot().marks);
+    await expect
+      .poll(async () => (await marks()).length, { timeout: 30000 })
+      .toBe(12);
+    const inBoard = await marks();
+    const of = (kind) => inBoard.filter((mark) => mark.kind === kind);
+    expect(of("col").map((mark) => mark.text)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+    ]);
+    expect(of("row").map((mark) => mark.text)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+    ]);
+    const a1 = inBoard.find(
+      (mark) => mark.coord === "a1" && mark.kind === "col"
+    );
+    expect(a1.x).toBeCloseTo(-2.5 + 0.5 - 0.75 * em, 4);
+    expect(a1.z).toBeCloseTo(2.5 + 0.5 - 0.75 * em, 4);
+    const a2 = inBoard.find((mark) => mark.coord === "a2");
+    expect(a2.kind).toBe("row");
+    expect(a2.x).toBeCloseTo(-2.5 - 0.5 + 0.75 * em, 4);
+    expect(a2.z).toBeCloseTo(1.5 - 0.5 + 0.75 * em, 4);
+    // Drawn, and nothing of them is DOM: the header is all there is over
+    // the canvas
+    expect(await marksDrawn(page)).toBe(12);
+    await expect(page.locator(".scene-overlay")).toHaveCount(0);
+    await expect(page.locator(".board-container .axis-label")).toHaveCount(0);
+    // On the frame: coordinates move into the scene's frame, counts to the
+    // corner, printed on the board
     await setUI(page, "axisLabelsSmall", false);
-    await expect(
-      page.locator('.scene-overlay [data-coord="b2"] .stack-count-corner')
-    ).toHaveText("3", { timeout: 30000 });
-    await expect(page.locator(".scene-overlay .axis-label")).toHaveCount(0, {
-      timeout: 30000,
-    });
+    await expect
+      .poll(
+        async () =>
+          (
+            await marks()
+          ).map(({ coord, kind, text }) => ({
+            coord,
+            kind,
+            text,
+          })),
+        { timeout: 30000 }
+      )
+      .toEqual([{ coord: "b2", kind: "count", text: "3" }]);
+    const [count] = await marks();
+    expect(count.x).toBeCloseTo(-1.5 + 0.5 - 0.75 * em, 4);
+    expect(count.z).toBeCloseTo(1.5 + 0.5 - 0.75 * em, 4);
     await expect
       .poll(
         () => page.evaluate(() => window.__vm.BoardScene.scene.stats().labels),
@@ -4143,24 +4142,212 @@ test.describe("with WebGL", () => {
     await setUI(page, "axisLabelsSmall", true);
   });
 
+  // The pixels of the scene's canvas over the projection of a box on the
+  // board, x0..x1 by z0..z1 at height y, with the marks on the board and
+  // without them, and the front pass's draw calls each way
+  const markPixels = (page, { x0, x1, z0, z1, y = 0.002 }) =>
+    page.evaluate(
+      async ({ x0, x1, z0, z1, y }) => {
+        const { camera } = await window.app.$scene3d();
+        const vm = window.__vm.BoardScene;
+        const { scene } = vm;
+        const pts = [
+          [x0, z0],
+          [x1, z0],
+          [x0, z1],
+          [x1, z1],
+        ].map(([x, z]) => camera.project(vm.camera, [x, y, z]));
+        const left = Math.floor(Math.min(...pts.map((p) => p[0])));
+        const top = Math.floor(Math.min(...pts.map((p) => p[1])));
+        const width = Math.ceil(Math.max(...pts.map((p) => p[0]))) - left;
+        const height = Math.ceil(Math.max(...pts.map((p) => p[1]))) - top;
+        const read = () => scene.readPixels(left, top, width, height);
+        const withMarks = read();
+        const frontWith = scene.stats().frontCalls;
+        scene.setMarks([], { font: "sans-serif", size: 0.1 });
+        const without = read();
+        const frontWithout = scene.stats().frontCalls;
+        vm.giveMarks(vm.marks);
+        scene.drawNow();
+        return { withMarks, without, frontWith, frontWithout };
+      },
+      { x0, x1, z0, z1, y }
+    );
+
+  test("a piece's shadow falls on the marks on the board", async ({ page }) => {
+    // Dark squares, for light marks: a shadow shows on them
+    const original = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.app.$store.state.ui.theme))
+    );
+    const theme = await styled(page, "blank");
+    theme.colors = { ...theme.colors, board1: "#37474f", board2: "#37474f" };
+    await page.evaluate(
+      (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
+      theme
+    );
+    try {
+      await setUI(page, "axisLabelsSmall", true);
+      await expect
+        .poll(() => marksDrawn(page), { timeout: 30000 })
+        .toBeGreaterThan(0);
+      // a1's letter, and the box it is drawn in
+      const mark = await page.evaluate(() =>
+        window.__vm.BoardScene.scene
+          .snapshot()
+          .marks.find((m) => m.coord === "a1" && m.kind === "col")
+      );
+      const em = await page.evaluate(() =>
+        Math.min(0.15, 15 / window.__vm.Board.sceneLayout.unit)
+      );
+      const box = {
+        x0: mark.x - 0.75 * em,
+        x1: mark.x + 0.75 * em,
+        z0: mark.z - 0.75 * em,
+        z1: mark.z + 0.75 * em,
+      };
+      const lit = await markPixels(page, box);
+      // The front pass draws no marks: they belong to the board
+      expect(lit.frontWith).toBe(lit.frontWithout);
+      // The mark's pixels: those it makes much lighter
+      const ink = lit.withMarks
+        .map((p, i) => [luminance(p) - luminance(lit.without[i]), i])
+        .filter(([d]) => d > 30)
+        .map(([, i]) => i);
+      expect(ink.length).toBeGreaterThan(3);
+      // A tall stack on the mark's side away from the lamp, which hangs over
+      // the board's middle, throws its shadow over the mark
+      await page.evaluate((mark) => {
+        const { scene } = window.__vm.BoardScene;
+        const { center } = window.__vm.Board.sceneLayout;
+        const dx = mark.x - center.x;
+        const dz = mark.z - center.z;
+        const d = Math.hypot(dx, dz);
+        const x = mark.x - (0.4 * dx) / d;
+        const z = mark.z - (0.4 * dz) / d;
+        const pieces = scene.snapshot().pieces;
+        for (let i = 0; i < 12; i++) {
+          pieces.push({
+            id: "zz" + i,
+            color: 1 + (i % 2),
+            kind: "flat",
+            x,
+            y: i * 0.1875,
+            z,
+            yaw: 0,
+          });
+        }
+        scene.setPieces(
+          pieces,
+          window.app.$store.state.game.config.pieceCounts
+        );
+      }, mark);
+      const shaded = await markPixels(page, box);
+      const darker = ink.map(
+        (i) => luminance(lit.withMarks[i]) - luminance(shaded.withMarks[i])
+      );
+      expect(Math.min(...darker)).toBeGreaterThan(10);
+    } finally {
+      await page.evaluate(() => {
+        const vm = window.__vm.BoardScene;
+        vm.givePieces(vm.pieces);
+      });
+      await page.evaluate(
+        (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
+        original
+      );
+    }
+  });
+
+  test("the frame's lip hides the marks behind it at a low angle", async ({
+    page,
+  }) => {
+    await setUI(page, "axisLabelsSmall", true);
+    await expect
+      .poll(() => marksDrawn(page), { timeout: 30000 })
+      .toBeGreaterThan(0);
+    const em = await page.evaluate(() =>
+      Math.min(0.15, 15 / window.__vm.Board.sceneLayout.unit)
+    );
+    // The near half of c1's letter, nearest the near frame
+    const mark = await page.evaluate(() =>
+      window.__vm.BoardScene.scene
+        .snapshot()
+        .marks.find((m) => m.coord === "c1" && m.kind === "col")
+    );
+    const box = {
+      x0: mark.x - 0.5 * em,
+      x1: mark.x + 0.5 * em,
+      z0: mark.z,
+      z1: mark.z + 0.5 * em,
+    };
+    const diff = ({ withMarks, without }) =>
+      Math.max(
+        ...withMarks.map((p, i) =>
+          Math.max(...[0, 1, 2].map((c) => Math.abs(p[c] - without[i][c])))
+        )
+      );
+    // From the default tilt the mark shows there
+    expect(diff(await markPixels(page, box))).toBeGreaterThan(20);
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    try {
+      await page.evaluate(() => {
+        window.__vm.Board.boardRotation = [0, 2.5];
+      });
+      await expect
+        .poll(() => page.evaluate(() => !window.__vm.BoardScene.easing), {
+          timeout: 30000,
+        })
+        .toBe(true);
+      await sceneAtRest(page);
+      // Seen low, it is behind the lip: the pixels are the frame's
+      expect(diff(await markPixels(page, box))).toBeLessThanOrEqual(3);
+    } finally {
+      await page.evaluate((tilt) => {
+        window.__vm.Board.boardRotation = tilt;
+      }, tilt);
+    }
+  });
+
   test("in-board labels keep clear of the board style", async ({ page }) => {
     // b2 ends two high, for a count in its corner
     await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b2 c2 3. b1 c2<');
     const original = await page.evaluate(() =>
       JSON.parse(JSON.stringify(window.app.$store.state.ui.theme))
     );
-    // How far in from its corner an overlay element sits, in its own ems
-    const shift = (selector, sides) =>
-      page.locator(`.scene-overlay ${selector}`).evaluate((el, sides) => {
-        const style = getComputedStyle(el);
-        return sides.map(
-          (side) => parseFloat(style[side]) / parseFloat(style.fontSize)
-        );
-      }, sides);
-    const color = (selector) =>
-      page
-        .locator(`.scene-overlay ${selector}`)
-        .evaluate((el) => el.style.color);
+    // A mark in the scene, { coord, kind }, and how far in from its corner
+    // its 1.5 em box sits, in its ems, across and down
+    const em = await page.evaluate(() =>
+      Math.min(0.15, 15 / window.__vm.Board.sceneLayout.unit)
+    );
+    const markOf = ([coord, kind]) =>
+      page.evaluate(
+        ([coord, kind]) =>
+          window.__vm.BoardScene.scene
+            .snapshot()
+            .marks.find((mark) => mark.coord === coord && mark.kind === kind),
+        [coord, kind]
+      );
+    const SQUARES = { a2: [-2.5, 1.5], b1: [-1.5, 2.5], b2: [-1.5, 1.5] };
+    const shift = async (which) => {
+      const mark = await markOf(which);
+      if (!mark) return [NaN, NaN];
+      const [x, z] = SQUARES[which[0]];
+      const sign = which[1] === "row" ? -1 : 1;
+      return [
+        (0.5 - sign * (mark.x - x)) / em - 0.75,
+        (0.5 - sign * (mark.z - z)) / em - 0.75,
+      ];
+    };
+    // The theme's text colour for a mark, by its name in sceneTheme
+    const color = async (which) => (await markOf(which)).color;
+    const named = (text) =>
+      page.evaluate(
+        async (text) =>
+          (await window.app.$scene3d()).theme.sceneTheme(
+            window.app.$store.state.ui.theme
+          )[text],
+        text
+      );
     // Each style, how far it moves labels and corner counts in, and the text
     // color of its labels: with board1 light, the shapes are light on a dark
     // ground, and diamonds3's labels sit on the ground, outside its circle
@@ -4181,26 +4368,23 @@ test.describe("with WebGL", () => {
         theme
       );
     };
-    const col = '[data-coord="b1"] .axis-col';
-    const row = '[data-coord="a2"] .axis-row';
+    const col = ["b1", "col"];
+    const row = ["a2", "row"];
     try {
       for (const [boardStyle, expected, text] of STYLES) {
         await setStyle(boardStyle);
         await expect
-          .poll(async () => (await shift(col, ["right"]))[0], {
+          .poll(async () => (await shift(col))[0], {
             timeout: 30000,
             message: boardStyle,
           })
           .toBeCloseTo(expected, 2);
-        expect((await shift(col, ["bottom"]))[0], boardStyle).toBeCloseTo(
-          expected,
-          2
-        );
-        const [left, top] = await shift(row, ["left", "top"]);
+        expect((await shift(col))[1], boardStyle).toBeCloseTo(expected, 2);
+        const [left, top] = await shift(row);
         expect(left, boardStyle).toBeCloseTo(expected, 2);
         expect(top, boardStyle).toBeCloseTo(expected, 2);
-        expect(await color(col), boardStyle).toContain(text);
-        expect(await color(row), boardStyle).toContain(text);
+        expect(await color(col), boardStyle).toBe(await named(text));
+        expect(await color(row), boardStyle).toBe(await named(text));
         await expect
           .poll(
             () =>
@@ -4212,19 +4396,17 @@ test.describe("with WebGL", () => {
       // Counts in the corner, with the coordinates on the frame
       await setUI(page, "stackCounts", true);
       await setUI(page, "axisLabelsSmall", false);
-      const corner = '[data-coord="b2"] .stack-count-corner';
-      for (const [boardStyle, expected] of STYLES) {
+      const corner = ["b2", "count"];
+      for (const [boardStyle, expected, text] of STYLES) {
         await setStyle(boardStyle);
         await expect
-          .poll(async () => (await shift(corner, ["right"]))[0], {
+          .poll(async () => (await shift(corner))[0], {
             timeout: 30000,
             message: boardStyle,
           })
           .toBeCloseTo(expected, 2);
-        expect((await shift(corner, ["bottom"]))[0], boardStyle).toBeCloseTo(
-          expected,
-          2
-        );
+        expect((await shift(corner))[1], boardStyle).toBeCloseTo(expected, 2);
+        expect(await color(corner), boardStyle).toBe(await named(text));
       }
     } finally {
       await setUI(page, "stackCounts", false);

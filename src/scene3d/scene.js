@@ -44,7 +44,7 @@ import {
   CONTACT_STRENGTH,
   createContactShade,
 } from "./contact";
-import { COUNT_LIFT, createCounts } from "./counts";
+import { COUNT_LIFT, createCounts, createMarks } from "./counts";
 import {
   BODY_THICKNESS,
   FLAT_SIZE,
@@ -349,6 +349,8 @@ export function createScene(
   // The stack counts as last given, and where each piece's top face is
   let countList = [];
   let tops = new Map();
+  // The marks printed on the board as last given
+  let markList = [];
   // Pieces: one instanced mesh per player and kind, and one more of each for
   // the faded pieces (keyed with FADED), see-through, which cast no shadow
   // and, like 2.5D's, show what is behind them
@@ -417,6 +419,8 @@ export function createScene(
     contacts: 0,
     // The stack counts in the last frame drawn
     counts: 0,
+    // The marks on the board in the last frame drawn
+    marks: 0,
     // The frames drawn with a front pass
     frontFrames: 0,
     // The draw calls of the last front pass, 0 without one
@@ -488,6 +492,9 @@ export function createScene(
       settled = !animations.length;
     }
     writeMoved();
+    // The marks on the board name the squares as they are at rest: none
+    // while the board turns or flips, or waits to
+    marks.setShown(!turning());
     if (shadowsDirty) {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
@@ -526,6 +533,7 @@ export function createScene(
     );
     counts.contacts = contact.count();
     counts.counts = stackCounts.count();
+    counts.marks = marks.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
     if (settled && onSettled) {
@@ -706,10 +714,12 @@ export function createScene(
   canvas.addEventListener("webglcontextlost", contextLost);
   canvas.addEventListener("webglcontextrestored", contextRestored);
 
-  // The coordinates on the frame, which the front pass hides
+  // The coordinates on the frame and the marks on the board, which the front
+  // pass hides: they belong to the board, not the pieces
   const labelGroup = new Group();
   scene.add(labelGroup);
   const labels = createLabels(labelGroup, invalidate);
+  const marks = createMarks(labelGroup, invalidate);
   const contact = createContactShade(scene);
   const stackCounts = createCounts(scene, invalidate);
 
@@ -1120,6 +1130,25 @@ export function createScene(
       stackCounts.set(countList, { font, light, dark, size });
     },
 
+    // The marks printed on the board: `list` from layout.boardMarks, `font`
+    // a CSS font-family, `size` the text's height in squares. Hidden while
+    // the board turns (see draw). They cast no shadow, so the shadow maps are
+    // left alone, and nothing is drawn if nothing changed.
+    setMarks(list, { font, size }) {
+      if (disposed) {
+        return;
+      }
+      markList = (list || []).map(({ coord, kind, text, x, z, color }) => ({
+        coord,
+        kind,
+        text,
+        x,
+        z,
+        color,
+      }));
+      marks.set(markList, { font, size });
+    },
+
     // Whether the pieces show the theme's borders: a frame, no new shadows
     setPieceBorders(on) {
       if (disposed) {
@@ -1519,7 +1548,7 @@ export function createScene(
 
     // The pieces as drawn now, sorted by id: every field each placement was
     // given, and its scale; the number of contact shades; the stack counts on
-    // the pieces, where each lies; each square's ground as drawn (where it
+    // the pieces, where each lies; the marks on the board, as given; each square's ground as drawn (where it
     // lies at rest); the pieces in motion; and, only while the board turns,
     // the `body`: { angle, lift }
     snapshot() {
@@ -1538,6 +1567,7 @@ export function createScene(
             const { x, top, z } = tops.get(pieceId);
             return { pieceId, text, x, y: top + COUNT_LIFT, z };
           }),
+        marks: markList.map((mark) => ({ ...mark })),
         squares: squareList.map(({ coord, x, z }, i) => ({
           coord,
           x,
@@ -1634,6 +1664,7 @@ export function createScene(
       canvas.removeEventListener("webglcontextlost", contextLost);
       canvas.removeEventListener("webglcontextrestored", contextRestored);
       labels.dispose();
+      marks.dispose();
       contact.dispose();
       stackCounts.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());

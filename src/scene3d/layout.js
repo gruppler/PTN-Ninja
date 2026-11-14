@@ -277,6 +277,64 @@ export function frameLabels(layout, metrics, labels) {
   return list;
 }
 
+// How far each board style moves the marks in a square's corners in from
+// it, in the marks' ems (Square.vue's rules)
+const MARK_SHIFT = { diamonds2: 0.5, grid3: 0.5, grid2: 0.25 };
+
+// The size of the marks in a square's corners, in squares: the 2D board's
+// min(0.15em, 15px) on a square `unit` px wide
+export const markSize = (unit) => Math.min(0.15, 15 / unit);
+
+// The marks printed in the squares' corners, as the 2D board draws them:
+// each `{ coord, kind, text, x, z, color }`, centred on (x, z), in squares.
+// `kind` is "row" (a rank's number, at the top left of each square in the
+// left column), "col" (a file's letter, at the bottom right of each square
+// in the bottom row) or "count" (a stack count, at the bottom right of its
+// square). Each is in the middle of a box 1.5 of its ems wide in the
+// corner, moved in by the board style. `labels` is axisLabels's, or null for
+// none; `corner` is marks.stackCounts's `corner`; `colors` is the text on
+// each of the scene's two squares (layout.squares's `dark` false and true).
+export function boardMarks({
+  size,
+  transform,
+  unit,
+  boardStyle,
+  labels,
+  corner,
+  colors,
+}) {
+  const em = markSize(unit);
+  const inset = ((MARK_SHIFT[boardStyle] || 0) + 0.75) * em;
+  const half = (size - 1) / 2;
+  const counts = {};
+  (corner || []).forEach(({ coord, text }) => (counts[coord] = text));
+  const list = [];
+  squares({ size, transform }).forEach((square) => {
+    const col = Math.round(square.x + half);
+    const row = Math.round(half - square.z);
+    const color = colors[square.dark ? 1 : 0];
+    const mark = (kind, text, sign) =>
+      list.push({
+        coord: square.coord,
+        kind,
+        text,
+        x: square.x + sign * (0.5 - inset),
+        z: square.z + sign * (0.5 - inset),
+        color,
+      });
+    if (labels && col === 0) {
+      mark("row", labels.y[row], -1);
+    }
+    if (labels && row === 0) {
+      mark("col", labels.x[col], 1);
+    }
+    if (counts[square.coord]) {
+      mark("count", counts[square.coord], 1);
+    }
+  });
+  return list;
+}
+
 // Ported from Piece.vue: which player's column an unplayed piece waits in
 // (the opening swap lends each player the other's first flat)
 function stackColor(piece, id, config) {

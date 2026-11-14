@@ -692,3 +692,100 @@ test("coordinates are placed where the 2D board has them", async ({ page }) => {
     .poll(async () => (await measure())[0], { timeout: 30000 })
     .toBeLessThan(2);
 });
+
+test("the marks in the board are placed where the 2D board has them", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  // b2 ends two high, for a count in its corner
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b2 c2 3. b1 c2<');
+  const original = await page.evaluate(() =>
+    JSON.parse(JSON.stringify(window.app.$store.state.ui.theme))
+  );
+  // The worst distance, in px, between each mark's centre and the middle of
+  // the 2D board's span for it, and how many there were
+  const measure = () =>
+    page.evaluate(async () => {
+      const { layout, marks } = await window.app.$scene3d();
+      const { state, getters } = window.app.$store;
+      const { ui } = state;
+      const square = (coord) =>
+        document
+          .querySelector(`.square[data-coord="${coord}"]`)
+          .getBoundingClientRect();
+      const unit = square("a1").width;
+      const list = layout.boardMarks({
+        size: 6,
+        transform: [0, 0],
+        unit,
+        boardStyle: ui.theme.boardStyle || "blank",
+        labels: ui.axisLabelsSmall
+          ? layout.axisLabels({ size: 6, transform: [0, 0] })
+          : null,
+        corner: marks.stackCounts({
+          ui,
+          game: state.game,
+          disabled: getters["game/disabledOptions"],
+        }).corner,
+        colors: ["", ""],
+      });
+      const SELECTOR = {
+        row: ".axis-row",
+        col: ".axis-col:not(.stack-count-corner)",
+        count: ".stack-count-corner",
+      };
+      let worst = 0;
+      for (const mark of list) {
+        const at = layout
+          .squares({ size: 6, transform: [0, 0] })
+          .find((s) => s.coord === mark.coord);
+        const box = square(mark.coord);
+        const span = document
+          .querySelector(
+            `.square[data-coord="${mark.coord}"] ${SELECTOR[mark.kind]}`
+          )
+          .getBoundingClientRect();
+        const x = box.left + (mark.x - at.x + 0.5) * box.width;
+        const y = box.top + (mark.z - at.z + 0.5) * box.height;
+        worst = Math.max(
+          worst,
+          Math.abs(x - (span.left + span.width / 2)),
+          Math.abs(y - (span.top + span.height / 2))
+        );
+      }
+      return { worst, count: list.length };
+    });
+  const setStyle = (boardStyle) =>
+    page.evaluate((boardStyle) => {
+      const classic = window.app.$store.getters["ui/theme"]("classic");
+      return window.app.$store.dispatch("ui/SET_THEME", {
+        ...classic,
+        id: "styled",
+        boardStyle,
+      });
+    }, boardStyle);
+  try {
+    for (const boardStyle of ["blank", "grid2", "grid3"]) {
+      await setStyle(boardStyle);
+      await setUI(page, "axisLabelsSmall", true);
+      await setUI(page, "stackCounts", false);
+      await expect
+        .poll(measure, { timeout: 30000, message: boardStyle })
+        .toEqual({ worst: expect.any(Number), count: 12 });
+      expect((await measure()).worst, boardStyle).toBeLessThan(1);
+      // Counts in the corner, with the coordinates beside the board
+      await setUI(page, "axisLabelsSmall", false);
+      await setUI(page, "stackCounts", true);
+      await expect
+        .poll(async () => (await measure()).count, { timeout: 30000 })
+        .toBe(1);
+      expect((await measure()).worst, boardStyle).toBeLessThan(1);
+    }
+  } finally {
+    await setUI(page, "stackCounts", false);
+    await page.evaluate(
+      (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
+      original
+    );
+  }
+});

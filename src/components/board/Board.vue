@@ -38,7 +38,6 @@
       ref="scene"
       @ready="sceneState = 'ready'"
       @lost="sceneLost"
-      @settled="sceneTurning = false"
       @unavailable="sceneUnavailable"
     />
     <!-- src/scene3d/layout.js (measure) reads the inline margin-top below to
@@ -138,11 +137,6 @@
             :id="id"
           />
         </div>
-        <component
-          :is="scene3d.SceneOverlay"
-          v-if="sceneShowing"
-          :hidden="sceneTurning"
-        />
         <AnalysisOverlay v-if="!sceneShowing" />
         <q-resize-observer class="absolute-fit" @resize="resizeSquare" />
       </div>
@@ -319,7 +313,6 @@ export default {
       pinching: false,
       // While the scene draws a rotation or flip of the board, whose
       // in-board labels are hidden till it ends
-      sceneTurning: false,
       // On for the update that gives the board its new space, whose size
       // and place it takes at once, without a transition
       resizing: false,
@@ -1072,7 +1065,7 @@ export default {
       }
       this.sceneState = "loading";
       this.$scene3d().then(
-        ({ BoardScene, SceneOverlay, layout, camera, dimensions }) => {
+        ({ BoardScene, layout, camera, dimensions }) => {
           if (!this.sceneWanted) {
             // 3D was left while it loaded: make nothing now, and load it
             // again (from the cache) when 3D is chosen again
@@ -1081,7 +1074,6 @@ export default {
           }
           this.scene3d = Object.freeze({
             BoardScene,
-            SceneOverlay,
             layout,
             camera,
             dimensions,
@@ -1113,7 +1105,6 @@ export default {
     },
     sceneLost() {
       this.sceneState = "lost";
-      this.sceneTurning = false;
     },
     sceneUnavailable() {
       this.sceneState = "failed";
@@ -1718,21 +1709,7 @@ export default {
       this.zoomFitAfterDelay();
     },
     boardRotation: "zoomFitNextTick",
-    // Made before any child's watchers, so the overlay hides in the flush
-    // that gives it the new labels
-    // A turn is what layout.boardTurn says it is, as BoardScene reads it:
-    // the same transform again turns nothing
-    transform(next, previous) {
-      this.zoomFitAfterDelay();
-      if (
-        this.sceneShowing &&
-        !this.disableAnimations &&
-        previous &&
-        this.scene3d.layout.boardTurn(previous, next)
-      ) {
-        this.sceneTurning = true;
-      }
-    },
+    transform: "zoomFitAfterDelay",
     board3D: "zoomFitAfterTransition",
     orthographic: "zoomFitNextTick",
     sceneWanted: {
@@ -1806,9 +1783,6 @@ export default {
           this.$refs.scene.giveFront();
         }
       });
-      if (!showing) {
-        this.sceneTurning = false;
-      }
       if (!showing && this.wheelZoomTimer) {
         // Saved now, rather than lost with the scene
         clearTimeout(this.wheelZoomTimer);
