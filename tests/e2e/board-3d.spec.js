@@ -1197,6 +1197,116 @@ test("a piece on another darkens the groove between them", async ({ page }) => {
   }
 });
 
+test("a faded piece takes no stack contact, and gives none", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // A stack of 8 on c1, two past the carry limit: bottom up, white, black
+  // (both buried), then white, black, ...
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,12121212,x3 1 10"]');
+  expect(await buildScene(page)).toBe(true);
+  // Close up on c1, orthographic, seen at 45°, as "a piece on another
+  // darkens the groove between them" looks: the upper rounded edge toward
+  // the viewer, 0.008 below the top, of the bottom piece (faded, under a
+  // faded one), of the second (faded, under the lowest solid piece) and of
+  // the third (solid, under a solid one); and the lower rounded edge of the
+  // third, the lowest solid piece, 0.008 above its base on the faded pile.
+  // `buried` "fade" or "full", `without` leaves the faded pieces out, so
+  // that the third sits on nothing (they cast no shadow, so the light is
+  // the same).
+  const read = (buried, { without = false, strength } = {}) =>
+    page.evaluate(
+      async ([buried, without, strength]) => {
+        const s = await window.app.$scene3d();
+        const { FLAT_SIZE, FLAT_THICKNESS: t } = s.dimensions;
+        const { scene } = window.__scene;
+        const { state } = window.app.$store;
+        const metrics = {
+          space: { width: 800, height: 500 },
+          origin: { x: 400, y: 250 },
+          width: 465,
+          height: 395.2,
+          cols: [0, 360, 105],
+          rows: [0, 35.2, 360, 0, 0],
+          em: 15.75,
+        };
+        const layout = s.layout.boardLayout(metrics, { size: 6 });
+        const make = (x, y) =>
+          s.camera.cameraFor({
+            matrix: s.camera.cssMatrix({ rotation: [0, 1.5], scale: 6, x, y }),
+            metrics,
+            layout,
+            perspective: 0,
+          });
+        const gap = 0.008;
+        const sin = 1 - gap / 0.05;
+        const inward = 0.05 * (1 - Math.sqrt(1 - sin * sin));
+        const front = 2.5 + FLAT_SIZE / 2 - inward;
+        const points = {
+          bottom: [-0.5, t - gap, front],
+          second: [-0.5, 2 * t - gap, front],
+          third: [-0.5, 3 * t - gap, front],
+          base: [-0.5, 2 * t + gap, front],
+        };
+        const at = s.camera.project(make(0, 0), [-0.5, 2 * t, 2.5]);
+        const cam = make(400 - at[0], 250 - at[1]);
+        scene.setCamera(cam);
+        scene.setFadedOpacity(0.95);
+        scene.setTuning(strength === null ? {} : { stackStrength: strength });
+        const list = s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: true,
+          buried,
+        });
+        scene.setPieces(
+          without ? list.filter((p) => !p.faded) : list,
+          state.game.config.pieceCounts
+        );
+        const out = {};
+        for (const [name, p] of Object.entries(points)) {
+          const [r, g, b] = scene.readPixel(...s.camera.project(cam, p));
+          out[name] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+        // The pieces drawn faded in the frame read
+        out.faded = scene.stats().faded;
+        return out;
+      },
+      [buried, without, strength === undefined ? null : strength]
+    );
+  try {
+    const faded = await read("fade");
+    const fadedPlain = await read("fade", { strength: 0 });
+    const alone = await read("fade", { without: true });
+    const full = await read("full");
+    const fullPlain = await read("full", { strength: 0 });
+    expect(faded.faded).toBe(2);
+    expect(alone.faded).toBe(0);
+    expect(full.faded).toBe(0);
+    // Full size, every piece under another has its groove darkened
+    for (const name of ["bottom", "second", "third"]) {
+      expect(fullPlain[name] - full[name], name).toBeGreaterThan(15);
+    }
+    // Faded, the two faded pieces have no band at all: as with no stack
+    // contact anywhere
+    for (const name of ["bottom", "second"]) {
+      expect(Math.abs(fadedPlain[name] - faded[name]), name).toBeLessThan(2);
+    }
+    // ...while the solid pieces above them still shade each other
+    expect(fadedPlain.third - faded.third).toBeGreaterThan(15);
+    // The lowest solid piece's lower edge is a lone piece's
+    expect(Math.abs(alone.base - faded.base)).toBeLessThan(2);
+  } finally {
+    await page.evaluate(() => {
+      if (!window.__scene) return;
+      window.__scene.scene.setTuning({});
+      window.__scene.scene.setFadedOpacity(0.35);
+    });
+    await dropScene(page);
+  }
+});
+
 test("the stack contact spreads round a wall on a flat as round a flat", async ({
   page,
 }) => {
