@@ -183,13 +183,13 @@ test.describe("settings registry", () => {
       hint: "settings.requiresTiltedView",
       stored: false,
     });
-    // How much of a faded piece shows: the 2.5D board's 0.35 by default,
+    // How much of a faded piece shows: 0.65 by default,
     // only for faded pieces, in 2.5D and 3D
     expect(result.opacity).toEqual({
       label: "Buried Piece Opacity",
       control: "slider",
       range: [0.05, 0.95, 0.05],
-      default: 0.35,
+      default: 0.65,
       disabled: [
         [true, true, true],
         [false, true, true],
@@ -506,7 +506,7 @@ test.describe("settings dialog", () => {
       board3D: true,
       board25D: true,
       board3DBuried: "fade",
-      board3DFadeBuriedOpacity: 0.35,
+      board3DFadeBuriedOpacity: 0.65,
     });
     await openSettings(page, "/settings/board/scene3d");
     const opacity = row(page, "ui:board3DFadeBuriedOpacity");
@@ -563,7 +563,7 @@ test.describe("settings dialog", () => {
     // Kept across a reload
     await openURL(page, "/");
     expect(await getUI(page, "board3DFadeBuriedOpacity")).toBe(chosen);
-    await setUI(page, { board3DFadeBuriedOpacity: 0.35 });
+    await setUI(page, { board3DFadeBuriedOpacity: 0.65 });
   });
 
   test("a select with three or fewer options is a row of buttons", async ({

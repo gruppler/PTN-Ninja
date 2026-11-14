@@ -602,6 +602,8 @@ test("buried pieces fade, in front as on the canvas", async ({ page }) => {
         const at = s.camera.project(make(0, 0), side);
         scene.setCamera(make(400 - at[0], 250 - at[1]));
         scene.setFront(withFront ? window.__front : null);
+        // At 0.35, which this test's shares are for, not the default
+        scene.setFadedOpacity(0.35);
         const list =
           placements === "without"
             ? // Without the two, the rest left where they are, casting the
@@ -763,10 +765,10 @@ test("a faded piece shows as much as Buried Piece Opacity says", async ({
     // no piece and no light, it draws no shadows and makes nothing again
     await place(true);
     const first = await read();
-    expect((await stats()).fadedOpacity).toBe(0.35);
+    expect((await stats()).fadedOpacity).toBe(0.65);
     const before = await stats();
     const levels = [];
-    for (const opacity of [0.15, 0.35, 0.6, 0.95]) {
+    for (const opacity of [0.15, 0.65, 0.8, 0.95]) {
       levels.push(await read(opacity));
       expect((await stats()).fadedOpacity).toBe(opacity);
     }
@@ -788,7 +790,7 @@ test("a faded piece shows as much as Buried Piece Opacity says", async ({
     );
   } finally {
     await page.evaluate(() => {
-      if (window.__scene) window.__scene.scene.setFadedOpacity(0.35);
+      if (window.__scene) window.__scene.scene.setFadedOpacity(0.65);
     });
     await dropScene(page);
   }
@@ -1063,7 +1065,7 @@ test("see-through pieces of every kind keep their order all the way round", asyn
     }
   } finally {
     await page.evaluate(() => {
-      if (window.__scene) window.__scene.scene.setFadedOpacity(0.35);
+      if (window.__scene) window.__scene.scene.setFadedOpacity(0.65);
     });
     await dropScene(page);
   }
@@ -1301,7 +1303,7 @@ test("a faded piece takes no stack contact, and gives none", async ({
     await page.evaluate(() => {
       if (!window.__scene) return;
       window.__scene.scene.setTuning({});
-      window.__scene.scene.setFadedOpacity(0.35);
+      window.__scene.scene.setFadedOpacity(0.65);
     });
     await dropScene(page);
   }
@@ -3490,7 +3492,7 @@ test.describe("with WebGL", () => {
       page.evaluate(() => window.__vm.BoardScene.scene.stats());
     await sceneAtRest(page);
     const before = await stats();
-    expect(before.fadedOpacity).toBe(0.35);
+    expect(before.fadedOpacity).toBe(0.65);
     expect(before.faded).toBe(2);
     try {
       await setUI(page, "board3DFadeBuriedOpacity", 0.6);
@@ -3504,7 +3506,7 @@ test.describe("with WebGL", () => {
       expect(after.layouts).toBe(before.layouts);
       expect(after.faded).toBe(2);
     } finally {
-      await setUI(page, "board3DFadeBuriedOpacity", 0.35);
+      await setUI(page, "board3DFadeBuriedOpacity", 0.65);
     }
   });
 
