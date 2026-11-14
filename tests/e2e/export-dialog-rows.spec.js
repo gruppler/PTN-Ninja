@@ -17,10 +17,47 @@ const PTN = `[Date "2024.01.02"]
 1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2 5. 2c3<11`;
 
 // `nested`: the board options sit in config.ui
+// `bare`: the keys of the config that no row of the dialog edits (a
+// slider, the theme selector or the embed's size fields edit some; the
+// Highlight Last Move row writes highlightPieces with highlightSquares; the
+// rest the dialog keeps as they are), and for the embed, `bareUI` those of
+// config.ui
 const DIALOGS = [
-  { route: "image", config: "pngConfig", nested: false },
-  { route: "gif", config: "gifConfig", nested: false },
-  { route: "embed", config: "embedConfig", nested: true },
+  {
+    route: "image",
+    config: "pngConfig",
+    nested: false,
+    bare: ["bgAlpha", "highlightPieces", "imageSize", "textSize", "themeID"],
+  },
+  {
+    route: "gif",
+    config: "gifConfig",
+    nested: false,
+    bare: [
+      "highlightPieces",
+      "imageSize",
+      "playSpeed",
+      "plyRange",
+      "textSize",
+      "themeID",
+    ],
+  },
+  {
+    route: "embed",
+    config: "embedConfig",
+    nested: true,
+    bare: ["height", "ui", "width"],
+    bareUI: [
+      "boardEvalBar",
+      "gameTimer",
+      "highlightPieces",
+      "inlineBranches",
+      "showAnalysisBoard",
+      "showEval",
+      "showToolbarAnalysis",
+      "themeID",
+    ],
+  },
 ];
 
 const openGame = async (page) => {
@@ -291,6 +328,49 @@ for (const dialog of DIALOGS) {
         .locator(".q-dialog .settings-sections .settings-section-header")
         .allInnerTexts();
       expect(titles[0]).toBe("Board › On the Board");
+      // and by the category alone where the section would repeat it
+      titles.forEach((title) => expect(title).not.toMatch(/^(.+) › \1$/));
+      if (dialog.route === "embed") {
+        expect(titles).toContain("Notifications");
+      }
+    });
+
+    test("every key of the config has a row, but those that have none", async ({
+      page,
+    }) => {
+      await openDialog(page, dialog.route);
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll(".q-dialog [data-setting]")].map(
+          (el) => el.dataset.setting
+        )
+      );
+      const keys = await page.evaluate(
+        ([config, nested]) => {
+          const value = window.app.$store.state.ui[config];
+          return {
+            own: Object.keys(value),
+            ui: nested ? Object.keys(value.ui) : [],
+          };
+        },
+        [dialog.config, dialog.nested]
+      );
+      const keysOf = (store) =>
+        rows
+          .filter((id) => id.startsWith(store + ":"))
+          .map((id) => id.split(":")[1]);
+      const sorted = (list) => [...new Set(list)].sort();
+      if (dialog.nested) {
+        expect(sorted(keys.own)).toEqual(
+          sorted([...keysOf("export"), ...dialog.bare])
+        );
+        expect(sorted(keys.ui)).toEqual(
+          sorted([...keysOf("ui"), ...dialog.bareUI])
+        );
+      } else {
+        expect(sorted(keys.own)).toEqual(
+          sorted([...keysOf("export"), ...keysOf("ui"), ...dialog.bare])
+        );
+      }
     });
 
     test("a row changes the dialog's config, not the live settings", async ({
@@ -304,6 +384,34 @@ for (const dialog of DIALOGS) {
       await expect
         .poll(() => values(page, dialog, "stackCounts"))
         .toEqual({ own: !before.own, live: before.live });
+      // Highlight Last Move too, which writes two keys
+      const live = await page.evaluate(() => {
+        const { highlightSquares, highlightPieces } =
+          window.app.$store.state.ui;
+        return { highlightSquares, highlightPieces };
+      });
+      const squares = await values(page, dialog, "highlightSquares");
+      const pieces = await values(page, dialog, "highlightPieces");
+      const unpressed = page.locator(
+        '.q-dialog [data-setting="ui:highlightSquares"] .setting-buttons button[aria-pressed="false"]'
+      );
+      await unpressed.first().click();
+      await expect
+        .poll(async () => {
+          const [s, p] = await Promise.all([
+            values(page, dialog, "highlightSquares"),
+            values(page, dialog, "highlightPieces"),
+          ]);
+          return s.own !== squares.own || p.own !== pieces.own;
+        })
+        .toBe(true);
+      expect(
+        await page.evaluate(() => {
+          const { highlightSquares, highlightPieces } =
+            window.app.$store.state.ui;
+          return { highlightSquares, highlightPieces };
+        })
+      ).toEqual(live);
     });
 
     test("a row follows the dialog's value of the row it depends on", async ({

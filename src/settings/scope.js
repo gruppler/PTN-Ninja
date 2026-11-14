@@ -46,6 +46,9 @@ export const localEntry = (id, fields) => {
  *              its parent)
  * - local      entries of the dialog's own. One whose dependsOn is an
  *              offered entry comes first among that entry's children.
+ *
+ * Every entry's dependsOn, as overridden, must be an offered or local entry:
+ * one that isn't throws, naming the entry and its parent.
  */
 export const configScope = ({ state, ids, overrides = {}, local = [] }) => {
   const entries = [];
@@ -58,6 +61,16 @@ export const configScope = ({ state, ids, overrides = {}, local = [] }) => {
     }
   });
   entries.push(...local.filter((l) => !ids.includes(l.dependsOn)));
+  // A row whose parent isn't offered would never be shown: a mistake in the
+  // scope, which is better found as it is built
+  const offered = entries.map((entry) => entry.id);
+  entries.forEach(({ id, dependsOn }) => {
+    if (dependsOn !== undefined && !offered.includes(dependsOn)) {
+      throw new Error(
+        `Setting ${id} depends on ${dependsOn}, which the scope doesn't offer`
+      );
+    }
+  });
 
   const find = (id) => entries.find((entry) => entry.id === id);
   const write = (store, key, value) => Vue.set(state()[store], key, value);
