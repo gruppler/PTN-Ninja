@@ -263,7 +263,7 @@ export function pieceMaterial({
 // Opacity (ui.board3DFadeBuriedOpacity), which the 2.5D board's pieces
 // buried past the carry limit take too (Piece.vue). The scene's
 // setFadedOpacity sets it.
-export const FADED_OPACITY = 0.65;
+export const FADED_OPACITY = 0.6;
 
 // The faded twin of a piece's material: see-through, as the 2.5D board's
 // faded pieces are. It writes no depth (its near surface, drawn just before

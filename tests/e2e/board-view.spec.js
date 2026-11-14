@@ -166,10 +166,10 @@ test.describe("board view", () => {
       ).toBe("fade");
       // 2.5D, on by default: faded
       await choose(page, "2.5d");
-      await expect.poll(buried, { timeout: 30000 }).toEqual([0.65, 0.65]);
-      // As faded as Buried Piece Opacity says
-      await setUI(page, "board3DFadeBuriedOpacity", 0.6);
       await expect.poll(buried, { timeout: 30000 }).toEqual([0.6, 0.6]);
+      // As faded as Buried Piece Opacity says
+      await setUI(page, "board3DFadeBuriedOpacity", 0.8);
+      await expect.poll(buried, { timeout: 30000 }).toEqual([0.8, 0.8]);
       await setUI(page, "board3DFadeBuriedOpacity", 0.15);
       await expect.poll(buried, { timeout: 30000 }).toEqual([0.15, 0.15]);
       // Turned off: solid
@@ -182,7 +182,7 @@ test.describe("board view", () => {
       await expect.poll(buried, { timeout: 30000 }).toEqual([1, 1]);
     } finally {
       await setUI(page, "board3DBuried", "fade");
-      await setUI(page, "board3DFadeBuriedOpacity", 0.65);
+      await setUI(page, "board3DFadeBuriedOpacity", 0.6);
     }
   });
   test("buried pieces drawn mini in 2.5D are 2D's, and the rest start from the board", async ({

@@ -21,7 +21,7 @@ const defaultState = {
   // draws them, or "full", as any other piece
   board3DBuried: "fade",
   // How much of a faded buried piece shows
-  board3DFadeBuriedOpacity: 0.65,
+  board3DFadeBuriedOpacity: 0.6,
   board3DPieceBorders: true,
   // How the 3D view turns: "tilt", as 2.5D near straight above and a
   // turntable lower down, or "turntable", with its own view
