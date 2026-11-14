@@ -958,8 +958,11 @@ test("from straight above, the shade darkens the board style's shapes too", asyn
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
   expect(await buildScene(page)).toBe(true);
   const theme = await styled(page, "grid1");
-  // Just past b1's edge, on b1's inset shape, in each camera
-  const NEAR = [-1.5 + 0.28, 0, 2.5];
+  // Just past b1's edge (0.25 from its middle), on b1's inset shape, in each
+  // camera: where the shade is darkest whatever its feather, which ramps it
+  // in from the outer edge of its spread. A pixel or so out, clear of the
+  // piece's own outline (a square is about 75 px).
+  const NEAR = [-1.5 + 0.265, 0, 2.5];
   const read = (without) =>
     page.evaluate(
       async ([theme, near, without]) => {
@@ -986,7 +989,7 @@ test("from straight above, the shade darkens the board style's shapes too", asyn
   ).toEqual([false, true]);
   const withPiece = (await read(false)).map(luminance);
   const without = (await read(true)).map(luminance);
-  // The lamps' shadow alone darkens it by about 13
+  // The lamps' shadow alone darkens it by about 9 there
   expect
     .soft(without[0] - withPiece[0], "perspective")
     .toBeGreaterThanOrEqual(15);
