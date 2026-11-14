@@ -711,6 +711,68 @@ test("a piece on another darkens the groove between them", async ({ page }) => {
   }
 });
 
+test("the stack contact spreads round a wall on a flat as round a flat", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // b1: black's wall on white's flat. From straight above, orthographic, 600
+  // px a square: the flat's top just beside the wall, and past the reach.
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,12S,x4 1 2"]');
+  expect(await buildScene(page)).toBe(true);
+  const read = () =>
+    page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 0], scale: 10, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const centre = [-1.5, 0.1875, 2.5];
+      const at = s.camera.project(make(0, 0), centre);
+      const cam = make(400 - at[0], 250 - at[1]);
+      scene.setCamera(cam);
+      // Player 2's wall runs along x = -z (WALL_YAW): across it, from its
+      // side, half a flat's thickness from its middle
+      const half = s.dimensions.FLAT_THICKNESS / 2;
+      const reach = scene.tuning().stackReach;
+      const at45 = (t) => [
+        centre[0] + t * Math.SQRT1_2,
+        centre[1],
+        centre[2] + t * Math.SQRT1_2,
+      ];
+      const pixel = (t) =>
+        luminance(scene.readPixel(...s.camera.project(cam, at45(t))));
+      return { near: pixel(half + 0.02), past: pixel(half + reach + 0.02) };
+      function luminance([r, g, b]) {
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+    });
+  try {
+    const shaded = await read();
+    await page.evaluate(() =>
+      window.__scene.scene.setTuning({ stackStrength: 0 })
+    );
+    const plain = await read();
+    expect(plain.near - shaded.near).toBeGreaterThan(15);
+    expect(Math.abs(plain.past - shaded.past)).toBeLessThanOrEqual(2);
+  } finally {
+    await dropScene(page);
+  }
+});
+
 test("from straight above, the shade darkens the board style's shapes too", async ({
   page,
 }) => {

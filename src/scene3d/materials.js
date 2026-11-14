@@ -24,11 +24,13 @@ const PIECE_SPECULAR = 0.2;
 const SURFACE_SPECULAR = 0.1;
 
 // The stack contact: where a piece rests on another, the lower piece darkens
-// in the groove between them, its top face and upper rounded edge under the
-// footprint of the piece above, the deeper the darker. The lamps' shadow maps
-// can't resolve a gap that thin. How much of the color is taken away at the
-// top, and how far down (in squares) it fades to nothing. Settled by eye on
-// two 6-high stacks seen from low down.
+// near the footprint of the piece on it: under it, in the groove between
+// them, the deeper the darker, and on its top face around a narrower piece
+// (a wall or a capstone), the further the lighter, as the board's contact
+// shade does round a piece on the board. The lamps' shadow maps can't
+// resolve a gap that thin. How much of the color is taken away at the
+// footprint, and how far from it (in squares) it fades to nothing. Settled by
+// eye on two 6-high stacks seen from low down.
 export const STACK_CONTACT_STRENGTH = 0.6;
 export const STACK_CONTACT_REACH = 0.09;
 
@@ -109,11 +111,10 @@ const RIM_FRAGMENT = /* glsl */ `
 `;
 
 // The stack contact. The instance color holds what lies on the piece: its
-// kind (0 for nothing, else STACK_KINDS) and its yaw in the room. Within the
-// footprint of that piece, widened by the depth below it (so that from
-// straight above, where only what lies outside the footprint shows, nothing
-// is darker), the color is darkened by uStackStrength at the top, fading to
-// nothing uStackReach below it.
+// kind (0 for nothing, else STACK_KINDS) and its yaw in the room. The color
+// is darkened by uStackStrength at that piece's footprint, where it rests,
+// fading to nothing uStackReach away from it, measured in the room: across
+// the top face beyond the footprint, and down the rounded edge below it.
 const glslShape = (width, depth, radius) =>
   `vec3(${[width / 2, depth / 2, radius].map((v) => v.toFixed(5)).join(", ")})`;
 // Each kind's footprint on what it lies on, before its yaw: half its width
@@ -137,12 +138,15 @@ const STACK_FRAGMENT = /* glsl */ `
         vStackRel.x * stackCos - vStackRel.z * stackSin,
         vStackRel.x * stackSin + vStackRel.z * stackCos
       );
-      float stackIn = rimInset(abs(stackP), stackShape.xy, stackShape.z);
+      // How far outside the footprint in plan, and below it
+      float stackOut = max(
+        -rimInset(abs(stackP), stackShape.xy, stackShape.z),
+        0.0
+      );
       float stackGap = max(-vStackRel.y, 0.0);
-      float stackSoft = max(fwidth(stackIn), 1e-5);
-      float stackUnder = smoothstep(-stackGap, stackSoft, stackIn);
-      diffuseColor.rgb *= 1.0 - uStackStrength * stackUnder
-        * (1.0 - smoothstep(0.0, max(uStackReach, 1e-5), stackGap));
+      float stackDistance = length(vec2(stackOut, stackGap));
+      diffuseColor.rgb *= 1.0 - uStackStrength
+        * (1.0 - smoothstep(0.0, max(uStackReach, 1e-5), stackDistance));
     }
   #endif
 `;
