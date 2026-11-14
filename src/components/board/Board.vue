@@ -311,8 +311,6 @@ export default {
       zoom: clampZoom(this.$store.state.ui.board3DZoom),
       zooming: false,
       pinching: false,
-      // While the scene draws a rotation or flip of the board, whose
-      // in-board labels are hidden till it ends
       // On for the update that gives the board its new space, whose size
       // and place it takes at once, without a transition
       resizing: false,
