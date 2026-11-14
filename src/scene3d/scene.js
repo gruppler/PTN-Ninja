@@ -100,11 +100,13 @@ import {
   fadedPieceMaterial,
   nearSurfaceMaterial,
   pieceMaterial,
+  seeThroughShadowMaterial,
   setPieceBorders,
   setPieceColors,
   setStackContact,
   stackContact,
   STACK_CONTACT_FEATHER,
+  STACK_SOLID,
   STACK_CONTACT_REACH,
   STACK_CONTACT_STRENGTH,
   STACK_KINDS,
@@ -443,6 +445,9 @@ export function createScene(
   // see-through
   const nearMaterials = {};
   const nearMeshes = {};
+  // What each solid piece material's mesh draws into the lamps' shadow maps
+  // while it is see-through (seeThroughShadowMaterial)
+  const shadowMaterials = {};
   // How much of a faded piece shows (setFadedOpacity)
   let fadedOpacity = FADED_OPACITY;
   const meshes = {};
@@ -460,6 +465,7 @@ export function createScene(
       materials[color + kind] = material;
       fadedMaterials[color + kind] = fadedPieceMaterial(material);
       nearMaterials[color + kind] = nearSurfaceMaterial(material);
+      shadowMaterials[color + kind] = seeThroughShadowMaterial(material);
       nearMaterials[color + kind + FADED] = nearSurfaceMaterial(
         fadedMaterials[color + kind]
       );
@@ -938,7 +944,9 @@ export function createScene(
         const scale = upper && upper.scale !== undefined ? upper.scale : 1;
         mesh.instanceColor.setXYZ(
           i,
-          upper ? STACK_KINDS[upper.kind] : 0,
+          upper
+            ? STACK_KINDS[upper.kind] - STACK_SOLID * (1 - solidity(upper))
+            : 0,
           upper ? upper.yaw || 0 : 0,
           scale === 1 ? 0 : scale
         );
@@ -964,7 +972,21 @@ export function createScene(
         ? 1.5
         : 1;
       nearMeshes[key].renderOrder = mesh.renderOrder - 0.1;
+      // A see-through piece's shadow is as dark as it is solid
+      mesh.customDepthMaterial =
+        mesh.material.transparent && !key.endsWith(FADED)
+          ? shadowMaterials[key]
+          : undefined;
     });
+
+  // How solid a piece is, as its contact shades and shadow are dark: its
+  // fill's alpha, 1 for an opaque piece
+  const solidity = ({ color, kind }) => {
+    const material = materials[color + kind];
+    return material && material.transparent
+      ? material.userData.uniforms.uFaceAlpha.value
+      : 1;
+  };
 
   // Each near-surface mesh is drawn with its mesh while that is see-through,
   // with as many pieces
@@ -1011,18 +1033,21 @@ export function createScene(
       })
     );
     Object.keys(meshes).forEach(writeMesh);
-    const shades = contactShades(
-      drawn.filter((piece, i) => piece === placed[i])
-    );
+    const resting = drawn.filter((piece, i) => piece === placed[i]);
+    const shades = contactShades(resting);
+    const byId = new Map(resting.map((piece) => [piece.id, piece]));
+    shades.forEach((shade) => (shade.opacity = solidity(byId.get(shade.id))));
     if (ride) {
       // The shades of the pieces riding the board, as they lay before it
       // turned, carried with it: each turned with its piece
       const cos = Math.cos(ride.angle);
       const sin = Math.sin(ride.angle);
+      const from = new Map(ride.from.map((piece) => [piece.id, piece]));
       contactShades(ride.from).forEach((shade) => {
         const piece = shown.get(shade.id);
         shades.push({
           ...shade,
+          opacity: solidity(from.get(shade.id)),
           x: shade.x * cos - shade.z * sin,
           y: shade.y + ride.lift,
           z: shade.x * sin + shade.z * cos,
@@ -1458,6 +1483,8 @@ export function createScene(
         });
       });
       orderSeeThrough();
+      // Their shades and stack contacts as solid as they are now
+      piecesMoved = true;
       squareColors = theme.squares;
       groundColors = theme.grounds;
       rings = theme.rings || NO_RINGS;
@@ -1630,7 +1657,9 @@ export function createScene(
           );
           near.instanceMatrix = mesh.instanceMatrix;
           near.instanceColor = mesh.instanceColor;
-          near.receiveShadow = true;
+          // (Under VSM, what receives a shadow is drawn into the shadow
+          // maps too: the mesh itself does that)
+          near.receiveShadow = false;
           near.frustumCulled = false;
           near.visible = false;
           nearMeshes[name] = near;
@@ -1970,6 +1999,7 @@ export function createScene(
         ...Object.values(materials),
         ...Object.values(fadedMaterials),
         ...Object.values(nearMaterials),
+        ...Object.values(shadowMaterials),
         ...surfaces,
       ].forEach((material) => material.dispose());
       if (environment) {

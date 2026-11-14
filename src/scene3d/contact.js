@@ -4,7 +4,8 @@
 // CONTACT_SPREAD beyond its edge, over the last CONTACT_FEATHER of that. It multiplies the colour already drawn, so
 // it only darkens and never tints. Only a stack's bottom piece has one, on
 // the board or the table: a piece on another has the stack contact
-// (materials.js).
+// (materials.js). A see-through piece's shade is as dark as the piece is
+// solid: its `opacity`, its fill's alpha (1, the whole shade, by default).
 import {
   AddEquation,
   CustomBlending,
@@ -43,15 +44,17 @@ const ROUNDED_RECT = /* glsl */ `
 `;
 
 const vertexShader = /* glsl */ `
-  attribute vec3 footprint;
+  attribute vec4 footprint;
   uniform float spread;
   varying vec2 local;
   varying vec3 shape;
+  varying float solid;
   void main() {
     // The unit plane runs from -0.5 to 0.5; the instance's scale stretches it
     // over the footprint and the spread on every side
     local = position.xz * 2.0 * (footprint.xy + spread);
-    shape = footprint;
+    shape = footprint.xyz;
+    solid = footprint.w;
     gl_Position =
       projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   }
@@ -63,12 +66,14 @@ const fragmentShader = /* glsl */ `
   uniform float feather;
   varying vec2 local;
   varying vec3 shape;
+  varying float solid;
   ${ROUNDED_RECT}
   void main() {
     float d = roundedRect(local, shape.xy, shape.z);
     // At least a pixel wide, so that a hard edge is still smooth
     float ramp = max(feather, fwidth(d));
-    float shade = 1.0 - strength * (1.0 - smoothstep(spread - ramp, spread, d));
+    float shade =
+      1.0 - strength * solid * (1.0 - smoothstep(spread - ramp, spread, d));
     gl_FragColor = vec4(vec3(shade), 1.0);
   }
 `;
@@ -126,7 +131,7 @@ export function createContactShade(parent) {
     const geometry = flatPlane(1, 1);
     geometry.setAttribute(
       "footprint",
-      new InstancedBufferAttribute(new Float32Array(capacity * 3), 3)
+      new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
     );
     mesh = new InstancedMesh(geometry, material, capacity);
     mesh.userData.capacity = capacity;
@@ -158,7 +163,13 @@ export function createContactShade(parent) {
         quaternion.setFromAxisAngle(Y, shade.yaw || 0);
         scale.set(shade.width + 2 * spread, 1, shade.depth + 2 * spread);
         mesh.setMatrixAt(i, matrix.compose(position, quaternion, scale));
-        footprint.setXYZ(i, shade.width / 2, shade.depth / 2, shade.radius);
+        footprint.setXYZW(
+          i,
+          shade.width / 2,
+          shade.depth / 2,
+          shade.radius,
+          shade.opacity === undefined ? 1 : shade.opacity
+        );
       });
       footprint.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;

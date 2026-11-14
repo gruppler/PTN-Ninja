@@ -1,6 +1,6 @@
 // three.js: the scene's lit materials. Colors are `#rrggbb` (sRGB), which
 // Color.set converts to the renderer's linear space.
-import { Color, MeshPhysicalMaterial, Vector3 } from "three";
+import { Color, MeshDepthMaterial, MeshPhysicalMaterial, Vector3 } from "three";
 import { withoutRoomLight } from "./lights";
 import {
   CAP_DIAMETER,
@@ -122,7 +122,9 @@ const RIM_FRAGMENT = /* glsl */ `
 `;
 
 // The stack contact. The instance color holds what lies on the piece: its
-// kind (0 for nothing, else STACK_KINDS), its yaw in the room and its scale
+// kind (0 for nothing, else STACK_KINDS), less STACK_SOLID times how
+// see-through it is (1 less its fill's alpha: 0 for an opaque piece, whose
+// contact is whole), its yaw in the room and its scale
 // (0 for 1: a mini piece's, layout.MINI_SCALE, which scales its footprint
 // and the contact's reach alike). The color
 // is darkened by uStackStrength at that piece's footprint, where it rests,
@@ -138,10 +140,15 @@ const STACK_SHAPES = {
   wall: glslShape(FLAT_THICKNESS, FLAT_SIZE, FLAT_RADIUS),
   cap: glslShape(CAP_DIAMETER, CAP_DIAMETER, CAP_DIAMETER / 2),
 };
+export const STACK_SOLID = 0.45;
 const STACK_FRAGMENT = /* glsl */ `
   #ifdef USE_COLOR
     float stackKind = floor(vColor.r + 0.5);
     if (stackKind > 0.5) {
+      // As dark as the piece on it is solid
+      float stackSolid = 1.0 - (stackKind - vColor.r) / ${STACK_SOLID.toFixed(
+        2
+      )};
       float stackScale = vColor.b > 0.0 ? vColor.b : 1.0;
       vec3 stackShape = stackScale * (stackKind < 1.5
         ? ${STACK_SHAPES.flat}
@@ -165,7 +172,7 @@ const STACK_FRAGMENT = /* glsl */ `
         uStackFeather * stackScale,
         fwidth(stackDistance) + 1e-5
       );
-      diffuseColor.rgb *= 1.0 - uStackStrength * (1.0
+      diffuseColor.rgb *= 1.0 - uStackStrength * stackSolid * (1.0
         - smoothstep(stackReach - stackRamp, stackReach, stackDistance));
     }
   #endif
@@ -313,6 +320,53 @@ export function nearSurfaceMaterial(material) {
     shader.fragmentShader = NO_COLOR;
   };
   return near;
+}
+
+// What a see-through piece (of a see-through theme color) draws into the
+// lamps' shadow maps: its depth where a hash of the point on the piece is
+// below its fill's alpha, and nothing elsewhere, so that the shadow maps'
+// blur turns it into a shadow as dark as the piece is solid. The hash is of
+// the point in the piece's own frame, in cells SHADOW_CELL squares wide: it
+// moves with the piece and doesn't change with the view, so the shadow
+// neither crawls nor flickers.
+const SHADOW_CELL = 0.004;
+export function seeThroughShadowMaterial(material) {
+  const depth = new MeshDepthMaterial();
+  const alpha = material.userData.uniforms.uFaceAlpha;
+  depth.onBeforeCompile = (shader) => {
+    shader.uniforms.uFaceAlpha = alpha;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vHashPos;`
+      )
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        vHashPos = position;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vHashPos;
+        uniform float uFaceAlpha;`
+      )
+      .replace(
+        "#include <clipping_planes_fragment>",
+        `#include <clipping_planes_fragment>
+        uvec3 cell = uvec3(ivec3(floor(vHashPos / ${SHADOW_CELL.toFixed(
+          4
+        )})) + 4096);
+        uint h = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
+        h ^= h >> 13u;
+        h *= 1274126177u;
+        h ^= h >> 16u;
+        if (float(h & 65535u) / 65536.0 >= uFaceAlpha) discard;`
+      );
+  };
+  return depth;
 }
 
 // A piece's colors, and how opaque each is (`alpha`: { face, edge, rim }, 1

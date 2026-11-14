@@ -1413,6 +1413,127 @@ test("a faded piece takes no stack contact, and gives none", async ({
   }
 });
 
+test("a see-through piece darkens the board as much as it is solid", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // White's flat alone on c3, and white's flat on black's on b3; white's
+    // red, as solid as `alpha`. Around the lone flat, just past its edge, on
+    // the board (in its contact shade, and on the side its shadow falls):
+    // and on the groove of black's flat under white's, seen from the side.
+    const read = (alpha) =>
+      page.evaluate(async (alpha) => {
+        const s = await window.app.$scene3d();
+        const { FLAT_SIZE: size, FLAT_THICKNESS: t } = s.dimensions;
+        const { scene } = window.__scene;
+        const classic = window.app.$store.getters["ui/theme"]("classic");
+        const red =
+          "#ff0000" +
+          Math.round(alpha * 255)
+            .toString(16)
+            .padStart(2, "0");
+        scene.setTheme(
+          s.theme.sceneTheme({
+            ...classic,
+            colors: { ...classic.colors, player1flat: red, player1border: red },
+          })
+        );
+        const flat = (id, color, x, y) => ({
+          id,
+          color,
+          kind: "flat",
+          square: null,
+          x,
+          y,
+          z: 0.5,
+          yaw: 0,
+        });
+        scene.setPieces(
+          [
+            flat("1f1", 1, -0.5, 0),
+            flat("2f1", 2, -1.5, 0),
+            flat("1f2", 1, -1.5, t),
+          ],
+          { 1: { flat: 30, cap: 1 }, 2: { flat: 30, cap: 1 } }
+        );
+        const metrics = {
+          space: { width: 800, height: 500 },
+          origin: { x: 400, y: 250 },
+          width: 465,
+          height: 395.2,
+          cols: [0, 360, 105],
+          rows: [0, 35.2, 360, 0, 0],
+          em: 15.75,
+        };
+        const layout = s.layout.boardLayout(metrics, { size: 6 });
+        const view = (rotation, scale, centre) => {
+          const make = (x, y) =>
+            s.camera.cameraFor({
+              matrix: s.camera.cssMatrix({ rotation, scale, x, y }),
+              metrics,
+              layout,
+              perspective: 0,
+            });
+          const at = s.camera.project(make(0, 0), centre);
+          const camera = make(400 - at[0], 250 - at[1]);
+          scene.setCamera(camera);
+          return (p) => {
+            const [r, g, b] = scene.readPixel(...s.camera.project(camera, p));
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+        };
+        const out = {};
+        let pixel = view([0, 0.6], 5, [-0.5, 0, 0.5]);
+        const edge = size / 2 + 0.01;
+        [
+          [edge, 0],
+          [0, edge],
+          [-edge, 0],
+          [0, -edge],
+        ].forEach(
+          ([u, v], i) => (out["board " + i] = pixel([-0.5 + u, 0.001, 0.5 + v]))
+        );
+        out.bare = pixel([-0.5 + 0.45, 0.001, 0.5]);
+        const gap = 0.008;
+        const sin = 1 - gap / 0.05;
+        const inward = 0.05 * (1 - Math.sqrt(1 - sin * sin));
+        const groove = [-1.5, t - gap, 0.5 + size / 2 - inward];
+        pixel = view([0, 1.5], 8, groove);
+        out.groove = pixel(groove);
+        return out;
+      }, alpha);
+    const solid = await read(1);
+    const none = await read(0);
+    for (const alpha of [0.3, 0.6]) {
+      const part = await read(alpha);
+      for (const name of Object.keys(solid).filter((n) => n !== "bare")) {
+        const full = none[name] - solid[name];
+        // Each is darkened somewhere, by the shade or the shadow
+        expect(full, name).toBeGreaterThan(5);
+        expect(
+          none[name] - part[name],
+          `${name} at ${alpha}: ${part[name]}, solid ${solid[name]}, none ${none[name]}`
+        ).toBeGreaterThan(alpha * full - 0.15 * full - 2);
+        expect(none[name] - part[name], `${name} at ${alpha}`).toBeLessThan(
+          alpha * full + 0.15 * full + 2
+        );
+      }
+    }
+    // Wholly see-through, nothing darkens the board: as bare as far away
+    for (let i = 0; i < 4; i++) {
+      expect(
+        Math.abs(none["board " + i] - none.bare),
+        `board ${i}`
+      ).toBeLessThanOrEqual(3);
+    }
+  } finally {
+    await dropScene(page);
+  }
+});
+
 test("the stack contact spreads round a wall on a flat as round a flat", async ({
   page,
 }) => {
@@ -6300,12 +6421,15 @@ test.describe("with WebGL", () => {
       );
       const lifted = (rgb) => rgb.map((v, c) => toLevel(toLinear(v) + lift[c]));
 
-      // White's flat on d3: first with a fill and border that show nothing, for the
-      // board as the scene draws it under the flat (in the flat's shadow and
-      // contact shade), then see-through
+      // White's flat on d3: first with a black fill as see-through as the
+      // amber one, then amber. Each middle is its fill, lit as a flat's top
+      // is there, over the same board under the flat (in the flat's shadow
+      // and contact shade, as light as the flat is see-through): so the two
+      // differ by the fills' difference, as much as the fill is solid.
       await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,1,x2/x6/x6 1 3"]');
-      await themed(FILL.slice(0, 7) + "00", BORDER.slice(0, 7) + "00");
-      const [under] = await pixels3D([["d3"]]);
+      const alpha = parseInt(FILL.slice(7), 16) / 255;
+      await themed("#000000" + FILL.slice(7), BORDER);
+      const [overBlack] = await pixels3D([["d3"]]);
       await themed(FILL, BORDER);
       // The middle of the border band, in from the flat's left edge
       const { FLAT_SIZE } = await page.evaluate(
@@ -6319,20 +6443,15 @@ test.describe("with WebGL", () => {
       );
       const spots = [["d3"], ["d3", FLAT_SIZE / 2 - rimWidth / 2]];
       const [middle, border] = await pixels3D(spots);
-      // Its middle: the fill, lit as a flat's top is there, over that
       const fill = lifted(rgbOf(FILL.slice(0, 7)));
-      const wanted = rgbOf(
-        compositeColors(
-          hexOf(under),
-          hexOf(fill),
-          parseInt(FILL.slice(7), 16) / 255
-        )
+      const black = lifted([0, 0, 0]);
+      const wanted = overBlack.map((v, c) =>
+        Math.round(v + alpha * (fill[c] - black[c]))
       );
       expect(
         colorMatches(middle, wanted),
-        `middle ${middle}, wanted ${wanted} (the fill over ${under})`
+        `middle ${middle}, wanted ${wanted} (black's ${overBlack})`
       ).toBe(true);
-
       // Its border: as an opaque flat's border painted the border over the
       // fill over the square, where the scene's light falls alike
       const middleColor = compositeColors(square, FILL);
