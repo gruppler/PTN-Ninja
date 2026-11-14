@@ -89,6 +89,7 @@ import {
   withoutRoomLight,
 } from "./lights";
 import {
+  FADED_OPACITY,
   fadedPieceMaterial,
   pieceMaterial,
   setPieceBorders,
@@ -426,6 +427,8 @@ export function createScene(
   const cap = capGeometry();
   const materials = {};
   const fadedMaterials = {};
+  // How much of a faded piece shows (setFadedOpacity)
+  let fadedOpacity = FADED_OPACITY;
   const meshes = {};
   // The stack contact's uniforms, which every piece material shares
   const stack = stackContact();
@@ -1244,6 +1247,22 @@ export function createScene(
       invalidate();
     },
 
+    // How much of a faded piece shows, 0 to 1: a frame, no new shadows, as
+    // the faded pieces cast none
+    setFadedOpacity(opacity) {
+      if (disposed) {
+        return;
+      }
+      const value = Number(opacity);
+      fadedOpacity = Number.isFinite(value)
+        ? Math.min(Math.max(value, 0), 1)
+        : FADED_OPACITY;
+      Object.values(fadedMaterials).forEach(
+        (material) => (material.opacity = fadedOpacity)
+      );
+      invalidate();
+    },
+
     // The light and shade: `values` as TUNING_DEFAULTS has them, any left
     // out at its default. Draws one frame.
     setTuning(values = {}) {
@@ -1677,6 +1696,7 @@ export function createScene(
         labels: labels.count(),
         labelBuilds: labels.builds(),
         insets: insets ? insets.count : 0,
+        fadedOpacity,
       };
     },
 

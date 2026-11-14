@@ -109,6 +109,7 @@ async function resetView3D(page) {
       "perspective",
       "animateBoard",
       "board3DFadeBuried",
+      "board3DFadeBuriedOpacity",
       "board3DPieceBorders",
     ]) {
       const value = defaults[key];

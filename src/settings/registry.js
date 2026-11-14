@@ -351,6 +351,20 @@ export const SETTINGS = [
     disabledHint: "settings.requiresTiltedView",
     sync: "board3D",
   }),
+  ui("board3DFadeBuriedOpacity", {
+    label: "Buried Piece Opacity",
+    keywords: ["captives", "fade", "see-through", "transparent"],
+    control: "slider",
+    min: 0.05,
+    max: 0.95,
+    step: 0.05,
+    category: "board",
+    section: "scene3d",
+    dependsOn: "ui:board3DFadeBuried",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) === "2d",
+    disabledHint: "settings.requiresTiltedView",
+    sync: "board3D",
+  }),
 
   // Board / Sound
   ui("sound", {

@@ -73,7 +73,28 @@ test.describe("settings registry", () => {
           sync: byId("ui:board3DFadeBuried").sync,
           hint: byId("ui:board3DFadeBuried").disabledHint,
         },
-        // Each row stands on its own: none takes Board View's state
+        opacity: byId("ui:board3DFadeBuriedOpacity") && {
+          label: byId("ui:board3DFadeBuriedOpacity").label,
+          control: byId("ui:board3DFadeBuriedOpacity").control,
+          range: ["min", "max", "step"].map(
+            (key) => byId("ui:board3DFadeBuriedOpacity")[key]
+          ),
+          default: window.app.$store.state.ui.defaults.board3DFadeBuriedOpacity,
+          in2D: byId("ui:board3DFadeBuriedOpacity").disabledWhen(
+            view(false, false)
+          ),
+          in25D: byId("ui:board3DFadeBuriedOpacity").disabledWhen(
+            view(true, true)
+          ),
+          in3D: byId("ui:board3DFadeBuriedOpacity").disabledWhen(
+            view(true, false)
+          ),
+          sync: byId("ui:board3DFadeBuriedOpacity").sync,
+          hint: byId("ui:board3DFadeBuriedOpacity").disabledHint,
+          hotkey: byId("ui:board3DFadeBuriedOpacity").hotkey,
+        },
+        // No row takes Board View's state: only the opacity of the faded
+        // pieces is another's child, Fade Buried Pieces'
         children: SETTINGS.filter(
           (e) => e.section === "scene3d" && e.dependsOn
         ).map(({ id }) => id),
@@ -105,6 +126,7 @@ test.describe("settings registry", () => {
       "ui:perspective",
       "ui:board3DPieceBorders",
       "ui:board3DFadeBuried",
+      "ui:board3DFadeBuriedOpacity",
     ]);
     expect(result.inView).toEqual([
       "ui:animateBoard",
@@ -112,7 +134,7 @@ test.describe("settings registry", () => {
       "ui:verticalLayout",
       "ui:verticalLayoutAuto",
     ]);
-    expect(result.children).toEqual([]);
+    expect(result.children).toEqual(["ui:board3DFadeBuriedOpacity"]);
     // Orthographic and Perspective: disabled in 2D, enabled in 2.5D and 3D
     expect(result.camera).toEqual([
       [true, false, false],
@@ -142,6 +164,19 @@ test.describe("settings registry", () => {
       in3D: false,
       sync: "board3D",
       hint: "settings.requiresTiltedView",
+    });
+    // How much of a faded piece shows: the 2.5D board's 0.35 by default
+    expect(result.opacity).toEqual({
+      label: "Buried Piece Opacity",
+      control: "slider",
+      range: [0.05, 0.95, 0.05],
+      default: 0.35,
+      in2D: true,
+      in25D: false,
+      in3D: false,
+      sync: "board3D",
+      hint: "settings.requiresTiltedView",
+      hotkey: undefined,
     });
     // The pieces are always in front of the interface
     expect(result.interfaceOnTop).toBe(false);
@@ -398,6 +433,61 @@ test.describe("settings dialog", () => {
     await expect(visuals).toHaveAttribute("aria-checked", "false");
     await visuals.click();
     await expect.poll(overlays).toEqual([true, true, true]);
+  });
+
+  test("buried piece opacity sits under Fade Buried Pieces", async ({
+    page,
+  }) => {
+    await setUI(page, {
+      board3D: true,
+      board25D: true,
+      board3DFadeBuried: true,
+      board3DFadeBuriedOpacity: 0.35,
+    });
+    await openSettings(page, "/settings/board/scene3d");
+    const opacity = row(page, "ui:board3DFadeBuriedOpacity");
+    const slider = opacity.locator('[role="slider"]');
+    await expect(opacity).toContainText(/buried piece opacity/i);
+    await expect(slider).not.toHaveAttribute("aria-disabled", "true");
+    // Under its parent, indented
+    const [parentBox, box] = await Promise.all([
+      row(page, "ui:board3DFadeBuried").boundingBox(),
+      opacity.boundingBox(),
+    ]);
+    expect(box.y).toBeGreaterThan(parentBox.y);
+    const indent = (id) =>
+      row(page, id).evaluate((el) =>
+        parseFloat(getComputedStyle(el).paddingLeft)
+      );
+    expect(await indent("ui:board3DFadeBuriedOpacity")).toBeGreaterThan(
+      await indent("ui:board3DFadeBuried")
+    );
+    // The slider writes through the store: near its right end, near the most
+    const track = await slider.boundingBox();
+    await slider.click({
+      position: { x: track.width - 2, y: track.height / 2 },
+    });
+    await expect
+      .poll(() => getUI(page, "board3DFadeBuriedOpacity"))
+      .toBeGreaterThan(0.8);
+    const chosen = await getUI(page, "board3DFadeBuriedOpacity");
+
+    // Disabled with the fading off
+    await row(page, "ui:board3DFadeBuried").click();
+    await expect.poll(() => getUI(page, "board3DFadeBuried")).toBe(false);
+    await expect(slider).toHaveAttribute("aria-disabled", "true");
+    await row(page, "ui:board3DFadeBuried").click();
+    await expect(slider).not.toHaveAttribute("aria-disabled", "true");
+
+    // Disabled in 2D, saying why
+    await setUI(page, { board3D: false, board25D: false });
+    await expect(slider).toHaveAttribute("aria-disabled", "true");
+    await expect(opacity).toContainText(/requires the 2\.5D or 3D view/i);
+
+    // Kept across a reload
+    await openURL(page, "/");
+    expect(await getUI(page, "board3DFadeBuriedOpacity")).toBe(chosen);
+    await setUI(page, { board3DFadeBuriedOpacity: 0.35 });
   });
 
   test("vertical layout requires unplayed pieces", async ({ page }) => {

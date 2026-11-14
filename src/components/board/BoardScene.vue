@@ -261,6 +261,11 @@ export default {
       if (!this.scene || this.lost || !this.wanted) return;
       this.scene.setPieceBorders(on);
     },
+    // How much of a faded buried piece shows (a 3D setting)
+    giveFadedOpacity(opacity) {
+      if (!this.scene || this.lost || !this.wanted) return;
+      this.scene.setFadedOpacity(opacity);
+    },
     giveCounts(counts) {
       if (!this.scene || this.lost || !counts || !this.colors || !this.layout) {
         return;
@@ -296,6 +301,7 @@ export default {
       this.giveLayout(this.layout);
       this.giveTheme(this.colors);
       this.giveBorders(this.$store.state.ui.board3DPieceBorders);
+      this.giveFadedOpacity(this.$store.state.ui.board3DFadeBuriedOpacity);
       this.giveSquares(this.squares);
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
@@ -532,6 +538,7 @@ export default {
       if (!this.justGiven(previous)) this.giveMarks(marks);
     },
     "$store.state.ui.board3DPieceBorders": "giveBorders",
+    "$store.state.ui.board3DFadeBuriedOpacity": "giveFadedOpacity",
     // Before squares and pieces: Vue runs the watchers of one flush in the
     // order they were made
     "$store.state.ui.boardTransform"(next, previous) {

@@ -237,8 +237,10 @@ export function pieceMaterial({
   return material;
 }
 
-// How much of a faded piece shows: the 2.5D board's opacity for the pieces
-// buried past the carry limit (Piece.vue)
+// How much of a faded piece shows by default: the default of Buried Piece
+// Opacity (ui.board3DFadeBuriedOpacity), which the 2.5D board's pieces
+// buried past the carry limit take too (Piece.vue). The scene's
+// setFadedOpacity sets it.
 export const FADED_OPACITY = 0.35;
 
 // The faded twin of a piece's material: see-through, as the 2.5D board's

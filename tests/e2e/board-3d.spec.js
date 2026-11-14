@@ -659,6 +659,109 @@ test("buried pieces fade, in front as on the canvas", async ({ page }) => {
   }
 });
 
+test("a faded piece shows as much as Buried Piece Opacity says", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // A stack of 8 on c1, two past the carry limit, its bottom two black
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,22121212,x3 1 10"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // Close up on the side of c1's bottom piece, as "buried pieces fade, in
+    // front as on the canvas" looks at it, faded or solid
+    await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { FLAT_SIZE, FLAT_THICKNESS } = s.dimensions;
+      const { scene } = window.__scene;
+      const { state } = window.app.$store;
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 1.5], scale: 3, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const side = [-0.5, FLAT_THICKNESS / 2, 2.5 + FLAT_SIZE / 2];
+      const at = s.camera.project(make(0, 0), side);
+      scene.setCamera(make(400 - at[0], 250 - at[1]));
+      window.__fade = (fade) =>
+        s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: true,
+          fade,
+        });
+    });
+    // The pieces faded or not
+    const place = (fade) =>
+      page.evaluate((fade) => {
+        window.__scene.scene.setPieces(
+          window.__fade(fade),
+          window.app.$store.state.game.config.pieceCounts
+        );
+      }, fade);
+    // The mean luminance of an 8 px square there, at an opacity, or as it is
+    const read = (opacity = null) =>
+      page.evaluate((opacity) => {
+        const { scene } = window.__scene;
+        if (opacity !== null) scene.setFadedOpacity(opacity);
+        const patch = scene.readPixels(396, 246, 8, 8);
+        return (
+          patch.reduce(
+            (sum, [r, g, b]) => sum + 0.2126 * r + 0.7152 * g + 0.0722 * b,
+            0
+          ) / patch.length
+        );
+      }, opacity);
+    const stats = () => page.evaluate(() => window.__scene.scene.stats());
+    await place(false);
+    const solid = await read();
+    // Faded at the default, then at others: as setting the opacity changes
+    // no piece and no light, it draws no shadows and makes nothing again
+    await place(true);
+    const first = await read();
+    expect((await stats()).fadedOpacity).toBe(0.35);
+    const before = await stats();
+    const levels = [];
+    for (const opacity of [0.15, 0.35, 0.6, 0.95]) {
+      levels.push(await read(opacity));
+      expect((await stats()).fadedOpacity).toBe(opacity);
+    }
+    const after = await stats();
+    expect(after.shadowFrames).toBe(before.shadowFrames);
+    expect(after.layouts).toBe(before.layouts);
+    expect(after.faded).toBe(2);
+    // The default's level, at the default
+    expect(Math.abs(levels[1] - first)).toBeLessThan(3);
+    // The more opaque, the nearer the piece's own colour: each step a part
+    // of the way there, in order
+    for (let i = 1; i < levels.length; i++) {
+      expect(Math.abs(levels[i] - solid)).toBeLessThan(
+        Math.abs(levels[i - 1] - solid)
+      );
+    }
+    expect(Math.abs(levels[3] - solid)).toBeLessThan(
+      Math.abs(levels[0] - solid) * 0.15
+    );
+  } finally {
+    await page.evaluate(() => {
+      if (window.__scene) window.__scene.scene.setFadedOpacity(0.35);
+    });
+    await dropScene(page);
+  }
+});
+
 test("pieces darken the board where they touch it", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
@@ -2954,6 +3057,37 @@ test.describe("with WebGL", () => {
       expect(after.shadowFrames).toBe(before.shadowFrames);
     } finally {
       await setUI(page, "board3DPieceBorders", true);
+    }
+  });
+
+  test("Buried Piece Opacity draws one frame and no shadows", async ({
+    page,
+  }) => {
+    await loadPTN(
+      page,
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,22121212,x3 1 10"]'
+    );
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await find(page, "BoardScene");
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    await sceneAtRest(page);
+    const before = await stats();
+    expect(before.fadedOpacity).toBe(0.35);
+    expect(before.faded).toBe(2);
+    try {
+      await setUI(page, "board3DFadeBuriedOpacity", 0.6);
+      await expect
+        .poll(async () => (await stats()).fadedOpacity, { timeout: 30000 })
+        .toBe(0.6);
+      await sceneAtRest(page);
+      const after = await stats();
+      expect(after.frames).toBe(before.frames + 1);
+      expect(after.shadowFrames).toBe(before.shadowFrames);
+      expect(after.layouts).toBe(before.layouts);
+      expect(after.faded).toBe(2);
+    } finally {
+      await setUI(page, "board3DFadeBuriedOpacity", 0.35);
     }
   });
 

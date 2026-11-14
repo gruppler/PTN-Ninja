@@ -17,6 +17,8 @@ const defaultState = {
   axisLabelsSmall: true,
   board3D: false,
   board3DFadeBuried: true,
+  // How much of a faded buried piece shows, in 2.5D and 3D
+  board3DFadeBuriedOpacity: 0.35,
   board3DPieceBorders: true,
   // How the 3D view turns: "tilt", as 2.5D near straight above and a
   // turntable lower down, or "turntable", with its own view

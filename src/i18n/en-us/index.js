@@ -37,6 +37,7 @@ export default {
   "Board View": "Board View",
   Bottom: "Bottom",
   Branches: "Branches",
+  "Buried Piece Opacity": "Buried Piece Opacity",
   "2.5D": "2.5D",
   "2D": "2D",
   "2D Board": "2D Board",

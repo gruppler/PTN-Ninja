@@ -618,7 +618,7 @@ export default {
     }
 
     .board-space.board-3D &.immovable.fade-buried {
-      opacity: 0.35;
+      opacity: var(--fade-buried-opacity, 0.35);
     }
 
     &.selectable {

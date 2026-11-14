@@ -167,6 +167,11 @@ test.describe("board view", () => {
       // 2.5D, on by default: faded
       await choose(page, "2.5d");
       await expect.poll(buried, { timeout: 30000 }).toEqual([0.35, 0.35]);
+      // As faded as Buried Piece Opacity says
+      await setUI(page, "board3DFadeBuriedOpacity", 0.6);
+      await expect.poll(buried, { timeout: 30000 }).toEqual([0.6, 0.6]);
+      await setUI(page, "board3DFadeBuriedOpacity", 0.15);
+      await expect.poll(buried, { timeout: 30000 }).toEqual([0.15, 0.15]);
       // Turned off: solid
       await setUI(page, "board3DFadeBuried", false);
       await expect.poll(buried, { timeout: 30000 }).toEqual([1, 1]);
@@ -177,6 +182,7 @@ test.describe("board view", () => {
       await expect.poll(buried, { timeout: 30000 }).toEqual([1, 1]);
     } finally {
       await setUI(page, "board3DFadeBuried", true);
+      await setUI(page, "board3DFadeBuriedOpacity", 0.35);
     }
   });
 });

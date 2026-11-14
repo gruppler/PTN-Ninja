@@ -13,6 +13,7 @@
       '--square-size': `calc(${squareSize || 100}px / ${config.size})`,
       '--board-size-grid': config.size + 'fr',
       '--frame-lip': frameLip,
+      '--fade-buried-opacity': fadeBuriedOpacity,
       'perspective-origin': sceneOrigin,
       cursor: sceneCursor,
     }"
@@ -744,6 +745,12 @@ export default {
     },
     // How far the frame's top stands above the board, for the header that
     // sits on it
+    // How much of a faded buried piece shows (Piece.vue), in 2.5D
+    fadeBuriedOpacity() {
+      return this.board3D
+        ? this.$store.state.ui.board3DFadeBuriedOpacity
+        : null;
+    },
     frameLip() {
       if (!this.sceneShowing) {
         return null;
