@@ -1075,6 +1075,54 @@ test.describe("board menu", () => {
   const header = (root, text) =>
     root.locator(".q-menu .settings-section-header", { hasText: text });
 
+  test("a clicked button leaves the hotkeys working, a focused one doesn't", async ({
+    page,
+  }) => {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/ADD_GAME", {
+        ptn: '[Size "5"]\n\n1. a1 e5 2. b1 d5 3. c1',
+        name: "Hotkeys",
+      })
+    );
+    const ply = () =>
+      page.evaluate(() => {
+        const { position } = window.app.$store.state.game;
+        return `${position.plyID}:${position.plyIsDone}`;
+      });
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/GO_TO_PLY", {
+        plyID: 0,
+        isDone: false,
+      })
+    );
+    await setUI(page, {
+      boardMenuSections: { ...DEFAULT_SECTIONS, scene3d: true },
+    });
+    await openMenu(page);
+    const view = page.locator('.q-menu [data-setting="ui:board3D"]');
+    try {
+      // Clicked: the arrow steps through the game
+      await buttonsOf(view)
+        .filter({ hasText: /^2\.5D$/ })
+        .click();
+      await expect.poll(() => getUI(page, "board25D")).toBe(true);
+      const before = await ply();
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(ply).not.toBe(before);
+      // Focused from the keyboard: the arrow moves along the row instead
+      const after = await ply();
+      await buttonsOf(view).filter({ hasText: /^2D$/ }).focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(
+        buttonsOf(view).filter({ hasText: /^2\.5D$/ })
+      ).toBeFocused();
+      expect(await ply()).toBe(after);
+    } finally {
+      await page.locator(".board-toggles .board-prefs-btn").click();
+      await setUI(page, { board3D: false, board25D: false });
+    }
+  });
+
   test("board menu has theme then six sections", async ({ page }) => {
     await openMenu(page);
     const menu = page.locator(".q-menu");
