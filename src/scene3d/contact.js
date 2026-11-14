@@ -2,9 +2,9 @@
 // where it touches it. One instanced decal for every resting piece: a rounded
 // rectangle the size of the piece's footprint that fades to nothing
 // CONTACT_SPREAD beyond its edge. It multiplies the colour already drawn, so
-// it only darkens and never tints. A shade under a piece of the same
-// footprint is hidden by that piece, and a shade on a piece stops at that
-// piece's edge rather than spreading into the air beside it.
+// it only darkens and never tints. Only a stack's bottom piece has one, on
+// the board or the table: a piece on another has the stack contact
+// (materials.js).
 import {
   AddEquation,
   CustomBlending,
@@ -29,9 +29,6 @@ export const CONTACT_STRENGTH = 0.07;
 // Squares from the edge to nothing
 export const CONTACT_SPREAD = 0.08;
 
-// What nothing below a piece limits a shade to: far more than any spread
-const UNSUPPORTED = 1000;
-
 // The distance from a rounded rectangle centered on the origin, with these
 // half sizes and corner radius, negative inside it
 const ROUNDED_RECT = /* glsl */ `
@@ -43,25 +40,16 @@ const ROUNDED_RECT = /* glsl */ `
 
 const vertexShader = /* glsl */ `
   attribute vec3 footprint;
-  attribute vec4 support;
   uniform float spread;
   varying vec2 local;
-  varying vec2 offset;
   varying vec3 shape;
-  varying vec3 below;
   void main() {
     // The unit plane runs from -0.5 to 0.5; the instance's scale stretches it
     // over the footprint and the spread on every side
     local = position.xz * 2.0 * (footprint.xy + spread);
-    // The same point in the frame of the piece below, turned by its yaw
-    vec4 world = instanceMatrix * vec4(position, 1.0);
-    vec2 o = world.xz - instanceMatrix[3].xz;
-    float c = cos(support.w);
-    float s = sin(support.w);
-    offset = vec2(o.x * c - o.y * s, o.x * s + o.y * c);
     shape = footprint;
-    below = support.xyz;
-    gl_Position = projectionMatrix * modelViewMatrix * world;
+    gl_Position =
+      projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   }
 `;
 
@@ -69,17 +57,11 @@ const fragmentShader = /* glsl */ `
   uniform float strength;
   uniform float spread;
   varying vec2 local;
-  varying vec2 offset;
   varying vec3 shape;
-  varying vec3 below;
   ${ROUNDED_RECT}
   void main() {
     float d = roundedRect(local, shape.xy, shape.z);
     float shade = 1.0 - strength * (1.0 - smoothstep(0.0, spread, d));
-    // Nothing past the edge of the piece below
-    if (roundedRect(offset, below.xy, below.z) > 0.0) {
-      shade = 1.0;
-    }
     gl_FragColor = vec4(vec3(shade), 1.0);
   }
 `;
@@ -134,14 +116,9 @@ export function createContactShade(parent) {
     const capacity = Math.pow(2, Math.ceil(Math.log2(count)));
     remove();
     const geometry = flatPlane(1, 1);
-    [
-      ["footprint", 3],
-      ["support", 4],
-    ].forEach(([name, size]) =>
-      geometry.setAttribute(
-        name,
-        new InstancedBufferAttribute(new Float32Array(capacity * size), size)
-      )
+    geometry.setAttribute(
+      "footprint",
+      new InstancedBufferAttribute(new Float32Array(capacity * 3), 3)
     );
     mesh = new InstancedMesh(geometry, material, capacity);
     mesh.userData.capacity = capacity;
@@ -154,7 +131,7 @@ export function createContactShade(parent) {
   };
 
   return {
-    // `shades` from layout.contactShades; a support may have a `yaw`
+    // `shades` from layout.contactShades
     set(shades) {
       last = shades;
       if (!shades.length) {
@@ -166,28 +143,14 @@ export function createContactShade(parent) {
       }
       reserve(shades.length);
       const footprint = mesh.geometry.getAttribute("footprint");
-      const support = mesh.geometry.getAttribute("support");
       shades.forEach((shade, i) => {
         position.set(shade.x, shade.y, shade.z);
         quaternion.setFromAxisAngle(Y, shade.yaw || 0);
         scale.set(shade.width + 2 * spread, 1, shade.depth + 2 * spread);
         mesh.setMatrixAt(i, matrix.compose(position, quaternion, scale));
         footprint.setXYZ(i, shade.width / 2, shade.depth / 2, shade.radius);
-        const below = shade.support;
-        if (below) {
-          support.setXYZW(
-            i,
-            below.width / 2,
-            below.depth / 2,
-            below.radius,
-            below.yaw || 0
-          );
-        } else {
-          support.setXYZW(i, UNSUPPORTED, UNSUPPORTED, 0, 0);
-        }
       });
       footprint.needsUpdate = true;
-      support.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.count = shades.length;
       mesh.visible = true;

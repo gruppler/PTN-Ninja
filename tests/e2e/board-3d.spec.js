@@ -554,8 +554,8 @@ test("buried pieces fade, in front as on the canvas", async ({ page }) => {
     expect(faded.faded).toEqual([0, 0.1875]);
     expect(faded.drawn).toBe(2);
     expect(solid.drawn).toBe(0);
-    // Neither has a shade, nor the piece on them
-    expect(solid.contacts - faded.contacts).toBe(3);
+    // The bottom one has no shade (and only a stack's bottom piece has one)
+    expect(solid.contacts - faded.contacts).toBe(1);
     // Through the side of the faded piece: between the piece and what is
     // behind it
     const mean = (patch) =>
@@ -608,6 +608,8 @@ test("pieces darken the board where they touch it", async ({ page }) => {
     const { pieces: drawn, contacts } = scene.snapshot();
     return {
       given: all.length,
+      // Only the pieces on the board or the table have a shade
+      bottom: all.filter((p) => p.y === 0).length,
       contacts: scene.stats().contacts,
       snapshot: {
         contacts,
@@ -631,9 +633,10 @@ test("pieces darken the board where they touch it", async ({ page }) => {
   // The lamps' shadow alone darkens it by about 13
   expect(nearWithout - nearWith).toBeGreaterThanOrEqual(15);
   expect(Math.abs(farWithout - farWith)).toBeLessThanOrEqual(4);
-  expect(given.contacts).toBe(given.given);
+  expect(given.bottom).toBeLessThan(given.given);
+  expect(given.contacts).toBe(given.bottom);
   // snapshot() has every piece given, sorted by id, at its full size
-  expect(given.snapshot.contacts).toBe(given.given);
+  expect(given.snapshot.contacts).toBe(given.bottom);
   expect(given.snapshot.ids).toEqual(given.snapshot.expected);
   expect(given.snapshot.scales).toEqual([1]);
   await dropScene(page);
@@ -2186,7 +2189,8 @@ test.describe("with WebGL", () => {
       const on = await faded();
       expect(on.ids).toEqual(await immovable());
       expect(on.ids).toHaveLength(2);
-      expect(solid.contacts - on.contacts).toBe(3);
+      // The bottom piece's shade is gone (only a stack's bottom has one)
+      expect(solid.contacts - on.contacts).toBe(1);
       // d1 crosses the limit: its bottom piece fades too
       await page.evaluate(() =>
         window.app.$store.dispatch("game/APPEND_PLY", "d2-")

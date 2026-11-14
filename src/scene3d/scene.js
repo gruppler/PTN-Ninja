@@ -849,8 +849,7 @@ export function createScene(
     );
     if (ride) {
       // The shades of the pieces riding the board, as they lay before it
-      // turned, carried with it: each turned with its piece, on a piece
-      // below that turns with the board
+      // turned, carried with it: each turned with its piece
       const cos = Math.cos(ride.angle);
       const sin = Math.sin(ride.angle);
       contactShades(ride.from).forEach((shade) => {
@@ -861,7 +860,6 @@ export function createScene(
           y: shade.y + ride.lift,
           z: shade.x * sin + shade.z * cos,
           yaw: piece ? piece.yaw || 0 : shade.yaw - ride.angle,
-          support: shade.support && { ...shade.support, yaw: -ride.angle },
         });
       });
     }

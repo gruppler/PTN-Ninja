@@ -382,43 +382,22 @@ const FOOTPRINTS = {
 };
 
 // A contact shade for each placement (pieceTransforms' output) that rests on
-// something, lying on what the piece stands on: { id, x, y, z, yaw, width,
-// depth, radius, support }. `support` is the footprint of the piece it stands
-// on ({ width, depth, radius }, centered under it and unturned), past which
-// the shade must not spread, or null for a piece on the board. A piece above
-// the board with nothing under it has no shade. A faded piece has none, and
-// holds none up: seen through it, a shade would be a dark slab in the stack.
+// the board or the table, the bottom piece of each stack, lying on it: { id,
+// x, y, z, yaw, width, depth, radius }. A piece resting on another has the
+// stack contact (materials.js) instead, and a piece above the board with
+// nothing under it has none. A faded piece has none, and the piece on it
+// none either: seen through it, a shade would be a dark slab in the stack.
 export function contactShades(all) {
-  const placements = all.filter((p) => !p.faded);
-  const columns = {};
-  const where = ({ x, z }) => `${x.toFixed(4)},${z.toFixed(4)}`;
-  placements.forEach((p) =>
-    (columns[where(p)] = columns[where(p)] || []).push(p)
-  );
-  const shades = [];
-  placements.forEach(({ id, kind, x, y, z, yaw }) => {
-    let below = null;
-    if (y > 0) {
-      columns[where({ x, z })].forEach((p) => {
-        if (p.y < y && (!below || p.y > below.y)) {
-          below = p;
-        }
-      });
-      if (!below) {
-        return;
-      }
-    }
-    shades.push({
+  return all
+    .filter((p) => !p.faded && p.y <= 0)
+    .map(({ id, kind, x, z, yaw }) => ({
       id,
       x,
-      y: (below ? y : INSET_LIFT) + CONTACT_LIFT,
+      y: INSET_LIFT + CONTACT_LIFT,
       z,
       yaw: yaw || 0,
       ...FOOTPRINTS[kind],
-      support: below ? { ...FOOTPRINTS[below.kind] } : null,
-    });
-  });
-  return shades;
+    }));
 }
 
 // How far a turning board clears what it passes over, in squares

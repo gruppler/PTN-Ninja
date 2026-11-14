@@ -491,14 +491,15 @@ test("each piece's contact shade is its footprint", async ({ page }) => {
       floating: layout.contactShades([
         { ...stacked, id: "floating", x: 10, z: 10 },
       ]),
-      placementIds: placements.map((p) => p.id),
+      bottomIds: placements.filter((p) => p.y === 0).map((p) => p.id),
       shadeIds: shades.map((s) => s.id),
       b1: on("b1"),
       c3: on("c3"),
       d4: on("d4"),
     };
   });
-  expect(result.shadeIds).toEqual(result.placementIds);
+  // Only the pieces resting on the board or the table
+  expect(result.shadeIds).toEqual(result.bottomIds);
   expectClose(
     result.b1.shade,
     // Above the board style's shapes, which lie 0.001 above the squares
@@ -512,16 +513,9 @@ test("each piece's contact shade is its footprint", async ({ page }) => {
     6,
     "c3"
   );
-  // A shade stops at the edge of the piece below; on the board nothing stops it
-  expect(result.b1.shade.support).toBe(null);
-  expectClose(
-    result.stacked.support,
-    { width: 0.5, depth: 0.5, radius: 0.05 },
-    6,
-    "stacked"
-  );
-  // A shade on a piece lies just above it
-  expect(result.stacked.y).toBeCloseTo(result.stackedY + 0.0005, 6);
+  // A piece on another has the stack contact instead
+  expect(result.stackedY).toBeGreaterThan(0);
+  expect(result.stacked).toBe(undefined);
   expect(result.floating).toEqual([]);
   expect(result.d4.placement.kind).toBe("wall");
   expectClose(
@@ -535,6 +529,29 @@ test("each piece's contact shade is its footprint", async ({ page }) => {
     6,
     "d4"
   );
+});
+
+test("only the bottom piece of a stack has a board contact shade", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,121,x3/x6/x6 1 10"]');
+  const shades = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const placements = layout.pieceTransforms({
+      pieces: state.game.board.pieces,
+      config: state.game.config,
+      transform: [0, 0],
+      showUnplayed: false,
+    });
+    return {
+      pieces: placements.length,
+      shades: layout.contactShades(placements).map((s) => s.y),
+    };
+  });
+  expect(shades.pieces).toBe(3);
+  // One, on the board
+  expect(shades.shades).toEqual([0.0015]);
 });
 
 test("the pieces buried past the carry limit fade, and take and give no shade", async ({
@@ -584,7 +601,6 @@ test("the pieces buried past the carry limit fade, and take and give no shade", 
       // Off, the placements are as they were
       same: JSON.stringify(off) === JSON.stringify(place(undefined)),
       shades: { a5: shaded("a5"), b5: shaded("b5"), c5: shaded("c5") },
-      // and every other shade is as without fading: 3 fewer on a5, 5 on b5
       others: layout.contactShades(off).length - shades.length,
     };
   });
@@ -597,14 +613,14 @@ test("the pieces buried past the carry limit fade, and take and give no shade", 
   expect(result.c5).toEqual([false, false, false, false, false]);
   expect(result.fadedOff).toBe(0);
   expect(result.same).toBe(true);
-  // No shade under a faded piece, nor on one: only from the third piece
-  // over the last faded one up
+  // Only a stack's bottom piece has a shade, and not when it is faded
   expect(result.shades).toEqual({
-    a5: [false, false, false, true, true, true, true],
-    b5: [false, false, false, false, false, true, true, true, true],
-    c5: [true, true, true, true, true],
+    a5: [false, false, false, false, false, false, false],
+    b5: [false, false, false, false, false, false, false, false, false],
+    c5: [true, false, false, false, false],
   });
-  expect(result.others).toBe(8);
+  // and every other shade is as without fading: a5's and b5's bottom pieces
+  expect(result.others).toBe(2);
 });
 
 test("coordinates follow the board transform", async ({ page }) => {
