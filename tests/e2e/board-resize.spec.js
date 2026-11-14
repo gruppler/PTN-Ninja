@@ -246,18 +246,23 @@ test("the board rests where it did after a resize", async ({ page }) => {
           Math.abs(squareSize[0] - squareSize[1]),
           `${key} square size ${squareSize}`
         ).toBeLessThanOrEqual(1);
+        // Which board shows is the same on every renderer
+        if (!record) {
+          expect(found[key].scene, key).toBe(expected[key].scene);
+        }
         // Where 3D gives way to 2.5D (the vertical layout: the 560 x 800
         // window, 8 cases, 3d and 3d-ortho at each of the 4 sizes), where the
-        // board rests is not compared, on any renderer. The 2.5D fit that
-        // runs there is not a fixed point (it corrects from the scale it
-        // starts at), so where it rests depends on when it runs: by up to
-        // 1.5 px on the GPU, and further under software rendering. The
-        // square size above is still checked.
+        // board rests is compared only coarsely, on any renderer: within
+        // 3 px (the view's scale within 0.02). The 2.5D fit that runs there
+        // is not a fixed point (it corrects from the scale it starts at), so
+        // where it rests depends on when it runs: by up to 1.5 px on the GPU.
         const unstable = win.width === 560 && v.view === "3d";
-        if (!record && !unstable) {
-          expect(found[key].scene, key).toBe(expected[key].scene);
-          // Every part within a pixel (the view's scale within 0.01) of
-          // where the old board rested, or of its other outcome
+        const near = unstable ? 3 : 1;
+        const nearScale = unstable ? 0.02 : 0.01;
+        if (!record) {
+          // Every part within `near` px (the view's scale within
+          // `nearScale`) of where the old board rested, or of its other
+          // outcome
           const off = (outcome) => {
             for (const part of PARTS) {
               const a = found[key][part];
@@ -274,7 +279,8 @@ test("the board rests where it did after a resize", async ({ page }) => {
               }
               const bad = a.findIndex(
                 (v, j) =>
-                  Math.abs(v - b[j]) > (part === "view" && j === 0 ? 0.01 : 1)
+                  Math.abs(v - b[j]) >
+                  (part === "view" && j === 0 ? nearScale : near)
               );
               if (bad >= 0) return `${part}[${bad}]: ${a} against ${b}`;
             }
