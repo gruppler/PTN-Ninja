@@ -743,14 +743,14 @@ export default {
         orthographic: this.orthographic,
       });
     },
-    // How far the frame's top stands above the board, for the header that
-    // sits on it
     // How much of a faded buried piece shows (Piece.vue), in 2.5D
     fadeBuriedOpacity() {
       return this.board3D
         ? this.$store.state.ui.board3DFadeBuriedOpacity
         : null;
     },
+    // How far the frame's top stands above the board, for the header that
+    // sits on it
     frameLip() {
       if (!this.sceneShowing) {
         return null;

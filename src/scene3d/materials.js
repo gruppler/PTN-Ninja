@@ -285,7 +285,9 @@ export function fadedPieceMaterial(material) {
 
 // A piece's colors, and how opaque each is (`alpha`: { face, edge, rim }, 1
 // where left out). A material with any of them below 1 is see-through: drawn
-// after the opaque things, writing no depth, as a faded piece is.
+// after the opaque things, blending over what is behind it. It still writes
+// depth, unlike a faded piece's, so that what lies behind a see-through
+// piece and is drawn after it is hidden rather than painted over it.
 export function setPieceColors(
   material,
   { color, rim, rimWidth, edge = color, alpha = {} }
@@ -304,7 +306,6 @@ export function setPieceColors(
   const seeThrough = Math.min(face, edgeAlpha, rimAlpha) < 1;
   if (material.transparent !== seeThrough) {
     material.transparent = seeThrough;
-    material.depthWrite = !seeThrough;
     material.needsUpdate = true;
   }
 }

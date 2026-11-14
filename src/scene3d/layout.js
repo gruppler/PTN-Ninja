@@ -526,7 +526,7 @@ export function pickTargets({ placements, squares: list, layout }) {
           x: p.mini ? p.x : square.x,
           z: p.mini ? p.z : square.z,
           top,
-          half: (FLAT_SIZE * (p.scale || 1)) / 2,
+          half: ((p.mini ? MINI_SCALE : 1) * FLAT_SIZE) / 2,
         };
       } else if (top > column.top) {
         column.top = top;

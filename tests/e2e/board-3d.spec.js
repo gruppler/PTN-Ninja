@@ -904,6 +904,168 @@ test("a see-through stack shows the opaque piece behind it, all the way round", 
   }
 });
 
+test("see-through pieces of every kind keep their order all the way round", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // Bubbletron: white's flats, walls and capstones are see-through
+    await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      scene.setTheme(
+        s.theme.sceneTheme(window.app.$store.getters["ui/theme"]("bubbletron"))
+      );
+      // The faded pieces near solid, so that what is behind them is told
+      // from them
+      scene.setFadedOpacity(0.95);
+    });
+    const piece = (id, color, kind, x, z, level, faded = false) => ({
+      id,
+      color,
+      kind,
+      square: null,
+      x,
+      y: level * 0.1875,
+      z,
+      yaw: 0,
+      ...(faded ? { faded: true } : {}),
+    });
+    // Two groups of pieces on c3 and c2, each with the point of it whose
+    // pixel is looked for: a white capstone and a stack of four white flats;
+    // and a stack of six whose bottom two (black's) are faded, and three
+    // white flats
+    const cases = {
+      "a capstone and a stack": [
+        {
+          pieces: [piece("1c1", 1, "cap", -0.5, 0.5, 0)],
+          point: [-0.5, 0.25, 0.5],
+        },
+        {
+          pieces: [0, 1, 2, 3].map((level) =>
+            piece("1f" + (level + 1), 1, "flat", -0.5, 1.5, level)
+          ),
+          point: [-0.5, 0.375, 1.5],
+        },
+      ],
+      "a faded piece and flats": [
+        {
+          pieces: [0, 1, 2].map((level) =>
+            piece("1f" + (level + 1), 1, "flat", -0.5, 0.5, level)
+          ),
+          point: [-0.5, 0.28, 0.5],
+        },
+        {
+          pieces: [0, 1, 2, 3, 4, 5].map((level) =>
+            level < 2
+              ? piece("2f" + (level + 1), 2, "flat", -0.5, 1.5, level, true)
+              : piece("1f" + (level + 2), 1, "flat", -0.5, 1.5, level)
+          ),
+          point: [-0.5, 0.19, 1.5],
+        },
+      ],
+    };
+    const results = await page.evaluate(async (cases) => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const counts = { 1: { flat: 30, cap: 1 }, 2: { flat: 30, cap: 1 } };
+      const out = {};
+      for (const [name, groups] of Object.entries(cases)) {
+        out[name] = [];
+        for (let step = 0; step < 8; step++) {
+          const camera = s.camera.cameraFor({
+            matrix: s.camera.cssMatrix({
+              rotation: [0, 0],
+              turntable: [step * 45, 70],
+            }),
+            metrics,
+            layout,
+            perspective: 1200,
+          });
+          scene.setCamera(camera);
+          // The nearer group, and the pixels between its point and the
+          // other's, as drawn with both, each alone and neither
+          const distance = (p) =>
+            Math.hypot(...p.map((v, i) => v - camera.position[i]));
+          const [near, far] = [...groups].sort(
+            (a, b) => distance(a.point) - distance(b.point)
+          );
+          const a = s.camera.project(camera, near.point);
+          const b = s.camera.project(camera, far.point);
+          const x0 = Math.floor(Math.min(a[0], b[0]));
+          const y0 = Math.floor(Math.min(a[1], b[1]));
+          const w = Math.ceil(Math.abs(a[0] - b[0])) + 1;
+          const h = Math.ceil(Math.abs(a[1] - b[1])) + 1;
+          const read = (pieces) => {
+            scene.setPieces(pieces, counts);
+            return scene.readPixels(x0, y0, w, h);
+          };
+          const both = read([...near.pieces, ...far.pieces]);
+          const nearOnly = read(near.pieces);
+          const farOnly = read(far.pieces);
+          const none = read([]);
+          // Along the line from one point to the other, the pixels both
+          // groups cover, each [both, near alone, far alone]
+          const shared = [];
+          for (let k = 0; k <= 20; k++) {
+            const x = Math.round(a[0] + ((b[0] - a[0]) * k) / 20) - x0;
+            const y = Math.round(a[1] + ((b[1] - a[1]) * k) / 20) - y0;
+            const i = Math.min(y, h - 1) * w + Math.min(x, w - 1);
+            const differ = (p, q) =>
+              Math.max(...[0, 1, 2].map((c) => Math.abs(p[c] - q[c])));
+            if (
+              differ(nearOnly[i], none[i]) > 20 &&
+              differ(farOnly[i], none[i]) > 20
+            ) {
+              shared.push(
+                [both[i], nearOnly[i], farOnly[i]].map((p) => p.slice(0, 3))
+              );
+            }
+          }
+          out[name].push(shared);
+        }
+      }
+      return out;
+    }, cases);
+    const differ = (p, q) =>
+      Math.max(...[0, 1, 2].map((c) => Math.abs(p[c] - q[c])));
+    for (const [name, steps] of Object.entries(results)) {
+      // Where the two overlap, at every step, what is drawn is the nearer
+      // group over the farther: nearer to the nearer alone than to the other
+      steps.forEach((shared, step) =>
+        shared.forEach(([both, near, far]) =>
+          expect(
+            differ(both, near),
+            `${name}, ${step * 45}°: ${both} with ${near} in front of ${far}`
+          ).toBeLessThan(differ(both, far))
+        )
+      );
+      // and they overlap from some sides
+      expect(
+        steps.filter((shared) => shared.length).length,
+        name
+      ).toBeGreaterThan(1);
+    }
+  } finally {
+    await page.evaluate(() => {
+      if (window.__scene) window.__scene.scene.setFadedOpacity(0.35);
+    });
+    await dropScene(page);
+  }
+});
+
 test("pieces darken the board where they touch it", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');

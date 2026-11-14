@@ -928,23 +928,26 @@ export function createScene(
   };
 
   // The order the see-through meshes are drawn in, after the opaque things:
-  // the faded pieces, buried in their stacks, first, then the flats, the
-  // walls and the capstones, which only ever top a stack. Opaque meshes keep
-  // three.js's own order.
-  const SEE_THROUGH_ORDER = { flat: 2, wall: 3, cap: 4 };
+  // those of a see-through theme color, which write depth, then the faded
+  // pieces, which don't. So a piece of any kind behind a see-through one and
+  // drawn after it is hidden by it, never painted over it (what is behind a
+  // see-through piece shows through only when drawn first: the trade-off),
+  // and a faded piece blends over whatever lies behind it and is hidden by
+  // whatever lies in front. Both come before the stack counts (2, counts.js),
+  // which lie on top of the stacks. Opaque meshes keep three.js's own order.
   const orderSeeThrough = () =>
     Object.keys(meshes).forEach((key) => {
       const mesh = meshes[key];
       mesh.renderOrder = !mesh.material.transparent
         ? 0
         : key.endsWith(FADED)
-        ? 1
-        : SEE_THROUGH_ORDER[key.slice(1)];
+        ? 1.5
+        : 1;
     });
 
   // The see-through pieces (faded, or of a see-through theme color) are
-  // drawn after the opaque things, writing no depth, each mesh's pieces from
-  // the furthest to the nearest, so that each shows what is behind it.
+  // drawn after the opaque things, each mesh's pieces from the furthest to
+  // the nearest, so that each shows what is behind it in its own mesh.
   // They are put in that order again before a frame whenever the camera or
   // the pieces have changed since; with nothing see-through, never. The
   // camera's matrix they were last put in order for, or null
