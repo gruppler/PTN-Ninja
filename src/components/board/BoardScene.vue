@@ -290,6 +290,11 @@ export default {
       this.giveMarks(this.marks);
       this.giveFront();
     },
+    // Whether a part's watcher runs for the change that the return to 3D
+    // made, from null, whose value giveAll has given already
+    justGiven(previous) {
+      return this.entering && previous === null;
+    },
     // Draws the first frame once every part has been given
     given(part) {
       this.parts[part] = true;
@@ -301,10 +306,13 @@ export default {
         return;
       }
       this.started = true;
-      // The first frame shows the view as it is, eased from nothing
+      // The first frame shows the view as it is, eased from nothing. Until
+      // now the scene was paused, so that nothing it was given drew a frame
+      // into the hidden canvas.
       this.easing = null;
       this.shown = this.view;
       this.showView(this.shown);
+      this.scene.setPaused(false);
       this.scene.render();
       this.$emit("ready");
     },
@@ -448,9 +456,10 @@ export default {
     },
   },
   watch: {
+    // Paused till the first frame, which unpauses it
     wanted(wanted) {
       if (!this.scene) return;
-      this.scene.setPaused(!wanted);
+      this.scene.setPaused(true);
       if (!wanted) {
         this.forgetTurn();
         this.stopView();
@@ -460,6 +469,10 @@ export default {
         this.parts = {};
       } else {
         this.giveAll();
+        // The parts that were null outside 3D now have values, and their
+        // watchers run in this flush, after this one: giveAll has given them
+        this.entering = true;
+        this.$nextTick(() => (this.entering = false));
       }
     },
     // The camera for the view shown depends on these too: shown again in the
@@ -475,13 +488,18 @@ export default {
       this.giveCounts(this.counts);
       this.redrawView();
     },
-    colors(colors) {
+    colors(colors, previous) {
+      if (this.justGiven(previous)) return;
       this.giveTheme(colors);
       this.giveLabels(this.labels);
       this.giveCounts(this.counts);
     },
-    counts: "giveCounts",
-    marks: "giveMarks",
+    counts(counts, previous) {
+      if (!this.justGiven(previous)) this.giveCounts(counts);
+    },
+    marks(marks, previous) {
+      if (!this.justGiven(previous)) this.giveMarks(marks);
+    },
     "$store.state.ui.board3DPieceBorders": "giveBorders",
     // Before squares and pieces: Vue runs the watchers of one flush in the
     // order they were made
@@ -493,10 +511,16 @@ export default {
       // Whether this turn's end has been told yet
       this.turnSettled = false;
     },
-    squares: "giveSquares",
-    pieces: "givePieces",
+    squares(squares, previous) {
+      if (!this.justGiven(previous)) this.giveSquares(squares);
+    },
+    pieces(pieces, previous) {
+      if (!this.justGiven(previous)) this.givePieces(pieces);
+    },
     // After pieces, so that labels for a turn wait for its end
-    labels: "giveLabels",
+    labels(labels, previous) {
+      if (!this.justGiven(previous)) this.giveLabels(labels);
+    },
     view(view, previous) {
       if (!this.wanted || sameView(view, previous)) return;
       this.moveView(this.ease);
@@ -524,6 +548,8 @@ export default {
     this.parts = {};
     this.started = false;
     this.lost = false;
+    // On in the flush that comes back to 3D
+    this.entering = false;
     // The view as shown, and the easing toward `view`: { from, start }, with
     // start on the scene's clock, or null
     this.shown = null;
@@ -554,7 +580,7 @@ export default {
       this.$emit("unavailable");
       return;
     }
-    this.scene.setPaused(!this.wanted);
+    this.scene.setPaused(true);
     this.tuning = null;
     this.isDestroyed = false;
     if (tuningEnabled()) {

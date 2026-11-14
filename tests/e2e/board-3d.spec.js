@@ -2753,6 +2753,55 @@ test.describe("with WebGL", () => {
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
   });
 
+  test("coming back to 3D gives the scene each part once, and shadows once", async ({
+    page,
+  }) => {
+    const stats = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats());
+    await sceneAtRest(page);
+    // Counts what the scene is given, from here on
+    await page.evaluate(() => {
+      const scene = window.__vm.BoardScene.scene;
+      window.__given = { setTheme: 0, setSquares: 0, setPieces: 0 };
+      // The frames drawn by the time the first is shown
+      window.__vm.BoardScene.$once("ready", () => {
+        window.__readyFrames = scene.stats().frames;
+      });
+      Object.keys(window.__given).forEach((name) => {
+        const set = scene[name];
+        scene[name] = (...args) => {
+          window.__given[name]++;
+          return set(...args);
+        };
+      });
+    });
+    const before = await stats();
+    // Out to 2.5D and back, while the scene is kept
+    await page.evaluate(async () => {
+      const r = window.app.$settingsRegistry;
+      const choose = (value) =>
+        r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
+      await choose("2.5d");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await choose("3d");
+    });
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await sceneAtRest(page);
+    const after = await stats();
+    expect(await page.evaluate(() => window.__given)).toEqual({
+      setTheme: 1,
+      setSquares: 1,
+      setPieces: 1,
+    });
+    // Nothing drawn into the hidden canvas before the first frame
+    expect(
+      (await page.evaluate(() => window.__readyFrames)) - before.frames
+    ).toBe(1);
+    // The view may ease into 3D's, frame by frame, but the shadows are
+    // drawn once
+    expect(after.shadowFrames - before.shadowFrames).toBe(1);
+  });
+
   test("turning piece borders off draws one frame and no shadows", async ({
     page,
   }) => {
