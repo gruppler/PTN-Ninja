@@ -96,6 +96,7 @@ const RIM_FRAGMENT = /* glsl */ `
       rimInTop
     );
     vec3 rimColor = uRimColor;
+    float pieceAlpha = uFaceAlpha;
   #else
     // uRimSize: half the width, half the thickness, the corners' radius
     float rimRadius = uRimSize.z;
@@ -109,10 +110,15 @@ const RIM_FRAGMENT = /* glsl */ `
     float rimFace = 1.0 - smoothstep(0.5 * rimRadius, rimRadius, rimE);
     diffuseColor.rgb = mix(uEdgeColor, diffuseColor.rgb, rimFace);
     vec3 rimColor = uRimColor;
+    float pieceAlpha = mix(uEdgeAlpha, uFaceAlpha, rimFace);
   #endif
   // uRimOn is 0 with the piece borders off, and a width of 0 draws none
   float rimAmount = uRimOn * step(1e-6, uRimWidth) * rimBand;
   diffuseColor.rgb = mix(diffuseColor.rgb, rimColor, rimAmount);
+  // How much of what is behind shows through: none, but for a see-through
+  // material, each part as its colour's alpha has it, times the material's
+  // opacity (a faded piece's)
+  diffuseColor.a *= mix(pieceAlpha, uRimAlpha, rimAmount);
 `;
 
 // The stack contact. The instance color holds what lies on the piece: its
@@ -197,6 +203,9 @@ export function pieceMaterial({
   const uniforms = {
     uRimColor: { value: new Color() },
     uEdgeColor: { value: new Color() },
+    uFaceAlpha: { value: 1 },
+    uEdgeAlpha: { value: 1 },
+    uRimAlpha: { value: 1 },
     uRimWidth: { value: 0 },
     uRimOn: { value: 1 },
     ...stack,
@@ -230,6 +239,9 @@ export function pieceMaterial({
         varying vec3 vStackRel;
         uniform vec3 uRimColor;
         uniform vec3 uEdgeColor;
+        uniform float uFaceAlpha;
+        uniform float uEdgeAlpha;
+        uniform float uRimAlpha;
         uniform float uRimWidth;
         uniform float uRimOn;
         uniform vec3 uRimSize;
@@ -271,15 +283,30 @@ export function fadedPieceMaterial(material) {
   return faded;
 }
 
+// A piece's colors, and how opaque each is (`alpha`: { face, edge, rim }, 1
+// where left out). A material with any of them below 1 is see-through: drawn
+// after the opaque things, writing no depth, as a faded piece is.
 export function setPieceColors(
   material,
-  { color, rim, rimWidth, edge = color }
+  { color, rim, rimWidth, edge = color, alpha = {} }
 ) {
   const { uniforms } = material.userData;
   material.color.set(color);
   uniforms.uRimColor.value.set(rim);
   uniforms.uEdgeColor.value.set(edge);
   uniforms.uRimWidth.value = rimWidth;
+  const face = alpha.face === undefined ? 1 : alpha.face;
+  const edgeAlpha = alpha.edge === undefined ? face : alpha.edge;
+  const rimAlpha = alpha.rim === undefined ? 1 : alpha.rim;
+  uniforms.uFaceAlpha.value = face;
+  uniforms.uEdgeAlpha.value = edgeAlpha;
+  uniforms.uRimAlpha.value = rimAlpha;
+  const seeThrough = Math.min(face, edgeAlpha, rimAlpha) < 1;
+  if (material.transparent !== seeThrough) {
+    material.transparent = seeThrough;
+    material.depthWrite = !seeThrough;
+    material.needsUpdate = true;
+  }
 }
 
 // How dark the stack contact is, how far it reaches and how soft its edge is

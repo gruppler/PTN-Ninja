@@ -496,6 +496,8 @@ export function createScene(
     marks: 0,
     // The frames drawn with a front pass
     frontFrames: 0,
+    // How many times the see-through pieces have been put in order
+    sorts: 0,
     // The draw calls of the last front pass, 0 without one
     frontCalls: 0,
   };
@@ -573,18 +575,20 @@ export function createScene(
       shadowsDirty = false;
       counts.shadowFrames++;
     }
+    sortSeeThrough();
     // The first render updates the shadow maps, if they need it
     if (frontContext) {
       drawFront();
     } else {
       counts.frontCalls = 0;
     }
-    // The faded pieces are see-through: drawn twice, in front and here, they
-    // would show twice as strong. With a front canvas they are drawn there
-    // only, over the interface and the whole frame under it.
+    // The faded pieces, and those of a see-through theme color, are
+    // see-through: drawn twice, in front and here, they would show twice as
+    // strong. With a front canvas they are drawn there only, over the
+    // interface and the whole frame under it.
     const hidden = frontContext
       ? Object.keys(meshes).filter(
-          (key) => key.endsWith(FADED) && meshes[key].visible
+          (key) => meshes[key].material.transparent && meshes[key].visible
         )
       : [];
     hidden.forEach((key) => (meshes[key].visible = false));
@@ -894,6 +898,84 @@ export function createScene(
   // pieces of each mesh, and what lies on each piece
   const groups = {};
   const above = new Map();
+  // Writes the pieces of the mesh `key` (groups[key], in that order) into it,
+  // with what lies on each
+  const writeMesh = (key) => {
+    const mesh = meshes[key];
+    const list = groups[key] || [];
+    const count = Math.min(list.length, mesh.userData.capacity);
+    for (let i = 0; i < count; i++) {
+      mesh.setMatrixAt(i, pieceMatrix(list[i]));
+    }
+    mesh.count = count;
+    mesh.visible = count > 0;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) {
+      for (let i = 0; i < count; i++) {
+        const piece = list[i];
+        const upper = above.get(piece.id);
+        // A mini piece's on a mini piece is as much smaller (0 for 1)
+        const scale = upper && upper.scale !== undefined ? upper.scale : 1;
+        mesh.instanceColor.setXYZ(
+          i,
+          upper ? STACK_KINDS[upper.kind] : 0,
+          upper ? upper.yaw || 0 : 0,
+          scale === 1 ? 0 : scale
+        );
+      }
+      mesh.instanceColor.needsUpdate = true;
+    }
+  };
+
+  // The order the see-through meshes are drawn in, after the opaque things:
+  // the faded pieces, buried in their stacks, first, then the flats, the
+  // walls and the capstones, which only ever top a stack. Opaque meshes keep
+  // three.js's own order.
+  const SEE_THROUGH_ORDER = { flat: 2, wall: 3, cap: 4 };
+  const orderSeeThrough = () =>
+    Object.keys(meshes).forEach((key) => {
+      const mesh = meshes[key];
+      mesh.renderOrder = !mesh.material.transparent
+        ? 0
+        : key.endsWith(FADED)
+        ? 1
+        : SEE_THROUGH_ORDER[key.slice(1)];
+    });
+
+  // The see-through pieces (faded, or of a see-through theme color) are
+  // drawn after the opaque things, writing no depth, each mesh's pieces from
+  // the furthest to the nearest, so that each shows what is behind it.
+  // They are put in that order again before a frame whenever the camera or
+  // the pieces have changed since; with nothing see-through, never. The
+  // camera's matrix they were last put in order for, or null
+  let sortedFor = null;
+  const viewDepth = new Map();
+  const sortSeeThrough = () => {
+    const keys = Object.keys(meshes).filter(
+      (key) => meshes[key].material.transparent && meshes[key].count > 1
+    );
+    if (!keys.length) {
+      return;
+    }
+    camera.updateMatrixWorld();
+    const m = camera.matrixWorld.elements;
+    if (sortedFor && sortedFor.every((v, i) => v === m[i])) {
+      return;
+    }
+    sortedFor = m.slice();
+    const e = camera.matrixWorldInverse.elements;
+    keys.forEach((key) => {
+      viewDepth.clear();
+      groups[key].forEach((p) => {
+        const y = p.y + (PIECE_HEIGHT[p.kind] / 2) * (p.scale || 1);
+        viewDepth.set(p, -(e[2] * p.x + e[6] * y + e[10] * p.z + e[14]));
+      });
+      groups[key].sort((a, b) => viewDepth.get(b) - viewDepth.get(a));
+      writeMesh(key);
+    });
+    counts.sorts++;
+  };
+
   // Writes every piece as drawn now into its mesh, with the contact shades of
   // the pieces at rest and the counts on the pieces where they are drawn
   const writePieces = () => {
@@ -925,32 +1007,8 @@ export function createScene(
         }
       })
     );
-    Object.keys(meshes).forEach((key) => {
-      const mesh = meshes[key];
-      const list = groups[key] || [];
-      const count = Math.min(list.length, mesh.userData.capacity);
-      for (let i = 0; i < count; i++) {
-        mesh.setMatrixAt(i, pieceMatrix(list[i]));
-      }
-      mesh.count = count;
-      mesh.visible = count > 0;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) {
-        for (let i = 0; i < count; i++) {
-          const piece = list[i];
-          const upper = above.get(piece.id);
-          // A mini piece's on a mini piece is as much smaller (0 for 1)
-          const scale = upper && upper.scale !== undefined ? upper.scale : 1;
-          mesh.instanceColor.setXYZ(
-            i,
-            upper ? STACK_KINDS[upper.kind] : 0,
-            upper ? upper.yaw || 0 : 0,
-            scale === 1 ? 0 : scale
-          );
-        }
-        mesh.instanceColor.needsUpdate = true;
-      }
-    });
+    Object.keys(meshes).forEach(writeMesh);
+    sortedFor = null;
     const shades = contactShades(
       drawn.filter((piece, i) => piece === placed[i])
     );
@@ -1358,6 +1416,7 @@ export function createScene(
       if (disposed) {
         return;
       }
+      const opaque = { flat: 1, special: 1, rim: 1 };
       tableColor.set(theme.table);
       lightTable();
       frameMaterial.color.set(theme.frame);
@@ -1365,9 +1424,18 @@ export function createScene(
       panelMaterial.color.set(theme.panel);
       [1, 2].forEach((color) => {
         const colors = theme.pieces[color];
+        const alpha = colors.alpha || opaque;
         KINDS.forEach((kind) => {
-          const flats = { color: colors.flat, rim: colors.flatRim };
-          const walls = { color: colors.special, rim: colors.specialRim };
+          const flats = {
+            color: colors.flat,
+            rim: colors.flatRim,
+            alpha: alpha.flat,
+          };
+          const walls = {
+            color: colors.special,
+            rim: colors.specialRim,
+            alpha: alpha.special,
+          };
           const [faces, edges] =
             kind === "cap" ? [walls, walls] : [flats, walls];
           setPieceColors(materials[color + kind], {
@@ -1377,9 +1445,12 @@ export function createScene(
             rim: kind === "flat" ? flats.rim : walls.rim,
             edge: edges.color,
             rimWidth: theme.rimWidth,
+            alpha: { face: faces.alpha, edge: edges.alpha, rim: alpha.rim },
           });
         });
       });
+      orderSeeThrough();
+      sortedFor = null;
       squareColors = theme.squares;
       groundColors = theme.grounds;
       rings = theme.rings || NO_RINGS;
@@ -1545,6 +1616,7 @@ export function createScene(
           scene.add(mesh);
         });
       });
+      orderSeeThrough();
       // A turn taking over has the pieces where they are now, first
       const turned =
         (how === "fresh" || how === "on") && turn.kind === "turn"
@@ -1764,6 +1836,11 @@ export function createScene(
         labelBuilds: labels.builds(),
         insets: insets ? insets.count : 0,
         fadedOpacity,
+        // How many of the solid pieces' materials are see-through, by the
+        // theme's colors
+        seeThrough: Object.values(materials).filter(
+          (material) => material.transparent
+        ).length,
       };
     },
 

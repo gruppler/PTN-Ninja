@@ -26,12 +26,14 @@ const EXPECTED = {
         special: "#eceff1",
         flatRim: "#546e7a",
         specialRim: "#546e7a",
+        alpha: { flat: 1, special: 1, rim: 1 },
       },
       2: {
         flat: "#546e7a",
         special: "#455a64",
         flatRim: "#263238",
         specialRim: "#263238",
+        alpha: { flat: 1, special: 1, rim: 1 },
       },
     },
   },
@@ -54,12 +56,14 @@ const EXPECTED = {
         special: "#f6bd6f",
         flatRim: "#14000c",
         specialRim: "#14000c",
+        alpha: { flat: 1, special: 1, rim: 1 },
       },
       2: {
         flat: "#830f45",
         special: "#680132",
         flatRim: "#14000c",
         specialRim: "#14000c",
+        alpha: { flat: 1, special: 1, rim: 1 },
       },
     },
   },
@@ -76,18 +80,23 @@ const EXPECTED = {
     textLight: "#fafafa",
     textDark: "#282033",
     rimWidth: 0.026,
+    // As 2D shows a stone inside its border: its flat, #202b59cc, over its
+    // border, #e055c3cc (see-through, 0.8 + 0.2 × 0.8) or #50ffe1 (opaque);
+    // and the border, see-through or not, its own color
     pieces: {
       1: {
-        flat: "#202b59",
+        flat: "#40326b",
         special: "#e055c3",
-        flatRim: "#ba4dae",
+        flatRim: "#e055c3",
         specialRim: "#e055c3",
+        alpha: { flat: 0.96, special: 1, rim: 0.8 },
       },
       2: {
-        flat: "#202b59",
+        flat: "#2a5574",
         special: "#50ffe1",
         flatRim: "#50ffe1",
         specialRim: "#50ffe1",
+        alpha: { flat: 1, special: 1, rim: 1 },
       },
     },
   },
@@ -109,7 +118,7 @@ test("themes translate to the scene's colors", async ({ page }) => {
   }
 });
 
-test("every theme comes out opaque, and a bare one still translates", async ({
+test("every theme's colors come out #rrggbb, and a bare one still translates", async ({
   page,
 }) => {
   const all = await page.evaluate(async () => {
@@ -141,8 +150,9 @@ test("every theme comes out opaque, and a bare one still translates", async ({
     ...t.grounds,
     t.panel,
     t.text,
-    ...Object.values(t.pieces[1]),
-    ...Object.values(t.pieces[2]),
+    ...[1, 2].flatMap((n) =>
+      ["flat", "special", "flatRim", "specialRim"].map((k) => t.pieces[n][k])
+    ),
   ];
   all.forEach((t) =>
     flat(t).forEach((c) => expect(c).toMatch(/^#[0-9a-f]{6}$/))
@@ -153,6 +163,62 @@ test("every theme comes out opaque, and a bare one still translates", async ({
   expect(bare.grounds).toEqual(bare.squares); // no style
   expect(bare.squareShape).toBe(null);
   expect(bare.text).toBe("#4d4d4d"); // textDark, #212121cd, over white
+});
+
+test("a piece color's alpha is kept apart", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const { theme } = await window.app.$scene3d();
+    const themes = window.app.$store.getters["ui/themes"].filter(
+      (t) => t.isBuiltIn
+    );
+    // Each built-in theme's player and color with alpha
+    const seeThrough = [];
+    themes.forEach((t) => {
+      const { pieces } = theme.sceneTheme(t);
+      [1, 2].forEach((n) =>
+        Object.entries(pieces[n].alpha).forEach(([k, a]) => {
+          if (a !== 1) seeThrough.push(`${t.id} ${n} ${k} ${a}`);
+        })
+      );
+    });
+    // Every piece color see-through, 3- and 8-digit
+    const classic = window.app.$store.getters["ui/theme"]("classic");
+    const glass = theme.sceneTheme({
+      ...classic,
+      colors: {
+        ...classic.colors,
+        player1flat: "#ff000080",
+        player1special: "#00ff0040",
+        player1border: "#0000ff80",
+        player2flat: "#0008",
+        player2special: "#000",
+        player2border: "#fff0",
+      },
+    }).pieces;
+    return { seeThrough, glass };
+  });
+  // Only Bubbletron's player 1 has see-through pieces, in their flats and
+  // borders (its player 2's flat lies over an opaque border)
+  expect(result.seeThrough).toEqual([
+    "bubbletron 1 flat 0.96",
+    "bubbletron 1 rim 0.8",
+  ]);
+  // 128/255 over 128/255: 0.7520; 64/255 over it: 0.6270
+  expect(result.glass[1]).toEqual({
+    flat: "#aa0055",
+    special: "#006699",
+    flatRim: "#0000ff",
+    specialRim: "#0000ff",
+    alpha: { flat: 0.752, special: 0.627, rim: 0.502 },
+  });
+  // A border with no alpha at all leaves the flat its own
+  expect(result.glass[2]).toEqual({
+    flat: "#000000",
+    special: "#000000",
+    flatRim: "#ffffff",
+    specialRim: "#ffffff",
+    alpha: { flat: 0.5333, special: 1, rim: 0 },
+  });
 });
 
 const RED = "#ff0000",
@@ -274,9 +340,14 @@ test("an incomplete or odd theme still yields colors", async ({ page }) => {
             ...r.grounds,
             r.panel,
             r.text,
-            ...Object.values(r.pieces[1]),
-            ...Object.values(r.pieces[2]),
+            ...[1, 2].flatMap((n) =>
+              ["flat", "special", "flatRim", "specialRim"].map(
+                (k) => r.pieces[n][k]
+              )
+            ),
           ],
+          // Each piece alpha a number from 0 to 1
+          alphas: [1, 2].flatMap((n) => Object.values(r.pieces[n].alpha)),
           squares: r.squares.length,
           grounds: r.grounds.length,
           same: r.squares === r.grounds,
@@ -291,6 +362,11 @@ test("an incomplete or odd theme still yields colors", async ({ page }) => {
   for (const [name, r] of Object.entries(results)) {
     expect(r.error, name).toBeUndefined();
     r.colors.forEach((c) => expect(c, name).toMatch(/^#[0-9a-f]{6}$/));
+    expect(r.alphas, name).toHaveLength(6);
+    r.alphas.forEach((a) => {
+      expect(a, name).toBeGreaterThanOrEqual(0);
+      expect(a, name).toBeLessThanOrEqual(1);
+    });
     expect(r.squares, name).toBe(2);
     expect(r.grounds, name).toBe(2);
     expect(r.same, name).toBe(false);

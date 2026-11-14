@@ -1,7 +1,14 @@
 // A theme's colors and square shapes, as the scene draws them: every color
-// opaque (`#rrggbb`), since the scene has no translucent surfaces.
+// `#rrggbb`. The board and its surroundings are opaque; a piece's colors keep
+// their alpha apart, in `alpha`, as the pieces are drawn see-through.
 import { cloneDeep, isObject, isString } from "lodash";
-import { THEMES, compositeColors, computeMissing, isDark } from "../themes";
+import {
+  THEMES,
+  compositeColors,
+  computeMissing,
+  isDark,
+  parseHexRgba,
+} from "../themes";
 
 // What `theme.boardStyle` insets on each square, in squares (see Square.vue)
 const SQUARE_SHAPES = Object.freeze({
@@ -64,15 +71,45 @@ const complete = (theme) => {
   return copy;
 };
 
+// An alpha to 4 places: no more than a hex color's can say
+const round = (alpha) => Math.round(alpha * 10000) / 10000;
+
+// What the 2D board shows inside a stone's border (Piece.vue): its fill over
+// its border colour, which lies under the whole stone, as one color and its
+// alpha, over whatever is behind the stone
+const insideBorder = (fill, border) => {
+  const f = parseHexRgba(fill);
+  const b = parseHexRgba(border);
+  const alpha = round(f.a + (1 - f.a) * b.a);
+  if (alpha >= 1) {
+    return { color: over(opaque(border), fill), alpha: 1 };
+  }
+  if (alpha <= 0) {
+    return { color: opaque(fill), alpha: 0 };
+  }
+  const mix = (k) =>
+    Math.round((f[k] * f.a + b[k] * (1 - f.a) * b.a) / alpha)
+      .toString(16)
+      .padStart(2, "0");
+  return { color: "#" + ["r", "g", "b"].map(mix).join(""), alpha };
+};
+
+// A player's pieces' colors: the faces of a flat (`flat`) and of a wall or a
+// capstone (`special`), each as the 2D board shows it inside the border, and
+// the border on each (`flatRim`, `specialRim`); and how opaque each is, in
+// `alpha`: { flat, special, rim }, 1 where opaque. A border that is opaque
+// is the border; one that isn't, its own color, see-through as in 2D.
 const piece = (c, n) => {
-  const flat = opaque(c[`player${n}flat`]);
-  const special = opaque(c[`player${n}special`]);
   const border = c[`player${n}border`];
+  const flat = insideBorder(c[`player${n}flat`], border);
+  const special = insideBorder(c[`player${n}special`], border);
+  const rimAlpha = round(parseHexRgba(border).a);
   return {
-    flat,
-    special,
-    flatRim: over(flat, border),
-    specialRim: over(special, border),
+    flat: flat.color,
+    special: special.color,
+    flatRim: rimAlpha < 1 ? opaque(border) : over(flat.color, border),
+    specialRim: rimAlpha < 1 ? opaque(border) : over(special.color, border),
+    alpha: { flat: flat.alpha, special: special.alpha, rim: rimAlpha },
   };
 };
 
