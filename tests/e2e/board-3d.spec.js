@@ -1799,12 +1799,16 @@ test.describe("with WebGL", () => {
         .poll(() => settled(page), { timeout: 30000, message: label })
         .toEqual({ transform: true, camera: true });
     };
+    // A portrait window keeps the horizontal layout, where 3D is drawn
+    await setUI(page, "verticalLayout", false);
     try {
       // The board in the middle of the space, and at its top, under the
       // toggles
       for (const [width, height] of [
         [1280, 720],
         [650, 720],
+        // Portrait
+        [800, 1000],
       ]) {
         await page.setViewportSize({ width, height });
         for (const mode of ["tilt", "turntable"]) {
@@ -1837,10 +1841,112 @@ test.describe("with WebGL", () => {
       }
     } finally {
       await page.setViewportSize({ width: 1280, height: 720 });
+      await setUI(page, "verticalLayout", true);
       await setUI(page, "orthographic", false);
       await setUI(page, "board3DRotation", "tilt");
       await view("turntable", false);
       await view("tilt", false);
+    }
+  });
+
+  test("the board's pivot changes in the frame its transform does", async ({
+    page,
+  }) => {
+    test.setTimeout(400000);
+    // The container's transform-origin and transform as drawn, in every frame
+    // until stopped
+    const startFrames = () =>
+      page.evaluate(() => {
+        const sampling = { on: true, frames: [] };
+        window.__frames = sampling;
+        const frame = () => {
+          if (!sampling.on) return;
+          const style = getComputedStyle(
+            document.querySelector(".board-container")
+          );
+          sampling.frames.push([style.transformOrigin, style.transform]);
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      });
+    const stopFrames = () =>
+      page.evaluate(() => {
+        window.__frames.on = false;
+        return window.__frames.frames;
+      });
+    // The frames in which the pivot changed but not the transform, and those
+    // in which the transform first changed before the pivot did
+    const apart = (frames) => {
+      const alone = frames.filter(
+        ([origin, transform], i) =>
+          i > 0 && origin !== frames[i - 1][0] && transform === frames[i - 1][1]
+      );
+      const first = (k) =>
+        frames.findIndex((f, i) => i > 0 && f[k] !== frames[i - 1][k]);
+      return { alone, origin: first(0), transform: first(1) };
+    };
+    // Drawn for the space as it is, and still
+    const rested = async () => {
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const { space } = window.__vm.Board.sceneMetrics;
+              return (
+                space.width ===
+                document.querySelector(".board-space").offsetWidth
+              );
+            }),
+          { timeout: 30000 }
+        )
+        .toBe(true);
+      await expect
+        .poll(() => settled(page), { timeout: 30000 })
+        .toEqual({ transform: true, camera: true });
+      await sceneAtRest(page);
+    };
+    await page.setViewportSize({ width: 900, height: 720 });
+    try {
+      // A resize that changes the layout: the PTN drawer opening
+      await rested();
+      await startFrames();
+      await setUI(page, "showPTN", true);
+      await page.waitForTimeout(500);
+      await rested();
+      let found = apart(await stopFrames());
+      expect(found.origin, "the pivot changes").toBeGreaterThan(0);
+      expect(found.alone).toEqual([]);
+      expect(found.transform).toBe(found.origin);
+      // A layout change without a resize: the side panel going
+      await rested();
+      await startFrames();
+      await setUI(page, "unplayedPieces", false);
+      await expect
+        .poll(() => page.evaluate(() => !window.__vm.Board.sceneLayout.panel), {
+          timeout: 30000,
+        })
+        .toBe(true);
+      await sceneAtRest(page);
+      found = apart(await stopFrames());
+      expect(found.origin, "the pivot changes").toBeGreaterThan(0);
+      expect(found.alone).toEqual([]);
+      expect(found.transform).toBe(found.origin);
+      // 2.5D turns about the container's centre, as it did
+      await choose(page, "2.5d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      expect(
+        await page
+          .locator(".board-container")
+          .evaluate((el) => el.style.transformOrigin)
+      ).toBe("");
+      await choose(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      await find(page, "Board");
+      await find(page, "BoardScene");
+    } finally {
+      await setUI(page, "unplayedPieces", true);
+      await setUI(page, "showPTN", false);
+      await page.setViewportSize({ width: 1280, height: 720 });
     }
   });
 

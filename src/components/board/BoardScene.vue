@@ -248,16 +248,19 @@ export default {
       this.$emit("ready");
     },
     // Sets the camera for `view`, and, while the scene shows, the DOM board's
-    // transform and the point it is about (Board.vue sets that too, and
-    // takes it off with the scene): all from the same values, so that
-    // whatever frame shows one shows the other
+    // transform and the point it is about (set nowhere else, and taken off
+    // when the scene stops showing): all from the same values, so that
+    // whatever frame shows one shows the others
     showView(view) {
       const container = this.container();
       if (!view || !this.metrics || !this.layout) {
         return;
       }
       if (this.showing && container) {
-        container.style.transformOrigin = transformOrigin(this.layout);
+        container.style.transformOrigin = transformOrigin(
+          this.metrics,
+          this.layout
+        );
         container.style.transform = cssTransform(view);
       }
       this.camera = cameraFor({
@@ -267,6 +270,14 @@ export default {
         perspective: this.perspective,
       });
       this.scene.setCamera(this.camera);
+    },
+    // The DOM board's own transform-origin back, its centre, for 2.5D,
+    // whose transform Board.vue sets again
+    dropOrigin() {
+      const container = this.container();
+      if (container) {
+        container.style.transformOrigin = "";
+      }
     },
     // The scene's frame loop runs this at the start of each frame until the
     // view is where it is going: it moves the view to where it is at `now`
@@ -441,6 +452,9 @@ export default {
       if (this.tuning) {
         this.tuning.$el.style.display = showing ? "" : "none";
       }
+      if (!showing) {
+        this.dropOrigin();
+      }
       if (!showing || !this.started || this.lost) return;
       this.showView(this.shown);
     },
@@ -483,6 +497,7 @@ export default {
   },
   beforeDestroy() {
     this.isDestroyed = true;
+    this.dropOrigin();
     if (this.tuning) {
       this.tuning.$el.remove();
       this.tuning.$destroy();

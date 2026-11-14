@@ -159,9 +159,14 @@ export function cssMatrix({ rotation, turntable, scale = 1, x = 0, y = 0 }) {
 // squares, the playable area, not the container's (whose header and side
 // panel would swing it round as it turned). The container's CSS
 // transform-origin, `layout.board` px from its centre, where cameraFor puts
-// it too.
-export function transformOrigin(layout) {
-  return `calc(50% + ${layout.board.x}px) calc(50% + ${layout.board.y}px)`;
+// it too: in px from its corner as `metrics` measured it, never a
+// percentage, so that the pivot moves only when it is set, with the
+// transform and the camera, not when the container's size changes before
+// them.
+export function transformOrigin(metrics, layout) {
+  return `${metrics.width / 2 + layout.board.x}px ${
+    metrics.height / 2 + layout.board.y
+  }px`;
 }
 
 // `matrix` (cssMatrix's) applied about the container's transform-origin
@@ -309,6 +314,7 @@ function turntableFit({ turntable, metrics, layout, perspective }) {
     return still;
   }
   const w = smoothstep(0, 0.3 * MAX_ANGLE, elevation);
+  // Straight above, and below it (an elevation under 0, never shown), none
   if (w === 0) {
     return still;
   }

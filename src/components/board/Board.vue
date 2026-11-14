@@ -799,12 +799,6 @@ export default {
       };
       if (!this.sceneShowing) {
         style.transform = this.CSS3DTransform;
-      } else {
-        // The scene's view turns about the squares' centre (BoardScene sets
-        // it with the transform); here so that it goes with the scene
-        style["transform-origin"] = this.scene3d.camera.transformOrigin(
-          this.sceneLayout
-        );
       }
       return style;
     },
@@ -1961,6 +1955,13 @@ $radius: 0.35em;
   .board,
   .unplayed-bg {
     background: none;
+  }
+  // Just over the container's own plane, as the squares are over the board,
+  // so that a pointer over the board finds the board: in one plane the two
+  // tie, and with the view about the squares' centre the browser's hit test
+  // gave much of the board to the container
+  .board {
+    transform: translateZ(0.001px);
   }
   // The header rides on the frame's top
   .turn-indicator,

@@ -228,7 +228,7 @@ test("the camera sees what the browser draws", async ({ page }) => {
     for (const rotation of TILTS) {
       const args = { rotation, scale: 0.85, x: 6, y: -9 };
       el.style.transition = "none";
-      el.style.transformOrigin = camera.transformOrigin(L);
+      el.style.transformOrigin = camera.transformOrigin(metrics, L);
       el.style.transform = camera.cssTransform(args);
       const cam = camera.cameraFor({
         matrix: camera.cssMatrix(args),
