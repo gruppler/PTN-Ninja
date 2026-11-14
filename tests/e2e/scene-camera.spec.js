@@ -629,16 +629,30 @@ test("the turntable keeps the top view's size from every side", async ({
               cam.orthographic
                 ? cam.halfHeight
                 : Math.hypot(...cam.position.map((v, i) => v - centre[i]));
-            const topReach = reach(camOf([0, 0], top));
+            // The middle of the box of what the fit keeps in the space, as
+            // drawn
+            const boxMiddle = (cam) => {
+              const ys = camera
+                .fitPoints(L)
+                .map((p) => camera.project(cam, p)[1]);
+              return (Math.min(...ys) + Math.max(...ys)) / 2;
+            };
             for (const turntable of TURNTABLES) {
               const f = camera.fit({ turntable, ...args });
               const cam = camOf(turntable, f);
+              // The same elevation, unturned
+              const unturned = [0, turntable[1]];
+              const g = camera.fit({ turntable: unturned, ...args });
+              const camUnturned = camOf(unturned, g);
               results.push({
                 label: `${metrics.space.width} ${size} ${perspective} ${turntable}`,
+                elevation: turntable[1],
                 f,
+                g,
                 top,
-                reach: reach(cam) / topReach,
+                reach: reach(cam) / reach(camUnturned),
                 drawn: camera.project(cam, centre),
+                box: boxMiddle(camUnturned),
                 middle: [metrics.space.width / 2, metrics.space.height / 2],
               });
             }
@@ -648,16 +662,30 @@ test("the turntable keeps the top view's size from every side", async ({
     [A, TURNTABLES]
   );
   expect(results).toHaveLength(2 * 3 * 3 * 15);
-  results.forEach(({ label, f, top, reach, drawn, middle }) => {
-    // The top view's fit, the 2D position, at every azimuth and elevation
-    expect(top, label).toEqual({ scale: 1, x: 0, y: 0 });
-    expect(f, label).toEqual(top);
-    // The camera as far from the board's centre as from straight above
-    expect(reach, label).toBeCloseTo(1, 9);
-    // The board's centre drawn at the canvas's
-    expect(Math.abs(drawn[0] - middle[0]), label).toBeLessThan(1e-6);
-    expect(Math.abs(drawn[1] - middle[1]), label).toBeLessThan(1e-6);
-  });
+  results.forEach(
+    ({ label, elevation, f, g, top, reach, drawn, box, middle }) => {
+      // From straight above, the 2D position
+      expect(top, label).toEqual({ scale: 1, x: 0, y: 0 });
+      // The top view's size at every azimuth and elevation, moved up or down
+      // only, by as much at every azimuth of an elevation: the board turns in
+      // place
+      expect(f.scale, label).toBe(1);
+      expect(f.x, label).toBe(0);
+      expect(f.y, label).toBe(g.y);
+      // The camera as far from the board's centre as from the unturned view
+      expect(reach, label).toBeCloseTo(1, 9);
+      // The board's centre drawn in the canvas's middle across
+      expect(Math.abs(drawn[0] - middle[0]), label).toBeLessThan(1e-6);
+      if (elevation === 0) {
+        // From straight above, in its middle down too: the 2D position
+        expect(f, label).toEqual(top);
+        expect(Math.abs(drawn[1] - middle[1]), label).toBeLessThan(1e-6);
+      } else {
+        // Lower down, the board, unturned, drawn in the middle of the canvas
+        expect(Math.abs(box - middle[1]), label).toBeLessThan(0.05);
+      }
+    }
+  );
 });
 
 test("the tilt's fit has no jump where it turns into a turntable's view", async ({

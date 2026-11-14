@@ -1414,6 +1414,131 @@ test.describe("with WebGL", () => {
     await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 0.65]));
   });
 
+  test("the board sits in the middle of its space, and from straight above where 2D has it", async ({
+    page,
+  }) => {
+    test.setTimeout(400000);
+    // The space above and below a box of world points as the scene draws
+    // them, in px of the board space: what the fit keeps in the space (the
+    // frame, its lip and the hole's floor), or the squares
+    const drawn = (which) =>
+      page.evaluate(async (which) => {
+        const { camera } = await window.app.$scene3d();
+        const { Board, BoardScene } = window.__vm;
+        const half = Board.sceneLayout.size / 2;
+        const points =
+          which === "fit"
+            ? camera.fitPoints(Board.sceneLayout)
+            : [
+                [-half, 0, -half],
+                [half, 0, half],
+              ];
+        const ys = points.map((p) => camera.project(BoardScene.camera, p)[1]);
+        const space = document
+          .querySelector(".board-space")
+          .getBoundingClientRect();
+        const canvas = document
+          .querySelector(".board-scene-canvas")
+          .getBoundingClientRect();
+        const top = canvas.top - space.top;
+        return {
+          above: top + Math.min(...ys),
+          below: space.height - top - Math.max(...ys),
+        };
+      }, which);
+    // The space above and below the 2D board's squares
+    const flat = () =>
+      page.evaluate(() => {
+        const space = document
+          .querySelector(".board-space")
+          .getBoundingClientRect();
+        const board = document.querySelector(".board").getBoundingClientRect();
+        return {
+          above: board.top - space.top,
+          below: space.bottom - board.bottom,
+        };
+      });
+    const view = (mode, top) =>
+      page.evaluate(
+        ([mode, top]) => {
+          const { Board } = window.__vm;
+          if (mode === "tilt") {
+            Board.boardRotation = top ? [0, 0] : [0, 0.65];
+          } else {
+            const turntable = top ? [0, 0] : [0, 19.5];
+            Board.turntable = turntable;
+            return window.app.$store.dispatch("ui/SET_UI", [
+              "board3DTurntable",
+              turntable,
+            ]);
+          }
+        },
+        [mode, top]
+      );
+    // Drawn as the view and the space it was measured in say
+    const rested = async (label) => {
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const { width, height } = document
+                .querySelector(".board-space")
+                .getBoundingClientRect();
+              const { space } = window.__vm.Board.sceneMetrics;
+              return space.width === width && space.height === height;
+            }),
+          { timeout: 30000, message: label }
+        )
+        .toBe(true);
+      await expect
+        .poll(() => settled(page), { timeout: 30000, message: label })
+        .toEqual({ transform: true, camera: true });
+    };
+    try {
+      // The board in the middle of the space, and at its top, under the
+      // toggles
+      for (const [width, height] of [
+        [1280, 720],
+        [650, 720],
+      ]) {
+        await page.setViewportSize({ width, height });
+        for (const mode of ["tilt", "turntable"]) {
+          await setUI(page, "board3DRotation", mode);
+          for (const orthographic of [false, true]) {
+            await setUI(page, "orthographic", orthographic);
+            const label = `${width}x${height} ${mode} ${
+              orthographic ? "orthographic" : "perspective"
+            }`;
+            // The default view: in the middle of the space
+            await view(mode, false);
+            await rested(label);
+            const fit = await drawn("fit");
+            expect(Math.abs(fit.above - fit.below), label).toBeLessThan(2);
+            // Straight above: where the 2D board is
+            await view(mode, true);
+            await rested(label);
+            const scene = await drawn("squares");
+            await choose(page, "2d");
+            await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+            const board = await flat();
+            await choose(page, "3d");
+            await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+            await find(page, "Board");
+            await find(page, "BoardScene");
+            expect(Math.abs(scene.above - board.above), label).toBeLessThan(2);
+            expect(Math.abs(scene.below - board.below), label).toBeLessThan(2);
+          }
+        }
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await setUI(page, "orthographic", false);
+      await setUI(page, "board3DRotation", "tilt");
+      await view("turntable", false);
+      await view("tilt", false);
+    }
+  });
+
   test("a tilt dragged past its limit comes to rest with the scene", async ({
     page,
   }) => {
@@ -3936,8 +4061,10 @@ test.describe("with WebGL", () => {
     }) => {
       test.setTimeout(400000);
       // The view as drawn: its scale, how far the camera is from the board's
-      // centre (or the frustum's half height), and where that centre is
-      // drawn against the space's middle
+      // centre (or the frustum's half height), where that centre is drawn
+      // against the space's middle moved by the view's offset (none from
+      // straight above; lower down, as much as centres the board), and
+      // that offset
       const drawn = () =>
         page.evaluate(async () => {
           const { camera } = await window.app.$scene3d();
@@ -3947,12 +4074,14 @@ test.describe("with WebGL", () => {
           const centre = [center.x, 0, center.z];
           const at = camera.project(cam, centre);
           const { space, origin } = Board.sceneMetrics;
+          const { x, y } = BoardScene.shown;
           return {
             scale: BoardScene.shown.scale,
             reach: cam.orthographic
               ? cam.halfHeight
               : Math.hypot(...cam.position.map((v, i) => v - centre[i])),
-            off: Math.hypot(at[0] - origin.x, at[1] - origin.y),
+            off: Math.hypot(at[0] - origin.x - x, at[1] - origin.y - y),
+            offset: [x, y],
             middle: Math.hypot(
               origin.x - space.width / 2,
               origin.y - space.height / 2
@@ -3972,16 +4101,35 @@ test.describe("with WebGL", () => {
           .toEqual({ transform: true, camera: true });
         views.push({ view, ...(await drawn()) });
       }
-      // From straight above, the 2D board's size
+      // From straight above, the 2D board's size and place
       expect(views[0].scale).toBe(1);
-      views.forEach(({ view, scale, reach, off, middle }) => {
+      expect(views[0].offset).toEqual([0, 0]);
+      views.forEach(({ view, scale, off, offset, middle }) => {
         expect(scale, `${view}`).toBe(views[0].scale);
-        expect(reach / views[0].reach, `${view}`).toBeCloseTo(1, 6);
+        // Moved up or down only
+        expect(offset[0], `${view}`).toBe(0);
         // The board's centre is drawn where the container's is, the space's
-        // middle
+        // middle, moved by the offset
         expect(off, `${view}`).toBeLessThan(0.01);
         expect(middle, `${view}`).toBeLessThan(0.5);
       });
+      // Turned at the same elevation, the camera is as far from the board's
+      // centre, and the board as far up or down: it keeps its size and
+      // place as it turns
+      const [first, second] = [
+        [30, 40],
+        [250, 40],
+      ];
+      const turned = [];
+      for (const view of [first, second]) {
+        await turn(page, view);
+        await expect
+          .poll(() => settled(page), { timeout: 30000, message: `${view}` })
+          .toEqual({ transform: true, camera: true });
+        turned.push(await drawn());
+      }
+      expect(turned[1].reach / turned[0].reach).toBeCloseTo(1, 6);
+      expect(turned[1].offset).toEqual(turned[0].offset);
       // From [315, 20], to Tilt and back: the size eases, DOM and scene
       // together
       await setUI(page, "boardRotation", [0.6, 1]);

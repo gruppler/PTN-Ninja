@@ -276,16 +276,64 @@ function fitWeight(rotation) {
   return smoothstep(0, 0.3, Math.hypot(...rotation));
 }
 
+// The turntable's transform: the size the straight-down view is fitted at,
+// the 2D board's, from every side, so that the board doesn't grow and shrink
+// as it turns; only the space, the board and the perspective change that
+// size. Looked at from lower down, the board's near side is drawn larger
+// than its far side, and its frame stands up from the table, so that with
+// its centre held where the 2D board's is it would sit low in the space: it
+// is moved up or down by as much as centres the board, unturned, seen from
+// that elevation, as a tilt's fit centres it. The move depends on the
+// elevation alone, so the board turns in place; from straight above it is
+// none, the 2D position, and it comes in over the first 9°, as a tilt's fit
+// does over its first 0.3.
+function turntableFit({ turntable, metrics, layout, perspective }) {
+  const still = { scale: 1, x: 0, y: 0 };
+  const [azimuth, elevation] = turntable;
+  if (!Number.isFinite(azimuth) || !Number.isFinite(elevation)) {
+    return still;
+  }
+  const w = smoothstep(0, 0.3 * MAX_ANGLE, elevation);
+  if (w === 0) {
+    return still;
+  }
+  const { space } = metrics;
+  const points = fitPoints(layout);
+  // How far the middle of the board's box, drawn moved by y, is from the
+  // space's, in px
+  const miss = (y) => {
+    const cam = cameraFor({
+      matrix: cssMatrix({ turntable: [0, elevation], y }),
+      metrics,
+      layout,
+      perspective,
+    });
+    const ys = points.map((p) => project(cam, p)[1]);
+    return space.height / 2 - (Math.min(...ys) + Math.max(...ys)) / 2;
+  };
+  // Newton's method: a move of y moves the board's box by about as much,
+  // a little more or less under perspective
+  const SMALL = 0.01;
+  let y = 0;
+  let m = miss(y);
+  for (let i = 0; i < 20 && Math.abs(m) >= 0.01; i++) {
+    const slope = (miss(y + SMALL) - m) / SMALL;
+    if (!Number.isFinite(slope) || Math.abs(slope) < 1e-6) {
+      break;
+    }
+    y -= m / slope;
+    m = miss(y);
+  }
+  return Number.isFinite(y) ? { scale: 1, x: 0, y: y * w } : still;
+}
+
 // The transform that fits the board into the space. A tilt is fitted at
 // every angle, the board filling the space as it tilts. A turntable keeps
-// the size the straight-down view is fitted at, the 2D position, from every
-// side: the board turns about its centre, which stays where the 2D board's
-// is, and the camera stays as far from it, so that it doesn't grow and shrink
-// as it turns. Only the space, the board and the perspective change that
-// size; the zoom multiplies it.
+// the size the straight-down view is fitted at (turntableFit). The zoom
+// multiplies either.
 export function fit({ rotation, turntable, metrics, layout, perspective }) {
   if (turntable) {
-    return fit({ rotation: [0, 0], metrics, layout, perspective });
+    return turntableFit({ turntable, metrics, layout, perspective });
   }
   const { space } = metrics;
   const w = fitWeight(rotation);
