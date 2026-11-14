@@ -9,7 +9,12 @@
 // the same values, so that the two are never seen apart. It imports the
 // scene's modules directly: the chunk's index imports this component.
 import Vue from "vue";
-import { cameraFor, cssMatrix, cssTransform } from "../../scene3d/camera";
+import {
+  cameraFor,
+  cssMatrix,
+  cssTransform,
+  transformOrigin,
+} from "../../scene3d/camera";
 import {
   axisLabels,
   boardTurn,
@@ -243,14 +248,16 @@ export default {
       this.$emit("ready");
     },
     // Sets the camera for `view`, and, while the scene shows, the DOM board's
-    // transform: both from the same values, so that whatever frame shows one
-    // shows the other
+    // transform and the point it is about (Board.vue sets that too, and
+    // takes it off with the scene): all from the same values, so that
+    // whatever frame shows one shows the other
     showView(view) {
       const container = this.container();
       if (!view || !this.metrics || !this.layout) {
         return;
       }
       if (this.showing && container) {
+        container.style.transformOrigin = transformOrigin(this.layout);
         container.style.transform = cssTransform(view);
       }
       this.camera = cameraFor({

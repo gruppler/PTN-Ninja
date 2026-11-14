@@ -47,7 +47,8 @@ test("the transform and its matrix are what the browser makes of them", async ({
 
 test("the camera sees what CSS draws", async ({ page }) => {
   // CSS's own arithmetic, written out with DOMMatrix: transform about the
-  // container's center, then perspective from the center of the space
+  // squares' centre (the container's transform-origin), then perspective
+  // from the center of the space
   const worst = await page.evaluate(
     async ([A, TILTS]) => {
       const { layout, camera } = await window.app.$scene3d();
@@ -72,16 +73,12 @@ test("the camera sees what CSS draws", async ({ page }) => {
               [L.frame.x0, 0.05, L.frame.z1],
             ]) {
               const q = M.transformPoint(
-                new DOMPoint(
-                  L.board.x + L.unit * p[0],
-                  L.board.y + L.unit * p[2],
-                  L.unit * p[1]
-                )
+                new DOMPoint(L.unit * p[0], L.unit * p[2], L.unit * p[1])
               );
               const k = d ? d / (d - q.z) : 1;
               const css = [
-                640 + (A.origin.x + q.x - 640) * k,
-                291 + (A.origin.y + q.y - 291) * k,
+                640 + (A.origin.x + L.board.x + q.x - 640) * k,
+                291 + (A.origin.y + L.board.y + q.y - 291) * k,
               ];
               const mine = camera.project(cam, p);
               worst = Math.max(
@@ -222,11 +219,16 @@ test("the camera sees what the browser draws", async ({ page }) => {
     const L = layout.boardLayout(metrics, { size: 6 });
     const perspective = parseFloat(getComputedStyle(space).perspective);
     const s = space.getBoundingClientRect();
-    const before = [el.style.transition, el.style.transform];
+    const before = [
+      el.style.transition,
+      el.style.transform,
+      el.style.transformOrigin,
+    ];
     let worst = 0;
     for (const rotation of TILTS) {
       const args = { rotation, scale: 0.85, x: 6, y: -9 };
       el.style.transition = "none";
+      el.style.transformOrigin = camera.transformOrigin(L);
       el.style.transform = camera.cssTransform(args);
       const cam = camera.cameraFor({
         matrix: camera.cssMatrix(args),
@@ -251,7 +253,8 @@ test("the camera sees what the browser draws", async ({ page }) => {
         Math.abs(Math.max(...ys) - b.bottom)
       );
     }
-    [el.style.transition, el.style.transform] = before;
+    [el.style.transition, el.style.transform, el.style.transformOrigin] =
+      before;
     return worst;
   }, TILTS);
   expect(worst).toBeLessThan(0.05);
@@ -262,11 +265,13 @@ test("the fit fills the space under tilt and is the 2D position without", async 
 }) => {
   const CASES = [
     [[0, 0], 1385.6406, { scale: 1, x: 0, y: 0 }],
-    [[0, 0.65], 1385.6406, { scale: 0.9656, x: 0, y: -17.88 }],
-    [[0.5, 0.7], 1385.6406, { scale: 0.7988, x: -4.03, y: -28.87 }],
-    [[-1, 1], 800, { scale: 0.7487, x: -6.73, y: -57.35 }],
-    [[0.4, 0.9], 0, { scale: 0.8159, x: 0.43, y: -3.17 }],
-    [[0, 0.15], 1385.6406, { scale: 0.9597, x: 0, y: -1.8 }], // half way to the 2D position
+    // Turned about the squares' centre, which the fit's move also brings
+    // to the middle across where it scales the board about it
+    [[0, 0.65], 1385.6406, { scale: 0.9709, x: 2.05, y: -19.94 }],
+    [[0.5, 0.7], 1385.6406, { scale: 0.8109, x: 17.97, y: -23.68 }],
+    [[-1, 1], 800, { scale: 0.7336, x: 14.7, y: -97.3 }],
+    [[0.4, 0.9], 0, { scale: 0.8159, x: 21.54, y: 2.36 }],
+    [[0, 0.15], 1385.6406, { scale: 0.9602, x: 2.76, y: -2.77 }], // half way to the 2D position
   ];
   const results = await page.evaluate(
     async ([A, CASES]) => {
@@ -370,16 +375,12 @@ test("a steep tilt is fitted whole, as a turntable's view", async ({
             [L.frame.x0, 0.05, L.frame.z1],
           ]) {
             const q = dom.transformPoint(
-              new DOMPoint(
-                L.board.x + L.unit * p[0],
-                L.board.y + L.unit * p[2],
-                L.unit * p[1]
-              )
+              new DOMPoint(L.unit * p[0], L.unit * p[2], L.unit * p[1])
             );
             const k = perspective ? perspective / (perspective - q.z) : 1;
             const css = [
-              640 + (A.origin.x + q.x - 640) * k,
-              291 + (A.origin.y + q.y - 291) * k,
+              640 + (A.origin.x + L.board.x + q.x - 640) * k,
+              291 + (A.origin.y + L.board.y + q.y - 291) * k,
             ];
             const mine = camera.project(cam, p);
             seen = Math.max(
@@ -562,16 +563,12 @@ test("the turntable's transform is what the browser and the camera make of it", 
             [L.frame.x0, 0.05, L.frame.z1],
           ]) {
             const q = M.transformPoint(
-              new DOMPoint(
-                L.board.x + L.unit * p[0],
-                L.board.y + L.unit * p[2],
-                L.unit * p[1]
-              )
+              new DOMPoint(L.unit * p[0], L.unit * p[2], L.unit * p[1])
             );
             const k = d ? d / (d - q.z) : 1;
             const css = [
-              640 + (A.origin.x + q.x - 640) * k,
-              291 + (A.origin.y + q.y - 291) * k,
+              640 + (A.origin.x + L.board.x + q.x - 640) * k,
+              291 + (A.origin.y + L.board.y + q.y - 291) * k,
             ];
             const mine = camera.project(cam, p);
             seen = Math.max(
@@ -594,6 +591,47 @@ test("the turntable's transform is what the browser and the camera make of it", 
   expect(text).toBe(
     "translate(0px, 0px) scale3d(1, 1, 1) rotateX(30deg) rotateZ(45deg)"
   );
+});
+
+test("the view turns, tilts and scales about the squares' centre", async ({
+  page,
+}) => {
+  const worst = await page.evaluate(
+    async ([A, TILTS, TURNTABLES]) => {
+      const { layout, camera } = await window.app.$scene3d();
+      let worst = 0;
+      for (const size of [3, 6, 8]) {
+        const L = layout.boardLayout(A, { size });
+        // Where the 2D board has the squares' centre
+        const pivot = [A.origin.x + L.board.x, A.origin.y + L.board.y];
+        const views = [
+          ...TILTS.map((rotation) => ({ rotation })),
+          ...TURNTABLES.map((turntable) => ({ turntable })),
+        ];
+        for (const view of views)
+          for (const scale of [0.7, 1, 1.3])
+            for (const perspective of [1385.6406, 800, 0]) {
+              const transform = { ...view, scale, x: 12, y: -30 };
+              const cam = camera.cameraFor({
+                matrix: camera.cssMatrix(transform),
+                metrics: A,
+                layout: L,
+                perspective,
+              });
+              // Drawn there, moved by the transform's offset alone
+              const [x, y] = camera.project(cam, [0, 0, 0]);
+              worst = Math.max(
+                worst,
+                Math.abs(x - pivot[0] - 12),
+                Math.abs(y - pivot[1] + 30)
+              );
+            }
+      }
+      return worst;
+    },
+    [A, TILTS, TURNTABLES]
+  );
+  expect(worst).toBeLessThan(1e-6);
 });
 
 test("the turntable keeps the top view's size from every side", async ({
@@ -621,10 +659,10 @@ test("the turntable keeps the top view's size from every side", async ({
                 matrix: camera.cssMatrix({ turntable, ...f }),
                 ...args,
               });
-            // The board's centre, the frame's, and how far the camera is from
-            // it: in the world for a perspective camera, the frustum's half
-            // height for an orthographic one
-            const centre = [L.center.x, 0, L.center.z];
+            // The centre of the squares, the view's pivot, and how far the
+            // camera is from it: in the world for a perspective camera, the
+            // frustum's half height for an orthographic one
+            const centre = [0, 0, 0];
             const reach = (cam) =>
               cam.orthographic
                 ? cam.halfHeight
@@ -654,6 +692,11 @@ test("the turntable keeps the top view's size from every side", async ({
                 drawn: camera.project(cam, centre),
                 box: boxMiddle(camUnturned),
                 middle: [metrics.space.width / 2, metrics.space.height / 2],
+                // Where the 2D board has the squares' centre
+                pivot: [
+                  metrics.origin.x + L.board.x,
+                  metrics.origin.y + L.board.y,
+                ],
               });
             }
           }
@@ -663,7 +706,7 @@ test("the turntable keeps the top view's size from every side", async ({
   );
   expect(results).toHaveLength(2 * 3 * 3 * 15);
   results.forEach(
-    ({ label, elevation, f, g, top, reach, drawn, box, middle }) => {
+    ({ label, elevation, f, g, top, reach, drawn, box, middle, pivot }) => {
       // From straight above, the 2D position
       expect(top, label).toEqual({ scale: 1, x: 0, y: 0 });
       // The top view's size at every azimuth and elevation, moved up or down
@@ -672,14 +715,16 @@ test("the turntable keeps the top view's size from every side", async ({
       expect(f.scale, label).toBe(1);
       expect(f.x, label).toBe(0);
       expect(f.y, label).toBe(g.y);
-      // The camera as far from the board's centre as from the unturned view
+      // The camera as far from the squares' centre as from the unturned view
       expect(reach, label).toBeCloseTo(1, 9);
-      // The board's centre drawn in the canvas's middle across
-      expect(Math.abs(drawn[0] - middle[0]), label).toBeLessThan(1e-6);
+      // The squares' centre, which the view turns about, drawn where the 2D
+      // board has it, moved by the fit's offset: at every azimuth the same
+      // point
+      expect(Math.abs(drawn[0] - pivot[0] - f.x), label).toBeLessThan(1e-6);
+      expect(Math.abs(drawn[1] - pivot[1] - f.y), label).toBeLessThan(1e-6);
       if (elevation === 0) {
-        // From straight above, in its middle down too: the 2D position
+        // From straight above, not moved: the 2D position
         expect(f, label).toEqual(top);
-        expect(Math.abs(drawn[1] - middle[1]), label).toBeLessThan(1e-6);
       } else {
         // Lower down, the board, unturned, drawn in the middle of the canvas
         expect(Math.abs(box - middle[1]), label).toBeLessThan(0.05);

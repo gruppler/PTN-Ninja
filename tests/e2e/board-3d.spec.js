@@ -4060,18 +4060,18 @@ test.describe("with WebGL", () => {
       page,
     }) => {
       test.setTimeout(400000);
-      // The view as drawn: its scale, how far the camera is from the board's
-      // centre (or the frustum's half height), where that centre is drawn
-      // against the space's middle moved by the view's offset (none from
-      // straight above; lower down, as much as centres the board), and
-      // that offset
+      // The view as drawn: its scale, how far the camera is from the
+      // squares' centre, the view's pivot (or the frustum's half height),
+      // where that centre is drawn against where the 2D board has it moved
+      // by the view's offset (none from straight above; lower down, as much
+      // as centres the board), and that offset
       const drawn = () =>
         page.evaluate(async () => {
           const { camera } = await window.app.$scene3d();
           const { Board, BoardScene } = window.__vm;
           const cam = BoardScene.camera;
-          const { center } = Board.sceneLayout;
-          const centre = [center.x, 0, center.z];
+          const { board } = Board.sceneLayout;
+          const centre = [0, 0, 0];
           const at = camera.project(cam, centre);
           const { space, origin } = Board.sceneMetrics;
           const { x, y } = BoardScene.shown;
@@ -4080,7 +4080,10 @@ test.describe("with WebGL", () => {
             reach: cam.orthographic
               ? cam.halfHeight
               : Math.hypot(...cam.position.map((v, i) => v - centre[i])),
-            off: Math.hypot(at[0] - origin.x - x, at[1] - origin.y - y),
+            off: Math.hypot(
+              at[0] - origin.x - board.x - x,
+              at[1] - origin.y - board.y - y
+            ),
             offset: [x, y],
             middle: Math.hypot(
               origin.x - space.width / 2,
@@ -4108,8 +4111,8 @@ test.describe("with WebGL", () => {
         expect(scale, `${view}`).toBe(views[0].scale);
         // Moved up or down only
         expect(offset[0], `${view}`).toBe(0);
-        // The board's centre is drawn where the container's is, the space's
-        // middle, moved by the offset
+        // The squares' centre is drawn where the 2D board has it, moved by
+        // the offset; the container's centre is the space's middle
         expect(off, `${view}`).toBeLessThan(0.01);
         expect(middle, `${view}`).toBeLessThan(0.5);
       });

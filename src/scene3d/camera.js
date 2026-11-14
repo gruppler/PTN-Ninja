@@ -155,6 +155,16 @@ export function cssMatrix({ rotation, turntable, scale = 1, x = 0, y = 0 }) {
   return m.toArray();
 }
 
+// The point the view turns, tilts and scales about: the centre of the
+// squares, the playable area, not the container's (whose header and side
+// panel would swing it round as it turned). The container's CSS
+// transform-origin, `layout.board` px from its centre, where cameraFor puts
+// it too.
+export function transformOrigin(layout) {
+  return `calc(50% + ${layout.board.x}px) calc(50% + ${layout.board.y}px)`;
+}
+
+// `matrix` (cssMatrix's) applied about the container's transform-origin
 export function cameraFor({ matrix, metrics, layout, perspective }) {
   const { space, origin } = metrics;
   const M = new Matrix4().fromArray(matrix);
@@ -190,7 +200,11 @@ export function cameraFor({ matrix, metrics, layout, perspective }) {
         -D
       )
     )
+    .multiply(new Matrix4().makeTranslation(layout.board.x, layout.board.y, 0))
     .multiply(M)
+    .multiply(
+      new Matrix4().makeTranslation(-layout.board.x, -layout.board.y, 0)
+    )
     .multiply(B);
   const world = view.invert();
   const position = new Vector3();
@@ -281,12 +295,13 @@ function fitWeight(rotation) {
 // as it turns; only the space, the board and the perspective change that
 // size. Looked at from lower down, the board's near side is drawn larger
 // than its far side, and its frame stands up from the table, so that with
-// its centre held where the 2D board's is it would sit low in the space: it
-// is moved up or down by as much as centres the board, unturned, seen from
-// that elevation, as a tilt's fit centres it. The move depends on the
-// elevation alone, so the board turns in place; from straight above it is
-// none, the 2D position, and it comes in over the first 9°, as a tilt's fit
-// does over its first 0.3.
+// the squares' centre, its pivot, held where the 2D board has it, it would
+// sit low in the space: it is moved up or down by as much as centres the
+// board, unturned, seen from that elevation, as a tilt's fit centres it.
+// The move depends on the elevation alone, so the board turns in place, its
+// squares' centre drawn at one point from every side; from straight above
+// it is none, the 2D position, and it comes in over the first 9°, as a
+// tilt's fit does over its first 0.3.
 function turntableFit({ turntable, metrics, layout, perspective }) {
   const still = { scale: 1, x: 0, y: 0 };
   const [azimuth, elevation] = turntable;
@@ -330,7 +345,10 @@ function turntableFit({ turntable, metrics, layout, perspective }) {
 // The transform that fits the board into the space. A tilt is fitted at
 // every angle, the board filling the space as it tilts. A turntable keeps
 // the size the straight-down view is fitted at (turntableFit). The zoom
-// multiplies either.
+// multiplies either. Both turn about the squares' centre (transformOrigin),
+// which is drawn where the 2D board has it moved by the fit's x, y alone; a
+// tilt's fit moves and scales the board anew at every angle to fill the
+// space, so as a tilt turns, that centre moves with the fit, not the turn.
 export function fit({ rotation, turntable, metrics, layout, perspective }) {
   if (turntable) {
     return turntableFit({ turntable, metrics, layout, perspective });
@@ -431,10 +449,11 @@ export function fit({ rotation, turntable, metrics, layout, perspective }) {
     : { scale: 1, x: 0, y: 0 };
 }
 
-// `base` (fit()'s transform) zoomed by `zoom` about the board's centre: the
-// scale times `zoom`, and x, y moved so that world [0, 0, 0] is drawn where
-// `base` draws it. The first guess scales x, y with it; perspective puts that
-// slightly off, and each step moves it by what is left.
+// `base` (fit()'s transform) zoomed by `zoom` about the squares' centre: the
+// scale times `zoom`, and x, y such that world [0, 0, 0], that centre, is
+// drawn where `base` draws it. It is the view's pivot, which no scale moves,
+// so the first guess, base's x, y, is it; each step would move it by what
+// is left.
 export function zoomed({
   base,
   zoom,
@@ -459,8 +478,8 @@ export function zoomed({
     );
   const target = centre(base);
   const scale = base.scale * zoom;
-  let x = base.x * zoom,
-    y = base.y * zoom;
+  let x = base.x,
+    y = base.y;
   for (let i = 0; i < 20; i++) {
     const [px, py] = centre({ scale, x, y });
     const dx = target[0] - px,

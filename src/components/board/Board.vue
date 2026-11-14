@@ -799,6 +799,12 @@ export default {
       };
       if (!this.sceneShowing) {
         style.transform = this.CSS3DTransform;
+      } else {
+        // The scene's view turns about the squares' centre (BoardScene sets
+        // it with the transform); here so that it goes with the scene
+        style["transform-origin"] = this.scene3d.camera.transformOrigin(
+          this.sceneLayout
+        );
       }
       return style;
     },
