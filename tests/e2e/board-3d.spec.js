@@ -39,6 +39,45 @@ const FULL_QUALITY = [
   "from straight above, every square is the theme's colour",
 ];
 
+// Whether a channel the scene draws (0-255, sRGB) is the colour it should
+// be, seen from straight above: within 6 levels, or, both below 24, within
+// 0.004 in linear light. The board's sheen (SURFACE_SPECULAR, materials.js)
+// adds about 0.002 in linear light to every channel, which can't be seen,
+// but sRGB stretches it to several levels near black only: aqua's b2, red 0,
+// reads 7 (0.0021 linear) while its green and blue, 88 and 107, move by a
+// level at most.
+const SRGB_LEVELS = 6;
+const NEAR_BLACK = 24;
+const NEAR_BLACK_LINEAR = 0.004;
+const linear = (level) => {
+  const c = level / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+};
+const channelMatches = (shown, wanted) =>
+  Math.abs(shown - wanted) <= SRGB_LEVELS ||
+  (shown < NEAR_BLACK &&
+    wanted < NEAR_BLACK &&
+    Math.abs(linear(shown) - linear(wanted)) < NEAR_BLACK_LINEAR);
+const colorMatches = (shown, wanted) =>
+  [0, 1, 2].every((c) => channelMatches(shown[c], wanted[c]));
+
+test("a top view's colour match allows only the sheen near black", () => {
+  // Near black, the sheen's few levels pass; more than that doesn't
+  expect(channelMatches(7, 0)).toBe(true);
+  expect(channelMatches(0, 7)).toBe(true);
+  expect(channelMatches(30, 0)).toBe(false);
+  expect(channelMatches(0, 30)).toBe(false);
+  // Only when both are near black
+  expect(channelMatches(40, 10)).toBe(false);
+  expect(channelMatches(10, 40)).toBe(false);
+  // Elsewhere, 6 levels and no more
+  expect(channelMatches(106, 100)).toBe(true);
+  expect(channelMatches(107, 100)).toBe(false);
+  expect(channelMatches(100, 107)).toBe(false);
+  expect(colorMatches([7, 88, 106], [0, 88, 107])).toBe(true);
+  expect(colorMatches([7, 88, 114], [0, 88, 107])).toBe(false);
+});
+
 // The page is shared by the worker's tests: each starts from the view a
 // fresh app has, whatever ran before it
 test.beforeEach(async ({ page }) => {
@@ -5201,12 +5240,10 @@ test.describe("with WebGL", () => {
         await sceneAtRest(page);
         const threeD = await ringSquares3D(page);
         RING_SQUARES.forEach((coord, i) => {
-          [0, 1, 2].forEach((c) =>
-            expect(
-              Math.abs(threeD[i][c] - twoD[i][c]),
-              `${theme} ${coord}: 3D ${threeD[i]}, 2D ${twoD[i]}`
-            ).toBeLessThanOrEqual(6)
-          );
+          expect(
+            colorMatches(threeD[i], twoD[i]),
+            `${theme} ${coord}: 3D ${threeD[i]}, 2D ${twoD[i]}`
+          ).toBe(true);
         });
         // The rings are there to see: rings 1 and 3 differ, a1 and c3 on
         // the near-left side and f6 and d4 on the far-right
@@ -5240,15 +5277,14 @@ test.describe("with WebGL", () => {
     await expectFullQuality(page);
     const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
     // Each square's scene colour against the theme's, as "coord: 3D / theme"
-    // for each one further off than 6 in a channel
-    const off = (size) =>
-      page.evaluate(async (size) => {
-        const { camera, layout, theme } = await window.app.$scene3d();
-        const { scene, camera: cam } = window.__vm.BoardScene;
-        const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
-        return layout
-          .squares({ size, transform: [0, 0] })
-          .map((square) => {
+    // for each one that doesn't match (colorMatches)
+    const off = async (size) =>
+      (
+        await page.evaluate(async (size) => {
+          const { camera, layout, theme } = await window.app.$scene3d();
+          const { scene, camera: cam } = window.__vm.BoardScene;
+          const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+          return layout.squares({ size, transform: [0, 0] }).map((square) => {
             const ring = layout.shownRing(square.ring, size, colors.rings);
             const hex = (colors.rings.squares[ring] || colors.squares)[
               square.dark ? 1 : 0
@@ -5259,15 +5295,15 @@ test.describe("with WebGL", () => {
             const shown = scene.readPixel(
               ...camera.project(cam, [square.x, 0, square.z])
             );
-            const worst = Math.max(
-              ...wanted.map((value, c) => Math.abs(shown[c] - value))
-            );
-            return worst > 6
-              ? `${square.coord}: ${shown.slice(0, 3)} / ${wanted}`
-              : null;
-          })
-          .filter(Boolean);
-      }, size);
+            return { coord: square.coord, shown, wanted };
+          });
+        }, size)
+      )
+        .filter(({ shown, wanted }) => !colorMatches(shown, wanted))
+        .map(
+          ({ coord, shown, wanted }) =>
+            `${coord}: ${shown.slice(0, 3)} / ${wanted}`
+        );
     try {
       await page.evaluate(() => {
         window.__vm.Board.boardRotation = [0, 0];
@@ -5367,8 +5403,8 @@ test.describe("with WebGL", () => {
   test("the rings come and go with the theme", async ({ page }) => {
     await loadPTN(page, '[Size "6"]');
     const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
-    // How far, at most, the scene's colour at the middle of each of
-    // RING_SQUARES is from the theme's for that square, from straight above
+    // Each of RING_SQUARES whose scene colour at its middle doesn't match
+    // the theme's for that square (colorMatches), from straight above
     const off = async () => {
       const shown = await ringSquares3D(page);
       const wanted = await page.evaluate(async (coords) => {
@@ -5384,11 +5420,11 @@ test.describe("with WebGL", () => {
           return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
         });
       }, RING_SQUARES);
-      return Math.max(
-        ...shown.flatMap((color, i) =>
-          color.map((value, c) => Math.abs(value - wanted[i][c]))
-        )
-      );
+      return RING_SQUARES.map((coord, i) =>
+        colorMatches(shown[i], wanted[i])
+          ? null
+          : `${coord}: ${shown[i]} / ${wanted[i]}`
+      ).filter(Boolean);
     };
     // How far apart a1 and c3 are, rings 1 and 3, both dark squares
     const apart = async () => {
@@ -5403,13 +5439,13 @@ test.describe("with WebGL", () => {
       });
       await sceneAtRest(page);
       const plain = await apart();
-      expect(await off()).toBeLessThanOrEqual(6);
+      expect(await off()).toEqual([]);
       await setUI(page, "themeID", "essence");
-      await expect.poll(off, { timeout: 30000 }).toBeLessThanOrEqual(6);
+      await expect.poll(off, { timeout: 30000 }).toEqual([]);
       // essence's squares are all alike but for their rings
       expect(await apart()).toBeGreaterThan(plain + 10);
       await setUI(page, "themeID", "classic");
-      await expect.poll(off, { timeout: 30000 }).toBeLessThanOrEqual(6);
+      await expect.poll(off, { timeout: 30000 }).toEqual([]);
       expect(await apart()).toBe(plain);
     } finally {
       await setUI(page, "themeID", "classic");
