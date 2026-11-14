@@ -1,7 +1,7 @@
 // @ts-check
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { devices } = require("@playwright/test");
-const { test, expect, openApp, loadPTN } = require("./helpers");
+const { test, expect, openApp, loadPTN, resetView3D } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
 // Tests that need a WebGL context skip where there is none. Where headless
@@ -31,6 +31,12 @@ const sceneRequests = (page) =>
         .getEntriesByType("resource")
         .filter((entry) => /scene3d/.test(entry.name)).length
   );
+
+// The page is shared by the worker's tests: each starts from the view a
+// fresh app has, whatever ran before it
+test.beforeEach(async ({ page }) => {
+  await resetView3D(page);
+});
 
 test.afterEach(async ({ page }) => {
   await setUI(page, "board3D", false);
@@ -1750,6 +1756,33 @@ const stopProbingMiddle = (page) =>
     return window.__middle;
   });
 
+// Records each "settled" BoardScene says from now, until stopSettles: how
+// many turns had been asked for by then, and whether the scene still
+// animated. The listener goes with stopSettles, so that it can't count for a
+// later test on the same page.
+const recordSettles = (page) =>
+  page.evaluate(() => {
+    const vm = window.__vm.BoardScene;
+    window.__turns = 0;
+    window.__settles = [];
+    window.__onSettled = () =>
+      window.__settles.push({
+        turns: window.__turns,
+        animating: vm.scene.stats().animating,
+      });
+    vm.$on("settled", window.__onSettled);
+  });
+const stopSettles = (page) =>
+  page.evaluate(() => {
+    window.__vm.BoardScene.$off("settled", window.__onSettled);
+    return window.__settles;
+  });
+// Asks for a turn, counted for recordSettles
+const turnRight = () => {
+  window.__turns++;
+  return window.app.$store.dispatch("ui/ROTATE_RIGHT");
+};
+
 // The marks on the board drawn in the scene's last frame
 const marksDrawn = (page) =>
   page.evaluate(() => window.__vm.BoardScene.scene.stats().marks);
@@ -1772,6 +1805,10 @@ test.describe("with WebGL", () => {
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     await find(page, "Board");
     await find(page, "BoardScene");
+    // The loading overlay, as it fades out, takes the pointer's events
+    await expect(page.locator(".q-loading")).toHaveCount(0, {
+      timeout: 30000,
+    });
   });
 
   test("3D shows the scene in place of the DOM board", async ({ page }) => {
@@ -3226,19 +3263,18 @@ test.describe("with WebGL", () => {
       .poll(() => atRestWithMarks(page), { timeout: 60000 })
       .toBe(true);
     // A turn cut short by a second one settles once, and the labels return
-    await page.evaluate(async () => {
-      const vm = window.__vm.BoardScene;
-      window.__settled = 0;
-      vm.$on("settled", () => window.__settled++);
-      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+    await recordSettles(page);
+    await page.evaluate(async (turnRight) => {
+      const turn = new Function(`return (${turnRight})`)();
+      turn();
       await window.app.$nextTick();
-      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      turn();
       await window.app.$nextTick();
-    });
+    }, turnRight.toString());
     await expect
       .poll(() => atRestWithMarks(page), { timeout: 60000 })
       .toBe(true);
-    expect(await page.evaluate(() => window.__settled)).toBe(1);
+    expect(await stopSettles(page)).toEqual([{ turns: 2, animating: false }]);
     await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
     await setUI(page, "boardTransform", [0, 0]);
   });
@@ -3293,19 +3329,19 @@ test.describe("with WebGL", () => {
       .poll(async () => (await stats()).animating, { timeout: 30000 })
       .toBe(false);
     // Two presses 150 ms apart: the second comes while the first turns
-    const during = await page.evaluate(async () => {
+    await recordSettles(page);
+    const during = await page.evaluate(async (turnRight) => {
       const vm = window.__vm.BoardScene;
-      window.__settled = 0;
-      vm.$on("settled", () => window.__settled++);
-      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      const turn = new Function(`return (${turnRight})`)();
+      turn();
       await new Promise((resolve) => setTimeout(resolve, 150));
-      window.app.$store.dispatch("ui/ROTATE_RIGHT");
+      turn();
       await window.app.$nextTick();
       return {
         animating: vm.scene.stats().animating,
         body: Boolean(vm.scene.snapshot().body),
       };
-    });
+    }, turnRight.toString());
     // Not snapped to the end: the board still turns, lifted
     expect(during).toEqual({ animating: true, body: true });
     await expect
@@ -3318,11 +3354,19 @@ test.describe("with WebGL", () => {
     expect(
       await page.evaluate(() => window.app.$store.state.ui.boardTransform)
     ).toEqual([2, 0]);
-    // The labels are shown at rest, after one end of the turning
+    // The labels are shown at rest. The scene says it has settled only once
+    // nothing animates, and last after the second turn. Where frames are
+    // slow (software rendering), the first turn can end before the second
+    // press is seen: the second is then a turn of its own, and each settles.
     await expect
       .poll(() => atRestWithMarks(page), { timeout: 30000 })
       .toBe(true);
-    expect(await page.evaluate(() => window.__settled)).toBe(1);
+    const settles = await stopSettles(page);
+    expect(settles.length).toBeGreaterThanOrEqual(1);
+    expect(settles.length).toBeLessThanOrEqual(2);
+    settles.forEach((settle) => expect(settle.animating).toBe(false));
+    expect(settles[settles.length - 1].turns).toBe(2);
+    expect(settles.filter((settle) => settle.turns === 2)).toHaveLength(1);
     // Where a half turn at once leaves the board
     await setUI(page, "animateBoard", false);
     await setUI(page, "boardTransform", [0, 0]);

@@ -1,8 +1,9 @@
 // @ts-check
-const { test, expect, openApp } = require("./helpers");
+const { test, expect, openApp, resetView3D } = require("./helpers");
 
 test.beforeEach(async ({ page }) => {
   await openApp(page); // in 2D
+  await resetView3D(page);
 });
 
 const EXPECTED = {

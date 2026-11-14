@@ -1,9 +1,10 @@
 // @ts-check
-const { test, expect, openApp, loadPTN } = require("./helpers");
+const { test, expect, openApp, loadPTN, resetView3D } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
 test.beforeEach(async ({ page }) => {
   await openApp(page); // in 2D
+  await resetView3D(page);
 });
 
 test.afterEach(async ({ page }) => {

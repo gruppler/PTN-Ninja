@@ -474,6 +474,64 @@ async function settled(page) {
 }
 
 /**
+ * Put the board's view back as a fresh app has it, in 2D, for a page the
+ * worker's tests share: the board view, the tilt (stored, and Board's own
+ * copy, which a test may set alone), the zoom, the rotation mode and the
+ * turntable's view, the transform, the projection, board animation, the 3D
+ * settings, and the tuning panel's overrides. A scene already made keeps its
+ * context but has its clock and tuning set back. Call it in `beforeEach`, so
+ * that no test depends on what ran before it.
+ */
+async function resetView3D(page) {
+  await page.evaluate(async () => {
+    try {
+      localStorage.removeItem("tune3d");
+      localStorage.removeItem("tune3d-values");
+    } catch (error) {
+      // No storage: nothing was saved
+    }
+    const { state, dispatch } = window.app.$store;
+    const defaults = state.ui.defaults;
+    // Out of 3D first, so that nothing below is animated
+    for (const key of ["board3D", "board25D"]) {
+      await dispatch("ui/SET_UI", [key, defaults[key]]);
+    }
+    for (const key of [
+      "boardRotation",
+      "board3DZoom",
+      "board3DRotation",
+      "board3DTurntable",
+      "boardTransform",
+      "orthographic",
+      "perspective",
+      "animateBoard",
+      "board3DFadeBuried",
+      "board3DPieceBorders",
+    ]) {
+      const value = defaults[key];
+      await dispatch("ui/SET_UI", [
+        key,
+        Array.isArray(value) ? [...value] : value,
+      ]);
+    }
+    const walk = (name) => {
+      const find = (vm) =>
+        vm.$options.name === name ? vm : vm.$children.map(find).find(Boolean);
+      return find(window.app);
+    };
+    const board = walk("Board");
+    if (board) {
+      board.boardRotation = [...defaults.boardRotation];
+    }
+    const boardScene = walk("BoardScene");
+    if (boardScene && boardScene.scene) {
+      boardScene.scene.setTimeScale(1);
+      boardScene.scene.setTuning({});
+    }
+  });
+}
+
+/**
  * Dispatch a store action as the UI does and wait for it to settle. Returns
  * the error message if the dispatch threw synchronously, or null.
  */
@@ -682,6 +740,7 @@ module.exports = {
   installProbe,
   loadPTN,
   settled,
+  resetView3D,
   act,
   snapshot,
   problems,

@@ -3,7 +3,7 @@
 // 3D, and how it gets there: in one pass.
 const fs = require("fs");
 const path = require("path");
-const { test, expect, loadPTN } = require("./helpers");
+const { test, expect, loadPTN, resetView3D } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
 // Where headless Chromium only has software rendering, WEBGL_ARGS runs the
@@ -188,6 +188,10 @@ const resetUI = async (page) => {
   await setUI(page, "axisLabels", true);
   await setUI(page, "axisLabelsSmall", true);
 };
+
+test.beforeEach(async ({ page }) => {
+  await resetView3D(page);
+});
 
 test.afterEach(async ({ page }) => {
   await resetUI(page);
