@@ -749,20 +749,30 @@ test.describe("mini buried pieces", () => {
     await setUI(page, "board3DBuried", "mini");
     await enter3D(page);
     expect(await minis(page)).toHaveLength(0);
-    // Slowed, so that a frame in the middle can be seen
+    // The bottom piece, which is buried
+    const bottomId = await page.evaluate(
+      () =>
+        window.__vm.BoardScene.scene
+          .snapshot()
+          .pieces.filter((p) => p.square === "c1")
+          .sort((a, b) => a.y - b.y)[0].id
+    );
+    // Slowed, so that a frame in the middle of its shrinking, the first
+    // quarter of the half of the time it has, can be seen, even under
+    // software rendering
     await page.evaluate(() => {
-      window.__vm.BoardScene.scene.setTimeScale(0.05);
+      window.__vm.BoardScene.scene.setTimeScale(0.005);
       return window.app.$store.dispatch("game/APPEND_PLY", "b1>");
     });
     await expect
       .poll(
         async () => {
-          const bottom = await page.evaluate(() =>
-            window.__vm.BoardScene.scene
-              .snapshot()
-              .pieces.filter((p) => p.square === "c1")
-              .sort((a, b) => a.x - b.x)
-              .pop()
+          const bottom = await page.evaluate(
+            (id) =>
+              window.__vm.BoardScene.scene
+                .snapshot()
+                .pieces.find((p) => p.id === id),
+            bottomId
           );
           return bottom.scale > 0.35 && bottom.scale < 0.95;
         },
@@ -1714,3 +1724,108 @@ for (const buried of ["fade", "mini"]) {
     }
   });
 }
+
+test("a move called back mid-flight goes back from where it is", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  // The piece e1 will take, as drawn
+  const id = await page.evaluate(() => {
+    const { pieces } = window.app.$store.state.game.board;
+    return Object.values(pieces)
+      .filter((p) => !p.square && p.color === 1 && p.type === "flat")
+      .sort((a, b) => a.index - b.index)[0].id;
+  });
+  const drawn = () =>
+    page.evaluate(
+      (id) =>
+        window.__vm.BoardScene.scene.snapshot().pieces.find((p) => p.id === id),
+      id
+    );
+  const rest = await drawn();
+  await timeScale(page, 0.02);
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "e1")
+    );
+    // Well on its way, and high
+    await expect
+      .poll(async () => (await drawn()).y > rest.y + 0.3, { timeout: 30000 })
+      .toBe(true);
+    await timeScale(page, 0);
+    // As drawn on the stopped clock
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        )
+    );
+    const mid = await drawn();
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
+    );
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (id) => window.app.$store.state.game.board.pieces[id].square,
+          id
+        )
+      )
+      .toBe(null);
+    // A frame on: on the stopped clock it is still where it was, turned
+    // back, not jumped
+    const back = await page.evaluate(
+      (id) =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() =>
+              resolve(
+                window.__vm.BoardScene.scene
+                  .snapshot()
+                  .pieces.find((p) => p.id === id)
+              )
+            )
+          )
+        ),
+      id
+    );
+    for (const key of ["x", "y", "z"]) {
+      expect(back[key], key).toBeCloseTo(mid[key], 9);
+    }
+    expect((await sceneStats(page)).moving).toBeGreaterThan(0);
+    // ...and from there it goes back toward the reserve, in the air
+    await timeScale(page, 0.02);
+    await expect
+      .poll(async () => (await drawn()).x > mid.x + 0.05, { timeout: 30000 })
+      .toBe(true);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  await expectAtPosition(page);
+});
+
+test("a buried piece fades as its burier lands", async ({ page }) => {
+  // c1 holds five, white's b1 flat joins them: the bottom one is buried
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,1,21212,x2 1 10"]');
+  await enter3D(page);
+  const faded = async () => (await sceneStats(page)).faded;
+  const before = await faded();
+  await timeScale(page, 0.02);
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "b1>")
+    );
+    await expect
+      .poll(async () => (await sceneStats(page)).moving, { timeout: 30000 })
+      .toBeGreaterThan(0);
+    // In flight: nothing faded yet
+    await page.evaluate(() => window.__vm.BoardScene.scene.render());
+    expect(await faded()).toBe(before);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  expect(await faded()).toBe(before + 1);
+});

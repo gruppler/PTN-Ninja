@@ -76,7 +76,6 @@ import {
   composeTurns,
   contactShades,
   onBoard,
-  pickTargets,
   shownRing,
   turnLift,
   turnNeed,
@@ -120,16 +119,16 @@ import {
 } from "./materials";
 import {
   TURN_DURATION,
-  arcAt,
   bodyAt,
   ease,
   flipAt,
-  liftAt,
+  motionEnd,
   motionsFor,
+  placementAt,
   planFlip,
   planTurn,
   planTurnOn,
-  tipAt,
+  standingTop,
   turnAt,
 } from "./motion";
 
@@ -157,6 +156,17 @@ const ENVIRONMENT = 0.3;
 // then in every second frame, and in every third over twice as many
 export const SHADOW_BUDGET_MS = 20;
 const SHADOW_FRAMES = 6;
+// In every how many frames the shadows are redrawn while pieces move, for
+// the intervals between the last frames, in ms: by their median (the upper
+// of the middle two of an even number), 1 for none
+export const shadowEvery = (intervals) => {
+  if (!intervals.length) {
+    return 1;
+  }
+  const sorted = [...intervals].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  return median > 2 * SHADOW_BUDGET_MS ? 3 : median > SHADOW_BUDGET_MS ? 2 : 1;
+};
 
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
 // developer only) sets them with setTuning: today's values. The lamps'
@@ -445,6 +455,12 @@ export function createScene(
   let motions = new Map();
   const underWay = new Set();
   const flying = new Set();
+  // Of those under way, the ones standing up or lying down in place, which
+  // keep the board's contact shade of where they will lie
+  const tipping = new Set();
+  // The pieces that go see-through as buried only once the piece burying
+  // them lands: when, on the clock, by id
+  const fadeLater = new Map();
   // The end times of the last change's arcs onto the board (landings())
   let landingTimes = [];
   // The stack counts as last given, and where each piece's top face is
@@ -665,13 +681,7 @@ export function createScene(
     if (shadowsDirty) {
       // While pieces move, as often as the frames leave time for; and in the
       // frame the last of them comes to rest
-      let every = 1;
-      if (moving > 0 && intervals.length) {
-        const sorted = [...intervals].sort((a, b) => a - b);
-        const median = sorted[Math.floor(sorted.length / 2)];
-        every =
-          median > 2 * SHADOW_BUDGET_MS ? 3 : median > SHADOW_BUDGET_MS ? 2 : 1;
-      }
+      const every = moving > 0 ? shadowEvery(intervals) : 1;
       const ended = wasMoving && moving === 0;
       if (ended || sinceShadows + 1 >= every) {
         renderer.shadowMap.needsUpdate = true;
@@ -1018,15 +1028,8 @@ export function createScene(
   const pieceMatrix = ({ kind, x, y, z, yaw, scale = 1, stand }) => {
     quaternion.setFromAxisAngle(Y, yaw || 0);
     if (stand !== undefined && kind !== "cap") {
-      const a = (stand * Math.PI) / 2;
-      position.set(
-        x,
-        y +
-          (FLAT_THICKNESS / 2) * Math.cos(a) * scale +
-          (FLAT_SIZE / 2) * Math.sin(a) * scale,
-        z
-      );
-      quaternion.multiply(standing.setFromAxisAngle(Z, a));
+      position.set(x, y + (standingTop(stand) / 2) * scale, z);
+      quaternion.multiply(standing.setFromAxisAngle(Z, (stand * Math.PI) / 2));
     } else if (kind === "flat") {
       position.set(x, y + (FLAT_THICKNESS / 2) * scale, z);
     } else if (kind === "wall") {
@@ -1143,9 +1146,14 @@ export function createScene(
     Object.values(groups).forEach((group) => (group.length = 0));
     above.clear();
     const drawn = placed.map((piece) => shown.get(piece.id) || piece);
-    // Faded or not as placed: a piece keeps it all the way to its place
+    // Faded or not as placed, but for a piece being buried, which fades as
+    // its burier lands
+    const faded = placed.map(
+      (piece) => Boolean(piece.faded) && !fadeLater.has(piece.id)
+    );
+    // A piece keeps it all the way to its place
     drawn.forEach((piece, i) => {
-      const key = piece.color + piece.kind + (placed[i].faded ? FADED : "");
+      const key = piece.color + piece.kind + (faded[i] ? FADED : "");
       (groups[key] = groups[key] || []).push(piece);
     });
     // What lies on each solid piece as drawn: the solid piece whose base is
@@ -1155,7 +1163,7 @@ export function createScene(
     const columns = {};
     const lifted = new Set();
     drawn.forEach((piece, i) => {
-      if (!placed[i].faded && !flying.has(piece.id)) {
+      if (!faded[i] && !flying.has(piece.id)) {
         const where = `${piece.x.toFixed(3)},${piece.z.toFixed(3)}`;
         (columns[where] = columns[where] || []).push(piece);
       }
@@ -1178,12 +1186,23 @@ export function createScene(
     );
     Object.keys(meshes).forEach(writeMesh);
     // On the board, the pieces at rest: where they belong, or waiting to
-    // start for their place (a wall that falls when a capstone lands)
-    const resting = drawn.filter(
-      (piece, i) =>
-        piece === placed[i] ||
-        (motions.has(piece.id) && !underWay.has(piece.id))
-    );
+    // start for their place (a wall that falls when a capstone lands), and
+    // where one standing up or lying down in place will lie
+    const resting = [];
+    drawn.forEach((piece, i) => {
+      const id = piece.id;
+      const shade =
+        piece === placed[i] || (motions.has(id) && !underWay.has(id))
+          ? piece
+          : tipping.has(id)
+          ? placed[i]
+          : null;
+      if (shade) {
+        resting.push(
+          shade.faded && !faded[i] ? { ...shade, faded: false } : shade
+        );
+      }
+    });
     const shades = contactShades(resting);
     const byId = new Map(resting.map((piece) => [piece.id, piece]));
     shades.forEach((shade) => (shade.opacity = solidity(byId.get(shade.id))));
@@ -1261,31 +1280,31 @@ export function createScene(
   };
 
   // Where each piece with a motion is drawn at `now`: `from` until its delay
-  // is over, then on its path, and where it belongs once it is there, its
-  // motion over
-  const PATHS = {
-    arc: (motion, t) => arcAt(motion.from, motion.to, motion.h, t),
-    lift: (motion, t) => liftAt(motion.from, motion.to, t),
-    tip: (motion, t) => tipAt(motion.from, motion.to, t),
-  };
+  // is over, then on its path (motion.placementAt), and where it belongs
+  // once it is there, its motion over
   const placeMoving = (now) => {
     underWay.clear();
     flying.clear();
+    tipping.clear();
     motions.forEach((motion, id) => {
-      const t = (now - motion.start - motion.delay) / motion.duration;
-      if (t >= 1) {
+      const elapsed = now - motion.start;
+      if (elapsed >= motionEnd(motion)) {
         shown.set(id, motion.to);
         motions.delete(id);
         return;
       }
-      if (t > 0) {
+      if (elapsed > motion.delay) {
         underWay.add(id);
         if (motion.kind !== "lift") {
           flying.add(id);
         }
+        if (motion.kind === "tip") {
+          tipping.add(id);
+        }
       }
-      shown.set(id, t > 0 ? PATHS[motion.kind](motion, t) : motion.from);
+      shown.set(id, placementAt(motion, elapsed));
     });
+    fadeLater.forEach((at, id) => at <= now && fadeLater.delete(id));
     moving = motions.size;
     piecesMoved = true;
   };
@@ -1306,54 +1325,63 @@ export function createScene(
     motions = new Map();
     underWay.clear();
     flying.clear();
+    tipping.clear();
+    fadeLater.clear();
     moving = 0;
     return stopped;
   };
   // Starts the motions that take each piece from where it is drawn
   // (`before`, by id) to where it is placed now. A piece whose place has not
   // changed since it was last placed (`was`, by id) goes on with the motion
-  // it had (`running`, by id). Gives the end times of the arcs onto the
-  // board started.
+  // it had (`running`, by id), and the new ones clear it. A piece buried as
+  // another lands on its stack fades as that one lands. Gives the end times
+  // of the arcs onto the board started.
   const startMotions = (before, was, running) => {
     const now = clock();
     const drawn = [];
+    const keep = new Map();
     placed.forEach((to) => {
       if (before.has(to.id)) {
         drawn.push(before.get(to.id));
       }
-    });
-    const { columns } = pickTargets({
-      placements: placed,
-      squares: squareList,
-      layout: { size: boardSize() },
-    });
-    const fresh = new Map(
-      motionsFor(drawn, placed, { animate: true, columns }).map((motion) => [
-        motion.id,
-        motion,
-      ])
-    );
-    const landings = [];
-    placed.forEach((to) => {
       const old = running.get(to.id);
       const last = was.get(to.id);
       if (old && last && sameList([last], [to])) {
         old.to = to;
+        keep.set(to.id, { ...old, elapsed: now - old.start });
         motions.set(to.id, old);
-        return;
       }
-      const motion = fresh.get(to.id);
-      if (!motion) {
-        return;
-      }
-      motions.set(to.id, {
+    });
+    const fresh = motionsFor(drawn, placed, { animate: true, keep });
+    const landings = [];
+    fresh.forEach((motion) => {
+      const to = placed.find((piece) => piece.id === motion.id);
+      motions.set(motion.id, {
         ...motion,
-        from: before.get(to.id),
+        from: before.get(motion.id),
         to,
         start: now,
       });
       if (motion.kind === "arc" && to.square) {
         landings.push(motion.delay + motion.duration);
+      }
+    });
+    placed.forEach((to) => {
+      const last = was.get(to.id);
+      if (!to.faded || !last || last.faded) {
+        return;
+      }
+      let lands = 0;
+      motions.forEach((motion) => {
+        if (motion.kind === "arc" && motion.to.square === to.square) {
+          lands = Math.max(
+            lands,
+            motion.start + motion.delay + motion.duration
+          );
+        }
+      });
+      if (lands > now) {
+        fadeLater.set(to.id, lands);
       }
     });
     if (motions.size) {
@@ -2097,6 +2125,9 @@ export function createScene(
         return;
       }
       paused = Boolean(value);
+      // The frames before a stay away say nothing of those after it
+      intervals.length = 0;
+      lastFrameAt = null;
       if (paused) {
         cancel();
         driver = null;
