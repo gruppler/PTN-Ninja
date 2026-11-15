@@ -307,11 +307,24 @@ export default {
       this.piecesGame = game;
       const ply = this.boardPly;
       const jump = !sameGame || !this.plyApart(this.piecesPly, ply);
+      // A move made by taps that had left its own square, ended on the same
+      // ply: called back (or its last piece set down), its pieces landing
+      // together as one sound (boot/sound.js)
+      const { selected } = this.$store.state.game;
+      const hand = selected && selected.squares ? selected.squares.length : 0;
+      const together =
+        sameGame &&
+        this.piecesHand >= 2 &&
+        hand === 0 &&
+        Boolean(this.piecesPly) &&
+        this.piecesPly.id === ply.id;
+      this.piecesHand = hand;
       this.piecesPly = ply;
       this.scene.setPieces(pieces, config.pieceCounts, {
         turn,
         animate: this.animate && this.started && sameGame,
         jump,
+        together,
       });
       this.given("pieces");
       const { animating, turning } = this.scene.stats();
@@ -750,6 +763,9 @@ export default {
     // ply (boardPly's), which follows the position
     this.piecesGame = null;
     this.piecesPly = null;
+    // How many squares the move being made by taps had reached, when the
+    // pieces were last given
+    this.piecesHand = 0;
     try {
       this.scene = createScene(this.$el, {
         ...testQuality(),

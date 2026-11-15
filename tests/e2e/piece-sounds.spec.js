@@ -542,14 +542,86 @@ test.describe("playing on moves", () => {
       await tap(page, "c3"); // only the capstone
       await dispatch(page, "game/CANCEL_MOVE");
       await tap(page, "c3");
-      await tap(page, "b3"); // one set down...
+      await tap(page, "b3"); // one set down, which sounds
     };
     expect(
       (await heard(page, quiet)).filter(
         (request) => !/^flat 0.30/.test(request)
       )
     ).toEqual([]);
-    // ...and taken back
+  });
+
+  // A move made by taps that has left its own square, called back: its
+  // pieces return to it together, and land as one, named as any set down
+  test("a stack move called back sounds its pieces returning", async ({
+    page,
+  }) => {
+    const away = async () => {
+      await tap(page, "c3"); // the flat and the capstone
+      await tap(page, "b3"); // the flat set down, the capstone over b3
+    };
+    // By Escape
+    await away();
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      ["cap 0.30 true"]
+    );
+    // By a tap on the square it came from
+    await away();
+    expect(await heard(page, () => tap(page, "c3"))).toEqual(["cap 0.30 true"]);
+    // By choosing a piece from the reserve instead, which stays chosen
+    await away();
+    expect(
+      await heard(page, () =>
+        dispatch(page, "game/SELECT_PIECE", { type: "flat" })
+      )
+    ).toEqual(["cap 0.30 true"]);
+    await dispatch(page, "game/CANCEL_MOVE");
+    // Nothing was played
+    expect(
+      await page.evaluate(() => window.app.$store.state.game.position.ply.text)
+    ).toBe("b2");
+  });
+
+  test("pieces called back onto a stack land on it", async ({ page }) => {
+    // c3: four, White's on top; one put back, one set down on b3, and two
+    // called back onto the one left
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x2,2121,x2/x5/x5 1 10"]');
+    await tap(page, "c3");
+    await tap(page, "c3");
+    await tap(page, "b3");
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      ["flatStack 0.30 true"]
+    );
+  });
+
+  test("without board animation pieces called back sound at once", async ({
+    page,
+  }) => {
+    await setUI(page, "animateBoard", false);
+    await tap(page, "c3");
+    await tap(page, "b3");
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      ["cap 0.00 true"]
+    );
+  });
+
+  test("calling back what never left its square is silent", async ({
+    page,
+  }) => {
+    // A stack picked up and put back
+    await tap(page, "c3");
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      []
+    );
+    // A piece chosen from the reserve
+    await dispatch(page, "game/SELECT_PIECE", { type: "flat" });
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      []
+    );
+    // In Live Games, a move made by taps called back
+    await setUI(page, "sound", "live");
+    await tap(page, "c3");
+    await tap(page, "b3");
     expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
       []
     );

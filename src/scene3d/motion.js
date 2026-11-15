@@ -922,6 +922,9 @@ const clearance = (motion, columns, movers) => {
 //          need to rise higher, to clear what is in its way, is held there
 //          and marked `capped`. With `jump` (a change of more than one ply), the arcs
 //          clear only what stands still, not each other nor what else moves.
+//          With `together` (a move made by taps called back, its pieces
+//          returning to its own square), every arc lasts PIECE_TRANSITION,
+//          however far it goes, so that all land as one sound.
 //   slide — a piece of the stack in hand (`lifted`, layout.pieceTransforms)
 //          that stays in hand and moves on to the next square: slideAt's,
 //          straight, over PIECE_TRANSITION.
@@ -947,7 +950,7 @@ const clearance = (motion, columns, movers) => {
 export function motionsFor(
   shown,
   targets,
-  { animate, keep, ceiling = Infinity, jump = false } = {}
+  { animate, keep, ceiling = Infinity, jump = false, together = false } = {}
 ) {
   if (!animate) {
     return [];
@@ -983,7 +986,11 @@ export function motionsFor(
         drop: SELECTED_LIFT,
       });
     } else if (from.air || was !== square) {
-      list.push({ ...motion, kind: "arc", duration: arcDuration(from, to) });
+      list.push({
+        ...motion,
+        kind: "arc",
+        duration: together ? PIECE_TRANSITION : arcDuration(from, to),
+      });
     } else if (!square && (from.x !== to.x || from.z !== to.z)) {
       return;
     } else {

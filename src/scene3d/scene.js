@@ -1379,7 +1379,7 @@ export function createScene(
   // another lands on its stack fades as that one lands. Gives the end times
   // of the arcs onto the board started, and of the pieces dropped from the
   // hand as it moves on (motion.motionsFor's "drop").
-  const startMotions = (before, was, running, jump) => {
+  const startMotions = (before, was, running, jump, together) => {
     const now = clock();
     const drawn = [];
     const keep = new Map();
@@ -1400,6 +1400,7 @@ export function createScene(
       keep,
       ceiling,
       jump,
+      together,
     });
     const landings = [];
     fresh.forEach((motion) => {
@@ -1972,11 +1973,12 @@ export function createScene(
     // is drawn see-through, casts no shadow, and has no contact shade, nor
     // holds one up. With `jump` (a change of more than one ply), the pieces
     // in the air pass each other freely, as on the 2D board, and clear only
-    // what stands still.
+    // what stands still. With `together` (a move made by taps called back),
+    // every arc lands at once, as its one sound (motion.motionsFor's).
     setPieces(
       pieces,
       pieceCounts,
-      { turn = null, animate = false, jump = false } = {}
+      { turn = null, animate = false, jump = false, together = false } = {}
     ) {
       if (disposed) {
         return;
@@ -2146,7 +2148,7 @@ export function createScene(
         // Each piece goes from where it is drawn to its place: in an arc to
         // another square, timed to land with its sound; straight within its
         // square or reserve slot; turning on its edge to stand up or lie down
-        const landings = startMotions(before, was, running, jump);
+        const landings = startMotions(before, was, running, jump, together);
         if (changed) {
           landingTimes = landings;
         }

@@ -1851,6 +1851,34 @@ test("landings agree with the sounds for a move made by taps", async ({
       expect(landings[0], square).toBeCloseTo(0.3, 6);
       await atRest(page);
     }
+    // Called back from two squares away: the pieces set down on c1 and d1,
+    // and the one over d1, return to b1 together, as one sound
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,121,12,x2 1 10"]');
+    await atRest(page);
+    for (const square of ["b1", "c1", "d1"]) {
+      await tapTo(page, square);
+      await atRest(page);
+    }
+    await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+    await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+    await expect
+      .poll(
+        () => page.evaluate(() => window.app.$sound.player.history.length),
+        { timeout: 30000 }
+      )
+      .toBe(1);
+    expect(
+      await page.evaluate(() =>
+        window.app.$sound.player.history.map(({ at }) => at.toFixed(2))
+      )
+    ).toEqual(["0.30"]);
+    const back = await page.evaluate(() =>
+      window.__vm.BoardScene.scene.landings()
+    );
+    expect(back).toHaveLength(1);
+    expect(back[0]).toBeCloseTo(0.3, 6);
+    await atRest(page);
+    await expectAtPosition(page);
   } finally {
     await setUI(page, "sound", sound[0]);
     await setUI(page, "soundVolume", sound[1]);
