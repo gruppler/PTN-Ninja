@@ -2,6 +2,7 @@
 // world's coordinates.
 import {
   BufferAttribute,
+  BufferGeometry,
   ExtrudeGeometry,
   LatheGeometry,
   Path,
@@ -37,6 +38,36 @@ export function flatGeometry() {
     4,
     FLAT_RADIUS
   );
+}
+
+// A piece's sides alone: `geometry` without the triangles that lie wholly
+// on its faces, as materials.js tells faces from sides (half way round the
+// rounding from a face), sharing its attributes. "box" for a flat (centered
+// on its middle), "cylinder" for a capstone (base at the origin).
+export function sidesOf(geometry, shape) {
+  const position = geometry.getAttribute("position");
+  const onFace = (i) => {
+    const y = position.getY(i);
+    return shape === "cylinder"
+      ? CAP_HEIGHT - y < 0.75 * CAP_RADIUS || y < 1e-4
+      : FLAT_THICKNESS / 2 - Math.abs(y) < 0.75 * FLAT_RADIUS;
+  };
+  const index = geometry.getIndex();
+  const count = index ? index.count : position.count;
+  const at = (i) => (index ? index.getX(i) : i);
+  const kept = [];
+  for (let i = 0; i < count; i += 3) {
+    const corners = [at(i), at(i + 1), at(i + 2)];
+    if (!corners.every(onFace)) {
+      kept.push(...corners);
+    }
+  }
+  const sides = new BufferGeometry();
+  Object.entries(geometry.attributes).forEach(([name, attribute]) =>
+    sides.setAttribute(name, attribute)
+  );
+  sides.setIndex(kept);
+  return sides;
 }
 
 // A capstone, with its base at the origin

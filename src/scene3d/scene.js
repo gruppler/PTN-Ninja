@@ -64,6 +64,7 @@ import {
 import {
   capGeometry,
   flatGeometry,
+  sidesOf,
   flatPlane,
   frameGeometry,
   insetGeometry,
@@ -438,6 +439,9 @@ export function createScene(
   // and, like 2.5D's, show what is behind them
   const flat = flatGeometry();
   const cap = capGeometry();
+  // Their sides alone, for the inside of a see-through piece's sides
+  const flatSides = sidesOf(flat, "box");
+  const capSides = sidesOf(cap, "cylinder");
   const materials = {};
   const fadedMaterials = {};
   // Each piece material's near-surface pass (nearSurfaceMaterial), keyed as
@@ -623,7 +627,13 @@ export function createScene(
           .filter(
             (key) => meshes[key].material.transparent && meshes[key].visible
           )
-          .flatMap((key) => [meshes[key], nearMeshes[key]])
+          // (and the inside of their sides, which shows only through them:
+          // in front, they cover it whole)
+          .flatMap((key) =>
+            [meshes[key], nearMeshes[key], innerMeshes[key]].filter(
+              (mesh) => mesh && mesh.visible
+            )
+          )
       : [];
     hidden.forEach((mesh) => (mesh.visible = false));
     try {
@@ -1696,7 +1706,7 @@ export function createScene(
             // things, unshadowed (under VSM, a receiver would be drawn into
             // the shadow maps whole)
             const inner = new InstancedMesh(
-              mesh.geometry,
+              kind === "cap" ? capSides : flatSides,
               innerMaterials[name],
               capacity
             );
@@ -2040,6 +2050,8 @@ export function createScene(
       }
       flat.dispose();
       cap.dispose();
+      flatSides.dispose();
+      capSides.dispose();
       [
         ...Object.values(materials),
         ...Object.values(fadedMaterials),
