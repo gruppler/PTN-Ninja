@@ -28,7 +28,9 @@ import {
   Matrix4,
   OneFactor,
   OneMinusSrcAlphaFactor,
+  Quaternion,
   SrcAlphaFactor,
+  Vector3,
   ZeroFactor,
 } from "three";
 import { parseHexRgba } from "../themes";
@@ -416,11 +418,13 @@ export function createHighlights(parent) {
 // `e` reach a third into the neighbour on that side (or stop at the board's
 // edge), `s` and `w`, on the south and west edges only, stay in the square.
 // So no two overlap: an arm meets its neighbour's centre edge to edge. Laid
-// out by the board's sides as the squares lie (layout.screenSide), drawn
-// after the highlight layers and before the printed marks, blended as they
-// are. A change fades over FADE_DURATION along Square.vue's road curves: in
-// (to a segment shown) cubic-bezier(1, 0, 0.5, 0), out (to none)
-// cubic-bezier(0, 1, 0.5, 1).
+// out by the board's sides as the squares lie, drawn after the highlight
+// layers and before the printed marks, blended as they are. A change fades
+// over FADE_DURATION along Square.vue's road curves: in, cubic-bezier(1, 0,
+// 0.5, 0), to a segment shown on a square showing its connections (Road
+// Connections on: 2D's .connected rules carry that curve); out,
+// cubic-bezier(0, 1, 0.5, 1), to none, or to a completed road's segment
+// shown with Road Connections off.
 export const ROAD_ORDER = 0.45;
 const PARTS = ["center", "n", "e", "s", "w"];
 const FILES = "abcdefghijklmnopqrstuvwxyz";
@@ -455,8 +459,7 @@ export const roadIn = cubicBezier(1, 0, 0.5, 0);
 export const roadOut = cubicBezier(0, 1, 0.5, 1);
 
 // The board's sides as the squares lie: [dx, dz] toward the next file (E)
-// and rank (N), which is layout.screenSide("E" / "N") of the transform they
-// were laid out by
+// and rank (N) under the transform they were laid out by
 const sidesOf = (squares) => {
   const at = new Map(squares.map((square) => [square.coord, square]));
   const a1 = at.get("a1");
@@ -729,7 +732,7 @@ export function createRoads(parent) {
           const s = shown[i];
           from[i] = { color: s.color.clone(), opacity: s.opacity };
           // As CSS, by the curve of the state it goes to
-          curve[i] = next.opacity > 0 ? roadIn : roadOut;
+          curve[i] = next.opacity > 0 && mark.connections ? roadIn : roadOut;
           start[i] = now;
         } else {
           shown[i] = { color: next.color.clone(), opacity: next.opacity };
@@ -750,6 +753,36 @@ export function createRoads(parent) {
       const finished = advance(now);
       write();
       return finished;
+    },
+
+    // The segments shown, as drawn: { coord, part, x, z, sx, sz, opacity },
+    // each where its instance lies on the board and its size there
+    segments() {
+      if (!mesh) {
+        return [];
+      }
+      const opacity = mesh.geometry.getAttribute("instanceOpacity");
+      const position = new Vector3();
+      const quaternion = new Quaternion();
+      const scale = new Vector3();
+      const list = [];
+      segments.forEach(({ coord, part }, i) => {
+        const alpha = opacity.getX(i);
+        if (alpha > 0) {
+          mesh.getMatrixAt(i, matrix);
+          matrix.decompose(position, quaternion, scale);
+          list.push({
+            coord,
+            part,
+            x: position.x,
+            z: position.z,
+            sx: scale.x,
+            sz: scale.z,
+            opacity: alpha,
+          });
+        }
+      });
+      return list;
     },
 
     // The segments shown

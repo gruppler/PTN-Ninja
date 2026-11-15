@@ -1003,15 +1003,78 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
         roads: animating ? "animating" : roads,
       };
     });
+  // Where segments are drawn, against the squares as drawn: with E the step
+  // from b3 to c3 and N its quarter turn toward rank 4, b3's east arm runs
+  // from b3's centre + E/6 to c3's centre - E/6, a third wide; e3's, on the
+  // east edge, from e3's centre + E/6 to the edge; a3's west arm from the
+  // west edge to a3's centre - E/6
+  const placed = () =>
+    page.evaluate(() => {
+      const shot = window.__vm.BoardScene.scene.snapshot();
+      const at = (coord) => shot.squares.find((s) => s.coord === coord);
+      const b3 = at("b3");
+      const c3 = at("c3");
+      const b4 = at("b4");
+      const E = [c3.x - b3.x, c3.z - b3.z];
+      const N = [b4.x - b3.x, b4.z - b3.z];
+      // A rectangle from u0 to u1 along E and v0 to v1 along N of `coord`
+      const rect = (coord, u0, u1, v0, v1) => {
+        const { x, z } = at(coord);
+        const u = (u0 + u1) / 2;
+        const v = (v0 + v1) / 2;
+        const size = (axis) =>
+          Math.abs(E[axis]) * (u1 - u0) + Math.abs(N[axis]) * (v1 - v0);
+        return {
+          x: x + u * E[0] + v * N[0],
+          z: z + u * E[1] + v * N[1],
+          sx: size(0),
+          sz: size(1),
+        };
+      };
+      const segment = (coord, part) => {
+        const found = shot.roadSegments.find(
+          (s) => s.coord === coord && s.part === part
+        );
+        return found && { x: found.x, z: found.z, sx: found.sx, sz: found.sz };
+      };
+      const round = (r) =>
+        r &&
+        Object.fromEntries(
+          Object.entries(r).map(([k, n]) => [
+            k,
+            Math.round(n * 1000) / 1000 || 0,
+          ])
+        );
+      return [
+        ["b3", "e", rect("b3", 1 / 6, 5 / 6, -1 / 6, 1 / 6)],
+        ["e3", "e", rect("e3", 1 / 6, 1 / 2, -1 / 6, 1 / 6)],
+        ["a3", "w", rect("a3", -1 / 2, -1 / 6, -1 / 6, 1 / 6)],
+      ].map(([coord, part, want]) => ({
+        coord,
+        part,
+        got: round(segment(coord, part)),
+        want: round(want),
+      }));
+    });
+  const expectPlaced = async (transform) =>
+    (await placed()).forEach(({ coord, part, got, want }) =>
+      expect(got, `${coord} ${part} at ${transform}`).toEqual(want)
+    );
   try {
     await expect.poll(shown).toEqual({ given: true, roads: 11 });
+    await expectPlaced([0, 0]);
     for (const transform of [
       [1, 0],
-      [1, 1],
+      [2, 0],
+      [3, 0],
       [0, 1],
+      [1, 1],
+      [2, 1],
+      [3, 1],
     ]) {
       await setUI(page, "boardTransform", transform);
       await expect.poll(shown).toEqual({ given: true, roads: 11 });
+      await expectPlaced(transform);
     }
     // Roads off, the game over: the road stays
     await setUI(page, "showRoads", false);
@@ -1022,6 +1085,63 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
   } finally {
     await setUI(page, "showRoads", true);
     await setUI(page, "boardTransform", [0, 0]);
+  }
+});
+
+// As Square.vue's rules: a segment fades in on the road-in curve, slow to
+// start, where the square shows its connections (Road Connections on); a
+// completed road shown with them off fades in on road-out, quick to start.
+// e3, empty before 5. e3 completes the road, with the fade slowed to 30 s.
+test("a road's segments fade in on 2D's curves", async ({ page }) => {
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "x5/x5/1,1,1,1,x/x5/2,2,2,2,x 1 5"]\n\n5. e3'
+  );
+  await enter3D(page);
+  // e3's centre, as drawn, while the fade runs
+  const e3 = () =>
+    page.evaluate(() => {
+      const { scene } = window.__vm.BoardScene;
+      const found = scene
+        .snapshot()
+        .roadSegments.find((s) => s.coord === "e3" && s.part === "center");
+      return {
+        animating: scene.stats().animating,
+        opacity: found ? found.opacity : 0,
+      };
+    });
+  const fadeIn = async (showRoads) => {
+    await setUI(page, "showRoads", showRoads);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
+    );
+    await atRest(page);
+    expect((await e3()).opacity).toBe(0);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.01));
+    await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
+  };
+  try {
+    // Road-out: past 0.15 of its way within the first percent of its time
+    await fadeIn(false);
+    await expect
+      .poll(async () => {
+        const { animating, opacity } = await e3();
+        return animating && opacity > 0.15 * 0.8;
+      })
+      .toBe(true);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    // Road-in: still under a hundredth of its way at a twentieth of its time
+    await fadeIn(true);
+    await page.waitForTimeout(1500);
+    const { animating, opacity } = await e3();
+    expect(animating).toBe(true);
+    expect(opacity).toBeLessThan(0.01 * 0.8);
+  } finally {
+    await page.evaluate(() => {
+      const { scene } = window.__vm.BoardScene;
+      if (scene) scene.setTimeScale(1);
+    });
+    await setUI(page, "showRoads", true);
   }
 });
 

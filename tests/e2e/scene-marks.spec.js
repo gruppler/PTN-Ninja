@@ -286,6 +286,7 @@ test("roads follow the 2D board's rules", async ({ page }) => {
       s: 0,
       w: 0,
       edges: { n: false, e: false },
+      connections: true,
     });
     // a3, on the west edge, draws its arm to that edge
     expect(connected.a3).toMatchObject({ center: 0.2, w: 0.2, e: 0.2 });
@@ -301,14 +302,18 @@ test("roads follow the 2D board's rules", async ({ page }) => {
       s: 0,
       w: 0,
       edges: { n: false, e: false },
+      connections: true,
     });
     // e3, on the east edge: its arm stays in its square
     expect(roads.e3).toMatchObject({ e: 0.8, edges: { n: false, e: true } });
 
     // Roads off, the game over: the road still shows (2D's
-    // showCompletedRoadSegments)
+    // showCompletedRoadSegments), not showing its connections
     await setUI(page, "showRoads", false);
-    expect((await roadMarks(page)).b3).toEqual(roads.b3);
+    expect((await roadMarks(page)).b3).toEqual({
+      ...roads.b3,
+      connections: false,
+    });
 
     // Roads off, no road: nothing
     await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,x2/x5/x5 2 3"]');

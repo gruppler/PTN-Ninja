@@ -176,38 +176,6 @@ test("squares follow the board transform", async ({ page }) => {
   });
 });
 
-// A road's arm toward a side of its square points at the neighbour on that
-// side, however the board is turned or flipped
-test("a road's arms point where the board's sides are", async ({ page }) => {
-  const results = await page.evaluate(async () => {
-    const { layout } = await window.app.$scene3d();
-    const neighbours = { N: "c4", E: "d3", S: "c2", W: "b3" };
-    const out = [];
-    for (let r = 0; r < 4; r++) {
-      for (let f = 0; f < 2; f++) {
-        const transform = [r, f];
-        const list = layout.squares({ size: 5, transform });
-        const at = (coord) => list.find((s) => s.coord === coord);
-        const c3 = at("c3");
-        Object.keys(neighbours).forEach((side) => {
-          const other = at(neighbours[side]);
-          out.push({
-            transform,
-            side,
-            got: layout.screenSide(side, transform),
-            want: [other.x - c3.x, other.z - c3.z],
-          });
-        });
-      }
-    }
-    return out;
-  });
-  expect(results).toHaveLength(32);
-  results.forEach(({ transform, side, got, want }) =>
-    expect({ transform, side, got }).toEqual({ transform, side, got: want })
-  );
-});
-
 // Each square's ring as the game numbers it (Game/Board/Square.js): 1 at the
 // edge, counting inward
 test("each square's ring is the game's", async ({ page }) => {

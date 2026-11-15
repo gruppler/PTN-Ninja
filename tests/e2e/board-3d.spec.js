@@ -41,6 +41,7 @@ const FULL_QUALITY = [
   "from straight above, a highlighted square is the 2D board's colour",
   "from straight above, a see-through piece shows the board through its fill",
   "from straight above, an opaque flat's top is its colour",
+  "from straight above, a see-through flat's centre is the 2D board's pixel",
 ];
 
 // Whether a channel the scene draws (0-255, sRGB) is the colour it should
@@ -7002,9 +7003,12 @@ test.describe("with WebGL", () => {
   });
 
   // Bubbletron's see-through flat on d3, from straight above: the middle of
-  // its top is the 2D board's pixel there. Unblocked by dev's fix to the 2D
-  // piece outline (Piece.vue) being merged into this branch: until then the
-  // 2D board draws the outline's colour into a see-through stone's middle.
+  // its top is the 2D board's pixel there (the 2D outline, Piece.vue, an
+  // inset shadow, leaves a see-through stone's middle to its fill). On hold:
+  // on the GPU the 3D middle reads 46,51,82 and the 2D 35,40,73, about 0.01
+  // to 0.018 apart in linear light, the lamps' lift on a flat's top in the
+  // middle of the board (see "an opaque flat's top is its colour"), which
+  // the 2D board does not have. On f6 they read 38,43,80 and 34,37,78.
   test.fixme(
     "from straight above, a see-through flat's centre is the 2D board's pixel",
     async ({ page }) => {

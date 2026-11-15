@@ -194,9 +194,12 @@ export function squareMarks({ ui, game, hover }) {
 // the neighbour, or stays in the square on that edge (`edges`). Each is an
 // opacity: 0.2 where the square's piece connects that way, 0.8 where it is
 // part of a road, 0 where not drawn; in the road colour of the square's top
-// piece's player. `ui` and `game` are the store's state.ui and state.game.
-// Returns { [coord]: { color, center, n, e, s, w, edges: { n, e } } }, a
-// square that shows nothing left out.
+// piece's player. `connections` is whether the square shows its connections
+// (2D's .connected classes, Road Connections on), whose rules fade a segment
+// in on the road-in curve; a completed road shown with them off fades in on
+// road-out. `ui` and `game` are the store's state.ui and state.game.
+// Returns { [coord]: { color, center, n, e, s, w, edges: { n, e },
+// connections } }, a square that shows nothing left out.
 export function roadMarks({ ui, game }) {
   const colors = (ui.theme && ui.theme.colors) || {};
   const { board, position, config } = game;
@@ -240,6 +243,7 @@ export function roadMarks({ ui, game }) {
         s: opacity("S"),
         w: opacity("W"),
         edges: { n: Boolean(edges.N), e: Boolean(edges.E) },
+        connections: showRoads,
       };
       if (mark.center || mark.n || mark.e || mark.s || mark.w) {
         result[coord] = mark;

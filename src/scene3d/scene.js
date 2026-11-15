@@ -2010,8 +2010,9 @@ export function createScene(
     // given, and its scale; the number of contact shades; the stack counts on
     // the pieces, where each lies; the marks on the board, and the marks on
     // the squares (setSquareMarks's `list`) and the roads (setRoads's), as
-    // given; each square's ground as drawn (where it lies at rest); the pieces in motion;
-    // and, only while the board turns, the `body`: { angle, lift }
+    // given; the road segments shown, where each is drawn; each square's
+    // ground as drawn (where it lies at rest); the pieces in motion; and,
+    // only while the board turns, the `body`: { angle, lift }
     snapshot() {
       return {
         pieces: placed.map((piece) => {
@@ -2031,6 +2032,7 @@ export function createScene(
         marks: markList.map((mark) => ({ ...mark })),
         squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
         roads: JSON.parse(JSON.stringify(roadList)),
+        roadSegments: roads.segments(),
         squares: squareList.map(({ coord, x, z }, i) => ({
           coord,
           x,
