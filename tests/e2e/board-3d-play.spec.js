@@ -1146,7 +1146,10 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
       [3, 1],
     ]) {
       await setUI(page, "boardTransform", transform);
-      await expect.poll(shown).toEqual({ given: true, roads: 11 });
+      // A turn takes seconds under software rendering
+      await expect
+        .poll(shown, { timeout: 30000 })
+        .toEqual({ given: true, roads: 11 });
       await expectPlaced(transform);
     }
     // Roads off, the game over: the road stays
