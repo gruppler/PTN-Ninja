@@ -453,9 +453,6 @@ export function createScene(
   let ride = null;
   // The pieces in motion
   let moving = 0;
-  // How many arcs started so far were held under the ceiling with less
-  // room than they needed (motionsFor's `capped`), for tests
-  let cappedArcs = 0;
   // The pieces' own motions (motionsFor's), by id, each with its `from` and
   // `to` and the clock's `start`; those under way (past their delay), and of
   // those, the ones in the air or tipping over, which touch nothing
@@ -883,14 +880,14 @@ export function createScene(
   };
   // Starts what waited for the turns that have just ended
   const startQueued = () => {
-    const { turn, squares, pieces, pieceCounts, jump } = queued;
+    const { turn, squares, pieces, pieceCounts } = queued;
     queued = null;
     decision = null;
     if (squares) {
       api.setSquares(squares, { turn, animate: true });
     }
     if (pieces) {
-      api.setPieces(pieces, pieceCounts, { turn, animate: true, jump });
+      api.setPieces(pieces, pieceCounts, { turn, animate: true });
     }
   };
   // Whether two lists hold the same things: objects with the same fields
@@ -1370,7 +1367,6 @@ export function createScene(
       jump,
     });
     const landings = [];
-    cappedArcs += fresh.filter((motion) => motion.capped).length;
     fresh.forEach((motion) => {
       const to = placed.find((piece) => piece.id === motion.id);
       motions.set(motion.id, {
@@ -1913,7 +1909,10 @@ export function createScene(
     // the same pieces again change nothing while a turn runs; anything else
     // ends every turn at once, and then, with `animate`, each piece goes from
     // where it is drawn to its place as motion.motionsFor says (an arc to
-    // another square, landing with its sound), or, without, is there at once.
+    // another square), or, without, is there at once. The sounds are not
+    // played from here: the arcs are timed by the constants motion.js shares
+    // with boot/sound.js (PIECE_TRANSITION, DROP_GAP), and landings() is
+    // there for the test that checks the two agree.
     // In the air a piece touches nothing: no contact shade under it, no stack
     // contact to or from it. A piece placed `faded` (layout.pieceTransforms)
     // is drawn see-through, casts no shadow, and has no contact shade, nor
@@ -1930,13 +1929,7 @@ export function createScene(
       }
       const how = decide(turn, animate);
       if (how === "queue") {
-        // A jump waiting stays one, though a later change comes with it
-        const waiting = enqueue(turn);
-        Object.assign(waiting, {
-          pieces,
-          pieceCounts,
-          jump: Boolean(waiting.jump || jump),
-        });
+        Object.assign(enqueue(turn), { pieces, pieceCounts });
         return;
       }
       const next = pieces.map((piece) => ({ ...piece })).sort(byId);
@@ -1956,7 +1949,12 @@ export function createScene(
       // Whether any piece is placed anew
       const changed = !sameList(next, placed);
       // The pieces' own motions end where they are drawn: what comes now
-      // starts from there
+      // starts from there. A turn or flip first puts them where they land
+      // (and fades what they bury), as a move during a turn first ends it:
+      // nothing rides the board in the air
+      if (turn) {
+        pieceMotion.finish();
+      }
       const running = stopMotions();
       const groups = {};
       pieces.forEach((piece) => {
@@ -2255,8 +2253,9 @@ export function createScene(
       return {
         ...counts,
         moving,
-        cappedArcs,
         animating: animations.length > 0,
+        // Whether the board turns or flips, or a turn waits to
+        turning: turning(),
         // Whether the view is being driven
         driving: driver !== null,
         labels: labels.count(),

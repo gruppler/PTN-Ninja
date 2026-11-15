@@ -2051,6 +2051,11 @@ export default {
           }
           return;
         }
+        // A scene whose context was lost while out of sight is made again,
+        // behind the spinner, not waited for
+        if (this.sceneState === "lost" && this.sceneKept) {
+          this.releaseScene();
+        }
         // Not where it can't be made: it has said so once
         const kept = this.sceneKept && this.sceneMountable;
         this.sceneKept = this.sceneState !== "failed";

@@ -513,6 +513,59 @@ test("the highlighter paints in 3D", async ({ page }) => {
     .toEqual(["a3", "a5"]);
 });
 
+// A finger paints as the mouse does
+test("the highlighter paints in 3D by touch", async ({ browser, baseURL }) => {
+  // A touchscreen from the start, as the pinch's
+  const context = await browser.newContext({
+    ...devices["Desktop Chrome"],
+    hasTouch: true,
+    baseURL,
+  });
+  const page = await context.newPage();
+  try {
+    const cdp = await context.newCDPSession(page);
+    await openApp(page, { timeout: 120000 });
+    await page.evaluate(
+      (options) => (window.__sceneTest = options),
+      CHEAP_SCENE
+    );
+    await setUI(page, "showPTN", false);
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+    await enter3D(page);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
+    );
+    const at = async (coord) => drawnAt(page, await squareTop(page, coord));
+    const [a3, a4, a5] = [await at("a3"), await at("a4"), await at("a5")];
+    const touch = (type, points) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      });
+    await touch("touchStart", [[a3.x, a3.y]]);
+    for (const [p, q] of [
+      [a3, a4],
+      [a4, a5],
+    ]) {
+      // A frame apart, as a finger moves
+      for (let i = 1; i <= 4; i++) {
+        await touch("touchMove", [
+          [p.x + ((q.x - p.x) * i) / 4, p.y + ((q.y - p.y) * i) / 4],
+        ]);
+        await page.evaluate(
+          () => new Promise((resolve) => requestAnimationFrame(resolve))
+        );
+      }
+    }
+    await touch("touchEnd", []);
+    await expect
+      .poll(async () => (await store(page)).highlighted)
+      .toEqual(["a3", "a4", "a5"]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("a disabled board takes no taps", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page);
@@ -591,6 +644,70 @@ test("taps and hover wait for a turn to end", async ({ page }) => {
   expect(hovered).toBeTruthy();
   await page.mouse.click(a3.x, a3.y);
   await expect.poll(() => branchLine(page, "")).toEqual(["a1", "f6", hovered]);
+});
+
+// A move during a turn jumps the turn to its end, and the pieces then arc:
+// the board is still, so taps, hover and the frame's labels wait no longer
+test("a move that cuts a turn short lets taps through at once", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page);
+  await timeScale(page, 0.02);
+  try {
+    await setUI(page, "boardTransform", [1, 0]);
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.BoardScene.isTurning()))
+      .toBe(true);
+    const now = await page.evaluate(async () => {
+      await window.app.$store.dispatch("game/INSERT_PLY", "c3");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const { BoardScene } = window.__vm;
+      return {
+        turning: BoardScene.isTurning(),
+        moving: BoardScene.scene.stats().moving,
+        body: BoardScene.scene.snapshot().body || null,
+      };
+    });
+    expect(now.moving).toBeGreaterThan(0);
+    expect(now.body).toBeNull();
+    expect(now.turning).toBe(false);
+  } finally {
+    await timeScale(page, 1);
+  }
+});
+
+// While pieces fly, a tap acts on the position as the store has it, as on
+// the 2D board: a piece in the air is already where it is going
+test("a tap while pieces fly acts on the position", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page);
+  const b1 = await drawnAt(page, await squareCentre(page, "b1"));
+  const c1 = await drawnAt(page, await squareCentre(page, "c1"));
+  await timeScale(page, 0.02);
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "b1")
+    );
+    await expect
+      .poll(async () => (await sceneStats(page)).moving, { timeout: 30000 })
+      .toBeGreaterThan(0);
+    // A tap on the stone just played, still on its way to b1, stands it up,
+    // as a tap on it does on the 2D board
+    await page.mouse.click(b1.x, b1.y);
+    await expect.poll(() => branchLine(page, "")).toEqual(["a1", "f6", "Sb1"]);
+    expect((await store(page)).selected).toBe(0);
+    // A tap on c1 plays there, the first stone still in the air
+    await page.mouse.click(c1.x, c1.y);
+    await expect
+      .poll(() => branchLine(page, ""))
+      .toEqual(["a1", "f6", "Sb1", "c1"]);
+    expect((await sceneStats(page)).moving).toBeGreaterThan(0);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  await expectAtPosition(page);
 });
 
 test("hover follows a turn of the board under a still mouse", async ({
@@ -1956,46 +2073,78 @@ test("the ply a step is measured from follows the position", async ({
   ]);
 });
 
-test("a jump that waits for a turn is still a jump", async ({ page }) => {
-  await loadPTN(page, POSITION);
+// A turn or flip that starts while pieces are in the air first puts them
+// where they land (and fades what they bury), as a move during a turn
+// first ends the turn: nothing rides the board in the air
+test("a turn during a move starts from where the pieces land", async ({
+  page,
+}) => {
+  // c1 holds five, white's b1 flat joins them: the bottom one is buried
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,1,21212,x2 1 10"]');
   await enter3D(page);
-  await page.evaluate(() => {
-    const scene = window.__vm.BoardScene.scene;
-    const setPieces = scene.setPieces;
-    window.__given = [];
-    scene.setPieces = (pieces, counts, options = {}) => {
-      window.__given.push({
-        turn: Boolean(options.turn),
-        jump: Boolean(options.jump),
-      });
-      return setPieces(pieces, counts, options);
-    };
-  });
-  const capped = (await sceneStats(page)).cappedArcs;
-  // A flip, slowly; during it, a quarter turn and the first ply at once,
-  // which wait for the flip
-  await timeScale(page, 0.02);
-  try {
-    await setUI(page, "boardTransform", [0, 1]);
-    await expect
-      .poll(() => page.evaluate(() => window.__vm.BoardScene.isTurning()))
-      .toBe(true);
-    await page.evaluate(() => (window.__given.length = 0));
-    await page.evaluate(() => {
-      const store = window.app.$store;
-      store.dispatch("ui/SET_UI", ["boardTransform", [1, 1]]);
-      store.dispatch("game/FIRST");
-    });
-    await expect
-      .poll(() => page.evaluate(() => window.__given.length))
-      .toBeGreaterThan(0);
-  } finally {
-    await timeScale(page, 1);
+  const faded = async () => (await sceneStats(page)).faded;
+  const before = await faded();
+  // Each ply, the board's transform as it flies, and how many more pieces
+  // are faded than at first once it has landed
+  for (const [ply, transform, buried] of [
+    ["b1>", [1, 0], 1],
+    // From the reserve, and a flip
+    ["e5", [1, 1], 1],
+  ]) {
+    await timeScale(page, 0.02);
+    try {
+      await page.evaluate(
+        (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
+        ply
+      );
+      await expect
+        .poll(async () => (await sceneStats(page)).moving, { timeout: 30000 })
+        .toBeGreaterThan(0);
+      // Well on the way
+      await page.evaluate(() =>
+        window.__vm.BoardScene.scene.setTimeScale(0.002)
+      );
+      const shot = await page.evaluate(async (transform) => {
+        const { layout } = await window.app.$scene3d();
+        const { state, dispatch } = window.app.$store;
+        await dispatch("ui/SET_UI", ["boardTransform", transform]);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const scene = window.__vm.BoardScene.scene;
+        const shot = scene.snapshot();
+        const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+        const size = state.game.config.size;
+        return {
+          body: shot.body || null,
+          drawn: shot.pieces,
+          placed: layout
+            .pieceTransforms({
+              pieces: state.game.board.pieces,
+              config: state.game.config,
+              transform: state.ui.boardTransform,
+              showUnplayed: state.ui.unplayedPieces,
+              buried: state.ui.board3DBuried,
+            })
+            .sort(byId)
+            .map((p) => ({ ...p, on: layout.onBoard(size, p) })),
+          faded: scene.stats().faded,
+        };
+      }, transform);
+      // At rest on the board as it starts to turn: each piece on it as high
+      // above the board as where it lands, the rest where they land
+      const lift = shot.body ? shot.body.lift : 0;
+      const off = shot.placed
+        .map((to) => {
+          const from = shot.drawn.find((p) => p.id === to.id);
+          const y = to.on ? from.y - lift : from.y;
+          return Math.abs(y - to.y) > 1e-3 ? `${to.id} ${y} not ${to.y}` : null;
+        })
+        .filter(Boolean);
+      expect(off, `${ply}: not at rest`).toEqual([]);
+      expect(shot.faded, `${ply}: faded`).toBe(before + buried);
+    } finally {
+      await timeScale(page, 1);
+    }
+    await atRest(page);
+    await expectAtPosition(page);
   }
-  await atRest(page);
-  // Given with the turn, then started when the flip ends: a jump both times
-  const given = await page.evaluate(() => window.__given);
-  expect(given.length).toBeGreaterThan(1);
-  expect(given.every(({ turn, jump }) => turn && jump)).toBe(true);
-  expect((await sceneStats(page)).cappedArcs).toBe(capped);
 });

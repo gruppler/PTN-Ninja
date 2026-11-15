@@ -302,8 +302,15 @@ export default {
         jump,
       });
       this.given("pieces");
-      if (this.scene.stats().animating) {
-        if (turn) this.turning = true;
+      const { animating, turning } = this.scene.stats();
+      if (animating) {
+        if (turn) {
+          this.turning = true;
+        } else if (this.turning && !turning) {
+          // A move has ended the turn at once, and its pieces now move on
+          // the board at rest
+          this.onSettled();
+        }
       } else if ((turn && !this.turnSettled) || this.turning) {
         // Asked to turn, and nothing animates: the turn is over already,
         // unless the scene has said so in this flush

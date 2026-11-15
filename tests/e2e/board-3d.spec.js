@@ -6056,6 +6056,41 @@ test.describe("with WebGL", () => {
     });
   });
 
+  // A context lost while the scene is kept out of sight is not waited for:
+  // back in 3D, the scene is made again
+  test("a context lost while 3D is left is made again on return", async ({
+    page,
+  }) => {
+    // Kept, as the app keeps it, for the minute
+    await page.evaluate(() =>
+      Object.assign(window.__sceneTest, { releaseDelay: 60000 })
+    );
+    try {
+      await choose(page, "2d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      const lose = await page.evaluate(() => {
+        const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+        const lose = gl.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+        return Boolean(lose);
+      });
+      test.skip(!lose, "this browser can't lose a context on request");
+      await expect
+        .poll(() => page.evaluate(() => window.__vm.Board.sceneState))
+        .toBe("lost");
+      await choose(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      await find(page, "BoardScene");
+      expect(
+        await page.evaluate(() =>
+          window.__vm.BoardScene.$el.getContext("webgl2").isContextLost()
+        )
+      ).toBe(false);
+    } finally {
+      await page.evaluate(() => delete window.__sceneTest.releaseDelay);
+    }
+  });
+
   test("leaving 3D gives the 2.5D board back", async ({ page }) => {
     await choose(page, "2.5d");
     await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
