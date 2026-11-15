@@ -858,6 +858,154 @@ test("buried pieces drawn mini lie small beside their stack, as in 2D", async ({
   ]);
 });
 
+test("selected pieces are lifted", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2');
+  // The placements as the store has them now, with the lift's size
+  const place = () =>
+    page.evaluate(async () => {
+      const { layout, dimensions } = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      return {
+        lift: dimensions.SELECTED_LIFT,
+        thickness: dimensions.FLAT_THICKNESS,
+        list: layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: true,
+        }),
+      };
+    });
+  const dispatch = (type, payload) =>
+    page.evaluate(
+      ([type, payload]) => window.app.$store.dispatch(type, payload),
+      [type, payload]
+    );
+  const before = await place();
+  const { lift, thickness } = before;
+  // Three flat thicknesses
+  expect(lift).toBeCloseTo(3 * thickness, 10);
+  expect(before.list.filter((p) => "lifted" in p)).toEqual([]);
+
+  await dispatch("game/SELECT_SQUARE", { square: "c3" });
+  const held = await place();
+  const c3 = held.list
+    .filter((p) => p.square === "c3")
+    .sort((a, b) => a.y - b.y);
+  expect(c3.map((p) => p.y)).toEqual([lift, thickness + lift]);
+  expect(c3.map((p) => p.lifted)).toEqual([true, true]);
+  // Everything else as it was, with no `lifted`
+  const others = (list) => list.filter((p) => p.square !== "c3");
+  expect(others(held.list)).toEqual(others(before.list));
+
+  await dispatch("game/CANCEL_MOVE");
+  expect((await place()).list).toEqual(before.list);
+  await dispatch("game/SELECT_PIECE", { type: "flat" });
+  const chosen = await place();
+  const next = await page.evaluate(
+    () => window.app.$store.state.game.selected.pieces
+  );
+  const lifted = chosen.list.filter((p) => p.lifted);
+  expect(lifted.length).toBe(1);
+  expect(lifted[0]).toMatchObject({ color: 1, kind: "flat", square: null });
+  const rest = before.list.find((p) => p.id === lifted[0].id);
+  expect(lifted[0].y).toBeCloseTo(rest.y + lift, 10);
+  expect({ ...lifted[0], y: rest.y, lifted: undefined }).toEqual({
+    ...rest,
+    lifted: undefined,
+  });
+  expect(chosen.list.filter((p) => !p.lifted)).toEqual(
+    before.list.filter((p) => p.id !== lifted[0].id)
+  );
+  expect(next.length).toBe(1);
+  await dispatch("game/CANCEL_MOVE");
+});
+
+test("a lifted stack taller than the carry limit leaves its buried pieces", async ({
+  page,
+}) => {
+  // 5×5: seven on a5, white's on top, white to move: five can be carried
+  await loadPTN(page, '[Size "5"]\n[TPS "2121211,x4/x5/x5/x5/x5 1 12"]');
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SELECT_SQUARE", { square: "a5" })
+  );
+  const result = await page.evaluate(async () => {
+    const { layout, dimensions } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const { pieces } = state.game.board;
+    const byLevel = (list) =>
+      Object.keys(pieces)
+        .filter((id) => pieces[id].square === "a5")
+        .sort((a, b) => pieces[a].z - pieces[b].z)
+        .map((id) => list.find((p) => p.id === id))
+        .map((p) => ({
+          y: Math.round(p.y * 1e6) / 1e6,
+          lifted: Boolean(p.lifted),
+          faded: Boolean(p.faded),
+          mini: Boolean(p.mini),
+        }));
+    const all = {};
+    ["fade", "mini", "full"].forEach((buried) => {
+      const list = layout.pieceTransforms({
+        pieces,
+        config: state.game.config,
+        transform: [0, 0],
+        showUnplayed: false,
+        buried,
+      });
+      all[buried] = {
+        levels: byLevel(list),
+        // The board's contact shades: none under a lifted piece
+        shaded: layout
+          .contactShades(list)
+          .map((s) => s.id)
+          .filter((id) => pieces[id].square === "a5"),
+      };
+    });
+    return {
+      all,
+      selected: state.game.selected.pieces.length,
+      lift: dimensions.SELECTED_LIFT,
+      thickness: dimensions.FLAT_THICKNESS,
+      miniScale: layout.MINI_SCALE,
+    };
+  });
+  await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+  const { all, lift, thickness, miniScale } = result;
+  const r = (v) => Math.round(v * 1e6) / 1e6;
+  expect(result.selected).toBe(5);
+  const held = (level) => ({
+    y: r(level * thickness + lift),
+    lifted: true,
+    faded: false,
+    mini: false,
+  });
+  // Faded: the two buried stay where they are, faded; the five above rise
+  expect(all.fade.levels).toEqual([
+    { y: 0, lifted: false, faded: true, mini: false },
+    { y: r(thickness), lifted: false, faded: true, mini: false },
+    ...[2, 3, 4, 5, 6].map(held),
+  ]);
+  // Mini: the two buried lie small beside the square; the five rise from
+  // the board
+  expect(all.mini.levels).toEqual([
+    { y: 0, lifted: false, faded: false, mini: true },
+    { y: r(thickness * miniScale), lifted: false, faded: false, mini: true },
+    ...[0, 1, 2, 3, 4].map(held),
+  ]);
+  // Full: the two below stay, the five above rise
+  expect(all.full.levels).toEqual([
+    { y: 0, lifted: false, faded: false, mini: false },
+    { y: r(thickness), lifted: false, faded: false, mini: false },
+    ...[2, 3, 4, 5, 6].map(held),
+  ]);
+  // A lifted bottom piece has no shade on the board: in mini the five lift
+  // off the board, and only the mini pile's bottom has one
+  expect(all.mini.shaded.length).toBe(1);
+  expect(all.fade.shaded).toEqual([]);
+  expect(all.full.shaded.length).toBe(1);
+});
+
 test("coordinates follow the board transform", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await setUI(page, "axisLabelsSmall", false);

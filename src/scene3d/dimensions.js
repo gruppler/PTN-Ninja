@@ -6,6 +6,9 @@ export const FLAT_SIZE = 0.5;
 export const FLAT_THICKNESS = 0.1875;
 // The rounding of a flat's edges, and of a wall's width
 export const FLAT_RADIUS = 0.05;
+// How far selected pieces rise: a stack in hand, or the next piece chosen
+// from the reserve (the 2.5D board lifts them 0.6)
+export const SELECTED_LIFT = 3 * FLAT_THICKNESS;
 
 // A capstone's width
 export const CAP_DIAMETER = 0.5;

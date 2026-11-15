@@ -17,6 +17,7 @@ import {
   INSET_LIFT,
   LIP,
   PIECE_HEIGHT,
+  SELECTED_LIFT,
   WALL_YAW,
 } from "./dimensions";
 
@@ -412,7 +413,9 @@ const SHOWN_PAST_SIZE = 10;
 // 2.5D board fades them; "mini", each `mini: true` with `scale` MINI_SCALE,
 // beside the rest of its stack, which stands on the board, and the lowest of
 // a tall stack left out as the 2D board leaves them out; or "full", as any
-// other piece.
+// other piece. A selected piece, the stack in hand or the reserve's piece
+// chosen, rises SELECTED_LIFT from where it would rest, `lifted: true`
+// (absent otherwise); the pieces left under it stay where they are.
 export function pieceTransforms({
   pieces,
   config,
@@ -482,6 +485,11 @@ export function pieceTransforms({
       }
     }
     const kind = pieceKind(piece);
+    // The pieces in hand are the stack's top ones: never buried
+    const lifted = Boolean(piece.isSelected && !small);
+    if (lifted) {
+      y += SELECTED_LIFT;
+    }
     list.push({
       id,
       color: piece.color,
@@ -495,6 +503,7 @@ export function pieceTransforms({
         ? { faded: true }
         : {}),
       ...(small ? { mini: true, scale: MINI_SCALE } : {}),
+      ...(lifted ? { lifted: true } : {}),
     });
   });
   return list;
@@ -503,8 +512,9 @@ export function pieceTransforms({
 // What can be picked (pick.js), from the placements as they are going
 // (pieceTransforms' output), the squares (squares()'s) and the layout:
 // { size, squares: [{ coord, x, z }], columns: [{ coord, x, z, top, half }],
-// one per occupied square, `top` the highest point of its pieces and `half`
-// half its width, and one more for a square's pile of mini pieces (not
+// one per occupied square, `top` the highest point of its pieces (a stack in
+// hand's lifted top: what an arc must clear) and `half` half its width, and
+// one more for a square's pile of mini pieces (not
 // picked: pick.js picks the board's surface under played pieces; kept for
 // the arcs of moving pieces to clear); reserve:
 // [{ id, x, z, top }], one per stack of unplayed pieces, `id` its top
@@ -569,8 +579,9 @@ const FOOTPRINTS = {
 // the board or the table, the bottom piece of each stack, lying on it: { id,
 // x, y, z, yaw, width, depth, radius }. A piece resting on another has the
 // stack contact (materials.js) instead, and a piece above the board with
-// nothing under it has none. A faded piece has none, and the piece on it
-// none either: seen through it, a shade would be a dark slab in the stack.
+// nothing under it has none: a lifted one too. A faded piece has none, and
+// the piece on it none either: seen through it, a shade would be a dark slab
+// in the stack.
 export function contactShades(all) {
   return all
     .filter((p) => !p.faded && p.y <= 0)

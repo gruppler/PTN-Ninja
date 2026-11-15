@@ -1273,3 +1273,166 @@ test("hovering and highlighting leave the board at rest", async ({ page }) => {
     window.app.$store.dispatch("game/SET_HIGHLIGHTER_SQUARES", {})
   );
 });
+
+// Each piece drawn on the board, by square, bottom up: [id, y, lifted]
+const drawnStacks = (page) =>
+  page.evaluate(() => {
+    const shot = window.__vm.BoardScene.scene.snapshot();
+    const stacks = {};
+    shot.pieces
+      .filter((p) => p.square)
+      .sort((a, b) => a.y - b.y)
+      .forEach((p) =>
+        (stacks[p.square] = stacks[p.square] || []).push([
+          p.id,
+          Math.round(p.y * 1e6) / 1e6,
+          Boolean(p.lifted),
+        ])
+      );
+    return stacks;
+  });
+
+// Where the store says each piece on the board is drawn: at its level, and
+// lifted while it is selected
+const expectedStacks = (page) =>
+  page.evaluate(async () => {
+    const { dimensions } = await window.app.$scene3d();
+    const { pieces } = window.app.$store.state.game.board;
+    const stacks = {};
+    Object.values(pieces)
+      .filter((p) => p.square)
+      .sort((a, b) => a.z - b.z)
+      .forEach((p) =>
+        (stacks[p.square] = stacks[p.square] || []).push([
+          p.id,
+          Math.round(
+            (p.z * dimensions.FLAT_THICKNESS +
+              (p.isSelected ? dimensions.SELECTED_LIFT : 0)) *
+              1e6
+          ) / 1e6,
+          Boolean(p.isSelected),
+        ])
+      );
+    return stacks;
+  });
+
+// The stack counts on the pieces, by square: [text, y], with the drawn top
+// of the square's pieces
+const countsOn = (page) =>
+  page.evaluate(async () => {
+    const { dimensions } = await window.app.$scene3d();
+    const shot = window.__vm.BoardScene.scene.snapshot();
+    const result = {};
+    shot.counts.forEach(({ pieceId, text, y }) => {
+      const piece = shot.pieces.find((p) => p.id === pieceId);
+      const top = Math.max(
+        ...shot.pieces
+          .filter((p) => p.square === piece.square)
+          .map((p) => p.y + dimensions.PIECE_HEIGHT[p.kind])
+      );
+      result[piece.square] = { text, above: Math.round((y - top) * 1e4) };
+    });
+    return result;
+  });
+
+test("a stack in hand is lifted and counted", async ({ page }) => {
+  await setUI(page, "stackCounts", false);
+  await setUI(page, "centerStackCounts", true);
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2');
+  await enter3D(page);
+  const resting = await expectedStacks(page);
+  expect(await drawnStacks(page)).toEqual(resting);
+  expect(await countsOn(page)).toEqual({});
+
+  // c3's flat and capstone rise, counted on the capstone's lifted top
+  await tapSquare(page, "c3");
+  await expect.poll(() => expectedStacks(page)).not.toEqual(resting);
+  const held = await expectedStacks(page);
+  expect(held.c3.map(([, , lifted]) => lifted)).toEqual([true, true]);
+  await expect.poll(() => drawnStacks(page), { timeout: 30000 }).toEqual(held);
+  await expect
+    .poll(() => countsOn(page), { timeout: 30000 })
+    .toEqual({ c3: { text: "2", above: 20 } });
+
+  // One dropped on d3; the other, still in hand, lifted over d3
+  await tapSquare(page, "d3");
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.app.$store.state.game.selected.squares.length)
+    )
+    .toBe(2);
+  const moving = await expectedStacks(page);
+  expect(moving.d3.map(([, , lifted]) => lifted)).toEqual([false, true]);
+  await expect
+    .poll(() => drawnStacks(page), { timeout: 30000 })
+    .toEqual(moving);
+  await expect
+    .poll(() => countsOn(page), { timeout: 30000 })
+    .toEqual({ d3: { text: "1", above: 20 } });
+
+  // Escape: everything back where it was, nothing lifted
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => drawnStacks(page), { timeout: 30000 })
+    .toEqual(resting);
+  await setUI(page, "centerStackCounts", false);
+});
+
+test("the lift eases, and snaps without Board Animation", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5');
+  await enter3D(page);
+  const next = await page.evaluate(() => {
+    const { pieces } = window.app.$store.state.game.board;
+    // White's next flat: the unplayed one of the lowest index
+    return Object.values(pieces)
+      .filter((p) => !p.square && p.color === 1 && p.type === "flat")
+      .sort((a, b) => a.index - b.index)[0].id;
+  });
+  const drawnY = () =>
+    page.evaluate(
+      (id) =>
+        window.__vm.BoardScene.scene.snapshot().pieces.find((p) => p.id === id)
+          .y,
+      next
+    );
+  const { rest, lift } = await page.evaluate(async (id) => {
+    const { dimensions } = await window.app.$scene3d();
+    const shot = window.__vm.BoardScene.scene.snapshot();
+    return {
+      rest: shot.pieces.find((p) => p.id === id).y,
+      lift: dimensions.SELECTED_LIFT,
+    };
+  }, next);
+  // A slow clock: the lift is caught on its way up
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.01));
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SELECT_PIECE", { type: "flat" })
+    );
+    await expect
+      .poll(
+        async () => {
+          const y = await drawnY();
+          return y > rest + 1e-6 && y < rest + lift - 1e-6;
+        },
+        { timeout: 30000 }
+      )
+      .toBe(true);
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  }
+  await expect.poll(drawnY, { timeout: 30000 }).toBeCloseTo(rest + lift, 6);
+  // Without Board Animation it drops back at once, however slow the clock
+  await setUI(page, "animateBoard", false);
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.001));
+  try {
+    await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+    await expect.poll(drawnY, { timeout: 30000 }).toBeCloseTo(rest, 6);
+    expect(
+      await page.evaluate(() => window.__vm.BoardScene.scene.stats().animating)
+    ).toBe(false);
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await setUI(page, "animateBoard", true);
+  }
+});

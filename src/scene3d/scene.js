@@ -1084,19 +1084,27 @@ export function createScene(
       (groups[key] = groups[key] || []).push(piece);
     });
     // What lies on each solid piece as drawn: the solid piece whose base is
-    // its top, in the same place
+    // its top, in the same place. A lifted piece (layout.pieceTransforms)
+    // lies on none it has left, only on another lifted one, on its way up
+    // and down too.
     const columns = {};
+    const lifted = new Set();
     drawn.forEach((piece, i) => {
       if (!placed[i].faded) {
         const where = `${piece.x.toFixed(3)},${piece.z.toFixed(3)}`;
         (columns[where] = columns[where] || []).push(piece);
+      }
+      if (placed[i].lifted) {
+        lifted.add(piece.id);
       }
     });
     Object.values(columns).forEach((column) =>
       column.forEach((lower) => {
         const top = lower.y + PIECE_HEIGHT[lower.kind] * (lower.scale || 1);
         const upper = column.find(
-          (piece) => Math.abs(piece.y - top) < STACK_TOLERANCE
+          (piece) =>
+            Math.abs(piece.y - top) < STACK_TOLERANCE &&
+            lifted.has(piece.id) === lifted.has(lower.id)
         );
         if (upper) {
           above.set(lower.id, upper);
@@ -1838,6 +1846,10 @@ export function createScene(
           moving = 0;
         }
       }
+      // The pieces drawn where they were placed, not on their way there
+      const atRest = new Set(
+        placed.filter((piece) => before.get(piece.id) === piece)
+      );
       placed = next;
       shown = new Map(placed.map((piece) => [piece.id, piece]));
       if (turned) {
@@ -1879,14 +1891,17 @@ export function createScene(
         }
       } else if (!turn && animate && !paused && !lost) {
         // A piece that stays in its square and has a new place there moves
-        // to it: one buried or freed, and the pieces of its stack. Pieces
-        // carried to another square are where they go at once.
+        // to it: one buried or freed, and the pieces of its stack; one lifted
+        // or set down, as selected, there or in the reserve, or still on its
+        // way. Pieces carried to another square are where they go at once.
         const movers = [];
         placed.forEach((to) => {
           const from = before.get(to.id);
           if (
             from &&
-            to.square &&
+            (to.square ||
+              Boolean(from.lifted) !== Boolean(to.lifted) ||
+              !atRest.has(from)) &&
             from.square === to.square &&
             (from.x !== to.x ||
               from.y !== to.y ||

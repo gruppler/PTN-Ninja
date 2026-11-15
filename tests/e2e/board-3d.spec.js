@@ -1535,6 +1535,98 @@ test("a faded piece takes no stack contact, and gives none", async ({
   }
 });
 
+test("a lifted stack leaves its stack contact behind, and keeps its own", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // A stack of 8 on c1, white's on top, white to move: the top six are
+  // carried, two stay
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,21212121,x3 1 10"]');
+  expect(await buildScene(page)).toBe(true);
+  // Close up on c1, orthographic, seen at 45°, as "a faded piece takes no
+  // stack contact" looks: the upper rounded edge toward the viewer, 0.008
+  // below the top, of the second piece (the top of what stays) and of the
+  // third (the lowest piece in hand, under another in hand), as drawn
+  const read = (strength) =>
+    page.evaluate(async (strength) => {
+      const s = await window.app.$scene3d();
+      const { FLAT_SIZE, FLAT_THICKNESS: t, SELECTED_LIFT } = s.dimensions;
+      const { scene } = window.__scene;
+      const { state } = window.app.$store;
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 1.5], scale: 6, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const list = s.layout.pieceTransforms({
+        pieces: state.game.board.pieces,
+        config: state.game.config,
+        transform: [0, 0],
+        showUnplayed: true,
+        buried: "full",
+      });
+      const lift = list.some((p) => p.lifted) ? SELECTED_LIFT : 0;
+      const gap = 0.008;
+      const sin = 1 - gap / 0.05;
+      const inward = 0.05 * (1 - Math.sqrt(1 - sin * sin));
+      const front = 2.5 + FLAT_SIZE / 2 - inward;
+      const points = {
+        second: [-0.5, 2 * t - gap, front],
+        third: [-0.5, 3 * t - gap + lift, front],
+      };
+      const at = s.camera.project(make(0, 0), [-0.5, 2.5 * t + lift / 2, 2.5]);
+      const cam = make(400 - at[0], 250 - at[1]);
+      scene.setCamera(cam);
+      scene.setTuning(strength === null ? {} : { stackStrength: strength });
+      scene.setPieces(list, state.game.config.pieceCounts);
+      const out = {};
+      for (const [name, p] of Object.entries(points)) {
+        const [r, g, b] = scene.readPixel(...s.camera.project(cam, p));
+        out[name] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      out.lifted = list.filter((p) => p.lifted).length;
+      out.contacts = scene.snapshot().contacts;
+      return out;
+    }, strength);
+  try {
+    const rest = await read(null);
+    const restPlain = await read(0);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SELECT_SQUARE", { square: "c1" })
+    );
+    const held = await read(null);
+    const heldPlain = await read(0);
+    expect(rest.lifted).toBe(0);
+    expect(held.lifted).toBe(6);
+    // At rest, the second piece's groove is darkened by the third on it
+    expect(restPlain.second - rest.second).toBeGreaterThan(15);
+    // Lifted, it is not: nothing lies on it now
+    expect(Math.abs(heldPlain.second - held.second)).toBeLessThan(2);
+    // ...while the pieces in hand still shade each other
+    expect(heldPlain.third - held.third).toBeGreaterThan(15);
+    // The stack's bottom piece stays, with its contact shade on the board
+    expect(held.contacts).toBe(rest.contacts);
+  } finally {
+    await page.evaluate(() => {
+      window.app.$store.dispatch("game/CANCEL_MOVE");
+      if (window.__scene) window.__scene.scene.setTuning({});
+    });
+    await dropScene(page);
+  }
+});
+
 test("a see-through piece darkens the board as much as it is solid", async ({
   page,
 }) => {
