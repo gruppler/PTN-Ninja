@@ -120,11 +120,21 @@ const pieceTop = (page, id) =>
     return [piece.x, piece.y + dimensions.PIECE_HEIGHT[piece.kind], piece.z];
   }, id);
 
-// Clicks the top centre of what is on a square, or of a piece, once the
+// The centre of a square's surface, as the scene draws it, whatever stands
+// on it
+const squareCentre = (page, coord) =>
+  page.evaluate((coord) => {
+    const shot = window.__vm.BoardScene.scene.snapshot();
+    const { x, z } = shot.squares.find((s) => s.coord === coord);
+    return [x, 0, z];
+  }, coord);
+
+// Clicks the centre of a square's surface (what stands on it is not picked:
+// the surface under the pointer is), or the top centre of a piece, once the
 // board has come to rest
 const tapSquare = async (page, coord, button = "left") => {
   await atRest(page);
-  const { x, y } = await drawnAt(page, await squareTop(page, coord));
+  const { x, y } = await drawnAt(page, await squareCentre(page, coord));
   await page.mouse.click(x, y, { button });
 };
 const tapPiece = async (page, id, button = "left") => {
@@ -234,25 +244,31 @@ test("a game played by taps in 3D is the game played in 2D", async ({
   ]);
 });
 
-test("a tall stack is picked where it is drawn", async ({ page }) => {
+// Played pieces do not block the squares behind them, as in 2D: b2's tall
+// stack, drawn over b3 or b4, is clicked through where it overlaps them,
+// and selected by its base
+test("a tall stack does not block the square behind it", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1212121211,x4/x6 1 6"]');
   await enter3D(page);
   await atRest(page);
   const top = await drawnAt(page, await squareTop(page, "b2"));
-  // Precondition: the board's surface there is b3's or b4's
-  const under = await page.evaluate(async ({ x, y }) => {
+  // Precondition: the board's surface there is b3's or b4's, empty
+  const behind = await page.evaluate(async ({ x, y }) => {
     const { pick } = await window.app.$scene3d();
     const { BoardScene } = window.__vm;
     const rect = BoardScene.$el.getBoundingClientRect();
     const bare = { ...BoardScene.targets, columns: [], reserve: [] };
-    return pick.pickScene(
+    const hit = pick.pickScene(
       BoardScene.camera,
       [x - rect.left, y - rect.top],
       bare
     );
+    return hit && hit.square;
   }, top);
-  expect(["b3", "b4"]).toContain(under && under.square);
-  await page.mouse.click(top.x, top.y);
+  expect(["b3", "b4"]).toContain(behind);
+  // Its base, on b2's surface, selects it
+  const base = await drawnAt(page, await squareCentre(page, "b2"));
+  await page.mouse.click(base.x, base.y);
   await expect
     .poll(() =>
       page.evaluate(
@@ -260,6 +276,16 @@ test("a tall stack is picked where it is drawn", async ({ page }) => {
       )
     )
     .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await store(page)).selected).toBe(0);
+  // Its top, over the square behind, places a flat there
+  await page.mouse.click(top.x, top.y);
+  await expect.poll(() => branchLine(page, "")).toEqual([behind]);
+  expect(
+    await page.evaluate(
+      () => window.app.$store.state.game.board.squares.b2.isSelected
+    )
+  ).toBe(false);
 });
 
 test("hover follows the pointer", async ({ page }) => {
@@ -845,8 +871,8 @@ test("a touch forgets where the mouse was", async ({ browser, baseURL }) => {
       .poll(async () => (await store(page)).ply, { timeout: 30000 })
       .not.toBe(before.ply);
     await atRest(page);
-    // The move put a stack where the pieces can be picked: the hover is not
-    // looked for again at the mouse's old place
+    // The move changed what can be picked: the hover is not looked for
+    // again at the mouse's old place
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(resolve))
     );
@@ -858,34 +884,81 @@ test("a touch forgets where the mouse was", async ({ browser, baseURL }) => {
   }
 });
 
-test("hover follows a move under a still mouse", async ({ page }) => {
-  // b2's tall stack drawn over b3 or b4
+// Hovering over b2's tall stack where it is drawn over b3 or b4 hovers the
+// square behind, as the board's surface lies, and a move of the stack under
+// the still mouse leaves it there
+test("a stack does not block hover over the square behind it", async ({
+  page,
+}) => {
   await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1212121211,x4/x6 1 6"]');
   await enter3D(page);
   const top = await drawnAt(page, await squareTop(page, "b2"));
+  // The square under that point with no pieces to pick
+  const behind = await page.evaluate(async ({ x, y }) => {
+    const { pick } = await window.app.$scene3d();
+    const { BoardScene } = window.__vm;
+    const rect = BoardScene.$el.getBoundingClientRect();
+    const bare = { ...BoardScene.targets, columns: [], reserve: [] };
+    const hit = pick.pickScene(
+      BoardScene.camera,
+      [x - rect.left, y - rect.top],
+      bare
+    );
+    return hit && hit.square;
+  }, top);
+  expect(["b3", "b4"]).toContain(behind);
   await page.mouse.move(top.x, top.y);
-  await expect.poll(async () => (await store(page)).hovered).toBe("b2");
-  const under = () =>
-    page.evaluate(({ x, y }) => {
-      const hit = window.__vm.BoardScene.pickAt(x, y);
-      return hit && hit.square;
-    }, top);
-  // Six of the stack carried off: what was its top is now the board beyond
+  await expect.poll(async () => (await store(page)).hovered).toBe(behind);
+  // Six of the stack carried off and back: the same square throughout
   await page.evaluate(() =>
     window.app.$store.dispatch("game/INSERT_PLY", "6b2>")
   );
   await atRest(page);
-  const beyond = await under();
-  expect(beyond).toBeTruthy();
-  expect(beyond).not.toBe("b2");
-  await expect.poll(async () => (await store(page)).hovered).toBe(beyond);
-  // And back, the stack is under the mouse again
+  expect((await store(page)).hovered).toBe(behind);
   await page.evaluate(() =>
     window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
   );
   await atRest(page);
-  expect(await under()).toBe("b2");
-  await expect.poll(async () => (await store(page)).hovered).toBe("b2");
+  expect((await store(page)).hovered).toBe(behind);
+});
+
+// The reserve is still picked, and changes with a move: a mouse held still
+// over white's flats, white to move, shows the pointer; once white has
+// moved, it does not. Unanimated, so that no animation's end (`settled`)
+// looks again: BoardScene's `targets` event does
+test("the cursor follows a move under a still mouse over the reserve", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page);
+  // The top of white's pile of flats
+  const id = await page.evaluate(() => {
+    const { BoardScene } = window.__vm;
+    const { pieces } = window.app.$store.state.game.board;
+    const top = {};
+    BoardScene.targets.reserve.forEach((stack) => (top[stack.id] = true));
+    return Object.keys(top).find(
+      (id) => pieces[id].color === 1 && !pieces[id].isCapstone
+    );
+  });
+  expect(id).toBeTruthy();
+  const at = await drawnAt(page, await pieceTop(page, id));
+  const cursor = () =>
+    page.evaluate(
+      () => getComputedStyle(document.querySelector(".board-space")).cursor
+    );
+  await page.mouse.move(at.x, at.y);
+  await expect.poll(cursor).toBe("pointer");
+  await setUI(page, "animateBoard", false);
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "c3")
+    );
+    await atRest(page);
+    await expect.poll(cursor).not.toBe("pointer");
+  } finally {
+    await setUI(page, "animateBoard", true);
+  }
 });
 
 test("the last move is marked on the board", async ({ page }) => {

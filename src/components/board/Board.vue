@@ -1135,7 +1135,8 @@ export default {
     },
     // What lies under a mouse held still over the 3D board, again: once a
     // turn or flip has settled, and whenever what can be picked changes (a
-    // move puts a stack under it, or takes one away)
+    // move takes a piece from the reserve, the board's size changes, or a
+    // move ends without an animation, whose end would have looked again)
     sceneRehover() {
       if (this.sceneListening && this.scenePointer) {
         this.sceneHover(this.scenePointer);

@@ -123,7 +123,9 @@ test("a square is picked under its centre", async ({ page }) => {
   });
 });
 
-test("a stack is picked where it is drawn", async ({ page }) => {
+// Played pieces are not picked, as in 2D: the square is the one whose
+// surface lies under the pointer, whatever stands in front of it
+test("a stack does not block the square behind it", async ({ page }) => {
   // A column on b2 whose top is 1.875 up: one flat at 1.6875 is enough
   const placements = [
     {
@@ -143,59 +145,39 @@ test("a stack is picked where it is drawn", async ({ page }) => {
     const withColumn = targets(placements);
     const without = targets([]);
     const top = s.camera.project(camera, [-1.5, 1.875, 1.5]);
+    const base = s.camera.project(camera, [-1.5, 0, 1.5]);
     const c3 = s.camera.project(camera, [-0.5, 0, 0.5]);
-    // Whether the ray through c3's centre meets b2's box before the board,
-    // worked out here by slabs, apart from pick.js
-    const { origin: o, direction: d } = s.pick.rayAt(camera, c3);
-    const min = [-1.75, 0, 1.25];
-    const max = [-1.25, 1.875, 1.75];
-    let near = 0;
-    let far = Infinity;
-    for (let i = 0; i < 3; i++) {
-      const a = (min[i] - o[i]) / d[i];
-      const b = (max[i] - o[i]) / d[i];
-      near = Math.max(near, Math.min(a, b));
-      far = Math.min(far, Math.max(a, b));
-    }
-    const board = -o[1] / d[1];
-    const hidden = near <= far && near <= board;
     return {
-      hidden,
       columns: withColumn.columns,
       top: s.pick.pickScene(camera, top, withColumn),
       under: s.pick.pickScene(camera, top, without),
+      base: s.pick.pickScene(camera, base, withColumn),
       c3: s.pick.pickScene(camera, c3, withColumn),
-      c3Without: s.pick.pickScene(camera, c3, without),
     };`,
     placements
   );
   results.forEach((result, i) => {
     const name = label(CAMERAS[i]);
+    // Still given, for the arcs of moving pieces to clear
     expect(result.columns, name).toEqual([
       { coord: "b2", x: -1.5, z: 1.5, top: 1.875, half: 0.25 },
     ]);
-    expect(result.top, name).toEqual({ square: "b2" });
-    // Without the column, what lies under its top is another square, or
-    // (seen from low down) off the board; straight down, b2 itself
+    // The column's top picks what lies under it on the board's surface, as
+    // with no column at all: another square, or (seen from low down) off
+    // the board; straight down, b2 itself
+    expect(result.top, name).toEqual(result.under);
     const { view } = CAMERAS[i];
     if (view.rotation && view.rotation[0] === 0 && view.rotation[1] === 0.65) {
-      expect(result.under, name).toBeTruthy();
-      expect(result.under.square, name).not.toBe("b2");
+      expect(result.top, name).toBeTruthy();
+      expect(result.top.square, name).not.toBe("b2");
     } else if (!(view.rotation && view.rotation[1] === 0)) {
-      expect(result.under, name).not.toEqual({ square: "b2" });
+      expect(result.top, name).not.toEqual({ square: "b2" });
     }
-    expect(result.c3Without, name).toEqual({ square: "c3" });
-    // b2 where its stack stands in front of c3's centre (as [1, 1] sees
-    // it), else c3; from the brief's view, c3
-    expect(result.c3, name).toEqual({
-      square: result.hidden ? "b2" : "c3",
-    });
-    if (view.rotation && view.rotation[0] === 0) {
-      expect(result.hidden, name).toBe(false);
-    }
+    // Its base, on b2's surface, picks b2; c3's centre, c3, whatever of
+    // b2's stack stands in front of it
+    expect(result.base, name).toEqual({ square: "b2" });
+    expect(result.c3, name).toEqual({ square: "c3" });
   });
-  // Some view does see c3 behind b2's stack
-  expect(results.some((result) => result.hidden)).toBe(true);
 });
 
 test("the reserve and the panel are picked", async ({ page }) => {

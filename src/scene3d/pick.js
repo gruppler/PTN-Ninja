@@ -78,12 +78,13 @@ const HALF = FLAT_SIZE / 2;
 const TIE = 1e-9;
 
 // What is drawn at `point` ([px, py] in the space's px): { square: coord },
-// { piece: id }, { panel: true }, or null. The nearest hit along the ray
-// among the stacks' boxes (each as wide as its pieces, FLAT_SIZE but for a
-// pile of mini pieces, from the board up to the top of its stack), which
-// give their square; the unplayed pieces' boxes, which
-// give their top piece; the board's surface, which gives the square there;
-// and the side panel's. A box wins a tie with a surface.
+// { piece: id }, { panel: true }, or null. Played pieces are not picked, as
+// in 2D: the board's surface gives the square there, whatever stands in
+// front of it. The nearest hit along the ray among the unplayed pieces'
+// boxes, which give their top piece, the board's surface and the side
+// panel's: so a reserve pile seen in front of a square from low down wins
+// over it, and a square in front of a pile wins over the pile. A box wins a
+// tie with a surface.
 export function pickScene(camera, point, targets) {
   if (!camera || !targets) {
     return null;
@@ -91,16 +92,13 @@ export function pickScene(camera, point, targets) {
   const { origin: o, direction: d } = rayAt(camera, point);
   let best = null;
   let bestT = Infinity;
-  const box = (x, z, top, hit, half = HALF) => {
-    const t = hitBox(o, d, [x - half, 0, z - half], [x + half, top, z + half]);
+  const box = (x, z, top, hit) => {
+    const t = hitBox(o, d, [x - HALF, 0, z - HALF], [x + HALF, top, z + HALF]);
     if (t !== null && t < bestT) {
       best = hit;
       bestT = t;
     }
   };
-  targets.columns.forEach(({ coord, x, z, top, half }) =>
-    box(x, z, top, { square: coord }, half)
-  );
   targets.reserve.forEach(({ id, x, z, top }) => box(x, z, top, { piece: id }));
 
   // The board and the panel lie on y = 0, seen from above only
