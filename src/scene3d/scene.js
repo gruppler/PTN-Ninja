@@ -98,6 +98,7 @@ import {
 import {
   FADED_OPACITY,
   fadedPieceMaterial,
+  innerSideMaterial,
   nearSurfaceMaterial,
   pieceMaterial,
   seeThroughShadowMaterial,
@@ -448,6 +449,10 @@ export function createScene(
   // What each solid piece material's mesh draws into the lamps' shadow maps
   // while it is see-through (seeThroughShadowMaterial)
   const shadowMaterials = {};
+  // The inside of each solid piece material's sides, and its mesh, drawn
+  // while it is see-through (innerSideMaterial), keyed as the meshes are
+  const innerMaterials = {};
+  const innerMeshes = {};
   // How much of a faded piece shows (setFadedOpacity)
   let fadedOpacity = FADED_OPACITY;
   const meshes = {};
@@ -466,6 +471,7 @@ export function createScene(
       fadedMaterials[color + kind] = fadedPieceMaterial(material);
       nearMaterials[color + kind] = nearSurfaceMaterial(material);
       shadowMaterials[color + kind] = seeThroughShadowMaterial(material);
+      innerMaterials[color + kind] = innerSideMaterial(material);
       nearMaterials[color + kind + FADED] = nearSurfaceMaterial(
         fadedMaterials[color + kind]
       );
@@ -524,6 +530,8 @@ export function createScene(
     frontCalls: 0,
     // The see-through meshes whose near surface the last frame drew first
     nearSurfaces: 0,
+    // The see-through meshes whose sides' insides the last frame drew
+    innerSides: 0,
   };
 
   const clearFront = () => {
@@ -979,25 +987,40 @@ export function createScene(
           : undefined;
     });
 
-  // How solid a piece is, as its contact shades and shadow are dark: its
-  // fill's alpha, 1 for an opaque piece
+  // How solid a piece is, as its contact shades are dark: the alpha of
+  // the surface it rests on (a wall's side, a flat's or a capstone's face),
+  // 1 for an opaque piece
   const solidity = ({ color, kind }) => {
     const material = materials[color + kind];
-    return material && material.transparent
-      ? material.userData.uniforms.uFaceAlpha.value
-      : 1;
+    if (!material || !material.transparent) {
+      return 1;
+    }
+    const { uFaceAlpha, uEdgeAlpha } = material.userData.uniforms;
+    return kind === "wall" ? uEdgeAlpha.value : uFaceAlpha.value;
   };
 
   // Each near-surface mesh is drawn with its mesh while that is see-through,
   // with as many pieces
+  // and so is each inside of the sides, but the faded pieces'
   const showNear = () => {
     counts.nearSurfaces = 0;
+    counts.innerSides = 0;
     Object.keys(meshes).forEach((key) => {
       const mesh = meshes[key];
       const near = nearMeshes[key];
       near.count = mesh.count;
       near.visible = mesh.visible && mesh.material.transparent;
       counts.nearSurfaces += near.visible ? 1 : 0;
+      // Only round see-through faces in opaque sides: a see-through side
+      // is drawn from outside only, nearest surface first, as the rest
+      const inner = innerMeshes[key];
+      if (inner) {
+        const { uFaceAlpha, uEdgeAlpha } = mesh.material.userData.uniforms;
+        inner.count = mesh.count;
+        inner.visible =
+          near.visible && uEdgeAlpha.value >= 1 && uFaceAlpha.value < 1;
+        counts.innerSides += inner.visible ? 1 : 0;
+      }
     });
   };
 
@@ -1630,6 +1653,10 @@ export function createScene(
             scene.remove(mesh, nearMeshes[name]);
             mesh.dispose();
             nearMeshes[name].dispose();
+            if (innerMeshes[name]) {
+              scene.remove(innerMeshes[name]);
+              innerMeshes[name].dispose();
+            }
           }
           mesh = new InstancedMesh(
             kind === "cap" ? cap : flat,
@@ -1664,6 +1691,23 @@ export function createScene(
           near.visible = false;
           nearMeshes[name] = near;
           scene.add(mesh, near);
+          if (!faded) {
+            // The inside of its sides: opaque, drawn with the opaque
+            // things, unshadowed (under VSM, a receiver would be drawn into
+            // the shadow maps whole)
+            const inner = new InstancedMesh(
+              mesh.geometry,
+              innerMaterials[name],
+              capacity
+            );
+            inner.instanceMatrix = mesh.instanceMatrix;
+            inner.instanceColor = mesh.instanceColor;
+            inner.receiveShadow = false;
+            inner.frustumCulled = false;
+            inner.visible = false;
+            innerMeshes[name] = inner;
+            scene.add(inner);
+          }
         });
       });
       orderSeeThrough();
@@ -1983,6 +2027,7 @@ export function createScene(
       stackCounts.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());
       Object.values(nearMeshes).forEach((mesh) => mesh.dispose());
+      Object.values(innerMeshes).forEach((mesh) => mesh.dispose());
       if (board) {
         board.dispose();
         board.geometry.dispose();
@@ -2000,6 +2045,7 @@ export function createScene(
         ...Object.values(fadedMaterials),
         ...Object.values(nearMaterials),
         ...Object.values(shadowMaterials),
+        ...Object.values(innerMaterials),
         ...surfaces,
       ].forEach((material) => material.dispose());
       if (environment) {

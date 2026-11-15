@@ -1,6 +1,12 @@
 // three.js: the scene's lit materials. Colors are `#rrggbb` (sRGB), which
 // Color.set converts to the renderer's linear space.
-import { Color, MeshDepthMaterial, MeshPhysicalMaterial, Vector3 } from "three";
+import {
+  BackSide,
+  Color,
+  MeshDepthMaterial,
+  MeshPhysicalMaterial,
+  Vector3,
+} from "three";
 import { withoutRoomLight } from "./lights";
 import {
   CAP_DIAMETER,
@@ -95,8 +101,15 @@ const RIM_FRAGMENT = /* glsl */ `
       rimUnder(uRimSize.x - length(vRimPos.xz), uRimWidth),
       rimInTop
     );
+    // 1 on the top's disc and the base, the faces, 0 on the round wall
+    // and the top's rounding, its side
+    float rimFace = max(
+      1.0 - smoothstep(0.5 * uRimSize.z, uRimSize.z, rimTop),
+      step(vRimPos.y, 1e-4)
+    );
+    diffuseColor.rgb = mix(uEdgeColor, diffuseColor.rgb, rimFace);
     vec3 rimColor = uRimColor;
-    float pieceAlpha = uFaceAlpha;
+    float pieceAlpha = mix(uEdgeAlpha, uFaceAlpha, rimFace);
   #else
     // uRimSize: half the width, half the thickness, the corners' radius
     float rimRadius = uRimSize.z;
@@ -111,6 +124,11 @@ const RIM_FRAGMENT = /* glsl */ `
     diffuseColor.rgb = mix(uEdgeColor, diffuseColor.rgb, rimFace);
     vec3 rimColor = uRimColor;
     float pieceAlpha = mix(uEdgeAlpha, uFaceAlpha, rimFace);
+  #endif
+  // The inside of a see-through piece's sides (innerSideMaterial): its
+  // faces are left to the piece itself
+  #ifdef INNER_SIDE
+    if (rimFace > 0.5) discard;
   #endif
   // uRimOn is 0 with the piece borders off, and a width of 0 draws none
   float rimAmount = uRimOn * step(1e-6, uRimWidth) * rimBand;
@@ -179,8 +197,10 @@ const STACK_FRAGMENT = /* glsl */ `
 `;
 
 // A piece's material. `shape` is "box" (flats and walls, centered on their
-// middle) or "cylinder" (capstones, base at the origin). `edge` colors a
-// box's edge faces, and defaults to `color`; a cylinder is one color. Change its colors afterwards with setPieceColors, which needs no
+// middle) or "cylinder" (capstones, base at the origin). `edge` colors the
+// sides, and defaults to `color`: a box's edge faces, a cylinder's round
+// wall; `color` its faces, a box's two broad faces, a cylinder's top and
+// base. Change its colors afterwards with setPieceColors, which needs no
 // recompiling.
 // The stack contact's uniforms, at their defaults: one set, which every
 // piece material of a scene shares (pieceMaterial's `stack`), so that
@@ -272,6 +292,25 @@ export function pieceMaterial({
 // setFadedOpacity sets it.
 export const FADED_OPACITY = 0.6;
 
+// The inside of a see-through piece's sides: its material drawn on the back
+// of its sides, lit as facing inward, and opaque, so that through a
+// see-through face the far sides show from within. Its faces are left out
+// (the board shows through a see-through underside). It shares the
+// material's colors and uniforms.
+export function innerSideMaterial(material) {
+  const inner = new MeshPhysicalMaterial({
+    roughness: material.roughness,
+    metalness: material.metalness,
+    side: BackSide,
+  });
+  inner.specularIntensity = material.specularIntensity;
+  inner.color = material.color;
+  inner.userData.uniforms = material.userData.uniforms;
+  inner.defines = { ...material.defines, INNER_SIDE: "" };
+  inner.onBeforeCompile = material.onBeforeCompile;
+  return inner;
+}
+
 // The faded twin of a piece's material: see-through, as the 2.5D board's
 // faded pieces are. It writes no depth (its near surface, drawn just before
 // it, does: nearSurfaceMaterial), and is drawn after the solid pieces, which
@@ -324,17 +363,19 @@ export function nearSurfaceMaterial(material) {
 
 // What a see-through piece (of a see-through theme color) draws into the
 // lamps' shadow maps: its depth where a hash of the point on the piece is
-// below its fill's alpha, and nothing elsewhere, so that the shadow maps'
-// blur turns it into a shadow as dark as the piece is solid. The hash is of
+// below the alpha of the surface there (a face's or a side's, as the
+// piece's material has them), and nothing elsewhere, so that the shadow
+// maps' blur turns it into a shadow as dark as the piece is solid. The hash is of
 // the point in the piece's own frame, in cells SHADOW_CELL squares wide: it
 // moves with the piece and doesn't change with the view, so the shadow
 // neither crawls nor flickers.
 const SHADOW_CELL = 0.004;
 export function seeThroughShadowMaterial(material) {
   const depth = new MeshDepthMaterial();
-  const alpha = material.userData.uniforms.uFaceAlpha;
+  depth.defines = { ...material.defines };
+  const { uFaceAlpha, uEdgeAlpha, uRimSize } = material.userData.uniforms;
   depth.onBeforeCompile = (shader) => {
-    shader.uniforms.uFaceAlpha = alpha;
+    Object.assign(shader.uniforms, { uFaceAlpha, uEdgeAlpha, uRimSize });
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -351,7 +392,9 @@ export function seeThroughShadowMaterial(material) {
         "#include <common>",
         `#include <common>
         varying vec3 vHashPos;
-        uniform float uFaceAlpha;`
+        uniform float uFaceAlpha;
+        uniform float uEdgeAlpha;
+        uniform vec3 uRimSize;`
       )
       .replace(
         "#include <clipping_planes_fragment>",
@@ -363,7 +406,19 @@ export function seeThroughShadowMaterial(material) {
         h ^= h >> 13u;
         h *= 1274126177u;
         h ^= h >> 16u;
-        if (float(h & 65535u) / 65536.0 >= uFaceAlpha) discard;`
+        // A face or a side, as the material tells them apart (RIM_FRAGMENT)
+        #ifdef RIM_CYLINDER
+          float hashFace = max(
+            1.0 - smoothstep(0.5 * uRimSize.z, uRimSize.z, uRimSize.y - vHashPos.y),
+            step(vHashPos.y, 1e-4)
+          );
+        #else
+          float hashFace = 1.0 - smoothstep(
+            0.5 * uRimSize.z, uRimSize.z, uRimSize.y - abs(vHashPos.y)
+          );
+        #endif
+        float hashAlpha = mix(uEdgeAlpha, uFaceAlpha, hashFace);
+        if (float(h & 65535u) / 65536.0 >= hashAlpha) discard;`
       );
   };
   return depth;

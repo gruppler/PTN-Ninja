@@ -1421,7 +1421,7 @@ test("a see-through piece darkens the board as much as it is solid", async ({
   expect(await buildScene(page)).toBe(true);
   try {
     // White's flat alone on c3, and white's flat on black's on b3; white's
-    // red, as solid as `alpha`. Around the lone flat, just past its edge, on
+    // red, faces and sides, as solid as `alpha`. Around the lone flat, just past its edge, on
     // the board (in its contact shade, and on the side its shadow falls):
     // and on the groove of black's flat under white's, seen from the side.
     const read = (alpha) =>
@@ -1438,7 +1438,12 @@ test("a see-through piece darkens the board as much as it is solid", async ({
         scene.setTheme(
           s.theme.sceneTheme({
             ...classic,
-            colors: { ...classic.colors, player1flat: red, player1border: red },
+            colors: {
+              ...classic.colors,
+              player1flat: red,
+              player1special: red,
+              player1border: red,
+            },
           })
         );
         const flat = (id, color, x, y) => ({
@@ -1529,6 +1534,169 @@ test("a see-through piece darkens the board as much as it is solid", async ({
         `board ${i}`
       ).toBeLessThanOrEqual(3);
     }
+  } finally {
+    await dropScene(page);
+  }
+});
+
+test("a see-through piece's faces and sides each show as much as their colours let them", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // White's flat or capstone on c3, its faces red and see-through, its
+    // sides (the wall colour) as `special` says; and, as `behind` says, a
+    // stack of four white opaque flats right behind it, touching it. Read: the middle of the
+    // piece's near side, seen from 10° above the table, so that
+    // the line of sight leaves through its far side; and through its top,
+    // near its far edge, from 40° above, where the inside of its far side
+    // lies.
+    const read = ({ special, kind = "flat", behind = false }) =>
+      page.evaluate(
+        async ([special, kind, behind]) => {
+          const s = await window.app.$scene3d();
+          const {
+            FLAT_SIZE: size,
+            FLAT_THICKNESS: t,
+            CAP_HEIGHT: h,
+            CAP_DIAMETER: d,
+          } = s.dimensions;
+          const { scene } = window.__scene;
+          const classic = window.app.$store.getters["ui/theme"]("classic");
+          scene.setTheme(
+            s.theme.sceneTheme({
+              ...classic,
+              colors: {
+                ...classic.colors,
+                player1flat: "#ff00004d",
+                player1border: "#ff00004d",
+                player1special: special,
+                player2flat: "#ffffff",
+                player2special: "#ffffff",
+                player2border: "#ffffff",
+              },
+            })
+          );
+          const piece = (id, color, kind, z) => ({
+            id,
+            color,
+            kind,
+            square: null,
+            x: -0.5,
+            y: 0,
+            z,
+            yaw: 0,
+          });
+          scene.setPieces(
+            [
+              piece(kind === "cap" ? "1c1" : "1f1", 1, kind, 0.5),
+              ...(behind
+                ? [0, 1, 2, 3].map((level) => ({
+                    ...piece("2f" + (level + 1), 2, "flat", 0),
+                    y: level * t,
+                  }))
+                : []),
+            ],
+            { 1: { flat: 30, cap: 1 }, 2: { flat: 30, cap: 1 } }
+          );
+          const metrics = {
+            space: { width: 800, height: 500 },
+            origin: { x: 400, y: 250 },
+            width: 465,
+            height: 395.2,
+            cols: [0, 360, 105],
+            rows: [0, 35.2, 360, 0, 0],
+            em: 15.75,
+          };
+          const layout = s.layout.boardLayout(metrics, { size: 6 });
+          const look = (elevation, point) => {
+            const make = (x, y) =>
+              s.camera.cameraFor({
+                matrix: s.camera.cssMatrix({
+                  turntable: [0, elevation],
+                  scale: 6,
+                  x,
+                  y,
+                }),
+                metrics,
+                layout,
+                perspective: 0,
+              });
+            const at = s.camera.project(make(0, 0), point);
+            const camera = make(400 - at[0], 250 - at[1]);
+            scene.setCamera(camera);
+            return scene
+              .readPixel(...s.camera.project(camera, point))
+              .slice(0, 3);
+          };
+          const radius = kind === "cap" ? d / 2 : size / 2;
+          const height = kind === "cap" ? h : t;
+          return {
+            side: look(80, [-0.5, height / 2, 0.5 + radius]),
+            inside: look(50, [-0.5, t, 0.5 - size / 2 + 0.07]),
+          };
+        },
+        [special, kind, behind]
+      );
+    const differ = (p, q) =>
+      Math.max(...[0, 1, 2].map((c) => Math.abs(p[c] - q[c])));
+    // Opaque sides: what is behind never shows through the near one, and
+    // through the top, the inside of the far one shows, in its colour
+    const solid = await read({ special: "#ffffff" });
+    const solidBehind = await read({ special: "#ffffff", behind: true });
+    expect(
+      differ(solid.side, solidBehind.side),
+      `the near side ${solid.side}, with a flat behind ${solidBehind.side}`
+    ).toBeLessThanOrEqual(3);
+    const green = await read({ special: "#00ff00" });
+    expect(
+      differ(solid.inside, green.inside),
+      `through the top: ${solid.inside} with white sides, ${green.inside} with green`
+    ).toBeGreaterThan(30);
+    // See-through sides, a third solid: what is behind shows through the
+    // near side, two thirds as much as with nothing in front of it
+    const glass = await read({ special: "#ffffff55" });
+    const glassBehind = await read({ special: "#ffffff55", behind: true });
+    const bare = await read({ special: "#ffffff00" });
+    const bareBehind = await read({ special: "#ffffff00", behind: true });
+    const shown = differ(glass.side, glassBehind.side);
+    const through = differ(bare.side, bareBehind.side);
+    expect(through).toBeGreaterThan(15);
+    expect(
+      shown,
+      `the near side: ${glass.side}, ${glassBehind.side} with a flat behind`
+    ).toBeGreaterThan((1 - 0x55 / 255) * through * 0.8);
+    expect(shown).toBeLessThan((1 - 0x55 / 255) * through * 1.2 + 3);
+    // and a capstone of that colour shows the board, and the flat, behind it
+    const cap = await read({ special: "#ffffff55", kind: "cap" });
+    const capBehind = await read({
+      special: "#ffffff55",
+      kind: "cap",
+      behind: true,
+    });
+    const bareCap = await read({ special: "#ffffff00", kind: "cap" });
+    const bareCapBehind = await read({
+      special: "#ffffff00",
+      kind: "cap",
+      behind: true,
+    });
+    const capThrough = differ(bareCap.side, bareCapBehind.side);
+    expect(capThrough).toBeGreaterThan(15);
+    expect(differ(cap.side, capBehind.side)).toBeGreaterThan(
+      (1 - 0x55 / 255) * capThrough * 0.8
+    );
+    expect(differ(cap.side, capBehind.side)).toBeLessThan(
+      (1 - 0x55 / 255) * capThrough * 1.2 + 3
+    );
+    const solidCap = await read({ special: "#ffffff", kind: "cap" });
+    const solidCapBehind = await read({
+      special: "#ffffff",
+      kind: "cap",
+      behind: true,
+    });
+    expect(differ(solidCap.side, solidCapBehind.side)).toBeLessThanOrEqual(3);
   } finally {
     await dropScene(page);
   }
@@ -6549,6 +6717,7 @@ test.describe("with WebGL", () => {
       expect(after.frames).toBeGreaterThan(before.frames);
       expect(after.seeThrough).toBe(0);
       expect(after.nearSurfaces).toBe(0);
+      expect(after.innerSides).toBe(0);
       expect(after.calls).toBe(before.calls);
     } finally {
       await setUI(page, "board3DRotation", "tilt");
