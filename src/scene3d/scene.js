@@ -72,7 +72,7 @@ import {
 } from "./geometry";
 import { createHighlights, createRoads } from "./highlights";
 import { createLabels } from "./labels";
-import { createOutlines } from "./outline";
+import { OUTLINE_WIDTH, createOutlines } from "./outline";
 import {
   composeTurns,
   contactShades,
@@ -1108,8 +1108,9 @@ export function createScene(
   // surfaces hide its far side behind them, and before the faded ones, which
   // it hides only where its line lies in front of them. All come before the
   // stack counts (2, counts.js), which lie on top of the stacks and so are
-  // never dimmed by them; but a count behind a faded pile, seen through it, is hidden by the
-  // pile's near surface, as a see-through piece behind it would be.
+  // never dimmed by them; but a count behind a faded pile, seen through it,
+  // is hidden by the pile's near surface, as a see-through piece behind it
+  // would be.
   // Opaque meshes keep three.js's own order.
   const orderSeeThrough = () =>
     Object.keys(meshes).forEach((key) => {
@@ -1163,21 +1164,47 @@ export function createScene(
     });
   };
 
+  // How high over what is left under it a lifted piece rises before the line
+  // under it shows whole (writeOutlines), in squares
+  const OUTLINE_REVEAL = 0.25;
   // The last move's outline, round its pieces as drawn (`drawn`, placed's,
   // and whether each is drawn `faded`): but a faded one, which is never one
   // of them (a move carries at most the board's size of a stack, and only
-  // the pieces under those fade). Each rests on what is under it, but one in
-  // the air, and a lifted one that no other lifted one holds up (what lies
-  // on each, writePieces's `above`).
+  // the pieces under those fade). Each is cut at its base, where it rests
+  // on what is under it; but one in the air is whole, and a lifted one that
+  // no other lifted one holds up (what lies on each, writePieces's `above`)
+  // is cut at its base as it leaves what is left under it, and shows the
+  // line under it bit by bit as it rises, all of it OUTLINE_REVEAL above:
+  // near the stack, that line would be seen on the stack's top edge.
   const writeOutlines = (drawn, faded) => {
     const held = new Set();
     above.forEach((upper) => held.add(upper.id));
     const lifted = new Set();
     placed.forEach((piece) => piece.lifted && lifted.add(piece.id));
+    const where = ({ x, z }) => `${x.toFixed(3)},${z.toFixed(3)}`;
+    // The top of what stays in each place, lifted pieces and those in the
+    // air left out
+    const left = new Map();
+    drawn.forEach((piece) => {
+      if (!lifted.has(piece.id) && !flying.has(piece.id)) {
+        const top = piece.y + PIECE_HEIGHT[piece.kind] * (piece.scale || 1);
+        left.set(where(piece), Math.max(left.get(where(piece)) || 0, top));
+      }
+    });
     outlines.write(
       drawn.filter((piece, i) => !faded[i] && outlinedIds.has(piece.id)),
       pieceMatrix,
-      ({ id }) => !flying.has(id) && (!lifted.has(id) || held.has(id))
+      (piece) => {
+        if (flying.has(piece.id)) {
+          return null;
+        }
+        if (!lifted.has(piece.id) || held.has(piece.id)) {
+          return piece.y;
+        }
+        const risen =
+          (piece.y - (left.get(where(piece)) || 0)) / OUTLINE_REVEAL;
+        return risen >= 1 ? null : piece.y - OUTLINE_WIDTH * Math.max(risen, 0);
+      }
     );
   };
 
@@ -2253,8 +2280,8 @@ export function createScene(
     now: clock,
 
     // The end times, in seconds from its start, of the arcs (and drops from
-    // the hand) onto the board that the last change of the pieces started, distinct and ascending:
-    // when each lands. [] when it started none.
+    // the hand) onto the board that the last change of the pieces started,
+    // distinct and ascending: when each lands. [] when it started none.
     landings() {
       return [...landingTimes];
     },

@@ -8,8 +8,10 @@
 // outlined together, as one shape: the hull of a piece that rests on
 // another is cut off at its own base, so that the lowest outlined piece's
 // never catches the top edge of an unoutlined piece under it, nor an upper
-// one's the piece it lies on, where a line would show between the two. A
-// piece in the air, or the lowest of the stack in hand, is outlined whole.
+// one's the piece it lies on, where a line would show between the two. The
+// lowest of the stack in hand shows the line under it only bit by bit as it
+// rises off its stack (scene.js writeOutlines), so that no line is seen on
+// the stack's top edge. A piece in the air is outlined whole.
 //
 // One instanced mesh for each piece shape (a flat's, which a wall shares,
 // and a capstone's), sharing the pieces' geometry, with one material. Each
@@ -117,9 +119,9 @@ export function createOutlines(scene, { flat, cap }) {
       color.set(String(hex).slice(0, 7));
     },
     // Outlines `pieces` (placements, as drawn), each drawn with
-    // `matrixOf(piece)`; those that `rests(piece)` on another cut off at
-    // their base
-    write(pieces, matrixOf, rests) {
+    // `matrixOf(piece)` and cut off just under `cutOf(piece)`, a height, or
+    // whole where that is null
+    write(pieces, matrixOf, cutOf) {
       shown = 0;
       Object.keys(geometries).forEach((shape) => {
         const list = pieces.filter(
@@ -131,7 +133,8 @@ export function createOutlines(scene, { flat, cap }) {
         const mesh = meshFor(shape, list.length);
         list.forEach((piece, i) => {
           mesh.setMatrixAt(i, matrixOf(piece));
-          const clip = rests(piece) ? piece.y - CLIP_BELOW : WHOLE;
+          const cut = cutOf(piece);
+          const clip = cut === null ? WHOLE : cut - CLIP_BELOW;
           mesh.instanceColor.setXYZ(i, clip, 0, 0);
         });
         mesh.count = list.length;

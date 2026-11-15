@@ -39,13 +39,14 @@ const positionOf = (state) => {
 };
 
 // The pieces in hand while a move is being made on the board, how many
-// squares the move has reached (1 while it is still on its own square), and
-// the square it started from. `taken`, the pieces it took from there, is
-// filled in from the hand as it left it (takenOf).
+// squares the move has reached (1 while it is still on its own square), the
+// square it started from, and the game it is made in. `taken`, the pieces it
+// took from there, is filled in from the hand as it left it (takenOf).
 const handOf = (state) => {
   const selected = state.game.selected;
   const squares = selected && selected.squares ? selected.squares : [];
   return {
+    game: state.game.name,
     pieces: selected && selected.pieces ? selected.pieces.map((p) => p.id) : [],
     squares: squares.length,
     origin: squares.length ? squares[0].static.coord : null,
@@ -118,11 +119,16 @@ const setDown = (before, after) =>
     : [];
 
 // The pieces a move made by taps returned to its own square: it had left it,
-// and it has ended with every piece it took back there (called back by
-// Escape, by a tap on that square, or by choosing a piece from the reserve),
-// not played
+// and it has ended, in the same game, with every piece it took back there
+// (called back by Escape, by a tap on that square, or by choosing a piece
+// from the reserve), not played
 const returned = (state, before, after) => {
-  if (before.squares < 2 || after.squares > 0 || !before.taken.length) {
+  if (
+    before.squares < 2 ||
+    after.squares > 0 ||
+    !before.taken.length ||
+    before.game !== state.game.name
+  ) {
     return [];
   }
   const pieces = state.game.board.pieces;

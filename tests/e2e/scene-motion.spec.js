@@ -1246,7 +1246,10 @@ const stagesOf = async (page, steps, buried = "full") => {
         .poll(async () => JSON.stringify(await take()) !== before)
         .toBe(true);
     }
-    stages.push(await take());
+    // A move made by taps called back: its pieces land together
+    // (BoardScene's `together`)
+    const together = Array.isArray(step) && step[0] === "game/CANCEL_MOVE";
+    stages.push({ ...(await take()), ...(together ? { together } : {}) });
   }
   return stages;
 };
@@ -1367,7 +1370,12 @@ const collisions = (page, stages, times = []) =>
             .filter((id) => drawn.has(id))
             .map((id) => drawn.get(id)),
           stages[s].pieces,
-          { animate: true, ceiling: ceilingOf(stages[s].size), keep }
+          {
+            animate: true,
+            ceiling: ceilingOf(stages[s].size),
+            keep,
+            together: Boolean(stages[s].together),
+          }
         );
         // An arc held under the ceiling may not clear what it passes
         fresh.forEach((m) => {
@@ -1576,6 +1584,53 @@ const CASES = [
       tap("b1"),
       tap("b1"),
       tap("c1"),
+    ],
+  ],
+  // A tap on a tall stack, and on a low square beyond it before the hand
+  // has got there: the hand goes on from where it is, over the tall stack
+  // and the piece settling on it, not through them
+  [
+    "a stack in hand sent on past a tall stack before it gets there",
+    [
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,2121,2121212121,x3 1 10"]',
+      tap("b1"),
+      tap("c1"),
+      tap("d1"),
+    ],
+    [0.4, 0.5],
+  ],
+  [
+    "a stack in hand sent on past a tall stack a moment later",
+    [
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,2121,2121212121,x3 1 10"]',
+      tap("b1"),
+      tap("c1"),
+      tap("d1"),
+    ],
+    [0.4, 0.55],
+  ],
+  // The whole stack in hand, its ten buried pieces in a mini pile on its
+  // right as high as the hand's base, moving on to the right, over the pile
+  [
+    "a stack in hand moving on past its own mini pile of 10",
+    [
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,2121212121212121,x4 1 10"]',
+      tap("b1"),
+      tap("c1"),
+    ],
+    [],
+    "mini",
+  ],
+  // A hand of three moved over a tall stack and on, then called back: the
+  // pieces return together, over the stack
+  [
+    "a stack in hand called back from two squares away",
+    [
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,121,2121212121,x3 1 10"]',
+      tap("b1"),
+      tap("c1"),
+      tap("d1"),
+      ["game/CANCEL_MOVE"],
     ],
   ],
   // 8

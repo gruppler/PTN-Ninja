@@ -8254,6 +8254,101 @@ test.describe("the last move's outline", () => {
     ).toEqual([id]);
   });
 
+  test("a piece taken in hand shows no line on the stack it rises off", async ({
+    page,
+  }) => {
+    // c3: player 1's flat under player 2's, the upper one outlined and
+    // lifted off it, slowly
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,12,x3/x6/x6 1 10"]');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    await look(page, TILT);
+    const [low, high] = await piecesOn(page, "c3");
+    await outline(page, [high.id]);
+    await page.evaluate((id) => {
+      const { scene, pieces } = window.__scene;
+      // Lifted as a stack in hand is: SELECTED_LIFT, 0.5625
+      const lifted = pieces().map((p) =>
+        p.id === id ? { ...p, y: p.y + 0.5625, lifted: true } : p
+      );
+      scene.setTimeScale(0.01);
+      scene.setPieces(lifted, window.app.$store.state.game.config.pieceCounts, {
+        animate: true,
+      });
+    }, high.id);
+    // Held still just after it has left: its base a little over the lower
+    // piece's top, the hull's width not yet clear of it
+    await expect
+      .poll(
+        () =>
+          page.evaluate((id) => {
+            const { y } = window.__scene.scene
+              .snapshot()
+              .pieces.find((p) => p.id === id);
+            return y > 0.1875 + 0.004 && y < 0.1875 + 0.015;
+          }, high.id),
+        { timeout: 30000, intervals: [10] }
+      )
+      .toBe(true);
+    await page.evaluate(() => window.__scene.scene.setTimeScale(0));
+    // The lower piece's near side just under its top edge
+    const points = [];
+    for (let dx = -0.2; dx <= 0.2001; dx += 0.05) {
+      for (const dy of [0.006, 0.012, 0.018]) {
+        points.push([low.x + dx, low.y + 0.1875 - dy, low.z + 0.25]);
+      }
+    }
+    const pixels = await page.evaluate(
+      ([rotation, points]) => {
+        const { scene, project } = window.__scene;
+        return points.map((p) => scene.readPixel(...project(rotation, p)));
+      },
+      [TILT, points]
+    );
+    expect(pixels.filter(isPrimary)).toEqual([]);
+    // The outline is there, round the rising piece
+    const around = await regionOf(page, TILT, cornersOf(high, 0.1));
+    expect((await around.read()).filter(isPrimary).length).toBeGreaterThan(40);
+  });
+
+  test("a faded piece behind the line is hidden by it", async ({ page }) => {
+    // c3, four high, its top piece outlined; and, as no position has one
+    // there, a faded piece lower down just behind it, where the line round
+    // the top piece's far edge is seen in front of it
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,2121,x3/x6/x6 1 10"]');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    await look(page, TILT);
+    const marked = (await piecesOn(page, "c3"))[3];
+    await page.evaluate((marked) => {
+      const { scene, pieces } = window.__scene;
+      const list = pieces();
+      const spare = list.find((p) => !p.square && p.kind === "flat");
+      Object.assign(spare, {
+        square: "c4",
+        x: marked.x,
+        y: 0.35,
+        z: marked.z - 0.6,
+        faded: true,
+      });
+      scene.setPieces(list, window.app.$store.state.game.config.pieceCounts);
+    }, marked);
+    // (counted as the next frame draws it)
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          window.__scene.scene.drawNow();
+          return window.__scene.scene.stats().faded;
+        })
+      )
+      .toBe(1);
+    const all = { x: 0, y: 0, width: 800, height: 500 };
+    const before = await readRegion(page, all);
+    await outline(page, [marked.id]);
+    const after = compare(before, await readRegion(page, all));
+    // A line round it, none of it dimmed by the faded piece behind it
+    expect(after.primaryAfter).toBeGreaterThan(40);
+    expect(after).toMatchObject({ other: 0, primaryBefore: 0 });
+  });
+
   test("see-through pieces and a faded pile draw as before beside it", async ({
     page,
   }) => {

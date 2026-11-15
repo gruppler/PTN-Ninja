@@ -605,6 +605,23 @@ test.describe("playing on moves", () => {
     );
   });
 
+  test("another game opened while a move is made by taps is silent", async ({
+    page,
+  }) => {
+    // The same position in a new game: the same pieces, on the same squares
+    await tap(page, "c3");
+    await tap(page, "b3");
+    expect(
+      await heard(page, async () => {
+        await loadPTN(
+          page,
+          '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2'
+        );
+        await setUI(page, "soundVolume", 70);
+      })
+    ).toEqual([]);
+  });
+
   test("calling back what never left its square is silent", async ({
     page,
   }) => {

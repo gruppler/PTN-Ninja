@@ -651,22 +651,51 @@ export function liftAt(from, to, t) {
 // `drop`, the piece the hand sets down on the square it slides to: it goes
 // with the hand, `drop` above `to`, and settles onto `to` over the last
 // SLIDE_SETTLE of the time. At t ≥ 1 it is `to`.
+// With a rise `h` (motionsFor's, where that shape would pass through
+// something: a stack it crosses on its way from where a slide called off
+// mid-way left it, a pile of mini pieces beside its path), it rises `h` over
+// the first SLIDE_RISE of the time, crosses in the middle, its height
+// following the way across, and comes down `h` (and the dropped piece onto
+// its place) over the last SLIDE_RISE.
 const SLIDE_SHARE = 0.75;
 const SLIDE_SETTLE = 0.4;
-export function slideAt(from, to, t, drop = 0) {
+const SLIDE_RISE = 0.25;
+// A slide's place by `u` in [0, 1] of its time, but h·slideBump(u) higher
+const slideBase = (from, to, u, drop, risen) => {
+  const high = to.y + drop;
+  let up, across, settle;
+  if (risen) {
+    across = smooth((u - SLIDE_RISE) / (1 - 2 * SLIDE_RISE));
+    up = across;
+    settle = smooth((u - (1 - SLIDE_RISE)) / SLIDE_RISE);
+  } else {
+    const first = smooth(u / SLIDE_SHARE);
+    const then = smooth((u - (1 - SLIDE_SHARE)) / SLIDE_SHARE);
+    [up, across] = high >= from.y ? [first, then] : [then, first];
+    settle = smooth((u - (1 - SLIDE_SETTLE)) / SLIDE_SETTLE);
+  }
+  return {
+    across,
+    x: from.x + (to.x - from.x) * across,
+    y: from.y + (high - from.y) * up - drop * settle,
+    z: from.z + (to.z - from.z) * across,
+  };
+};
+const slideBump = (u) =>
+  Math.min(
+    smooth(u / SLIDE_RISE),
+    1 - smooth((u - (1 - SLIDE_RISE)) / SLIDE_RISE)
+  );
+export function slideAt(from, to, t, drop = 0, h = 0) {
   if (t >= 1) {
     return to;
   }
   const u = Math.max(t, 0);
-  const high = to.y + drop;
-  const first = smooth(u / SLIDE_SHARE);
-  const then = smooth((u - (1 - SLIDE_SHARE)) / SLIDE_SHARE);
-  const [up, across] = high >= from.y ? [first, then] : [then, first];
-  const settle = smooth((u - (1 - SLIDE_SETTLE)) / SLIDE_SETTLE);
+  const { across, x, y, z } = slideBase(from, to, u, drop, h > 0);
   return between(from, to, across, {
-    x: from.x + (to.x - from.x) * across,
-    y: from.y + (high - from.y) * up - drop * settle,
-    z: from.z + (to.z - from.z) * across,
+    x,
+    y: y + (h > 0 ? h * slideBump(u) : 0),
+    z,
   });
 }
 
@@ -758,7 +787,7 @@ export function placementAt(motion, elapsed) {
     return arcAt(from, to, motion.h, t);
   }
   if (kind === "slide" || kind === "drop") {
-    return slideAt(from, to, t, motion.drop);
+    return slideAt(from, to, t, motion.drop, motion.h);
   }
   return motion.tuck ? tuckAt(from, to, t) : liftAt(from, to, t);
 }
@@ -902,6 +931,52 @@ const clearance = (motion, columns, movers) => {
   return h;
 };
 
+// How high the slides `sliding` (motionsFor's, one stack in hand) must rise
+// (slideAt's `h`) to pass over `columns` (still boxes) and `movers`
+// (sweepOf's): 0 if slideAt's own shape passes over everything, else as
+// high as the risen shape needs, at the least
+const slideRise = (sliding, columns, movers) => {
+  // Where each slide's box meets something's, and how far its base is below
+  // that thing's top there (and how much of a rise it has there)
+  const meets = (risen, found) =>
+    sliding.forEach(({ from, to, drop = 0, duration }) => {
+      for (let k = 0; k * ARC_STEP < duration; k++) {
+        const u = (k * ARC_STEP) / duration;
+        const place = slideBase(from, to, u, drop, risen);
+        const [hx, hz] = halvesOf(to);
+        for (let i = 0; i < columns.length + movers.length; i++) {
+          const box =
+            i < columns.length
+              ? columns[i]
+              : movers[i - columns.length].boxes[k];
+          if (
+            box &&
+            place.x - hx < box[1] - TOUCH &&
+            place.x + hx > box[0] + TOUCH &&
+            place.z - hz < box[5] - TOUCH &&
+            place.z + hz > box[4] + TOUCH &&
+            box[3] - place.y > TOUCH &&
+            box[2] < place.y + heightOf(to)
+          ) {
+            found(box[3] - place.y, risen ? slideBump(u) : 0);
+          }
+        }
+      }
+    });
+  let through = false;
+  meets(false, () => (through = true));
+  if (!through) {
+    return 0;
+  }
+  let need = 1e-6;
+  meets(true, (under, bump) => {
+    if (bump > 1e-3) {
+      need = Math.max(need, under / bump);
+    }
+  });
+  return need;
+};
+
 // The motions that take the pieces as drawn (`shown`, placements) to their
 // `targets` (pieceTransforms'), each from its drawn placement, so that a move
 // arriving mid-flight goes on from where the piece is: [{ id, kind, delay,
@@ -927,7 +1002,10 @@ const clearance = (motion, columns, movers) => {
 //          however far it goes, so that all land as one sound.
 //   slide — a piece of the stack in hand (`lifted`, layout.pieceTransforms)
 //          that stays in hand and moves on to the next square: slideAt's,
-//          straight, over PIECE_TRANSITION.
+//          straight, over PIECE_TRANSITION. If that shape would pass through
+//          anything, still or moving (going on from where a slide called
+//          off mid-way left it; a mini pile beside its way), the whole hand
+//          rises `h` first, crosses as high, and comes down (slideRise).
 //   drop — the piece the hand sets down on the square it moves on to, while
 //          others stay in hand: slideAt's, with the hand and down onto its
 //          place (`drop`, how far over it the hand goes), landing at
@@ -1098,10 +1176,23 @@ export function motionsFor(
     }
   };
   kept.forEach((motion) => move(motion, motion.elapsed));
+  const sliding = list.filter(
+    ({ kind }) => kind === "slide" || kind === "drop"
+  );
   list.forEach((motion) => {
-    if (motion.kind !== "arc") {
+    if (motion.kind !== "arc" && !sliding.includes(motion)) {
       move(motion, 0);
     }
+  });
+  // The stack in hand, moving on as one: as high as it must rise to pass
+  // over what it crosses, still or moving, if its own shape would pass
+  // through any of it
+  const rise = slideRise(sliding, stillBoxes, movers);
+  sliding.forEach((motion) => {
+    if (rise > 0) {
+      motion.h = rise;
+    }
+    move(motion, 0);
   });
 
   // The arcs, by the squares they go from and to: lower ones first, and on
