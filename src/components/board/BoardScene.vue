@@ -9,7 +9,7 @@
 // the same values, so that the two are never seen apart. It imports the
 // scene's modules directly: the chunk's index imports this component.
 import Vue from "vue";
-import { isDark } from "../../themes";
+import { compositeColors, isDark } from "../../themes";
 import {
   cameraFor,
   cssMatrix,
@@ -24,10 +24,11 @@ import {
   markSize,
   pickTargets,
   pieceTransforms,
+  shownRing,
   squares as squareTransforms,
 } from "../../scene3d/layout";
 import { pickScene } from "../../scene3d/pick";
-import { stackCounts } from "../../scene3d/marks";
+import { squareMarks, stackCounts } from "../../scene3d/marks";
 import { VIEW_DURATION, viewAt } from "../../scene3d/motion";
 import { TUNING_DEFAULTS, createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
@@ -86,6 +87,9 @@ export default {
     front: Function,
     // Whether a rotation or flip of the board animates
     animate: Boolean,
+    // The square under the mouse and whether it takes a tap, { coord, valid }
+    // (Board's sceneHoverState)
+    hover: Object,
   },
   computed: {
     // Each is null outside the 3D view, so that there it depends on nothing
@@ -143,18 +147,52 @@ export default {
     counts() {
       return this.stackCounts ? this.stackCounts.centered : null;
     },
+    // The marks laid on the squares: the last move, the selection, hover,
+    // suggestions and the highlighter's
+    squareMarks() {
+      if (!this.wanted) {
+        return null;
+      }
+      const { ui, game } = this.$store.state;
+      return squareMarks({
+        ui,
+        game,
+        hover: this.hover || { coord: null, valid: false },
+      });
+    },
     // The marks printed on the board: the coordinates when they're in the
     // board, and the stack counts in the corner. Light or dark text against
-    // the square's shape, or, in diamonds3, where they sit outside its
+    // the square's shape, tinted by its ring and its marks, as Square.vue's
+    // numbersTextColor has it; or, in diamonds3, where they sit outside its
     // circle, against the ground.
     marks() {
-      if (!this.wanted || !this.layout || !this.colors) {
+      if (!this.wanted || !this.layout || !this.colors || !this.squareMarks) {
         return null;
       }
       const { ui, game } = this.$store.state;
       const boardStyle = (ui.theme && ui.theme.boardStyle) || "blank";
       const size = game.config.size;
       const colors = this.colors;
+      const primary = ui.theme.colors.primary;
+      const text = (color) =>
+        isDark(color) ? colors.textLight : colors.textDark;
+      const colorOf = (square) => {
+        const dark = square.dark ? 1 : 0;
+        if (boardStyle === "diamonds3") {
+          return text(colors.grounds[dark]);
+        }
+        const ring = shownRing(square.ring, size, colors.rings);
+        let color = (colors.rings.squares[ring] || colors.squares)[dark];
+        const mark = this.squareMarks[square.coord];
+        if (mark && mark.current) {
+          color = compositeColors(color, primary, mark.current);
+        }
+        if (mark && mark.highlighter) {
+          const { color: over, opacity } = mark.highlighter;
+          color = compositeColors(color, over, opacity);
+        }
+        return text(color);
+      };
       return boardMarks({
         size,
         transform: ui.boardTransform,
@@ -165,10 +203,7 @@ export default {
             ? axisLabels({ size, transform: ui.boardTransform })
             : null,
         corner: this.stackCounts.corner,
-        colors: (boardStyle === "diamonds3"
-          ? colors.grounds
-          : colors.squares
-        ).map((color) => (isDark(color) ? colors.textLight : colors.textDark)),
+        colorOf,
       });
     },
     // The coordinates on the frame: none while they're in the board or off
@@ -255,6 +290,15 @@ export default {
         em: this.metrics.em / this.layout.unit,
       });
     },
+    // The marks on the squares, fading as the 2D board's do when the
+    // board animates
+    giveSquareMarks(marks) {
+      if (!this.scene || this.lost || !marks) return;
+      this.scene.setSquareMarks(marks, {
+        animate: this.animate && this.started,
+        primary: this.$store.state.ui.theme.colors.primary,
+      });
+    },
     // Whether the pieces show the theme's borders (a 3D setting, not the
     // theme's)
     giveBorders(on) {
@@ -303,6 +347,7 @@ export default {
       this.giveBorders(this.$store.state.ui.board3DPieceBorders);
       this.giveFadedOpacity(this.$store.state.ui.board3DFadeBuriedOpacity);
       this.giveSquares(this.squares);
+      this.giveSquareMarks(this.squareMarks);
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
       this.giveCounts(this.counts);
@@ -530,12 +575,17 @@ export default {
       this.giveTheme(colors);
       this.giveLabels(this.labels);
       this.giveCounts(this.counts);
+      // Their `current` layer is in the theme's primary colour
+      this.giveSquareMarks(this.squareMarks);
     },
     counts(counts, previous) {
       if (!this.justGiven(previous)) this.giveCounts(counts);
     },
     marks(marks, previous) {
       if (!this.justGiven(previous)) this.giveMarks(marks);
+    },
+    squareMarks(marks, previous) {
+      if (!this.justGiven(previous)) this.giveSquareMarks(marks);
     },
     "$store.state.ui.board3DPieceBorders": "giveBorders",
     "$store.state.ui.board3DFadeBuriedOpacity": "giveFadedOpacity",

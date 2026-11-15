@@ -316,7 +316,8 @@ export const markSize = (unit) => Math.min(0.15, 15 / unit);
 // square). Each is in the middle of a box 1.5 of its ems wide in the
 // corner, moved in by the board style. `labels` is axisLabels's, or null for
 // none; `corner` is marks.stackCounts's `corner`; `colors` is the text on
-// each of the scene's two squares (layout.squares's `dark` false and true).
+// each of the scene's two squares (layout.squares's `dark` false and true),
+// or `colorOf` gives each square's (a `squares` entry) text colour.
 export function boardMarks({
   size,
   transform,
@@ -325,6 +326,7 @@ export function boardMarks({
   labels,
   corner,
   colors,
+  colorOf,
 }) {
   const em = markSize(unit);
   const inset = ((MARK_SHIFT[boardStyle] || 0) + 0.75) * em;
@@ -335,7 +337,7 @@ export function boardMarks({
   squares({ size, transform }).forEach((square) => {
     const col = Math.round(square.x + half);
     const row = Math.round(half - square.z);
-    const color = colors[square.dark ? 1 : 0];
+    const color = colorOf ? colorOf(square) : colors[square.dark ? 1 : 0];
     const mark = (kind, text, sign) =>
       list.push({
         coord: square.coord,

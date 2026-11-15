@@ -98,3 +98,108 @@ test("stack counts follow the 2D board's rules", async ({ page }) => {
     { coord: "d3", text: "1" },
   ]);
 });
+
+// marks.squareMarks with the live store and `hover`
+const squareMarks = (page, hover = { coord: null, valid: false }) =>
+  page.evaluate(async (hover) => {
+    const { marks } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    return marks.squareMarks({ ui: state.ui, game: state.game, hover });
+  }, hover);
+
+test("square marks follow the 2D board's styles", async ({ page }) => {
+  // White to move; b2 is the last ply
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2');
+  const { primary, road } = await page.evaluate(() => {
+    const { colors } = window.app.$store.state.ui.theme;
+    return { primary: colors.primary, road: colors.player1road };
+  });
+  expect(primary).toBeTruthy();
+  expect(road).toBeTruthy();
+  const dispatch = (name, value) =>
+    page.evaluate(
+      ([name, value]) => window.app.$store.dispatch(name, value),
+      [name, value]
+    );
+  const anyCurrent = (marks) =>
+    Object.values(marks).some((mark) => "current" in mark);
+
+  try {
+    // (a) As loaded: the last ply's square
+    expect(await squareMarks(page)).toEqual({ b2: { current: 0.75 } });
+
+    // (b) On d3<, done: its first square faintly, its last strongly
+    const plyID = await page.evaluate(
+      () =>
+        window.app.$store.state.game.ptn.allPlies
+          .filter(Boolean)
+          .find((ply) => ply.text === "d3<").id
+    );
+    await dispatch("game/GO_TO_PLY", { plyID, isDone: true });
+    expect(await squareMarks(page)).toEqual({
+      c3: { current: 0.75 },
+      d3: { current: 0.4 },
+    });
+    await dispatch("game/LAST");
+    expect(await squareMarks(page)).toEqual({ b2: { current: 0.75 } });
+
+    // (c) Highlight Last Move: Pieces
+    await setUI(page, "highlightPieces", true);
+    expect(anyCurrent(await squareMarks(page))).toBe(false);
+    await setUI(page, "highlightPieces", false);
+    // (d) None
+    await setUI(page, "highlightSquares", false);
+    expect(anyCurrent(await squareMarks(page))).toBe(false);
+    await setUI(page, "highlightSquares", true);
+
+    // (e) A selection: c3's stack, then carried on to d3
+    await selectSquare(page, "c3");
+    expect(await squareMarks(page)).toEqual({
+      b2: { current: 0.75 },
+      c3: { player: { color: road, opacity: 0.5 } },
+    });
+    await selectSquare(page, "d3");
+    expect(await squareMarks(page)).toEqual({
+      b2: { current: 0.75 },
+      c3: { player: { color: road, opacity: 0.25 } },
+      d3: { player: { color: road, opacity: 0.5 } },
+    });
+
+    // (f) Hover, valid or not; over a selected first square, hover wins
+    expect((await squareMarks(page, { coord: "c3", valid: true })).c3).toEqual({
+      player: { color: road, opacity: 0.35 },
+    });
+    await dispatch("game/CANCEL_MOVE");
+    expect((await squareMarks(page, { coord: "a3", valid: true })).a3).toEqual({
+      player: { color: road, opacity: 0.35 },
+    });
+    expect(
+      (await squareMarks(page, { coord: "a3", valid: false })).a3
+    ).toBeUndefined();
+
+    // (g) Suggestions: the first strongly, the rest faintly
+    await dispatch("game/HIGHLIGHT_SQUARES", ["a3", "a4"]);
+    const suggested = await squareMarks(page);
+    expect(suggested.a3).toEqual({ player: { color: road, opacity: 0.8 } });
+    expect(suggested.a4).toEqual({ player: { color: road, opacity: 0.4 } });
+
+    // (h) The highlighter: its squares only, over no last move and no
+    // suggestions (still given)
+    await dispatch("game/SET_HIGHLIGHTER_ENABLED", true);
+    await dispatch("game/SET_HIGHLIGHTER_SQUARES", { a4: "#ff0000" });
+    expect(await squareMarks(page)).toEqual({
+      a4: { highlighter: { color: "#ff0000", opacity: 0.75 } },
+    });
+  } finally {
+    await page.evaluate(async () => {
+      const { dispatch, state } = window.app.$store;
+      await dispatch("game/HIGHLIGHT_SQUARES", []);
+      await dispatch("game/SET_HIGHLIGHTER_SQUARES", {});
+      if (state.game.highlighterEnabled) {
+        await dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
+      }
+      await dispatch("ui/SET_UI", ["highlightPieces", false]);
+      await dispatch("ui/SET_UI", ["highlightSquares", true]);
+    });
+  }
+});

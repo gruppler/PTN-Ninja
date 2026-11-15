@@ -69,6 +69,7 @@ import {
   frameGeometry,
   insetGeometry,
 } from "./geometry";
+import { createHighlights } from "./highlights";
 import { createLabels } from "./labels";
 import {
   composeTurns,
@@ -435,6 +436,10 @@ export function createScene(
   const tops = new Map();
   // The marks printed on the board as last given
   let markList = [];
+  // The marks laid on the squares (marks.squareMarks's) as last given, and
+  // the colour of their `current` layer
+  let squareMarkList = {};
+  let squarePrimary = PLACEHOLDER;
   // Pieces: one instanced mesh per player and kind, and one more of each for
   // the faded pieces (keyed with FADED), see-through, which cast no shadow
   // and, like 2.5D's, show what is behind them
@@ -536,6 +541,9 @@ export function createScene(
     counts: 0,
     // The marks on the board in the last frame drawn
     marks: 0,
+    // The squares' marks (highlights.js) in the last frame drawn, one for
+    // each layer of each square that shows
+    highlights: 0,
     // The frames drawn with a front pass
     frontFrames: 0,
     // The draw calls of the last front pass, 0 without one
@@ -573,6 +581,9 @@ export function createScene(
           Boolean(ride) && bodyMaterials.includes(material))
     );
     labelGroup.visible = false;
+    // The marks on the squares belong to the board too: in front only while
+    // it turns, with it
+    highlightGroup.visible = Boolean(ride);
     try {
       renderer.render(scene, camera);
       counts.frontCalls = renderer.info.render.calls;
@@ -580,6 +591,7 @@ export function createScene(
       // Whatever happens, the whole frame keeps its board
       surfaces.forEach((material) => (material.colorWrite = true));
       labelGroup.visible = true;
+      highlightGroup.visible = true;
       renderer.setClearColor(clearColor, 1);
     }
     frontContext.globalCompositeOperation = "copy";
@@ -663,6 +675,7 @@ export function createScene(
     counts.contacts = contact.count();
     counts.counts = stackCounts.count();
     counts.marks = marks.count();
+    counts.highlights = highlights.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
     if (settled && onSettled) {
@@ -851,6 +864,10 @@ export function createScene(
   const marks = createMarks(labelGroup, invalidate);
   const contact = createContactShade(scene);
   const stackCounts = createCounts(scene, invalidate);
+  // The marks on the squares, which lie on the board and turn with it
+  const highlightGroup = new Group();
+  body.add(highlightGroup);
+  const highlights = createHighlights(highlightGroup);
 
   const removeMesh = (mesh) => {
     if (mesh) {
@@ -886,6 +903,8 @@ export function createScene(
   const colorSquares = () => {
     colorLayer(board, groundColors, rings.grounds, "ground", groundShown);
     colorLayer(insets, squareColors, rings.squares, "inset", insetShown);
+    // The squares' marks fade by place as their colours do
+    highlights.setPlaceFade(fadeFrom ? fade : 1);
   };
 
   const removeInsets = () => {
@@ -1401,6 +1420,35 @@ export function createScene(
       marks.set(markList, { font, size });
     },
 
+    // The marks laid on the squares: `list` is marks.squareMarks's, by
+    // coord; `primary` the colour of their `current` layer. With `animate`,
+    // each change fades over highlights.FADE_DURATION, in the frame loop.
+    // They cast no shadow, so the shadow maps are left alone.
+    setSquareMarks(list, { animate = false, primary = PLACEHOLDER } = {}) {
+      if (disposed) {
+        return;
+      }
+      squareMarkList = JSON.parse(JSON.stringify(list || {}));
+      squarePrimary = primary;
+      const fading = animate && !paused && !lost;
+      const changed = highlights.set(squareMarkList, {
+        animate: fading,
+        primary,
+        now: clock(),
+      });
+      if (!changed) {
+        return;
+      }
+      if (fading && !animations.some((animation) => animation.highlights)) {
+        animations.push({
+          highlights: true,
+          step: (now) => highlights.step(now),
+          finish: () => highlights.step(Infinity),
+        });
+      }
+      invalidate();
+    },
+
     // Whether the pieces show the theme's borders: a frame, no new shadows
     setPieceBorders(on) {
       if (disposed) {
@@ -1543,6 +1591,7 @@ export function createScene(
       }
       squareShape = shape ? { ...shape } : null;
       placeInsets();
+      highlights.setShape(squareShape);
       colorSquares();
       shadowsDirty = true;
       invalidate();
@@ -1599,6 +1648,12 @@ export function createScene(
       });
       board.instanceMatrix.needsUpdate = true;
       placeInsets();
+      // The squares' marks go with their squares; as the board flips, each
+      // place's fade from what it showed, as its colours
+      highlights.setSquares(squares, {
+        byPlace: (how === "fresh" || how === "on") && turn.kind !== "turn",
+      });
+      highlights.set(squareMarkList, { primary: squarePrimary });
       fadeFrom = null;
       fade = 1;
       if (how === "fresh" || how === "on") {
@@ -1869,8 +1924,16 @@ export function createScene(
         cancel();
         driver = null;
         clearFront();
-        // Its owner knows it has left: no piece waits mid-way to be seen
+        // Its owner knows it has left: no piece waits mid-way to be seen,
+        // nor a mark half faded
         finishTurns();
+        animations = animations.filter((animation) => {
+          if (animation.highlights) {
+            animation.finish();
+            return false;
+          }
+          return true;
+        });
       } else {
         invalidate();
       }
@@ -1910,7 +1973,8 @@ export function createScene(
 
     // The pieces as drawn now, sorted by id: every field each placement was
     // given, and its scale; the number of contact shades; the stack counts on
-    // the pieces, where each lies; the marks on the board, as given; each
+    // the pieces, where each lies; the marks on the board, and the marks on
+    // the squares (setSquareMarks's `list`), as given; each
     // square's ground as drawn (where it lies at rest); the pieces in motion;
     // and, only while the board turns, the `body`: { angle, lift }
     snapshot() {
@@ -1930,6 +1994,7 @@ export function createScene(
             return { pieceId, text, x, y: top + COUNT_LIFT, z };
           }),
         marks: markList.map((mark) => ({ ...mark })),
+        squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
         squares: squareList.map(({ coord, x, z }, i) => ({
           coord,
           x,
@@ -2053,6 +2118,7 @@ export function createScene(
       canvas.removeEventListener("webglcontextrestored", contextRestored);
       labels.dispose();
       marks.dispose();
+      highlights.dispose();
       contact.dispose();
       stackCounts.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());

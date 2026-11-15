@@ -887,3 +887,108 @@ test("hover follows a move under a still mouse", async ({ page }) => {
   expect(await under()).toBe("b2");
   await expect.poll(async () => (await store(page)).hovered).toBe("b2");
 });
+
+test("the last move is marked on the board", async ({ page }) => {
+  // Pixels are compared: the scene as the app draws it
+  await sceneQuality(page, { full: true });
+  await resetView3D(page);
+  await setUI(page, "showPTN", false);
+  // b2 is the last ply; d4 is a square of b2's colour with nothing on it
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2');
+  await enter3D(page);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.__vm.BoardScene.scene.snapshot().squareMarks.b2
+      )
+    )
+    .toEqual({ current: 0.75 });
+  const result = await page.evaluate(async () => {
+    const { camera } = await window.app.$scene3d();
+    const { BoardScene } = window.__vm;
+    const { scene } = BoardScene;
+    const shot = scene.snapshot();
+    const corner = (coord) => {
+      const square = shot.squares.find((s) => s.coord === coord);
+      return scene.readPixel(
+        ...camera.project(BoardScene.camera, [
+          square.x - 0.4,
+          0,
+          square.z + 0.4,
+        ])
+      );
+    };
+    const same =
+      shot.squares.find((s) => s.coord === "b2").color ===
+      shot.squares.find((s) => s.coord === "d4").color;
+    const hex = window.app.$store.state.ui.theme.colors.primary;
+    const n = parseInt(hex.slice(1, 7), 16);
+    return {
+      same,
+      primary: [(n >> 16) & 255, (n >> 8) & 255, n & 255],
+      marked: corner("b2"),
+      plain: corner("d4"),
+    };
+  });
+  expect(result.same, "b2 and d4 the same colour").toBe(true);
+  const distance = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+  const marked = distance(result.marked, result.primary);
+  const plain = distance(result.plain, result.primary);
+  expect(
+    plain - marked,
+    `b2 ${result.marked}, d4 ${result.plain}`
+  ).toBeGreaterThanOrEqual(10);
+});
+
+test("hovering and highlighting leave the board at rest", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page);
+  const frames = () =>
+    page.evaluate(() => window.__vm.BoardScene.scene.stats().frames);
+  // Once nothing animates, no frame is drawn for a second
+  const rests = async () => {
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => window.__vm.BoardScene.scene.stats().animating),
+        { timeout: 30000 }
+      )
+      .toBe(false);
+    await expect
+      .poll(
+        async () => {
+          const before = await frames();
+          await page.waitForTimeout(1000);
+          return (await frames()) - before;
+        },
+        { timeout: 30000 }
+      )
+      .toBe(0);
+  };
+  const a3 = await drawnAt(page, await squareTop(page, "a3"));
+  await page.mouse.move(a3.x, a3.y);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.__vm.BoardScene.scene.snapshot().squareMarks.a3
+      )
+    )
+    .toBeTruthy();
+  await rests();
+  await page.evaluate(async () => {
+    const { dispatch } = window.app.$store;
+    await dispatch("game/SET_HIGHLIGHTER_ENABLED", true);
+    await dispatch("game/SET_HIGHLIGHTER_SQUARES", { b4: "#ff0000" });
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => window.__vm.BoardScene.scene.snapshot().squareMarks.b4
+      )
+    )
+    .toBeTruthy();
+  await rests();
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SET_HIGHLIGHTER_SQUARES", {})
+  );
+});

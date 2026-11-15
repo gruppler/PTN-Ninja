@@ -37,6 +37,7 @@
       :container="() => $refs.container"
       :front="() => $refs.sceneFront || null"
       :animate="!disableAnimations"
+      :hover="sceneHoverState"
       ref="scene"
       @ready="sceneState = 'ready'"
       @settled="sceneRehover"
