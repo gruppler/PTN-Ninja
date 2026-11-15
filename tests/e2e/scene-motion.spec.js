@@ -1535,6 +1535,49 @@ const CASES = [
     ],
     [0.15],
   ],
+  // A hand of four moving on by a tap: three slide, one is set down
+  [
+    "a stack in hand moving on to an empty square",
+    ['[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,2121,x4 1 10"]', tap("b1"), tap("c1")],
+  ],
+  [
+    "a stack in hand moving on to a 5-stack",
+    [
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,2121,12121,x3 1 10"]',
+      tap("b1"),
+      tap("c1"),
+    ],
+  ],
+  [
+    "a stack in hand moving off a 5-stack to an empty square",
+    [
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,212121121,x4 1 10"]',
+      tap("b1"),
+      tap("b1"),
+      tap("b1"),
+      tap("c1"),
+    ],
+  ],
+  // Where the way the slide leads tells: a stack ten high
+  [
+    "a stack in hand moving on to a 10-stack",
+    [
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,2121,2121212121,x3 1 10"]',
+      tap("b1"),
+      tap("c1"),
+    ],
+  ],
+  [
+    "a stack in hand moving off a 10-stack to an empty square",
+    [
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,1212121212121,x4 1 10"]',
+      tap("b1"),
+      tap("b1"),
+      tap("b1"),
+      tap("b1"),
+      tap("c1"),
+    ],
+  ],
   // 8
   [
     "a stack in hand, dropped by taps beside and over neighbours",
@@ -1563,6 +1606,87 @@ for (const [name, steps, times = [], buried = "full"] of CASES) {
     expect(found).toEqual([]);
   });
 }
+
+// A move made by taps, as PlayTak's hand moves: the stack in hand slides on
+// to the next square, never in an arc, and the piece it sets down there goes
+// with it and settles; the hand's last piece arcs to another square, and is
+// set down straight on the square the hand is over. Each stage's motions,
+// by kind, with the most a slide rises over the higher of its ends.
+const handMotions = (page, stages) =>
+  page.evaluate(async (stages) => {
+    const { motion } = await window.app.$scene3d();
+    return stages.slice(1).map((stage, i) => {
+      const before = stages[i].pieces;
+      const from = new Map(before.map((p) => [p.id, p]));
+      const to = new Map(stage.pieces.map((p) => [p.id, p]));
+      const list = motion.motionsFor(before, stage.pieces, { animate: true });
+      let rise = -Infinity;
+      let ends = true;
+      list.forEach((m) => {
+        const run = { ...m, from: from.get(m.id), to: to.get(m.id) };
+        if (m.kind === "slide") {
+          const top = Math.max(run.from.y, run.to.y);
+          for (let k = 0; k <= 100; k++) {
+            const p = motion.placementAt(run, (k / 100) * m.duration);
+            rise = Math.max(rise, p.y - top);
+          }
+        }
+        ends =
+          ends && motion.placementAt(run, motion.motionEnd(run)) === run.to;
+      });
+      const kinds = {};
+      list.forEach((m) => {
+        const key = `${m.kind} ${m.duration.toFixed(3)}`;
+        kinds[key] = (kinds[key] || 0) + 1;
+      });
+      return { kinds, rise, ends };
+    });
+  }, stages);
+
+test("a stack in hand slides on, and its last piece arcs or is set down", async ({
+  page,
+}) => {
+  // b1, four pieces; c1, three
+  const start = '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x,2121,121,x3 1 10"]';
+  const on = await handMotions(
+    page,
+    await stagesOf(page, [
+      start,
+      tap("b1"),
+      tap("c1"),
+      tap("c1"),
+      tap("c1"),
+      tap("d1"),
+    ])
+  );
+  expect(on.map(({ kinds }) => kinds)).toEqual([
+    // Taken in hand
+    { "lift 0.300": 4 },
+    // On to c1's stack: three slide, one is set down there on the way
+    { "slide 0.300": 3, "drop 0.300": 1 },
+    // Set down on c1, where the hand is: twice
+    { "lift 0.300": 1 },
+    { "lift 0.300": 1 },
+    // The last one, to d1
+    { "arc 0.300": 1 },
+  ]);
+  // A slide never rises over the higher of its ends
+  expect(on[1].rise).toBeLessThanOrEqual(1e-6);
+  on.forEach(({ ends }) => expect(ends).toBe(true));
+  // The last one set down on the square the hand is over: straight down
+  const down = await handMotions(
+    page,
+    await stagesOf(page, [
+      start,
+      tap("b1"),
+      tap("c1"),
+      tap("c1"),
+      tap("c1"),
+      tap("c1"),
+    ])
+  );
+  expect(down[4].kinds).toEqual({ "lift 0.300": 1 });
+});
 
 // A jump of more than one ply: the pieces pass each other freely, as on the
 // 2D board, and clear only what stands still, so no arc is held under the

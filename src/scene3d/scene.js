@@ -466,7 +466,8 @@ export function createScene(
   // The pieces that go see-through as buried only once the piece burying
   // them lands: when, on the clock, by id
   const fadeLater = new Map();
-  // The end times of the last change's arcs onto the board (landings())
+  // The end times of the last change's arcs and drops onto the board
+  // (landings())
   let landingTimes = [];
   // How high the top of a piece in flight may rise and still cast the key
   // lamp's shadow (lights.shadowCeilings), less SHADOW_ROOM; no limit until
@@ -1376,7 +1377,8 @@ export function createScene(
   // changed since it was last placed (`was`, by id) goes on with the motion
   // it had (`running`, by id), and the new ones clear it. A piece buried as
   // another lands on its stack fades as that one lands. Gives the end times
-  // of the arcs onto the board started.
+  // of the arcs onto the board started, and of the pieces dropped from the
+  // hand as it moves on (motion.motionsFor's "drop").
   const startMotions = (before, was, running, jump) => {
     const now = clock();
     const drawn = [];
@@ -1408,7 +1410,7 @@ export function createScene(
         to,
         start: now,
       });
-      if (motion.kind === "arc" && to.square) {
+      if ((motion.kind === "arc" || motion.kind === "drop") && to.square) {
         landings.push(motion.delay + motion.duration);
       }
     });
@@ -1419,7 +1421,10 @@ export function createScene(
       }
       let lands = 0;
       motions.forEach((motion) => {
-        if (motion.kind === "arc" && motion.to.square === to.square) {
+        if (
+          (motion.kind === "arc" || motion.kind === "drop") &&
+          motion.to.square === to.square
+        ) {
           lands = Math.max(
             lands,
             motion.start + motion.delay + motion.duration
@@ -2245,8 +2250,8 @@ export function createScene(
     // The animations' clock now, in seconds, as `drive`'s step is given it
     now: clock,
 
-    // The end times, in seconds from its start, of the arcs onto the board
-    // that the last change of the pieces started, distinct and ascending:
+    // The end times, in seconds from its start, of the arcs (and drops from
+    // the hand) onto the board that the last change of the pieces started, distinct and ascending:
     // when each lands. [] when it started none.
     landings() {
       return [...landingTimes];

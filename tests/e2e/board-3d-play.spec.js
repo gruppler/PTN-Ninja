@@ -1740,6 +1740,123 @@ test("landings agree with the sounds", async ({ page }) => {
   }
 });
 
+// The pieces in hand (lifted) as drawn now, by id: [x, y, z]
+const heldDrawn = (page, ids) =>
+  page.evaluate((ids) => {
+    const shot = window.__vm.BoardScene.scene.snapshot();
+    return {
+      moving: shot.moving,
+      held: ids.map((id) => {
+        const p = shot.pieces.find((p) => p.id === id);
+        return [p.x, p.y, p.z];
+      }),
+    };
+  }, ids);
+const liftedIds = (page) =>
+  page.evaluate(() =>
+    window.__vm.BoardScene.scene
+      .snapshot()
+      .pieces.filter((p) => p.lifted)
+      .map((p) => p.id)
+  );
+const tapTo = (page, square) =>
+  page.evaluate(
+    (square) => window.app.$store.dispatch("game/SELECT_SQUARE", { square }),
+    square
+  );
+
+test("a stack in hand slides on to the next square, never hopping", async ({
+  page,
+}) => {
+  // b1, three pieces; c1, two
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,121,12,x2 1 10"]');
+  await enter3D(page);
+  await tapTo(page, "b1");
+  await atRest(page);
+  const ids = await liftedIds(page);
+  expect(ids).toHaveLength(3);
+  const start = (await heldDrawn(page, ids)).held;
+  // Slowed: it takes 15 s
+  await timeScale(page, 0.02);
+  const samples = [];
+  try {
+    await tapTo(page, "c1");
+    for (let i = 0; i < 200; i++) {
+      const { moving, held } = await heldDrawn(page, ids);
+      if (!moving && samples.length) break;
+      if (moving) samples.push(held);
+      await page.waitForTimeout(100);
+    }
+  } finally {
+    await timeScale(page, 1);
+  }
+  await expect
+    .poll(async () => (await sceneStats(page)).animating, { timeout: 30000 })
+    .toBe(false);
+  await expectAtPosition(page);
+  // Two stay in hand, over c1; one is set down on c1
+  const still = await liftedIds(page);
+  expect(still).toHaveLength(2);
+  const end = (await heldDrawn(page, ids)).held;
+  // Seen on the way, and each held piece's height between where it started
+  // and where it ends, at every moment
+  const between = samples.filter((held) =>
+    held.some(([x], i) => x > start[i][0] + 0.2 && x < end[i][0] - 0.2)
+  );
+  expect(between.length).toBeGreaterThan(2);
+  samples.forEach((held) =>
+    still.forEach((id) => {
+      const i = ids.indexOf(id);
+      const [low, high] = [start[i][1], end[i][1]].sort((a, b) => a - b);
+      expect(held[i][1]).toBeGreaterThanOrEqual(low - 1e-6);
+      expect(held[i][1]).toBeLessThanOrEqual(high + 1e-6);
+    })
+  );
+  await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+});
+
+test("landings agree with the sounds for a move made by taps", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,121,12,x2 1 10"]');
+  await enter3D(page);
+  const sound = await page.evaluate(() => {
+    const { ui } = window.app.$store.state;
+    return [ui.sound, ui.soundVolume];
+  });
+  await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
+  await setUI(page, "sound", "moves");
+  await setUI(page, "soundVolume", 80);
+  try {
+    await tapTo(page, "b1");
+    await atRest(page);
+    // On to c1, setting one down there; on to d1, the same; the last to e1
+    for (const square of ["c1", "d1", "e1"]) {
+      await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+      await tapTo(page, square);
+      await expect
+        .poll(
+          () => page.evaluate(() => window.app.$sound.player.history.length),
+          { timeout: 30000 }
+        )
+        .toBe(1);
+      const heard = await page.evaluate(() =>
+        window.app.$sound.player.history.map(({ at }) => at.toFixed(2))
+      );
+      expect(heard, square).toEqual(["0.30"]);
+      const landings = await page.evaluate(() =>
+        window.__vm.BoardScene.scene.landings()
+      );
+      expect(landings, square).toHaveLength(1);
+      expect(landings[0], square).toBeCloseTo(0.3, 6);
+      await atRest(page);
+    }
+  } finally {
+    await setUI(page, "sound", sound[0]);
+    await setUI(page, "soundVolume", sound[1]);
+  }
+});
+
 test("without animation, and while scrubbing, pieces jump", async ({
   page,
 }) => {

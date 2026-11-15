@@ -12,6 +12,7 @@ import {
   FLAT_SIZE,
   FLAT_THICKNESS,
   PIECE_HEIGHT,
+  SELECTED_LIFT,
   WALL_YAW,
 } from "./dimensions";
 
@@ -641,6 +642,34 @@ export function liftAt(from, to, t) {
   });
 }
 
+// A slide of the stack in hand to the next square, as PlayTak's hand moves:
+// straight, never an arc, by `t` in [0, 1] of its duration. It goes across
+// and up (or down) to `to`, each eased over SLIDE_SHARE of the time: the
+// height first and then the way across, where it rises (so that it is up
+// before it reaches a taller stack), and the way across first, where it comes
+// down (so that it has left a taller stack before it goes lower). With
+// `drop`, the piece the hand sets down on the square it slides to: it goes
+// with the hand, `drop` above `to`, and settles onto `to` over the last
+// SLIDE_SETTLE of the time. At t ≥ 1 it is `to`.
+const SLIDE_SHARE = 0.75;
+const SLIDE_SETTLE = 0.4;
+export function slideAt(from, to, t, drop = 0) {
+  if (t >= 1) {
+    return to;
+  }
+  const u = Math.max(t, 0);
+  const high = to.y + drop;
+  const first = smooth(u / SLIDE_SHARE);
+  const then = smooth((u - (1 - SLIDE_SHARE)) / SLIDE_SHARE);
+  const [up, across] = high >= from.y ? [first, then] : [then, first];
+  const settle = smooth((u - (1 - SLIDE_SETTLE)) / SLIDE_SETTLE);
+  return between(from, to, across, {
+    x: from.x + (to.x - from.x) * across,
+    y: from.y + (high - from.y) * up - drop * settle,
+    z: from.z + (to.z - from.z) * across,
+  });
+}
+
 // Standing up or lying down in place (a stone cycled between flat and wall;
 // a flattened wall), by `t` in [0, 1] of its duration: a straight move as
 // liftAt's, the piece turning on its edge as it goes
@@ -727,6 +756,9 @@ export function placementAt(motion, elapsed) {
   }
   if (kind === "arc") {
     return arcAt(from, to, motion.h, t);
+  }
+  if (kind === "slide" || kind === "drop") {
+    return slideAt(from, to, t, motion.drop);
   }
   return motion.tuck ? tuckAt(from, to, t) : liftAt(from, to, t);
 }
@@ -890,6 +922,14 @@ const clearance = (motion, columns, movers) => {
 //          need to rise higher, to clear what is in its way, is held there
 //          and marked `capped`. With `jump` (a change of more than one ply), the arcs
 //          clear only what stands still, not each other nor what else moves.
+//   slide — a piece of the stack in hand (`lifted`, layout.pieceTransforms)
+//          that stays in hand and moves on to the next square: slideAt's,
+//          straight, over PIECE_TRANSITION.
+//   drop — the piece the hand sets down on the square it moves on to, while
+//          others stay in hand: slideAt's, with the hand and down onto its
+//          place (`drop`, how far over it the hand goes), landing at
+//          PIECE_TRANSITION, as its sound. The hand's last piece set down on
+//          another square arcs; on the square the hand is over, it lifts.
 //   lift — in the same square or reserve slot, its place changed:
 //          PIECE_TRANSITION; in the reserve only its height eases, and a
 //          piece whose slot is elsewhere (another game or size) has none. A
@@ -914,6 +954,15 @@ export function motionsFor(
   }
   const kept = keep || new Map();
   const drawn = new Map(shown.map((piece) => [piece.id, piece]));
+  // The squares the stack in hand moves on to: where a piece held before and
+  // after goes
+  const hand = new Set();
+  targets.forEach((to) => {
+    const from = drawn.get(to.id);
+    if (from && !from.air && from.lifted && to.lifted && to.square) {
+      hand.add(to.square);
+    }
+  });
   const list = [];
   targets.forEach((to) => {
     const from = drawn.get(to.id);
@@ -923,7 +972,17 @@ export function motionsFor(
     const was = from.square || null;
     const square = to.square || null;
     const motion = { id: to.id, from, to, delay: 0 };
-    if (from.air || was !== square) {
+    const held = !from.air && from.lifted && was && square && was !== square;
+    if (held && to.lifted) {
+      list.push({ ...motion, kind: "slide", duration: PIECE_TRANSITION });
+    } else if (held && hand.has(square)) {
+      list.push({
+        ...motion,
+        kind: "drop",
+        duration: PIECE_TRANSITION,
+        drop: SELECTED_LIFT,
+      });
+    } else if (from.air || was !== square) {
       list.push({ ...motion, kind: "arc", duration: arcDuration(from, to) });
     } else if (!square && (from.x !== to.x || from.z !== to.z)) {
       return;
