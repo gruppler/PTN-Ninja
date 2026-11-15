@@ -1702,6 +1702,299 @@ test("a see-through piece's faces and sides each show as much as their colours l
   }
 });
 
+test("a see-through piece behind a see-through wall shows its near side", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // Bubbletron as shipped: see-through faces in opaque sides. White's flat
+    // on c4, and, as `wall` says, black's wall on c3 right in front of it,
+    // its broad faces towards the camera, black's colours overridden by
+    // `colors`. Read: the middle of the flat's near side, seen from 15°
+    // above the table, through the wall's broad faces where there is one.
+    const read = ({ flat = true, wall = false, colors = {} }) =>
+      page.evaluate(
+        async ([flat, wall, colors]) => {
+          const s = await window.app.$scene3d();
+          const { FLAT_SIZE: size, FLAT_THICKNESS: t } = s.dimensions;
+          const { scene } = window.__scene;
+          const theme = window.app.$store.getters["ui/theme"]("bubbletron");
+          scene.setTheme(
+            s.theme.sceneTheme({
+              ...theme,
+              colors: { ...theme.colors, ...colors },
+            })
+          );
+          const piece = (id, color, kind, z, yaw = 0) => ({
+            id,
+            color,
+            kind,
+            square: null,
+            x: -0.5,
+            y: 0,
+            z,
+            yaw,
+          });
+          scene.setPieces(
+            [
+              ...(flat ? [piece("1f1", 1, "flat", -0.5)] : []),
+              ...(wall ? [piece("2f1", 2, "wall", 0.5, Math.PI / 2)] : []),
+            ],
+            { 1: { flat: 30, cap: 1 }, 2: { flat: 30, cap: 1 } }
+          );
+          const metrics = {
+            space: { width: 800, height: 500 },
+            origin: { x: 400, y: 250 },
+            width: 465,
+            height: 395.2,
+            cols: [0, 360, 105],
+            rows: [0, 35.2, 360, 0, 0],
+            em: 15.75,
+          };
+          const layout = s.layout.boardLayout(metrics, { size: 6 });
+          const point = [-0.5, t / 2, -0.5 + size / 2];
+          const make = (x, y) =>
+            s.camera.cameraFor({
+              matrix: s.camera.cssMatrix({
+                turntable: [0, 75],
+                scale: 6,
+                x,
+                y,
+              }),
+              metrics,
+              layout,
+              perspective: 0,
+            });
+          const at = s.camera.project(make(0, 0), point);
+          const camera = make(400 - at[0], 250 - at[1]);
+          scene.setCamera(camera);
+          return scene
+            .readPixel(...s.camera.project(camera, point))
+            .slice(0, 3);
+        },
+        [flat, wall, colors]
+      );
+    const differ = (p, q) =>
+      Math.max(...[0, 1, 2].map((c) => Math.abs(p[c] - q[c])));
+    const { colors } = await page.evaluate(() =>
+      window.app.$store.getters["ui/theme"]("bubbletron")
+    );
+    // Its alpha, as shipped (0.8)
+    const faceAlpha = parseInt(colors.player2flat.slice(7, 9), 16) / 255;
+    expect(faceAlpha).toBeLessThan(1);
+    // The flat's near side, outside, with nothing in front of it
+    const alone = await read({});
+    // The wall's broad face, opaque, with nothing behind it
+    const face = await read({
+      flat: false,
+      wall: true,
+      colors: { player2flat: colors.player2flat.slice(0, 7) },
+    });
+    // Through the wall as shipped: its face over the flat's near side
+    const through = await read({ wall: true });
+    const wanted = [0, 1, 2].map(
+      (c) => faceAlpha * face[c] + (1 - faceAlpha) * alone[c]
+    );
+    expect(
+      differ(through, wanted),
+      `through the wall: ${through}, wanted ${wanted.map(Math.round)} ` +
+        `(the flat's near side ${alone}, the wall's face ${face})`
+    ).toBeLessThanOrEqual(3);
+    // and a wall wholly see-through hides nothing, even a flat whose sides
+    // are see-through too (and so drawn by its near surface only)
+    const glassSides = { player1special: "#e055c399" };
+    const glassAlone = await read({ colors: glassSides });
+    const clear = await read({
+      wall: true,
+      colors: {
+        ...glassSides,
+        player2flat: "#00000000",
+        player2special: "#00000000",
+        player2border: "#00000000",
+      },
+    });
+    expect(
+      differ(clear, glassAlone),
+      `through an invisible wall: ${clear}, alone ${glassAlone}`
+    ).toBeLessThanOrEqual(3);
+  } finally {
+    await dropScene(page);
+  }
+});
+
+// The draw calls of classic's frames below: the one that draws the shadow
+// maps, and a still one. As at 9d949a20, before see-through colours were
+// drawn as glass, but for the shadow maps with Fade, which no longer draw the
+// near surfaces (89 then).
+const CLASSIC_CALLS = {
+  "full 0,0": { first: 65, still: 10 },
+  "full 0.3,0.9": { first: 10, still: 10 },
+  "fade 0,0": { first: 79, still: 14 },
+  "fade 0.3,0.9": { first: 14, still: 14 },
+};
+test("an opaque theme takes none of the see-through pieces' extra passes", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // A mid-game position with a stack taller than the carry limit, so that
+  // Fade has pieces to fade
+  await loadPTN(
+    page,
+    '[Size "6"]\n[TPS "x2,2,x3/x,1,21,2S,x2/x,12,1C,x,2,x/2,x,121,2C,1,x/x,1,x,2,x2/1,x,21212121,x3 1 14"]'
+  );
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // classic, Full Size and Fade, from above and tilted: the frame that
+    // draws the shadow maps, and one that doesn't
+    const frames = await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { state, getters } = window.app.$store;
+      const { scene, camera } = window.__scene;
+      scene.setTheme(s.theme.sceneTheme(getters["ui/theme"]("classic")));
+      const out = {};
+      for (const buried of ["full", "fade"]) {
+        scene.setPieces(
+          s.layout.pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform: [0, 0],
+            showUnplayed: true,
+            buried,
+          }),
+          state.game.config.pieceCounts
+        );
+        for (const rotation of [
+          [0, 0],
+          [0.3, 0.9],
+        ]) {
+          scene.setCamera(camera(rotation));
+          const stats = () => {
+            const {
+              faded,
+              seeThrough,
+              nearSurfaces,
+              innerSides,
+              seeThroughShadows,
+              calls,
+            } = scene.stats();
+            return {
+              faded,
+              seeThrough,
+              nearSurfaces,
+              innerSides,
+              seeThroughShadows,
+              calls,
+            };
+          };
+          scene.readPixel(1, 1);
+          const first = stats();
+          scene.setCamera(camera([rotation[0], rotation[1] + 0.001]));
+          scene.readPixel(1, 1);
+          out[`${buried} ${rotation}`] = { first, still: stats() };
+        }
+      }
+      return out;
+    });
+    // No solid piece's material is see-through, so none has its near
+    // surface, its opaque sides or its see-through shadow drawn: only the
+    // faded pieces' near surfaces, one for each faded mesh (white's and
+    // black's flats: two pieces buried in the tall stack).
+    const pinned = (faded) => ({
+      faded: faded ? 2 : 0,
+      seeThrough: 0,
+      nearSurfaces: faded ? 2 : 0,
+      innerSides: 0,
+      seeThroughShadows: 0,
+    });
+    for (const [name, { first, still }] of Object.entries(frames)) {
+      const faded = name.startsWith("fade");
+      const { calls: firstCalls, ...firstRest } = first;
+      const { calls: stillCalls, ...stillRest } = still;
+      expect(firstRest, name).toEqual(pinned(faded));
+      expect(stillRest, name).toEqual(pinned(faded));
+      expect({ first: firstCalls, still: stillCalls }, name).toEqual(
+        CLASSIC_CALLS[name]
+      );
+    }
+  } finally {
+    await dropScene(page);
+  }
+});
+
+test("a faded pile casts no shadow", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // Six faded white flats piled on c3, or none: the board round the
+    // pile, just past its edge on every side from above, and on the near
+    // half, which the pile doesn't cover, tilted
+    const read = (pile) =>
+      page.evaluate(async (pile) => {
+        const s = await window.app.$scene3d();
+        const { FLAT_SIZE: size, FLAT_THICKNESS: t } = s.dimensions;
+        const { scene, project } = window.__scene;
+        const classic = window.app.$store.getters["ui/theme"]("classic");
+        scene.setTheme(s.theme.sceneTheme(classic));
+        scene.setPieces(
+          pile
+            ? [0, 1, 2, 3, 4, 5].map((level) => ({
+                id: "1f" + (level + 1),
+                color: 1,
+                kind: "flat",
+                square: null,
+                x: -0.5,
+                y: level * t,
+                z: 0.5,
+                yaw: 0,
+                faded: true,
+              }))
+            : [],
+          { 1: { flat: 30, cap: 1 }, 2: { flat: 30, cap: 1 } }
+        );
+        const out = [];
+        for (const rotation of [
+          [0, 0],
+          [0, 0.6],
+        ]) {
+          // (orthographic, so that the pile's top covers no more of the
+          // board than its base)
+          scene.setCamera(window.__scene.camera(rotation, 0));
+          for (let i = 0; i < 8; i++) {
+            const angle = (i / 8) * 2 * Math.PI;
+            if (rotation[1] && Math.sin(angle) < 0) continue;
+            const reach = size / 2 + 0.08 + 0.15 * (i % 2);
+            const [r, g, b] = scene.readPixel(
+              ...project(
+                rotation,
+                [
+                  -0.5 + reach * Math.cos(angle),
+                  0.001,
+                  0.5 + reach * Math.sin(angle),
+                ],
+                0
+              )
+            );
+            out.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
+          }
+        }
+        return out;
+      }, pile);
+    const bare = await read(false);
+    const piled = await read(true);
+    piled.forEach((level, i) =>
+      expect(
+        Math.abs(level - bare[i]),
+        `beside the pile ${i}: ${level.toFixed(1)}, bare ${bare[i].toFixed(1)}`
+      ).toBeLessThanOrEqual(2)
+    );
+  } finally {
+    await dropScene(page);
+  }
+});
+
 test("the stack contact spreads round a wall on a flat as round a flat", async ({
   page,
 }) => {
@@ -6531,6 +6824,55 @@ test.describe("with WebGL", () => {
       }, tilt);
     }
   });
+
+  // Bubbletron's see-through flat on d3, from straight above: the middle of
+  // its top is the 2D board's pixel there. Unblocked by dev's fix to the 2D
+  // piece outline (Piece.vue) being merged into this branch: until then the
+  // 2D board draws the outline's colour into a see-through stone's middle.
+  test.fixme(
+    "from straight above, a see-through flat's centre is the 2D board's pixel",
+    async ({ page }) => {
+      await expectFullQuality(page);
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 1600, height: 1200 });
+      const { enter3D, pixels3D } = topView(page);
+      try {
+        await setUI(page, "themeID", "bubbletron");
+        await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,1,x2/x6/x6 2 2"]');
+        await choose(page, "2d");
+        const stone = page
+          .locator(".board .stone:not(.unplayed):not(.outline)")
+          .first();
+        const box = await stone.boundingBox();
+        const shot = await page.screenshot({
+          clip: {
+            x: box.x + box.width / 2,
+            y: box.y + box.height / 2,
+            width: 1,
+            height: 1,
+          },
+        });
+        const flat2D = await page.evaluate(async (data) => {
+          const image = new Image();
+          image.src = "data:image/png;base64," + data;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 1;
+          const context = canvas.getContext("2d");
+          context.drawImage(image, 0, 0);
+          return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+        }, shot.toString("base64"));
+        await enter3D();
+        const [flat3D] = await pixels3D([["d3"]]);
+        expect(colorMatches(flat3D, flat2D), `3D ${flat3D}, 2D ${flat2D}`).toBe(
+          true
+        );
+      } finally {
+        await page.setViewportSize(viewport);
+        await setUI(page, "themeID", "classic");
+      }
+    }
+  );
 
   // A see-through flat is a pane: its fill over what is behind it, and its
   // border a band laid over the fill. White's flat on d3 in Bubbletron with

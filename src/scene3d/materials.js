@@ -1,10 +1,11 @@
 // three.js: the scene's lit materials. Colors are `#rrggbb` (sRGB), which
 // Color.set converts to the renderer's linear space.
 import {
-  BackSide,
   Color,
+  DoubleSide,
   MeshDepthMaterial,
   MeshPhysicalMaterial,
+  ShaderChunk,
   Vector3,
 } from "three";
 import { withoutRoomLight } from "./lights";
@@ -292,22 +293,37 @@ export function pieceMaterial({
 // setFadedOpacity sets it.
 export const FADED_OPACITY = 0.6;
 
-// The inside of a see-through piece's sides: its material drawn on the back
-// of its sides, lit as facing inward, and opaque, so that through a
-// see-through face the far sides show from within. Its faces are left out
-// (the board shows through a see-through underside). It shares the
-// material's colors and uniforms.
+// The sides of a see-through piece whose sides are opaque, outside and in:
+// its material drawn on both sides of its sides, opaque, with the opaque
+// things, so that they are in the depth buffer as any opaque surface is.
+// Seen through a nearer see-through surface, the near side shows from
+// outside, and through the piece's own faces, its far sides show from within
+// (lit as facing inward: three.js turns the normal of a back face). Outside,
+// the piece itself draws the same colour over it again; inside, no lamp's
+// shadow falls (that of the piece itself, or of a neighbour, would fall on
+// its outside). Its faces are left out (the board shows through a
+// see-through underside). It shares the material's colors and uniforms.
+const INNER_LIGHTS = ShaderChunk.lights_fragment_begin.replace(
+  /receiveShadow/g,
+  "( receiveShadow && gl_FrontFacing )"
+);
 export function innerSideMaterial(material) {
   const inner = new MeshPhysicalMaterial({
     roughness: material.roughness,
     metalness: material.metalness,
-    side: BackSide,
+    side: DoubleSide,
   });
   inner.specularIntensity = material.specularIntensity;
   inner.color = material.color;
   inner.userData.uniforms = material.userData.uniforms;
   inner.defines = { ...material.defines, INNER_SIDE: "" };
-  inner.onBeforeCompile = material.onBeforeCompile;
+  inner.onBeforeCompile = (shader) => {
+    material.onBeforeCompile(shader);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <lights_fragment_begin>",
+      INNER_LIGHTS
+    );
+  };
   return inner;
 }
 
@@ -337,11 +353,28 @@ export function fadedPieceMaterial(material) {
 // the material itself, it leaves the depth of the nearest see-through surface
 // at each pixel, so that the material, depth-tested against it, blends that
 // surface alone over what is behind: never a see-through piece behind it, in
-// whatever order they are drawn. Its vertex shader is the material's, whose
-// position is invariant, so its depth is the material's to the last bit; its
-// fragment shader does nothing, as nothing it would work out is kept.
-const NO_COLOR = /* glsl */ `
-  void main() {}
+// whatever order they are drawn. A surface of alpha 0 is left out, as it
+// would hide what is behind it unseen. Its vertex shader is the material's,
+// whose position is invariant, so its depth is the material's to the last
+// bit; its fragment shader works out only the alpha (RIM_FRAGMENT's).
+const NEAR_FRAGMENT = /* glsl */ `
+  varying vec3 vRimPos;
+  uniform vec3 uRimColor;
+  uniform vec3 uEdgeColor;
+  uniform float uFaceAlpha;
+  uniform float uEdgeAlpha;
+  uniform float uRimAlpha;
+  uniform float uRimWidth;
+  uniform float uRimOn;
+  uniform vec3 uRimSize;
+  ${RIM_HEAD}
+  void main() {
+    vec4 diffuseColor = vec4(1.0);
+    ${RIM_FRAGMENT}
+    if (diffuseColor.a <= 0.0) discard;
+    // (no color is written, but a draw needs its output)
+    gl_FragColor = vec4(0.0);
+  }
 `;
 export function nearSurfaceMaterial(material) {
   const near = new MeshPhysicalMaterial({
@@ -356,9 +389,22 @@ export function nearSurfaceMaterial(material) {
   near.defines = { ...material.defines };
   near.onBeforeCompile = (shader) => {
     material.onBeforeCompile(shader);
-    shader.fragmentShader = NO_COLOR;
+    shader.fragmentShader = NEAR_FRAGMENT;
   };
   return near;
+}
+
+// What a piece that casts no shadow draws into the lamps' shadow maps:
+// nothing. Under VSM, three.js draws every mesh that receives a shadow into
+// the maps too, whether it casts one or not.
+export function noShadowMaterial() {
+  const depth = new MeshDepthMaterial();
+  depth.onBeforeCompile = (shader) => {
+    // (a draw needs its output, though none is left)
+    shader.fragmentShader =
+      "void main() { gl_FragColor = vec4(0.0); discard; }";
+  };
+  return depth;
 }
 
 // What a see-through piece (of a see-through theme color) draws into the
@@ -448,6 +494,9 @@ export function setPieceColors(
     material.transparent = seeThrough;
     material.needsUpdate = true;
   }
+  // A see-through material's depth is its near surface's (which leaves out
+  // a surface of alpha 0, as this would not)
+  material.depthWrite = !seeThrough;
 }
 
 // How dark the stack contact is, how far it reaches and how soft its edge is

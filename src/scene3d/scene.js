@@ -101,6 +101,7 @@ import {
   fadedPieceMaterial,
   innerSideMaterial,
   nearSurfaceMaterial,
+  noShadowMaterial,
   pieceMaterial,
   seeThroughShadowMaterial,
   setPieceBorders,
@@ -439,9 +440,10 @@ export function createScene(
   // and, like 2.5D's, show what is behind them
   const flat = flatGeometry();
   const cap = capGeometry();
-  // Their sides alone, for the inside of a see-through piece's sides
+  // A flat's (and a wall's) sides alone, for the opaque sides of a
+  // see-through one. A capstone has none: its faces and its side are always
+  // the same colour, so never one see-through and the other not.
   const flatSides = sidesOf(flat, "box");
-  const capSides = sidesOf(cap, "cylinder");
   const materials = {};
   const fadedMaterials = {};
   // Each piece material's near-surface pass (nearSurfaceMaterial), keyed as
@@ -453,10 +455,14 @@ export function createScene(
   // What each solid piece material's mesh draws into the lamps' shadow maps
   // while it is see-through (seeThroughShadowMaterial)
   const shadowMaterials = {};
-  // The inside of each solid piece material's sides, and its mesh, drawn
-  // while it is see-through (innerSideMaterial), keyed as the meshes are
+  // The opaque sides, outside and in, of each flat's and wall's material,
+  // and its mesh, drawn while its faces are see-through and its sides not
+  // (innerSideMaterial), keyed as the meshes are
   const innerMaterials = {};
   const innerMeshes = {};
+  // What the pieces that cast no shadow draw into the lamps' shadow maps
+  // while they receive one: nothing (the faded pieces, the opaque sides)
+  const noShadow = noShadowMaterial();
   // How much of a faded piece shows (setFadedOpacity)
   let fadedOpacity = FADED_OPACITY;
   const meshes = {};
@@ -475,7 +481,9 @@ export function createScene(
       fadedMaterials[color + kind] = fadedPieceMaterial(material);
       nearMaterials[color + kind] = nearSurfaceMaterial(material);
       shadowMaterials[color + kind] = seeThroughShadowMaterial(material);
-      innerMaterials[color + kind] = innerSideMaterial(material);
+      if (kind !== "cap") {
+        innerMaterials[color + kind] = innerSideMaterial(material);
+      }
       nearMaterials[color + kind + FADED] = nearSurfaceMaterial(
         fadedMaterials[color + kind]
       );
@@ -974,27 +982,30 @@ export function createScene(
   };
 
   // The order the see-through meshes are drawn in, after the opaque things
-  // and the contact shades (0.75, contact.js): each see-through mesh's near
-  // surface just before it, those of a see-through theme color first, then
-  // the faded pieces. So a see-through piece shows the board and the opaque
-  // pieces behind it, and hides any see-through piece behind it; a faded
-  // piece is hidden by a see-through one in front of it. Both come before
-  // the stack counts (2, counts.js), which lie on top of the stacks and so
-  // are never dimmed by them. Opaque meshes keep three.js's own order.
+  // (0, with the opaque sides of see-through pieces among them), the board's
+  // marks (0.5, marks.js) and the contact shades (0.75, contact.js): each
+  // see-through mesh's near surface just before it (0.9 and 1.4), those of a
+  // see-through theme color (1) first, then the faded pieces (1.5). So a
+  // see-through piece shows the board and the opaque things behind it, and
+  // hides any see-through surface behind it; a faded piece is hidden by a
+  // see-through one in front of it. Both come before the stack counts (2,
+  // counts.js), which lie on top of the stacks and so are never dimmed by
+  // them; but a count behind a faded pile, seen through it, is hidden by the
+  // pile's near surface, as a see-through piece behind it would be.
+  // Opaque meshes keep three.js's own order.
   const orderSeeThrough = () =>
     Object.keys(meshes).forEach((key) => {
       const mesh = meshes[key];
-      mesh.renderOrder = !mesh.material.transparent
-        ? 0
-        : key.endsWith(FADED)
-        ? 1.5
-        : 1;
+      const faded = key.endsWith(FADED);
+      mesh.renderOrder = !mesh.material.transparent ? 0 : faded ? 1.5 : 1;
       nearMeshes[key].renderOrder = mesh.renderOrder - 0.1;
-      // A see-through piece's shadow is as dark as it is solid
-      mesh.customDepthMaterial =
-        mesh.material.transparent && !key.endsWith(FADED)
-          ? shadowMaterials[key]
-          : undefined;
+      // A see-through piece's shadow is as dark as it is solid, and a faded
+      // one casts none
+      mesh.customDepthMaterial = faded
+        ? noShadow
+        : mesh.material.transparent
+        ? shadowMaterials[key]
+        : undefined;
     });
 
   // How solid a piece is, as its contact shades are dark: the alpha of
@@ -1009,9 +1020,9 @@ export function createScene(
     return kind === "wall" ? uEdgeAlpha.value : uFaceAlpha.value;
   };
 
-  // Each near-surface mesh is drawn with its mesh while that is see-through,
-  // with as many pieces
-  // and so is each inside of the sides, but the faded pieces'
+  // Each near-surface mesh is drawn with its mesh, with as many pieces, while
+  // that is see-through; and so are a solid flat's or wall's opaque sides
+  // while its faces are see-through and its sides are not
   const showNear = () => {
     counts.nearSurfaces = 0;
     counts.innerSides = 0;
@@ -1021,8 +1032,8 @@ export function createScene(
       near.count = mesh.count;
       near.visible = mesh.visible && mesh.material.transparent;
       counts.nearSurfaces += near.visible ? 1 : 0;
-      // Only round see-through faces in opaque sides: a see-through side
-      // is drawn from outside only, nearest surface first, as the rest
+      // (A see-through side is drawn from outside only, nearest surface
+      // first, as the faces are)
       const inner = innerMeshes[key];
       if (inner) {
         const { uFaceAlpha, uEdgeAlpha } = mesh.material.userData.uniforms;
@@ -1701,18 +1712,20 @@ export function createScene(
           near.visible = false;
           nearMeshes[name] = near;
           scene.add(mesh, near);
-          if (!faded) {
-            // The inside of its sides: opaque, drawn with the opaque
-            // things, unshadowed (under VSM, a receiver would be drawn into
-            // the shadow maps whole)
+          if (innerMaterials[name]) {
+            // Its opaque sides, drawn with the opaque things, taking the
+            // lamps' shadows outside (innerSideMaterial) as the mesh does,
+            // and casting none: the mesh casts them (under VSM, a receiver
+            // is drawn into the shadow maps, as nothing here)
             const inner = new InstancedMesh(
-              kind === "cap" ? capSides : flatSides,
+              flatSides,
               innerMaterials[name],
               capacity
             );
             inner.instanceMatrix = mesh.instanceMatrix;
             inner.instanceColor = mesh.instanceColor;
-            inner.receiveShadow = false;
+            inner.receiveShadow = true;
+            inner.customDepthMaterial = noShadow;
             inner.frustumCulled = false;
             inner.visible = false;
             innerMeshes[name] = inner;
@@ -1940,6 +1953,13 @@ export function createScene(
         labelBuilds: labels.builds(),
         insets: insets ? insets.count : 0,
         fadedOpacity,
+        // How many piece meshes draw their see-through shadow
+        // (seeThroughShadowMaterial) into the lamps' shadow maps
+        seeThroughShadows: Object.values(meshes).filter(
+          (mesh) =>
+            mesh.visible &&
+            Object.values(shadowMaterials).includes(mesh.customDepthMaterial)
+        ).length,
         // How many of the solid pieces' materials are see-through, by the
         // theme's colors
         seeThrough: Object.values(materials).filter(
@@ -2051,13 +2071,13 @@ export function createScene(
       flat.dispose();
       cap.dispose();
       flatSides.dispose();
-      capSides.dispose();
       [
         ...Object.values(materials),
         ...Object.values(fadedMaterials),
         ...Object.values(nearMaterials),
         ...Object.values(shadowMaterials),
         ...Object.values(innerMaterials),
+        noShadow,
         ...surfaces,
       ].forEach((material) => material.dispose());
       if (environment) {
