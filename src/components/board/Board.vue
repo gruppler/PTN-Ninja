@@ -176,6 +176,7 @@
     <q-inner-loading
       class="board-scene-loading no-pointer-events"
       :showing="sceneLoading"
+      transition-show="none"
       :aria-label="$t('Loading')"
     />
   </div>

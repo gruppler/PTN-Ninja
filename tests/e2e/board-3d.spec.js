@@ -3223,11 +3223,19 @@ test("the scene is kept a while after 3D is left, then let go", async ({
 const trackSpinner = () => {
   window.__spinnerAt = [];
   window.__contextAt = null;
+  window.__opacityAtContext = [];
   window.__frames = [];
   const getContext = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-    if (/webgl/.test(type) && window.__contextAt === null) {
-      window.__contextAt = performance.now();
+    if (/webgl/.test(type)) {
+      if (window.__contextAt === null) {
+        window.__contextAt = performance.now();
+      }
+      // The spinner's opacity as the scene starts to be made
+      const spinner = document.querySelector(".board-scene-loading");
+      window.__opacityAtContext.push(
+        spinner ? getComputedStyle(spinner).opacity : null
+      );
     }
     return getContext.call(this, type, ...rest);
   };
@@ -3252,6 +3260,41 @@ const trackSpinner = () => {
     ).observe(document.body, { childList: true, subtree: true })
   );
 };
+
+// The spinner is fully opaque when the scene starts to be made, also on an
+// entry after the scene was let go (the code cached): no fade-in under the
+// blocking work
+test("the spinner is opaque as the scene is made again", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  const fresh = await page.context().newPage();
+  const errors = [];
+  fresh.on("pageerror", (error) => errors.push(error.message));
+  await fresh.addInitScript(trackSpinner);
+  await openApp(fresh, { timeout: 120000 });
+  await fresh.evaluate((options) => (window.__sceneTest = options), {
+    ...CHEAP_SCENE,
+    releaseDelay: 0,
+  });
+  // The scene's code is loaded and cached
+  await fresh.evaluate(() => window.app.$scene3d());
+  await find(fresh, "Board");
+  await choose(fresh, "3d");
+  await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
+  await choose(fresh, "2d");
+  await expect(fresh.locator(".board-scene-canvas")).toHaveCount(0, {
+    timeout: 10000,
+  });
+  await fresh.evaluate(() => (window.__opacityAtContext = []));
+  await choose(fresh, "3d");
+  await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
+  const opacities = await fresh.evaluate(() => window.__opacityAtContext);
+  expect(opacities).toEqual(["1"]);
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await choose(fresh, "2d");
+  await fresh.close();
+});
 
 // From choosing 3D until the first frame, a spinner over the board, painted
 // before the scene is made (which holds the page up); none for a return to
@@ -7186,6 +7229,12 @@ test.describe("with WebGL", () => {
     return Math.round(Math.min(Math.max(c, 0), 1) * 255);
   };
 
+  // What the lamps' reflection lifts a flat's top by in the middle of the
+  // board, in linear light, per channel: `shown` less `base`
+  const LAMP_LIFT = { min: 0.008, max: 0.025 };
+  const liftOf = (shown, base) =>
+    [0, 1, 2].map((c) => toLinear(shown[c]) - toLinear(base[c]));
+
   // An opaque flat's top is its theme colour: classic's white flat on d3 and
   // black flat on f6, where lights.js measured them. The lamps' reflection
   // lifts every piece's top a little, the same on any piece, and most in the
@@ -7207,11 +7256,6 @@ test.describe("with WebGL", () => {
       await loadPTN(page, '[Size "6"]\n[TPS "x5,2/x6/x6/x3,1,x2/x6/x6 1 3"]');
       await enter3D();
       const [white, black] = await pixels3D([["d3"], ["f6"]]);
-      // The lift an opaque flat's top has, on a square, from black's
-      const liftOf = (shown) =>
-        [0, 1, 2].map(
-          (c) => toLinear(shown[c]) - toLinear(rgbOf("#546e7a")[c])
-        );
       expect(
         colorMatches(white, rgbOf("#cfd8dc")),
         `classic white ${white}`
@@ -7224,10 +7268,10 @@ test.describe("with WebGL", () => {
       await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,2,x2/x6/x6 1 3"]');
       await sceneAtRest(page);
       const [blackD3] = await pixels3D([["d3"]]);
-      const liftD3 = liftOf(blackD3);
+      const liftD3 = liftOf(blackD3, rgbOf("#546e7a"));
       liftD3.forEach((v, c) => {
-        expect(v, `lift on d3 ${c}`).toBeGreaterThan(0.008);
-        expect(v, `lift on d3 ${c}`).toBeLessThan(0.025);
+        expect(v, `lift on d3 ${c}`).toBeGreaterThan(LAMP_LIFT.min);
+        expect(v, `lift on d3 ${c}`).toBeLessThan(LAMP_LIFT.max);
       });
     } finally {
       await page.setViewportSize(viewport);
@@ -7241,11 +7285,13 @@ test.describe("with WebGL", () => {
 
   // Bubbletron's see-through flat on d3, from straight above: the middle of
   // its top is the 2D board's pixel there (the 2D outline, Piece.vue, an
-  // inset shadow, leaves a see-through stone's middle to its fill). On hold:
-  // on the GPU the 3D middle reads 46,51,82 and the 2D 35,40,73, about 0.01
-  // to 0.018 apart in linear light, the lamps' lift on a flat's top in the
-  // middle of the board (see "an opaque flat's top is its colour"), which
-  // the 2D board does not have. On f6 they read 38,43,80 and 34,37,78.
+  // inset shadow, leaves a see-through stone's middle to its fill), plus the
+  // lamps' lift on a flat's top in the middle of the board (see "an opaque
+  // flat's top is its colour"), which the 2D board does not have: per
+  // channel in linear light, 3D less 2D lies in that band. On hold: on the
+  // GPU the gaps (0.010, 0.012, 0.018) lie in the band and it passes, but
+  // under software rendering the 2D pixel reads 41,48,87 (3D 46,52,82) and
+  // red's gap is 0.005, under the band.
   test.fixme(
     "from straight above, a see-through flat's centre is the 2D board's pixel",
     async ({ page }) => {
@@ -7281,9 +7327,14 @@ test.describe("with WebGL", () => {
         }, shot.toString("base64"));
         await enter3D();
         const [flat3D] = await pixels3D([["d3"]]);
-        expect(colorMatches(flat3D, flat2D), `3D ${flat3D}, 2D ${flat2D}`).toBe(
-          true
-        );
+        liftOf(flat3D, flat2D).forEach((v, c) => {
+          expect(v, `3D ${flat3D}, 2D ${flat2D}, channel ${c}`).toBeGreaterThan(
+            LAMP_LIFT.min
+          );
+          expect(v, `3D ${flat3D}, 2D ${flat2D}, channel ${c}`).toBeLessThan(
+            LAMP_LIFT.max
+          );
+        });
       } finally {
         await page.setViewportSize(viewport);
         await setUI(page, "themeID", "classic");

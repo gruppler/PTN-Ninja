@@ -33,14 +33,14 @@ const label = ({ view, perspective, scale }) =>
 // targets }: the scene's modules, the layout of A for a 6 × 6 board, its
 // squares, the camera, and pickTargets of `placements`. Returns its results
 // by camera.
-const eachCamera = (page, body, placements = []) =>
+const eachCamera = (page, body, placements = [], cameras = CAMERAS) =>
   page.evaluate(
-    async ([A, CAMERAS, body, placements]) => {
+    async ([A, cameras, body, placements]) => {
       const s = await window.app.$scene3d();
       const L = s.layout.boardLayout(A, { size: 6 });
       const squares = s.layout.squares({ size: 6, transform: [0, 0] });
       const run = new Function("ctx", body);
-      return CAMERAS.map(({ view, perspective, scale }) => {
+      return cameras.map(({ view, perspective, scale }) => {
         // As the app shows it: fitted to the space, and zoomed by `scale`
         const args = { ...view, metrics: A, layout: L, perspective };
         const base = s.camera.fit(args);
@@ -58,7 +58,7 @@ const eachCamera = (page, body, placements = []) =>
         return run({ s, L, squares, camera, targets, placements });
       });
     },
-    [A, CAMERAS, body, placements]
+    [A, cameras, body, placements]
   );
 
 test("rayAt undoes project", async ({ page }) => {
@@ -233,4 +233,53 @@ test("the reserve and the panel are picked", async ({ page }) => {
     expect(result.top, name).toEqual({ piece: "x" });
     expect(result.surface, name).toEqual({ panel: true });
   });
+});
+
+// A reserve pile seen in front of a board square, from the panel's side and
+// low down, is what is picked there: it is nearer along the ray
+const SIDES = [];
+[0, 90, 180, 270].forEach((azimuth) =>
+  [1200, 0].forEach((perspective) =>
+    SIDES.push({ view: { turntable: [azimuth, 40] }, perspective, scale: 1 })
+  )
+);
+test("a reserve pile in front of a square is picked, not the square", async ({
+  page,
+}) => {
+  // A tall pile at the panel's edge, well above the board
+  const placements = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({
+    id: "p" + i,
+    color: 1,
+    kind: "flat",
+    square: null,
+    x: 3.5,
+    y: 0.125 + i * 0.3125,
+    z: -2.5,
+    yaw: 0,
+  }));
+  const results = await eachCamera(
+    page,
+    `const { s, camera, targets, placements } = ctx;
+    const t = targets(placements);
+    const top = t.reserve[0].top;
+    const point = s.camera.project(camera, [3.5, top, -2.5]);
+    return {
+      pile: t.reserve[0].id,
+      picked: s.pick.pickScene(camera, point, t),
+      behind: s.pick.pickScene(camera, point, { ...t, reserve: [] }),
+    };`,
+    placements,
+    SIDES
+  );
+  let covered = 0;
+  results.forEach((result, i) => {
+    const name = label(SIDES[i]);
+    // The pile's top, wherever the view: the pile
+    expect(result.picked, name).toEqual({ piece: result.pile });
+    // Where a board square lies behind it along the ray, the pile still wins
+    if (result.behind && result.behind.square) {
+      covered++;
+    }
+  });
+  expect(covered, "views with a square behind the pile").toBeGreaterThan(0);
 });

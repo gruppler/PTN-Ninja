@@ -450,7 +450,7 @@ test("a pinch on a stack selects nothing", async ({ browser, baseURL }) => {
 test("keyboard play works in 3D", async ({ page }) => {
   await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2');
   await enter3D(page);
-  const c3 = await drawnAt(page, await squareTop(page, "c3"));
+  const c3 = await drawnAt(page, await squareCentre(page, "c3"));
   await page.mouse.move(c3.x, c3.y);
   await expect.poll(async () => (await store(page)).hovered).toBe("c3");
   await page.keyboard.press("2");
@@ -1060,8 +1060,8 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
   page,
 }) => {
   // A road across rank 3: five centres, five east arms (e3's to the edge)
-  // and a3's west arm
-  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,1,1/x5/x5 2 3"]');
+  // and a3's west arm; and a2 below a3: its centre, and its north arm up to a3
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,1,1/1,x4/x5 2 3"]');
   await enter3D(page);
   const shown = () =>
     page.evaluate(async () => {
@@ -1122,6 +1122,7 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
         ["b3", "e", rect("b3", 1 / 6, 5 / 6, -1 / 6, 1 / 6)],
         ["e3", "e", rect("e3", 1 / 6, 1 / 2, -1 / 6, 1 / 6)],
         ["a3", "w", rect("a3", -1 / 2, -1 / 6, -1 / 6, 1 / 6)],
+        ["a2", "n", rect("a2", -1 / 6, 1 / 6, 1 / 6, 5 / 6)],
       ].map(([coord, part, want]) => ({
         coord,
         part,
@@ -1134,7 +1135,7 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
       expect(got, `${coord} ${part} at ${transform}`).toEqual(want)
     );
   try {
-    await expect.poll(shown).toEqual({ given: true, roads: 11 });
+    await expect.poll(shown).toEqual({ given: true, roads: 14 });
     await expectPlaced([0, 0]);
     for (const transform of [
       [1, 0],
@@ -1149,10 +1150,11 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
       // A turn takes seconds under software rendering
       await expect
         .poll(shown, { timeout: 30000 })
-        .toEqual({ given: true, roads: 11 });
+        .toEqual({ given: true, roads: 14 });
       await expectPlaced(transform);
     }
     // Roads off, the game over: the road stays
+    // (the winning road's 11 segments, not a2's)
     await setUI(page, "showRoads", false);
     await expect.poll(shown).toEqual({ given: true, roads: 11 });
     // No road, roads off: none
