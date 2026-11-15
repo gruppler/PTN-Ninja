@@ -1,7 +1,13 @@
 <template>
   <div
     class="piece"
-    :style="{ '--x': x, '--y': y, '--z': z, zIndex: board3D ? null : zIndex }"
+    @transitionend="releaseZIndex"
+    :style="{
+      '--x': x,
+      '--y': y,
+      '--z': z,
+      zIndex: board3D ? null : shownZIndex,
+    }"
   >
     <div
       @click.left="select()"
@@ -47,6 +53,17 @@ import { last } from "lodash";
 import { pieceIsSelectable, selectReservePiece } from "./boardInput";
 
 const SELECTED_GAP = 3;
+
+// The longest a piece moving lower keeps its old z-index, in case its move's
+// transition never ends
+const Z_INDEX_HOLD = 1000;
+
+// The z-index between one piece of a stack and the next
+const Z_INDEX_LEVEL = 1000;
+
+// The z-index of a piece on its way between the reserve and the board, over
+// any stack
+const Z_INDEX_FLIGHT = 100 * Z_INDEX_LEVEL;
 const SPACING = 7;
 // How far above the one before it, in pieces, the tilted board draws a
 // buried piece it draws as 2D does: enough to keep them in order
@@ -58,6 +75,7 @@ export default {
   data() {
     return {
       instantRadius: false,
+      heldZIndex: null,
     };
   },
   computed: {
@@ -397,7 +415,13 @@ export default {
       return this.depth / 5 + "em";
     },
     zIndex() {
-      return Math.round(this.depth * 1000) + 1000;
+      return Math.round(this.depth * Z_INDEX_LEVEL) + Z_INDEX_LEVEL;
+    },
+    zKey() {
+      return this.zIndex + ":" + Number(Boolean(this.square));
+    },
+    shownZIndex() {
+      return this.heldZIndex === null ? this.zIndex : this.heldZIndex;
     },
     depth() {
       let z;
@@ -460,6 +484,43 @@ export default {
     },
   },
   watch: {
+    // While a piece moves, its z-index is the one that suits the trip rather
+    // than the one it will rest at:
+    // - between the reserve and the board, it passes over every stack;
+    // - to a lower place, it stays just under its old level, so it leaves over
+    //   the stack it was on, and, when other pieces land on top of it, just
+    //   over its new level, so it arrives under them.
+    // A piece moving higher takes the new z-index at once, to arrive over its
+    // stack. The key holds the z-index and whether the piece is on the board.
+    zKey(key, previousKey) {
+      const [zIndex, placed] = key.split(":").map(Number);
+      const [previous, wasPlaced] = previousKey.split(":").map(Number);
+      // Measured against what is shown, since a move can change the z-index
+      // more than once before the piece arrives
+      const shown = this.heldZIndex === null ? previous : this.heldZIndex;
+      let held = null;
+      if (!this.board3D && this.$store.state.ui.animateBoard) {
+        if (placed !== wasPlaced) {
+          held = Z_INDEX_FLIGHT;
+        } else if (shown === Z_INDEX_FLIGHT) {
+          held = shown;
+        } else if (zIndex < shown) {
+          held = shown - (this.heldZIndex === null ? Z_INDEX_LEVEL / 2 : 0);
+          if (placed && !this.isTopPiece) {
+            held = Math.min(held, zIndex + Z_INDEX_LEVEL / 2);
+          }
+          held = Math.max(held, zIndex);
+        }
+      }
+      clearTimeout(this.zIndexTimer);
+      this.heldZIndex = held;
+      if (held !== null) {
+        // Let go when the piece arrives. The timer is for a move with no
+        // transition to end; it runs long because the board can take a while
+        // to render the move, and the transition only starts then.
+        this.zIndexTimer = setTimeout(this.releaseZIndex, Z_INDEX_HOLD);
+      }
+    },
     // A piece takes the ring's corners while it wears one. Those come and go
     // at once, as the ring does, rather than easing like a wall flattening,
     // so the corners skip their transition unless the piece changes shape.
@@ -476,7 +537,20 @@ export default {
       }
     },
   },
+  beforeDestroy() {
+    clearTimeout(this.zIndexTimer);
+  },
   methods: {
+    releaseZIndex(event) {
+      if (
+        event &&
+        (event.target !== this.$el || event.propertyName !== "transform")
+      ) {
+        return;
+      }
+      clearTimeout(this.zIndexTimer);
+      this.heldZIndex = null;
+    },
     // How far up its square the 2D board draws a piece of this piece's stack,
     // as a percentage of the square
     stackOffset(piece) {
@@ -505,7 +579,8 @@ export default {
 
 <style lang="scss">
 // Registered so the stone's colors still animate, now that they're drawn as
-// background layers rather than background-color and border-color
+// a background and an inset shadow rather than background-color and
+// border-color
 @property --stone-fill {
   syntax: "<color>";
   inherits: false;
@@ -547,17 +622,18 @@ export default {
     height: 50%;
     margin: 25%;
     box-sizing: border-box;
-    // The outline is the border-box background showing through a transparent
-    // border, under the fill clipped to the padding box. Firefox draws real
-    // border corners separately from the edges, thinner than them on some
-    // screens, so the fill shows at the corners.
-    border-width: var(--stroke-width);
-    border-style: solid;
-    border-color: transparent;
+    // The outline is an inset shadow over the fill, which covers the whole
+    // box: a see-through fill shows the board, not the outline's color, and a
+    // see-through outline shows the fill. Firefox draws real border corners
+    // separately from the edges, thinner than them on some screens, so the
+    // fill shows at the corners.
+    --stroke: inset 0 0 0 var(--stroke-width) var(--stone-stroke);
     border-radius: 10%;
-    background: linear-gradient(var(--stone-fill), var(--stone-fill))
-        padding-box,
-      linear-gradient(var(--stone-stroke), var(--stone-stroke)) border-box;
+    // The fill stops half a pixel short of the edge. Where it shared the
+    // edge with the outline or the ring over it, a hair of it blended in
+    // around them.
+    padding: 0.5px;
+    background: var(--stone-fill) content-box;
     will-change: transform, box-shadow;
     transition-duration: $transition-duration;
     transition-timing-function: $transition-easing;
@@ -568,9 +644,11 @@ export default {
         --stone-stroke, box-shadow;
     }
 
-    box-shadow: 0 var(--shadow-y) var(--shadow-blur) var(--q-color-umbra);
+    box-shadow: var(--stroke),
+      0 var(--shadow-y) var(--shadow-blur) var(--q-color-umbra);
     &.firstSelected {
-      box-shadow: 0 var(--shadow-y) var(--shadow-blur) var(--q-color-umbra),
+      box-shadow: var(--stroke),
+        0 var(--shadow-y) var(--shadow-blur) var(--q-color-umbra),
         0 var(--shadow-y-selected) var(--shadow-blur-selected)
           var(--q-color-umbra);
     }
@@ -593,11 +671,13 @@ export default {
       &.p1 {
         --stone-fill: var(--q-color-player1special);
         transform: rotate(-45deg);
-        box-shadow: calc(var(--shadow-y) * -1 * var(--offset-factor))
-          calc(var(--shadow-y) * var(--offset-factor)) var(--shadow-blur)
-          var(--q-color-umbra);
+        box-shadow: var(--stroke),
+          calc(var(--shadow-y) * -1 * var(--offset-factor))
+            calc(var(--shadow-y) * var(--offset-factor)) var(--shadow-blur)
+            var(--q-color-umbra);
         &.firstSelected {
-          box-shadow: calc(var(--shadow-y) * -1 * var(--offset-factor))
+          box-shadow: var(--stroke),
+            calc(var(--shadow-y) * -1 * var(--offset-factor))
               calc(var(--shadow-y) * var(--offset-factor)) var(--shadow-blur)
               var(--q-color-umbra),
             calc(var(--shadow-y-selected) * -1 * var(--offset-factor))
@@ -608,11 +688,13 @@ export default {
       &.p2 {
         --stone-fill: var(--q-color-player2special);
         transform: rotate(45deg);
-        box-shadow: calc(var(--shadow-y) * var(--offset-factor))
-          calc(var(--shadow-y) * var(--offset-factor)) var(--shadow-blur)
-          var(--q-color-umbra);
+        box-shadow: var(--stroke),
+          calc(var(--shadow-y) * var(--offset-factor))
+            calc(var(--shadow-y) * var(--offset-factor)) var(--shadow-blur)
+            var(--q-color-umbra);
         &.firstSelected {
-          box-shadow: calc(var(--shadow-y) * var(--offset-factor))
+          box-shadow: var(--stroke),
+            calc(var(--shadow-y) * var(--offset-factor))
               calc(var(--shadow-y) * var(--offset-factor)) var(--shadow-blur)
               var(--q-color-umbra),
             calc(var(--shadow-y-selected) * var(--offset-factor))
@@ -688,34 +770,23 @@ export default {
     &.ring:not(.C) {
       border-radius: var(--ring-corner);
     }
+    // The piece under the ring is outlined in the ring's color, so that the
+    // hair of its edge that blends in around the ring isn't its own outline's
+    &.ply:not(.ring) {
+      --stone-stroke: var(--q-color-primary);
+    }
+    // The ring and the border band inside it are inset shadows of the one
+    // box, over its fill. Inner boxes of their own would each snap to the
+    // pixel grid apart from it, thickening the ring on one side and thinning
+    // it on the other. An inset shadow's corners shrink by its spread, so
+    // they stay concentric.
     &.ring,
     &.ring.S.p1,
     &.ring.S.p2 {
-      border-width: 0;
-      background: var(--q-color-primary);
-      box-shadow: none;
+      box-shadow: inset 0 0 0 var(--ring-width) var(--q-color-primary),
+        inset 0 0 0 calc(var(--ring-width) + var(--ring-border))
+          var(--stone-stroke);
       pointer-events: none;
-      &::before,
-      &::after {
-        content: "";
-        position: absolute;
-        --stone-fill: inherit;
-        --stone-stroke: inherit;
-      }
-      &::before {
-        inset: var(--ring-width);
-        background: var(--stone-stroke);
-        border-radius: calc(var(--fill-corner) + var(--ring-border));
-      }
-      &::after {
-        inset: calc(var(--ring-width) + var(--ring-border));
-        background: var(--stone-fill);
-        border-radius: var(--fill-corner);
-      }
-    }
-    &.ring.C::before,
-    &.ring.C::after {
-      border-radius: 50%;
     }
   }
 

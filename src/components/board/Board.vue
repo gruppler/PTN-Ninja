@@ -132,7 +132,12 @@
           v-if="!sceneShowing"
           class="squares absolute-fit column reverse-wrap"
         >
-          <Square v-for="coord in squares" :key="coord" :coord="coord" />
+          <Square
+            v-for="(coord, order) in squares"
+            :key="coord"
+            :coord="coord"
+            :style="{ '--order': order }"
+          />
         </div>
         <div v-if="!sceneShowing" class="pieces absolute-fit no-pointer-events">
           <Piece

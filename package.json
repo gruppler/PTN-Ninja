@@ -57,7 +57,7 @@
     "quasar": "^1.22.10",
     "three": "0.187.0",
     "tiny-async-pool": "^2.1.0",
-    "tps-ninja": "^1.1.29",
+    "tps-ninja": "^1.1.30",
     "vue": "^2.6.11",
     "vue-i18n": "^8.22.2",
     "vue-shortkey": "^3.1.7",
