@@ -1,6 +1,6 @@
 // @ts-check
 // The paths of animated pieces: plain functions, no WebGL
-const { test, expect, openApp } = require("./helpers");
+const { test, expect, openApp, loadPTN } = require("./helpers");
 
 test.beforeEach(async ({ page }) => {
   await openApp(page);
@@ -881,40 +881,219 @@ test("a flip of two stacks that overlap along their line still plans, and says s
   });
 });
 
-test("an arc rises with the distance, between a floor and a ceiling", async ({
-  page,
-}) => {
+test("an arc rises and lands", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { motion } = await window.app.$scene3d();
-    const from = { x: 0, y: 0.2, z: 0 };
-    const to = { x: 3, y: 0.6, z: 4 };
-    const peak = motion.arcHeight(5);
+    const piece = { id: "1f1", color: 1, kind: "flat", yaw: 0 };
+    const from = { ...piece, square: "a1", x: -2, y: 0.2, z: 2 };
+    const to = { ...piece, square: "c1", x: 0, y: 0, z: 2 };
+    const h = motion.arcHeight(from, to, []);
+    // A stack two squares tall on b1, under the way
+    const column = { coord: "b1", x: -1, z: 2, top: 2, half: 0.25 };
+    const over = motion.arcHeight(from, to, [column]);
     return {
-      heights: [0, 0.5, 1, 2, 3, 4, 5, 6, 7, 10].map(motion.arcHeight),
+      h,
       floor: motion.ARC_FLOOR,
-      ceiling: motion.ARC_CEILING,
-      start: motion.arcAt(from, to, peak, 0),
-      middle: motion.arcAt(from, to, peak, 0.5),
-      end: motion.arcAt(from, to, peak, 1),
-      peak,
+      start: motion.arcAt(from, to, h, 0),
+      middle: motion.arcAt(from, to, h, 0.5),
+      landed: motion.arcAt(from, to, h, 1) === to,
+      past: motion.arcAt(from, to, h, 1.5) === to,
+      apex: motion.arcAt(from, to, over, 0.5).y,
     };
   });
-  const { heights, floor, ceiling } = result;
-  heights.forEach((h, i) => {
-    expect(h).toBeGreaterThanOrEqual(floor);
-    expect(h).toBeLessThanOrEqual(ceiling);
-    if (i) expect(h).toBeGreaterThanOrEqual(heights[i - 1]);
-  });
-  // A one-square hop is the floor; one of three rises above it; one across
-  // the board stops at the ceiling
-  expect(heights[2]).toBe(floor);
-  expect(heights[4]).toBeGreaterThan(floor);
-  expect(heights[9]).toBe(ceiling);
-  expect(result.start).toEqual({ x: 0, y: 0.2, z: 0 });
-  expect(result.end).toEqual({ x: 3, y: 0.6, z: 4 });
-  expect(result.middle.x).toBeCloseTo(1.5, 9);
+  // Two squares: 0.35 + 0.15 a square
+  expect(result.h).toBeCloseTo(0.65, 9);
+  expect(result.start).toMatchObject({ x: -2, y: 0.2, z: 2, kind: "flat" });
+  expect(result.landed).toBe(true);
+  expect(result.past).toBe(true);
+  expect(result.middle.x).toBeCloseTo(-1, 9);
   expect(result.middle.z).toBeCloseTo(2, 9);
-  expect(result.middle.y).toBeCloseTo(0.4 + result.peak, 9);
+  expect(result.middle.y).toBeGreaterThanOrEqual(0.2 + result.floor);
+  expect(result.apex).toBeGreaterThanOrEqual(2.2);
+});
+
+const POSITION = '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2';
+
+// The placements as the store has them, and the columns pickTargets gives
+// for them, before and after `type` is dispatched with `payload`, without
+// board animation
+const across = (page, type, payload) =>
+  page.evaluate(
+    async ([type, payload]) => {
+      const { layout } = await window.app.$scene3d();
+      const { state, dispatch } = window.app.$store;
+      const take = () =>
+        layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: true,
+          buried: "fade",
+        });
+      await dispatch("ui/SET_UI", ["animateBoard", false]);
+      const before = take();
+      await dispatch(type, payload);
+      // Until the board has changed
+      for (let i = 0; i < 100; i++) {
+        if (JSON.stringify(take()) !== JSON.stringify(before)) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const after = take();
+      await dispatch("ui/SET_UI", ["animateBoard", true]);
+      const { columns } = layout.pickTargets({
+        placements: after,
+        squares: layout.squares({ size: 5, transform: [0, 0] }),
+        layout: { size: 5 },
+      });
+      return { before, after, columns };
+    },
+    [type, payload]
+  );
+
+// motionsFor's, by the square each piece ends on (or "reserve"), sorted
+const motionsOf = (page, { before, after, columns }, animate = true) =>
+  page.evaluate(
+    async ([before, after, columns, animate]) => {
+      const { motion } = await window.app.$scene3d();
+      const where = new Map(after.map((p) => [p.id, p.square || "reserve"]));
+      return motion
+        .motionsFor(before, after, { animate, columns })
+        .map((m) => ({ ...m, square: where.get(m.id) }))
+        .sort((a, b) => (a.square < b.square ? -1 : 1));
+    },
+    [before, after, columns, animate]
+  );
+
+test("carried pieces land 90 ms apart", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  const motions = await motionsOf(
+    page,
+    await across(page, "game/INSERT_PLY", "2c3<11")
+  );
+  expect(motions.map((m) => [m.square, m.kind, m.delay])).toEqual([
+    ["a3", "arc", 0],
+    ["b3", "arc", 0],
+  ]);
+  expect(motions[1].duration).toBeCloseTo(0.3, 6);
+  expect(motions[0].duration).toBeCloseTo(0.39, 6);
+});
+
+test("a placement arcs in 0.3 s and a selection lifts", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  const placed = await motionsOf(
+    page,
+    await across(page, "game/INSERT_PLY", "a3")
+  );
+  expect(placed.map((m) => [m.square, m.kind, m.delay])).toEqual([
+    ["a3", "arc", 0],
+  ]);
+  expect(placed[0].duration).toBeCloseTo(0.3, 6);
+  // Black's turn now: back to White's, and c3 taken in hand
+  await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.app.$store.state.game.position.plyID)
+    )
+    .toBe(7);
+  const held = await motionsOf(
+    page,
+    await across(page, "game/SELECT_SQUARE", { square: "c3" })
+  );
+  expect(held.map((m) => [m.square, m.kind, m.delay])).toEqual([
+    ["c3", "lift", 0],
+    ["c3", "lift", 0],
+  ]);
+  held.forEach((m) => expect(m.duration).toBeCloseTo(0.3, 6));
+  await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+});
+
+test("a flattened wall falls as the capstone lands", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  const motions = await motionsOf(
+    page,
+    await across(page, "game/INSERT_PLY", "1c3+")
+  );
+  const { FLATTEN_TIME } = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    return { FLATTEN_TIME: motion.FLATTEN_TIME };
+  });
+  expect(FLATTEN_TIME).toBe(0.055);
+  expect(motions.map((m) => [m.square, m.kind])).toEqual([
+    ["c4", "arc"],
+    ["c4", "tip"],
+  ]);
+  const [cap, wall] = motions;
+  expect(cap.delay).toBe(0);
+  expect(cap.duration).toBeCloseTo(0.3, 6);
+  expect(wall.delay).toBeCloseTo(0.3, 6);
+  expect(wall.duration).toBeCloseTo(0.055, 6);
+  // The wall turns over on its base: standing, half-way, lying
+  const tip = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    const from = { id: "w", kind: "wall", x: 0, y: 0, z: 0, yaw: 0.7 };
+    const to = { id: "w", kind: "flat", x: 0, y: 0, z: 0, yaw: 0 };
+    const half = motion.tipAt(from, to, 0.5);
+    return {
+      start: motion.tipAt(from, to, 0),
+      half: { stand: half.stand, y: half.y },
+      end: motion.tipAt(from, to, 1) === to,
+    };
+  });
+  expect(tip.start).toMatchObject({ kind: "wall", stand: 1, yaw: 0.7 });
+  expect(tip.half.stand).toBeGreaterThan(0);
+  expect(tip.half.stand).toBeLessThan(1);
+  expect(tip.half.y).toBe(0);
+  expect(tip.end).toBe(true);
+});
+
+test("a move mid-flight goes on from where the piece is", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  const { before, after, columns } = await across(
+    page,
+    "game/INSERT_PLY",
+    "a3"
+  );
+  const result = await page.evaluate(
+    async ([before, after, columns]) => {
+      const { motion } = await window.app.$scene3d();
+      const [first] = motion.motionsFor(before, after, {
+        animate: true,
+        columns,
+      });
+      const from = before.find((p) => p.id === first.id);
+      const to = after.find((p) => p.id === first.id);
+      const mid = motion.arcAt(from, to, first.h, 0.5);
+      // Called back to the reserve half-way there
+      const shown = before.map((p) => (p.id === first.id ? mid : p));
+      const [back] = motion.motionsFor(shown, before, {
+        animate: true,
+        columns,
+      });
+      const start = motion.arcAt(mid, from, back.h, 0);
+      return {
+        back,
+        id: first.id,
+        mid: [mid.x, mid.y, mid.z],
+        start: [start.x, start.y, start.z],
+        risen: mid.y > Math.max(from.y, to.y),
+      };
+    },
+    [before, after, columns]
+  );
+  expect(result.risen).toBe(true);
+  expect(result.back).toMatchObject({ id: result.id, kind: "arc", delay: 0 });
+  expect(result.back.duration).toBeCloseTo(0.3, 6);
+  result.start.forEach((v, i) => expect(v).toBeCloseTo(result.mid[i], 9));
+});
+
+test("without animation nothing moves", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  const change = await across(page, "game/INSERT_PLY", "2c3<11");
+  expect(await motionsOf(page, change, false)).toEqual([]);
+  // And nothing moves where nothing has changed
+  expect(
+    await motionsOf(page, { ...change, before: change.after }, true)
+  ).toEqual([]);
 });
 
 test("a flip is never shorter than a turn or longer than its cap", async ({

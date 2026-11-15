@@ -1617,9 +1617,10 @@ test("a lifted stack leaves its stack contact behind, and keeps its own", async 
             out[name] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
           }
           // How high the lowest piece in hand is drawn
+          const held = new Set(list.filter((p) => p.lifted).map((p) => p.id));
           const hand = scene
             .snapshot()
-            .pieces.filter((p) => p.lifted)
+            .pieces.filter((p) => held.has(p.id))
             .map((p) => p.y);
           out.hand = hand.length ? Math.min(...hand) : null;
         } finally {

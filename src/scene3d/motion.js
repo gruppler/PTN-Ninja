@@ -1,9 +1,12 @@
 // Plain functions: the easing and the paths of animated pieces. No GPU and no
-// three.js in here. A placement is pieceTransforms' { id, color, kind, x, y,
-// z, yaw }, with a `scale` (default 1) that scales the piece about its base.
-// Nothing here changes a piece's scale, a solid thing keeps its size, but
-// restackAt: a piece drawn small as it is buried, or full size as it is
-// freed, grows or shrinks as the 2D board's does.
+// three.js in here. A placement is pieceTransforms' { id, color, kind, square,
+// x, y, z, yaw }, with a `scale` (default 1) that scales the piece about its
+// base, and, part-way through standing up or lying down, a `stand` from 0
+// (lying) to 1 (standing). Nothing here changes a piece's scale, a solid
+// thing keeps its size, but the moves within a square (liftAt): a piece drawn
+// small as it is buried, or full size as it is freed, grows or shrinks as the
+// 2D board's does.
+import { DROP_GAP, PIECE_TRANSITION } from "../boot/sound";
 import {
   CAP_DIAMETER,
   FLAT_SIZE,
@@ -251,28 +254,6 @@ export function turnAt(from, to, plan, t) {
   };
 }
 
-// How high a piece's arc rises over its way, for a way `distance` squares
-// long: ARC_PER_SQUARE a square, but no lower than ARC_FLOOR, so that a
-// one-square hop is seen, and no higher than ARC_CEILING, so that a long one
-// stays in view
-export const ARC_FLOOR = 0.35;
-export const ARC_PER_SQUARE = 0.3;
-export const ARC_CEILING = 1.5;
-export const arcHeight = (distance) =>
-  Math.min(Math.max(ARC_PER_SQUARE * distance, ARC_FLOOR), ARC_CEILING);
-
-// Where an arc from `from` to `to` ({ x, y, z }) is when `e` of the way
-// along it: straight across, and up by `peak` at the middle on a parabola
-// over the straight line between their heights
-export function arcAt(from, to, peak, e) {
-  const mix = (a, b) => a * (1 - e) + b * e;
-  return {
-    x: mix(from.x, to.x),
-    y: mix(from.y, to.y) + 4 * peak * e * (1 - e),
-    z: mix(from.z, to.z),
-  };
-}
-
 // A flip. Every stack off the mirror line leaves its square at the same
 // moment and comes to rest on its mirrored square at the same moment, all
 // eased alike. On the way it bows out a little, in the board's plane, away
@@ -509,27 +490,244 @@ export function viewAt(from, to, t) {
   return view;
 }
 
-// How long a piece takes to find its new place in its own stack, when the
-// pieces of a stack are buried or freed and drawn small beside it ("mini"):
-// the 2D board's transition ($transition-duration), on ease
-export const RESTACK_DURATION = 0.3;
+// A flattened wall's fall, in seconds, as the sound's
+export const FLATTEN_TIME = 0.055;
 
-// A piece part-way, by `t` in [0, 1] of RESTACK_DURATION, from `from` to
-// `to` in its square: straight there, growing or shrinking on the way. The
-// one motion that changes a piece's size, as the 2D board's does.
-export function restackAt(from, to, t) {
+// How high an arc rises over the straight line between its ends, at the
+// least: ARC_FLOOR, and ARC_PER_SQUARE more for each square of its way; and
+// how far above a stack it passes over it keeps
+export const ARC_FLOOR = 0.35;
+export const ARC_PER_SQUARE = 0.15;
+export const ARC_CLEARANCE = 0.2;
+// How far from its centre a moving piece reaches across its way, whatever
+// its turn
+const ARC_REACH = FLAT_SIZE / Math.SQRT2;
+
+// How many squares apart two squares (coords, or null for the reserve) are,
+// counting a diagonal step as one; 1 to or from the reserve
+const squareDistance = (a, b) =>
+  a && b
+    ? Math.max(
+        Math.abs(a.charCodeAt(0) - b.charCodeAt(0)),
+        Math.abs(Number(a.slice(1)) - Number(b.slice(1)))
+      )
+    : 1;
+
+// How long a piece's arc from `from` to `to` lasts: PIECE_TRANSITION, and
+// DROP_GAP more for each square beyond the first, so that it lands as the
+// sound of its landing plays (boot/sound.js)
+export const arcDuration = (from, to) =>
+  PIECE_TRANSITION +
+  DROP_GAP * (Math.max(1, squareDistance(from.square, to.square)) - 1);
+
+// How high an arc from `from` to `to` rises over the straight line between
+// them, at its middle: ARC_FLOOR + ARC_PER_SQUARE a square of the way, or as
+// much more as it takes to pass ARC_CLEARANCE above each of `columns`
+// ({ coord, x, z, top, half }, as layout.pickTargets gives them) that lies
+// under its way, at the column's middle and at its near and far edges (one
+// close to either end, within the first or last tenth of the way, is cleared
+// as if it were a tenth of the way in). The columns of its own squares are
+// left out: it leaves the one and lands on the other.
+export function arcHeight(from, to, columns = []) {
+  let h = ARC_FLOOR + ARC_PER_SQUARE * squareDistance(from.square, to.square);
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const length = Math.hypot(dx, dz);
+  if (!length) {
+    return h;
+  }
+  columns.forEach((column) => {
+    if (column.coord === from.square || column.coord === to.square) {
+      return;
+    }
+    const cx = column.x - from.x;
+    const cz = column.z - from.z;
+    if (Math.abs(cx * dz - cz * dx) / length > column.half + ARC_REACH) {
+      return;
+    }
+    const s = (cx * dx + cz * dz) / (length * length);
+    const w = column.half / length;
+    [s - w, s, s + w].forEach((u) => {
+      if (u <= 0 || u >= 1) {
+        return;
+      }
+      const v = Math.min(Math.max(u, 0.1), 0.9);
+      const line = from.y + (to.y - from.y) * u;
+      h = Math.max(h, (column.top + ARC_CLEARANCE - line) / (4 * v * (1 - v)));
+    });
+  });
+  return h;
+}
+
+// How far a flat or a wall stands: 0 lying, 1 standing
+const standOf = (piece) =>
+  piece.stand !== undefined ? piece.stand : piece.kind === "wall" ? 1 : 0;
+const scaleOf = (piece) => (piece.scale === undefined ? 1 : piece.scale);
+
+// A piece `e` of the way from `from` to `to`, at `place` ({ x, y, z }): `to`
+// in all else, turned, standing and sized part-way, and of `from`'s kind for
+// the first half of the way
+const between = (from, to, e, place) => {
+  const mix = (a, b) => a + (b - a) * e;
+  const piece = {
+    ...to,
+    ...place,
+    kind: e < 0.5 ? from.kind : to.kind,
+    yaw: mix(from.yaw || 0, to.yaw || 0),
+    scale: mix(scaleOf(from), scaleOf(to)),
+  };
+  delete piece.stand;
+  if (
+    from.kind !== "cap" &&
+    to.kind !== "cap" &&
+    standOf(from) !== standOf(to)
+  ) {
+    piece.stand = mix(standOf(from), standOf(to));
+  }
+  return piece;
+};
+
+// A piece's flight from `from` to `to`, by `t` in [0, 1] of its duration
+// (arcDuration's): x and z go steadily, and y follows the straight line
+// between their heights plus a parabola 4t(1 − t)·h, `h` arcHeight's. It
+// turns from `from`'s yaw and kind to `to`'s on the way. At t ≥ 1 it is `to`.
+export function arcAt(from, to, h, t) {
+  if (t >= 1) {
+    return to;
+  }
+  const s = Math.max(t, 0);
+  const mix = (a, b) => a + (b - a) * s;
+  return between(from, to, s, {
+    x: mix(from.x, to.x),
+    y: mix(from.y, to.y) + 4 * s * (1 - s) * h,
+    z: mix(from.z, to.z),
+  });
+}
+
+// A straight move, by `t` in [0, 1] of PIECE_TRANSITION, from `from` to `to`
+// in the same square or reserve slot, on ease: a piece lifted or set down,
+// or finding its new place in its stack as its buried pieces are drawn small
+// beside it ("mini"), growing or shrinking on the way, as the 2D board's
+// does. At t ≥ 1 it is `to`.
+export function liftAt(from, to, t) {
   if (t >= 1) {
     return to;
   }
   const e = ease(Math.max(t, 0));
   const mix = (a, b) => a + (b - a) * e;
-  const fromScale = from.scale === undefined ? 1 : from.scale;
-  const toScale = to.scale === undefined ? 1 : to.scale;
-  return {
-    ...to,
+  return between(from, to, e, {
     x: mix(from.x, to.x),
     y: mix(from.y, to.y),
     z: mix(from.z, to.z),
-    scale: mix(fromScale, toScale),
-  };
+  });
+}
+
+// Standing up or lying down in place (a stone cycled between flat and wall;
+// a flattened wall), by `t` in [0, 1] of its duration: a straight move as
+// liftAt's, the piece turning on its edge as it goes
+export function tipAt(from, to, t) {
+  return liftAt(from, to, t);
+}
+
+// Whether two placements are drawn alike
+const samePose = (a, b) =>
+  a.x === b.x &&
+  a.y === b.y &&
+  a.z === b.z &&
+  (a.yaw || 0) === (b.yaw || 0) &&
+  a.kind === b.kind &&
+  scaleOf(a) === scaleOf(b) &&
+  standOf(a) === standOf(b);
+
+// The motions that take the pieces as drawn (`shown`, placements) to their
+// `targets` (pieceTransforms'), each from its drawn placement, so that a move
+// arriving mid-flight goes on from where the piece is: [{ id, kind, delay,
+// duration, h? }], none for a piece drawn where it belongs, nor for one
+// that comes or goes. Empty when !animate.
+//   arc  — a piece changing square, or between the reserve and the board:
+//          arcDuration's, `h` arcHeight's, clearing `columns` (as
+//          layout.pickTargets gives them) less the pieces that move
+//   lift — in the same square or reserve slot, its place changed:
+//          PIECE_TRANSITION; in the reserve only its height eases, and a
+//          piece whose slot is elsewhere (another game or size) has none
+//   tip  — in the same place, a wall become a flat or a flat a wall:
+//          PIECE_TRANSITION; a wall flattened by a capstone landing on its
+//          square falls as it lands, after the capstone's delay and
+//          duration, over FLATTEN_TIME
+export function motionsFor(shown, targets, { animate, columns = [] } = {}) {
+  if (!animate) {
+    return [];
+  }
+  const drawn = new Map(shown.map((piece) => [piece.id, piece]));
+  const list = [];
+  targets.forEach((to) => {
+    const from = drawn.get(to.id);
+    if (!from || samePose(from, to)) {
+      return;
+    }
+    const was = from.square || null;
+    const square = to.square || null;
+    if (was !== square) {
+      list.push({ from, to, kind: "arc", duration: arcDuration(from, to) });
+    } else if (!square && (from.x !== to.x || from.z !== to.z)) {
+      return;
+    } else {
+      const tip = from.kind !== to.kind || standOf(from) !== standOf(to);
+      list.push({
+        from,
+        to,
+        kind: tip ? "tip" : "lift",
+        duration: PIECE_TRANSITION,
+      });
+    }
+  });
+  // The columns as the pieces that stay leave them
+  const movers = new Set(list.map(({ to }) => to.id));
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const still = columns
+    .map((column) => {
+      let top = -Infinity;
+      targets.forEach((p) => {
+        if (
+          !movers.has(p.id) &&
+          p.square === column.coord &&
+          near(p.x, column.x) &&
+          near(p.z, column.z)
+        ) {
+          top = Math.max(top, p.y + PIECE_HEIGHT[p.kind] * scaleOf(p));
+        }
+      });
+      return top > -Infinity ? { ...column, top } : null;
+    })
+    .filter(Boolean);
+  list.forEach((motion) => {
+    motion.delay = 0;
+    if (motion.kind === "arc") {
+      motion.h = arcHeight(motion.from, motion.to, still);
+    }
+  });
+  // A wall flattened falls as the capstone lands on it
+  list.forEach((motion) => {
+    const { from, to } = motion;
+    if (motion.kind !== "tip" || from.kind !== "wall" || to.kind !== "flat") {
+      return;
+    }
+    const cap = list.find(
+      (other) =>
+        other.kind === "arc" &&
+        other.to.kind === "cap" &&
+        other.to.square === to.square
+    );
+    if (cap) {
+      motion.delay = cap.delay + cap.duration;
+      motion.duration = FLATTEN_TIME;
+    }
+  });
+  return list.map(({ to, kind, delay, duration, h }) => ({
+    id: to.id,
+    kind,
+    delay,
+    duration,
+    ...(h === undefined ? {} : { h }),
+  }));
 }

@@ -85,7 +85,7 @@ export default {
     container: Function,
     // The canvas above the DOM for the pieces to be drawn on, or null
     front: Function,
-    // Whether a rotation or flip of the board animates
+    // Whether a rotation or flip of the board, and a move, animates
     animate: Boolean,
     // The square under the mouse and whether it takes a tap, { coord, valid }
     // (Board's sceneHoverState)
@@ -269,13 +269,19 @@ export default {
       });
       this.given("squares");
     },
+    // The pieces move to their places as the 2D board's do, but for another
+    // game or another size of board, which they are on at once
     givePieces(pieces) {
       if (!this.scene || this.lost || !pieces) return;
       const turn = this.piecesTurn;
       this.piecesTurn = null;
-      this.scene.setPieces(pieces, this.$store.state.game.config.pieceCounts, {
+      const { name, config } = this.$store.state.game;
+      const game = `${config.size} ${name}`;
+      const sameGame = game === this.piecesGame;
+      this.piecesGame = game;
+      this.scene.setPieces(pieces, config.pieceCounts, {
         turn,
-        animate: this.animate && this.started,
+        animate: this.animate && this.started && sameGame,
       });
       this.given("pieces");
       if (this.scene.stats().animating) {
@@ -670,6 +676,8 @@ export default {
     this.piecesTurn = null;
     this.turning = false;
     this.turnSettled = false;
+    // The game and size of board the pieces were last given for
+    this.piecesGame = null;
     try {
       this.scene = createScene(this.$el, {
         ...testQuality(),

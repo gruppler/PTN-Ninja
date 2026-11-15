@@ -1455,3 +1455,262 @@ test("the lift eases, and snaps without Board Animation", async ({ page }) => {
     await setUI(page, "animateBoard", true);
   }
 });
+
+const POSITION = '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2';
+
+// The scene's stats now
+const sceneStats = (page) =>
+  page.evaluate(() => window.__vm.BoardScene.scene.stats());
+
+// Runs the scene's clock k times as fast
+const timeScale = (page, k) =>
+  page.evaluate((k) => window.__vm.BoardScene.scene.setTimeScale(k), k);
+
+// The pieces as drawn, and as the store places them (with the scale the
+// snapshot reports, 1 by default)
+const drawnAndPlaced = (page) =>
+  page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    return {
+      drawn: window.__vm.BoardScene.scene.snapshot().pieces,
+      placed: layout
+        .pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: state.ui.boardTransform,
+          showUnplayed: state.ui.unplayedPieces,
+          buried: state.ui.board3DBuried,
+        })
+        .map((p) => ({ ...p, scale: p.scale === undefined ? 1 : p.scale }))
+        .sort(byId),
+    };
+  });
+const expectAtPosition = async (page) => {
+  const { drawn, placed } = await drawnAndPlaced(page);
+  expect(drawn).toEqual(placed);
+};
+
+// `action` ([type, payload]) dispatched, and done with once the pieces have
+// been drawn moving and have come to rest
+const moves = async (page, [type, payload]) => {
+  // Slowed, so that the motion is seen under way
+  await timeScale(page, 0.2);
+  try {
+    await page.evaluate(
+      ([type, payload]) => window.app.$store.dispatch(type, payload),
+      [type, payload]
+    );
+    await expect
+      .poll(async () => (await sceneStats(page)).moving, { timeout: 30000 })
+      .toBeGreaterThan(0);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await expect
+    .poll(async () => (await sceneStats(page)).animating, { timeout: 30000 })
+    .toBe(false);
+};
+
+// `action` dispatched on a stopped clock: the pieces must be where they
+// belong at once, nothing moving
+const jumps = async (page, [type, payload]) => {
+  await timeScale(page, 0);
+  try {
+    const before = JSON.stringify((await drawnAndPlaced(page)).placed);
+    await page.evaluate(
+      ([type, payload]) => window.app.$store.dispatch(type, payload),
+      [type, payload]
+    );
+    await expect
+      .poll(
+        async () => {
+          const { drawn, placed } = await drawnAndPlaced(page);
+          return (
+            JSON.stringify(placed) !== before &&
+            JSON.stringify(drawn) === JSON.stringify(placed)
+          );
+        },
+        { timeout: 30000 }
+      )
+      .toBe(true);
+    expect((await sceneStats(page)).moving).toBe(0);
+  } finally {
+    await timeScale(page, 1);
+  }
+};
+
+test("every motion ends at the position", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  const cases = [
+    [["game/INSERT_PLY", "e1"]],
+    [["game/INSERT_PLY", "2c3<11"]],
+    [["game/INSERT_PLY", "1c3+"]],
+    [["game/PREV", { half: false, times: 1 }]],
+    [
+      ["game/PREV", { half: false, times: 1 }],
+      ["game/NEXT", { half: false, times: 1 }],
+    ],
+  ];
+  for (const actions of cases) {
+    await loadPTN(page, POSITION);
+    await atRest(page);
+    await expectAtPosition(page);
+    for (const action of actions) {
+      await moves(page, action);
+      await expectAtPosition(page);
+    }
+  }
+  // An undo runs without board animation, as on the 2D board: it jumps
+  await loadPTN(page, POSITION);
+  await atRest(page);
+  await moves(page, ["game/INSERT_PLY", "e1"]);
+  await jumps(page, ["game/UNDO"]);
+  await expectAtPosition(page);
+});
+
+test("landings agree with the sounds", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  const sound = await page.evaluate(() => {
+    const { ui } = window.app.$store.state;
+    return [ui.sound, ui.soundVolume];
+  });
+  await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
+  await setUI(page, "sound", "moves");
+  await setUI(page, "soundVolume", 80);
+  try {
+    await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "2c3<11")
+    );
+    await expect
+      .poll(
+        () => page.evaluate(() => window.app.$sound.player.history.length),
+        { timeout: 30000 }
+      )
+      .toBe(2);
+    const heard = await page.evaluate(() =>
+      window.app.$sound.player.history.map(({ at }) => at.toFixed(2))
+    );
+    expect(heard).toEqual(["0.30", "0.39"]);
+    await expect
+      .poll(
+        () => page.evaluate(() => window.__vm.BoardScene.scene.landings()),
+        { timeout: 30000 }
+      )
+      .toHaveLength(2);
+    const landings = await page.evaluate(() =>
+      window.__vm.BoardScene.scene.landings()
+    );
+    expect(landings[0]).toBeCloseTo(0.3, 6);
+    expect(landings[1]).toBeCloseTo(0.39, 6);
+  } finally {
+    await setUI(page, "sound", sound[0]);
+    await setUI(page, "soundVolume", sound[1]);
+  }
+});
+
+test("without animation, and while scrubbing, pieces jump", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  await atRest(page);
+  await setUI(page, "animateBoard", false);
+  try {
+    await jumps(page, ["game/NEXT", { half: false, times: 1 }]);
+  } finally {
+    await setUI(page, "animateBoard", true);
+  }
+  await setUI(page, "animateScrub", false);
+  await page.evaluate(() =>
+    window.app.$store.commit("ui/SET_SCRUBBING", "start")
+  );
+  try {
+    await jumps(page, ["game/NEXT", { half: false, times: 1 }]);
+  } finally {
+    await page.evaluate(() =>
+      window.app.$store.commit("ui/SET_SCRUBBING", "end")
+    );
+  }
+  await expectAtPosition(page);
+});
+
+test("the last frame of a motion has its shadows", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  const shadowsBefore = (await sceneStats(page)).shadowFrames;
+  await moves(page, ["game/INSERT_PLY", "2c3<11"]);
+  const stats = await sceneStats(page);
+  // Redrawn as the pieces moved, and in the frame they came to rest
+  expect(stats.shadowFrames).toBeGreaterThan(shadowsBefore + 1);
+  expect(stats.lastShadowFrame).toBe(stats.frames);
+  // ...and then nothing is drawn
+  await page.waitForTimeout(1000);
+  expect((await sceneStats(page)).frames).toBe(stats.frames);
+});
+
+test("a piece in flight has no contact shade until it lands", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  const contacts = () =>
+    page.evaluate(() => window.__vm.BoardScene.scene.snapshot().contacts);
+  const resting = await contacts();
+  // a3 is empty: the flat lands on the board, and has a shade there
+  await timeScale(page, 0.02);
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "a3")
+    );
+    // Off its reserve stack and in the air, over the board
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const scene = window.__vm.BoardScene.scene;
+            const piece = scene
+              .snapshot()
+              .pieces.find((p) => p.square === "a3");
+            return Boolean(piece) && piece.y > 0.3 && piece.x < 2;
+          }),
+        { timeout: 30000 }
+      )
+      .toBe(true);
+    expect(await contacts()).toBeLessThanOrEqual(resting);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  expect(await contacts()).toBe(resting + 1);
+});
+
+for (const buried of ["fade", "mini"]) {
+  test(`a move that buries a piece ends at the position (${buried})`, async ({
+    page,
+  }) => {
+    // c1 holds five, white's b1 flat joins them: the bottom one is buried
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,1,21212,x2 1 10"]');
+    await setUI(page, "board3DBuried", buried);
+    try {
+      await enter3D(page);
+      await moves(page, ["game/INSERT_PLY", "b1>"]);
+      await expectAtPosition(page);
+      const shot = await page.evaluate(
+        () => window.__vm.BoardScene.scene.snapshot().pieces
+      );
+      const c1 = shot.filter((p) => p.square === "c1");
+      expect(c1).toHaveLength(6);
+      expect(c1.filter((p) => p.faded || p.mini)).toHaveLength(1);
+      await moves(page, ["game/PREV", { half: false, times: 1 }]);
+      await expectAtPosition(page);
+    } finally {
+      await setUI(page, "board3DBuried", "fade");
+    }
+  });
+}

@@ -2,8 +2,9 @@
 // frame is drawn. A frame is drawn only when a setter or `invalidate` asks
 // for one, or by `render`, except while something animates: then a frame
 // loop draws every frame until the last animation ends. The shadow maps are
-// redrawn only when a piece, the layout or the theme changes, and every frame
-// while pieces move.
+// redrawn only when a piece, the layout or the theme changes; while pieces
+// move, in every frame the frame rate leaves time for (SHADOW_BUDGET_MS), and
+// in the frame the last of them comes to rest.
 //
 // The view can be driven too (`drive`): a step its owner gives, run at the
 // start of every frame the loop draws, which sets the camera (and whatever
@@ -75,6 +76,7 @@ import {
   composeTurns,
   contactShades,
   onBoard,
+  pickTargets,
   shownRing,
   turnLift,
   turnNeed,
@@ -117,15 +119,17 @@ import {
   surfaceMaterial,
 } from "./materials";
 import {
-  RESTACK_DURATION,
   TURN_DURATION,
+  arcAt,
   bodyAt,
   ease,
   flipAt,
+  liftAt,
+  motionsFor,
   planFlip,
   planTurn,
   planTurnOn,
-  restackAt,
+  tipAt,
   turnAt,
 } from "./motion";
 
@@ -148,6 +152,11 @@ const PLACEHOLDER = "#808080";
 // light from above as it gives a face looking up, by the hemisphere light
 // (lights.js)
 const ENVIRONMENT = 0.3;
+// While pieces move, the shadows are redrawn in every frame, unless the
+// median of the last SHADOW_FRAMES frames' intervals is over this many ms:
+// then in every second frame, and in every third over twice as many
+export const SHADOW_BUDGET_MS = 20;
+const SHADOW_FRAMES = 6;
 
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
 // developer only) sets them with setTuning: today's values. The lamps'
@@ -430,6 +439,14 @@ export function createScene(
   let ride = null;
   // The pieces in motion
   let moving = 0;
+  // The pieces' own motions (motionsFor's), by id, each with its `from` and
+  // `to` and the clock's `start`; those under way (past their delay), and of
+  // those, the ones in the air or tipping over, which touch nothing
+  let motions = new Map();
+  const underWay = new Set();
+  const flying = new Set();
+  // The end times of the last change's arcs onto the board (landings())
+  let landingTimes = [];
   // The stack counts as last given, and where each piece's top face is
   let countList = [];
   // Rewritten in place in each frame a piece moves
@@ -527,9 +544,18 @@ export function createScene(
   let lost = false;
   let disposed = false;
   let shadowsDirty = true;
+  // The intervals between the last frames of the frame loop, in ms; when the
+  // last was drawn, in the loop; and the frames since the shadows were drawn
+  const intervals = [];
+  let lastFrameAt = null;
+  let sinceShadows = 0;
   const counts = {
     frames: 0,
     shadowFrames: 0,
+    // The frame whose shadows were drawn last, and in every how many frames
+    // they were drawn then
+    lastShadowFrame: 0,
+    shadowEvery: 1,
     calls: 0,
     triangles: 0,
     layouts: 0,
@@ -609,6 +635,12 @@ export function createScene(
     }
     let settled = false;
     const now = clock();
+    const frameAt = performance.now();
+    if (lastFrameAt !== null) {
+      intervals.push(frameAt - lastFrameAt);
+      intervals.splice(0, intervals.length - SHADOW_FRAMES);
+    }
+    const wasMoving = moving > 0;
     if (driver) {
       stepping = true;
       try {
@@ -631,9 +663,26 @@ export function createScene(
     // while the board turns or flips, or waits to
     marks.setShown(!turning());
     if (shadowsDirty) {
-      renderer.shadowMap.needsUpdate = true;
-      shadowsDirty = false;
-      counts.shadowFrames++;
+      // While pieces move, as often as the frames leave time for; and in the
+      // frame the last of them comes to rest
+      let every = 1;
+      if (moving > 0 && intervals.length) {
+        const sorted = [...intervals].sort((a, b) => a - b);
+        const median = sorted[Math.floor(sorted.length / 2)];
+        every =
+          median > 2 * SHADOW_BUDGET_MS ? 3 : median > SHADOW_BUDGET_MS ? 2 : 1;
+      }
+      const ended = wasMoving && moving === 0;
+      if (ended || sinceShadows + 1 >= every) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowsDirty = false;
+        counts.shadowFrames++;
+        counts.lastShadowFrame = counts.frames + 1;
+        counts.shadowEvery = every;
+        sinceShadows = 0;
+      } else {
+        sinceShadows++;
+      }
     }
     showNear();
     // The first render updates the shadow maps, if they need it
@@ -683,6 +732,10 @@ export function createScene(
     counts.roads = roads.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
+    lastFrameAt = busy() ? frameAt : null;
+    if (lastFrameAt === null) {
+      intervals.length = 0;
+    }
     if (settled && onSettled) {
       onSettled();
     }
@@ -960,9 +1013,21 @@ export function createScene(
   };
 
   // A placement's matrix: `scale` (default 1) scales the piece about its base
-  const pieceMatrix = ({ kind, x, y, z, yaw, scale = 1 }) => {
+  // A flat or wall part-way through standing up or lying down (`stand`, from
+  // 0 lying to 1 standing) is turned on its edge as far, resting on its base
+  const pieceMatrix = ({ kind, x, y, z, yaw, scale = 1, stand }) => {
     quaternion.setFromAxisAngle(Y, yaw || 0);
-    if (kind === "flat") {
+    if (stand !== undefined && kind !== "cap") {
+      const a = (stand * Math.PI) / 2;
+      position.set(
+        x,
+        y +
+          (FLAT_THICKNESS / 2) * Math.cos(a) * scale +
+          (FLAT_SIZE / 2) * Math.sin(a) * scale,
+        z
+      );
+      quaternion.multiply(standing.setFromAxisAngle(Z, a));
+    } else if (kind === "flat") {
       position.set(x, y + (FLAT_THICKNESS / 2) * scale, z);
     } else if (kind === "wall") {
       position.set(x, y + (FLAT_SIZE / 2) * scale, z);
@@ -1086,11 +1151,11 @@ export function createScene(
     // What lies on each solid piece as drawn: the solid piece whose base is
     // its top, in the same place. A lifted piece (layout.pieceTransforms)
     // lies on none it has left, only on another lifted one, on its way up
-    // and down too.
+    // and down too. A piece in the air touches nothing.
     const columns = {};
     const lifted = new Set();
     drawn.forEach((piece, i) => {
-      if (!placed[i].faded) {
+      if (!placed[i].faded && !flying.has(piece.id)) {
         const where = `${piece.x.toFixed(3)},${piece.z.toFixed(3)}`;
         (columns[where] = columns[where] || []).push(piece);
       }
@@ -1112,7 +1177,13 @@ export function createScene(
       })
     );
     Object.keys(meshes).forEach(writeMesh);
-    const resting = drawn.filter((piece, i) => piece === placed[i]);
+    // On the board, the pieces at rest: where they belong, or waiting to
+    // start for their place (a wall that falls when a capstone lands)
+    const resting = drawn.filter(
+      (piece, i) =>
+        piece === placed[i] ||
+        (motions.has(piece.id) && !underWay.has(piece.id))
+    );
     const shades = contactShades(resting);
     const byId = new Map(resting.map((piece) => [piece.id, piece]));
     shades.forEach((shade) => (shade.opacity = solidity(byId.get(shade.id))));
@@ -1189,38 +1260,109 @@ export function createScene(
     });
   };
 
-  // Moves `movers` ([{ from, to }]), pieces that stay in their square or
-  // reserve slot, to their new places there, from now: pieces lifted or set
-  // down as they are selected or let go, on the board or in the reserve; and
-  // the pieces of a stack whose buried pieces are drawn small beside it, as
-  // some are buried or freed. One that takes over from another starts from
-  // where that one has them.
-  const startRestack = (movers) => {
-    animations = animations.filter((animation) => !animation.restack);
-    const start = clock();
-    moving = movers.length;
-    const place = (t) => {
-      movers.forEach(({ from, to }) =>
-        shown.set(to.id, restackAt(from, to, t))
-      );
-      piecesMoved = true;
-    };
-    animations.push({
-      restack: true,
-      step(now) {
-        const t = (now - start) / RESTACK_DURATION;
-        place(t);
-        if (t >= 1) {
-          moving = 0;
-          return true;
+  // Where each piece with a motion is drawn at `now`: `from` until its delay
+  // is over, then on its path, and where it belongs once it is there, its
+  // motion over
+  const PATHS = {
+    arc: (motion, t) => arcAt(motion.from, motion.to, motion.h, t),
+    lift: (motion, t) => liftAt(motion.from, motion.to, t),
+    tip: (motion, t) => tipAt(motion.from, motion.to, t),
+  };
+  const placeMoving = (now) => {
+    underWay.clear();
+    flying.clear();
+    motions.forEach((motion, id) => {
+      const t = (now - motion.start - motion.delay) / motion.duration;
+      if (t >= 1) {
+        shown.set(id, motion.to);
+        motions.delete(id);
+        return;
+      }
+      if (t > 0) {
+        underWay.add(id);
+        if (motion.kind !== "lift") {
+          flying.add(id);
         }
-        return false;
-      },
-      finish() {
-        place(1);
-        moving = 0;
-      },
+      }
+      shown.set(id, t > 0 ? PATHS[motion.kind](motion, t) : motion.from);
     });
+    moving = motions.size;
+    piecesMoved = true;
+  };
+  const pieceMotion = {
+    pieces: true,
+    step(now) {
+      placeMoving(now);
+      return !motions.size;
+    },
+    finish() {
+      placeMoving(Infinity);
+    },
+  };
+  // Ends the pieces' motions where they are drawn; returns them
+  const stopMotions = () => {
+    const stopped = motions;
+    animations = animations.filter((animation) => animation !== pieceMotion);
+    motions = new Map();
+    underWay.clear();
+    flying.clear();
+    moving = 0;
+    return stopped;
+  };
+  // Starts the motions that take each piece from where it is drawn
+  // (`before`, by id) to where it is placed now. A piece whose place has not
+  // changed since it was last placed (`was`, by id) goes on with the motion
+  // it had (`running`, by id). Gives the end times of the arcs onto the
+  // board started.
+  const startMotions = (before, was, running) => {
+    const now = clock();
+    const drawn = [];
+    placed.forEach((to) => {
+      if (before.has(to.id)) {
+        drawn.push(before.get(to.id));
+      }
+    });
+    const { columns } = pickTargets({
+      placements: placed,
+      squares: squareList,
+      layout: { size: boardSize() },
+    });
+    const fresh = new Map(
+      motionsFor(drawn, placed, { animate: true, columns }).map((motion) => [
+        motion.id,
+        motion,
+      ])
+    );
+    const landings = [];
+    placed.forEach((to) => {
+      const old = running.get(to.id);
+      const last = was.get(to.id);
+      if (old && last && sameList([last], [to])) {
+        old.to = to;
+        motions.set(to.id, old);
+        return;
+      }
+      const motion = fresh.get(to.id);
+      if (!motion) {
+        return;
+      }
+      motions.set(to.id, {
+        ...motion,
+        from: before.get(to.id),
+        to,
+        start: now,
+      });
+      if (motion.kind === "arc" && to.square) {
+        landings.push(motion.delay + motion.duration);
+      }
+    });
+    if (motions.size) {
+      animations.push(pieceMotion);
+      placeMoving(now);
+    }
+    return [...new Set(landings.map((t) => Math.round(t * 1e9) / 1e9))].sort(
+      (a, b) => a - b
+    );
   };
 
   // Lifts and turns the square part of the board for a `turn`, from now,
@@ -1723,9 +1865,13 @@ export function createScene(
     // board, since the reserve's don't change; a turn while another runs
     // takes over from it, or waits for it, as setSquares's. Without a turn,
     // the same pieces again change nothing while a turn runs; anything else
-    // puts every piece where it belongs at once, and ends every turn. A piece
-    // placed `faded` (layout.pieceTransforms) is drawn see-through, casts no
-    // shadow, and has no contact shade, nor holds one up.
+    // ends every turn at once, and then, with `animate`, each piece goes from
+    // where it is drawn to its place as motion.motionsFor says (an arc to
+    // another square, landing with its sound), or, without, is there at once.
+    // In the air a piece touches nothing: no contact shade under it, no stack
+    // contact to or from it. A piece placed `faded` (layout.pieceTransforms)
+    // is drawn see-through, casts no shadow, and has no contact shade, nor
+    // holds one up.
     setPieces(pieces, pieceCounts, { turn = null, animate = false } = {}) {
       if (disposed) {
         return;
@@ -1749,6 +1895,11 @@ export function createScene(
         return;
       }
       const cut = how === "snap" && finishTurns();
+      // Whether any piece is placed anew
+      const changed = !sameList(next, placed);
+      // The pieces' own motions end where they are drawn: what comes now
+      // starts from there
+      const running = stopMotions();
       const groups = {};
       pieces.forEach((piece) => {
         const key = piece.color + piece.kind;
@@ -1840,16 +1991,7 @@ export function createScene(
           ? startTurn(turn)
           : null;
       const before = shown;
-      // Pieces finding their place in a stack go on from where they are, or
-      // are where they now belong
-      if (animations.some((animation) => animation.restack)) {
-        animations = animations.filter((animation) => !animation.restack);
-        if (!animations.length) {
-          moving = 0;
-        }
-      }
-      // The pieces as they were last placed, by id: one drawn anywhere else
-      // is still on its way there
+      // The pieces as they were last placed, by id
       const was = new Map(placed.map((piece) => [piece.id, piece]));
       placed = next;
       shown = new Map(placed.map((piece) => [piece.id, piece]));
@@ -1891,35 +2033,15 @@ export function createScene(
           startFlip(turn, movers, still);
         }
       } else if (!turn && animate && !paused && !lost) {
-        // A piece that stays in its square and has a new place there moves
-        // to it: one buried or freed, and the pieces of its stack; one lifted
-        // or set down, as selected, there or in the reserve, or still on its
-        // way. In the reserve only its height eases: a reserve laid out anew
-        // (another game, another size) is there at once. Pieces carried to
-        // another square are where they go at once.
-        const movers = [];
-        placed.forEach((to) => {
-          const from = before.get(to.id);
-          if (
-            from &&
-            (to.square ||
-              (from.x === to.x &&
-                from.z === to.z &&
-                (Boolean(from.lifted) !== Boolean(to.lifted) ||
-                  from !== was.get(to.id)))) &&
-            from.square === to.square &&
-            (from.x !== to.x ||
-              from.y !== to.y ||
-              from.z !== to.z ||
-              (from.scale || 1) !== (to.scale || 1))
-          ) {
-            movers.push({ from, to });
-            shown.set(to.id, from);
-          }
-        });
-        if (movers.length) {
-          startRestack(movers);
+        // Each piece goes from where it is drawn to its place: in an arc to
+        // another square, timed to land with its sound; straight within its
+        // square or reserve slot; turning on its edge to stand up or lie down
+        const landings = startMotions(before, was, running);
+        if (changed) {
+          landingTimes = landings;
         }
+      } else if (changed) {
+        landingTimes = [];
       }
       piecesMoved = true;
       writeMoved();
@@ -1982,13 +2104,9 @@ export function createScene(
         // Its owner knows it has left: no piece waits mid-way to be seen,
         // nor a mark half faded
         finishTurns();
-        animations = animations.filter((animation) => {
-          if (animation.highlights || animation.roads) {
-            animation.finish();
-            return false;
-          }
-          return true;
-        });
+        const ended = animations;
+        animations = [];
+        ended.forEach((animation) => animation.finish());
       } else {
         invalidate();
       }
@@ -2018,6 +2136,13 @@ export function createScene(
 
     // The animations' clock now, in seconds, as `drive`'s step is given it
     now: clock,
+
+    // The end times, in seconds from its start, of the arcs onto the board
+    // that the last change of the pieces started, distinct and ascending:
+    // when each lands. [] when it started none.
+    landings() {
+      return [...landingTimes];
+    },
 
     // Time runs k times as fast for the animations, for looks and tests
     setTimeScale(k) {

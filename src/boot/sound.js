@@ -2,8 +2,8 @@ import { getSyncedMainlinePlyIDs } from "../bots/liveFollow";
 import { landingsOf, player } from "../sound";
 
 // How long a piece takes to travel to its square, in seconds. Mirrors
-// $transition-duration in src/css/quasar.variables.scss. A later plan replaces
-// it with the 3D arcs' own landing times when the 3D view is showing.
+// $transition-duration in src/css/quasar.variables.scss. The 3D arcs are
+// timed to it and to DROP_GAP (src/scene3d/motion.js).
 export const PIECE_TRANSITION = 0.3;
 
 // Seconds between the landings of one move's pieces
