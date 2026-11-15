@@ -25,7 +25,7 @@
   >
     <component
       :is="scene3d.BoardScene"
-      v-if="scene3d && sceneKept"
+      v-if="scene3d && sceneKept && sceneMountable"
       v-show="sceneShowing"
       :wanted="sceneWanted"
       :metrics="sceneMetrics"
@@ -39,7 +39,7 @@
       :animate="!disableAnimations"
       :hover="sceneHoverState"
       ref="scene"
-      @ready="sceneState = 'ready'"
+      @ready="sceneReady"
       @settled="sceneRehover"
       @targets="sceneRehover"
       @lost="sceneLost"
@@ -172,6 +172,12 @@
     </div>
     <!-- The scene draws its pieces here too, over the header and coordinates -->
     <canvas ref="sceneFront" class="board-scene-front" v-if="sceneShowing" />
+    <!-- While the scene is made, over the board shown meanwhile -->
+    <q-inner-loading
+      class="board-scene-loading no-pointer-events"
+      :showing="sceneLoading"
+      :aria-label="$t('Loading')"
+    />
   </div>
 </template>
 
@@ -292,8 +298,16 @@ const samePick = (a, b) =>
 let noWebGLNoticed = false;
 
 // How long the scene, with its WebGL context, is kept after 3D is left:
-// past the hand-over to the other board, and a quick return to 3D
-const SCENE_RELEASE_DELAY = 1000;
+// past the hand-over to the other board, and a return to 3D within a minute,
+// which then shows at once instead of making it all again
+const SCENE_RELEASE_DELAY = 60000;
+// For tests only: window.__sceneTest.releaseDelay, in ms, in its place
+const sceneReleaseDelay = () => {
+  const test = window.__sceneTest;
+  return test && typeof test === "object" && "releaseDelay" in test
+    ? test.releaseDelay
+    : SCENE_RELEASE_DELAY;
+};
 
 export default {
   name: "Board",
@@ -341,6 +355,13 @@ export default {
       // Whether the scene's component is kept: from the time 3D is chosen
       // until a while after it is left, when the scene is let go
       sceneKept: false,
+      // Whether the scene's component may be made: not until the spinner
+      // shown while it is made has been painted, since making it holds the
+      // page up
+      sceneMountable: false,
+      // Whether the scene is being made anew for this stay in 3D: the
+      // spinner shows meanwhile
+      sceneBuilding: false,
       // On for the update that switches between the 2.5D board and the
       // scene, whose transforms must not be blended
       sceneSwitching: false,
@@ -719,6 +740,17 @@ export default {
         this.sceneWanted &&
         this.sceneState === "ready" &&
         Boolean(this.sceneLayout)
+      );
+    },
+    // The spinner over the board, from the moment 3D is chosen until the
+    // scene's first frame, while a scene is being made: not for a return to
+    // a scene kept, nor once it can't be made (the board shown meanwhile
+    // stays, as it always has)
+    sceneLoading() {
+      return (
+        this.sceneWanted &&
+        this.sceneBuilding &&
+        (this.sceneState === "loading" || this.sceneState === "loaded")
       );
     },
     // The turntable's view, in 3D with the turntable chosen, or null
@@ -1357,17 +1389,23 @@ export default {
     sceneLost() {
       this.sceneState = "lost";
     },
+    sceneReady() {
+      this.sceneState = "ready";
+      this.sceneBuilding = false;
+    },
     // Destroys the scene's component, and with it the scene and its WebGL
     // context; coming back to 3D makes them again
     releaseScene() {
       this.sceneReleaseTimer = null;
       this.sceneKept = false;
+      this.sceneMountable = false;
       if (this.sceneState === "lost") {
         this.sceneState = "loaded";
       }
     },
     sceneUnavailable() {
       this.sceneState = "failed";
+      this.sceneBuilding = false;
       if (!noWebGLNoticed) {
         noWebGLNoticed = true;
         this.notifyWarning("noWebGL");
@@ -1895,6 +1933,9 @@ export default {
     // gestures as they go
     this.sceneSwitchFrame = null;
     this.sceneReleaseTimer = null;
+    // The frame that waits for the spinner to be painted (set already if 3D
+    // was chosen as the board was made)
+    this.sceneMountFrame = this.sceneMountFrame || null;
     this.wheelZoomTimer = null;
     this.pinchListening = false;
     this.pinchFrame = null;
@@ -1939,6 +1980,7 @@ export default {
     cancelAnimationFrame(this.spaceFrame);
     cancelAnimationFrame(this.resizeFrame);
     cancelAnimationFrame(this.sceneSwitchFrame);
+    cancelAnimationFrame(this.sceneMountFrame);
     clearTimeout(this.sceneReleaseTimer);
     cancelAnimationFrame(this.pinchFrame);
     clearTimeout(this.wheelZoomTimer);
@@ -1998,16 +2040,33 @@ export default {
           if (this.sceneState === "ready") {
             this.sceneState = "loaded";
           }
+          cancelAnimationFrame(this.sceneMountFrame);
+          this.sceneMountFrame = null;
           if (this.sceneKept) {
             this.sceneReleaseTimer = setTimeout(
               this.releaseScene,
-              SCENE_RELEASE_DELAY
+              sceneReleaseDelay()
             );
           }
           return;
         }
         // Not where it can't be made: it has said so once
+        const kept = this.sceneKept && this.sceneMountable;
         this.sceneKept = this.sceneState !== "failed";
+        if (this.sceneKept && !kept) {
+          // A scene to make: the spinner first, painted (a frame for it to
+          // be drawn, and the next to know it has been) before the scene's
+          // component is made and holds the page up
+          this.sceneBuilding = true;
+          this.sceneMountable = false;
+          cancelAnimationFrame(this.sceneMountFrame);
+          this.sceneMountFrame = requestAnimationFrame(() => {
+            this.sceneMountFrame = requestAnimationFrame(() => {
+              this.sceneMountFrame = null;
+              this.sceneMountable = true;
+            });
+          });
+        }
         this.loadScene();
         this.$nextTick(this.measureScene);
       },

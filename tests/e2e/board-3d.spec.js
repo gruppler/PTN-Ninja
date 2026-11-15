@@ -2789,6 +2789,8 @@ test("without WebGL the 2.5D board shows, and says so once", async ({
   await expect(
     fresh.locator(".q-notification", { hasText: NOTICE })
   ).toHaveCount(1);
+  // No spinner left over the 2.5D board
+  await expect(fresh.locator(".board-scene-loading")).toHaveCount(0);
   await expect(fresh.locator(".board-space.board-3D")).toHaveCount(1);
   await expect(showing(fresh)).toHaveCount(0);
   expect(
@@ -2910,6 +2912,7 @@ test("a scene that throws as it is made gives 2.5D, and says so once", async ({
   expect(await fresh.evaluate(() => window.__vm.Board.sceneState)).toBe(
     "failed"
   );
+  await expect(fresh.locator(".board-scene-loading")).toHaveCount(0);
   await expect(fresh.locator(".board-space.board-3D")).toHaveCount(1);
   await expect(showing(fresh)).toHaveCount(0);
   await expect(fresh.locator(".board-container .stone").first()).toBeVisible();
@@ -3023,6 +3026,8 @@ const trackScene = () => {
   };
 };
 
+// The scene let go as soon as 3D is left (window.__sceneTest.releaseDelay),
+// not a minute later, as the app does
 test("leaving 3D lets the scene go, however often", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   const fresh = await page.context().newPage();
@@ -3030,10 +3035,10 @@ test("leaving 3D lets the scene go, however often", async ({ page }) => {
   fresh.on("pageerror", (error) => errors.push(error.message));
   await fresh.addInitScript(trackScene);
   await openApp(fresh, { timeout: 120000 });
-  await fresh.evaluate(
-    (options) => (window.__sceneTest = options),
-    CHEAP_SCENE
-  );
+  await fresh.evaluate((options) => (window.__sceneTest = options), {
+    ...CHEAP_SCENE,
+    releaseDelay: 0,
+  });
   await fresh.evaluate(() => window.app.$scene3d());
   const live = () =>
     fresh.evaluate(
@@ -3065,6 +3070,146 @@ test("leaving 3D lets the scene go, however often", async ({ page }) => {
   expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
     []
   );
+  await fresh.close();
+});
+
+// Left, the scene and its context are kept, paused, for a while (a minute),
+// so that a return to 3D shows at once; then they are let go
+test("the scene is kept a while after 3D is left, then let go", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  const fresh = await page.context().newPage();
+  const errors = [];
+  fresh.on("pageerror", (error) => errors.push(error.message));
+  await fresh.addInitScript(trackScene);
+  await openApp(fresh, { timeout: 120000 });
+  await fresh.evaluate(
+    (options) => (window.__sceneTest = options),
+    CHEAP_SCENE
+  );
+  await fresh.evaluate(() => window.app.$scene3d());
+  const live = () =>
+    fresh.evaluate(
+      () =>
+        window.__contexts.filter((context) => !context.isContextLost()).length
+    );
+  const frames = () =>
+    fresh.evaluate(() => window.__vm.BoardScene.scene.stats().frames);
+  await choose(fresh, "3d");
+  await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
+  await find(fresh, "BoardScene");
+  await choose(fresh, "2d");
+  // Past the second it used to be kept: still there, drawing nothing
+  await fresh.waitForTimeout(1000);
+  const drawn = await frames();
+  await fresh.waitForTimeout(1500);
+  await expect(fresh.locator(".board-scene-canvas")).toHaveCount(1);
+  expect(await live()).toBe(1);
+  expect(await frames()).toBe(drawn);
+  // Back in 3D, the same scene and context
+  await choose(fresh, "3d");
+  await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
+  expect(await fresh.evaluate(() => window.__contexts.length)).toBe(1);
+  // Left again, with the minute cut short, it is let go
+  await fresh.evaluate(() => (window.__sceneTest.releaseDelay = 300));
+  await choose(fresh, "2d");
+  await expect(fresh.locator(".board-scene-canvas")).toHaveCount(0, {
+    timeout: 10000,
+  });
+  expect(await live()).toBe(0);
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await fresh.close();
+});
+
+// Run in a page before it loads: records, on the page's clock, when the
+// spinner over the board is put in (window.__spinnerAt, each time), when the
+// scene's WebGL context is made (window.__contextAt), and every frame
+// (window.__frames)
+const trackSpinner = () => {
+  window.__spinnerAt = [];
+  window.__contextAt = null;
+  window.__frames = [];
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    if (/webgl/.test(type) && window.__contextAt === null) {
+      window.__contextAt = performance.now();
+    }
+    return getContext.call(this, type, ...rest);
+  };
+  const frame = () => {
+    window.__frames.push(performance.now());
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  document.addEventListener("DOMContentLoaded", () =>
+    new MutationObserver((records) =>
+      records.forEach((record) =>
+        record.addedNodes.forEach((node) => {
+          if (
+            node.nodeType === 1 &&
+            (node.matches(".board-scene-loading") ||
+              node.querySelector(".board-scene-loading"))
+          ) {
+            window.__spinnerAt.push(performance.now());
+          }
+        })
+      )
+    ).observe(document.body, { childList: true, subtree: true })
+  );
+};
+
+// From choosing 3D until the first frame, a spinner over the board, painted
+// before the scene is made (which holds the page up); none for a return to
+// the scene kept
+test("a spinner shows while the scene is made, not for a return to it", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  const fresh = await page.context().newPage();
+  const errors = [];
+  fresh.on("pageerror", (error) => errors.push(error.message));
+  await fresh.addInitScript(trackSpinner);
+  await openApp(fresh, { timeout: 120000 });
+  await fresh.evaluate(
+    (options) => (window.__sceneTest = options),
+    CHEAP_SCENE
+  );
+  await find(fresh, "Board");
+  const spinner = fresh.locator(".board-scene-loading");
+  await expect(spinner).toHaveCount(0);
+  await choose(fresh, "3d");
+  await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
+  const first = await fresh.evaluate(() => ({
+    spinnerAt: window.__spinnerAt,
+    contextAt: window.__contextAt,
+    frames: window.__frames,
+    loading: window.__vm.Board.sceneLoading,
+  }));
+  expect(first.spinnerAt).toHaveLength(1);
+  expect(first.contextAt).not.toBeNull();
+  // Two frames, the first of them painting it, between the spinner and the
+  // scene
+  expect(
+    first.frames.filter((t) => t > first.spinnerAt[0] && t < first.contextAt)
+      .length
+  ).toBeGreaterThanOrEqual(2);
+  // Gone with the first frame
+  expect(first.loading).toBe(false);
+  await expect(spinner).toHaveCount(0);
+  // Out and back, to the scene kept: none
+  await choose(fresh, "2d");
+  await fresh.waitForTimeout(300);
+  await choose(fresh, "3d");
+  await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
+  await fresh.waitForTimeout(300);
+  expect(await fresh.evaluate(() => window.__spinnerAt)).toHaveLength(1);
+  expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
+    []
+  );
+  await choose(fresh, "2d");
   await fresh.close();
 });
 
