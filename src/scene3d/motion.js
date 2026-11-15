@@ -501,16 +501,16 @@ export const FLATTEN_TIME = 0.055;
 export const ARC_FLOOR = 0.35;
 export const ARC_PER_SQUARE = 0.15;
 export const ARC_CLEARANCE = 0.2;
-// The highest an arc rises over its line, whatever is in its way
-const ARC_MAX = 6;
-// Every solid thing is a box as wide as its widest footprint: half a square
+// A capstone is a box half a square wide; a flat or wall is its footprint
+// turned by its yaw and as far as it stands (halves)
 const HALF = FLAT_SIZE / 2;
 // How far two boxes may reach into each other at an instant checked, in
 // squares: less than a test allows (0.005)
 const TOUCH = 0.004;
 // How often an arc's way is checked against what it passes, in seconds of
-// the batch: twice as often as a test samples it
-const ARC_STEP = 0.0025;
+// the batch: a frame at 200 frames a second, three times as often as a
+// display at 60 shows it
+const ARC_STEP = 0.005;
 
 // How many squares apart two squares (coords, or null for the reserve) are,
 // counting a diagonal step as one; 1 to or from the reserve
@@ -553,6 +553,31 @@ export const standingTop = (stand) => {
 const heightOf = (piece) =>
   (piece.kind === "cap" ? PIECE_HEIGHT.cap : standingTop(standOf(piece))) *
   scaleOf(piece);
+// Half the width and depth (along x and z) of the box round a piece of this
+// kind, turned by `yaw`, standing `stand` of the way up, at `scale`: a
+// capstone's disc, or a flat's footprint stood on its edge as scene.js turns
+// it, then turned about the vertical
+const halves = (kind, yaw, stand, scale) => {
+  if (kind === "cap") {
+    return [HALF * scale, HALF * scale];
+  }
+  const a = (stand * Math.PI) / 2;
+  const across = (FLAT_SIZE * Math.cos(a) + FLAT_THICKNESS * Math.sin(a)) / 2;
+  const c = Math.abs(Math.cos(yaw));
+  const s = Math.abs(Math.sin(yaw));
+  return [(across * c + HALF * s) * scale, (across * s + HALF * c) * scale];
+};
+const halvesOf = (piece) =>
+  halves(piece.kind, piece.yaw || 0, standOf(piece), scaleOf(piece));
+
+// The flight's profile, by `t` in [0, 1] of its time: how far across it has
+// gone (smoothstep: it sets off and lands gently), and how far up its line
+// and its bump it is, by time itself, so that it has risen clear of what it
+// leaves before it has gone far, and comes down onto where it lands as
+// steeply. The bump is 1 − |2t − 1|⁴: full height for most of the way.
+const arcAcross = (t) => smooth(t);
+const arcUp = (t) => t;
+const arcBump = (t) => 1 - Math.abs(2 * t - 1) ** 4;
 
 // A piece `e` of the way from `from` to `to`, at `place` ({ x, y, z }): `to`
 // in all else, turned, standing and sized part-way, and of `from`'s kind for
@@ -575,24 +600,24 @@ const between = (from, to, e, place, air = false) => {
 };
 
 // A piece's flight from `from` to `to`, by `t` in [0, 1] of its duration
-// (arcDuration's): x and z go steadily, and y follows the straight line
-// between their heights plus a parabola 4t(1 − t)·h. It turns from `from`'s
-// yaw and kind to `to`'s on the way, and is marked `air` till it lands. At
-// t ≥ 1 it is `to`.
+// (arcDuration's): x and z go arcAcross(t) of the way, and y follows the
+// straight line between their heights by t, plus h·arcBump(t). It turns
+// from `from`'s yaw and kind to `to`'s on the way, and is marked `air` till
+// it lands. At t ≥ 1 it is `to`.
 export function arcAt(from, to, h, t) {
   if (t >= 1) {
     return to;
   }
-  const s = Math.max(t, 0);
-  const mix = (a, b) => a + (b - a) * s;
+  const u = Math.max(t, 0);
+  const s = arcAcross(u);
   return between(
     from,
     to,
     s,
     {
-      x: mix(from.x, to.x),
-      y: mix(from.y, to.y) + 4 * s * (1 - s) * h,
-      z: mix(from.z, to.z),
+      x: from.x + (to.x - from.x) * s,
+      y: from.y + (to.y - from.y) * arcUp(u) + h * arcBump(arcUp(u)),
+      z: from.z + (to.z - from.z) * s,
     },
     true
   );
@@ -726,65 +751,121 @@ const samePose = (a, b) =>
 
 // The box a placement fills: [x0, x1, y0, y1, z0, z1]
 const boxOf = (p) => {
-  const half = HALF * scaleOf(p);
-  return [
-    p.x - half,
-    p.x + half,
-    p.y,
-    p.y + heightOf(p),
-    p.z - half,
-    p.z + half,
-  ];
+  const [hx, hz] = halvesOf(p);
+  return [p.x - hx, p.x + hx, p.y, p.y + heightOf(p), p.z - hz, p.z + hz];
 };
+
+// A moving thing's boxes, sampled every ARC_STEP of the batch, made once
+// and kept, with the box they all lie in: { boxes, sweep }
+// The box of a plain arc (no perch, nothing stood) `elapsed` seconds in,
+// worked out without making its placement; null for any other motion
+const arcBoxAt = (motion, elapsed) => {
+  const { from, to, h, duration } = motion;
+  if (motion.kind !== "arc" || motion.perch || motion.stood) {
+    return null;
+  }
+  const u = Math.min(
+    Math.max((elapsed - (motion.delay || 0)) / duration, 0),
+    1
+  );
+  if (u <= 0 || u >= 1) {
+    return boxOf(u <= 0 ? from : to);
+  }
+  const s = arcAcross(u);
+  const tips =
+    from.kind !== "cap" && to.kind !== "cap" && standOf(from) !== standOf(to);
+  const kind = s < 0.5 ? from.kind : to.kind;
+  const stand = tips
+    ? standOf(from) + (standOf(to) - standOf(from)) * s
+    : standOf(to);
+  const scale = scaleOf(from) + (scaleOf(to) - scaleOf(from)) * s;
+  const [hx, hz] = halves(
+    kind,
+    (from.yaw || 0) + ((to.yaw || 0) - (from.yaw || 0)) * s,
+    stand,
+    scale
+  );
+  const x = from.x + (to.x - from.x) * s;
+  const z = from.z + (to.z - from.z) * s;
+  const y = from.y + (to.y - from.y) * arcUp(u) + h * arcBump(arcUp(u));
+  const tall =
+    (kind === "cap"
+      ? PIECE_HEIGHT.cap
+      : standingTop(tips ? stand : standOf(to))) * scale;
+  return [x - hx, x + hx, y, y + tall, z - hz, z + hz];
+};
+
+const sweepOf = (mover, steps) => {
+  const boxes = [];
+  const sweep = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
+  for (let k = 0; k <= steps; k++) {
+    const elapsed = mover.offset + k * ARC_STEP;
+    const box = arcBoxAt(mover, elapsed) || boxOf(placementAt(mover, elapsed));
+    boxes.push(box);
+    for (let i = 0; i < 6; i += 2) {
+      sweep[i] = Math.min(sweep[i], box[i]);
+      sweep[i + 1] = Math.max(sweep[i + 1], box[i + 1]);
+    }
+  }
+  return { boxes, sweep };
+};
+const overlaps = (a, b) =>
+  a[0] < b[1] && a[1] > b[0] && a[4] < b[5] && a[5] > b[4];
 
 // The lowest `h` that takes an arc `motion` (from, to, duration) clear of
 // `columns` (still things, { box, end }: `end` if it touches where the arc
 // starts or lands, so that it is only cleared, not by ARC_CLEARANCE) and of
-// `movers` (placementAt-able motions, each with the `offset` of its clock
-// from this batch's): over each, wherever their boxes would meet, the arc's
-// base must be at their top
+// `movers` (sweepOf's, sampled on this batch's clock): over each, wherever
+// their boxes would meet, the arc's base must be at their top
 const clearance = (motion, columns, movers) => {
   const { from, duration } = motion;
   const to = motion.perch
     ? { ...motion.to, y: motion.to.y + motion.perch }
     : motion.stood || motion.to;
-  const half = HALF * Math.max(scaleOf(from), scaleOf(to));
-  const meets = (box, x, z) =>
-    x - half < box[1] - TOUCH &&
-    x + half > box[0] + TOUCH &&
-    z - half < box[5] - TOUCH &&
-    z + half > box[4] + TOUCH;
-  // Only the columns near its way
-  const near = columns.filter(
-    ({ box }) =>
-      box[1] > Math.min(from.x, to.x) - half &&
-      box[0] < Math.max(from.x, to.x) + half &&
-      box[5] > Math.min(from.z, to.z) - half &&
-      box[4] < Math.max(from.z, to.z) + half
-  );
+  const tips =
+    from.kind !== "cap" && to.kind !== "cap" && standOf(from) !== standOf(to);
+  // The box round its whole way, and what lies near it
+  const reach = HALF * Math.SQRT2 * Math.max(scaleOf(from), scaleOf(to));
+  const way = [
+    Math.min(from.x, to.x) - reach,
+    Math.max(from.x, to.x) + reach,
+    0,
+    0,
+    Math.min(from.z, to.z) - reach,
+    Math.max(from.z, to.z) + reach,
+  ];
+  const near = columns.filter(({ box }) => overlaps(box, way));
+  const close = movers.filter(({ sweep }) => overlaps(sweep, way));
   let h = 0;
   for (let k = 1; k * ARC_STEP < duration; k++) {
     const u = (k * ARC_STEP) / duration;
-    const x = from.x + (to.x - from.x) * u;
-    const z = from.z + (to.z - from.z) * u;
-    const line = from.y + (to.y - from.y) * u;
-    const rise = 4 * u * (1 - u);
-    const need = (top) => {
-      if (top - line > 1e-9) {
-        h = Math.max(h, (top - line) / rise);
+    const s = arcAcross(u);
+    const x = from.x + (to.x - from.x) * s;
+    const z = from.z + (to.z - from.z) * s;
+    const line = from.y + (to.y - from.y) * arcUp(u);
+    const rise = arcBump(arcUp(u));
+    // Its footprint as it is turned and stood there (between's)
+    const [hx, hz] = halves(
+      s < 0.5 ? from.kind : to.kind,
+      (from.yaw || 0) + ((to.yaw || 0) - (from.yaw || 0)) * s,
+      tips ? standOf(from) + (standOf(to) - standOf(from)) * s : standOf(to),
+      scaleOf(from) + (scaleOf(to) - scaleOf(from)) * s
+    );
+    for (let i = 0; i < near.length + close.length; i++) {
+      const still = i < near.length;
+      const box = still ? near[i].box : close[i - near.length].boxes[k];
+      if (
+        x - hx < box[1] - TOUCH &&
+        x + hx > box[0] + TOUCH &&
+        z - hz < box[5] - TOUCH &&
+        z + hz > box[4] + TOUCH
+      ) {
+        const top = box[3] + (still && !near[i].end ? ARC_CLEARANCE : 0) - line;
+        if (top > 1e-9) {
+          h = Math.max(h, top / rise);
+        }
       }
-    };
-    near.forEach(({ box, end }) => {
-      if (meets(box, x, z)) {
-        need(box[3] + (end ? 0 : ARC_CLEARANCE));
-      }
-    });
-    movers.forEach((mover) => {
-      const box = boxOf(placementAt(mover, mover.offset + k * ARC_STEP));
-      if (meets(box, x, z)) {
-        need(box[3]);
-      }
-    });
+    }
   }
   return h;
 };
@@ -802,6 +883,10 @@ const clearance = (motion, columns, movers) => {
 //          takes to pass over everything in its way, still or moving, never
 //          through it. Pieces carried from one square to another share one
 //          `h`; the lower ones go first, and those above them clear them.
+//          No arc rises so far that its top passes `ceiling` (the highest a
+//          piece keeps its shadows; by default no limit): one that would
+//          need to, to clear what is in its way, is held under it and
+//          marked `capped`.
 //   lift — in the same square or reserve slot, its place changed:
 //          PIECE_TRANSITION; in the reserve only its height eases, and a
 //          piece whose slot is elsewhere (another game or size) has none. A
@@ -816,7 +901,11 @@ const clearance = (motion, columns, movers) => {
 //          (`perch`, how far above its own place) and rides it down. A wall
 //          that is in the air as it is flattened lands standing (`stood`) by
 //          then, and falls at `fallAt`.
-export function motionsFor(shown, targets, { animate, keep } = {}) {
+export function motionsFor(
+  shown,
+  targets,
+  { animate, keep, ceiling = Infinity } = {}
+) {
   if (!animate) {
     return [];
   }
@@ -926,12 +1015,18 @@ export function motionsFor(shown, targets, { animate, keep } = {}) {
   });
   const stillBoxes = [...places.values()];
 
-  // What moves whatever the arcs do, as obstacles on this batch's clock
+  // What moves whatever the arcs do, as obstacles on this batch's clock,
+  // sampled as long as the longest arc lasts
+  const steps = Math.ceil(
+    Math.max(0, ...list.map(({ duration }) => duration)) / ARC_STEP
+  );
   const movers = [];
-  kept.forEach((motion) => movers.push({ ...motion, offset: motion.elapsed }));
+  const move = (motion, offset) =>
+    movers.push(sweepOf({ ...motion, offset }, steps));
+  kept.forEach((motion) => move(motion, motion.elapsed));
   list.forEach((motion) => {
     if (motion.kind !== "arc") {
-      movers.push({ ...motion, offset: 0 });
+      move(motion, 0);
     }
   });
 
@@ -954,7 +1049,17 @@ export function motionsFor(shown, targets, { animate, keep } = {}) {
     group.low = Math.min(...group.motions.map(({ from }) => from.y));
     group.land = Math.min(...group.motions.map(({ to }) => to.y));
   });
-  order.sort((a, b) => (a.to === b.to ? a.land - b.land : a.low - b.low));
+  // Lowest start first; then, in the places one square's groups hold, the
+  // lowest landing first
+  order.sort((a, b) => a.low - b.low);
+  const bySquare = new Map();
+  order.forEach((group, i) => {
+    bySquare.set(group.to, [...(bySquare.get(group.to) || []), i]);
+  });
+  bySquare.forEach((slots) => {
+    const held = slots.map((i) => order[i]).sort((a, b) => a.land - b.land);
+    slots.forEach((i, n) => (order[i] = held[n]));
+  });
   const pad = HALF + 0.01;
   const touches = (box, p) =>
     p.x - pad < box[1] &&
@@ -962,23 +1067,36 @@ export function motionsFor(shown, targets, { animate, keep } = {}) {
     p.z - pad < box[5] &&
     p.z + pad > box[4];
   order.forEach((group) => {
-    let h = 0;
+    let floor = 0;
+    let need = 0;
+    let most = Infinity;
     group.motions.forEach((motion) => {
       const { from, to } = motion;
+      const end = motion.perch ? to.y + motion.perch : to.y;
       const columns = stillBoxes.map((box) => ({
         box,
         end: touches(box, from) || touches(box, to),
       }));
-      h = Math.max(
-        h,
-        ARC_FLOOR + ARC_PER_SQUARE * arcSquares(from, to),
-        clearance(motion, columns, movers)
+      floor = Math.max(
+        floor,
+        ARC_FLOOR + ARC_PER_SQUARE * arcSquares(from, to)
       );
+      need = Math.max(need, clearance(motion, columns, movers));
+      // Its top under the ceiling all the way
+      const tall = Math.max(heightOf(from), heightOf(to));
+      for (let k = 1; k * ARC_STEP < motion.duration; k++) {
+        const u = (k * ARC_STEP) / motion.duration;
+        const line = from.y + (end - from.y) * arcUp(u);
+        most = Math.min(most, (ceiling - tall - line) / arcBump(arcUp(u)));
+      }
     });
-    h = Math.min(h, ARC_MAX);
+    const h = Math.max(0, Math.min(Math.max(floor, need), most));
     group.motions.forEach((motion) => {
       motion.h = h;
-      movers.push({ ...motion, offset: 0 });
+      if (need > most) {
+        motion.capped = true;
+      }
+      move(motion, 0);
     });
   });
 

@@ -770,19 +770,6 @@ test("buried pieces drawn mini lie small beside their stack, as in 2D", async ({
             depth,
             radius,
           ]),
-        columns: layout
-          .pickTargets({
-            placements: list,
-            squares,
-            layout: { size: 5, panel: null },
-          })
-          .columns.map(({ coord, x, z, top, half }) => ({
-            coord,
-            dx: Math.round((x - at(coord).x) * 1000) / 1000,
-            dz: Math.round((z - at(coord).z) * 1000) / 1000,
-            top: Math.round(top * 10000) / 10000,
-            half: Math.round(half * 10000) / 10000,
-          })),
       };
     });
     return {
@@ -841,21 +828,6 @@ test("buried pieces drawn mini lie small beside their stack, as in 2D", async ({
       [0.325, 0.15, 0.15, 0.015],
     ].sort()
   );
-  // A pile of minis can be picked, for its square, where it lies
-  const columns = (coord) => all.mini.columns.filter((c) => c.coord === coord);
-  expect(columns("a5")).toEqual([
-    {
-      coord: "a5",
-      dx: 0.325,
-      dz: 0.21,
-      top: r(2 * FLAT_THICKNESS * MINI),
-      half: 0.075,
-    },
-    { coord: "a5", dx: 0, dz: 0, top: r(5 * FLAT_THICKNESS), half: 0.25 },
-  ]);
-  expect(columns("c5")).toEqual([
-    { coord: "c5", dx: 0, dz: 0, top: r(5 * FLAT_THICKNESS), half: 0.25 },
-  ]);
 });
 
 test("selected pieces are lifted", async ({ page }) => {

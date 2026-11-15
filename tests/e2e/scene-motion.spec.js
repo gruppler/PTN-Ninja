@@ -947,9 +947,8 @@ test("the shadows give way only when frames are slow", async ({ page }) => {
 
 const POSITION = '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2';
 
-// The placements as the store has them, and the columns pickTargets gives
-// for them, before and after `type` is dispatched with `payload`, without
-// board animation
+// The placements as the store has them, before and after `type` is
+// dispatched with `payload`, without board animation
 const across = (page, type, payload) =>
   page.evaluate(
     async ([type, payload]) => {
@@ -973,28 +972,23 @@ const across = (page, type, payload) =>
       }
       const after = take();
       await dispatch("ui/SET_UI", ["animateBoard", true]);
-      const { columns } = layout.pickTargets({
-        placements: after,
-        squares: layout.squares({ size: 5, transform: [0, 0] }),
-        layout: { size: 5 },
-      });
-      return { before, after, columns };
+      return { before, after };
     },
     [type, payload]
   );
 
 // motionsFor's, by the square each piece ends on (or "reserve"), sorted
-const motionsOf = (page, { before, after, columns }, animate = true) =>
+const motionsOf = (page, { before, after }, animate = true) =>
   page.evaluate(
-    async ([before, after, columns, animate]) => {
+    async ([before, after, animate]) => {
       const { motion } = await window.app.$scene3d();
       const where = new Map(after.map((p) => [p.id, p.square || "reserve"]));
       return motion
-        .motionsFor(before, after, { animate, columns })
+        .motionsFor(before, after, { animate })
         .map((m) => ({ ...m, square: where.get(m.id) }))
         .sort((a, b) => (a.square < b.square ? -1 : 1));
     },
-    [before, after, columns, animate]
+    [before, after, animate]
   );
 
 test("carried pieces land 90 ms apart", async ({ page }) => {
@@ -1132,27 +1126,17 @@ test("a flattened wall falls as the capstone lands", async ({ page }) => {
 
 test("a move mid-flight goes on from where the piece is", async ({ page }) => {
   await loadPTN(page, POSITION);
-  const { before, after, columns } = await across(
-    page,
-    "game/INSERT_PLY",
-    "a3"
-  );
+  const { before, after } = await across(page, "game/INSERT_PLY", "a3");
   const result = await page.evaluate(
-    async ([before, after, columns]) => {
+    async ([before, after]) => {
       const { motion } = await window.app.$scene3d();
-      const [first] = motion.motionsFor(before, after, {
-        animate: true,
-        columns,
-      });
+      const [first] = motion.motionsFor(before, after, { animate: true });
       const from = before.find((p) => p.id === first.id);
       const to = after.find((p) => p.id === first.id);
       const mid = motion.arcAt(from, to, first.h, 0.5);
       // Called back to the reserve half-way there
       const shown = before.map((p) => (p.id === first.id ? mid : p));
-      const [back] = motion.motionsFor(shown, before, {
-        animate: true,
-        columns,
-      });
+      const [back] = motion.motionsFor(shown, before, { animate: true });
       const start = motion.arcAt(mid, from, back.h, 0);
       // Sent on to where it was going after all, from the air: still an arc
       // from where it is, not a slide within "its" square
@@ -1166,7 +1150,7 @@ test("a move mid-flight goes on from where the piece is", async ({ page }) => {
         risen: mid.y > Math.max(from.y, to.y),
       };
     },
-    [before, after, columns]
+    [before, after]
   );
   expect(result.risen).toBe(true);
   expect(result.back).toMatchObject({ id: result.id, kind: "arc", delay: 0 });
@@ -1267,18 +1251,21 @@ const stagesOf = async (page, steps, buried = "full") => {
   return stages;
 };
 
-// Where two solid things overlap as the motions from each stage to the next
-// play, the next starting `times[i]` s after the first (one stage after
-// another at once by default): every moving piece's box (its kind's real
-// size, yaw ignored, as wide as its widest footprint), sampled every 5 ms
-// of the whole run, delays included, against every other piece's at that
-// instant, moving or still, the mini piles and the reserve's piles too.
-// Boxes that only touch do not count: an overlap must be deeper than 0.005
-// along every axis. Gives the first instant of each overlapping pair.
+// Where two solid things overlap as the motions from each stage to the
+// next play, the next starting `times[i]` s after the first (one stage
+// after another at once by default): every moving piece's box (its kind's
+// real size, its footprint turned by its yaw and as far as it stands),
+// sampled every 5 ms of the whole run, delays included, against every other
+// piece's at that instant, moving or still, the mini piles and the
+// reserve's piles too. Boxes that only touch do not count: an overlap must
+// be deeper than 0.005 along every axis. Gives the first instant of each
+// overlapping pair, and each arc the planner held under the scene's ceiling
+// (`capped`), which may not have cleared what it passes.
 const collisions = (page, stages, times = []) =>
   page.evaluate(
     async ([stages, times]) => {
-      const { motion, dimensions, layout } = await window.app.$scene3d();
+      const { motion, dimensions, layout, lights } =
+        await window.app.$scene3d();
       const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } = dimensions;
       const STEP = 0.005;
       const DEPTH = 0.005;
@@ -1292,16 +1279,24 @@ const collisions = (page, stages, times = []) =>
           (FLAT_THICKNESS * Math.cos(a) + FLAT_SIZE * Math.sin(a)) * scaleOf(p)
         );
       };
+      // A capstone's disc, or a flat's footprint stood on its edge as far
+      // as it stands, then turned by its yaw
       const boxOf = (p) => {
-        const half = (FLAT_SIZE / 2) * scaleOf(p);
-        return [
-          p.x - half,
-          p.x + half,
-          p.y,
-          p.y + heightOf(p),
-          p.z - half,
-          p.z + half,
-        ];
+        const k = scaleOf(p);
+        let hx = (FLAT_SIZE / 2) * k;
+        let hz = hx;
+        if (p.kind !== "cap") {
+          const stand =
+            p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
+          const a = (stand * Math.PI) / 2;
+          const across =
+            (FLAT_SIZE * Math.cos(a) + FLAT_THICKNESS * Math.sin(a)) / 2;
+          const c = Math.abs(Math.cos(p.yaw || 0));
+          const s = Math.abs(Math.sin(p.yaw || 0));
+          hx = (across * c + (FLAT_SIZE / 2) * s) * k;
+          hz = (across * s + (FLAT_SIZE / 2) * c) * k;
+        }
+        return [p.x - hx, p.x + hx, p.y, p.y + heightOf(p), p.z - hz, p.z + hz];
       };
       const depthOf = (a, b) =>
         Math.min(
@@ -1323,12 +1318,20 @@ const collisions = (page, stages, times = []) =>
       };
       const endOf = (m) =>
         motion.motionEnd ? motion.motionEnd(m) : m.delay + m.duration;
-      const columnsOf = ({ size, pieces }) =>
-        layout.pickTargets({
-          placements: pieces,
-          squares: layout.squares({ size, transform: [0, 0] }),
-          layout: { size },
-        }).columns;
+      // The scene's ceiling for a board of this size (scene.js): the key
+      // lamp's shadow near plane, less 0.05, for a board laid out as
+      // board-3d.spec's buildScene lays one out
+      const METRICS = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const ceilingOf = (size) =>
+        lights.shadowCeilings(layout.boardLayout(METRICS, { size })).key - 0.05;
       const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
       // Each piece's motion, { m, start }, by id
@@ -1364,8 +1367,17 @@ const collisions = (page, stages, times = []) =>
             .filter((id) => drawn.has(id))
             .map((id) => drawn.get(id)),
           stages[s].pieces,
-          { animate: true, columns: columnsOf(stages[s]), keep }
+          { animate: true, ceiling: ceilingOf(stages[s].size), keep }
         );
+        // An arc held under the ceiling may not clear what it passes
+        fresh.forEach((m) => {
+          if (m.capped) {
+            found.set(
+              `${m.id} capped`,
+              `${m.id} capped at h ${m.h.toFixed(3)}`
+            );
+          }
+        });
         const kept = new Map();
         running.forEach((run, id) => keep.has(id) && kept.set(id, run));
         running = kept;
@@ -1442,6 +1454,21 @@ const CASES = [
       buried,
     ],
   ]),
+  // 2: a Mini stack carried whole toward its own pile, from the board
+  ...[1, 4, 8].map((n) => {
+    const stack = [...Array(6 + n)]
+      .map((_, i) => ((6 + n - 1 - i) % 2 ? "2" : "1"))
+      .join("");
+    return [
+      `a Mini stack with ${n} buried carried whole toward its pile`,
+      [
+        `[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x2,${stack},x3 1 10"]`,
+        ["game/INSERT_PLY", "6c1>"],
+      ],
+      [],
+      "mini",
+    ];
+  }),
   // 3
   [
     "a reserve arc past tall columns at either end and over one mid-path",

@@ -257,7 +257,7 @@ test("a tall stack does not block the square behind it", async ({ page }) => {
     const { pick } = await window.app.$scene3d();
     const { BoardScene } = window.__vm;
     const rect = BoardScene.$el.getBoundingClientRect();
-    const bare = { ...BoardScene.targets, columns: [], reserve: [] };
+    const bare = { ...BoardScene.targets, reserve: [] };
     const hit = pick.pickScene(
       BoardScene.camera,
       [x - rect.left, y - rect.top],
@@ -908,7 +908,7 @@ test("a stack does not block hover over the square behind it", async ({
     const { pick } = await window.app.$scene3d();
     const { BoardScene } = window.__vm;
     const rect = BoardScene.$el.getBoundingClientRect();
-    const bare = { ...BoardScene.targets, columns: [], reserve: [] };
+    const bare = { ...BoardScene.targets, reserve: [] };
     const hit = pick.pickScene(
       BoardScene.camera,
       [x - rect.left, y - rect.top],
@@ -1749,9 +1749,17 @@ test("a move called back mid-flight goes back from where it is", async ({
     await page.evaluate(() =>
       window.app.$store.dispatch("game/INSERT_PLY", "e1")
     );
+    // How far across it is from where it rested
+    const away = (p) => Math.hypot(p.x - rest.x, p.z - rest.z);
     // Well on its way, and high
     await expect
-      .poll(async () => (await drawn()).y > rest.y + 0.3, { timeout: 30000 })
+      .poll(
+        async () => {
+          const p = await drawn();
+          return p.y > rest.y + 0.3 && away(p) > 0.3;
+        },
+        { timeout: 30000 }
+      )
       .toBe(true);
     await timeScale(page, 0);
     // As drawn on the stopped clock
@@ -1797,7 +1805,9 @@ test("a move called back mid-flight goes back from where it is", async ({
     // ...and from there it goes back toward the reserve, in the air
     await timeScale(page, 0.02);
     await expect
-      .poll(async () => (await drawn()).x > mid.x + 0.05, { timeout: 30000 })
+      .poll(async () => away(await drawn()) < away(mid) - 0.05, {
+        timeout: 30000,
+      })
       .toBe(true);
   } finally {
     await timeScale(page, 1);

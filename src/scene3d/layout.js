@@ -511,53 +511,27 @@ export function pieceTransforms({
 
 // What can be picked (pick.js), from the placements as they are going
 // (pieceTransforms' output), the squares (squares()'s) and the layout:
-// { size, squares: [{ coord, x, z }], columns: [{ coord, x, z, top, half }],
-// one per occupied square, `top` the highest point of its pieces (a stack in
-// hand's lifted top: what an arc must clear) and `half` half its width, and
-// one more for a square's pile of mini pieces (not picked: pick.js picks the
-// board's surface under played pieces; kept for the arcs of moving pieces to
-// clear); reserve:
-// [{ id, x, z, top }], one per stack of unplayed pieces, `id` its top
-// piece's; panel: the layout's panel, or null }
+// { size, squares: [{ coord, x, z }], reserve: [{ id, x, z, top }], one per
+// stack of unplayed pieces, `id` its top piece's; panel: the layout's
+// panel, or null }. Played pieces are not picked: pick.js picks the board's
+// surface under them.
 export function pickTargets({ placements, squares: list, layout }) {
-  const where = {};
-  list.forEach((square) => (where[square.coord] = square));
-  const columns = {};
   const stacks = {};
   (placements || []).forEach((p) => {
-    const top = p.y + PIECE_HEIGHT[p.kind] * (p.scale || 1);
     if (p.square) {
-      const square = where[p.square];
-      if (!square) {
-        return;
-      }
-      // A pile of mini pieces is a column of its own, where it lies
-      const key = p.mini ? p.square + " mini" : p.square;
-      const column = columns[key];
-      if (!column) {
-        columns[key] = {
-          coord: p.square,
-          x: p.mini ? p.x : square.x,
-          z: p.mini ? p.z : square.z,
-          top,
-          half: ((p.mini ? MINI_SCALE : 1) * FLAT_SIZE) / 2,
-        };
-      } else if (top > column.top) {
-        column.top = top;
-      }
-    } else {
-      // The pieces of one stack share their x and z, worked out alike
-      const key = p.x.toFixed(6) + "," + p.z.toFixed(6);
-      const stack = stacks[key];
-      if (!stack || top > stack.top) {
-        stacks[key] = { id: p.id, x: p.x, z: p.z, top };
-      }
+      return;
+    }
+    const top = p.y + PIECE_HEIGHT[p.kind] * (p.scale || 1);
+    // The pieces of one stack share their x and z, worked out alike
+    const key = p.x.toFixed(6) + "," + p.z.toFixed(6);
+    const stack = stacks[key];
+    if (!stack || top > stack.top) {
+      stacks[key] = { id: p.id, x: p.x, z: p.z, top };
     }
   });
   return {
     size: layout.size,
     squares: list.map(({ coord, x, z }) => ({ coord, x, z })),
-    columns: Object.values(columns),
     reserve: Object.values(stacks),
     panel: layout.panel || null,
   };

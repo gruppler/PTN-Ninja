@@ -95,6 +95,7 @@ import {
   measureRoomUp,
   ROOM_UP,
   setLightLook,
+  shadowCeilings,
   updateLights,
   withoutRoomLight,
 } from "./lights";
@@ -155,6 +156,9 @@ const ENVIRONMENT = 0.3;
 // median of the last SHADOW_FRAMES frames' intervals is over this many ms:
 // then in every second frame, and in every third over twice as many
 export const SHADOW_BUDGET_MS = 20;
+// How far under the key lamp's shadow camera's near plane a piece in flight
+// keeps its top, in squares
+const SHADOW_ROOM = 0.05;
 const SHADOW_FRAMES = 6;
 // In every how many frames the shadows are redrawn while pieces move, for
 // the intervals between the last frames, in ms: by their median (the upper
@@ -463,6 +467,10 @@ export function createScene(
   const fadeLater = new Map();
   // The end times of the last change's arcs onto the board (landings())
   let landingTimes = [];
+  // How high the top of a piece in flight may rise and still cast the key
+  // lamp's shadow (lights.shadowCeilings), less SHADOW_ROOM; no limit until
+  // there is a layout
+  let ceiling = Infinity;
   // The stack counts as last given, and where each piece's top face is
   let countList = [];
   // Rewritten in place in each frame a piece moves
@@ -1352,7 +1360,7 @@ export function createScene(
         motions.set(to.id, old);
       }
     });
-    const fresh = motionsFor(drawn, placed, { animate: true, keep });
+    const fresh = motionsFor(drawn, placed, { animate: true, keep, ceiling });
     const landings = [];
     fresh.forEach((motion) => {
       const to = placed.find((piece) => piece.id === motion.id);
@@ -1553,6 +1561,7 @@ export function createScene(
         lightEnvironment();
       }
       lightTable();
+      ceiling = shadowCeilings(layout, rig).key - SHADOW_ROOM;
 
       // The coordinates wait for setLabels: the list they have was made for
       // the last layout

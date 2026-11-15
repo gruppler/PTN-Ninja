@@ -148,7 +148,6 @@ test("a stack does not block the square behind it", async ({ page }) => {
     const base = s.camera.project(camera, [-1.5, 0, 1.5]);
     const c3 = s.camera.project(camera, [-0.5, 0, 0.5]);
     return {
-      columns: withColumn.columns,
       top: s.pick.pickScene(camera, top, withColumn),
       under: s.pick.pickScene(camera, top, without),
       base: s.pick.pickScene(camera, base, withColumn),
@@ -158,10 +157,6 @@ test("a stack does not block the square behind it", async ({ page }) => {
   );
   results.forEach((result, i) => {
     const name = label(CAMERAS[i]);
-    // Still given, for the arcs of moving pieces to clear
-    expect(result.columns, name).toEqual([
-      { coord: "b2", x: -1.5, z: 1.5, top: 1.875, half: 0.25 },
-    ]);
     // The column's top picks what lies under it on the board's surface, as
     // with no column at all: another square, or (seen from low down) off
     // the board; straight down, b2 itself

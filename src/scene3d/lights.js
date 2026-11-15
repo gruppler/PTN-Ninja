@@ -327,6 +327,40 @@ export function updateLights(group, layout) {
   });
 }
 
+// The height, in squares, under which anything over `layout`'s squares and
+// reserve still lies beyond the near planes of the lamps' shadow cameras
+// (updateLights' depth ranges), and so casts their shadows: the lowest
+// those planes come over that area, for the key lamp and for every lamp of
+// the rig. Each plane lies across its lamp's aim, `near` from the lamp.
+export function shadowCeilings(layout, rig = "soft") {
+  const { bounds, hole } = layout;
+  const H =
+    (2.24 * Math.hypot(bounds.x1 - bounds.x0, bounds.z1 - bounds.z0)) / 2;
+  const near = 0.667 * H;
+  const corners = [
+    [hole.x0, hole.z0],
+    [hole.x1, hole.z0],
+    [hole.x0, hole.z1],
+    [hole.x1, hole.z1],
+  ];
+  const under = (lamp) => {
+    const p = [lamp.dx * H, lamp.height * H, lamp.dz * H];
+    const length = Math.hypot(...p);
+    const a = p.map((v) => -v / length);
+    // Where the plane (q − p)·a = near crosses the vertical through (x, z)
+    return Math.min(
+      ...corners.map(
+        ([x, z]) => p[1] + (near - (x - p[0]) * a[0] - (z - p[2]) * a[2]) / a[1]
+      )
+    );
+  };
+  const lamps = RIGS[rig] || RIGS.soft;
+  return {
+    key: under(lamps[0]),
+    all: Math.min(...lamps.map(under)),
+  };
+}
+
 // Frees the lamps' shadow maps
 export function disposeLights(group) {
   group.traverse((object) => {
