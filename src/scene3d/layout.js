@@ -514,9 +514,9 @@ export function pieceTransforms({
 // { size, squares: [{ coord, x, z }], columns: [{ coord, x, z, top, half }],
 // one per occupied square, `top` the highest point of its pieces (a stack in
 // hand's lifted top: what an arc must clear) and `half` half its width, and
-// one more for a square's pile of mini pieces (not
-// picked: pick.js picks the board's surface under played pieces; kept for
-// the arcs of moving pieces to clear); reserve:
+// one more for a square's pile of mini pieces (not picked: pick.js picks the
+// board's surface under played pieces; kept for the arcs of moving pieces to
+// clear); reserve:
 // [{ id, x, z, top }], one per stack of unplayed pieces, `id` its top
 // piece's; panel: the layout's panel, or null }
 export function pickTargets({ placements, squares: list, layout }) {

@@ -1189,10 +1189,12 @@ export function createScene(
     });
   };
 
-  // Moves `movers` ([{ from, to }]), pieces that stay in their square, to
-  // their new places in it, from now: the pieces of a stack whose buried
-  // pieces are drawn small beside it, as some are buried or freed. One that
-  // takes over from another starts from where that one has them.
+  // Moves `movers` ([{ from, to }]), pieces that stay in their square or
+  // reserve slot, to their new places there, from now: pieces lifted or set
+  // down as they are selected or let go, on the board or in the reserve; and
+  // the pieces of a stack whose buried pieces are drawn small beside it, as
+  // some are buried or freed. One that takes over from another starts from
+  // where that one has them.
   const startRestack = (movers) => {
     animations = animations.filter((animation) => !animation.restack);
     const start = clock();
@@ -1846,10 +1848,9 @@ export function createScene(
           moving = 0;
         }
       }
-      // The pieces drawn where they were placed, not on their way there
-      const atRest = new Set(
-        placed.filter((piece) => before.get(piece.id) === piece)
-      );
+      // The pieces as they were last placed, by id: one drawn anywhere else
+      // is still on its way there
+      const was = new Map(placed.map((piece) => [piece.id, piece]));
       placed = next;
       shown = new Map(placed.map((piece) => [piece.id, piece]));
       if (turned) {
@@ -1893,15 +1894,19 @@ export function createScene(
         // A piece that stays in its square and has a new place there moves
         // to it: one buried or freed, and the pieces of its stack; one lifted
         // or set down, as selected, there or in the reserve, or still on its
-        // way. Pieces carried to another square are where they go at once.
+        // way. In the reserve only its height eases: a reserve laid out anew
+        // (another game, another size) is there at once. Pieces carried to
+        // another square are where they go at once.
         const movers = [];
         placed.forEach((to) => {
           const from = before.get(to.id);
           if (
             from &&
             (to.square ||
-              Boolean(from.lifted) !== Boolean(to.lifted) ||
-              !atRest.has(from)) &&
+              (from.x === to.x &&
+                from.z === to.z &&
+                (Boolean(from.lifted) !== Boolean(to.lifted) ||
+                  from !== was.get(to.id)))) &&
             from.square === to.square &&
             (from.x !== to.x ||
               from.y !== to.y ||

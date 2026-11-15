@@ -1546,60 +1546,91 @@ test("a lifted stack leaves its stack contact behind, and keeps its own", async 
   // Close up on c1, orthographic, seen at 45°, as "a faded piece takes no
   // stack contact" looks: the upper rounded edge toward the viewer, 0.008
   // below the top, of the second piece (the top of what stays) and of the
-  // third (the lowest piece in hand, under another in hand), as drawn
-  const read = (strength) =>
-    page.evaluate(async (strength) => {
-      const s = await window.app.$scene3d();
-      const { FLAT_SIZE, FLAT_THICKNESS: t, SELECTED_LIFT } = s.dimensions;
-      const { scene } = window.__scene;
-      const { state } = window.app.$store;
-      const metrics = {
-        space: { width: 800, height: 500 },
-        origin: { x: 400, y: 250 },
-        width: 465,
-        height: 395.2,
-        cols: [0, 360, 105],
-        rows: [0, 35.2, 360, 0, 0],
-        em: 15.75,
-      };
-      const layout = s.layout.boardLayout(metrics, { size: 6 });
-      const make = (x, y) =>
-        s.camera.cameraFor({
-          matrix: s.camera.cssMatrix({ rotation: [0, 1.5], scale: 6, x, y }),
-          metrics,
-          layout,
-          perspective: 0,
+  // third (the lowest piece in hand, under another in hand), as drawn. With
+  // `mid`, on a stopped clock, as the lift starts: the pieces in hand still
+  // where they rested, on their way up.
+  const read = (strength, mid = false) =>
+    page.evaluate(
+      async ([strength, mid]) => {
+        const s = await window.app.$scene3d();
+        const { FLAT_SIZE, FLAT_THICKNESS: t, SELECTED_LIFT } = s.dimensions;
+        const { scene } = window.__scene;
+        const { state } = window.app.$store;
+        const metrics = {
+          space: { width: 800, height: 500 },
+          origin: { x: 400, y: 250 },
+          width: 465,
+          height: 395.2,
+          cols: [0, 360, 105],
+          rows: [0, 35.2, 360, 0, 0],
+          em: 15.75,
+        };
+        const layout = s.layout.boardLayout(metrics, { size: 6 });
+        const make = (x, y) =>
+          s.camera.cameraFor({
+            matrix: s.camera.cssMatrix({ rotation: [0, 1.5], scale: 6, x, y }),
+            metrics,
+            layout,
+            perspective: 0,
+          });
+        const list = s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: true,
+          buried: "full",
         });
-      const list = s.layout.pieceTransforms({
-        pieces: state.game.board.pieces,
-        config: state.game.config,
-        transform: [0, 0],
-        showUnplayed: true,
-        buried: "full",
-      });
-      const lift = list.some((p) => p.lifted) ? SELECTED_LIFT : 0;
-      const gap = 0.008;
-      const sin = 1 - gap / 0.05;
-      const inward = 0.05 * (1 - Math.sqrt(1 - sin * sin));
-      const front = 2.5 + FLAT_SIZE / 2 - inward;
-      const points = {
-        second: [-0.5, 2 * t - gap, front],
-        third: [-0.5, 3 * t - gap + lift, front],
-      };
-      const at = s.camera.project(make(0, 0), [-0.5, 2.5 * t + lift / 2, 2.5]);
-      const cam = make(400 - at[0], 250 - at[1]);
-      scene.setCamera(cam);
-      scene.setTuning(strength === null ? {} : { stackStrength: strength });
-      scene.setPieces(list, state.game.config.pieceCounts);
-      const out = {};
-      for (const [name, p] of Object.entries(points)) {
-        const [r, g, b] = scene.readPixel(...s.camera.project(cam, p));
-        out[name] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      }
-      out.lifted = list.filter((p) => p.lifted).length;
-      out.contacts = scene.snapshot().contacts;
-      return out;
-    }, strength);
+        const lift = list.some((p) => p.lifted) && !mid ? SELECTED_LIFT : 0;
+        const gap = 0.008;
+        const sin = 1 - gap / 0.05;
+        const inward = 0.05 * (1 - Math.sqrt(1 - sin * sin));
+        const front = 2.5 + FLAT_SIZE / 2 - inward;
+        const points = {
+          second: [-0.5, 2 * t - gap, front],
+          third: [-0.5, 3 * t - gap + lift, front],
+        };
+        const at = s.camera.project(make(0, 0), [
+          -0.5,
+          2.5 * t + lift / 2,
+          2.5,
+        ]);
+        const cam = make(400 - at[0], 250 - at[1]);
+        scene.setCamera(cam);
+        scene.setTuning(strength === null ? {} : { stackStrength: strength });
+        const counts = state.game.config.pieceCounts;
+        if (mid) {
+          // From the pieces at rest, to the lift, which the stopped clock
+          // holds at its start
+          const resting = list.map(({ lifted, ...p }) =>
+            lifted ? { ...p, y: p.y - SELECTED_LIFT } : p
+          );
+          scene.setPieces(resting, counts);
+          scene.setTimeScale(0);
+          scene.setPieces(list, counts, { animate: true });
+        } else {
+          scene.setPieces(list, counts);
+        }
+        const out = {};
+        try {
+          for (const [name, p] of Object.entries(points)) {
+            const [r, g, b] = scene.readPixel(...s.camera.project(cam, p));
+            out[name] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          }
+          // How high the lowest piece in hand is drawn
+          const hand = scene
+            .snapshot()
+            .pieces.filter((p) => p.lifted)
+            .map((p) => p.y);
+          out.hand = hand.length ? Math.min(...hand) : null;
+        } finally {
+          scene.setTimeScale(1);
+        }
+        out.lifted = list.filter((p) => p.lifted).length;
+        out.contacts = scene.snapshot().contacts;
+        return out;
+      },
+      [strength, mid]
+    );
   try {
     const rest = await read(null);
     const restPlain = await read(0);
@@ -1608,6 +1639,8 @@ test("a lifted stack leaves its stack contact behind, and keeps its own", async 
     );
     const held = await read(null);
     const heldPlain = await read(0);
+    const mid = await read(null, true);
+    const midPlain = await read(0, true);
     expect(rest.lifted).toBe(0);
     expect(held.lifted).toBe(6);
     // At rest, the second piece's groove is darkened by the third on it
@@ -1618,6 +1651,12 @@ test("a lifted stack leaves its stack contact behind, and keeps its own", async 
     expect(heldPlain.third - held.third).toBeGreaterThan(15);
     // The stack's bottom piece stays, with its contact shade on the board
     expect(held.contacts).toBe(rest.contacts);
+    // As the lift starts, the hand still where it rested, the piece it
+    // leaves has no stack contact already (both lifted or neither), and the
+    // pieces in hand shade each other
+    expect(mid.hand).toBeCloseTo(2 * 0.1875, 6);
+    expect(Math.abs(midPlain.second - mid.second)).toBeLessThan(2);
+    expect(midPlain.third - mid.third).toBeGreaterThan(15);
   } finally {
     await page.evaluate(() => {
       window.app.$store.dispatch("game/CANCEL_MOVE");

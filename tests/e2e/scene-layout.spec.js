@@ -902,8 +902,8 @@ test("selected pieces are lifted", async ({ page }) => {
   expect((await place()).list).toEqual(before.list);
   await dispatch("game/SELECT_PIECE", { type: "flat" });
   const chosen = await place();
-  const next = await page.evaluate(
-    () => window.app.$store.state.game.selected.pieces
+  const next = await page.evaluate(() =>
+    window.app.$store.state.game.selected.pieces.map((p) => p.id)
   );
   const lifted = chosen.list.filter((p) => p.lifted);
   expect(lifted.length).toBe(1);
@@ -917,8 +917,51 @@ test("selected pieces are lifted", async ({ page }) => {
   expect(chosen.list.filter((p) => !p.lifted)).toEqual(
     before.list.filter((p) => p.id !== lifted[0].id)
   );
-  expect(next.length).toBe(1);
+  // The piece lifted is the one chosen
+  expect(next).toEqual([lifted[0].id]);
   await dispatch("game/CANCEL_MOVE");
+});
+
+test("a wall on top of a stack in hand is lifted with it", async ({ page }) => {
+  // e1: black's flat under white's wall, white to move
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x4,21S 1 3"]');
+  const place = () =>
+    page.evaluate(async () => {
+      const { layout, dimensions } = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      return {
+        lift: dimensions.SELECTED_LIFT,
+        thickness: dimensions.FLAT_THICKNESS,
+        e1: layout
+          .pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform: [0, 0],
+            showUnplayed: true,
+          })
+          .filter((p) => p.square === "e1")
+          .sort((a, b) => a.y - b.y),
+      };
+    });
+  const before = await place();
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SELECT_SQUARE", { square: "e1" })
+  );
+  const { e1, lift, thickness } = await place();
+  try {
+    expect(e1.map((p) => p.kind)).toEqual(["flat", "wall"]);
+    expect(e1.map((p) => p.lifted)).toEqual([true, true]);
+    expect(e1.map((p) => p.y)).toEqual([lift, thickness + lift]);
+    // Lifted straight up: the wall keeps its place and lean
+    e1.forEach((p, i) => {
+      const { y, lifted, ...rest } = p;
+      const { y: was, ...then } = before.e1[i];
+      expect(rest).toEqual(then);
+      expect(y).toBeCloseTo(was + lift, 10);
+    });
+  } finally {
+    await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+  }
 });
 
 test("a lifted stack taller than the carry limit leaves its buried pieces", async ({

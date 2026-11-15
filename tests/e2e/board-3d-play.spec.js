@@ -1377,6 +1377,23 @@ test("a stack in hand is lifted and counted", async ({ page }) => {
   await expect
     .poll(() => drawnStacks(page), { timeout: 30000 })
     .toEqual(resting);
+
+  // The reserve's piece chosen is lifted, and let go with Escape
+  const liftedIds = () =>
+    page.evaluate(() =>
+      window.__vm.BoardScene.scene
+        .snapshot()
+        .pieces.filter((p) => p.lifted)
+        .map((p) => p.id)
+    );
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SELECT_PIECE", { type: "flat" })
+  );
+  await expect.poll(liftedIds, { timeout: 30000 }).toHaveLength(1);
+  await page.keyboard.press("Escape");
+  await expect.poll(liftedIds, { timeout: 30000 }).toEqual([]);
+  await atRest(page);
+  expect(await drawnStacks(page)).toEqual(resting);
   await setUI(page, "centerStackCounts", false);
 });
 
