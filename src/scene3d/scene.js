@@ -72,6 +72,7 @@ import {
 } from "./geometry";
 import { createHighlights, createRoads } from "./highlights";
 import { createLabels } from "./labels";
+import { createOutlines } from "./outline";
 import {
   composeTurns,
   contactShades,
@@ -606,6 +607,8 @@ export function createScene(
     nearSurfaces: 0,
     // The see-through meshes whose sides' insides the last frame drew
     innerSides: 0,
+    // The last move's outline meshes (outline.js) the last frame drew
+    outlines: 0,
   };
 
   const clearFront = () => {
@@ -725,6 +728,10 @@ export function createScene(
               (mesh) => mesh && mesh.visible
             )
           )
+          // (and the last move's outline, which goes with its pieces: where
+          // they are see-through, only their depth there keeps it a line
+          // round them)
+          .concat(outlines.visible())
       : [];
     hidden.forEach((mesh) => (mesh.visible = false));
     try {
@@ -748,6 +755,7 @@ export function createScene(
     counts.marks = marks.count();
     counts.highlights = highlights.count();
     counts.roads = roads.count();
+    counts.outlines = outlines.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
     lastFrameAt = busy() ? frameAt : null;
@@ -946,6 +954,9 @@ export function createScene(
   const highlights = createHighlights(highlightGroup);
   // The roads, over the squares' marks, lie on the board too
   const roads = createRoads(highlightGroup);
+  // The last move's outline round its pieces (setOutlined), and their ids
+  const outlines = createOutlines(scene, { flat, cap });
+  let outlinedIds = new Set();
 
   const removeMesh = (mesh) => {
     if (mesh) {
@@ -1091,9 +1102,12 @@ export function createScene(
   // see-through theme color (1) first, then the faded pieces (1.5). So a
   // see-through piece shows the board and the opaque things behind it, and
   // hides any see-through surface behind it; a faded piece is hidden by a
-  // see-through one in front of it. Both come before the stack counts (2,
-  // counts.js), which lie on top of the stacks and so are never dimmed by
-  // them; but a count behind a faded pile, seen through it, is hidden by the
+  // see-through one in front of it. The last move's outline (1.2,
+  // outline.js) comes between: after the see-through pieces, whose near
+  // surfaces hide its far side behind them, and before the faded ones, which
+  // it hides only where its line lies in front of them. All come before the
+  // stack counts (2, counts.js), which lie on top of the stacks and so are
+  // never dimmed by them; but a count behind a faded pile, seen through it, is hidden by the
   // pile's near surface, as a see-through piece behind it would be.
   // Opaque meshes keep three.js's own order.
   const orderSeeThrough = () =>
@@ -1148,6 +1162,24 @@ export function createScene(
     });
   };
 
+  // The last move's outline, round its pieces as drawn (`drawn`, placed's,
+  // and whether each is drawn `faded`): but a faded one, which is never one
+  // of them (a move carries at most the board's size of a stack, and only
+  // the pieces under those fade). Each rests on what is under it, but one in
+  // the air, and a lifted one that no other lifted one holds up (what lies
+  // on each, writePieces's `above`).
+  const writeOutlines = (drawn, faded) => {
+    const held = new Set();
+    above.forEach((upper) => held.add(upper.id));
+    const lifted = new Set();
+    placed.forEach((piece) => piece.lifted && lifted.add(piece.id));
+    outlines.write(
+      drawn.filter((piece, i) => !faded[i] && outlinedIds.has(piece.id)),
+      pieceMatrix,
+      ({ id }) => !flying.has(id) && (!lifted.has(id) || held.has(id))
+    );
+  };
+
   // Writes every piece as drawn now into its mesh, with the contact shades of
   // the pieces at rest and the counts on the pieces where they are drawn
   const writePieces = () => {
@@ -1193,6 +1225,7 @@ export function createScene(
       })
     );
     Object.keys(meshes).forEach(writeMesh);
+    writeOutlines(drawn, faded);
     // On the board, the pieces at rest: where they belong, or waiting to
     // start for their place (a wall that falls when a capstone lands), and
     // where one standing up or lying down in place will lie
@@ -1648,6 +1681,22 @@ export function createScene(
           finish: () => highlights.step(Infinity),
         });
       }
+      invalidate();
+    },
+
+    // The last move's pieces, outlined in `primary` (outline.js): `ids`, the
+    // pieces' ids (moveHighlight.plyPieceIds'), none for none. The outline
+    // goes with each piece wherever it is drawn, in the air too.
+    setOutlined(ids, { primary = PLACEHOLDER } = {}) {
+      if (disposed) {
+        return;
+      }
+      outlines.setColor(primary);
+      outlinedIds = new Set(ids || []);
+      writeOutlines(
+        placed.map((piece) => shown.get(piece.id) || piece),
+        placed.map((piece) => Boolean(piece.faded) && !fadeLater.has(piece.id))
+      );
       invalidate();
     },
 
@@ -2214,7 +2263,8 @@ export function createScene(
     // given, and its scale; the number of contact shades; the stack counts on
     // the pieces, where each lies; the marks on the board, and the marks on
     // the squares (setSquareMarks's `list`) and the roads (setRoads's), as
-    // given; the road segments shown, where each is drawn; each square's
+    // given; the road segments shown, where each is drawn; the ids of the
+    // pieces outlined (setOutlined), sorted; each square's
     // ground as drawn (where it lies at rest); the pieces in motion; and,
     // only while the board turns, the `body`: { angle, lift }
     snapshot() {
@@ -2237,6 +2287,10 @@ export function createScene(
         squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
         roads: JSON.parse(JSON.stringify(roadList)),
         roadSegments: roads.segments(),
+        // The ids of the pieces outlined now, sorted
+        outlined: placed
+          .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)
+          .map((piece) => piece.id),
         squares: squareList.map(({ coord, x, z }, i) => ({
           coord,
           x,
@@ -2364,6 +2418,7 @@ export function createScene(
       marks.dispose();
       highlights.dispose();
       roads.dispose();
+      outlines.dispose();
       contact.dispose();
       stackCounts.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());

@@ -126,16 +126,28 @@ const blockWebGL = () => {
 // Builds a scene on a canvas of its own, 800 x 500, showing the current game
 // from above and a little tilted. Leaves it at window.__scene with what was
 // given to it, for the test to probe. Its shadow maps are small (256), unless
-// `shadowSize` says otherwise.
-const buildScene = (page, { shadowSize = 256 } = {}) =>
-  page.evaluate(async (shadowSize) => {
+// `shadowSize` says otherwise; in the `theme` named (classic by default),
+// with Buried Pieces `buried` ("full" by default), multisampled unless
+// `antialias` is false.
+const buildScene = (page, options = {}) =>
+  page.evaluate(async (options) => {
+    const {
+      shadowSize = 256,
+      theme = "classic",
+      buried = "full",
+      antialias,
+    } = options;
     const s = await window.app.$scene3d();
     const { state, getters } = window.app.$store;
     const canvas = document.createElement("canvas");
     canvas.style.cssText =
       "position:fixed;left:0;top:0;width:800px;height:500px;z-index:9999";
     document.body.appendChild(canvas);
-    const scene = s.createScene(canvas, { pixelRatio: 1, shadowSize });
+    const scene = s.createScene(canvas, {
+      pixelRatio: 1,
+      shadowSize,
+      ...(antialias === undefined ? {} : { antialias }),
+    });
     if (!scene) return false;
     const metrics = {
       space: { width: 800, height: 500 },
@@ -161,10 +173,11 @@ const buildScene = (page, { shadowSize = 256 } = {}) =>
         config: state.game.config,
         transform: [0, 0],
         showUnplayed: true,
+        buried,
       });
     scene.setSize(800, 500);
     scene.setLayout(layout);
-    scene.setTheme(s.theme.sceneTheme(getters["ui/theme"]("classic")));
+    scene.setTheme(s.theme.sceneTheme(getters["ui/theme"](theme)));
     scene.setSquares(s.layout.squares({ size: 6, transform: [0, 0] }));
     scene.setPieces(pieces(), state.game.config.pieceCounts);
     scene.setCamera(camera([0, 0.3]));
@@ -177,7 +190,7 @@ const buildScene = (page, { shadowSize = 256 } = {}) =>
         s.camera.project(camera(rotation, perspective), p),
     };
     return true;
-  }, shadowSize);
+  }, options);
 const dropScene = (page) =>
   page.evaluate(() => {
     if (!window.__scene) return;
@@ -7979,5 +7992,447 @@ test.describe("with WebGL", () => {
       expect((await turntable(page)).rotation).toEqual([0.3, 0.9]);
       await tilt(page, [0, 0.65]);
     });
+  });
+});
+
+// The last move's outline (outline.js), with Highlight Last Move set to
+// Pieces: drawn in buildScene's scene in a colour no piece of these themes
+// has, so that each of its pixels can be told
+test.describe("the last move's outline", () => {
+  const PRIMARY = "#ff00ff";
+  const isPrimary = ([r, g, b]) => r >= 250 && g <= 5 && b >= 250;
+  const TILT = [0, 0.6];
+
+  test.beforeEach(async ({ page }) => {
+    test.skip(!(await hasWebGL(page)), "no WebGL");
+  });
+  test.afterEach(async ({ page }) => {
+    await dropScene(page);
+  });
+
+  // buildScene's scene seen from `rotation`
+  const look = (page, rotation) =>
+    page.evaluate((rotation) => {
+      const { scene, camera } = window.__scene;
+      scene.setCamera(camera(rotation));
+    }, rotation);
+  // Outlines the pieces `ids` in PRIMARY
+  const outline = (page, ids) =>
+    page.evaluate(
+      ([ids, primary]) => window.__scene.scene.setOutlined(ids, { primary }),
+      [ids, PRIMARY]
+    );
+  // The pieces drawn on `square`, bottom to top
+  const piecesOn = (page, square) =>
+    page.evaluate(
+      (square) =>
+        window.__scene.scene
+          .snapshot()
+          .pieces.filter((p) => p.square === square)
+          .sort((a, b) => a.y - b.y),
+      square
+    );
+  // The corners of the box round a piece, `pad` wider on every side
+  const cornersOf = ({ x, y, z, kind }, pad = 0.06) => {
+    const height = { flat: 0.1875, wall: 0.5, cap: 0.5 }[kind];
+    const corners = [];
+    for (const dx of [-1, 1]) {
+      for (const dz of [-1, 1]) {
+        for (const top of [y - pad, y + height + pad]) {
+          corners.push([x + dx * (0.25 + pad), top, z + dz * (0.25 + pad)]);
+        }
+      }
+    }
+    return corners;
+  };
+  // The pixels of the box round world points `points` as drawn now from
+  // `rotation`, `pad` px wider: a fixed region, read afresh each time
+  const regionOf = async (page, rotation, points, pad = 4) => {
+    const box = await page.evaluate(
+      ([rotation, points, pad]) => {
+        const { project } = window.__scene;
+        const xy = points.map((p) => project(rotation, p));
+        const x = Math.floor(Math.min(...xy.map(([x]) => x))) - pad;
+        const y = Math.floor(Math.min(...xy.map(([, y]) => y))) - pad;
+        return {
+          x,
+          y,
+          width: Math.ceil(Math.max(...xy.map(([x]) => x))) + pad - x,
+          height: Math.ceil(Math.max(...xy.map(([, y]) => y))) + pad - y,
+        };
+      },
+      [rotation, points, pad]
+    );
+    return { ...box, read: () => readRegion(page, box) };
+  };
+  const readRegion = (page, { x, y, width, height }) =>
+    page.evaluate(
+      ([x, y, width, height]) =>
+        window.__scene.scene.readPixels(x, y, width, height),
+      [x, y, width, height]
+    );
+  // How two readings of one region differ: how many pixels changed, how
+  // many of those are not PRIMARY, the most any of those moved by, and how
+  // many pixels are PRIMARY in each
+  const compare = (before, after) => {
+    let changed = 0;
+    let other = 0;
+    let most = 0;
+    after.forEach((pixel, i) => {
+      const delta = Math.max(
+        ...[0, 1, 2].map((c) => Math.abs(pixel[c] - before[i][c]))
+      );
+      if (delta > 1) {
+        changed++;
+        if (!isPrimary(pixel)) {
+          other++;
+          most = Math.max(most, delta);
+        }
+      }
+    });
+    return {
+      changed,
+      other,
+      most,
+      primaryBefore: before.filter(isPrimary).length,
+      primaryAfter: after.filter(isPrimary).length,
+    };
+  };
+
+  test("a flat of the last move is outlined just outside it, tilted", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1,x,2,x/x6/x6 1 10"]');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    await look(page, TILT);
+    const [marked] = await piecesOn(page, "c3");
+    const [plain] = await piecesOn(page, "e3");
+    const around = await regionOf(page, TILT, cornersOf(marked));
+    const aside = await regionOf(page, TILT, cornersOf(plain));
+    // The middle of its top face
+    const top = await regionOf(
+      page,
+      TILT,
+      [[marked.x, marked.y + 0.1875, marked.z]],
+      3
+    );
+    const before = [await around.read(), await aside.read(), await top.read()];
+    await outline(page, [marked.id]);
+    const after = [await around.read(), await aside.read(), await top.read()];
+    const outlined = compare(before[0], after[0]);
+    // A line round it, in the primary colour, and nothing else changed
+    expect(outlined.primaryBefore).toBe(0);
+    expect(outlined.primaryAfter).toBeGreaterThan(40);
+    expect(outlined.other).toBe(0);
+    // The other flat is as it was
+    expect(compare(before[1], after[1])).toMatchObject({
+      changed: 0,
+      primaryAfter: 0,
+    });
+    // Its top is its own: not one level changed
+    expect(compare(before[2], after[2]).changed).toBe(0);
+    // Primary only outside the piece: every primary pixel was the board's
+    // ground before, never the piece's top
+    const topColor = before[2][Math.floor(before[2].length / 2)];
+    after[0].forEach((pixel, i) => {
+      if (isPrimary(pixel)) {
+        const was = before[0][i];
+        const distance = Math.max(
+          ...[0, 1, 2].map((c) => Math.abs(was[c] - topColor[c]))
+        );
+        expect(distance).toBeGreaterThan(6);
+      }
+    });
+    // None again: as before
+    await outline(page, []);
+    expect(compare(before[0], await around.read()).changed).toBe(0);
+  });
+
+  test("a stack's outline never catches the top of the piece under it", async ({
+    page,
+  }) => {
+    // c3: player 1's flat under player 2's; d3 the same, both outlined
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,12,12,x2/x6/x6 1 10"]');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    await look(page, TILT);
+    const [low, high] = await piecesOn(page, "c3");
+    const both = await piecesOn(page, "d3");
+    // The lower piece's near side just under its top edge, where the upper
+    // one's hull would reach below it; and, on d3, the same place between
+    // two outlined pieces
+    const under = (piece) => {
+      const points = [];
+      for (let dx = -0.2; dx <= 0.2001; dx += 0.05) {
+        for (const dy of [0.006, 0.012, 0.018]) {
+          points.push([piece.x + dx, piece.y + 0.1875 - dy, piece.z + 0.25]);
+        }
+      }
+      return points;
+    };
+    const pixelsAt = (points) =>
+      page.evaluate(
+        ([rotation, points]) => {
+          const { scene, project } = window.__scene;
+          return points.map((p) => scene.readPixel(...project(rotation, p)));
+        },
+        [TILT, points]
+      );
+    const around = await regionOf(page, TILT, [
+      ...cornersOf(low),
+      ...cornersOf(high),
+    ]);
+    await outline(page, [high.id, ...both.map((p) => p.id)]);
+    // The outline is there, round the upper piece
+    expect((await around.read()).filter(isPrimary).length).toBeGreaterThan(40);
+    // but not on the unoutlined piece under it, nor between the two
+    // outlined ones
+    expect((await pixelsAt(under(low))).filter(isPrimary)).toEqual([]);
+    expect((await pixelsAt(under(both[0]))).filter(isPrimary)).toEqual([]);
+  });
+
+  test("a flying piece carries its outline", async ({ page }) => {
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    await look(page, TILT);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "c3")
+    );
+    const id = await page.evaluate(() => {
+      const { pieces } = window.app.$store.state.game.board;
+      return Object.keys(pieces).find((id) => pieces[id].square === "c3");
+    });
+    // On its way from the reserve to c3, slowed, then held still in the air
+    await page.evaluate(
+      ([id, primary]) => {
+        const { scene, pieces } = window.__scene;
+        scene.setTimeScale(0.05);
+        scene.setPieces(
+          pieces(),
+          window.app.$store.state.game.config.pieceCounts,
+          {
+            animate: true,
+          }
+        );
+        scene.setOutlined([id], { primary });
+      },
+      [id, PRIMARY]
+    );
+    // Well away from both ends: the reserve at x 3.5, c3 at -0.5
+    await expect
+      .poll(
+        () =>
+          page.evaluate((id) => {
+            const { x } = window.__scene.scene
+              .snapshot()
+              .pieces.find((p) => p.id === id);
+            return x > 1 && x < 2.5;
+          }, id),
+        { timeout: 30000, intervals: [50] }
+      )
+      .toBe(true);
+    await page.evaluate(() => window.__scene.scene.setTimeScale(0));
+    const flying = await page.evaluate(
+      (id) => window.__scene.scene.snapshot().pieces.find((p) => p.id === id),
+      id
+    );
+    // Where it will rest: c3's middle
+    const rest = await page.evaluate(() =>
+      window.__scene.scene.snapshot().squares.find((s) => s.coord === "c3")
+    );
+    expect(flying.air).toBe(true);
+    // Round the piece where it is drawn, and not where it will rest
+    const there = await regionOf(page, TILT, cornersOf(flying));
+    const after = await regionOf(
+      page,
+      TILT,
+      cornersOf({ ...flying, x: rest.x, y: 0, z: rest.z })
+    );
+    expect((await there.read()).filter(isPrimary).length).toBeGreaterThan(40);
+    expect((await after.read()).filter(isPrimary)).toEqual([]);
+    expect(
+      await page.evaluate(() => window.__scene.scene.snapshot().outlined)
+    ).toEqual([id]);
+  });
+
+  test("see-through pieces and a faded pile draw as before beside it", async ({
+    page,
+  }) => {
+    // c3, the last move's flat; c4, behind it, a pile of 9 whose lowest 3
+    // are faded; both see-through, in bubbletron
+    await loadPTN(
+      page,
+      '[Size "6"]\n[TPS "x6/x6/x2,121212121,x3/x2,1,x3/x6/x6 1 10"]'
+    );
+    expect(
+      await buildScene(page, {
+        antialias: false,
+        theme: "bubbletron",
+        buried: "fade",
+      })
+    ).toBe(true);
+    await look(page, TILT);
+    expect(
+      await page.evaluate(() => window.__scene.scene.stats().seeThrough)
+    ).toBeGreaterThan(0);
+    const [marked] = await piecesOn(page, "c3");
+    const pile = await piecesOn(page, "c4");
+    expect(pile.filter((p) => p.faded)).toHaveLength(3);
+    const all = { x: 0, y: 0, width: 800, height: 500 };
+    const top = await regionOf(
+      page,
+      TILT,
+      [[marked.x, marked.y + 0.1875, marked.z]],
+      3
+    );
+    const before = [await readRegion(page, all), await top.read()];
+    await outline(page, [marked.id]);
+    const after = [await readRegion(page, all), await top.read()];
+    const whole = compare(before[0], after[0]);
+    // The line round it, and not one other pixel changed: not the pile
+    // behind it, nor its own see-through faces, which it does not fill
+    expect(whole.primaryAfter).toBeGreaterThan(40);
+    expect(whole).toMatchObject({ other: 0, primaryBefore: 0 });
+    expect(compare(before[1], after[1]).changed).toBe(0);
+  });
+
+  test("it costs a draw call a shape outlined, and none with none", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1,1C,x2/x6/x6 1 10"]');
+    expect(await buildScene(page)).toBe(true);
+    const flat = (await piecesOn(page, "c3"))[0].id;
+    const cap = (await piecesOn(page, "d3"))[0].id;
+    const calls = (ids) =>
+      page.evaluate(
+        ([ids, primary]) => {
+          const { scene } = window.__scene;
+          if (ids) scene.setOutlined(ids, { primary });
+          scene.drawNow();
+          const { calls, outlines } = scene.stats();
+          return { calls, outlines };
+        },
+        [ids, PRIMARY]
+      );
+    const today = await calls(null);
+    expect(today.outlines).toBe(0);
+    expect(await calls([])).toEqual(today);
+    expect(await calls([flat])).toEqual({
+      calls: today.calls + 1,
+      outlines: 1,
+    });
+    expect(await calls([flat, cap])).toEqual({
+      calls: today.calls + 2,
+      outlines: 2,
+    });
+    expect(await calls([])).toEqual(today);
+  });
+
+  test("with the pieces in front, it is drawn in front with them", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1,x3/x6/x6 1 10"]');
+    expect(await buildScene(page)).toBe(true);
+    const id = (await piecesOn(page, "c3"))[0].id;
+    const calls = (ids) =>
+      page.evaluate(
+        ([ids, primary]) => {
+          const { scene } = window.__scene;
+          scene.setOutlined(ids, { primary });
+          scene.drawNow();
+          const { calls, frontCalls } = scene.stats();
+          return { calls, frontCalls };
+        },
+        [ids, PRIMARY]
+      );
+    await page.evaluate(() => {
+      const front = document.createElement("canvas");
+      window.__scene.front = front;
+      window.__scene.scene.setFront(front);
+    });
+    const none = await calls([]);
+    expect(none.frontCalls).toBeGreaterThan(0);
+    // Once, in the front pass, which lies over the whole frame
+    expect(await calls([id])).toEqual({
+      calls: none.calls,
+      frontCalls: none.frontCalls + 1,
+    });
+    await page.evaluate(() => window.__scene.scene.setFront(null));
+  });
+
+  // Through the app: the pieces outlined in 3D, as "<square> z<index in
+  // stack>", and those the 2D board rings
+  const outlinedIn3D = (page) =>
+    page.evaluate(() => {
+      const { pieces } = window.app.$store.state.game.board;
+      return window.__vm.BoardScene.scene
+        .snapshot()
+        .outlined.map((id) => pieces[id])
+        .sort((a, b) => a.square.localeCompare(b.square) || a.z - b.z)
+        .map((piece) => piece.square + " z" + piece.z);
+    });
+  const ringedIn2D = (page) =>
+    page.evaluate(() =>
+      [...document.querySelectorAll(".piece")]
+        .filter((el) => el.querySelector(".stone.ring"))
+        .map((el) => el.__vue__.piece)
+        .sort((a, b) => a.square.localeCompare(b.square) || a.z - b.z)
+        .map((piece) => piece.square + " z" + piece.z)
+    );
+  // (the 2D board's pieces are not drawn while the scene shows)
+  const expectOutlined = async (page, expected) => {
+    await expect.poll(() => outlinedIn3D(page)).toEqual(expected);
+  };
+
+  test("the pieces the 2D board rings are outlined, and only with Pieces", async ({
+    page,
+  }) => {
+    await setUI(page, "highlightPieces", true);
+    await setUI(page, "showPTN", false);
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/2,x,121,2S,1C 1 10"]');
+    await choose(page, "3d");
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await find(page, "BoardScene");
+    const play = (ply) =>
+      page.evaluate(
+        (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
+        ply
+      );
+    // Nothing played yet
+    await expectOutlined(page, []);
+    // A spread: one onto the empty b1, two onto a1's stack
+    await play("3c1<12");
+    await expectOutlined(page, ["a1 z1", "a1 z2", "b1 z0"]);
+    // Undone: the pieces about to move, back on c1
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/PREV", { half: true })
+    );
+    await expectOutlined(page, ["c1 z0", "c1 z1", "c1 z2"]);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/NEXT", { half: true })
+    );
+    await expectOutlined(page, ["a1 z1", "a1 z2", "b1 z0"]);
+    // A placement
+    await play("c3");
+    await expectOutlined(page, ["c3 z0"]);
+    // The capstone flattening the wall: the capstone alone
+    await play("1e1<*");
+    await expectOutlined(page, ["d1 z1"]);
+    // Squares, or None: none
+    await setUI(page, "highlightSquares", true);
+    await setUI(page, "highlightPieces", false);
+    await expectOutlined(page, []);
+    await setUI(page, "highlightSquares", false);
+    await expectOutlined(page, []);
+    // Out of 3D and back, after a move made meanwhile: the scene kept, and
+    // given what is outlined now
+    await setUI(page, "highlightPieces", true);
+    await expectOutlined(page, ["d1 z1"]);
+    await choose(page, "2d");
+    await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+    await play("e1");
+    await expect.poll(() => ringedIn2D(page)).toEqual(["e1 z0"]);
+    await choose(page, "3d");
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await expectOutlined(page, ["e1 z0"]);
   });
 });

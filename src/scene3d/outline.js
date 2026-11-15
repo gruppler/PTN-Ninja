@@ -1,0 +1,161 @@
+// three.js: the last move's outline, with Highlight Last Move set to Pieces.
+// Each outlined piece is drawn again as an inverted hull: its own shape,
+// pushed OUTLINE_WIDTH out along its normals, back faces only, unlit, in the
+// theme's primary colour. The piece hides the hull's far side wherever it
+// covers it, so what shows is a line round its silhouette, from any angle.
+//
+// The outlined pieces of one column (a stack, or the stack in hand) are
+// outlined together, as one shape: the hull of a piece that rests on
+// another is cut off at its own base, so that the lowest outlined piece's
+// never catches the top edge of an unoutlined piece under it, nor an upper
+// one's the piece it lies on, where a line would show between the two. A
+// piece in the air, or the lowest of the stack in hand, is outlined whole.
+//
+// One instanced mesh for each piece shape (a flat's, which a wall shares,
+// and a capstone's), sharing the pieces' geometry, with one material. Each
+// instance's cut-off height is its instance colour's red. The hull casts and
+// takes no shadow, and takes no picks (pick.js picks from the layout).
+import {
+  BackSide,
+  Color,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  ShaderMaterial,
+} from "three";
+
+// How far out the hull is pushed, in squares
+export const OUTLINE_WIDTH = 0.025;
+// The order it is drawn in (scene.js orderSeeThrough): after the see-through
+// pieces (their near surfaces 0.9, their colours 1), whose depth then hides
+// the hull's far side behind them, so that it stays a line round them
+// rather than filling them; before the faded pieces (1.4, 1.5) and the stack
+// counts (2). It writes depth only where it shows, the line round the piece
+// (elsewhere the piece in front of the hull hides it), so that a faded pile
+// or a count behind the line is hidden by it, not drawn over it; a faded or
+// see-through piece in front of it is drawn over it, as over anything.
+export const OUTLINE_ORDER = 1.2;
+// How far below a piece's base its hull is cut, so that the base's own edge
+// keeps its line
+const CLIP_BELOW = 0.002;
+// The cut of a hull that is not cut
+const WHOLE = -1e6;
+
+const outlineMaterial = (color) =>
+  new ShaderMaterial({
+    uniforms: {
+      uColor: { value: color },
+      uWidth: { value: OUTLINE_WIDTH },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uWidth;
+      varying float vY;
+      varying float vClip;
+      void main() {
+        vec3 pushed = position + normalize(normal) * uWidth;
+        vec4 world = modelMatrix * instanceMatrix * vec4(pushed, 1.0);
+        vY = world.y;
+        vClip = instanceColor.r;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      varying float vY;
+      varying float vClip;
+      void main() {
+        if (vY < vClip) discard;
+        gl_FragColor = vec4(uColor, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+    side: BackSide,
+    // Among the see-through things, to be drawn after them (OUTLINE_ORDER),
+    // though it is opaque
+    transparent: true,
+    depthWrite: true,
+  });
+
+// `scene` to add the meshes to; `flat` and `cap`, the pieces' geometries
+export function createOutlines(scene, { flat, cap }) {
+  const color = new Color();
+  const material = outlineMaterial(color);
+  // By shape: "box" (flats and walls) and "cap"
+  const meshes = {};
+  const geometries = { box: flat, cap };
+  let shown = 0;
+
+  // The shape's mesh, holding at least `count`, made anew only to hold more
+  const meshFor = (shape, count) => {
+    const old = meshes[shape];
+    if (old && old.userData.capacity >= count) {
+      return old;
+    }
+    if (old) {
+      scene.remove(old);
+      old.dispose();
+    }
+    const capacity = Math.max(8, count * 2);
+    const mesh = new InstancedMesh(geometries[shape], material, capacity);
+    mesh.userData.capacity = capacity;
+    mesh.instanceColor = new InstancedBufferAttribute(
+      new Float32Array(capacity * 3),
+      3
+    );
+    mesh.renderOrder = OUTLINE_ORDER;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    meshes[shape] = mesh;
+    scene.add(mesh);
+    return mesh;
+  };
+
+  return {
+    setColor(hex) {
+      // (an alpha, if the theme gives one, is the line's own: it is opaque)
+      color.set(String(hex).slice(0, 7));
+    },
+    // Outlines `pieces` (placements, as drawn), each drawn with
+    // `matrixOf(piece)`; those that `rests(piece)` on another cut off at
+    // their base
+    write(pieces, matrixOf, rests) {
+      shown = 0;
+      Object.keys(geometries).forEach((shape) => {
+        const list = pieces.filter(
+          (piece) => (piece.kind === "cap") === (shape === "cap")
+        );
+        if (!list.length && !meshes[shape]) {
+          return;
+        }
+        const mesh = meshFor(shape, list.length);
+        list.forEach((piece, i) => {
+          mesh.setMatrixAt(i, matrixOf(piece));
+          const clip = rests(piece) ? piece.y - CLIP_BELOW : WHOLE;
+          mesh.instanceColor.setXYZ(i, clip, 0, 0);
+        });
+        mesh.count = list.length;
+        mesh.visible = list.length > 0;
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.instanceColor.needsUpdate = true;
+        shown += mesh.visible ? 1 : 0;
+      });
+    },
+    // The meshes drawn now
+    visible() {
+      return Object.values(meshes).filter((mesh) => mesh.visible);
+    },
+    // How many meshes are drawn now: a draw call each
+    count() {
+      return shown;
+    },
+    dispose() {
+      Object.values(meshes).forEach((mesh) => {
+        // (the geometry is the pieces': the scene frees it)
+        scene.remove(mesh);
+        mesh.dispose();
+      });
+      material.dispose();
+    },
+  };
+}

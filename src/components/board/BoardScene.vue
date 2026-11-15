@@ -10,6 +10,7 @@
 // scene's modules directly: the chunk's index imports this component.
 import Vue from "vue";
 import { compositeColors, isDark } from "../../themes";
+import { plyPieceIds } from "../../utils/moveHighlight";
 import {
   cameraFor,
   cssMatrix,
@@ -118,6 +119,17 @@ export default {
         showUnplayed: state.ui.unplayedPieces,
         buried: state.ui.board3DBuried,
       });
+    },
+    // The pieces the last move is shown on, outlined, with Highlight Last
+    // Move set to Pieces: those the 2D board rings (Piece.vue's isPlyPiece)
+    outlined() {
+      if (!this.wanted) {
+        return null;
+      }
+      const { state, getters } = this.$store;
+      return state.ui.highlightPieces
+        ? plyPieceIds(state.game.board, getters["game/plyPieceCounts"])
+        : [];
     },
     squares() {
       if (!this.wanted) {
@@ -352,6 +364,13 @@ export default {
         primary: this.$store.state.ui.theme.colors.primary,
       });
     },
+    // The last move's pieces, outlined in the theme's primary colour
+    giveOutlined(ids) {
+      if (!this.scene || this.lost || !ids) return;
+      this.scene.setOutlined(ids, {
+        primary: this.$store.state.ui.theme.colors.primary,
+      });
+    },
     // The roads on the squares, fading as the 2D board's do when the board
     // animates
     giveRoads(roads) {
@@ -410,6 +429,7 @@ export default {
       this.giveRoads(this.roads);
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
+      this.giveOutlined(this.outlined);
       this.giveCounts(this.counts);
       this.giveMarks(this.marks);
       this.giveFront();
@@ -635,8 +655,10 @@ export default {
       this.giveTheme(colors);
       this.giveLabels(this.labels);
       this.giveCounts(this.counts);
-      // Their `current` layer is in the theme's primary colour
+      // Their `current` layer is in the theme's primary colour, as is the
+      // last move's outline
       this.giveSquareMarks(this.squareMarks);
+      this.giveOutlined(this.outlined);
     },
     counts(counts, previous) {
       if (!this.justGiven(previous)) this.giveCounts(counts);
@@ -667,6 +689,9 @@ export default {
     },
     pieces(pieces, previous) {
       if (!this.justGiven(previous)) this.givePieces(pieces);
+    },
+    outlined(ids, previous) {
+      if (!this.justGiven(previous)) this.giveOutlined(ids);
     },
     // After pieces: the ply the pieces were last given for follows every
     // change of position, also one that leaves the pieces as they were, so

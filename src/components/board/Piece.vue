@@ -51,6 +51,7 @@
 <script>
 import { last } from "lodash";
 import { pieceIsSelectable, selectReservePiece } from "./boardInput";
+import { isPlyPiece } from "../../utils/moveHighlight";
 
 const SELECTED_GAP = 3;
 
@@ -174,9 +175,11 @@ export default {
       if (!this.square || !this.$store.state.ui.highlightPieces) {
         return false;
       }
-      const count =
-        this.$store.getters["game/plyPieceCounts"][this.piece.square] || 0;
-      return this.piece.z >= this.square.pieces.length - count;
+      return isPlyPiece(
+        this.piece,
+        this.square.pieces.length,
+        this.$store.getters["game/plyPieceCounts"]
+      );
     },
     ringedShape() {
       return this.isPlyPiece + ":" + this.piece.isStanding;
