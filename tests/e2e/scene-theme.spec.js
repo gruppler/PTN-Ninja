@@ -67,7 +67,7 @@ const EXPECTED = {
       },
     },
   },
-  // Flats the color of the board, told apart only by a translucent border;
+  // Flats the color of the board, told apart only by their borders;
   // diamonds3 with no checker, so every square is the same circle
   bubbletron: {
     frame: "#282033",
@@ -81,16 +81,15 @@ const EXPECTED = {
     textDark: "#282033",
     rimWidth: 0.026,
     // A face is its fill alone, see-through: both players' flats #202b59cc.
-    // A border is laid over the face's fill: white's, #e055c3cc, over its
-    // flat's #202b59cc (0.8 + 0.2 × 0.8 opaque) and over its opaque wall;
-    // black's opaque #50ffe1 is itself
+    // A border is laid over the face's fill, and both players' are opaque
+    // (#e055c3, #50ffe1): each is itself
     pieces: {
       1: {
         flat: "#202b59",
         special: "#e055c3",
-        flatRim: "#c04eb1",
+        flatRim: "#e055c3",
         specialRim: "#e055c3",
-        alpha: { flat: 0.8, special: 1, flatRim: 0.96, specialRim: 1 },
+        alpha: { flat: 0.8, special: 1, flatRim: 1, specialRim: 1 },
       },
       2: {
         flat: "#202b59",
@@ -198,11 +197,10 @@ test("a piece color's alpha is kept apart", async ({ page }) => {
     }).pieces;
     return { seeThrough, glass };
   });
-  // Only Bubbletron has see-through pieces: both players' flats, and
-  // white's border on them
+  // Only Bubbletron has see-through pieces: both players' flats, under
+  // opaque borders
   expect(result.seeThrough).toEqual([
     "bubbletron 1 flat 0.8",
-    "bubbletron 1 flatRim 0.96",
     "bubbletron 2 flat 0.8",
   ]);
   // Each face its fill alone; the border, 128/255, over the flat's 128/255:

@@ -92,6 +92,19 @@ export default {
     hover: Object,
   },
   computed: {
+    // The ply the board shows the position after, as the store's position
+    // has it: { id, before, tps }, its id (null before the first ply), the
+    // position before it, and the position now
+    boardPly() {
+      const { position, ptn } = this.$store.state.game;
+      const shown = position.boardPly;
+      const ply = shown && shown.isDone ? ptn.allPlies[shown.id] : null;
+      return {
+        id: ply ? ply.id : null,
+        before: ply ? ply.tpsBefore : null,
+        tps: position.tps,
+      };
+    },
     // Each is null outside the 3D view, so that there it depends on nothing
     pieces() {
       if (!this.wanted) {
@@ -276,11 +289,11 @@ export default {
       if (!this.scene || this.lost || !pieces) return;
       const turn = this.piecesTurn;
       this.piecesTurn = null;
-      const { name, config, position } = this.$store.state.game;
+      const { name, config } = this.$store.state.game;
       const game = `${config.size} ${name}`;
       const sameGame = game === this.piecesGame;
       this.piecesGame = game;
-      const ply = this.boardPly(position);
+      const ply = this.boardPly;
       const jump = !sameGame || !this.plyApart(this.piecesPly, ply);
       this.piecesPly = ply;
       this.scene.setPieces(pieces, config.pieceCounts, {
@@ -296,17 +309,6 @@ export default {
         // unless the scene has said so in this flush
         this.onSettled();
       }
-    },
-    // The ply the board shows the position after, from the store's
-    // position: { id, before, tps }, its id (null before the first ply), the
-    // position before it, and the position now
-    boardPly(position) {
-      const ply = position.plyIsDone ? position.ply : position.prevPly;
-      return {
-        id: ply ? ply.id : null,
-        before: ply ? ply.tpsBefore : null,
-        tps: position.tps,
-      };
     },
     // Whether two of boardPly's are at most one ply apart: the same ply (a
     // move being made by taps, a selection), or one played from the other's
@@ -659,6 +661,12 @@ export default {
     pieces(pieces, previous) {
       if (!this.justGiven(previous)) this.givePieces(pieces);
     },
+    // After pieces: the ply the pieces were last given for follows every
+    // change of position, also one that leaves the pieces as they were, so
+    // that the next step is measured from where the board is
+    boardPly(ply) {
+      this.piecesPly = ply;
+    },
     // After pieces, so that labels for a turn wait for its end
     labels(labels, previous) {
       if (!this.justGiven(previous)) this.giveLabels(labels);
@@ -707,7 +715,7 @@ export default {
     this.turning = false;
     this.turnSettled = false;
     // The game and size of board the pieces were last given for, and the
-    // ply (boardPly's)
+    // ply (boardPly's), which follows the position
     this.piecesGame = null;
     this.piecesPly = null;
     try {

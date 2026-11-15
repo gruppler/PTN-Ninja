@@ -1887,4 +1887,115 @@ test("a change of more than one ply lets the pieces pass each other", async ({
   expect(await jumps(["game/FIRST"])).toEqual([true]);
   expect(await jumps(["game/LAST"])).toEqual([true]);
   expect(await jumps(["game/PREV", { half: false, times: 3 }])).toEqual([true]);
+  // To the end, a ply back, and another ply played there instead of e1: one
+  // ply each. Then over to e1, its sibling: the board takes e2 back and plays
+  // e1, two plies' change, so a jump
+  expect(await jumps(["game/LAST"])).toEqual([true]);
+  expect(await jumps(["game/PREV", { half: false, times: 1 }])).toEqual([
+    false,
+  ]);
+  expect(await jumps(["game/INSERT_PLY", "e2"])).toEqual([false]);
+  const e1 = await page.evaluate(
+    () =>
+      Object.values(window.app.$store.state.game.ptn.allPlies).find(
+        (ply) => ply.text === "e1"
+      ).id
+  );
+  expect(await jumps(["game/GO_TO_PLY", { plyID: e1, isDone: true }])).toEqual([
+    true,
+  ]);
+});
+
+test("the ply a step is measured from follows the position", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  await page.evaluate(() => {
+    const scene = window.__vm.BoardScene.scene;
+    const setPieces = scene.setPieces;
+    window.__given = [];
+    scene.setPieces = (pieces, counts, options = {}) => {
+      window.__given.push(Boolean(options.jump));
+      return setPieces(pieces, counts, options);
+    };
+  });
+  const step = (action) =>
+    page.evaluate(
+      ([type, payload]) => window.app.$store.dispatch(type, payload),
+      action
+    );
+  await step(["game/FIRST"]);
+  await atRest(page);
+  // Two plies on, with the pieces not given meanwhile, as when a change of
+  // position leaves the pieces as they were
+  await page.evaluate(() => {
+    const vm = window.__vm.BoardScene;
+    window.__givePieces = vm.givePieces;
+    vm.givePieces = () => {};
+  });
+  try {
+    await step(["game/NEXT", { half: false, times: 1 }]);
+    await step(["game/NEXT", { half: false, times: 1 }]);
+  } finally {
+    await page.evaluate(() => {
+      const vm = window.__vm.BoardScene;
+      vm.givePieces = window.__givePieces;
+    });
+  }
+  // The next ply is one from where the board is, not three from where the
+  // pieces were last given
+  await page.evaluate(() => (window.__given.length = 0));
+  await step(["game/NEXT", { half: false, times: 1 }]);
+  await expect
+    .poll(() => page.evaluate(() => window.__given.length))
+    .toBeGreaterThan(0);
+  await atRest(page);
+  expect(await page.evaluate(() => [...new Set(window.__given)])).toEqual([
+    false,
+  ]);
+});
+
+test("a jump that waits for a turn is still a jump", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  await page.evaluate(() => {
+    const scene = window.__vm.BoardScene.scene;
+    const setPieces = scene.setPieces;
+    window.__given = [];
+    scene.setPieces = (pieces, counts, options = {}) => {
+      window.__given.push({
+        turn: Boolean(options.turn),
+        jump: Boolean(options.jump),
+      });
+      return setPieces(pieces, counts, options);
+    };
+  });
+  const capped = (await sceneStats(page)).cappedArcs;
+  // A flip, slowly; during it, a quarter turn and the first ply at once,
+  // which wait for the flip
+  await timeScale(page, 0.02);
+  try {
+    await setUI(page, "boardTransform", [0, 1]);
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.BoardScene.isTurning()))
+      .toBe(true);
+    await page.evaluate(() => (window.__given.length = 0));
+    await page.evaluate(() => {
+      const store = window.app.$store;
+      store.dispatch("ui/SET_UI", ["boardTransform", [1, 1]]);
+      store.dispatch("game/FIRST");
+    });
+    await expect
+      .poll(() => page.evaluate(() => window.__given.length))
+      .toBeGreaterThan(0);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  // Given with the turn, then started when the flip ends: a jump both times
+  const given = await page.evaluate(() => window.__given);
+  expect(given.length).toBeGreaterThan(1);
+  expect(given.every(({ turn, jump }) => turn && jump)).toBe(true);
+  expect((await sceneStats(page)).cappedArcs).toBe(capped);
 });

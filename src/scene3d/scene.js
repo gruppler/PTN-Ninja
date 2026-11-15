@@ -453,6 +453,9 @@ export function createScene(
   let ride = null;
   // The pieces in motion
   let moving = 0;
+  // How many arcs started so far were held under the ceiling with less
+  // room than they needed (motionsFor's `capped`), for tests
+  let cappedArcs = 0;
   // The pieces' own motions (motionsFor's), by id, each with its `from` and
   // `to` and the clock's `start`; those under way (past their delay), and of
   // those, the ones in the air or tipping over, which touch nothing
@@ -880,14 +883,14 @@ export function createScene(
   };
   // Starts what waited for the turns that have just ended
   const startQueued = () => {
-    const { turn, squares, pieces, pieceCounts } = queued;
+    const { turn, squares, pieces, pieceCounts, jump } = queued;
     queued = null;
     decision = null;
     if (squares) {
       api.setSquares(squares, { turn, animate: true });
     }
     if (pieces) {
-      api.setPieces(pieces, pieceCounts, { turn, animate: true });
+      api.setPieces(pieces, pieceCounts, { turn, animate: true, jump });
     }
   };
   // Whether two lists hold the same things: objects with the same fields
@@ -1367,6 +1370,7 @@ export function createScene(
       jump,
     });
     const landings = [];
+    cappedArcs += fresh.filter((motion) => motion.capped).length;
     fresh.forEach((motion) => {
       const to = placed.find((piece) => piece.id === motion.id);
       motions.set(motion.id, {
@@ -1926,7 +1930,13 @@ export function createScene(
       }
       const how = decide(turn, animate);
       if (how === "queue") {
-        Object.assign(enqueue(turn), { pieces, pieceCounts });
+        // A jump waiting stays one, though a later change comes with it
+        const waiting = enqueue(turn);
+        Object.assign(waiting, {
+          pieces,
+          pieceCounts,
+          jump: Boolean(waiting.jump || jump),
+        });
         return;
       }
       const next = pieces.map((piece) => ({ ...piece })).sort(byId);
@@ -2245,6 +2255,7 @@ export function createScene(
       return {
         ...counts,
         moving,
+        cappedArcs,
         animating: animations.length > 0,
         // Whether the view is being driven
         driving: driver !== null,

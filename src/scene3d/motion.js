@@ -1075,7 +1075,12 @@ export function motionsFor(
     p.z - pad < box[5] &&
     p.z + pad > box[4];
   order.forEach((group) => {
-    let floor = 0;
+    // The group's floor: the highest of its arcs' own
+    const floor = Math.max(
+      ...group.motions.map(
+        ({ from, to }) => ARC_FLOOR + ARC_PER_SQUARE * arcSquares(from, to)
+      )
+    );
     let need = 0;
     let most = Infinity;
     group.motions.forEach((motion) => {
@@ -1089,17 +1094,13 @@ export function motionsFor(
         box,
         end: touches(box, from) || touches(box, to),
       }));
-      floor = Math.max(
-        floor,
-        ARC_FLOOR + ARC_PER_SQUARE * arcSquares(from, to)
-      );
       need = Math.max(need, clearance(motion, columns, movers));
       // Its top under the ceiling all the way; but one that starts or lands
       // too close under the ceiling to rise its floor, or above it, has left
       // the key lamp's shadow camera at that end already: the ceiling does
       // not hold it, and it rises as high as clearance needs
       const tall = Math.max(heightOf(from), heightOf(target));
-      if (Math.max(from.y, end) + tall + ARC_FLOOR < ceiling) {
+      if (Math.max(from.y, end) + tall + floor < ceiling) {
         for (let k = 1; k * ARC_STEP < motion.duration; k++) {
           const u = (k * ARC_STEP) / motion.duration;
           const line = from.y + (end - from.y) * arcUp(u);
