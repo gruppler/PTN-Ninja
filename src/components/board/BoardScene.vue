@@ -270,18 +270,23 @@ export default {
       this.given("squares");
     },
     // The pieces move to their places as the 2D board's do, but for another
-    // game or another size of board, which they are on at once
+    // game or another size of board, which they are on at once. In a change
+    // of more than one ply they pass each other freely, as on the 2D board.
     givePieces(pieces) {
       if (!this.scene || this.lost || !pieces) return;
       const turn = this.piecesTurn;
       this.piecesTurn = null;
-      const { name, config } = this.$store.state.game;
+      const { name, config, position } = this.$store.state.game;
       const game = `${config.size} ${name}`;
       const sameGame = game === this.piecesGame;
       this.piecesGame = game;
+      const ply = this.boardPly(position);
+      const jump = !sameGame || !this.plyApart(this.piecesPly, ply);
+      this.piecesPly = ply;
       this.scene.setPieces(pieces, config.pieceCounts, {
         turn,
         animate: this.animate && this.started && sameGame,
+        jump,
       });
       this.given("pieces");
       if (this.scene.stats().animating) {
@@ -291,6 +296,31 @@ export default {
         // unless the scene has said so in this flush
         this.onSettled();
       }
+    },
+    // The ply the board shows the position after, from the store's
+    // position: { id, before, tps }, its id (null before the first ply), the
+    // position before it, and the position now
+    boardPly(position) {
+      const ply = position.plyIsDone ? position.ply : position.prevPly;
+      return {
+        id: ply ? ply.id : null,
+        before: ply ? ply.tpsBefore : null,
+        tps: position.tps,
+      };
+    },
+    // Whether two of boardPly's are at most one ply apart: the same ply (a
+    // move being made by taps, a selection), or one played from the other's
+    // position, either way. Anything else (the first or last ply, a jump of
+    // several, another branch, another position loaded) is further.
+    plyApart(last, now) {
+      if (!last) return false;
+      if (last.id === now.id) {
+        return now.id !== null || last.tps === now.tps;
+      }
+      return (
+        (now.before !== null && now.before === last.tps) ||
+        (last.before !== null && last.before === now.tps)
+      );
     },
     // The coordinates on the frame wait for the end of a turn: until then
     // they would name the squares as the board will be
@@ -676,8 +706,10 @@ export default {
     this.piecesTurn = null;
     this.turning = false;
     this.turnSettled = false;
-    // The game and size of board the pieces were last given for
+    // The game and size of board the pieces were last given for, and the
+    // ply (boardPly's)
     this.piecesGame = null;
+    this.piecesPly = null;
     try {
       this.scene = createScene(this.$el, {
         ...testQuality(),

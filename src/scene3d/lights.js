@@ -299,17 +299,27 @@ const widestAngle = (position, size) => {
 // lamps' light does not fall with distance (decay 0), each lamp's intensity
 // being what it gave the middle at its distance. Across a board, falling
 // with distance took as much again as the angle does.
+// The height the lamps are measured by, H, for a layout: the prototype's
+// board, 12 high, scaled to this one
+const lampScale = ({ bounds }) =>
+  (2.24 * Math.hypot(bounds.x1 - bounds.x0, bounds.z1 - bounds.z0)) / 2;
+// Each lamp's shadow camera's depth range, in H: one that only just holds
+// the scene keeps this kind of shadow map from ringing where a piece meets
+// the board
+const SHADOW_NEAR = 0.667;
+const SHADOW_FAR = 1.42;
+// Where a lamp hangs over a board measured by H
+const lampPosition = (lamp, H) => [lamp.dx * H, lamp.height * H, lamp.dz * H];
+
 export function updateLights(group, layout) {
-  const { bounds, size } = layout;
-  // The prototype's board, 12 high, scaled to this one
-  const H =
-    (2.24 * Math.hypot(bounds.x1 - bounds.x0, bounds.z1 - bounds.z0)) / 2;
+  const { size } = layout;
+  const H = lampScale(layout);
   group.children.forEach((light) => {
     const lamp = light.userData.lamp;
     if (!lamp) {
       return;
     }
-    const position = [lamp.dx * H, lamp.height * H, lamp.dz * H];
+    const position = lampPosition(lamp, H);
     light.position.set(...position);
     light.target.position.set(0, 0, 0);
     light.penumbra = Math.min(
@@ -319,10 +329,8 @@ export function updateLights(group, layout) {
     light.userData.power =
       LIGHT_SCALE / (lamp.dx * lamp.dx + lamp.dz * lamp.dz + lamp.height ** 2);
     light.intensity = lampIntensity(group, light);
-    // A depth range that only just holds the scene keeps this kind of shadow
-    // map from ringing where a piece meets the board
-    light.shadow.camera.near = 0.667 * H;
-    light.shadow.camera.far = 1.42 * H;
+    light.shadow.camera.near = SHADOW_NEAR * H;
+    light.shadow.camera.far = SHADOW_FAR * H;
     light.shadow.camera.updateProjectionMatrix();
   });
 }
@@ -333,10 +341,9 @@ export function updateLights(group, layout) {
 // those planes come over that area, for the key lamp and for every lamp of
 // the rig. Each plane lies across its lamp's aim, `near` from the lamp.
 export function shadowCeilings(layout, rig = "soft") {
-  const { bounds, hole } = layout;
-  const H =
-    (2.24 * Math.hypot(bounds.x1 - bounds.x0, bounds.z1 - bounds.z0)) / 2;
-  const near = 0.667 * H;
+  const { hole } = layout;
+  const H = lampScale(layout);
+  const near = SHADOW_NEAR * H;
   const corners = [
     [hole.x0, hole.z0],
     [hole.x1, hole.z0],
@@ -344,7 +351,7 @@ export function shadowCeilings(layout, rig = "soft") {
     [hole.x1, hole.z1],
   ];
   const under = (lamp) => {
-    const p = [lamp.dx * H, lamp.height * H, lamp.dz * H];
+    const p = lampPosition(lamp, H);
     const length = Math.hypot(...p);
     const a = p.map((v) => -v / length);
     // Where the plane (q − p)·a = near crosses the vertical through (x, z)

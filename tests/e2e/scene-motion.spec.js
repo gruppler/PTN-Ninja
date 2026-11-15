@@ -1469,6 +1469,27 @@ const CASES = [
       "mini",
     ];
   }),
+  // Stacks taller than the shadows' ceiling on small boards (1.85 on 3x3,
+  // 2.48 on 4x4): carried off one past another stack, and onto one
+  ...[
+    [3, "2121212121"],
+    [4, "21212121212121"],
+  ].flatMap(([size, tall]) => {
+    const empty = Array(size - 1).fill(`x${size}`);
+    const row = (cells) =>
+      `[Size "${size}"]\n[TPS "${[...empty, cells].join("/")} 1 10"]`;
+    const rest = size > 3 ? `,x${size - 3}` : "";
+    return [
+      [
+        `off a ${tall.length}-stack on ${size}x${size}, past another`,
+        [row(`${tall},12,x${rest}`), ["game/INSERT_PLY", "2a1>11"]],
+      ],
+      [
+        `onto a ${tall.length}-stack on ${size}x${size}, past another`,
+        [row(`${tall},12,21${rest}`), ["game/INSERT_PLY", "2c1<11"]],
+      ],
+    ];
+  }),
   // 3
   [
     "a reserve arc past tall columns at either end and over one mid-path",
@@ -1542,3 +1563,56 @@ for (const [name, steps, times = [], buried = "full"] of CASES) {
     expect(found).toEqual([]);
   });
 }
+
+// A jump of more than one ply: the pieces pass each other freely, as on the
+// 2D board, and clear only what stands still, so no arc is held under the
+// ceiling for want of room among the others
+test("a jump across a whole game clears what stands still", async ({
+  page,
+}) => {
+  const row = "12,21,12,21,1,2,x2";
+  const stages = await stagesOf(page, [
+    `[Size "8"]\n[TPS "x8/x8/${Array(6).fill(row).join("/")} 1 31"]`,
+    '[Size "8"]',
+  ]);
+  const result = await page.evaluate(
+    async ([end, start]) => {
+      const { layout, motion, lights } = await window.app.$scene3d();
+      const METRICS = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const ceiling =
+        lights.shadowCeilings(layout.boardLayout(METRICS, { size: 8 })).key -
+        0.05;
+      const ids = new Set(start.map((p) => p.id));
+      const full = end.filter((p) => ids.has(p.id));
+      const plan = (from, to, jump) => {
+        const list = motion
+          .motionsFor(from, to, { animate: true, ceiling, jump })
+          .filter((m) => m.kind === "arc");
+        return {
+          arcs: list.length,
+          capped: list.filter((m) => m.capped).length,
+        };
+      };
+      return {
+        back: plan(full, start, true),
+        forth: plan(start, full, true),
+        // As one ply's, they would have to clear each other, and can't
+        crowded: plan(full, start, false),
+      };
+    },
+    [stages[0].pieces, stages[1].pieces]
+  );
+  expect(result.back.arcs).toBe(60);
+  expect(result.back.capped).toBe(0);
+  expect(result.forth.arcs).toBe(60);
+  expect(result.forth.capped).toBe(0);
+  expect(result.crowded.capped).toBeGreaterThan(0);
+});

@@ -1344,7 +1344,7 @@ export function createScene(
   // it had (`running`, by id), and the new ones clear it. A piece buried as
   // another lands on its stack fades as that one lands. Gives the end times
   // of the arcs onto the board started.
-  const startMotions = (before, was, running) => {
+  const startMotions = (before, was, running, jump) => {
     const now = clock();
     const drawn = [];
     const keep = new Map();
@@ -1360,7 +1360,12 @@ export function createScene(
         motions.set(to.id, old);
       }
     });
-    const fresh = motionsFor(drawn, placed, { animate: true, keep, ceiling });
+    const fresh = motionsFor(drawn, placed, {
+      animate: true,
+      keep,
+      ceiling,
+      jump,
+    });
     const landings = [];
     fresh.forEach((motion) => {
       const to = placed.find((piece) => piece.id === motion.id);
@@ -1908,8 +1913,14 @@ export function createScene(
     // In the air a piece touches nothing: no contact shade under it, no stack
     // contact to or from it. A piece placed `faded` (layout.pieceTransforms)
     // is drawn see-through, casts no shadow, and has no contact shade, nor
-    // holds one up.
-    setPieces(pieces, pieceCounts, { turn = null, animate = false } = {}) {
+    // holds one up. With `jump` (a change of more than one ply), the pieces
+    // in the air pass each other freely, as on the 2D board, and clear only
+    // what stands still.
+    setPieces(
+      pieces,
+      pieceCounts,
+      { turn = null, animate = false, jump = false } = {}
+    ) {
       if (disposed) {
         return;
       }
@@ -2073,7 +2084,7 @@ export function createScene(
         // Each piece goes from where it is drawn to its place: in an arc to
         // another square, timed to land with its sound; straight within its
         // square or reserve slot; turning on its edge to stand up or lie down
-        const landings = startMotions(before, was, running);
+        const landings = startMotions(before, was, running, jump);
         if (changed) {
           landingTimes = landings;
         }

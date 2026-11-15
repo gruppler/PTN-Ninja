@@ -1804,11 +1804,19 @@ test("a move called back mid-flight goes back from where it is", async ({
     expect((await sceneStats(page)).moving).toBeGreaterThan(0);
     // ...and from there it goes back toward the reserve, in the air
     await timeScale(page, 0.02);
+    // ...in the air: above where it rested, all the way
+    const heights = [];
     await expect
-      .poll(async () => away(await drawn()) < away(mid) - 0.05, {
-        timeout: 30000,
-      })
+      .poll(
+        async () => {
+          const p = await drawn();
+          heights.push(p.y);
+          return away(p) < away(mid) - 0.05;
+        },
+        { timeout: 30000 }
+      )
       .toBe(true);
+    heights.forEach((y) => expect(y).toBeGreaterThan(rest.y));
   } finally {
     await timeScale(page, 1);
   }
@@ -1838,4 +1846,45 @@ test("a buried piece fades as its burier lands", async ({ page }) => {
   }
   await atRest(page);
   expect(await faded()).toBe(before + 1);
+});
+
+test("a change of more than one ply lets the pieces pass each other", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  // What the pieces are given with, from now on
+  await page.evaluate(() => {
+    const scene = window.__vm.BoardScene.scene;
+    const setPieces = scene.setPieces;
+    window.__given = [];
+    scene.setPieces = (pieces, counts, options = {}) => {
+      window.__given.push(Boolean(options.jump));
+      return setPieces(pieces, counts, options);
+    };
+  });
+  const jumps = async (action) => {
+    await page.evaluate(() => (window.__given.length = 0));
+    await page.evaluate(
+      ([type, payload]) => window.app.$store.dispatch(type, payload),
+      action
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.__given.length))
+      .toBeGreaterThan(0);
+    await atRest(page);
+    return page.evaluate(() => [...new Set(window.__given)]);
+  };
+  // One ply, either way, and a move played
+  expect(await jumps(["game/PREV", { half: false, times: 1 }])).toEqual([
+    false,
+  ]);
+  expect(await jumps(["game/NEXT", { half: false, times: 1 }])).toEqual([
+    false,
+  ]);
+  expect(await jumps(["game/INSERT_PLY", "e1"])).toEqual([false]);
+  // To the start and back to the end: many at once
+  expect(await jumps(["game/FIRST"])).toEqual([true]);
+  expect(await jumps(["game/LAST"])).toEqual([true]);
+  expect(await jumps(["game/PREV", { half: false, times: 3 }])).toEqual([true]);
 });

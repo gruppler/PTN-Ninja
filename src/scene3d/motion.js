@@ -884,9 +884,12 @@ const clearance = (motion, columns, movers) => {
 //          through it. Pieces carried from one square to another share one
 //          `h`; the lower ones go first, and those above them clear them.
 //          No arc rises so far that its top passes `ceiling` (the highest a
-//          piece keeps its shadows; by default no limit): one that would
-//          need to, to clear what is in its way, is held under it and
-//          marked `capped`.
+//          piece keeps its shadows; by default no limit), unless it starts
+//          or lands within its floor of it or above it, where that shadow is
+//          lost already; and none rises less than its floor. One that would
+//          need to rise higher, to clear what is in its way, is held there
+//          and marked `capped`. With `jump` (a change of more than one ply), the arcs
+//          clear only what stands still, not each other nor what else moves.
 //   lift — in the same square or reserve slot, its place changed:
 //          PIECE_TRANSITION; in the reserve only its height eases, and a
 //          piece whose slot is elsewhere (another game or size) has none. A
@@ -904,7 +907,7 @@ const clearance = (motion, columns, movers) => {
 export function motionsFor(
   shown,
   targets,
-  { animate, keep, ceiling = Infinity } = {}
+  { animate, keep, ceiling = Infinity, jump = false } = {}
 ) {
   if (!animate) {
     return [];
@@ -1020,9 +1023,14 @@ export function motionsFor(
   const steps = Math.ceil(
     Math.max(0, ...list.map(({ duration }) => duration)) / ARC_STEP
   );
+  // In a jump of more than one ply, as on the 2D board, the pieces in
+  // motion pass each other freely: only what stands still is cleared
   const movers = [];
-  const move = (motion, offset) =>
-    movers.push(sweepOf({ ...motion, offset }, steps));
+  const move = (motion, offset) => {
+    if (!jump) {
+      movers.push(sweepOf({ ...motion, offset }, steps));
+    }
+  };
   kept.forEach((motion) => move(motion, motion.elapsed));
   list.forEach((motion) => {
     if (motion.kind !== "arc") {
@@ -1072,7 +1080,11 @@ export function motionsFor(
     let most = Infinity;
     group.motions.forEach((motion) => {
       const { from, to } = motion;
-      const end = motion.perch ? to.y + motion.perch : to.y;
+      // Where it lands: on a standing wall's top, or standing itself
+      const target = motion.perch
+        ? { ...to, y: to.y + motion.perch }
+        : motion.stood || to;
+      const end = target.y;
       const columns = stillBoxes.map((box) => ({
         box,
         end: touches(box, from) || touches(box, to),
@@ -1082,18 +1094,24 @@ export function motionsFor(
         ARC_FLOOR + ARC_PER_SQUARE * arcSquares(from, to)
       );
       need = Math.max(need, clearance(motion, columns, movers));
-      // Its top under the ceiling all the way
-      const tall = Math.max(heightOf(from), heightOf(to));
-      for (let k = 1; k * ARC_STEP < motion.duration; k++) {
-        const u = (k * ARC_STEP) / motion.duration;
-        const line = from.y + (end - from.y) * arcUp(u);
-        most = Math.min(most, (ceiling - tall - line) / arcBump(arcUp(u)));
+      // Its top under the ceiling all the way; but one that starts or lands
+      // too close under the ceiling to rise its floor, or above it, has left
+      // the key lamp's shadow camera at that end already: the ceiling does
+      // not hold it, and it rises as high as clearance needs
+      const tall = Math.max(heightOf(from), heightOf(target));
+      if (Math.max(from.y, end) + tall + ARC_FLOOR < ceiling) {
+        for (let k = 1; k * ARC_STEP < motion.duration; k++) {
+          const u = (k * ARC_STEP) / motion.duration;
+          const line = from.y + (end - from.y) * arcUp(u);
+          most = Math.min(most, (ceiling - tall - line) / arcBump(arcUp(u)));
+        }
       }
     });
-    const h = Math.max(0, Math.min(Math.max(floor, need), most));
+    // Never under the floor; as high as clearance needs, up to the ceiling
+    const h = Math.max(floor, Math.min(need, most));
     group.motions.forEach((motion) => {
       motion.h = h;
-      if (need > most) {
+      if (need > Math.max(most, floor)) {
         motion.capped = true;
       }
       move(motion, 0);
