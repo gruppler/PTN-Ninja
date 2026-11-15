@@ -259,3 +259,61 @@ test("square marks take the colours and settings 2D's do", async ({ page }) => {
     });
   }
 });
+
+// marks.roadMarks with the live store
+const roadMarks = (page) =>
+  page.evaluate(async () => {
+    const { marks } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    return marks.roadMarks({ ui: state.ui, game: state.game });
+  });
+
+test("roads follow the 2D board's rules", async ({ page }) => {
+  const road = await page.evaluate(
+    () => window.app.$store.state.ui.theme.colors.player1road
+  );
+  expect(road).toBeTruthy();
+  try {
+    // Connected, no road: faint, and b3's own arm east only (its west arm
+    // is a3's east arm; only west-edge squares draw their own)
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,x2/x5/x5 2 3"]');
+    const connected = await roadMarks(page);
+    expect(connected.b3).toEqual({
+      color: road,
+      center: 0.2,
+      n: 0,
+      e: 0.2,
+      s: 0,
+      w: 0,
+      edges: { n: false, e: false },
+    });
+    // a3, on the west edge, draws its arm to that edge
+    expect(connected.a3).toMatchObject({ center: 0.2, w: 0.2, e: 0.2 });
+
+    // A road: strong
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,1,1/x5/x5 2 3"]');
+    const roads = await roadMarks(page);
+    expect(roads.b3).toEqual({
+      color: road,
+      center: 0.8,
+      n: 0,
+      e: 0.8,
+      s: 0,
+      w: 0,
+      edges: { n: false, e: false },
+    });
+    // e3, on the east edge: its arm stays in its square
+    expect(roads.e3).toMatchObject({ e: 0.8, edges: { n: false, e: true } });
+
+    // Roads off, the game over: the road still shows (2D's
+    // showCompletedRoadSegments)
+    await setUI(page, "showRoads", false);
+    expect((await roadMarks(page)).b3).toEqual(roads.b3);
+
+    // Roads off, no road: nothing
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,x2/x5/x5 2 3"]');
+    expect(await roadMarks(page)).toEqual({});
+  } finally {
+    await setUI(page, "showRoads", true);
+  }
+});

@@ -983,6 +983,48 @@ test("a flip fades the squares' marks by place", async ({ page }) => {
   }
 });
 
+test("roads are drawn on the 3D board, through turns and flips", async ({
+  page,
+}) => {
+  // A road across rank 3: five centres, five east arms (e3's to the edge)
+  // and a3's west arm
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,1,1/x5/x5 2 3"]');
+  await enter3D(page);
+  const shown = () =>
+    page.evaluate(async () => {
+      const { marks } = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      const { scene } = window.__vm.BoardScene;
+      const { animating, roads } = scene.stats();
+      return {
+        given:
+          JSON.stringify(scene.snapshot().roads) ===
+          JSON.stringify(marks.roadMarks({ ui: state.ui, game: state.game })),
+        roads: animating ? "animating" : roads,
+      };
+    });
+  try {
+    await expect.poll(shown).toEqual({ given: true, roads: 11 });
+    for (const transform of [
+      [1, 0],
+      [1, 1],
+      [0, 1],
+    ]) {
+      await setUI(page, "boardTransform", transform);
+      await expect.poll(shown).toEqual({ given: true, roads: 11 });
+    }
+    // Roads off, the game over: the road stays
+    await setUI(page, "showRoads", false);
+    await expect.poll(shown).toEqual({ given: true, roads: 11 });
+    // No road, roads off: none
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,x2/x5/x5 2 3"]');
+    await expect.poll(shown).toEqual({ given: true, roads: 0 });
+  } finally {
+    await setUI(page, "showRoads", true);
+    await setUI(page, "boardTransform", [0, 0]);
+  }
+});
+
 test("hovering and highlighting leave the board at rest", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page);

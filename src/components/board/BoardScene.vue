@@ -28,7 +28,7 @@ import {
   squares as squareTransforms,
 } from "../../scene3d/layout";
 import { pickScene } from "../../scene3d/pick";
-import { squareMarks, stackCounts } from "../../scene3d/marks";
+import { roadMarks, squareMarks, stackCounts } from "../../scene3d/marks";
 import { VIEW_DURATION, viewAt } from "../../scene3d/motion";
 import { TUNING_DEFAULTS, createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
@@ -159,6 +159,14 @@ export default {
         game,
         hover: this.hover || { coord: null, valid: false },
       });
+    },
+    // The road segments on the squares, as the 2D board's
+    roads() {
+      if (!this.wanted) {
+        return null;
+      }
+      const { ui, game } = this.$store.state;
+      return roadMarks({ ui, game });
     },
     // The marks printed on the board: the coordinates when they're in the
     // board, and the stack counts in the corner. Light or dark text against
@@ -299,6 +307,12 @@ export default {
         primary: this.$store.state.ui.theme.colors.primary,
       });
     },
+    // The roads on the squares, fading as the 2D board's do when the board
+    // animates
+    giveRoads(roads) {
+      if (!this.scene || this.lost || !roads) return;
+      this.scene.setRoads(roads, { animate: this.animate && this.started });
+    },
     // Whether the pieces show the theme's borders (a 3D setting, not the
     // theme's)
     giveBorders(on) {
@@ -348,6 +362,7 @@ export default {
       this.giveFadedOpacity(this.$store.state.ui.board3DFadeBuriedOpacity);
       this.giveSquares(this.squares);
       this.giveSquareMarks(this.squareMarks);
+      this.giveRoads(this.roads);
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
       this.giveCounts(this.counts);
@@ -586,6 +601,9 @@ export default {
     },
     squareMarks(marks, previous) {
       if (!this.justGiven(previous)) this.giveSquareMarks(marks);
+    },
+    roads(roads, previous) {
+      if (!this.justGiven(previous)) this.giveRoads(roads);
     },
     "$store.state.ui.board3DPieceBorders": "giveBorders",
     "$store.state.ui.board3DFadeBuriedOpacity": "giveFadedOpacity",

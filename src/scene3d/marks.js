@@ -185,3 +185,65 @@ export function squareMarks({ ui, game, hover }) {
     });
   return result;
 }
+
+// The road segments Square.vue draws on each square (its .road element),
+// ported from its showRoads, showRoadSegments and the classes that light
+// them: a centre, a third of the square, and an arm toward each side, `n`
+// and `e` on every square, `s` and `w` only on the south and west edges (the
+// neighbour's `n` or `e` arm covers the others). An arm reaches a third into
+// the neighbour, or stays in the square on that edge (`edges`). Each is an
+// opacity: 0.2 where the square's piece connects that way, 0.8 where it is
+// part of a road, 0 where not drawn; in the road colour of the square's top
+// piece's player. `ui` and `game` are the store's state.ui and state.game.
+// Returns { [coord]: { color, center, n, e, s, w, edges: { n, e } } }, a
+// square that shows nothing left out.
+export function roadMarks({ ui, game }) {
+  const colors = (ui.theme && ui.theme.colors) || {};
+  const { board, position, config } = game;
+  const showRoads = Boolean(
+    !(config && config.disableRoads) && ui.showRoads && !position.isGameEndFlats
+  );
+  const eog = Boolean(position.isGameEnd);
+  const result = {};
+  Object.keys(board.squares)
+    .sort()
+    .forEach((coord) => {
+      const square = board.squares[coord];
+      const piece = square.piece ? board.pieces[square.piece] : null;
+      const edges = square.static.edges;
+      const connected = square.connected || {};
+      const roads = square.roads || {};
+      const road = roads.length > 0;
+      const showSegments = showRoads || (eog && road);
+      if (!showSegments || !piece) {
+        return;
+      }
+      // The arms 2D draws: n and e always, s and w on their edges; with no
+      // side, the centre
+      const drawn = { N: true, E: true, S: edges.S, W: edges.W };
+      const opacity = (side) => {
+        if (side && !drawn[side]) {
+          return 0;
+        }
+        const isRoad = side ? roads[side] : road;
+        const isConnected = side ? connected[side] : connected.length > 0;
+        if (isRoad) {
+          return 0.8;
+        }
+        return showRoads && isConnected ? 0.2 : 0;
+      };
+      const mark = {
+        color: colors[`player${piece.color}road`],
+        center: opacity(),
+        n: opacity("N"),
+        e: opacity("E"),
+        s: opacity("S"),
+        w: opacity("W"),
+        edges: { n: Boolean(edges.N), e: Boolean(edges.E) },
+      };
+      if (mark.center || mark.n || mark.e || mark.s || mark.w) {
+        result[coord] = mark;
+      }
+    });
+  return result;
+}

@@ -69,7 +69,7 @@ import {
   frameGeometry,
   insetGeometry,
 } from "./geometry";
-import { createHighlights } from "./highlights";
+import { createHighlights, createRoads } from "./highlights";
 import { createLabels } from "./labels";
 import {
   composeTurns,
@@ -440,6 +440,8 @@ export function createScene(
   // the colour of their `current` layer
   let squareMarkList = {};
   let squarePrimary = PLACEHOLDER;
+  // The roads on the squares (marks.roadMarks's) as last given
+  let roadList = {};
   // Pieces: one instanced mesh per player and kind, and one more of each for
   // the faded pieces (keyed with FADED), see-through, which cast no shadow
   // and, like 2.5D's, show what is behind them
@@ -544,6 +546,8 @@ export function createScene(
     // The squares' marks (highlights.js) in the last frame drawn, one for
     // each layer of each square that shows
     highlights: 0,
+    // The road segments (highlights.js createRoads) in the last frame drawn
+    roads: 0,
     // The frames drawn with a front pass
     frontFrames: 0,
     // The draw calls of the last front pass, 0 without one
@@ -676,6 +680,7 @@ export function createScene(
     counts.counts = stackCounts.count();
     counts.marks = marks.count();
     counts.highlights = highlights.count();
+    counts.roads = roads.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
     if (settled && onSettled) {
@@ -868,6 +873,8 @@ export function createScene(
   const highlightGroup = new Group();
   body.add(highlightGroup);
   const highlights = createHighlights(highlightGroup);
+  // The roads, over the squares' marks, lie on the board too
+  const roads = createRoads(highlightGroup);
 
   const removeMesh = (mesh) => {
     if (mesh) {
@@ -905,6 +912,7 @@ export function createScene(
     colorLayer(insets, squareColors, rings.squares, "inset", insetShown);
     // The squares' marks fade by place as their colours do
     highlights.setPlaceFade(fadeFrom ? fade : 1);
+    roads.setPlaceFade(fadeFrom ? fade : 1);
   };
 
   const removeInsets = () => {
@@ -1449,6 +1457,29 @@ export function createScene(
       invalidate();
     },
 
+    // The roads on the squares: `list` is marks.roadMarks's, by coord.
+    // With `animate`, each change fades over highlights.FADE_DURATION along
+    // the 2D board's road curves, in the frame loop. They cast no shadow.
+    setRoads(list, { animate = false } = {}) {
+      if (disposed) {
+        return;
+      }
+      roadList = JSON.parse(JSON.stringify(list || {}));
+      const fading = animate && !paused && !lost;
+      const changed = roads.set(roadList, { animate: fading, now: clock() });
+      if (!changed) {
+        return;
+      }
+      if (fading && !animations.some((animation) => animation.roads)) {
+        animations.push({
+          roads: true,
+          step: (now) => roads.step(now),
+          finish: () => roads.step(Infinity),
+        });
+      }
+      invalidate();
+    },
+
     // Whether the pieces show the theme's borders: a frame, no new shadows
     setPieceBorders(on) {
       if (disposed) {
@@ -1654,6 +1685,10 @@ export function createScene(
         byPlace: (how === "fresh" || how === "on") && turn.kind !== "turn",
       });
       highlights.set(squareMarkList, { primary: squarePrimary });
+      roads.setSquares(squares, {
+        byPlace: (how === "fresh" || how === "on") && turn.kind !== "turn",
+      });
+      roads.set(roadList);
       fadeFrom = null;
       fade = 1;
       if (how === "fresh" || how === "on") {
@@ -1928,7 +1963,7 @@ export function createScene(
         // nor a mark half faded
         finishTurns();
         animations = animations.filter((animation) => {
-          if (animation.highlights) {
+          if (animation.highlights || animation.roads) {
             animation.finish();
             return false;
           }
@@ -1974,8 +2009,8 @@ export function createScene(
     // The pieces as drawn now, sorted by id: every field each placement was
     // given, and its scale; the number of contact shades; the stack counts on
     // the pieces, where each lies; the marks on the board, and the marks on
-    // the squares (setSquareMarks's `list`), as given; each
-    // square's ground as drawn (where it lies at rest); the pieces in motion;
+    // the squares (setSquareMarks's `list`) and the roads (setRoads's), as
+    // given; each square's ground as drawn (where it lies at rest); the pieces in motion;
     // and, only while the board turns, the `body`: { angle, lift }
     snapshot() {
       return {
@@ -1995,6 +2030,7 @@ export function createScene(
           }),
         marks: markList.map((mark) => ({ ...mark })),
         squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
+        roads: JSON.parse(JSON.stringify(roadList)),
         squares: squareList.map(({ coord, x, z }, i) => ({
           coord,
           x,
@@ -2119,6 +2155,7 @@ export function createScene(
       labels.dispose();
       marks.dispose();
       highlights.dispose();
+      roads.dispose();
       contact.dispose();
       stackCounts.dispose();
       Object.values(meshes).forEach((mesh) => mesh.dispose());

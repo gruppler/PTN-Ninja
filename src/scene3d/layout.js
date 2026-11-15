@@ -179,6 +179,17 @@ const axes = (transform) => {
   ];
 };
 
+// The direction on the scene's board, [dx, dz], of a square's side `side`
+// ("N", "E", "S" or "W") under `transform`: a unit step toward the neighbour
+// on that side
+export function screenSide(side, transform) {
+  const [[fx, rx], [fz, rz]] = axes(transform);
+  const sign = side === "S" || side === "W" ? -1 : 1;
+  const [x, z] = side === "N" || side === "S" ? [rx, rz] : [fx, fz];
+  // No negative zeros
+  return [sign * x || 0, sign * z || 0];
+}
+
 // How the board's squares move from transform `from` to `to` (each a
 // boardTransform [r, f]): a turn by `angle` (±π/2 or π) about the centre,
 // rotate([x, z], a) = [x cos a − z sin a, x sin a + z cos a]; a flip across

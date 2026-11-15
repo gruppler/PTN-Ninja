@@ -409,3 +409,369 @@ export function createHighlights(parent) {
     },
   };
 }
+
+// Roads: Square.vue's .road segments, one more layer over the marks above.
+// Each square has a centre, a third of the square, and arms toward its
+// sides, each its own rectangle, as each is its own element in 2D: `n` and
+// `e` reach a third into the neighbour on that side (or stop at the board's
+// edge), `s` and `w`, on the south and west edges only, stay in the square.
+// So no two overlap: an arm meets its neighbour's centre edge to edge. Laid
+// out by the board's sides as the squares lie (layout.screenSide), drawn
+// after the highlight layers and before the printed marks, blended as they
+// are. A change fades over FADE_DURATION along Square.vue's road curves: in
+// (to a segment shown) cubic-bezier(1, 0, 0.5, 0), out (to none)
+// cubic-bezier(0, 1, 0.5, 1).
+export const ROAD_ORDER = 0.45;
+const PARTS = ["center", "n", "e", "s", "w"];
+const FILES = "abcdefghijklmnopqrstuvwxyz";
+
+// A CSS cubic-bezier timing function: the curve's progress at time x, 0 to 1
+export const cubicBezier = (x1, y1, x2, y2) => {
+  const at = (a, b, s) =>
+    3 * a * s * (1 - s) * (1 - s) + 3 * b * s * s * (1 - s) + s * s * s;
+  return (x) => {
+    if (x <= 0) {
+      return 0;
+    }
+    if (x >= 1) {
+      return 1;
+    }
+    // x(s) rises with s for control points' x in [0, 1]: halve toward it
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 30; i++) {
+      const mid = (lo + hi) / 2;
+      if (at(x1, x2, mid) < x) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return at(y1, y2, (lo + hi) / 2);
+  };
+};
+// $transition-easing-road-in and -out
+export const roadIn = cubicBezier(1, 0, 0.5, 0);
+export const roadOut = cubicBezier(0, 1, 0.5, 1);
+
+// The board's sides as the squares lie: [dx, dz] toward the next file (E)
+// and rank (N), which is layout.screenSide("E" / "N") of the transform they
+// were laid out by
+const sidesOf = (squares) => {
+  const at = new Map(squares.map((square) => [square.coord, square]));
+  const a1 = at.get("a1");
+  const b1 = at.get("b1");
+  const a2 = at.get("a2");
+  return {
+    E: [b1.x - a1.x, b1.z - a1.z],
+    N: [a2.x - a1.x, a2.z - a1.z],
+  };
+};
+
+// The rectangles of each square's segments, where each lies: { coord,
+// part, x, z, sx, sz }, in [u, v] (east, north) from the square's centre
+// mapped by the board's sides
+const segmentsOf = (squares) => {
+  if (squares.length < 4) {
+    return [];
+  }
+  const size = Math.round(Math.sqrt(squares.length));
+  const { E, N } = sidesOf(squares);
+  const sixth = 1 / 6;
+  const list = [];
+  squares.forEach((square) => {
+    const file = FILES.indexOf(square.coord[0]);
+    const rank = Number(square.coord.slice(1)) - 1;
+    const reach = (edge) => (edge ? 0.5 : 0.5 + 1 / 3);
+    // [u0, u1, v0, v1] of each part this square draws
+    const parts = {
+      center: [-sixth, sixth, -sixth, sixth],
+      n: [-sixth, sixth, sixth, reach(rank === size - 1)],
+      e: [sixth, reach(file === size - 1), -sixth, sixth],
+    };
+    if (rank === 0) {
+      parts.s = [-sixth, sixth, -0.5, -sixth];
+    }
+    if (file === 0) {
+      parts.w = [-0.5, -sixth, -sixth, sixth];
+    }
+    PARTS.forEach((part) => {
+      if (!parts[part]) {
+        return;
+      }
+      const [u0, u1, v0, v1] = parts[part];
+      const u = (u0 + u1) / 2;
+      const v = (v0 + v1) / 2;
+      const wu = u1 - u0;
+      const wv = v1 - v0;
+      list.push({
+        coord: square.coord,
+        part,
+        x: square.x + u * E[0] + v * N[0],
+        z: square.z + u * E[1] + v * N[1],
+        sx: Math.abs(E[0]) * wu + Math.abs(N[0]) * wv,
+        sz: Math.abs(E[1]) * wu + Math.abs(N[1]) * wv,
+      });
+    });
+  });
+  return list;
+};
+
+export function createRoads(parent) {
+  const material = layerMaterial();
+  const noShadow = noShadowMaterial();
+  const plane = flatPlane(1, 1);
+  let mesh = null;
+  // The segments (segmentsOf) and, per segment, what is shown now, what it
+  // fades from and to, by which curve, from when; and what `write` last drew
+  let segments = [];
+  let shown = [];
+  let from = [];
+  let to = [];
+  let curve = [];
+  let start = [];
+  let drawn = [];
+  // While the board flips: what each place showed before it, per segment,
+  // and how far the roads have come from that (setPlaceFade)
+  let placeFrom = null;
+  let placeFade = 1;
+  let lastNow = 0;
+  const matrix = new Matrix4();
+  const blank = () => ({ color: new Color(1, 1, 1), opacity: 0 });
+  const key = ({ coord, part }) => `${coord}:${part}`;
+  // Where a segment lies: the same place under every turn and flip
+  const where = ({ x, z, sx, sz }) =>
+    [x, z, sx, sz].map((n) => Math.round(n * 6)).join(",");
+
+  const removeMesh = () => {
+    if (mesh) {
+      parent.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.dispose();
+      mesh = null;
+    }
+  };
+
+  const build = () => {
+    removeMesh();
+    if (!segments.length) {
+      return;
+    }
+    const geometry = plane.clone();
+    geometry.setAttribute(
+      "instanceOpacity",
+      new InstancedBufferAttribute(new Float32Array(segments.length), 1)
+    );
+    mesh = new InstancedMesh(geometry, material, segments.length);
+    mesh.instanceColor = new InstancedBufferAttribute(
+      new Float32Array(segments.length * 3),
+      3
+    );
+    mesh.renderOrder = ROAD_ORDER;
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.customDepthMaterial = noShadow;
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    parent.add(mesh);
+  };
+
+  const place = () => {
+    if (!mesh) {
+      return;
+    }
+    segments.forEach(({ x, z, sx, sz }, i) => {
+      matrix.makeScale(sx, 1, sz).setPosition(x, LIFT, z);
+      mesh.setMatrixAt(i, matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+
+  const scratch = new Color();
+  const write = () => {
+    if (drawn.length !== segments.length) {
+      drawn = segments.map(blank);
+    }
+    if (!mesh) {
+      return;
+    }
+    const opacity = mesh.geometry.getAttribute("instanceOpacity");
+    let any = false;
+    segments.forEach((segment, i) => {
+      let { color, opacity: alpha } = shown[i];
+      scratch.copy(color);
+      const before = placeFrom && placeFrom[i];
+      if (before && placeFade < 1) {
+        const a = before.opacity > 0 ? before.color : scratch;
+        const b = alpha > 0 ? scratch : before.color;
+        scratch.lerpColors(a, b, placeFade);
+        alpha = before.opacity + (alpha - before.opacity) * placeFade;
+      }
+      mesh.setColorAt(i, scratch);
+      opacity.setX(i, alpha);
+      drawn[i].color.copy(scratch);
+      drawn[i].opacity = alpha;
+      any = any || alpha > 0;
+    });
+    opacity.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+    mesh.visible = any;
+  };
+
+  const advance = (now) => {
+    let finished = true;
+    segments.forEach((segment, i) => {
+      if (start[i] === null) {
+        return;
+      }
+      const t = (now - start[i]) / FADE_DURATION;
+      const a = from[i];
+      const b = to[i];
+      const s = shown[i];
+      if (t >= 1) {
+        s.color.copy(b.color);
+        s.opacity = b.opacity;
+        start[i] = null;
+        return;
+      }
+      finished = false;
+      const k = curve[i](Math.max(t, 0));
+      // A segment coming or going keeps its colour while its opacity fades
+      s.color.lerpColors(
+        a.opacity > 0 ? a.color : b.color,
+        b.opacity > 0 ? b.color : a.color,
+        k
+      );
+      s.opacity = a.opacity + (b.opacity - a.opacity) * k;
+    });
+    return finished;
+  };
+
+  return {
+    // The squares, layout.squares's, as highlights.setSquares takes them
+    setSquares(next, { byPlace = false } = {}) {
+      const nextSegments = segmentsOf(next);
+      let before = null;
+      if (byPlace && segments.length === nextSegments.length) {
+        const at = new Map(segments.map((segment, i) => [where(segment), i]));
+        const places = nextSegments.map((segment) => at.get(where(segment)));
+        if (places.every((i) => i !== undefined)) {
+          // As drawn: part-way through a flip, where that flip has them
+          before = places.map((i) => {
+            const s = drawn[i] || shown[i];
+            return { color: s.color.clone(), opacity: s.opacity };
+          });
+        }
+      }
+      // Each segment keeps its values, by square and part
+      const old = new Map(segments.map((segment, i) => [key(segment), i]));
+      const keep = (list, fill) =>
+        nextSegments.map((segment) => {
+          const i = old.get(key(segment));
+          return i === undefined ? fill() : list[i];
+        });
+      const sameCount = segments.length === nextSegments.length;
+      shown = keep(shown, blank);
+      from = keep(from, blank);
+      to = keep(to, blank);
+      curve = keep(curve, () => roadIn);
+      start = keep(start, () => null);
+      segments = nextSegments;
+      placeFrom = before;
+      placeFade = before ? 0 : 1;
+      if (!sameCount || !mesh) {
+        build();
+      }
+      place();
+      write();
+    },
+
+    // As highlights.setPlaceFade
+    setPlaceFade(fade) {
+      if (!placeFrom) {
+        return;
+      }
+      placeFade = fade;
+      if (fade >= 1) {
+        placeFrom = null;
+        placeFade = 1;
+      }
+      write();
+    },
+
+    // The roads, marks.roadMarks's, by coord. With `animate`, each change
+    // fades from what is shown, from `now`; without it, it is shown at once.
+    // Returns whether anything changed.
+    set(roads, { animate = false, now = lastNow } = {}) {
+      let changed = false;
+      segments.forEach((segment, i) => {
+        const mark = roads && roads[segment.coord];
+        let next;
+        if (mark && mark[segment.part] > 0) {
+          const parsed = split(mark.color);
+          next = {
+            color: parsed.color,
+            opacity: mark[segment.part] * parsed.alpha,
+          };
+        } else {
+          next = { color: to[i].color.clone(), opacity: 0 };
+        }
+        const target = to[i];
+        if (
+          next.opacity === target.opacity &&
+          (next.opacity === 0 || next.color.equals(target.color))
+        ) {
+          return;
+        }
+        changed = true;
+        to[i] = next;
+        if (animate) {
+          const s = shown[i];
+          from[i] = { color: s.color.clone(), opacity: s.opacity };
+          // As CSS, by the curve of the state it goes to
+          curve[i] = next.opacity > 0 ? roadIn : roadOut;
+          start[i] = now;
+        } else {
+          shown[i] = { color: next.color.clone(), opacity: next.opacity };
+          start[i] = null;
+        }
+      });
+      if (changed) {
+        write();
+      }
+      return changed;
+    },
+
+    // As highlights.step
+    step(now) {
+      if (Number.isFinite(now)) {
+        lastNow = now;
+      }
+      const finished = advance(now);
+      write();
+      return finished;
+    },
+
+    // The segments shown
+    count() {
+      if (!mesh) {
+        return 0;
+      }
+      const opacity = mesh.geometry.getAttribute("instanceOpacity");
+      let count = 0;
+      for (let i = 0; i < segments.length; i++) {
+        if (opacity.getX(i) > 0) {
+          count++;
+        }
+      }
+      return count;
+    },
+
+    dispose() {
+      removeMesh();
+      plane.dispose();
+      material.dispose();
+      noShadow.dispose();
+    },
+  };
+}
