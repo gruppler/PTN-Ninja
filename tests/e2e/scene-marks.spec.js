@@ -203,3 +203,59 @@ test("square marks follow the 2D board's styles", async ({ page }) => {
     });
   }
 });
+
+test("square marks take the colours and settings 2D's do", async ({ page }) => {
+  const colors = await page.evaluate(() => {
+    const { colors } = window.app.$store.state.ui.theme;
+    return { p1: colors.player1road, p2: colors.player2road };
+  });
+  expect(colors.p1).toBeTruthy();
+  expect(colors.p2).toBeTruthy();
+  expect(colors.p1).not.toEqual(colors.p2);
+  const dispatch = (name, value) =>
+    page.evaluate(
+      ([name, value]) => window.app.$store.dispatch(name, value),
+      [name, value]
+    );
+  try {
+    // The piece just placed shows in the colour of who placed it: b2 is
+    // black's last ply, white to move; a3 in white's
+    await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2');
+    await dispatch("game/HIGHLIGHT_SQUARES", ["b2", "a3"]);
+    const placed = await squareMarks(page);
+    expect(placed.b2.player).toEqual({ color: colors.p2, opacity: 0.8 });
+    expect(placed.a3.player).toEqual({ color: colors.p1, opacity: 0.4 });
+
+    // Suggestions show only with Highlight Squares
+    await setUI(page, "highlightSquares", false);
+    const hidden = await squareMarks(page);
+    expect(hidden.b2).toBeUndefined();
+    expect(hidden.a3).toBeUndefined();
+    await setUI(page, "highlightSquares", true);
+    await dispatch("game/HIGHLIGHT_SQUARES", []);
+
+    // At the game's end, a square shows its top piece's colour: c3 is
+    // white's, black to move
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,1,1/x5/x5 2 3"]');
+    expect((await squareMarks(page, { coord: "c3", valid: true })).c3).toEqual({
+      player: { color: colors.p1, opacity: 0.35 },
+    });
+
+    // A flat win marks each flat in its colour
+    await setUI(page, "flatWinHighlights", true);
+    await loadPTN(page, '[Size "3"]\n[TPS "1,2,1/2,1,2/1,2,1 2 5"]');
+    const flats = await squareMarks(page);
+    expect(flats.a1).toEqual({ player: { color: colors.p1, opacity: 0.4 } });
+    expect(flats.b1).toEqual({ player: { color: colors.p2, opacity: 0.4 } });
+    await setUI(page, "flatWinHighlights", false);
+    const plain = await squareMarks(page);
+    expect(plain.a1).toBeUndefined();
+  } finally {
+    await page.evaluate(async () => {
+      const { dispatch } = window.app.$store;
+      await dispatch("game/HIGHLIGHT_SQUARES", []);
+      await dispatch("ui/SET_UI", ["highlightSquares", true]);
+      await dispatch("ui/SET_UI", ["flatWinHighlights", true]);
+    });
+  }
+});

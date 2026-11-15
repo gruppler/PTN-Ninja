@@ -38,6 +38,7 @@ const FULL_QUALITY = [
   "the frame's lip hides the marks behind it at a low angle",
   "from straight above, a ringed board is the 2D board's colours",
   "from straight above, every square is the theme's colour",
+  "from straight above, a highlighted square is the 2D board's colour",
   "from straight above, a see-through piece shows the board through its fill",
   "from straight above, an opaque flat's top is its colour",
 ];
@@ -1232,6 +1233,125 @@ test("pieces darken the board where they touch it", async ({ page }) => {
   expect(given.snapshot.ids).toEqual(given.snapshot.expected);
   expect(given.snapshot.scales).toEqual([1]);
   await dropScene(page);
+});
+
+// The squares' marks lie on the board under what is printed and shaded on
+// it: a label on a highlighted square is the label's colour, and a contact
+// shade darkens a marked square by as much as an unmarked one
+test("a square's marks are drawn under the board's labels and contact shades", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // A white label in the middle of c3, empty
+    const showLabel = async () => {
+      await page.evaluate(() =>
+        window.__scene.scene.setMarks(
+          [{ coord: "c3", text: "4", x: -0.5, z: 0.5, color: "#ffffff" }],
+          { font: "sans-serif", size: 0.3 }
+        )
+      );
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const { scene } = window.__scene;
+            scene.drawNow();
+            return scene.stats().marks;
+          })
+        )
+        .toBeGreaterThan(0);
+    };
+    await showLabel();
+    const box = () =>
+      page.evaluate(() => {
+        const { scene, project } = window.__scene;
+        const pts = [
+          [-0.75, 0.25],
+          [-0.25, 0.25],
+          [-0.75, 0.75],
+          [-0.25, 0.75],
+        ].map(([x, z]) => project([0, 0.3], [x, 0.002, z]));
+        const left = Math.floor(Math.min(...pts.map((p) => p[0])));
+        const top = Math.floor(Math.min(...pts.map((p) => p[1])));
+        const width = Math.ceil(Math.max(...pts.map((p) => p[0]))) - left;
+        const height = Math.ceil(Math.max(...pts.map((p) => p[1]))) - top;
+        return scene.readPixels(left, top, width, height);
+      });
+    const setMarks = (marks) =>
+      page.evaluate((marks) => {
+        window.__scene.scene.setSquareMarks(marks, { primary: "#2196f3" });
+      }, marks);
+    const distance = (a, b) =>
+      Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const label = await box();
+    await page.evaluate(() =>
+      window.__scene.scene.setMarks([], { font: "sans-serif", size: 0.3 })
+    );
+    const bare = await box();
+    await setMarks({
+      c3: { highlighter: { color: "#ff0000", opacity: 0.75 } },
+    });
+    const highlight = await box();
+    await showLabel();
+    const both = await box();
+    // The label's core: the pixels it changes most on the bare square
+    const change = label.map((p, i) => distance(p, bare[i]));
+    const most = Math.max(...change);
+    const core = change
+      .map((d, i) => [d, i])
+      .filter(([d]) => d > 0.8 * most)
+      .map(([, i]) => i);
+    expect(core.length).toBeGreaterThan(3);
+    // There, the label shows as on the bare square (to within its soft
+    // edges, the median of its core), far from the highlight beside it; a
+    // highlight over it would take it three quarters of the way there
+    const median = (list) => list.sort((a, b) => a - b)[list.length >> 1];
+    const sameAsLabel = median(core.map((i) => distance(both[i], label[i])));
+    const fromHighlight = median(
+      core.map((i) => distance(both[i], highlight[i]))
+    );
+    const labelDetail = `${core.length} core pixels: from the label ${sameAsLabel}, from the highlight ${fromHighlight}`;
+    expect(sameAsLabel, labelDetail).toBeLessThan(20);
+    expect(fromHighlight, labelDetail).toBeGreaterThan(100);
+
+    // b1's contact shade, just past its piece's edge (as above), as a share
+    // of the square's colour there with no contact shade
+    await page.evaluate(() =>
+      window.__scene.scene.setMarks([], { font: "sans-serif", size: 0.1 })
+    );
+    const NEAR = [-1.5 + 0.265, 0, 2.5];
+    const shade = () =>
+      page.evaluate((near) => {
+        const { scene, project } = window.__scene;
+        const read = () => scene.readPixel(...project([0, 0.3], near));
+        scene.setTuning({});
+        const shaded = read();
+        scene.setTuning({ contactStrength: 0 });
+        const unshaded = read();
+        scene.setTuning({});
+        return { shaded, unshaded };
+      }, NEAR);
+    const share = ({ shaded, unshaded }) =>
+      1 - luminance(shaded) / luminance(unshaded);
+    await setMarks({});
+    const plain = await shade();
+    await setMarks({ b1: { current: 0.75 } });
+    const marked = await shade();
+    const plainShare = share(plain);
+    const markedShare = share(marked);
+    const detail = `plain ${JSON.stringify(plain)}, marked ${JSON.stringify(
+      marked
+    )}`;
+    // About 0.034 on the GPU; a highlight drawn over the shade leaves a
+    // quarter of it
+    expect(plainShare, detail).toBeGreaterThan(0.02);
+    expect(markedShare, detail).toBeGreaterThan(0.75 * plainShare);
+    expect(markedShare, detail).toBeLessThan(1.25 * plainShare);
+  } finally {
+    await dropScene(page);
+  }
 });
 
 test("a piece on another darkens the groove between them", async ({ page }) => {
@@ -6576,6 +6696,61 @@ test.describe("with WebGL", () => {
       await page.evaluate((tilt) => {
         window.__vm.Board.boardRotation = tilt;
         return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
+      }, tilt);
+    }
+  });
+
+  // A highlighter mark over the square's colour, as 2D composites it
+  test("from straight above, a highlighted square is the 2D board's colour", async ({
+    page,
+  }) => {
+    await expectFullQuality(page);
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    try {
+      await page.evaluate(() => {
+        window.__vm.Board.boardRotation = [0, 0];
+      });
+      await loadPTN(page, '[Size "5"]');
+      await page.evaluate(async () => {
+        const { dispatch } = window.app.$store;
+        await dispatch("game/SET_HIGHLIGHTER_ENABLED", true);
+        await dispatch("game/SET_HIGHLIGHTER_SQUARES", { c3: "#ff0000" });
+      });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => window.__vm.BoardScene.scene.snapshot().squareMarks.c3
+          )
+        )
+        .toEqual({ highlighter: { color: "#ff0000", opacity: 0.75 } });
+      await sceneAtRest(page);
+      const { shown, square } = await page.evaluate(async () => {
+        const { camera, layout, theme } = await window.app.$scene3d();
+        const { scene, camera: cam } = window.__vm.BoardScene;
+        const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+        const square = layout
+          .squares({ size: 5, transform: [0, 0] })
+          .find((s) => s.coord === "c3");
+        const ring = layout.shownRing(square.ring, 5, colors.rings);
+        return {
+          square: (colors.rings.squares[ring] || colors.squares)[
+            square.dark ? 1 : 0
+          ],
+          shown: scene.readPixel(
+            ...camera.project(cam, [square.x, 0, square.z])
+          ),
+        };
+      });
+      const hex = compositeColors(square, "#ff0000", 0.75);
+      const wanted = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      expect(colorMatches(shown, wanted), `${shown} / ${wanted}`).toBe(true);
+    } finally {
+      await page.evaluate(async (tilt) => {
+        const { dispatch } = window.app.$store;
+        await dispatch("game/SET_HIGHLIGHTER_SQUARES", {});
+        await dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
+        window.__vm.Board.boardRotation = tilt;
+        return dispatch("ui/SET_UI", ["boardRotation", tilt]);
       }, tilt);
     }
   });

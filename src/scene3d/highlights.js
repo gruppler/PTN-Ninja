@@ -5,18 +5,32 @@
 // instanced mesh, one instance per square, in the board style's shape (the
 // whole square for a blank style), lying a hair above the squares' shapes.
 // They are lit as the board is, so a tint reads as a tint of the lit square,
-// and see-through, each instance with its colour and opacity.
+// and blended over it, each instance with its colour and opacity.
 //
-// They are drawn after everything opaque and before the board's printed marks
-// (0.5, counts.js), the contact shades (0.75, contact.js) and every
-// see-through piece (0.9 and up): their render orders are HIGHLIGHT_ORDER and
-// the two after it. They write no depth, so whatever is drawn after them
-// shows through, and they are hidden under whatever opaque is on them.
+// They are not `transparent`: three.js draws those after everything opaque,
+// whatever their render order, and so over the board's printed marks and
+// contact shades, which are drawn among the opaque meshes. Blended as the
+// printed marks are (counts.js), they sort among the opaque meshes by render
+// order: after the board (0) and the pieces, before the printed marks (0.5)
+// and the contact shades (0.75); HIGHLIGHT_ORDER and the two after it. They
+// write no depth, so whatever is drawn after them, the see-through pieces
+// too (0.9 and up), shows them through, and they are hidden under whatever
+// opaque is on them.
 //
 // A change of opacity or colour fades over FADE_DURATION with the board's
 // easing, as Square.vue's .hl transition does; the scene runs `step` in its
 // frame loop meanwhile.
-import { Color, InstancedBufferAttribute, InstancedMesh, Matrix4 } from "three";
+import {
+  Color,
+  CustomBlending,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  Matrix4,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  SrcAlphaFactor,
+  ZeroFactor,
+} from "three";
 import { parseHexRgba } from "../themes";
 import { INSET_LIFT } from "./dimensions";
 import { flatPlane, insetGeometry } from "./geometry";
@@ -42,12 +56,19 @@ const split = (hex) => {
   };
 };
 
-// A lit, see-through surface whose instances each have their colour
-// (instanceColor) and opacity (the `instanceOpacity` attribute)
+// A lit surface blended over what is drawn, whose instances each have their
+// colour (instanceColor) and opacity (the `instanceOpacity` attribute). Not
+// `transparent` (see above): blended over what is drawn by its alpha, the
+// frame's alpha kept, as the printed marks are.
 const layerMaterial = () => {
   const material = surfaceMaterial("#ffffff", 0.8);
   const lit = material.onBeforeCompile;
-  material.transparent = true;
+  material.transparent = false;
+  material.blending = CustomBlending;
+  material.blendSrc = SrcAlphaFactor;
+  material.blendDst = OneMinusSrcAlphaFactor;
+  material.blendSrcAlpha = ZeroFactor;
+  material.blendDstAlpha = OneFactor;
   material.depthWrite = false;
   // On the squares' shapes, which lie just below
   material.polygonOffset = true;
@@ -89,6 +110,8 @@ export function createHighlights(parent) {
   // Per layer, per square (by squares' index): what is shown now, what it
   // fades from and to, and when that fade started; each { color, opacity }
   let shown = [];
+  // What `write` last drew, flip fade and all, per layer and square
+  let drawn = [];
   let from = [];
   let to = [];
   let start = [];
@@ -152,6 +175,9 @@ export function createHighlights(parent) {
   const scratch = new Color();
   // Writes what is shown now into the meshes
   const write = () => {
+    if (drawn.length !== LAYERS.length || drawn[0].length !== squares.length) {
+      drawn = LAYERS.map(() => squares.map(blank));
+    }
     meshes.forEach((mesh, l) => {
       const opacity = mesh.geometry.getAttribute("instanceOpacity");
       let any = false;
@@ -169,6 +195,8 @@ export function createHighlights(parent) {
         }
         mesh.setColorAt(i, scratch);
         opacity.setX(i, alpha);
+        drawn[l][i].color.copy(scratch);
+        drawn[l][i].opacity = alpha;
         any = any || alpha > 0;
       });
       opacity.needsUpdate = true;
@@ -221,9 +249,10 @@ export function createHighlights(parent) {
         const at = new Map(squares.map((square, i) => [where(square), i]));
         const from = next.map((square) => at.get(where(square)));
         if (from.every((i) => i !== undefined)) {
+          // As drawn: part-way through a flip, where that flip has them
           before = LAYERS.map((layer, l) =>
             from.map((i) => {
-              const s = shown[l][i];
+              const s = (drawn[l] && drawn[l][i]) || shown[l][i];
               return { color: s.color.clone(), opacity: s.opacity };
             })
           );

@@ -940,6 +940,49 @@ test("the last move is marked on the board", async ({ page }) => {
   ).toBeGreaterThanOrEqual(10);
 });
 
+test("a flip fades the squares' marks by place", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]');
+  await enter3D(page);
+  const stats = () => page.evaluate(() => window.__vm.BoardScene.scene.stats());
+  try {
+    await page.evaluate(async () => {
+      const { dispatch } = window.app.$store;
+      await dispatch("game/SET_HIGHLIGHTER_ENABLED", true);
+      await dispatch("game/SET_HIGHLIGHTER_SQUARES", { a4: "#ff0000" });
+    });
+    await expect
+      .poll(async () => {
+        const { animating, highlights } = await stats();
+        return !animating && highlights;
+      })
+      .toBe(1);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.1));
+    await setUI(page, "boardTransform", [0, 1]);
+    // The a4 place fading out and the e4 place, where a4 now is, fading in
+    await expect
+      .poll(async () => {
+        const { animating, highlights } = await stats();
+        return animating ? highlights : "at rest";
+      })
+      .toBe(2);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await expect
+      .poll(async () => {
+        const { animating, highlights } = await stats();
+        return !animating && highlights;
+      })
+      .toBe(1);
+  } finally {
+    await page.evaluate(async () => {
+      const { dispatch } = window.app.$store;
+      const { BoardScene } = window.__vm;
+      if (BoardScene.scene) BoardScene.scene.setTimeScale(1);
+      await dispatch("game/SET_HIGHLIGHTER_SQUARES", {});
+    });
+    await setUI(page, "boardTransform", [0, 0]);
+  }
+});
+
 test("hovering and highlighting leave the board at rest", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page);
