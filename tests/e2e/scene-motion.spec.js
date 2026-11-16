@@ -928,23 +928,6 @@ test("an arc rises and lands", async ({ page }) => {
   expect(result.apex).toBeGreaterThanOrEqual(result.top + 0.2 - 1e-9);
 });
 
-test("the shadows give way only when frames are slow", async ({ page }) => {
-  const every = await page.evaluate(async () => {
-    const { shadowEvery } = await window.app.$scene3d();
-    return [
-      [],
-      [16.7, 16.7, 16.7, 16.7, 16.7, 16.7],
-      [20, 20, 20, 20, 20, 20],
-      [16, 16, 25, 25, 25, 16],
-      [25, 25, 25, 25, 25, 25],
-      [40, 40, 40, 40, 40, 40],
-      [45, 45, 45, 16, 16, 45],
-      [45, 45, 45, 45, 45, 45],
-    ].map(shadowEvery);
-  });
-  expect(every).toEqual([1, 1, 1, 2, 2, 2, 3, 3]);
-});
-
 const POSITION = '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2';
 
 // The placements as the store has them, before and after `type` is

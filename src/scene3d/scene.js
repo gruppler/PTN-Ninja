@@ -3,8 +3,9 @@
 // for one, or by `render`, except while something animates: then a frame
 // loop draws every frame until the last animation ends. The shadow maps are
 // redrawn only when a piece, the layout or the theme changes; while pieces
-// move, in every frame the frame rate leaves time for (SHADOW_BUDGET_MS), and
-// in the frame the last of them comes to rest.
+// move, in every frame, however slow: a frame that kept the last frame's
+// shadows would show a piece coming down under its own shadow from where it
+// was, and a piece leaving a stack still shadowing the one it left.
 //
 // The view can be driven too (`drive`): a step its owner gives, run at the
 // start of every frame the loop draws, which sets the camera (and whatever
@@ -153,25 +154,9 @@ const PLACEHOLDER = "#808080";
 // light from above as it gives a face looking up, by the hemisphere light
 // (lights.js)
 const ENVIRONMENT = 0.3;
-// While pieces move, the shadows are redrawn in every frame, unless the
-// median of the last SHADOW_FRAMES frames' intervals is over this many ms:
-// then in every second frame, and in every third over twice as many
-export const SHADOW_BUDGET_MS = 20;
 // How far under the key lamp's shadow camera's near plane a piece in flight
 // keeps its top, in squares
 const SHADOW_ROOM = 0.05;
-const SHADOW_FRAMES = 6;
-// In every how many frames the shadows are redrawn while pieces move, for
-// the intervals between the last frames, in ms: by their median (the upper
-// of the middle two of an even number), 1 for none
-export const shadowEvery = (intervals) => {
-  if (!intervals.length) {
-    return 1;
-  }
-  const sorted = [...intervals].sort((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)];
-  return median > 2 * SHADOW_BUDGET_MS ? 3 : median > SHADOW_BUDGET_MS ? 2 : 1;
-};
 
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
 // developer only) sets them with setTuning: today's values. The lamps'
@@ -570,18 +555,11 @@ export function createScene(
   let lost = false;
   let disposed = false;
   let shadowsDirty = true;
-  // The intervals between the last frames of the frame loop, in ms; when the
-  // last was drawn, in the loop; and the frames since the shadows were drawn
-  const intervals = [];
-  let lastFrameAt = null;
-  let sinceShadows = 0;
   const counts = {
     frames: 0,
     shadowFrames: 0,
-    // The frame whose shadows were drawn last, and in every how many frames
-    // they were drawn then
+    // The frame whose shadows were drawn last
     lastShadowFrame: 0,
-    shadowEvery: 1,
     calls: 0,
     triangles: 0,
     layouts: 0,
@@ -663,12 +641,6 @@ export function createScene(
     }
     let settled = false;
     const now = clock();
-    const frameAt = performance.now();
-    if (lastFrameAt !== null) {
-      intervals.push(frameAt - lastFrameAt);
-      intervals.splice(0, intervals.length - SHADOW_FRAMES);
-    }
-    const wasMoving = moving > 0;
     if (driver) {
       stepping = true;
       try {
@@ -691,20 +663,11 @@ export function createScene(
     // while the board turns or flips, or waits to
     marks.setShown(!turning());
     if (shadowsDirty) {
-      // While pieces move, as often as the frames leave time for; and in the
-      // frame the last of them comes to rest
-      const every = moving > 0 ? shadowEvery(intervals) : 1;
-      const ended = wasMoving && moving === 0;
-      if (ended || sinceShadows + 1 >= every) {
-        renderer.shadowMap.needsUpdate = true;
-        shadowsDirty = false;
-        counts.shadowFrames++;
-        counts.lastShadowFrame = counts.frames + 1;
-        counts.shadowEvery = every;
-        sinceShadows = 0;
-      } else {
-        sinceShadows++;
-      }
+      // In every frame anything has moved in, however slow the frames
+      renderer.shadowMap.needsUpdate = true;
+      shadowsDirty = false;
+      counts.shadowFrames++;
+      counts.lastShadowFrame = counts.frames + 1;
     }
     showNear();
     // The first render updates the shadow maps, if they need it
@@ -759,10 +722,6 @@ export function createScene(
     counts.outlines = outlines.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
-    lastFrameAt = busy() ? frameAt : null;
-    if (lastFrameAt === null) {
-      intervals.length = 0;
-    }
     if (settled && onSettled) {
       onSettled();
     }
@@ -2236,9 +2195,6 @@ export function createScene(
         return;
       }
       paused = Boolean(value);
-      // The frames before a stay away say nothing of those after it
-      intervals.length = 0;
-      lastFrameAt = null;
       if (paused) {
         cancel();
         driver = null;

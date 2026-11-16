@@ -10,5 +10,5 @@ export * as theme from "./theme";
 export * as marks from "./marks";
 export * as motion from "./motion";
 export * as pick from "./pick";
-export { createScene, shadowEvery } from "./scene";
+export { createScene } from "./scene";
 export { default as BoardScene } from "../components/board/BoardScene.vue";

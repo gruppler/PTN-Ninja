@@ -7,6 +7,7 @@ const {
   setUI,
   CHEAP_SCENE,
   sceneQuality,
+  expectFullQuality,
   resetView3D,
   useWebGLArgs,
   hasWebGL,
@@ -1924,6 +1925,120 @@ test("the last frame of a motion has its shadows", async ({ page }) => {
   // ...and then nothing is drawn
   await page.waitForTimeout(1000);
   expect((await sceneStats(page)).frames).toBe(stats.frames);
+});
+
+// Frames drawn one at a time, `ms` apart on a clock the page doesn't run on
+// its own: performance.now is held, and the frame loop waits, so that only
+// `frame(page)` draws, as a device that draws a frame every `ms` would. The
+// shadows' redraws follow the intervals between frames as they would there.
+const stepFrames = (page, ms) =>
+  page.evaluate((ms) => {
+    const now = performance.now.bind(performance);
+    const raf = window.requestAnimationFrame;
+    let t = now();
+    performance.now = () => t;
+    window.requestAnimationFrame = () => 0;
+    window.__frames = {
+      next: () => (t += ms),
+      restore: () => {
+        performance.now = now;
+        window.requestAnimationFrame = raf;
+        delete window.__frames;
+      },
+    };
+  }, ms);
+
+test("a stack let go comes down without its own shadow on it, at any frame rate", async ({
+  page,
+}) => {
+  // The pixels of the capstone's top are compared: drawn as the app draws it
+  await sceneQuality(page, { full: true });
+  await resetView3D(page);
+  await setUI(page, "showPTN", false);
+  // c3: white's flat under white's capstone
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  await expectFullQuality(page);
+  // Lifted, then let go: both come down
+  await tapSquare(page, "c3");
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          window.__vm.BoardScene.scene
+            .snapshot()
+            .pieces.filter((p) => p.square === "c3" && p.lifted)
+            .map((p) => p.id)
+        ),
+      { timeout: 30000 }
+    )
+    .toHaveLength(2);
+  await atRest(page);
+  // A frame every 30 ms: slow enough for the shadows to have been redrawn in
+  // only every second frame
+  await stepFrames(page, 30);
+  let frames;
+  try {
+    await page.keyboard.press("Escape");
+    frames = await page.evaluate(async () => {
+      const { camera, dimensions } = await window.app.$scene3d();
+      const { scene } = window.__vm.BoardScene;
+      const camera0 = window.__vm.BoardScene.camera;
+      const canvas = document.querySelector(".board-scene-canvas");
+      const out = [];
+      for (let i = 0; i < 60; i++) {
+        window.__frames.next();
+        scene.drawNow();
+        const cap = scene
+          .snapshot()
+          .pieces.find((p) => p.square === "c3" && p.kind === "cap");
+        const top = cap.y + dimensions.PIECE_HEIGHT.cap * cap.scale;
+        const [x, y] = camera.project(camera0, [cap.x, top, cap.z]);
+        // The middle of the top, 5 px square, as this frame drew it: read
+        // from the frame just drawn, not drawn again
+        const gl = canvas.getContext("webgl2");
+        const ratio = canvas.width / canvas.clientWidth;
+        const patch = new Uint8Array(5 * 5 * 4);
+        gl.readPixels(
+          Math.round(x * ratio) - 2,
+          gl.drawingBufferHeight - Math.round(y * ratio) - 3,
+          5,
+          5,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          patch
+        );
+        let level = 0;
+        for (let p = 0; p < patch.length; p += 4) {
+          level +=
+            (0.2126 * patch[p] +
+              0.7152 * patch[p + 1] +
+              0.0722 * patch[p + 2]) /
+            25;
+        }
+        const stats = scene.stats();
+        out.push({ y: cap.y, level, moving: stats.moving });
+        if (!stats.moving && !stats.animating) break;
+      }
+      return out;
+    });
+  } finally {
+    await page.evaluate(() => window.__frames && window.__frames.restore());
+  }
+  const coming = frames.filter((f) => f.moving > 0);
+  // It came down over several frames, and landed
+  expect(coming.length).toBeGreaterThan(5);
+  expect(coming[coming.length - 1].y).toBeLessThan(coming[0].y);
+  // Its top in the open light all the way down: as bright as once it has
+  // landed, give or take what the light's angle changes. Its stale shadow, in
+  // a frame that kept the last frame's shadows, darkens it by 60 or more.
+  const landed = frames[frames.length - 1].level;
+  coming.forEach(({ y, level }) =>
+    expect(
+      Math.abs(level - landed),
+      `the top at y ${y.toFixed(3)}`
+    ).toBeLessThan(12)
+  );
 });
 
 test("a piece in flight has no contact shade until it lands", async ({
