@@ -26,10 +26,11 @@ test.describe.configure({ timeout: 180000 });
 // Where the board rested, in every case below, before it was sized in one
 // pass. RECORD_BOARD_RESIZE=1 writes it anew from what the board does now
 // (or =<file> writes it there). Two recordings of the old board disagreed
-// in two cases, where the 2.5D board's fit, with perspective, depended on
-// when it was measured (on entering 2.5D, and as 3D gave way to 2.5D in the
-// vertical layout): those have the second recording's outcome as their
-// `alternative`, and either will do.
+// where the 2.5D board's fit, with perspective, depended on when it was
+// measured (on entering 2.5D): those have the second recording's outcome as
+// their `alternative`, and either will do. 3D in the vertical layout (the
+// 560 x 800 window) is the scene's since the scene has that layout: those
+// eight cases were recorded anew then.
 const FIXTURE = path.join(__dirname, "fixtures", "board-resize.json");
 // What is compared of each case
 const PARTS = ["board", "container", "square", "stone", "unplayed", "view"];
@@ -253,15 +254,11 @@ test("the board rests where it did after a resize", async ({ page }) => {
         if (!record) {
           expect(found[key].scene, key).toBe(expected[key].scene);
         }
-        // Where 3D gives way to 2.5D (the vertical layout: the 560 x 800
-        // window, 8 cases, 3d and 3d-ortho at each of the 4 sizes), where the
-        // board rests is compared only coarsely, on any renderer: within
-        // 3 px (the view's scale within 0.02). The 2.5D fit that runs there
-        // is not a fixed point (it corrects from the scale it starts at), so
-        // where it rests depends on when it runs: by up to 1.5 px on the GPU.
-        const unstable = win.width === 560 && v.view === "3d";
-        const near = unstable ? 3 : 1;
-        const nearScale = unstable ? 0.02 : 0.01;
+        // Every part within 1 px (the view's scale within 0.01). 3D shows
+        // the scene in the vertical layout too (the 560 x 800 window), whose
+        // fit is worked out afresh for the space it rests in.
+        const near = 1;
+        const nearScale = 0.01;
         if (!record) {
           // Every part within `near` px (the view's scale within
           // `nearScale`) of where the old board rested, or of its other

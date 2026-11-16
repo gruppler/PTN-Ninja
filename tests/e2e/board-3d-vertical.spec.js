@@ -636,3 +636,111 @@ test("the lamps' shadows reach the reserve under the board at every size", async
     );
   }
 });
+
+// The marks on the board in the vertical layout: a road, the last move's
+// outline and a stack's count, where the squares they belong to are drawn
+test("roads, the last move's outline and stack counts are drawn in vertical layout", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setUI(page, "showRoads", true);
+  await setUI(page, "highlightPieces", true);
+  await setUI(page, "stackCounts", true);
+  await setUI(page, "centerStackCounts", true);
+  try {
+    // White's road along the bottom row, c1 a stack of three, e1 to play
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/1,1,121,1,x 1 10"]');
+    await enter3D(page);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "e1")
+    );
+    await atRest(page);
+    const shot = await page.evaluate(() => {
+      const { Board, BoardScene } = window.__vm;
+      const { pieces } = window.app.$store.state.game.board;
+      return {
+        vertical: Board.sceneLayout.vertical,
+        snapshot: BoardScene.scene.snapshot(),
+        e1: Object.keys(pieces).filter((id) => pieces[id].square === "e1"),
+      };
+    });
+    expect(shot.vertical).toBe(true);
+    const { snapshot } = shot;
+    const square = (coord) => snapshot.squares.find((s) => s.coord === coord);
+    // A road segment on each square of the row, on that square
+    for (const coord of ["a1", "b1", "c1", "d1", "e1"]) {
+      const { x, z } = square(coord);
+      const on = snapshot.roadSegments.filter(
+        (s) =>
+          s.coord === coord &&
+          Math.abs(s.x - x) <= 0.5 &&
+          Math.abs(s.z - z) <= 0.5
+      );
+      expect(on.length, coord).toBeGreaterThan(0);
+    }
+    // The last move's flat outlined
+    expect(snapshot.outlined).toEqual(shot.e1);
+    // c1's count, 3, on its stack
+    const c1 = square("c1");
+    const count = snapshot.counts.find((c) => c.text === "3");
+    expect(count).toBeTruthy();
+    expect(Math.abs(count.x - c1.x)).toBeLessThan(0.5);
+    expect(Math.abs(count.z - c1.z)).toBeLessThan(0.5);
+  } finally {
+    await setUI(page, "highlightPieces", false);
+    await setUI(page, "stackCounts", false);
+    await setUI(page, "centerStackCounts", false);
+  }
+});
+
+// Out of 3D and back within the keep-alive, in vertical layout: the same
+// scene shows again at once, laid out as it was, with the position as it is
+test("leaving and coming back to 3D within the keep-alive keeps the scene", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await enter3D(page);
+  await atRest(page);
+  const before = await page.evaluate(() => {
+    const { BoardScene } = window.__vm;
+    BoardScene.scene.__mark = true;
+    return BoardScene.scene.stats().lampsBuilt;
+  });
+  await choose(page, "2.5d");
+  await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+  // A move made meanwhile
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/INSERT_PLY", "a6")
+  );
+  await enter3D(page);
+  await atRest(page);
+  const after = await page.evaluate(() => {
+    const { Board, BoardScene } = window.__vm;
+    const L = Board.sceneLayout;
+    const shot = BoardScene.scene.snapshot();
+    const { pieces } = window.app.$store.state.game.board;
+    const a6 = Object.keys(pieces).find((id) => pieces[id].square === "a6");
+    return {
+      mark: Boolean(BoardScene.scene.__mark),
+      lamps: BoardScene.scene.stats().lampsBuilt,
+      vertical: L.vertical,
+      a6:
+        Boolean(a6) &&
+        shot.pieces.some((p) => p.id === a6 && p.square === "a6"),
+      reserveInPanel: shot.pieces
+        .filter((p) => !p.square)
+        .every(
+          ({ x, z }) =>
+            x > L.panel.x0 && x < L.panel.x1 && z > L.panel.z0 && z < L.panel.z1
+        ),
+    };
+  });
+  expect(after).toEqual({
+    mark: true,
+    lamps: before,
+    vertical: true,
+    a6: true,
+    reserveInPanel: true,
+  });
+});
