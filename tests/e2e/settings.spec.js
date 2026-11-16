@@ -160,7 +160,7 @@ test.describe("settings registry", () => {
     expect(result.in3D).toBe(false);
     expect(result.rotation).toEqual({
       options: ["tilt", "turntable"],
-      default: "tilt",
+      default: "turntable",
       in2D: true,
       in25D: true,
       in3D: false,

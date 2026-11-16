@@ -180,6 +180,9 @@ const resetUI = async (page) => {
 test.beforeEach(async ({ page }) => {
   await resetView3D(page);
   await sceneQuality(page);
+  // These tests tilt the board with boardRotation: Tilt, not the default
+  // Turntable
+  await setUI(page, "board3DRotation", "tilt");
 });
 
 test.afterEach(async ({ page }) => {

@@ -819,6 +819,8 @@ export default {
         metrics: this.sceneMetrics,
         layout: this.sceneLayout,
         perspective: this.scenePerspective,
+        // The turntable's size is the default tilt's
+        home: this.$store.state.ui.defaults.boardRotation,
       });
     },
     // The fit, zoomed about the board's centre

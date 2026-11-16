@@ -23,9 +23,9 @@ const defaultState = {
   // How much of a faded buried piece shows
   board3DFadeBuriedOpacity: 0.6,
   board3DPieceBorders: true,
-  // How the 3D view turns: "tilt", as 2.5D near straight above and a
-  // turntable lower down, or "turntable", with its own view
-  board3DRotation: "tilt",
+  // How the 3D view turns: "turntable", with its own view, or "tilt", as
+  // 2.5D near straight above and a turntable lower down
+  board3DRotation: "turntable",
   // The turntable's view: [azimuth, elevation] in degrees, the elevation
   // from straight above (the default tilt's)
   board3DTurntable: [0, 19.5],

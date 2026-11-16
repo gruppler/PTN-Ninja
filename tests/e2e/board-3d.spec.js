@@ -96,6 +96,9 @@ test("a top view's colour match allows only the sheen near black", () => {
 test.beforeEach(async ({ page }) => {
   await sceneQuality(page, { full: FULL_QUALITY.includes(test.info().title) });
   await resetView3D(page);
+  // These tests tilt the board with boardRotation: Tilt, not the default
+  // Turntable
+  await setUI(page, "board3DRotation", "tilt");
 });
 
 test.afterEach(async ({ page }) => {
@@ -3849,6 +3852,10 @@ test.describe("with WebGL", () => {
         return {
           above: top + Math.min(...ys),
           below: space.height - top - Math.max(...ys),
+          // The view's scale, and where its pivot is, from the space's top
+          scale: BoardScene.shown.scale,
+          pivot: top + Board.sceneMetrics.origin.y,
+          height: space.height,
         };
       }, which);
     // The space above and below the 2D board's squares
@@ -3935,8 +3942,18 @@ test.describe("with WebGL", () => {
             await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
             await find(page, "Board");
             await find(page, "BoardScene");
-            expect(Math.abs(scene.above - board.above), label).toBeLessThan(2);
-            expect(Math.abs(scene.below - board.below), label).toBeLessThan(2);
+            // The turntable at the default tilt's size, about the pivot
+            const k = mode === "tilt" ? 1 : scene.scale;
+            if (mode === "tilt") {
+              expect(scene.scale, label).toBe(1);
+            }
+            const above = scene.pivot - k * (scene.pivot - board.above);
+            const below =
+              scene.height -
+              scene.pivot -
+              k * (scene.height - board.below - scene.pivot);
+            expect(Math.abs(scene.above - above), label).toBeLessThan(2);
+            expect(Math.abs(scene.below - below), label).toBeLessThan(2);
           }
         }
       }
@@ -5561,6 +5578,8 @@ test.describe("with WebGL", () => {
         CHEAP_SCENE
       );
       await setUI(page, "showPTN", false);
+      // Two fingers tilt the board: Tilt, not the default Turntable
+      await setUI(page, "board3DRotation", "tilt");
       await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. b2 Sd3');
       await choose(page, "3d");
       await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
@@ -7728,7 +7747,7 @@ test.describe("with WebGL", () => {
       }
     });
 
-    test("the board keeps its size as it turns, and eases to and from Tilt's", async ({
+    test("the board keeps the default tilt's size as it turns, and eases to and from Tilt's", async ({
       page,
     }) => {
       test.setTimeout(400000);
@@ -7747,8 +7766,16 @@ test.describe("with WebGL", () => {
           const at = camera.project(cam, centre);
           const { space, origin } = Board.sceneMetrics;
           const { x, y } = BoardScene.shown;
+          // The default tilt's fit, whose size the turntable keeps
+          const home = camera.fit({
+            rotation: window.app.$store.state.ui.defaults.boardRotation,
+            metrics: Board.sceneMetrics,
+            layout: Board.sceneLayout,
+            perspective: Board.scenePerspective,
+          });
           return {
             scale: BoardScene.shown.scale,
+            home: home.scale,
             reach: cam.orthographic
               ? cam.halfHeight
               : Math.hypot(...cam.position.map((v, i) => v - centre[i])),
@@ -7773,8 +7800,10 @@ test.describe("with WebGL", () => {
           .toEqual({ transform: true, camera: true });
         views.push({ view, ...(await drawn()) });
       }
-      // From straight above, the 2D board's size and place
-      expect(views[0].scale).toBe(1);
+      // From straight above, the default tilt's size, at the 2D board's
+      // place
+      expect(views[0].scale).toBe(views[0].home);
+      expect(views[0].home).not.toBe(1);
       expect(views[0].offset).toEqual([0, 0]);
       views.forEach(({ view, scale, off, offset, middle }) => {
         expect(scale, `${view}`).toBe(views[0].scale);
@@ -7831,7 +7860,56 @@ test.describe("with WebGL", () => {
         expect(sampled.worst, mode).toBeLessThan(1.5);
         expect((await drawn()).scale, mode).toBe(to);
       }
+      // At their defaults, Tilt and Turntable are one view: switching from
+      // one to the other moves nothing
       await setUI(page, "boardRotation", [0, 0.65]);
+      await turn(page, [0, 19.5]);
+      for (const mode of ["tilt", "turntable", "tilt", "turntable"]) {
+        await sceneAtRest(page);
+        const before = await page.evaluate(() =>
+          window.__vm.BoardScene.camera.position.slice()
+        );
+        await slowView(page, SLOW);
+        await startSampling(page);
+        await setUI(page, "board3DRotation", mode);
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve))
+            )
+        );
+        await slowView(page, 1);
+        await sceneAtRest(page);
+        // How far apart the container's transforms drawn were, in px at its
+        // corners (a matrix's entries less its translation, by the
+        // container's size)
+        const spread = await page.evaluate(() => {
+          const size = Math.max(
+            window.__vm.Board.sceneMetrics.width,
+            window.__vm.Board.sceneMetrics.height
+          );
+          const all = [...window.__sampling.seen].map((t) =>
+            new DOMMatrix(t).toFloat64Array()
+          );
+          let worst = 0;
+          all.forEach((m) =>
+            m.forEach((v, i) => {
+              const k = i === 12 || i === 13 || i === 14 ? 1 : size;
+              worst = Math.max(worst, Math.abs(v - all[0][i]) * k);
+            })
+          );
+          return worst;
+        });
+        const sampled = await stopSampling(page);
+        const after = await page.evaluate(() =>
+          window.__vm.BoardScene.camera.position.slice()
+        );
+        expect(spread, mode).toBeLessThan(0.5);
+        expect(sampled.worst, mode).toBeLessThan(1.5);
+        after.forEach((v, i) =>
+          expect(Math.abs(v - before[i]), mode).toBeLessThan(0.01)
+        );
+      }
     });
 
     test("a drag turns the turntable: sideways round, up and down to the limits", async ({

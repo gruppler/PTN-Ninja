@@ -27,6 +27,9 @@ test.beforeEach(async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await sceneQuality(page);
   await resetView3D(page);
+  // These tests tilt the board with boardRotation: Tilt, not the default
+  // Turntable
+  await setUI(page, "board3DRotation", "tilt");
   await setUI(page, "showPTN", false);
 });
 
@@ -1093,6 +1096,9 @@ test("the last move is marked on the board", async ({ page }) => {
   // Pixels are compared: the scene as the app draws it
   await sceneQuality(page, { full: true });
   await resetView3D(page);
+  // These tests tilt the board with boardRotation: Tilt, not the default
+  // Turntable
+  await setUI(page, "board3DRotation", "tilt");
   await setUI(page, "showPTN", false);
   // b2 is the last ply; d4 is a square of b2's colour with nothing on it
   await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2');
@@ -1954,6 +1960,9 @@ test("a stack let go comes down without its own shadow on it, at any frame rate"
   // The pixels of the capstone's top are compared: drawn as the app draws it
   await sceneQuality(page, { full: true });
   await resetView3D(page);
+  // These tests tilt the board with boardRotation: Tilt, not the default
+  // Turntable
+  await setUI(page, "board3DRotation", "tilt");
   await setUI(page, "showPTN", false);
   // c3: white's flat under white's capstone
   await loadPTN(page, POSITION);

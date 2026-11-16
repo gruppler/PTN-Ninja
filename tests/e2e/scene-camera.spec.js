@@ -664,7 +664,7 @@ test("the view turns, tilts and scales about the whole board's centre", async ({
   expect(worst).toBeLessThan(1e-6);
 });
 
-test("the turntable keeps the top view's size from every side", async ({
+test("the turntable keeps the default tilt's size from every side", async ({
   page,
 }) => {
   const results = await page.evaluate(
@@ -682,8 +682,10 @@ test("the turntable keeps the top view's size from every side", async ({
           for (const perspective of [1385.6406, 800, 0]) {
             const L = layout.boardLayout(metrics, { size });
             const args = { metrics, layout: L, perspective };
-            // The straight-down view's fit, as Tilt has it there
+            // The straight-down view's fit, as Tilt has it there, and the
+            // default tilt's, whose size the turntable keeps
             const top = camera.fit({ rotation: [0, 0], ...args });
+            const home = camera.fit({ rotation: [0, 0.65], ...args });
             const camOf = (turntable, f) =>
               camera.cameraFor({
                 matrix: camera.cssMatrix({ turntable, ...f }),
@@ -718,6 +720,7 @@ test("the turntable keeps the top view's size from every side", async ({
                 f,
                 g,
                 top,
+                home,
                 reach: reach(cam) / reach(camUnturned),
                 drawn: camera.project(cam, centre),
                 box: boxMiddle(camUnturned),
@@ -733,13 +736,25 @@ test("the turntable keeps the top view's size from every side", async ({
   );
   expect(results).toHaveLength(2 * 3 * 3 * 15);
   results.forEach(
-    ({ label, elevation, f, g, top, reach, drawn, box, middle, pivot }) => {
-      // From straight above, the 2D position
+    ({
+      label,
+      elevation,
+      f,
+      g,
+      top,
+      home,
+      reach,
+      drawn,
+      box,
+      middle,
+      pivot,
+    }) => {
+      // From straight above, the tilt's is the 2D position
       expect(top, label).toEqual({ scale: 1, x: 0, y: 0 });
-      // The top view's size at every azimuth and elevation, moved up or down
-      // only, by as much at every azimuth of an elevation: the board turns in
-      // place
-      expect(f.scale, label).toBe(1);
+      // The default tilt's size at every azimuth and elevation, moved up or
+      // down only, by as much at every azimuth of an elevation: the board
+      // turns in place
+      expect(f.scale, label).toBe(home.scale);
       expect(f.x, label).toBe(0);
       expect(f.y, label).toBe(g.y);
       // The camera as far from the board's centre as from the unturned view
@@ -751,14 +766,54 @@ test("the turntable keeps the top view's size from every side", async ({
       expect(Math.abs(drawn[1] - pivot[1] - f.y), label).toBeLessThan(1e-6);
       expect(Math.abs(drawn[0] - middle[0]), label).toBeLessThan(1e-6);
       if (elevation === 0) {
-        // From straight above, not moved: the 2D position
-        expect(f, label).toEqual(top);
+        // From straight above, not moved: the 2D position, at that size
+        expect(f, label).toEqual({ scale: home.scale, x: 0, y: 0 });
       } else {
         // Lower down, the board, unturned, drawn in the middle of the canvas
         expect(Math.abs(box - middle[1]), label).toBeLessThan(0.05);
       }
     }
   );
+});
+
+test("at the defaults, the turntable draws the tilt's picture", async ({
+  page,
+}) => {
+  const worst = await page.evaluate(async (A) => {
+    const { layout, camera, dimensions } = await window.app.$scene3d();
+    const NARROW = {
+      ...A,
+      space: { width: 420, height: 760 },
+      origin: { x: 210, y: 380 },
+    };
+    let worst = 0;
+    for (const metrics of [A, NARROW])
+      for (const size of [3, 6, 8])
+        for (const perspective of [1385.6406, 800, 0]) {
+          const L = layout.boardLayout(metrics, { size });
+          const args = { metrics, layout: L, perspective };
+          const camOf = (view) =>
+            camera.cameraFor({
+              matrix: camera.cssMatrix({ ...view, ...camera.fit(view) }),
+              ...args,
+            });
+          const tilt = camOf({ rotation: [0, 0.65], ...args });
+          const turntable = camOf({ turntable: [0, 19.5], ...args });
+          const f = L.frame;
+          for (const p of [
+            [f.x0, dimensions.LIP, f.z0],
+            [f.x1, dimensions.LIP, f.z0],
+            [f.x0, dimensions.LIP, f.z1],
+            [f.x1, dimensions.LIP, f.z1],
+          ]) {
+            const a = camera.project(tilt, p);
+            const b = camera.project(turntable, p);
+            worst = Math.max(worst, Math.hypot(a[0] - b[0], a[1] - b[1]));
+          }
+        }
+    return worst;
+  }, A);
+  expect(worst).toBeLessThan(0.5);
 });
 
 test("the turntable board is in the middle of its space across from every side", async ({
