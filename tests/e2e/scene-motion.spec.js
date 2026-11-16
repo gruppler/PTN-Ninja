@@ -1198,23 +1198,29 @@ test("a flip is never shorter than a turn or longer than its cap", async ({
 
 // Nothing solid passes through anything. The placements after each of
 // `steps` (a PTN to load, or [type, payload] to dispatch), with Buried
-// Pieces `buried`, on the board as the store has it, reserve shown
-const stagesOf = async (page, steps, buried = "full") => {
+// Pieces `buried`, on the board as the store has it, reserve shown, beside
+// the board or, `vertical`, under it
+const stagesOf = async (page, steps, buried = "full", vertical = false) => {
   const take = () =>
-    page.evaluate(async (buried) => {
-      const { layout } = await window.app.$scene3d();
-      const { state } = window.app.$store;
-      return {
-        size: state.game.config.size,
-        pieces: layout.pieceTransforms({
-          pieces: state.game.board.pieces,
-          config: state.game.config,
-          transform: [0, 0],
-          showUnplayed: true,
-          buried,
-        }),
-      };
-    }, buried);
+    page.evaluate(
+      async ([buried, vertical]) => {
+        const { layout } = await window.app.$scene3d();
+        const { state } = window.app.$store;
+        return {
+          size: state.game.config.size,
+          ...(vertical ? { vertical } : {}),
+          pieces: layout.pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform: [0, 0],
+            showUnplayed: true,
+            buried,
+            vertical,
+          }),
+        };
+      },
+      [buried, vertical]
+    );
   const stages = [];
   for (const step of steps) {
     if (typeof step === "string") {
@@ -1306,7 +1312,8 @@ const collisions = (page, stages, times = []) =>
         motion.motionEnd ? motion.motionEnd(m) : m.delay + m.duration;
       // The scene's ceiling for a board of this size (scene.js): the key
       // lamp's shadow near plane, less 0.05, for a board laid out as
-      // board-3d.spec's buildScene lays one out
+      // board-3d.spec's buildScene lays one out, or, `vertical`, as a
+      // portrait screen lays one out, its panel a square high under it
       const METRICS = {
         space: { width: 800, height: 500 },
         origin: { x: 400, y: 250 },
@@ -1316,8 +1323,22 @@ const collisions = (page, stages, times = []) =>
         rows: [0, 35.2, 360, 0, 0],
         em: 15.75,
       };
-      const ceilingOf = (size) =>
-        lights.shadowCeilings(layout.boardLayout(METRICS, { size })).key - 0.05;
+      const metricsOf = (size, vertical) =>
+        vertical
+          ? {
+              space: { width: 390, height: 700 },
+              origin: { x: 195, y: 350 },
+              width: 360,
+              height: 395.2 + 360 / size,
+              cols: [0, 360, 0],
+              rows: [0, 35.2, 360, 360 / size, 0],
+              em: 15.75,
+            }
+          : METRICS;
+      const ceilingOf = (size, vertical) =>
+        lights.shadowCeilings(
+          layout.boardLayout(metricsOf(size, vertical), { size })
+        ).key - 0.05;
       const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
       // Each piece's motion, { m, start }, by id
@@ -1355,7 +1376,7 @@ const collisions = (page, stages, times = []) =>
           stages[s].pieces,
           {
             animate: true,
-            ceiling: ceilingOf(stages[s].size),
+            ceiling: ceilingOf(stages[s].size, Boolean(stages[s].vertical)),
             keep,
             together: Boolean(stages[s].together),
           }
@@ -1629,9 +1650,50 @@ const CASES = [
     ],
   ],
 ];
-for (const [name, steps, times = [], buried = "full"] of CASES) {
+// In the vertical layout, the reserve under the board: placements from each
+// player's full piles to the far row and to the near row, on 6x6 and on 8x8,
+// whose piles are 16 flats high; an undo back to the reserve; a move past
+// the piles and back
+const VERTICAL_CASES = [6, 8].flatMap((size) => {
+  const empty = Array(size).fill(`x${size}`).join("/");
+  const last = "abcdefgh"[size - 1];
+  return [1, 2].flatMap((player) => [
+    [
+      `${size}x${size}: player ${player}'s flat to the far row`,
+      [
+        `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
+        ["game/INSERT_PLY", `${last}${size}`],
+      ],
+    ],
+    [
+      `${size}x${size}: player ${player}'s flat to the near row`,
+      [
+        `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
+        ["game/INSERT_PLY", "a1"],
+      ],
+    ],
+    [
+      `${size}x${size}: player ${player}'s capstone to the near row, and undone`,
+      [
+        `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
+        ["game/INSERT_PLY", `C${last}1`],
+        PREV,
+      ],
+    ],
+  ]);
+});
+for (const [name, steps, times = [], buried = "full", vertical = false] of [
+  ...CASES,
+  ...VERTICAL_CASES.map(([name, steps]) => [
+    `${name} (vertical)`,
+    steps,
+    [],
+    "full",
+    true,
+  ]),
+]) {
   test(`nothing passes through anything: ${name}`, async ({ page }) => {
-    const stages = await stagesOf(page, steps, buried);
+    const stages = await stagesOf(page, steps, buried, vertical);
     // Each stage at once after the last unless timed: run them in pairs
     const found = [];
     if (times.length) {
@@ -1729,32 +1791,50 @@ test("a stack in hand slides on, and its last piece arcs or is set down", async 
 // A jump of more than one ply: the pieces pass each other freely, as on the
 // 2D board, and clear only what stands still, so no arc is held under the
 // ceiling for want of room among the others. On 8x8, 60 pieces; on 5x5, 36.
-for (const [size, row, rows, count] of [
-  [8, "12,21,12,21,1,2,x2", 6, 60],
-  [5, "12,21,12,21,1", 4, 36],
+for (const [size, row, rows, count, vertical] of [
+  [8, "12,21,12,21,1,2,x2", 6, 60, false],
+  [5, "12,21,12,21,1", 4, 36, false],
+  [8, "12,21,12,21,1,2,x2", 6, 60, true],
+  [5, "12,21,12,21,1", 4, 36, true],
 ]) {
-  test(`a jump across a whole game clears what stands still (${size}x${size})`, async ({
-    page,
-  }) => {
+  test(`a jump across a whole game clears what stands still (${size}x${size}${
+    vertical ? ", vertical" : ""
+  })`, async ({ page }) => {
     const empty = Array(size - rows).fill(`x${size}`);
-    const stages = await stagesOf(page, [
-      `[Size "${size}"]\n[TPS "${[...empty, ...Array(rows).fill(row)].join(
-        "/"
-      )} 1 31"]`,
-      `[Size "${size}"]`,
-    ]);
+    const stages = await stagesOf(
+      page,
+      [
+        `[Size "${size}"]\n[TPS "${[...empty, ...Array(rows).fill(row)].join(
+          "/"
+        )} 1 31"]`,
+        `[Size "${size}"]`,
+      ],
+      "full",
+      vertical
+    );
     const result = await page.evaluate(
-      async ([end, start, size]) => {
+      async ([end, start, size, vertical]) => {
         const { layout, motion, lights } = await window.app.$scene3d();
-        const METRICS = {
-          space: { width: 800, height: 500 },
-          origin: { x: 400, y: 250 },
-          width: 465,
-          height: 395.2,
-          cols: [0, 360, 105],
-          rows: [0, 35.2, 360, 0, 0],
-          em: 15.75,
-        };
+        // As "nothing passes through anything" lays the board out
+        const METRICS = vertical
+          ? {
+              space: { width: 390, height: 700 },
+              origin: { x: 195, y: 350 },
+              width: 360,
+              height: 395.2 + 360 / size,
+              cols: [0, 360, 0],
+              rows: [0, 35.2, 360, 360 / size, 0],
+              em: 15.75,
+            }
+          : {
+              space: { width: 800, height: 500 },
+              origin: { x: 400, y: 250 },
+              width: 465,
+              height: 395.2,
+              cols: [0, 360, 105],
+              rows: [0, 35.2, 360, 0, 0],
+              em: 15.75,
+            };
         const ceiling =
           lights.shadowCeilings(layout.boardLayout(METRICS, { size })).key -
           0.05;
@@ -1776,7 +1856,7 @@ for (const [size, row, rows, count] of [
           crowded: plan(full, start, false),
         };
       },
-      [stages[0].pieces, stages[1].pieces, size]
+      [stages[0].pieces, stages[1].pieces, size, vertical]
     );
     expect(result.back.arcs).toBe(count);
     expect(result.back.capped).toBe(0);

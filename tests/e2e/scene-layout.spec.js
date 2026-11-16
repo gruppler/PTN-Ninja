@@ -1444,4 +1444,37 @@ test.describe("vertical layout", () => {
       }
     }
   });
+
+  // The piles under the board stand where its corners sweep as it turns:
+  // it rises over the tallest of them
+  test("a turning board lifts clear of the reserve under it", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]');
+    const result = await page.evaluate(async () => {
+      const { layout, dimensions } = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      const placements = layout.pieceTransforms({
+        pieces: state.game.board.pieces,
+        config: state.game.config,
+        transform: [0, 0],
+        showUnplayed: true,
+        vertical: true,
+      });
+      const tallest = Math.max(
+        ...placements.map((p) => p.y + dimensions.PIECE_HEIGHT[p.kind])
+      );
+      return {
+        tallest,
+        clearance: layout.TURN_CLEARANCE + dimensions.BODY_THICKNESS,
+        lift: layout.turnLift(6, placements),
+        // Half way through a quarter turn, its corners over the piles
+        need: layout.turnNeed(6, placements)(Math.PI / 4),
+      };
+    });
+    // Twelve flats
+    expect(result.tallest).toBeCloseTo(12 * 0.1875, 9);
+    expect(result.lift).toBeCloseTo(result.tallest + result.clearance, 9);
+    expect(result.need).toBeCloseTo(result.tallest + result.clearance, 9);
+  });
 });
