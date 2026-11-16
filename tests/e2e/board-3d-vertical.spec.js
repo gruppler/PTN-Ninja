@@ -292,6 +292,7 @@ const colorMatches = (shown, wanted) =>
 test("from straight above, every square and the panel are the theme's colour", async ({
   page,
 }) => {
+  test.setTimeout(900000);
   await page.setViewportSize({ width: 390, height: 844 });
   await loadPTN(page, '[Size "6"]');
   await enter3D(page);
@@ -344,9 +345,16 @@ test("from straight above, every square and the panel are the theme's colour", a
         ({ coord, shown, wanted }) =>
           `${coord}: ${shown.slice(0, 3)} / ${wanted}`
       );
-  for (const theme of ["classic", "paper", "stealth"]) {
+  // Every size in classic; a light theme and a dark one at the smallest and
+  // largest (each frame drawn at full quality takes seconds under software
+  // rendering)
+  for (const [theme, sizes] of [
+    ["classic", [3, 4, 5, 6, 7, 8]],
+    ["paper", [3, 8]],
+    ["stealth", [3, 8]],
+  ]) {
     await setUI(page, "themeID", theme);
-    for (let size = 3; size <= 8; size++) {
+    for (const size of sizes) {
       await loadPTN(page, `[Size "${size}"]`);
       await expect
         .poll(() =>
