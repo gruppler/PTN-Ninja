@@ -94,36 +94,54 @@ export function tiltTurntable([x, y]) {
   return [-45 * x, MAX_ANGLE * y];
 }
 
+// A rotation `matrix` as rotateZ(roll) rotateX(elevation) rotateZ(azimuth),
+// in degrees: a turntable's view, rolled about the screen's normal. The
+// elevation is in (0°, 180°), which a tilt off straight above always is.
+function turntableAngles(matrix) {
+  // Column-major: e[column * 4 + row]
+  const e = matrix.elements;
+  return {
+    roll: Math.atan2(e[8], -e[9]) * DEGREES,
+    elevation: Math.acos(Math.max(-1, Math.min(1, e[10]))) * DEGREES,
+    azimuth: Math.atan2(e[2], e[6]) * DEGREES,
+  };
+}
+
 // The 3D view's tilt: the 2.5D board's up to BLEND_START, where a sideways
 // drag spins the board about the screen's normal; a turntable's view from
 // BLEND_END, where it turns the board about its own vertical axis and never
-// rolls it; and between them, the one turned toward the other, as rotate3d.
+// rolls it; and between them, from the tilt as BLEND_START has it to the
+// turntable's view as BLEND_END has it, each angle on its own, so that each
+// only ever goes one way as y does: the azimuth to the turntable's, eased;
+// the roll to none and the elevation, evenly (a roll eased would lag the
+// elevation, and tip the screen's level line further over before it came
+// back). A blend of the two views at each y swung the board's heading and
+// elevation past where they end and back, wherever x isn't 0: past
+// BLEND_START the tilt's azimuth goes on turning, and its elevation, 30° a
+// unit of x and y together, is over the turntable's, 30° a unit of y.
 function tiltRotation(rotation) {
-  const w = smoothstep(BLEND_START, BLEND_END, rotation[1]);
+  const [x, y] = rotation;
+  const w = smoothstep(BLEND_START, BLEND_END, y);
   if (!(w > 0)) {
     return plainTilt(rotation);
   }
-  const turned = turntableRotation(tiltTurntable(rotation));
   if (w >= 1) {
-    return turned;
+    return turntableRotation(tiltTurntable(rotation));
   }
-  const q = new Quaternion()
-    .setFromRotationMatrix(plainTilt(rotation).matrix)
-    .slerp(new Quaternion().setFromRotationMatrix(turned.matrix), w);
-  if (q.w < 0) {
-    q.set(-q.x, -q.y, -q.z, -q.w);
-  }
-  // The blend is always well past straight above, so its angle is never 0
-  const half = Math.acos(Math.min(1, q.w));
-  const sin = Math.sin(half);
-  const axis = [q.x / sin, q.y / sin, q.z / sin].map(Math.fround);
-  const angle = 2 * half * DEGREES;
+  const from = turntableAngles(plainTilt([x, BLEND_START]).matrix);
+  const [azimuth, elevation] = tiltTurntable([x, BLEND_END]);
+  // The turntable's azimuth the same way round as the tilt's
+  const to = azimuth + 360 * Math.round((from.azimuth - azimuth) / 360);
+  const t = (y - BLEND_START) / (BLEND_END - BLEND_START);
+  const roll = from.roll * (1 - t);
+  const tilt = from.elevation + (elevation - from.elevation) * t;
+  const spin = from.azimuth + (to - from.azimuth) * w;
   return {
-    css: `rotate3d(${axis[0]}, ${axis[1]}, ${axis[2]}, ${angle}deg)`,
-    matrix: new Matrix4().makeRotationAxis(
-      new Vector3(...axis).normalize(),
-      angle / DEGREES
-    ),
+    css: `rotateZ(${roll}deg) rotateX(${tilt}deg) rotateZ(${spin}deg)`,
+    matrix: new Matrix4()
+      .makeRotationZ(roll / DEGREES)
+      .multiply(new Matrix4().makeRotationX(tilt / DEGREES))
+      .multiply(new Matrix4().makeRotationZ(spin / DEGREES)),
   };
 }
 

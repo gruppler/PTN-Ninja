@@ -873,6 +873,97 @@ test("the tilt's fit has no jump where it turns into a turntable's view", async 
   expect(worst.y).toBeLessThan(1);
 });
 
+test("a vertical drag through the tilt's hand-over never turns back", async ({
+  page,
+}) => {
+  // Up the tilt at each x, as a vertical drag takes it, with the fit as the
+  // view applies it, across the blend from the 2.5D tilt to the turntable's
+  // view: how far the camera's elevation, heading and roll, and each corner
+  // of the frame drawn, go back on themselves (the length of the path less
+  // the distance between its ends, halved). None turns back: as the drag
+  // goes on, the view goes on the same way.
+  const results = await page.evaluate(async (A) => {
+    const { layout, camera, dimensions } = await window.app.$scene3d();
+    const L = layout.boardLayout(A, { size: 6 });
+    const f = L.frame;
+    const corners = [
+      [f.x0, dimensions.LIP, f.z0],
+      [f.x1, dimensions.LIP, f.z0],
+      [f.x0, dimensions.LIP, f.z1],
+      [f.x1, dimensions.LIP, f.z1],
+    ];
+    const DEG = 180 / Math.PI;
+    const back = (values) => {
+      let path = 0;
+      for (let i = 1; i < values.length; i++) {
+        path += Math.abs(values[i] - values[i - 1]);
+      }
+      return (path - Math.abs(values[values.length - 1] - values[0])) / 2;
+    };
+    const results = [];
+    for (const x of [0, 0.15, 0.3, 0.6, 1, -0.6])
+      for (const perspective of [1385.6406, 0]) {
+        const views = [];
+        for (let y = 1; y <= 1.5 + 1e-9; y += 0.005) {
+          const rotation = [x, y];
+          const fit = camera.fit({
+            rotation,
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          const cam = camera.cameraFor({
+            matrix: camera.cssMatrix({ rotation, ...fit }),
+            metrics: A,
+            layout: L,
+            perspective,
+          });
+          // The camera's right and its line of sight, in the world
+          const [qx, qy, qz, qw] = cam.quaternion;
+          const right = [
+            1 - 2 * (qy * qy + qz * qz),
+            2 * (qx * qy + qw * qz),
+            2 * (qx * qz - qw * qy),
+          ];
+          const ahead = [
+            -2 * (qx * qz + qw * qy),
+            -2 * (qy * qz - qw * qx),
+            -(1 - 2 * (qx * qx + qy * qy)),
+          ];
+          views.push({
+            elevation: Math.acos(-ahead[1]) * DEG,
+            heading: Math.atan2(ahead[0], -ahead[2]) * DEG,
+            roll: Math.asin(right[1]) * DEG,
+            corners: corners.map((p) => camera.project(cam, p)),
+          });
+        }
+        const worstCorner = Math.max(
+          ...corners.flatMap((_, i) =>
+            [0, 1].map((c) => back(views.map((v) => v.corners[i][c])))
+          )
+        );
+        results.push({
+          label: `x ${x}, ${perspective ? "perspective" : "orthographic"}`,
+          elevation: back(views.map((v) => v.elevation)),
+          heading: back(views.map((v) => v.heading)),
+          roll: back(views.map((v) => v.roll)),
+          corner: worstCorner,
+        });
+      }
+    return results;
+  }, A);
+  expect(results).toHaveLength(12);
+  results.forEach(({ label, elevation, heading, roll, corner }) => {
+    // Angles to a hundredth of a degree. A corner's x or y on its own may
+    // give back up to 3 px as the board turns and tilts at once and the fit
+    // follows it; a swing past the end and back gave back 5 to 27.
+    expect(elevation, `${label}: elevation`).toBeLessThan(0.01);
+    expect(heading, `${label}: heading`).toBeLessThan(0.01);
+    expect(roll, `${label}: roll`).toBeLessThan(0.01);
+    expect(corner, `${label}: a corner`).toBeLessThan(4);
+  });
+});
+
 test("the turntable's fit of a view that isn't a number is the 2D position", async ({
   page,
 }) => {
