@@ -245,7 +245,9 @@ export function pieceMaterial({
   };
   material.userData.uniforms = uniforms;
   if (cylinder) {
-    material.defines = { RIM_CYLINDER: "" };
+    // Added to three.js's own (STANDARD, PHYSICAL), without which the shader
+    // ignores specularIntensity, and a capstone shines at full strength
+    material.defines = { ...material.defines, RIM_CYLINDER: "" };
   }
   material.onBeforeCompile = (shader) => {
     withoutRoomLight(shader);

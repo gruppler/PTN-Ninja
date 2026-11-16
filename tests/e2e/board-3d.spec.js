@@ -41,6 +41,7 @@ const FULL_QUALITY = [
   "from straight above, a highlighted square is the 2D board's colour",
   "from straight above, a see-through piece shows the board through its fill",
   "from straight above, an opaque flat's top is its colour",
+  "from straight above, an opaque capstone's top is its colour",
   "from straight above, a see-through flat's centre is the 2D board's pixel",
 ];
 
@@ -7360,6 +7361,61 @@ test.describe("with WebGL", () => {
       liftD3.forEach((v, c) => {
         expect(v, `lift on d3 ${c}`).toBeGreaterThan(LAMP_LIFT.min);
         expect(v, `lift on d3 ${c}`).toBeLessThan(LAMP_LIFT.max);
+      });
+    } finally {
+      await page.setViewportSize(viewport);
+      await setUI(page, "themeID", "classic");
+      await page.evaluate((tilt) => {
+        window.__vm.Board.boardRotation = tilt;
+        return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
+      }, tilt);
+    }
+  });
+
+  // A capstone's top is its colour as a flat's is, with the same faint
+  // specular: classic's white capstone on d3 and black one on f6, and the
+  // lamps' lift on black's capstone on d3 in the same band as a flat's there
+  test("from straight above, an opaque capstone's top is its colour", async ({
+    page,
+  }) => {
+    await expectFullQuality(page);
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 1600, height: 1200 });
+    const { enter3D } = topView(page);
+    // The middle of the top of the capstone on each square
+    const caps = (coords) =>
+      page.evaluate(async (coords) => {
+        const { camera, dimensions } = await window.app.$scene3d();
+        const { scene, camera: cam } = window.__vm.BoardScene;
+        const shot = scene.snapshot();
+        return coords.map((coord) => {
+          const cap = shot.pieces.find(
+            (p) => p.square === coord && p.kind === "cap"
+          );
+          const top = cap.y + dimensions.PIECE_HEIGHT.cap * cap.scale;
+          return scene.readPixel(...camera.project(cam, [cap.x, top, cap.z]));
+        });
+      }, coords);
+    try {
+      await setUI(page, "themeID", "classic");
+      await loadPTN(page, '[Size "6"]\n[TPS "x5,2C/x6/x6/x3,1C,x2/x6/x6 1 3"]');
+      await enter3D();
+      const [white, black] = await caps(["d3", "f6"]);
+      expect(
+        colorMatches(white, rgbOf("#eceff1")),
+        `classic white ${white}`
+      ).toBe(true);
+      expect(
+        colorMatches(black, rgbOf("#455a64")),
+        `classic black ${black}`
+      ).toBe(true);
+      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,2C,x2/x6/x6 1 3"]');
+      await sceneAtRest(page);
+      const [blackD3] = await caps(["d3"]);
+      liftOf(blackD3, rgbOf("#455a64")).forEach((v, c) => {
+        expect(v, `lift on d3 ${c}: ${blackD3}`).toBeGreaterThan(LAMP_LIFT.min);
+        expect(v, `lift on d3 ${c}: ${blackD3}`).toBeLessThan(LAMP_LIFT.max);
       });
     } finally {
       await page.setViewportSize(viewport);
