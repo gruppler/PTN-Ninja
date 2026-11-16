@@ -1929,8 +1929,8 @@ test("the last frame of a motion has its shadows", async ({ page }) => {
 
 // Frames drawn one at a time, `ms` apart on a clock the page doesn't run on
 // its own: performance.now is held, and the frame loop waits, so that only
-// `frame(page)` draws, as a device that draws a frame every `ms` would. The
-// shadows' redraws follow the intervals between frames as they would there.
+// the test draws (window.__frames.next(), then a frame), as a device that
+// draws a frame every `ms` would.
 const stepFrames = (page, ms) =>
   page.evaluate((ms) => {
     const now = performance.now.bind(performance);
