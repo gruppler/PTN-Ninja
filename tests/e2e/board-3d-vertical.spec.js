@@ -1,0 +1,638 @@
+// @ts-check
+// The 3D board in the vertical layout (portrait screens' default), where the
+// unplayed pieces wait in a panel under the board
+const { test, expect, loadPTN } = require("./helpers");
+const {
+  setUI,
+  sceneQuality,
+  expectFullQuality,
+  resetView3D,
+  useWebGLArgs,
+  hasWebGL,
+  choose,
+  find,
+  showing,
+} = require("./scene-helpers");
+
+useWebGLArgs(test);
+
+// Software rendering can take seconds to draw a frame
+test.describe.configure({ timeout: 400000 });
+
+// Two phones' and a tall desktop window's
+const PORTRAITS = [
+  [390, 844],
+  [412, 915],
+  [700, 1000],
+];
+const MIDGAME =
+  '[Size "6"]\n\n1. a1 f6 2. b2 e5 3. c3 Sd4 4. Cc4 b3 5. c4- d3 6. c2 e4';
+
+// The tests that compare pixels see the scene as the app draws it
+const FULL_QUALITY = [
+  "from straight above, every square and the panel are the theme's colour",
+  "at the defaults, Turntable draws Tilt's picture, in either layout",
+];
+
+test.beforeEach(async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await sceneQuality(page, { full: FULL_QUALITY.includes(test.info().title) });
+  await resetView3D(page);
+  await setUI(page, "showPTN", false);
+});
+
+test.afterEach(async ({ page }) => {
+  await setUI(page, "board3D", false);
+  await setUI(page, "board25D", false);
+  await setUI(page, "verticalLayout", true);
+  await setUI(page, "verticalLayoutAuto", true);
+  await setUI(page, "unplayedPieces", true);
+  await setUI(page, "orthographic", false);
+  await setUI(page, "themeID", "classic");
+  await page.setViewportSize({ width: 1280, height: 720 });
+});
+
+const sceneRequests = (page) =>
+  page.evaluate(
+    () =>
+      performance
+        .getEntriesByType("resource")
+        .filter((entry) => /scene3d/.test(entry.name)).length
+  );
+
+// Into 3D, once the scene shows
+const enter3D = async (page) => {
+  await choose(page, "3d");
+  await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+  await find(page, "Board");
+  await find(page, "BoardScene");
+};
+
+// The view, in `mode`, at `view` (a tilt, or a turntable's)
+const setView = (page, mode, view) =>
+  page.evaluate(
+    async ([mode, view]) => {
+      const { Board } = window.__vm;
+      const { dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", ["board3DRotation", mode]);
+      if (mode === "tilt") {
+        Board.boardRotation = view;
+        await dispatch("ui/SET_UI", ["boardRotation", view]);
+      } else {
+        Board.turntable = view;
+        await dispatch("ui/SET_UI", ["board3DTurntable", view]);
+      }
+    },
+    [mode, view]
+  );
+
+// Once the view is drawn where it is going, in the space as it is, and
+// nothing on the board moves
+const atRest = (page) =>
+  expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const { camera } = await window.app.$scene3d();
+          const { Board, BoardScene } = window.__vm;
+          if (!BoardScene.scene || !Board.sceneTarget) return false;
+          const { width, height } = document
+            .querySelector(".board-space")
+            .getBoundingClientRect();
+          const { space } = Board.sceneMetrics;
+          const expected = camera.cameraFor({
+            matrix: camera.cssMatrix(Board.sceneTarget),
+            metrics: Board.sceneMetrics,
+            layout: Board.sceneLayout,
+            perspective: Board.scenePerspective,
+          });
+          const probe = document.createElement("div");
+          probe.style.transform = camera.cssTransform(Board.sceneTarget);
+          const stats = BoardScene.scene.stats();
+          return (
+            space.width === width &&
+            space.height === height &&
+            document.querySelector(".board-container").style.transform ===
+              probe.style.transform &&
+            JSON.stringify(BoardScene.camera) === JSON.stringify(expected) &&
+            !stats.animating &&
+            !stats.driving
+          );
+        }),
+      { timeout: 60000 }
+    )
+    .toBe(true);
+
+// The page rects of the DOM board's squares, panel, container and header
+const domRects = (page) =>
+  page.evaluate(() => {
+    const rect = (selector) => {
+      const el = document.querySelector(selector);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.right, r.bottom];
+    };
+    return {
+      board: rect(".board"),
+      panel: rect(".unplayed-bg"),
+      container: rect(".board-container"),
+      header: rect(".turn-indicator"),
+    };
+  });
+
+// The same, as the scene draws its squares, panel and the container's box
+// (the frame's inside, less its margin)
+const sceneRects = (page) =>
+  page.evaluate(async () => {
+    const { camera } = await window.app.$scene3d();
+    const { Board, BoardScene } = window.__vm;
+    const L = Board.sceneLayout;
+    const s = BoardScene.$el.getBoundingClientRect();
+    const box = (r) => {
+      if (!r) return null;
+      const pts = [
+        [r.x0, 0, r.z0],
+        [r.x1, 0, r.z0],
+        [r.x0, 0, r.z1],
+        [r.x1, 0, r.z1],
+      ].map((p) => camera.project(BoardScene.camera, p));
+      const xs = pts.map((p) => s.left + p[0]);
+      const ys = pts.map((p) => s.top + p[1]);
+      return [
+        Math.min(...xs),
+        Math.min(...ys),
+        Math.max(...xs),
+        Math.max(...ys),
+      ];
+    };
+    const half = L.size / 2;
+    return {
+      board: box({ x0: -half, z0: -half, x1: half, z1: half }),
+      panel: box(L.panel),
+      container: box(L.bounds),
+    };
+  });
+
+// A page rect of the 2D board, [left, top, right, bottom], as the scene's
+// camera draws it lifted to the frame's lip, where the header rides
+const lifted = (page, rect) =>
+  page.evaluate(async (rect) => {
+    const { camera, dimensions } = await window.app.$scene3d();
+    const { Board, BoardScene } = window.__vm;
+    const L = Board.sceneLayout;
+    const { origin } = Board.sceneMetrics;
+    const s = BoardScene.$el.getBoundingClientRect();
+    const world = (x, y) => [
+      (x - s.left - origin.x - L.board.x) / L.unit,
+      dimensions.LIP,
+      (y - s.top - origin.y - L.board.y) / L.unit,
+    ];
+    const pts = [world(rect[0], rect[1]), world(rect[2], rect[3])].map((p) =>
+      camera.project(BoardScene.camera, p)
+    );
+    return [
+      s.left + pts[0][0],
+      s.top + pts[0][1],
+      s.left + pts[1][0],
+      s.top + pts[1][1],
+    ];
+  }, rect);
+
+const worstOff = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+
+test("in a vertical layout, 3D draws the scene, not 2.5D", async ({ page }) => {
+  await page.setViewportSize({ width: 500, height: 800 });
+  await loadPTN(page, MIDGAME);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$store.state.ui.isVertical), {
+      timeout: 30000,
+    })
+    .toBe(true);
+  await enter3D(page);
+  expect(await sceneRequests(page)).toBeGreaterThan(0);
+  await expect(page.locator(".board-container .stone")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => window.__vm.Board.sceneLayout.vertical)
+  ).toBe(true);
+});
+
+test("from straight above, the vertical board lines up with 2D", async ({
+  page,
+}) => {
+  for (const [width, height] of PORTRAITS) {
+    for (const [small, unplayed] of [
+      [true, true],
+      [false, true],
+      [true, false],
+    ]) {
+      const label = `${width}x${height}, small labels ${small}, unplayed ${unplayed}`;
+      await page.setViewportSize({ width, height });
+      await setUI(page, "axisLabelsSmall", small);
+      await setUI(page, "unplayedPieces", unplayed);
+      await loadPTN(page, MIDGAME);
+      await choose(page, "2d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      await expect
+        .poll(
+          () => page.evaluate(() => window.app.$store.state.ui.isVertical),
+          { timeout: 30000, message: label }
+        )
+        .toBe(true);
+      await page.waitForTimeout(800); // the board's width transition
+      const flat = await domRects(page);
+      await enter3D(page);
+      await setView(page, "tilt", [0, 0]);
+      await atRest(page);
+      const drawn = await sceneRects(page);
+      const dom = await domRects(page);
+      const L = await page.evaluate(() => window.__vm.Board.sceneLayout);
+      expect(L.vertical, label).toBe(unplayed);
+      expect(Boolean(L.panel), label).toBe(unplayed);
+      // The scene's squares, panel and container where 2D has them
+      expect(worstOff(drawn.board, flat.board), label).toBeLessThan(0.5);
+      expect(worstOff(drawn.container, flat.container), label).toBeLessThan(
+        0.5
+      );
+      if (unplayed) {
+        expect(worstOff(drawn.panel, flat.panel), label).toBeLessThan(0.5);
+        // The panel is under the board, as wide as it, as tall as a square
+        expect(L.panel.x0, label).toBe(-3);
+        expect(L.panel.x1, label).toBe(3);
+        expect(L.panel.z0, label).toBe(3);
+        expect(L.panel.z1 - L.panel.z0, label).toBeCloseTo(1, 2);
+      }
+      // The header, on the container the scene's transform moves, where 2D
+      // has it, lifted onto the frame's lip, as the camera draws that
+      expect(
+        worstOff(dom.header, await lifted(page, flat.header)),
+        label
+      ).toBeLessThan(0.5);
+      await choose(page, "2d");
+    }
+  }
+  await setUI(page, "axisLabelsSmall", true);
+});
+
+// Whether a channel the scene draws is the colour it should be, from
+// straight above (board-3d.spec's colorMatches)
+const colorMatches = (shown, wanted) =>
+  shown.every((v, i) => {
+    if (Math.abs(v - wanted[i]) <= 6) return true;
+    const linear = (c) => {
+      const s = c / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return (
+      v < 24 &&
+      wanted[i] < 24 &&
+      Math.abs(linear(v) - linear(wanted[i])) <= 0.003
+    );
+  });
+
+test("from straight above, every square and the panel are the theme's colour", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, '[Size "6"]');
+  await enter3D(page);
+  await expectFullQuality(page);
+  await setView(page, "tilt", [0, 0]);
+  const off = async (size) =>
+    (
+      await page.evaluate(async (size) => {
+        const { camera, layout, theme } = await window.app.$scene3d();
+        const { scene, camera: cam } = window.__vm.BoardScene;
+        const { Board } = window.__vm;
+        const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+        const rgb = (hex) =>
+          [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+        const list = layout
+          .squares({ size, transform: [0, 0] })
+          .map((square) => {
+            const ring = layout.shownRing(square.ring, size, colors.rings);
+            const hex = (colors.rings.squares[ring] || colors.squares)[
+              square.dark ? 1 : 0
+            ];
+            return {
+              coord: square.coord,
+              shown: scene.readPixel(
+                ...camera.project(cam, [square.x, 0, square.z])
+              ),
+              wanted: rgb(hex),
+            };
+          });
+        // The panel along its top, by the board, between the two players'
+        // piles and by its right end: where neither the piles' shadows,
+        // which fall away from the lamps over the squares, nor their
+        // contact shades reach
+        const P = Board.sceneLayout.panel;
+        [
+          ["panel middle", 0, P.z0 + 0.08],
+          ["panel right", P.x1 - 0.08, P.z0 + 0.08],
+        ].forEach(([coord, x, z]) =>
+          list.push({
+            coord,
+            shown: scene.readPixel(...camera.project(cam, [x, 0, z])),
+            wanted: rgb(colors.panel),
+          })
+        );
+        return list;
+      }, size)
+    )
+      .filter(({ shown, wanted }) => !colorMatches(shown, wanted))
+      .map(
+        ({ coord, shown, wanted }) =>
+          `${coord}: ${shown.slice(0, 3)} / ${wanted}`
+      );
+  for (const theme of ["classic", "paper", "stealth"]) {
+    await setUI(page, "themeID", theme);
+    for (let size = 3; size <= 8; size++) {
+      await loadPTN(page, `[Size "${size}"]`);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (size) => window.__vm.Board.sceneLayout.size === size,
+            size
+          )
+        )
+        .toBe(true);
+      await atRest(page);
+      expect(await off(size), `${theme} ${size}x${size}`).toEqual([]);
+    }
+  }
+});
+
+test("at the defaults, Turntable draws Tilt's picture, in either layout", async ({
+  page,
+}) => {
+  await loadPTN(page, MIDGAME);
+  let checked = false;
+  // The container's transform, the frame's corners as the camera draws
+  // them, and the canvas's pixels, kept in the page
+  const take = () =>
+    page.evaluate(async () => {
+      const { camera, dimensions } = await window.app.$scene3d();
+      const { Board, BoardScene } = window.__vm;
+      const f = Board.sceneLayout.frame;
+      const corners = [
+        [f.x0, dimensions.LIP, f.z0],
+        [f.x1, dimensions.LIP, f.z0],
+        [f.x0, dimensions.LIP, f.z1],
+        [f.x1, dimensions.LIP, f.z1],
+      ].map((p) => camera.project(BoardScene.camera, p));
+      // The DOM container's corners as the browser transforms them
+      const el = document.querySelector(".board-container");
+      const m = new DOMMatrix(getComputedStyle(el).transform);
+      const [ox, oy] = getComputedStyle(el)
+        .transformOrigin.split(" ")
+        .map(parseFloat);
+      const css = [
+        [0, 0],
+        [el.offsetWidth, 0],
+        [0, el.offsetHeight],
+        [el.offsetWidth, el.offsetHeight],
+      ].map(([x, y]) => {
+        const p = m.transformPoint(new DOMPoint(x - ox, y - oy));
+        return [p.x, p.y, p.z];
+      });
+      const { width, height } = Board.sceneMetrics.space;
+      const pixels = BoardScene.scene.readPixels(0, 0, width, height);
+      const last = window.__picture;
+      window.__picture = pixels;
+      let worst = 0;
+      if (last) {
+        pixels.forEach((p, i) => {
+          for (let c = 0; c < 3; c++) {
+            worst = Math.max(worst, Math.abs(p[c] - last[i][c]));
+          }
+        });
+      }
+      return { corners, css, worst, scale: BoardScene.shown.scale };
+    });
+  const sizes = [
+    [1280, 800],
+    [700, 1000],
+    [390, 844],
+  ];
+  for (const [width, height] of sizes)
+    for (const vertical of [true, false])
+      for (const orthographic of [false, true]) {
+        const label = `${width}x${height} ${
+          vertical ? "vertical" : "horizontal"
+        } ${orthographic ? "orthographic" : "perspective"}`;
+        await page.setViewportSize({ width, height });
+        await setUI(page, "verticalLayout", vertical);
+        await setUI(page, "orthographic", orthographic);
+        await enter3D(page);
+        if (!checked) {
+          await expectFullQuality(page);
+          checked = true;
+        }
+        await setView(page, "tilt", [0, 0.65]);
+        await atRest(page);
+        await page.evaluate(() => (window.__picture = null));
+        const tilt = await take();
+        await setView(page, "turntable", [0, 19.5]);
+        await atRest(page);
+        const turntable = await take();
+        tilt.corners.forEach((p, i) =>
+          expect(
+            Math.hypot(
+              p[0] - turntable.corners[i][0],
+              p[1] - turntable.corners[i][1]
+            ),
+            label
+          ).toBeLessThan(0.5)
+        );
+        tilt.css.forEach((p, i) =>
+          expect(
+            Math.hypot(
+              p[0] - turntable.css[i][0],
+              p[1] - turntable.css[i][1],
+              p[2] - turntable.css[i][2]
+            ),
+            label
+          ).toBeLessThan(0.5)
+        );
+        expect(turntable.worst, label).toBeLessThanOrEqual(2);
+      }
+});
+
+test("a rotation of the screen keeps the scene, the view and the position", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await enter3D(page);
+  await setView(page, "turntable", [30, 35]);
+  await atRest(page);
+  const state = () =>
+    page.evaluate(() => {
+      const { Board, BoardScene } = window.__vm;
+      const { state } = window.app.$store;
+      const stats = BoardScene.scene.stats();
+      const targets = BoardScene.targets;
+      const L = Board.sceneLayout;
+      // Every unplayed pile's pick box in the layout's panel
+      const inPanel = targets.reserve.every(
+        ({ x, z }) =>
+          L.panel &&
+          x > L.panel.x0 &&
+          x < L.panel.x1 &&
+          z > L.panel.z0 &&
+          z < L.panel.z1
+      );
+      // The scene's reserve pieces where the layout puts them
+      const shot = BoardScene.scene.snapshot();
+      const placed = shot.pieces
+        .filter((p) => !p.square)
+        .every(
+          ({ x, z }) =>
+            x > L.panel.x0 && x < L.panel.x1 && z > L.panel.z0 && z < L.panel.z1
+        );
+      return {
+        mark: Boolean(BoardScene.scene.__mark),
+        layouts: stats.layouts,
+        lamps: stats.lampsBuilt,
+        vertical: L.vertical,
+        tps: state.game.position.tps,
+        turntable: [...state.ui.board3DTurntable],
+        panel: targets.panel,
+        inPanel,
+        placed,
+      };
+    });
+  await page.evaluate(() => {
+    window.__vm.BoardScene.scene.__mark = true;
+    // The spaces the scene is measured in: the app's own layout can settle
+    // in more than one step as the screen turns
+    window.__measured = 0;
+    window.__vm.Board.$watch("sceneMetrics", () => window.__measured++);
+  });
+  const before = await state();
+  expect(before.vertical).toBe(true);
+  expect(before.inPanel).toBe(true);
+  expect(before.placed).toBe(true);
+  for (const [width, height, vertical] of [
+    [844, 390, false],
+    [390, 844, true],
+  ]) {
+    const was = await state();
+    await page.evaluate(() => (window.__measured = 0));
+    await page.setViewportSize({ width, height });
+    await atRest(page);
+    await page.waitForTimeout(1000);
+    await atRest(page);
+    const now = await state();
+    const measured = await page.evaluate(() => window.__measured);
+    const label = `${width}x${height}`;
+    // The same scene, laid out once for each space it was measured in (one
+    // or two: the page's own layout may take a second step), its lamps kept
+    expect(now.mark, label).toBe(true);
+    expect(measured, label).toBeGreaterThanOrEqual(1);
+    expect(measured, label).toBeLessThanOrEqual(2);
+    expect(now.layouts - was.layouts, label).toBe(measured);
+    expect(now.lamps, label).toBe(before.lamps);
+    expect(now.vertical, label).toBe(vertical);
+    expect(now.inPanel, label).toBe(true);
+    expect(now.placed, label).toBe(true);
+    expect(now.tps, label).toBe(before.tps);
+    expect(now.turntable, label).toEqual(before.turntable);
+  }
+});
+
+test("toggling Vertical Layout re-lays the scene at once", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await enter3D(page);
+  await atRest(page);
+  for (const vertical of [false, true]) {
+    const before = await page.evaluate(
+      () => window.__vm.BoardScene.scene.stats().layouts
+    );
+    await setUI(page, "verticalLayout", vertical);
+    await atRest(page);
+    const after = await page.evaluate(() => ({
+      vertical: window.__vm.Board.sceneLayout.vertical,
+      layouts: window.__vm.BoardScene.scene.stats().layouts,
+      animating: window.__vm.BoardScene.scene.stats().animating,
+    }));
+    expect(after.vertical).toBe(vertical);
+    expect(after.layouts).toBeGreaterThan(before);
+  }
+});
+
+// Every lamp's shadow camera holds the panel under the board and its piles,
+// as high as they stand, at every size
+test("the lamps' shadows reach the reserve under the board at every size", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, '[Size "6"]');
+  await enter3D(page);
+  for (let size = 3; size <= 8; size++) {
+    await loadPTN(page, `[Size "${size}"]`);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (size) => window.__vm.Board.sceneLayout.size === size,
+          size
+        )
+      )
+      .toBe(true);
+    const { missed, vertical, tallest } = await page.evaluate(async () => {
+      const { lights, dimensions } = await window.app.$scene3d();
+      const layout = window.__vm.Board.sceneLayout;
+      // The tallest pile in the reserve, its top
+      const tallest = Math.max(
+        ...window.__vm.BoardScene.pieces
+          .filter((p) => !p.square)
+          .map((p) => p.y + dimensions.PIECE_HEIGHT[p.kind])
+      );
+      const group = lights.createLights(layout);
+      group.updateMatrixWorld(true);
+      const corners = ({ x0, z0, x1, z1 }, heights) =>
+        heights.flatMap((y) => [
+          [x0, y, z0],
+          [x1, y, z0],
+          [x1, y, z1],
+          [x0, y, z1],
+        ]);
+      const points = [
+        ...corners(layout.bounds, [0]),
+        ...corners(layout.hole, [0, 1]),
+        ...corners(layout.panel, [tallest]),
+      ];
+      const missed = [];
+      group.children
+        .filter((light) => light.isSpotLight)
+        .forEach((light, i) => {
+          light.shadow.updateMatrices(light);
+          const { camera } = light.shadow;
+          points.forEach(([x, y, z]) => {
+            const point = light.position.clone().set(x, y, z);
+            const lamp = light.position.distanceTo(point);
+            const ndc = point.clone().project(camera);
+            const angle = point
+              .sub(light.position)
+              .angleTo(light.target.position.clone().sub(light.position));
+            if (
+              Math.abs(ndc.x) > 1 ||
+              Math.abs(ndc.y) > 1 ||
+              lamp < camera.near ||
+              lamp > camera.far ||
+              angle > light.angle
+            ) {
+              missed.push(`lamp ${i} at ${[x, y, z].map((v) => v.toFixed(2))}`);
+            }
+          });
+        });
+      lights.disposeLights(group);
+      return { missed, vertical: layout.vertical, tallest };
+    });
+    expect(vertical).toBe(true);
+    expect(missed, `${size}x${size}, piles ${tallest.toFixed(2)} high`).toEqual(
+      []
+    );
+  }
+});

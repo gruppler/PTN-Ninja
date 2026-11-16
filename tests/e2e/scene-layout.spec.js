@@ -1187,3 +1187,261 @@ test("the marks in the board are placed where the 2D board has them", async ({
     );
   }
 });
+
+// The vertical layout (a portrait screen's): the unplayed pieces in a panel
+// under the board, as the 2.5D board arranges them there
+test.describe("vertical layout", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(() => page.evaluate(() => window.app.$store.state.ui.isVertical), {
+        timeout: 30000,
+      })
+      .toBe(true);
+  });
+  test.afterEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  test("the panel is laid out under the board, where 2D has it", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+    for (const [small, unplayed] of [
+      [true, true],
+      [false, true],
+      [true, false],
+    ]) {
+      const label = `small ${small}, unplayed ${unplayed}`;
+      await setUI(page, "axisLabelsSmall", small);
+      await setUI(page, "unplayedPieces", unplayed);
+      await page.waitForTimeout(600); // the board's width transition
+      const result = await page.evaluate(async () => {
+        const { layout } = await window.app.$scene3d();
+        const space = document.querySelector(".board-space");
+        const m = layout.measure(
+          space,
+          document.querySelector(".board-container")
+        );
+        const L = layout.boardLayout(m, { size: 6 });
+        const s = space.getBoundingClientRect();
+        const px = (r) => [
+          s.left + m.origin.x + L.board.x + L.unit * r.x0,
+          s.top + m.origin.y + L.board.y + L.unit * r.z0,
+          s.left + m.origin.x + L.board.x + L.unit * r.x1,
+          s.top + m.origin.y + L.board.y + L.unit * r.z1,
+        ];
+        const off = (r, selector) => {
+          const b = document.querySelector(selector).getBoundingClientRect();
+          return Math.max(
+            ...px(r).map((v, i) =>
+              Math.abs(v - [b.left, b.top, b.right, b.bottom][i])
+            )
+          );
+        };
+        // Where the coordinates under the board are drawn: in the middle of
+        // the x-axis's line
+        const x = document.querySelector(".x-axis");
+        const labels = layout.frameLabels(
+          L,
+          m,
+          layout.axisLabels({ size: 6, transform: [0, 0] })
+        );
+        const file = labels.find((l) => l.text === "a");
+        const xb = x ? x.getBoundingClientRect() : null;
+        return {
+          L,
+          worst: Math.max(
+            off(L.bounds, ".board-container"),
+            off({ x0: -3, z0: -3, x1: 3, z1: 3 }, ".board"),
+            L.panel ? off(L.panel, ".unplayed-bg") : 0
+          ),
+          // The letter's line, one em high on the bottom of the axis's row
+          file: file ? s.top + m.origin.y + L.board.y + L.unit * file.z : null,
+          line: xb ? xb.bottom - m.em / 2 : null,
+        };
+      });
+      expect(result.worst, label).toBeLessThan(0.1);
+      expect(result.L.vertical, label).toBe(unplayed);
+      if (unplayed) {
+        expect(result.L.panel, label).toMatchObject({
+          x0: -3,
+          z0: 3,
+          x1: 3,
+        });
+        expect(result.L.hole, label).toEqual({
+          x0: -3,
+          z0: -3,
+          x1: 3,
+          z1: result.L.panel.z1,
+        });
+      } else {
+        expect(result.L.panel, label).toBe(null);
+      }
+      if (!small) {
+        expect(Math.abs(result.file - result.line), label).toBeLessThan(0.5);
+      }
+    }
+    await setUI(page, "axisLabelsSmall", true);
+    await setUI(page, "unplayedPieces", true);
+  });
+
+  test("pieces sit where the 2.5D board puts them", async ({ page }) => {
+    const CASES = [
+      [MIDGAME, [0, 0]],
+      [MIDGAME, [3, 1]],
+      ['[Size "3"]\n\n1. a1 c3 2. b2', [0, 0]],
+      ['[Size "4"]\n\n1. a1 d4', [0, 0]],
+      ['[Size "7"]\n\n1. a1 g7 2. Cd4', [0, 0]],
+      ['[Size "8"]\n\n1. a1 h8 2. Cd4 Ce5', [1, 0]],
+      ['[Size "6"]\n[Opening "no-swap"]\n\n1. a1 f6 2. b2', [0, 0]],
+      ['[Size "6"]\n[Opening "double black stack"]\n\n1. a1', [2, 1]],
+    ];
+    await setUI(page, "unplayedPieces", true);
+    await setUI(page, "board25D", true);
+    await setUI(page, "board3D", true);
+    for (const [ptn, transform] of CASES) {
+      const label = `${ptn.split("\n\n")[0]} ${transform}`;
+      await loadPTN(page, ptn);
+      await setUI(page, "boardTransform", transform);
+      const result = await page.evaluate(async () => {
+        const { layout, dimensions } = await window.app.$scene3d();
+        const { state } = window.app.$store;
+        const { pieces } = state.game.board;
+        const { config } = state.game;
+        const S = config.size;
+        const dbs = config.openingDoubleBlackStack ? 1 : 0;
+        const walk = (vm) =>
+          vm.$options.name === "Board"
+            ? vm
+            : vm.$children.map(walk).find(Boolean);
+        const board = walk(window.app);
+        const list = layout.pieceTransforms({
+          pieces,
+          config,
+          transform: state.ui.boardTransform,
+          showUnplayed: true,
+          vertical: true,
+        });
+        const wrong = [];
+        for (const p of list) {
+          const piece = pieces[p.id];
+          const style = board.$refs[p.id][0].$el.style;
+          const [x, y, z] = ["--x", "--y", "--z"].map((name) =>
+            parseFloat(style.getPropertyValue(name))
+          );
+          // An unplayed piece's row is the one under the board's bottom row
+          const col = x / 100,
+            row = -y / 100,
+            level = Math.round(z * 5);
+          const height =
+            !piece.square && piece.isCapstone
+              ? ((level - dbs + 2 * S) % (2 * S)) * dimensions.CAP_HEIGHT
+              : level * dimensions.FLAT_THICKNESS;
+          const off = Math.max(
+            Math.abs(p.x + (S - 1) / 2 - col),
+            Math.abs((S - 1) / 2 - p.z - row),
+            Math.abs(p.y - height)
+          );
+          if (!(off < 1e-9) || p.color !== piece.color) {
+            wrong.push({ ...p, col, row, level });
+          }
+        }
+        return {
+          ids: list.map((p) => p.id).sort(),
+          keys: Object.keys(pieces).sort(),
+          wrong,
+        };
+      });
+      expect(result.keys.length, label).toBeGreaterThan(0);
+      expect(result.ids, label).toEqual(result.keys);
+      expect(result.wrong, label).toEqual([]);
+    }
+  });
+
+  // Full reserves under boards of every size, laid out as this screen
+  // measures them: every pile in the panel, clear of its edges (the frame's
+  // inner edge) and of every other pile, and each pile's pick box its own
+  test("the reserve's piles keep clear of each other and the panel's edges", async ({
+    page,
+  }) => {
+    for (let size = 3; size <= 8; size++) {
+      for (const opening of ["swap", "no-swap", "double black stack"]) {
+        const label = `${size}x${size} ${opening}`;
+        await loadPTN(page, `[Size "${size}"]\n[Opening "${opening}"]`);
+        await page.waitForTimeout(300);
+        const result = await page.evaluate(async () => {
+          const { layout, dimensions } = await window.app.$scene3d();
+          const { FLAT_SIZE, CAP_DIAMETER } = dimensions;
+          const { state } = window.app.$store;
+          const { config } = state.game;
+          const m = layout.measure(
+            document.querySelector(".board-space"),
+            document.querySelector(".board-container")
+          );
+          const L = layout.boardLayout(m, { size: config.size });
+          const placements = layout.pieceTransforms({
+            pieces: state.game.board.pieces,
+            config,
+            transform: [0, 0],
+            showUnplayed: true,
+            vertical: true,
+          });
+          const targets = layout.pickTargets({
+            placements,
+            squares: layout.squares({ size: config.size, transform: [0, 0] }),
+            layout: L,
+          });
+          // Each pile: its centre, half its width, and its pieces
+          const piles = new Map();
+          placements.forEach((p) => {
+            const key = p.x.toFixed(6) + "," + p.z.toFixed(6);
+            const half = (p.kind === "cap" ? CAP_DIAMETER : FLAT_SIZE) / 2;
+            const pile = piles.get(key) || { x: p.x, z: p.z, half: 0, n: 0 };
+            pile.half = Math.max(pile.half, half);
+            pile.n++;
+            piles.set(key, pile);
+          });
+          const list = [...piles.values()];
+          const P = L.panel;
+          const outside = list.filter(
+            ({ x, z, half }) =>
+              x - half < P.x0 ||
+              x + half > P.x1 ||
+              z - half < P.z0 ||
+              z + half > P.z1
+          );
+          let overlaps = 0;
+          list.forEach((a, i) =>
+            list.slice(i + 1).forEach((b) => {
+              if (
+                Math.abs(a.x - b.x) < a.half + b.half &&
+                Math.abs(a.z - b.z) < a.half + b.half
+              ) {
+                overlaps++;
+              }
+            })
+          );
+          return {
+            vertical: L.vertical,
+            total: placements.length,
+            pieces: Object.keys(state.game.board.pieces).length,
+            piles: list.length,
+            targets: targets.reserve.length,
+            outside: outside.length,
+            overlaps,
+            // The tallest pile's height, in flats
+            tallest: Math.max(...list.map((p) => p.n)),
+          };
+        });
+        expect(result.vertical, label).toBe(true);
+        expect(result.total, label).toBe(result.pieces);
+        expect(result.targets, label).toBe(result.piles);
+        expect(result.outside, label).toBe(0);
+        expect(result.overlaps, label).toBe(0);
+        // Piles of up to twice the board's size, as 2.5D's
+        expect(result.tallest, label).toBeLessThanOrEqual(2 * size);
+      }
+    }
+  });
+});

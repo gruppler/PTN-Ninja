@@ -214,15 +214,19 @@ export function frameGeometry(layout) {
     (frame.z1 - frame.z0) / 2
   );
   const shape = outline(new Shape(), frame, [corner, corner, corner, corner]);
-  // The panel's corners are rounded as the 2D board rounds them
-  const r = layout.panel
+  // The panel's outer corners are rounded as the 2D board rounds them: on
+  // the right, or, in the vertical layout, at the bottom
+  const { panel, vertical } = layout;
+  const r = panel
     ? Math.min(
         layout.panelRadius,
-        (layout.panel.x1 - layout.panel.x0) / 2,
-        (hole.z1 - hole.z0) / 2
+        vertical ? (panel.z1 - panel.z0) / 2 : (panel.x1 - panel.x0) / 2,
+        vertical ? (hole.x1 - hole.x0) / 2 : (hole.z1 - hole.z0) / 2
       )
     : 0;
-  shape.holes.push(outline(new Path(), hole, [0, r, r, 0]));
+  shape.holes.push(
+    outline(new Path(), hole, vertical ? [0, 0, r, r] : [0, r, r, 0])
+  );
   const geometry = new ExtrudeGeometry(shape, {
     depth: FRAME_DEPTH,
     bevelEnabled: true,

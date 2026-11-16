@@ -92,6 +92,15 @@ export default {
     // (Board's sceneHoverState)
     hover: Object,
   },
+  data() {
+    return {
+      // Whether the layout has the panel under the board, where the
+      // unplayed pieces wait (layout.js): from the layout given, changed only
+      // when it changes, so that the pieces follow a new layout only when it
+      // moves them
+      vertical: Boolean(this.layout && this.layout.vertical),
+    };
+  },
   computed: {
     // The ply the board shows the position after, as the store's position
     // has it: { id, before, tps }, its id (null before the first ply), the
@@ -118,6 +127,7 @@ export default {
         transform: state.ui.boardTransform,
         showUnplayed: state.ui.unplayedPieces,
         buried: state.ui.board3DBuried,
+        vertical: this.vertical,
       });
     },
     // The pieces the last move is shown on, outlined, with Highlight Last
@@ -305,6 +315,10 @@ export default {
       const game = `${config.size} ${name}`;
       const sameGame = game === this.piecesGame;
       this.piecesGame = game;
+      // The reserve moved to the other layout's panel is there at once, as
+      // the panel is
+      const sameLayout = this.vertical === this.piecesVertical;
+      this.piecesVertical = this.vertical;
       const ply = this.boardPly;
       const jump = !sameGame || !this.plyApart(this.piecesPly, ply);
       // A move made by taps that had left its own square, ended on the same
@@ -322,7 +336,7 @@ export default {
       this.piecesPly = ply;
       this.scene.setPieces(pieces, config.pieceCounts, {
         turn,
-        animate: this.animate && this.started && sameGame,
+        animate: this.animate && this.started && sameGame && sameLayout,
         jump,
         together,
       });
@@ -658,6 +672,11 @@ export default {
       this.redrawView();
     },
     layout(layout) {
+      // Before the pieces, which this moves: they follow in this flush
+      const vertical = Boolean(layout && layout.vertical);
+      if (vertical !== this.vertical) {
+        this.vertical = vertical;
+      }
       if (!this.wanted) return;
       this.giveLayout(layout);
       this.giveCounts(this.counts);
@@ -763,6 +782,8 @@ export default {
     // ply (boardPly's), which follows the position
     this.piecesGame = null;
     this.piecesPly = null;
+    // Whether the pieces were last given for the vertical layout
+    this.piecesVertical = null;
     // How many squares the move being made by taps had reached, when the
     // pieces were last given
     this.piecesHand = 0;

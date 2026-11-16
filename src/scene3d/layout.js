@@ -60,8 +60,10 @@ export function measure(space, container) {
   };
 }
 
-// The board, panel and frame in squares, for the horizontal layout, or null
-// while the board has no width
+// The board, panel and frame in squares, or null while the board has no
+// width. The panel is where the 2D board has its unplayed pieces: beside the
+// board, in the grid's third column, or, in the vertical layout, under it,
+// in its fourth row (Board.vue); `vertical` says which.
 export function boardLayout(metrics, { size }) {
   const { cols, rows, em } = metrics;
   const w = metrics.width;
@@ -80,19 +82,28 @@ export function boardLayout(metrics, { size }) {
     x1: (w / 2 - board.x) / unit,
     z1: (h / 2 - board.y) / unit,
   };
-  const panel = cols[2]
-    ? {
-        x0: size / 2,
-        z0: -size / 2,
-        x1: size / 2 + cols[2] / unit,
-        z1: size / 2,
-      }
-    : null;
+  const vertical = !cols[2] && Boolean(rows[3]);
+  let panel = null;
+  if (cols[2]) {
+    panel = {
+      x0: size / 2,
+      z0: -size / 2,
+      x1: size / 2 + cols[2] / unit,
+      z1: size / 2,
+    };
+  } else if (vertical) {
+    panel = {
+      x0: -size / 2,
+      z0: size / 2,
+      x1: size / 2,
+      z1: size / 2 + rows[3] / unit,
+    };
+  }
   const hole = {
     x0: -size / 2,
     z0: -size / 2,
-    x1: panel ? panel.x1 : size / 2,
-    z1: size / 2,
+    x1: panel && !vertical ? panel.x1 : size / 2,
+    z1: panel && vertical ? panel.z1 : size / 2,
   };
   // The smallest distance from the container's box to an edge of the space
   const gap = Math.min(
@@ -109,6 +120,7 @@ export function boardLayout(metrics, { size }) {
     board,
     bounds,
     panel,
+    vertical,
     hole,
     panelRadius: (0.35 * em) / unit,
     margin,
@@ -281,17 +293,18 @@ export function axisLabels({ size, transform }) {
 
 // Where each coordinate sits on the frame, in squares: `{ text, x, z, align }`.
 // A file's letter is centered on its column, in the middle of a line one em
-// high on the bottom of the band under the board (as .x-axis aligns it). A
+// high on the bottom of the band under the board, and under the panel in the
+// vertical layout (as .x-axis aligns it). A
 // rank's number starts at the band's left edge, centered on its row.
 export function frameLabels(layout, metrics, labels) {
-  const { size, unit, bounds } = layout;
+  const { size, unit, bounds, hole } = layout;
   const half = (size - 1) / 2;
   const list = [];
   labels.x.forEach((text, i) => {
     list.push({
       text,
       x: i - half,
-      z: size / 2 + ((1.5 - 0.5) * metrics.em) / unit,
+      z: hole.z1 + ((1.5 - 0.5) * metrics.em) / unit,
       align: "center",
     });
   });
@@ -384,6 +397,53 @@ function stackIndex(piece, color, config) {
   return piece.index;
 }
 
+// Where an unplayed piece waits, as the 2.5D board puts it (Piece.vue's
+// unplayedX, unplayedY, unplayedZ): its column and row, as a square's on the
+// board, and its base's height. Each player's flats are in piles of the
+// board's size (twice it in the vertical layout), the last to be played on
+// top of the first pile, its capstones standing on each other at the far
+// end. Beside the board (horizontal) the two players' columns stand side by
+// side, player 1's nearer the board, the piles up the panel from beside the
+// board's bottom row to beside its top row; under it (vertical) player 1's
+// piles run left from the middle, player 2's right, each from an eighth of a
+// square off the middle to the panel's end.
+function unplayedPlace(piece, id, config, vertical) {
+  const size = config.size;
+  const dbs = config.openingDoubleBlackStack ? 1 : 0;
+  const color = stackColor(piece, id, config);
+  const index = stackIndex(piece, color, config);
+  const counts = config.pieceCounts[color];
+  const slot = counts[piece.type] - index - 1 + dbs;
+  // Flats to a pile
+  const pile = vertical ? 2 * size : size;
+  // How far along its way from the board's middle to the panel's end the
+  // piece's pile is, from 0 to 1, and how high the piece sits on it
+  let along, y;
+  if (piece.isCapstone) {
+    along = 1;
+    // A capstone can't float: no dbs here, unlike the 2.5D board
+    y = ((counts.cap - piece.index - 1) % pile) * CAP_HEIGHT;
+  } else {
+    const groups = Math.ceil((counts.flat + dbs) / pile) - (counts.cap ? 0 : 1);
+    along = Math.floor(slot / pile) / (groups || 1);
+    y = (slot % pile) * FLAT_THICKNESS;
+  }
+  if (!vertical) {
+    return {
+      col: size + (color === 2 ? 0.75 : 0),
+      row: (size - 1) * along,
+      y,
+    };
+  }
+  // The column of player 1's pile nearest the middle; player 2's mirror it
+  const near = size / 2 - 1 + 0.125;
+  return {
+    col: color === 2 ? size - 1 - near + near * along : near - near * along,
+    row: -1,
+    y,
+  };
+}
+
 // A piece's kind: "flat", "wall" or "cap"
 export const pieceKind = (piece) =>
   piece.isCapstone ? "cap" : piece.isStanding ? "wall" : "flat";
@@ -415,16 +475,18 @@ const SHOWN_PAST_SIZE = 10;
 // a tall stack left out as the 2D board leaves them out; or "full", as any
 // other piece. A selected piece, the stack in hand or the reserve's piece
 // chosen, rises SELECTED_LIFT from where it would rest, `lifted: true`
-// (absent otherwise); the pieces left under it stay where they are.
+// (absent otherwise); the pieces left under it stay where they are. The
+// unplayed pieces wait in the panel beside the board, or, `vertical`, under
+// it (unplayedPlace).
 export function pieceTransforms({
   pieces,
   config,
   transform,
   showUnplayed,
   buried = "full",
+  vertical = false,
 }) {
   const size = config.size;
-  const dbs = config.openingDoubleBlackStack ? 1 : 0;
   const mini = buried === "mini";
   // How many pieces each square holds
   const heights = {};
@@ -468,21 +530,7 @@ export function pieceTransforms({
     } else if (!showUnplayed) {
       return;
     } else {
-      const color = stackColor(piece, id, config);
-      const index = stackIndex(piece, color, config);
-      const counts = config.pieceCounts[color];
-      const slot = counts[piece.type] - index - 1 + dbs;
-      col = size + (color === 2 ? 0.75 : 0);
-      if (piece.isCapstone) {
-        row = size - 1;
-        // A capstone can't float: no dbs here, unlike the 2.5D board
-        y = ((counts.cap - piece.index - 1) % size) * CAP_HEIGHT;
-      } else {
-        const groups =
-          Math.ceil((counts.flat + dbs) / size) - (counts.cap ? 0 : 1);
-        row = ((size - 1) * Math.floor(slot / size)) / (groups || 1);
-        y = (slot % size) * FLAT_THICKNESS;
-      }
+      ({ col, row, y } = unplayedPlace(piece, id, config, vertical));
     }
     const kind = pieceKind(piece);
     // The pieces in hand are the stack's top ones: never buried

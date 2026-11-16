@@ -3429,26 +3429,6 @@ test("an embed without WebGL shows 2.5D", async ({ page }) => {
   await host.close();
 });
 
-test("a vertical layout shows the 2.5D board", async ({ page }) => {
-  const viewport = page.viewportSize();
-  await page.setViewportSize({ width: 500, height: 800 });
-  await setUI(page, "board3D", false);
-  await openApp(page, { timeout: 120000 });
-  await expect
-    .poll(() => page.evaluate(() => window.app.$store.state.ui.isVertical), {
-      timeout: 30000,
-    })
-    .toBe(true);
-  await choose(page, "3d");
-  await page.waitForTimeout(800);
-  expect(await sceneRequests(page)).toBe(0);
-  await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
-  expect(await page.locator(".board-container .stone").count()).toBeGreaterThan(
-    0
-  );
-  await page.setViewportSize(viewport);
-});
-
 test("outside 3D the wheel is as it was", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6 3. b2 Sd3');
   await choose(page, "2.5d");

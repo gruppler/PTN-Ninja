@@ -734,7 +734,7 @@ export default {
     // Outside the 3D view, this is all the scene costs: every watcher and
     // handler for it reads this first and returns
     sceneWanted() {
-      return this.$store.getters["ui/boardView"] === "3d" && !this.isVertical;
+      return this.$store.getters["ui/boardView"] === "3d";
     },
     sceneShowing() {
       return (
@@ -2000,6 +2000,16 @@ export default {
     isVertical(isVertical) {
       if (isVertical !== this.$store.state.ui.isVertical) {
         this.$store.commit("ui/SET_UI", ["isVertical", isVertical]);
+      }
+      // The scene is laid out again (staticRatio's watcher measures it), at
+      // once, as a resize lays it out
+      if (this.sceneWanted) {
+        this.resizing = true;
+        cancelAnimationFrame(this.resizeFrame);
+        this.resizeFrame = requestAnimationFrame(() => {
+          this.resizeFrame = null;
+          this.resizing = false;
+        });
       }
     },
     isSmallToggles(val) {
