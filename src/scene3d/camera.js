@@ -330,66 +330,10 @@ function fitWeight(rotation) {
 // turntable takes its size from; Board.vue passes the store's own
 export const HOME_TILT = [0, 0.65];
 
-// The last size turntableFit took from a tilt's fit, and what for
-let homeFit = null;
-
-// The size a tilt `home` is fitted at, for this space, board and
-// perspective: the turntable's, at every azimuth and elevation
-function homeScale({ home, metrics, layout, perspective }) {
-  if (
-    !homeFit ||
-    homeFit.metrics !== metrics ||
-    homeFit.layout !== layout ||
-    homeFit.perspective !== perspective ||
-    homeFit.home[0] !== home[0] ||
-    homeFit.home[1] !== home[1]
-  ) {
-    homeFit = {
-      metrics,
-      layout,
-      perspective,
-      home: [home[0], home[1]],
-      scale: fit({ rotation: home, metrics, layout, perspective }).scale,
-    };
-  }
-  return homeFit.scale;
-}
-
-// The turntable's transform: the size the default tilt (`home`, the store's
-// default boardRotation, never the tilt in use) is fitted at, from every
-// side, so that the board doesn't grow and shrink as it turns, and at the
-// default view the turntable is the tilt's default picture; only the space,
-// the board and the perspective change that size. From straight above it is
-// that size too, and so not the 2D board's. It turns about the whole board's
-// centre (transformOrigin), drawn in the middle of the space across, and so
-// in the middle of the board's box across, but for what perspective makes of
-// a board that isn't square. Looked at from lower down, the board's near
-// side is drawn larger than its far side, and its frame stands up from the
-// table, so that with its centre held in the middle of the space it would
-// sit low: it is moved up or down by as much as centres the board, unturned,
-// seen from that elevation, as a tilt's fit centres it (which also brings a
-// board drawn at the top of its space to the middle). The move depends on
-// the elevation alone, so the board turns in place, its centre drawn at one
-// point from every side; from straight above it is none, and it comes in
-// over the first 9°, as a tilt's fit does over its first 0.3.
-function turntableFit({
-  turntable,
-  metrics,
-  layout,
-  perspective,
-  home = HOME_TILT,
-}) {
-  const [azimuth, elevation] = turntable;
-  if (!Number.isFinite(azimuth) || !Number.isFinite(elevation)) {
-    return { scale: 1, x: 0, y: 0 };
-  }
-  const scale = homeScale({ home, metrics, layout, perspective });
-  const still = { scale, x: 0, y: 0 };
-  const w = smoothstep(0, 0.3 * MAX_ANGLE, elevation);
-  // Straight above, and below it (an elevation under 0, never shown), none
-  if (w === 0) {
-    return still;
-  }
+// How far up or down a turntable at `elevation`, at `scale`, must be moved
+// for the middle of the board's box, unturned, to be drawn in the middle of
+// the space, in px: as a tilt's fit centres it
+function centring({ elevation, scale, metrics, layout, perspective }) {
   const { space } = metrics;
   const points = fitPoints(layout);
   // How far the middle of the board's box, drawn moved by y, is from the
@@ -417,6 +361,91 @@ function turntableFit({
     y -= m / slope;
     m = miss(y);
   }
+  return y;
+}
+
+// The last fit turntableFit took from a tilt's, and what for
+let homeFit = null;
+
+// What a turntable takes from the tilt `home`'s fit, for this space, board
+// and perspective: its size, at every azimuth and elevation, and how far its
+// centring is from the tilt's at the tilt's elevation, which each settles
+// only to within a few hundredths of a px. A tilt straight back is a
+// turntable's view at azimuth 0; moved by that much more at every elevation,
+// the turntable is the tilt's picture there to the bit.
+function fromHome({ home, metrics, layout, perspective }) {
+  if (
+    !homeFit ||
+    homeFit.metrics !== metrics ||
+    homeFit.layout !== layout ||
+    homeFit.perspective !== perspective ||
+    homeFit.home[0] !== home[0] ||
+    homeFit.home[1] !== home[1]
+  ) {
+    const tilt = fit({ rotation: home, metrics, layout, perspective });
+    const elevation = Math.hypot(...home) * MAX_ANGLE;
+    const w = smoothstep(0, 0.3 * MAX_ANGLE, elevation);
+    const offset =
+      home[0] === 0 && w === 1
+        ? tilt.y -
+          centring({
+            elevation,
+            scale: tilt.scale,
+            metrics,
+            layout,
+            perspective,
+          })
+        : 0;
+    homeFit = {
+      metrics,
+      layout,
+      perspective,
+      home: [home[0], home[1]],
+      scale: tilt.scale,
+      offset: Number.isFinite(offset) ? offset : 0,
+    };
+  }
+  return homeFit;
+}
+
+// The turntable's transform: the size the default tilt (`home`, the store's
+// default boardRotation, never the tilt in use) is fitted at, from every
+// side, so that the board doesn't grow and shrink as it turns, and at the
+// default view the turntable is the tilt's default picture; only the space,
+// the board and the perspective change that size. From straight above it is
+// that size too, and so not the 2D board's. It turns about the whole board's
+// centre (transformOrigin), drawn in the middle of the space across, and so
+// in the middle of the board's box across, but for what perspective makes of
+// a board that isn't square. Looked at from lower down, the board's near
+// side is drawn larger than its far side, and its frame stands up from the
+// table, so that with its centre held in the middle of the space it would
+// sit low: it is moved up or down by as much as centres the board, unturned,
+// seen from that elevation, as a tilt's fit centres it (which also brings a
+// board drawn at the top of its space to the middle), and by the home
+// tilt's offset (fromHome). The move depends on the elevation alone, so the
+// board turns in place, its centre drawn at one point from every side; from
+// straight above it is none, and it comes in over the first 9°, as a tilt's
+// fit does over its first 0.3.
+function turntableFit({
+  turntable,
+  metrics,
+  layout,
+  perspective,
+  home = HOME_TILT,
+}) {
+  const [azimuth, elevation] = turntable;
+  if (!Number.isFinite(azimuth) || !Number.isFinite(elevation)) {
+    return { scale: 1, x: 0, y: 0 };
+  }
+  const { scale, offset } = fromHome({ home, metrics, layout, perspective });
+  const still = { scale, x: 0, y: 0 };
+  const w = smoothstep(0, 0.3 * MAX_ANGLE, elevation);
+  // Straight above, and below it (an elevation under 0, never shown), none
+  if (w === 0) {
+    return still;
+  }
+  const y =
+    centring({ elevation, scale, metrics, layout, perspective }) + offset;
   return Number.isFinite(y) ? { scale, x: 0, y: y * w } : still;
 }
 
