@@ -34,6 +34,11 @@ import { VIEW_DURATION, viewAt } from "../../scene3d/motion";
 import { TUNING_DEFAULTS, createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
+import {
+  motionFactor,
+  onSlowMotion,
+  setSlowMotion,
+} from "../../scene3d/slowMotion";
 
 // For tests only: a spec that sets window.__sceneTest before the scene is
 // made has it drawn as cheaply as that says, where it measures nothing that
@@ -635,6 +640,8 @@ export default {
                   defaults: TUNING_DEFAULTS,
                   initial: values,
                   apply: (next) => scene.setTuning(next),
+                  slow: motionFactor() !== 1,
+                  setSlow: setSlowMotion,
                 },
               }),
           }).$mount();
@@ -808,6 +815,12 @@ export default {
       return;
     }
     this.scene.setPaused(true);
+    // The developer's slow motion: the scene's clock runs that much slower
+    const slow = (factor) => this.scene.setTimeScale(1 / factor);
+    if (motionFactor() !== 1) {
+      slow(motionFactor());
+    }
+    this.stopSlowMotion = onSlowMotion(slow);
     this.tuning = null;
     this.isDestroyed = false;
     if (tuningEnabled()) {
@@ -820,6 +833,10 @@ export default {
   },
   beforeDestroy() {
     this.isDestroyed = true;
+    if (this.stopSlowMotion) {
+      this.stopSlowMotion();
+      this.stopSlowMotion = null;
+    }
     this.dropOrigin();
     if (this.tuning) {
       this.tuning.$el.remove();

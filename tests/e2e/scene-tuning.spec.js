@@ -136,6 +136,31 @@ test("with ?tune3d the saved values light the scene, and the panel sets them", a
   );
 });
 
+// Slow motion (2x): off at first; on, every 3D animation takes twice as
+// long (board-3d-play's "slow motion doubles ..."), and nothing is saved
+test("the panel's Slow motion doubles the animations for the page only", async ({
+  page,
+}) => {
+  test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+  const panel = page.locator(".scene-tuning");
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  const box = panel.locator('input[name="slowMotion"]');
+  await expect(panel).toContainText("Slow motion (2x)");
+  await expect(box).not.toBeChecked();
+  const factor = () =>
+    page.evaluate(async () =>
+      (await window.app.$scene3d()).slowMotion.motionFactor()
+    );
+  expect(await factor()).toBe(1);
+  await box.check();
+  expect(await factor()).toBe(2);
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem("tune3d-values")))
+  ).toEqual(OVERRIDE);
+  await box.uncheck();
+  expect(await factor()).toBe(1);
+});
+
 test("without the flag the saved values are ignored and there is no panel", async ({
   page,
 }) => {

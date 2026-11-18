@@ -1,0 +1,29 @@
+// The developer's slow motion for the 3D board (the tuning panel's "Slow
+// motion (2x)", SceneTuning.vue): every 3D animation takes SLOW_MOTION times
+// as long, and the sounds of the pieces wait as long for their landings
+// (boot/sound.js). Not a user setting, and not saved: it lasts until the page
+// is left. Plain: no three.js, so that boot/sound.js can read it.
+
+export const SLOW_MOTION = 2;
+
+let factor = 1;
+const listeners = new Set();
+
+// How many times as long the 3D board's animations take now: 1, or
+// SLOW_MOTION
+export const motionFactor = () => factor;
+
+export function setSlowMotion(on) {
+  const next = on ? SLOW_MOTION : 1;
+  if (next !== factor) {
+    factor = next;
+    listeners.forEach((listener) => listener(factor));
+  }
+}
+
+// Calls `listener` with the factor whenever it changes; returns what stops
+// that
+export function onSlowMotion(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}

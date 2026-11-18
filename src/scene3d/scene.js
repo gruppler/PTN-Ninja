@@ -2149,7 +2149,10 @@ export function createScene(
         // square or reserve slot; turning on its edge to stand up or lie down
         const landings = startMotions(before, was, running, jump, together);
         if (changed) {
-          landingTimes = landings;
+          // In seconds as they pass, as the sounds are timed: the clock's
+          // run slower or faster (setTimeScale)
+          landingTimes =
+            timeScale > 0 ? landings.map((t) => t / timeScale) : landings;
         }
       } else if (changed) {
         landingTimes = [];
@@ -2250,7 +2253,8 @@ export function createScene(
 
     // The end times, in seconds from its start, of the arcs (and drops from
     // the hand) onto the board that the last change of the pieces started,
-    // distinct and ascending: when each lands. [] when it started none.
+    // distinct and ascending: when each lands, in seconds as they pass (at a
+    // time scale of 0.5, twice its arc's length). [] when it started none.
     landings() {
       return [...landingTimes];
     },

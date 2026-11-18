@@ -2827,3 +2827,67 @@ test.describe("hover while the view turns or zooms", () => {
     await resetView3D(page);
   });
 });
+
+// The tuning panel's Slow Motion (2x): every 3D animation takes twice as
+// long, and the sounds of a move wait as long for its landings
+test("slow motion doubles a move's landings and its sounds' delays", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  const sound = await page.evaluate(() => {
+    const { ui } = window.app.$store.state;
+    return [ui.sound, ui.soundVolume];
+  });
+  await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
+  await setUI(page, "sound", "moves");
+  await setUI(page, "soundVolume", 80);
+  const slow = (on) =>
+    page.evaluate(async (on) => {
+      const { slowMotion } = await window.app.$scene3d();
+      slowMotion.setSlowMotion(on);
+    }, on);
+  // The spread's sounds' delays and its landings, then undone
+  const spread = async () => {
+    await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "2c3<11")
+    );
+    await expect
+      .poll(
+        () => page.evaluate(() => window.app.$sound.player.history.length),
+        { timeout: 30000 }
+      )
+      .toBe(2);
+    const heard = await page.evaluate(() =>
+      window.app.$sound.player.history.map(({ at }) => at.toFixed(2))
+    );
+    const landings = await page.evaluate(() =>
+      window.__vm.BoardScene.scene.landings().map((t) => t.toFixed(2))
+    );
+    await atRest(page);
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await atRest(page);
+    return { heard, landings };
+  };
+  try {
+    expect(await spread()).toEqual({
+      heard: ["0.30", "0.39"],
+      landings: ["0.30", "0.39"],
+    });
+    await slow(true);
+    expect(await spread()).toEqual({
+      heard: ["0.60", "0.78"],
+      landings: ["0.60", "0.78"],
+    });
+    await slow(false);
+    expect(await spread()).toEqual({
+      heard: ["0.30", "0.39"],
+      landings: ["0.30", "0.39"],
+    });
+  } finally {
+    await slow(false);
+    await setUI(page, "sound", sound[0]);
+    await setUI(page, "soundVolume", sound[1]);
+  }
+});

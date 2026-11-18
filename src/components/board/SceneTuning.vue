@@ -28,6 +28,15 @@
         />
         <span class="scene-tuning-value">{{ shown(slider.key) }}</span>
       </label>
+      <label class="scene-tuning-check">
+        <input
+          type="checkbox"
+          name="slowMotion"
+          :checked="slowMotion"
+          @change="toggleSlow($event.target.checked)"
+        />
+        Slow motion (2x)
+      </label>
       <div class="scene-tuning-actions">
         <button type="button" class="scene-tuning-reset" @click="reset">
           Reset
@@ -121,6 +130,10 @@ export default {
     initial: Object,
     // Gives the scene a full set of values
     apply: Function,
+    // Whether every 3D animation takes twice as long (scene3d/slowMotion.js),
+    // and what turns that on or off: for the page, not saved
+    slow: Boolean,
+    setSlow: Function,
   },
   data() {
     return {
@@ -131,6 +144,7 @@ export default {
       message: "",
       values: { ...this.defaults, ...this.initial },
       sliders: SLIDERS,
+      slowMotion: this.slow,
     };
   },
   mounted() {
@@ -149,6 +163,12 @@ export default {
     );
   },
   methods: {
+    toggleSlow(on) {
+      this.slowMotion = on;
+      if (this.setSlow) {
+        this.setSlow(on);
+      }
+    },
     shown(key) {
       const value = this.values[key];
       return Number.isFinite(value) ? +value.toFixed(4) : "";
@@ -276,6 +296,12 @@ export default {
     grid-template-columns: 11em 8em 3.5em;
     align-items: center;
     gap: 6px;
+  }
+  .scene-tuning-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0 0;
   }
   .scene-tuning-value {
     text-align: right;
