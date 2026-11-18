@@ -8572,6 +8572,20 @@ test.describe("the last move's outline", () => {
     // Round the piece where it is drawn, part-way up
     const there = await regionOf(page, TILT, cornersOf(drawn));
     expect((await there.read()).filter(isPrimary).length).toBeGreaterThan(40);
+    // Seen from low down, the line goes round it higher than a flat's would
+    // reach (its height and the line's width): in its shape, standing up
+    const LOW = [0, 2.5];
+    await look(page, LOW);
+    const high = await regionOf(
+      page,
+      LOW,
+      [
+        [drawn.x - 0.35, drawn.y + 0.1875 + 0.05, drawn.z],
+        [drawn.x + 0.35, drawn.y + 0.45, drawn.z],
+      ],
+      0
+    );
+    expect((await high.read()).filter(isPrimary).length).toBeGreaterThan(10);
   });
 
   // In its last frames, a piece coming down onto the board already has the

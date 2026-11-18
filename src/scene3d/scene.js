@@ -1736,6 +1736,25 @@ export function createScene(
       invalidate();
     },
 
+    // The square highlights' and roads' fades end where they are going, as
+    // the 2D board's finishAnimations snaps their transitions
+    finishMarks() {
+      if (disposed) {
+        return;
+      }
+      const marking = animations.filter(
+        (animation) => animation.highlights || animation.roads
+      );
+      if (!marking.length) {
+        return;
+      }
+      animations = animations.filter(
+        (animation) => !marking.includes(animation)
+      );
+      marking.forEach((animation) => animation.finish());
+      render();
+    },
+
     // The last move's pieces, outlined in `primary` (outline.js): `ids`, the
     // pieces' ids (moveHighlight.plyPieceIds'), none for none. The outline
     // goes with each piece wherever it is drawn, in the air too.
@@ -2382,6 +2401,10 @@ export function createScene(
         ...counts,
         moving,
         animating: animations.length > 0,
+        // Whether the square highlights or roads fade now
+        fading: animations.some(
+          (animation) => animation.highlights || animation.roads
+        ),
         // How much higher the key lamp's shadow reaches now, while the board
         // turns or flips (raiseShadows)
         shadowRaise: lights ? lights.userData.raise || 0 : 0,

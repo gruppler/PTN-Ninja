@@ -109,8 +109,9 @@ export default {
   },
   computed: {
     // The ply the board shows the position after, as the store's position
-    // has it: { id, before, tps }, its id (null before the first ply), the
-    // position before it, and the position now
+    // has it: { id, before, from, tps }, its id (null before the first ply),
+    // the position before it, the square it was played from, and the
+    // position now
     boardPly() {
       const { position, ptn } = this.$store.state.game;
       const shown = position.boardPly;
@@ -118,6 +119,8 @@ export default {
       return {
         id: ply ? ply.id : null,
         before: ply ? ply.tpsBefore : null,
+        // The square it was played from
+        from: ply && ply.squares ? ply.squares[0] : null,
         tps: position.tps,
       };
     },
@@ -340,16 +343,11 @@ export default {
         hand === 0 &&
         Boolean(this.piecesPly) &&
         this.piecesPly.id === ply.id;
-      // A new position, as Board's finishAnimations has it (the position's
-      // tps): what still moves for the last one is put where it was going
-      // first, and the pieces move on from there. But for the ply a move made
-      // by taps completes (a hand held when last given): its hand goes on
-      // from where it is drawn, as every tap of the move before it did
-      const finish =
-        Boolean(this.piecesPly) &&
-        this.piecesPly.tps !== ply.tps &&
-        !this.piecesHand;
+      // A new position (finishes): what still moves for the last one is
+      // put where it was going first, and the pieces move on from there
+      const finish = this.finishes(ply);
       this.piecesHand = hand;
+      this.piecesFrom = hand ? selected.squares[0].static.coord : null;
       this.piecesPly = ply;
       this.scene.setPieces(pieces, config.pieceCounts, {
         turn,
@@ -358,6 +356,7 @@ export default {
         together,
         finish,
       });
+
       this.given("pieces");
       const { animating, turning } = this.scene.stats();
       if (animating) {
@@ -373,6 +372,24 @@ export default {
         // unless the scene has said so in this flush
         this.onSettled();
       }
+    },
+    // Whether `ply` (boardPly's) is a new position, as Board's
+    // finishAnimations has it (the position's tps), whose coming finishes
+    // what still moves or fades for the last one. But not the ply a move made
+    // by taps completes (a hand held when the pieces were last given, and
+    // this ply played from that position and from the hand's square): its
+    // hand goes on from where it is drawn, as every tap of the move before
+    // it did. Another ply played instead (as text, or a live move) finishes.
+    finishes(ply) {
+      return (
+        Boolean(this.piecesPly) &&
+        this.piecesPly.tps !== ply.tps &&
+        !(
+          this.piecesHand &&
+          ply.before === this.piecesPly.tps &&
+          ply.from === this.piecesFrom
+        )
+      );
     },
     // Whether two of boardPly's are at most one ply apart: the same ply (a
     // move being made by taps, a selection), or one played from the other's
@@ -665,6 +682,15 @@ export default {
     },
   },
   watch: {
+    // A new position: the square highlights' and roads' fades end where
+    // they were going, as the 2D board's finishAnimations snaps its
+    // transitions, before this flush gives the new ones (so first here),
+    // which fade as ever
+    "boardPly.tps"() {
+      if (this.scene && !this.lost && this.finishes(this.boardPly)) {
+        this.scene.finishMarks();
+      }
+    },
     // Paused till the first frame, which unpauses it
     wanted(wanted) {
       if (!this.scene) return;
@@ -808,6 +834,7 @@ export default {
     // How many squares the move being made by taps had reached, when the
     // pieces were last given
     this.piecesHand = 0;
+    this.piecesFrom = null;
     try {
       this.scene = createScene(this.$el, {
         ...testQuality(),
