@@ -274,6 +274,8 @@ test("roads follow the 2D board's rules", async ({ page }) => {
   );
   expect(road).toBeTruthy();
   try {
+    // Partial Roads on (off by default)
+    await setUI(page, "showRoads", true);
     // Connected, no road: faint, and b3's own arm east only (its west arm
     // is a3's east arm; only west-edge squares draw their own)
     await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,x2/x5/x5 2 3"]');
@@ -319,6 +321,6 @@ test("roads follow the 2D board's rules", async ({ page }) => {
     await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,x2/x5/x5 2 3"]');
     expect(await roadMarks(page)).toEqual({});
   } finally {
-    await setUI(page, "showRoads", true);
+    await setUI(page, "showRoads", false);
   }
 });

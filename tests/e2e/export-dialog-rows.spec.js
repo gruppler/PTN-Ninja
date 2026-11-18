@@ -148,6 +148,15 @@ const withoutOrigin = (page, url) =>
 test.describe("export results", () => {
   test.beforeEach(async ({ page }) => {
     await openGame(page);
+    // The image and GIF from the same choices as then, when Partial Roads
+    // started on (an embed leaves a default out of its link, so it needs no
+    // such start)
+    await page.evaluate(() => {
+      const { state, dispatch } = window.app.$store;
+      ["pngConfig", "gifConfig"].forEach((key) =>
+        dispatch("ui/SET_UI", [key, { ...state.ui[key], showRoads: true }])
+      );
+    });
   });
 
   // The values below were captured on the commit before the dialogs used
@@ -628,7 +637,8 @@ const PINNED = {
         showMove: true,
         showPTN: true,
         showPlayButton: false,
-        showRoads: true,
+        // Partial Roads now start off; the link leaves the default out either way
+        showRoads: false,
         showScrubber: true,
         showText: false,
         showToolbarAnalysis: true,

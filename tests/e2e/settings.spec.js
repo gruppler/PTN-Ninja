@@ -889,7 +889,7 @@ test.describe("settings dialog", () => {
       page.locator('[data-section-link="analysis/saving"]')
     ).toHaveClass(/q-item--active/);
     // Single-section categories list none
-    await page.locator('[data-category="general"]').click();
+    await page.locator('[data-category="notifications"]').click();
     await expect(links).toHaveCount(0);
   });
 
@@ -923,6 +923,23 @@ test.describe("settings dialog", () => {
       before
     );
     await page.setViewportSize(viewport);
+  });
+
+  test("a hotkey works again after a settings button is clicked", async ({
+    page,
+  }) => {
+    const initial = await getUI(page, "sound");
+    await openSettings(page, "/settings/board/sound");
+    const buttons = buttonsOf(row(page, "ui:sound"));
+    await buttons.nth(1).click();
+    await expect.poll(() => getUI(page, "sound")).toBe("live");
+    // The clicked button gives its focus back
+    expect(
+      await page.evaluate(() =>
+        Boolean(document.activeElement.closest(".setting-buttons"))
+      )
+    ).toBe(false);
+    await setUI(page, { sound: initial });
   });
 
   test("choosing a category starts at its top", async ({ page }) => {

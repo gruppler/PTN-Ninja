@@ -1193,6 +1193,8 @@ test("a flip fades the squares' marks by place", async ({ page }) => {
 test("roads are drawn on the 3D board, through turns and flips", async ({
   page,
 }) => {
+  // Partial Roads on (off by default), for the connections
+  await setUI(page, "showRoads", true);
   // A road across rank 3: five centres, five east arms (e3's to the edge)
   // and a3's west arm; and a2 below a3: its centre, and its north arm up to a3
   await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,1,1/1,x4/x5 2 3"]');
@@ -1295,7 +1297,7 @@ test("roads are drawn on the 3D board, through turns and flips", async ({
     await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/1,1,1,x2/x5/x5 2 3"]');
     await expect.poll(shown).toEqual({ given: true, roads: 0 });
   } finally {
-    await setUI(page, "showRoads", true);
+    await setUI(page, "showRoads", false);
     await setUI(page, "boardTransform", [0, 0]);
   }
 });
@@ -1353,7 +1355,7 @@ test("a road's segments fade in on 2D's curves", async ({ page }) => {
       const { scene } = window.__vm.BoardScene;
       if (scene) scene.setTimeScale(1);
     });
-    await setUI(page, "showRoads", true);
+    await setUI(page, "showRoads", false);
   }
 });
 
