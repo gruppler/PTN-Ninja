@@ -229,9 +229,13 @@ const TURN_SENSITIVITY = 180;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const WHEEL_ZOOM = 0.002;
-// How long a change of layout (Vertical Layout) takes to settle, in ms: the
-// scene's view jumps for so long
+// The longest a change of layout (Vertical Layout) is given to settle, in
+// ms: the scene's view jumps until the board's size has been measured, and
+// no longer than this
 const LAYOUT_SETTLE = 400;
+// How long after a size changes Quasar's QResizeObserver reports it, in ms
+// (its default debounce)
+const OBSERVER_DEBOUNCE = 100;
 // A zoom the scene can use, whatever was saved (in storage, by sync, or in
 // an embed's settings): within the range, and 1 for anything not a number
 const clampZoom = (zoom) =>
@@ -1237,25 +1241,45 @@ export default {
       }
     },
     // The view and the board jump to their new places, without a
-    // transition, until the next frame, or for `ms` (whichever is longer,
-    // with one already waiting)
-    jumpView(ms = 0) {
+    // transition, until the next frame; or, with `settle` (a change of
+    // layout), until the board's own size observers (resizeBoard,
+    // resizeSquare, which Quasar reports some 100 ms after the change) have
+    // measured it and that has been drawn, and no longer than LAYOUT_SETTLE.
+    // Called again while one waits, it waits again from then.
+    jumpView(settle = false) {
       this.resizing = true;
-      if (this.resizeTimer) {
+      cancelAnimationFrame(this.resizeFrame);
+      this.resizeFrame = null;
+      if (settle) {
+        clearTimeout(this.resizeTimer);
+        this.resizeTimer = setTimeout(this.endJump, LAYOUT_SETTLE);
+        this.jumpSince = performance.now();
+      } else if (!this.resizeTimer) {
+        this.resizeFrame = requestAnimationFrame(this.endJump);
+      }
+    },
+    // A layout change's jump, once the board's size has been measured: two
+    // frames on, so that the measured layout is drawn by then
+    jumpMeasured() {
+      // Not a report of a size from before the change: Quasar's observers
+      // report OBSERVER_DEBOUNCE ms after the size they report
+      if (
+        !this.resizeTimer ||
+        performance.now() - this.jumpSince < OBSERVER_DEBOUNCE
+      ) {
         return;
       }
       cancelAnimationFrame(this.resizeFrame);
-      const done = () => {
-        this.resizeFrame = null;
-        this.resizeTimer = null;
-        this.resizing = false;
-      };
-      if (ms) {
-        this.resizeFrame = null;
-        this.resizeTimer = setTimeout(done, ms);
-      } else {
-        this.resizeFrame = requestAnimationFrame(done);
-      }
+      this.resizeFrame = requestAnimationFrame(() => {
+        this.resizeFrame = requestAnimationFrame(this.endJump);
+      });
+    },
+    endJump() {
+      cancelAnimationFrame(this.resizeFrame);
+      clearTimeout(this.resizeTimer);
+      this.resizeFrame = null;
+      this.resizeTimer = null;
+      this.resizing = false;
     },
     resizeSquare(size) {
       // Prevent jitter at some dimensions
@@ -1263,6 +1287,7 @@ export default {
         this.squareSize = size.width;
       }
       this.measureScene();
+      this.jumpMeasured();
     },
     resizeBoard(size) {
       this.size = size;
@@ -1271,6 +1296,7 @@ export default {
         this.$store.commit("ui/SET_UI", ["isVertical", this.isVertical]);
       }
       this.measureScene();
+      this.jumpMeasured();
     },
     // The space's ResizeObserver: while it changes size (a drawer sliding,
     // the window dragged) the board stays as it is, centred in it, and the
@@ -2046,6 +2072,7 @@ export default {
     this.spaceFrame = null;
     this.resizeFrame = null;
     this.resizeTimer = null;
+    this.jumpSince = 0;
     this.fitted = null;
     // When the space began to change, while it waits to be taken
     this.spaceSince = null;
@@ -2104,11 +2131,11 @@ export default {
         this.$store.commit("ui/SET_UI", ["isVertical", isVertical]);
       }
       // The scene is laid out again (staticRatio's watcher measures it), at
-      // once, as a resize lays it out; and again as the app's own layout
-      // settles (the header row a few px shorter or taller, some 200 ms
-      // later, on the 2D board too), at once too
+      // once, as a resize lays it out; and again once the board's size
+      // observers report its new size (the header row a few px shorter or
+      // taller, some 150 ms later, on the 2D board too), at once too
       if (this.sceneWanted) {
-        this.jumpView(LAYOUT_SETTLE);
+        this.jumpView(true);
       }
     },
     isSmallToggles(val) {

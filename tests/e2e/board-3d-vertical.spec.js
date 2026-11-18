@@ -619,6 +619,51 @@ test("toggling Vertical Layout re-lays the scene at once", async ({ page }) => {
   }
 });
 
+// Toggled back within the jump's wait, it waits again from the second
+// toggle: neither layout eases (the second's measured step came after the
+// first toggle's 400 ms, and eased). Once the jump has ended, a view eases
+// again.
+test("toggling Vertical Layout twice quickly re-lays at once, and then eases again", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await enter3D(page);
+  await atRest(page);
+  const before = await page.evaluate(
+    () => window.__vm.BoardScene.scene.stats().layouts
+  );
+  await startFrames(page);
+  await setUI(page, "verticalLayout", false);
+  await page.waitForTimeout(300);
+  await setUI(page, "verticalLayout", true);
+  const ended = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const start = performance.now();
+        const check = () =>
+          window.__vm.Board.resizing
+            ? requestAnimationFrame(check)
+            : resolve(performance.now() - start);
+        check();
+      })
+  );
+  await atRest(page);
+  await page.waitForTimeout(500);
+  laidOutAtOnce(await stopFrames(page), before, "toggled twice");
+  // Ended, by the measurement or by the 400 ms cap
+  expect(ended).toBeLessThan(1000);
+  // A view changed now eases, as it would have before the toggle
+  await setView(page, "turntable", [40, 30]);
+  await expect
+    .poll(() => page.evaluate(() => Boolean(window.__vm.BoardScene.easing)), {
+      timeout: 5000,
+      intervals: [5],
+    })
+    .toBe(true);
+  await atRest(page);
+});
+
 // Every lamp's shadow camera holds the panel under the board and its piles,
 // as high as they stand, at every size
 test("the lamps' shadows reach the reserve under the board at every size", async ({
