@@ -1905,7 +1905,22 @@ test("landings agree with the sounds for a move made by hotkeys", async ({
     const { ui } = window.app.$store.state;
     return [ui.sound, ui.soundVolume];
   });
-  await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
+  // A key press is a gesture that starts audio, and the page is shared: a
+  // context that never starts keeps the first touch for the specs after
+  // this one (piece-sounds' "the first touch starts audio"); the requests
+  // are recorded all the same
+  await page.evaluate(() =>
+    window.app.$sound.player.setContextFactory(() => ({
+      state: "suspended",
+      currentTime: 0,
+      destination: {},
+      resume: () => new Promise(() => {}),
+      close: () => Promise.resolve(),
+      createBuffer: () => ({ copyToChannel() {} }),
+      createGain: () => ({ gain: {}, connect() {} }),
+      createBufferSource: () => ({ connect() {}, start() {} }),
+    }))
+  );
   await setUI(page, "sound", "moves");
   await setUI(page, "soundVolume", 80);
   const key = async (square, name) => {
@@ -1952,6 +1967,7 @@ test("landings agree with the sounds for a move made by hotkeys", async ({
     ).toBe("3b1>111");
     await expectAtPosition(page);
   } finally {
+    await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
     await setUI(page, "sound", sound[0]);
     await setUI(page, "soundVolume", sound[1]);
   }
