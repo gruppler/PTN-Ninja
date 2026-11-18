@@ -7,11 +7,21 @@
 export const SLOW_MOTION = 2;
 
 let factor = 1;
+let shown = false;
 const listeners = new Set();
 
 // How many times as long the 3D board's animations take now: 1, or
 // SLOW_MOTION
 export const motionFactor = () => factor;
+
+// How many times as long the pieces' sounds wait for their landings: the
+// factor while the 3D scene shows (setSceneShown), else 1
+export const soundFactor = () => (shown ? factor : 1);
+
+// Whether the 3D scene shows now (BoardScene's `showing`)
+export function setSceneShown(on) {
+  shown = Boolean(on);
+}
 
 export function setSlowMotion(on) {
   const next = on ? SLOW_MOTION : 1;

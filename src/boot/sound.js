@@ -1,7 +1,7 @@
 import { getSyncedMainlinePlyIDs } from "../bots/liveFollow";
 import { landingsOf, player } from "../sound";
-import { motionFactor } from "../scene3d/slowMotion";
-import { getBoardView } from "../utils/boardView";
+// The 3D board's slow motion (a developer's tool), while its scene shows
+import { soundFactor } from "../scene3d/slowMotion";
 
 // How long a piece takes to travel to its square, in seconds. Mirrors
 // $transition-duration in src/css/quasar.variables.scss. The 3D arcs are
@@ -162,12 +162,6 @@ const landingOf = (state, ids) => {
   };
 };
 
-// How many times as long the pieces take to land: the 3D board's slow
-// motion (scene3d/slowMotion.js, a developer's tool), while it shows. The 2D
-// and 2.5D boards' transitions are never slowed.
-const slowedBy = (state) =>
-  getBoardView(state.ui) === "3d" ? motionFactor() : 1;
-
 // Whether the person wants to hear moves at all
 const isOn = (state) =>
   state.ui.sound !== "off" && gainOf(state.ui.soundVolume) > 0;
@@ -225,7 +219,7 @@ export default ({ store }) => {
     const back = landingOf(state, returned(state, before.hand, seen.hand));
     if (back && on && state.ui.sound !== "live") {
       player.play([back], {
-        delay: state.ui.animateBoard ? PIECE_TRANSITION * slowedBy(state) : 0,
+        delay: state.ui.animateBoard ? PIECE_TRANSITION * soundFactor() : 0,
         volume: gainOf(state.ui.soundVolume),
       });
     }
@@ -236,7 +230,7 @@ export default ({ store }) => {
       const landing = landingOf(state, setDown(before.hand, seen.hand));
       if (landing && on && state.ui.sound !== "live") {
         player.play([landing], {
-          delay: state.ui.animateBoard ? PIECE_TRANSITION * slowedBy(state) : 0,
+          delay: state.ui.animateBoard ? PIECE_TRANSITION * soundFactor() : 0,
           volume: gainOf(state.ui.soundVolume),
         });
       }
@@ -259,7 +253,7 @@ export default ({ store }) => {
     }));
     if (!sounds.length) return;
 
-    const slowed = slowedBy(state);
+    const slowed = soundFactor();
     const delay = state.ui.animateBoard ? PIECE_TRANSITION * slowed : 0;
 
     if (

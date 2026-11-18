@@ -37,6 +37,7 @@ import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
 import {
   motionFactor,
   onSlowMotion,
+  setSceneShown,
   setSlowMotion,
 } from "../../scene3d/slowMotion";
 
@@ -769,6 +770,7 @@ export default {
     // The DOM board's transform is set here from now on, at once, to the
     // view the scene has drawn
     showing(showing) {
+      setSceneShown(showing);
       if (this.tuning) {
         this.tuning.$el.style.display = showing ? "" : "none";
       }
@@ -828,10 +830,11 @@ export default {
     }
     this.scene.setPaused(true);
     // The developer's slow motion: the scene's clock runs that much slower
-    const slow = (factor) => this.scene.setTimeScale(1 / factor);
+    const slow = (factor) => this.scene.setSlowMotion(factor);
     if (motionFactor() !== 1) {
       slow(motionFactor());
     }
+    setSceneShown(this.showing);
     this.stopSlowMotion = onSlowMotion(slow);
     this.tuning = null;
     this.isDestroyed = false;
@@ -849,6 +852,7 @@ export default {
       this.stopSlowMotion();
       this.stopSlowMotion = null;
     }
+    setSceneShown(false);
     this.dropOrigin();
     if (this.tuning) {
       this.tuning.$el.remove();

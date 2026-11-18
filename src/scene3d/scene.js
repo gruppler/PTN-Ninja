@@ -546,7 +546,11 @@ export function createScene(
   // running, when the camera it sets asks for no frame of its own
   let driver = null;
   let stepping = false;
-  // The animations' clock, in seconds, running timeScale times as fast
+  // The animations' clock, in seconds, running timeScale times as fast: the
+  // scale asked for (setTimeScale, for looks and tests) over the developer's
+  // slow motion (setSlowMotion), each kept as given
+  let askedScale = 1;
+  let slowMotion = 1;
   let timeScale = 1;
   let clockBase = 0;
   let clockStart = performance.now();
@@ -2316,7 +2320,17 @@ export function createScene(
     setTimeScale(k) {
       clockBase = clock();
       clockStart = performance.now();
-      timeScale = k;
+      askedScale = k;
+      timeScale = askedScale / slowMotion;
+    },
+
+    // Every animation takes `factor` times as long, whatever setTimeScale
+    // asks for (scene3d/slowMotion.js, the tuning panel's)
+    setSlowMotion(factor) {
+      clockBase = clock();
+      clockStart = performance.now();
+      slowMotion = factor > 0 ? factor : 1;
+      timeScale = askedScale / slowMotion;
     },
 
     // The pieces as drawn now, sorted by id: every field each placement was

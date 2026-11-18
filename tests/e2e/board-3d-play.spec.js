@@ -3191,6 +3191,31 @@ test("slow motion doubles a move's landings and its sounds' delays", async ({
       heard: ["0.60", "0.78"],
       landings: ["0.60", "0.78"],
     });
+    // A test's time scale, set back to 1, leaves it on
+    await timeScale(page, 1);
+    expect(await spread()).toEqual({
+      heard: ["0.60", "0.78"],
+      landings: ["0.60", "0.78"],
+    });
+    // Not in 2.5D, where no scene shows: its CSS transitions are as ever
+    await choose(page, "2.5d");
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.sceneShowing))
+      .toBe(false);
+    await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "2c3<11")
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.app.$sound.player.history.length))
+      .toBe(2);
+    expect(
+      await page.evaluate(() =>
+        window.app.$sound.player.history.map(({ at }) => at.toFixed(2))
+      )
+    ).toEqual(["0.30", "0.39"]);
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await enter3D(page);
     await slow(false);
     expect(await spread()).toEqual({
       heard: ["0.30", "0.39"],
