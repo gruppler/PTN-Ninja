@@ -97,6 +97,7 @@ import {
   measureRoomUp,
   ROOM_UP,
   setLightLook,
+  raiseKeyShadow,
   shadowCeilings,
   updateLights,
   withoutRoomLight,
@@ -635,6 +636,19 @@ export function createScene(
     counts.frontFrames++;
   };
 
+  // While the board turns or flips, the key lamp's shadow camera reaches as
+  // much higher as the turn lifts it (lights.raiseKeyShadow), and back once
+  // it ends, so that a tall stack on the lifted board keeps its shadow
+  const raiseShadows = () => {
+    if (!lights || !layout) {
+      return;
+    }
+    const raise = Math.max(0, ...animations.map((a) => a.raise || 0));
+    if (raiseKeyShadow(lights, layout, raise)) {
+      shadowsDirty = true;
+    }
+  };
+
   const draw = () => {
     if (lost || disposed) {
       return;
@@ -659,6 +673,7 @@ export function createScene(
       settled = !animations.length;
     }
     writeMoved();
+    raiseShadows();
     // The marks on the board name the squares as they are at rest: none
     // while the board turns or flips, or waits to
     marks.setShown(!turning());
@@ -1297,6 +1312,11 @@ export function createScene(
     const start = clock();
     const plan = planFlip(movers, still, boardSize());
     moving = movers.length;
+    // The highest the movers are lifted, for the key lamp's shadow
+    const raise = Math.max(
+      0,
+      ...[...plan.paths.values()].map((path) => path.lift || 0)
+    );
     // The squares' colours fade over the whole flip
     animations.forEach((animation) => {
       if (animation.turn === turn && animation.fade) {
@@ -1311,6 +1331,7 @@ export function createScene(
     };
     animations.push({
       turn,
+      raise,
       step(now) {
         const t = (now - start) / plan.duration;
         place(t);
@@ -1494,6 +1515,8 @@ export function createScene(
     const animation = {
       turn,
       plan,
+      // Its highest, for the key lamp's shadow
+      raise: plan.lift,
       riders: [],
       step(now) {
         const t = (now - start) / plan.duration;
@@ -2345,6 +2368,9 @@ export function createScene(
         ...counts,
         moving,
         animating: animations.length > 0,
+        // How much higher the key lamp's shadow reaches now, while the board
+        // turns or flips (raiseShadows)
+        shadowRaise: lights ? lights.userData.raise || 0 : 0,
         // Whether the board turns or flips, or a turn waits to
         turning: turning(),
         // Whether the view is being driven

@@ -311,9 +311,23 @@ const SHADOW_FAR = 1.42;
 // Where a lamp hangs over a board measured by H
 const lampPosition = (lamp, H) => [lamp.dx * H, lamp.height * H, lamp.dz * H];
 
+// The key lamp: the rig's first
+const keyLamp = (group) => (RIGS[group.userData.rig] || RIGS.soft)[0];
+
+// How far the key lamp's shadow camera's near plane is from the lamp, in
+// squares, with its ceiling (shadowCeilings) `raise` higher: the plane lies
+// across the lamp's aim, so it rises as it comes nearer by its aim's slope
+const keyNear = (lamp, H, raise) => {
+  const p = lampPosition(lamp, H);
+  const down = p[1] / Math.hypot(...p);
+  return Math.max(0.05 * H, SHADOW_NEAR * H - raise * down);
+};
+
 export function updateLights(group, layout) {
   const { size } = layout;
   const H = lampScale(layout);
+  const key = keyLamp(group);
+  const raise = group.userData.raise || 0;
   group.children.forEach((light) => {
     const lamp = light.userData.lamp;
     if (!lamp) {
@@ -329,7 +343,8 @@ export function updateLights(group, layout) {
     light.userData.power =
       LIGHT_SCALE / (lamp.dx * lamp.dx + lamp.dz * lamp.dz + lamp.height ** 2);
     light.intensity = lampIntensity(group, light);
-    light.shadow.camera.near = SHADOW_NEAR * H;
+    light.shadow.camera.near =
+      lamp === key ? keyNear(lamp, H, raise) : SHADOW_NEAR * H;
     light.shadow.camera.far = SHADOW_FAR * H;
     light.shadow.camera.updateProjectionMatrix();
   });
@@ -339,18 +354,18 @@ export function updateLights(group, layout) {
 // reserve still lies beyond the near planes of the lamps' shadow cameras
 // (updateLights' depth ranges), and so casts their shadows: the lowest
 // those planes come over that area, for the key lamp and for every lamp of
-// the rig. Each plane lies across its lamp's aim, `near` from the lamp.
-export function shadowCeilings(layout, rig = "soft") {
+// the rig. Each plane lies across its lamp's aim, `near` from the lamp. With
+// `raise`, the key lamp's raised by that much (raiseKeyShadow).
+export function shadowCeilings(layout, rig = "soft", raise = 0) {
   const { hole } = layout;
   const H = lampScale(layout);
-  const near = SHADOW_NEAR * H;
   const corners = [
     [hole.x0, hole.z0],
     [hole.x1, hole.z0],
     [hole.x0, hole.z1],
     [hole.x1, hole.z1],
   ];
-  const under = (lamp) => {
+  const under = (lamp, near = SHADOW_NEAR * H) => {
     const p = lampPosition(lamp, H);
     const length = Math.hypot(...p);
     const a = p.map((v) => -v / length);
@@ -363,9 +378,22 @@ export function shadowCeilings(layout, rig = "soft") {
   };
   const lamps = RIGS[rig] || RIGS.soft;
   return {
-    key: under(lamps[0]),
+    key: under(lamps[0], keyNear(lamps[0], H, raise)),
     all: Math.min(...lamps.map(under)),
   };
+}
+
+// Raises the key lamp's shadow camera's ceiling (shadowCeilings's key) by
+// `raise` squares, or brings it back with 0: while the board turns or flips
+// lifted, so that a tall stack on it stays in its shadow camera. Its depth
+// range is then a little deeper, only for so long.
+export function raiseKeyShadow(group, layout, raise = 0) {
+  if ((group.userData.raise || 0) === raise) {
+    return false;
+  }
+  group.userData.raise = raise;
+  updateLights(group, layout);
+  return true;
 }
 
 // Frees the lamps' shadow maps

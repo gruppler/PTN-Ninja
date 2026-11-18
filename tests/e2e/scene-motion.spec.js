@@ -1903,27 +1903,13 @@ test("an arc within its own floor of the ceiling is not held under it", async ({
 });
 
 // A board turn lifts the squares clear of the reserve (layout.turnLift),
-// 16 flats high in the vertical layout on 8x8. The lifted squares stay
-// under the key lamp's shadow ceiling (shadowCeilings().key) at every size,
-// in both layouts. A 10-flat stack on them does not everywhere: its top
-// leaves the key lamp's shadow camera mid-turn wherever the headroom here
-// is below 0 (3x3 and 4x4 beside the board, every size under it). The
-// headroom is pinned, so that a change to the lift or the lamps shows here.
-const TURN_HEADROOM = {
-  "3x3": -0.69,
-  "4x4": -0.25,
-  "5x5": 0.2,
-  "6x6": 0.64,
-  "7x7": 1.09,
-  "8x8": 1.53,
-  "3x3, vertical": -1.2,
-  "4x4, vertical": -1.02,
-  "5x5, vertical": -0.84,
-  "6x6, vertical": -0.67,
-  "7x7, vertical": -0.49,
-  "8x8, vertical": -0.31,
-};
-test("a turning board's lift, and a tall stack on it, against the key lamp's ceiling", async ({
+// 16 flats high in the vertical layout on 8x8, at most the plan's lift
+// (motion.planTurn). While it runs, the key lamp's shadow camera reaches as
+// much higher (lights.raiseKeyShadow), so that a 10-flat stack on the
+// lifted board stays under its ceiling, at every size, in both layouts. At
+// rest it would not on 3x3 and 4x4 beside the board, nor at any size under
+// it (headroom -0.69 to -1.20 without the raise).
+test("a turning board's tall stack stays under the key lamp's raised ceiling", async ({
   page,
 }) => {
   const rows = [];
@@ -1938,16 +1924,21 @@ test("a turning board's lift, and a tall stack on it, against the key lamp's cei
       rows.push(
         await page.evaluate(
           async ([pieces, size, metrics, vertical]) => {
-            const { layout, lights, dimensions } = await window.app.$scene3d();
-            const lift = layout.turnLift(size, pieces);
-            const key = lights.shadowCeilings(
-              layout.boardLayout(metrics, { size })
-            ).key;
-            const top = lift + 10 * dimensions.FLAT_THICKNESS;
+            const { layout, lights, motion, dimensions } =
+              await window.app.$scene3d();
+            const L = layout.boardLayout(metrics, { size });
+            const plan = motion.planTurn(
+              Math.PI / 2,
+              layout.turnLift(size, pieces),
+              layout.turnNeed(size, pieces)
+            );
+            const key = lights.shadowCeilings(L, "soft", plan.lift).key;
+            const top = plan.lift + 10 * dimensions.FLAT_THICKNESS;
             return {
               label: `${size}x${size}${vertical ? ", vertical" : ""}`,
-              lift,
+              lift: plan.lift,
               key,
+              rest: lights.shadowCeilings(L).key,
               headroom: key - top,
             };
           },
@@ -1967,8 +1958,9 @@ test("a turning board's lift, and a tall stack on it, against the key lamp's cei
       )
       .join("; "),
   });
-  rows.forEach(({ label, lift, key, headroom }) => {
-    expect(lift, label).toBeLessThan(key);
-    expect(headroom, label).toBeCloseTo(TURN_HEADROOM[label], 2);
+  rows.forEach(({ label, lift, key, rest, headroom }) => {
+    // Raised by just the lift
+    expect(key - rest, label).toBeCloseTo(lift, 6);
+    expect(headroom, label).toBeGreaterThanOrEqual(0);
   });
 });
