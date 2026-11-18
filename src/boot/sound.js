@@ -142,6 +142,9 @@ const returned = (state, before, after) => {
 // The sound of pieces being set down together, as the board now holds them:
 // named for the one on top, and on a stack if anything lies under them
 const landingOf = (state, ids) => {
+  // Nothing set down, or no board yet: asked on every mutation, including
+  // those before the first game is shown
+  if (!ids.length || !state.game.board) return null;
   const pieces = state.game.board.pieces;
   const group = ids
     .map((id) => pieces[id])
