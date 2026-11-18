@@ -36,7 +36,7 @@ You can save your settings to a file, and load them on another device or after c
 - Some settings depend on the device more than on you. If you've already changed these on the device you import to, your choices there are kept:
   - Scroll navigation, scroll sensitivity, and haptic navigation controls
   - The layout: which panels and controls are shown, and the vertical layout
-  - The 3D board view
+  - The board view, the settings under Board, 3D, and how the board is turned
   - Each engine's settings, such as threads, memory, and search limits
 - A file saved by one version of PTN Ninja can be imported by later versions.
 
@@ -116,7 +116,7 @@ A followed game is an ordinary game in every other respect; you can annotate it,
 
 # The Board
 
-PTN Ninja's board offers a 2D representation of the 3D game. To accommodate large stacks, any pieces beyond the carry limit are displayed in a small stack to the right of the movable stack. Only the top 10 of these pieces are displayed, should a stack grow into a tower. In the 2.5D view, all pieces beyond the carry limit are displayed as normal, but translucent.
+PTN Ninja's board offers a 2D representation of the 3D game, and it can also be shown tilted or in 3D (see Board Views). To accommodate large stacks, the 2D board displays any pieces beyond the carry limit in a small stack to the right of the movable stack. Only the top 10 of these pieces are displayed, should a stack grow into a tower. The 2.5D and 3D views draw them as the **Buried Pieces** setting says.
 
 ## Place a Stone
 
@@ -213,15 +213,51 @@ If you want to preserve a transformation, you can apply it to the game notation.
 
 ## Board Views
 
-While the 2D view gives a more analytical view of the board, the 2.5D view tilts it, and the 3D view shows it as a lit board with solid pieces, to offer some semblance of how the game might look on a physical board.
+The board can be shown in three views. The 2D view is the most analytical, with every square and stack laid out flat. The 2.5D view tilts that flat board. The 3D view shows a realistic board, with solid pieces, light and shadow, in your theme's colors.
 
 :::
 
-- Choose the view under **Board Preferences**, in the corner of the board area, or switch between 2D and the tilted view you used last with the hotkey <kbd>D</kbd>.
-- Rotate the board by dragging in the space around it.
-- Reset the board rotation by **right-clicking** in the space around the board.
+- Choose the view with **Board View**, in the 3D section of the **Board Preferences** menu or in **Settings** under Board, 3D.
+- Press <kbd>D</kbd> to switch between 2D and the tilted view you used last, 2.5D or 3D.
+- If your browser can't draw the 3D view, the 2.5D view is shown instead.
 
 :::
+
+Clicking, tapping, hovering and hotkeys work the same in every view. In 3D, pieces never get in the way of the board: pointing at a square picks that square, even where a tall stack stands in front of it.
+
+### Turning and Zooming
+
+:::
+
+- **Drag** in the space around the board to rotate it, in 2.5D or 3D.
+- **Right-click** in the space around the board to reset its rotation, and in 3D its zoom too.
+- In 3D, you can also:
+  - **Drag** with the **middle mouse button** anywhere, on the board too, to rotate it.
+  - Hold <kbd>Ctrl</kbd> while scrolling, or pinch a trackpad, to zoom.
+  - On a touchscreen, put **two fingers** on the board. Pinch or spread them to zoom, and move them together to rotate.
+  - **Double-click** in the space around the board to reset the zoom.
+  - Or set the zoom with the **Zoom** slider.
+
+:::
+
+### Rotation
+
+**Rotation** sets how the 3D board turns as you drag it:
+
+- **Turntable**, the default, gives you full freedom. Drag sideways to spin the board all the way round, and up or down to look at it from anywhere between straight above and low over the table. The board keeps one size as it turns, so zoom in or out to suit the view.
+- **Tilt** keeps the board upright, as if you were sitting at the table: it turns only part of the way to either side, and it is fitted to the space at every angle. Near straight above, it tilts just as the 2.5D view does.
+
+### 3D Settings
+
+These are in **Settings** under Board, 3D, and in the 3D section of the **Board Preferences** menu:
+
+- **Orthographic** draws the 2.5D and 3D boards without perspective.
+- **Perspective** sets how strong the perspective is, when Orthographic is off.
+- **Buried Pieces** sets how the 2.5D and 3D boards draw the pieces buried past the carry limit:
+  - **Fade**, the default: see-through, as much as **Buried Piece Opacity** says.
+  - **Mini**: small, beside their stack, as the 2D board draws them.
+  - **Full Size**: like any other piece.
+- **Piece Borders** draws your theme's piece borders on the 3D pieces.
 
 ## Sound
 
