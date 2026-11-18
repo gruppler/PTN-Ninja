@@ -8740,7 +8740,7 @@ test.describe("the last move's outline", () => {
   const ringedIn2D = (page) =>
     page.evaluate(() =>
       [...document.querySelectorAll(".piece")]
-        .filter((el) => el.querySelector(".stone.ring"))
+        .filter((el) => el.querySelector(".stone.ring:not(.ring-hidden)"))
         .map((el) => el.__vue__.piece)
         .sort((a, b) => a.square.localeCompare(b.square) || a.z - b.z)
         .map((piece) => piece.square + " z" + piece.z)
