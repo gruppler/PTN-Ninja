@@ -1044,6 +1044,7 @@ export default {
       wrapper[method]("touchstart", this.scenePress, capture);
       if (!listen) {
         window.removeEventListener("pointermove", this.gesturePointer, true);
+        window.removeEventListener("blur", this.gestureBlur);
         cancelAnimationFrame(this.sceneHoverFrame);
         this.sceneHoverFrame = null;
         this.sceneHoverEvent = null;
@@ -1179,6 +1180,16 @@ export default {
           clientY: event.clientY,
           pointerType: event.pointerType,
         };
+      }
+    },
+    // Focus lost while the view zooms: a trackpad's gestureend, or the
+    // wheel's last event, may never come. The zoom ends where it is.
+    gestureBlur() {
+      if (this.zooming && !this.pinching) {
+        clearTimeout(this.wheelZoomTimer);
+        this.wheelZoomTimer = null;
+        this.setZoom(this.zoom, true);
+        this.zooming = false;
       }
     },
     sceneLeave() {
@@ -2107,6 +2118,7 @@ export default {
       }
       const method = gesture ? "addEventListener" : "removeEventListener";
       window[method]("pointermove", this.gesturePointer, true);
+      window[method]("blur", this.gestureBlur);
       if (gesture) {
         cancelAnimationFrame(this.sceneHoverFrame);
         this.sceneHoverFrame = null;

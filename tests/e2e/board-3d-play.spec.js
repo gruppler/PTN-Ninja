@@ -400,6 +400,63 @@ for (const mode of ["tilt", "turntable"]) {
   });
 }
 
+// Two fingers on the board turn and zoom the view: nothing is hovered while
+// they do, and nothing after (a touch leaves nothing to hover), though the
+// mouse hovered a square before
+test("two fingers on the board hover nothing", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({
+    ...devices["Desktop Chrome"],
+    hasTouch: true,
+    baseURL,
+  });
+  const page = await context.newPage();
+  try {
+    const cdp = await context.newCDPSession(page);
+    await openApp(page, { timeout: 120000 });
+    await page.evaluate(
+      (options) => (window.__sceneTest = options),
+      CHEAP_SCENE
+    );
+    await setUI(page, "showPTN", false);
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
+    await enter3D(page);
+    const hovered = () =>
+      page.evaluate(() => ({
+        store: window.app.$store.state.game.hoveredSquare,
+        scene: window.__vm.Board.sceneHoverState.coord,
+        cursor: window.__vm.Board.sceneCursor,
+      }));
+    const c3 = await drawnAt(page, await squareCentre(page, "c3"));
+    await page.mouse.move(c3.x, c3.y);
+    await expect.poll(async () => (await hovered()).store).toBe("c3");
+    const touch = (type, points) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      });
+    const nothing = { store: null, scene: null, cursor: null };
+    await touch("touchStart", [[c3.x, c3.y]]);
+    await touch("touchStart", [
+      [c3.x, c3.y],
+      [c3.x + 100, c3.y],
+    ]);
+    const seen = [];
+    for (let i = 1; i <= 5; i++) {
+      await touch("touchMove", [
+        [c3.x - 10 * i, c3.y + 6 * i],
+        [c3.x + 100 + 10 * i, c3.y + 6 * i],
+      ]);
+      seen.push(await hovered());
+    }
+    seen.forEach((state, i) => expect(state, `move ${i}`).toEqual(nothing));
+    await touch("touchEnd", []);
+    await atRest(page);
+    expect(await hovered()).toEqual(nothing);
+  } finally {
+    await context.close();
+  }
+});
+
 test("a pinch on a stack selects nothing", async ({ browser, baseURL }) => {
   // A touchscreen from the start, in a page of its own: Quasar's
   // v-touch-pan listens for touches only where the page found one when it
@@ -3032,6 +3089,27 @@ test.describe("hover while the view turns or zooms", () => {
     expect(under).not.toBeNull();
     await expect.poll(async () => (await hoverState(page)).store).toBe(under);
     expect((await hoverState(page)).scene).toBe(under);
+    await resetView3D(page);
+  });
+
+  // A trackpad's pinch (Safari's gesture events) whose gestureend never
+  // comes, focus lost: the zoom ends, and hover comes back
+  test("a zoom left unfinished by a lost focus ends, and hovers again", async ({
+    page,
+  }) => {
+    const c3 = await hoverC3(page);
+    await page.evaluate(() => {
+      const event = { preventDefault() {}, scale: 1.2 };
+      window.__vm.Board.gestureStart(event);
+      window.__vm.Board.gestureChange(event);
+    });
+    await expect.poll(async () => (await hoverState(page)).store).toBe(null);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    expect(await page.evaluate(() => window.__vm.Board.zooming)).toBe(false);
+    await atRest(page);
+    const under = await pickedAt(page, c3);
+    expect(under).not.toBeNull();
+    await expect.poll(async () => (await hoverState(page)).store).toBe(under);
     await resetView3D(page);
   });
 
