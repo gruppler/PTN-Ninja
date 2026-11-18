@@ -2348,7 +2348,8 @@ test("a new position ends the highlights' fades under way", async ({
   expect(Math.abs(full - base)).toBeGreaterThan(6);
   await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
   await atRest(page);
-  await timeScale(page, 0.02);
+  // Slow enough to catch part-way however slowly frames come
+  await timeScale(page, 0.003);
   try {
     await tapTo(page, "c3");
     // Part-way in, then held there
