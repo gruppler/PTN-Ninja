@@ -1986,7 +1986,6 @@ test("without animation, and while scrubbing, pieces jump", async ({
   } finally {
     await setUI(page, "animateBoard", true);
   }
-  await setUI(page, "animateScrub", false);
   await page.evaluate(() =>
     window.app.$store.commit("ui/SET_SCRUBBING", "start")
   );
