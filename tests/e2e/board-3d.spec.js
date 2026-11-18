@@ -8315,98 +8315,148 @@ test.describe("the last move's outline", () => {
   // where it lies over the board's contact shade round the flat. Before, the
   // board hid the hull round the flat's foot: the line thinned to nothing
   // down the sides, and there was none along the bottom.
-  test("a flat's outline is as wide all the way round, over the contact shade", async ({
-    page,
-  }) => {
-    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,2,x3/x6/x6 1 10"]');
-    expect(await buildScene(page, { antialias: false })).toBe(true);
-    const view = { rotation: [0, 1.2], scale: 3 };
-    await look(page, view);
-    const [flat] = await piecesOn(page, "c3");
-    await outline(page, [flat.id]);
-    const all = { x: 0, y: 0, width: 800, height: 500 };
-    const pixels = await readRegion(page, all);
-    const at = (x, y) => pixels[y * 800 + x];
-    const primary = (x, y) => isPrimary(at(x, y));
-    // The runs of primary pixels along a row or a column
-    const runsOf = (cells) => {
-      const runs = [];
-      cells.forEach((on, i) => {
-        if (on && (i === 0 || !cells[i - 1]))
-          runs.push({ start: i, length: 0 });
-        if (on) runs[runs.length - 1].length++;
-      });
-      return runs;
-    };
-    const rows = [];
-    const cols = [];
-    for (let y = 0; y < 500; y++) {
-      if (Array.from({ length: 800 }, (_, x) => primary(x, y)).some(Boolean)) {
-        rows.push(y);
-      }
-    }
-    for (let x = 0; x < 800; x++) {
-      if (Array.from({ length: 500 }, (_, y) => primary(x, y)).some(Boolean)) {
-        cols.push(x);
-      }
-    }
-    const [top, bottom] = [rows[0], rows[rows.length - 1]];
-    const [left, right] = [cols[0], cols[cols.length - 1]];
-    // Down the sides: each row from a fifth of the way down to within a
-    // tenth of the bottom (clear of the rounded corners), the line's width
-    // at either end
-    const sides = { left: [], right: [] };
-    for (
-      let y = Math.round(top + (bottom - top) * 0.2);
-      y <= bottom - (bottom - top) * 0.1;
-      y++
-    ) {
-      const runs = runsOf(Array.from({ length: 800 }, (_, x) => primary(x, y)));
-      sides.left.push(runs.length ? runs[0].length : 0);
-      sides.right.push(runs.length ? runs[runs.length - 1].length : 0);
-    }
-    // Along the bottom: each column of the middle 60%, the lowest run
-    const along = [];
-    for (
-      let x = Math.round(left + (right - left) * 0.2);
-      x <= right - (right - left) * 0.2;
-      x++
-    ) {
-      const runs = runsOf(Array.from({ length: 500 }, (_, y) => primary(x, y)));
-      along.push(runs.length > 1 ? runs[runs.length - 1].length : 0);
-    }
-    const spread = (list) => Math.max(...list) - Math.min(...list);
-    const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1];
-    const widths = { left: sides.left, right: sides.right, bottom: along };
-    // Each within a pixel of the edge's own (a slanted edge's run is a
-    // pixel longer or shorter here and there)
-    Object.entries(widths).forEach(([edge, list]) => {
-      expect(Math.min(...list), `${edge}: ${list}`).toBeGreaterThan(2);
-      list.forEach((width) =>
-        expect(
-          Math.abs(width - middle(list)),
-          `${edge}: ${list}`
-        ).toBeLessThanOrEqual(1)
+  // Also orthographic, from straight above, and on bubbletron at the
+  // lowest view, 75° from straight above, where its flat is see-through and
+  // the board's circles (its style's shapes, INSET_LIFT over the squares)
+  // lie under the line: a line drawn too close over the board was hidden by
+  // them there.
+  for (const [label, theme, rotation, perspective] of [
+    ["tilted", "classic", [0, 1.2], 1200],
+    ["tilted, orthographic", "classic", [0, 1.2], 0],
+    ["from straight above", "classic", [0, 0], 1200],
+    [
+      "at 75°, see-through, over the board's circles",
+      "bubbletron",
+      [0, 2.5],
+      1200,
+    ],
+  ])
+    test(`a flat's outline is as wide all the way round, over the contact shade (${label})`, async ({
+      page,
+    }) => {
+      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,2,x3/x6/x6 1 10"]');
+      expect(await buildScene(page, { antialias: false, theme })).toBe(true);
+      await page.evaluate(
+        ([rotation, perspective]) => {
+          const { scene, camera } = window.__scene;
+          scene.setCamera(camera({ rotation, scale: 3 }, perspective));
+        },
+        [rotation, perspective]
       );
-    });
-    // The same width on every side, within a pixel
-    expect(
-      spread([middle(sides.left), middle(sides.right), middle(along)]),
-      JSON.stringify(Object.values(widths).map(middle))
-    ).toBeLessThanOrEqual(1);
-    // Under the bottom line, over the contact shade: nothing tinted near the
-    // primary colour, as a line darkened by the shade would be
-    const tinted = [];
-    for (let x = left; x <= right; x++) {
-      for (let y = bottom - 12; y <= bottom; y++) {
-        const [r, g, b] = at(x, y);
-        if (!isPrimary([r, g, b]) && r > 120 && b > 120 && g < 90) {
-          tinted.push([x, y, r, g, b]);
+      const [flat] = await piecesOn(page, "c3");
+      await outline(page, [flat.id]);
+      const all = { x: 0, y: 0, width: 800, height: 500 };
+      const pixels = await readRegion(page, all);
+      const at = (x, y) => pixels[y * 800 + x];
+      const primary = (x, y) => isPrimary(at(x, y));
+      // The runs of primary pixels along a row or a column
+      const runsOf = (cells) => {
+        const runs = [];
+        cells.forEach((on, i) => {
+          if (on && (i === 0 || !cells[i - 1]))
+            runs.push({ start: i, length: 0 });
+          if (on) runs[runs.length - 1].length++;
+        });
+        return runs;
+      };
+      const rows = [];
+      const cols = [];
+      for (let y = 0; y < 500; y++) {
+        if (
+          Array.from({ length: 800 }, (_, x) => primary(x, y)).some(Boolean)
+        ) {
+          rows.push(y);
         }
       }
-    }
-    expect(tinted).toEqual([]);
-  });
+      for (let x = 0; x < 800; x++) {
+        if (
+          Array.from({ length: 500 }, (_, y) => primary(x, y)).some(Boolean)
+        ) {
+          cols.push(x);
+        }
+      }
+      const [top, bottom] = [rows[0], rows[rows.length - 1]];
+      const [left, right] = [cols[0], cols[cols.length - 1]];
+      // Down the sides: each row from a fifth of the way down to within a
+      // sixth of the bottom (clear of the rounded corners), the line's width
+      // at either end
+      // A run across a slanted edge is longer than the line is wide: each is
+      // taken across the edge, by the slope of its outer end over the runs two
+      // either side
+      const across = (list) =>
+        list.map(({ length }, i) => {
+          const lo = Math.max(0, i - 2);
+          const hi = Math.min(list.length - 1, i + 2);
+          const slope = hi > lo ? (list[hi].end - list[lo].end) / (hi - lo) : 0;
+          return Math.round(length / Math.hypot(1, slope));
+        });
+      const sides = { left: [], right: [] };
+      for (
+        let y = Math.round(top + (bottom - top) * 0.2);
+        y <= bottom - (bottom - top) * 0.15;
+        y++
+      ) {
+        const runs = runsOf(
+          Array.from({ length: 800 }, (_, x) => primary(x, y))
+        );
+        const first = runs[0] || { start: 0, length: 0 };
+        const last = runs[runs.length - 1] || { start: 0, length: 0 };
+        sides.left.push({ length: first.length, end: first.start });
+        sides.right.push({
+          length: last.length,
+          end: last.start + last.length,
+        });
+      }
+      // Along the bottom: each column of the middle half, the lowest run
+      const lows = [];
+      for (
+        let x = Math.round(left + (right - left) * 0.25);
+        x <= right - (right - left) * 0.25;
+        x++
+      ) {
+        const runs = runsOf(
+          Array.from({ length: 500 }, (_, y) => primary(x, y))
+        );
+        const low =
+          runs.length > 1 ? runs[runs.length - 1] : { start: 0, length: 0 };
+        lows.push({ length: low.length, end: low.start + low.length });
+      }
+      sides.left = across(sides.left);
+      sides.right = across(sides.right);
+      const along = across(lows);
+      const spread = (list) => Math.max(...list) - Math.min(...list);
+      const middle = (list) =>
+        [...list].sort((a, b) => a - b)[list.length >> 1];
+      const widths = { left: sides.left, right: sides.right, bottom: along };
+      // Each within a pixel of the edge's own (a slanted edge's run is a
+      // pixel longer or shorter here and there)
+      Object.entries(widths).forEach(([edge, list]) => {
+        expect(Math.min(...list), `${edge}: ${list}`).toBeGreaterThan(2);
+        list.forEach((width) =>
+          expect(
+            Math.abs(width - middle(list)),
+            `${edge}: ${list}`
+          ).toBeLessThanOrEqual(1)
+        );
+      });
+      // The same width on every side, within a pixel
+      expect(
+        spread([middle(sides.left), middle(sides.right), middle(along)]),
+        JSON.stringify(Object.values(widths).map(middle))
+      ).toBeLessThanOrEqual(1);
+      // Under the bottom line, over the contact shade: nothing tinted near the
+      // primary colour, as a line darkened by the shade would be
+      const tinted = [];
+      for (let x = left; x <= right; x++) {
+        for (let y = bottom - 12; y <= bottom; y++) {
+          const [r, g, b] = at(x, y);
+          if (!isPrimary([r, g, b]) && r > 120 && b > 120 && g < 90) {
+            tinted.push([x, y, r, g, b]);
+          }
+        }
+      }
+      expect(tinted).toEqual([]);
+    });
 
   test("a flying piece carries its outline", async ({ page }) => {
     await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
@@ -8522,6 +8572,77 @@ test.describe("the last move's outline", () => {
     // Round the piece where it is drawn, part-way up
     const there = await regionOf(page, TILT, cornersOf(drawn));
     expect((await there.read()).filter(isPrimary).length).toBeGreaterThan(40);
+  });
+
+  // In its last frames, a piece coming down onto the board already has the
+  // line along its bottom it will have at rest, where its hull's foot is
+  // under the board
+  test("a landing piece's outline is closed at the bottom as it lands", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    // Close, as the line is a pixel wide at the board's own size
+    const view = { rotation: TILT, scale: 3 };
+    await look(page, view);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "c3")
+    );
+    const id = await page.evaluate(() => {
+      const { pieces } = window.app.$store.state.game.board;
+      return Object.keys(pieces).find((id) => pieces[id].square === "c3");
+    });
+    await page.evaluate(
+      ([id, primary]) => {
+        const { scene, pieces } = window.__scene;
+        scene.setTimeScale(0.01);
+        scene.setPieces(
+          pieces(),
+          window.app.$store.state.game.config.pieceCounts,
+          { animate: true }
+        );
+        scene.setOutlined([id], { primary });
+      },
+      [id, PRIMARY]
+    );
+    // Held still just over c3, most of its foot under the board's surface
+    await expect
+      .poll(
+        () =>
+          page.evaluate((id) => {
+            const p = window.__scene.scene
+              .snapshot()
+              .pieces.find((p) => p.id === id);
+            return p.air && p.y > 0.0005 && p.y < 0.006;
+          }, id),
+        { timeout: 60000, intervals: [10] }
+      )
+      .toBe(true);
+    await page.evaluate(() => window.__scene.scene.setTimeScale(0));
+    const piece = await page.evaluate(
+      (id) => window.__scene.scene.snapshot().pieces.find((p) => p.id === id),
+      id
+    );
+    expect(piece.air).toBe(true);
+    // Along its near edge, where its line lies on the board: as much of it
+    // as there will be once it rests
+    const strip = await regionOf(
+      page,
+      view,
+      [
+        [piece.x - 0.2, 0, piece.z + 0.24],
+        [piece.x + 0.2, 0, piece.z + 0.3],
+      ],
+      0
+    );
+    const landing = (await strip.read()).filter(isPrimary).length;
+    await page.evaluate(() => window.__scene.scene.setTimeScale(1));
+    await expect
+      .poll(() => page.evaluate(() => window.__scene.scene.stats().moving))
+      .toBe(0);
+    const resting = (await strip.read()).filter(isPrimary).length;
+    expect(resting).toBeGreaterThan(10);
+    expect(landing).toBeGreaterThanOrEqual(resting * 0.8);
   });
 
   test("a piece taken in hand keeps the line under it as it rises off its stack", async ({

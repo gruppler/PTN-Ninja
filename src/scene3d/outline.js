@@ -30,6 +30,7 @@ import {
   InstancedMesh,
   ShaderMaterial,
 } from "three";
+import { INSET_LIFT } from "./dimensions";
 
 // How far out the hull is pushed, in squares
 export const OUTLINE_WIDTH = 0.025;
@@ -48,10 +49,11 @@ const CLIP_BELOW = 0.002;
 // The cut of a hull that is not cut, and the base of one that is not
 // brought up to one
 const WHOLE = -1e6;
-// How far in front of the base's plane what lies below it is drawn, along
-// the line of sight, in squares: clear of the board's and the lower piece's
-// depth
-const BASE_LIFT = 0.003;
+// How high over the base's plane what lies below it is drawn, in squares,
+// from every angle: clear of the board's and the lower piece's depth, and of
+// what lies on the squares (the board style's shapes, INSET_LIFT, and the
+// square marks over them, highlights.js)
+const BASE_LIFT = 3 * INSET_LIFT;
 
 const outlineMaterial = (color) =>
   new ShaderMaterial({
@@ -70,15 +72,15 @@ const outlineMaterial = (color) =>
         vec4 world = modelMatrix * instanceMatrix * vec4(pushed, 1.0);
         vY = world.y;
         vClip = instanceColor.r;
-        // Below the base: drawn where its line of sight crosses the base's
-        // plane, a little in front of it, at the same place on the screen
+        // Below the base: drawn where its line of sight crosses the plane
+        // uLift over the base, at the same place on the screen
         float base = instanceColor.g;
         vec3 p = world.xyz;
         vec3 sight = isOrthographic
           ? -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])
           : normalize(p - cameraPosition);
-        if (p.y < base && sight.y < -1e-4) {
-          p -= sight * ((base - p.y) / -sight.y + uLift);
+        if (p.y < base + uLift && sight.y < -1e-4) {
+          p -= sight * ((base + uLift - p.y) / -sight.y);
         }
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }

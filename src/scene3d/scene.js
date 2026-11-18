@@ -1130,7 +1130,8 @@ export function createScene(
   // one shape, closed at the bottom (outline.js): the lowest one outlined,
   // at rest or the lowest in hand, whole, its hull brought up to what it
   // rests on, or to the top of what is left under it as it rises; each one
-  // on another outlined one cut at its base. One in the air is whole.
+  // on another outlined one cut at its base. One in the air is whole, its
+  // hull brought up to where it will rest as it comes down to it.
   const writeOutlines = (drawn, faded) => {
     const held = new Set();
     above.forEach((upper) => held.add(upper.id));
@@ -1173,7 +1174,10 @@ export function createScene(
       },
       (piece) => {
         if (flying.has(piece.id)) {
-          return null;
+          // Where it will rest, so that its bottom line is there as it
+          // lands; no higher than it is, on its way up from lower down
+          const motion = motions.get(piece.id);
+          return motion && motion.to ? Math.min(motion.to.y, piece.y) : null;
         }
         if (lifted.has(piece.id)) {
           return left.has(where(piece)) ? left.get(where(piece)) : 0;
