@@ -312,6 +312,8 @@ export default {
     // The pieces move to their places as the 2D board's do, but for another
     // game or another size of board, which they are on at once. In a change
     // of more than one ply they pass each other freely, as on the 2D board.
+    // Stepping on before a move has landed lands it at once, then moves the
+    // pieces for the next.
     givePieces(pieces) {
       if (!this.scene || this.lost || !pieces) return;
       const turn = this.piecesTurn;
@@ -337,6 +339,15 @@ export default {
         hand === 0 &&
         Boolean(this.piecesPly) &&
         this.piecesPly.id === ply.id;
+      // A new position, as Board's finishAnimations has it (the position's
+      // tps): what still moves for the last one is put where it was going
+      // first, and the pieces move on from there. But for the ply a move made
+      // by taps completes (a hand held when last given): its hand goes on
+      // from where it is drawn, as every tap of the move before it did
+      const finish =
+        Boolean(this.piecesPly) &&
+        this.piecesPly.tps !== ply.tps &&
+        !this.piecesHand;
       this.piecesHand = hand;
       this.piecesPly = ply;
       this.scene.setPieces(pieces, config.pieceCounts, {
@@ -344,6 +355,7 @@ export default {
         animate: this.animate && this.started && sameGame && sameLayout,
         jump,
         together,
+        finish,
       });
       this.given("pieces");
       const { animating, turning } = this.scene.stats();

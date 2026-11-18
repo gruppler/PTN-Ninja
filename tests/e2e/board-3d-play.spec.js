@@ -701,7 +701,7 @@ test("a tap while pieces fly acts on the position", async ({ page }) => {
     await page.mouse.click(b1.x, b1.y);
     await expect.poll(() => branchLine(page, "")).toEqual(["a1", "f6", "Sb1"]);
     expect((await store(page)).selected).toBe(0);
-    // A tap on c1 plays there, the first stone still in the air
+    // A tap on c1 plays there, and moves it as the stone stood up lands
     await page.mouse.click(c1.x, c1.y);
     await expect
       .poll(() => branchLine(page, ""))
@@ -1973,7 +1973,7 @@ test("landings agree with the sounds for a move made by hotkeys", async ({
   }
 });
 
-test("without animation, and while scrubbing, pieces jump", async ({
+test("without animation, and while the scrub bar is dragged, pieces jump", async ({
   page,
 }) => {
   await loadPTN(page, POSITION);
@@ -1986,6 +1986,7 @@ test("without animation, and while scrubbing, pieces jump", async ({
   } finally {
     await setUI(page, "animateBoard", true);
   }
+  // As the scrub bar marks its drag
   await page.evaluate(() =>
     window.app.$store.commit("ui/SET_SCRUBBING", "start")
   );
@@ -1997,6 +1998,222 @@ test("without animation, and while scrubbing, pieces jump", async ({
     );
   }
   await expectAtPosition(page);
+});
+
+test("scrolling with the wheel animates each step, and several at once as a jump", async ({
+  page,
+}) => {
+  await setUI(page, "scrollNavigation", true);
+  await setUI(page, "scrollThreshold", 100);
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  await atRest(page);
+  // Whether each change of the pieces from now on is a jump
+  await page.evaluate(() => {
+    const scene = window.__vm.BoardScene.scene;
+    const setPieces = scene.setPieces;
+    window.__given = [];
+    scene.setPieces = (pieces, counts, options = {}) => {
+      window.__given.push(Boolean(options.jump));
+      return setPieces(pieces, counts, options);
+    };
+  });
+  // How many plies in the board is
+  const plies = () =>
+    page.evaluate(() => {
+      const { plyIndex, plyIsDone } = window.app.$store.state.game.position;
+      return plyIndex + (plyIsDone ? 1 : 0);
+    });
+  const box = await page.locator(".board-container").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // Slowed, so that each step is seen moving
+  await timeScale(page, 0.2);
+  try {
+    for (let step = 1; step <= 3; step++) {
+      const was = await plies();
+      await page.evaluate(() => (window.__given.length = 0));
+      await page.mouse.wheel(0, 100);
+      await expect.poll(plies).toBeGreaterThan(was);
+      expect(
+        await page.evaluate(() => window.app.$store.state.ui.scrubbing)
+      ).toBe(true);
+      expect((await sceneStats(page)).moving, `step ${step}`).toBeGreaterThan(
+        0
+      );
+      expect(await page.evaluate(() => window.__given)).toEqual([false]);
+    }
+    // Three plies by one wheel event: a jump, animated
+    const was = await plies();
+    await page.evaluate(() => (window.__given.length = 0));
+    await page.mouse.wheel(0, 300);
+    await expect.poll(plies).toBe(was + 3);
+    expect((await sceneStats(page)).moving).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.__given)).toEqual([true]);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await expect
+    .poll(() => page.evaluate(() => window.app.$store.state.ui.scrubbing))
+    .toBe(false);
+  await atRest(page);
+  await expectAtPosition(page);
+});
+
+// The pieces placed now, as drawnAndPlaced's, by id, in the page
+const PLACED_NOW = `(async () => {
+  const { layout } = await window.app.$scene3d();
+  const { state } = window.app.$store;
+  const placed = {};
+  layout
+    .pieceTransforms({
+      pieces: state.game.board.pieces,
+      config: state.game.config,
+      transform: state.ui.boardTransform,
+      showUnplayed: state.ui.unplayedPieces,
+      buried: state.ui.board3DBuried,
+    })
+    .forEach((p) => {
+      placed[p.id] = { ...p, scale: p.scale === undefined ? 1 : p.scale };
+    });
+  return placed;
+})()`;
+
+test("a step on before a move has landed lands it at once, then moves the next", async ({
+  page,
+}) => {
+  await setUI(page, "highlightPieces", true);
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 c4');
+  await enter3D(page);
+  await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+  await atRest(page);
+  await timeScale(page, 0.2);
+  try {
+    const seen = await page.evaluate(async (PLACED_NOW) => {
+      const placedNow = () => eval(PLACED_NOW);
+      const frames = () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        );
+      const scene = window.__vm.BoardScene.scene;
+      const drawn = (id) => scene.snapshot().pieces.find((p) => p.id === id);
+      const changed = (a, b) =>
+        Object.keys(b).filter(
+          (id) => JSON.stringify(a[id]) !== JSON.stringify(b[id])
+        );
+      const p0 = await placedNow();
+      await window.app.$store.dispatch("game/NEXT", { half: false, times: 1 });
+      await frames();
+      const p1 = await placedNow();
+      const [first] = changed(p0, p1);
+      const firstMoving = scene.stats().moving;
+      const firstDrawn = drawn(first);
+      const started = performance.now();
+      await window.app.$store.dispatch("game/NEXT", { half: false, times: 1 });
+      await frames();
+      const gap = performance.now() - started;
+      const p2 = await placedNow();
+      const second = changed(p1, p2);
+      const shot = scene.snapshot();
+      return {
+        first,
+        firstMoving,
+        firstInFlight: JSON.stringify(firstDrawn) !== JSON.stringify(p1[first]),
+        firstThen: shot.pieces.find((p) => p.id === first),
+        firstTarget: p2[first],
+        second,
+        secondDrawn: shot.pieces.find((p) => p.id === second[0]),
+        secondTarget: p2[second[0]],
+        moving: shot.moving,
+        outlined: shot.outlined,
+        gap,
+      };
+    }, PLACED_NOW);
+    // The first move was on its way, and stepped on well within its time
+    expect(seen.firstMoving).toBe(1);
+    expect(seen.firstInFlight).toBe(true);
+    expect(seen.gap).toBeLessThan(500);
+    // In the next frame drawn, the first move's piece is where it was going,
+    // and only the second move's is moving
+    expect(seen.second).toHaveLength(1);
+    expect(seen.firstThen).toEqual(seen.firstTarget);
+    expect(seen.moving).toBe(1);
+    expect(seen.secondDrawn).not.toEqual(seen.secondTarget);
+    // ...and the outline is the second move's, at once
+    expect(seen.outlined).toEqual(seen.second);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  await expectAtPosition(page);
+});
+
+test("a move made by taps goes on from where its hand is drawn, to its end", async ({
+  page,
+}) => {
+  // c1, two pieces
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x2,21,x2 1 10"]');
+  await enter3D(page);
+  // Whether each change of the pieces from now on ends what moves first
+  await page.evaluate(() => {
+    const scene = window.__vm.BoardScene.scene;
+    const setPieces = scene.setPieces;
+    window.__given = [];
+    scene.setPieces = (pieces, counts, options = {}) => {
+      window.__given.push(Boolean(options.finish));
+      return setPieces(pieces, counts, options);
+    };
+  });
+  await tapTo(page, "c1");
+  await atRest(page);
+  const ids = await liftedIds(page);
+  expect(ids).toHaveLength(2);
+  await page.evaluate(() => (window.__given.length = 0));
+  await timeScale(page, 0.02);
+  try {
+    // On to d1, one set down there and one held over it, slowly
+    await tapTo(page, "d1");
+    await expect
+      .poll(async () => (await sceneStats(page)).moving, { timeout: 30000 })
+      .toBeGreaterThan(0);
+    await page.waitForTimeout(300);
+    await timeScale(page, 0);
+    const frames = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve))
+          )
+      );
+    await frames();
+    const mid = await heldDrawn(page, ids);
+    expect(mid.moving).toBeGreaterThan(0);
+    // The last piece to e1 while the hand is still on its way: the ply the
+    // move completes, a new position
+    await tapTo(page, "e1");
+    await expect.poll(() => branchLine(page, "")).toEqual(["2c1>11"]);
+    await frames();
+    const then = await heldDrawn(page, ids);
+    // On the stopped clock, nothing has jumped: the piece set down on d1
+    // and the one arcing on to e1 go on from where they were drawn
+    then.held.forEach((xyz, i) =>
+      xyz.forEach((v, k) => expect(v).toBeCloseTo(mid.held[i][k], 9))
+    );
+    expect(then.moving).toBeGreaterThan(0);
+    expect(await page.evaluate(() => [...new Set(window.__given)])).toEqual([
+      false,
+    ]);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  await expectAtPosition(page);
+  // A step back from there is a new position, and ends what moves first
+  await page.evaluate(() => (window.__given.length = 0));
+  await moves(page, ["game/PREV", { half: false, times: 1 }]);
+  expect(await page.evaluate(() => [...new Set(window.__given)])).toEqual([
+    true,
+  ]);
 });
 
 test("the last frame of a motion has its shadows", async ({ page }) => {
@@ -2228,7 +2445,7 @@ for (const buried of ["fade", "mini"]) {
   });
 }
 
-test("a move called back mid-flight goes back from where it is", async ({
+test("a move called back mid-flight lands, then goes back from there", async ({
   page,
 }) => {
   await loadPTN(page, POSITION);
@@ -2252,6 +2469,8 @@ test("a move called back mid-flight goes back from where it is", async ({
     await page.evaluate(() =>
       window.app.$store.dispatch("game/INSERT_PLY", "e1")
     );
+    // Where it is going
+    const target = (await drawnAndPlaced(page)).placed.find((p) => p.id === id);
     // How far across it is from where it rested
     const away = (p) => Math.hypot(p.x - rest.x, p.z - rest.z);
     // Well on its way, and high
@@ -2265,14 +2484,6 @@ test("a move called back mid-flight goes back from where it is", async ({
       )
       .toBe(true);
     await timeScale(page, 0);
-    // As drawn on the stopped clock
-    await page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(resolve))
-        )
-    );
-    const mid = await drawn();
     await page.evaluate(() =>
       window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
     );
@@ -2284,8 +2495,8 @@ test("a move called back mid-flight goes back from where it is", async ({
         )
       )
       .toBe(null);
-    // A frame on: on the stopped clock it is still where it was, turned
-    // back, not jumped
+    // A frame on: on the stopped clock it has landed on e1, and goes back
+    // from there
     const back = await page.evaluate(
       (id) =>
         new Promise((resolve) =>
@@ -2302,24 +2513,27 @@ test("a move called back mid-flight goes back from where it is", async ({
       id
     );
     for (const key of ["x", "y", "z"]) {
-      expect(back[key], key).toBeCloseTo(mid[key], 9);
+      expect(back[key], key).toBeCloseTo(target[key], 9);
     }
     expect((await sceneStats(page)).moving).toBeGreaterThan(0);
     // ...and from there it goes back toward the reserve, in the air
     await timeScale(page, 0.02);
-    // ...in the air: above where it rested, all the way
     const heights = [];
     await expect
       .poll(
         async () => {
           const p = await drawn();
           heights.push(p.y);
-          return away(p) < away(mid) - 0.05;
+          return away(p) < away(target) - 0.05;
         },
         { timeout: 30000 }
       )
       .toBe(true);
-    heights.forEach((y) => expect(y).toBeGreaterThan(rest.y));
+    // (in the air: above both ends, never under the lower)
+    heights.forEach((y) =>
+      expect(y).toBeGreaterThanOrEqual(Math.min(target.y, rest.y) - 1e-9)
+    );
+    expect(Math.max(...heights)).toBeGreaterThan(Math.max(target.y, rest.y));
   } finally {
     await timeScale(page, 1);
   }

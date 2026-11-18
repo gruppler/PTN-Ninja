@@ -1989,11 +1989,21 @@ export function createScene(
     // holds one up. With `jump` (a change of more than one ply), the pieces
     // in the air pass each other freely, as on the 2D board, and clear only
     // what stands still. With `together` (a move made by taps called back),
-    // every arc lands at once, as its one sound (motion.motionsFor's).
+    // every arc lands at once, as its one sound (motion.motionsFor's). With
+    // `finish` (a new position, as the 2D board's finishAnimations has it),
+    // the pieces' motions first end where they were going, as for a turn,
+    // and what comes now starts from there; without, from where they are
+    // drawn (a move being made by taps, its hand moving on mid-way).
     setPieces(
       pieces,
       pieceCounts,
-      { turn = null, animate = false, jump = false, together = false } = {}
+      {
+        turn = null,
+        animate = false,
+        jump = false,
+        together = false,
+        finish = false,
+      } = {}
     ) {
       if (disposed) {
         return;
@@ -2022,8 +2032,8 @@ export function createScene(
       // The pieces' own motions end where they are drawn: what comes now
       // starts from there. A turn or flip first puts them where they land
       // (and fades what they bury), as a move during a turn first ends it:
-      // nothing rides the board in the air
-      if (turn) {
+      // nothing rides the board in the air. So does a new position.
+      if (turn || finish) {
         pieceMotion.finish();
       }
       const running = stopMotions();
