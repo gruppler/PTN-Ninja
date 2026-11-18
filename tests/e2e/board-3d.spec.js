@@ -8472,6 +8472,58 @@ test.describe("the last move's outline", () => {
     ).toEqual([id]);
   });
 
+  // As the 2D board's ring does (Piece.vue): the outline is drawn round the
+  // piece as drawn, so it stands up with it
+  test("a reserve flat played as a wall is outlined in its shape on the way", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    await look(page, TILT);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "Sc3")
+    );
+    const id = await page.evaluate(() => {
+      const { pieces } = window.app.$store.state.game.board;
+      return Object.keys(pieces).find((id) => pieces[id].square === "c3");
+    });
+    await page.evaluate(
+      ([id, primary]) => {
+        const { scene, pieces } = window.__scene;
+        scene.setTimeScale(0.05);
+        scene.setPieces(
+          pieces(),
+          window.app.$store.state.game.config.pieceCounts,
+          { animate: true }
+        );
+        scene.setOutlined([id], { primary });
+      },
+      [id, PRIMARY]
+    );
+    // Half stood up, then held still
+    await expect
+      .poll(
+        () =>
+          page.evaluate((id) => {
+            const { stand } = window.__scene.scene
+              .snapshot()
+              .pieces.find((p) => p.id === id);
+            return stand > 0.3 && stand < 0.7;
+          }, id),
+        { timeout: 30000, intervals: [20] }
+      )
+      .toBe(true);
+    await page.evaluate(() => window.__scene.scene.setTimeScale(0));
+    const shot = await page.evaluate(() => window.__scene.scene.snapshot());
+    const drawn = shot.pieces.find((p) => p.id === id);
+    expect(drawn.stand).toBeGreaterThan(0.3);
+    expect(drawn.stand).toBeLessThan(0.7);
+    expect(shot.outlined).toEqual([id]);
+    // Round the piece where it is drawn, part-way up
+    const there = await regionOf(page, TILT, cornersOf(drawn));
+    expect((await there.read()).filter(isPrimary).length).toBeGreaterThan(40);
+  });
+
   test("a piece taken in hand keeps the line under it as it rises off its stack", async ({
     page,
   }) => {
