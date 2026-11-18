@@ -2653,9 +2653,11 @@ test("the ply a step is measured from follows the position", async ({
     await step(["game/NEXT", { half: false, times: 1 }]);
     await step(["game/NEXT", { half: false, times: 1 }]);
   } finally {
-    // Once the steps' watchers have run, not before
+    // Once the steps' watchers have run, not before: a frame or two on
     await page.evaluate(async () => {
-      await window.app.$nextTick();
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
       const vm = window.__vm.BoardScene;
       vm.givePieces = window.__givePieces;
     });
