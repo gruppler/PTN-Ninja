@@ -5,18 +5,24 @@
 // covers it, so what shows is a line round its silhouette, from any angle.
 //
 // The outlined pieces of one column (a stack, or the stack in hand) are
-// outlined together, as one shape: the hull of a piece that rests on
-// another is cut off at its own base, so that the lowest outlined piece's
-// never catches the top edge of an unoutlined piece under it, nor an upper
-// one's the piece it lies on, where a line would show between the two. The
-// lowest of the stack in hand shows the line under it only bit by bit as it
-// rises off its stack (scene.js writeOutlines), so that no line is seen on
-// the stack's top edge. A piece in the air is outlined whole.
+// outlined together, as one shape, closed at the bottom: the lowest one's
+// hull is whole, and the hull of each one that rests on another outlined
+// piece is cut off at its own base, so that no line shows between two of
+// them. The lowest one's hull reaches below its base, round its foot, where
+// the board or the piece under it would hide it: what lies below its base
+// is drawn where its line of sight crosses the base's plane (just in front
+// of it), on the board round the footprint or over the top of the piece's
+// side under it, so that the line round the silhouette goes on, as wide,
+// down the sides and along the bottom, over the contact shade. Where a
+// piece's side faces the camera its silhouette is its bottom edge, which
+// the board hid before: the line thinned to nothing down the sides, and
+// there was none along the bottom. A piece in the air is outlined whole.
 //
 // One instanced mesh for each piece shape (a flat's, which a wall shares,
 // and a capstone's), sharing the pieces' geometry, with one material. Each
-// instance's cut-off height is its instance colour's red. The hull casts and
-// takes no shadow, and takes no picks (pick.js picks from the layout).
+// instance's cut-off height is its instance colour's red, and the base its
+// hull is brought up to, its green. The hull casts and takes no shadow, and
+// takes no picks (pick.js picks from the layout).
 import {
   BackSide,
   Color,
@@ -39,17 +45,24 @@ export const OUTLINE_ORDER = 1.2;
 // How far below a piece's base its hull is cut, so that the base's own edge
 // keeps its line
 const CLIP_BELOW = 0.002;
-// The cut of a hull that is not cut
+// The cut of a hull that is not cut, and the base of one that is not
+// brought up to one
 const WHOLE = -1e6;
+// How far in front of the base's plane what lies below it is drawn, along
+// the line of sight, in squares: clear of the board's and the lower piece's
+// depth
+const BASE_LIFT = 0.003;
 
 const outlineMaterial = (color) =>
   new ShaderMaterial({
     uniforms: {
       uColor: { value: color },
       uWidth: { value: OUTLINE_WIDTH },
+      uLift: { value: BASE_LIFT },
     },
     vertexShader: /* glsl */ `
       uniform float uWidth;
+      uniform float uLift;
       varying float vY;
       varying float vClip;
       void main() {
@@ -57,7 +70,17 @@ const outlineMaterial = (color) =>
         vec4 world = modelMatrix * instanceMatrix * vec4(pushed, 1.0);
         vY = world.y;
         vClip = instanceColor.r;
-        gl_Position = projectionMatrix * viewMatrix * world;
+        // Below the base: drawn where its line of sight crosses the base's
+        // plane, a little in front of it, at the same place on the screen
+        float base = instanceColor.g;
+        vec3 p = world.xyz;
+        vec3 sight = isOrthographic
+          ? -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])
+          : normalize(p - cameraPosition);
+        if (p.y < base && sight.y < -1e-4) {
+          p -= sight * ((base - p.y) / -sight.y + uLift);
+        }
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
@@ -120,8 +143,9 @@ export function createOutlines(scene, { flat, cap }) {
     },
     // Outlines `pieces` (placements, as drawn), each drawn with
     // `matrixOf(piece)` and cut off just under `cutOf(piece)`, a height, or
-    // whole where that is null
-    write(pieces, matrixOf, cutOf) {
+    // whole where that is null; a whole one's hull below `baseOf(piece)`, a
+    // height or null, is brought up to it
+    write(pieces, matrixOf, cutOf, baseOf = () => null) {
       shown = 0;
       Object.keys(geometries).forEach((shape) => {
         const list = pieces.filter(
@@ -135,7 +159,8 @@ export function createOutlines(scene, { flat, cap }) {
           mesh.setMatrixAt(i, matrixOf(piece));
           const cut = cutOf(piece);
           const clip = cut === null ? WHOLE : cut - CLIP_BELOW;
-          mesh.instanceColor.setXYZ(i, clip, 0, 0);
+          const base = cut === null ? baseOf(piece) : null;
+          mesh.instanceColor.setXYZ(i, clip, base === null ? WHOLE : base, 0);
         });
         mesh.count = list.length;
         mesh.visible = list.length > 0;

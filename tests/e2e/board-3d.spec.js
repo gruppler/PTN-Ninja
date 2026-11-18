@@ -143,10 +143,13 @@ const buildScene = (page, options = {}) =>
       em: 15.75,
     };
     const layout = s.layout.boardLayout(metrics, { size: 6 });
-    // `perspective` 0 gives the orthographic camera
+    // `perspective` 0 gives the orthographic camera; `rotation` a tilt, or
+    // a view as cssMatrix takes it ({ rotation, scale, x, y })
     const camera = (rotation, perspective = 1200) =>
       s.camera.cameraFor({
-        matrix: s.camera.cssMatrix({ rotation }),
+        matrix: s.camera.cssMatrix(
+          Array.isArray(rotation) ? { rotation } : rotation
+        ),
         metrics,
         layout,
         perspective,
@@ -8261,7 +8264,7 @@ test.describe("the last move's outline", () => {
     expect(compare(before[0], await around.read()).changed).toBe(0);
   });
 
-  test("a stack's outline never catches the top of the piece under it", async ({
+  test("a stack's outline is closed over the piece under it, with no line between its own", async ({
     page,
   }) => {
     // c3: player 1's flat under player 2's; d3 the same, both outlined
@@ -8297,10 +8300,112 @@ test.describe("the last move's outline", () => {
     await outline(page, [high.id, ...both.map((p) => p.id)]);
     // The outline is there, round the upper piece
     expect((await around.read()).filter(isPrimary).length).toBeGreaterThan(40);
-    // but not on the unoutlined piece under it, nor between the two
-    // outlined ones
-    expect((await pixelsAt(under(low))).filter(isPrimary)).toEqual([]);
+    // closed along its bottom, over the top of the unoutlined piece's side
+    // under it, the whole way across
+    expect(
+      (await pixelsAt(under(low))).filter(isPrimary).length
+    ).toBeGreaterThan(9);
+    // and with no line between the two outlined ones
     expect((await pixelsAt(under(both[0]))).filter(isPrimary)).toEqual([]);
+  });
+
+  // Close up, tilted low, a single dark flat on the board (the user's
+  // screenshot, 2026-11-18): the line round it is as wide down its sides to
+  // the board and along its bottom as anywhere, and in the primary colour
+  // where it lies over the board's contact shade round the flat. Before, the
+  // board hid the hull round the flat's foot: the line thinned to nothing
+  // down the sides, and there was none along the bottom.
+  test("a flat's outline is as wide all the way round, over the contact shade", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,2,x3/x6/x6 1 10"]');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    const view = { rotation: [0, 1.2], scale: 3 };
+    await look(page, view);
+    const [flat] = await piecesOn(page, "c3");
+    await outline(page, [flat.id]);
+    const all = { x: 0, y: 0, width: 800, height: 500 };
+    const pixels = await readRegion(page, all);
+    const at = (x, y) => pixels[y * 800 + x];
+    const primary = (x, y) => isPrimary(at(x, y));
+    // The runs of primary pixels along a row or a column
+    const runsOf = (cells) => {
+      const runs = [];
+      cells.forEach((on, i) => {
+        if (on && (i === 0 || !cells[i - 1]))
+          runs.push({ start: i, length: 0 });
+        if (on) runs[runs.length - 1].length++;
+      });
+      return runs;
+    };
+    const rows = [];
+    const cols = [];
+    for (let y = 0; y < 500; y++) {
+      if (Array.from({ length: 800 }, (_, x) => primary(x, y)).some(Boolean)) {
+        rows.push(y);
+      }
+    }
+    for (let x = 0; x < 800; x++) {
+      if (Array.from({ length: 500 }, (_, y) => primary(x, y)).some(Boolean)) {
+        cols.push(x);
+      }
+    }
+    const [top, bottom] = [rows[0], rows[rows.length - 1]];
+    const [left, right] = [cols[0], cols[cols.length - 1]];
+    // Down the sides: each row from a fifth of the way down to within a
+    // tenth of the bottom (clear of the rounded corners), the line's width
+    // at either end
+    const sides = { left: [], right: [] };
+    for (
+      let y = Math.round(top + (bottom - top) * 0.2);
+      y <= bottom - (bottom - top) * 0.1;
+      y++
+    ) {
+      const runs = runsOf(Array.from({ length: 800 }, (_, x) => primary(x, y)));
+      sides.left.push(runs.length ? runs[0].length : 0);
+      sides.right.push(runs.length ? runs[runs.length - 1].length : 0);
+    }
+    // Along the bottom: each column of the middle 60%, the lowest run
+    const along = [];
+    for (
+      let x = Math.round(left + (right - left) * 0.2);
+      x <= right - (right - left) * 0.2;
+      x++
+    ) {
+      const runs = runsOf(Array.from({ length: 500 }, (_, y) => primary(x, y)));
+      along.push(runs.length > 1 ? runs[runs.length - 1].length : 0);
+    }
+    const spread = (list) => Math.max(...list) - Math.min(...list);
+    const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1];
+    const widths = { left: sides.left, right: sides.right, bottom: along };
+    // Each within a pixel of the edge's own (a slanted edge's run is a
+    // pixel longer or shorter here and there)
+    Object.entries(widths).forEach(([edge, list]) => {
+      expect(Math.min(...list), `${edge}: ${list}`).toBeGreaterThan(2);
+      list.forEach((width) =>
+        expect(
+          Math.abs(width - middle(list)),
+          `${edge}: ${list}`
+        ).toBeLessThanOrEqual(1)
+      );
+    });
+    // The same width on every side, within a pixel
+    expect(
+      spread([middle(sides.left), middle(sides.right), middle(along)]),
+      JSON.stringify(Object.values(widths).map(middle))
+    ).toBeLessThanOrEqual(1);
+    // Under the bottom line, over the contact shade: nothing tinted near the
+    // primary colour, as a line darkened by the shade would be
+    const tinted = [];
+    for (let x = left; x <= right; x++) {
+      for (let y = bottom - 12; y <= bottom; y++) {
+        const [r, g, b] = at(x, y);
+        if (!isPrimary([r, g, b]) && r > 120 && b > 120 && g < 90) {
+          tinted.push([x, y, r, g, b]);
+        }
+      }
+    }
+    expect(tinted).toEqual([]);
   });
 
   test("a flying piece carries its outline", async ({ page }) => {
@@ -8367,7 +8472,7 @@ test.describe("the last move's outline", () => {
     ).toEqual([id]);
   });
 
-  test("a piece taken in hand shows no line on the stack it rises off", async ({
+  test("a piece taken in hand keeps the line under it as it rises off its stack", async ({
     page,
   }) => {
     // c3: player 1's flat under player 2's, the upper one outlined and
@@ -8417,7 +8522,9 @@ test.describe("the last move's outline", () => {
       },
       [TILT, points]
     );
-    expect(pixels.filter(isPrimary)).toEqual([]);
+    // Closed along its bottom as it was at rest: the line under it, over
+    // the top of the piece's side it leaves
+    expect(pixels.filter(isPrimary).length).toBeGreaterThan(9);
     // The outline is there, round the rising piece
     const around = await regionOf(page, TILT, cornersOf(high, 0.1));
     expect((await around.read()).filter(isPrimary).length).toBeGreaterThan(40);
