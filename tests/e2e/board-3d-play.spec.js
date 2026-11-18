@@ -3040,6 +3040,21 @@ test.describe("hover while the view turns or zooms", () => {
     return seen;
   };
   const nothing = { store: null, scene: null, cursor: null };
+  // Once the view has come to rest where the gesture left it (it may go on
+  // after the release: a turn let go of past its limits eases back, and a
+  // slow device shows the last move a frame or more late), the square the
+  // scene picks under `point` is hovered, in the store and in the scene
+  const hoveredUnder = (page, point) =>
+    expect
+      .poll(
+        async () => {
+          const under = await pickedAt(page, point);
+          const { store, scene } = await hoverState(page);
+          return Boolean(under) && store === under && scene === under;
+        },
+        { timeout: 30000 }
+      )
+      .toBe(true);
 
   test.beforeEach(async ({ page }) => {
     await loadPTN(page, POSITION);
@@ -3058,11 +3073,7 @@ test.describe("hover while the view turns or zooms", () => {
     seen.forEach((state, i) => expect(state, `move ${i}`).toEqual(nothing));
     await page.mouse.up({ button: "middle" });
     await atRest(page);
-    const at = { x: c3.x - 72, y: c3.y + 24 };
-    const under = await pickedAt(page, at);
-    expect(under).not.toBeNull();
-    await expect.poll(async () => (await hoverState(page)).store).toBe(under);
-    expect((await hoverState(page)).scene).toBe(under);
+    await hoveredUnder(page, { x: c3.x - 72, y: c3.y + 24 });
     await resetView3D(page);
   });
 
@@ -3085,10 +3096,7 @@ test.describe("hover while the view turns or zooms", () => {
     seen.forEach((state, i) => expect(state, `move ${i}`).toEqual(nothing));
     await page.mouse.up();
     await atRest(page);
-    const under = await pickedAt(page, { x: c3.x + 60, y: c3.y });
-    expect(under).not.toBeNull();
-    await expect.poll(async () => (await hoverState(page)).store).toBe(under);
-    expect((await hoverState(page)).scene).toBe(under);
+    await hoveredUnder(page, { x: c3.x + 60, y: c3.y });
     await resetView3D(page);
   });
 
@@ -3131,10 +3139,7 @@ test.describe("hover while the view turns or zooms", () => {
       .poll(() => page.evaluate(() => window.__vm.Board.zooming))
       .toBe(false);
     await atRest(page);
-    const under = await pickedAt(page, c3);
-    expect(under).not.toBeNull();
-    await expect.poll(async () => (await hoverState(page)).store).toBe(under);
-    expect((await hoverState(page)).scene).toBe(under);
+    await hoveredUnder(page, c3);
     await resetView3D(page);
   });
 });
