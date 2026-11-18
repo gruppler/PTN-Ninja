@@ -2712,3 +2712,118 @@ test("pieces waiting to move redraw no shadows", async ({ page }) => {
   await atRest(page);
   await expectAtPosition(page);
 });
+
+// While the view is turned or zoomed, by any gesture, nothing is hovered:
+// not the store's square, not the scene's, and no pointer cursor; once it
+// ends, what is under the mouse is hovered again
+test.describe("hover while the view turns or zooms", () => {
+  const hoverState = (page) =>
+    page.evaluate(() => ({
+      store: window.app.$store.state.game.hoveredSquare,
+      scene: window.__vm.Board.sceneHoverState.coord,
+      cursor: window.__vm.Board.sceneCursor,
+    }));
+  // What the scene picks under a page point now
+  const pickedAt = (page, { x, y }) =>
+    page.evaluate(
+      ([x, y]) => {
+        const hit = window.__vm.BoardScene.pickAt(x, y);
+        return hit && hit.square ? hit.square : null;
+      },
+      [x, y]
+    );
+  const hoverC3 = async (page) => {
+    const c3 = await drawnAt(page, await squareCentre(page, "c3"));
+    await page.mouse.move(c3.x, c3.y);
+    await expect.poll(async () => (await hoverState(page)).store).toBe("c3");
+    await expect.poll(async () => (await hoverState(page)).scene).toBe("c3");
+    return c3;
+  };
+  // The hover after each of `steps` pointer moves, a frame or two apart
+  const during = async (page, steps) => {
+    const seen = [];
+    for (const { x, y } of steps) {
+      await page.mouse.move(x, y);
+      await page.waitForTimeout(50);
+      seen.push(await hoverState(page));
+    }
+    return seen;
+  };
+  const nothing = { store: null, scene: null, cursor: null };
+
+  test.beforeEach(async ({ page }) => {
+    await loadPTN(page, POSITION);
+    await enter3D(page);
+  });
+
+  test("a middle-button drag over the board hovers nothing until let go", async ({
+    page,
+  }) => {
+    const c3 = await hoverC3(page);
+    await page.mouse.down({ button: "middle" });
+    const seen = await during(
+      page,
+      [1, 2, 3, 4, 5, 6].map((i) => ({ x: c3.x - 12 * i, y: c3.y + 4 * i }))
+    );
+    seen.forEach((state, i) => expect(state, `move ${i}`).toEqual(nothing));
+    await page.mouse.up({ button: "middle" });
+    await atRest(page);
+    const at = { x: c3.x - 72, y: c3.y + 24 };
+    const under = await pickedAt(page, at);
+    expect(under).not.toBeNull();
+    await expect.poll(async () => (await hoverState(page)).store).toBe(under);
+    expect((await hoverState(page)).scene).toBe(under);
+    await resetView3D(page);
+  });
+
+  test("a drag from the space across the board hovers nothing until let go", async ({
+    page,
+  }) => {
+    const c3 = await hoverC3(page);
+    const start = await outside(page);
+    await page.mouse.move(start.x, start.y);
+    await expect.poll(async () => (await hoverState(page)).store).toBe(null);
+    await page.mouse.down();
+    // Across the board, left to right, past c3
+    const seen = await during(
+      page,
+      [1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({
+        x: start.x + ((c3.x + 60 - start.x) * i) / 8,
+        y: start.y + ((c3.y - start.y) * i) / 8,
+      }))
+    );
+    seen.forEach((state, i) => expect(state, `move ${i}`).toEqual(nothing));
+    await page.mouse.up();
+    await atRest(page);
+    const under = await pickedAt(page, { x: c3.x + 60, y: c3.y });
+    expect(under).not.toBeNull();
+    await expect.poll(async () => (await hoverState(page)).store).toBe(under);
+    expect((await hoverState(page)).scene).toBe(under);
+    await resetView3D(page);
+  });
+
+  test("a wheel zoom hovers nothing until it ends", async ({ page }) => {
+    const c3 = await hoverC3(page);
+    await page.keyboard.down("Control");
+    const seen = [];
+    try {
+      for (let i = 0; i < 4; i++) {
+        await page.mouse.wheel(0, -60);
+        await page.waitForTimeout(50);
+        seen.push(await hoverState(page));
+      }
+    } finally {
+      await page.keyboard.up("Control");
+    }
+    seen.forEach((state, i) => expect(state, `wheel ${i}`).toEqual(nothing));
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.zooming))
+      .toBe(false);
+    await atRest(page);
+    const under = await pickedAt(page, c3);
+    expect(under).not.toBeNull();
+    await expect.poll(async () => (await hoverState(page)).store).toBe(under);
+    expect((await hoverState(page)).scene).toBe(under);
+    await resetView3D(page);
+  });
+});

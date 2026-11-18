@@ -906,6 +906,11 @@ export default {
         ? `translate(${translate}) scale(${scale}) rotateZ(${rotateZ}) rotate3d(${rotate3d})`
         : "";
     },
+    // Whether the view is being turned or zoomed, by any gesture: a drag (the
+    // middle button's too), two fingers, the wheel or a trackpad's pinch
+    viewGesture() {
+      return this.rotating || this.zooming || this.pinching;
+    },
     isDialogOpen() {
       return !["local", "game"].includes(this.$route.name);
     },
@@ -1005,6 +1010,7 @@ export default {
       wrapper[method]("mousedown", this.scenePress, capture);
       wrapper[method]("touchstart", this.scenePress, capture);
       if (!listen) {
+        window.removeEventListener("pointermove", this.gesturePointer, true);
         cancelAnimationFrame(this.sceneHoverFrame);
         this.sceneHoverFrame = null;
         this.sceneHoverEvent = null;
@@ -1131,6 +1137,17 @@ export default {
         });
       }
     },
+    // Where the mouse is while the view is turned or zoomed, wherever on the
+    // page it goes, to hover there once the gesture ends
+    gesturePointer(event) {
+      if (event.pointerType === "mouse") {
+        this.scenePointer = {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          pointerType: event.pointerType,
+        };
+      }
+    },
     sceneLeave() {
       cancelAnimationFrame(this.sceneHoverFrame);
       this.sceneHoverFrame = null;
@@ -1139,8 +1156,9 @@ export default {
       this.sceneHover(null);
     },
     // The pointer at `event`'s point, or gone (null). While the board turns
-    // or flips, nothing changes: the mouse, held still, is looked at again
-    // once the board has settled (sceneRehover).
+    // or flips, or the view is turned or zoomed (viewGesture), nothing
+    // changes: the mouse is looked at again once the board has settled, or
+    // the gesture has ended (sceneRehover).
     sceneHover(event) {
       if (event && event.pointerType === "mouse") {
         this.scenePointer = {
@@ -1149,7 +1167,7 @@ export default {
           pointerType: event.pointerType,
         };
       }
-      if (event && this.sceneBusy()) {
+      if (event && (this.sceneBusy() || this.viewGesture)) {
         return;
       }
       const hit = event ? this.scenePick(event.clientX, event.clientY) : null;
@@ -2018,6 +2036,25 @@ export default {
     this.listenForScene(false);
   },
   watch: {
+    // While the view turns or zooms, nothing on the 3D board is hovered:
+    // what was is let go as it starts, nothing is picked for hover while it
+    // lasts, and once it ends what is under the mouse is hovered again (a
+    // touch leaves nothing to hover)
+    viewGesture(gesture) {
+      if (!this.sceneListening) {
+        return;
+      }
+      const method = gesture ? "addEventListener" : "removeEventListener";
+      window[method]("pointermove", this.gesturePointer, true);
+      if (gesture) {
+        cancelAnimationFrame(this.sceneHoverFrame);
+        this.sceneHoverFrame = null;
+        this.sceneHoverEvent = null;
+        this.sceneHover(null);
+      } else {
+        this.sceneRehover();
+      }
+    },
     isPortrait(isPortrait) {
       if (isPortrait !== this.$store.state.ui.isPortrait) {
         this.$store.commit("ui/SET_UI", ["isPortrait", isPortrait]);
