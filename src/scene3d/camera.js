@@ -30,15 +30,11 @@ export function perspectiveDistance({
   return orthographic ? 0 : screenHeight * Math.pow(3, 1 - perspective / 10);
 }
 
-// The turn about the screen's normal, in degrees, and the tilt's angle. Up to
-// y = 1 the turn is the 2.5D board's -x·y·45°. Past it, that product would
-// spin the board onto its side; instead the tilt's axis stays where y = 1 put
-// it on the screen (within 4° of level), and only the angle grows.
+// The turn about the screen's normal, in degrees, and the tilt's angle: the
+// 2.5D board's -x·y·45°. Only tilts up to y = 1 come here (plainTilt); past
+// it, tiltRotation hands the view over to the turntable's.
 function tiltParts([rx, ry]) {
-  const spin =
-    ry <= 1
-      ? -rx * ry * 45
-      : -rx * 45 + (Math.atan2(rx, 1) - Math.atan2(rx, ry)) * DEGREES;
+  const spin = -rx * ry * 45;
   return { rx, ry, spin, angle: Math.hypot(rx, ry) * MAX_ANGLE };
 }
 

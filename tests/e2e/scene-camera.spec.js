@@ -948,6 +948,7 @@ test("a vertical drag through the tilt's hand-over never turns back", async ({
       [f.x1, dimensions.LIP, f.z1],
     ];
     const DEG = 180 / Math.PI;
+    const BLEND = [1, 1.5];
     const back = (values) => {
       let path = 0;
       for (let i = 1; i < values.length; i++) {
@@ -959,7 +960,9 @@ test("a vertical drag through the tilt's hand-over never turns back", async ({
     for (const x of [0, 0.15, 0.3, 0.6, 1, -0.6])
       for (const perspective of [1385.6406, 0]) {
         const views = [];
-        for (let y = 1; y <= 1.5 + 1e-9; y += 0.005) {
+        // The angles from before the blend (y 1) to past its end (1.5),
+        // across both joins
+        for (let y = 0.8; y <= 1.7 + 1e-9; y += 0.005) {
           const rotation = [x, y];
           const fit = camera.fit({
             rotation,
@@ -986,15 +989,22 @@ test("a vertical drag through the tilt's hand-over never turns back", async ({
             -(1 - 2 * (qx * qx + qy * qy)),
           ];
           views.push({
+            y,
             elevation: Math.acos(-ahead[1]) * DEG,
             heading: Math.atan2(ahead[0], -ahead[2]) * DEG,
             roll: Math.asin(right[1]) * DEG,
             corners: corners.map((p) => camera.project(cam, p)),
           });
         }
+        // The corners within the blend only: below it, the 2.5D tilt's own
+        // turn (-x·y·45°) swings a corner back by up to 20 px as y grows, as
+        // it always has
+        const blend = views.filter(
+          (v) => v.y >= BLEND[0] - 1e-9 && v.y <= BLEND[1] + 1e-9
+        );
         const worstCorner = Math.max(
           ...corners.flatMap((_, i) =>
-            [0, 1].map((c) => back(views.map((v) => v.corners[i][c])))
+            [0, 1].map((c) => back(blend.map((v) => v.corners[i][c])))
           )
         );
         results.push({

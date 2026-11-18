@@ -1309,16 +1309,27 @@ export function createScene(
 
   // Where each piece with a motion is drawn at `now`: `from` until its delay
   // is over, then on its path (motion.placementAt), and where it belongs
-  // once it is there, its motion over
+  // once it is there, its motion over. The pieces are written again (and
+  // the shadows redrawn) only if one is drawn anywhere else than it was.
   const placeMoving = (now) => {
+    const wasUnderWay = underWay.size;
+    const fading = fadeLater.size;
     underWay.clear();
     flying.clear();
     tipping.clear();
+    let changed = false;
+    const show = (id, placement) => {
+      if (shown.get(id) !== placement) {
+        shown.set(id, placement);
+        changed = true;
+      }
+    };
     motions.forEach((motion, id) => {
       const elapsed = now - motion.start;
       if (elapsed >= motionEnd(motion)) {
-        shown.set(id, motion.to);
+        show(id, motion.to);
         motions.delete(id);
+        changed = true;
         return;
       }
       if (elapsed > motion.delay) {
@@ -1330,11 +1341,13 @@ export function createScene(
           tipping.add(id);
         }
       }
-      shown.set(id, placementAt(motion, elapsed));
+      show(id, placementAt(motion, elapsed));
     });
     fadeLater.forEach((at, id) => at <= now && fadeLater.delete(id));
     moving = motions.size;
-    piecesMoved = true;
+    if (changed || underWay.size !== wasUnderWay || fadeLater.size !== fading) {
+      piecesMoved = true;
+    }
   };
   const pieceMotion = {
     pieces: true,

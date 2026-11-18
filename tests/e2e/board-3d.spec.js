@@ -7416,6 +7416,25 @@ test.describe("with WebGL", () => {
         expect(v, `lift on d3 ${c}: ${blackD3}`).toBeGreaterThan(LAMP_LIFT.min);
         expect(v, `lift on d3 ${c}: ${blackD3}`).toBeLessThan(LAMP_LIFT.max);
       });
+      // Bubbletron's capstones are its bright, opaque special colours: the
+      // cyan one on f6 is its colour, and the pink one on d3 no more than
+      // the lamps' lift over it (its green, the one dark channel, shows it).
+      // With full-strength specular they read 14 and 33 levels over.
+      await setUI(page, "themeID", "bubbletron");
+      await loadPTN(page, '[Size "6"]\n[TPS "x5,2C/x6/x6/x3,1C,x2/x6/x6 1 3"]');
+      await sceneAtRest(page);
+      const [pink, cyan] = await caps(["d3", "f6"]);
+      expect(
+        colorMatches(cyan, rgbOf("#50ffe1")),
+        `bubbletron cyan ${cyan}`
+      ).toBe(true);
+      liftOf(pink, rgbOf("#e055c3")).forEach((v, c) => {
+        expect(v, `bubbletron pink ${c}: ${pink}`).toBeLessThan(LAMP_LIFT.max);
+        expect(
+          channelMatches(pink[c], rgbOf("#e055c3")[c]) || v > 0,
+          `bubbletron pink ${c}: ${pink}`
+        ).toBe(true);
+      });
     } finally {
       await page.setViewportSize(viewport);
       await setUI(page, "themeID", "classic");

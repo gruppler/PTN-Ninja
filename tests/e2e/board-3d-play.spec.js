@@ -2001,23 +2001,60 @@ test("the last frame of a motion has its shadows", async ({ page }) => {
 // Frames drawn one at a time, `ms` apart on a clock the page doesn't run on
 // its own: performance.now is held, and the frame loop waits, so that only
 // the test draws (window.__frames.next(), then a frame), as a device that
-// draws a frame every `ms` would.
+// draws a frame every `ms` would. The frames asked for meanwhile are held,
+// and restore() asks for them again, so that the loop goes on.
 const stepFrames = (page, ms) =>
   page.evaluate((ms) => {
     const now = performance.now.bind(performance);
     const raf = window.requestAnimationFrame;
+    const caf = window.cancelAnimationFrame;
     let t = now();
+    let id = 0;
+    const held = new Map();
     performance.now = () => t;
-    window.requestAnimationFrame = () => 0;
+    window.requestAnimationFrame = (callback) => {
+      held.set(++id, callback);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => held.delete(id);
     window.__frames = {
       next: () => (t += ms),
       restore: () => {
         performance.now = now;
         window.requestAnimationFrame = raf;
+        window.cancelAnimationFrame = caf;
         delete window.__frames;
+        held.forEach((callback) => raf(callback));
+        held.clear();
       },
     };
   }, ms);
+
+// A frame asked for while frames are stepped is drawn once they are no
+// longer: the frame loop goes on as it would have
+test("the frame loop runs again after stepped frames", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  await stepFrames(page, 30);
+  try {
+    // Lifted: an animation, which asks for a frame
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SELECT_SQUARE", { square: "c3" })
+    );
+    await expect
+      .poll(async () => (await sceneStats(page)).animating)
+      .toBe(true);
+  } finally {
+    await page.evaluate(() => window.__frames && window.__frames.restore());
+  }
+  const before = (await sceneStats(page)).frames;
+  await expect
+    .poll(async () => (await sceneStats(page)).frames, { timeout: 10000 })
+    .toBeGreaterThan(before);
+  await atRest(page);
+  await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+  await atRest(page);
+});
 
 test("a stack let go comes down without its own shadow on it, at any frame rate", async ({
   page,
@@ -2649,4 +2686,29 @@ test("a vertical drag in 3D is a quarter more sensitive than 2.5D's", async ({
   const css = await drags();
   expect(css.tilt).toBeCloseTo(9, 6);
   expect(css.across).toBeCloseTo(9, 6);
+});
+
+// A piece waiting out its motion's start is drawn where it was: no frame
+// redraws the shadows for it. With the clock held, a move's pieces wait.
+test("pieces waiting to move redraw no shadows", async ({ page }) => {
+  await loadPTN(page, POSITION);
+  await enter3D(page);
+  await timeScale(page, 0);
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "2c3<11")
+    );
+    await expect
+      .poll(async () => (await sceneStats(page)).moving)
+      .toBeGreaterThan(0);
+    const before = await sceneStats(page);
+    await page.waitForTimeout(500);
+    const after = await sceneStats(page);
+    expect(after.frames - before.frames).toBeGreaterThan(5);
+    expect(after.shadowFrames - before.shadowFrames).toBe(0);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  await expectAtPosition(page);
 });
