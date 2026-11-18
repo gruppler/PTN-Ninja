@@ -1894,6 +1894,69 @@ test("landings agree with the sounds for a move made by taps", async ({
   }
 });
 
+// The same as a move made by taps, with the move hotkeys: the number keys
+// set pieces down on the hovered square, then on the next one along
+test("landings agree with the sounds for a move made by hotkeys", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,121,12,x2 1 10"]');
+  await enter3D(page);
+  const sound = await page.evaluate(() => {
+    const { ui } = window.app.$store.state;
+    return [ui.sound, ui.soundVolume];
+  });
+  await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
+  await setUI(page, "sound", "moves");
+  await setUI(page, "soundVolume", 80);
+  const key = async (square, name) => {
+    if (square) {
+      await page.evaluate(
+        (square) => window.app.$store.dispatch("game/HOVER_SQUARE", square),
+        square
+      );
+    }
+    await page.keyboard.press(name);
+  };
+  try {
+    await key("b1", "3");
+    await expect.poll(async () => (await store(page)).selected).toBe(3);
+    await atRest(page);
+    // One set down on c1, then one on d1, then the last on e1
+    for (const [square, name] of [
+      ["c1", "1"],
+      [null, "1"],
+      [null, "1"],
+    ]) {
+      await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+      await key(square, name);
+      await expect
+        .poll(
+          () => page.evaluate(() => window.app.$sound.player.history.length),
+          { timeout: 30000 }
+        )
+        .toBe(1);
+      expect(
+        await page.evaluate(() =>
+          window.app.$sound.player.history.map(({ at }) => at.toFixed(2))
+        )
+      ).toEqual(["0.30"]);
+      const landings = await page.evaluate(() =>
+        window.__vm.BoardScene.scene.landings()
+      );
+      expect(landings).toHaveLength(1);
+      expect(landings[0]).toBeCloseTo(0.3, 6);
+      await atRest(page);
+    }
+    expect(
+      await page.evaluate(() => window.app.$store.state.game.position.ply.text)
+    ).toBe("3b1>111");
+    await expectAtPosition(page);
+  } finally {
+    await setUI(page, "sound", sound[0]);
+    await setUI(page, "soundVolume", sound[1]);
+  }
+});
+
 test("without animation, and while scrubbing, pieces jump", async ({
   page,
 }) => {
