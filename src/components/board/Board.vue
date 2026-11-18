@@ -210,6 +210,9 @@ import { EMK, boardWidth } from "./boardSize";
 
 const MAX_ANGLE = 30;
 const ROTATE_SENSITIVITY = 3;
+// A vertical drag in the 3D view, Tilt or Turntable: a quarter more than
+// ROTATE_SENSITIVITY, which the 2.5D board and sideways tilts keep
+const ELEVATION_SENSITIVITY = 3.75;
 // How far up the 3D view tilts, in the same units: 75° from straight above
 // (the 2.5D board stops at 1, 30°)
 const SCENE_MAX_TILT = 2.5;
@@ -1486,7 +1489,10 @@ export default {
         x = -1 + (x + 1) / 3;
       }
 
-      let y = start[1] - (ROTATE_SENSITIVITY * offset.y) / this.size.width;
+      const vertical = this.sceneShowing
+        ? ELEVATION_SENSITIVITY
+        : ROTATE_SENSITIVITY;
+      let y = start[1] - (vertical * offset.y) / this.size.width;
       if (y > max) {
         y = max + (y - max) / 3;
       } else if (y < 0) {
@@ -1506,7 +1512,7 @@ export default {
         start[0] - (TURN_SENSITIVITY * offset.x) / this.size.width;
       let elevation =
         start[1] -
-        (ROTATE_SENSITIVITY * MAX_ANGLE * offset.y) / this.size.width;
+        (ELEVATION_SENSITIVITY * MAX_ANGLE * offset.y) / this.size.width;
       if (elevation > MAX_ELEVATION) {
         elevation = MAX_ELEVATION + (elevation - MAX_ELEVATION) / 3;
       } else if (elevation < 0) {

@@ -2611,3 +2611,42 @@ test.describe("in the vertical layout", () => {
     await expect.poll(cursor).not.toBe("pointer");
   });
 });
+
+// A vertical drag in 3D, in Tilt and Turntable, tilts a quarter more for each
+// pixel than 2.5D's; a sideways drag is as it was in each
+test("a vertical drag in 3D is a quarter more sensitive than 2.5D's", async ({
+  page,
+}) => {
+  const drags = () =>
+    page.evaluate(() => {
+      const { Board } = window.__vm;
+      const width = Board.size.width;
+      const tilt = Board.tiltFrom([0.2, 0.3], { x: 0, y: -10 }, false);
+      const across = Board.tiltFrom([0.2, 0.3], { x: 10, y: 0 }, false);
+      const turntable = Board.turntableFrom([10, 30], { x: 0, y: -10 });
+      const round = Board.turntableFrom([10, 30], { x: -10, y: 0 });
+      return {
+        // In degrees for 100 px across a board 1000 px wide, from 10 px
+        // (well within the limits, where a drag is linear)
+        tilt: ((tilt[1] - 0.3) * 30 * width) / 100,
+        across: ((across[0] - 0.2) * 30 * width) / 100,
+        elevation: ((turntable[1] - 30) * width) / 100,
+        azimuth: ((round[0] - 10) * width) / 100,
+        still: [tilt[0], across[1], turntable[0], round[1]],
+      };
+    });
+  await enter3D(page);
+  const scene = await drags();
+  expect(scene.tilt).toBeCloseTo(11.25, 6);
+  expect(scene.elevation).toBeCloseTo(11.25, 6);
+  expect(scene.across).toBeCloseTo(9, 6);
+  expect(scene.azimuth).toBeCloseTo(18, 6);
+  expect(scene.still).toEqual([0.2, 0.3, 10, 30]);
+  await choose(page, "2.5d");
+  await expect
+    .poll(() => page.evaluate(() => window.__vm.Board.sceneShowing))
+    .toBe(false);
+  const css = await drags();
+  expect(css.tilt).toBeCloseTo(9, 6);
+  expect(css.across).toBeCloseTo(9, 6);
+});
