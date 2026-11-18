@@ -1263,14 +1263,17 @@ export default {
       this.resizeFrame = null;
       if (settle) {
         clearTimeout(this.resizeTimer);
+        clearTimeout(this.settleTimer);
+        this.settleTimer = null;
         this.resizeTimer = setTimeout(this.endJump, LAYOUT_SETTLE);
         this.jumpSince = performance.now();
       } else if (!this.resizeTimer) {
         this.resizeFrame = requestAnimationFrame(this.endJump);
       }
     },
-    // A layout change's jump, once the board's size has been measured: two
-    // frames on, so that the measured layout is drawn by then
+    // A layout change's jump, once the board's size has been measured and
+    // has settled: two frames after the last report, so that the measured
+    // layout is drawn by then
     jumpMeasured() {
       // Not a report of a size from before the change: Quasar's observers
       // report OBSERVER_DEBOUNCE ms after the size they report
@@ -1280,14 +1283,22 @@ export default {
       ) {
         return;
       }
-      cancelAnimationFrame(this.resizeFrame);
-      this.resizeFrame = requestAnimationFrame(() => {
-        this.resizeFrame = requestAnimationFrame(this.endJump);
-      });
+      // The size measured may lay the board out again, which its observers
+      // report in turn: once none has come for as long, it has settled
+      clearTimeout(this.settleTimer);
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = null;
+        cancelAnimationFrame(this.resizeFrame);
+        this.resizeFrame = requestAnimationFrame(() => {
+          this.resizeFrame = requestAnimationFrame(this.endJump);
+        });
+      }, OBSERVER_DEBOUNCE + 50);
     },
     endJump() {
       cancelAnimationFrame(this.resizeFrame);
       clearTimeout(this.resizeTimer);
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
       this.resizeFrame = null;
       this.resizeTimer = null;
       this.resizing = false;
@@ -2083,6 +2094,7 @@ export default {
     this.spaceFrame = null;
     this.resizeFrame = null;
     this.resizeTimer = null;
+    this.settleTimer = null;
     this.jumpSince = 0;
     this.fitted = null;
     // When the space began to change, while it waits to be taken
@@ -2098,6 +2110,7 @@ export default {
     cancelAnimationFrame(this.spaceFrame);
     cancelAnimationFrame(this.resizeFrame);
     clearTimeout(this.resizeTimer);
+    clearTimeout(this.settleTimer);
     cancelAnimationFrame(this.sceneSwitchFrame);
     cancelAnimationFrame(this.sceneMountFrame);
     clearTimeout(this.sceneReleaseTimer);
