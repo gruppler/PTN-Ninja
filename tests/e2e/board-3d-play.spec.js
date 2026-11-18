@@ -2718,9 +2718,11 @@ test("pieces waiting to move redraw no shadows", async ({ page }) => {
       .poll(async () => (await sceneStats(page)).moving)
       .toBeGreaterThan(0);
     const before = await sceneStats(page);
-    await page.waitForTimeout(500);
+    // A few frames, however slowly they come
+    await expect
+      .poll(async () => (await sceneStats(page)).frames, { timeout: 60000 })
+      .toBeGreaterThan(before.frames + 5);
     const after = await sceneStats(page);
-    expect(after.frames - before.frames).toBeGreaterThan(5);
     expect(after.shadowFrames - before.shadowFrames).toBe(0);
   } finally {
     await timeScale(page, 1);
