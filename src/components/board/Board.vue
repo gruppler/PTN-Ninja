@@ -225,6 +225,9 @@ const TURN_SENSITIVITY = 180;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const WHEEL_ZOOM = 0.002;
+// How long a change of layout (Vertical Layout) takes to settle, in ms: the
+// scene's view jumps for so long
+const LAYOUT_SETTLE = 400;
 // A zoom the scene can use, whatever was saved (in storage, by sync, or in
 // an embed's settings): within the range, and 1 for anything not a number
 const clampZoom = (zoom) =>
@@ -1186,6 +1189,27 @@ export default {
         this.resetZoom();
       }
     },
+    // The view and the board jump to their new places, without a
+    // transition, until the next frame, or for `ms` (whichever is longer,
+    // with one already waiting)
+    jumpView(ms = 0) {
+      this.resizing = true;
+      if (this.resizeTimer) {
+        return;
+      }
+      cancelAnimationFrame(this.resizeFrame);
+      const done = () => {
+        this.resizeFrame = null;
+        this.resizeTimer = null;
+        this.resizing = false;
+      };
+      if (ms) {
+        this.resizeFrame = null;
+        this.resizeTimer = setTimeout(done, ms);
+      } else {
+        this.resizeFrame = requestAnimationFrame(done);
+      }
+    },
     resizeSquare(size) {
       // Prevent jitter at some dimensions
       if (Math.abs(size.width - this.squareSize) > 1) {
@@ -1266,13 +1290,7 @@ export default {
         this.measureScene();
         return;
       }
-      // Off again in the next frame, whatever happens in this one
-      this.resizing = true;
-      cancelAnimationFrame(this.resizeFrame);
-      this.resizeFrame = requestAnimationFrame(() => {
-        this.resizeFrame = null;
-        this.resizing = false;
-      });
+      this.jumpView();
       // The square size the board will have: its width, as the observer on
       // it would find it
       const width = /px$/.test(this.width) ? parseFloat(this.width) : 0;
@@ -1975,6 +1993,7 @@ export default {
     this.spaceObserver = null;
     this.spaceFrame = null;
     this.resizeFrame = null;
+    this.resizeTimer = null;
     this.fitted = null;
     // When the space began to change, while it waits to be taken
     this.spaceSince = null;
@@ -1988,6 +2007,7 @@ export default {
     this.watchSpace(false);
     cancelAnimationFrame(this.spaceFrame);
     cancelAnimationFrame(this.resizeFrame);
+    clearTimeout(this.resizeTimer);
     cancelAnimationFrame(this.sceneSwitchFrame);
     cancelAnimationFrame(this.sceneMountFrame);
     clearTimeout(this.sceneReleaseTimer);
@@ -2008,14 +2028,11 @@ export default {
         this.$store.commit("ui/SET_UI", ["isVertical", isVertical]);
       }
       // The scene is laid out again (staticRatio's watcher measures it), at
-      // once, as a resize lays it out
+      // once, as a resize lays it out; and again as the app's own layout
+      // settles (the header row a few px shorter or taller, some 200 ms
+      // later, on the 2D board too), at once too
       if (this.sceneWanted) {
-        this.resizing = true;
-        cancelAnimationFrame(this.resizeFrame);
-        this.resizeFrame = requestAnimationFrame(() => {
-          this.resizeFrame = null;
-          this.resizing = false;
-        });
+        this.jumpView(LAYOUT_SETTLE);
       }
     },
     isSmallToggles(val) {

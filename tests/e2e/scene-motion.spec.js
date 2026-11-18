@@ -1243,6 +1243,32 @@ const stagesOf = async (page, steps, buried = "full", vertical = false) => {
   return stages;
 };
 
+// The board laid out as board-3d.spec's buildScene lays one out (the reserve
+// beside it), or, `vertical`, as a portrait screen lays one out, its panel a
+// square high under it: the metrics the motion tests take the key lamp's
+// ceiling from
+const MOTION_METRICS = {
+  space: { width: 800, height: 500 },
+  origin: { x: 400, y: 250 },
+  width: 465,
+  height: 395.2,
+  cols: [0, 360, 105],
+  rows: [0, 35.2, 360, 0, 0],
+  em: 15.75,
+};
+const motionMetrics = (size, vertical) =>
+  vertical
+    ? {
+        space: { width: 390, height: 700 },
+        origin: { x: 195, y: 350 },
+        width: 360,
+        height: 395.2 + 360 / size,
+        cols: [0, 360, 0],
+        rows: [0, 35.2, 360, 360 / size, 0],
+        em: 15.75,
+      }
+    : MOTION_METRICS;
+
 // Where two solid things overlap as the motions from each stage to the
 // next play, the next starting `times[i]` s after the first (one stage
 // after another at once by default): every moving piece's box (its kind's
@@ -1255,7 +1281,7 @@ const stagesOf = async (page, steps, buried = "full", vertical = false) => {
 // (`capped`), which may not have cleared what it passes.
 const collisions = (page, stages, times = []) =>
   page.evaluate(
-    async ([stages, times]) => {
+    async ([stages, times, metrics]) => {
       const { motion, dimensions, layout, lights } =
         await window.app.$scene3d();
       const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } = dimensions;
@@ -1310,34 +1336,12 @@ const collisions = (page, stages, times = []) =>
       };
       const endOf = (m) =>
         motion.motionEnd ? motion.motionEnd(m) : m.delay + m.duration;
-      // The scene's ceiling for a board of this size (scene.js): the key
-      // lamp's shadow near plane, less 0.05, for a board laid out as
-      // board-3d.spec's buildScene lays one out, or, `vertical`, as a
-      // portrait screen lays one out, its panel a square high under it
-      const METRICS = {
-        space: { width: 800, height: 500 },
-        origin: { x: 400, y: 250 },
-        width: 465,
-        height: 395.2,
-        cols: [0, 360, 105],
-        rows: [0, 35.2, 360, 0, 0],
-        em: 15.75,
-      };
-      const metricsOf = (size, vertical) =>
-        vertical
-          ? {
-              space: { width: 390, height: 700 },
-              origin: { x: 195, y: 350 },
-              width: 360,
-              height: 395.2 + 360 / size,
-              cols: [0, 360, 0],
-              rows: [0, 35.2, 360, 360 / size, 0],
-              em: 15.75,
-            }
-          : METRICS;
-      const ceilingOf = (size, vertical) =>
+      // The scene's ceiling for each stage's board (scene.js): the key
+      // lamp's shadow near plane, less 0.05, for the board laid out as
+      // motionMetrics lays it out
+      const ceilingOf = (s) =>
         lights.shadowCeilings(
-          layout.boardLayout(metricsOf(size, vertical), { size })
+          layout.boardLayout(metrics[s], { size: stages[s].size })
         ).key - 0.05;
       const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -1376,7 +1380,7 @@ const collisions = (page, stages, times = []) =>
           stages[s].pieces,
           {
             animate: true,
-            ceiling: ceilingOf(stages[s].size, Boolean(stages[s].vertical)),
+            ceiling: ceilingOf(s),
             keep,
             together: Boolean(stages[s].together),
           }
@@ -1436,7 +1440,11 @@ const collisions = (page, stages, times = []) =>
       }
       return [...found.values()];
     },
-    [stages, times]
+    [
+      stages,
+      times,
+      stages.map((stage) => motionMetrics(stage.size, Boolean(stage.vertical))),
+    ]
   );
 
 const NEXT = ["game/NEXT", { half: false, times: 1 }];
@@ -1657,30 +1665,45 @@ const CASES = [
 const VERTICAL_CASES = [6, 8].flatMap((size) => {
   const empty = Array(size).fill(`x${size}`).join("/");
   const last = "abcdefgh"[size - 1];
-  return [1, 2].flatMap((player) => [
+  // a1: Black's flat under White's, the rest of the board empty
+  const nearRow = [...Array(size - 1).fill(`x${size}`), `21,x${size - 1}`].join(
+    "/"
+  );
+  return [
     [
-      `${size}x${size}: player ${player}'s flat to the far row`,
+      `${size}x${size}: a stack spread along the near row, past the piles, and undone`,
       [
-        `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
-        ["game/INSERT_PLY", `${last}${size}`],
-      ],
-    ],
-    [
-      `${size}x${size}: player ${player}'s flat to the near row`,
-      [
-        `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
-        ["game/INSERT_PLY", "a1"],
-      ],
-    ],
-    [
-      `${size}x${size}: player ${player}'s capstone to the near row, and undone`,
-      [
-        `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
-        ["game/INSERT_PLY", `C${last}1`],
+        `[Size "${size}"]\n[TPS "${nearRow} 1 10"]`,
+        ["game/INSERT_PLY", "2a1>11"],
         PREV,
       ],
     ],
-  ]);
+  ].concat(
+    [1, 2].flatMap((player) => [
+      [
+        `${size}x${size}: player ${player}'s flat to the far row`,
+        [
+          `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
+          ["game/INSERT_PLY", `${last}${size}`],
+        ],
+      ],
+      [
+        `${size}x${size}: player ${player}'s flat to the near row`,
+        [
+          `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
+          ["game/INSERT_PLY", "a1"],
+        ],
+      ],
+      [
+        `${size}x${size}: player ${player}'s capstone to the near row, and undone`,
+        [
+          `[Size "${size}"]\n[TPS "${empty} ${player} 2"]`,
+          ["game/INSERT_PLY", `C${last}1`],
+          PREV,
+        ],
+      ],
+    ])
+  );
 });
 for (const [name, steps, times = [], buried = "full", vertical = false] of [
   ...CASES,
@@ -1813,30 +1836,10 @@ for (const [size, row, rows, count, vertical] of [
       vertical
     );
     const result = await page.evaluate(
-      async ([end, start, size, vertical]) => {
+      async ([end, start, size, metrics]) => {
         const { layout, motion, lights } = await window.app.$scene3d();
-        // As "nothing passes through anything" lays the board out
-        const METRICS = vertical
-          ? {
-              space: { width: 390, height: 700 },
-              origin: { x: 195, y: 350 },
-              width: 360,
-              height: 395.2 + 360 / size,
-              cols: [0, 360, 0],
-              rows: [0, 35.2, 360, 360 / size, 0],
-              em: 15.75,
-            }
-          : {
-              space: { width: 800, height: 500 },
-              origin: { x: 400, y: 250 },
-              width: 465,
-              height: 395.2,
-              cols: [0, 360, 105],
-              rows: [0, 35.2, 360, 0, 0],
-              em: 15.75,
-            };
         const ceiling =
-          lights.shadowCeilings(layout.boardLayout(METRICS, { size })).key -
+          lights.shadowCeilings(layout.boardLayout(metrics, { size })).key -
           0.05;
         const ids = new Set(start.map((p) => p.id));
         const full = end.filter((p) => ids.has(p.id));
@@ -1856,7 +1859,7 @@ for (const [size, row, rows, count, vertical] of [
           crowded: plan(full, start, false),
         };
       },
-      [stages[0].pieces, stages[1].pieces, size, vertical]
+      [stages[0].pieces, stages[1].pieces, size, motionMetrics(size, vertical)]
     );
     expect(result.back.arcs).toBe(count);
     expect(result.back.capped).toBe(0);
@@ -1897,4 +1900,75 @@ test("an arc within its own floor of the ceiling is not held under it", async ({
   expect(result.capped).toBe(false);
   // As high as it needs to clear the 10-stack, above its floor
   expect(result.h).toBeGreaterThan(result.floor);
+});
+
+// A board turn lifts the squares clear of the reserve (layout.turnLift),
+// 16 flats high in the vertical layout on 8x8. The lifted squares stay
+// under the key lamp's shadow ceiling (shadowCeilings().key) at every size,
+// in both layouts. A 10-flat stack on them does not everywhere: its top
+// leaves the key lamp's shadow camera mid-turn wherever the headroom here
+// is below 0 (3x3 and 4x4 beside the board, every size under it). The
+// headroom is pinned, so that a change to the lift or the lamps shows here.
+const TURN_HEADROOM = {
+  "3x3": -0.69,
+  "4x4": -0.25,
+  "5x5": 0.2,
+  "6x6": 0.64,
+  "7x7": 1.09,
+  "8x8": 1.53,
+  "3x3, vertical": -1.2,
+  "4x4, vertical": -1.02,
+  "5x5, vertical": -0.84,
+  "6x6, vertical": -0.67,
+  "7x7, vertical": -0.49,
+  "8x8, vertical": -0.31,
+};
+test("a turning board's lift, and a tall stack on it, against the key lamp's ceiling", async ({
+  page,
+}) => {
+  const rows = [];
+  for (const vertical of [false, true]) {
+    for (let size = 3; size <= 8; size++) {
+      const [stage] = await stagesOf(
+        page,
+        [`[Size "${size}"]`],
+        "full",
+        vertical
+      );
+      rows.push(
+        await page.evaluate(
+          async ([pieces, size, metrics, vertical]) => {
+            const { layout, lights, dimensions } = await window.app.$scene3d();
+            const lift = layout.turnLift(size, pieces);
+            const key = lights.shadowCeilings(
+              layout.boardLayout(metrics, { size })
+            ).key;
+            const top = lift + 10 * dimensions.FLAT_THICKNESS;
+            return {
+              label: `${size}x${size}${vertical ? ", vertical" : ""}`,
+              lift,
+              key,
+              headroom: key - top,
+            };
+          },
+          [stage.pieces, size, motionMetrics(size, vertical), vertical]
+        )
+      );
+    }
+  }
+  test.info().annotations.push({
+    type: "headroom",
+    description: rows
+      .map(
+        ({ label, lift, key, headroom }) =>
+          `${label}: lift ${lift.toFixed(2)}, ceiling ${key.toFixed(
+            2
+          )}, headroom ${headroom.toFixed(2)}`
+      )
+      .join("; "),
+  });
+  rows.forEach(({ label, lift, key, headroom }) => {
+    expect(lift, label).toBeLessThan(key);
+    expect(headroom, label).toBeCloseTo(TURN_HEADROOM[label], 2);
+  });
 });

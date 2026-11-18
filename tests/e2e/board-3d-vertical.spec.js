@@ -12,6 +12,7 @@ const {
   choose,
   find,
   showing,
+  colorMatches,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -86,8 +87,8 @@ const setView = (page, mode, view) =>
     [mode, view]
   );
 
-// Once the view is drawn where it is going, in the space as it is, and
-// nothing on the board moves
+// Once the view is drawn where it is going, in the space as it is, nothing
+// on the board moves, and a change of layout has settled (Board.jumpView)
 const atRest = (page) =>
   expect
     .poll(
@@ -116,7 +117,8 @@ const atRest = (page) =>
               probe.style.transform &&
             JSON.stringify(BoardScene.camera) === JSON.stringify(expected) &&
             !stats.animating &&
-            !stats.driving
+            !stats.driving &&
+            !Board.resizing
           );
         }),
       { timeout: 60000 }
@@ -272,22 +274,6 @@ test("from straight above, the vertical board lines up with 2D", async ({
   }
   await setUI(page, "axisLabelsSmall", true);
 });
-
-// Whether a channel the scene draws is the colour it should be, from
-// straight above (board-3d.spec's colorMatches)
-const colorMatches = (shown, wanted) =>
-  shown.every((v, i) => {
-    if (Math.abs(v - wanted[i]) <= 6) return true;
-    const linear = (c) => {
-      const s = c / 255;
-      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-    };
-    return (
-      v < 24 &&
-      wanted[i] < 24 &&
-      Math.abs(linear(v) - linear(wanted[i])) <= 0.003
-    );
-  });
 
 test("from straight above, every square and the panel are the theme's colour", async ({
   page,
@@ -466,6 +452,65 @@ test("at the defaults, Turntable draws Tilt's picture, in either layout", async 
       }
 });
 
+// Records, until stopped, at the start of every frame: the scene's layouts
+// so far, whether the view eases, and whether anything moves; and each time
+// the view is shown (BoardScene.showView, which sets the camera the scene
+// draws with): the layouts so far, and whether it is the view the scene is
+// going to
+const startFrames = (page) =>
+  page.evaluate(() => {
+    const { BoardScene } = window.__vm;
+    const record = { on: true, frames: [], shown: [] };
+    window.__layoutFrames = record;
+    const layouts = () => BoardScene.scene.stats().layouts;
+    record.showView = BoardScene.showView;
+    BoardScene.showView = (view) => {
+      record.shown.push({
+        layouts: layouts(),
+        target: JSON.stringify(view) === JSON.stringify(BoardScene.view),
+      });
+      return record.showView(view);
+    };
+    const frame = () => {
+      if (!record.on) return;
+      const stats = BoardScene.scene.stats();
+      record.frames.push({
+        layouts: stats.layouts,
+        easing: Boolean(BoardScene.easing),
+        moving: stats.moving,
+        animating: stats.animating,
+      });
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+const stopFrames = (page) =>
+  page.evaluate(() => {
+    const record = window.__layoutFrames;
+    record.on = false;
+    window.__vm.BoardScene.showView = record.showView;
+    delete window.__layoutFrames;
+    return { frames: record.frames, shown: record.shown };
+  });
+// From the first frame laid out again (more layouts than `before`): the view
+// not easing and nothing moving, in every frame, and the view shown with the
+// new layout already where it is going, every time
+const laidOutAtOnce = ({ frames, shown }, before, label) => {
+  const first = frames.findIndex((frame) => frame.layouts > before);
+  expect(first, `${label}: laid out again`).toBeGreaterThanOrEqual(0);
+  frames.slice(first).forEach((frame, i) => {
+    const at = `${label}, frame ${i} after the layout`;
+    expect(frame.easing, `${at}: easing`).toBe(false);
+    expect(frame.moving, `${at}: pieces moving`).toBe(0);
+    expect(frame.animating, `${at}: animating`).toBe(false);
+  });
+  const after = shown.filter((view) => view.layouts > before);
+  expect(after.length, `${label}: the view shown again`).toBeGreaterThan(0);
+  after.forEach((view, i) =>
+    expect(view.target, `${label}, view ${i} after the layout`).toBe(true)
+  );
+};
+
 test("a rotation of the screen keeps the scene, the view and the position", async ({
   page,
 }) => {
@@ -527,10 +572,12 @@ test("a rotation of the screen keeps the scene, the view and the position", asyn
   ]) {
     const was = await state();
     await page.evaluate(() => (window.__measured = 0));
+    await startFrames(page);
     await page.setViewportSize({ width, height });
     await atRest(page);
     await page.waitForTimeout(1000);
     await atRest(page);
+    laidOutAtOnce(await stopFrames(page), was.layouts, `${width}x${height}`);
     const now = await state();
     const measured = await page.evaluate(() => window.__measured);
     const label = `${width}x${height}`;
@@ -558,12 +605,14 @@ test("toggling Vertical Layout re-lays the scene at once", async ({ page }) => {
     const before = await page.evaluate(
       () => window.__vm.BoardScene.scene.stats().layouts
     );
+    await startFrames(page);
     await setUI(page, "verticalLayout", vertical);
     await atRest(page);
+    await page.waitForTimeout(500);
+    laidOutAtOnce(await stopFrames(page), before, `vertical ${vertical}`);
     const after = await page.evaluate(() => ({
       vertical: window.__vm.Board.sceneLayout.vertical,
       layouts: window.__vm.BoardScene.scene.stats().layouts,
-      animating: window.__vm.BoardScene.scene.stats().animating,
     }));
     expect(after.vertical).toBe(vertical);
     expect(after.layouts).toBeGreaterThan(before);
@@ -751,4 +800,229 @@ test("leaving and coming back to 3D within the keep-alive keeps the scene", asyn
     a6: true,
     reserveInPanel: true,
   });
+});
+
+// The reserve's piles under the board stand twice a board's size of flats
+// high (8x8: 16), twice what the board's own stacks are allowed for: what
+// the fit keeps in the space (camera.fitPoints) holds their tops, at every
+// tilt, low down too, so that the fit keeps them within its pad as it keeps
+// the board. The turntable, at the size the default tilt is fitted at,
+// keeps them in the space from the far side and low down.
+test("the vertical reserve's tall piles stay in view from every side", async ({
+  page,
+}) => {
+  const out = [];
+  for (const [width, height] of PORTRAITS) {
+    await page.setViewportSize({ width, height });
+    await loadPTN(page, '[Size "8"]');
+    await enter3D(page);
+    await atRest(page);
+    out.push(
+      ...(await page.evaluate(async (label) => {
+        const { camera, dimensions } = await window.app.$scene3d();
+        const { Board, BoardScene } = window.__vm;
+        const L = Board.sceneLayout;
+        const args = {
+          metrics: Board.sceneMetrics,
+          layout: L,
+          perspective: Board.scenePerspective,
+        };
+        const tops = BoardScene.scene
+          .snapshot()
+          .pieces.filter((p) => !p.square)
+          .map((p) => [
+            p.x,
+            p.y + dimensions.PIECE_HEIGHT[p.kind] * (p.scale || 1),
+            p.z,
+          ]);
+        const missed = [];
+        for (const rotation of [
+          [0, 0.65],
+          [0.6, 0.8],
+          [-1, 1],
+          [0, 2.5],
+          [1, 2.5],
+          [-1, 2.5],
+          [0.5, 2],
+        ]) {
+          const f = camera.fit({ rotation, ...args });
+          const cam = camera.cameraFor({
+            matrix: camera.cssMatrix({ rotation, ...f }),
+            ...args,
+          });
+          const box = camera.fitPoints(L).map((p) => camera.project(cam, p));
+          const xs = box.map((p) => p[0]);
+          const ys = box.map((p) => p[1]);
+          tops.forEach((top) => {
+            const [x, y] = camera.project(cam, top);
+            const past = Math.max(
+              Math.min(...xs) - x,
+              x - Math.max(...xs),
+              Math.min(...ys) - y,
+              y - Math.max(...ys)
+            );
+            if (past > 0.01) {
+              missed.push(`${label} tilt ${rotation}: ${past.toFixed(2)} px`);
+            }
+          });
+        }
+        return missed;
+      }, `${width}x${height}`))
+    );
+    for (const view of [
+      [180, 75],
+      [180, 45],
+      [0, 75],
+    ]) {
+      await setView(page, "turntable", view);
+      await atRest(page);
+      const missed = await page.evaluate(async () => {
+        const { camera, dimensions } = await window.app.$scene3d();
+        const { BoardScene } = window.__vm;
+        const { width, height } = BoardScene.$el.getBoundingClientRect();
+        return BoardScene.scene
+          .snapshot()
+          .pieces.filter((p) => !p.square)
+          .map((p) => {
+            const top = p.y + dimensions.PIECE_HEIGHT[p.kind] * (p.scale || 1);
+            return camera.project(BoardScene.camera, [p.x, top, p.z]);
+          })
+          .filter(([x, y]) => x < 0 || y < 0 || x > width || y > height)
+          .map(([x, y]) => `${x.toFixed(1)}, ${y.toFixed(1)}`);
+      });
+      out.push(
+        ...missed.map((m) => `${width}x${height} turntable ${view}: ${m}`)
+      );
+    }
+    await choose(page, "2d");
+  }
+  expect(out).toEqual([]);
+});
+
+// As board-3d.spec's "the DOM over the canvas lines up with the scene", in
+// the vertical layout: tilted, turned and zoomed in, the DOM board's box is
+// where the scene draws its squares
+test("the DOM over the canvas lines up with the vertical scene, tilted and zoomed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await enter3D(page);
+  try {
+    for (const zoom of [1, 2]) {
+      await setUI(page, "board3DZoom", zoom);
+      for (const [mode, view, within] of [
+        ["tilt", [0, 0.65], 0.5],
+        ["tilt", [0.6, 0.8], 0.5],
+        ["tilt", [1.2, 1.1], 0.5],
+        ["tilt", [0, 2.5], 1],
+        ["tilt", [0.5, 2], 1],
+        ["turntable", [30, 40], 0.5],
+        ["turntable", [180, 60], 0.5],
+      ]) {
+        const label = `${mode} ${view} at zoom ${zoom}`;
+        await setView(page, mode, view);
+        await atRest(page);
+        const drawn = await sceneRects(page);
+        const dom = await domRects(page);
+        expect(worstOff(drawn.board, dom.board), label).toBeLessThan(within);
+      }
+    }
+  } finally {
+    await setUI(page, "board3DZoom", 1);
+  }
+});
+
+// Pieces in front of the interface, in the vertical layout: a tall stack on
+// the far row, tilted back, stands over the header (the turn indicator,
+// which rides on the frame), and the canvas over the DOM draws it there. At
+// azimuth 180 the reserve's piles (16 flats high on 8x8) stand at the top of
+// the space, but the header turns with the board to its near side, the
+// bottom: no pile is over it there.
+test("pieces are drawn in front of the header in vertical layout", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // For each point, whether it is over the turn indicator, and the front
+  // canvas's alpha there
+  const over = (points) =>
+    page.evaluate(async (points) => {
+      const { camera } = await window.app.$scene3d();
+      const { BoardScene } = window.__vm;
+      const canvas = document.querySelector(".board-scene-front");
+      const space = document
+        .querySelector(".board-space")
+        .getBoundingClientRect();
+      const header = document
+        .querySelector(".turn-indicator")
+        .getBoundingClientRect();
+      const ratio = canvas
+        ? canvas.width / canvas.getBoundingClientRect().width
+        : 1;
+      return (points || [])
+        .map((p) => camera.project(BoardScene.camera, p))
+        .map(([x, y]) => ({
+          over:
+            space.left + x > header.left + 2 &&
+            space.left + x < header.right - 2 &&
+            space.top + y > header.top + 2 &&
+            space.top + y < header.bottom - 2,
+          alpha: canvas
+            ? canvas
+                .getContext("2d")
+                .getImageData(
+                  Math.floor(x * ratio),
+                  Math.floor(y * ratio),
+                  1,
+                  1
+                ).data[3]
+            : null,
+        }));
+    }, points);
+  // c6's ten pieces
+  await loadPTN(
+    page,
+    '[Size "6"]\n[TPS "x2,1212121212,x3/x6/x6/x6/x6/x6 1 6"]'
+  );
+  await enter3D(page);
+  await setView(page, "tilt", [0, 1]);
+  await atRest(page);
+  // Up the middle of c6's stack, by half a flat
+  const stack = Array.from({ length: 19 }, (_, i) => [
+    -0.5,
+    ((i + 1) * 0.1875) / 2,
+    -2.5,
+  ]);
+  await expect
+    .poll(async () => (await over(stack)).some((p) => p.over), {
+      timeout: 30000,
+    })
+    .toBe(true);
+  await expect(page.locator(".board-scene-front")).toHaveCount(1, {
+    timeout: 30000,
+  });
+  await expect
+    .poll(
+      async () =>
+        (await over(stack)).filter((p) => p.over).every((p) => p.alpha === 255),
+      { timeout: 30000 }
+    )
+    .toBe(true);
+  // The reserve's piles at azimuth 180, tilted back
+  await loadPTN(page, '[Size "8"]');
+  await setView(page, "turntable", [180, 70]);
+  await atRest(page);
+  const piles = await page.evaluate(async () => {
+    const { dimensions } = await window.app.$scene3d();
+    return window.__vm.BoardScene.scene
+      .snapshot()
+      .pieces.filter((p) => !p.square)
+      .map((p) => [
+        p.x,
+        p.y + dimensions.PIECE_HEIGHT[p.kind] * (p.scale || 1) - 0.02,
+        p.z,
+      ]);
+  });
+  expect(piles.length).toBeGreaterThan(0);
+  expect((await over(piles)).filter((p) => p.over)).toEqual([]);
 });

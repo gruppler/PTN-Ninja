@@ -14,6 +14,8 @@ const {
   choose,
   find,
   showing,
+  channelMatches,
+  colorMatches,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -44,28 +46,6 @@ const FULL_QUALITY = [
   "from straight above, an opaque capstone's top is its colour",
   "from straight above, a see-through flat's centre is the 2D board's pixel",
 ];
-
-// Whether a channel the scene draws (0-255, sRGB) is the colour it should
-// be, seen from straight above: within 6 levels, or, both below 24, within
-// 0.003 in linear light. The board's sheen (SURFACE_SPECULAR, materials.js)
-// adds about 0.002 in linear light to every channel, which can't be seen,
-// but sRGB stretches it to several levels near black only: aqua's b2, red 0,
-// reads 7 (0.0021 linear) while its green and blue, 88 and 107, move by a
-// level at most.
-const SRGB_LEVELS = 6;
-const NEAR_BLACK = 24;
-const NEAR_BLACK_LINEAR = 0.003;
-const linear = (level) => {
-  const c = level / 255;
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-};
-const channelMatches = (shown, wanted) =>
-  Math.abs(shown - wanted) <= SRGB_LEVELS ||
-  (shown < NEAR_BLACK &&
-    wanted < NEAR_BLACK &&
-    Math.abs(linear(shown) - linear(wanted)) < NEAR_BLACK_LINEAR);
-const colorMatches = (shown, wanted) =>
-  [0, 1, 2].every((c) => channelMatches(shown[c], wanted[c]));
 
 test("a top view's colour match allows only the sheen near black", () => {
   // Near black, the sheen's few levels pass; more than that doesn't
