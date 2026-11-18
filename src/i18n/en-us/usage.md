@@ -36,7 +36,7 @@ You can save your settings to a file, and load them on another device or after c
 - Some settings depend on the device more than on you. If you've already changed these on the device you import to, your choices there are kept:
   - Scroll navigation, scroll sensitivity, and haptic navigation controls
   - The layout: which panels and controls are shown, and the vertical layout
-  - The board view, the settings under Board, 3D, and how the board is turned
+  - The board view, and the 3D view's zoom and how it is turned. The other settings under Board, 3D, such as Buried Pieces and Rotation, come with the file.
   - Each engine's settings, such as threads, memory, and search limits
 - A file saved by one version of PTN Ninja can be imported by later versions.
 
@@ -233,7 +233,7 @@ Clicking, tapping, hovering and hotkeys work the same in every view. In 3D, piec
 - **Right-click** in the space around the board to reset its rotation, and in 3D its zoom too.
 - In 3D, you can also:
   - **Drag** with the **middle mouse button** anywhere, on the board too, to rotate it.
-  - Hold <kbd>Ctrl</kbd> while scrolling, or pinch a trackpad, to zoom.
+  - Hold <kbd>Ctrl</kbd> (or <kbd>Cmd</kbd> on a Mac) while scrolling, or pinch a trackpad, to zoom.
   - On a touchscreen, put **two fingers** on the board. Pinch or spread them to zoom, and move them together to rotate.
   - **Double-click** in the space around the board to reset the zoom.
   - Or set the zoom with the **Zoom** slider.

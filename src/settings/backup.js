@@ -36,9 +36,9 @@ export const BACKUP_IDS = [
 
 /**
  * Settings that fit the device rather than the person: how it scrolls, the
- * layout its screen suits, whether it can draw the 3D board, and the threads
- * and memory its engines get. An import only fills these in where this
- * device hasn't set them.
+ * layout its screen suits, which board view it draws (it may not draw 3D)
+ * with the 3D view's zoom and angles, and the threads and memory its engines
+ * get. An import only fills these in where this device hasn't set them.
  */
 const DEVICE_GROUPS = ["input", "layout", "board3D"];
 const DEVICE_ALSO = ["analysis:botSettings"];

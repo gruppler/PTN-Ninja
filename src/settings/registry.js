@@ -282,7 +282,8 @@ export const SETTINGS = [
 
   // Board / 3D: every setting of the tilted views. Orthographic, Perspective
   // and Buried Pieces apply to 2.5D as well; the rest only to the 3D
-  // view.
+  // view. Which view a device draws, and the 3D view's zoom and angles, are
+  // the device's own (sync "board3D"); the rest are the person's ("always").
   ui("board3D", {
     label: "Board View",
     keywords: ["2D", "3D", "2.5D", "tilt", "perspective"],
@@ -310,7 +311,7 @@ export const SETTINGS = [
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
     disabledHint: "settings.requires3D",
-    sync: "board3D",
+    sync: "always",
   }),
   ui("board3DZoom", {
     label: "Zoom",
@@ -330,7 +331,7 @@ export const SETTINGS = [
     section: "scene3d",
     disabledWhen: (rootState) => !rootState.ui.board3D,
     disabledHint: "settings.requiresTiltedView",
-    sync: "board3D",
+    sync: "always",
   }),
   ui("perspective", {
     label: "Perspective",
@@ -346,7 +347,7 @@ export const SETTINGS = [
       rootState.ui.board3D
         ? "settings.lockedByOrthographic"
         : "settings.requiresTiltedView",
-    sync: "board3D",
+    sync: "always",
   }),
 
   ui("board3DPieceBorders", {
@@ -356,7 +357,7 @@ export const SETTINGS = [
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
     disabledHint: "settings.requires3D",
-    sync: "board3D",
+    sync: "always",
   }),
   ui("board3DBuried", {
     label: "Buried Pieces",
@@ -371,7 +372,7 @@ export const SETTINGS = [
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) === "2d",
     disabledHint: "settings.requiresTiltedView",
-    sync: "board3D",
+    sync: "always",
   }),
   ui("board3DFadeBuriedOpacity", {
     label: "Buried Piece Opacity",
@@ -391,7 +392,7 @@ export const SETTINGS = [
       getBoardView(rootState.ui) === "2d"
         ? "settings.requiresTiltedView"
         : null,
-    sync: "board3D",
+    sync: "always",
   }),
 
   // Board / Sound

@@ -176,6 +176,44 @@ test.describe("settings backup", () => {
     await target.context.close();
   });
 
+  // Buried Pieces and Rotation are the person's; Board View and Zoom are
+  // the device's, and a device that has set its own keeps them
+  test("a backup carries 3D preferences, not the device's view", async ({
+    browser,
+  }, testInfo) => {
+    const baseURL = testInfo.project.use.baseURL;
+    // Board View 2.5D, which needs no WebGL here
+    const source = await freshPage(browser, baseURL, {
+      board3D: true,
+      board25D: true,
+      board3DZoom: 2,
+      board3DBuried: "mini",
+      board3DRotation: "tilt",
+    });
+    const data = await exportFile(source.page);
+    await source.context.close();
+    expect(data.settings).toMatchObject({
+      "ui:board3D": true,
+      "ui:board25D": true,
+      "ui:board3DZoom": 2,
+      "ui:board3DBuried": "mini",
+      "ui:board3DRotation": "tilt",
+    });
+
+    const target = await freshPage(browser, baseURL, {
+      board3D: false,
+      board3DZoom: 1.5,
+      board3DBuried: "full",
+      board3DRotation: "turntable",
+    });
+    await importFile(target.page, data);
+    expect(await ui(target.page, "board3DBuried")).toBe("mini");
+    expect(await ui(target.page, "board3DRotation")).toBe("tilt");
+    expect(await ui(target.page, "board3D")).toBe(false);
+    expect(await ui(target.page, "board3DZoom")).toBe(1.5);
+    await target.context.close();
+  });
+
   test("a file that isn't settings changes nothing", async ({
     browser,
   }, testInfo) => {

@@ -36,6 +36,47 @@ test.describe("settings registry", () => {
     expect(result).toEqual({ missing: [], unknown: [], duplicates: [] });
   });
 
+  // A backup carries a person's preferences (sync "always") and leaves a
+  // device's own (the "board3D" group) where it has set them: which view it
+  // draws, and its zoom and view angles
+  test("which 3D settings a backup carries", async ({ page }) => {
+    const groups = await page.evaluate(() => {
+      const { SETTINGS, UNLISTED } = window.app.$settingsRegistry;
+      const syncOf = (id) => {
+        const entry = SETTINGS.find((entry) => entry.id === id);
+        return entry ? entry.sync : UNLISTED[id];
+      };
+      return Object.fromEntries(
+        [
+          "ui:board3D",
+          "ui:board25D",
+          "ui:board3DZoom",
+          "ui:boardRotation",
+          "ui:board3DTurntable",
+          "ui:board3DRotation",
+          "ui:orthographic",
+          "ui:perspective",
+          "ui:board3DPieceBorders",
+          "ui:board3DBuried",
+          "ui:board3DFadeBuriedOpacity",
+        ].map((id) => [id, syncOf(id)])
+      );
+    });
+    expect(groups).toEqual({
+      "ui:board3D": "board3D",
+      "ui:board25D": "board3D",
+      "ui:board3DZoom": "board3D",
+      "ui:boardRotation": "board3D",
+      "ui:board3DTurntable": "board3D",
+      "ui:board3DRotation": "always",
+      "ui:orthographic": "always",
+      "ui:perspective": "always",
+      "ui:board3DPieceBorders": "always",
+      "ui:board3DBuried": "always",
+      "ui:board3DFadeBuriedOpacity": "always",
+    });
+  });
+
   test("the 3D section holds the 3D settings", async ({ page }) => {
     const result = await page.evaluate(() => {
       const { SETTINGS, byId, disabledHintOf } = window.app.$settingsRegistry;
@@ -179,7 +220,7 @@ test.describe("settings registry", () => {
       in2D: true,
       in25D: false,
       in3D: false,
-      sync: "board3D",
+      sync: "always",
       hint: "settings.requiresTiltedView",
       stored: false,
     });
@@ -196,7 +237,7 @@ test.describe("settings registry", () => {
         [false, true, true],
       ],
       hints: ["settings.requiresTiltedView", null],
-      sync: "board3D",
+      sync: "always",
       hotkey: undefined,
     });
     // The pieces are always in front of the interface
