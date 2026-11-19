@@ -3411,6 +3411,79 @@ for (const [name, ptn, pieceOf, place, steps] of [
   });
 }
 
+// A capstone flattening a wall: the wall has no stack contact while it
+// stands or falls, only once it lies flat under the capstone (then whole);
+// and called back, none once it starts to stand up again, and none at rest
+test("a capstone crushing a wall darkens it only once it lies flat", async ({
+  page,
+}) => {
+  test.setTimeout(480000);
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. Cc3 Sd3');
+  await enter3D(page);
+  const [cap, wall] = await page.evaluate(() =>
+    ["c3", "d3"].map(
+      (square) =>
+        Object.values(window.app.$store.state.game.board.pieces).find(
+          (p) => p.square === square
+        ).id
+    )
+  );
+  const { SELECTED_LIFT } = await page.evaluate(
+    async () => (await window.app.$scene3d()).dimensions
+  );
+  const d3 = await squareOf(page, "d3");
+  const lying = (p) => p.kind === "flat" && p.stand === undefined;
+  const wrong = (frames) =>
+    frames.flatMap(({ p, contacts, others }, i) => {
+      const contact = contacts.find((c) => c.id === wall);
+      return contact && !lying(others[wall])
+        ? [
+            `frame ${i}: ${contact.opacity.toFixed(3)} on the wall, ${
+              others[wall].kind
+            } stand ${others[wall].stand}, cap y ${p.y.toFixed(3)}`,
+          ]
+        : [];
+    });
+  // Over the wall, on it or coming down to it, while it stands
+  const overWall = (frames) =>
+    frames.filter(
+      ({ p, others }) =>
+        Math.abs(p.x - d3.x) < 0.5 &&
+        Math.abs(p.z - d3.z) < 0.5 &&
+        !lying(others[wall])
+    ).length;
+  const crush = await playFrames(
+    page,
+    cap,
+    [["true", `"game/INSERT_PLY", "c3>"`]],
+    SELECTED_LIFT,
+    [wall]
+  );
+  expect(crush.done).toBe(1);
+  expect(overWall(crush.frames)).toBeGreaterThan(2);
+  expect(wrong(crush.frames)).toEqual([]);
+  const crushed = crush.frames[crush.frames.length - 1];
+  expect(lying(crushed.others[wall])).toBe(true);
+  expect(crushed.contacts).toContainEqual({
+    id: wall,
+    upper: cap,
+    opacity: 1,
+  });
+  await atRest(page);
+  const undone = await playFrames(
+    page,
+    cap,
+    [["true", `"game/PREV", { half: false, times: 1 }`]],
+    SELECTED_LIFT,
+    [wall]
+  );
+  expect(undone.done).toBe(1);
+  expect(wrong(undone.frames)).toEqual([]);
+  const stood = undone.frames[undone.frames.length - 1];
+  expect(stood.others[wall].kind).toBe("wall");
+  expect(stood.contacts.find((c) => c.id === wall)).toBe(undefined);
+});
+
 // A piece lifted, or chosen from the reserve, has no contact shade; put
 // back, its shade grows as it comes down, whole once it lies where it rests,
 // and is as wide as the piece stands: by every way it is put back

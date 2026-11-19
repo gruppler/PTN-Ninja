@@ -1394,6 +1394,14 @@ export function createScene(
   // Whether `a` and `b` (placements) are in the same place
   const samePlace = (a, b) =>
     Math.abs(a.x - b.x) < 1e-3 && Math.abs(a.z - b.z) < 1e-3;
+  // Whether `piece` (a placement as drawn) is drawn as `rest` lies: in its
+  // place, at its height, of its kind, size and stance
+  const drawnAs = (piece, rest) =>
+    piece.kind === rest.kind &&
+    piece.stand === rest.stand &&
+    (piece.scale || 1) === (rest.scale || 1) &&
+    Math.abs(piece.y - rest.y) < STACK_TOLERANCE &&
+    samePlace(piece, rest);
   // Whether `rest` (a placement) lies at `end`'s place with its top at
   // `floor`
   const restsUnder = (rest, end, floor) =>
@@ -1443,32 +1451,27 @@ export function createScene(
       if (floor <= STACK_TOLERANCE) {
         continue;
       }
-      // The piece it rests on there: at rest, where it is (or, moving,
-      // where it goes to or comes from, as `end` is either), its top at
-      // that height; drawn under it now
+      // The piece it rests on there: drawn under it now as that one rests
+      // (lies at rest there, or, moving, as where it goes to or one of its
+      // `rests`: its stance and height those), at that place, its top at
+      // that height. So a wall a capstone flattens is none while it stands
+      // or falls, only once it lies flat under the capstone.
       for (let j = 0; j < drawn.length; j++) {
         const lower = drawn[j];
         if (j === i || faded[j] || above.has(lower.id)) {
           continue;
         }
         const own = motions.get(lower.id);
-        const top = lower.y + PIECE_HEIGHT[lower.kind] * (lower.scale || 1);
-        let under = false;
-        if (lower === placed[j] || !own || end === motion.to) {
-          under = restsUnder(
-            lower === placed[j] || !own ? placed[j] : own.to,
-            end,
-            floor
-          );
-        } else {
-          for (let k = 0; k < own.rests.length && !under; k++) {
-            under = restsUnder(own.rests[k], end, floor);
-          }
+        let resting = lower === placed[j] || drawnAs(lower, placed[j]);
+        for (let k = 0; own && !resting && k < own.rests.length; k++) {
+          resting = drawnAs(lower, own.rests[k]);
         }
         if (
-          under &&
+          resting &&
+          restsUnder(lower, end, floor) &&
           overlaps(piece, lower) &&
-          top <= piece.y + STACK_TOLERANCE
+          lower.y + PIECE_HEIGHT[lower.kind] * (lower.scale || 1) <=
+            piece.y + STACK_TOLERANCE
         ) {
           const other = nearlyOn.get(lower.id);
           if (!other || nearness.get(other.id) < near) {
