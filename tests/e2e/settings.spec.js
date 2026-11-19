@@ -54,7 +54,6 @@ test.describe("settings registry", () => {
           "ui:boardRotation",
           "ui:board3DTurntable",
           "ui:board3DRotation",
-          "ui:orthographic",
           "ui:perspective",
           "ui:board3DPieceBorders",
           "ui:board3DBuried",
@@ -69,7 +68,6 @@ test.describe("settings registry", () => {
       "ui:boardRotation": "board3D",
       "ui:board3DTurntable": "board3D",
       "ui:board3DRotation": "always",
-      "ui:orthographic": "always",
       "ui:perspective": "always",
       "ui:board3DPieceBorders": "always",
       "ui:board3DBuried": "always",
@@ -150,22 +148,23 @@ test.describe("settings registry", () => {
         children: SETTINGS.filter(
           (e) => e.section === "scene3d" && e.dependsOn
         ).map(({ id }) => id),
-        camera: ["ui:orthographic", "ui:perspective"].map((id) =>
-          [view(false, false), view(true, true), view(true, false)].map(
-            (state) => byId(id).disabledWhen(state)
-          )
+        camera: [view(false, false), view(true, true), view(true, false)].map(
+          (state) => byId("ui:perspective").disabledWhen(state)
         ),
-        // Why each camera row is disabled: in 2D, and with Orthographic on
-        cameraHints: ["ui:orthographic", "ui:perspective"].map((id) =>
-          [
-            view(false, false),
-            { ui: { board3D: true, board25D: true, orthographic: true } },
-          ].map((state) =>
-            byId(id).disabledWhen(state)
-              ? disabledHintOf(state, byId(id))
-              : null
-          )
+        // Why Perspective is disabled: in 2D only, and never at 0 (it's
+        // orthographic then)
+        cameraHints: [
+          view(false, false),
+          { ui: { board3D: true, board25D: true, perspective: 0 } },
+        ].map((state) =>
+          byId("ui:perspective").disabledWhen(state)
+            ? disabledHintOf(state, byId("ui:perspective"))
+            : null
         ),
+        perspectiveRange: ["min", "max", "step"].map(
+          (key) => byId("ui:perspective")[key]
+        ),
+        orthographic: Boolean(byId("ui:orthographic")),
         interfaceOnTop: Boolean(byId("ui:board3DInterfaceOnTop")),
         stored: "board3DInterfaceOnTop" in window.app.$store.state.ui.defaults,
       };
@@ -174,7 +173,6 @@ test.describe("settings registry", () => {
       "ui:board3D",
       "ui:board3DRotation",
       "ui:board3DZoom",
-      "ui:orthographic",
       "ui:perspective",
       "ui:board3DPieceBorders",
       "ui:board3DBuried",
@@ -186,15 +184,12 @@ test.describe("settings registry", () => {
       "ui:verticalLayoutAuto",
     ]);
     expect(result.children).toEqual(["ui:board3DFadeBuriedOpacity"]);
-    // Orthographic and Perspective: disabled in 2D, enabled in 2.5D and 3D
-    expect(result.camera).toEqual([
-      [true, false, false],
-      [true, false, false],
-    ]);
-    expect(result.cameraHints).toEqual([
-      ["settings.requiresTiltedView", null],
-      ["settings.requiresTiltedView", "settings.lockedByOrthographic"],
-    ]);
+    // Perspective: disabled in 2D, enabled in 2.5D and 3D; 0 is
+    // orthographic, and there's no switch of its own
+    expect(result.camera).toEqual([true, false, false]);
+    expect(result.cameraHints).toEqual(["settings.requiresTiltedView", null]);
+    expect(result.perspectiveRange).toEqual([0, 10, 1]);
+    expect(result.orthographic).toBe(false);
     expect(result.in2D).toBe(true);
     expect(result.in25D).toBe(true);
     expect(result.in3D).toBe(false);
@@ -1122,7 +1117,7 @@ test.describe("board menu", () => {
     await setUI(page, {
       boardMenuSections: DEFAULT_SECTIONS,
       board3D: false,
-      orthographic: false,
+      perspective: 5,
     });
   });
 
@@ -1345,17 +1340,17 @@ test.describe("board menu", () => {
       boardMenuSections: { ...DEFAULT_SECTIONS, scene3d: true },
     });
     await openMenu(page);
-    const ortho = page.locator('.q-menu [data-setting="ui:orthographic"]');
+    const perspective = page.locator('.q-menu [data-setting="ui:perspective"]');
     await expect(
       page.locator('.q-menu [data-setting="ui:board3D"]')
     ).toBeVisible();
-    const orthoToggle = ortho.locator('[role="switch"]').first();
-    await expect(ortho).toBeVisible();
-    await expect(orthoToggle).toHaveAttribute("aria-disabled", "true");
+    const slider = perspective.locator('[role="slider"]').first();
+    await expect(perspective).toBeVisible();
+    await expect(slider).toHaveAttribute("aria-disabled", "true");
     await buttonsOf(page.locator('.q-menu [data-setting="ui:board3D"]'))
       .filter({ hasText: /^2\.5D$/ })
       .click();
-    await expect(orthoToggle).not.toHaveAttribute("aria-disabled", "true");
+    await expect(slider).not.toHaveAttribute("aria-disabled", "true");
     await setUI(page, { board3D: false, board25D: false });
   });
 
@@ -1488,7 +1483,7 @@ test.describe("board menu", () => {
     await header(frame, "3D").click();
     const row = (id) => frame.locator(`.q-menu [data-setting="${id}"]`);
     // The view itself is the URL's
-    await expect(row("ui:orthographic")).toBeVisible();
+    await expect(row("ui:perspective")).toBeVisible();
     await expect(row("ui:board3D")).toHaveCount(0);
     // Rotation and Zoom are the viewer's, level with the rows around them
     await expect(row("ui:board3DRotation")).toBeVisible();
@@ -1505,7 +1500,7 @@ test.describe("board menu", () => {
       row(id).evaluate((el) => getComputedStyle(el).paddingLeft);
     expect(await indent("ui:board3DZoom")).toBe(await indent("ui:perspective"));
     expect(await indent("ui:board3DRotation")).toBe(
-      await indent("ui:orthographic")
+      await indent("ui:board3DPieceBorders")
     );
     await host.close();
   });

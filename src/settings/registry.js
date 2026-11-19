@@ -273,10 +273,10 @@ export const SETTINGS = [
     sync: "layout",
   }),
 
-  // Board / 3D: every setting of the tilted views. Orthographic, Perspective
-  // and Buried Pieces apply to 2.5D as well; the rest only to the 3D
-  // view. Which view a device draws, and the 3D view's zoom and angles, are
-  // the device's own (sync "board3D"); the rest are the person's ("always").
+  // Board / 3D: every setting of the tilted views. Perspective and Buried
+  // Pieces apply to 2.5D as well; the rest only to the 3D view. Which view a
+  // device draws, and the 3D view's zoom and angles, are the device's own
+  // (sync "board3D"); the rest are the person's ("always").
   ui("board3D", {
     label: "Board View",
     keywords: ["2D", "3D", "2.5D", "tilt", "perspective"],
@@ -318,28 +318,17 @@ export const SETTINGS = [
     disabledHint: "settings.requires3D",
     sync: "board3D",
   }),
-  ui("orthographic", {
-    label: "Orthographic",
-    category: "board",
-    section: "scene3d",
-    disabledWhen: (rootState) => !rootState.ui.board3D,
-    disabledHint: "settings.requiresTiltedView",
-    sync: "always",
-  }),
   ui("perspective", {
     label: "Perspective",
+    keywords: ["orthographic", "flat", "depth"],
     control: "slider",
-    min: 1,
+    min: 0,
     max: 10,
     step: 1,
     category: "board",
     section: "scene3d",
-    disabledWhen: (rootState) =>
-      !rootState.ui.board3D || Boolean(rootState.ui.orthographic),
-    disabledHint: (rootState) =>
-      rootState.ui.board3D
-        ? "settings.lockedByOrthographic"
-        : "settings.requiresTiltedView",
+    disabledWhen: (rootState) => !rootState.ui.board3D,
+    disabledHint: "settings.requiresTiltedView",
     sync: "always",
   }),
 

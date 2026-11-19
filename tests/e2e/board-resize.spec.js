@@ -171,7 +171,7 @@ const resetUI = async (page) => {
   await choose(page, "2d");
   await setUI(page, "board3D", false);
   await setUI(page, "board25D", false);
-  await setUI(page, "orthographic", false);
+  await setUI(page, "perspective", 5);
   await setUI(page, "boardRotation", [0, 0.65]);
   await setUI(page, "unplayedPieces", true);
   await setUI(page, "axisLabels", true);
@@ -219,7 +219,7 @@ test("the board rests where it did after a resize", async ({ page }) => {
             v.rotation
           );
           await setUI(page, "boardRotation", v.rotation);
-          await setUI(page, "orthographic", v.orthographic);
+          await setUI(page, "perspective", v.orthographic ? 0 : 5);
         }
         await choose(page, v.view);
         if (v.view === "3d") {
@@ -352,7 +352,7 @@ for (const v of [VIEWS[0], VIEWS[1], VIEWS[3]]) {
     await findBoard(page);
     if (v.rotation) {
       await setUI(page, "boardRotation", v.rotation);
-      await setUI(page, "orthographic", v.orthographic);
+      await setUI(page, "perspective", v.orthographic ? 0 : 5);
     }
     await choose(page, v.view);
     if (v.view === "3d") {
@@ -390,7 +390,7 @@ for (const v of [VIEWS[0], VIEWS[1], VIEWS[3]]) {
     await findBoard(page);
     if (v.rotation) {
       await setUI(page, "boardRotation", v.rotation);
-      await setUI(page, "orthographic", v.orthographic);
+      await setUI(page, "perspective", v.orthographic ? 0 : 5);
     }
     await choose(page, v.view);
     if (v.view === "3d") {
