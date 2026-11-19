@@ -9210,11 +9210,14 @@ test.describe("the last move's outline", () => {
     // the clock slowed as it nears it
     expect(
       await holdWhen(page, id, "p.air && p.y > 0.0005 && p.y < 0.006", [
-        // (it comes down at up to 16 squares a second: a step of 0.0001
-        // s is 0.0016 of the 0.0055 caught, three times over if a frame
-        // takes three times the one before)
-        ["p.air && p.y < 0.5", 0.002],
-        ["p.air && p.y < 0.1", 0.0001],
+        // (it comes down at up to 7 squares a second, 3.6 by 0.1 over the
+        // board and 1.8 by 0.03, coming to rest: a step of 0.001 s is
+        // 0.0018 of the 0.0055 caught, three times over if a frame takes
+        // three times the one before; few frames all told, as a frame under
+        // software rendering can take a second)
+        ["p.air && p.y < 0.5", 0.01],
+        ["p.air && p.y < 0.1", 0.003],
+        ["p.air && p.y < 0.03", 0.001],
       ]),
       "caught just over the board"
     ).toBe(true);

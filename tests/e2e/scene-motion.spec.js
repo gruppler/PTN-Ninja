@@ -1384,10 +1384,27 @@ const collisions = (page, stages, times = []) =>
             keep.set(id, { ...run.m, elapsed: start - run.start });
           }
         });
+        // A piece whose motion this one takes over from goes on at the
+        // speed it had, as the scene gives it (scene.js's velocityOf)
+        const withSpeed = (id) => {
+          const p = drawn.get(id);
+          const run = running.get(id);
+          if (!run || keep.has(id)) return p;
+          const elapsed = start - run.start;
+          if (elapsed - 1e-3 <= (run.m.delay || 0)) return p;
+          if (elapsed >= endOf(run.m)) return p;
+          const a = placementAt(run.m, elapsed - 1e-3);
+          return {
+            ...p,
+            velocity: [
+              (p.x - a.x) / 1e-3,
+              (p.y - a.y) / 1e-3,
+              (p.z - a.z) / 1e-3,
+            ],
+          };
+        };
         const fresh = motion.motionsFor(
-          [...next.keys()]
-            .filter((id) => drawn.has(id))
-            .map((id) => drawn.get(id)),
+          [...next.keys()].filter((id) => drawn.has(id)).map(withSpeed),
           stages[s].pieces,
           {
             animate: true,
@@ -1976,65 +1993,69 @@ test("a turning board's tall stack stays under the key lamp's raised ceiling", a
   });
 });
 
-// Flights motionsFor plans (a square, four squares, onto a stack, off a
-// stack over a taller one, a capstone), slides and a lift, each { label, h,
-// duration, speeds, launch, landing, moved, landed }: its speeds in squares a
-// second, sampled 1 ms apart from rest before it to rest after, the first
-// and last of them, how far it has moved 2 frames (33 ms) in, and whether it
-// ends exactly where it goes. Under Old motion if `old`.
+// Flights motionsFor plans (one to five squares, a capstone, onto a stack,
+// off a stack and over a taller one, over a tall stack, the top of a
+// spread), slides, a lift and a tuck into a mini pile, each { label, h,
+// duration, speeds, launch, landing, moved, landed, peak, dip }: its speeds
+// in squares a second, sampled 1 ms apart from rest before it to rest
+// after, the first and last of them, how far it has moved 2 frames (33 ms)
+// in, whether it ends exactly where it goes, its fastest, and how far
+// (as a share) its speed falls between its first peak and the faster
+// after it, if it does. Under Old motion if `old`.
 const motionSpeeds = (page, old = false) =>
   page.evaluate(async (old) => {
     const { motion, dimensions } = await window.app.$scene3d();
     const FT = dimensions.FLAT_THICKNESS;
-    const piece = (id, square, x, z, y, kind = "flat") => ({
+    // x = file - 2.5, z = 3.5 - rank
+    const piece = (id, square, y = 0, kind = "flat") => ({
       id,
       color: 1,
       kind,
       square,
-      x,
+      x: square.charCodeAt(0) - 97 - 2.5,
       y,
-      z,
+      z: 3.5 - Number(square.slice(1)),
       yaw: 0,
     });
-    // x = file - 2.5, z = 3.5 - rank
-    const stack = (square, x, z, n, from = 0) =>
-      [...Array(n).keys()].map((i) =>
-        piece(`${square}${i}`, square, x, z, (from + i) * FT)
+    const stack = (square, n) =>
+      [...Array(n).keys()].map((i) => piece(`${square}${i}`, square, i * FT));
+    // The top piece of a stack of n + 1 on c1 spread one to a square up
+    // the c file, the bottom one staying
+    const spread = (n) => {
+      const shown = [...Array(n + 1).keys()].map((i) =>
+        piece(i === n ? "m" : `p${i}`, "c1", i * FT)
       );
+      const targets = shown.map((p, i) =>
+        i ? { ...piece(p.id, `c${1 + i}`) } : p
+      );
+      return [shown, targets];
+    };
     const flights = [
+      ["a square", [piece("m", "c3")], [piece("m", "c4")]],
+      ["three squares", [piece("m", "a1")], [piece("m", "d1")]],
+      ["four squares", [piece("m", "a1")], [piece("m", "e1")]],
+      ["five squares", [piece("m", "a1")], [piece("m", "f1")]],
       [
-        "a square",
-        [piece("m", "c3", -0.5, 0.5, 0)],
-        [piece("m", "c4", -0.5, -0.5, 0)],
-      ],
-      [
-        "four squares",
-        [piece("m", "a1", -2.5, 2.5, 0)],
-        [piece("m", "e1", 1.5, 2.5, 0)],
+        "a capstone",
+        [piece("m", "b2", 0, "cap")],
+        [piece("m", "d4", 0, "cap")],
       ],
       [
         "onto five",
-        [...stack("c3", -0.5, 0.5, 5), piece("m", "d3", 0.5, 0.5, 0)],
-        [...stack("c3", -0.5, 0.5, 5), piece("m", "c3", -0.5, 0.5, 5 * FT)],
+        [...stack("c3", 5), piece("m", "d3")],
+        [...stack("c3", 5), piece("m", "c3", 5 * FT)],
       ],
       [
         "off four, over eight",
-        [
-          ...stack("c2", -0.5, 1.5, 8),
-          ...stack("c1", -0.5, 2.5, 3),
-          piece("m", "c1", -0.5, 2.5, 3 * FT),
-        ],
-        [
-          ...stack("c2", -0.5, 1.5, 8),
-          ...stack("c1", -0.5, 2.5, 3),
-          piece("m", "c3", -0.5, 0.5, 0),
-        ],
+        [...stack("c2", 8), ...stack("c1", 3), piece("m", "c1", 3 * FT)],
+        [...stack("c2", 8), ...stack("c1", 3), piece("m", "c3")],
       ],
       [
-        "a capstone",
-        [piece("m", "b2", -1.5, 1.5, 0, "cap")],
-        [piece("m", "d4", 0.5, -0.5, 0, "cap")],
+        "over an 8-stack",
+        [...stack("c2", 8), piece("m", "c1")],
+        [...stack("c2", 8), piece("m", "c3")],
       ],
+      ["the top of a spread of 5", ...spread(5)],
     ];
     const cases = [];
     motion.setOldMotion(old);
@@ -2052,13 +2073,22 @@ const motionSpeeds = (page, old = false) =>
           },
         });
       });
-      const held = piece("h", "c3", -0.5, 0.5, 0.3);
+      const held = piece("h", "c3", 0.3);
       cases.push({
         label: "a slide",
         motion: {
           kind: "slide",
           from: held,
           to: { ...held, square: "d3", x: 0.5, y: 0.5 },
+          duration: 0.3,
+        },
+      });
+      cases.push({
+        label: "a slide on the level",
+        motion: {
+          kind: "slide",
+          from: held,
+          to: { ...held, square: "d3", x: 0.5 },
           duration: 0.3,
         },
       });
@@ -2086,9 +2116,29 @@ const motionSpeeds = (page, old = false) =>
         label: "a lift",
         motion: {
           kind: "lift",
-          from: piece("l", "c3", -0.5, 0.5, 0),
-          to: piece("l", "c3", -0.5, 0.5, dimensions.SELECTED_LIFT),
+          from: piece("l", "c3"),
+          to: piece("l", "c3", dimensions.SELECTED_LIFT),
           duration: 0.3,
+        },
+      });
+      // Buried into its square's mini pile, beside the stack (layout.js's
+      // mini), in half a move's time
+      const low = piece("t", "c3");
+      cases.push({
+        label: "a tuck",
+        motion: {
+          kind: "lift",
+          tuck: true,
+          from: low,
+          to: {
+            ...low,
+            x: low.x + 0.3,
+            z: low.z + 0.3,
+            y: 0.1,
+            scale: 0.4,
+            mini: true,
+          },
+          duration: 0.15,
         },
       });
       return cases.map(({ label, motion: m }) => {
@@ -2104,6 +2154,21 @@ const motionSpeeds = (page, old = false) =>
           const b = places[i];
           speeds.push(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) * 1000);
         }
+        // Its first peak, the lowest after it, and the fastest after that
+        let i = 3;
+        while (
+          i < speeds.length - 1 &&
+          !(speeds[i] >= speeds[i - 1] && speeds[i] > speeds[i + 1])
+        ) {
+          i++;
+        }
+        let j = i;
+        while (j < speeds.length - 1 && speeds[j + 1] <= speeds[j]) j++;
+        const after = Math.max(...speeds.slice(j));
+        const dip =
+          after > speeds[j] + 1e-6
+            ? 1 - speeds[j] / Math.min(speeds[i], after)
+            : 0;
         const two = at(1000 / 30);
         return {
           label,
@@ -2119,6 +2184,8 @@ const motionSpeeds = (page, old = false) =>
             two.z - m.from.z
           ),
           landed: at(end * 1000) === m.to,
+          peak: Math.max(...speeds),
+          dip,
         };
       });
     } finally {
@@ -2126,9 +2193,21 @@ const motionSpeeds = (page, old = false) =>
     }
   }, old);
 
-// A flight, a slide and a lift move on the 2D board's curve: no jump in
-// speed anywhere, from rest to rest, leaving gently and landing at rest,
-// yet moving clearly by the second frame
+// The flights over a single square to five, as the 2D board's pieces would
+// go: not stopping to rise and then go across
+const ORDINARY = [
+  "a square",
+  "three squares",
+  "four squares",
+  "five squares",
+  "a capstone",
+];
+
+// A flight, a slide, a lift and a tuck move on the 2D board's curve: from
+// rest to rest, leaving gently and landing at rest, yet moving clearly by
+// the second frame; an ordinary flight with no lull between rising and
+// going across, and no faster across than it must. The old curves fail the
+// launch, landing, lull, slide and peak bounds (checked at the end).
 test("pieces move smoothly on the 2D board's curve", async ({ page }) => {
   const progress = await page.evaluate(async () => {
     const { motion } = await window.app.$scene3d();
@@ -2152,52 +2231,66 @@ test("pieces move smoothly on the 2D board's curve", async ({ page }) => {
     });
   });
   progress.forEach((error) => expect(error).toBeLessThan(1e-3));
-  const results = await motionSpeeds(page);
+  const problems = (results) => {
+    const found = [];
+    const check = (ok, what) => ok || found.push(what);
+    results.forEach((result) => {
+      const { label, speeds, launch, landing, moved, landed, peak, dip } =
+        result;
+      const straight = /slide|drop|lift|tuck/.test(label);
+      // From rest: a flight rises at motion.js's LAUNCH (2.5 squares a
+      // second) whatever its height (the old arcs left at 8 times their
+      // height a flight's time: 13 squares a second over a square, 35 over
+      // an 8-stack); a slide, lift or tuck only speeds up from rest over
+      // its first ms
+      check(launch < (straight ? 0.5 : 3.5), `${label} sets off at ${launch}`);
+      // Coming to rest at the end
+      check(landing < 0.1, `${label} lands at ${landing}`);
+      // No step in speed between: from one ms to the next, its speed
+      // changes by no more than 0.3 square a second beyond what its
+      // changes on either side of it would make it (a fast rise changes it
+      // by up to 0.8 a ms, smoothly). A guard against a corner or a step in
+      // a path, which the old curves passed too inside a flight: the
+      // bounds that tell the new from the old are the others here
+      for (let i = 4; i < speeds.length - 3; i++) {
+        const change = (k) => speeds[k] - speeds[k - 1];
+        const step = Math.abs(change(i) - (change(i - 1) + change(i + 1)) / 2);
+        check(step < 0.3, `${label} steps ${step} at ${i - 2} ms`);
+      }
+      // On its way by the second frame: a flight a twentieth of a square at
+      // least; a slide (the hand) on the level, or a tuck, three
+      // hundredths, a few pixels; a slide that rises first a hundredth (it
+      // goes up 0.2 only, before it goes across); a lift (a tap's answer)
+      // as far as the 2D board's piece then (0.075 square for
+      // SELECTED_LIFT)
+      const by2 = /lift/.test(label)
+        ? 0.074
+        : label === "a slide"
+        ? 0.01
+        : straight
+        ? 0.03
+        : 0.05;
+      check(moved > by2, `${label} has moved ${moved} by 33 ms`);
+      check(landed, `${label} does not end where it goes`);
+      if (ORDINARY.includes(label)) {
+        // No lull of more than a tenth between rising and going across
+        check(dip <= 0.1, `${label} slows by ${dip} on its way`);
+        // and across no faster than 17 squares a second (the old curves'
+        // fastest, 13; the first round's, 22 over five squares)
+        check(peak < 17, `${label} peaks at ${peak}`);
+      }
+    });
+    return found;
+  };
+  expect(problems(await motionSpeeds(page))).toEqual([]);
+  // The old curves fail them: a flight leaves and lands at full speed, a
+  // slide and drop waits 89 ms, ordinary flights slow between rising and
+  // going across
   const old = await motionSpeeds(page, true);
-  results.forEach((result, i) => {
-    const { label, speeds, launch, landing, moved, landed } = result;
-    // From rest, a jump in speed of 3.2 times the arch's height a flight's
-    // time at most, where the old arcs left at 8 times (13 squares a
-    // second over a square): the arch's little speed upward (motion.js's
-    // FLIGHT_LAUNCH), under 5 squares a second over a square; none in a
-    // slide or a lift (which only speeds up from rest over its first ms)
-    if (/slide|drop|lift/.test(label)) {
-      expect(launch, `${label} sets off`).toBeLessThan(0.5);
-    } else {
-      expect(
-        (launch * result.duration) / result.h,
-        `${label} sets off`
-      ).toBeLessThan(3.2);
-    }
-    if (label === "a square") {
-      expect(launch).toBeLessThan(5);
-    }
-    // Coming to rest at the end
-    expect(landing, `${label} lands`).toBeLessThan(0.1);
-    // And between, no jump in speed over 0.6 squares a second from one ms
-    // to the next
-    for (let i = 3; i < speeds.length - 2; i++) {
-      expect(
-        Math.abs(speeds[i] - speeds[i - 1]),
-        `${label} at ${i - 2} ms`
-      ).toBeLessThan(0.6);
-    }
-    // On its way by the second frame: a flight a twentieth of a square at
-    // least; a lift a fiftieth (a pixel or more at any size the board is
-    // drawn at; the old lift, on the 2D curve from full speed, 0.074); a
-    // slide three quarters as far as the old one (which waits, by the
-    // same phases, where it only goes across or rises a little first)
-    if (/slide|drop/.test(label)) {
-      expect(moved, `${label} by 33 ms`).toBeGreaterThanOrEqual(
-        0.75 * old[i].moved
-      );
-    } else {
-      expect(moved, `${label} by 33 ms`).toBeGreaterThan(
-        /lift/.test(label) ? 0.02 : 0.05
-      );
-    }
-    expect(landed, `${label} lands where it goes`).toBe(true);
-  });
+  const failed = problems(old).join("\n");
+  ["sets off", "lands at", "slows by", "has moved"].forEach((what) =>
+    expect(failed, what).toContain(what)
+  );
 });
 
 // The tuning panel's Old motion: the curves as they were, which leave and
@@ -2215,90 +2308,208 @@ test("Old motion has the old curves back", async ({ page }) => {
 });
 
 // A motion taking over from one under way (a second step before the first
-// has landed) goes on at the speed the piece had, and turns onto its new
-// way: no stop and go. Without the speed given, it would set off from rest.
-test("a motion taking over mid-flight goes on at the speed the piece had", async ({
+// has landed) leaves at exactly the velocity the piece had, and turns onto
+// its new way: no stop and go, no kick. Where carrying it on would take it
+// higher (a stack beside its new way), it turns onto it within a few
+// frames, still leaving at the velocity it had. Without the velocity given,
+// it would lose it at once.
+test("a motion taking over mid-flight goes on at the velocity the piece had", async ({
   page,
 }) => {
   const result = await page.evaluate(async () => {
-    const { motion } = await window.app.$scene3d();
-    const piece = (square, x, z) => ({
-      id: "m",
+    const { motion, dimensions } = await window.app.$scene3d();
+    const FT = dimensions.FLAT_THICKNESS;
+    const piece = (square, y = 0, id = "m") => ({
+      id,
       color: 1,
       kind: "flat",
       square,
-      x,
-      y: 0,
-      z,
+      x: square.charCodeAt(0) - 97 - 2.5,
+      y,
+      z: 3.5 - Number(square.slice(1)),
       yaw: 0,
     });
-    const from = piece("c3", -0.5, 0.5);
-    const first = {
-      ...motion.motionsFor([from], [piece("e3", 1.5, 0.5)], {
-        animate: true,
-      })[0],
-      from,
-      to: piece("e3", 1.5, 0.5),
-    };
-    const at = 0.12;
-    const step = 1e-3;
-    const a = motion.placementAt(first, at - step);
-    const b = motion.placementAt(first, at);
-    const velocity = [
-      (b.x - a.x) / step,
-      (b.y - a.y) / step,
-      (b.z - a.z) / step,
-    ];
-    const next = piece("c5", -0.5, -1.5);
-    const plan = (drawn) => {
-      const [m] = motion.motionsFor([drawn], [next], { animate: true });
-      const full = { ...m, from: drawn, to: next };
-      const p = (ms) => motion.placementAt(full, ms / 1000);
-      const speeds = [];
-      for (let ms = 1; ms <= Math.round(m.duration * 1000); ms++) {
-        const q = p(ms - 1);
-        const r = p(ms);
-        speeds.push([
-          (r.x - q.x) * 1000,
-          (r.y - q.y) * 1000,
-          (r.z - q.z) * 1000,
-        ]);
-      }
+    // `others` stand still; the piece flies from `a` to `b`, and at `share`
+    // of its way is sent on to `c`
+    const handOff = (others, a, b, c, share) => {
+      const first = {
+        ...motion
+          .motionsFor([...others, a], [...others, b], { animate: true })
+          .find((m) => m.id === "m"),
+        from: a,
+        to: b,
+      };
+      const at = share * first.duration;
+      const step = 1e-3;
+      const p = motion.placementAt(first, at - step);
+      const q = motion.placementAt(first, at);
+      const velocity = [
+        (q.x - p.x) / step,
+        (q.y - p.y) / step,
+        (q.z - p.z) / step,
+      ];
+      const plan = (drawn) => {
+        const m = motion
+          .motionsFor([...others, drawn], [...others, c], { animate: true })
+          .find((m) => m.id === "m");
+        const full = { ...m, from: drawn, to: c };
+        const place = (ms) => motion.placementAt(full, ms / 1000);
+        const speeds = [];
+        for (let ms = 1; ms <= Math.round(m.duration * 1000); ms++) {
+          const r = place(ms - 1);
+          const s = place(ms);
+          speeds.push([
+            (s.x - r.x) * 1000,
+            (s.y - r.y) * 1000,
+            (s.z - r.z) * 1000,
+          ]);
+        }
+        return {
+          span: m.carry ? m.carry.span : null,
+          speeds,
+          end: place(m.duration * 1000) === c,
+        };
+      };
       return {
-        carry: m.carry || null,
-        speeds,
-        end: p(m.duration * 1000) === next,
+        velocity,
+        carried: plan({ ...q, velocity }),
+        still: plan(q),
       };
     };
-    return {
-      velocity,
-      carried: plan({ ...b, velocity }),
-      still: plan(b),
-    };
+    const stack = [...Array(5).keys()].map((i) => piece("c2", i * FT, `s${i}`));
+    return [
+      handOff([], piece("c3"), piece("e3"), piece("c5"), 0.4),
+      handOff(stack, piece("c3"), piece("c1"), piece("c4"), 0.7),
+    ];
   });
   const speed = (v) => Math.hypot(...v);
-  const { velocity, carried, still } = result;
-  expect(speed(velocity)).toBeGreaterThan(3);
-  expect(carried.carry).not.toBe(null);
-  // Its first ms as fast as it was going, the same way, give or take the
-  // new way's own pull
-  const start = carried.speeds[0];
-  expect(Math.abs(speed(start) - speed(velocity))).toBeLessThan(
-    0.1 * speed(velocity)
+  const apart = (a, b) => speed([a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
+  result.forEach(({ velocity, carried, still }, n) => {
+    expect(speed(velocity), `${n}`).toBeGreaterThan(3);
+    expect(carried.span, `${n}`).not.toBe(null);
+    // Its first ms at the velocity it had: within 0.75 square a second
+    // (what its own path's pull adds in a ms), where adding the carry to
+    // its new path's own launch (2.5 upward) missed by about 2.5 and more
+    expect(apart(carried.speeds[0], velocity), `${n}`).toBeLessThan(0.75);
+    // No step in its velocity after it either: from one ms to the next,
+    // no change more than 0.3 square a second beyond what its changes on
+    // either side of it would make it (turning onto its way within three
+    // frames changes it by up to 1 a ms, smoothly)
+    const { speeds } = carried;
+    for (let i = 2; i < speeds.length - 1; i++) {
+      const change = (k) => speeds[k].map((c, j) => c - speeds[k - 1][j]);
+      const [a, b, c] = [change(i - 1), change(i), change(i + 1)];
+      expect(
+        speed(b.map((v, j) => v - (a[j] + c[j]) / 2)),
+        `${n} at ${i} ms`
+      ).toBeLessThan(0.3);
+    }
+    expect(carried.end, `${n}`).toBe(true);
+    // Without it, it would leave at its new path's launch instead
+    expect(apart(still.speeds[0], velocity), `${n}`).toBeGreaterThan(2);
+  });
+  // The first carried over half its time, the second (beside the stack)
+  // turned onto its new way within three frames
+  expect(result[0].carried.span).toBe(0.5);
+  expect(result[1].carried.span).toBeLessThan(0.5);
+});
+
+// Held under the ceiling, a flight takes a flat arch (motion.js's
+// ARCH_FLAT), so that it clears what it passes as the old arcs did: on
+// 3x3 and 4x4, from a1 over a stack on b1 to c1, from 4 flats to taller
+// than the ceiling lets any arc clear, sampled every ms: clear wherever the
+// old arc was, and no deeper than it where neither can be
+test("a flight held under the ceiling clears what it passes as the old one did", async ({
+  page,
+}) => {
+  const rows = await page.evaluate(
+    async (metrics) => {
+      const { motion, dimensions, layout, lights } =
+        await window.app.$scene3d();
+      const { FLAT_SIZE, FLAT_THICKNESS: FT } = dimensions;
+      const boxOf = (p) => {
+        const h = FLAT_SIZE / 2;
+        return [p.x - h, p.x + h, p.y, p.y + FT, p.z - h, p.z + h];
+      };
+      const depthOf = (a, b) =>
+        Math.min(
+          Math.min(a[1], b[1]) - Math.max(a[0], b[0]),
+          Math.min(a[3], b[3]) - Math.max(a[2], b[2]),
+          Math.min(a[5], b[5]) - Math.max(a[4], b[4])
+        );
+      const out = [];
+      for (const size of [3, 4]) {
+        const ceiling =
+          lights.shadowCeilings(layout.boardLayout(metrics[size], { size }))
+            .key - 0.05;
+        const off = (size - 1) / 2;
+        const piece = (id, square, y = 0) => ({
+          id,
+          color: 1,
+          kind: "flat",
+          square,
+          x: square.charCodeAt(0) - 97 - off,
+          y,
+          z: off - (Number(square.slice(1)) - 1),
+          yaw: 0,
+        });
+        for (const n of [4, 6, 8, 10, 12, 15]) {
+          const tall = [...Array(n).keys()].map((i) =>
+            piece(`s${i}`, "b1", i * FT)
+          );
+          const from = piece("m", "a1");
+          const to = piece("m", "c1");
+          const into = (old) => {
+            motion.setOldMotion(old);
+            try {
+              const m = {
+                ...motion
+                  .motionsFor([...tall, from], [...tall, to], {
+                    animate: true,
+                    ceiling,
+                  })
+                  .find((m) => m.id === "m"),
+                from,
+                to,
+              };
+              let deepest = 0;
+              for (let ms = 0; ms <= m.duration * 1000; ms++) {
+                const box = boxOf(motion.placementAt(m, ms / 1000));
+                tall.forEach((p) => {
+                  deepest = Math.max(deepest, depthOf(box, boxOf(p)));
+                });
+              }
+              return deepest;
+            } finally {
+              motion.setOldMotion(false);
+            }
+          };
+          out.push({ size, n, ceiling, now: into(false), old: into(true) });
+        }
+      }
+      return out;
+    },
+    { 3: motionMetrics(3, false), 4: motionMetrics(4, false) }
   );
-  const cos =
-    (start[0] * velocity[0] + start[1] * velocity[1] + start[2] * velocity[2]) /
-    (speed(start) * speed(velocity));
-  expect(cos).toBeGreaterThan(0.9);
-  // No jump in speed after it either
-  for (let i = 1; i < carried.speeds.length; i++) {
-    expect(
-      Math.abs(speed(carried.speeds[i]) - speed(carried.speeds[i - 1])),
-      `at ${i} ms`
-    ).toBeLessThan(0.6);
-  }
-  expect(carried.end).toBe(true);
-  // Without it, it would lose most of its speed at once (it sets off at
-  // only its arch's launch upward)
-  expect(speed(still.speeds[0])).toBeLessThan(0.4 * speed(velocity));
+  test.info().annotations.push({
+    type: "depths",
+    description: rows
+      .map(
+        ({ size, n, now, old }) =>
+          `${size}x${size} ${n}: ${now.toFixed(3)} (old ${old.toFixed(3)})`
+      )
+      .join("; "),
+  });
+  rows.forEach(({ size, n, now, old }) => {
+    const label = `${size}x${size}, ${n} flats`;
+    if (old <= 0.005) {
+      // Clear where the old arc cleared
+      expect(now, label).toBeLessThanOrEqual(0.005);
+    } else {
+      // Over a stack too tall for any arc under the ceiling, no deeper
+      // than the old (held a little lower, by its launch: 0.172 against
+      // 0.152 for 15 flats on 4x4)
+      expect(now, label).toBeLessThanOrEqual(old + 0.03);
+    }
+  });
 });

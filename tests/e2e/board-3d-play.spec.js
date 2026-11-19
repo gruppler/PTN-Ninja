@@ -2406,9 +2406,10 @@ for (const [name, ptn, from] of [
       expect([...new Set(given)], JSON.stringify(given)).toEqual([false]);
       // Run on, slowed, frame by frame: no two pieces overlap. Sampled
       // finer than the motions are planned (motion.js's ARC_STEP), two
-      // pieces in the air could graze between the instants planned, but an
-      // arc passes another moving piece PASSING_GAP above it there: as
-      // scene-motion's collisions, anything deeper than 0.005 overlaps
+      // pieces in the air could graze between the instants planned, but
+      // wherever an arc meets another at one it is kept over it at the
+      // instants either side too (motion.js's clearance): as scene-motion's
+      // collisions, anything deeper than 0.005 overlaps
       const overlaps = await page.evaluate(async () => {
         const GRAZE = 0.005;
         const { dimensions } = await window.app.$scene3d();
@@ -2473,6 +2474,138 @@ for (const [name, ptn, from] of [
     await expectAtPosition(page);
   });
 }
+
+// A step by the hotkey while a piece is in flight: the scene passes the
+// piece's velocity on (scene.js's velocityOf), and its new flight leaves at
+// exactly that velocity, measured on the scene's own clock as it draws
+test("a step by the hotkey mid-flight leaves at the velocity the piece had", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. e5-');
+  await enter3D(page);
+  await page.evaluate(async () => {
+    await window.app.$store.dispatch("game/FIRST");
+    await window.app.$store.dispatch("game/NEXT", { half: false, times: 1 });
+  });
+  await atRest(page);
+  // The piece's velocity on the scene's clock, from two frames drawn a
+  // quarter of a millisecond of its motion apart
+  const velocity = (id) =>
+    page.evaluate(async (id) => {
+      const scene = window.__vm.BoardScene.scene;
+      // (each drawn with the clock held still, so that the place drawn is
+      // the place at the time read, and the clock run between them in one
+      // go, with no frame drawn meanwhile, however long frames take)
+      const sample = () => {
+        scene.setTimeScale(0);
+        const now = scene.now();
+        scene.drawNow();
+        return [now, scene.snapshot().pieces.find((p) => p.id === id)];
+      };
+      const [t0, a] = sample();
+      scene.setTimeScale(0.1);
+      const begun = performance.now();
+      while (performance.now() - begun < 2.5) {
+        // (2.5 ms at a tenth of the pace)
+      }
+      const [t1, b] = sample();
+      const dt = t1 - t0;
+      return {
+        at: t1,
+        dt,
+        air: Boolean(b.air),
+        v: [(b.x - a.x) / dt, (b.y - a.y) / dt, (b.z - a.z) / dt],
+      };
+    }, id);
+  try {
+    await timeScale(page, 0);
+    await page.keyboard.press("ArrowRight");
+    const id = await page.evaluate(() => {
+      const { pieces } = window.app.$store.state.game.board;
+      return Object.keys(pieces).find((id) => pieces[id].square === "e5");
+    });
+    await expect
+      .poll(async () => (await sceneStats(page)).moving, { timeout: 30000 })
+      .toBeGreaterThan(0);
+    // On its way, 0.1 s of its 0.3 s flight in (the clock was held still
+    // as it started), going fast: run on, each frame moving it on by 5 ms
+    // of its motion however long the frames take (under software rendering
+    // they can take a second), watched in the page and held still there
+    expect(
+      await page.evaluate(
+        (id) =>
+          new Promise((resolve) => {
+            const scene = window.__vm.BoardScene.scene;
+            const start = scene.now();
+            let last = null;
+            const watch = (now) => {
+              const p = scene.snapshot().pieces.find((p) => p.id === id);
+              if (p.air && scene.now() - start > 0.1) {
+                scene.setTimeScale(0);
+                resolve(scene.now() - start < 0.11);
+              } else if (!scene.stats().moving) {
+                resolve(false);
+              } else {
+                scene.setTimeScale(
+                  last === null
+                    ? 0
+                    : 0.005 / Math.max((now - last) / 1000, 0.001)
+                );
+                last = now;
+                requestAnimationFrame(watch);
+              }
+            };
+            requestAnimationFrame(watch);
+          }),
+        id
+      ),
+      "caught in flight"
+    ).toBe(true);
+    const before = await velocity(id);
+    expect(before.air).toBe(true);
+    expect(Math.hypot(...before.v)).toBeGreaterThan(2);
+    // (once the scene has the new position: the wrapper is taken off at
+    // once, as the page is shared by the worker's tests)
+    await page.evaluate(() => {
+      const scene = window.__vm.BoardScene.scene;
+      const own = scene.setPieces;
+      window.__handed = null;
+      scene.setPieces = (...args) => {
+        scene.setPieces = own;
+        window.__handed = {
+          now: scene.now(),
+          finish: Boolean((args[2] || {}).finish),
+        };
+        return own(...args);
+      };
+    });
+    await page.keyboard.press("ArrowRight");
+    await expect
+      .poll(() => page.evaluate(() => window.__handed), { timeout: 30000 })
+      .not.toBe(null);
+    const handed = await page.evaluate(() => window.__handed);
+    const after = await velocity(id);
+    expect(after.dt).toBeGreaterThan(0);
+    // The same velocity, within a quarter of a square a second (each is
+    // taken over a quarter of a ms, the one before and the other after the
+    // step, as the piece speeds up or slows): without it the flight would
+    // leave at its launch (2.5 upward) instead
+    const off = Math.hypot(...after.v.map((c, i) => c - before.v[i]));
+    expect(handed.finish).toBe(false);
+    expect(handed.now - before.at, "the clock held still between").toBeLessThan(
+      1e-6
+    );
+    expect(
+      off,
+      `before ${before.v.map((c) => c.toFixed(2))}, after ${after.v.map((c) =>
+        c.toFixed(2)
+      )}`
+    ).toBeLessThan(0.25);
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+});
 
 test("a move made by taps goes on from where its hand is drawn, to its end", async ({
   page,
