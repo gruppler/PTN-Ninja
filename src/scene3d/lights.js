@@ -65,7 +65,7 @@ export const FILL_LAMPS = 1;
 // environment's light from above is added (see setLightLook)
 export const AMBIENT = 0.7;
 // How far the lamps' shadow maps are blurred (VSM), in texels of each map
-export const SHADOW_RADIUS = 6.5;
+export const SHADOW_RADIUS = 4;
 // The most it may be blurred: the tuning panel's limit
 export const SHADOW_RADIUS_MAX = 12;
 // How far a surface's depth is taken nearer the lamp before its shadow test.

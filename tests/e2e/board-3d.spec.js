@@ -1222,11 +1222,11 @@ test("pieces darken the board where they touch it", async ({ page }) => {
     scene.render();
   });
   const [nearWithout, farWithout] = (await read()).map(luminance);
-  // Tracks the tuned defaults (contact strength 0.5, softness 6.5): the
-  // lamps' shadow alone darkens it by about 8, and with the contact shade it
-  // reads 13.1 on the GPU and 11.07 under software rendering, so a bound of
-  // 10 still needs the contact shade
-  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(10);
+  // Tracks the tuned defaults (contact strength 0.5, softness 4): the
+  // lamps' shadow alone darkens it by 23.6 on the GPU and 20.6 under
+  // software rendering, and with the contact shade it reads 28.4 and 25.4,
+  // so a bound of 24 still needs the contact shade
+  expect(nearWithout - nearWith).toBeGreaterThanOrEqual(24);
   expect(Math.abs(farWithout - farWith)).toBeLessThanOrEqual(4);
   expect(given.bottom).toBeLessThan(given.given);
   expect(given.contacts).toBe(given.bottom);
