@@ -1236,9 +1236,10 @@ export function createScene(
   // brought up to what it rests on (outline.js): its own base at rest, or
   // on another piece in hand; the top of what is left under it as the
   // lowest in hand rises; where it will rest as it comes down to it in the
-  // air. Whether that is a piece's top or the board's surface is told from
-  // the stack, not from its height: while the board turns, it and the
-  // pieces on it are lifted together.
+  // air, or on the piece it is carried on, where both fly as one. Whether
+  // that is a piece's top or the board's surface is told from the stack (or
+  // the pieces drawn together), not from its height: while the board turns,
+  // it and the pieces on it are lifted together.
   const writeOutlines = (drawn, faded) => {
     const held = new Set();
     above.forEach((upper) => held.add(upper.id));
@@ -1254,6 +1255,14 @@ export function createScene(
         left.set(where(piece), Math.max(left.get(where(piece)) || 0, top));
       }
     });
+    // The tops of the pieces in the air, by place
+    const airTops = new Map();
+    drawn.forEach((piece) => {
+      if (flying.has(piece.id)) {
+        const top = piece.y + PIECE_HEIGHT[piece.kind] * (piece.scale || 1);
+        airTops.set(where(piece), [...(airTops.get(where(piece)) || []), top]);
+      }
+    });
     // The board's surface, lifted with the pieces on it while it turns
     const board = ride ? ride.lift : 0;
     outlines.write(
@@ -1261,7 +1270,16 @@ export function createScene(
       pieceMatrix,
       (piece) => {
         if (flying.has(piece.id)) {
-          // Where it will rest, so that its bottom line is there as it
+          // Carried on another piece in the air, as a stack's pieces landing
+          // on one square fly: on it, as on a piece at rest
+          if (
+            (airTops.get(where(piece)) || []).some(
+              (top) => Math.abs(top - piece.y) < STACK_TOLERANCE
+            )
+          ) {
+            return { y: piece.y, onPiece: true };
+          }
+          // Else where it will rest, so that its bottom line is there as it
           // lands; no higher than it is, on its way up from lower down
           const motion = motions.get(piece.id);
           if (!motion || !motion.to) {
