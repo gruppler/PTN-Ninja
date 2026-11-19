@@ -36,7 +36,7 @@ You can save your settings to a file, and load them on another device or after c
 - Some settings depend on the device more than on you. If you've already changed these on the device you import to, your choices there are kept:
   - Scroll navigation, scroll sensitivity, and haptic navigation controls
   - The layout: which panels and controls are shown, and the vertical layout
-  - Whether the board is shown in 3D. Its Perspective comes with the file, but how the board is tilted, turned and zoomed doesn't.
+  - Whether the board is shown in 3D. Its other 3D settings, such as Perspective and Buried Pieces, come with the file, but how the board is tilted, turned and zoomed doesn't.
 - A file saved by one version of PTN Ninja can be imported by later versions.
 
 ## Games
