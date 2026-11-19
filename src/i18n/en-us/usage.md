@@ -118,9 +118,9 @@ A followed game is an ordinary game in every other respect; you can annotate it,
 
 PTN Ninja's board offers a 2D representation of the 3D game, and it can also be shown tilted or in 3D (see Board Views). To accommodate large stacks, the 2D board displays any pieces beyond the carry limit in a small stack to the right of the movable stack. Only the top 10 of these pieces are displayed, should a stack grow into a tower. The 2.5D and 3D views draw them as the **Buried Pieces** setting says.
 
-## Place a Stone
+## Place a Piece
 
-PTN Ninja offers multiple modes of interaction for placing a stone. You may interact with the board directly, selecting an empty square multiple times to cycle the stone type, or you may select an un-played stone to determine its type before placing it.
+PTN Ninja offers multiple modes of interaction for placing a piece. You may interact with the board directly, selecting an empty square multiple times to cycle the piece type, or you may select an un-played piece to determine its type before placing it.
 
 ::: tip
 
@@ -130,19 +130,19 @@ To **right-click** on a touchscreen device, try **long-pressing**.
 
 :::
 
-- **Click** on a square to place a flat stone.
-  - **Click** the square again to cycle the stone type.
+- **Click** on a square to place a flat.
+  - **Click** the square again to cycle the piece type.
   - Or, **right-click** the square to cycle in the reverse order.
-- Alternatively, **click** an un-played stone to select it.
-  - **Click** the selected stone to make it standing or flat again.
-  - Or, **right-click** any un-played flat stone to select a standing stone or make it flat again.
-  - **Click** another un-played stone to drop the selected stone.
+- Alternatively, **click** an un-played piece to select it.
+  - **Click** the selected piece to make it a wall or a flat again.
+  - Or, **right-click** any un-played flat to select it as a wall or make it a flat again.
+  - **Click** another un-played piece to drop the selected piece.
 
 :::
 
-## Move Stones
+## Move Pieces
 
-Moving a stone or stack of stones is fairly straightforward:
+Moving a piece or stack of pieces is fairly straightforward:
 
 :::
 
@@ -158,11 +158,11 @@ If you're using a keyboard and mouse, you can move stacks more efficiently:
 
 :::
 
-- You can press <kbd>Enter</kbd> while hovering a square to pick up or drop as many stones as possible.
+- You can press <kbd>Enter</kbd> while hovering a square to pick up or drop as many pieces as possible.
 - You can also use <kbd>1-8</kbd> to pick up or drop specific numbers of pieces.
 - To dynamically select or drop pieces such that your piece remains on top, press <kbd>\`</kbd>.
 - Once a direction is defined by hovering over an adjacent square and dropping one or more pieces, further hotkeys will drop pieces in neighboring squares without regard to the mouse position.
-- If the next square holds a standing stone, pieces are dropped into the current square instead, until only the capstone remains to flatten it.
+- If the next square holds a wall, pieces are dropped into the current square instead, until only the capstone remains to flatten it.
 
 :::
 

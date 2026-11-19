@@ -100,7 +100,7 @@ export const EMBED_ENTRIES = [
   localEntry("export:state", { label: "Start from Current Position" }),
   localEntry("ui:disableBoard", { label: "Disable Board" }),
   localEntry("ui:disableStoneCycling", {
-    label: "Disable Stone Cycling",
+    label: "Disable Piece Cycling",
     ...lockedBy("disableBoard", "settings.lockedByDisableBoard"),
   }),
   localEntry("ui:disableNavigation", { label: "Disable Navigation" }),

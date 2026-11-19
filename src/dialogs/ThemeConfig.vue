@@ -86,7 +86,7 @@
 
           <q-item>
             <q-item-section>
-              {{ $t("Stone Border Width") }}
+              {{ $t("Piece Border Width") }}
               <q-slider
                 v-model="theme.vars['piece-border-width']"
                 @input="preview"
