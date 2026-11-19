@@ -4,10 +4,12 @@ import {
   forEach,
   isObject,
   isFunction,
+  isPlainObject,
   kebabCase,
   omit,
   pick,
 } from "lodash";
+import { normalizeMaterialSet } from "./utils/materials";
 
 export const PRIMARY_COLOR_IDS = [
   "primary",
@@ -227,6 +229,11 @@ export const parseImportedTheme = (json, existing = []) => {
     name = base.slice(0, MAX_THEME_NAME_LENGTH - suffix.length) + suffix;
   }
   delete theme.isBuiltIn;
+  if (isPlainObject(theme.materials)) {
+    theme.materials = normalizeMaterialSet(theme.materials);
+  } else {
+    delete theme.materials;
+  }
   theme.name = name;
   theme.id = kebabCase(name);
   return computeMissing(theme);

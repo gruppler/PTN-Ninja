@@ -715,6 +715,8 @@ export const SETTINGS = [
 export const UNLISTED = {
   "ui:analysisSections": "layout",
   "ui:board25D": "board3D",
+  "ui:board3DMaterials": "always",
+  "ui:board3DMaterialsOverTheme": "always",
   "ui:board3DTurntable": "board3D",
   "ui:boardMenuSections": "never",
   "ui:boardRotation": "board3D",

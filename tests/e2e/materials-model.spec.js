@@ -1,0 +1,368 @@
+// @ts-check
+// The 3D material model on its own: plain code, no page
+const { test, expect } = require("@playwright/test");
+const {
+  BOARD_SLOTS,
+  DEFAULTS,
+  PIECE_SLOTS,
+  copyPlayer,
+  effectiveMaterialSet,
+  emptyMaterialSet,
+  hasMaterials,
+  normalizeMaterial,
+  normalizeMaterialSet,
+  resolveMaterials,
+  setSlot,
+  setSync,
+  slotAlpha,
+  slotColorChanges,
+  slotColors,
+  slotLook,
+  slotSource,
+  soundMaterial,
+  withAlpha,
+} = require("../../src/utils/materials.js");
+const { parseImportedTheme } = require("../../src/themes.js");
+
+const PIECE = {
+  texture: "none",
+  pattern: 0.5,
+  uniqueness: 0.5,
+  roughness: 0.5,
+  metalness: 0,
+  sheen: 0,
+  clearcoat: 0,
+  bump: 0.5,
+  frost: 0,
+};
+const W = { ...PIECE, texture: "wood", roughness: 0.3 };
+const S = { ...PIECE, texture: "stone", roughness: 0.7 };
+const X = { ...PIECE, texture: "metal", metalness: 1 };
+const B = { ...PIECE, texture: "wood", roughness: 0.9 };
+const D = { ...PIECE, texture: "stone", roughness: 0.2 };
+const R = { ...PIECE, texture: "metal", roughness: 0.4 };
+
+const withSlots = (edits) => {
+  let set = emptyMaterialSet();
+  for (const [slot, player, material] of edits) {
+    set = setSlot(set, slot, player, material);
+  }
+  return set;
+};
+
+test("an empty set resolves to today's look", () => {
+  const r = resolveMaterials(emptyMaterialSet());
+  expect(r.pieces[1].flat).toEqual(PIECE);
+  for (const player of [1, 2]) {
+    for (const slot of PIECE_SLOTS) {
+      expect(r.pieces[player][slot]).toEqual(PIECE);
+    }
+  }
+  expect(r.board1.roughness).toBe(0.8);
+  expect(r.board2.roughness).toBe(0.8);
+  expect(r.panel.roughness).toBe(0.8);
+  expect(r.frame.roughness).toBe(0.6);
+  expect(r.board1).toEqual({ ...PIECE, roughness: 0.8 });
+  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6 });
+  expect(r.rings).toBeNull();
+  expect(r).not.toHaveProperty("table");
+  expect(DEFAULTS.piece).toEqual(PIECE);
+  expect(BOARD_SLOTS).toEqual([
+    "board",
+    "board1",
+    "board2",
+    "rings",
+    "panel",
+    "frame",
+  ]);
+});
+
+test("all reaches every slot without its own", () => {
+  const r = resolveMaterials(withSlots([["all", 1, W]]));
+  for (const player of [1, 2]) {
+    for (const slot of PIECE_SLOTS) {
+      expect(r.pieces[player][slot]).toEqual(W);
+    }
+  }
+  for (const key of ["board1", "board2", "panel", "frame"]) {
+    expect(r[key]).toEqual(W);
+  }
+  expect(r.rings).toBeNull();
+});
+
+test("a slot's own beats its parent", () => {
+  let set = emptyMaterialSet();
+  set.players.sync = false;
+  set = setSlot(set, "flat", 1, S);
+  let r = resolveMaterials(set);
+  expect(r.pieces[1].flat).toEqual(S);
+  expect(r.pieces[1].flatEdge).toEqual(S);
+  expect(r.pieces[1].flatBorder).toEqual(S);
+  expect(r.pieces[1].cap).toEqual(PIECE);
+  expect(r.pieces[2].flat).toEqual(PIECE);
+
+  set = setSlot(set, "board", 1, B);
+  r = resolveMaterials(set);
+  expect(r.board1).toEqual(B);
+  expect(r.board2).toEqual(B);
+  expect(r.panel).toEqual(B);
+  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6 });
+
+  set = setSlot(set, "board2", 1, D);
+  r = resolveMaterials(set);
+  expect(r.board2).toEqual(D);
+  expect(r.board1).toEqual(B);
+
+  set = setSlot(set, "rings", 1, R);
+  expect(resolveMaterials(set).rings).toEqual(R);
+});
+
+test("a part is glass exactly when its colour is see-through", () => {
+  expect(slotLook(PIECE, 0.5)).toMatchObject({
+    texture: "glass",
+    alpha: 0.5,
+    frost: 0,
+  });
+  expect(slotLook({ ...W, frost: 0.4 }, 0.3)).toMatchObject({
+    texture: "glass",
+    alpha: 0.3,
+    frost: 0.4,
+  });
+  expect(slotLook({ ...W, frost: 0.4 }, 1)).toEqual({
+    ...W,
+    texture: "wood",
+    alpha: 1,
+    frost: 0,
+  });
+  expect(slotLook(W, 1)).toMatchObject({
+    texture: "wood",
+    alpha: 1,
+    frost: 0,
+  });
+  expect(slotLook(PIECE, 1)).toMatchObject({ texture: "none", alpha: 1 });
+});
+
+test("each slot has its colours", () => {
+  expect(slotColors("flat", { player: 1, sync: false })).toEqual([
+    "player1flat",
+  ]);
+  expect(slotColors("flat", { player: 1, sync: true })).toEqual([
+    "player1flat",
+    "player2flat",
+  ]);
+  expect(slotColors("flatEdge", { player: 2, sync: false })).toEqual([
+    "player2special",
+  ]);
+  expect(slotColors("cap", { player: 2, sync: false })).toEqual([
+    "player2special",
+  ]);
+  expect(slotColors("flatBorder", { player: 2, sync: false })).toEqual([
+    "player2border",
+  ]);
+  expect(slotColors("capBorder", { player: 2, sync: false })).toEqual([
+    "player2border",
+  ]);
+  expect(slotColors("board")).toEqual(["board1"]);
+  expect(slotColors("board", { checker: true })).toEqual(["board1", "board2"]);
+  expect(slotColors("board2")).toEqual(["board2"]);
+  expect(slotColors("panel")).toEqual(["board3"]);
+  expect(slotColors("frame")).toEqual(["secondary"]);
+  expect(slotColors("rings")).toEqual([]);
+  expect([...slotColors("all")].sort()).toEqual(
+    [
+      "player1flat",
+      "player1special",
+      "player1border",
+      "player2flat",
+      "player2special",
+      "player2border",
+    ].sort()
+  );
+});
+
+test("glass writes the colour", () => {
+  expect(withAlpha("#cfd8dc", 0.5)).toBe("#cfd8dc80");
+  expect(withAlpha("#202b59cc", 1)).toBe("#202b59");
+  expect(withAlpha("#fff", 0.3)).toBe("#ffffff4d");
+  const colors = { player1flat: "#cfd8dc", player2flat: "#202b59cc" };
+  expect(slotColorChanges(colors, "flat", { sync: true }, "glass")).toEqual({
+    player1flat: "#cfd8dc80",
+  });
+  expect(slotColorChanges(colors, "flat", { sync: true }, 1)).toEqual({
+    player2flat: "#202b59",
+  });
+  expect(slotColorChanges(colors, "flat", { sync: true }, 0.3)).toEqual({
+    player1flat: "#cfd8dc4d",
+    player2flat: "#202b594d",
+  });
+  expect(
+    slotAlpha({ board1: "#90a4ae", board2: "#90a4ae80" }, "board", {
+      checker: true,
+    })
+  ).toBeCloseTo(0.502, 3);
+  expect(slotAlpha({}, "rings")).toBe(1);
+});
+
+test("sync gives player 2 player 1's", () => {
+  const set = emptyMaterialSet();
+  set.players[1].flat = S;
+  set.players[2].flat = X;
+  expect(resolveMaterials(set).pieces[2].flat).toEqual(S);
+  set.players.sync = false;
+  expect(resolveMaterials(set).pieces[2].flat).toEqual(X);
+});
+
+test("edits are pure and follow sync", () => {
+  const set = emptyMaterialSet();
+  const before = JSON.stringify(set);
+  const edited = setSlot(set, "flat", 2, W);
+  expect(edited.players[1].flat).toEqual(W);
+  expect(edited.players[2].flat).toBeNull();
+  expect(JSON.stringify(set)).toBe(before);
+
+  const unsynced = setSync(edited, false);
+  expect(unsynced.players.sync).toBe(false);
+  expect(unsynced.players[2]).toEqual(unsynced.players[1]);
+  expect(edited.players.sync).toBe(true);
+
+  const two = setSlot(unsynced, "cap", 2, S);
+  expect(two.players[2].cap).toEqual(S);
+  expect(two.players[1].cap).toBeNull();
+  const copied = copyPlayer(two, 2, 1);
+  expect(copied.players[1]).toEqual(copied.players[2]);
+  expect(two.players[1].cap).toBeNull();
+});
+
+test("normalising repairs anything and never throws", () => {
+  for (const input of [undefined, null, [], "x", 42, { players: null }]) {
+    expect(normalizeMaterialSet(input)).toEqual(emptyMaterialSet());
+  }
+  const set = normalizeMaterialSet({
+    all: {
+      texture: "plastic",
+      roughness: 7,
+      pattern: "x",
+      opacity: 0.3,
+      extra: 1,
+    },
+    players: { sync: "yes", 1: { flat: 5, hat: {} } },
+    table: {},
+    junk: true,
+  });
+  expect(set.all).toEqual({ ...PIECE, roughness: 1 });
+  expect(set.all).not.toHaveProperty("opacity");
+  expect(set.players.sync).toBe(true);
+  expect(set.players[1].flat).toBeNull();
+  expect(set.players[1]).not.toHaveProperty("hat");
+  expect(set).not.toHaveProperty("table");
+  expect(set).not.toHaveProperty("junk");
+
+  expect(normalizeMaterialSet({ frame: { roughness: -1 } }).frame).toEqual({
+    ...PIECE,
+    roughness: 0,
+  });
+  expect(normalizeMaterialSet({ board: { roughness: "x" } }).board).toEqual({
+    ...PIECE,
+    roughness: 0.8,
+  });
+  expect(
+    normalizeMaterialSet({ all: { texture: "glass", frost: 2 } }).all
+  ).toMatchObject({ texture: "none", frost: 1 });
+  for (const input of [undefined, null, [], "x", 42]) {
+    expect(normalizeMaterial(input)).toBeNull();
+  }
+});
+
+test("the effective set follows the theme and the switch", () => {
+  const global = withSlots([["all", 1, S]]);
+  const themed = { materials: { all: { texture: "wood" } } };
+  expect(
+    effectiveMaterialSet({
+      theme: themed,
+      board3DMaterials: global,
+      board3DMaterialsOverTheme: false,
+    }).all.texture
+  ).toBe("wood");
+  expect(
+    effectiveMaterialSet({
+      theme: themed,
+      board3DMaterials: global,
+      board3DMaterialsOverTheme: true,
+    })
+  ).toEqual(global);
+  for (const theme of [{}, { materials: emptyMaterialSet() }]) {
+    for (const over of [false, true]) {
+      expect(
+        effectiveMaterialSet({
+          theme,
+          board3DMaterials: global,
+          board3DMaterialsOverTheme: over,
+        })
+      ).toEqual(global);
+    }
+  }
+});
+
+test("hasMaterials", () => {
+  expect(hasMaterials(emptyMaterialSet())).toBe(false);
+  expect(hasMaterials(withSlots([["all", 1, W]]))).toBe(true);
+  expect(hasMaterials(withSlots([["capBorder", 1, W]]))).toBe(true);
+  expect(hasMaterials(withSlots([["rings", 1, W]]))).toBe(true);
+  expect(hasMaterials(withSlots([["frame", 1, W]]))).toBe(true);
+});
+
+test("slotSource names where a slot's material comes from", () => {
+  const empty = emptyMaterialSet();
+  expect(slotSource(empty, "flat", 1)).toBe("default");
+  expect(slotSource(empty, "rings", 1)).toBe("square");
+  const all = withSlots([["all", 1, W]]);
+  expect(slotSource(all, "flat", 1)).toBe("all");
+  expect(slotSource(all, "flatEdge", 1)).toBe("all");
+  const flat = setSlot(all, "flat", 1, S);
+  expect(slotSource(flat, "flatEdge", 1)).toBe("flat");
+  expect(slotSource(flat, "flat", 1)).toBe("own");
+  expect(slotSource(setSlot(flat, "flat", 1, null), "flat", 1)).toBe("all");
+});
+
+test("soundMaterial takes the face, as the scene draws it", () => {
+  const r = resolveMaterials(
+    withSlots([
+      ["flat", 1, W],
+      ["flatEdge", 1, { ...PIECE, texture: "metal" }],
+      ["cap", 1, S],
+    ])
+  );
+  const opaque = { flat: 1, special: 1 };
+  expect(soundMaterial(r, 1, "flat", opaque)).toBe("wood");
+  expect(soundMaterial(r, 1, "wall", opaque)).toBe("wood");
+  expect(soundMaterial(r, 1, "cap", opaque)).toBe("stone");
+
+  const e = resolveMaterials(emptyMaterialSet());
+  const flatGlass = { flat: 0.5, special: 1 };
+  expect(soundMaterial(e, 1, "flat", flatGlass)).toBe("glass");
+  expect(soundMaterial(e, 1, "wall", flatGlass)).toBe("glass");
+  expect(soundMaterial(e, 1, "cap", flatGlass)).toBe("none");
+  const capGlass = { flat: 1, special: 0.5 };
+  expect(soundMaterial(e, 1, "flat", capGlass)).toBe("none");
+  expect(soundMaterial(e, 1, "wall", capGlass)).toBe("none");
+  expect(soundMaterial(e, 1, "cap", capGlass)).toBe("glass");
+});
+
+test("importing a theme repairs its materials", () => {
+  const theme = parseImportedTheme(
+    JSON.stringify({
+      name: "T",
+      colors: { primary: "#fff" },
+      materials: { all: { texture: "wood", roughness: 2 } },
+    })
+  );
+  expect(theme.materials.all).toEqual({
+    ...PIECE,
+    texture: "wood",
+    roughness: 1,
+  });
+  const bad = parseImportedTheme(
+    JSON.stringify({ name: "T", colors: { primary: "#fff" }, materials: "bad" })
+  );
+  expect(bad).not.toHaveProperty("materials");
+});

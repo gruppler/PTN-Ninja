@@ -7,6 +7,7 @@ import { i18n } from "../../boot/i18n";
 import { GIF_URL, PNG_URL, SHORTENER_SERVICE } from "../../constants";
 import { getBoardView } from "../../utils/boardView";
 import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
+import { effectiveMaterialSet, resolveMaterials } from "../../utils/materials";
 
 THEMES.forEach((theme) => {
   theme.name = i18n.t("theme." + theme.id);
@@ -16,6 +17,10 @@ Object.freeze(THEMES);
 export const themes = (state) => {
   return sortBy([...THEMES, ...state.themes], "name");
 };
+
+// The 3D view's materials, resolved for every part
+export const materials = (state) =>
+  resolveMaterials(effectiveMaterialSet(state));
 
 export const theme = (state, getters) => (id) => {
   if (!id) {

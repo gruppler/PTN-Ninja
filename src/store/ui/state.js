@@ -1,6 +1,7 @@
 import { LocalStorage, Platform } from "quasar";
 import { cloneDeep, defaultsDeep, pick } from "lodash";
 import { THEMES } from "../../themes";
+import { emptyMaterialSet } from "../../utils/materials";
 
 const defaultState = {
   offline: !navigator.onLine,
@@ -21,6 +22,10 @@ const defaultState = {
   board3DBuried: "fade",
   // How much of a faded buried piece shows
   board3DFadeBuriedOpacity: 0.6,
+  // The 3D view's materials (see utils/materials.js), and whether they show
+  // over a theme's own
+  board3DMaterials: emptyMaterialSet(),
+  board3DMaterialsOverTheme: false,
   board3DPieceBorders: true,
   // How the 3D view turns: "turntable", with its own view, or "tilt", as
   // 2.5D near straight above and a turntable lower down

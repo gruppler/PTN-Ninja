@@ -1,0 +1,397 @@
+// The 3D view's materials: what each part of the board and pieces is made of.
+// Plain data and pure functions; a material has no colour (colours come from
+// the theme), and a part is glass exactly when its theme colour is
+// see-through.
+import { cloneDeep, isPlainObject } from "lodash";
+
+// The textures a material stores
+export const TEXTURES = ["none", "stone", "wood", "metal"];
+// What a part shows
+export const LOOKS = [...TEXTURES, "glass"];
+// A material's numbers, each 0..1; frost is glass's
+export const FIELDS = [
+  "pattern",
+  "uniqueness",
+  "roughness",
+  "metalness",
+  "sheen",
+  "clearcoat",
+  "bump",
+  "frost",
+];
+
+export const PIECE_SLOTS = [
+  "flat",
+  "flatEdge",
+  "flatBorder",
+  "cap",
+  "capBorder",
+];
+export const BOARD_SLOTS = [
+  "board",
+  "board1",
+  "board2",
+  "rings",
+  "panel",
+  "frame",
+];
+
+// Where a slot without its own material takes one from. Rings: null means
+// each ring square keeps its own square's material.
+export const SLOT_PARENT = {
+  flat: "all",
+  flatEdge: "flat",
+  flatBorder: "flat",
+  cap: "all",
+  capBorder: "cap",
+  board: "all",
+  board1: "board",
+  board2: "board",
+  rings: null,
+  panel: "board",
+  frame: "all",
+};
+
+// Which defaults a slot's missing numbers take
+export const SLOT_GROUP = {
+  flat: "piece",
+  flatEdge: "piece",
+  flatBorder: "piece",
+  cap: "piece",
+  capBorder: "piece",
+  board: "board",
+  board1: "board",
+  board2: "board",
+  rings: "board",
+  panel: "panel",
+  frame: "frame",
+  all: "piece",
+};
+
+const material = (roughness) => ({
+  texture: "none",
+  pattern: 0.5,
+  uniqueness: 0.5,
+  roughness,
+  metalness: 0,
+  sheen: 0,
+  clearcoat: 0,
+  bump: 0.5,
+  frost: 0,
+});
+
+// Today's look
+export const DEFAULTS = {
+  piece: material(0.5),
+  board: material(0.8),
+  panel: material(0.8),
+  frame: material(0.6),
+};
+
+const emptyPlayer = () => {
+  const player = {};
+  PIECE_SLOTS.forEach((slot) => (player[slot] = null));
+  return player;
+};
+
+export function emptyMaterialSet() {
+  const set = {
+    all: null,
+    players: { sync: true, 1: emptyPlayer(), 2: emptyPlayer() },
+  };
+  BOARD_SLOTS.forEach((slot) => (set[slot] = null));
+  return set;
+}
+
+const clamp = (value) => Math.min(1, Math.max(0, value));
+
+export function normalizeMaterial(input, group = "piece") {
+  if (!isPlainObject(input)) {
+    return null;
+  }
+  const defaults = DEFAULTS[group] || DEFAULTS.piece;
+  const result = {
+    texture: TEXTURES.includes(input.texture) ? input.texture : "none",
+  };
+  FIELDS.forEach((field) => {
+    const value = input[field];
+    result[field] =
+      typeof value === "number" && !Number.isNaN(value)
+        ? clamp(value)
+        : defaults[field];
+  });
+  return result;
+}
+
+export function normalizeMaterialSet(input) {
+  const set = emptyMaterialSet();
+  if (!isPlainObject(input)) {
+    return set;
+  }
+  set.all = normalizeMaterial(input.all, SLOT_GROUP.all);
+  BOARD_SLOTS.forEach((slot) => {
+    set[slot] = normalizeMaterial(input[slot], SLOT_GROUP[slot]);
+  });
+  const players = input.players;
+  if (isPlainObject(players)) {
+    if (typeof players.sync === "boolean") {
+      set.players.sync = players.sync;
+    }
+    [1, 2].forEach((player) => {
+      const slots = players[player];
+      if (isPlainObject(slots)) {
+        PIECE_SLOTS.forEach((slot) => {
+          set.players[player][slot] = normalizeMaterial(
+            slots[slot],
+            SLOT_GROUP[slot]
+          );
+        });
+      }
+    });
+  }
+  return set;
+}
+
+export function hasMaterials(set) {
+  set = normalizeMaterialSet(set);
+  return (
+    !!set.all ||
+    BOARD_SLOTS.some((slot) => !!set[slot]) ||
+    [1, 2].some((player) =>
+      PIECE_SLOTS.some((slot) => !!set.players[player][slot])
+    )
+  );
+}
+
+// A slot's own material in a normalised set, or null. With sync on, both
+// players read player 1's.
+const own = (set, slot, player) => {
+  if (PIECE_SLOTS.includes(slot)) {
+    return set.players[set.players.sync ? 1 : player][slot];
+  }
+  return set[slot] || null;
+};
+
+// The slot a slot's material comes from, by its own and its parents', or
+// null when none has one
+const sourceSlot = (set, slot, player) => {
+  for (let at = slot; at; at = SLOT_PARENT[at]) {
+    if (own(set, at, player)) {
+      return at;
+    }
+  }
+  return null;
+};
+
+const resolveSlot = (set, slot, player) => {
+  const from = sourceSlot(set, slot, player);
+  return cloneDeep(from ? own(set, from, player) : DEFAULTS[SLOT_GROUP[slot]]);
+};
+
+export function resolveMaterials(set) {
+  set = normalizeMaterialSet(set);
+  const pieces = {};
+  [1, 2].forEach((player) => {
+    pieces[player] = {};
+    PIECE_SLOTS.forEach((slot) => {
+      pieces[player][slot] = resolveSlot(set, slot, player);
+    });
+  });
+  return {
+    pieces,
+    board1: resolveSlot(set, "board1"),
+    board2: resolveSlot(set, "board2"),
+    rings: set.rings ? cloneDeep(set.rings) : null,
+    panel: resolveSlot(set, "panel"),
+    frame: resolveSlot(set, "frame"),
+  };
+}
+
+// What a part shows: glass below an alpha of 1, at that alpha and the
+// material's frost; else its texture, opaque and unfrosted
+export function slotLook(material, alpha) {
+  material = normalizeMaterial(material) || cloneDeep(DEFAULTS.piece);
+  alpha = typeof alpha === "number" && !Number.isNaN(alpha) ? clamp(alpha) : 1;
+  if (alpha < 1) {
+    return { ...material, texture: "glass", alpha, frost: material.frost };
+  }
+  return { ...material, texture: material.texture, alpha: 1, frost: 0 };
+}
+
+// The theme's set when it has materials and the switch is off, else the
+// global one
+export function effectiveMaterialSet(ui) {
+  ui = ui || {};
+  const themed = normalizeMaterialSet(ui.theme && ui.theme.materials);
+  if (hasMaterials(themed) && !ui.board3DMaterialsOverTheme) {
+    return themed;
+  }
+  return normalizeMaterialSet(ui.board3DMaterials);
+}
+
+// For the editor: "own", a parent slot id, "all", "default", or "square"
+// (rings without their own)
+export function slotSource(set, slot, player = 1) {
+  set = normalizeMaterialSet(set);
+  const from = sourceSlot(set, slot, player);
+  if (from === slot) {
+    return "own";
+  }
+  if (from) {
+    return from;
+  }
+  return slot === "rings" ? "square" : "default";
+}
+
+// Pure edits, each a new set
+export function setSlot(set, slot, player, material) {
+  set = normalizeMaterialSet(cloneDeep(set));
+  material = normalizeMaterial(material, SLOT_GROUP[slot]);
+  if (PIECE_SLOTS.includes(slot)) {
+    set.players[set.players.sync ? 1 : player][slot] = material;
+  } else if (slot === "all" || BOARD_SLOTS.includes(slot)) {
+    set[slot] = material;
+  }
+  return set;
+}
+
+export function setSync(set, on) {
+  set = normalizeMaterialSet(cloneDeep(set));
+  if (!on) {
+    set.players[2] = cloneDeep(set.players[1]);
+  }
+  set.players.sync = !!on;
+  return set;
+}
+
+export function copyPlayer(set, from, to) {
+  set = normalizeMaterialSet(cloneDeep(set));
+  set.players[to] = cloneDeep(set.players[from]);
+  return set;
+}
+
+const PIECE_COLOR = {
+  flat: "flat",
+  flatEdge: "special",
+  cap: "special",
+  flatBorder: "border",
+  capBorder: "border",
+};
+
+// The theme colour keys a slot's opacity lives in
+export function slotColors(
+  slot,
+  { player = 1, sync = true, checker = false } = {}
+) {
+  if (slot === "all") {
+    const keys = [];
+    [1, 2].forEach((p) =>
+      ["flat", "special", "border"].forEach((c) => keys.push(`player${p}${c}`))
+    );
+    return keys;
+  }
+  if (PIECE_COLOR[slot]) {
+    const players = sync ? [1, 2] : [player];
+    return players.map((p) => `player${p}${PIECE_COLOR[slot]}`);
+  }
+  switch (slot) {
+    case "board":
+      return checker ? ["board1", "board2"] : ["board1"];
+    case "board1":
+      return ["board1"];
+    case "board2":
+      return ["board2"];
+    case "panel":
+      return ["board3"];
+    case "frame":
+      return ["secondary"];
+    default:
+      return [];
+  }
+}
+
+// A hex colour as [rrggbb, alpha], or null if it isn't one
+const parseHex = (hex) => {
+  if (typeof hex !== "string") {
+    return null;
+  }
+  let digits = hex.trim().replace(/^#/, "").toLowerCase();
+  if (!/^[0-9a-f]+$/.test(digits)) {
+    return null;
+  }
+  if (digits.length === 3 || digits.length === 4) {
+    digits = digits
+      .split("")
+      .map((d) => d + d)
+      .join("");
+  }
+  if (digits.length !== 6 && digits.length !== 8) {
+    return null;
+  }
+  const alpha = digits.length === 8 ? parseInt(digits.slice(6), 16) / 255 : 1;
+  return [digits.slice(0, 6), alpha];
+};
+
+const alphaOf = (hex) => {
+  const parsed = parseHex(hex);
+  return parsed ? parsed[1] : 1;
+};
+
+// The lowest alpha among a slot's colours (1 for rings): the part is glass
+// below 1
+export function slotAlpha(colors, slot, options) {
+  colors = colors || {};
+  return slotColors(slot, options).reduce(
+    (lowest, key) => Math.min(lowest, alphaOf(colors[key])),
+    1
+  );
+}
+
+// `hex` at `alpha`: #rrggbb at 1, else #rrggbbaa
+export function withAlpha(hex, alpha) {
+  const parsed = parseHex(hex);
+  const rgb = parsed ? parsed[0] : "000000";
+  alpha = clamp(alpha);
+  if (alpha >= 1) {
+    return "#" + rgb;
+  }
+  const byte = Math.round(alpha * 255)
+    .toString(16)
+    .padStart(2, "0");
+  return "#" + rgb + byte;
+}
+
+// The colour writes for a slot, only those that change: `alpha` a number
+// sets each of its colours to it; "glass" leaves see-through colours as they
+// are and gives opaque ones 0.5
+export function slotColorChanges(colors, slot, options, alpha) {
+  colors = colors || {};
+  const changes = {};
+  slotColors(slot, options).forEach((key) => {
+    const parsed = parseHex(colors[key]);
+    if (!parsed) {
+      return;
+    }
+    const current = withAlpha(colors[key], parsed[1]);
+    let next;
+    if (alpha === "glass") {
+      next = parsed[1] < 1 ? current : withAlpha(colors[key], 0.5);
+    } else {
+      next = withAlpha(colors[key], alpha);
+    }
+    if (next !== current) {
+      changes[key] = next;
+    }
+  });
+  return changes;
+}
+
+// The look a landing piece sounds: flats and walls their flat slot at the
+// flat colour's alpha, capstones their cap slot at the special colour's
+export function soundMaterial(resolved, player, kind, alphas = {}) {
+  const pieces = resolved.pieces[player];
+  if (kind === "cap") {
+    return slotLook(pieces.cap, alphas.special).texture;
+  }
+  return slotLook(pieces.flat, alphas.flat).texture;
+}
