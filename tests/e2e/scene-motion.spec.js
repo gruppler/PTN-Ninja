@@ -2924,7 +2924,10 @@ test("a hand sent on soon after its last tap sets off late rather than leaping",
 // piece before it has left, so it waits till their ways part, and lands
 // when it would have. Neither touches the other (sampled every 0.25 ms for
 // the five, 0.5 ms for the rest), and the draws ask no more arches over 3
-// squares high than before (1)
+// squares high than before (1). So too a capstone flattening a wall, which
+// still rides it down, and a spread of two from one square, which sets off
+// late as one (the reviewer's draws: seed 11, 600 of each: before, 3 and 4
+// touched, up to 0.19 deep, and two spreads' pieces set off apart)
 test("a flight setting off under a piece in flight waits for it rather than touching", async ({
   page,
 }) => {
@@ -3082,6 +3085,88 @@ test("a flight setting off under a piece in flight waits for it rather than touc
       rows.push(row);
       if (row.h > 3) tall++;
     }
+    // A capstone flattening a wall (`perch`), or a spread of two from one
+    // square (one clock), setting off as A flies
+    const several = (spread, { a0, a1, b0, b1, b2, tallSq, tallN, e }) => {
+      const stack = [...Array(tallN).keys()].map((i) =>
+        piece(`s${i}`, tallSq, i * FT)
+      );
+      const [A0, A1] = [piece("A", a0), piece("A", a1)];
+      const [from, to] = spread
+        ? [
+            [piece("B", b0), piece("C", b0, FT)],
+            [piece("B", b1), piece("C", b2)],
+          ]
+        : [
+            [piece("B", b0, 0, "cap"), piece("W", b1, 0, "wall")],
+            [piece("B", b1, FT, "cap"), piece("W", b1)],
+          ];
+      const options = { animate: true };
+      const flight = motion
+        .motionsFor([...stack, A0, ...from], [...stack, A1, ...from], options)
+        .find((m) => m.id === "A");
+      const mA = { delay: 0, ...flight, from: A0, to: A1, elapsed: e };
+      const arcs = motion
+        .motionsFor(
+          [...stack, motion.placementAt(mA, e), ...from],
+          [...stack, A1, ...to],
+          { ...options, keep: new Map([["A", mA]]) }
+        )
+        .filter((m) => m.id !== "A" && m.kind === "arc")
+        .map((m) => ({
+          delay: 0,
+          ...m,
+          from: from.find((p) => p.id === m.id),
+          to: to.find((p) => p.id === m.id),
+        }));
+      const end = Math.max(...arcs.map((m) => motion.motionEnd(m)));
+      let deepest = 0;
+      for (let k = 0; k * 5e-4 < end; k++) {
+        const t = k * 5e-4;
+        const a = box(motion.placementAt(mA, e + t));
+        arcs.forEach((m) => {
+          deepest = Math.max(
+            deepest,
+            depthOf(a, box(motion.placementAt(m, t)))
+          );
+        });
+      }
+      const late = arcs.map(({ delay }) => delay);
+      return {
+        label: `${spread ? "spread" : "perch"} ${a0}>${a1} x ${b0}>${b1}${
+          spread ? "," + b2 : ""
+        }`,
+        deepest,
+        delay: Math.max(...late),
+        together: late.every((delay) => delay === late[0]),
+        lands: Math.max(
+          ...arcs.map(({ delay, duration, ...m }) =>
+            Math.abs(delay + duration - motion.arcDuration(m.from, m.to))
+          )
+        ),
+      };
+    };
+    [false, true].forEach((spread) => {
+      seed = 11;
+      for (let trial = 0; trial < 600; trial++) {
+        const [a0, a1, b0, b1, b2] = [
+          square(),
+          square(),
+          square(),
+          square(),
+          square(),
+        ];
+        if (new Set([a0, a1, b0, b1, b2]).size < 5) continue;
+        const tallSq = square();
+        const tallN = Math.floor(rnd() * 9);
+        if ([a0, a1, b0, b1, b2].includes(tallSq)) continue;
+        const flight = motion
+          .motionsFor([piece("A", a0)], [piece("A", a1)], { animate: true })
+          .find((m) => m.id === "A");
+        const e = rnd() * flight.duration * 0.8;
+        rows.push(several(spread, { a0, a1, b0, b1, b2, tallSq, tallN, e }));
+      }
+    });
     return { rows, tall };
   }, motionMetrics(8, false));
   const late = rows.filter(({ delay }) => delay > 0);
@@ -3091,11 +3176,140 @@ test("a flight setting off under a piece in flight waits for it rather than touc
       late.length ? Math.max(...late.map(({ delay }) => delay)).toFixed(3) : 0
     } s`,
   });
-  expect(rows.length).toBeGreaterThan(500);
-  const wrong = rows.flatMap(({ label, deepest, lands }) => [
+  expect(rows.length).toBeGreaterThan(1400);
+  const wrong = rows.flatMap(({ label, deepest, lands, together = true }) => [
     ...(deepest > 0.005 ? [`${label}: ${deepest.toFixed(4)} deep`] : []),
     ...(Math.abs(lands) > 1e-9 ? [`${label}: lands ${lands} s off`] : []),
+    ...(together ? [] : [`${label}: sets off apart`]),
   ]);
   expect(wrong).toEqual([]);
+  expect(
+    late.filter(({ label }) => /^perch/.test(label)).length
+  ).toBeGreaterThan(0);
+  expect(
+    late.filter(({ label }) => /^spread/.test(label)).length
+  ).toBeGreaterThan(0);
   expect(tall).toBeLessThanOrEqual(1);
+});
+
+// Planning a late departure is cheap, so that a move that sets off late does
+// not hold up the frames of what is in flight: it tries delays by their
+// paths alone, a few steps apart and then a step at a time, and plans the
+// shape once (motion.planStats counts each path sampled end to end). The
+// worst crossing (d1>h1 x g1>d7, 0.12 s late) sampled 25 paths before, and
+// the late hand that samples most (4 in hand, b1 0, c1 12, d1 10, sent on
+// 0.01 s after its tap) 289; neither plan changes.
+test("planning a late departure samples few paths", async ({ page }) => {
+  const counts = await page.evaluate(async () => {
+    const { motion, dimensions } = await window.app.$scene3d();
+    const FT = dimensions.FLAT_THICKNESS;
+    const LIFT = 3 * FT;
+    const counted = (plan) => {
+      motion.planStats.paths = 0;
+      const planned = plan();
+      return { paths: motion.planStats.paths, planned };
+    };
+    // The crossing, on 8x8
+    const at8 = (id, square, y = 0, kind = "flat") => ({
+      id,
+      color: 1,
+      kind,
+      square,
+      x: square.charCodeAt(0) - 97 - 3.5,
+      y,
+      z: 3.5 - (Number(square.slice(1)) - 1),
+      yaw: 0,
+    });
+    const stack = [0, 1].map((i) => at8(`s${i}`, "g4", i * FT));
+    const [A0, A1] = [at8("A", "d1"), at8("A", "h1")];
+    const [B0, B1] = [at8("B", "g1", 0, "cap"), at8("B", "d7", 0, "cap")];
+    const flight = motion
+      .motionsFor([...stack, A0, B0], [...stack, A1, B0], { animate: true })
+      .find((m) => m.id === "A");
+    const e = 0.20310827064514161;
+    const mA = { delay: 0, ...flight, from: A0, to: A1, elapsed: e };
+    const crossing = counted(() =>
+      motion
+        .motionsFor(
+          [...stack, motion.placementAt(mA, e), B0],
+          [...stack, A1, B1],
+          { animate: true, keep: new Map([["A", mA]]) }
+        )
+        .find((m) => m.id === "B")
+    );
+    // The hand, on 6x6
+    const at6 = (id, square, i, lifted = false) => ({
+      id,
+      color: 1,
+      kind: "flat",
+      square,
+      x: square.charCodeAt(0) - 97 - 2.5,
+      y: i * FT + (lifted ? LIFT : 0),
+      z: 2.5 - (Number(square.slice(1)) - 1),
+      yaw: 0,
+      ...(lifted ? { lifted: true } : {}),
+    });
+    const stackOn = (square, n) =>
+      [...Array(n).keys()].map((i) => at6(`${square}s${i}`, square, i));
+    const stand = [...stackOn("c1", 12), ...stackOn("d1", 10)];
+    const hand = [0, 1, 2, 3].map((i) => at6(`h${i}`, "b1", i, true));
+    const over = hand.map((p, i) =>
+      i ? at6(p.id, "c1", 12 + i, true) : at6(p.id, "c1", 12)
+    );
+    const first = new Map(
+      motion
+        .motionsFor([...stand, ...hand], [...stand, ...over], {
+          animate: true,
+        })
+        .map((m) => [
+          m.id,
+          {
+            delay: 0,
+            ...m,
+            from: hand.find((p) => p.id === m.id),
+            to: over.find((p) => p.id === m.id),
+          },
+        ])
+    );
+    const tau = 0.01;
+    const on = over.map((p, i) =>
+      i === 0
+        ? p
+        : i === 1
+        ? at6(p.id, "d1", 10)
+        : at6(p.id, "d1", 10 + i - 1, true)
+    );
+    const keep = new Map();
+    const shown = over.map((p) => {
+      const m = first.get(p.id);
+      const q = motion.placementAt(m, tau);
+      if (p.id === "h0") {
+        keep.set(p.id, { ...m, elapsed: tau });
+        return q;
+      }
+      const r = motion.placementAt(m, tau - 1e-3);
+      return {
+        ...q,
+        velocity: [(q.x - r.x) / 1e-3, (q.y - r.y) / 1e-3, (q.z - r.z) / 1e-3],
+        prior: { ...m, elapsed: tau },
+      };
+    });
+    const sent = counted(() =>
+      motion.motionsFor([...stand, ...shown], [...stand, ...on], {
+        animate: true,
+        keep,
+      })
+    );
+    return {
+      crossing: { paths: crossing.paths, delay: crossing.planned.delay },
+      hand: {
+        paths: sent.paths,
+        delays: sent.planned.map(({ delay }) => delay),
+      },
+    };
+  });
+  expect(counts.crossing.delay).toBeCloseTo(0.12, 9);
+  expect(counts.crossing.paths).toBeLessThanOrEqual(12);
+  expect(Math.min(...counts.hand.delays)).toBeGreaterThan(0);
+  expect(counts.hand.paths).toBeLessThanOrEqual(160);
 });
