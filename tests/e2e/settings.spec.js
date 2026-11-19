@@ -38,7 +38,8 @@ test.describe("settings registry", () => {
 
   // A backup carries a person's preferences (sync "always") and leaves a
   // device's own (the "board3D" group) where it has set them: which view it
-  // draws, and its zoom and view angles
+  // draws. Its zoom and view angles are the device's alone, and a backup
+  // leaves them out ("never")
   test("which 3D settings a backup carries", async ({ page }) => {
     const groups = await page.evaluate(() => {
       const { SETTINGS, UNLISTED } = window.app.$settingsRegistry;
@@ -64,9 +65,9 @@ test.describe("settings registry", () => {
     expect(groups).toEqual({
       "ui:board3D": "board3D",
       "ui:board25D": "board3D",
-      "ui:board3DZoom": "board3D",
-      "ui:boardRotation": "board3D",
-      "ui:board3DTurntable": "board3D",
+      "ui:board3DZoom": "never",
+      "ui:boardRotation": "never",
+      "ui:board3DTurntable": "never",
       "ui:board3DRotation": "always",
       "ui:perspective": "always",
       "ui:board3DPieceBorders": "always",
