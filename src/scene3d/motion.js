@@ -580,10 +580,11 @@ const halvesOf = (piece) =>
 // board's curve, to compare the two on the page. Not a user setting, and
 // not saved. Each shape asks `oldMotion` in one place only (arcProfile,
 // launchOf, liftShare, slideShape, tuckShare, bansOf's check of the
-// instants either side, its passing under and what it cannot clear, and
-// motionsFor's carry, shared rise and capped shapes; slideRise's checks of the instants either side and of its risen
-// way), each marked as this is, so that removing it is removing those
-// branches.
+// instants either side and of corners, its passing under and what it
+// cannot clear, and motionsFor's carry, shared rise, capped shapes and late
+// departures; slideMeets' and slideRise's checks of the instants either
+// side and of its risen way), each marked as this is, so that removing it
+// is removing those branches.
 let oldMotion = false;
 export const isOldMotion = () => oldMotion;
 export function setOldMotion(on) {
@@ -646,12 +647,25 @@ const ACROSS = [0, 0, 0.2, 0.4, 0.6, 0.8, 1, 1];
 // its ends and nearly flat over the middle of its way, coming straight down
 // onto where it lands, at FLIGHT_LAND of its height an eighth of its way
 // out. A flight the ceiling would hold under what it must clear may take
-// the flatter ARCH_FLAT instead (23 steps, all at its top but the two at
-// each end), as high nearly all the way, as the old arcs were.
+// the flatter ARCH_FLAT instead (23 steps, at its top from the sixth to the
+// two at its end), as high nearly all the way, as the old arcs were. Its
+// first steps climb evenly to its top, so that it gets up no more abruptly
+// than the round arch does (a quick climb from rest is a kick upward, in
+// its first frames, at the speed this one gets up to).
 const FLIGHT_LAND = 0.5;
 const ARCH = [0, 0, 1.5, 1, 1, 1, FLIGHT_LAND, 0];
 const ARCH_PEAK = peakOf(ARCH);
-const ARCH_FLAT = [0, 0, ...Array(20).fill(1), FLIGHT_LAND, 0];
+const ARCH_FLAT = [
+  0,
+  0,
+  0.2,
+  0.4,
+  0.6,
+  0.8,
+  ...Array(16).fill(1),
+  FLIGHT_LAND,
+  0,
+];
 const ARCH_FLAT_PEAK = peakOf(ARCH_FLAT);
 // The arches tried, in turn, for a flight the ceiling would hold under what
 // it must clear: [flat, how many times as quick to rise]
@@ -875,23 +889,22 @@ const SLIDE_CROSS = 0.15;
 // `dy`. Old motion's: by time itself, one phase after another, smoothstep,
 // always waiting.
 // OLD MOTION (temporary, for comparison; remove with the tuning switch)
-const slideShape = () =>
-  oldMotion
-    ? {
-        time: (t) => Math.max(t, 0),
-        rise: smooth,
-        lift: SLIDE_RISE,
-        cross: SLIDE_RISE,
-        wait: () => 1 - SLIDE_SHARE,
-      }
-    : {
-        time: (t) => answer(t, PIECE_TRANSITION),
-        rise: (x) => 1 - (1 - clamp01(x)) ** 2,
-        lift: SLIDE_LIFT,
-        cross: SLIDE_CROSS,
-        wait: (dy) =>
-          (1 - SLIDE_SHARE) * Math.min(Math.abs(dy) / SLIDE_WAIT_HEIGHT, 1),
-      };
+const SLIDE_SHAPE_OLD = {
+  time: (t) => Math.max(t, 0),
+  rise: smooth,
+  lift: SLIDE_RISE,
+  cross: SLIDE_RISE,
+  wait: () => 1 - SLIDE_SHARE,
+};
+const SLIDE_SHAPE = {
+  time: (t) => answer(t, PIECE_TRANSITION),
+  rise: (x) => 1 - (1 - clamp01(x)) ** 2,
+  lift: SLIDE_LIFT,
+  cross: SLIDE_CROSS,
+  wait: (dy) =>
+    (1 - SLIDE_SHARE) * Math.min(Math.abs(dy) / SLIDE_WAIT_HEIGHT, 1),
+};
+const slideShape = () => (oldMotion ? SLIDE_SHAPE_OLD : SLIDE_SHAPE);
 // A slide's place by `u` in [0, 1] of its phases, but h·slideBump(u) higher
 const slideBase = (from, to, u, drop, risen) => {
   const shape = slideShape();
@@ -1013,14 +1026,18 @@ const tuckAt = (from, to, t, duration = PIECE_TRANSITION) => {
 
 // Where a motion (motionsFor's, with its `from` and `to`) has its piece
 // `elapsed` seconds after it starts: `from` while it waits, then on its
-// path, then `to`. A capstone landing on a wall (`perch`) arcs onto the
+// path, then `to`. One that waits going on with the motion it takes over
+// from (`prior`, with its `elapsed` as this one started) is on that one's
+// way while it waits, and sets off from where that has it then (`depart`).
+// A capstone landing on a wall (`perch`) arcs onto the
 // standing wall's top and rides it down as it falls; a wall flattened while
 // in the air (`stood`) lands standing, and falls at `fallAt`.
 export function placementAt(motion, elapsed) {
-  const { from, to, kind, delay = 0, duration } = motion;
+  const { to, kind, delay = 0, duration, prior } = motion;
+  const from = motion.depart || motion.from;
   const t = (elapsed - delay) / duration;
   if (t <= 0) {
-    return from;
+    return prior ? placementAt(prior, prior.elapsed + elapsed) : from;
   }
   const way = {
     duration,
@@ -1096,7 +1113,8 @@ const boxOf = (p) => {
 // The box of a plain arc (no perch, nothing stood) `elapsed` seconds in,
 // worked out without making its placement; null for any other motion
 const arcBoxAt = (motion, elapsed) => {
-  const { from, to, h, duration } = motion;
+  const { to, h, duration } = motion;
+  const from = motion.depart || motion.from;
   if (motion.kind !== "arc" || motion.perch || motion.stood) {
     return null;
   }
@@ -1104,6 +1122,9 @@ const arcBoxAt = (motion, elapsed) => {
     Math.max((elapsed - (motion.delay || 0)) / duration, 0),
     1
   );
+  if (u <= 0 && motion.prior) {
+    return null;
+  }
   if (u <= 0 || u >= 1) {
     return boxOf(u <= 0 ? from : to);
   }
@@ -1144,6 +1165,17 @@ const sweepOf = (mover, steps) => {
 };
 const overlaps = (a, b) =>
   a[0] < b[1] && a[1] > b[0] && a[4] < b[5] && a[5] > b[4];
+// How far two boxes reach into each other (the least, along any axis), or
+// how far apart they are (negative)
+const contact = (a, b) =>
+  Math.min(
+    a[1] - b[0],
+    b[1] - a[0],
+    a[3] - b[2],
+    b[3] - a[2],
+    a[5] - b[4],
+    b[5] - a[4]
+  );
 
 // The heights `h` that would take an arc `motion` (from, to, duration,
 // flat) into `columns` (still things, { box, end }: `end` if it touches
@@ -1175,11 +1207,25 @@ const bansOf = (
   keep = ARC_CLEARANCE,
   low = 0
 ) => {
-  const { from, duration, flat, lead } = motion;
+  const { duration, flat, lead, delay = 0, prior } = motion;
+  const from = motion.depart || motion.from;
   const to = motion.perch
     ? { ...motion.to, y: motion.to.y + motion.perch }
     : motion.stood || motion.to;
   const way = { duration, flat, carry, lead };
+  const bans = [];
+  // While it waits to set off (its `delay`), where it is, or on the way it
+  // had (`prior`), it may meet a moving thing, which no height clears
+  for (let k = 0; k * ARC_STEP < delay; k++) {
+    const box = boxOf(
+      prior ? placementAt(prior, prior.elapsed + k * ARC_STEP) : from
+    );
+    if (
+      movers.some(({ boxes }) => boxes[k] && contact(box, boxes[k]) > TOUCH)
+    ) {
+      bans.stuck = true;
+    }
+  }
   const tips =
     from.kind !== "cap" && to.kind !== "cap" && standOf(from) !== standOf(to);
   // The box round its whole way, and what lies near it (and as far as it
@@ -1203,8 +1249,11 @@ const bansOf = (
   // At each instant, the line it rises over, how far up its arch it is, and
   // which of the things near it it meets
   const steps = [];
-  for (let k = 1; k * ARC_STEP < duration; k++) {
-    const u = (k * ARC_STEP) / duration;
+  for (let k = 1; k * ARC_STEP < delay + duration; k++) {
+    const u = (k * ARC_STEP - delay) / duration;
+    if (u <= 0) {
+      continue;
+    }
     const { s, x, y: line, z } = arcPlace(from, to, 0, u, way);
     // Its footprint as it is turned and stood there (between's)
     const [hx, hz] = halves(
@@ -1214,20 +1263,48 @@ const bansOf = (
       scaleOf(from) + (scaleOf(to) - scaleOf(from)) * s
     );
     const meets = [];
+    const acrossX = [];
+    const acrossZ = [];
     for (let i = 0; i < count; i++) {
       const box = boxAt(i, k);
-      meets.push(
-        x - hx < box[1] - TOUCH &&
-          x + hx > box[0] + TOUCH &&
-          z - hz < box[5] - TOUCH &&
-          z + hz > box[4] + TOUCH
-      );
+      acrossX.push(x - hx < box[1] - TOUCH && x + hx > box[0] + TOUCH);
+      acrossZ.push(z - hz < box[5] - TOUCH && z + hz > box[4] + TOUCH);
+      meets.push(acrossX[i] && acrossZ[i]);
     }
     // (and how tall it is there)
     const tall = heightOf(between(from, to, s, { x, y: line, z }));
-    steps.push({ k, line, tall, rise: archAt(u, flat, motion.lead), meets });
+    steps.push({
+      k,
+      line,
+      tall,
+      rise: archAt(u, flat, motion.lead),
+      meets,
+      acrossX,
+      acrossZ,
+    });
   }
-  const bans = [];
+  // Passing corner to corner, its footprint and a moving thing's may meet
+  // between two instants where neither does: over one another one way at
+  // the first, the other way at the next. Both instants count as meeting.
+  // OLD MOTION (temporary, for comparison; remove with the tuning switch)
+  if (!oldMotion) {
+    const corners = steps.map(({ meets }) => [...meets]);
+    for (let j = 0; j + 1 < steps.length; j++) {
+      const [a, b] = [steps[j], steps[j + 1]];
+      for (let i = near.length; i < count; i++) {
+        if (
+          !a.meets[i] &&
+          !b.meets[i] &&
+          (a.acrossX[i] || b.acrossX[i]) &&
+          (a.acrossZ[i] || b.acrossZ[i])
+        ) {
+          corners[j][i] = true;
+          corners[j + 1][i] = true;
+        }
+      }
+    }
+    steps.forEach((step, j) => (step.meets = corners[j]));
+  }
   // (for each thing, whether the meeting under way is one it cannot clear)
   const hopeless = [];
   steps.forEach(({ k, line, tall, rise }, j) => {
@@ -1250,6 +1327,7 @@ const bansOf = (
           box[3] - line > low * rise;
       }
       if (hopeless[i]) {
+        bans.stuck = true;
         continue;
       }
       const box = boxAt(i, k);
@@ -1280,63 +1358,79 @@ const lowest = (bans, low = 0) => {
   return h;
 };
 
-// How high the slides `sliding` (motionsFor's, one stack in hand) must rise
-// (slideAt's `h`) to pass over `columns` (still boxes) and `movers`
-// (sweepOf's): 0 if slideAt's own shape passes over everything, else as
-// high as the risen shape needs, at the least
-const slideRise = (sliding, columns, movers) => {
-  // Where each slide's box, `h` up its rise, meets something's, and how far
-  // its base is below that thing's top there (and how much of a rise it has
-  // there). As for an arc (bansOf), two footprints can begin to overlap
-  // between two instants checked: wherever they meet at an instant, the
-  // slide must be over the other's top at the instants on either side too.
-  const meets = (risen, found, h = 0) =>
-    sliding.forEach(({ from, to, drop = 0, duration, carry }) => {
-      const [hx, hz] = halvesOf(to);
-      const count = columns.length + movers.length;
-      const boxAt = (i, k) =>
-        i < columns.length ? columns[i] : movers[i - columns.length].boxes[k];
-      const places = [];
-      const over = [];
-      for (let k = 0; k * ARC_STEP < duration; k++) {
-        const u = (k * ARC_STEP) / duration;
-        const place = slidePlace(from, to, u, drop, risen, h, carry);
-        places.push(place);
-        over.push(
-          [...Array(count).keys()].map((i) => {
-            const box = boxAt(i, k);
-            return Boolean(
-              box &&
-                place.x - hx < box[1] - TOUCH &&
-                place.x + hx > box[0] + TOUCH &&
-                place.z - hz < box[5] - TOUCH &&
-                place.z + hz > box[4] + TOUCH
-            );
-          })
+// Where the slides `sliding` (motionsFor's, one stack in hand), `h` up
+// their rise (`risen`, slideAt's), meet `columns` (still boxes) or `movers`
+// (sweepOf's), on this batch's clock: `found(under, bump)` for each, with
+// how far its base is below that thing's top there and how much of a rise
+// it has there (none while it waits, on the way it had or where it was:
+// no rise clears that). As for an arc (bansOf), two footprints can begin to
+// overlap between two instants checked: wherever they meet at an instant,
+// the slide must be over the other's top at the instants on either side
+// too. (`found`'s third argument: that thing's top there.)
+const slideMeets = (sliding, columns, movers, risen, found, h = 0) =>
+  sliding.forEach((motion) => {
+    const { to, drop = 0, duration, carry, delay = 0, prior } = motion;
+    const from = motion.depart || motion.from;
+    const [hx, hz] = halvesOf(to);
+    const count = columns.length + movers.length;
+    const boxAt = (i, k) =>
+      i < columns.length ? columns[i] : movers[i - columns.length].boxes[k];
+    const places = [];
+    const over = [];
+    for (let k = 0; k * ARC_STEP < delay + duration; k++) {
+      const u = (k * ARC_STEP - delay) / duration;
+      const place =
+        u > 0
+          ? slidePlace(from, to, u, drop, risen, h, carry)
+          : prior
+          ? placementAt(prior, prior.elapsed + k * ARC_STEP)
+          : from;
+      places.push(place);
+      const meets = [];
+      for (let i = 0; i < count; i++) {
+        const box = boxAt(i, k);
+        meets.push(
+          Boolean(
+            box &&
+              place.x - hx < box[1] - TOUCH &&
+              place.x + hx > box[0] + TOUCH &&
+              place.z - hz < box[5] - TOUCH &&
+              place.z + hz > box[4] + TOUCH
+          )
         );
       }
-      places.forEach((place, k) => {
-        const u = (k * ARC_STEP) / duration;
-        for (let i = 0; i < count; i++) {
-          const box = boxAt(i, k);
-          if (
-            box &&
-            (over[k][i] ||
-              // OLD MOTION (temporary, for comparison; remove with the tuning switch)
-              (!oldMotion &&
-                ((over[k - 1] && over[k - 1][i]) ||
-                  (over[k + 1] && over[k + 1][i])))) &&
-            box[3] - place.y > TOUCH &&
-            box[2] < place.y + heightOf(to)
-          ) {
-            found(
-              box[3] - place.y,
-              risen ? slideBump(slideShape().time(u)) : 0
-            );
-          }
+      over.push(meets);
+    }
+    places.forEach((place, k) => {
+      const u = (k * ARC_STEP - delay) / duration;
+      for (let i = 0; i < count; i++) {
+        const box = boxAt(i, k);
+        if (
+          box &&
+          (over[k][i] ||
+            // OLD MOTION (temporary, for comparison; remove with the tuning switch)
+            (!oldMotion &&
+              ((over[k - 1] && over[k - 1][i]) ||
+                (over[k + 1] && over[k + 1][i])))) &&
+          box[3] - place.y > TOUCH &&
+          box[2] < place.y + heightOf(to)
+        ) {
+          found(
+            box[3] - place.y,
+            risen && u > 0 ? slideBump(slideShape().time(u)) : 0,
+            box[3]
+          );
         }
-      });
+      }
     });
+  });
+
+// How high the slides `sliding` must rise (slideAt's `h`) to pass over
+// `columns` and `movers` (slideMeets'): 0 if slideAt's own shape passes
+// over everything, else as high as the risen shape needs, at the least
+const slideRise = (sliding, columns, movers) => {
+  const meets = (risen, found, h) =>
+    slideMeets(sliding, columns, movers, risen, found, h);
   let through = false;
   meets(false, () => (through = true));
   if (!through) {
@@ -1371,6 +1465,96 @@ const slideRise = (sliding, columns, movers) => {
   return need;
 };
 const SLIDE_RECHECKS = 20;
+// Whether the slides `sliding`, risen `h` (none: their own shape), meet
+// nothing at all (slideMeets')
+const slideClear = (sliding, columns, movers, h) => {
+  let clear = true;
+  slideMeets(sliding, columns, movers, h > 0, () => (clear = false), h);
+  return clear;
+};
+// The highest the top of any of the slides `sliding` goes, risen `h` (or,
+// `base`, their bases)
+const slideTop = (sliding, h, base = false) => {
+  let top = -Infinity;
+  sliding.forEach(({ to, drop = 0, duration, carry, ...motion }) => {
+    const from = motion.depart || motion.from;
+    for (let k = 1; k * ARC_STEP < duration; k++) {
+      const place = slidePlace(
+        from,
+        to,
+        (k * ARC_STEP) / duration,
+        drop,
+        h > 0,
+        h,
+        carry
+      );
+      top = Math.max(top, place.y + (base ? 0 : heightOf(to)));
+    }
+  });
+  return top;
+};
+
+// The ways a motion `duration` seconds long whose piece had the velocity
+// `v` may be carried on (carryAt), in the order tried: all of it, less its
+// path's own upward start `launch`, over CARRY_SPAN, then over three frames
+// (carryBrief), then only across, likewise; null if it differs from its
+// path's own by nothing
+const carryWays = (v, duration, launch = 0) => {
+  const by = [v[0] * duration, (v[1] - launch) * duration, v[2] * duration];
+  if (Math.hypot(...by) < 1e-6 * duration) {
+    return null;
+  }
+  const across = [by[0], 0, by[2]];
+  return [
+    { by, span: CARRY_SPAN },
+    { by, span: carryBrief(duration) },
+    { by: across, span: CARRY_SPAN },
+    { by: across, span: carryBrief(duration) },
+  ];
+};
+
+// The latest, as a share of its time, a flight may set off (motionsFor's)
+const ARC_DELAY_MOST = 0.5;
+
+// How much higher than what its own way needs a hand sent on may take its
+// lowest piece rather than set off late (motionsFor's), the latest it may
+// set off, and the steps it tries between
+const SLIDE_ROOM = 0.35;
+const SLIDE_DELAY_MOST = PIECE_TRANSITION / 2;
+const SLIDE_DELAY_STEP = 2 * ARC_STEP;
+// Setting off late, it takes the least delay by which it goes no more than
+// this much higher than the least high any delay lets it go
+const SLIDE_SPARE = 0.1;
+
+// Sets `motion` (motionsFor's, its piece drawn at `from`) off `d` seconds
+// late, landing when it would have: going on meanwhile with the motion its
+// piece had (`from.prior`, if any, as far as it had gone, `elapsed`), from
+// where that has it then (`depart`), at the velocity it has then (in
+// `leaving`, by motion); or waiting where it is. With `d` 0, at once.
+const setOff = (motion, d, leaving) => {
+  const end = (motion.delay || 0) + motion.duration;
+  delete motion.depart;
+  delete motion.prior;
+  leaving.delete(motion);
+  motion.delay = d;
+  motion.duration = end - d;
+  if (!d || !motion.from.prior) {
+    return;
+  }
+  // (what it had taken over from itself matters no more, once that is over)
+  const { prior: before, ...prior } = motion.from.prior;
+  motion.prior =
+    before && prior.elapsed < (prior.delay || 0) ? motion.from.prior : prior;
+  const at = motion.prior.elapsed + d;
+  const a = placementAt(motion.prior, at - 1e-3);
+  const b = placementAt(motion.prior, at);
+  motion.depart = b;
+  leaving.set(motion, [
+    (b.x - a.x) / 1e-3,
+    (b.y - a.y) / 1e-3,
+    (b.z - a.z) / 1e-3,
+  ]);
+};
 
 // The motions that take the pieces as drawn (`shown`, placements) to their
 // `targets` (pieceTransforms'), each from its drawn placement, so that a move
@@ -1398,13 +1582,20 @@ const SLIDE_RECHECKS = 20;
 //          An arc, slide or drop whose piece had a `velocity` (its drawn
 //          placement's, from a motion this one takes over from) goes on
 //          at that speed at first (`carry`, carryAt), where that takes it
-//          no higher; else only across, or not at all.
+//          no higher; else only across, or not at all. One that would meet
+//          a moving thing no height clears sets off late (`delay`), landing
+//          when it would have: waiting where it is or, its piece drawn with
+//          the motion it had (`prior`, with its `elapsed`), going on with
+//          that one meanwhile, and setting off from where it has it then
+//          (`depart`).
 //   slide — a piece of the stack in hand (`lifted`, layout.pieceTransforms)
 //          that stays in hand and moves on to the next square: slideAt's,
 //          straight, over PIECE_TRANSITION. If that shape would pass through
 //          anything, still or moving (going on from where a slide called
 //          off mid-way left it; a mini pile beside its way), the whole hand
 //          rises `h` first, crosses as high, and comes down (slideRise).
+//          Sent on while the piece it sets down still rises under it, it
+//          goes on with the piece a while, and sets off late (see below).
 //   drop — the piece the hand sets down on the square it moves on to, while
 //          others stay in hand: slideAt's, with the hand and down onto its
 //          place (`drop`, how far over it the hand goes), landing at
@@ -1551,6 +1742,8 @@ export function motionsFor(
   // only across, likewise (each where it needs no higher arch or rise than
   // none; see below)
   const carries = new Map();
+  // (the velocity a motion set off late has as it sets off, by motion)
+  const leaving = new Map();
   // OLD MOTION (temporary, for comparison; remove with the tuning switch)
   if (!oldMotion) {
     list.forEach((motion) => {
@@ -1559,21 +1752,13 @@ export function motionsFor(
       if (!v || !(flies || motion.kind === "slide" || motion.kind === "drop")) {
         return;
       }
-      const T = motion.duration;
-      // (by the arch the flight takes: a flat one has no launch)
+      // (by the arch the flight takes: a flat one has no launch; and set
+      // off late, by the speed it has then)
       const waysFor = (flat) => {
-        const launch = flies && !flat ? LAUNCH : 0;
-        const by = [v[0] * T, (v[1] - launch) * T, v[2] * T];
-        if (Math.hypot(...by) < 1e-6 * T) {
-          return null;
-        }
-        const across = [by[0], 0, by[2]];
-        return [
-          { by, span: CARRY_SPAN },
-          { by, span: carryBrief(T) },
-          { by: across, span: CARRY_SPAN },
-          { by: across, span: carryBrief(T) },
-        ];
+        const leaves = leaving.has(motion) ? leaving.get(motion) : v;
+        return leaves
+          ? carryWays(leaves, motion.duration, flies && !flat ? LAUNCH : 0)
+          : null;
       };
       carries.set(motion, waysFor);
       const ways = waysFor(false);
@@ -1626,18 +1811,16 @@ export function motionsFor(
   });
   // The stack in hand, moving on as one: as high as it must rise to pass
   // over what it crosses, still or moving, if its own shape would pass
-  // through any of it
-  let rise = slideRise(sliding, stillBoxes, movers);
-  // Carried on as it was going, only if that takes it no higher, as it
-  // must not take it through anything: the first of its ways that does
-  if (sliding.some((motion) => motion.carry)) {
+  // through any of it. Carried on as it was going, only if that takes it no
+  // higher, as it must not take it through anything: the first of its ways
+  // that does
+  const riseOf = () => {
     const ways = sliding.map(
       (motion) => (carries.get(motion) || (() => null))(false) || []
     );
     sliding.forEach((motion) => delete motion.carry);
     const plain = slideRise(sliding, stillBoxes, movers);
-    rise = plain;
-    const most = Math.max(...ways.map((list) => list.length));
+    const most = Math.max(0, ...ways.map((list) => list.length));
     for (let n = 0; n < most; n++) {
       sliding.forEach((motion, i) => {
         if (ways[i][n]) {
@@ -1646,10 +1829,87 @@ export function motionsFor(
       });
       const carried = slideRise(sliding, stillBoxes, movers);
       if (carried <= plain + 1e-9) {
-        rise = carried;
-        break;
+        return carried;
       }
       sliding.forEach((motion) => delete motion.carry);
+    }
+    return plain;
+  };
+  // (how high its lowest piece must go: as high as its own way goes, or
+  // over the tops of what that way meets)
+  const bottom = sliding.reduce(
+    (low, motion) => (!low || motion.from.y < low.from.y ? motion : low),
+    null
+  );
+  let reach = bottom ? slideTop([bottom], 0, true) : 0;
+  if (bottom) {
+    const { carry } = bottom;
+    delete bottom.carry;
+    slideMeets([bottom], stillBoxes, movers, false, (under, bump, top) => {
+      reach = Math.max(reach, top);
+    });
+    if (carry) {
+      bottom.carry = carry;
+    }
+  }
+  let rise = riseOf();
+  // A hand sent on while the piece it is setting down still rises under it
+  // would have to leap clear of it, many squares high. Rather, it goes on
+  // as it was going (its `prior` motion, the one it takes over from), with
+  // the piece under it, and sets off late. Where the rise it would take
+  // leaves something met, or takes its lowest piece more than SLIDE_ROOM
+  // over what its own way needs (`reach`), it tries each `delay` a step
+  // (SLIDE_DELAY_STEP) at a time, up to SLIDE_DELAY_MOST or the first that
+  // needs no rise, with the rise each needs, and takes the least that meets
+  // nothing, under the ceiling (unless its own way passes it), and takes
+  // its lowest piece within SLIDE_SPARE of as low as any does. It lands
+  // when it would have, its time shortened by its delay, so that its sound
+  // is still on time.
+  // OLD MOTION (temporary, for comparison; remove with the tuning switch)
+  const fits = (h) =>
+    slideTop([bottom], h, true) <= reach + SLIDE_ROOM + 1e-9 &&
+    slideClear(sliding, stillBoxes, movers, h) &&
+    (slideTop(sliding, h) <= ceiling || slideTop(sliding, 0) > ceiling);
+  if (
+    !oldMotion &&
+    sliding.length &&
+    sliding.some(({ from }) => from.prior) &&
+    sliding.every(({ from }) => from.prior || !from.velocity) &&
+    !fits(rise)
+  ) {
+    const carried = sliding.map((motion) => motion.carry);
+    const options = [];
+    for (let d = 0; d <= SLIDE_DELAY_MOST + 1e-9; d += SLIDE_DELAY_STEP) {
+      sliding.forEach((motion) => setOff(motion, d, leaving));
+      const h = riseOf();
+      if (
+        slideClear(sliding, stillBoxes, movers, h) &&
+        (slideTop(sliding, h) <= ceiling || slideTop(sliding, 0) > ceiling)
+      ) {
+        options.push({
+          d,
+          h,
+          peak: slideTop([bottom], h, true),
+          carries: sliding.map((motion) => motion.carry),
+        });
+        // (set off late enough to need no rise, it only rides higher on
+        // the way it had the later it sets off)
+        if (h <= 0) {
+          break;
+        }
+      }
+    }
+    const least = Math.min(...options.map(({ peak }) => peak));
+    const chosen = options.find(({ peak }) => peak <= least + SLIDE_SPARE);
+    sliding.forEach((motion, i) => {
+      setOff(motion, chosen ? chosen.d : 0, leaving);
+      motion.carry = chosen ? chosen.carries[i] : carried[i];
+      if (!motion.carry) {
+        delete motion.carry;
+      }
+    });
+    if (chosen) {
+      rise = chosen.h;
     }
   }
   sliding.forEach((motion) => {
@@ -1737,8 +1997,11 @@ export function motionsFor(
       // (and, `held` under the ceiling, that would touch anything at all)
       const touching = [];
       let most = Infinity;
+      // (and whether any meets something no height clears)
+      let stuck = false;
       group.motions.forEach((motion, i) => {
-        const { from, to } = motion;
+        const { to } = motion;
+        const from = motion.depart || motion.from;
         motion.flat = flat || undefined;
         motion.lead = leads[i] * quick > 1 ? leads[i] * quick : undefined;
         // Where it lands: on a standing wall's top, or standing itself
@@ -1768,6 +2031,7 @@ export function motionsFor(
           }
         }
         bans.push(...cleared);
+        stuck = stuck || Boolean(cleared.stuck);
         if (held) {
           touching.push(
             ...bansOf(motion, columns, movers, motion.carry, 0, floor)
@@ -1802,6 +2066,7 @@ export function motionsFor(
         quick,
         need,
         most,
+        stuck,
         over: need - Math.max(most, floor),
         into: bare - Math.max(most, floor),
       };
@@ -1812,20 +2077,64 @@ export function motionsFor(
     // clears what stands beside where it leaves); if none does, the one
     // that reaches least far into what it passes
     // OLD MOTION (temporary, for comparison; remove with the tuning switch)
-    let chosen = plan(false);
-    if (!oldMotion && chosen.over > 1e-9) {
-      const tried = [plan(false, 1, true)];
-      for (const [flat, quick] of CAPPED_SHAPES) {
-        tried.push(plan(flat, quick, true));
-        if (tried[tried.length - 1].over <= 1e-9) {
-          break;
+    const choose = () => {
+      let chosen = plan(false);
+      if (!oldMotion && chosen.over > 1e-9) {
+        const tried = [plan(false, 1, true)];
+        for (const [flat, quick] of CAPPED_SHAPES) {
+          tried.push(plan(flat, quick, true));
+          if (tried[tried.length - 1].over <= 1e-9) {
+            break;
+          }
+        }
+        const clear = tried.find(({ over }) => over <= 1e-9);
+        chosen =
+          clear ||
+          tried.reduce((best, next) => (next.into < best.into ? next : best));
+        chosen = { ...plan(chosen.flat, chosen.quick), over: chosen.over };
+      }
+      return chosen;
+    };
+    let chosen = choose();
+    // One that meets a moving thing no height clears (one setting off from
+    // under or beside a piece in flight, bansOf's RISE_FLOOR) sets off late
+    // instead: the least delay, a step at a time up to ARC_DELAY_MOST of
+    // its time, by which it meets nothing it cannot clear, while waiting or
+    // on its way, and is held under the ceiling no more than it was. It
+    // lands when it would have, its time shortened by its delay, so that its
+    // sound is still on time. Not a flight that lands on a wall's top
+    // (`perch`) or standing (`stood`), nor one of several leaving one place
+    // on one clock (`lead`), nor in a jump, where pieces pass freely.
+    // OLD MOTION (temporary, for comparison; remove with the tuning switch)
+    if (
+      !oldMotion &&
+      !jump &&
+      chosen.stuck &&
+      group.motions.every(
+        (motion, i) =>
+          !motion.perch &&
+          !motion.stood &&
+          leads[i] === 1 &&
+          (motion.from.prior || !motion.from.velocity)
+      )
+    ) {
+      const most =
+        ARC_DELAY_MOST *
+        Math.min(...group.motions.map(({ duration }) => duration));
+      let late = null;
+      for (let d = ARC_STEP; d <= most + 1e-9 && !late; d += ARC_STEP) {
+        group.motions.forEach((motion) => setOff(motion, d, leaving));
+        const next = choose();
+        if (!next.stuck && (next.over <= 1e-9 || chosen.over > 1e-9)) {
+          late = next;
         }
       }
-      const clear = tried.find(({ over }) => over <= 1e-9);
-      chosen =
-        clear ||
-        tried.reduce((best, next) => (next.into < best.into ? next : best));
-      plan(chosen.flat, chosen.quick);
+      if (late) {
+        chosen = late;
+      } else {
+        group.motions.forEach((motion) => setOff(motion, 0, leaving));
+        chosen = choose();
+      }
     }
     const { need, most, over } = chosen;
     // Never under the floor; as high as clearance needs, up to the ceiling

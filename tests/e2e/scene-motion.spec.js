@@ -1385,13 +1385,15 @@ const collisions = (page, stages, times = []) =>
           }
         });
         // A piece whose motion this one takes over from goes on at the
-        // speed it had, as the scene gives it (scene.js's velocityOf)
+        // speed it had, with that motion as far as it had gone, as the
+        // scene gives it (scene.js's velocityOf and startMotions)
         const withSpeed = (id) => {
           const p = drawn.get(id);
           const run = running.get(id);
           if (!run || keep.has(id)) return p;
           const elapsed = start - run.start;
-          if (elapsed - 1e-3 <= (run.m.delay || 0)) return p;
+          const waits = run.m.prior ? 0 : run.m.delay || 0;
+          if (elapsed - 1e-3 <= waits) return p;
           if (elapsed >= endOf(run.m)) return p;
           const a = placementAt(run.m, elapsed - 1e-3);
           return {
@@ -1401,6 +1403,7 @@ const collisions = (page, stages, times = []) =>
               (p.y - a.y) / 1e-3,
               (p.z - a.z) / 1e-3,
             ],
+            prior: { ...run.m, elapsed },
           };
         };
         const fresh = motion.motionsFor(
@@ -2390,17 +2393,27 @@ test("a motion taking over mid-flight goes on at the velocity the piece had", as
             (s.z - r.z) * 1000,
           ]);
         }
+        // Its speed upward in each of its first six frames
+        const frame = 1000 / 60;
+        const frames = [...Array(6).keys()].map(
+          (i) =>
+            ((place((i + 1) * frame).y - place(i * frame).y) * 1000) / frame
+        );
         return {
           span: m.carry ? m.carry.span : null,
           flat: Boolean(m.flat),
           capped: Boolean(m.capped),
           start,
           speeds,
+          frames,
           end: place(m.duration * 1000) === c,
         };
       };
+      // (and in the frame before it was sent on)
+      const before = motion.placementAt(first, at - 1 / 60);
       return {
         velocity,
+        upward: (q.y - before.y) * 60,
         carried: plan({ ...q, velocity }),
         still: plan(q),
       };
@@ -2415,6 +2428,8 @@ test("a motion taking over mid-flight goes on at the velocity the piece had", as
       handOff([], piece("c3"), piece("e3"), piece("c5"), 0.4),
       handOff(stack, piece("c3"), piece("c1"), piece("c4"), 0.7),
       handOff(tall, four("a2"), four("a4"), four("c1"), 0.3, 2.48),
+      // (the third with no ceiling: on round arches)
+      handOff(tall, four("a2"), four("a4"), four("c1"), 0.3),
     ];
   });
   const speed = (v) => Math.hypot(...v);
@@ -2424,13 +2439,15 @@ test("a motion taking over mid-flight goes on at the velocity the piece had", as
     expect(carried.span, `${n}`).not.toBe(null);
     // It sets off at the velocity it had: within 0.5 square a second over
     // its first 0.05 ms, where adding the carry to a launch its new path
-    // has not got (or leaving out one it has: 2.5 upward) misses by 2.5
+    // has not got (or leaving out one it has: 2.5 upward) misses by 2.5.
+    // That guards the carry at the instant it takes over, and only that: a
+    // new path that pulls away hard over its first frames passes it (the
+    // flat arch's old start went from 1.8 to 28.8 squares a second upward
+    // from the frame before to the frame after); the frame check below
+    // guards that.
     expect(apart(carried.start, velocity), `${n}`).toBeLessThan(0.5);
-    // and its first ms within 0.75 (what its own path's pull adds in a ms;
-    // the flat arch rises more steeply, by about 2.6 in its first ms)
-    if (!carried.flat) {
-      expect(apart(carried.speeds[0], velocity), `${n}`).toBeLessThan(0.75);
-    }
+    // and its first ms within 0.75 (what its own path's pull adds in a ms)
+    expect(apart(carried.speeds[0], velocity), `${n}`).toBeLessThan(0.75);
     // No step in its velocity after it either: from one ms to the next,
     // no change more than 0.3 square a second beyond what its changes on
     // either side of it would make it (turning onto its way within three
@@ -2452,9 +2469,18 @@ test("a motion taking over mid-flight goes on at the velocity the piece had", as
   // turned onto its new way within three frames
   expect(result[0].carried.span).toBe(0.5);
   expect(result[1].carried.span).toBeLessThan(0.5);
-  // The third held under the ceiling on the flat arch
+  // The third held under the ceiling on the flat arch, the fourth not
   expect(result[2].carried.flat).toBe(true);
   expect(result[2].carried.capped).toBe(true);
+  expect(result[3].carried.flat).toBe(false);
+  // Frame by frame, the flat arch's speed upward changes no more, from the
+  // frame before it is sent on through its first six, than the round
+  // arch's does
+  const most = ({ upward, carried }) => {
+    const all = [upward, ...carried.frames];
+    return Math.max(...all.slice(1).map((v, i) => Math.abs(v - all[i])));
+  };
+  expect(most(result[2])).toBeLessThanOrEqual(most(result[3]));
 });
 
 // Held under the ceiling, a flight takes a flat arch (motion.js's
@@ -2696,4 +2722,380 @@ test("a hand sent on arrives without passing its square", async ({ page }) => {
     expect(past, label).toBeLessThan(0.01);
     expect(late, label).toBeLessThan(0.01);
   });
+});
+
+// A hand sent on soon after its last tap, while the piece it set down there
+// still rises under it onto a taller stack (on 6x6: a hand of 3 or 4 slid
+// from b1 to c1, sent on to d1 0.01 to 0.1 s later, as the scene sends it,
+// with the motion it had): rather than leap clear of that piece (up to 7.3
+// squares higher than it needed, peaking 9.7 squares above the board where
+// 2.44 would do), it goes on with it a while and sets off late. Its lowest
+// piece peaks no more than about half a square (0.55) above what it must
+// clear: the highest of its own way (as a slide from where it is drawn,
+// with no rise), its two ends, and the tops of what its footprint passes
+// over on its way. It lands when it would have, sets off no later than
+// half its time, and touches nothing (sampled every 0.5 ms). A tap on a
+// hand at rest sets off at once.
+test("a hand sent on soon after its last tap sets off late rather than leaping", async ({
+  page,
+}) => {
+  const { rows, still } = await page.evaluate(async () => {
+    const { motion, dimensions } = await window.app.$scene3d();
+    const FT = dimensions.FLAT_THICKNESS;
+    const { FLAT_SIZE } = dimensions;
+    const LIFT = 3 * FT;
+    const piece = (id, square, i, lifted = false) => ({
+      id,
+      color: 1,
+      kind: "flat",
+      square,
+      x: square.charCodeAt(0) - 97 - 2.5,
+      y: i * FT + (lifted ? LIFT : 0),
+      z: 2.5 - (Number(square.slice(1)) - 1),
+      yaw: 0,
+      ...(lifted ? { lifted: true } : {}),
+    });
+    const stackOn = (square, n) =>
+      [...Array(n).keys()].map((i) => piece(`${square}s${i}`, square, i));
+    const boxOf = (p) => {
+      const h = FLAT_SIZE / 2;
+      return [p.x - h, p.x + h, p.y, p.y + FT, p.z - h, p.z + h];
+    };
+    const depthOf = (a, b) =>
+      Math.min(
+        Math.min(a[1], b[1]) - Math.max(a[0], b[0]),
+        Math.min(a[3], b[3]) - Math.max(a[2], b[2]),
+        Math.min(a[5], b[5]) - Math.max(a[4], b[4])
+      );
+    const runs = (from, to, options) =>
+      new Map(
+        motion.motionsFor(from, to, { animate: true, ...options }).map((m) => [
+          m.id,
+          {
+            delay: 0,
+            ...m,
+            from: from.find((p) => p.id === m.id),
+            to: to.find((p) => p.id === m.id),
+          },
+        ])
+      );
+    const rows = [];
+    let still = null;
+    for (const k of [3, 4])
+      for (const a of [0, 3])
+        for (const b of [0, 6, 12])
+          for (const c of [0, 6, 12])
+            for (const tau of [0.01, 0.02, 0.04, 0.06, 0.08, 0.1]) {
+              const stand = [
+                ...stackOn("b1", a),
+                ...stackOn("c1", b),
+                ...stackOn("d1", c),
+              ];
+              const hand = [...Array(k).keys()].map((i) =>
+                piece(`h${i}`, "b1", a + i, true)
+              );
+              // The first tap: the hand at rest, the bottom piece set down
+              // on c1, the rest held over it
+              const over = hand.map((p, i) =>
+                i ? piece(p.id, "c1", b + i, true) : piece(p.id, "c1", b)
+              );
+              const first = runs([...stand, ...hand], [...stand, ...over]);
+              if (!still) {
+                still = [...first.values()].map(({ delay }) => delay);
+              }
+              // The next, `tau` later: the next piece set down on d1
+              const on = over.map((p, i) =>
+                i === 0
+                  ? p
+                  : i === 1
+                  ? piece(p.id, "d1", c)
+                  : piece(p.id, "d1", c + i - 1, true)
+              );
+              const keep = new Map();
+              const shown = over.map((p) => {
+                const m = first.get(p.id);
+                const q = motion.placementAt(m, tau);
+                if (p.id === "h0") {
+                  keep.set(p.id, { ...m, elapsed: tau });
+                  return q;
+                }
+                const r = motion.placementAt(m, tau - 1e-3);
+                return {
+                  ...q,
+                  velocity: [
+                    (q.x - r.x) / 1e-3,
+                    (q.y - r.y) / 1e-3,
+                    (q.z - r.z) / 1e-3,
+                  ],
+                  prior: { ...m, elapsed: tau },
+                };
+              });
+              const next = runs([...stand, ...shown], [...stand, ...on], {
+                keep,
+              });
+              const at = (id, t) =>
+                id === "h0"
+                  ? motion.placementAt(first.get("h0"), tau + t)
+                  : next.has(id)
+                  ? motion.placementAt(next.get(id), t)
+                  : on.find((p) => p.id === id);
+              const h1 = next.get("h1");
+              // What it must clear, and how high it goes
+              const plain = { ...h1, delay: 0, duration: 0.3 };
+              ["h", "carry", "prior", "depart"].forEach((key) => {
+                delete plain[key];
+              });
+              let need = Math.max(h1.from.y, h1.to.y);
+              let peak = -Infinity;
+              let deepest = 0;
+              const end = Math.max(
+                ...[...next.values()].map((m) => motion.motionEnd(m))
+              );
+              for (let s = 0; s * 5e-4 <= end + 1e-9; s++) {
+                const t = s * 5e-4;
+                const placed = on.map((p) => at(p.id, t));
+                const boxes = placed.map(boxOf);
+                const mine = boxes[1];
+                need = Math.max(need, motion.placementAt(plain, t).y);
+                peak = Math.max(peak, placed[1].y);
+                // (what its footprint passes over: the piece under it, the
+                // stacks)
+                [boxes[0], ...stand.map(boxOf)].forEach((box) => {
+                  if (
+                    mine[0] < box[1] - 0.004 &&
+                    mine[1] > box[0] + 0.004 &&
+                    mine[4] < box[5] - 0.004 &&
+                    mine[5] > box[4] + 0.004
+                  ) {
+                    need = Math.max(need, box[3]);
+                  }
+                });
+                boxes.forEach((box, i) => {
+                  [...boxes.slice(i + 1), ...stand.map(boxOf)].forEach(
+                    (other) => {
+                      deepest = Math.max(deepest, depthOf(box, other));
+                    }
+                  );
+                });
+              }
+              rows.push({
+                label: `${k} in hand, b1 ${a}, c1 ${b}, d1 ${c}, ${tau} s`,
+                above: peak - need,
+                deepest,
+                delays: [...next.values()].map(({ delay }) => delay),
+                lands: [...next.values()].map(
+                  ({ delay, duration }) => delay + duration
+                ),
+              });
+            }
+    return { rows, still };
+  });
+  const late = rows.flatMap(({ delays }) => delays.filter((d) => d > 0));
+  test.info().annotations.push({
+    type: "late departures",
+    description: `${late.length} of ${rows.reduce(
+      (n, { delays }) => n + delays.length,
+      0
+    )} motions, the most ${late.length ? Math.max(...late).toFixed(3) : 0} s`,
+  });
+  expect(still.every((delay) => delay === 0)).toBe(true);
+  // (the case that leapt highest: 9.73 squares up, where 2.44 would do)
+  expect(
+    rows.some(({ label }) => label === "3 in hand, b1 0, c1 12, d1 12, 0.02 s")
+  ).toBe(true);
+  const wrong = rows.flatMap(({ label, above, deepest, delays, lands }) => [
+    ...(above > 0.55
+      ? [`${label}: ${above.toFixed(3)} above what it clears`]
+      : []),
+    ...(deepest > 0.005 ? [`${label}: ${deepest.toFixed(4)} deep`] : []),
+    ...(delays.some((d) => d > 0.15)
+      ? [`${label}: sets off ${Math.max(...delays)} s late`]
+      : []),
+    ...(lands.some((t) => Math.abs(t - 0.3) > 1e-9)
+      ? [`${label}: lands at ${lands}`]
+      : []),
+  ]);
+  expect(wrong).toEqual([]);
+});
+
+// A flight setting off from under or beside a piece in flight (on 8x8, a
+// flat in flight as another piece sets off; the five that touched it, 0.008
+// to 0.133 deep, and 600 random draws of them): it cannot rise clear of that
+// piece before it has left, so it waits till their ways part, and lands
+// when it would have. Neither touches the other (sampled every 0.25 ms for
+// the five, 0.5 ms for the rest), and the draws ask no more arches over 3
+// squares high than before (1)
+test("a flight setting off under a piece in flight waits for it rather than touching", async ({
+  page,
+}) => {
+  const { rows, tall } = await page.evaluate(async (metrics) => {
+    const { motion, dimensions, layout, lights } = await window.app.$scene3d();
+    const FT = dimensions.FLAT_THICKNESS;
+    const ceiling =
+      lights.shadowCeilings(layout.boardLayout(metrics, { size: 8 })).key -
+      0.05;
+    const piece = (id, square, y = 0, kind = "flat") => ({
+      id,
+      color: 1,
+      kind,
+      square,
+      x: square.charCodeAt(0) - 97 - 3.5,
+      y,
+      z: 3.5 - (Number(square.slice(1)) - 1),
+      yaw: 0,
+    });
+    const depthOf = (a, b) =>
+      Math.min(
+        Math.min(a[1], b[1]) - Math.max(a[0], b[0]),
+        Math.min(a[3], b[3]) - Math.max(a[2], b[2]),
+        Math.min(a[5], b[5]) - Math.max(a[4], b[4])
+      );
+    const { FLAT_SIZE, PIECE_HEIGHT } = dimensions;
+    const box = (p) => {
+      const h = FLAT_SIZE / 2;
+      const tall = p.kind === "cap" ? PIECE_HEIGHT.cap : FT;
+      return [p.x - h, p.x + h, p.y, p.y + tall, p.z - h, p.z + h];
+    };
+    const cross = ({ a0, a1, b0, b1, kind, tallSq, tallN, e }, step, top) => {
+      const stack = [...Array(tallN).keys()].map((i) =>
+        piece(`s${i}`, tallSq, i * FT)
+      );
+      const [A0, A1] = [piece("A", a0), piece("A", a1)];
+      const [B0, B1] = [piece("B", b0, 0, kind), piece("B", b1, 0, kind)];
+      const options = { animate: true, ceiling: top };
+      const flight = motion
+        .motionsFor([...stack, A0, B0], [...stack, A1, B0], options)
+        .find((m) => m.id === "A");
+      const mA = { delay: 0, ...flight, from: A0, to: A1, elapsed: e };
+      const mB = {
+        delay: 0,
+        ...motion
+          .motionsFor(
+            [...stack, motion.placementAt(mA, e), B0],
+            [...stack, A1, B1],
+            { ...options, keep: new Map([["A", mA]]) }
+          )
+          .find((m) => m.id === "B"),
+        from: B0,
+        to: B1,
+      };
+      let deepest = 0;
+      for (let k = 0; k * step < motion.motionEnd(mB); k++) {
+        const t = k * step;
+        deepest = Math.max(
+          deepest,
+          depthOf(
+            box(motion.placementAt(mA, e + t)),
+            box(motion.placementAt(mB, t))
+          )
+        );
+      }
+      return {
+        label: `${a0}>${a1} x ${b0}>${b1}${top < Infinity ? " (ceiling)" : ""}`,
+        deepest,
+        h: mB.h,
+        delay: mB.delay,
+        lands: mB.delay + mB.duration - motion.arcDuration(B0, B1),
+      };
+    };
+    const rows = [];
+    // The five, exactly
+    [
+      {
+        a0: "c3",
+        a1: "h4",
+        b0: "h6",
+        b1: "f3",
+        kind: "flat",
+        tallSq: "a3",
+        tallN: 2,
+        e: 0.20579077148437497,
+      },
+      {
+        a0: "c7",
+        a1: "b3",
+        b0: "c6",
+        b1: "g8",
+        kind: "cap",
+        tallSq: "g1",
+        tallN: 0,
+        e: 0.048198147296905525,
+      },
+      {
+        a0: "d1",
+        a1: "h1",
+        b0: "g1",
+        b1: "d7",
+        kind: "cap",
+        tallSq: "g4",
+        tallN: 2,
+        e: 0.20310827064514161,
+      },
+      {
+        a0: "e6",
+        a1: "b3",
+        b0: "c4",
+        b1: "f2",
+        kind: "flat",
+        tallSq: "d3",
+        tallN: 8,
+        e: 0.19550747680664063,
+      },
+      {
+        a0: "g6",
+        a1: "g2",
+        b0: "g4",
+        b1: "a3",
+        kind: "cap",
+        tallSq: "c7",
+        tallN: 4,
+        e: 0.1319915056228638,
+      },
+    ].forEach((one) => {
+      rows.push(cross(one, 2.5e-4, Infinity));
+      rows.push(cross(one, 2.5e-4, ceiling));
+    });
+    // The draws (the reviewer's: seed 7, a tall stack of up to 8 flats)
+    let seed = 7;
+    const rnd = () =>
+      (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const square = () =>
+      String.fromCharCode(97 + Math.floor(rnd() * 8)) +
+      (1 + Math.floor(rnd() * 8));
+    let tall = 0;
+    for (let trial = 0; trial < 600; trial++) {
+      const [a0, a1, b0, b1] = [square(), square(), square(), square()];
+      if (new Set([a0, a1, b0, b1]).size < 4) continue;
+      const kind = rnd() < 0.3 ? "cap" : "flat";
+      const tallSq = square();
+      const tallN = Math.floor(rnd() * 9);
+      if ([a0, a1, b0, b1].includes(tallSq)) continue;
+      const flight = motion
+        .motionsFor([piece("A", a0)], [piece("A", a1)], { animate: true })
+        .find((m) => m.id === "A");
+      const e = rnd() * flight.duration * 0.8;
+      const row = cross(
+        { a0, a1, b0, b1, kind, tallSq, tallN, e },
+        5e-4,
+        Infinity
+      );
+      rows.push(row);
+      if (row.h > 3) tall++;
+    }
+    return { rows, tall };
+  }, motionMetrics(8, false));
+  const late = rows.filter(({ delay }) => delay > 0);
+  test.info().annotations.push({
+    type: "late departures",
+    description: `${late.length} of ${rows.length}, the most ${
+      late.length ? Math.max(...late.map(({ delay }) => delay)).toFixed(3) : 0
+    } s`,
+  });
+  expect(rows.length).toBeGreaterThan(500);
+  const wrong = rows.flatMap(({ label, deepest, lands }) => [
+    ...(deepest > 0.005 ? [`${label}: ${deepest.toFixed(4)} deep`] : []),
+    ...(Math.abs(lands) > 1e-9 ? [`${label}: lands ${lands} s off`] : []),
+  ]);
+  expect(wrong).toEqual([]);
+  expect(tall).toBeLessThanOrEqual(1);
 });

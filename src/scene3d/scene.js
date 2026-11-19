@@ -1438,7 +1438,8 @@ export function createScene(
   };
 
   // Where each piece with a motion is drawn at `now`: `from` until its delay
-  // is over, then on its path (motion.placementAt), and where it belongs
+  // is over (or, going on meanwhile with the motion it took over from, on
+  // that one's way), then on its path (motion.placementAt), and where it belongs
   // once it is there, its motion over. The pieces are written again (and
   // the shadows redrawn) only if one is drawn anywhere else than it was.
   const placeMoving = (now) => {
@@ -1462,7 +1463,7 @@ export function createScene(
         changed = true;
         return;
       }
-      if (elapsed > motion.delay) {
+      if (elapsed > motion.delay || motion.prior) {
         underWay.add(id);
         if (motion.kind !== "lift") {
           flying.add(id);
@@ -1502,11 +1503,12 @@ export function createScene(
     return stopped;
   };
   // How fast the piece of a motion under way moves at `now`, by the clock,
-  // in squares a second: [x, y, z], or null while it waits or once it is
-  // there
+  // in squares a second: [x, y, z], or null while it waits where it is or
+  // once it is there (one that waits going on with the motion it took over
+  // from moves meanwhile)
   const velocityOf = (motion, now) => {
     const elapsed = now - motion.start;
-    const delay = motion.delay || 0;
+    const delay = motion.prior ? 0 : motion.delay || 0;
     const step = 1e-3;
     if (elapsed - step <= delay || elapsed >= motionEnd(motion)) {
       return null;
@@ -1532,10 +1534,17 @@ export function createScene(
       const kept = old && last && sameList([last], [to]);
       if (before.has(to.id)) {
         // A piece whose motion this one takes over from goes on at the
-        // speed it had there
+        // speed it had there, and may go on with that motion a while
+        // (`prior`, as far as it has gone) before it sets off on the new one
         const velocity = old && !kept ? velocityOf(old, now) : null;
         drawn.push(
-          velocity ? { ...before.get(to.id), velocity } : before.get(to.id)
+          velocity
+            ? {
+                ...before.get(to.id),
+                velocity,
+                prior: { ...old, elapsed: now - old.start },
+              }
+            : before.get(to.id)
         );
       }
       if (kept) {
