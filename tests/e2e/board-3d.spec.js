@@ -21,6 +21,7 @@ const {
   toLevel,
   sceneAtRest,
   topView,
+  holdWhen,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -8082,75 +8083,6 @@ test.describe("the last move's outline", () => {
           .pieces.filter((p) => p.square === square)
           .sort((a, b) => a.y - b.y),
       square
-    );
-  // Holds the scene's clock still at the first frame at which the piece
-  // `id`, as drawn, passes `when` (an expression of `p`, the piece); true if
-  // it was caught and still passes as drawn where it is held, false if it
-  // ran past or came to rest first. `slow` is a list of
-  // [expression, seconds]: from the first frame at which the piece passes
-  // an expression, the last of them it passes, the clock is set so that each
-  // frame moves it on by that many seconds of its motion, however long the
-  // frames take. Watched in the page, frame by frame: polled from here, a
-  // round trip slow under load could miss a short stretch of its way, the
-  // piece meanwhile carrying on past it; and under software rendering a
-  // frame can take most of a second, which at the test's own slowed clock
-  // still moves it past a stretch that short. (A motion that has to be
-  // slowed from its very start is started with the clock held still: this
-  // takes it on from the first frame.)
-  const holdWhen = (page, id, when, slow = []) =>
-    page.evaluate(
-      ([id, when, slow]) =>
-        new Promise((resolve, reject) => {
-          const { scene } = window.__scene;
-          const passes = new Function("p", `return Boolean(${when})`);
-          const stages = slow.map(([test, step]) => [
-            new Function("p", `return Boolean(${test})`),
-            step,
-          ]);
-          let last = null;
-          // (an expression that throws, or a piece not drawn, fails the
-          // test at once rather than leaving it to time out)
-          const look = (now) => {
-            try {
-              watch(now);
-            } catch (error) {
-              reject(error);
-            }
-          };
-          const watch = (now) => {
-            const p = scene.snapshot().pieces.find((p) => p.id === id);
-            if (!p) {
-              throw new Error(`no piece ${id} drawn`);
-            }
-            if (passes(p)) {
-              // Held, and drawn where it is held: the clock ran on a little
-              // past the frame drawn last (by a step at most, if slowed), so
-              // it is looked at again there
-              scene.setTimeScale(0);
-              scene.drawNow();
-              const held = scene.snapshot().pieces.find((p) => p.id === id);
-              resolve(passes(held));
-              return;
-            }
-            if (!scene.stats().moving) {
-              resolve(false);
-              return;
-            }
-            const stage = stages.filter(([test]) => test(p)).pop();
-            if (stage) {
-              // (held still until a frame's length is known)
-              scene.setTimeScale(
-                last === null
-                  ? 0
-                  : stage[1] / Math.max((now - last) / 1000, 0.001)
-              );
-            }
-            last = now;
-            requestAnimationFrame(look);
-          };
-          requestAnimationFrame(look);
-        }),
-      [id, when, slow]
     );
   // The corners of the box round a piece, `pad` wider on every side
   const cornersOf = ({ x, y, z, kind }, pad = 0.06) => {

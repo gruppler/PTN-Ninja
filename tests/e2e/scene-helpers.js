@@ -418,7 +418,85 @@ const saveTheme = (page, theme) =>
     await dispatch("ui/SET_UI", ["themeID", theme.id]);
   }, theme);
 
+// Holds the scene's clock still at the first frame at which the piece
+// `id`, as drawn, passes `when` (an expression of `p`, the piece, and
+// `shot`, the scene's snapshot); true if it was caught and still passes as
+// drawn where it is held, false if it ran past or came to rest first.
+// `slow` is a list of [expression, seconds]: from the first frame at which
+// the piece passes an expression, the last of them it passes, the clock is
+// set so that each frame moves it on by that many seconds of its motion,
+// however long the frames take. `scene` is an expression for the scene:
+// buildScene's (board-3d.spec.js) unless given, or the app's. Watched in
+// the page, frame by frame: polled from here, a round trip slow under load
+// could miss a short stretch of its way, the piece meanwhile carrying on
+// past it; and under software rendering a frame can take most of a second,
+// which at the test's own slowed clock still moves it past a stretch that
+// short. (A motion that has to be slowed from its very start is started
+// with the clock held still: this takes it on from the first frame, and
+// does not take a first frame with nothing moving yet as its end.)
+const holdWhen = (page, id, when, slow = [], scene = "window.__scene.scene") =>
+  page.evaluate(
+    ([id, when, slow, sceneOf]) =>
+      new Promise((resolve, reject) => {
+        const scene = new Function(`return ${sceneOf}`)();
+        const passes = new Function("p", "shot", `return Boolean(${when})`);
+        const stages = slow.map(([test, step]) => [
+          new Function("p", "shot", `return Boolean(${test})`),
+          step,
+        ]);
+        let last = null;
+        // (an expression that throws, or a piece not drawn, fails the
+        // test at once rather than leaving it to time out)
+        const look = (now) => {
+          try {
+            watch(now);
+          } catch (error) {
+            reject(error);
+          }
+        };
+        const pieceIn = (shot) => {
+          const p = shot.pieces.find((p) => p.id === id);
+          if (!p) {
+            throw new Error(`no piece ${id} drawn`);
+          }
+          return p;
+        };
+        const watch = (now) => {
+          const shot = scene.snapshot();
+          const p = pieceIn(shot);
+          if (passes(p, shot)) {
+            // Held, and drawn where it is held: the clock ran on a little
+            // past the frame drawn last (by a step at most, if slowed), so
+            // it is looked at again there
+            scene.setTimeScale(0);
+            scene.drawNow();
+            const held = scene.snapshot();
+            resolve(passes(pieceIn(held), held));
+            return;
+          }
+          if (!scene.stats().moving && last !== null) {
+            resolve(false);
+            return;
+          }
+          const stage = stages.filter(([test]) => test(p, shot)).pop();
+          if (stage) {
+            // (held still until a frame's length is known)
+            scene.setTimeScale(
+              last === null
+                ? 0
+                : stage[1] / Math.max((now - last) / 1000, 0.001)
+            );
+          }
+          last = now;
+          requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+    [id, when, slow, scene]
+  );
+
 module.exports = {
+  holdWhen,
   rgbOf,
   toLinear,
   toLevel,

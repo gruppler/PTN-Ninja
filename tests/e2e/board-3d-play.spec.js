@@ -14,6 +14,7 @@ const {
   choose,
   find,
   showing,
+  holdWhen,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -2092,7 +2093,7 @@ test("pieces set down in place by hotkeys sound as they land, once", async ({
         .poll(async () => (await sceneStats(page)).moving, { timeout: 30000 })
         .toBeGreaterThan(0);
       start = await page.evaluate(() => window.__vm.BoardScene.scene.now());
-      landed = await holdAt(page, ids[0], "p.y <= rest + 1e-6", 0);
+      landed = await holdShade(page, ids[0], "p.y <= 1e-6");
       landed.at = await page.evaluate(() => window.__vm.BoardScene.scene.now());
     } finally {
       await timeScale(page, 1);
@@ -3097,52 +3098,24 @@ test("a piece in flight has no contact shade until it lands", async ({
   expect(await contacts()).toBe(resting + 1);
 });
 
-// Holds the scene's clock still at the first frame at which the piece `id`,
-// as drawn, passes `when` (an expression of `p`, the piece, and `rest`,
-// as given), each frame moving its motion on by `step` seconds however long
-// the frames take; resolves to the piece and its contact shade (null if it
-// has none) as drawn where it is held, or null if the piece came to rest
-// first. Started on a stopped clock, so that it is watched from its start.
-const holdAt = (page, id, when, rest, step = 0.01) =>
-  page.evaluate(
-    ([id, when, rest, step]) =>
-      new Promise((resolve, reject) => {
-        const scene = window.__vm.BoardScene.scene;
-        const passes = new Function("p", "rest", `return Boolean(${when})`);
-        const seen = () => {
-          const shot = scene.snapshot();
-          return {
-            piece: shot.pieces.find((p) => p.id === id),
-            shade: shot.shades.find((s) => s.id === id) || null,
-          };
-        };
-        let last = null;
-        const watch = (now) => {
-          try {
-            const { piece } = seen();
-            if (passes(piece, rest)) {
-              scene.setTimeScale(0);
-              scene.drawNow();
-              resolve(seen());
-              return;
-            }
-            if (!scene.stats().moving && last !== null) {
-              resolve(null);
-              return;
-            }
-            scene.setTimeScale(
-              last === null ? 0 : step / Math.max((now - last) / 1000, 0.001)
-            );
-            last = now;
-            requestAnimationFrame(watch);
-          } catch (error) {
-            reject(error);
-          }
-        };
-        requestAnimationFrame(watch);
-      }),
-    [id, when, rest, step]
-  );
+// The app's scene, for holdWhen
+const APP_SCENE = "window.__vm.BoardScene.scene";
+// The piece `id` and its contact shade (null if it has none), as drawn now
+const drawnWithShade = (page, id) =>
+  page.evaluate((id) => {
+    const shot = window.__vm.BoardScene.scene.snapshot();
+    return {
+      piece: shot.pieces.find((p) => p.id === id),
+      shade: shot.shades.find((s) => s.id === id) || null,
+    };
+  }, id);
+// Holds the app's scene where the piece `id` passes `when` (holdWhen's),
+// its motion moved on 0.01 s a frame from its start: the piece and its
+// contact shade as drawn there, or null if it came to rest first
+const holdShade = async (page, id, when) =>
+  (await holdWhen(page, id, when, [["true", 0.01]], APP_SCENE))
+    ? drawnWithShade(page, id)
+    : null;
 
 // White's next flat lies alone at the bottom of its pile on the table, with
 // its contact shade under it
@@ -3247,9 +3220,7 @@ for (const [name, setup, putBack, alone] of [
       // A quarter, half and three quarters of the way down
       held = [];
       for (const share of [0.75, 0.5, 0.25]) {
-        held.push(
-          await holdAt(page, id, `p.y < rest * ${share}`, SELECTED_LIFT)
-        );
+        held.push(await holdShade(page, id, `p.y < ${SELECTED_LIFT * share}`));
       }
     } finally {
       await timeScale(page, 1);
@@ -3304,7 +3275,7 @@ test("a chosen reserve piece turned has no contact shade", async ({ page }) => {
           alt: true,
         })
       );
-      held = await holdAt(page, id, `p.stand !== undefined && ${stand}`, 0);
+      held = await holdShade(page, id, `p.stand !== undefined && ${stand}`);
     } finally {
       await timeScale(page, 1);
     }
@@ -3316,8 +3287,10 @@ test("a chosen reserve piece turned has no contact shade", async ({ page }) => {
 
 // A jump of many plies (the first and last buttons): a wall going back to
 // its reserve pile lies down on the way, and a flat going from it to stand
-// as a wall stands up on the way, as a wall placed does; with a capstone in
-// the game too, flying back with them
+// as a wall stands up on the way, as a wall placed does, each wall held half
+// way across in turn; with a capstone in the game too, flying back with
+// them, which flies to its own place in the reserve, not to one over it (a
+// capstone landing on a wall it flattens is aimed at the wall's top)
 for (const [name, ptn] of [
   ["with a capstone", '[Size "5"]\n\n1. a1 e5 2. Sc3 Sc4 3. Cd3 b2'],
   ["without a capstone", '[Size "5"]\n\n1. a1 e5 2. Sc3 Sc4 3. d3 b2'],
@@ -3327,12 +3300,17 @@ for (const [name, ptn] of [
   }) => {
     await loadPTN(page, ptn);
     await enter3D(page);
-    const walls = await page.evaluate(() =>
-      Object.values(window.app.$store.state.game.board.pieces)
-        .filter((p) => p.square && p.isStanding)
-        .map((p) => p.id)
-    );
+    const { walls, caps } = await page.evaluate(() => {
+      const pieces = Object.values(window.app.$store.state.game.board.pieces);
+      return {
+        walls: pieces.filter((p) => p.square && p.isStanding).map((p) => p.id),
+        caps: pieces
+          .filter((p) => p.square && p.type === "cap")
+          .map((p) => p.id),
+      };
+    });
     expect(walls).toHaveLength(2);
+    expect(caps).toHaveLength(name === "with a capstone" ? 1 : 0);
     const drawn = (id) =>
       page.evaluate(
         (id) =>
@@ -3341,56 +3319,87 @@ for (const [name, ptn] of [
             .pieces.find((p) => p.id === id),
         id
       );
-    for (const [action, kind] of [
-      ["game/FIRST", "flat"],
-      ["game/LAST", "wall"],
-    ]) {
-      const from = await drawn(walls[0]);
+    // Where the piece `id` rests in the position shown
+    const target = (id) =>
+      page.evaluate(async (id) => {
+        const { layout } = await window.app.$scene3d();
+        const { state } = window.app.$store;
+        return layout
+          .pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform: state.ui.boardTransform,
+            showUnplayed: state.ui.unplayedPieces,
+            buried: state.ui.board3DBuried,
+          })
+          .find((p) => p.id === id);
+      }, id);
+    // Jumps by `action`, holding the piece `id` once it passes `when` (an
+    // expression of `p` and `to`, where it will rest): it as held, or null
+    const jump = async (action, id, when) => {
+      const from = await drawn(id);
       await timeScale(page, 0);
       let held;
+      let to;
       try {
         await page.evaluate(
           (action) => window.app.$store.dispatch(action),
           action
         );
-        await expect
-          .poll(async () => (await drawn(walls[0])).kind === from.kind)
-          .toBe(true);
-        // Half way across, in the air
-        const to = await page.evaluate(async (id) => {
-          const { layout } = await window.app.$scene3d();
-          const { state } = window.app.$store;
-          return layout
-            .pieceTransforms({
-              pieces: state.game.board.pieces,
-              config: state.game.config,
-              transform: state.ui.boardTransform,
-              showUnplayed: state.ui.unplayedPieces,
-              buried: state.ui.board3DBuried,
-            })
-            .find((p) => p.id === id);
-        }, walls[0]);
-        expect(to.kind).toBe(kind);
-        const middle = (from.x + to.x) / 2;
-        held = await holdAt(
+        to = await target(id);
+        held = (await holdWhen(
           page,
-          walls[0],
-          `p.air && (p.x - rest) * ${Math.sign(to.x - from.x)} > 0`,
-          middle
-        );
+          id,
+          `(${when})(p, ${JSON.stringify(to)}, ${JSON.stringify(from)})`,
+          [["true", 0.01]],
+          APP_SCENE
+        ))
+          ? await drawn(id)
+          : null;
       } finally {
         await timeScale(page, 1);
       }
-      expect(held, `${action}: caught half way`).not.toBe(null);
-      // Turning: neither standing nor lying
-      expect(held.piece.stand, action).toBeGreaterThan(0.05);
-      expect(held.piece.stand, action).toBeLessThan(0.95);
       await atRest(page);
-      for (const id of walls) {
-        const piece = await drawn(id);
-        expect(piece.kind, `${action}: ${id}`).toBe(kind);
-        expect(piece.stand, `${action}: ${id}`).toBe(undefined);
+      return { held, to };
+    };
+    // Each wall, half way across in the air
+    const halfWay =
+      "(p, to, from) => p.air && (p.x - (from.x + to.x) / 2) * Math.sign(to.x - from.x) > 0";
+    for (const id of walls) {
+      for (const [action, kind] of [
+        ["game/FIRST", "flat"],
+        ["game/LAST", "wall"],
+      ]) {
+        const { held, to } = await jump(action, id, halfWay);
+        expect(to.kind).toBe(kind);
+        expect(held, `${action}: ${id} caught half way`).not.toBe(null);
+        // Turning: neither standing nor lying
+        expect(held.stand, `${action}: ${id}`).toBeGreaterThan(0.05);
+        expect(held.stand, `${action}: ${id}`).toBeLessThan(0.95);
+        for (const wall of walls) {
+          const piece = await drawn(wall);
+          expect(piece.kind, `${action}: ${wall}`).toBe(kind);
+          expect(piece.stand, `${action}: ${wall}`).toBe(undefined);
+        }
       }
+    }
+    // The capstone over its place in the reserve: come down nearly to it,
+    // not still a wall's height above it; then where it rests
+    const { PIECE_HEIGHT } = await page.evaluate(
+      async () => (await window.app.$scene3d()).dimensions
+    );
+    const perch = PIECE_HEIGHT.wall - PIECE_HEIGHT.flat;
+    for (const id of caps) {
+      const { held, to } = await jump(
+        "game/FIRST",
+        id,
+        "(p, to) => p.air && Math.hypot(p.x - to.x, p.z - to.z) < 0.02"
+      );
+      expect(held, `${id} caught over its place`).not.toBe(null);
+      expect(held.y - to.y, `${id} over its place`).toBeLessThan(perch / 2);
+      const piece = await drawn(id);
+      expect([piece.x, piece.y, piece.z]).toEqual([to.x, to.y, to.z]);
+      await jump("game/LAST", id, "() => false");
     }
   });
 }
