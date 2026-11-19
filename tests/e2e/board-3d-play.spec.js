@@ -2030,6 +2030,99 @@ test("landings agree with the sounds for a move made by hotkeys", async ({
   }
 });
 
+// Pieces set back down on the stack's own square by the move hotkeys sound
+// as they land there, once: each set down, and the rest as Escape lets them
+// go
+test("pieces set down in place by hotkeys sound as they land, once", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x5/x5/x,121,12,x2 1 10"]');
+  await enter3D(page);
+  const sound = await page.evaluate(() => {
+    const { ui } = window.app.$store.state;
+    return [ui.sound, ui.soundVolume];
+  });
+  // As in the test above: a context that never starts, its requests
+  // recorded all the same
+  await page.evaluate(() =>
+    window.app.$sound.player.setContextFactory(() => ({
+      state: "suspended",
+      currentTime: 0,
+      destination: {},
+      resume: () => new Promise(() => {}),
+      close: () => Promise.resolve(),
+      createBuffer: () => ({ copyToChannel() {} }),
+      createGain: () => ({ gain: {}, connect() {} }),
+      createBufferSource: () => ({ connect() {}, start() {} }),
+    }))
+  );
+  await setUI(page, "sound", "moves");
+  await setUI(page, "soundVolume", 80);
+  const heard = () =>
+    page.evaluate(() =>
+      window.app.$sound.player.history.map(({ at }) => at.toFixed(2))
+    );
+  const clear = () =>
+    page.evaluate(() => (window.app.$sound.player.history.length = 0));
+  // b1's pieces, bottom first
+  const ids = await page.evaluate(() =>
+    Object.values(window.app.$store.state.game.board.pieces)
+      .filter((p) => p.square === "b1")
+      .sort((a, b) => a.z - b.z)
+      .map((p) => p.id)
+  );
+  expect(ids).toHaveLength(3);
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/HOVER_SQUARE", "b1")
+    );
+    await page.keyboard.press("3");
+    await expect.poll(async () => (await store(page)).selected).toBe(3);
+    await atRest(page);
+
+    // The bottom one set back down: it lands on the board when its sound
+    // plays, and only it sounds
+    await clear();
+    await timeScale(page, 0);
+    let landed;
+    let start;
+    try {
+      await page.keyboard.press("1");
+      await expect
+        .poll(async () => (await sceneStats(page)).moving, { timeout: 30000 })
+        .toBeGreaterThan(0);
+      start = await page.evaluate(() => window.__vm.BoardScene.scene.now());
+      landed = await holdAt(page, ids[0], "p.y <= rest + 1e-6", 0);
+      landed.at = await page.evaluate(() => window.__vm.BoardScene.scene.now());
+    } finally {
+      await timeScale(page, 1);
+    }
+    expect(landed).not.toBe(null);
+    expect(landed.at - start).toBeCloseTo(0.3, 1);
+    await atRest(page);
+    expect(await heard()).toEqual(["0.30"]);
+    expect(await store(page)).toMatchObject({ selected: 2 });
+
+    // Escape: the two still in hand come down on it together, as one sound
+    await clear();
+    await page.keyboard.press("Escape");
+    await expect.poll(heard, { timeout: 30000 }).toEqual(["0.30"]);
+    await atRest(page);
+    expect(await heard()).toEqual(["0.30"]);
+    expect(
+      await page.evaluate(() =>
+        window.app.$sound.player.history.map(({ name }) => name)
+      )
+    ).toEqual(["flatStack"]);
+    expect(await store(page)).toMatchObject({ selected: 0 });
+    await expectAtPosition(page);
+  } finally {
+    await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
+    await setUI(page, "sound", sound[0]);
+    await setUI(page, "soundVolume", sound[1]);
+  }
+});
+
 test("without animation, and while the scrub bar is dragged, pieces jump", async ({
   page,
 }) => {
@@ -3070,6 +3163,12 @@ for (const [name, setup, putBack, alone] of [
     [["game/SELECT_PIECE", { type: "flat" }], ["toggle"]],
     ["game/SELECT_PIECE", { type: "cap" }],
   ],
+  // Lies back down in its pile as a flat, not left standing there
+  [
+    "a reserve wall let go by Escape",
+    [["game/SELECT_PIECE", { type: "flat" }], ["toggle"]],
+    ["Escape"],
+  ],
   [
     "a reserve flat let go for the capstone",
     [["game/SELECT_PIECE", { type: "flat" }]],
@@ -3093,19 +3192,21 @@ for (const [name, setup, putBack, alone] of [
     await loadPTN(page, PILE_BOTTOM);
     await enter3D(page);
     const run = (action) =>
-      page.evaluate(([type, payload]) => {
-        if (type === "drop") {
-          return window.__vm.Board.dropPiece();
-        }
-        if (type === "toggle") {
-          // As a second tap on the chosen reserve piece does
-          return window.app.$store.dispatch("game/SELECT_PIECE", {
-            type: "flat",
-            alt: true,
-          });
-        }
-        return window.app.$store.dispatch(type, payload);
-      }, action);
+      action[0] === "Escape"
+        ? page.keyboard.press("Escape")
+        : page.evaluate(([type, payload]) => {
+            if (type === "drop") {
+              return window.__vm.Board.dropPiece();
+            }
+            if (type === "toggle") {
+              // As a second tap on the chosen reserve piece does
+              return window.app.$store.dispatch("game/SELECT_PIECE", {
+                type: "flat",
+                alt: true,
+              });
+            }
+            return window.app.$store.dispatch(type, payload);
+          }, action);
     const id = await page.evaluate((square) => {
       const { pieces } = window.app.$store.state.game.board;
       if (square) {
