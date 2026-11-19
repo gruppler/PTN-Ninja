@@ -62,6 +62,7 @@ import {
   INSET_LIFT,
   LIP,
   PIECE_HEIGHT,
+  SELECTED_LIFT,
 } from "./dimensions";
 import {
   capGeometry,
@@ -470,9 +471,6 @@ export function createScene(
   let motions = new Map();
   const underWay = new Set();
   const flying = new Set();
-  // Of those under way, the ones standing up or lying down in place, which
-  // keep the board's contact shade of where they will lie
-  const tipping = new Set();
   // The pieces that go see-through as buried only once the piece burying
   // them lands: when, on the clock, by id
   const fadeLater = new Map();
@@ -1291,6 +1289,8 @@ export function createScene(
     );
   };
 
+  // The contact shades as last set
+  let shadesShown = [];
   // Writes every piece as drawn now into its mesh, with the contact shades of
   // the pieces at rest and the counts on the pieces where they are drawn
   const writePieces = () => {
@@ -1338,17 +1338,32 @@ export function createScene(
     Object.keys(meshes).forEach(writeMesh);
     writeOutlines(drawn, faded);
     // On the board, the pieces at rest: where they belong, or waiting to
-    // start for their place (a wall that falls when a capstone lands), and
-    // where one standing up or lying down in place will lie
+    // start for their place (a wall that falls when a capstone lands); and
+    // those rising in place from where they rest or coming down to it (a
+    // piece chosen or let go, standing up or lying down as it goes, a wall
+    // flattened), each drawn as it stands now and shaded as near as it is
+    // to where it rests: whole there, fading to none SELECTED_LIFT above it,
+    // where a chosen piece is lifted to
     const resting = [];
+    const nearness = new Map();
     drawn.forEach((piece, i) => {
       const id = piece.id;
-      const shade =
+      let shade =
         piece === placed[i] || (motions.has(id) && !underWay.has(id))
           ? piece
-          : tipping.has(id)
-          ? placed[i]
           : null;
+      const motion = shade ? null : motions.get(id);
+      if (
+        motion &&
+        (motion.kind === "tip" || (motion.kind === "lift" && !motion.tuck))
+      ) {
+        const floor = motion.to.y - (motion.to.lifted ? SELECTED_LIFT : 0);
+        const near = 1 - (piece.y - floor) / SELECTED_LIFT;
+        if (near > 0) {
+          shade = { ...piece, y: floor };
+          nearness.set(id, Math.min(near, 1));
+        }
+      }
       if (shade) {
         resting.push(
           shade.faded && !faded[i] ? { ...shade, faded: false } : shade
@@ -1357,7 +1372,12 @@ export function createScene(
     });
     const shades = contactShades(resting);
     const byId = new Map(resting.map((piece) => [piece.id, piece]));
-    shades.forEach((shade) => (shade.opacity = solidity(byId.get(shade.id))));
+    shades.forEach(
+      (shade) =>
+        (shade.opacity =
+          solidity(byId.get(shade.id)) *
+          (nearness.has(shade.id) ? nearness.get(shade.id) : 1))
+    );
     if (ride) {
       // The shades of the pieces riding the board, as they lay before it
       // turned, carried with it: each turned with its piece
@@ -1377,6 +1397,7 @@ export function createScene(
       });
     }
     contact.set(shades);
+    shadesShown = shades;
     tops.clear();
     drawn.forEach(({ id, kind, x, y, z, scale = 1 }) =>
       tops.set(id, { x, top: y + PIECE_HEIGHT[kind] * scale, z, scale })
@@ -1447,7 +1468,6 @@ export function createScene(
     const fading = fadeLater.size;
     underWay.clear();
     flying.clear();
-    tipping.clear();
     let changed = false;
     const show = (id, placement) => {
       if (shown.get(id) !== placement) {
@@ -1467,9 +1487,6 @@ export function createScene(
         underWay.add(id);
         if (motion.kind !== "lift") {
           flying.add(id);
-        }
-        if (motion.kind === "tip") {
-          tipping.add(id);
         }
       }
       show(id, placementAt(motion, elapsed));
@@ -1497,7 +1514,6 @@ export function createScene(
     motions = new Map();
     underWay.clear();
     flying.clear();
-    tipping.clear();
     fadeLater.clear();
     moving = 0;
     return stopped;
@@ -2463,7 +2479,7 @@ export function createScene(
     },
 
     // The pieces as drawn now, sorted by id: every field each placement was
-    // given, and its scale; the number of contact shades; the stack counts on
+    // given, and its scale; the number of contact shades, and each shade; the stack counts on
     // the pieces, where each lies; the marks on the board, and the marks on
     // the squares (setSquareMarks's `list`) and the roads (setRoads's), as
     // given; the road segments shown, where each is drawn; the ids of the
@@ -2480,6 +2496,13 @@ export function createScene(
           };
         }),
         contacts: contact.count(),
+        // Each contact shade: its piece's id, its size and how dark it is
+        shades: shadesShown.map(({ id, width, depth, opacity }) => ({
+          id,
+          width,
+          depth,
+          opacity: opacity === undefined ? 1 : opacity,
+        })),
         counts: countList
           .filter(({ pieceId }) => tops.has(pieceId))
           .map(({ pieceId, text }) => {

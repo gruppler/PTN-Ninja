@@ -616,12 +616,19 @@ const FOOTPRINTS = {
 // stack contact (materials.js) instead, and a piece above the board with
 // nothing under it has none: a lifted one too. A faded piece has none, and
 // the piece on it none either: seen through it, a shade would be a dark slab
-// in the stack.
+// in the stack. A flat or wall part-way through standing up or lying down
+// (a `stand` between 0 and 1, motion.js's) covers as much as it is drawn
+// standing: from a flat's width to a wall's.
 export function contactShades(all) {
   return all
     .filter((p) => !p.faded && p.y <= 0)
-    .map(({ id, kind, x, z, yaw, scale = 1 }) => {
-      const { width, depth, radius } = FOOTPRINTS[kind];
+    .map(({ id, kind, x, z, yaw, stand, scale = 1 }) => {
+      const { depth, radius } = FOOTPRINTS[kind];
+      let { width } = FOOTPRINTS[kind];
+      if (kind !== "cap" && stand !== undefined) {
+        const a = (stand * Math.PI) / 2;
+        width = FLAT_SIZE * Math.cos(a) + FLAT_THICKNESS * Math.sin(a);
+      }
       return {
         id,
         x,

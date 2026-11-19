@@ -3004,6 +3004,215 @@ test("a piece in flight has no contact shade until it lands", async ({
   expect(await contacts()).toBe(resting + 1);
 });
 
+// Holds the scene's clock still at the first frame at which the piece `id`,
+// as drawn, passes `when` (an expression of `p`, the piece, and `rest`,
+// as given), each frame moving its motion on by `step` seconds however long
+// the frames take; resolves to the piece and its contact shade (null if it
+// has none) as drawn where it is held, or null if the piece came to rest
+// first. Started on a stopped clock, so that it is watched from its start.
+const holdAt = (page, id, when, rest, step = 0.01) =>
+  page.evaluate(
+    ([id, when, rest, step]) =>
+      new Promise((resolve, reject) => {
+        const scene = window.__vm.BoardScene.scene;
+        const passes = new Function("p", "rest", `return Boolean(${when})`);
+        const seen = () => {
+          const shot = scene.snapshot();
+          return {
+            piece: shot.pieces.find((p) => p.id === id),
+            shade: shot.shades.find((s) => s.id === id) || null,
+          };
+        };
+        let last = null;
+        const watch = (now) => {
+          try {
+            const { piece } = seen();
+            if (passes(piece, rest)) {
+              scene.setTimeScale(0);
+              scene.drawNow();
+              resolve(seen());
+              return;
+            }
+            if (!scene.stats().moving && last !== null) {
+              resolve(null);
+              return;
+            }
+            scene.setTimeScale(
+              last === null ? 0 : step / Math.max((now - last) / 1000, 0.001)
+            );
+            last = now;
+            requestAnimationFrame(watch);
+          } catch (error) {
+            reject(error);
+          }
+        };
+        requestAnimationFrame(watch);
+      }),
+    [id, when, rest, step]
+  );
+
+// White's next flat lies alone at the bottom of its pile on the table, with
+// its contact shade under it
+const PILE_BOTTOM =
+  '[Size "5"]\n\n1. a1 e5 2. b1 d5 3. c1 c5 4. d1 b5 5. e1 a4';
+
+// A piece lifted, or chosen from the reserve, has no contact shade; put
+// back, its shade grows as it comes down, whole once it lies where it rests,
+// and is as wide as the piece stands: by every way it is put back
+for (const [name, setup, putBack, alone] of [
+  [
+    "a reserve wall let go by a tap on the panel",
+    [["game/SELECT_PIECE", { type: "flat" }], ["toggle"]],
+    ["drop"],
+  ],
+  [
+    "a reserve wall let go for the capstone",
+    [["game/SELECT_PIECE", { type: "flat" }], ["toggle"]],
+    ["game/SELECT_PIECE", { type: "cap" }],
+  ],
+  [
+    "a reserve flat let go for the capstone",
+    [["game/SELECT_PIECE", { type: "flat" }]],
+    ["game/SELECT_PIECE", { type: "cap" }],
+  ],
+  [
+    "a reserve flat let go by a tap on the panel",
+    [["game/SELECT_PIECE", { type: "flat" }]],
+    ["drop"],
+  ],
+  [
+    "a flat on the board put back",
+    [["game/SELECT_SQUARE", { square: "c1" }]],
+    ["game/CANCEL_MOVE"],
+    "c1",
+  ],
+]) {
+  test(`the contact shade follows the piece down: ${name}`, async ({
+    page,
+  }) => {
+    await loadPTN(page, PILE_BOTTOM);
+    await enter3D(page);
+    const run = (action) =>
+      page.evaluate(([type, payload]) => {
+        if (type === "drop") {
+          return window.__vm.Board.dropPiece();
+        }
+        if (type === "toggle") {
+          // As a second tap on the chosen reserve piece does
+          return window.app.$store.dispatch("game/SELECT_PIECE", {
+            type: "flat",
+            alt: true,
+          });
+        }
+        return window.app.$store.dispatch(type, payload);
+      }, action);
+    const id = await page.evaluate((square) => {
+      const { pieces } = window.app.$store.state.game.board;
+      if (square) {
+        return Object.values(pieces).find((p) => p.square === square).id;
+      }
+      return Object.values(pieces)
+        .filter((p) => !p.square && p.color === 1 && p.type === "flat")
+        .sort((a, b) => a.index - b.index)[0].id;
+    }, alone);
+    const drawn = () =>
+      page.evaluate((id) => {
+        const shot = window.__vm.BoardScene.scene.snapshot();
+        return {
+          piece: shot.pieces.find((p) => p.id === id),
+          shade: shot.shades.find((s) => s.id === id) || null,
+        };
+      }, id);
+    const resting = await drawn();
+    expect(resting.piece.y).toBe(0);
+    expect(resting.shade.opacity).toBe(1);
+    const { SELECTED_LIFT, FLAT_SIZE, FLAT_THICKNESS } = await page.evaluate(
+      async () => (await window.app.$scene3d()).dimensions
+    );
+    for (const action of setup) {
+      await run(action);
+      await atRest(page);
+    }
+    // Chosen: lifted, with no shade, and a wall if it was stood up
+    const lifted = await drawn();
+    expect(lifted.piece.y).toBeCloseTo(SELECTED_LIFT, 6);
+    expect(lifted.shade).toBe(null);
+    const wall = lifted.piece.kind === "wall";
+    expect(wall).toBe(setup.length > 1);
+    await timeScale(page, 0);
+    let held;
+    try {
+      await run(putBack);
+      // A quarter, half and three quarters of the way down
+      held = [];
+      for (const share of [0.75, 0.5, 0.25]) {
+        held.push(
+          await holdAt(page, id, `p.y < rest * ${share}`, SELECTED_LIFT)
+        );
+      }
+    } finally {
+      await timeScale(page, 1);
+    }
+    let previous = 0;
+    held.forEach((at, i) => {
+      expect(at, `held ${i}`).not.toBe(null);
+      const { piece, shade } = at;
+      // Neither the lifted piece's (none) nor the resting one's (whole), and
+      // darker the lower it is
+      expect(shade, `shade at y ${piece.y}`).not.toBe(null);
+      expect(shade.opacity).toBeGreaterThan(previous);
+      expect(shade.opacity).toBeLessThan(1);
+      previous = shade.opacity;
+      if (wall) {
+        // Lying down, and as wide as it is drawn standing (turned on its
+        // edge, so wider than a wall's)
+        expect(piece.stand).toBeGreaterThan(0);
+        expect(piece.stand).toBeLessThan(1);
+        const a = (piece.stand * Math.PI) / 2;
+        expect(shade.width).toBeCloseTo(
+          FLAT_SIZE * Math.cos(a) + FLAT_THICKNESS * Math.sin(a),
+          6
+        );
+        expect(shade.width).toBeGreaterThan(FLAT_THICKNESS + 1e-3);
+      }
+    });
+    await atRest(page);
+    expect(await drawn()).toEqual(resting);
+  });
+}
+
+// A reserve piece stood up or laid down while chosen stays lifted, with no
+// contact shade all the while
+test("a chosen reserve piece turned has no contact shade", async ({ page }) => {
+  await loadPTN(page, PILE_BOTTOM);
+  await enter3D(page);
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SELECT_PIECE", { type: "flat" })
+  );
+  await atRest(page);
+  const id = await page.evaluate(
+    () => window.app.$store.state.game.selected.pieces[0].id
+  );
+  for (const stand of ["p.stand > 0.5", "p.stand < 0.5"]) {
+    await timeScale(page, 0);
+    let held;
+    try {
+      await page.evaluate(() =>
+        window.app.$store.dispatch("game/SELECT_PIECE", {
+          type: "flat",
+          alt: true,
+        })
+      );
+      held = await holdAt(page, id, `p.stand !== undefined && ${stand}`, 0);
+    } finally {
+      await timeScale(page, 1);
+    }
+    expect(held).not.toBe(null);
+    expect(held.shade).toBe(null);
+    await atRest(page);
+  }
+});
+
 for (const buried of ["fade", "mini"]) {
   test(`a move that buries a piece ends at the position (${buried})`, async ({
     page,
