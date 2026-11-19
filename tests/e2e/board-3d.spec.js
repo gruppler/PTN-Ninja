@@ -9103,84 +9103,148 @@ test.describe("the last move's outline", () => {
     expect(landing).toBeGreaterThanOrEqual(resting * 0.8);
   });
 
-  // A stack moved so that its last square gets a flat with the top piece on
-  // it (c3's two, both carried to d3), both outlined: held at points on the
-  // way, the top piece and the flat it is carried on are each outlined
-  // whole, the top one closed at the bottom too, over the flat, as at rest
-  for (const [label, top] of [
-    ["a wall", "1S"],
-    ["a capstone", "1C"],
-  ])
-    test(`${label} carried on a flat is outlined whole on the way`, async ({
-      page,
-    }) => {
-      // (three holds, each measured from every angle, under software
-      // rendering)
-      test.setTimeout(600000);
-      await loadPTN(
-        page,
-        `[Size "6"]\n[TPS "x6/x6/x6/x2,2${top},x3/x6/x6 1 10"]`
-      );
-      expect(await buildScene(page, { antialias: false })).toBe(true);
-      const ids = (await piecesOn(page, "c3")).map((p) => p.id);
-      await outline(page, ids);
-      const xs = await page.evaluate(() =>
-        ["c3", "d3"].map(
-          (coord) =>
-            window.__scene.scene
-              .snapshot()
-              .squares.find((s) => s.coord === coord).x
-        )
-      );
-      await page.evaluate(async () => {
-        const { state, dispatch } = window.app.$store;
-        await dispatch("game/INSERT_PLY", "2c3>");
-        const { scene, pieces } = window.__scene;
-        // (with the clock held still: holdWhen takes it on)
-        scene.setTimeScale(0);
-        scene.setPieces(pieces(), state.game.config.pieceCounts, {
-          animate: true,
-        });
+  // Starts the stack move `ply` from c3 in buildScene's scene, every piece
+  // of c3 outlined, with the clock held still (holdWhen takes it on):
+  // resolves to c3's pieces' ids, lowest first, and the squares' x along
+  // row 3
+  const startStackMove = async (page, ply) => {
+    const ids = (await piecesOn(page, "c3")).map((p) => p.id);
+    await outline(page, ids);
+    const xs = await page.evaluate(() =>
+      Object.fromEntries(
+        window.__scene.scene
+          .snapshot()
+          .squares.filter((s) => s.coord.endsWith("3"))
+          .map((s) => [s.coord, s.x])
+      )
+    );
+    await page.evaluate(async (ply) => {
+      const { state, dispatch } = window.app.$store;
+      await dispatch("game/INSERT_PLY", ply);
+      const { scene, pieces } = window.__scene;
+      scene.setTimeScale(0);
+      scene.setPieces(pieces(), state.game.config.pieceCounts, {
+        animate: true,
       });
-      const [flat, upper] = ids;
-      for (const share of [0.25, 0.5, 0.75]) {
-        const x = xs[0] + (xs[1] - xs[0]) * share;
-        expect(
-          await holdWhen(page, upper, `p.x > ${x}`, [["true", 0.004]]),
-          `caught ${share} of the way`
-        ).toBe(true);
-        const [low, high] = await page.evaluate(
-          (ids) =>
-            ids.map((id) =>
-              window.__scene.scene.snapshot().pieces.find((p) => p.id === id)
-            ),
-          ids
+    }, ply);
+    return { ids, xs };
+  };
+
+  // Each outlined piece as drawn now, with where its hull is brought up to
+  // (snapshot's outlineBases) and whether its base lies within the line's
+  // width (outline.js OUTLINE_WIDTH, 0.025) over the top of another piece
+  // its footprint overlaps (`onPiece`)
+  const outlineBases = (page) =>
+    page.evaluate(async () => {
+      const { dimensions } = await window.app.$scene3d();
+      const shot = window.__scene.scene.snapshot();
+      const topOf = (q) => q.y + dimensions.PIECE_HEIGHT[q.kind] * q.scale;
+      return shot.outlineBases.map(({ id, base, lift }) => {
+        const p = shot.pieces.find((q) => q.id === id);
+        const under = shot.pieces.find(
+          (q) =>
+            q.id !== id &&
+            Math.abs(q.x - p.x) < 0.5 &&
+            Math.abs(q.z - p.z) < 0.5 &&
+            p.y - topOf(q) > -0.01 &&
+            p.y - topOf(q) <= 0.025
         );
-        // In the air, carried on the flat: its base on the flat's top
-        expect(high.air, `${share}: in the air`).toBe(true);
-        expect(high.x, `${share}: over the flat`).toBeCloseTo(low.x, 6);
-        expect(high.z, `${share}: over the flat`).toBeCloseTo(low.z, 6);
-        expect(high.y, `${share}: on the flat`).toBeCloseTo(low.y + 0.1875, 6);
-        const views = await measureOutlines(
-          page,
-          OUTLINE_VIEWS.filter((v) => !v.above),
-          1200,
-          ids,
-          [0, 1]
-        );
-        expectWhole(
-          views.map((v) => ({
-            ...v,
-            where: `${share} of the way, ${v.where}`,
-          })),
-          {
-            stacked: true,
-            capstone: label.includes("capstone"),
-            perspective: 1200,
-          }
-        );
+        return {
+          id,
+          y: p.y,
+          air: Boolean(p.air),
+          base,
+          lift,
+          onPiece: Boolean(under),
+          pieceLift: dimensions.INSET_LIFT,
+        };
+      });
+    });
+  // Every outlined piece whole: one on another piece outlined from its own
+  // base, just over it; any other from no higher than its base
+  const expectBasesWhole = (bases, where) =>
+    bases.forEach(({ id, y, base, lift, onPiece, pieceLift }) => {
+      expect(base, `${where}: ${id} has a base`).not.toBe(null);
+      if (onPiece) {
+        expect(base, `${where}: ${id} on a piece`).toBeCloseTo(y, 9);
+        expect(lift, `${where}: ${id} on a piece`).toBe(pieceLift);
+      } else {
+        expect(base, `${where}: ${id} unclipped`).toBeLessThanOrEqual(y + 1e-9);
       }
     });
+
+  // A stack moved from c3 so that its last square gets a piece with others
+  // carried on it, every piece outlined: held at points on the way, each
+  // piece's hull brought up to its own base, so it is outlined whole, a
+  // carried one just over the piece it is carried on, as at rest
+  for (const [label, stack, ply, carried] of [
+    ["a wall carried on a flat", "21S", "2c3>", 1],
+    ["a capstone carried on a flat", "21C", "2c3>", 1],
+    ["a three-square spread", "121S", "3c3>12", 1],
+    ["a wall carried on two flats", "2121S", "4c3>13", 2],
+  ])
+    test(`${label} is outlined whole on the way`, async ({ page }) => {
+      await loadPTN(
+        page,
+        `[Size "6"]\n[TPS "x6/x6/x6/x2,${stack},x3/x6/x6 1 10"]`
+      );
+      expect(await buildScene(page)).toBe(true);
+      const { ids, xs } = await startStackMove(page, ply);
+      const top = ids[ids.length - 1];
+      const last = ply.length > 4 ? "e3" : "d3";
+      for (const share of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+        const x = xs.c3 + (xs[last] - xs.c3) * share;
+        const where = `${share} of the way`;
+        expect(
+          await holdWhen(page, top, `p.x > ${x}`, [["true", 0.004]]),
+          `caught ${where}`
+        ).toBe(true);
+        const bases = await outlineBases(page);
+        expect(bases.map((b) => b.id).sort()).toEqual([...ids].sort());
+        expect(bases.find((b) => b.id === top).air, where).toBe(true);
+        expect(
+          bases.filter((b) => b.air && b.onPiece).length,
+          `${where}: carried`
+        ).toBeGreaterThanOrEqual(carried);
+        expectBasesWhole(bases, where);
+      }
+    });
+
+  // The same, by its pixels, at one point on the way: the wall's outline
+  // closed at the bottom too, over the flat it is carried on
+  test("a wall carried on a flat is drawn outlined whole on the way", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,21S,x3/x6/x6 1 10"]');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    const { ids, xs } = await startStackMove(page, "2c3>");
+    const [flat, wall] = ids;
+    const x = (xs.c3 + xs.d3) / 2;
+    expect(
+      await holdWhen(page, wall, `p.x > ${x}`, [["true", 0.004]]),
+      "caught half way"
+    ).toBe(true);
+    const [low, high] = await page.evaluate(
+      (ids) =>
+        ids.map((id) =>
+          window.__scene.scene.snapshot().pieces.find((p) => p.id === id)
+        ),
+      [flat, wall]
+    );
+    // In the air, carried on the flat: its base on the flat's top
+    expect(high.air).toBe(true);
+    expect(high.x).toBeCloseTo(low.x, 6);
+    expect(high.z).toBeCloseTo(low.z, 6);
+    expect(high.y).toBeCloseTo(low.y + 0.1875, 6);
+    const views = await measureOutlines(
+      page,
+      OUTLINE_VIEWS.filter((v) => !v.above).slice(0, 3),
+      1200,
+      ids,
+      [0, 1]
+    );
+    expectWhole(views, { stacked: true, perspective: 1200 });
+  });
 
   test("a piece taken in hand keeps the line under it as it rises off its stack", async ({
     page,

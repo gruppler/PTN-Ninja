@@ -74,7 +74,7 @@ import {
 } from "./geometry";
 import { createHighlights, createRoads } from "./highlights";
 import { createLabels } from "./labels";
-import { createOutlines } from "./outline";
+import { BASE_LIFT, PIECE_LIFT, createOutlines } from "./outline";
 import {
   composeTurns,
   contactShades,
@@ -1229,6 +1229,10 @@ export function createScene(
     });
   };
 
+  // Where each outlined piece's hull was brought up to as last written, by
+  // id: writeOutlines's { y, onPiece }, or null
+  const outlineBases = new Map();
+
   // The last move's outline, round its pieces as drawn (`drawn`, placed's,
   // and whether each is drawn `faded`): but a faded one, which is never one
   // of them (a move carries at most the board's size of a stack, and only
@@ -1265,45 +1269,52 @@ export function createScene(
     });
     // The board's surface, lifted with the pieces on it while it turns
     const board = ride ? ride.lift : 0;
+    outlineBases.clear();
+    const baseOf = (piece) => {
+      const base = restOf(piece);
+      outlineBases.set(piece.id, base);
+      return base;
+    };
+    const restOf = (piece) => {
+      if (flying.has(piece.id)) {
+        // Carried on another piece in the air, as a stack's pieces landing
+        // on one square fly: on it, as on a piece at rest
+        if (
+          (airTops.get(where(piece)) || []).some(
+            (top) => Math.abs(top - piece.y) < STACK_TOLERANCE
+          )
+        ) {
+          return { y: piece.y, onPiece: true };
+        }
+        // Else where it will rest, so that its bottom line is there as it
+        // lands; no higher than it is, on its way up from lower down
+        const motion = motions.get(piece.id);
+        if (!motion || !motion.to) {
+          return null;
+        }
+        const to = motion.to;
+        return {
+          y: Math.min(to.y, piece.y),
+          onPiece: placed.some(
+            (other) =>
+              other.id !== piece.id &&
+              where(other) === where(to) &&
+              other.y < to.y - STACK_TOLERANCE
+          ),
+        };
+      }
+      if (lifted.has(piece.id) && !held.has(piece.id)) {
+        return left.has(where(piece))
+          ? { y: left.get(where(piece)), onPiece: true }
+          : { y: board, onPiece: false };
+      }
+      // On another piece (above's), or on the board
+      return { y: piece.y, onPiece: held.has(piece.id) };
+    };
     outlines.write(
       drawn.filter((piece, i) => !faded[i] && outlinedIds.has(piece.id)),
       pieceMatrix,
-      (piece) => {
-        if (flying.has(piece.id)) {
-          // Carried on another piece in the air, as a stack's pieces landing
-          // on one square fly: on it, as on a piece at rest
-          if (
-            (airTops.get(where(piece)) || []).some(
-              (top) => Math.abs(top - piece.y) < STACK_TOLERANCE
-            )
-          ) {
-            return { y: piece.y, onPiece: true };
-          }
-          // Else where it will rest, so that its bottom line is there as it
-          // lands; no higher than it is, on its way up from lower down
-          const motion = motions.get(piece.id);
-          if (!motion || !motion.to) {
-            return null;
-          }
-          const to = motion.to;
-          return {
-            y: Math.min(to.y, piece.y),
-            onPiece: placed.some(
-              (other) =>
-                other.id !== piece.id &&
-                where(other) === where(to) &&
-                other.y < to.y - STACK_TOLERANCE
-            ),
-          };
-        }
-        if (lifted.has(piece.id) && !held.has(piece.id)) {
-          return left.has(where(piece))
-            ? { y: left.get(where(piece)), onPiece: true }
-            : { y: board, onPiece: false };
-        }
-        // On another piece (above's), or on the board
-        return { y: piece.y, onPiece: held.has(piece.id) };
-      }
+      baseOf
     );
   };
 
@@ -2531,6 +2542,14 @@ export function createScene(
         squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
         roads: JSON.parse(JSON.stringify(roadList)),
         roadSegments: roads.segments(),
+        // Each outlined piece's hull as last written: its id, the height
+        // below which it is brought up (null for none) and how far over
+        // that (outline.js's PIECE_LIFT on a piece, BASE_LIFT on the board)
+        outlineBases: [...outlineBases].map(([id, base]) => ({
+          id,
+          base: base ? base.y : null,
+          lift: base ? (base.onPiece ? PIECE_LIFT : BASE_LIFT) : null,
+        })),
         // The ids of the pieces outlined now, sorted
         outlined: placed
           .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)

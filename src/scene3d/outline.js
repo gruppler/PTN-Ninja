@@ -66,11 +66,11 @@ const NO_BASE = -1e6;
 // from every angle: clear of the board's and the lower piece's depth, and of
 // what lies on the squares (the board style's shapes, INSET_LIFT, and the
 // square marks over them, highlights.js)
-const BASE_LIFT = 3 * INSET_LIFT;
+export const BASE_LIFT = 3 * INSET_LIFT;
 // The same over a piece's top, where nothing lies: as little as keeps clear
 // of its depth, since the line covers whatever of the piece's own foot lies
 // under it (a capstone's foot, seen low down, is that much more lined)
-const PIECE_LIFT = INSET_LIFT;
+export const PIECE_LIFT = INSET_LIFT;
 
 // The shortest push that takes each of the planes with unit normals
 // `normals` out by at least 1 (the true mitre where they meet): the
