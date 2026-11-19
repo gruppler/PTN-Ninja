@@ -1,13 +1,28 @@
 # Photorealistic 3D board
 
-**Status:** approved by Craig on 2026-11-12. Steps 1, 2 and 5 are built.
-Amended the same day after Craig saw the static board: contact shading,
-pieces in front of the interface, zoom, animated rotations, and 3D playable
-at its first release.
+**Last updated: 2026-11-18**
+
+The 3D board is built and playable on the `board-views` branch: views,
+the static scene, view controls, play, rings, board styles, the vertical
+layout and see-through pieces are in, and piece sounds are already on `dev`.
+Smoother piece motion and a softer shadow default are being built now.
+Materials, glass, stacking and quality tiers are written up in a plan that
+awaits Craig's approval; the analysis overlay, the evaluation bar and the
+view transitions have no plan yet. The branch merges to `dev` after Craig's
+play-test, his approval of the changelog wording, and his yes.
+
+Each area below says where it stands:
+
+- **Built**: on the `board-views` branch (or on `dev`, where it says so).
+- **In progress**: being built now.
+- **Planned and approved**: decided, not yet built.
+- **Proposed**: written in the materials plan
+  (`docs/superpowers/plans/2026-11-15-3d-materials.md`) and awaiting
+  Craig's approval. Where Craig decided something himself, it says so.
 
 ## Why
 
-PTN Ninja's "3D Board" is the 2D board tilted with CSS transforms: flat
+PTN Ninja's old "3D Board" is the 2D board tilted with CSS transforms: flat
 squares and flat pieces, seen at an angle. It reads as a diagram leaning
 back, not as a game on a table.
 
@@ -32,7 +47,7 @@ idea. The first (`public/prototype-3d/`, three.js on WebGL):
   shadows, and the cover's layout were judged "looks great".
 - **It can run on a phone.** On Craig's phone the highest tier held well over
   60 fps once two things were true: no post-processing passes, and shadows
-  computed only when a piece moves. The first attempt, with a screen-space
+  computed only when something moves. The first attempt, with a screen-space
   ambient occlusion pass, ran at 13 fps.
 
 The second (`public/prototype-sound/`) asked whether a synthesized piece
@@ -44,37 +59,44 @@ judges a set by it, so a toy beep would be worse than silence.
   pieces, impact by impact, were judged "highly plausible" beside the
   recording itself.
 
-Their findings are requirements below, each marked _(from the prototype)_.
+A third spike (branch `prototype/3d-glass`, notes in
+`.superpowers/shots/glass/NOTES.md`) measured ways to draw glass pieces; its
+findings are in section 5.
+
+Findings from the prototypes are marked _(from the prototype)_ below.
 
 ## Goals
 
 - A 3D board mode that is lit, shadowed, and made of materials, for live play
   on mobile and desktop.
 - Seen from straight above, it is the 2D board: same layout, same piece
-  footprints. Turning 3D on is a smooth change, not a jump to another place.
-- It tilts with the 2.5D board's controls and settings, and shows the same
-  picture the 2.5D board would at the same tilt.
+  footprints.
+- It turns as freely as a board on a turntable, and near straight above it
+  can tilt exactly as the 2.5D board does.
 - Every theme, built-in or custom, works in 3D and looks like itself.
-- Pieces, board and frame take procedural textures (stone, wood, metal, or
-  none), chosen in the 3D settings and applied to whatever theme is in use.
+- Pieces, board, frame and table take procedural materials (stone, wood,
+  metal, glass for pieces, or none), applied to whatever theme is in use.
 - Everything the board does in 2D and 2.5D works in 3D.
-- Pieces move in arcs and land with a sound.
+- Pieces move along smooth paths and land with a sound.
 - Holds 60 fps on a current mid-range phone at the default quality.
 
 ## Non-goals
 
 - **Exported images, GIFs and thumbnails** stay 2D, drawn by TPS-Ninja.
-- **Custom piece shapes.** Shapes are fixed in this work; materials are what
-  change.
+- **Custom piece shapes.** Shapes are fixed; materials are what change.
 - **New themes.** No themes are added, and none is restyled to look like the
   cover.
 - **Recorded sounds.** Every sound is synthesized, from numbers measured off
   a recording; no audio files are shipped.
-- **Sound tuning controls.** See section 7.
+- **Sound tuning controls** for users. See section 7.
+- **Lighting controls** for users. Craig: "Lighting parameters should only be
+  sheen", which is a material parameter. The hidden `?tune3d` panel stays the
+  only place lighting is tuned.
+- **Materials in 2D and 2.5D.** Craig tabled this on 2026-11-15.
 - **Image textures, model uploads, or free placement of lights.**
 - **Offline or progressive ray tracing** for stills.
 - **Physics.** Pieces move along authored paths; nothing topples.
-- **Replacing 2D or 2.5D.** Both remain, unchanged in behavior.
+- **Replacing 2D or 2.5D.** Both remain.
 
 ## Anti-goals
 
@@ -90,37 +112,43 @@ What would make this a failure even if it works:
   the transition looks like a bug.
 - **Beauty that hides the position.** Stack heights, piece colors and types,
   the last move and the road must be at least as readable as in 2.5D.
+- **Solid things that don't behave as solid things** _(Craig's rule)_.
+  Nothing meant to be solid changes size or passes through anything else: not
+  in a move, a board turn, a flip, or a slide.
 
 ## The design
 
 ### 1. Three views of one board
 
+**Status:** built.
+
 The board has one state and three ways to draw it:
 
-| View     | What it is                                                   |
-| -------- | ------------------------------------------------------------ |
-| **2D**   | Today's flat board.                                          |
-| **2.5D** | Today's "3D Board": the 2D board tilted with CSS, unchanged. |
-| **3D**   | New: a WebGL scene.                                          |
+| View     | What it is                                         |
+| -------- | -------------------------------------------------- |
+| **2D**   | The flat board.                                    |
+| **2.5D** | The 2D board tilted with CSS (the old "3D Board"). |
+| **3D**   | A WebGL scene.                                     |
 
-- The Settings row and the board menu offer the three views in place of the
-  "3D Board" toggle.
-- **`board3D` keeps its name and now means the new 3D view** _(Craig's
-  decision)_. Anyone who has 3D on today, and any embed that asks for it, gets
-  the new mode, so there is no migration. 2.5D is a new choice, stored
-  separately.
-- `boardRotation`, `perspective` and `orthographic` apply to 2.5D and 3D
-  alike, with one stored value each, so switching between them keeps the
-  angle.
-- The **D** hotkey still toggles between flat and tilted. _(My call: it
-  toggles between 2D and whichever of 2.5D or 3D was used last.)_
-- If WebGL can't start (it can't in some embedded browsers), 3D falls back to
-  2.5D and says so once.
+- **Board View** chooses among them. It is a row of three buttons in the 3D
+  section of Settings (under Board) and of the board menu, with every other
+  setting for the tilted views _(Craig's direction)_.
+- **`board3D` keeps its name and means the 3D view** _(Craig's decision)_.
+  Anyone who had the old tilted board on, and any embed that asks for it,
+  gets the new mode, so there is no migration. 2.5D is stored separately, as
+  `board25D`.
+- The **D** hotkey toggles between 2D and whichever of 2.5D or 3D was used
+  last. _(My call.)_
+- If WebGL can't start (it can't in some embedded browsers), or the scene
+  fails to load, 3D falls back to 2.5D and says so once per page load.
 - **Embeds.** A URL can select any view, as it can set any board setting, and
-  3D must work there. Existing embeds with `board3D` set get the new view. The
-  Embed dialog does not offer the view in this work. _(My call.)_
+  3D works there. The Embed dialog does not offer the view. _(My call.)_
+- **The vertical layout** (the default on a phone held upright) shows the 3D
+  scene too, with the unplayed pieces below the board.
 
 ### 2. Geometry that agrees with the 2D board
+
+**Status:** built.
 
 One square is the unit. _(All from the prototype, at Craig's direction.)_
 
@@ -133,60 +161,91 @@ One square is the unit. _(All from the prototype, at Craig's direction.)_
   changes which color faces up, not the piece.
 - **Capstones** are half a square across and about as tall, with a rounded
   top edge.
-- **Stacks** are real: each piece rests on the one below. A stack over the
-  carry limit is simply tall; the 2D board's side tabs for buried pieces have
-  no 3D equivalent and aren't drawn.
+- **Stacks** are real: each piece rests on the one below.
+- **Buried pieces** (those past the carry limit) are drawn as the **Buried
+  Pieces** setting says _(Craig's direction)_: **Fade**, the default,
+  see-through at **Buried Piece Opacity** (default 0.6); **Mini**, a small
+  pile of true scaled-down flats beside the stack, as 2D draws its buried
+  pieces beside a stack, with the movable pieces standing from board level;
+  or **Full Size**, like any other piece. The setting applies to 2.5D too.
 - **Layout** is the 2D board's: flat counts and turn indicator above the
   board, coordinates in bands to its left and below it, and unplayed pieces
-  in a panel to its right (below it in vertical layout). Unplayed pieces are
-  arranged as 2.5D arranges them: a column per player, flats in stacks of one
-  board-size each, capstones at the far end.
+  in a panel to its right (below it in the vertical layout). Unplayed pieces
+  are arranged as 2.5D arranges them: a column per player, flats in stacks of
+  one board-size each, capstones at the far end.
 - **A frame** surrounds all of that, standing slightly proud of the board and
   panel. The coordinate bands and header sit on it. The frame is the one
-  element with no 2D counterpart.
-- All board sizes from 3 to 8, both layouts, and board rotation and flipping
-  (`boardTransform`) are supported.
+  element with no 2D counterpart. Its bevels shade smoothly.
+- **The table** under the frame is a gradient kept close to the page's
+  background _(Craig's direction)_.
+- All board sizes from 3 to 8, both layouts, board styles, rings, and board
+  rotation and flipping (`boardTransform`) are supported.
 
-### 3. The camera is the 2.5D transform
+### 3. The camera
 
+**Status:** built.
+
+The 3D view has two **Rotation** modes, chosen in the 3D settings.
+**Turntable** is the default _(Craig's decision, 2026-11-15)_.
+
+**Turntable** _(Craig's direction: "like playtak and attak")_. The view is
+an azimuth and an elevation, stored on their own (`board3DTurntable`). A
+sideways drag spins the board all the way round; an up or down drag looks
+from anywhere between straight above and low over the table. The board keeps
+one size as it turns. That size is the one Tilt is fitted at for its default
+rotation, so that at the default rotation and zoom Turntable looks just like
+Tilt _(Craig, 2026-11-15)_.
+
+**Tilt** keeps the board upright, as if sitting at the table. Near straight
+above it is the 2.5D board's tilt, and it shares `boardRotation` with 2.5D.
 The 2.5D board is tilted by
 `rotateZ(-x·y·45°) rotate3d(y, x, 0, |x,y|·30°)` under a CSS perspective of
 the screen's height times `3^(1 − perspective/10)`, then scaled and moved to
-fit.
+fit. The camera reproduces this by taking the **inverse of that tilt** and
+the field of view that CSS perspective implies, then backing off until the
+whole layout fits. _(From the prototype: projecting the board's corners both
+ways agrees to rounding error at every tilt tested.)_ Lower down, the tilt
+blends into a turntable view, with no roll, so that a board turned to 45°
+and tilted low stays at 45° _(Craig's direction)_.
 
-The 3D camera reproduces this exactly by taking the **inverse of that tilt**
-and the field of view that CSS perspective implies, then backing off until
-the whole layout fits and centering it. _(From the prototype: projecting the
-board's corners both ways agrees to rounding error at every tilt tested.)_
+In both modes:
 
-Consequences worth keeping:
+- The lowest view is 75° from straight above, and a drag past it may reach
+  80° before it springs back _(Craig asked for a lower angle)_.
+- `orthographic` uses an orthographic camera with the same view, and
+  `perspective` sets the strength of the perspective.
+- The camera moves and the board doesn't, so **lights and shadows are fixed
+  to the board**. Turning the view never changes a shadow.
+- The view turns about the centre of the whole board container. One place in
+  the code (`showView` in `BoardScene.vue`) sets the container's transform
+  and the camera, and anything that maps a pointer to the scene uses the
+  camera it last set.
+- **View changes are eased in JavaScript with the app's CSS curve**, and the
+  DOM header and the scene are moved in the same frame _(Craig's direction,
+  after seeing them drift apart)_. A resize lands in one pass in all three
+  views.
 
-- At rotation `[0, 0]` the camera looks straight down and the picture is the
-  2D board.
-- The drag is 2.5D's: three board-widths of travel for the full range, give
-  past the ends that springs back, a snap to center, right-click to reset.
-- Because the camera moves and the board doesn't, **lights and shadows are
-  fixed to the board**. Tilting never changes a shadow.
-- Any DOM element given the 2.5D transform lines up with the scene. This is
-  what lets parts of the existing board be layered over the canvas (see 6).
-- `orthographic` uses an orthographic camera with the same tilt.
+**Turning and zooming.**
 
-**Zoom** _(Craig's direction)_: a slider in the 3D settings, a pinch on a
-touchscreen, and on a desktop Ctrl- or Cmd-scrolling, which is also how
-browsers deliver a trackpad pinch, so that the plain wheel still steps
-through the game.
-
-- It scales the view about the board's centre and never pans; it ranges
-  from 0.5× to 3×; it is remembered and synced like the tilt. Right-click
-  resets tilt and zoom, and a double-click or double-tap on the space around
-  the board resets the zoom. _(Controller's calls.)_
-- It is a factor on the container's transform, applied after the fit, so the
-  camera and the DOM layered with the canvas follow it unchanged. It is 3D's
-  alone: the 2.5D board refits by measuring its own transformed stones on
-  every ply and tilt, so a zoom there would fight its fit, and 2.5D stays as
-  it is. _(Planner's call.)_
-- A pinch never tilts, selects or moves anything, and a one-finger drag
-  still tilts.
+- Drag in the space around the board to turn it; drag with the middle mouse
+  button anywhere, on the board too. On a touchscreen, two fingers on the
+  board pinch or spread to zoom and move together to turn it _(Craig's
+  direction)_. A one-finger drag on the board does not turn it.
+- Zoom is also set by Ctrl- or Cmd-scrolling (which is also how browsers
+  deliver a trackpad pinch), so that the plain wheel still steps through the
+  game, and by a **Zoom** slider in the 3D settings.
+- Zoom scales the view about the board's centre and never pans. It ranges
+  from 0.5× to 3×. Right-click resets the rotation and the zoom, and a
+  double-click or double-tap on the space around the board resets the zoom.
+  _(Controller's calls.)_
+- Zoom is a factor on the container's transform, applied after the fit, so
+  the camera and the DOM layered with the canvas follow it. It is 3D's alone:
+  the 2.5D board refits by measuring its own transformed stones, so a zoom
+  there would fight its fit. _(Planner's call.)_
+- The view, the zoom and Board View belong to the device: a settings backup
+  carries them, but an import keeps the ones a device has already set. The
+  other 3D settings, Rotation and Buried Pieces among them, belong to the
+  person and come with the file.
 
 **Size and position.** _(My call.)_
 
@@ -200,71 +259,62 @@ through the game.
 - **It does not refit as stacks grow.** The 2.5D board refits on every ply,
   measuring every stone, and so breathes during play. 3D holds still; a stack
   taller than the allowance may pass the edge of the fit.
-- 3D therefore need not be the same size as 2.5D at a given tilt. The
-  cross-fade between them eases the size as well.
 
-**Transition.** Switching between 2D and 3D eases the tilt between `[0, 0]`
-and the stored rotation while cross-fading the two renderings. Switching
-between 2.5D and 3D is a cross-fade at the same tilt. `animateBoard` off
-makes both immediate.
+**Transition between views.** **Status:** planned and approved, not built.
+Switching between 2D and 3D is to ease the tilt between straight above and
+the stored view while cross-fading the two renderings; switching between
+2.5D and 3D is to be a cross-fade at the same view. `animateBoard` off makes
+both immediate.
 
 ### 4. Light and shadow
 
-- **Centered above the layout** _(Craig's direction)_, in one of two rigs:
-  **Single**, one lamp; and **Soft**, the same light spread over a lamp and a
-  ring of four close around it, whose shadows overlap into one diffuse edge.
-  Soft is the stand-in for an area light. _(My call: Soft is the default. The
-  rig is one of the 3D settings.)_
-- **The light is neutral white** _(Craig's decision)_, and the renderer's
-  tone response is chosen so that an untextured piece shows its theme color
-  as closely as lighting allows. The prototype's warm lamp and film-style
-  tone curve are not carried over: they shift every color, and lit pieces
-  would sit beside header bars drawn in the theme's exact colors.
+**Status:** built, except where marked.
+
+- **Lamps hang centered over the squares** _(Craig's direction)_, with no
+  falloff with distance, so that from straight above every square shows its
+  theme color within 6 levels. They are the **Soft** rig: one lamp and a
+  ring of four close around it, whose shadows overlap into one diffuse edge,
+  standing in for an area light. There is no lighting setting for users
+  (see Non-goals).
+- **The light is neutral white** _(Craig's decision)_, with no tone mapping,
+  so that an untextured piece shows its theme color as closely as lighting
+  allows. The prototype's warm lamp and film-style tone curve are not used:
+  they shift every color, and lit pieces would sit beside header bars drawn
+  in the theme's exact colors.
 - Low environment lighting fills the shadows and gives metals something to
   reflect. It is generated, not downloaded, and neutral too.
-- **Shadow maps are rendered only when the scene changes**: a piece moves,
-  the theme changes, the board resizes. _(From the prototype; this is what
-  made soft shadows affordable on a phone.)_ While a piece is animating they
-  update each frame, for that animation only.
+- **The light's levels are Craig's**, set with the `?tune3d` panel: key lamp
+  8, ambient 0.7, fill 1. Implementers do not change them.
+- **Shadow softness defaults to 4** _(Craig, 2026-11-18)_. **Status:** in
+  progress (it was 6.5).
+- **Shadow maps are drawn only when the scene changes**: something moves, the
+  theme changes, the board resizes. A board at rest draws nothing. While
+  anything moves they are redrawn in every frame. Skipping shadow frames
+  during motion made shadows flicker on Craig's device, so it was removed
+  (controller's ruling; Craig was told and may overrule). Moving frames cost
+  about twice a still one; smaller shadow maps at the Low quality tier are
+  the proposed mitigation (section 8).
 - **No post-processing passes** at any quality tier. _(From the prototype.)_
 - **Contact shading** _(Craig's direction: the shadow must be clearly dark
   where a piece meets the board)_. Each piece at rest lays a soft shade on
-  whatever it stands on, darkest at its edge and gone about a tenth of a
-  square out. It is a decal (one instanced draw for every piece), not
-  screen-space ambient occlusion. The lamps hang nearly overhead, so a
-  flat's own shadow reaches less than a tenth of a square past it, and the
-  fill light (environment and hemisphere) casts no shadow at all: the shade
-  is what makes a piece sit. It leaves the open board and everything seen
-  from straight above as they were. _(Planner's call.)_
-- **Lighting is customisable** in the 3D settings, as materials are
-  _(Craig's direction)_. The prototype's one lighting control was the rig;
-  which further parameters are offered is settled with step 4.
+  whatever it stands on, darkest at its edge. It is a decal (one instanced
+  draw for every piece), not screen-space ambient occlusion. Craig tuned it
+  down several times, to "about as subtle as 2D". Under a see-through piece
+  it is scaled by the piece's opacity, and faded buried pieces lay none.
+- **Two known defects, parked for the materials plan** (proposed fixes in
+  its Task 5): from straight above, dark piece tops near the middle of the
+  board read up to 7 levels lighter than 2D, from the key lamp's reflection;
+  and the fill lamps' shadows stop short over tall stacks in the far corners,
+  so those stacks lose part of their soft edge.
 
-### 5. Themes and textures
+### 5. Themes, see-through pieces and materials
 
-**Procedural textures.** A material is a texture and a few numbers, evaluated
-per pixel from the piece's own coordinates, with no image files:
+#### Every theme carries over
 
-- **Texture:** none, stone, wood, or brushed metal. The wood follows the
-  recipe in Craig's Blender files: noise stretched along the grain, warped,
-  mapped through a color ramp, with the same noise as a slight bump.
-- **Colors** the pattern blends between. By default they are tones of the
-  theme's color for that part, so wood on a red piece is red wood, in any
-  theme.
-- **Pattern:** how visible the pattern is, from a plain even surface to
-  strongly figured. _(Craig's direction: the control must change how visible
-  the noise is, not only move it.)_
-- **Uniqueness:** how different one piece is from the next. At zero every
-  piece is identical; higher values give each piece its own region of the
-  pattern and a slight difference in tone.
-- **Roughness, metalness, sheen,** and bump strength. Sheen is the soft
-  brightening at grazing angles that reads as dust or fuzz.
+**Status:** built.
 
-Board squares, the unplayed-pieces panel and the frame take the same
-textures. Each square is its own piece of material.
-
-**Every theme carries over** _(Craig's priority)_. Built-in or custom, a theme
-gets a faithful translation computed from what it already has:
+Built-in or custom, a theme gets a faithful translation computed from what
+it already has _(Craig's priority)_:
 
 | Theme value                                | In 3D                                  |
 | ------------------------------------------ | -------------------------------------- |
@@ -272,7 +322,7 @@ gets a faithful translation computed from what it already has:
 | `boardStyle` (blank, diamonds, grid)       | The same inset shape on each square    |
 | `rings`, ring colors, `rings-opacity`      | The same tint, on the board's surface  |
 | `board3`                                   | The unplayed-pieces panel              |
-| `secondary`                                | The frame, and darker, the table       |
+| `secondary`                                | The frame and the table                |
 | player flat color                          | A flat's or wall's two broad faces     |
 | player special color                       | Its four edge faces; capstones         |
 | player border colors, `piece-border-width` | A rim along each piece's outline       |
@@ -286,135 +336,242 @@ color, lying or standing. A flat seen from above is the flat color, and a
 wall seen from above shows its top edge, the special color, so both match
 2D. The rim follows the same rule: the flat's border color where it borders
 a broad face, the special border color on the edges. It runs along the
-piece's rounded outline at an even width, corners included.
+piece's rounded outline at an even width, corners included. A **Piece
+Borders** switch in the 3D settings (on by default) turns the rims off
+_(Craig's direction)_.
 
-With no texture set, a theme looks like itself, lit. The frame takes the page
-background's color because the header and coordinates sit on that color in
-2D, and their text is already chosen to read against it.
+With no material set, a theme looks like itself, lit. The frame takes the
+page background's color because the header and coordinates sit on that color
+in 2D, and their text is already chosen to read against it.
 
-**Textures are 3D settings, not part of a theme** _(Craig's decision)_. A
-theme stays what it is today, a set of colors and board options, and its
-format doesn't change. The texture of each player's pieces, of the board and
-of the frame and panel, with the numbers above, and the light rig, are
-settings of the 3D view:
+**See-through colors** draw see-through _(Craig kept this after seeing it)_.
+Each surface takes its own color's alpha: a flat's faces the flat color's,
+its edges, walls and capstones the special color's. A see-through border
+shows the fill under it, never the board. Only the nearest see-through
+surface is drawn, so a piece's own inside never shows through it, but the
+opaque sides of a piece show through its see-through faces _(Craig's
+direction)_. See-through pieces cast shadows, and their contact shade is
+scaled by their opacity. Under the materials plan, a see-through color
+becomes glass (below).
 
-- They apply to every theme, so changing theme keeps the wood, and any theme,
-  custom ones included, can be given a texture without being edited or
-  copied.
-- They sit in their own 3D section of Settings and the board menu, where the
-  board itself is the preview, and are synced with the other 3D settings.
-  The section comes first with the zoom and the interface switch (section
-  6); the material and lighting controls join it. The material controls
-  are the prototype's _(Craig's direction)_.
-- A URL can set them like any other board setting, so an embed can ask for
-  them.
-- The theme editor, exported themes and TPS-Ninja are untouched.
+#### Materials
 
-The cost is that a theme can't carry a complete 3D look with it. If that is
-wanted later, a theme could suggest textures that the settings then adopt;
-it is not part of this work.
+**Status:** proposed. Craig's own decisions about materials are marked; the
+materials plan's details await his approval.
 
-No theme is added or restyled.
+Everything in the scene is made of a material: pieces, squares, rings, the
+unplayed-pieces panel, the frame and the table.
 
-**Stacking** is another 3D setting: how carelessly pieces sit, in rotation and position, from perfectly square to visibly
-hand-placed. _(Craig's direction.)_ The offsets are stable per piece, so a
-stack doesn't shuffle when something else moves.
+What Craig decided _(2026-11-13 and 2026-11-15)_:
+
+- **One material for everything**, which specific kinds of things can
+  override.
+- **Materials can be saved in a theme**, the person's own materials can be
+  shown over a theme's, and a theme's materials can be copied to the
+  person's own. A theme that carries materials therefore gains an optional
+  `materials` field; a theme without one is unchanged, and the theme editor
+  gains a section for it.
+- **Slots:** flats and capstones, per player, with an option to copy one
+  player's materials to the other or to keep both in sync; optionally the
+  flats' edges, and the borders of flats and capstones, on their own. The
+  board, either as one material or one per square color. Rings as an
+  override that replaces the square's material outright, with no blend. The
+  frame and the table. Walls are flats stood up, so they take the flats'
+  materials.
+- **A material uses the theme's colors.** It is a simplified version of
+  Blender's Principled material, with no color of its own: a texture (none,
+  stone, wood, brushed metal), pattern (how visible the texture is, not only
+  where it lies), uniqueness (how much one piece differs from the next),
+  roughness, metalness, sheen, clearcoat and bump. Sheen is the soft
+  brightening at grazing angles that reads as dust or fuzz.
+- **A see-through color is glass.** There is no see-through stone, wood or
+  metal. Choosing Glass shows an Opacity slider that overrides the color's
+  opacity; switching a slot away from Glass makes it opaque. Frosted glass is
+  wanted. A see-through border shows the fill under it, as now.
+- **Glass by quality tier** _(Craig accepted the glass spike's
+  recommendation, 2026-11-15)_: Low draws glass as see-through pieces are
+  drawn today; Medium as "fake" glass (no refraction); High with
+  screen-space refraction and real frost. three.js's transmission is used in
+  no tier: it was the most expensive and broke glass seen through glass.
+- **Stacking** _(from the prototype, at Craig's direction)_: a 3D setting for
+  how carelessly pieces sit on their stacks, from perfectly square to
+  visibly hand-placed. Each piece's offset is stable, so a stack doesn't
+  shuffle when something else moves.
+- **The app says "piece" where it said "stone"**, so that the word can't be
+  confused with the stone material: "Player 1 Flat", "Player 1 Special",
+  "Player 1 Border", "Piece Border Width", "Disable Piece Cycling", "Invalid
+  flat count". "Capstone" stays, and theme keys and code identifiers keep
+  "stone".
+
+What the plan proposes beyond that:
+
+- **Inheritance.** An empty slot takes its parent's material: flat edges and
+  flat borders the flats', capstone borders the capstones', light and dark
+  squares and the panel the board's, and every top slot Everything's, then
+  today's look. A slot's own material replaces everything it inherits, not
+  field by field. Empty rings keep each square's own material.
+- **Glass.** A piece slot left unset all the way down, on a see-through
+  color, is glass at that color's opacity. A slot set to any other texture,
+  None included, is opaque. Glass has only Opacity and Frost; its roughness
+  comes from Frost. Glass is offered for pieces only, never the board, panel,
+  frame or table. At Medium and High, glass pieces are drawn under the DOM
+  header and coordinates where they overlap them.
+- **Textures** are computed per pixel from each part's own coordinates, with
+  no image files, so a pattern moves with its piece. Wood follows Craig's
+  Blender recipe: noise stretched along the grain, warped, mapped through a
+  color ramp, with the same noise as a slight bump. A texture only brightens
+  and darkens the theme color around its mean and never clips, so from
+  straight above a textured part still averages to its theme color.
+  Uniqueness moves each piece to its own region of the pattern and does not
+  change its tone.
+- **Stacking** at its strongest moves a played piece at most 0.03 of a
+  square and turns it at most 4°; unplayed and mini pieces stay square; the
+  default is 0. Arcs and slides keep clear of the extra reach.
+- **Where it is edited:** a Materials dialog opened from the 3D settings,
+  with the board behind it as a live preview, and the same editor in the
+  theme editor. A switch, "Use My Materials Over the Theme's", decides whose
+  materials show when a theme has its own.
+- **Backups:** materials, the switch and Stacking belong to the person;
+  Quality belongs to the device.
+- **Changing a material never recompiles a shader** and adds no draw calls.
 
 ### 6. Everything the board does
 
-All of it works in 3D. What draws it differs.
+**Status:** built, except the analysis overlay and the evaluation bar.
 
 **In the scene**, because it must sit under or among the pieces:
 
 - Square highlights for the last move, selection, valid squares, the
-  highlighter tool, flat-win squares, and engine suggestions.
-- Road indication.
-- The **last-move outline** (Highlight Last Move: Pieces), as a rim around
-  the pieces that moved. _(From the prototype: each moved piece drawn again
-  slightly larger, inside out and unlit.)_
-- Selected pieces, lifted off their stack as in 2.5D.
-- Coordinates on the frame.
+  highlighter tool, flat-win squares, and engine suggestions, composited
+  over ring tints as 2D does.
+- Road indication, partial roads included.
+- **The last-move outline** (Highlight Last Move: Pieces), the 3D form of
+  the 2D board's ring _(Craig chose this option, 2026-11-15)_. Every marked
+  piece gets its own complete outline, all the way round including its
+  bottom edge, so two stacked marked pieces have a line between them, as 2D
+  rings each piece _(Craig, 2026-11-18)_. It stays whole from every angle and
+  shows with Piece Borders off.
+- Selected pieces, lifted off their stack by three flat thicknesses.
+- Coordinates on the frame; and the small in-board coordinates, corner
+  counts and stack counts, drawn as lit marks in the scene so that they sit
+  on their squares and pieces and are hidden by what stands in front of them
+  _(Craig: as DOM they seemed to float)_.
 
-**Pointer input** is resolved against the scene, not against flat squares:
-tapping a tall stack selects that stack, not the square its top happens to
-cover. Taps then go through the same store actions as today, so rules,
-undo and keyboard handling are untouched. Unplayed pieces are tappable as
-they are now.
+**Pointer input** goes through the same store actions as 2D and 2.5D, so
+rules, undo and keyboard handling are untouched. Pointing at the board picks
+the square on the board's surface under the pointer; played pieces never
+block it, even where a tall stack stands in front of the square _(Craig's
+direction, as in 2D)_. Unplayed pieces and the panel are tappable as in 2D.
+While the board turns, taps wait until it settles.
 
-**Layered with the canvas** with the 2.5D transform, as DOM, for the first
-release _(my call)_:
+**Layered with the canvas** as DOM: the header (flat counts, player names,
+clocks, komi and move number), using the app's components. Its clocks change
+every frame while they run, and in the scene they would keep a board at rest
+drawing. It lines up exactly with the scene but isn't lit. In Turntable mode
+the header and the frame's coordinates turn with the board, so they read
+upside down from behind (controller's ruling; see Open questions).
 
-- The header: flat counts, player names, clocks, komi and move number, using
-  today's components.
-- The analysis overlay's arrows and ghost pieces.
-- The small in-board coordinates, and stack counts in a square's corner.
+**Pieces are always in front of the interface** _(Craig's direction)_: a
+tall stack, a lifted piece or a piece in flight covers the header, as a
+solid thing between the eye and a printed label would. The scene draws its
+pieces a second time, with the board, frame and panel only as depth, into a
+transparent layer above the DOM, copied from the same WebGL context: no
+second context and no second set of shadow maps. _(Planner's call.)_ There
+is no setting to put the interface on top: Craig had one removed as
+odd-looking and breaking immersion.
 
-These line up exactly but aren't lit.
+Where an existing component can't be reused as it is, a 3D-specific one is
+written rather than bending the 2D one. The anti-goal about 2D and 2.5D is
+about their behavior and cost, not about leaving their files untouched.
 
-**Pieces are in front of the interface** by default _(Craig's direction)_:
-a tall stack, a lifted piece or a piece in flight covers the header and the
-coordinates, as a solid thing between the eye and a printed label would. A
-setting, **Interface Over Pieces** (off by default, in the 3D section), puts
-them back on top. The scene draws its pieces a second time, with the board,
-frame and panel only as depth, into a transparent layer above the DOM,
-copied from the same WebGL context: no second context and no second set of
-shadow maps. _(Planner's call.)_ The header stays DOM: its clocks change
-every frame while they run, and in the scene they would keep a board at
-rest drawing.
+**Planned and approved, not built** (in a later plan, not yet written):
 
-**Counts on stacks are in the scene** _(planner's call)_: a centred stack
-count, and a stack's count while it is hovered or in hand, lies on the top
-piece, so a nearer stack hides it as it hides the piece.
+- **The evaluation bar**, as the fill of the unplayed-pieces panel under the
+  pieces, drawn in the scene. Today it is hidden in 3D.
+- **The analysis overlay's arrows and ghost pieces.** Craig's direction: each
+  move keeps the 2D arrow's shape (one arrow per move, with its counts), but
+  each segment between drops is its own arc, from the top of one stack to
+  the top of the next, along the same kind of path as a moving piece.
 
-Where today's component can't be reused as it is, a 3D-specific one is
-written rather than bending the 2D one. Stack counts and small coordinates
-are drawn inside the 2D piece and square today, next to the stone and click
-handling that 3D replaces, and anything attached to a stack must sit at the
-3D stack's real height, which differs from 2.5D's. The anti-goal about 2D and
-2.5D is about their behavior and cost, not about leaving their files
-untouched.
+#### Animation
 
-**The evaluation bar** is the fill of the unplayed-pieces panel, underneath
-the pieces, so it is drawn in the scene as the panel's surface, not layered.
+**Status:** built, except smoother motion (in progress, below).
 
-**Animation.** Pieces travel in arcs, as in `playtak-ui`, not in straight
-lines _(Craig's direction)_:
-
-- A moving piece goes steadily across the board while rising and falling
-  along a parabola, higher for longer trips, and turns to its final
-  orientation on the way. A placed piece arcs in from its reserve stack. In a
-  stack move every carried piece leaves together and arcs to its own square.
-- A capstone flattening a wall lands on it as the wall falls flat.
+- **Pieces travel through the air**, not in straight lines _(Craig's
+  direction)_. A placed piece comes from its reserve stack. In a stack move
+  every carried piece leaves together and flies to its own square.
+- **Nothing passes through anything.** Each flight's height comes from a
+  clearance solver that keeps it clear of every stack, reserve pile and mini
+  pile on its way, and of the other pieces in flight, under a ceiling set by
+  the key lamp's shadow range so that a flying piece keeps its shadow.
+- **A capstone flattening a wall** lands on top of the standing wall and
+  rides down on it as it falls flat, so it never sinks into the wall.
+- **A stack moved by taps** slides along the board in the hand, as PlayTak's
+  does; only the hand's last piece flies to its square _(Craig's direction)_.
 - Lifting pieces to select them, and setting them back, is a short straight
-  move rather than an arc.
-- Stepping back plays the same arcs in reverse. An undo is immediate, as
-  on the 2D board, which turns animation off for it. _(Planner's call.)_
-- Durations follow the 2D board's transitions, so the three views keep pace
-  with each other and with playback. `animateBoard` and `animateScrub` are
-  honored; a new move arriving mid-flight sends pieces to their new places
-  from wherever they are.
-- A move's pieces land when its sounds play (section 7): 0.3 s after it
-  starts, and a spread stack's later drops 90 ms apart, so a piece carried
-  further flies longer. _(Planner's call.)_
-- **Board rotations animate** _(Craig's direction)_: 90° either way, 180°,
-  and both flips. In a turn the board's contents turn about its centre,
-  drawing in as they turn (by 1/(|cos α| + |sin α|)) so that no piece
-  crosses the frame or the reserve. A flip is a mirror, which no turn of a
-  solid board gives: the contents fold onto the mirror line, each piece
-  shrinking to nothing as it reaches it, and open out mirrored. Gliding
-  pieces to their mirrored squares was considered and dropped: every pair
-  of pieces on a line through the mirror would pass through each other.
-  _(Planner's calls.)_ Square colours cross-fade, and the in-board
-  coordinates and corner counts fade out for the turn and back when it
-  ends. A turn ends exactly where an unanimated turn puts everything, and
-  is immediate when board animation is off.
+  move.
+- **Timing:** a flight lasts 0.3 s, plus 90 ms for each square beyond the
+  first, so each piece lands when its sound plays (section 7). The 2D
+  board's transitions take the same 0.3 s, so the views keep pace.
+- **An undo is immediate**, as on the 2D board. _(Planner's call.)_ Stepping
+  back plays the flights in reverse. Loading another game or board size
+  jumps.
+- **Navigation** follows the same rules on the 2D and 3D boards _(Craig,
+  2026-11-18)_:
+  - **Scrolling with the wheel:** a new step first finishes whatever is still
+    moving, then animates its own move. A wheel step worth several plies
+    draws all but the last at once, with no animation, and animates only the
+    last.
+  - **Everything else** (buttons, hotkeys, clicking a ply, a move played, a
+    live move, undo and redo): nothing is snapped to its end; what is still
+    moving carries on from where it is drawn to its new place.
+  - **Dragging the Scrub Bar** doesn't animate.
+  - A jump of several plies that animates (clicking a ply further on, for
+    example) lets the moving pieces pass each other, as 2D's sliding pieces
+    do, while still clearing standing pieces (controller's ruling; Craig was
+    asked and may overrule).
+- `animateBoard` and `animateScrub` are honored.
+- **Board turns and flips animate** _(Craig's direction)_:
+  - A turn (90° either way, or 180°) is rigid and full size: the square part
+    of the board, with everything on it, lifts just clear of whatever its
+    corners sweep over (the frame's lip, or reserve stacks), turns and
+    settles. Nothing shrinks _(Craig: "Shrinking things that are supposed to
+    appear physically solid breaks immersion.")_. The lifted board is a slab
+    with some thickness, over a well with a floor.
+  - A flip sends each piece flying to its mirrored square _(Craig: "The arc
+    seems most realistic")_, staggered so that pieces crossing the mirror
+    line don't pile up.
+  - The small in-board labels hide for the turn and come back after it; the
+    frame's coordinates change in place.
+  - A new turn carries on from the pose in progress. A position that arrives
+    during a turn ends the turn at once, then its pieces fly.
+  - A turn ends exactly where an unanimated turn puts everything, and is
+    immediate when board animation is off.
+
+**Smoother motion.** **Status:** in progress. Craig found the 3D motion
+jerky and asked that it "feel buttery smooth yet responsive", using the 2D
+board's tween curve and a smooth path through the air _(2026-11-18)_:
+
+- Progress along a flight follows the 2D board's own timing curve, so pieces
+  in 2D and 3D start and stop alike.
+- The path is one smooth arch, with no corners, leaving and arriving with
+  little or no speed, so a piece lifts off and sets down gently. The tap
+  move's slide is smoothed the same way.
+- It must not feel slower: durations stay as above, and a piece visibly
+  starts moving within the first frame or two.
+- A motion that replaces one in flight starts from the piece's current
+  speed rather than from rest, where that keeps it clear of everything.
 
 ### 7. Sound
+
+**Status:** built and on `dev`, in all three views. Sounds that follow the
+material are proposed with the materials plan.
 
 Pieces make a sound when they land _(Craig's direction)_: the "clack". It is
 part of how a set feels, so it must be believable, not a stand-in.
 
-**The sounds.** _(From the prototype.)_ There are seven, and one event built from two of them:
+**The sounds.** _(From the prototype.)_ There are seven, and one event built
+from two of them:
 
 | Sound             | On the board | On a stack |
 | ----------------- | ------------ | ---------- |
@@ -431,13 +588,14 @@ by the wall falling flat.
   it is brighter and taps a second time within 10 ms. _(My call to keep the
   distinction, accepted with the prototype.)_
 - **Measured** means taken from Craig's clack-test recording of stone pieces
-  on an oak table: for each third-octave band from 125 Hz to 12.7 kHz, how loud
-  it is and how fast it dies, plus the times and levels of the after-taps as
-  the piece rocks flat. **Derived** means built from the measured ones,
-  because the recording has no wall: a wall is the flat's table shifted a
-  band higher, shorter and quieter, with more chatter.
-- The tables and after-taps are `MEASURED` and `PRESETS` in the prototype's
-  `clack.js`. They are the specification; carry them over as they are.
+  on an oak table: for each third-octave band from 125 Hz to 12.7 kHz, how
+  loud it is and how fast it dies, plus the times and levels of the
+  after-taps as the piece rocks flat. **Derived** means built from the
+  measured ones, because the recording has no wall: a wall is the flat's
+  table shifted a band higher, shorter and quieter, with more chatter.
+- The source clip was a phone recording and sounded tinny, so Craig retuned
+  the whole set with more low end and a duller tilt (`RECORDING` in
+  `src/sound/clack.js`). That retune is his; nothing else changes it.
 
 **How a sound is made.** _(From the prototype. Each point fixed something
 that was audibly or measurably wrong.)_
@@ -455,51 +613,52 @@ that was audibly or measurably wrong.)_
   wander a few percent. The after-taps' times wander too.
 - Making a sound takes real time: about 13 ms for a flat and 22 ms for a
   flattened wall on a desktop, and 45 to 150 ms with the processor slowed
-  sixfold to stand in for a phone. _(Measured in the build; the prototype's
-  "well under a millisecond" was wrong.)_ So
-  sounds are made ahead of need, in idle time: two of each are kept ready,
-  each is used once and replaced, and a sound is made on the spot only when
-  none is ready. Playing one that is ready costs about a tenth of a
-  millisecond.
+  sixfold to stand in for a phone. So sounds are made ahead of need, in idle
+  time: two of each are kept ready, each is used once and replaced, and a
+  sound is made on the spot only when none is ready. Playing one that is
+  ready costs about a tenth of a millisecond.
 
 **When each plays.**
 
-- A piece landing sounds at the moment it lands, timed from its arc. In 2D
-  and 2.5D, which have no arc, it sounds as the piece's transition ends.
+- A piece landing sounds at the moment it lands. In 3D that is the end of
+  its flight; in 2D and 2.5D, as the piece's transition ends.
 - "On a stack" is chosen when the square already holds a piece.
 - In a stack move, each square the pieces are dropped on sounds once, in
   order, as each drop lands. In 2D and 2.5D, where the pieces all arrive
   together, the drops follow each other 90 ms apart. _(My call.)_
-- A stack moved by taps on the board is set down by those taps, before the
-  move is complete. Each tap sounds what it sets down, as it lands.
-  _(Craig's direction, after using the first version, which sounded only
-  the last landing.)_
+- A stack moved by taps, or by the move hotkeys, is set down piece by piece
+  before the move is complete. Each one sounds what it sets down, as it
+  lands _(Craig's direction)_.
+- Pieces called back from a stack move sound as they return.
 - A move that arrives while eight or more landings are still to sound is
   silent, so a burst of moves after a reconnect doesn't rattle. _(My call.)_
 - A capstone flattening a wall plays the flattened-wall sound in place of the
   capstone's own.
 
-**The sound follows the texture** _(Craig's decision)_. A piece textured as
-stone, wood or metal in the 3D view lands with that material's sound. In 2D
-and 2.5D, and for a piece with no texture, it is the measured sound.
+**The sound follows the material.** **Status:** proposed with the materials
+plan; until it is built, every piece in every view makes the measured sound.
 
-| The piece landing is               | Sound                              |
-| ---------------------------------- | ---------------------------------- |
-| in 2D or 2.5D, or untextured in 3D | The measured sound                 |
-| stone, in 3D                       | The measured sound                 |
-| wood, in 3D                        | Lower, duller, a softer contact    |
-| metal, in 3D                       | Higher, brighter, a harder contact |
+| The piece landing is    | Sound                              |
+| ----------------------- | ---------------------------------- |
+| in 2D or 2.5D           | The measured (stone) sound         |
+| stone, in 3D            | The measured sound                 |
+| wood, in 3D             | Lower, duller, a softer contact    |
+| metal, in 3D            | Higher, brighter, a harder contact |
+| untextured, in 3D       | "None": stone on a tablecloth      |
+| glass, in 3D (proposed) | Higher and brighter than metal     |
 
-- Wood and metal are the measured sound altered, by the numbers in
-  `MATERIALS` in the prototype's `clack.js`. They are guesses, accepted by
-  ear with the prototype; a recording of each would be the way to improve
-  them.
-- The texture that counts is that of the piece that lands, which is its
-  owner's: in a stack move a drop takes the texture of the piece on top of
-  what is dropped. What it lands on doesn't change the sound beyond board or
-  stack. _(My call.)_
-- The sounds are built with the sound step, which plays the measured one
-  everywhere until the textures step gives pieces a material.
+- In 3D, pieces sound like their material, and texture "none" has its own
+  sound: a little more muted, like stone on a table under a tablecloth
+  _(Craig's decisions)_. Whether 2D and 2.5D keep the stone sound or also
+  play "none" is open.
+- Wood and metal are the measured sound altered by the numbers in
+  `MATERIALS` in `clack.js`. Craig judged them good. The numbers for "none"
+  and glass are the plan's, to be judged by ear.
+- The material that counts is that of the piece that lands: its face's slot
+  (a flat's or wall's flats' material, a capstone's capstone material). In a
+  stack move a drop takes the material of the piece on top of what is
+  dropped. What it lands on changes the sound only between board and stack.
+  _(My call.)_
 
 **The setting** has three choices _(Craig's direction)_:
 
@@ -510,165 +669,216 @@ and 2.5D, and for a piece with no texture, it is the measured sound.
 | **Every move** | Any move made on the board, by anyone, in any game.    |
 
 **Navigation is always silent.** Stepping, scrubbing, playback and jumping
-through a game make no sound in any mode; only a move being made does.
+through a game make no sound in any view; only a move being made does.
 
 - **Every move is the default.** _(My call. The clack is part of playing, a
   move is something the person just did or is waiting for, and the device's
   own volume governs it.)_
 - The setting has a volume, is synced like other board settings, and applies
   in all three views. _(My calls.)_
-- It is in Settings and in the board menu, each as a Sound section.
-  _(Craig's decision.)_
+- It is in Settings (under Board) and in the board menu, each as a Sound
+  section _(Craig's decision)_.
 - An embedded board is silent unless its URL asks for sound. _(My call: a
   page that embeds a game hasn't asked for noise.)_
 - Browsers allow audio only after the user has touched the page; until then
   the board is silent, without error, and nothing is saved up to play later.
   Audio is started on the first touch or key press, not on the first sound,
   because some browsers (Safari) won't start it for a move that merely
-  arrives. _(From the build's review; not yet checked on an iPhone.)_
-
-**Left out of this work** _(my call)_:
-
-- **Tuning controls for users.** The app offers the three choices and a
-  volume. The prototype stays the tuning tool.
+  arrives. Not yet checked on an iPhone.
+- **No tuning controls for users** _(my call)_. The app offers the three
+  choices and a volume. The prototype stays the tuning tool.
 
 ### 8. Performance and quality
 
-- **Render on demand.** A frame is drawn only when something changed: a
-  move, a tilt, an animation, a resize. An idle board draws nothing.
-- **One draw per shape and color.** All flats of a color are one instanced
-  mesh, with a per-piece seed for uniqueness.
-- **Quality** is a per-device setting, not synced: Low, Medium, High, and
-  Auto. The tiers differ only in resolution (1×, 1.5×, 2× up to the
-  screen's own), pattern detail, and shadow sharpness. _(From the
-  prototype.)_ Auto starts at Medium and steps down or up from measured
-  frame times.
-- **Loading.** three.js and the scene code load only when 3D is first
-  turned on, and the board shows the 2.5D view until they're ready.
-- **Budget:** 60 fps at Medium on a current mid-range phone, including while
-  pieces animate; no measurable change to load time or frame rate in 2D and
-  2.5D.
-- **Shadows in motion are the known risk.** The prototype never moved a piece,
-  and the Soft rig is five shadow maps. If the budget isn't met while pieces
-  move, shadows may be updated more coarsely or less often during the motion,
-  and are redrawn in full the moment it ends. What gives way first is for the
-  builder to measure on a phone in step 3. _(My call.)_
+- **Render on demand** (built). A frame is drawn only when something
+  changed: a move, a turn, an animation, a resize. An idle board draws
+  nothing.
+- **One draw per shape and color** (built). All flats of a color are one
+  instanced mesh.
+- **Loading** (built). three.js and the scene code load only when 3D is first
+  turned on; a spinner shows while the scene is built. The scene is kept 60
+  seconds after leaving 3D, so coming straight back is quick.
+- **Budget:** 60 fps at the default quality on a current mid-range phone,
+  including while pieces animate; no measurable change to load time or frame
+  rate in 2D and 2.5D.
+- **Shadows in motion** are redrawn in every moving frame (section 4).
 
-## Order of work
+**Quality tiers.** **Status:** proposed. Today the scene has one quality.
+The plan proposes a per-device setting, not carried to other devices by a
+backup except where unset there: **Low**, **Medium**, **High**, and
+**Auto**.
 
-Each step leaves the app releasable.
+| Tier   | Resolution | Pattern detail | Shadow maps | Sheen, clearcoat | Glass          |
+| ------ | ---------- | -------------- | ----------- | ---------------- | -------------- |
+| Low    | 1×         | 2 octaves      | 512         | not drawn        | As drawn today |
+| Medium | 1.5×       | 3 octaves      | 1024        | drawn            | Fake glass     |
+| High   | 2×         | 4 octaves      | 2048        | drawn            | Screen-space   |
 
-1. **Views.** Offer today's tilted board as 2.5D and introduce the view
-   choice, stored as in section 1. Until step 2 lands, choosing 3D shows the
-   2.5D view.
-2. **A static 3D board.** Scene, geometry, layout, camera and tilt parity,
-   fit, translated themes without textures, light and shadow, the
-   layered header and stack counts, lazy loading, WebGL fallback. Positions
-   display in full; nothing is interactive.
-3. **View controls and play.** Contact shading, pieces in front of the
-   interface, zoom and animated rotations; then pointer input, selection,
-   square highlights, roads, the last-move outline and arced move
-   animation. 3D merges once it can be played on _(Craig's decision)_.
-4. **Textures.** Stone, wood and metal, pattern and uniqueness, the light
-   rig and lighting controls, the stacking setting, and quality tiers
-   (moved here from step 3, since what they vary is mostly pattern detail;
-   _planner's call_), in the 3D section of Settings. Once sound is in, a
-   textured piece takes its material's sound.
-5. **Sound.** The synthesized sounds, from the sound prototype's tables, in
-   all three materials; the setting; and their timing in all three views.
-   This step doesn't depend on the 3D view and can be built at any point;
-   until textures exist every piece makes the measured sound.
-6. **The rest of the board.** The layered analysis overlay; board styles and
-   rings; vertical layout; view transitions.
+Resolution never exceeds the screen's own. **Auto** starts at Medium (or
+the tier it last kept), steps down when moving frames are slow, and steps up
+on trial after several checks in a row that keep pace with the display; a
+tier that runs slow on trial is dropped for the session, and one that holds
+is remembered. The trial is Craig's request _(2026-11-15)_. Its thresholds
+are provisional until measured on Craig's devices.
+
+## Where the work stands
+
+Each step left the app releasable. The plans are in
+`docs/superpowers/plans/`.
+
+1. **Views** (`2026-11-12-board-views.md`). Built.
+2. **A static 3D board** (`2026-11-12-3d-static-scene.md`): scene,
+   geometry, layout, camera, themes, light and shadow, frame labels, board
+   styles, lazy loading, WebGL fallback. Built.
+3. **View controls** (`2026-11-12-3d-view-controls.md`): contact shading,
+   counts in the scene, pieces in front of the interface, zoom, animated
+   turns and flips; then, at Craig's direction, view easing, lower angles,
+   middle-drag and two-finger turning, in-board labels in the scene, the 3D
+   settings section, Turntable, Piece Borders, Buried Pieces, rings,
+   see-through colors, button rows for short choices, and the export dialogs
+   on settings rows. Built.
+4. **Play** (`2026-11-12-3d-play.md`): input, square highlights, roads,
+   picking by the board surface, the selection lift, flights, the last-move
+   outline, the sliding hand, the vertical layout, the navigation rules.
+   Built. Smoother motion and the shadow softness default: in progress.
+5. **Sound** (`2026-11-12-piece-sounds.md`). Built and on `dev`.
+6. **Materials** (`2026-11-15-3d-materials.md`): "piece" for "stone", the
+   material model, textures, glass, softer lamps and full shadow ranges,
+   stacking, sounds by material, quality tiers, the materials editor, and a
+   theme's own materials. Proposed, awaiting Craig's approval.
+7. **The rest of the board**: the evaluation bar, the analysis overlay, view
+   transitions. No plan yet.
+
+**3D merges to `dev` once it can be played on** _(Craig's decision)_. It can
+now; the merge waits for Craig's play-test, his approval of the changelog
+wording, and his yes.
 
 ## Left to the builder
 
-- Names: how the 2.5D choice is stored beside `board3D`, the 3D settings'
-  keys, component and module names.
 - How the scene code is split into modules, and how it reads board state. It
   must follow the project rule: read from Vuex output, change through Vuex
   actions, never touch a Game object.
-- How three.js is bundled under this project's webpack 4 and Babel setup,
-  including whatever transpiling its modern syntax needs.
-- The exact shader code, noise functions and constants. The prototype's are
+- The exact shader code, noise functions and constants. The prototypes' are
   a starting point, not a specification.
-- The arc's exact height and timing curve, and the size of the selection
-  lift. `playtak-ui`'s jump (`src/js/board.js`) is the reference for feel.
 - How the sound code is organized and scheduled. What it computes is fixed by
-  section 7 and the prototype's `clack.js`; a builder should check their
-  version against the prototype's output, band by band.
-- Auto quality's thresholds.
-- How the scene is tested. Layout and theme translation should be plain
-  functions that can be checked without a GPU.
+  section 7 and the prototype's `clack.js`.
+- How the scene is tested. Layout, camera, motion and theme translation are
+  plain functions checked without a GPU; the scene is checked through
+  Playwright, on the GPU and under software rendering.
 
 ## Decisions already made
 
 By Craig:
 
 - The cover render is inspiration, not a target. Faithful rendering of every
-  theme, with configurable procedural textures, comes first.
-- Neutral light; no warm tint.
-- No new themes, and no change to what a theme is: textures and the light
-  rig are 3D settings that apply to every theme.
-- Anyone with 3D on today gets the new 3D view; no migration.
-- Pieces move in arcs, as in `playtak-ui`.
+  theme, with configurable procedural materials, comes first.
+- Neutral light; no warm tint. No lighting controls for users: "Lighting
+  parameters should only be sheen."
+- No new themes.
+- Anyone with the old tilted board on gets the new 3D view; no migration.
+- From the 3D prototype: piece dimensions that match the 2D board from above,
+  the 2D layout, a light centered above the board, and controls for pattern
+  visibility, uniqueness, stacking and sheen.
+- Flats and walls are one two-toned piece: flat color on the broad faces,
+  special color on the edges. A piece's border is a rim that follows its
+  rounded outline, and Piece Borders can turn it off.
+- Contact shading clearly darkens where a piece meets the board, but about
+  as subtly as 2D.
+- Pieces are always drawn in front of the header and coordinates; the
+  setting that put the interface on top was removed.
+- In-board coordinates and counts are drawn in the scene.
+- Zoom by slider, by pinch, and on a desktop by a gesture that leaves the
+  wheel to game navigation. Turning by middle-drag anywhere and by two
+  fingers. A lower lowest angle.
+- Turntable rotation, as the default; at the default rotation and zoom it
+  looks just like Tilt. Tilt blends into a turntable view at low angles.
+- View easing uses the app's CSS curve and keeps the header and the scene in
+  the same frame.
+- Nothing solid changes size or passes through anything. Board turns are
+  rigid and full size; flips send each piece flying to its mirrored square.
+- All settings for the tilted views live in the 3D section.
+- Buried Pieces: fade (default 0.6), mini, or full size.
+- See-through theme colors draw see-through, with opaque sides showing
+  through and the contact shade scaled by opacity.
+- Picking goes by the board surface; played pieces never block a square.
+- The last-move mark in 3D is an outline, and every marked piece is outlined
+  whole, as 2D rings each piece.
+- A stack moved by taps slides like PlayTak's hand, and each piece set down
+  sounds as it lands.
+- Finish-then-animate applies only to scrolling with the wheel, and a wheel
+  step of several plies animates only its last move.
+- 3D motion uses the 2D board's tween curve and a smooth path; shadow
+  softness defaults to 4.
 - Synthesized sounds for placing a flat, a wall and a capstone, and for
   flattening a wall, playing on live-game moves only or on every move made,
   and never during navigation. They must be believable: the third pass of
   the sound prototype, measured from his recording, is the standard.
-- A textured piece in 3D makes its texture's sound; everything else makes the
-  measured one.
-- Flats and walls are one two-toned piece: flat color on the broad faces,
-  special color on the edges. A piece's border is a rim that follows its
-  rounded outline.
-- A stack moved by taps sounds each piece as it is set down.
-- From the 3D prototype: piece dimensions that match the 2D board from above,
-  the 2D layout, the 2.5D tilt controls, a light centered above the board,
-  and controls for pattern visibility, uniqueness, stacking and sheen.
-- After seeing the static board: contact shadows clearly dark next to the
-  piece; pieces drawn in front of the header and coordinates by default,
-  with a setting to put the interface back on top; zoom by slider, by pinch,
-  and on a desktop by a gesture that leaves the wheel to game navigation;
-  animated rotations and flips; the prototype's material controls, and
-  lighting controls, in the 3D settings.
+- For materials: one material for everything with overrides; materials saved
+  in a theme, the person's own shown over a theme's, and a theme's copied to
+  the person's; the slots listed in section 5; materials take the theme's
+  colors; the parameter list with clearcoat added; a see-through color is
+  glass, with Opacity and Frost; glass by tier as the spike recommended; in
+  3D, sounds follow materials, and untextured pieces play a muted "none"
+  sound; "piece" replaces "stone" in the app's wording.
+- Materials in 2D and 2.5D are tabled.
 - 3D is playable at its first release: the branch merges once it can be
   played on.
 
-Calls made in writing this up, each marked _(my call)_ above:
+Calls made in writing the design, each marked _(my call)_ above:
 
 - The D hotkey toggles between 2D and the tilted view used last.
 - The Embed dialog doesn't offer the view; a URL can still select it.
-- At zero tilt the 2D board governs size and position; under tilt 3D fits its
-  own layout and doesn't refit as stacks grow.
-- The Soft rig is the default.
-- The header, analysis overlay, stack counts and in-board coordinates are
-  layered over the canvas as DOM for the first release.
-- If the frame rate can't be held while pieces move, shadows give way during
-  the motion.
+- At zero tilt the 2D board governs size and position; under tilt 3D fits
+  its own layout and doesn't refit as stacks grow.
 - Sound is synced and applies in all three views.
 - A piece landing on a stack sounds different from one landing on the board.
 - Every move is the default sound choice; embeds are silent unless asked.
 - In 2D and 2.5D a spread stack's drops sound 90 ms apart.
-- A landing takes the texture of the piece that lands, not of what it lands
+- A landing takes the material of the piece that lands, not of what it lands
   on.
 - Users get no sound tuning controls.
 
-Calls made with the view controls and play (plan 3), marked in the text:
+Calls made by the planners and the controller while building, marked in the
+text: zoom range and reset gestures; zoom as a factor on the container's
+transform; contact shading as a decal; the front layer as a second pass of
+the same context; flights timed to the sounds; undo jumps; shadows redrawn
+in every moving frame; animated multi-ply jumps letting moving pieces pass
+each other; the header turning with the board in Turntable.
 
-- Zoom is about the board's centre with no panning, 0.5× to 3×, remembered
-  like the tilt, and reset by right-click or a double-tap off the board
-  _(controller's calls)_.
-- Zoom is a factor on the 3D container's transform, and 3D's alone
-  _(planner's call)_.
-- Contact shading is a decal under each resting piece _(planner's call)_.
-- Pieces in front of the interface are a second pass of the same context,
-  copied into a layer above the DOM; counts on stacks move into the scene
-  _(planner's calls)_.
-- Turns draw the contents in as they turn; flips fold onto the mirror line
-  _(planner's calls)_.
-- Arcs land when the sounds play: 0.3 s, then 90 ms per further drop
-  _(planner's call)_.
-- Quality tiers move to step 4 _(planner's call)_.
+## Open questions
 
-One thing is open: which lighting parameters, beyond the rig, the lighting
-controls offer. It is settled with step 4.
+Awaiting Craig:
+
+- **Approval of the materials plan**, and with it everything marked
+  "proposed" above. Its own open questions:
+  - 2D and 2.5D's default sound: keep the stone sound, or play "none" for
+    untextured pieces there too, as 3D does?
+  - Glass Opacity overrides the color's opacity in 3D only, so 2D and 2.5D
+    still show the theme's. Should it write the theme color's opacity
+    instead (2D then matches, but a global setting would edit a theme)?
+  - An explicit None on a see-through color is opaque, so a theme's
+    see-through flats turn opaque the moment someone sets Flats to None. Is
+    that wanted, or should None behave like unset?
+  - Glass for the board, frame and table: not offered. Wanted?
+  - The numbers for the glass and "none" sounds, by ear.
+  - At Medium and High the header and coordinates draw over glass pieces
+    that overlap them. Acceptable, or should those pieces fall back to Low's
+    drawing?
+  - Auto's thresholds and Low's fill-lamp shadows need the `?tune3d` readout
+    from the device that showed the shadow flicker (asked before, not yet
+    answered).
+  - Quality in a backup: the device's (filled in only where unset), or never
+    exported?
+- **The outline's bottom line at low angles.** Craig saw a single marked
+  flat lose its bottom line at some low angles; it could not be reproduced
+  and needs his device's details.
+- **The header in Turntable mode** turns with the board and reads upside down
+  from behind. A header that stays upright or detaches is a design question
+  not yet put to a decision.
+- **Animated jumps of several plies** let moving pieces pass each other.
+  Craig may prefer no animation for them.
+- **Walls during a board turn** counter-turn 90° against their square, as
+  the turn's brief prescribed; left for Craig to judge.
+- **A suggestion offered to Craig, not decided:** speeding up animations in
+  flight to match the rate of stepping.
+- **The play-test, the changelog wording, and the merge to `dev`.**
