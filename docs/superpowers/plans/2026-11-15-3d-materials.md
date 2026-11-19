@@ -358,11 +358,11 @@ Move from `board-3d.spec.js` into `scene-helpers.js`, at module scope, and expor
 // [r, g, b] mean in linear light (returned as sRGB levels), its luminance's
 // standard deviation in levels, and each pixel row's mean luminance, over the
 // projection of a square patch of side 2·half on the plane y round (x, z)
-patches3D(page, spots /* [{ x, y, z, half }] */) // → [{ mean, sd, rows }]
-setMaterials(page, set)  // dispatches ui/SET_UI board3DMaterials; waits for the scene at rest
-rendererKind(page)       // "gpu" | "software" (UNMASKED_RENDERER_WEBGL contains SwiftShader)
-saveTheme(page, theme)   // adds a custom theme (ui/SET_UI themes) and selects it; the
-                         // test's afterEach removes it and selects classic again
+patches3D(page, spots /* [{ x, y, z, half }] */); // → [{ mean, sd, rows }]
+setMaterials(page, set); // dispatches ui/SET_UI board3DMaterials; waits for the scene at rest
+rendererKind(page); // "gpu" | "software" (UNMASKED_RENDERER_WEBGL contains SwiftShader)
+saveTheme(page, theme); // adds a custom theme (ui/SET_UI themes) and selects it; the
+// test's afterEach removes it and selects classic again
 ```
 
 - [ ] **Step 1: Record today's look.** At the commit this task starts from, with a throwaway script, read on the GPU and in software, at tilt `[0, 0.65]` (rotation mode Tilt, as `board-3d.spec.js` sets it), 1600×1200, theme classic and then aer (checkered), position `[Size "6"]\n[TPS "x6/x6/x2,2C,x3/x3,1,x2/x,1S,x4/x6 1 5"]`: the flat's top on d3 (0.15 in from its left edge), its near edge face, the wall's broad face on b2, the capstone's side on c4, an empty light and dark square (a6, b6), the frame's top left of a1, the table 0.4 below the frame's near side, and on classic only the panel beside the reserve (aer's `board3` is see-through: its panel turns glass). Write them into the new spec as `TODAY = { gpu: {…}, software: {…} }`.
@@ -569,7 +569,13 @@ Stacks are grouped by `stackKey`, never by position, everywhere a stack is found
 // own level option: finish(out, gain + level + (m.level || 0)). Stone, wood
 // and metal have none, so their output is unchanged.
 // "none": stone on a table under a tablecloth
-MATERIALS.none = { pitch: 0.95, tilt: -3, length: 0.55, contact: 2.2, level: -4 };
+MATERIALS.none = {
+  pitch: 0.95,
+  tilt: -3,
+  length: 0.55,
+  contact: 2.2,
+  level: -4,
+};
 // "glass" (planner's numbers, for Craig's ear): higher than metal, brighter,
 // rings a little longer than stone, a harder contact than stone
 MATERIALS.glass = { pitch: 1.3, tilt: 3, length: 1.15, contact: 0.7 };
@@ -579,7 +585,7 @@ MATERIALS.glass = { pitch: 1.3, tilt: 3, length: 1.15, contact: 0.7 };
 // the 3D view soundMaterial(resolveMaterials(effectiveMaterialSet(ui)),
 // player, kind, alphas of ui.theme.colors' playerNflat and playerNspecial);
 // "none" in 2D and 2.5D (they draw no materials)
-export const materialOf = (state, player, kind = "flat") // → a LOOKS value
+export const materialOf = (state, player, (kind = "flat")); // → a LOOKS value
 // A landing's kind: landingOf's top piece (isCapstone → "cap", isStanding →
 // "wall", else "flat"); a ply landing's from its sound name (cap, capStack,
 // smash → "cap"; wall, wallStack → "wall"; else "flat")
