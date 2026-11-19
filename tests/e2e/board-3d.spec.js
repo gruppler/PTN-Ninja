@@ -8148,6 +8148,57 @@ test.describe("the last move's outline", () => {
           .sort((a, b) => a.y - b.y),
       square
     );
+  // Holds the scene's clock still at the first frame at which the piece
+  // `id`, as drawn, passes `when` (an expression of `p`, the piece); true if
+  // it was caught, false if it came to rest first. `slow` is a list of
+  // [expression, seconds]: from the first frame at which the piece passes
+  // an expression, the last of them it passes, the clock is set so that each
+  // frame moves it on by that many seconds of its motion, however long the
+  // frames take. Watched in the page, frame by frame: polled from here, a
+  // round trip slow under load could miss a short stretch of its way, the
+  // piece meanwhile carrying on past it; and under software rendering a
+  // frame can take most of a second, which at the test's own slowed clock
+  // still moves it past a stretch that short. (A motion that has to be
+  // slowed from its very start is started with the clock held still: this
+  // takes it on from the first frame.)
+  const holdWhen = (page, id, when, slow = []) =>
+    page.evaluate(
+      ([id, when, slow]) =>
+        new Promise((resolve) => {
+          const { scene } = window.__scene;
+          const passes = new Function("p", `return Boolean(${when})`);
+          const stages = slow.map(([test, step]) => [
+            new Function("p", `return Boolean(${test})`),
+            step,
+          ]);
+          let last = null;
+          const look = (now) => {
+            const p = scene.snapshot().pieces.find((p) => p.id === id);
+            if (passes(p)) {
+              scene.setTimeScale(0);
+              resolve(true);
+              return;
+            }
+            if (!scene.stats().moving) {
+              resolve(false);
+              return;
+            }
+            const stage = stages.filter(([test]) => test(p)).pop();
+            if (stage) {
+              // (held still until a frame's length is known)
+              scene.setTimeScale(
+                last === null
+                  ? 0
+                  : stage[1] / Math.max((now - last) / 1000, 0.001)
+              );
+            }
+            last = now;
+            requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        }),
+      [id, when, slow]
+    );
   // The corners of the box round a piece, `pad` wider on every side
   const cornersOf = ({ x, y, z, kind }, pad = 0.06) => {
     const height = { flat: 0.1875, wall: 0.5, cap: 0.5 }[kind];
@@ -8460,11 +8511,100 @@ test.describe("the last move's outline", () => {
       expect(tinted).toEqual([]);
     });
 
+  // The hull of a flat's and a capstone's own geometry (outline.js hullOf):
+  // at each corner, every face it is on lies out by the width exactly, the
+  // same from each, however many triangles each face has there (a capstone's
+  // foot has two of its bottom's and three of its chamfer's); and the copies
+  // of a corner (along a capstone's seam, and where the shading differs) are
+  // pushed alike, so that the hull has no crack
+  test("a hull lies out by the width from every face, and is closed", async ({
+    page,
+  }) => {
+    const shapes = await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const check = (geometry) => {
+        const hull = s.outline.hullOf(geometry);
+        const position = hull.getAttribute("position");
+        const push = hull.getAttribute("push");
+        const index = hull.getIndex();
+        const count = index ? index.count : position.count;
+        const at = (i) => (index ? index.getX(i) : i);
+        const vec = (attribute, i) => [
+          attribute.getX(i),
+          attribute.getY(i),
+          attribute.getZ(i),
+        ];
+        const sub = (u, v) => u.map((x, k) => x - v[k]);
+        const dot = (u, v) => u.reduce((sum, x, k) => sum + x * v[k], 0);
+        const cross = ([a, b, c], [d, e, f]) => [
+          b * f - c * e,
+          c * d - a * f,
+          a * e - b * d,
+        ];
+        // Copies of a vertex: the most their pushes differ by
+        const seen = new Map();
+        let apart = 0;
+        for (let i = 0; i < position.count; i++) {
+          const place = vec(position, i)
+            .map((x) => Math.round(x * 1e6) || 0)
+            .join();
+          const p = vec(push, i);
+          if (seen.has(place)) {
+            const q = seen.get(place);
+            apart = Math.max(apart, Math.hypot(...sub(p, q)));
+          } else {
+            seen.set(place, p);
+          }
+        }
+        // How far out each face lies at each of its corners, in widths
+        const out = new Map();
+        for (let i = 0; i < count; i += 3) {
+          const [a, b, c] = [at(i), at(i + 1), at(i + 2)].map((j) => [
+            j,
+            vec(position, j),
+          ]);
+          const face = cross(sub(c[1], b[1]), sub(a[1], b[1]));
+          const length = Math.hypot(...face);
+          if (length < 1e-7) continue;
+          [a, b, c].forEach(([j]) => {
+            const list = out.get(j) || [];
+            list.push(dot(vec(push, j), face) / length);
+            out.set(j, list);
+          });
+        }
+        let least = Infinity;
+        let most = 0;
+        let spread = 0;
+        out.forEach((list) => {
+          least = Math.min(least, ...list);
+          most = Math.max(most, ...list);
+          spread = Math.max(spread, Math.max(...list) - Math.min(...list));
+        });
+        return { apart, least, most, spread };
+      };
+      return {
+        flat: check(s.geometry.flatGeometry()),
+        cap: check(s.geometry.capGeometry()),
+      };
+    });
+    Object.entries(shapes).forEach(
+      ([shape, { apart, least, most, spread }]) => {
+        expect
+          .soft(apart, `${shape}: copies of a corner apart`)
+          .toBeLessThan(1e-6);
+        expect.soft(least, `${shape}: nearest face`).toBeGreaterThan(1 - 1e-4);
+        expect.soft(most, `${shape}: furthest face`).toBeLessThan(1.01);
+        expect.soft(spread, `${shape}: faces at a corner`).toBeLessThan(1e-3);
+      }
+    );
+  });
+
   // Every outlined piece is outlined whole, as the 2D board rings each
   // piece: all the way round what shows of it, its bottom too, on the board,
   // on an unoutlined piece or on another outlined one. Close up (scale 3),
   // from straight above to the lowest view (75°) and the 80° held while a
-  // drag goes past it, at three turns, in perspective and orthographic.
+  // drag goes past it, at three turns, and at some of Tilt's views, in
+  // perspective and orthographic.
   // Each piece's silhouette is worked out here (the hull of its surface as
   // drawn) and the line measured across it, outwards, every 1.5 px: where it
   // lies on what is round the column ("outer") and, for a piece standing on
@@ -8478,9 +8618,27 @@ test.describe("the last move's outline", () => {
     ["a capstone on an outlined flat", "x2,12C,x3", [0, 1]],
     ["a wall", "x2,2S,x3", [0]],
   ];
-  const OUTLINE_VIEWS = [0, 30, 60, 75, 80].flatMap((elevation) =>
-    [0, 45, 135].map((azimuth) => [azimuth, elevation])
-  );
+  // Turntable's views, and some of Tilt's at the same elevations (30° a
+  // unit of y; x turns the board as it tilts)
+  const OUTLINE_VIEWS = [
+    ...[0, 30, 60, 75, 80].flatMap((elevation) =>
+      [0, 45, 135].map((azimuth) => ({
+        where: `${azimuth}°, ${elevation}°`,
+        view: { turntable: [azimuth, elevation] },
+        above: elevation === 0,
+      }))
+    ),
+    ...[
+      [0.4, 1],
+      [-0.6, 2],
+      [0.3, 2.5],
+      [-1, 2.5],
+    ].map((rotation) => ({
+      where: `tilt [${rotation}]`,
+      view: { rotation },
+      above: false,
+    })),
+  ];
   for (const [label, row, marked] of OUTLINE_CASES)
     for (const [projection, perspective] of [
       ["perspective", 1200],
@@ -8595,13 +8753,13 @@ test.describe("the last move's outline", () => {
                 })
               );
             const results = [];
-            for (const [azimuth, elevation] of views) {
+            for (const { where, view: turn, above: top } of views) {
               const middle = [
                 column[0].x,
                 (column[column.length - 1].y + 0.3) / 2,
                 column[0].z,
               ];
-              let view = { turntable: [azimuth, elevation], scale: 3 };
+              let view = { ...turn, scale: 3 };
               const at = s.camera.project(camera(view, perspective), middle);
               view = { ...view, x: 400 - at[0], y: 250 - at[1] };
               const cam = camera(view, perspective);
@@ -8688,19 +8846,22 @@ test.describe("the last move's outline", () => {
                     )
                       kind = "seam";
                     if (!kind) continue;
-                    // The line's width there: the primary pixels across a
-                    // stretch of the edge 6 px long, from 1 px inside it to 9
-                    // px out, over the stretch's length; and whether the
-                    // line's middle is there
+                    // The line's width there: how far across the edge it
+                    // lies (from 1 px inside it to 9 px out), on each of six
+                    // lines 1 px apart along a stretch of the edge 6 px long,
+                    // sampled every quarter pixel, on average. Across an edge
+                    // along the pixels' rows or columns that is the line's
+                    // width in whole pixels; across a slanted one, the steps
+                    // of its edges averaged out
                     let count = 0;
-                    for (let x = Math.floor(p[0] - 12); x <= p[0] + 12; x++)
-                      for (let y = Math.floor(p[1] - 12); y <= p[1] + 12; y++) {
-                        const c = [x + 0.5 - p[0], y + 0.5 - p[1]];
-                        const along = c[0] * e[0] + c[1] * e[1];
-                        const across = c[0] * n[0] + c[1] * n[1];
-                        if (Math.abs(along) <= 3 && across >= -1 && across <= 9)
-                          count += primary(x, y) ? 1 : 0;
-                      }
+                    for (let along = -2.5; along <= 2.5; along += 1)
+                      for (let across = -1; across < 9; across += 0.25)
+                        count += primary(
+                          p[0] + e[0] * along + n[0] * (across + 0.125),
+                          p[1] + e[1] * along + n[1] * (across + 0.125)
+                        )
+                          ? 0.25
+                          : 0;
                     samples[kind].push({
                       width: count / 6,
                       p,
@@ -8723,8 +8884,8 @@ test.describe("the last move's outline", () => {
                   ),
                 }));
               results.push({
-                azimuth,
-                elevation,
+                where,
+                top,
                 line,
                 outer: report(samples.outer),
                 seam: report(samples.seam),
@@ -8735,8 +8896,7 @@ test.describe("the last move's outline", () => {
           [OUTLINE_VIEWS, perspective, marked]
         );
         const stacked = marked.length > 1 || label.includes("unoutlined");
-        views.forEach(({ azimuth, elevation, line, outer, seam }) => {
-          const where = `${azimuth}°, ${elevation}°`;
+        views.forEach(({ where, top, line, outer, seam }) => {
           const widths = (list) => list.map(({ width }) => width).join(" ");
           expect(outer.length, where).toBeGreaterThan(30);
           expect(line, `${where}: ${widths(outer)}`).toBeGreaterThan(2.5);
@@ -8744,7 +8904,7 @@ test.describe("the last move's outline", () => {
           // straight above, round a capstone (in perspective, whose top is
           // nearer and so drawn wider than its foot, only by the flat's
           // corners)
-          if (stacked && elevation > 0) {
+          if (stacked && !top) {
             expect(seam.length, `${where}, between`).toBeGreaterThan(10);
           } else if (label.includes("capstone")) {
             expect(seam.length, `${where}, between`).toBeGreaterThan(
@@ -8765,14 +8925,10 @@ test.describe("the last move's outline", () => {
                 .map((s) => (s.there ? 1 : 0))
                 .join("")}`
             ).toBeGreaterThanOrEqual(0.95);
-            // (half a pixel more, as a stretch's width is measured in
-            // whole pixels). But the line round a capstone's foot, seen low
-            // down and close up in perspective, is a pixel wider again here
-            // and there: its hull's mitred corner lies 8% further out than
-            // the line's width, and the line covers the foot's last pixel
-            // where the foot is within BASE_LIFT of the flat's top
-            const most =
-              part === "between" && label.includes("capstone") ? 2.5 : 1.5;
+            // (and half a pixel more, for measuring it on whole pixels: a
+            // line 4.5 px wide along the pixels' rows is 4 rows in one place
+            // and 5 in another)
+            const most = 1.5;
             list.forEach(({ width }) =>
               expect(
                 Math.abs(width - line),
@@ -8811,19 +8967,10 @@ test.describe("the last move's outline", () => {
       [id, PRIMARY]
     );
     // Well away from both ends: the reserve at x 3.5, c3 at -0.5
-    await expect
-      .poll(
-        () =>
-          page.evaluate((id) => {
-            const { x } = window.__scene.scene
-              .snapshot()
-              .pieces.find((p) => p.id === id);
-            return x > 1 && x < 2.5;
-          }, id),
-        { timeout: 30000, intervals: [50] }
-      )
-      .toBe(true);
-    await page.evaluate(() => window.__scene.scene.setTimeScale(0));
+    expect(
+      await holdWhen(page, id, "p.x > 1 && p.x < 2.5"),
+      "caught on its way"
+    ).toBe(true);
     const flying = await page.evaluate(
       (id) => window.__scene.scene.snapshot().pieces.find((p) => p.id === id),
       id
@@ -8876,19 +9023,10 @@ test.describe("the last move's outline", () => {
       [id, PRIMARY]
     );
     // Half stood up, then held still
-    await expect
-      .poll(
-        () =>
-          page.evaluate((id) => {
-            const { stand } = window.__scene.scene
-              .snapshot()
-              .pieces.find((p) => p.id === id);
-            return stand > 0.3 && stand < 0.7;
-          }, id),
-        { timeout: 30000, intervals: [20] }
-      )
-      .toBe(true);
-    await page.evaluate(() => window.__scene.scene.setTimeScale(0));
+    expect(
+      await holdWhen(page, id, "p.stand > 0.3 && p.stand < 0.7"),
+      "caught half stood up"
+    ).toBe(true);
     const shot = await page.evaluate(() => window.__scene.scene.snapshot());
     const drawn = shot.pieces.find((p) => p.id === id);
     expect(drawn.stand).toBeGreaterThan(0.3);
@@ -8944,20 +9082,18 @@ test.describe("the last move's outline", () => {
       },
       [id, PRIMARY]
     );
-    // Held still just over c3, most of its foot under the board's surface
-    await expect
-      .poll(
-        () =>
-          page.evaluate((id) => {
-            const p = window.__scene.scene
-              .snapshot()
-              .pieces.find((p) => p.id === id);
-            return p.air && p.y > 0.0005 && p.y < 0.006;
-          }, id),
-        { timeout: 60000, intervals: [10] }
-      )
-      .toBe(true);
-    await page.evaluate(() => window.__scene.scene.setTimeScale(0));
+    // Held still just over c3, most of its foot under the board's surface,
+    // the clock slowed as it nears it
+    expect(
+      await holdWhen(page, id, "p.air && p.y > 0.0005 && p.y < 0.006", [
+        // (it comes down at up to 16 squares a second: a step of 0.0001
+        // s is 0.0016 of the 0.0055 caught, three times over if a frame
+        // takes three times the one before)
+        ["p.air && p.y < 0.5", 0.002],
+        ["p.air && p.y < 0.1", 0.0001],
+      ]),
+      "caught just over the board"
+    ).toBe(true);
     const piece = await page.evaluate(
       (id) => window.__scene.scene.snapshot().pieces.find((p) => p.id === id),
       id
@@ -9000,26 +9136,23 @@ test.describe("the last move's outline", () => {
       const lifted = pieces().map((p) =>
         p.id === id ? { ...p, y: p.y + 0.5625, lifted: true } : p
       );
-      scene.setTimeScale(0.01);
+      // (with the clock held still: holdWhen takes it on)
+      scene.setTimeScale(0);
       scene.setPieces(lifted, window.app.$store.state.game.config.pieceCounts, {
         animate: true,
       });
     }, high.id);
     // Held still just after it has left: its base a little over the lower
     // piece's top, the hull's width not yet clear of it
-    await expect
-      .poll(
-        () =>
-          page.evaluate((id) => {
-            const { y } = window.__scene.scene
-              .snapshot()
-              .pieces.find((p) => p.id === id);
-            return y > 0.1875 + 0.004 && y < 0.1875 + 0.015;
-          }, high.id),
-        { timeout: 30000, intervals: [10] }
-      )
-      .toBe(true);
-    await page.evaluate(() => window.__scene.scene.setTimeScale(0));
+    expect(
+      await holdWhen(
+        page,
+        high.id,
+        "p.y > 0.1875 + 0.004 && p.y < 0.1875 + 0.015",
+        [["true", 0.002]]
+      ),
+      "caught just after it has left"
+    ).toBe(true);
     // The lower piece's near side just under its top edge
     const points = [];
     for (let dx = -0.2; dx <= 0.2001; dx += 0.05) {

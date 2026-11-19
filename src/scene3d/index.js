@@ -3,12 +3,14 @@
 // when the 3D view is used.
 export { REVISION as THREE_REVISION } from "three";
 export * as dimensions from "./dimensions";
+export * as geometry from "./geometry";
 export * as layout from "./layout";
 export * as camera from "./camera";
 export * as lights from "./lights";
 export * as theme from "./theme";
 export * as marks from "./marks";
 export * as motion from "./motion";
+export * as outline from "./outline";
 export * as pick from "./pick";
 export * as slowMotion from "./slowMotion";
 export { createScene } from "./scene";

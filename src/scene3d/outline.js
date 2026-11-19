@@ -15,9 +15,10 @@
 //
 // A hull reaches below its piece's base, round its foot, where the board or
 // the piece under it would hide it: what lies below the base is drawn where
-// its line of sight crosses the plane BASE_LIFT over the base, at the same
-// place on the screen but in front of what the piece rests on, on the board
-// round the footprint or over the top of the side of the piece under it.
+// its line of sight crosses a plane just over the base (BASE_LIFT on the
+// board, PIECE_LIFT on a piece), at the same place on the screen but in
+// front of what the piece rests on, on the board round the footprint or
+// over the top of the side of the piece under it.
 // So the line round the silhouette goes on, as wide, down the sides and
 // along the bottom, over the contact shade. A piece in the air, lifted or
 // landing has its hull brought up to where it rests or will rest (scene.js
@@ -34,8 +35,8 @@
 // One instanced mesh for each piece shape (a flat's, which a wall shares,
 // and a capstone's), sharing the pieces' vertices (hullOf), with one
 // material. The base each instance's hull is brought up to is its instance
-// colour's red. The hull casts and takes no shadow, and takes no picks
-// (pick.js picks from the layout).
+// colour's red, and how far over it, its green. The hull casts and takes no
+// shadow, and takes no picks (pick.js picks from the layout).
 import {
   BackSide,
   BufferAttribute,
@@ -66,26 +67,74 @@ const NO_BASE = -1e6;
 // what lies on the squares (the board style's shapes, INSET_LIFT, and the
 // square marks over them, highlights.js)
 const BASE_LIFT = 3 * INSET_LIFT;
+// The same over a piece's top, where nothing lies: as little as keeps clear
+// of its depth, since the line covers whatever of the piece's own foot lies
+// under it (a capstone's foot, seen low down, is that much more lined)
+const PIECE_LIFT = INSET_LIFT;
+
+// The shortest push that takes each of the planes with unit normals
+// `normals` out by at least 1 (the true mitre where they meet): the
+// shortest of those that meet one, two or three of them exactly and clear
+// the rest
+const mitre = (normals) => {
+  const fits = (p) => normals.every((n) => p.dot(n) > 1 - 1e-6);
+  let best = null;
+  const offer = (p) => {
+    if (p && fits(p) && (!best || p.lengthSq() < best.lengthSq())) {
+      best = p;
+    }
+  };
+  normals.forEach((n1, i) => {
+    offer(n1.clone());
+    normals.slice(i + 1).forEach((n2, j) => {
+      const d = n1.dot(n2);
+      offer(
+        n1
+          .clone()
+          .add(n2)
+          .divideScalar(1 + d)
+      );
+      normals.slice(i + j + 2).forEach((n3) => {
+        // p · n1 = p · n2 = p · n3 = 1
+        const cross = new Vector3().crossVectors(n2, n3);
+        const det = n1.dot(cross);
+        if (Math.abs(det) > 1e-9) {
+          offer(
+            cross
+              .add(new Vector3().crossVectors(n3, n1))
+              .add(new Vector3().crossVectors(n1, n2))
+              .divideScalar(det)
+          );
+        }
+      });
+    });
+  });
+  return best || new Vector3();
+};
 
 // A piece's geometry as its hull: the same vertices, each with how far and
-// which way it is pushed out (`push`, a length of OUTLINE_WIDTH a unit). A
-// vertex's own normal is for shading: where faces meet at an angle (a
-// capstone's foot, and the edge between its foot and its side) it can lean
-// to one of them, and pushed along it the hull would lie nearer than the
-// width to the other, the line drawn thinner there (or flared, past it). So
-// each vertex is pushed along the mean of its faces' normals, as far as
-// takes each face it is on out by the width (a mitre).
-const hullOf = (geometry) => {
+// which way it is pushed out (`push`, a length of OUTLINE_WIDTH a unit), so
+// that every face it is on lies out by the width exactly (a mitre): a
+// vertex's own normal is for shading, and where faces meet at an angle (a
+// capstone's foot, and the edge between its foot and its side) it leans to
+// one of them, and pushed along it the hull would lie nearer than the width
+// to the other, the line drawn thinner there. The faces at a vertex are
+// counted once each, however many triangles they have there, so that none
+// draws the push its way. Copies of a vertex (where the faces' shading
+// differs, and along a capstone's seam) are pushed alike, so that the hull
+// stays closed.
+export const hullOf = (geometry) => {
   const position = geometry.getAttribute("position");
   const index = geometry.getIndex();
   const count = index ? index.count : position.count;
   const at = (i) => (index ? index.getX(i) : i);
-  // The faces' normals at each place a vertex is (vertices are repeated
-  // where the faces' shading differs)
+  // Where a vertex is, to 1e-5 (a seam's x of -2e-17 is 0, as its copy's
+  // is)
   const key = (i) =>
     [position.getX(i), position.getY(i), position.getZ(i)]
-      .map((v) => v.toFixed(5))
+      .map((v) => `${Math.round(v * 1e5) || 0}`)
       .join();
+  // The faces' distinct normals at each place
   const faces = new Map();
   const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()];
   for (let i = 0; i < count; i += 3) {
@@ -100,23 +149,23 @@ const hullOf = (geometry) => {
     face.normalize();
     new Set(corners.map(key)).forEach((place) => {
       const list = faces.get(place) || [];
-      list.push(face.clone());
+      if (!list.some((other) => other.dot(face) > 1 - 1e-6)) {
+        list.push(face.clone());
+      }
       faces.set(place, list);
     });
   }
+  const pushes = new Map();
   const push = new Float32Array(position.count * 3);
-  const mean = new Vector3();
   for (let i = 0; i < position.count; i++) {
-    const list = faces.get(key(i)) || [];
-    mean.set(0, 0, 0);
-    list.forEach((face) => mean.add(face));
-    mean.normalize();
-    const nearest = Math.min(1, ...list.map((face) => mean.dot(face)));
-    mean.divideScalar(Math.max(nearest, 0.5)).toArray(push, i * 3);
+    const place = key(i);
+    if (!pushes.has(place)) {
+      pushes.set(place, mitre(faces.get(place) || []));
+    }
+    pushes.get(place).toArray(push, i * 3);
   }
   const hull = new BufferGeometry();
   hull.setAttribute("position", position);
-  hull.setAttribute("normal", geometry.getAttribute("normal"));
   hull.setAttribute("push", new BufferAttribute(push, 3));
   if (index) {
     hull.setIndex(index);
@@ -129,24 +178,23 @@ const outlineMaterial = (color) =>
     uniforms: {
       uColor: { value: color },
       uWidth: { value: OUTLINE_WIDTH },
-      uLift: { value: BASE_LIFT },
     },
     vertexShader: /* glsl */ `
       uniform float uWidth;
-      uniform float uLift;
       attribute vec3 push;
       void main() {
         vec3 pushed = position + push * uWidth;
         vec4 world = modelMatrix * instanceMatrix * vec4(pushed, 1.0);
         // Below the base: drawn where its line of sight crosses the plane
-        // uLift over the base, at the same place on the screen
+        // just over the base, at the same place on the screen
         float base = instanceColor.r;
+        float lift = instanceColor.g;
         vec3 p = world.xyz;
         vec3 sight = isOrthographic
           ? -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])
           : normalize(p - cameraPosition);
-        if (p.y < base + uLift && sight.y < -1e-4) {
-          p -= sight * ((base + uLift - p.y) / -sight.y);
+        if (p.y < base + lift && sight.y < -1e-4) {
+          p -= sight * ((base + lift - p.y) / -sight.y);
         }
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
       }
@@ -222,7 +270,13 @@ export function createOutlines(scene, { flat, cap }) {
         list.forEach((piece, i) => {
           mesh.setMatrixAt(i, matrixOf(piece));
           const base = baseOf(piece);
-          mesh.instanceColor.setXYZ(i, base === null ? NO_BASE : base, 0, 0);
+          // (a base over the board's is a piece's top)
+          mesh.instanceColor.setXYZ(
+            i,
+            base === null ? NO_BASE : base,
+            base > INSET_LIFT ? PIECE_LIFT : BASE_LIFT,
+            0
+          );
         });
         mesh.count = list.length;
         mesh.visible = list.length > 0;
