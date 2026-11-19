@@ -315,8 +315,12 @@ test.describe("settings backup", () => {
     browser,
   }, testInfo) => {
     const baseURL = testInfo.project.use.baseURL;
+    // Board View 2.5D, which needs no WebGL: the 3D view, which the import
+    // brings to the target, takes most of the import's wait to start under
+    // software rendering
     const source = await freshPage(browser, baseURL, {
       board3D: true,
+      board25D: true,
       perspective: 7,
       boardRotation: [0.3, 0.8],
     });
