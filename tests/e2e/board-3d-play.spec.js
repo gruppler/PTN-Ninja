@@ -3062,42 +3062,6 @@ test("a stack let go comes down without its own shadow on it, at any frame rate"
   );
 });
 
-test("a piece in flight has no contact shade until it lands", async ({
-  page,
-}) => {
-  await loadPTN(page, POSITION);
-  await enter3D(page);
-  const contacts = () =>
-    page.evaluate(() => window.__vm.BoardScene.scene.snapshot().contacts);
-  const resting = await contacts();
-  // a3 is empty: the flat lands on the board, and has a shade there
-  await timeScale(page, 0.02);
-  try {
-    await page.evaluate(() =>
-      window.app.$store.dispatch("game/INSERT_PLY", "a3")
-    );
-    // Off its reserve stack and in the air, over the board
-    await expect
-      .poll(
-        () =>
-          page.evaluate(() => {
-            const scene = window.__vm.BoardScene.scene;
-            const piece = scene
-              .snapshot()
-              .pieces.find((p) => p.square === "a3");
-            return Boolean(piece) && piece.y > 0.3 && piece.x < 2;
-          }),
-        { timeout: 30000 }
-      )
-      .toBe(true);
-    expect(await contacts()).toBeLessThanOrEqual(resting);
-  } finally {
-    await timeScale(page, 1);
-  }
-  await atRest(page);
-  expect(await contacts()).toBe(resting + 1);
-});
-
 // The app's scene, for holdWhen
 const APP_SCENE = "window.__vm.BoardScene.scene";
 // The piece `id` and its contact shade (null if it has none), as drawn now
@@ -3121,6 +3085,178 @@ const holdShade = async (page, id, when) =>
 // its contact shade under it
 const PILE_BOTTOM =
   '[Size "5"]\n\n1. a1 e5 2. b1 d5 3. c1 c5 4. d1 b5 5. e1 a4';
+
+// Where the piece `id` rests in the position shown
+const restOf = (page, id) =>
+  page.evaluate(async (id) => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    return layout
+      .pieceTransforms({
+        pieces: state.game.board.pieces,
+        config: state.game.config,
+        transform: state.ui.boardTransform,
+        showUnplayed: state.ui.unplayedPieces,
+        buried: state.ui.board3DBuried,
+      })
+      .find((p) => p.id === id);
+  }, id);
+
+// Plays `ply` with the scene's clock held still, and holds the piece `id`
+// at each of `holds` in turn ([name, expression of `p`, `from` and `to`,
+// where it rested and will rest]), its motion moved on 0.005 s a frame:
+// resolves to { from, to, held: { [name]: { piece, shot } or null } }
+const flightHeld = async (page, id, ply, holds) => {
+  const from = await restOf(page, id);
+  const held = {};
+  let to;
+  await timeScale(page, 0);
+  try {
+    await page.evaluate(
+      (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
+      ply
+    );
+    to = await restOf(page, id);
+    for (const [name, when] of holds) {
+      held[name] = (await holdWhen(
+        page,
+        id,
+        `(${when})(p, ${JSON.stringify(from)}, ${JSON.stringify(to)})`,
+        [["true", 0.005]],
+        APP_SCENE
+      ))
+        ? await page.evaluate((id) => {
+            const shot = window.__vm.BoardScene.scene.snapshot();
+            return { piece: shot.pieces.find((p) => p.id === id), shot };
+          }, id)
+        : null;
+    }
+  } finally {
+    await timeScale(page, 1);
+  }
+  await atRest(page);
+  return { from, to, held };
+};
+// (holdWhen expressions: whether `p` is drawn over the place `q`, their
+// footprints overlapping)
+const OVER = "Math.abs(p.x - q.x) < 0.5 && Math.abs(p.z - q.z) < 0.5";
+const over = (q) => OVER.replace(/q\./g, `${q}.`);
+
+// A piece's contact shade grows as it comes down over where it lands, from
+// none SELECTED_LIFT above it to whole on it, and fades likewise as it takes
+// off over where it lay; it has none in between, away from both
+test("a piece in flight is shaded as near as it is to where it rests", async ({
+  page,
+}) => {
+  // White's next flat, alone on the table, to a3, on the board
+  await loadPTN(page, PILE_BOTTOM);
+  await enter3D(page);
+  const id = await page.evaluate(
+    () =>
+      Object.values(window.app.$store.state.game.board.pieces)
+        .filter((p) => !p.square && p.color === 1 && p.type === "flat")
+        .sort((a, b) => a.index - b.index)[0].id
+  );
+  const { SELECTED_LIFT } = await page.evaluate(
+    async () => (await window.app.$scene3d()).dimensions
+  );
+  const shadeOf = ({ shot }) => shot.shades.find((s) => s.id === id) || null;
+  const { from, to, held } = await flightHeld(page, id, "a3", [
+    ["taking off", `(p, from) => p.air && ${over("from")} && p.y > 0.1`],
+    [
+      "away",
+      `(p, from, to) => p.air && !(${over("from")}) && !(${over("to")})`,
+    ],
+    [
+      "half way down",
+      `(p, from, to) => ${over("to")} && p.y < ${SELECTED_LIFT / 2}`,
+    ],
+    [
+      "nearly down",
+      `(p, from, to) => ${over("to")} && p.y < ${SELECTED_LIFT / 5}`,
+    ],
+  ]);
+  expect(from.y).toBe(0);
+  expect(to.y).toBe(0);
+  for (const name of ["taking off", "half way down", "nearly down"]) {
+    expect(held[name], `caught ${name}`).not.toBe(null);
+    const { piece } = held[name];
+    const shade = shadeOf(held[name]);
+    expect(shade, `${name}: a shade at y ${piece.y}`).not.toBe(null);
+    expect(shade.opacity, name).toBeCloseTo(1 - piece.y / SELECTED_LIFT, 6);
+    expect(shade.opacity, name).toBeLessThan(1);
+  }
+  expect(held.away, "caught away from both").not.toBe(null);
+  expect(shadeOf(held.away)).toBe(null);
+  expect(shadeOf(held["nearly down"]).opacity).toBeGreaterThan(
+    shadeOf(held["half way down"]).opacity
+  );
+  const shot = await page.evaluate(() =>
+    window.__vm.BoardScene.scene.snapshot()
+  );
+  expect(shadeOf({ shot }).opacity).toBe(1);
+});
+
+// So is the stack contact of the piece it lands on: b1's flat onto a1's
+test("a piece landing on another darkens it as near as it is", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. b1 d5');
+  await enter3D(page);
+  const [id, lower] = await page.evaluate(() =>
+    ["b1", "a1"].map(
+      (square) =>
+        Object.values(window.app.$store.state.game.board.pieces).find(
+          (p) => p.square === square
+        ).id
+    )
+  );
+  const { SELECTED_LIFT, PIECE_HEIGHT } = await page.evaluate(
+    async () => (await window.app.$scene3d()).dimensions
+  );
+  const contactOf = ({ shot }) =>
+    shot.stackContacts.find((c) => c.id === lower) || null;
+  const { to, held } = await flightHeld(page, id, "b1<", [
+    ["taking off", `(p, from) => p.air && ${over("from")} && p.y > 0.1`],
+    [
+      "half way down",
+      `(p, from, to) => ${over("to")} && p.y < to.y + ${SELECTED_LIFT / 2}`,
+    ],
+    [
+      "nearly down",
+      `(p, from, to) => ${over("to")} && p.y < to.y + ${SELECTED_LIFT / 5}`,
+    ],
+  ]);
+  expect(to.y).toBe(PIECE_HEIGHT.flat);
+  // Its own shade on the board fades as it takes off from b1
+  expect(held["taking off"], "caught taking off").not.toBe(null);
+  const leaving = held["taking off"];
+  expect(leaving.shot.shades.find((s) => s.id === id).opacity).toBeCloseTo(
+    1 - leaving.piece.y / SELECTED_LIFT,
+    6
+  );
+  expect(contactOf(leaving)).toBe(null);
+  let previous = 0;
+  for (const name of ["half way down", "nearly down"]) {
+    expect(held[name], `caught ${name}`).not.toBe(null);
+    const { piece } = held[name];
+    const contact = contactOf(held[name]);
+    expect(contact, `${name}: a contact at y ${piece.y}`).not.toBe(null);
+    expect(contact.upper).toBe(id);
+    expect(contact.opacity, name).toBeCloseTo(
+      1 - (piece.y - to.y) / SELECTED_LIFT,
+      6
+    );
+    expect(contact.opacity, name).toBeGreaterThan(previous);
+    expect(contact.opacity, name).toBeLessThan(1);
+    previous = contact.opacity;
+  }
+  const shot = await page.evaluate(() =>
+    window.__vm.BoardScene.scene.snapshot()
+  );
+  expect(contactOf({ shot })).toEqual({ id: lower, upper: id, opacity: 1 });
+  expect(shot.shades.find((s) => s.id === id)).toBe(undefined);
+});
 
 // A piece lifted, or chosen from the reserve, has no contact shade; put
 // back, its shade grows as it comes down, whole once it lies where it rests,

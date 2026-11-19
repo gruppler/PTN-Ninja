@@ -1134,6 +1134,21 @@ export function createScene(
   // pieces of each mesh, and what lies on each piece
   const groups = {};
   const above = new Map();
+  // And, of the pieces on their way to or from where they rest, over it:
+  // how near each is to it (1 there, none SELECTED_LIFT or more above it)
+  // and the height it rests on there, by id; the piece each of those lies
+  // on as it will rest (or rested), where it is not on it yet, by that
+  // lower piece's id; and each one's board shade's placement, kept by id
+  const nearness = new Map();
+  const floors = new Map();
+  const nearlyOn = new Map();
+  const shadePlaces = new Map();
+  // What lies on the piece `id` as last written, touching it or coming down
+  // to it (or going up from it); and how dark its stack contact is: as the
+  // piece on it is solid, and as near as that is to lying on it
+  const stackedOn = (id) => above.get(id) || nearlyOn.get(id);
+  const stackContactOf = (id, upper) =>
+    solidity(upper) * (above.has(id) ? 1 : nearness.get(upper.id));
   // Writes the pieces of the mesh `key` (groups[key], in that order) into it,
   // with what lies on each
   const writeMesh = (key) => {
@@ -1155,13 +1170,14 @@ export function createScene(
     if (mesh.instanceColor) {
       for (let i = 0; i < count; i++) {
         const piece = list[i];
-        const upper = above.get(piece.id);
+        const upper = stackedOn(piece.id);
         // A mini piece's on a mini piece is as much smaller (0 for 1)
         const scale = upper && upper.scale !== undefined ? upper.scale : 1;
         mesh.instanceColor.setXYZ(
           i,
           upper
-            ? STACK_KINDS[upper.kind] - STACK_SOLID * (1 - solidity(upper))
+            ? STACK_KINDS[upper.kind] -
+                STACK_SOLID * (1 - stackContactOf(piece.id, upper))
             : 0,
           upper ? upper.yaw || 0 : 0,
           scale === 1 ? 0 : scale
@@ -1343,6 +1359,106 @@ export function createScene(
     );
   };
 
+  // A placement for the board shade of `piece`, as it is drawn now: one
+  // kept for its id, written over
+  const shadePlace = (piece) => {
+    let place = shadePlaces.get(piece.id);
+    if (!place) {
+      place = {};
+      shadePlaces.set(piece.id, place);
+    }
+    place.stand = undefined;
+    place.scale = undefined;
+    place.yaw = undefined;
+    place.faded = undefined;
+    return Object.assign(place, piece);
+  };
+  // Whether `a` (a placement) is drawn over `b`'s place, their footprints
+  // overlapping
+  const overlaps = (a, b) => {
+    const near = halfWidth(a) + halfWidth(b);
+    return Math.abs(a.x - b.x) < near && Math.abs(a.z - b.z) < near;
+  };
+  // What a piece rests on at `place`: below it by SELECTED_LIFT if lifted
+  const floorOf = (place) => place.y - (place.lifted ? SELECTED_LIFT : 0);
+  // How near `piece` (as drawn) is to resting at `place`, a placement it
+  // goes to or comes from, if drawn over it: 1 on what it rests on there,
+  // to 0 SELECTED_LIFT above that; 0 if not over it, or if it is in the air
+  const nearTo = (piece, place) =>
+    place && !place.air && overlaps(piece, place)
+      ? 1 - (piece.y - floorOf(place)) / SELECTED_LIFT
+      : 0;
+  // Whether `a` and `b` (placements) are in the same place
+  const samePlace = (a, b) =>
+    Math.abs(a.x - b.x) < 1e-3 && Math.abs(a.z - b.z) < 1e-3;
+  // The pieces under way (motions'), each drawn over where it will rest or
+  // where it rested (its `to` or its `from`, where that is not in the air):
+  // shaded as near as it is to resting there, by its height over what it
+  // rests on there: whole on it, fading to none SELECTED_LIFT above it,
+  // where a chosen piece is lifted to. So a piece landing, coming down in
+  // place, is shaded more as it comes down, one taking off or rising less as
+  // it goes up, and one away from both, none. On the board (or the table)
+  // that is its contact shade, drawn under it; on a piece, the stack contact
+  // of the piece it rests on there, while that is drawn under it. (A piece
+  // tucked into a mini pile, which goes round its stack, is not.) Fills
+  // nearness, floors and nearlyOn.
+  const gradeNear = (drawn, faded) => {
+    nearness.clear();
+    floors.clear();
+    nearlyOn.clear();
+    for (let i = 0; i < drawn.length; i++) {
+      const piece = drawn[i];
+      const id = piece.id;
+      const motion = piece === placed[i] ? null : motions.get(id);
+      if (!motion || !underWay.has(id) || motion.tuck || faded[i]) {
+        continue;
+      }
+      const toward = nearTo(piece, motion.to);
+      const away = nearTo(piece, motion.from);
+      if (toward <= 0 && away <= 0) {
+        continue;
+      }
+      const end = toward >= away ? motion.to : motion.from;
+      const near = Math.min(Math.max(toward, away), 1);
+      const floor = floorOf(end);
+      nearness.set(id, near);
+      floors.set(id, floor);
+      if (floor <= STACK_TOLERANCE) {
+        continue;
+      }
+      // The piece it rests on there: at rest, where it is (or, moving,
+      // where it goes to or comes from, as `end` is either), its top at
+      // that height; drawn under it now
+      for (let j = 0; j < drawn.length; j++) {
+        const lower = drawn[j];
+        if (j === i || faded[j] || above.has(lower.id)) {
+          continue;
+        }
+        const own = motions.get(lower.id);
+        const rest =
+          lower === placed[j] || !own
+            ? placed[j]
+            : end === motion.to
+            ? own.to
+            : own.from;
+        const height = (rest.scale || 1) * PIECE_HEIGHT[rest.kind];
+        const top = lower.y + PIECE_HEIGHT[lower.kind] * (lower.scale || 1);
+        if (
+          samePlace(rest, end) &&
+          Math.abs(rest.y + height - floor) < STACK_TOLERANCE &&
+          overlaps(piece, lower) &&
+          top <= piece.y + STACK_TOLERANCE
+        ) {
+          const other = nearlyOn.get(lower.id);
+          if (!other || nearness.get(other.id) < near) {
+            nearlyOn.set(lower.id, piece);
+          }
+          break;
+        }
+      }
+    }
+  };
+
   // The contact shades as last set
   let shadesShown = [];
   // Writes every piece as drawn now into its mesh, with the contact shades of
@@ -1389,39 +1505,30 @@ export function createScene(
         }
       })
     );
+    gradeNear(drawn, faded);
     Object.keys(meshes).forEach(writeMesh);
     writeOutlines(drawn, faded);
     // On the board, the pieces at rest: where they belong, or waiting to
     // start for their place (a wall that falls when a capstone lands); and
-    // those rising in place from where they rest or coming down to it (a
-    // piece chosen or let go, standing up or lying down as it goes, a wall
-    // flattened), each drawn as it stands now and shaded as near as it is
-    // to where it rests: whole there, fading to none SELECTED_LIFT above it,
-    // where a chosen piece is lifted to
+    // those on their way, near where they rest, graded (gradeNear), each
+    // drawn as it stands now
     const resting = [];
-    const nearness = new Map();
     drawn.forEach((piece, i) => {
       const id = piece.id;
       let shade =
         piece === placed[i] || (motions.has(id) && !underWay.has(id))
           ? piece
           : null;
-      const motion = shade ? null : motions.get(id);
-      if (
-        motion &&
-        (motion.kind === "tip" || (motion.kind === "lift" && !motion.tuck))
-      ) {
-        const floor = motion.to.y - (motion.to.lifted ? SELECTED_LIFT : 0);
-        const near = 1 - (piece.y - floor) / SELECTED_LIFT;
-        if (near > 0) {
-          shade = { ...piece, y: floor };
-          nearness.set(id, Math.min(near, 1));
-        }
+      if (!shade && nearness.has(id) && floors.get(id) <= STACK_TOLERANCE) {
+        shade = shadePlace(piece);
+        shade.y = Math.min(floors.get(id), 0);
+      }
+      if (shade && shade.faded && !faded[i]) {
+        shade = shade === piece ? shadePlace(piece) : shade;
+        shade.faded = false;
       }
       if (shade) {
-        resting.push(
-          shade.faded && !faded[i] ? { ...shade, faded: false } : shade
-        );
+        resting.push(shade);
       }
     });
     const shades = contactShades(resting);
@@ -2550,6 +2657,19 @@ export function createScene(
           };
         }),
         contacts: contact.count(),
+        // Each stack contact: the id of the piece it darkens and of the
+        // piece on it (touching it, or coming down to it or going up from
+        // it), and how dark it is, from 0 to 1
+        stackContacts: placed
+          .filter((piece) => stackedOn(piece.id))
+          .map(({ id }) => {
+            const upper = stackedOn(id);
+            return {
+              id,
+              upper: upper.id,
+              opacity: stackContactOf(id, upper),
+            };
+          }),
         // Each contact shade: its piece's id, its size and how dark it is
         shades: shadesShown.map(({ id, width, depth, opacity }) => ({
           id,
