@@ -195,7 +195,239 @@ const channelMatches = (shown, wanted) =>
 const colorMatches = (shown, wanted) =>
   [0, 1, 2].every((c) => channelMatches(shown[c], wanted[c]));
 
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const toLinear = (level) => {
+  const c = level / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+};
+const toLevel = (value) => {
+  const c =
+    value <= 0.0031308
+      ? value * 12.92
+      : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+  return Math.round(Math.min(Math.max(c, 0), 1) * 255);
+};
+
+// Waits until the scene has drawn nothing for a second
+const sceneAtRest = async (page) => {
+  let last = -1;
+  let still = 0;
+  await expect
+    .poll(
+      async () => {
+        const { frames } = await page.evaluate(() =>
+          window.__vm.BoardScene.scene.stats()
+        );
+        still = frames === last ? still + 1 : 0;
+        last = frames;
+        return still >= 2;
+      },
+      { timeout: 60000, intervals: [500] }
+    )
+    .toBe(true);
+};
+
+// From straight above, at full quality, on a 1600 x 1200 page (large
+// squares, so that a border is a few pixels wide): pieces' colours in the
+// 2D board and in the scene, as shown (the front canvas, where see-through
+// pieces are drawn, over the scene's)
+const topView = (page) => {
+  // Into 3D, straight above, at rest
+  const enter3D = async () => {
+    await choose(page, "3d");
+    await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+    await find(page, "Board");
+    await find(page, "BoardScene");
+    await expect
+      .poll(() => page.evaluate(() => Boolean(window.__vm.BoardScene.scene)), {
+        timeout: 30000,
+      })
+      .toBe(true);
+    await page.evaluate(() => {
+      window.__vm.Board.boardRotation = [0, 0];
+    });
+    await sceneAtRest(page);
+  };
+  // The scene's pixel at each [coord, inward]: on the top of the flat on
+  // `coord`, `inward` squares in from its middle toward its left edge
+  const pixels3D = (spots) =>
+    page.evaluate(async (spots) => {
+      const { camera, dimensions } = await window.app.$scene3d();
+      const { scene, camera: cam } = window.__vm.BoardScene;
+      const shot = scene.snapshot();
+      const front = window.__vm.BoardScene.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const shown = ([x, y]) => {
+        const back = scene.readPixel(x, y);
+        const f = front
+          .getContext("2d")
+          .getImageData(
+            Math.floor(x * ratio),
+            Math.floor(y * ratio),
+            1,
+            1
+          ).data;
+        const a = f[3] / 255;
+        return [0, 1, 2].map((c) => Math.round(f[c] * a + back[c] * (1 - a)));
+      };
+      return spots.map(([coord, inward = 0]) => {
+        const { x, z } = shot.squares.find((q) => q.coord === coord);
+        return shown(
+          camera.project(cam, [x - inward, dimensions.FLAT_THICKNESS, z])
+        );
+      });
+    }, spots);
+  return { enter3D, pixels3D };
+};
+
+// For each spot { x, y, z, half }: the pixels the square patch of side
+// 2·half on the plane y round (x, z) projects to, as shown (the front canvas
+// over the scene's), drawn afresh: their mean in linear light (as sRGB
+// levels, unrounded), the standard deviation of their luminance in levels,
+// and each pixel row's mean luminance, from the top. A half of 0 is the one
+// pixel the point projects to. One frame is drawn for all of them. Needs
+// window.__vm.BoardScene (topView's enter3D finds it).
+const patches3D = (page, spots) =>
+  page.evaluate(async (spots) => {
+    const { camera } = await window.app.$scene3d();
+    const { scene, camera: cam } = window.__vm.BoardScene;
+    const front = window.__vm.BoardScene.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
+    const linear = (level) => {
+      const c = level / 255;
+      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    const level = (value) => {
+      const c =
+        value <= 0.0031308
+          ? value * 12.92
+          : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
+      return Math.min(Math.max(c, 0), 1) * 255;
+    };
+    const luminance = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // One frame drawn afresh, then every spot read from it in this same
+    // task, while the drawing buffer still holds it: [r, g, b] by pixel,
+    // row by row from the top
+    scene.readPixel(0, 0);
+    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+    const readBack = (x0, y0, w, h) => {
+      const data = new Uint8Array(w * h * 4);
+      gl.readPixels(
+        x0,
+        gl.drawingBufferHeight - y0 - h,
+        w,
+        h,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        data
+      );
+      const pixels = [];
+      for (let row = h - 1; row >= 0; row--) {
+        for (let col = 0; col < w; col++) {
+          const i = (row * w + col) * 4;
+          pixels.push([data[i], data[i + 1], data[i + 2]]);
+        }
+      }
+      return pixels;
+    };
+    return spots.map(({ x, y, z, half = 0 }) => {
+      // The patch's corners on the drawing buffer, in order round it
+      const corners = [
+        [x - half, z - half],
+        [x + half, z - half],
+        [x + half, z + half],
+        [x - half, z + half],
+      ].map(([cx, cz]) =>
+        camera.project(cam, [cx, y, cz]).map((v) => v * ratio)
+      );
+      const xs = corners.map((p) => p[0]);
+      const ys = corners.map((p) => p[1]);
+      const x0 = Math.floor(Math.min(...xs));
+      const y0 = Math.floor(Math.min(...ys));
+      const x1 = Math.max(x0 + 1, Math.ceil(Math.max(...xs)));
+      const y1 = Math.max(y0 + 1, Math.ceil(Math.max(...ys)));
+      const w = x1 - x0;
+      const h = y1 - y0;
+      const back = readBack(x0, y0, w, h);
+      const fore = front.getContext("2d").getImageData(x0, y0, w, h).data;
+      // Whether a pixel's middle is inside the patch (a convex quad), or,
+      // for a point, the one pixel
+      const cross = (a, b, p) =>
+        (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+      const inside = (p) => {
+        if (half <= 0) return true;
+        const signs = corners.map((a, i) =>
+          Math.sign(cross(a, corners[(i + 1) % 4], p))
+        );
+        return signs.every((s) => s >= 0) || signs.every((s) => s <= 0);
+      };
+      const sum = [0, 0, 0];
+      const lums = [];
+      const rows = [];
+      for (let row = 0; row < h; row++) {
+        let rowSum = 0;
+        let rowCount = 0;
+        for (let col = 0; col < w; col++) {
+          if (!inside([x0 + col + 0.5, y0 + row + 0.5])) continue;
+          const i = row * w + col;
+          const a = fore[i * 4 + 3] / 255;
+          const rgb = [0, 1, 2].map(
+            (c) => fore[i * 4 + c] * a + back[i][c] * (1 - a)
+          );
+          rgb.forEach((v, c) => (sum[c] += linear(v)));
+          const l = luminance(rgb);
+          lums.push(l);
+          rowSum += l;
+          rowCount++;
+        }
+        if (rowCount) rows.push(rowSum / rowCount);
+      }
+      const n = lums.length;
+      const meanLum = lums.reduce((s, l) => s + l, 0) / n;
+      const sd = Math.sqrt(
+        lums.reduce((s, l) => s + (l - meanLum) ** 2, 0) / n
+      );
+      return { mean: sum.map((s) => level(s / n)), sd, rows };
+    });
+  }, spots);
+
+// Sets the global material set and waits for the scene to be at rest
+const setMaterials = async (page, set) => {
+  await setUI(page, "board3DMaterials", set);
+  await sceneAtRest(page);
+};
+
+// "software" where the page's WebGL is SwiftShader's, else "gpu"
+const rendererKind = (page) =>
+  page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+    const name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "";
+    return /SwiftShader/i.test(name) ? "software" : "gpu";
+  });
+
+// Adds `theme` to the custom themes and selects it. The test's afterEach
+// takes it out again and selects classic.
+const saveTheme = (page, theme) =>
+  page.evaluate(async (theme) => {
+    const { state, dispatch } = window.app.$store;
+    await dispatch("ui/SET_UI", [
+      "themes",
+      [...state.ui.themes.filter((t) => t.id !== theme.id), theme],
+    ]);
+    await dispatch("ui/SET_UI", ["themeID", theme.id]);
+  }, theme);
+
 module.exports = {
+  rgbOf,
+  toLinear,
+  toLevel,
+  sceneAtRest,
+  topView,
+  patches3D,
+  setMaterials,
+  rendererKind,
+  saveTheme,
   channelMatches,
   colorMatches,
   setUI,

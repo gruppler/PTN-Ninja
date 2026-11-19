@@ -1,0 +1,268 @@
+// What each part of the scene looks like: its theme colour (theme.js
+// sceneTheme's) and its material (the store's ui/materials, utils/
+// materials.js resolveMaterials's), as each piece and surface material is
+// set from them. A part is glass exactly when its colour is see-through
+// (slotLook), whatever its material.
+import { compositeColors } from "../themes";
+import { slotLook } from "../utils/materials";
+import { shownRing } from "./layout";
+import {
+  setPieceColors,
+  setPieceMaterials,
+  setSurfaceMaterials,
+} from "./materials";
+
+// Frost as a see-through drawing shows it, with uniforms only: the colour
+// towards white by GLASS_FROST_WHITE · frost · (1 − alpha), the alpha
+// towards 1 by GLASS_FROST_COVER · frost · (1 − alpha)
+export const GLASS_FROST_WHITE = 0.2;
+export const GLASS_FROST_COVER = 0.5;
+
+// An alpha to 4 places, as theme.js has them
+const round = (alpha) => Math.round(alpha * 10000) / 10000;
+
+export function lowFrost(color, alpha, frost) {
+  const k = (1 - alpha) * (frost || 0);
+  if (!(k > 0)) {
+    return { color, alpha };
+  }
+  return {
+    color: compositeColors(color, "#ffffff", GLASS_FROST_WHITE * k),
+    alpha: round(alpha + GLASS_FROST_COVER * k),
+  };
+}
+
+const KINDS = ["flat", "wall", "cap"];
+const OPAQUE = { flat: 1, special: 1, flatRim: 1, specialRim: 1 };
+
+// One kind of a player's pieces: its colours as setPieceColors takes them,
+// and each part's Look, whether it is glass and its frost. `fill` is the
+// part the border is laid over; a see-through border shows it, and so takes
+// its Look (at the rim's own alpha).
+const kindLook = ({ faceColor, faceAlpha, face }, edgeOf, rimOf, rimWidth) => {
+  const [edgeColor, edgeAlpha, edge] = edgeOf;
+  const [rimColor, rimAlpha, border, borderAlpha, fill] = rimOf;
+  const rim =
+    borderAlpha < 1
+      ? { ...fill, alpha: rimAlpha, frost: rimAlpha < 1 ? fill.frost : 0 }
+      : slotLook(border, rimAlpha);
+  const glass = (look) => look.texture === "glass";
+  return {
+    color: faceColor,
+    rim: rimColor,
+    rimWidth,
+    edge: edgeColor,
+    alpha: { face: faceAlpha, edge: edgeAlpha, rim: rimAlpha },
+    materials: { face, edge, border: rim },
+    glass: { face: glass(face), edge: glass(edge), rim: glass(rim) },
+    frost: { face: face.frost, edge: edge.frost, rim: rim.frost },
+  };
+};
+
+// Each player's flat, wall and cap: setPieceColors' argument as today's
+// colours give it ({ color, rim, rimWidth, edge, alpha: { face, edge, rim }
+// }), `materials: { face, edge, border }` (Looks from slotLook), `glass` and
+// `frost`, each { face, edge, rim }. A flat's and a wall's faces are the
+// flat slot at the flat colour's alpha, their edges flatEdge at the special
+// colour's, their rim flatBorder over the flat's fill (a flat's) or the
+// special one (a wall's); a capstone's faces and edges the cap slot at the
+// special colour's alpha, its rim capBorder over the special fill.
+export function pieceLooks(theme, resolved) {
+  const out = {};
+  [1, 2].forEach((player) => {
+    const colors = theme.pieces[player];
+    const alpha = colors.alpha || OPAQUE;
+    const borderAlpha =
+      theme.borderAlpha && theme.borderAlpha[player] !== undefined
+        ? theme.borderAlpha[player]
+        : 1;
+    const slots = resolved.pieces[player];
+    const flatFace = {
+      faceColor: colors.flat,
+      faceAlpha: alpha.flat,
+      face: slotLook(slots.flat, alpha.flat),
+    };
+    const flatEdge = [
+      colors.special,
+      alpha.special,
+      slotLook(slots.flatEdge, alpha.special),
+    ];
+    const cap = slotLook(slots.cap, alpha.special);
+    out[player] = {
+      flat: kindLook(
+        flatFace,
+        flatEdge,
+        [
+          colors.flatRim,
+          alpha.flatRim,
+          slots.flatBorder,
+          borderAlpha,
+          flatFace.face,
+        ],
+        theme.rimWidth
+      ),
+      wall: kindLook(
+        flatFace,
+        flatEdge,
+        [
+          colors.specialRim,
+          alpha.specialRim,
+          slots.flatBorder,
+          borderAlpha,
+          flatEdge[2],
+        ],
+        theme.rimWidth
+      ),
+      cap: kindLook(
+        { faceColor: colors.special, faceAlpha: alpha.special, face: cap },
+        [colors.special, alpha.special, cap],
+        [
+          colors.specialRim,
+          alpha.specialRim,
+          slots.capBorder,
+          borderAlpha,
+          cap,
+        ],
+        theme.rimWidth
+      ),
+    };
+  });
+  return out;
+}
+
+const SURFACE_OPAQUE = { board1: 1, board2: 1, panel: 1, frame: 1 };
+
+// Which slot a square's ground and shape take: board2 on a checkered
+// theme's dark squares, board1 elsewhere, and rings instead where there is a
+// rings material and the square shows a ring, unless its own is glass (a
+// ring square is glass when its square is). `square` is layout.squares's.
+export function squareSlot(square, size, theme, looks) {
+  const own = theme.checker && square.dark ? "board2" : "board1";
+  if (looks.rings && looks[own].texture !== "glass" && theme.rings) {
+    const ring = shownRing(square.ring, size, theme.rings);
+    if (ring > 0 && theme.rings.squares[ring]) {
+      return "rings";
+    }
+  }
+  return own;
+}
+
+// Each surface's Look: board1, board2, panel and frame at their own colour's
+// alpha (surfaceAlpha); rings (resolved.rings, or null) opaque, as a ring's
+// tint is never glass; and the scene theme's surface colours, glass ones
+// with lowFrost's colour (a glass surface is drawn opaque, as today's
+// composite, with glass's gloss and frost)
+export function surfaceLooks(theme, resolved) {
+  const alpha = { ...SURFACE_OPAQUE, ...(theme.surfaceAlpha || {}) };
+  const looks = {
+    board1: slotLook(resolved.board1, alpha.board1),
+    board2: slotLook(resolved.board2, alpha.board2),
+    rings: resolved.rings ? slotLook(resolved.rings, 1) : null,
+    panel: slotLook(resolved.panel, alpha.panel),
+    frame: slotLook(resolved.frame, alpha.frame),
+  };
+  const frosted = (color, slot) =>
+    looks[slot].texture === "glass"
+      ? lowFrost(color, alpha[slot], looks[slot].frost).color
+      : color;
+  // The light squares' and the dark squares' slots
+  const bySquare = ["board1", theme.checker ? "board2" : "board1"];
+  const squares = (list) => list.map((c, k) => frosted(c, bySquare[k]));
+  const rings = theme.rings || null;
+  const ringColors = (layer) => {
+    const out = {};
+    Object.entries((rings && rings[layer]) || {}).forEach(
+      ([ring, list]) => (out[ring] = squares(list))
+    );
+    return out;
+  };
+  return {
+    looks,
+    colors: {
+      frame: frosted(theme.frame, "frame"),
+      panel: frosted(theme.panel, "panel"),
+      squares: squares(theme.squares),
+      grounds: squares(theme.grounds),
+      rings: rings && {
+        ...rings,
+        squares: ringColors("squares"),
+        grounds: ringColors("grounds"),
+      },
+    },
+  };
+}
+
+// What decides whether a material is see-through and how much of it: once
+// any changes, the shadow maps are drawn again
+const drawnKey = (alpha, glass) => JSON.stringify([alpha, glass]);
+
+// Sets every piece and surface material from the theme and the materials:
+// their colours (a glass piece's at Low through lowFrost) and their slots'
+// uniforms. `pieces` are the solid pieces' materials, keyed player and kind
+// ("1flat"), `surfaces` the surfaces' by slot: { board, panel, frame }, each
+// a list. A glass piece is drawn as today's see-through piece with
+// `lowGlass` (until Task 9 makes it per tier). Returns { glassChanged:
+// whether any alpha drawn or any mesh's glass changed since this was last
+// called with it, pieces: pieceLooks' as applied (after lowFrost),
+// surfaces: surfaceLooks' }.
+export function applyLooks(
+  { pieces, surfaces },
+  theme,
+  resolved,
+  { lowGlass = true } = {}
+) {
+  let glassChanged = false;
+  const looked = pieceLooks(theme, resolved);
+  [1, 2].forEach((player) =>
+    KINDS.forEach((kind) => {
+      const look = looked[player][kind];
+      const face = lowFrost(look.color, look.alpha.face, look.frost.face);
+      const edge = lowFrost(look.edge, look.alpha.edge, look.frost.edge);
+      const rim = lowFrost(look.rim, look.alpha.rim, look.frost.rim);
+      Object.assign(look, {
+        color: face.color,
+        edge: edge.color,
+        rim: rim.color,
+        alpha: { face: face.alpha, edge: edge.alpha, rim: rim.alpha },
+      });
+      const material = pieces[player + kind];
+      if (!material) {
+        return;
+      }
+      setPieceColors(material, look);
+      setPieceMaterials(material, look.materials, { lowGlass });
+      const key = drawnKey(look.alpha, look.glass);
+      if (material.userData.drawn !== key) {
+        glassChanged = glassChanged || material.userData.drawn !== undefined;
+        material.userData.drawn = key;
+      }
+    })
+  );
+  const surfaced = surfaceLooks(theme, resolved);
+  const { looks, colors } = surfaced;
+  const color = { frame: colors.frame, panel: colors.panel };
+  Object.entries(surfaces || {}).forEach(([slot, list]) =>
+    list.forEach((material) => {
+      if (color[slot]) {
+        material.color.set(color[slot]);
+      }
+      setSurfaceMaterials(
+        material,
+        slot === "board"
+          ? [looks.board1, looks.board2, looks.rings || looks.board1]
+          : [looks[slot]]
+      );
+      const key = drawnKey(
+        null,
+        slot === "board"
+          ? [looks.board1.texture, looks.board2.texture]
+          : looks[slot].texture
+      );
+      if (material.userData.drawn !== key) {
+        glassChanged = glassChanged || material.userData.drawn !== undefined;
+        material.userData.drawn = key;
+      }
+    })
+  );
+  return { glassChanged, pieces: looked, surfaces: surfaced };
+}

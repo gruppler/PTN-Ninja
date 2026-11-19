@@ -20,6 +20,9 @@ const EXPECTED = {
     textLight: "#fafafa",
     textDark: "#212121",
     rimWidth: 0.013,
+    borderAlpha: { 1: 1, 2: 1 },
+    checker: true,
+    surfaceAlpha: { board1: 1, board2: 1, panel: 1, frame: 1 },
     pieces: {
       1: {
         flat: "#cfd8dc",
@@ -50,6 +53,10 @@ const EXPECTED = {
     textLight: "#fff7d1",
     textDark: "#212121",
     rimWidth: 0.026,
+    borderAlpha: { 1: 1, 2: 1 },
+    checker: true,
+    // board1 and board2 at aa, board3 at 88: see-through, glass
+    surfaceAlpha: { board1: 0.6667, board2: 0.6667, panel: 0.5333, frame: 1 },
     pieces: {
       1: {
         flat: "#f1ae4b",
@@ -80,6 +87,9 @@ const EXPECTED = {
     textLight: "#fafafa",
     textDark: "#282033",
     rimWidth: 0.026,
+    borderAlpha: { 1: 1, 2: 1 },
+    checker: false,
+    surfaceAlpha: { board1: 1, board2: 1, panel: 1, frame: 1 },
     // A face is its fill alone, see-through: both players' flats #202b59cc.
     // A border is laid over the face's fill, and both players' are opaque
     // (#e055c3, #50ffe1): each is itself

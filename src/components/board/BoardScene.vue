@@ -64,7 +64,7 @@ const testQuality = () => {
 // What the scene must have been given before its first frame. Not the
 // coordinates, the marks on the board or the stack counts: their font may
 // still be loading, and the scene draws them again when it has.
-const PARTS = ["size", "layout", "theme", "squares", "pieces"];
+const PARTS = ["size", "layout", "theme", "materials", "squares", "pieces"];
 
 const sameTurntable = (a, b) =>
   a === b || (Boolean(a) && Boolean(b) && a[0] === b[0] && a[1] === b[1]);
@@ -170,6 +170,10 @@ export default {
     },
     colors() {
       return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
+    },
+    // What each part is made of (utils/materials.js resolveMaterials's)
+    materials() {
+      return this.wanted ? this.$store.getters["ui/materials"] : null;
     },
     // What can be picked, as the pieces and squares are going
     targets() {
@@ -308,6 +312,11 @@ export default {
       if (!this.scene || this.lost || !colors) return;
       this.scene.setTheme(colors);
       this.given("theme");
+    },
+    giveMaterials(materials) {
+      if (!this.scene || this.lost || !materials) return;
+      this.scene.setMaterials(materials);
+      this.given("materials");
     },
     // A turn of the board, if one is pending, goes with the squares and the
     // pieces it moves. Nothing animates before the first frame.
@@ -496,6 +505,7 @@ export default {
       this.giveSize(this.metrics);
       this.giveLayout(this.layout);
       this.giveTheme(this.colors);
+      this.giveMaterials(this.materials);
       this.giveBorders(this.$store.state.ui.board3DPieceBorders);
       this.giveFadedOpacity(this.$store.state.ui.board3DFadeBuriedOpacity);
       this.giveSquares(this.squares);
@@ -751,6 +761,9 @@ export default {
       // last move's outline
       this.giveSquareMarks(this.squareMarks);
       this.giveOutlined(this.outlined);
+    },
+    materials(materials, previous) {
+      if (!this.justGiven(previous)) this.giveMaterials(materials);
     },
     counts(counts, previous) {
       if (!this.justGiven(previous)) this.giveCounts(counts);

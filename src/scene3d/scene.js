@@ -78,10 +78,14 @@ import {
   composeTurns,
   contactShades,
   onBoard,
+  pieceSeed,
   shownRing,
   turnLift,
   turnNeed,
 } from "./layout";
+import { applyLooks, squareSlot } from "./looks";
+import { emptyMaterialSet, resolveMaterials } from "../utils/materials";
+import { afterChunk, replaceChunk } from "./textures";
 import {
   AMBIENT,
   FILL_LAMPS,
@@ -105,13 +109,14 @@ import {
 import {
   FADED_OPACITY,
   fadedPieceMaterial,
+  freeInstancedGeometry,
   innerSideMaterial,
+  instancedGeometry,
   nearSurfaceMaterial,
   noShadowMaterial,
   pieceMaterial,
   seeThroughShadowMaterial,
   setPieceBorders,
-  setPieceColors,
   setStackContact,
   stackContact,
   STACK_CONTACT_FEATHER,
@@ -151,6 +156,10 @@ const FADED = "faded";
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
 const PLACEHOLDER = "#808080";
+// The materials until setMaterials gives some: every slot unset, today's look
+const NO_MATERIALS = resolveMaterials(emptyMaterialSet());
+// The slots of the board's squares' material (aSquare's second value)
+const SQUARE_SLOTS = { board1: 0, board2: 1, rings: 2 };
 // How much the environment lights the scene: its reflections, and as much
 // light from above as it gives a face looking up, by the hemisphere light
 // (lights.js)
@@ -247,16 +256,27 @@ export function createScene(
   let camera = perspectiveCamera;
 
   // Surfaces
+  // The table has no material; the others take theirs from their slots
+  // (looks.js applyLooks)
+  const textured = { textured: true, layers: true };
   const tableMaterial = surfaceMaterial(PLACEHOLDER, 0.9);
-  const frameMaterial = surfaceMaterial(PLACEHOLDER, 0.6);
-  const panelMaterial = surfaceMaterial(PLACEHOLDER, 0.8);
+  const frameMaterial = surfaceMaterial(PLACEHOLDER, 0.6, textured);
+  const panelMaterial = surfaceMaterial(PLACEHOLDER, 0.8, textured);
   // The squares take their colors from instance colors: the ground from
-  // `grounds`, and the board style's shape on it from `squares`
-  const boardMaterial = surfaceMaterial("#ffffff", 0.8);
-  const insetMaterial = surfaceMaterial("#ffffff", 0.8);
+  // `grounds`, and the board style's shape on it from `squares`; and their
+  // slots from aSquare: board1, board2 or rings
+  const squaresTextured = { ...textured, slots: 3 };
+  const boardMaterial = surfaceMaterial("#ffffff", 0.8, squaresTextured);
+  const insetMaterial = surfaceMaterial("#ffffff", 0.8, squaresTextured);
   // The sides and underside of the square part of the board, in the frame's
   // colour
-  const slabMaterial = surfaceMaterial(PLACEHOLDER, 0.6);
+  const slabMaterial = surfaceMaterial(PLACEHOLDER, 0.6, textured);
+  // The surfaces' materials by the slot they take
+  const surfaceSlots = {
+    board: [boardMaterial, insetMaterial],
+    panel: [panelMaterial],
+    frame: [frameMaterial, slabMaterial],
+  };
   // What the front pass draws in depth only, but for the body's while it
   // turns
   const surfaces = [
@@ -282,28 +302,24 @@ export function createScene(
   tableMaterial.onBeforeCompile = (shader) => {
     withoutRoomLight(shader);
     shader.uniforms.tableFadeColor = { value: clearColor };
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        "#include <common>",
-        "#include <common>\nvarying vec2 vTableOffset;"
-      )
-      .replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\nvTableOffset = position.xz;"
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        "#include <common>",
-        "#include <common>\nuniform vec3 tableFadeColor;\nvarying vec2 vTableOffset;"
-      )
-      .replace(
-        "#include <colorspace_fragment>",
-        `gl_FragColor.rgb = mix(gl_FragColor.rgb, tableFadeColor, smoothstep(${TABLE_FADE[0].toFixed(
-          1
-        )}, ${TABLE_FADE[1].toFixed(
-          1
-        )}, length(vTableOffset)));\n#include <colorspace_fragment>`
-      );
+    shader.vertexShader = afterChunk(
+      afterChunk(shader.vertexShader, "common", "varying vec2 vTableOffset;"),
+      "begin_vertex",
+      "vTableOffset = position.xz;"
+    );
+    shader.fragmentShader = replaceChunk(
+      afterChunk(
+        shader.fragmentShader,
+        "common",
+        "uniform vec3 tableFadeColor;\nvarying vec2 vTableOffset;"
+      ),
+      "colorspace_fragment",
+      `gl_FragColor.rgb = mix(gl_FragColor.rgb, tableFadeColor, smoothstep(${TABLE_FADE[0].toFixed(
+        1
+      )}, ${TABLE_FADE[1].toFixed(
+        1
+      )}, length(vTableOffset)));\n#include <colorspace_fragment>`
+    );
   };
   const table = new Mesh(flatPlane(TABLE_SIZE, TABLE_SIZE), tableMaterial);
   table.position.y = LIP - FRAME_DEPTH;
@@ -373,6 +389,14 @@ export function createScene(
   // The theme's rings (theme.sceneTheme's `rings`): none until it is given
   const NO_RINGS = { count: 0, fromCenter: false, squares: {}, grounds: {} };
   let rings = NO_RINGS;
+  // The theme (theme.sceneTheme's) and the materials (the store's
+  // ui/materials) as last given, and what applyLooks made of them, for the
+  // snapshot: { pieces, surfaces }
+  let sceneColors = null;
+  let resolved = NO_MATERIALS;
+  let looksShown = null;
+  // Each square's material's slot (looks.squareSlot's), by squareList's index
+  let squareSlots = [];
   // Each square's ground and shape colors as drawn, by squareList's index;
   // during a turn, what each place showed before it ({ ground, inset }), and
   // how far the colors have come from that
@@ -937,6 +961,41 @@ export function createScene(
   const outlines = createOutlines(scene, { flat, cap });
   let outlinedIds = new Set();
 
+  // Each piece's and square's seed (layout.pieceSeed), by id
+  const seeds = new Map();
+  const seedOf = (id) => {
+    if (!seeds.has(id)) {
+      seeds.set(id, pieceSeed(id));
+    }
+    return seeds.get(id);
+  };
+  // A geometry of the board's squares with their aSquare (its own: it is
+  // freed with the geometry)
+  const squaresGeometry = (geometry, count) => {
+    geometry.setAttribute(
+      "aSquare",
+      new InstancedBufferAttribute(new Float32Array(count * 2), 2)
+    );
+    return geometry;
+  };
+
+  // Every piece's and surface's colours and materials from the theme and
+  // the materials last given (looks.js applyLooks), and the squares'
+  // colours to lay; returns whether any alpha drawn or any glass changed
+  const applyAll = () => {
+    const applied = applyLooks(
+      { pieces: materials, surfaces: surfaceSlots },
+      sceneColors,
+      resolved
+    );
+    looksShown = { pieces: applied.pieces, surfaces: applied.surfaces.looks };
+    const colors = applied.surfaces.colors;
+    squareColors = colors.squares;
+    groundColors = colors.grounds;
+    rings = colors.rings || NO_RINGS;
+    return applied.glassChanged;
+  };
+
   const removeMesh = (mesh) => {
     if (mesh) {
       scene.remove(mesh);
@@ -968,7 +1027,31 @@ export function createScene(
       mesh.instanceColor.needsUpdate = true;
     }
   };
+  // Each square's slot and seed, in its aSquare on the ground and the shape
+  const slotSquares = () => {
+    const size = Math.round(Math.sqrt(squareList.length));
+    squareSlots = squareList.map((square) =>
+      sceneColors && looksShown
+        ? squareSlot(square, size, sceneColors, looksShown.surfaces)
+        : "board1"
+    );
+    [board, insets].forEach((mesh) => {
+      const attribute = mesh && mesh.geometry.getAttribute("aSquare");
+      if (!attribute) {
+        return;
+      }
+      squareList.forEach((square, i) =>
+        attribute.setXY(
+          i,
+          seedOf(square.coord),
+          SQUARE_SLOTS[squareSlots[i]] || 0
+        )
+      );
+      attribute.needsUpdate = true;
+    });
+  };
   const colorSquares = () => {
+    slotSquares();
     colorLayer(board, groundColors, rings.grounds, "ground", groundShown);
     colorLayer(insets, squareColors, rings.squares, "inset", insetShown);
     // The squares' marks fade by place as their colours do
@@ -1005,7 +1088,7 @@ export function createScene(
     if (!insets || insets.instanceMatrix.count !== squareList.length) {
       insets = removeInsets();
       insets = new InstancedMesh(
-        insetGeometry(squareShape),
+        squaresGeometry(insetGeometry(squareShape), squareList.length),
         insetMaterial,
         squareList.length
       );
@@ -1055,6 +1138,12 @@ export function createScene(
     mesh.count = count;
     mesh.visible = count > 0;
     mesh.instanceMatrix.needsUpdate = true;
+    // Each piece's seed; what lies on it is not moved yet (0, 0)
+    const aPiece = mesh.geometry.getAttribute("aPiece");
+    for (let i = 0; i < count; i++) {
+      aPiece.setXYZ(i, seedOf(list[i].id), 0, 0);
+    }
+    aPiece.needsUpdate = true;
     if (mesh.instanceColor) {
       for (let i = 0; i < count; i++) {
         const piece = list[i];
@@ -1896,51 +1985,14 @@ export function createScene(
       if (disposed) {
         return;
       }
-      const opaque = { flat: 1, special: 1, flatRim: 1, specialRim: 1 };
       tableColor.set(theme.table);
       lightTable();
-      frameMaterial.color.set(theme.frame);
-      slabMaterial.color.set(theme.frame);
-      panelMaterial.color.set(theme.panel);
-      [1, 2].forEach((color) => {
-        const colors = theme.pieces[color];
-        const alpha = colors.alpha || opaque;
-        KINDS.forEach((kind) => {
-          const flats = {
-            color: colors.flat,
-            rim: colors.flatRim,
-            alpha: alpha.flat,
-            rimAlpha: alpha.flatRim,
-          };
-          const walls = {
-            color: colors.special,
-            rim: colors.specialRim,
-            alpha: alpha.special,
-            rimAlpha: alpha.specialRim,
-          };
-          const [faces, edges] =
-            kind === "cap" ? [walls, walls] : [flats, walls];
-          setPieceColors(materials[color + kind], {
-            color: faces.color,
-            // A wall's border is the wall's, as 2D draws it, though it lies
-            // where a flat's does
-            rim: kind === "flat" ? flats.rim : walls.rim,
-            edge: edges.color,
-            rimWidth: theme.rimWidth,
-            alpha: {
-              face: faces.alpha,
-              edge: edges.alpha,
-              rim: kind === "flat" ? flats.rimAlpha : walls.rimAlpha,
-            },
-          });
-        });
-      });
+      // The pieces' and surfaces' colours and materials (looks.js)
+      sceneColors = theme;
+      applyAll();
       orderSeeThrough();
       // Their shades and stack contacts as solid as they are now
       piecesMoved = true;
-      squareColors = theme.squares;
-      groundColors = theme.grounds;
-      rings = theme.rings || NO_RINGS;
       const shape = theme.squareShape;
       if (
         !shape ||
@@ -1955,6 +2007,29 @@ export function createScene(
       highlights.setShape(squareShape);
       colorSquares();
       shadowsDirty = true;
+      invalidate();
+    },
+
+    // The materials, as the store's ui/materials resolves them
+    // (utils/materials.js resolveMaterials), or null for none: uniforms
+    // alone, and one frame; the shadow maps are drawn again only if an alpha
+    // drawn changed (frost, at Low), which applyLooks says
+    setMaterials(next) {
+      if (disposed) {
+        return;
+      }
+      resolved = next || NO_MATERIALS;
+      // Without a theme yet, setTheme brings them in
+      if (!sceneColors) {
+        return;
+      }
+      const glassChanged = applyAll();
+      colorSquares();
+      if (glassChanged) {
+        orderSeeThrough();
+        piecesMoved = true;
+        shadowsDirty = true;
+      }
       invalidate();
     },
 
@@ -1994,7 +2069,7 @@ export function createScene(
           board.geometry.dispose();
         }
         board = new InstancedMesh(
-          flatPlane(1, 1),
+          squaresGeometry(flatPlane(1, 1), squares.length),
           boardMaterial,
           squares.length
         );
@@ -2130,13 +2205,21 @@ export function createScene(
             scene.remove(mesh, nearMeshes[name]);
             mesh.dispose();
             nearMeshes[name].dispose();
+            freeInstancedGeometry(mesh.geometry);
             if (innerMeshes[name]) {
               scene.remove(innerMeshes[name]);
               innerMeshes[name].dispose();
+              // (its aPiece is the mesh's, freed with it)
+              freeInstancedGeometry(innerMeshes[name].geometry, []);
             }
           }
+          // Its own geometry, sharing the piece's, with each piece's seed
+          const aPiece = new InstancedBufferAttribute(
+            new Float32Array(capacity * 3),
+            3
+          );
           mesh = new InstancedMesh(
-            kind === "cap" ? cap : flat,
+            instancedGeometry(kind === "cap" ? cap : flat, { aPiece }),
             (faded ? fadedMaterials : materials)[key],
             capacity
           );
@@ -2174,7 +2257,7 @@ export function createScene(
             // and casting none: the mesh casts them (under VSM, a receiver
             // is drawn into the shadow maps, as nothing here)
             const inner = new InstancedMesh(
-              flatSides,
+              instancedGeometry(flatSides, { aPiece }),
               innerMaterials[name],
               capacity
             );
@@ -2407,7 +2490,13 @@ export function createScene(
           x,
           z,
           color: "#" + groundShown[i].getHexString(),
+          // Its material's slot
+          material: squareSlots[i] || "board1",
         })),
+        // Each piece's and surface's look as applied (looks.js applyLooks):
+        // { pieces: pieceLooks's, after lowFrost, surfaces: surfaceLooks's
+        // looks }
+        looks: looksShown ? JSON.parse(JSON.stringify(looksShown)) : null,
         moving,
         // While the board turns, how far it has turned and how high it is
         ...(ride ? { body: { angle: ride.angle, lift: ride.lift } } : {}),
@@ -2417,6 +2506,8 @@ export function createScene(
     stats() {
       return {
         ...counts,
+        // The shader programs made so far
+        programs: renderer.info.programs ? renderer.info.programs.length : 0,
         moving,
         animating: animations.length > 0,
         // Whether the square highlights or roads fade now
@@ -2542,6 +2633,12 @@ export function createScene(
       Object.values(meshes).forEach((mesh) => mesh.dispose());
       Object.values(nearMeshes).forEach((mesh) => mesh.dispose());
       Object.values(innerMeshes).forEach((mesh) => mesh.dispose());
+      Object.keys(meshes).forEach((name) => {
+        freeInstancedGeometry(meshes[name].geometry);
+        if (innerMeshes[name]) {
+          freeInstancedGeometry(innerMeshes[name].geometry, []);
+        }
+      });
       if (board) {
         board.dispose();
         board.geometry.dispose();

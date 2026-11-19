@@ -16,6 +16,11 @@ const {
   showing,
   channelMatches,
   colorMatches,
+  rgbOf,
+  toLinear,
+  toLevel,
+  sceneAtRest,
+  topView,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -3575,24 +3580,6 @@ const sampleOnTheWay = async (page) => {
     })
     .toBeGreaterThanOrEqual(5);
   await slowView(page, 1);
-};
-// Waits until the scene has drawn nothing for a second
-const sceneAtRest = async (page) => {
-  let last = -1;
-  let still = 0;
-  await expect
-    .poll(
-      async () => {
-        const { frames } = await page.evaluate(() =>
-          window.__vm.BoardScene.scene.stats()
-        );
-        still = frames === last ? still + 1 : 0;
-        last = frames;
-        return still >= 2;
-      },
-      { timeout: 60000, intervals: [500] }
-    )
-    .toBe(true);
 };
 
 // Records, until stopped, whether each middle-button press on the board kept
@@ -7245,74 +7232,8 @@ test.describe("with WebGL", () => {
     }
   });
 
-  // From straight above, at full quality, on a 1600 x 1200 page (large
-  // squares, so that a border is a few pixels wide): pieces' colours in the
-  // 2D board and in the scene, as shown (the front canvas, where see-through
-  // pieces are drawn, over the scene's)
-  const topView = (page) => {
-    // Into 3D, straight above, at rest
-    const enter3D = async () => {
-      await choose(page, "3d");
-      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
-      await find(page, "Board");
-      await find(page, "BoardScene");
-      await expect
-        .poll(
-          () => page.evaluate(() => Boolean(window.__vm.BoardScene.scene)),
-          { timeout: 30000 }
-        )
-        .toBe(true);
-      await page.evaluate(() => {
-        window.__vm.Board.boardRotation = [0, 0];
-      });
-      await sceneAtRest(page);
-    };
-    // The scene's pixel at each [coord, inward]: on the top of the flat on
-    // `coord`, `inward` squares in from its middle toward its left edge
-    const pixels3D = (spots) =>
-      page.evaluate(async (spots) => {
-        const { camera, dimensions } = await window.app.$scene3d();
-        const { scene, camera: cam } = window.__vm.BoardScene;
-        const shot = scene.snapshot();
-        const front = window.__vm.BoardScene.front();
-        const ratio = front.width / front.getBoundingClientRect().width;
-        const shown = ([x, y]) => {
-          const back = scene.readPixel(x, y);
-          const f = front
-            .getContext("2d")
-            .getImageData(
-              Math.floor(x * ratio),
-              Math.floor(y * ratio),
-              1,
-              1
-            ).data;
-          const a = f[3] / 255;
-          return [0, 1, 2].map((c) => Math.round(f[c] * a + back[c] * (1 - a)));
-        };
-        return spots.map(([coord, inward = 0]) => {
-          const { x, z } = shot.squares.find((q) => q.coord === coord);
-          return shown(
-            camera.project(cam, [x - inward, dimensions.FLAT_THICKNESS, z])
-          );
-        });
-      }, spots);
-    return { enter3D, pixels3D };
-  };
   const hexOf = (rgb) =>
     "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
-  const rgbOf = (hex) =>
-    [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  const toLinear = (level) => {
-    const c = level / 255;
-    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  };
-  const toLevel = (value) => {
-    const c =
-      value <= 0.0031308
-        ? value * 12.92
-        : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
-    return Math.round(Math.min(Math.max(c, 0), 1) * 255);
-  };
 
   // What the lamps' reflection lifts a flat's top by in the middle of the
   // board, in linear light, per channel: `shown` less `base`

@@ -1,14 +1,26 @@
 // three.js: the scene's lit materials. Colors are `#rrggbb` (sRGB), which
 // Color.set converts to the renderer's linear space.
 import {
+  BufferGeometry,
   Color,
   DoubleSide,
   MeshDepthMaterial,
   MeshPhysicalMaterial,
   ShaderChunk,
   Vector3,
+  Vector4,
 } from "three";
 import { withoutRoomLight } from "./lights";
+import {
+  TEXTURE_FRAGMENT,
+  TEXTURE_HEAD,
+  TEXTURE_LAYERS,
+  TEXTURE_METALNESS,
+  TEXTURE_ROUGHNESS,
+  afterChunk,
+  packMaterial,
+  replaceChunk,
+} from "./textures";
 import {
   CAP_DIAMETER,
   CAP_HEIGHT,
@@ -79,6 +91,8 @@ const RIM_HEAD = /* glsl */ `
 const RIM_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vRimPos = position;
+  // The piece's seed, for its texture (aPiece, instancedGeometry's)
+  vMatSeed = aPiece.x;
   mat4 rimModel = modelMatrix;
   #ifdef USE_INSTANCING
     rimModel = rimModel * instanceMatrix;
@@ -197,6 +211,43 @@ const STACK_FRAGMENT = /* glsl */ `
   #endif
 `;
 
+// The uniforms of a material's three slots (TEXTURE_HEAD), each the default
+// piece material until set (setPieceMaterials, setSurfaceMaterials)
+const materialUniforms = (roughness) => {
+  const { a, b } = packMaterial(roughness === undefined ? {} : { roughness });
+  const slots = (values) =>
+    [0, 1, 2].map(() => new Vector4().fromArray(values));
+  return { uMatA: { value: slots(a) }, uMatB: { value: slots(b) } };
+};
+
+// Writes Looks into a material's slots
+const setSlots = (material, looks, options) => {
+  const { uMatA, uMatB } = material.userData.uniforms;
+  looks.slice(0, 3).forEach((look, i) => {
+    const { a, b } = packMaterial(look, options);
+    uMatA.value[i].fromArray(a);
+    uMatB.value[i].fromArray(b);
+  });
+};
+
+// Whether a material has the sheen's and clearcoat's layers
+const setLayers = (material, on) => {
+  material.sheen = on ? 1 : 0;
+  material.clearcoat = on ? 1 : 0;
+};
+const copyLayers = (to, from) => {
+  to.sheen = from.sheen;
+  to.clearcoat = from.clearcoat;
+};
+
+// A lit fragment shader with its slot's roughness, metalness, sheen and
+// clearcoat (after TEXTURE_FRAGMENT)
+const withLook = (fragment) => {
+  fragment = afterChunk(fragment, "roughnessmap_fragment", TEXTURE_ROUGHNESS);
+  fragment = afterChunk(fragment, "metalnessmap_fragment", TEXTURE_METALNESS);
+  return afterChunk(fragment, "lights_physical_fragment", TEXTURE_LAYERS);
+};
+
 // A piece's material. `shape` is "box" (flats and walls, centered on their
 // middle) or "cylinder" (capstones, base at the origin). `edge` colors the
 // sides, and defaults to `color`: a box's edge faces, a cylinder's round
@@ -221,8 +272,13 @@ export function pieceMaterial({
   shape,
   edge = color,
   stack = stackContact(),
+  layers = true,
 }) {
   const material = new MeshPhysicalMaterial({ roughness: 0.5, metalness: 0 });
+  // The sheen's and clearcoat's layers compiled in (USE_SHEEN, USE_CLEARCOAT),
+  // their strengths each slot's (TEXTURE_LAYERS), so that a material's
+  // change is a uniform's
+  setLayers(material, layers);
   // A faint specular, so that the lamps' highlight and the environment's
   // reflection, which are white whatever the piece, don't lift a dark color
   // away from the theme's. Settled with LIGHT_SCALE (see lights.js).
@@ -236,6 +292,7 @@ export function pieceMaterial({
     uRimAlpha: { value: 1 },
     uRimWidth: { value: 0 },
     uRimOn: { value: 1 },
+    ...materialUniforms(),
     ...stack,
     uRimSize: {
       value: cylinder
@@ -252,38 +309,47 @@ export function pieceMaterial({
   material.onBeforeCompile = (shader) => {
     withoutRoomLight(shader);
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-        // The same position to the last bit in every program built from
-        // this, as the near-surface pass's depth needs (nearSurfaceMaterial)
-        invariant gl_Position;
-        varying vec3 vRimPos;
-        varying vec3 vStackRel;
-        uniform vec3 uRimSize;`
-      )
-      .replace("#include <begin_vertex>", RIM_VERTEX);
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-        varying vec3 vRimPos;
-        varying vec3 vStackRel;
-        uniform vec3 uRimColor;
-        uniform vec3 uEdgeColor;
-        uniform float uFaceAlpha;
-        uniform float uEdgeAlpha;
-        uniform float uRimAlpha;
-        uniform float uRimWidth;
-        uniform float uRimOn;
-        uniform vec3 uRimSize;
-        uniform float uStackStrength;
-        uniform float uStackReach;
-        uniform float uStackFeather;
-        ${RIM_HEAD}`
-      )
-      .replace("#include <color_fragment>", RIM_FRAGMENT + STACK_FRAGMENT);
+    const vertex = afterChunk(
+      shader.vertexShader,
+      "common",
+      `// The same position to the last bit in every program built from
+      // this, as the near-surface pass's depth needs (nearSurfaceMaterial)
+      invariant gl_Position;
+      varying vec3 vRimPos;
+      varying vec3 vStackRel;
+      varying float vMatSeed;
+      attribute vec3 aPiece;
+      uniform vec3 uRimSize;`
+    );
+    shader.vertexShader = replaceChunk(vertex, "begin_vertex", RIM_VERTEX);
+    let fragment = afterChunk(
+      shader.fragmentShader,
+      "common",
+      `varying vec3 vRimPos;
+      varying vec3 vStackRel;
+      uniform vec3 uRimColor;
+      uniform vec3 uEdgeColor;
+      uniform float uFaceAlpha;
+      uniform float uEdgeAlpha;
+      uniform float uRimAlpha;
+      uniform float uRimWidth;
+      uniform float uRimOn;
+      uniform vec3 uRimSize;
+      uniform float uStackStrength;
+      uniform float uStackReach;
+      uniform float uStackFeather;
+      ${RIM_HEAD}
+      ${TEXTURE_HEAD}
+      // A piece's slots: 0 its faces, 1 its edges, 2 its border, as
+      // RIM_FRAGMENT tells them apart (its colours blend between them)
+      #define MAT_SLOT (rimAmount > 0.5 ? 2 : rimFace > 0.5 ? 0 : 1)`
+    );
+    fragment = replaceChunk(
+      fragment,
+      "color_fragment",
+      RIM_FRAGMENT + STACK_FRAGMENT + TEXTURE_FRAGMENT
+    );
+    shader.fragmentShader = withLook(fragment);
   };
   setPieceColors(material, { color, rim, rimWidth, edge });
   return material;
@@ -316,13 +382,15 @@ export function innerSideMaterial(material) {
     side: DoubleSide,
   });
   inner.specularIntensity = material.specularIntensity;
+  copyLayers(inner, material);
   inner.color = material.color;
   inner.userData.uniforms = material.userData.uniforms;
   inner.defines = { ...material.defines, INNER_SIDE: "" };
   inner.onBeforeCompile = (shader) => {
     material.onBeforeCompile(shader);
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <lights_fragment_begin>",
+    shader.fragmentShader = replaceChunk(
+      shader.fragmentShader,
+      "lights_fragment_begin",
       INNER_LIGHTS
     );
   };
@@ -343,6 +411,7 @@ export function fadedPieceMaterial(material) {
     depthWrite: false,
   });
   faded.specularIntensity = material.specularIntensity;
+  copyLayers(faded, material);
   faded.color = material.color;
   faded.userData.uniforms = material.userData.uniforms;
   faded.defines = { ...material.defines };
@@ -386,6 +455,7 @@ export function nearSurfaceMaterial(material) {
     colorWrite: false,
   });
   near.specularIntensity = material.specularIntensity;
+  copyLayers(near, material);
   near.color = material.color;
   near.userData.uniforms = material.userData.uniforms;
   near.defines = { ...material.defines };
@@ -424,32 +494,24 @@ export function seeThroughShadowMaterial(material) {
   const { uFaceAlpha, uEdgeAlpha, uRimSize } = material.userData.uniforms;
   depth.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { uFaceAlpha, uEdgeAlpha, uRimSize });
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-        varying vec3 vHashPos;`
-      )
-      .replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
-        vHashPos = position;`
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-        varying vec3 vHashPos;
+    shader.vertexShader = afterChunk(
+      afterChunk(shader.vertexShader, "common", "varying vec3 vHashPos;"),
+      "begin_vertex",
+      "vHashPos = position;"
+    );
+    shader.fragmentShader = afterChunk(
+      afterChunk(
+        shader.fragmentShader,
+        "common",
+        `varying vec3 vHashPos;
         uniform float uFaceAlpha;
         uniform float uEdgeAlpha;
         uniform vec3 uRimSize;`
-      )
-      .replace(
-        "#include <clipping_planes_fragment>",
-        `#include <clipping_planes_fragment>
-        uvec3 cell = uvec3(ivec3(floor(vHashPos / ${SHADOW_CELL.toFixed(
-          4
-        )})) + 4096);
+      ),
+      "clipping_planes_fragment",
+      `uvec3 cell = uvec3(ivec3(floor(vHashPos / ${SHADOW_CELL.toFixed(
+        4
+      )})) + 4096);
         uint h = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
         h ^= h >> 13u;
         h *= 1274126177u;
@@ -467,7 +529,7 @@ export function seeThroughShadowMaterial(material) {
         #endif
         float hashAlpha = mix(uEdgeAlpha, uFaceAlpha, hashFace);
         if (float(h & 65535u) / 65536.0 >= hashAlpha) discard;`
-      );
+    );
   };
   return depth;
 }
@@ -517,15 +579,129 @@ export function setStackContact(
   stack.uStackFeather.value = feather;
 }
 
+// A piece's material's slots (TEXTURE_HEAD): its faces', its edges' and its
+// border's Looks (utils/materials.js slotLook's), as uniforms alone. With
+// `lowGlass`, a glass one is drawn as today's see-through piece.
+export function setPieceMaterials(
+  material,
+  { face, edge, border },
+  { lowGlass = true } = {}
+) {
+  setSlots(material, [face, edge, border], { lowGlass });
+}
+
 // Whether a piece's material draws its rim (the theme's piece border) at all
 export function setPieceBorders(material, on) {
   material.userData.uniforms.uRimOn.value = on ? 1 : 0;
 }
 
-// The board, panel, frame and table
-export function surfaceMaterial(color, roughness) {
+// The board, panel, frame and table, and the squares' highlights. One
+// `textured` takes its look from its slots (setSurfaceMaterials), `slots` of
+// them: with more than one, each instance's slot is its aSquare's (vec2: its
+// seed, its slot), as the board's squares have it. With `layers`, the
+// sheen's and clearcoat's layers are compiled in.
+export function surfaceMaterial(
+  color,
+  roughness,
+  { textured = false, layers = false, slots = 1 } = {}
+) {
   const material = new MeshPhysicalMaterial({ color, roughness, metalness: 0 });
   material.specularIntensity = SURFACE_SPECULAR;
-  material.onBeforeCompile = withoutRoomLight;
+  if (!textured) {
+    material.onBeforeCompile = withoutRoomLight;
+    return material;
+  }
+  setLayers(material, layers);
+  const uniforms = materialUniforms(roughness);
+  material.userData.uniforms = uniforms;
+  if (slots > 1) {
+    material.defines = { ...material.defines, MAT_SQUARES: "" };
+  }
+  material.onBeforeCompile = (shader) => {
+    withoutRoomLight(shader);
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = afterChunk(
+      afterChunk(
+        shader.vertexShader,
+        "common",
+        `varying float vMatSeed;
+        varying float vMatSlot;
+        #ifdef MAT_SQUARES
+          attribute vec2 aSquare;
+        #endif`
+      ),
+      "begin_vertex",
+      `#ifdef MAT_SQUARES
+        vMatSeed = aSquare.x;
+        vMatSlot = aSquare.y;
+      #else
+        vMatSeed = 0.0;
+        vMatSlot = 0.0;
+      #endif`
+    );
+    const fragment = afterChunk(
+      afterChunk(
+        shader.fragmentShader,
+        "common",
+        `varying float vMatSlot;
+        ${TEXTURE_HEAD}
+        #define MAT_SLOT int(vMatSlot + 0.5)`
+      ),
+      "color_fragment",
+      TEXTURE_FRAGMENT
+    );
+    shader.fragmentShader = withLook(fragment);
+  };
   return material;
+}
+
+// A textured surface's slots, from up to three Looks: a glass one is its
+// gloss and frost on today's colour
+export function setSurfaceMaterials(material, looks) {
+  setSlots(material, looks, { lowGlass: false });
+}
+
+// A geometry for an instanced mesh: `base`'s index, groups and attributes,
+// shared, and `attributes` ({ name: InstancedBufferAttribute }) of its own:
+// aPiece (vec3: the piece's seed, and the dx and dz of the piece lying on
+// it, in the room) for a piece's. Never dispose it as it is: that would free
+// the GL buffers it shares with `base`, the other meshes made from it and
+// the last move's outline (outline.js hullOf). freeInstancedGeometry frees
+// what is its own.
+export function instancedGeometry(base, attributes) {
+  const geometry = new BufferGeometry();
+  geometry.setIndex(base.index);
+  Object.entries(base.attributes).forEach(([name, attribute]) =>
+    geometry.setAttribute(name, attribute)
+  );
+  Object.entries(attributes).forEach(([name, attribute]) =>
+    geometry.setAttribute(name, attribute)
+  );
+  base.groups.forEach(({ start, count, materialIndex }) =>
+    geometry.addGroup(start, count, materialIndex)
+  );
+  if (base.boundingSphere) {
+    geometry.boundingSphere = base.boundingSphere.clone();
+  }
+  if (base.boundingBox) {
+    geometry.boundingBox = base.boundingBox.clone();
+  }
+  geometry.userData.own = Object.keys(attributes);
+  return geometry;
+}
+
+// Frees what of an instancedGeometry's is its own, the attributes named in
+// `own` (by default all it was made with), and its binding state, and none
+// of what it shares: those are taken off it first. Afterwards it has none.
+export function freeInstancedGeometry(
+  geometry,
+  own = geometry.userData.own || []
+) {
+  geometry.setIndex(null);
+  Object.keys(geometry.attributes).forEach((name) => {
+    if (!own.includes(name)) {
+      geometry.deleteAttribute(name);
+    }
+  });
+  geometry.dispose();
 }
