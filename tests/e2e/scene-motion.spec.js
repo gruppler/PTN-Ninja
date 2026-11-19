@@ -2927,24 +2927,30 @@ test("a hand sent on soon after its last tap sets off late rather than leaping",
 // squares high than before (1). So too a capstone flattening a wall, which
 // still rides it down, and a spread of two from one square, which sets off
 // late as one (the reviewer's draws: seed 11, 600 of each: before, 3 and 4
-// touched, up to 0.19 deep, and two spreads' pieces set off apart)
+// touched, up to 0.19 deep, and two spreads' pieces set off apart). And the
+// reviewer's later draws of those: two capstones that set off late on arches
+// 111 and 146 squares high, five that the latest delay tried left touching
+// (0.09 to 0.28 deep), and two that rose 384 and 60.6 squares setting off at
+// once: none rises past its floor and two squares more than it would at once
+// (both of those 0.5), nor past the scene's ceiling, and none touches more
+// than it did at once
 test("a flight setting off under a piece in flight waits for it rather than touching", async ({
   page,
 }) => {
   const { rows, tall } = await page.evaluate(async (metrics) => {
     const { motion, dimensions, layout, lights } = await window.app.$scene3d();
     const FT = dimensions.FLAT_THICKNESS;
-    const ceiling =
-      lights.shadowCeilings(layout.boardLayout(metrics, { size: 8 })).key -
-      0.05;
-    const piece = (id, square, y = 0, kind = "flat") => ({
+    const ceilingOf = (size) =>
+      lights.shadowCeilings(layout.boardLayout(metrics, { size })).key - 0.05;
+    const ceiling = ceilingOf(8);
+    const piece = (id, square, y = 0, kind = "flat", size = 8) => ({
       id,
       color: 1,
       kind,
       square,
-      x: square.charCodeAt(0) - 97 - 3.5,
+      x: square.charCodeAt(0) - 97 - (size - 1) / 2,
       y,
-      z: 3.5 - (Number(square.slice(1)) - 1),
+      z: (size - 1) / 2 - (Number(square.slice(1)) - 1),
       yaw: 0,
     });
     const depthOf = (a, b) =>
@@ -3087,19 +3093,24 @@ test("a flight setting off under a piece in flight waits for it rather than touc
     }
     // A capstone flattening a wall (`perch`), or a spread of two from one
     // square (one clock), setting off as A flies
-    const several = (spread, { a0, a1, b0, b1, b2, tallSq, tallN, e }) => {
+    const several = (
+      spread,
+      { a0, a1, b0, b1, b2, tallSq, tallN, e, size = 8 }
+    ) => {
+      const at = (id, square, y = 0, kind = "flat") =>
+        piece(id, square, y, kind, size);
       const stack = [...Array(tallN).keys()].map((i) =>
-        piece(`s${i}`, tallSq, i * FT)
+        at(`s${i}`, tallSq, i * FT)
       );
-      const [A0, A1] = [piece("A", a0), piece("A", a1)];
+      const [A0, A1] = [at("A", a0), at("A", a1)];
       const [from, to] = spread
         ? [
-            [piece("B", b0), piece("C", b0, FT)],
-            [piece("B", b1), piece("C", b2)],
+            [at("B", b0), at("C", b0, FT)],
+            [at("B", b1), at("C", b2)],
           ]
         : [
-            [piece("B", b0, 0, "cap"), piece("W", b1, 0, "wall")],
-            [piece("B", b1, FT, "cap"), piece("W", b1)],
+            [at("B", b0, 0, "cap"), at("W", b1, 0, "wall")],
+            [at("B", b1, FT, "cap"), at("W", b1)],
           ];
       const options = { animate: true };
       const flight = motion
@@ -3132,10 +3143,25 @@ test("a flight setting off under a piece in flight waits for it rather than touc
         });
       }
       const late = arcs.map(({ delay }) => delay);
+      // (how far each arc rises past its floor and two squares more)
+      const squares = (m) =>
+        Math.max(
+          Math.abs(m.from.square.charCodeAt(0) - m.to.square.charCodeAt(0)),
+          Math.abs(
+            Number(m.from.square.slice(1)) - Number(m.to.square.slice(1))
+          )
+        );
       return {
         label: `${spread ? "spread" : "perch"} ${a0}>${a1} x ${b0}>${b1}${
           spread ? "," + b2 : ""
         }`,
+        h: Math.max(...arcs.map(({ h }) => h)),
+        past: Math.max(
+          ...arcs.map(
+            (m) =>
+              m.h - (motion.ARC_FLOOR + motion.ARC_PER_SQUARE * squares(m) + 2)
+          )
+        ),
         deepest,
         delay: Math.max(...late),
         together: late.every((delay) => delay === late[0]),
@@ -3167,6 +3193,64 @@ test("a flight setting off under a piece in flight waits for it rather than touc
         rows.push(several(spread, { a0, a1, b0, b1, b2, tallSq, tallN, e }));
       }
     });
+    // The reviewer's later draws (fresh, on 6x6 and 8x8), with how high each
+    // rose and how deep it touched setting off at once
+    [
+      // late, 111 and 146 squares high, touching as deep as at once
+      ["perch", 6, "a1>e3 x d2>d3", 0.008321863766759635, "c1:7", 0.5, 0.166],
+      ["perch", 6, "a1>e6 x c6>d5", 0.03896158939227462, "f6:5", 0.5, 0.216],
+      // clear 5 to 10 ms past 0.15 s
+      ["perch", 6, "b1>a6 x a5>b2", 0.23730818450823424, "a1:4", 0.8, 0],
+      ["perch", 8, "g6>c1 x d2>f8", 0.21766663151979443, "e3:1", 1.25, 0],
+      ["perch", 8, "d4>h1 x g2>d8", 0.15153188070841137, "a1:1", 1.25, 0],
+      ["perch", 8, "h4>a5 x b5>g7", 0.3732004310265184, "b6:1", 1.1, 0],
+      ["spread", 8, "h4>a5 x b5>g7,h3", 0.3732004310265184, "b6:1", 1.25, 0],
+      // at once, 384 and 60.6 squares high: a mover still over where it
+      // lands as it lands, which no height clears (held under the ceiling
+      // only: setting off at once, as these do, they may rise as they need,
+      // and they still touch)
+      [
+        "perch",
+        8,
+        "b5>h3 x f3>g3",
+        0.16364279869012535,
+        "g8:4",
+        Infinity,
+        Infinity,
+      ],
+      [
+        "spread",
+        8,
+        "d2>b8 x a8>h5,b7",
+        0.16330140056088568,
+        "e3:0",
+        Infinity,
+        Infinity,
+      ],
+    ].forEach(([kind, size, label, e, stand, before, touched]) => {
+      const [, a0, a1, b0, b1, b2] = label.match(
+        /(\w+)>(\w+) x (\w+)>(\w+)(?:,(\w+))?/
+      );
+      const [tallSq, tallN] = stand.split(":");
+      const row = several(kind === "spread", {
+        a0,
+        a1,
+        b0,
+        b1,
+        b2,
+        tallSq,
+        tallN: Number(tallN),
+        e,
+        size,
+      });
+      rows.push({
+        ...row,
+        label: `${row.label} (${size}x${size})`,
+        before,
+        touched,
+        ceiling: ceilingOf(size),
+      });
+    });
     return { rows, tall };
   }, motionMetrics(8, false));
   const late = rows.filter(({ delay }) => delay > 0);
@@ -3177,11 +3261,35 @@ test("a flight setting off under a piece in flight waits for it rather than touc
     } s`,
   });
   expect(rows.length).toBeGreaterThan(1400);
-  const wrong = rows.flatMap(({ label, deepest, lands, together = true }) => [
-    ...(deepest > 0.005 ? [`${label}: ${deepest.toFixed(4)} deep`] : []),
-    ...(Math.abs(lands) > 1e-9 ? [`${label}: lands ${lands} s off`] : []),
-    ...(together ? [] : [`${label}: sets off apart`]),
-  ]);
+  const wrong = rows.flatMap(
+    ({
+      label,
+      deepest,
+      lands,
+      together = true,
+      h,
+      past,
+      before = Infinity,
+      touched = 0,
+      ceiling = Infinity,
+    }) => [
+      ...(deepest > Math.max(touched, 0.005)
+        ? [`${label}: ${deepest.toFixed(4)} deep`]
+        : []),
+      ...(past > 1e-9 && h > before + 1e-9
+        ? [
+            `${label}: rises ${h.toFixed(2)}, ${past.toFixed(
+              2
+            )} past its floor and 2`,
+          ]
+        : []),
+      ...(h > ceiling
+        ? [`${label}: rises ${h.toFixed(2)}, over the ceiling`]
+        : []),
+      ...(Math.abs(lands) > 1e-9 ? [`${label}: lands ${lands} s off`] : []),
+      ...(together ? [] : [`${label}: sets off apart`]),
+    ]
+  );
   expect(wrong).toEqual([]);
   expect(
     late.filter(({ label }) => /^perch/.test(label)).length

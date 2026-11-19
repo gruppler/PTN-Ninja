@@ -1243,7 +1243,14 @@ export const planStats = { paths: 0 };
 // hundreds of squares high), nor keep under all the while it is overhead:
 // such a meeting, from there till their footprints part, bans no height,
 // and the arc is as low as all else lets it be.
+// So too, for an arc in `landsFree` (a capstone landing on a wall, a
+// spread's), coming down onto such a thing that is still over where it
+// lands as it lands: no height clears that meeting once its arch has fallen
+// under RISE_FLOOR of its height (it would have to be up till it has
+// landed), so from there it bans none. Nor is it `stuck`, as setting off
+// late does not move its landing.
 const RISE_FLOOR = 0.25;
+const landsFree = new WeakSet();
 const bansOf = (
   motion,
   columns,
@@ -1353,8 +1360,20 @@ const bansOf = (
     }
     steps.forEach((step, j) => (step.meets = corners[j]));
   }
-  // (for each thing, whether the meeting under way is one it cannot clear)
+  // (for each thing, whether the meeting under way is one it cannot clear;
+  // and for a moving one, the step from which it meets it till it lands)
   const hopeless = [];
+  const tillLanding = [];
+  // OLD MOTION (temporary, for comparison; remove with the tuning switch)
+  if (!oldMotion && landsFree.has(motion)) {
+    for (let i = near.length; i < count; i++) {
+      let j = steps.length;
+      while (j > 0 && steps[j - 1].meets[i]) {
+        j--;
+      }
+      tillLanding[i] = j;
+    }
+  }
   steps.forEach(({ k, line, tall, rise }, j) => {
     for (let i = 0; i < count && !(onlyStuck && bans.stuck); i++) {
       const meets = (n) => steps[n] && steps[n].meets[i];
@@ -1379,6 +1398,16 @@ const bansOf = (
         continue;
       }
       const box = boxAt(i, k);
+      if (
+        j >= tillLanding[i] &&
+        j > 0 &&
+        rise < RISE_FLOOR &&
+        rise < steps[j - 1].rise &&
+        box[2] > line - TOUCH &&
+        box[3] - line > low * rise
+      ) {
+        continue;
+      }
       const top = box[3] + (still && !near[i].end ? keep : 0) - line;
       if (top > 1e-9) {
         // OLD MOTION (temporary, for comparison; remove with the tuning switch)
@@ -1633,9 +1662,15 @@ const carryWays = (v, duration, launch = 0) => {
 };
 
 // The latest, as a share of its time and in seconds, a flight may set off
-// (motionsFor's), and how many steps apart it tries delays first
+// (motionsFor's): a capstone landing on a wall, or a spread, a little later
+// than any other (which never needs as late); and how many steps apart it
+// tries delays first
 const ARC_DELAY_MOST = 0.5;
 const ARC_DELAY_LATEST = 0.15;
+const ARC_DELAY_LATEST_SHARED = 0.2;
+// How much higher than its floor a capstone landing on a wall set off late
+// may rise, where setting off at once needs it no higher (motionsFor's)
+const PERCH_ROOM = 2;
 const ARC_DELAY_COARSE = 4;
 
 // How much higher than what its own way needs a hand sent on may take its
@@ -1672,9 +1707,15 @@ const priorAt = (motion, k) => {
 // late, landing when it would have: going on meanwhile with the motion its
 // piece had (`from.prior`, if any, as far as it had gone, `elapsed`), from
 // where that has it then (`depart`), at the velocity it has then (in
-// `leaving`, by motion); or waiting where it is. With `d` 0, at once.
+// `leaving`, by motion); or waiting where it is. With `d` 0, at once. (Its
+// landing is kept from the first time it is set off, so that its time is
+// the same whatever delays were tried before.)
+const landings = new WeakMap();
 const setOff = (motion, d, leaving) => {
-  const end = (motion.delay || 0) + motion.duration;
+  if (!landings.has(motion)) {
+    landings.set(motion, (motion.delay || 0) + motion.duration);
+  }
+  const end = landings.get(motion);
   delete motion.depart;
   delete motion.prior;
   leaving.delete(motion);
@@ -2199,6 +2240,13 @@ export function motionsFor(
       clock.forEach((motion) => clockOf.set(motion, clock));
     }
   });
+  // (a capstone landing on a wall, and a spread, come down onto where they
+  // land however high they rise: bansOf's `landsFree`)
+  list.forEach((motion) => {
+    if (motion.kind === "arc" && (motion.perch || clockOf.has(motion))) {
+      landsFree.add(motion);
+    }
+  });
   // What stands still, as an arc's bansOf takes it
   const columnsOf = (motion) => {
     const from = motion.depart || motion.from;
@@ -2224,16 +2272,17 @@ export function motionsFor(
     );
   };
   // The least delay, a step (ARC_STEP) at a time, up to ARC_DELAY_MOST of
-  // the shortest one's time and to ARC_DELAY_LATEST, by which `motions`,
+  // the shortest one's time and to `latest` seconds, by which `motions`,
   // set off that late together (setOff, then `settle`), are `clear` (a
   // test of their paths), and then `fit` (their plan, a dearer one, made
-  // only where they are clear; its result, or null): trying every
-  // ARC_DELAY_COARSE-th step first, and then those since the last of them
-  // that was not clear. Null if none is, and they set off at once again.
-  const lateOf = (motions, settle, clear, fit) => {
+  // only where they are clear; its result, null to go on looking, or false
+  // to look no further): trying every ARC_DELAY_COARSE-th step first, and
+  // then those since the last of them that was not clear. Null if none is,
+  // and they set off at once again.
+  const lateOf = (motions, settle, clear, fit, latest = ARC_DELAY_LATEST) => {
     const most = Math.min(
       ARC_DELAY_MOST * Math.min(...motions.map(({ duration }) => duration)),
-      ARC_DELAY_LATEST
+      latest
     );
     const delays = [];
     for (let d = ARC_STEP; d <= most + 1e-9; d += ARC_STEP) {
@@ -2280,6 +2329,9 @@ export function motionsFor(
         if (result) {
           return result;
         }
+        if (result === false) {
+          break;
+        }
       }
     }
     setAt(-1);
@@ -2320,7 +2372,8 @@ export function motionsFor(
       clock,
       settle,
       () => !clock.some(stuckOf),
-      () => true
+      () => true,
+      ARC_DELAY_LATEST_SHARED
     );
   };
   order.forEach((group) => {
@@ -2464,16 +2517,26 @@ export function motionsFor(
           (motion.from.prior || !motion.from.velocity)
       )
     ) {
+      // (a capstone landing on a wall rises no higher than it would at
+      // once, or than PERCH_ROOM over its floor: the first plan clear of
+      // what no height clears that needs higher ends the search, and it
+      // sets off at once)
+      const perch = group.motions.some((motion) => motion.perch);
       const late = lateOf(
         group.motions,
         () => {},
         () => !group.motions.some(stuckOf),
         () => {
           const next = choose();
-          return !next.stuck && (next.over <= 1e-9 || chosen.over > 1e-9)
-            ? next
-            : null;
-        }
+          if (next.stuck) {
+            return null;
+          }
+          if (perch && next.need > Math.max(chosen.need, floor + PERCH_ROOM)) {
+            return false;
+          }
+          return next.over <= 1e-9 || chosen.over > 1e-9 ? next : null;
+        },
+        perch ? ARC_DELAY_LATEST_SHARED : ARC_DELAY_LATEST
       );
       chosen = late || choose();
     }
