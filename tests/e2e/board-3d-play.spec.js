@@ -2057,7 +2057,7 @@ test("without animation, and while the scrub bar is dragged, pieces jump", async
   await expectAtPosition(page);
 });
 
-test("scrolling with the wheel animates each step, and several at once as a jump", async ({
+test("scrolling with the wheel animates each step, and of several at once only the last", async ({
   page,
 }) => {
   await setUI(page, "scrollNavigation", true);
@@ -2069,7 +2069,10 @@ test("scrolling with the wheel animates each step, and several at once as a jump
   // Whether each change of the pieces from now on is a jump
   await page.evaluate(() => {
     const scene = window.__vm.BoardScene.scene;
-    const setPieces = scene.setPieces;
+    // The scene's own, not a wrapper left by an earlier test on this
+    // page (shared by the tests of a worker)
+    const setPieces = (scene.ownSetPieces =
+      scene.ownSetPieces || scene.setPieces);
     window.__given = [];
     scene.setPieces = (pieces, counts, options = {}) => {
       // and whether the wheel scrubs as it is given
@@ -2103,13 +2106,17 @@ test("scrolling with the wheel animates each step, and several at once as a jump
         [false, true],
       ]);
     }
-    // Three plies by one wheel event: a jump, animated
+    // Three plies by one wheel event: the first two a jump, drawn at once,
+    // then the last animated as a step of one
     const was = await plies();
     await page.evaluate(() => (window.__given.length = 0));
     await page.mouse.wheel(0, 300);
     await expect.poll(plies).toBe(was + 3);
     expect((await sceneStats(page)).moving).toBeGreaterThan(0);
-    expect(await page.evaluate(() => window.__given)).toEqual([[true, true]]);
+    expect(await page.evaluate(() => window.__given)).toEqual([
+      [true, true],
+      [false, true],
+    ]);
   } finally {
     await timeScale(page, 1);
   }
@@ -2220,6 +2227,101 @@ test("a step by the wheel before a move has landed lands it at once, then moves 
   await expectAtPosition(page);
 });
 
+// One wheel event worth three plies: the first two are drawn at once, and
+// only the third's piece moves, as a step of one ply would: one arc, one
+// landing (one sound's worth). The same backwards: only the piece of the
+// last ply undone moves back.
+for (const [name, ply, plies, mover] of [
+  ["forwards", 1, 3, "e4"],
+  ["backwards", 6, -3, "e4"],
+]) {
+  test(`a step by the wheel of several plies moves only the last ply's pieces: ${name}`, async ({
+    page,
+  }) => {
+    await setUI(page, "scrollNavigation", true);
+    await setUI(page, "scrollThreshold", 100);
+    await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 e4 3. b2 d4');
+    await enter3D(page);
+    // The pieces by the squares they are on at the end
+    const ids = await page.evaluate(() => {
+      const ids = {};
+      Object.values(window.app.$store.state.game.board.pieces).forEach(
+        (piece) => {
+          if (piece.square) ids[piece.square] = piece.id;
+        }
+      );
+      return ids;
+    });
+    await page.evaluate(async (ply) => {
+      const { dispatch } = window.app.$store;
+      await dispatch("game/FIRST");
+      for (let i = 0; i < ply; i++) {
+        await dispatch("game/NEXT", { half: false, times: 1 });
+      }
+    }, ply);
+    await atRest(page);
+    await page.evaluate(() => {
+      const scene = window.__vm.BoardScene.scene;
+      // The scene's own, not a wrapper left by an earlier test on this
+      // page (shared by the tests of a worker)
+      const setPieces = (scene.ownSetPieces =
+        scene.ownSetPieces || scene.setPieces);
+      window.__given = [];
+      scene.setPieces = (pieces, counts, options = {}) => {
+        window.__given.push(Boolean(options.animate));
+        return setPieces(pieces, counts, options);
+      };
+    });
+    await timeScale(page, 0.02);
+    try {
+      const seen = await page.evaluate(
+        async ([PLACED_NOW, plies]) => {
+          const frames = () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve))
+            );
+          const scene = window.__vm.BoardScene.scene;
+          const { wrapper } = window.__vm.Board.$refs;
+          const plyBefore = window.app.$store.state.game.position.plyID;
+          wrapper.dispatchEvent(
+            new WheelEvent("wheel", { deltaY: 100 * plies, bubbles: true })
+          );
+          await frames();
+          const placed = await eval(PLACED_NOW);
+          const shot = scene.snapshot();
+          const drawn = {};
+          shot.pieces.forEach((p) => (drawn[p.id] = p));
+          return {
+            plies: window.app.$store.state.game.position.plyID - plyBefore,
+            away: Object.keys(placed).filter(
+              (id) => JSON.stringify(drawn[id]) !== JSON.stringify(placed[id])
+            ),
+            moving: shot.moving,
+            landings: scene.landings(),
+          };
+        },
+        [PLACED_NOW, plies]
+      );
+      expect(seen.plies).toBe(plies);
+      // Only the last ply's piece is anywhere but its place: the others the
+      // step passed over are on theirs, not in the air
+      expect(seen.away, JSON.stringify(seen)).toEqual([ids[mover]]);
+      expect(seen.moving).toBe(1);
+      // One arc, landing as a ply's one sound would
+      expect(seen.landings).toHaveLength(plies > 0 ? 1 : 0);
+      // The plies before it given at once, then the last animated
+      expect(await page.evaluate(() => window.__given)).toEqual([false, true]);
+    } finally {
+      await timeScale(page, 1);
+    }
+    await expect
+      .poll(() => page.evaluate(() => window.app.$store.state.ui.scrubbing))
+      .toBe(false);
+    await atRest(page);
+    await expectAtPosition(page);
+  });
+}
+
 // Any other step on (here the next-ply hotkey, pressed twice in quick
 // succession) leaves what moves to go on from where it is drawn, as it did
 // before steps finished: the first piece is not put where it was going, and
@@ -2247,7 +2349,10 @@ for (const [name, ptn, from] of [
     // Whether each change of the pieces from now on ends what moves first
     await page.evaluate(() => {
       const scene = window.__vm.BoardScene.scene;
-      const setPieces = scene.setPieces;
+      // The scene's own, not a wrapper left by an earlier test on this
+      // page (shared by the tests of a worker)
+      const setPieces = (scene.ownSetPieces =
+        scene.ownSetPieces || scene.setPieces);
       window.__given = [];
       scene.setPieces = (pieces, counts, options = {}) => {
         window.__given.push(Boolean(options.finish));
@@ -2377,7 +2482,10 @@ test("a move made by taps goes on from where its hand is drawn, to its end", asy
   // Whether each change of the pieces from now on ends what moves first
   await page.evaluate(() => {
     const scene = window.__vm.BoardScene.scene;
-    const setPieces = scene.setPieces;
+    // The scene's own, not a wrapper left by an earlier test on this
+    // page (shared by the tests of a worker)
+    const setPieces = (scene.ownSetPieces =
+      scene.ownSetPieces || scene.setPieces);
     window.__given = [];
     scene.setPieces = (pieces, counts, options = {}) => {
       window.__given.push(Boolean(options.finish));
@@ -2409,7 +2517,10 @@ test("a move made by taps goes on from where its hand is drawn, to its end", asy
     const mid = await heldDrawn(page, ids);
     expect(mid.moving).toBeGreaterThan(0);
     // The last piece to e1 while the hand is still on its way: the ply the
-    // move completes, a new position
+    // move completes, a new position. Even while the wheel scrolls (a tap
+    // within its 300 ms), when any other new position would finish what
+    // moves, this one goes on from where it is drawn.
+    await page.evaluate(() => (window.__vm.Board.isWheelScrubbing = true));
     await tapTo(page, "e1");
     await expect.poll(() => branchLine(page, "")).toEqual(["2c1>11"]);
     await frames();
@@ -2424,6 +2535,7 @@ test("a move made by taps goes on from where its hand is drawn, to its end", asy
       false,
     ]);
   } finally {
+    await page.evaluate(() => (window.__vm.Board.isWheelScrubbing = false));
     await timeScale(page, 1);
   }
   await atRest(page);
@@ -2446,7 +2558,10 @@ test("another ply played while a hand is held goes on from where it is drawn", a
   await enter3D(page);
   await page.evaluate(() => {
     const scene = window.__vm.BoardScene.scene;
-    const setPieces = scene.setPieces;
+    // The scene's own, not a wrapper left by an earlier test on this
+    // page (shared by the tests of a worker)
+    const setPieces = (scene.ownSetPieces =
+      scene.ownSetPieces || scene.setPieces);
     window.__given = [];
     scene.setPieces = (pieces, counts, options = {}) => {
       window.__given.push(Boolean(options.finish));
@@ -2465,7 +2580,8 @@ test("another ply played while a hand is held goes on from where it is drawn", a
       page.evaluate(() => window.app.$store.state.game.position.ply.text)
     )
     .toBe("e1");
-  expect(await page.evaluate(() => window.__given)).not.toContain(true);
+  const given = await page.evaluate(() => window.__given);
+  expect([...new Set(given)], JSON.stringify(given)).toEqual([false]);
   await atRest(page);
   await expectAtPosition(page);
 });
@@ -2914,7 +3030,10 @@ test("a change of more than one ply lets the pieces pass each other", async ({
   // What the pieces are given with, from now on
   await page.evaluate(() => {
     const scene = window.__vm.BoardScene.scene;
-    const setPieces = scene.setPieces;
+    // The scene's own, not a wrapper left by an earlier test on this
+    // page (shared by the tests of a worker)
+    const setPieces = (scene.ownSetPieces =
+      scene.ownSetPieces || scene.setPieces);
     window.__given = [];
     scene.setPieces = (pieces, counts, options = {}) => {
       window.__given.push(Boolean(options.jump));
@@ -2971,7 +3090,10 @@ test("the ply a step is measured from follows the position", async ({
   await enter3D(page);
   await page.evaluate(() => {
     const scene = window.__vm.BoardScene.scene;
-    const setPieces = scene.setPieces;
+    // The scene's own, not a wrapper left by an earlier test on this
+    // page (shared by the tests of a worker)
+    const setPieces = (scene.ownSetPieces =
+      scene.ownSetPieces || scene.setPieces);
     window.__given = [];
     scene.setPieces = (pieces, counts, options = {}) => {
       window.__given.push(Boolean(options.jump));

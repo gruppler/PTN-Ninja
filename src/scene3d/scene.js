@@ -2036,10 +2036,12 @@ export function createScene(
     // in the air pass each other freely, as on the 2D board, and clear only
     // what stands still. With `together` (a move made by taps called back),
     // every arc lands at once, as its one sound (motion.motionsFor's). With
-    // `finish` (a new position, as the 2D board's finishAnimations has it),
-    // the pieces' motions first end where they were going, as for a turn,
-    // and what comes now starts from there; without, from where they are
-    // drawn (a move being made by taps, its hand moving on mid-way).
+    // `finish` (a new position stepped to by the wheel, as the 2D board's
+    // finishAnimations has it), the pieces' motions first end where they
+    // were going, as for a turn, and what comes now starts from there;
+    // without (any other change: a step by a button or hotkey, a ply
+    // played, a move being made by taps, its hand moving on mid-way), from
+    // where they are drawn.
     setPieces(
       pieces,
       pieceCounts,

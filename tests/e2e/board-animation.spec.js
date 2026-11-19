@@ -37,11 +37,51 @@ const sliding = (page, coord) =>
       );
   }, coord);
 
-// One step by the wheel, over the board
-const wheelStep = async (page) => {
+// The ids of the pieces still sliding, as `sliding` tells it, sorted
+const slidingPieces = (page) =>
+  page.evaluate(() => {
+    const found = [];
+    const walk = (vm) => {
+      if (
+        vm.$options.name === "Piece" &&
+        vm.piece &&
+        vm.$el
+          .getAnimations()
+          .some(
+            (animation) =>
+              animation.transitionProperty === "transform" &&
+              animation.playState === "running"
+          )
+      ) {
+        found.push(vm.piece.id);
+      }
+      vm.$children.forEach(walk);
+    };
+    walk(window.app);
+    return found.sort();
+  });
+
+// The id of the top piece on each of `coords`
+const piecesOn = (page, coords) =>
+  page.evaluate(
+    (coords) =>
+      coords.map((coord) => {
+        const { pieces } = window.app.$store.state.game.board;
+        const on = Object.values(pieces).filter(
+          (piece) => piece.square === coord
+        );
+        on.sort((a, b) => b.z - a.z);
+        return on.length ? on[0].id : null;
+      }),
+    coords
+  );
+
+// One step by the wheel, over the board, of `plies` plies at the 100 px
+// threshold (one wheel event)
+const wheelStep = async (page, plies = 1) => {
   const board = await page.locator(".board-container").boundingBox();
   await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2);
-  await page.mouse.wheel(0, 100);
+  await page.mouse.wheel(0, 100 * plies);
 };
 
 const dispatch = (page, action) =>
@@ -79,6 +119,58 @@ test.describe("board animation", () => {
     // a1 is on its square already, and e5 slides
     expect(await sliding(page, "a1")).toBe(false);
     expect(await sliding(page, "e5")).toBe(true);
+  });
+
+  // One wheel event worth three plies: the first two are drawn at once, and
+  // only the third's piece slides. The same backwards: only the piece of the
+  // last ply undone slides back. From the start, and towards the end with
+  // fewer plies left than the step is worth, the last ply taken slides.
+  test("a step by the wheel of several plies animates only the last", async ({
+    page,
+  }) => {
+    await setUI(page, {
+      scrollNavigation: true,
+      scrollThreshold: 100,
+      unplayedPieces: true,
+    });
+    await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 e4 3. b2 d4');
+    // From `ply` plies on, a wheel step of `plies`, once nothing moves and
+    // the last scrolling has ended
+    const stepFrom = async (ply, plies) => {
+      await expect
+        .poll(() => page.evaluate(() => window.app.$store.state.ui.scrubbing))
+        .toBe(false);
+      await page.evaluate(async (ply) => {
+        const { dispatch } = window.app.$store;
+        await dispatch("game/FIRST");
+        for (let i = 0; i < ply; i++) {
+          await dispatch("game/NEXT", { half: false, times: 1 });
+        }
+      }, ply);
+      await expect.poll(() => slidingPieces(page)).toEqual([]);
+      await wheelStep(page, plies);
+      await drawn(page);
+    };
+    const all = ["a1", "e5", "c3", "e4", "b2", "d4"];
+    const ids = await piecesOn(page, all);
+    expect(ids).not.toContain(null);
+    const [a1, e5, c3, e4, b2, d4] = ids;
+
+    await stepFrom(1, 3);
+    expect(await piecesOn(page, all)).toEqual([a1, e5, c3, e4, null, null]);
+    expect(await slidingPieces(page)).toEqual([e4]);
+
+    await stepFrom(6, -3);
+    expect(await piecesOn(page, all)).toEqual([a1, e5, c3, null, null, null]);
+    expect(await slidingPieces(page)).toEqual([e4]);
+
+    await stepFrom(0, 3);
+    expect(await piecesOn(page, all)).toEqual([a1, e5, c3, null, null, null]);
+    expect(await slidingPieces(page)).toEqual([c3]);
+
+    await stepFrom(5, 3);
+    expect(await piecesOn(page, all)).toEqual(ids);
+    expect(await slidingPieces(page)).toEqual([d4]);
   });
 
   test("a step by the hotkey goes on from where the last one is drawn", async ({

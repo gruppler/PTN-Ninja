@@ -346,8 +346,9 @@ export default {
         hand === 0 &&
         Boolean(this.piecesPly) &&
         this.piecesPly.id === ply.id;
-      // A new position (finishes): what still moves for the last one is
-      // put where it was going first, and the pieces move on from there
+      // A new position stepped to by the wheel (finishes): what still moves
+      // for the last one is put where it was going first, and the pieces
+      // move on from there
       const finish = this.finishes(ply);
       this.piecesHand = hand;
       this.piecesFrom = hand ? selected.squares[0].static.coord : null;
@@ -383,7 +384,8 @@ export default {
     // for the ply a move made by taps completes even while scrolling (a
     // hand held when the pieces were last given, and this ply played from
     // that position and from the hand's square), as every tap of the move
-    // before it did.
+    // before it did. That can only matter for a tap within the wheel's
+    // 300 ms (Board's scrollTimer).
     finishes(ply) {
       return (
         this.scrolling &&
