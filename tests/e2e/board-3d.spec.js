@@ -9210,6 +9210,36 @@ test.describe("the last move's outline", () => {
       }
     });
 
+  // Pieces leaving the piece under them in a spread, as they set off: held
+  // where the one leaving is a little over the top of the flat it leaves,
+  // more than the stack's tolerance but less than the line's width, every
+  // piece is still outlined whole, the one leaving from its own base
+  for (const [label, stack, ply, leaving] of [
+    ["the pair leaving the flat it lay on", "121S", "3c3>12", 1],
+    ["a capstone leaving its flat", "121C", "3c3>21", 2],
+  ])
+    test(`${label} in a spread is outlined whole as it sets off`, async ({
+      page,
+    }) => {
+      await loadPTN(
+        page,
+        `[Size "6"]\n[TPS "x6/x6/x6/x2,${stack},x3/x6/x6 1 10"]`
+      );
+      expect(await buildScene(page)).toBe(true);
+      const { ids } = await startStackMove(page, ply);
+      const [id, under] = [ids[leaving], ids[leaving - 1]];
+      const gap = `(p.y - shot.pieces.find((q) => q.id === "${under}").y - 0.1875)`;
+      expect(
+        await holdWhen(page, id, `p.air && ${gap} > 0.0101 && ${gap} < 0.024`, [
+          ["true", 0.0005],
+        ]),
+        "caught setting off"
+      ).toBe(true);
+      const bases = await outlineBases(page);
+      expect(bases.find((b) => b.id === id).onPiece).toBe(true);
+      expectBasesWhole(bases, "setting off");
+    });
+
   // The same, by its pixels, at one point on the way: the wall's outline
   // closed at the bottom too, over the flat it is carried on
   test("a wall carried on a flat is drawn outlined whole on the way", async ({

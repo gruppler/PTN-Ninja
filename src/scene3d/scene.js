@@ -56,6 +56,7 @@ import {
 import { COUNT_LIFT, createCounts, createMarks } from "./counts";
 import {
   BODY_THICKNESS,
+  CAP_DIAMETER,
   FLAT_SIZE,
   FLAT_THICKNESS,
   FRAME_DEPTH,
@@ -74,7 +75,12 @@ import {
 } from "./geometry";
 import { createHighlights, createRoads } from "./highlights";
 import { createLabels } from "./labels";
-import { BASE_LIFT, PIECE_LIFT, createOutlines } from "./outline";
+import {
+  BASE_LIFT,
+  OUTLINE_WIDTH,
+  PIECE_LIFT,
+  createOutlines,
+} from "./outline";
 import {
   composeTurns,
   contactShades,
@@ -156,6 +162,10 @@ const KINDS = ["flat", "wall", "cap"];
 const FADED = "faded";
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
+// Half the width of a piece's footprint, about as wide whatever its yaw or
+// stance
+const halfWidth = ({ kind, scale = 1 }) =>
+  ((kind === "cap" ? CAP_DIAMETER : FLAT_SIZE) / 2) * scale;
 const PLACEHOLDER = "#808080";
 // The materials until setMaterials gives some: every slot unset, today's look
 const NO_MATERIALS = resolveMaterials(emptyMaterialSet());
@@ -1240,7 +1250,8 @@ export function createScene(
   // brought up to what it rests on (outline.js): its own base at rest, or
   // on another piece in hand; the top of what is left under it as the
   // lowest in hand rises; where it will rest as it comes down to it in the
-  // air, or on the piece it is carried on, where both fly as one. Whether
+  // air, or on the piece it is carried on, where both fly as one, or is
+  // just leaving, less than the line's width over it. Whether
   // that is a piece's top or the board's surface is told from the stack (or
   // the pieces drawn together), not from its height: while the board turns,
   // it and the pieces on it are lifted together.
@@ -1259,14 +1270,32 @@ export function createScene(
         left.set(where(piece), Math.max(left.get(where(piece)) || 0, top));
       }
     });
-    // The tops of the pieces in the air, by place
-    const airTops = new Map();
-    drawn.forEach((piece) => {
-      if (flying.has(piece.id)) {
-        const top = piece.y + PIECE_HEIGHT[piece.kind] * (piece.scale || 1);
-        airTops.set(where(piece), [...(airTops.get(where(piece)) || []), top]);
+    // Whether the piece in the air lies on another piece as drawn: its base
+    // on that one's top, or over it by less than the line's width, so that
+    // the hull's part below its base would lie inside it (as a stack's pieces
+    // landing on one square fly, or as one leaves the piece under it), their
+    // footprints overlapping
+    const onAnother = (piece) => {
+      const reach = halfWidth(piece);
+      for (let i = 0; i < drawn.length; i++) {
+        const other = drawn[i];
+        if (other === piece || faded[i]) {
+          continue;
+        }
+        const over =
+          piece.y - other.y - PIECE_HEIGHT[other.kind] * (other.scale || 1);
+        const near = reach + halfWidth(other);
+        if (
+          over > -STACK_TOLERANCE &&
+          over <= OUTLINE_WIDTH &&
+          Math.abs(other.x - piece.x) < near &&
+          Math.abs(other.z - piece.z) < near
+        ) {
+          return true;
+        }
       }
-    });
+      return false;
+    };
     // The board's surface, lifted with the pieces on it while it turns
     const board = ride ? ride.lift : 0;
     outlineBases.clear();
@@ -1277,13 +1306,9 @@ export function createScene(
     };
     const restOf = (piece) => {
       if (flying.has(piece.id)) {
-        // Carried on another piece in the air, as a stack's pieces landing
-        // on one square fly: on it, as on a piece at rest
-        if (
-          (airTops.get(where(piece)) || []).some(
-            (top) => Math.abs(top - piece.y) < STACK_TOLERANCE
-          )
-        ) {
+        // On another piece, carried on it or just leaving it: on it, as on
+        // a piece at rest
+        if (onAnother(piece)) {
           return { y: piece.y, onPiece: true };
         }
         // Else where it will rest, so that its bottom line is there as it
