@@ -2406,10 +2406,11 @@ for (const [name, ptn, from] of [
       expect([...new Set(given)], JSON.stringify(given)).toEqual([false]);
       // Run on, slowed, frame by frame: no two pieces overlap. Sampled
       // finer than the motions are planned (motion.js's ARC_STEP), two
-      // pieces in the air may graze by a hundredth (a flat's thickness is
-      // 0.1875): passing through is anything deeper
+      // pieces in the air could graze between the instants planned, but an
+      // arc passes another moving piece PASSING_GAP above it there: as
+      // scene-motion's collisions, anything deeper than 0.005 overlaps
       const overlaps = await page.evaluate(async () => {
-        const GRAZE = 0.02;
+        const GRAZE = 0.005;
         const { dimensions } = await window.app.$scene3d();
         const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } = dimensions;
         const scene = window.__vm.BoardScene.scene;

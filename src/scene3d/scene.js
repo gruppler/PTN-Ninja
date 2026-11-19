@@ -1412,6 +1412,20 @@ export function createScene(
     moving = 0;
     return stopped;
   };
+  // How fast the piece of a motion under way moves at `now`, by the clock,
+  // in squares a second: [x, y, z], or null while it waits or once it is
+  // there
+  const velocityOf = (motion, now) => {
+    const elapsed = now - motion.start;
+    const delay = motion.delay || 0;
+    const step = 1e-3;
+    if (elapsed - step <= delay || elapsed >= motionEnd(motion)) {
+      return null;
+    }
+    const a = placementAt(motion, elapsed - step);
+    const b = placementAt(motion, elapsed);
+    return [(b.x - a.x) / step, (b.y - a.y) / step, (b.z - a.z) / step];
+  };
   // Starts the motions that take each piece from where it is drawn
   // (`before`, by id) to where it is placed now. A piece whose place has not
   // changed since it was last placed (`was`, by id) goes on with the motion
@@ -1424,12 +1438,18 @@ export function createScene(
     const drawn = [];
     const keep = new Map();
     placed.forEach((to) => {
-      if (before.has(to.id)) {
-        drawn.push(before.get(to.id));
-      }
       const old = running.get(to.id);
       const last = was.get(to.id);
-      if (old && last && sameList([last], [to])) {
+      const kept = old && last && sameList([last], [to]);
+      if (before.has(to.id)) {
+        // A piece whose motion this one takes over from goes on at the
+        // speed it had there
+        const velocity = old && !kept ? velocityOf(old, now) : null;
+        drawn.push(
+          velocity ? { ...before.get(to.id), velocity } : before.get(to.id)
+        );
+      }
+      if (kept) {
         old.to = to;
         keep.set(to.id, { ...old, elapsed: now - old.start });
         motions.set(to.id, old);

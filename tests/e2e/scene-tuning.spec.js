@@ -161,6 +161,32 @@ test("the panel's Slow motion doubles the animations for the page only", async (
   expect(await factor()).toBe(1);
 });
 
+// Old motion: off at first; on, the pieces move as they did before they
+// took the 2D board's curve (scene-motion's "Old motion ..."), and nothing
+// is saved
+test("the panel's Old motion brings back the old curves for the page only", async ({
+  page,
+}) => {
+  test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+  const panel = page.locator(".scene-tuning");
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  const box = panel.locator('input[name="oldMotion"]');
+  await expect(panel).toContainText("Old motion");
+  await expect(box).not.toBeChecked();
+  const old = () =>
+    page.evaluate(async () =>
+      (await window.app.$scene3d()).motion.isOldMotion()
+    );
+  expect(await old()).toBe(false);
+  await box.check();
+  expect(await old()).toBe(true);
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem("tune3d-values")))
+  ).toEqual(OVERRIDE);
+  await box.uncheck();
+  expect(await old()).toBe(false);
+});
+
 test("without the flag the saved values are ignored and there is no panel", async ({
   page,
 }) => {

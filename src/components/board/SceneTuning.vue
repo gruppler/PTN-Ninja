@@ -37,6 +37,15 @@
         />
         Slow motion (2x)
       </label>
+      <label class="scene-tuning-check">
+        <input
+          type="checkbox"
+          name="oldMotion"
+          :checked="old"
+          @change="toggleOld($event.target.checked)"
+        />
+        Old motion
+      </label>
       <div class="scene-tuning-actions">
         <button type="button" class="scene-tuning-reset" @click="reset">
           Reset
@@ -134,6 +143,11 @@ export default {
     // and what turns that on or off: for the page, not saved
     slow: Boolean,
     setSlow: Function,
+    // Whether the pieces move as they did before they took the 2D board's
+    // curve (scene3d/motion.js's setOldMotion), to compare the two: for the
+    // page, not saved
+    oldMotion: Boolean,
+    setOldMotion: Function,
   },
   data() {
     return {
@@ -145,6 +159,7 @@ export default {
       values: { ...this.defaults, ...this.initial },
       sliders: SLIDERS,
       slowMotion: this.slow,
+      old: this.oldMotion,
     };
   },
   mounted() {
@@ -163,6 +178,12 @@ export default {
     );
   },
   methods: {
+    toggleOld(on) {
+      this.old = on;
+      if (this.setOldMotion) {
+        this.setOldMotion(on);
+      }
+    },
     toggleSlow(on) {
       this.slowMotion = on;
       if (this.setSlow) {

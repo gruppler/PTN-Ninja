@@ -30,7 +30,12 @@ import {
 } from "../../scene3d/layout";
 import { pickScene } from "../../scene3d/pick";
 import { roadMarks, squareMarks, stackCounts } from "../../scene3d/marks";
-import { VIEW_DURATION, viewAt } from "../../scene3d/motion";
+import {
+  VIEW_DURATION,
+  isOldMotion,
+  setOldMotion,
+  viewAt,
+} from "../../scene3d/motion";
 import { TUNING_DEFAULTS, createScene } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
@@ -679,6 +684,8 @@ export default {
                   apply: (next) => scene.setTuning(next),
                   slow: motionFactor() !== 1,
                   setSlow: setSlowMotion,
+                  oldMotion: isOldMotion(),
+                  setOldMotion,
                 },
               }),
           }).$mount();

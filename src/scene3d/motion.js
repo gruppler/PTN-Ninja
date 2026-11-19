@@ -512,6 +512,11 @@ const TOUCH = 0.004;
 // the batch: a frame at 200 frames a second, three times as often as a
 // display at 60 shows it
 const ARC_STEP = 0.005;
+// How much higher an arc rises where it passes over another moving piece:
+// at its top, that far above the other where they meet at an instant
+// checked, more than either closes by between two of those instants (new
+// motion; the old arcs passed with none)
+const PASSING_GAP = 0.02;
 
 // How many squares apart two squares (coords, or null for the reserve) are,
 // counting a diagonal step as one; 1 to or from the reserve
@@ -571,14 +576,108 @@ const halves = (kind, yaw, stand, scale) => {
 const halvesOf = (piece) =>
   halves(piece.kind, piece.yaw || 0, standOf(piece), scaleOf(piece));
 
-// The flight's profile, by `t` in [0, 1] of its time: how far across it has
-// gone (smoothstep: it sets off and lands gently), and how far up its line
-// and its bump it is, by time itself, so that it has risen clear of what it
-// leaves before it has gone far, and comes down onto where it lands as
-// steeply. The bump is 1 − |2t − 1|⁴: full height for most of the way.
-const arcAcross = (t) => smooth(t);
-const arcUp = (t) => t;
-const arcBump = (t) => 1 - Math.abs(2 * t - 1) ** 4;
+// The developer's "Old motion" (the tuning panel's, SceneTuning.vue): the
+// flights, slides and lifts as they were before they took the 2D board's
+// curve, to compare the two on the page. Not a user setting, and not saved.
+let oldMotion = false;
+export const isOldMotion = () => oldMotion;
+export function setOldMotion(on) {
+  oldMotion = Boolean(on);
+}
+
+// How far along its way a flight, slide or lift is, by `t` in [0, 1] of its
+// time: the 2D board's own curve (ease, $transition-easing, which its pieces
+// move on), so that the 3D pieces set off and come to rest as the 2D ones
+// do. That curve leaves at its average pace, at once, and comes to rest
+// gently.
+export const progress = (t) => ease(clamp01(t));
+
+// Each path is a curve in that progress `s`: a Bézier curve, its points'
+// weights below, so that its speed changes smoothly all the way and is none
+// where it lands, where the 2D curve comes to rest.
+const bezierAt = (w, s) => {
+  const n = w.length - 1;
+  const r = 1 - s;
+  let sum = 0;
+  let binomial = 1;
+  for (let i = 0; i <= n; i++) {
+    if (w[i]) {
+      sum += w[i] * binomial * s ** i * r ** (n - i);
+    }
+    binomial = (binomial * (n - i)) / (i + 1);
+  }
+  return sum;
+};
+// A flight's way across (seven steps): its first four points are one, so
+// that it leaves from rest, however fast the curve sets off, and rises
+// before it goes across, clear of a tall stack or pile beside it (as it
+// must, or arch over the ceiling); it is over where it lands before the
+// last of its way down.
+const ACROSS = [0, 0, 0, 0.15, 0.6, 1, 1, 1];
+// Its rise over its line (seven steps): one arch, round at its ends and
+// nearly flat over the middle of its way, coming straight down onto where
+// it lands, at FLIGHT_LAND of the arch's height an eighth of its way out.
+// It leaves at a little speed upward (FLIGHT_LAUNCH): from rest, the pieces
+// of a stack spread over several squares (a longer way is a longer flight)
+// would rise apart, each above the one under it later than that one, and
+// would arch about twice as high to clear it, where this keeps them nearly
+// as low as the old arcs. At FLIGHT_LAUNCH 0.4 a flight of one square
+// leaves at 4.7 squares a second, where the old one left at 13.
+const FLIGHT_LAUNCH = 0.4;
+const FLIGHT_LAND = 0.5;
+const RISE = [0, FLIGHT_LAUNCH, 1.5, 1, 1, 1, FLIGHT_LAND, 0];
+// A lift's or a slide's way along its line (five steps): from rest, a
+// little way at first, and at rest at the end
+const GLIDE = [0, 0, 0.3, 0.7, 1, 1];
+// The arch's height, so that its top is 1
+const RISE_PEAK = (() => {
+  let most = 0;
+  for (let i = 0; i <= 2000; i++) {
+    most = Math.max(most, bezierAt(RISE, i / 2000));
+  }
+  return most;
+})();
+// How far along its line a lift or slide is, by its progress
+const glide = (s) => bezierAt(GLIDE, s);
+
+// How far a flight has gone from the height it leaves to the height it
+// lands at (before its arch): one going up gets up early, so that it is up
+// before it reaches what it lands on; one coming down stays up till late,
+// so that it has left what it leaves before it goes lower, as a slide does
+const CLIMB = [0, 0, 1, 1, 1, 1];
+const DESCENT = [0, 0, 0, 0, 1, 1];
+
+// The flight's profile, by `t` in [0, 1] of its time, for a flight going up
+// (`climbs`) or not: [across, up, bump], how far across it has gone, how
+// far from the height it leaves to the height it lands at, and how far up
+// its arch (times the arch's height `h`). Old motion's: across on
+// smoothstep, up its line and its bump (1 − |2t − 1|⁴, full height for most
+// of the way) by time itself, which leaves and lands at full speed.
+const arcProfile = (t, climbs = false) => {
+  if (oldMotion) {
+    return [smooth(t), t, 1 - Math.abs(2 * t - 1) ** 4];
+  }
+  const s = progress(t);
+  return [
+    bezierAt(ACROSS, s),
+    bezierAt(climbs ? CLIMB : DESCENT, s),
+    bezierAt(RISE, s) / RISE_PEAK,
+  ];
+};
+
+// A motion taking over from one under way goes on at the speed the piece
+// had (`carry`, that velocity times the new motion's duration: how far it
+// would go in that time), turning from it onto its own path over the first
+// CARRY_SPAN of its time. Its share by `t`: t (1 − t / span)², from its
+// speed at t = 0 to nothing, and none from CARRY_SPAN on.
+const CARRY_SPAN = 0.5;
+const carryAt = (carry, t) => {
+  if (!carry || t >= CARRY_SPAN || t <= 0) {
+    return null;
+  }
+  const k = t * (1 - t / CARRY_SPAN) ** 2;
+  return [carry[0] * k, carry[1] * k, carry[2] * k];
+};
 
 // A piece `e` of the way from `from` to `to`, at `place` ({ x, y, z }): `to`
 // in all else, turned, standing and sized part-way, and of `from`'s kind for
@@ -600,40 +699,48 @@ const between = (from, to, e, place, air = false) => {
   };
 };
 
+// Where a flight from `from` to `to` with an arch `h` high is by `t` in
+// [0, 1] of its time (arcProfile's), going on at first as `carry` says:
+// { s, x, y, z }, with `s` how far across it has gone
+const arcPlace = (from, to, h, t, carry) => {
+  const [s, up, bump] = arcProfile(t, to.y > from.y);
+  const off = carryAt(carry, t);
+  return {
+    s,
+    x: from.x + (to.x - from.x) * s + (off ? off[0] : 0),
+    y: from.y + (to.y - from.y) * up + h * bump + (off ? off[1] : 0),
+    z: from.z + (to.z - from.z) * s + (off ? off[2] : 0),
+  };
+};
+
 // A piece's flight from `from` to `to`, by `t` in [0, 1] of its duration
-// (arcDuration's): x and z go arcAcross(t) of the way, and y follows the
-// straight line between their heights by t, plus h·arcBump(t). It turns
-// from `from`'s yaw and kind to `to`'s on the way, and is marked `air` till
-// it lands. At t ≥ 1 it is `to`.
-export function arcAt(from, to, h, t) {
+// (arcDuration's): on arcProfile's way across, up the straight line between
+// their heights, plus h times its arch, going on at first at the speed it
+// had (`carry`, see carryAt). It turns from `from`'s yaw and kind to `to`'s
+// on the way, and is marked `air` till it lands. At t ≥ 1 it is `to`.
+export function arcAt(from, to, h, t, carry = null) {
   if (t >= 1) {
     return to;
   }
-  const u = Math.max(t, 0);
-  const s = arcAcross(u);
-  return between(
-    from,
-    to,
-    s,
-    {
-      x: from.x + (to.x - from.x) * s,
-      y: from.y + (to.y - from.y) * arcUp(u) + h * arcBump(arcUp(u)),
-      z: from.z + (to.z - from.z) * s,
-    },
-    true
-  );
+  const place = arcPlace(from, to, h, Math.max(t, 0), carry);
+  return between(from, to, place.s, place, true);
 }
 
+// How far a straight move is by `t` in [0, 1] of its time: along glide, on
+// the 2D board's curve, leaving from rest (old motion: ease itself)
+const liftShare = (t) =>
+  oldMotion ? ease(Math.max(t, 0)) : glide(progress(t));
+
 // A straight move, by `t` in [0, 1] of its duration, from `from` to `to` in
-// the same square or reserve slot, on ease: a piece lifted or set down, or a
-// stack's pieces finding their new places as one below is buried or freed,
-// growing or shrinking on the way, as the 2D board's do. At t ≥ 1 it is
-// `to`.
+// the same square or reserve slot, by liftShare: a piece lifted or set down,
+// or a stack's pieces finding their new places as one below is buried or
+// freed, growing or shrinking on the way, as the 2D board's do. At t ≥ 1 it
+// is `to`.
 export function liftAt(from, to, t) {
   if (t >= 1) {
     return to;
   }
-  const e = ease(Math.max(t, 0));
+  const e = liftShare(t);
   const mix = (a, b) => a + (b - a) * e;
   return between(from, to, e, {
     x: mix(from.x, to.x),
@@ -643,8 +750,9 @@ export function liftAt(from, to, t) {
 }
 
 // A slide of the stack in hand to the next square, as PlayTak's hand moves:
-// straight, never an arc, by `t` in [0, 1] of its duration. It goes across
-// and up (or down) to `to`, each eased over SLIDE_SHARE of the time: the
+// straight, never an arc, by `t` in [0, 1] of its duration, its phases
+// shares of slideTime's (the 2D board's curve). It goes across and up (or
+// down) to `to`, each eased over SLIDE_SHARE of the time: the
 // height first and then the way across, where it rises (so that it is up
 // before it reaches a taller stack), and the way across first, where it comes
 // down (so that it has left a taller stack before it goes lower). With
@@ -654,18 +762,30 @@ export function liftAt(from, to, t) {
 // With a rise `h` (motionsFor's, where that shape would pass through
 // something: a stack it crosses on its way from where a slide called off
 // mid-way left it, a pile of mini pieces beside its path), it rises `h` over
-// the first SLIDE_RISE of the time, crosses in the middle, its height
-// following the way across, and comes down `h` (and the dropped piece onto
-// its place) over the last SLIDE_RISE.
+// the first slideLift() of the time, crosses in the middle, its height
+// following the way across, and comes down `h` over the last as long (and
+// the dropped piece onto its place over the last SLIDE_RISE).
 const SLIDE_SHARE = 0.75;
 const SLIDE_SETTLE = 0.4;
 const SLIDE_RISE = 0.25;
-// A slide's place by `u` in [0, 1] of its time, but h·slideBump(u) higher
+// Risen, it rises over the first SLIDE_LIFT of its phases, and crosses from
+// SLIDE_CROSS on to as long before the end: overlapping, so that it never
+// stops at a corner, its speed up dying away only as its speed across grows
+// (old motion: one after another, SLIDE_RISE each way)
+const SLIDE_LIFT = 0.35;
+const SLIDE_CROSS = 0.15;
+const slideLift = () => (oldMotion ? SLIDE_RISE : SLIDE_LIFT);
+// How far through a slide's phases it is by `t` in [0, 1] of its time: on
+// the 2D board's curve, as a flight (old motion: by time itself)
+const slideTime = (t) => (oldMotion ? Math.max(t, 0) : progress(t));
+// A slide's place by `u` in [0, 1] of its phases (slideTime's), but
+// h·slideBump(u) higher
 const slideBase = (from, to, u, drop, risen) => {
   const high = to.y + drop;
   let up, across, settle;
   if (risen) {
-    across = smooth((u - SLIDE_RISE) / (1 - 2 * SLIDE_RISE));
+    const cross = oldMotion ? SLIDE_RISE : SLIDE_CROSS;
+    across = smooth((u - cross) / (1 - 2 * cross));
     up = across;
     settle = smooth((u - (1 - SLIDE_RISE)) / SLIDE_RISE);
   } else {
@@ -681,22 +801,33 @@ const slideBase = (from, to, u, drop, risen) => {
     z: from.z + (to.z - from.z) * across,
   };
 };
-const slideBump = (u) =>
-  Math.min(
-    smooth(u / SLIDE_RISE),
-    1 - smooth((u - (1 - SLIDE_RISE)) / SLIDE_RISE)
-  );
-export function slideAt(from, to, t, drop = 0, h = 0) {
+const slideBump = (u) => {
+  const lift = slideLift();
+  return Math.min(smooth(u / lift), 1 - smooth((u - (1 - lift)) / lift));
+};
+// Where a slide is by `t` in [0, 1] of its time, in its risen shape or
+// not, `h` up its rise, going on at first as `carry` says (carryAt):
+// { across, x, y, z }
+const slidePlace = (from, to, t, drop, risen, h, carry) => {
+  const u = slideTime(t);
+  const place = slideBase(from, to, u, drop, risen);
+  const off = carryAt(carry, t);
+  if (risen) {
+    place.y += h * slideBump(u);
+  }
+  if (off) {
+    place.x += off[0];
+    place.y += off[1];
+    place.z += off[2];
+  }
+  return place;
+};
+export function slideAt(from, to, t, drop = 0, h = 0, carry = null) {
   if (t >= 1) {
     return to;
   }
-  const u = Math.max(t, 0);
-  const { across, x, y, z } = slideBase(from, to, u, drop, h > 0);
-  return between(from, to, across, {
-    x,
-    y: y + (h > 0 ? h * slideBump(u) : 0),
-    z,
-  });
+  const place = slidePlace(from, to, Math.max(t, 0), drop, h > 0, h, carry);
+  return between(from, to, place.across, place);
 }
 
 // Standing up or lying down in place (a stone cycled between flat and wall;
@@ -759,7 +890,13 @@ export function placementAt(motion, elapsed) {
   }
   if (kind === "arc" && motion.perch) {
     if (t < 1) {
-      return arcAt(from, { ...to, y: to.y + motion.perch }, motion.h, t);
+      return arcAt(
+        from,
+        { ...to, y: to.y + motion.perch },
+        motion.h,
+        t,
+        motion.carry
+      );
     }
     const fall = (elapsed - delay - duration) / FLATTEN_TIME;
     if (fall >= 1) {
@@ -769,13 +906,13 @@ export function placementAt(motion, elapsed) {
     const base = to.y - PIECE_HEIGHT.flat;
     return {
       ...to,
-      y: base + standingTop(1 - ease(fall)),
+      y: base + standingTop(1 - liftShare(fall)),
       air: true,
     };
   }
   if (kind === "arc" && motion.stood) {
     if (t < 1) {
-      return arcAt(from, motion.stood, motion.h, t);
+      return arcAt(from, motion.stood, motion.h, t, motion.carry);
     }
     const fall = (elapsed - motion.fallAt) / FLATTEN_TIME;
     return fall <= 0 ? motion.stood : tipAt(motion.stood, to, fall);
@@ -784,10 +921,10 @@ export function placementAt(motion, elapsed) {
     return to;
   }
   if (kind === "arc") {
-    return arcAt(from, to, motion.h, t);
+    return arcAt(from, to, motion.h, t, motion.carry);
   }
   if (kind === "slide" || kind === "drop") {
-    return slideAt(from, to, t, motion.drop, motion.h);
+    return slideAt(from, to, t, motion.drop, motion.h, motion.carry);
   }
   return motion.tuck ? tuckAt(from, to, t) : liftAt(from, to, t);
 }
@@ -832,7 +969,7 @@ const arcBoxAt = (motion, elapsed) => {
   if (u <= 0 || u >= 1) {
     return boxOf(u <= 0 ? from : to);
   }
-  const s = arcAcross(u);
+  const { s, x, y, z } = arcPlace(from, to, h, u, motion.carry);
   const tips =
     from.kind !== "cap" && to.kind !== "cap" && standOf(from) !== standOf(to);
   const kind = s < 0.5 ? from.kind : to.kind;
@@ -846,9 +983,6 @@ const arcBoxAt = (motion, elapsed) => {
     stand,
     scale
   );
-  const x = from.x + (to.x - from.x) * s;
-  const z = from.z + (to.z - from.z) * s;
-  const y = from.y + (to.y - from.y) * arcUp(u) + h * arcBump(arcUp(u));
   const tall =
     (kind === "cap"
       ? PIECE_HEIGHT.cap
@@ -878,7 +1012,7 @@ const overlaps = (a, b) =>
 // starts or lands, so that it is only cleared, not by ARC_CLEARANCE) and of
 // `movers` (sweepOf's, sampled on this batch's clock): over each, wherever
 // their boxes would meet, the arc's base must be at their top
-const clearance = (motion, columns, movers) => {
+const clearance = (motion, columns, movers, carry = motion.carry) => {
   const { from, duration } = motion;
   const to = motion.perch
     ? { ...motion.to, y: motion.to.y + motion.perch }
@@ -886,7 +1020,10 @@ const clearance = (motion, columns, movers) => {
   const tips =
     from.kind !== "cap" && to.kind !== "cap" && standOf(from) !== standOf(to);
   // The box round its whole way, and what lies near it
-  const reach = HALF * Math.SQRT2 * Math.max(scaleOf(from), scaleOf(to));
+  // (and as far as it is carried on: carryAt's most is 2/27 of `carry`)
+  const reach =
+    HALF * Math.SQRT2 * Math.max(scaleOf(from), scaleOf(to)) +
+    (carry ? Math.hypot(carry[0], carry[2]) * CARRY_SPAN * (4 / 27) : 0);
   const way = [
     Math.min(from.x, to.x) - reach,
     Math.max(from.x, to.x) + reach,
@@ -900,11 +1037,9 @@ const clearance = (motion, columns, movers) => {
   let h = 0;
   for (let k = 1; k * ARC_STEP < duration; k++) {
     const u = (k * ARC_STEP) / duration;
-    const s = arcAcross(u);
-    const x = from.x + (to.x - from.x) * s;
-    const z = from.z + (to.z - from.z) * s;
-    const line = from.y + (to.y - from.y) * arcUp(u);
-    const rise = arcBump(arcUp(u));
+    // Its place there, but for its arch: the line it rises over
+    const { s, x, y: line, z } = arcPlace(from, to, 0, u, carry);
+    const rise = arcProfile(u)[2];
     // Its footprint as it is turned and stood there (between's)
     const [hx, hz] = halves(
       s < 0.5 ? from.kind : to.kind,
@@ -922,8 +1057,12 @@ const clearance = (motion, columns, movers) => {
         z + hz > box[4] + TOUCH
       ) {
         const top = box[3] + (still && !near[i].end ? ARC_CLEARANCE : 0) - line;
-        if (top > 1e-9) {
-          h = Math.max(h, top / rise);
+        // Over a moving piece, PASSING_GAP higher, by as much of its arch as
+        // it has risen (none where two leave one stack together, touching)
+        const gap = still || oldMotion ? 0 : PASSING_GAP;
+        const need = top / rise + gap;
+        if (need > 1e-9) {
+          h = Math.max(h, need);
         }
       }
     }
@@ -939,10 +1078,10 @@ const slideRise = (sliding, columns, movers) => {
   // Where each slide's box meets something's, and how far its base is below
   // that thing's top there (and how much of a rise it has there)
   const meets = (risen, found) =>
-    sliding.forEach(({ from, to, drop = 0, duration }) => {
+    sliding.forEach(({ from, to, drop = 0, duration, carry }) => {
       for (let k = 0; k * ARC_STEP < duration; k++) {
         const u = (k * ARC_STEP) / duration;
-        const place = slideBase(from, to, u, drop, risen);
+        const place = slidePlace(from, to, u, drop, risen, 0, carry);
         const [hx, hz] = halvesOf(to);
         for (let i = 0; i < columns.length + movers.length; i++) {
           const box =
@@ -958,7 +1097,7 @@ const slideRise = (sliding, columns, movers) => {
             box[3] - place.y > TOUCH &&
             box[2] < place.y + heightOf(to)
           ) {
-            found(box[3] - place.y, risen ? slideBump(u) : 0);
+            found(box[3] - place.y, risen ? slideBump(slideTime(u)) : 0);
           }
         }
       }
@@ -1000,6 +1139,10 @@ const slideRise = (sliding, columns, movers) => {
 //          With `together` (a move made by taps called back, its pieces
 //          returning to its own square), every arc lasts PIECE_TRANSITION,
 //          however far it goes, so that all land as one sound.
+//          An arc, slide or drop whose piece had a `velocity` (its drawn
+//          placement's, from a motion this one takes over from) goes on
+//          at that speed at first (`carry`, carryAt), where that takes it
+//          no higher; else only across, or not at all.
 //   slide — a piece of the stack in hand (`lifted`, layout.pieceTransforms)
 //          that stays in hand and moves on to the next square: slideAt's,
 //          straight, over PIECE_TRANSITION. If that shape would pass through
@@ -1143,6 +1286,24 @@ export function motionsFor(
     }
   });
 
+  // A piece in flight or in hand as this motion takes over goes on at the
+  // speed it had (its placement's `velocity`, in squares a second), turning
+  // onto its new way (carryAt)
+  if (!oldMotion) {
+    list.forEach((motion) => {
+      const v = motion.from.velocity;
+      if (
+        v &&
+        (motion.kind === "arc" ||
+          motion.kind === "slide" ||
+          motion.kind === "drop") &&
+        Math.hypot(...v) > 1e-6
+      ) {
+        motion.carry = v.map((c) => c * motion.duration);
+      }
+    });
+  }
+
   // What stays where it is, as columns of boxes by place
   const moving = new Set(list.map(({ id }) => id));
   const places = new Map();
@@ -1187,7 +1348,23 @@ export function motionsFor(
   // The stack in hand, moving on as one: as high as it must rise to pass
   // over what it crosses, still or moving, if its own shape would pass
   // through any of it
-  const rise = slideRise(sliding, stillBoxes, movers);
+  let rise = slideRise(sliding, stillBoxes, movers);
+  // Carried on as it was going, only if that takes it no higher, as it
+  // must not take it through anything
+  if (sliding.some((motion) => motion.carry)) {
+    const carried = sliding.map((motion) => motion.carry);
+    sliding.forEach((motion) => delete motion.carry);
+    const plain = slideRise(sliding, stillBoxes, movers);
+    if (rise > plain + 1e-9) {
+      rise = plain;
+    } else {
+      sliding.forEach((motion, i) => {
+        if (carried[i]) {
+          motion.carry = carried[i];
+        }
+      });
+    }
+  }
   sliding.forEach((motion) => {
     if (rise > 0) {
       motion.h = rise;
@@ -1251,7 +1428,24 @@ export function motionsFor(
         box,
         end: touches(box, from) || touches(box, to),
       }));
-      need = Math.max(need, clearance(motion, columns, movers));
+      // Carried on as it was going only where that needs it no higher (its
+      // floor aside): first as it was going, then only across, else not
+      let cleared = clearance(motion, columns, movers);
+      if (motion.carry) {
+        const plain = Math.max(floor, clearance(motion, columns, movers, null));
+        if (cleared > plain + 1e-9) {
+          const across = [motion.carry[0], 0, motion.carry[2]];
+          const flat = clearance(motion, columns, movers, across);
+          if (flat > plain + 1e-9) {
+            delete motion.carry;
+            cleared = plain;
+          } else {
+            motion.carry = across;
+            cleared = flat;
+          }
+        }
+      }
+      need = Math.max(need, cleared);
       // Its top under the ceiling all the way; but one that starts or lands
       // too close under the ceiling to rise its floor, or above it, has left
       // the key lamp's shadow camera at that end already: the ceiling does
@@ -1260,8 +1454,8 @@ export function motionsFor(
       if (Math.max(from.y, end) + tall + floor < ceiling) {
         for (let k = 1; k * ARC_STEP < motion.duration; k++) {
           const u = (k * ARC_STEP) / motion.duration;
-          const line = from.y + (end - from.y) * arcUp(u);
-          most = Math.min(most, (ceiling - tall - line) / arcBump(arcUp(u)));
+          const line = arcPlace(from, target, 0, u, motion.carry).y;
+          most = Math.min(most, (ceiling - tall - line) / arcProfile(u)[2]);
         }
       }
     });
