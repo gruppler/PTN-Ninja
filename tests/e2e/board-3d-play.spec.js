@@ -15,6 +15,7 @@ const {
   find,
   showing,
   holdWhen,
+  shadeFrames,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -3257,6 +3258,158 @@ test("a piece landing on another darkens it as near as it is", async ({
   expect(contactOf({ shot })).toEqual({ id: lower, upper: id, opacity: 1 });
   expect(shot.shades.find((s) => s.id === id)).toBe(undefined);
 });
+
+// shadeFrames on the app's scene: `steps` of store actions ([when, act],
+// `act` the code to run), with SELECTED_LIFT as `SL` in `when`
+const playFrames = (page, id, steps, SL, others = []) =>
+  shadeFrames(
+    page,
+    id,
+    steps.map(([when, act]) => [
+      when.replace(/\bSL\b/g, String(SL)),
+      `return window.app.$store.dispatch(${act})`,
+    ]),
+    { scene: APP_SCENE, others }
+  );
+// How near its shade says each frame's piece is to resting: its contact
+// shade's opacity on the board, or the stack contact's it makes
+const nearOf = ({ shade, contact }) => shade + contact;
+// The frames in a row, each with the piece drawn over the place `q`, at
+// which its shade changes by more than it does from one frame to the next
+// on its own way there: by more than its height changes, over
+// SELECTED_LIFT (as it is 1 − its height over what it rests on, over
+// SELECTED_LIFT), give or take 1e-6
+const jumpsOver = (frames, q, SL) =>
+  frames.slice(1).flatMap((b, i) => {
+    const a = frames[i];
+    const over = (p) => Math.abs(p.x - q.x) < 0.5 && Math.abs(p.z - q.z) < 0.5;
+    const change = Math.abs(nearOf(b) - nearOf(a));
+    return over(a.p) &&
+      over(b.p) &&
+      change > Math.abs(b.p.y - a.p.y) / SL + 1e-6
+      ? [
+          `frame ${i + 1}: ${nearOf(a).toFixed(3)} at y ${a.p.y.toFixed(
+            3
+          )} to ${nearOf(b).toFixed(3)} at y ${b.p.y.toFixed(3)}`,
+        ]
+      : [];
+  });
+// The place of the square `coord` as drawn
+const squareOf = (page, coord) =>
+  page.evaluate(
+    (coord) =>
+      window.__vm.BoardScene.scene
+        .snapshot()
+        .squares.find((s) => s.coord === coord),
+    coord
+  );
+
+// A piece taken over on its way, called back or chosen or let go again,
+// goes on shaded as near as it is to where it rested: from one frame to the
+// next its shade changes no more than its height does over SELECTED_LIFT,
+// as on its own way, across the take-over too; and is graded on the way
+// after it, not dropped. Each motion is taken over once its piece is over
+// the place it is near (`place`, or the piece's own resting place).
+for (const [name, ptn, pieceOf, place, steps] of [
+  [
+    "an arc called back just before it lands",
+    PILE_BOTTOM,
+    "reserve",
+    "a3",
+    [
+      ["true", `"game/INSERT_PLY", "a3"`],
+      [
+        `${over("q")} && p.y < SL / 3`,
+        `"game/PREV", { half: false, times: 1 }`,
+      ],
+    ],
+  ],
+  [
+    "a piece chosen, let go mid-way up",
+    PILE_BOTTOM,
+    "c1",
+    null,
+    [
+      ["true", `"game/SELECT_SQUARE", { square: "c1" }`],
+      ["p.y > SL / 2", `"game/CANCEL_MOVE"`],
+    ],
+  ],
+  [
+    "a piece let go, chosen again mid-way down, and let go again mid-way up",
+    PILE_BOTTOM,
+    "c1",
+    null,
+    [
+      ["true", `"game/SELECT_SQUARE", { square: "c1" }`],
+      ["p.y >= SL - 1e-9", `"game/CANCEL_MOVE"`],
+      ["p.y < SL / 2", `"game/SELECT_SQUARE", { square: "c1" }`],
+      ["p.y > SL * 0.75", `"game/CANCEL_MOVE"`],
+    ],
+  ],
+  [
+    "a reserve wall let go mid-way through standing up",
+    PILE_BOTTOM,
+    "reserve",
+    null,
+    [
+      ["true", `"game/SELECT_PIECE", { type: "flat" }`],
+      ["p.y >= SL - 1e-9", `"game/SELECT_PIECE", { type: "flat", alt: true }`],
+      ["p.stand > 0.5", `"game/SELECT_PIECE", { type: "cap" }`],
+    ],
+  ],
+  [
+    "a piece set down from the hand, called back just before it lands",
+    '[Size "5"]\n\n1. a1 e5 2. b1 d5 3. b1< c5',
+    "a1",
+    "b1",
+    [
+      ["true", `"game/SELECT_SQUARE", { square: "a1" }`],
+      ["p.y >= SL - 1e-9", `"game/SELECT_SQUARE", { square: "b1" }`],
+      [`${over("q")} && p.y < SL / 3`, `"game/CANCEL_MOVE"`],
+    ],
+  ],
+]) {
+  test(`a piece taken over in flight is shaded as near as it is: ${name}`, async ({
+    page,
+  }) => {
+    // (each frame drawn and looked at in turn)
+    test.setTimeout(480000);
+    await loadPTN(page, ptn);
+    await enter3D(page);
+    const id = await page.evaluate((pieceOf) => {
+      const { pieces } = window.app.$store.state.game.board;
+      if (pieceOf === "reserve") {
+        return Object.values(pieces)
+          .filter((p) => !p.square && p.color === 1 && p.type === "flat")
+          .sort((a, b) => a.index - b.index)[0].id;
+      }
+      // (the lowest on the square)
+      return Object.values(pieces)
+        .filter((p) => p.square === pieceOf)
+        .sort((a, b) => a.z - b.z)[0].id;
+    }, pieceOf);
+    const { SELECTED_LIFT } = await page.evaluate(
+      async () => (await window.app.$scene3d()).dimensions
+    );
+    const rest = await restOf(page, id);
+    const q = place ? await squareOf(page, place) : rest;
+    const { frames, done } = await playFrames(
+      page,
+      id,
+      steps.map(([when, act]) => [
+        when.replace(/\bq\./g, `(${JSON.stringify(q)}).`),
+        act,
+      ]),
+      SELECTED_LIFT
+    );
+    expect(done, "every step taken").toBe(steps.length);
+    // Shaded where it is taken over, and on the frames after
+    expect(jumpsOver(frames, q, SELECTED_LIFT)).toEqual([]);
+    // Back at rest, wholly shaded
+    const last = frames[frames.length - 1];
+    expect(nearOf(last)).toBe(1);
+  });
+}
 
 // A piece lifted, or chosen from the reserve, has no contact shade; put
 // back, its shade grows as it comes down, whole once it lies where it rests,

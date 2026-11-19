@@ -495,7 +495,79 @@ const holdWhen = (page, id, when, slow = [], scene = "window.__scene.scene") =>
     [id, when, slow, scene]
   );
 
+// Plays `steps` on the scene (`scene`, an expression; buildScene's unless
+// given) frame by frame, on a clock the test moves on: performance.now is
+// held, and moved on `step` seconds before each frame, which is then drawn
+// at once. `steps` is a list of [when, act]: at the first frame at which the
+// piece `id`, as drawn, passes `when` (an expression of `p`, the piece, and
+// `shot`, the scene's snapshot), `act` (code run in the page, which may give
+// a promise) is run, and the frames go on with the next; after the last,
+// until nothing moves. Resolves to { frames, done }: each frame's `p`, the
+// piece as drawn; `shade`, its contact shade's opacity on the board (0 for
+// none); `contact`, the opacity of the stack contact it makes on a piece
+// under it (0 for none); `contacts`, the snapshot's stackContacts; and
+// `others`, the pieces of the ids `others` as drawn, by id; with `done`, how
+// many steps were acted on.
+const shadeFrames = (
+  page,
+  id,
+  steps,
+  { scene = "window.__scene.scene", step = 0.01, most = 3000, others = [] } = {}
+) =>
+  page.evaluate(
+    async ([id, steps, sceneOf, step, most, others]) => {
+      const scene = new Function(`return ${sceneOf}`)();
+      const tests = steps.map(([when, act]) => [
+        new Function("p", "shot", `return Boolean(${when})`),
+        new Function(act),
+      ]);
+      const now = performance.now.bind(performance);
+      let t = now();
+      performance.now = () => t;
+      const frames = [];
+      let done = 0;
+      try {
+        for (let i = 0; i < most; i++) {
+          scene.drawNow();
+          const shot = scene.snapshot();
+          const p = shot.pieces.find((p) => p.id === id);
+          if (!p) {
+            throw new Error(`no piece ${id} drawn`);
+          }
+          const shade = shot.shades.find((s) => s.id === id);
+          const contact = shot.stackContacts.find((c) => c.upper === id);
+          frames.push({
+            p,
+            shade: shade ? shade.opacity : 0,
+            contact: contact ? contact.opacity : 0,
+            contacts: shot.stackContacts,
+            others: Object.fromEntries(
+              others.map((other) => [
+                other,
+                shot.pieces.find((p) => p.id === other),
+              ])
+            ),
+          });
+          if (done < tests.length && tests[done][0](p, shot)) {
+            await tests[done][1]();
+            done++;
+            // (what the app does with it, on its own clock)
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          } else if (done >= tests.length && !scene.stats().moving) {
+            break;
+          }
+          t += step * 1000;
+        }
+      } finally {
+        performance.now = now;
+      }
+      return { frames, done };
+    },
+    [id, steps, scene, step, most, others]
+  );
+
 module.exports = {
+  shadeFrames,
   holdWhen,
   rgbOf,
   toLinear,

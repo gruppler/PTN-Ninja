@@ -22,6 +22,7 @@ const {
   sceneAtRest,
   topView,
   holdWhen,
+  shadeFrames,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -9551,4 +9552,165 @@ test.describe("the last move's outline", () => {
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     await expectOutlined(page, ["e1 z0"]);
   });
+});
+
+// A hand sent on soon after its last tap may set off late, going on a while
+// with the motion it had (scene-motion.spec.js): the piece it sets down
+// next is shaded as near as it is to where it rests all the way, by the
+// place it was going to (lifted over c1) and then by where it lands (on
+// d1's stack): from one frame to the next, over either, its shade changes
+// no more than its height does over SELECTED_LIFT
+test("a piece setting off late is shaded as near as it is all the way", async ({
+  page,
+}) => {
+  test.setTimeout(480000);
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  expect(await buildScene(page)).toBe(true);
+  // The first of the grid's hands, stacks and taps whose next piece sets
+  // off late, and the pieces before, at and after the first tap
+  const plan = await page.evaluate(async () => {
+    const { motion, dimensions } = await window.app.$scene3d();
+    const FT = dimensions.FLAT_THICKNESS;
+    const LIFT = dimensions.SELECTED_LIFT;
+    const piece = (id, square, i, lifted = false) => ({
+      id,
+      color: 1,
+      kind: "flat",
+      square,
+      x: square.charCodeAt(0) - 97 - 2.5,
+      y: i * FT + (lifted ? LIFT : 0),
+      z: 2.5 - (Number(square.slice(1)) - 1),
+      yaw: 0,
+      ...(lifted ? { lifted: true } : {}),
+    });
+    const stackOn = (square, n) =>
+      [...Array(n).keys()].map((i) => piece(`${square}s${i}`, square, i));
+    const runs = (from, to, options) =>
+      new Map(
+        motion.motionsFor(from, to, { animate: true, ...options }).map((m) => [
+          m.id,
+          {
+            delay: 0,
+            ...m,
+            from: from.find((p) => p.id === m.id),
+            to: to.find((p) => p.id === m.id),
+          },
+        ])
+      );
+    for (const k of [3, 4])
+      for (const b of [6, 12])
+        for (const c of [6, 12])
+          for (const tau of [0.02, 0.04, 0.06]) {
+            const stand = [...stackOn("c1", b), ...stackOn("d1", c)];
+            const hand = [...Array(k).keys()].map((i) =>
+              piece(`h${i}`, "b1", i, true)
+            );
+            const over = hand.map((p, i) =>
+              i ? piece(p.id, "c1", b + i, true) : piece(p.id, "c1", b)
+            );
+            const on = over.map((p, i) =>
+              i === 0
+                ? p
+                : i === 1
+                ? piece(p.id, "d1", c)
+                : piece(p.id, "d1", c + i - 1, true)
+            );
+            const first = runs([...stand, ...hand], [...stand, ...over]);
+            const keep = new Map();
+            const shown = over.map((p) => {
+              const m = first.get(p.id);
+              const q = motion.placementAt(m, tau);
+              if (p.id === "h0") {
+                keep.set(p.id, { ...m, elapsed: tau });
+                return q;
+              }
+              const r = motion.placementAt(m, tau - 1e-3);
+              return {
+                ...q,
+                velocity: [
+                  (q.x - r.x) / 1e-3,
+                  (q.y - r.y) / 1e-3,
+                  (q.z - r.z) / 1e-3,
+                ],
+                prior: { ...m, elapsed: tau },
+              };
+            });
+            const next = runs([...stand, ...shown], [...stand, ...on], {
+              keep,
+            });
+            const h1 = next.get("h1");
+            if (h1 && h1.prior && h1.delay > 0) {
+              return {
+                label: `${k} in hand, c1 ${b}, d1 ${c}, ${tau} s`,
+                tau,
+                lists: [
+                  [...stand, ...hand],
+                  [...stand, ...over],
+                  [...stand, ...on],
+                ],
+                c1: { x: over[1].x, z: over[1].z },
+                d1: { x: on[1].x, z: on[1].z },
+                lands: on[1].y,
+              };
+            }
+          }
+    return null;
+  });
+  expect(plan, "a hand that sets off late").not.toBe(null);
+  test
+    .info()
+    .annotations.push({ type: "late departure", description: plan.label });
+  await page.evaluate((lists) => {
+    window.__late = lists;
+    const { scene } = window.__scene;
+    scene.setPieces(lists[0], window.app.$store.state.game.config.pieceCounts);
+  }, plan.lists);
+  const { SELECTED_LIFT } = await page.evaluate(
+    async () => (await window.app.$scene3d()).dimensions
+  );
+  const set = (i) =>
+    `window.__lateAt = performance.now(); window.__scene.scene.setPieces(window.__late[${i}], window.app.$store.state.game.config.pieceCounts, { animate: true })`;
+  const { frames, done } = await shadeFrames(
+    page,
+    "h1",
+    [
+      ["true", set(1)],
+      [
+        `performance.now() - window.__lateAt >= ${plan.tau * 1000 - 1e-3}`,
+        set(2),
+      ],
+    ],
+    { step: 0.005 }
+  );
+  await dropScene(page);
+  expect(done).toBe(2);
+  const near = ({ shade, contact }) => shade + contact;
+  const jumps = (q) =>
+    frames.slice(1).flatMap((b, i) => {
+      const a = frames[i];
+      const over = (p) =>
+        Math.abs(p.x - q.x) < 0.5 && Math.abs(p.z - q.z) < 0.5;
+      const change = Math.abs(near(b) - near(a));
+      return over(a.p) &&
+        over(b.p) &&
+        change > Math.abs(b.p.y - a.p.y) / SELECTED_LIFT + 1e-6
+        ? [
+            `frame ${i + 1}: ${near(a).toFixed(3)} at y ${a.p.y.toFixed(
+              3
+            )} to ${near(b).toFixed(3)} at y ${b.p.y.toFixed(3)}`,
+          ]
+        : [];
+    });
+  expect(jumps(plan.c1), "over c1").toEqual([]);
+  expect(jumps(plan.d1), "over d1").toEqual([]);
+  // Shaded as it comes down onto d1's stack, and whole there
+  const last = frames[frames.length - 1];
+  expect(last.p.y).toBeCloseTo(plan.lands, 9);
+  expect(near(last)).toBe(1);
+  expect(
+    frames.some(
+      ({ p, contact }) => contact > 0 && contact < 1 && p.y > plan.lands
+    )
+  ).toBe(true);
 });

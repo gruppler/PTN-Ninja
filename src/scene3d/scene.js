@@ -162,6 +162,9 @@ const KINDS = ["flat", "wall", "cap"];
 const FADED = "faded";
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
+// How many of the places a piece rested last, or was going to, its motion
+// keeps, through motions taken over one after another (scene.js restsLeft)
+const RESTS_KEPT = 3;
 // Half the width of a piece's footprint, about as wide whatever its yaw or
 // stance
 const halfWidth = ({ kind, scale = 1 }) =>
@@ -1391,8 +1394,15 @@ export function createScene(
   // Whether `a` and `b` (placements) are in the same place
   const samePlace = (a, b) =>
     Math.abs(a.x - b.x) < 1e-3 && Math.abs(a.z - b.z) < 1e-3;
+  // Whether `rest` (a placement) lies at `end`'s place with its top at
+  // `floor`
+  const restsUnder = (rest, end, floor) =>
+    samePlace(rest, end) &&
+    Math.abs(rest.y + (rest.scale || 1) * PIECE_HEIGHT[rest.kind] - floor) <
+      STACK_TOLERANCE;
   // The pieces under way (motions'), each drawn over where it will rest or
-  // where it rested (its `to` or its `from`, where that is not in the air):
+  // where it rested or would have come to rest (its `to`, or one of its
+  // `rests`, restsLeft's, where that is not in the air):
   // shaded as near as it is to resting there, by its height over what it
   // rests on there: whole on it, fading to none SELECTED_LIFT above it,
   // where a chosen piece is lifted to. So a piece landing, coming down in
@@ -1413,13 +1423,20 @@ export function createScene(
       if (!motion || !underWay.has(id) || motion.tuck || faded[i]) {
         continue;
       }
-      const toward = nearTo(piece, motion.to);
-      const away = nearTo(piece, motion.from);
-      if (toward <= 0 && away <= 0) {
+      let near = nearTo(piece, motion.to);
+      let end = motion.to;
+      const rests = motion.rests;
+      for (let k = 0; k < rests.length; k++) {
+        const away = nearTo(piece, rests[k]);
+        if (away > near) {
+          near = away;
+          end = rests[k];
+        }
+      }
+      if (near <= 0) {
         continue;
       }
-      const end = toward >= away ? motion.to : motion.from;
-      const near = Math.min(Math.max(toward, away), 1);
+      near = Math.min(near, 1);
       const floor = floorOf(end);
       nearness.set(id, near);
       floors.set(id, floor);
@@ -1435,17 +1452,21 @@ export function createScene(
           continue;
         }
         const own = motions.get(lower.id);
-        const rest =
-          lower === placed[j] || !own
-            ? placed[j]
-            : end === motion.to
-            ? own.to
-            : own.from;
-        const height = (rest.scale || 1) * PIECE_HEIGHT[rest.kind];
         const top = lower.y + PIECE_HEIGHT[lower.kind] * (lower.scale || 1);
+        let under = false;
+        if (lower === placed[j] || !own || end === motion.to) {
+          under = restsUnder(
+            lower === placed[j] || !own ? placed[j] : own.to,
+            end,
+            floor
+          );
+        } else {
+          for (let k = 0; k < own.rests.length && !under; k++) {
+            under = restsUnder(own.rests[k], end, floor);
+          }
+        }
         if (
-          samePlace(rest, end) &&
-          Math.abs(rest.y + height - floor) < STACK_TOLERANCE &&
+          under &&
           overlaps(piece, lower) &&
           top <= piece.y + STACK_TOLERANCE
         ) {
@@ -1694,6 +1715,34 @@ export function createScene(
     const b = placementAt(motion, elapsed);
     return [(b.x - a.x) / step, (b.y - a.y) / step, (b.z - a.z) / step];
   };
+  // The places a piece setting off from `from` (where it is drawn) rested
+  // last, or would have come to rest: `from` itself, if it was not under way
+  // (`old`, the motion it had, if any); else, newest first, where that
+  // motion was taking it, if it had set off, and where it had rested before
+  // that one (its `rests`). Never where a motion has it drawn on its way,
+  // which is no floor. At most RESTS_KEPT, each once.
+  const restsLeft = (old, from, now) => {
+    if (!old) {
+      return from ? [from] : [];
+    }
+    const earlier = old.rests || [];
+    const setOff = now - old.start > (old.delay || 0) || Boolean(old.prior);
+    const rests = [];
+    (setOff ? [old.to, ...earlier] : earlier).forEach((rest) => {
+      if (
+        rest &&
+        rests.length < RESTS_KEPT &&
+        !rests.some(
+          (kept) =>
+            samePlace(kept, rest) &&
+            Math.abs(floorOf(kept) - floorOf(rest)) < 1e-6
+        )
+      ) {
+        rests.push(rest);
+      }
+    });
+    return rests;
+  };
   // Starts the motions that take each piece from where it is drawn
   // (`before`, by id) to where it is placed now. A piece whose place has not
   // changed since it was last placed (`was`, by id) goes on with the motion
@@ -1740,10 +1789,12 @@ export function createScene(
     const landings = [];
     fresh.forEach((motion) => {
       const to = placed.find((piece) => piece.id === motion.id);
+      const from = before.get(motion.id);
       motions.set(motion.id, {
         ...motion,
-        from: before.get(motion.id),
+        from,
         to,
+        rests: restsLeft(running.get(motion.id), from, now),
         start: now,
       });
       if ((motion.kind === "arc" || motion.kind === "drop") && to.square) {
