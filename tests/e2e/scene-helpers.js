@@ -105,7 +105,6 @@ async function resetView3D(page) {
       "board3DRotation",
       "board3DTurntable",
       "boardTransform",
-      "orthographic",
       "perspective",
       "animateBoard",
       "board3DBuried",

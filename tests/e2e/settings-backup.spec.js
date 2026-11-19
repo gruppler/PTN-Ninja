@@ -214,6 +214,36 @@ test.describe("settings backup", () => {
     await target.context.close();
   });
 
+  // A backup made while Orthographic was a switch of its own: on, it's a
+  // perspective of 0; off, the file's perspective stands
+  test("an older backup's Orthographic restores as perspective 0", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL,
+      { perspective: 3 }
+    );
+    for (const [orthographic, perspective] of [
+      [true, 0],
+      [false, 7],
+    ]) {
+      await importFile(page, {
+        format: "ptn-ninja-settings",
+        version: 1,
+        settings: { "ui:orthographic": orthographic, "ui:perspective": 7 },
+      });
+      expect(await ui(page, "perspective"), String(orthographic)).toBe(
+        perspective
+      );
+      expect(await ui(page, "orthographic")).toBeUndefined();
+      expect(
+        await page.evaluate(() => localStorage.getItem("orthographic"))
+      ).toBeNull();
+    }
+    await context.close();
+  });
+
   test("a file that isn't settings changes nothing", async ({
     browser,
   }, testInfo) => {

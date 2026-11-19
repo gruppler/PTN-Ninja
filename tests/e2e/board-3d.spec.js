@@ -3899,7 +3899,7 @@ test.describe("with WebGL", () => {
         for (const mode of ["tilt", "turntable"]) {
           await setUI(page, "board3DRotation", mode);
           for (const orthographic of [false, true]) {
-            await setUI(page, "orthographic", orthographic);
+            await setUI(page, "perspective", orthographic ? 0 : 5);
             const label = `${width}x${height} ${mode} ${
               orthographic ? "orthographic" : "perspective"
             }`;
@@ -3937,7 +3937,7 @@ test.describe("with WebGL", () => {
     } finally {
       await page.setViewportSize({ width: 1280, height: 720 });
       await setUI(page, "verticalLayout", true);
-      await setUI(page, "orthographic", false);
+      await setUI(page, "perspective", 5);
       await setUI(page, "board3DRotation", "tilt");
       await view("turntable", false);
       await view("tilt", false);
@@ -4788,7 +4788,7 @@ test.describe("with WebGL", () => {
     // board toggles and the add-game button; at this tilt it reaches over the
     // top of c6's stack
     await loadPTN(page, TALL);
-    await setUI(page, "orthographic", true);
+    await setUI(page, "perspective", 0);
     await page.evaluate(() => {
       window.__dismiss = window.app.$q.notify({
         message:
@@ -4857,7 +4857,7 @@ test.describe("with WebGL", () => {
         window.__dismiss();
         window.__vm.Board.boardRotation = [0, 0.65];
       });
-      await setUI(page, "orthographic", false);
+      await setUI(page, "perspective", 5);
     }
   });
 

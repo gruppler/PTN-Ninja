@@ -212,8 +212,8 @@ In both modes:
 
 - The lowest view is 75° from straight above, and a drag past it may reach
   80° before it springs back _(Craig asked for a lower angle)_.
-- `orthographic` uses an orthographic camera with the same view, and
-  `perspective` sets the strength of the perspective.
+- `perspective` sets the strength of the perspective, and at 0 (no
+  Orthographic switch of its own) an orthographic camera gives the same view.
 - The camera moves and the board doesn't, so **lights and shadows are fixed
   to the board**. Turning the view never changes a shadow.
 - The view turns about the centre of the whole board container. One place in

@@ -797,7 +797,6 @@ export default {
     lockedByDisableNavigation: "Locked by Disable Navigation",
     lockedByDisableNotes: "Locked by Disable Notes",
     lockedByDisablePTN: "Locked by Disable PTN",
-    lockedByOrthographic: "Locked by Orthographic",
     lockedBySmallAxisLabels: "Locked by Small Axis Labels",
     noResults: 'No settings match "{query}"',
     notSignedIn: "Not signed in",

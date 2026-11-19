@@ -80,7 +80,7 @@ test.describe("board view", () => {
     await setUI(page, "board3D", true);
     await setUI(page, "board25D", false);
     expect(await view(page)).toBe("3d");
-    expect((await row(page, "ui:orthographic")).disabled).toBe(false);
+    expect((await row(page, "ui:perspective")).disabled).toBe(false);
     await expect(page.locator(".board-space.board-3D")).toHaveCount(1, {
       timeout: 30000,
     });
@@ -136,10 +136,9 @@ test.describe("board view", () => {
 
   test("tilt settings are disabled in 2D", async ({ page }) => {
     await choose(page, "2d");
-    expect((await row(page, "ui:orthographic")).disabled).toBe(true);
     expect((await row(page, "ui:perspective")).disabled).toBe(true);
     await choose(page, "2.5d");
-    expect((await row(page, "ui:orthographic")).disabled).toBe(false);
+    expect((await row(page, "ui:perspective")).disabled).toBe(false);
     await expect(page.locator(".board-space.board-3D")).toHaveCount(1, {
       timeout: 30000,
     });

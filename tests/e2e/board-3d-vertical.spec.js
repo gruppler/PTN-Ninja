@@ -48,7 +48,7 @@ test.afterEach(async ({ page }) => {
   await setUI(page, "verticalLayout", true);
   await setUI(page, "verticalLayoutAuto", true);
   await setUI(page, "unplayedPieces", true);
-  await setUI(page, "orthographic", false);
+  await setUI(page, "perspective", 5);
   await setUI(page, "themeID", "classic");
   await page.setViewportSize({ width: 1280, height: 720 });
 });
@@ -416,7 +416,7 @@ test("at the defaults, Turntable draws Tilt's picture, in either layout", async 
         } ${orthographic ? "orthographic" : "perspective"}`;
         await page.setViewportSize({ width, height });
         await setUI(page, "verticalLayout", vertical);
-        await setUI(page, "orthographic", orthographic);
+        await setUI(page, "perspective", orthographic ? 0 : 5);
         await enter3D(page);
         if (!checked) {
           await expectFullQuality(page);

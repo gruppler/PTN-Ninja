@@ -871,7 +871,7 @@ test.describe("mini buried pieces", () => {
     const flat = last;
     // In 3D, straight above, orthographic, so that nothing leans: the dark
     // run across the square's right half through the pile's middle
-    await setUI(page, "orthographic", true);
+    await setUI(page, "perspective", 0);
     try {
       await enter3D(page, [0, 0]);
       const shown = await page.evaluate(async () => {
@@ -912,7 +912,7 @@ test.describe("mini buried pieces", () => {
         JSON.stringify({ flat, shown })
       ).toBeLessThan(slack);
     } finally {
-      await setUI(page, "orthographic", false);
+      await setUI(page, "perspective", 5);
     }
   });
 
