@@ -255,8 +255,9 @@ export function createOutlines(scene, { flat, cap }) {
       color.set(String(hex).slice(0, 7));
     },
     // Outlines `pieces` (placements, as drawn), each drawn with
-    // `matrixOf(piece)`, its hull below `baseOf(piece)`, a height or null,
-    // brought up to it
+    // `matrixOf(piece)`, its hull below the base `baseOf(piece)` gives
+    // brought up to it: { y, onPiece }, its height and whether it is a
+    // piece's top (or else the board's surface), or null for none
     write(pieces, matrixOf, baseOf = () => null) {
       shown = 0;
       Object.keys(geometries).forEach((shape) => {
@@ -270,11 +271,10 @@ export function createOutlines(scene, { flat, cap }) {
         list.forEach((piece, i) => {
           mesh.setMatrixAt(i, matrixOf(piece));
           const base = baseOf(piece);
-          // (a base over the board's is a piece's top)
           mesh.instanceColor.setXYZ(
             i,
-            base === null ? NO_BASE : base,
-            base > INSET_LIFT ? PIECE_LIFT : BASE_LIFT,
+            base ? base.y : NO_BASE,
+            base && base.onPiece ? PIECE_LIFT : BASE_LIFT,
             0
           );
         });

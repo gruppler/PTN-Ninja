@@ -1149,7 +1149,9 @@ export function createScene(
   // brought up to what it rests on (outline.js): its own base at rest, or
   // on another piece in hand; the top of what is left under it as the
   // lowest in hand rises; where it will rest as it comes down to it in the
-  // air.
+  // air. Whether that is a piece's top or the board's surface is told from
+  // the stack, not from its height: while the board turns, it and the
+  // pieces on it are lifted together.
   const writeOutlines = (drawn, faded) => {
     const held = new Set();
     above.forEach((upper) => held.add(upper.id));
@@ -1165,6 +1167,8 @@ export function createScene(
         left.set(where(piece), Math.max(left.get(where(piece)) || 0, top));
       }
     });
+    // The board's surface, lifted with the pieces on it while it turns
+    const board = ride ? ride.lift : 0;
     outlines.write(
       drawn.filter((piece, i) => !faded[i] && outlinedIds.has(piece.id)),
       pieceMatrix,
@@ -1173,12 +1177,27 @@ export function createScene(
           // Where it will rest, so that its bottom line is there as it
           // lands; no higher than it is, on its way up from lower down
           const motion = motions.get(piece.id);
-          return motion && motion.to ? Math.min(motion.to.y, piece.y) : null;
+          if (!motion || !motion.to) {
+            return null;
+          }
+          const to = motion.to;
+          return {
+            y: Math.min(to.y, piece.y),
+            onPiece: placed.some(
+              (other) =>
+                other.id !== piece.id &&
+                where(other) === where(to) &&
+                other.y < to.y - STACK_TOLERANCE
+            ),
+          };
         }
         if (lifted.has(piece.id) && !held.has(piece.id)) {
-          return left.has(where(piece)) ? left.get(where(piece)) : 0;
+          return left.has(where(piece))
+            ? { y: left.get(where(piece)), onPiece: true }
+            : { y: board, onPiece: false };
         }
-        return piece.y;
+        // On another piece (above's), or on the board
+        return { y: piece.y, onPiece: held.has(piece.id) };
       }
     );
   };

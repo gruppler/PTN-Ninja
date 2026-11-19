@@ -8150,7 +8150,8 @@ test.describe("the last move's outline", () => {
     );
   // Holds the scene's clock still at the first frame at which the piece
   // `id`, as drawn, passes `when` (an expression of `p`, the piece); true if
-  // it was caught, false if it came to rest first. `slow` is a list of
+  // it was caught and still passes as drawn where it is held, false if it
+  // ran past or came to rest first. `slow` is a list of
   // [expression, seconds]: from the first frame at which the piece passes
   // an expression, the last of them it passes, the clock is set so that each
   // frame moves it on by that many seconds of its motion, however long the
@@ -8164,7 +8165,7 @@ test.describe("the last move's outline", () => {
   const holdWhen = (page, id, when, slow = []) =>
     page.evaluate(
       ([id, when, slow]) =>
-        new Promise((resolve) => {
+        new Promise((resolve, reject) => {
           const { scene } = window.__scene;
           const passes = new Function("p", `return Boolean(${when})`);
           const stages = slow.map(([test, step]) => [
@@ -8172,11 +8173,28 @@ test.describe("the last move's outline", () => {
             step,
           ]);
           let last = null;
+          // (an expression that throws, or a piece not drawn, fails the
+          // test at once rather than leaving it to time out)
           const look = (now) => {
+            try {
+              watch(now);
+            } catch (error) {
+              reject(error);
+            }
+          };
+          const watch = (now) => {
             const p = scene.snapshot().pieces.find((p) => p.id === id);
+            if (!p) {
+              throw new Error(`no piece ${id} drawn`);
+            }
             if (passes(p)) {
+              // Held, and drawn where it is held: the clock ran on a little
+              // past the frame drawn last (by a step at most, if slowed), so
+              // it is looked at again there
               scene.setTimeScale(0);
-              resolve(true);
+              scene.drawNow();
+              const held = scene.snapshot().pieces.find((p) => p.id === id);
+              resolve(passes(held));
               return;
             }
             if (!scene.stats().moving) {
@@ -8511,12 +8529,16 @@ test.describe("the last move's outline", () => {
       expect(tinted).toEqual([]);
     });
 
-  // The hull of a flat's and a capstone's own geometry (outline.js hullOf):
-  // at each corner, every face it is on lies out by the width exactly, the
-  // same from each, however many triangles each face has there (a capstone's
-  // foot has two of its bottom's and three of its chamfer's); and the copies
-  // of a corner (along a capstone's seam, and where the shading differs) are
-  // pushed alike, so that the hull has no crack
+  // The hull of a flat's and a capstone's own geometry (outline.js hullOf),
+  // corner by corner, over every copy of the corner (along a capstone's
+  // seam, and where the shading differs), which are pushed alike so that the
+  // hull has no crack. Every face at a corner lies out by the width at
+  // least, and by no more than 1% over it. Where three faces or fewer meet,
+  // they lie out by the same, however many triangles each has there (a
+  // capstone's foot has two of its bottom's and three of its chamfer's):
+  // the shortest push meets them all. Where more meet (a flat's rounded
+  // corner has up to six), the shortest push can meet three and clear the
+  // rest by a little (the flat's furthest is 0.0023 of the width over).
   test("a hull lies out by the width from every face, and is closed", async ({
     page,
   }) => {
@@ -8556,7 +8578,8 @@ test.describe("the last move's outline", () => {
             seen.set(place, p);
           }
         }
-        // How far out each face lies at each of its corners, in widths
+        // How far out each face lies at each corner, in widths, over every
+        // copy of the corner, by the face's direction
         const out = new Map();
         for (let i = 0; i < count; i += 3) {
           const [a, b, c] = [at(i), at(i + 1), at(i + 2)].map((j) => [
@@ -8566,19 +8589,30 @@ test.describe("the last move's outline", () => {
           const face = cross(sub(c[1], b[1]), sub(a[1], b[1]));
           const length = Math.hypot(...face);
           if (length < 1e-7) continue;
-          [a, b, c].forEach(([j]) => {
-            const list = out.get(j) || [];
-            list.push(dot(vec(push, j), face) / length);
-            out.set(j, list);
+          const normal = face.map((x) => x / length);
+          [a, b, c].forEach(([j, place]) => {
+            const key = place.map((x) => Math.round(x * 1e6) || 0).join();
+            const faces = out.get(key) || [];
+            if (!faces.some(([n]) => dot(n, normal) > 1 - 1e-6)) {
+              faces.push([normal, dot(vec(push, j), normal)]);
+            }
+            out.set(key, faces);
           });
         }
         let least = Infinity;
         let most = 0;
+        // Where three faces or fewer meet: the most they differ by
         let spread = 0;
-        out.forEach((list) => {
-          least = Math.min(least, ...list);
-          most = Math.max(most, ...list);
-          spread = Math.max(spread, Math.max(...list) - Math.min(...list));
+        out.forEach((faces) => {
+          const offsets = faces.map(([, offset]) => offset);
+          least = Math.min(least, ...offsets);
+          most = Math.max(most, ...offsets);
+          if (faces.length <= 3) {
+            spread = Math.max(
+              spread,
+              Math.max(...offsets) - Math.min(...offsets)
+            );
+          }
         });
         return { apart, least, most, spread };
       };
@@ -8594,7 +8628,9 @@ test.describe("the last move's outline", () => {
           .toBeLessThan(1e-6);
         expect.soft(least, `${shape}: nearest face`).toBeGreaterThan(1 - 1e-4);
         expect.soft(most, `${shape}: furthest face`).toBeLessThan(1.01);
-        expect.soft(spread, `${shape}: faces at a corner`).toBeLessThan(1e-3);
+        expect
+          .soft(spread, `${shape}: three faces or fewer at a corner`)
+          .toBeLessThan(1e-3);
       }
     );
   });
@@ -8611,6 +8647,289 @@ test.describe("the last move's outline", () => {
   // another, where it lies over the piece under it ("seam"), the line between
   // them. Each is there at least 95% of the way (no dashes), and as wide as
   // the line round the column within a pixel.
+  // The line round the pieces `ids` (one column, any order) seen from each
+  // of `views` ({ where, view, above }, a view as cssMatrix takes it,
+  // centred on the column at scale 3), measured where each of those at
+  // `marked` (indices, bottom to top) shows: for each view, the line's width
+  // round the column (`line`, the middle of `outer`'s), and every 1.5 px
+  // along each marked piece's silhouette, the line's width there and
+  // whether its middle is there, round the column (`outer`) and over the
+  // piece under it (`seam`)
+  const measureOutlines = (page, views, perspective, ids, marked) =>
+    page.evaluate(
+      async ([views, perspective, ids, marked]) => {
+        const s = await window.app.$scene3d();
+        const { scene, camera } = window.__scene;
+        const isPrimary = ([r, g, b]) => r >= 250 && g <= 5 && b >= 250;
+        const column = scene
+          .snapshot()
+          .pieces.filter((p) => ids.includes(p.id))
+          .sort((a, b) => a.y - b.y);
+        // Points on a piece's surface, in the world: a flat or a wall is
+        // a box rounded by 0.05 (geometry.js flatGeometry), a capstone
+        // its lathe (capGeometry)
+        const surface = ({ kind, x, y, z, yaw = 0 }) => {
+          const local = [];
+          if (kind === "cap") {
+            const profile = [
+              [0.23, 0],
+              [0.25, 0.02],
+              ...[...Array(9).keys()].map((i) => {
+                const t = (i / 8) * (Math.PI / 2);
+                return [0.2 + Math.cos(t) * 0.05, 0.45 + Math.sin(t) * 0.05];
+              }),
+            ];
+            for (let i = 0; i < 96; i++) {
+              const a = (i / 96) * 2 * Math.PI;
+              profile.forEach(([r, h]) =>
+                local.push([r * Math.cos(a), h, r * Math.sin(a)])
+              );
+            }
+          } else {
+            const half = [0.2, 0.04375, 0.2];
+            for (const sx of [-1, 1])
+              for (const sy of [-1, 1])
+                for (const sz of [-1, 1])
+                  for (let i = 0; i <= 12; i++)
+                    for (let j = 0; j < 24; j++) {
+                      const u = (i / 12) * Math.PI;
+                      const v = (j / 24) * 2 * Math.PI;
+                      local.push([
+                        sx * half[0] + 0.05 * Math.sin(u) * Math.cos(v),
+                        sy * half[1] + 0.05 * Math.cos(u),
+                        sz * half[2] + 0.05 * Math.sin(u) * Math.sin(v),
+                      ]);
+                    }
+          }
+          return local.map(([lx, ly, lz]) => {
+            // A wall: a flat on its edge (turned about z), then turned by
+            // its yaw
+            if (kind === "wall") [lx, ly] = [-ly, lx];
+            const c = Math.cos(yaw);
+            const sn = Math.sin(yaw);
+            return [
+              x + lx * c + lz * sn,
+              y + ly + (kind === "flat" ? 0.09375 : kind === "wall" ? 0.25 : 0),
+              z - lx * sn + lz * c,
+            ];
+          });
+        };
+        // The convex hull of screen points, each turn to the left in
+        // these coordinates (so clockwise as seen, y being down): the
+        // left of each edge inside, its right (outwards) out
+        const hull = (points) => {
+          const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+          const cross = (o, a, b) =>
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+          const half = (list) => {
+            const out = [];
+            list.forEach((p) => {
+              while (
+                out.length >= 2 &&
+                cross(out[out.length - 2], out[out.length - 1], p) <= 0
+              )
+                out.pop();
+              out.push(p);
+            });
+            return out.slice(0, -1);
+          };
+          return half(sorted).concat(half([...sorted].reverse()));
+        };
+        // How far `p` is inside the convex polygon (negative outside)
+        const inside = (polygon, p) =>
+          Math.min(
+            ...polygon.map((a, i) => {
+              const b = polygon[(i + 1) % polygon.length];
+              const ex = b[0] - a[0];
+              const ey = b[1] - a[1];
+              const length = Math.hypot(ex, ey) || 1;
+              // To the edge's left
+              return ((p[0] - a[0]) * -ey + (p[1] - a[1]) * ex) / length;
+            })
+          );
+        const results = [];
+        for (const { where, view: turn, above: top } of views) {
+          const middle = [
+            column[0].x,
+            (column[column.length - 1].y + 0.3) / 2,
+            column[0].z,
+          ];
+          let view = { ...turn, scale: 3 };
+          const at = s.camera.project(camera(view, perspective), middle);
+          view = { ...view, x: 400 - at[0], y: 250 - at[1] };
+          const cam = camera(view, perspective);
+          scene.setCamera(cam);
+          const pixels = scene.readPixels(0, 0, 800, 500);
+          const primary = (x, y) => {
+            const i = Math.floor(y) * 800 + Math.floor(x);
+            return (
+              x >= 0 && y >= 0 && x < 800 && y < 500 && isPrimary(pixels[i])
+            );
+          };
+          const polygons = column.map((piece) =>
+            hull(surface(piece).map((p) => s.camera.project(cam, p)))
+          );
+          // A piece wholly behind those above it shows nothing
+          const hidden = polygons.map((polygon, j) =>
+            polygon.every((v) =>
+              polygons.some((q, i) => i > j && inside(q, v) > -2)
+            )
+          );
+          const samples = { outer: [], seam: [] };
+          column.forEach((piece, k) => {
+            if (!marked.includes(k) || hidden[k]) return;
+            const polygon = polygons[k];
+            const above = polygons.filter((_, j) => j > k);
+            const below = polygons.filter((_, j) => j < k && !hidden[j]);
+            // Its sharp corners (where a capstone's side meets its foot,
+            // seen low down), round which a stretch of the line is
+            // wider than the line
+            const sharp = polygon.filter((v, i) => {
+              const u = polygon[(i + polygon.length - 1) % polygon.length];
+              const w = polygon[(i + 1) % polygon.length];
+              const turn =
+                Math.atan2(w[1] - v[1], w[0] - v[0]) -
+                Math.atan2(v[1] - u[1], v[0] - u[0]);
+              return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) > 0.4;
+            });
+            polygon.forEach((a, i) => {
+              const b = polygon[(i + 1) % polygon.length];
+              const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+              // Along the edge, and outwards: its right
+              const e = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+              const n = [e[1], -e[0]];
+              for (let d = 0; d < length; d += 1.5) {
+                const p = [a[0] + e[0] * d, a[1] + e[1] * d];
+                if (sharp.some((v) => Math.hypot(v[0] - p[0], v[1] - p[1]) < 6))
+                  continue;
+                // The stretch measured, and round it: 3 px either way
+                // along the edge, from 1.5 px inside it to 10.5 px out
+                const probe = [];
+                for (const along of [-3, 0, 3])
+                  for (let t = -1.5; t <= 10.5; t += 0.5)
+                    probe.push([
+                      p[0] + e[0] * along + n[0] * t,
+                      p[1] + e[1] * along + n[1] * t,
+                      t,
+                    ]);
+                // Clear of the pieces above it and their line (which
+                // lies up to 7 px out), and of the place where its own
+                // meets the line of the one under it: round the column
+                // ("outer"), the piece under it and its line as far off;
+                // between ("seam"), over the piece under it the whole way
+                // across the line (to 9 px out)
+                if (above.some((q) => probe.some((r) => inside(q, r) > -7)))
+                  continue;
+                let kind = null;
+                if (probe.every((r) => below.every((q) => inside(q, r) < -7)))
+                  kind = "outer";
+                else if (
+                  probe.every(
+                    (r) =>
+                      r[2] < 0 ||
+                      r[2] > 9 ||
+                      below.some((q) => inside(q, r) > 1.5)
+                  )
+                )
+                  kind = "seam";
+                if (!kind) continue;
+                // The line's width there: how far across the edge it
+                // lies (from 1 px inside it to 9 px out), on each of six
+                // lines 1 px apart along a stretch of the edge 6 px long,
+                // sampled every quarter pixel, on average. Across an edge
+                // along the pixels' rows or columns that is the line's
+                // width in whole pixels; across a slanted one, the steps
+                // of its edges averaged out
+                let count = 0;
+                for (let along = -2.5; along <= 2.5; along += 1)
+                  for (let across = -1; across < 9; across += 0.25)
+                    count += primary(
+                      p[0] + e[0] * along + n[0] * (across + 0.125),
+                      p[1] + e[1] * along + n[1] * (across + 0.125)
+                    )
+                      ? 0.25
+                      : 0;
+                samples[kind].push({
+                  width: count / 6,
+                  p,
+                  n,
+                });
+              }
+            });
+          });
+          // The middle of the line round the column
+          const all = samples.outer
+            .map(({ width }) => width)
+            .sort((a, b) => a - b);
+          const line = all[all.length >> 1] || 0;
+          const report = (list) =>
+            list.map(({ width, p, n }) => ({
+              width: Math.round(width * 10) / 10,
+              there: primary(
+                p[0] + (n[0] * line) / 2,
+                p[1] + (n[1] * line) / 2
+              ),
+            }));
+          results.push({
+            where,
+            top,
+            line,
+            outer: report(samples.outer),
+            seam: report(samples.seam),
+          });
+        }
+        return results;
+      },
+      [views, perspective, ids, marked]
+    );
+  // That the line measureOutlines found is whole in each view: there round
+  // the column, between a piece and the one under it (`stacked`, or a
+  // `capstone` on a flat seen from straight above too), and as wide all the
+  // way
+  const expectWhole = (views, { stacked, capstone, perspective }) =>
+    views.forEach(({ where, top, line, outer, seam }) => {
+      const widths = (list) => list.map(({ width }) => width).join(" ");
+      expect(outer.length, where).toBeGreaterThan(30);
+      expect(line, `${where}: ${widths(outer)}`).toBeGreaterThan(2.5);
+      // Between a piece and the one under it, wherever that shows: from
+      // straight above, round a capstone (in perspective, whose top is
+      // nearer and so drawn wider than its foot, only by the flat's
+      // corners)
+      if (stacked && !top) {
+        expect(seam.length, `${where}, between`).toBeGreaterThan(10);
+      } else if (capstone) {
+        expect(seam.length, `${where}, between`).toBeGreaterThan(
+          perspective ? 3 : 10
+        );
+      }
+      // Round the column and between its pieces: there at least 95% of
+      // the way, and as wide all the way
+      [
+        ["round it", outer],
+        ["between", seam],
+      ].forEach(([part, list]) => {
+        if (!list.length) return;
+        const there = list.filter((sample) => sample.there).length;
+        expect(
+          there / list.length,
+          `${where}, ${part}: ${list.map((s) => (s.there ? 1 : 0)).join("")}`
+        ).toBeGreaterThanOrEqual(0.95);
+        // The bound is 1.5 px on the measured width. A line 4.5 px wide is
+        // 4 rows of pixels in one place and 5 in another, so across an
+        // edge along the pixels' rows or columns, where a sample and the
+        // middle are each whole pixels, a widening shows as much as a pixel
+        // less than it is: this catches one for certain only above about
+        // 2.5 px there. Across a slanted edge, where the six lines measured
+        // average the steps, it catches one from about 1.8 px.
+        const most = 1.5;
+        list.forEach(({ width }) =>
+          expect(
+            Math.abs(width - line),
+            `${where}, ${part} (${line} round it): ${widths(list)}`
+          ).toBeLessThanOrEqual(most)
+        );
+      });
+    });
   const OUTLINE_CASES = [
     ["a flat", "x2,2,x3", [0]],
     ["a flat on an unoutlined flat", "x2,12,x3", [1]],
@@ -8654,290 +8973,81 @@ test.describe("the last move's outline", () => {
           page,
           marked.map((i) => column[i].id)
         );
-        const views = await page.evaluate(
-          async ([views, perspective, marked]) => {
-            const s = await window.app.$scene3d();
-            const { scene, camera } = window.__scene;
-            const isPrimary = ([r, g, b]) => r >= 250 && g <= 5 && b >= 250;
-            const column = scene
-              .snapshot()
-              .pieces.filter((p) => p.square === "c3")
-              .sort((a, b) => a.y - b.y);
-            // Points on a piece's surface, in the world: a flat or a wall is
-            // a box rounded by 0.05 (geometry.js flatGeometry), a capstone
-            // its lathe (capGeometry)
-            const surface = ({ kind, x, y, z, yaw = 0 }) => {
-              const local = [];
-              if (kind === "cap") {
-                const profile = [
-                  [0.23, 0],
-                  [0.25, 0.02],
-                  ...[...Array(9).keys()].map((i) => {
-                    const t = (i / 8) * (Math.PI / 2);
-                    return [
-                      0.2 + Math.cos(t) * 0.05,
-                      0.45 + Math.sin(t) * 0.05,
-                    ];
-                  }),
-                ];
-                for (let i = 0; i < 96; i++) {
-                  const a = (i / 96) * 2 * Math.PI;
-                  profile.forEach(([r, h]) =>
-                    local.push([r * Math.cos(a), h, r * Math.sin(a)])
-                  );
-                }
-              } else {
-                const half = [0.2, 0.04375, 0.2];
-                for (const sx of [-1, 1])
-                  for (const sy of [-1, 1])
-                    for (const sz of [-1, 1])
-                      for (let i = 0; i <= 12; i++)
-                        for (let j = 0; j < 24; j++) {
-                          const u = (i / 12) * Math.PI;
-                          const v = (j / 24) * 2 * Math.PI;
-                          local.push([
-                            sx * half[0] + 0.05 * Math.sin(u) * Math.cos(v),
-                            sy * half[1] + 0.05 * Math.cos(u),
-                            sz * half[2] + 0.05 * Math.sin(u) * Math.sin(v),
-                          ]);
-                        }
-              }
-              return local.map(([lx, ly, lz]) => {
-                // A wall: a flat on its edge (turned about z), then turned by
-                // its yaw
-                if (kind === "wall") [lx, ly] = [-ly, lx];
-                const c = Math.cos(yaw);
-                const sn = Math.sin(yaw);
-                return [
-                  x + lx * c + lz * sn,
-                  y +
-                    ly +
-                    (kind === "flat" ? 0.09375 : kind === "wall" ? 0.25 : 0),
-                  z - lx * sn + lz * c,
-                ];
-              });
-            };
-            // The convex hull of screen points, each turn to the left in
-            // these coordinates (so clockwise as seen, y being down): the
-            // left of each edge inside, its right (outwards) out
-            const hull = (points) => {
-              const sorted = [...points].sort(
-                (a, b) => a[0] - b[0] || a[1] - b[1]
-              );
-              const cross = (o, a, b) =>
-                (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-              const half = (list) => {
-                const out = [];
-                list.forEach((p) => {
-                  while (
-                    out.length >= 2 &&
-                    cross(out[out.length - 2], out[out.length - 1], p) <= 0
-                  )
-                    out.pop();
-                  out.push(p);
-                });
-                return out.slice(0, -1);
-              };
-              return half(sorted).concat(half([...sorted].reverse()));
-            };
-            // How far `p` is inside the convex polygon (negative outside)
-            const inside = (polygon, p) =>
-              Math.min(
-                ...polygon.map((a, i) => {
-                  const b = polygon[(i + 1) % polygon.length];
-                  const ex = b[0] - a[0];
-                  const ey = b[1] - a[1];
-                  const length = Math.hypot(ex, ey) || 1;
-                  // To the edge's left
-                  return ((p[0] - a[0]) * -ey + (p[1] - a[1]) * ex) / length;
-                })
-              );
-            const results = [];
-            for (const { where, view: turn, above: top } of views) {
-              const middle = [
-                column[0].x,
-                (column[column.length - 1].y + 0.3) / 2,
-                column[0].z,
-              ];
-              let view = { ...turn, scale: 3 };
-              const at = s.camera.project(camera(view, perspective), middle);
-              view = { ...view, x: 400 - at[0], y: 250 - at[1] };
-              const cam = camera(view, perspective);
-              scene.setCamera(cam);
-              const pixels = scene.readPixels(0, 0, 800, 500);
-              const primary = (x, y) => {
-                const i = Math.floor(y) * 800 + Math.floor(x);
-                return (
-                  x >= 0 && y >= 0 && x < 800 && y < 500 && isPrimary(pixels[i])
-                );
-              };
-              const polygons = column.map((piece) =>
-                hull(surface(piece).map((p) => s.camera.project(cam, p)))
-              );
-              // A piece wholly behind those above it shows nothing
-              const hidden = polygons.map((polygon, j) =>
-                polygon.every((v) =>
-                  polygons.some((q, i) => i > j && inside(q, v) > -2)
-                )
-              );
-              const samples = { outer: [], seam: [] };
-              column.forEach((piece, k) => {
-                if (!marked.includes(k) || hidden[k]) return;
-                const polygon = polygons[k];
-                const above = polygons.filter((_, j) => j > k);
-                const below = polygons.filter((_, j) => j < k && !hidden[j]);
-                // Its sharp corners (where a capstone's side meets its foot,
-                // seen low down), round which a stretch of the line is
-                // wider than the line
-                const sharp = polygon.filter((v, i) => {
-                  const u = polygon[(i + polygon.length - 1) % polygon.length];
-                  const w = polygon[(i + 1) % polygon.length];
-                  const turn =
-                    Math.atan2(w[1] - v[1], w[0] - v[0]) -
-                    Math.atan2(v[1] - u[1], v[0] - u[0]);
-                  return (
-                    Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) > 0.4
-                  );
-                });
-                polygon.forEach((a, i) => {
-                  const b = polygon[(i + 1) % polygon.length];
-                  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-                  // Along the edge, and outwards: its right
-                  const e = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-                  const n = [e[1], -e[0]];
-                  for (let d = 0; d < length; d += 1.5) {
-                    const p = [a[0] + e[0] * d, a[1] + e[1] * d];
-                    if (
-                      sharp.some(
-                        (v) => Math.hypot(v[0] - p[0], v[1] - p[1]) < 6
-                      )
-                    )
-                      continue;
-                    // The stretch measured, and round it: 3 px either way
-                    // along the edge, from 1.5 px inside it to 10.5 px out
-                    const probe = [];
-                    for (const along of [-3, 0, 3])
-                      for (let t = -1.5; t <= 10.5; t += 0.5)
-                        probe.push([
-                          p[0] + e[0] * along + n[0] * t,
-                          p[1] + e[1] * along + n[1] * t,
-                          t,
-                        ]);
-                    // Clear of the pieces above it and their line (which
-                    // lies up to 7 px out), and of the place where its own
-                    // meets the line of the one under it: round the column
-                    // ("outer"), the piece under it and its line as far off;
-                    // between ("seam"), over the piece under it the whole way
-                    // across the line (to 9 px out)
-                    if (above.some((q) => probe.some((r) => inside(q, r) > -7)))
-                      continue;
-                    let kind = null;
-                    if (
-                      probe.every((r) => below.every((q) => inside(q, r) < -7))
-                    )
-                      kind = "outer";
-                    else if (
-                      probe.every(
-                        (r) =>
-                          r[2] < 0 ||
-                          r[2] > 9 ||
-                          below.some((q) => inside(q, r) > 1.5)
-                      )
-                    )
-                      kind = "seam";
-                    if (!kind) continue;
-                    // The line's width there: how far across the edge it
-                    // lies (from 1 px inside it to 9 px out), on each of six
-                    // lines 1 px apart along a stretch of the edge 6 px long,
-                    // sampled every quarter pixel, on average. Across an edge
-                    // along the pixels' rows or columns that is the line's
-                    // width in whole pixels; across a slanted one, the steps
-                    // of its edges averaged out
-                    let count = 0;
-                    for (let along = -2.5; along <= 2.5; along += 1)
-                      for (let across = -1; across < 9; across += 0.25)
-                        count += primary(
-                          p[0] + e[0] * along + n[0] * (across + 0.125),
-                          p[1] + e[1] * along + n[1] * (across + 0.125)
-                        )
-                          ? 0.25
-                          : 0;
-                    samples[kind].push({
-                      width: count / 6,
-                      p,
-                      n,
-                    });
-                  }
-                });
-              });
-              // The middle of the line round the column
-              const all = samples.outer
-                .map(({ width }) => width)
-                .sort((a, b) => a - b);
-              const line = all[all.length >> 1] || 0;
-              const report = (list) =>
-                list.map(({ width, p, n }) => ({
-                  width: Math.round(width * 10) / 10,
-                  there: primary(
-                    p[0] + (n[0] * line) / 2,
-                    p[1] + (n[1] * line) / 2
-                  ),
-                }));
-              results.push({
-                where,
-                top,
-                line,
-                outer: report(samples.outer),
-                seam: report(samples.seam),
-              });
-            }
-            return results;
-          },
-          [OUTLINE_VIEWS, perspective, marked]
+        const views = await measureOutlines(
+          page,
+          OUTLINE_VIEWS,
+          perspective,
+          column.map((piece) => piece.id),
+          marked
         );
-        const stacked = marked.length > 1 || label.includes("unoutlined");
-        views.forEach(({ where, top, line, outer, seam }) => {
-          const widths = (list) => list.map(({ width }) => width).join(" ");
-          expect(outer.length, where).toBeGreaterThan(30);
-          expect(line, `${where}: ${widths(outer)}`).toBeGreaterThan(2.5);
-          // Between a piece and the one under it, wherever that shows: from
-          // straight above, round a capstone (in perspective, whose top is
-          // nearer and so drawn wider than its foot, only by the flat's
-          // corners)
-          if (stacked && !top) {
-            expect(seam.length, `${where}, between`).toBeGreaterThan(10);
-          } else if (label.includes("capstone")) {
-            expect(seam.length, `${where}, between`).toBeGreaterThan(
-              perspective ? 3 : 10
-            );
-          }
-          // Round the column and between its pieces: there at least 95% of
-          // the way, and as wide all the way, within a pixel
-          [
-            ["round it", outer],
-            ["between", seam],
-          ].forEach(([part, list]) => {
-            if (!list.length) return;
-            const there = list.filter((sample) => sample.there).length;
-            expect(
-              there / list.length,
-              `${where}, ${part}: ${list
-                .map((s) => (s.there ? 1 : 0))
-                .join("")}`
-            ).toBeGreaterThanOrEqual(0.95);
-            // (and half a pixel more, for measuring it on whole pixels: a
-            // line 4.5 px wide along the pixels' rows is 4 rows in one place
-            // and 5 in another)
-            const most = 1.5;
-            list.forEach(({ width }) =>
-              expect(
-                Math.abs(width - line),
-                `${where}, ${part} (${line} round it): ${widths(list)}`
-              ).toBeLessThanOrEqual(most)
-            );
-          });
+        expectWhole(views, {
+          stacked: marked.length > 1 || label.includes("unoutlined"),
+          capstone: label.includes("capstone"),
+          perspective,
         });
       });
+
+  // While the board turns, its squares, their inset shapes and the pieces on
+  // them are lifted together (scene.js startTurn, motion.js turnAt): a piece
+  // on the board is still on the board, its line round its foot drawn
+  // BASE_LIFT over it, clear of the shapes INSET_LIFT over the squares,
+  // not PIECE_LIFT as on a piece, which lies in their plane. Held still part
+  // way through a quarter turn, high up, on a board style with shapes over
+  // nearly the whole square (grid1), the flat's line is whole.
+  test("a flat on the board is outlined whole while the board turns", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,2,x3/x6/x6 1 10"]');
+    expect(await buildScene(page, { antialias: false })).toBe(true);
+    const theme = await styled(page, "grid1");
+    const [flat] = await piecesOn(page, "c3");
+    await outline(page, [flat.id]);
+    await page.evaluate(async (theme) => {
+      const s = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      const { scene } = window.__scene;
+      scene.setTheme(s.theme.sceneTheme(theme));
+      const transform = [1, 0];
+      const turn = s.layout.boardTurn([0, 0], transform);
+      // (with the clock held still: holdWhen takes it on)
+      scene.setTimeScale(0);
+      scene.setSquares(s.layout.squares({ size: 6, transform }), {
+        turn,
+        animate: true,
+      });
+      scene.setPieces(
+        s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform,
+          showUnplayed: true,
+          buried: "full",
+        }),
+        state.game.config.pieceCounts,
+        { turn, animate: true }
+      );
+    }, theme);
+    expect(
+      await holdWhen(page, flat.id, "p.y > 0.12", [["true", 0.01]]),
+      "caught high up in the turn"
+    ).toBe(true);
+    const views = await measureOutlines(
+      page,
+      [
+        [20, 60],
+        [0, 75],
+        [135, 80],
+      ].map((turntable) => ({
+        where: `mid-turn, ${turntable}`,
+        view: { turntable },
+        above: false,
+      })),
+      1200,
+      [flat.id],
+      [0]
+    );
+    expectWhole(views, { stacked: false, capstone: false, perspective: 1200 });
+  });
 
   test("a flying piece carries its outline", async ({ page }) => {
     await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
@@ -9099,6 +9209,8 @@ test.describe("the last move's outline", () => {
       id
     );
     expect(piece.air).toBe(true);
+    expect(piece.y).toBeGreaterThan(0.0005);
+    expect(piece.y).toBeLessThan(0.006);
     // Along its near edge, where its line lies on the board: as much of it
     // as there will be once it rests
     const strip = await regionOf(
@@ -9149,7 +9261,7 @@ test.describe("the last move's outline", () => {
         page,
         high.id,
         "p.y > 0.1875 + 0.004 && p.y < 0.1875 + 0.015",
-        [["true", 0.002]]
+        [["true", 0.001]]
       ),
       "caught just after it has left"
     ).toBe(true);
