@@ -1702,10 +1702,12 @@ export function motionsFor(
     });
   });
 
-  // A wall flattened falls as the capstone lands on it
+  // A wall flattened falls as the capstone lands on it: on a square (a wall
+  // going back to the reserve as a flat, the capstone too, lies down on its
+  // way, as any piece changing its stance does)
   list.forEach((motion) => {
     const { from, to } = motion;
-    if (from.kind !== "wall" || to.kind !== "flat") {
+    if (from.kind !== "wall" || to.kind !== "flat" || !to.square) {
       return;
     }
     const cap = list.find(

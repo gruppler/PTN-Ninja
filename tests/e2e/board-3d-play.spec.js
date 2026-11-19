@@ -3213,6 +3213,87 @@ test("a chosen reserve piece turned has no contact shade", async ({ page }) => {
   }
 });
 
+// A jump of many plies (the first and last buttons): a wall going back to
+// its reserve pile lies down on the way, and a flat going from it to stand
+// as a wall stands up on the way, as a wall placed does; with a capstone in
+// the game too, flying back with them
+for (const [name, ptn] of [
+  ["with a capstone", '[Size "5"]\n\n1. a1 e5 2. Sc3 Sc4 3. Cd3 b2'],
+  ["without a capstone", '[Size "5"]\n\n1. a1 e5 2. Sc3 Sc4 3. d3 b2'],
+]) {
+  test(`walls turn on the way in a jump to either end (${name})`, async ({
+    page,
+  }) => {
+    await loadPTN(page, ptn);
+    await enter3D(page);
+    const walls = await page.evaluate(() =>
+      Object.values(window.app.$store.state.game.board.pieces)
+        .filter((p) => p.square && p.isStanding)
+        .map((p) => p.id)
+    );
+    expect(walls).toHaveLength(2);
+    const drawn = (id) =>
+      page.evaluate(
+        (id) =>
+          window.__vm.BoardScene.scene
+            .snapshot()
+            .pieces.find((p) => p.id === id),
+        id
+      );
+    for (const [action, kind] of [
+      ["game/FIRST", "flat"],
+      ["game/LAST", "wall"],
+    ]) {
+      const from = await drawn(walls[0]);
+      await timeScale(page, 0);
+      let held;
+      try {
+        await page.evaluate(
+          (action) => window.app.$store.dispatch(action),
+          action
+        );
+        await expect
+          .poll(async () => (await drawn(walls[0])).kind === from.kind)
+          .toBe(true);
+        // Half way across, in the air
+        const to = await page.evaluate(async (id) => {
+          const { layout } = await window.app.$scene3d();
+          const { state } = window.app.$store;
+          return layout
+            .pieceTransforms({
+              pieces: state.game.board.pieces,
+              config: state.game.config,
+              transform: state.ui.boardTransform,
+              showUnplayed: state.ui.unplayedPieces,
+              buried: state.ui.board3DBuried,
+            })
+            .find((p) => p.id === id);
+        }, walls[0]);
+        expect(to.kind).toBe(kind);
+        const middle = (from.x + to.x) / 2;
+        held = await holdAt(
+          page,
+          walls[0],
+          `p.air && (p.x - rest) * ${Math.sign(to.x - from.x)} > 0`,
+          middle
+        );
+      } finally {
+        await timeScale(page, 1);
+      }
+      expect(held, `${action}: caught half way`).not.toBe(null);
+      // Turning: neither standing nor lying
+      expect(held.piece.stand, action).toBeGreaterThan(0.05);
+      expect(held.piece.stand, action).toBeLessThan(0.95);
+      await atRest(page);
+      for (const id of walls) {
+        const piece = await drawn(id);
+        expect(piece.kind, `${action}: ${id}`).toBe(kind);
+        expect(piece.stand, `${action}: ${id}`).toBe(undefined);
+      }
+    }
+  });
+}
+
 for (const buried of ["fade", "mini"]) {
   test(`a move that buries a piece ends at the position (${buried})`, async ({
     page,
