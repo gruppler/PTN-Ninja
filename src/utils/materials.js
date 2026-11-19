@@ -104,6 +104,8 @@ export function emptyMaterialSet() {
 }
 
 const clamp = (value) => Math.min(1, Math.max(0, value));
+const isNumber = (value) => typeof value === "number" && !Number.isNaN(value);
+const isPlayer = (player) => player === 1 || player === 2;
 
 export function normalizeMaterial(input, group = "piece") {
   if (!isPlainObject(input)) {
@@ -152,22 +154,26 @@ export function normalizeMaterialSet(input) {
   return set;
 }
 
+// Any slot that shows has a material; with sync on, player 2's slots are
+// hidden and do not count
 export function hasMaterials(set) {
   set = normalizeMaterialSet(set);
+  const players = set.players.sync ? [1] : [1, 2];
   return (
     !!set.all ||
     BOARD_SLOTS.some((slot) => !!set[slot]) ||
-    [1, 2].some((player) =>
+    players.some((player) =>
       PIECE_SLOTS.some((slot) => !!set.players[player][slot])
     )
   );
 }
 
 // A slot's own material in a normalised set, or null. With sync on, both
-// players read player 1's.
+// players read player 1's; a player other than 1 or 2 has none.
 const own = (set, slot, player) => {
   if (PIECE_SLOTS.includes(slot)) {
-    return set.players[set.players.sync ? 1 : player][slot];
+    const slots = set.players[set.players.sync ? 1 : player];
+    return (isPlayer(player) || set.players.sync) && slots ? slots[slot] : null;
   }
   return set[slot] || null;
 };
@@ -211,7 +217,7 @@ export function resolveMaterials(set) {
 // material's frost; else its texture, opaque and unfrosted
 export function slotLook(material, alpha) {
   material = normalizeMaterial(material) || cloneDeep(DEFAULTS.piece);
-  alpha = typeof alpha === "number" && !Number.isNaN(alpha) ? clamp(alpha) : 1;
+  alpha = isNumber(alpha) ? clamp(alpha) : 1;
   if (alpha < 1) {
     return { ...material, texture: "glass", alpha, frost: material.frost };
   }
@@ -243,12 +249,17 @@ export function slotSource(set, slot, player = 1) {
   return slot === "rings" ? "square" : "default";
 }
 
-// Pure edits, each a new set
+// Pure edits, each a new set. A player other than 1 or 2 changes nothing
+// (with sync on, a piece slot ignores `player` and writes player 1's).
 export function setSlot(set, slot, player, material) {
   set = normalizeMaterialSet(cloneDeep(set));
   material = normalizeMaterial(material, SLOT_GROUP[slot]);
   if (PIECE_SLOTS.includes(slot)) {
-    set.players[set.players.sync ? 1 : player][slot] = material;
+    if (set.players.sync) {
+      set.players[1][slot] = material;
+    } else if (isPlayer(player)) {
+      set.players[player][slot] = material;
+    }
   } else if (slot === "all" || BOARD_SLOTS.includes(slot)) {
     set[slot] = material;
   }
@@ -266,23 +277,31 @@ export function setSync(set, on) {
 
 export function copyPlayer(set, from, to) {
   set = normalizeMaterialSet(cloneDeep(set));
-  set.players[to] = cloneDeep(set.players[from]);
+  if (isPlayer(from) && isPlayer(to)) {
+    set.players[to] = cloneDeep(set.players[from]);
+  }
   return set;
 }
 
+// Which of a player's colours a slot is drawn in. "wall" is not a material
+// slot: a wall takes the flat slot's material but is drawn in the special
+// colour, so its opacity lives there.
 const PIECE_COLOR = {
   flat: "flat",
   flatEdge: "special",
   cap: "special",
   flatBorder: "border",
   capBorder: "border",
+  wall: "special",
 };
 
-// The theme colour keys a slot's opacity lives in
-export function slotColors(
-  slot,
-  { player = 1, sync = true, checker = false } = {}
-) {
+// The theme colour keys a slot's opacity lives in. `slot` is a slot id, "all"
+// or "wall"; options that are given but not an object give none.
+export function slotColors(slot, options = {}) {
+  if (!isPlainObject(options)) {
+    return [];
+  }
+  const { player = 1, sync = true, checker = false } = options;
   if (slot === "all") {
     const keys = [];
     [1, 2].forEach((p) =>
@@ -291,6 +310,9 @@ export function slotColors(
     return keys;
   }
   if (PIECE_COLOR[slot]) {
+    if (!sync && !isPlayer(player)) {
+      return [];
+    }
     const players = sync ? [1, 2] : [player];
     return players.map((p) => `player${p}${PIECE_COLOR[slot]}`);
   }
@@ -347,18 +369,18 @@ export function slotAlpha(colors, slot, options) {
   );
 }
 
-// `hex` at `alpha`: #rrggbb at 1, else #rrggbbaa
+// `hex` at `alpha`: #rrggbb when opaque, else #rrggbbaa. A colour that isn't
+// hex, or an alpha that isn't a number, comes back as it is.
 export function withAlpha(hex, alpha) {
   const parsed = parseHex(hex);
-  const rgb = parsed ? parsed[0] : "000000";
-  alpha = clamp(alpha);
-  if (alpha >= 1) {
-    return "#" + rgb;
+  if (!parsed || !isNumber(alpha)) {
+    return hex;
   }
-  const byte = Math.round(alpha * 255)
-    .toString(16)
-    .padStart(2, "0");
-  return "#" + rgb + byte;
+  const byte = Math.round(clamp(alpha) * 255);
+  if (byte >= 255) {
+    return "#" + parsed[0];
+  }
+  return "#" + parsed[0] + byte.toString(16).padStart(2, "0");
 }
 
 // The colour writes for a slot, only those that change: `alpha` a number
@@ -367,6 +389,9 @@ export function withAlpha(hex, alpha) {
 export function slotColorChanges(colors, slot, options, alpha) {
   colors = colors || {};
   const changes = {};
+  if (alpha !== "glass" && !isNumber(alpha)) {
+    return changes;
+  }
   slotColors(slot, options).forEach((key) => {
     const parsed = parseHex(colors[key]);
     if (!parsed) {
@@ -386,12 +411,23 @@ export function slotColorChanges(colors, slot, options, alpha) {
   return changes;
 }
 
-// The look a landing piece sounds: flats and walls their flat slot at the
-// flat colour's alpha, capstones their cap slot at the special colour's
-export function soundMaterial(resolved, player, kind, alphas = {}) {
-  const pieces = resolved.pieces[player];
+// The look a landing piece sounds, as the scene draws it: a flat its flat
+// slot at the flat colour's alpha; a wall (a flat stood on edge) its flat
+// slot at the special colour's alpha; a capstone its cap slot at the special
+// colour's. A player other than 1 or 2 sounds the default material.
+export function soundMaterial(resolved, player, kind, alphas) {
+  alphas = alphas || {};
+  const pieces =
+    (resolved &&
+      resolved.pieces &&
+      isPlayer(player) &&
+      resolved.pieces[player]) ||
+    {};
   if (kind === "cap") {
     return slotLook(pieces.cap, alphas.special).texture;
+  }
+  if (kind === "wall") {
+    return slotLook(pieces.flat, alphas.special).texture;
   }
   return slotLook(pieces.flat, alphas.flat).texture;
 }
