@@ -2,10 +2,11 @@
 const { test, expect, loadPTN } = require("./helpers");
 
 /**
- * Navigating animates each position, as Lichess does: a new position that
- * arrives while the last is still animating ends that animation at once,
- * where it was going, and animates the new one from there. Only dragging the
- * scrub bar moves without animating.
+ * Navigating animates each position. Scrolling with the wheel, as Lichess
+ * does: a new position that arrives while the last is still animating ends
+ * that animation at once, where it was going, and animates the new one from
+ * there. Any other way, what still moves goes on from where it is drawn.
+ * Only dragging the scrub bar moves without animating.
  */
 
 const GAME = '[Size "5"]\n\n1. a1 e5 2. c3 e4';
@@ -36,6 +37,13 @@ const sliding = (page, coord) =>
       );
   }, coord);
 
+// One step by the wheel, over the board
+const wheelStep = async (page) => {
+  const board = await page.locator(".board-container").boundingBox();
+  await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2);
+  await page.mouse.wheel(0, 100);
+};
+
 const dispatch = (page, action) =>
   page.evaluate((action) => window.app.$store.dispatch(action, {}), action);
 // Two frames: the board has drawn the new position, and its transitions
@@ -57,17 +65,104 @@ test.describe("board animation", () => {
     await page.waitForTimeout(500);
   });
 
-  test("a new position ends the last one's animation, then animates", async ({
+  test("a step by the wheel ends the last one's animation, then animates", async ({
     page,
   }) => {
-    await dispatch(page, "game/NEXT");
+    await setUI(page, { scrollNavigation: true, scrollThreshold: 100 });
+    await wheelStep(page);
     await drawn(page);
     expect(await sliding(page, "a1")).toBe(true);
 
     // Well within the first slide's time
-    await dispatch(page, "game/NEXT");
+    await wheelStep(page);
     await drawn(page);
     // a1 is on its square already, and e5 slides
+    expect(await sliding(page, "a1")).toBe(false);
+    expect(await sliding(page, "e5")).toBe(true);
+  });
+
+  test("a step by the hotkey goes on from where the last one is drawn", async ({
+    page,
+  }) => {
+    // Watched in the page: at each new position, whether a1 still slides
+    // just before the board takes it, and once it has (its watchers run,
+    // finishAnimations among them), and e5 then. The play controls throttle
+    // a quick second press to a step 0.25 s after the first, near the end
+    // of a1's 0.3 s slide: on a loaded machine it may come after, and then
+    // it is tried again.
+    const watch = () =>
+      page.evaluate(() => {
+        // As `sliding` above
+        const sliding = (coord) => {
+          const walk = (vm) =>
+            vm.$options.name === "Piece" &&
+            vm.piece &&
+            vm.piece.square === coord
+              ? vm
+              : vm.$children.map(walk).find(Boolean);
+          const piece = walk(window.app);
+          if (!piece) return null;
+          return piece.$el
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.transitionProperty === "transform" &&
+                animation.playState === "running"
+            );
+        };
+        window.__seen = [];
+        if (window.__unwatch) window.__unwatch();
+        window.__unwatch = window.app.$store.watch(
+          (state) => state.game.position.tps,
+          () => {
+            const seen = { before: sliding("a1") };
+            window.__seen.push(seen);
+            // After the board's own flush
+            window.app.$nextTick(() =>
+              window.app.$nextTick(() => {
+                seen.a1 = sliding("a1");
+                seen.e5 = sliding("e5");
+              })
+            );
+          },
+          { sync: true }
+        );
+      });
+    let seen;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await dispatch(page, "game/FIRST");
+      await page.waitForTimeout(500);
+      await watch(page);
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowRight");
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => window.__seen.length === 2 && "e5" in window.__seen[1]
+          )
+        )
+        .toBe(true);
+      seen = await page.evaluate(() => window.__seen);
+      if (seen[1].before) break;
+    }
+    await page.evaluate(() => window.__unwatch());
+    // The second position came while a1 was still sliding...
+    expect(seen[1].before).toBe(true);
+    // ...and a1 still slides once the board has it, not put on its square,
+    // and e5 slides too
+    expect(seen[1].a1).toBe(true);
+    expect(seen[1].e5).toBe(true);
+  });
+
+  test("a step by the wheel right after another way ends that one's animation", async ({
+    page,
+  }) => {
+    await setUI(page, { scrollNavigation: true, scrollThreshold: 100 });
+    await dispatch(page, "game/NEXT");
+    await drawn(page);
+    expect(await sliding(page, "a1")).toBe(true);
+    await wheelStep(page);
+    await drawn(page);
     expect(await sliding(page, "a1")).toBe(false);
     expect(await sliding(page, "e5")).toBe(true);
   });

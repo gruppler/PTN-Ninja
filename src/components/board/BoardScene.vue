@@ -94,6 +94,9 @@ export default {
     front: Function,
     // Whether a rotation or flip of the board, and a move, animates
     animate: Boolean,
+    // Whether the position steps by the scroll wheel (Board's
+    // isWheelScrubbing), whose new positions finish what still moves
+    scrolling: Boolean,
     // The square under the mouse and whether it takes a tap, { coord, valid }
     // (Board's sceneHoverState)
     hover: Object,
@@ -316,8 +319,8 @@ export default {
     // The pieces move to their places as the 2D board's do, but for another
     // game or another size of board, which they are on at once. In a change
     // of more than one ply they pass each other freely, as on the 2D board.
-    // Stepping on before a move has landed lands it at once, then moves the
-    // pieces for the next.
+    // Stepping on by the wheel before a move has landed lands it at once,
+    // then moves the pieces for the next.
     givePieces(pieces) {
       if (!this.scene || this.lost || !pieces) return;
       const turn = this.piecesTurn;
@@ -373,15 +376,17 @@ export default {
         this.onSettled();
       }
     },
-    // Whether `ply` (boardPly's) is a new position, as Board's
-    // finishAnimations has it (the position's tps), whose coming finishes
-    // what still moves or fades for the last one. But not the ply a move made
-    // by taps completes (a hand held when the pieces were last given, and
-    // this ply played from that position and from the hand's square): its
-    // hand goes on from where it is drawn, as every tap of the move before
-    // it did. Another ply played instead (as text, or a live move) finishes.
+    // Whether `ply` (boardPly's) is a new position stepped to by the wheel,
+    // as Board's finishAnimations has it (the position's tps), whose coming
+    // finishes what still moves or fades for the last one. Any other way a
+    // position comes, what moves goes on from where it is drawn, as it does
+    // for the ply a move made by taps completes even while scrolling (a
+    // hand held when the pieces were last given, and this ply played from
+    // that position and from the hand's square), as every tap of the move
+    // before it did.
     finishes(ply) {
       return (
+        this.scrolling &&
         Boolean(this.piecesPly) &&
         this.piecesPly.tps !== ply.tps &&
         !(
@@ -682,10 +687,10 @@ export default {
     },
   },
   watch: {
-    // A new position: the square highlights' and roads' fades end where
-    // they were going, as the 2D board's finishAnimations snaps its
-    // transitions, before this flush gives the new ones (so first here),
-    // which fade as ever
+    // A new position stepped to by the wheel (finishes): the square
+    // highlights' and roads' fades end where they were going, as the 2D
+    // board's finishAnimations snaps its transitions, before this flush
+    // gives the new ones (so first here), which fade as ever
     "boardPly.tps"() {
       if (this.scene && !this.lost && this.finishes(this.boardPly)) {
         this.scene.finishMarks();

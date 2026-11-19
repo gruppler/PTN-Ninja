@@ -37,6 +37,7 @@
       :container="() => $refs.container"
       :front="() => $refs.sceneFront || null"
       :animate="!disableAnimations"
+      :scrolling="isWheelScrubbing"
       :hover="sceneHoverState"
       ref="scene"
       @ready="sceneReady"
@@ -935,16 +936,19 @@ export default {
     },
   },
   methods: {
-    // As Lichess does: a new position arriving while the last one is still
-    // animating ends that animation where it was going, then animates the
-    // new one from there. Turning transitions off ends them at their final
-    // values, but only once the browser applies the class, so a layout read
-    // in between makes it do so now (waiting a tick wouldn't: the browser
-    // only looks at styles when it next draws, and the class would be gone).
-    finishAnimations() {
+    // As Lichess does, while scrolling (`finish`): a new position arriving
+    // while the last one is still animating ends that animation where it was
+    // going, then animates the new one from there. Otherwise what still
+    // moves goes on from where it is drawn. Turning transitions off ends
+    // them at their final values, but only once the browser applies the
+    // class, so a layout read in between makes it do so now (waiting a tick
+    // wouldn't: the browser only looks at styles when it next draws, and
+    // the class would be gone).
+    finishAnimations(finish) {
       const now = performance.now();
       const container = this.$refs.container;
       if (
+        finish &&
         container &&
         !this.disableAnimations &&
         now - this.animatedAt < ANIMATION_MS
@@ -2142,9 +2146,10 @@ export default {
       }
     },
     // Before the board draws a new position. Runs ahead of the board's and
-    // its pieces' redraws, which are queued after it.
+    // its pieces' redraws, which are queued after it. Only a step by the
+    // wheel finishes what still moves.
     "position.tps"() {
-      this.finishAnimations();
+      this.finishAnimations(this.isWheelScrubbing);
     },
     isPortrait(isPortrait) {
       if (isPortrait !== this.$store.state.ui.isPortrait) {
