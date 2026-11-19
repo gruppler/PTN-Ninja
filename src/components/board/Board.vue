@@ -1739,22 +1739,31 @@ export default {
       });
       // The position before each step taken
       const taken = [];
+      let stepped = false;
       this.skippingPlies = true;
-      for (let i = 0; i < times; i++) {
-        const from = at();
-        step();
-        const to = at();
-        if (to.plyID === from.plyID && to.isDone === from.isDone) {
-          break;
+      try {
+        for (let i = 0; i < times; i++) {
+          const from = at();
+          step();
+          const to = at();
+          if (to.plyID === from.plyID && to.isDone === from.isDone) {
+            break;
+          }
+          taken.push(from);
         }
-        taken.push(from);
-      }
-      if (taken.length) {
-        this.$store.dispatch("game/GO_TO_PLY", taken[taken.length - 1]);
+        if (taken.length) {
+          this.$store.dispatch("game/GO_TO_PLY", taken[taken.length - 1]);
+        }
+        stepped = true;
+      } finally {
+        // A step that fails mustn't leave the board drawing without
+        // animation from then on
+        if (!stepped || taken.length < 2) {
+          this.skippingPlies = false;
+        }
       }
       if (taken.length < 2) {
         // Back where it began, if anywhere: a step of one
-        this.skippingPlies = false;
         if (taken.length) step();
         return;
       }

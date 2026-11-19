@@ -157,6 +157,39 @@ test.describe("settings backup", () => {
     await context.close();
   });
 
+  test("an import replaces each engine's settings", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL
+    );
+    // An engine's settings changed on this device
+    const { id, settings } = await page.evaluate(async () => {
+      const store = window.app.$store;
+      const all = store.state.analysis.botSettings;
+      const id = Object.keys(all)[0];
+      await store.dispatch("analysis/SET", [
+        "botSettings",
+        { ...all, [id]: { ...all[id], backupProbe: "device" } },
+      ]);
+      return { id, settings: store.state.analysis.botSettings };
+    });
+    expect(settings[id].backupProbe).toBe("device");
+    await importFile(page, {
+      format: "ptn-ninja-settings",
+      version: 1,
+      settings: {
+        "analysis:botSettings": {
+          ...settings,
+          [id]: { ...settings[id], backupProbe: "file" },
+        },
+      },
+    });
+    expect((await analysis(page, "botSettings"))[id].backupProbe).toBe("file");
+    await context.close();
+  });
+
   test("an export imports back as it was", async ({ browser }, testInfo) => {
     const baseURL = testInfo.project.use.baseURL;
     const source = await freshPage(browser, baseURL, {
@@ -176,8 +209,10 @@ test.describe("settings backup", () => {
     await target.context.close();
   });
 
-  // Buried Pieces and Rotation are the person's; Board View and Zoom are
-  // the device's, and a device that has set its own keeps them
+  // Buried Pieces and Rotation are the person's; Board View is the
+  // device's, and a device that has set its own keeps it. How the 3D board
+  // is zoomed and turned is the device's alone: it isn't saved, and a file
+  // that holds it leaves the device's alone
   test("a backup carries 3D preferences, not the device's view", async ({
     browser,
   }, testInfo) => {
@@ -187,6 +222,7 @@ test.describe("settings backup", () => {
       board3D: true,
       board25D: true,
       board3DZoom: 2,
+      board3DTurntable: [40, 30],
       board3DBuried: "mini",
       board3DRotation: "tilt",
     });
@@ -195,23 +231,51 @@ test.describe("settings backup", () => {
     expect(data.settings).toMatchObject({
       "ui:board3D": true,
       "ui:board25D": true,
-      "ui:board3DZoom": 2,
       "ui:board3DBuried": "mini",
       "ui:board3DRotation": "tilt",
     });
+    expect(data.settings).not.toHaveProperty("ui:board3DZoom");
+    expect(data.settings).not.toHaveProperty("ui:board3DTurntable");
 
     const target = await freshPage(browser, baseURL, {
       board3D: false,
       board3DZoom: 1.5,
+      board3DTurntable: [-20, 10],
       board3DBuried: "full",
       board3DRotation: "turntable",
     });
-    await importFile(target.page, data);
+    await importFile(target.page, {
+      ...data,
+      settings: {
+        ...data.settings,
+        "ui:board3DZoom": 2,
+        "ui:board3DTurntable": [40, 30],
+      },
+    });
     expect(await ui(target.page, "board3DBuried")).toBe("mini");
     expect(await ui(target.page, "board3DRotation")).toBe("tilt");
     expect(await ui(target.page, "board3D")).toBe(false);
     expect(await ui(target.page, "board3DZoom")).toBe(1.5);
+    expect(await ui(target.page, "board3DTurntable")).toEqual([-20, 10]);
     await target.context.close();
+
+    // Nor does it set a zoom or a turn where the device has none of its own
+    const fresh = await freshPage(browser, baseURL);
+    await importFile(fresh.page, {
+      ...data,
+      settings: {
+        ...data.settings,
+        "ui:board3DZoom": 2,
+        "ui:board3DTurntable": [40, 30],
+      },
+    });
+    expect(
+      await fresh.page.evaluate(() => [
+        localStorage.getItem("board3DZoom"),
+        localStorage.getItem("board3DTurntable"),
+      ])
+    ).toEqual([null, null]);
+    await fresh.context.close();
   });
 
   // A backup made while Orthographic was a switch of its own: on, it's a
@@ -242,6 +306,47 @@ test.describe("settings backup", () => {
       ).toBeNull();
     }
     await context.close();
+  });
+
+  // Perspective is the person's, and comes with the file even where the
+  // device has set its own. The board's tilt is the device's: it isn't
+  // saved, and a file that holds one leaves the device's tilt alone
+  test("a backup carries Perspective, not the board's tilt", async ({
+    browser,
+  }, testInfo) => {
+    const baseURL = testInfo.project.use.baseURL;
+    const source = await freshPage(browser, baseURL, {
+      board3D: true,
+      perspective: 7,
+      boardRotation: [0.3, 0.8],
+    });
+    const data = await exportFile(source.page);
+    await source.context.close();
+    expect(data.settings).toMatchObject({ "ui:perspective": 7 });
+    expect(data.settings).not.toHaveProperty("ui:boardRotation");
+
+    const target = await freshPage(browser, baseURL, {
+      perspective: 2,
+      boardRotation: [-0.2, 0.5],
+    });
+    await importFile(target.page, {
+      ...data,
+      settings: { ...data.settings, "ui:boardRotation": [0.3, 0.8] },
+    });
+    expect(await ui(target.page, "perspective")).toBe(7);
+    expect(await ui(target.page, "boardRotation")).toEqual([-0.2, 0.5]);
+    await target.context.close();
+
+    // Nor does it set a tilt where the device has none of its own
+    const fresh = await freshPage(browser, baseURL);
+    await importFile(fresh.page, {
+      ...data,
+      settings: { ...data.settings, "ui:boardRotation": [0.3, 0.8] },
+    });
+    expect(
+      await fresh.page.evaluate(() => localStorage.getItem("boardRotation"))
+    ).toBeNull();
+    await fresh.context.close();
   });
 
   test("a file that isn't settings changes nothing", async ({

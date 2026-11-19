@@ -43,7 +43,9 @@ const positionOf = (state) => {
 // The pieces in hand while a move is being made on the board, how many
 // squares the move has reached (1 while it is still on its own square), the
 // square it started from, and the game it is made in. `taken`, the pieces it
-// took from there, is filled in from the hand as it left it (takenOf).
+// took from there, is filled in from the hand as it left it (takenOf), and
+// `lowered`, how many it has set back down there, from the hands before
+// (loweredOf).
 const handOf = (state) => {
   const selected = state.game.selected;
   const squares = selected && selected.squares ? selected.squares : [];
@@ -53,8 +55,23 @@ const handOf = (state) => {
     squares: squares.length,
     origin: squares.length ? squares[0].static.coord : null,
     taken: [],
+    lowered: 0,
   };
 };
+
+// Whether two hands are the same move, still on its own square
+const inPlace = (before, after) =>
+  before.squares === 1 &&
+  after.squares === 1 &&
+  before.game === after.game &&
+  before.origin === after.origin;
+
+// How many pieces a move still on its own square has set back down there:
+// fewer in hand counts up, more picked up again counts down
+const loweredOf = (before, after) =>
+  inPlace(before, after)
+    ? Math.max(0, before.lowered + before.pieces.length - after.pieces.length)
+    : 0;
 
 // The pieces a move made by taps has taken from its own square, once it has
 // left it: those in hand as it left, kept until the move ends
@@ -112,14 +129,37 @@ const plyMade = ({ type, payload }, before, after, state) => {
   return null;
 };
 
-// The pieces a tap or a move hotkey set down, of those that were in hand: the
-// move has left its own square, fewer pieces are in hand than before, and some
-// still are. (The one that sets down the last of them completes the move
-// instead.)
-const setDown = (before, after) =>
-  after.squares >= 2 && after.pieces.length > 0
-    ? before.pieces.filter((id) => !after.pieces.includes(id))
+// The pieces a tap or a move hotkey set down, of those that were in hand:
+// fewer are in hand than before, and some still are, either past the move's
+// own square or on it. (The tap that sets down the last of them ends the
+// move: see settled and returned, or the ply it completes.)
+const setDown = (before, after) => {
+  if (!after.pieces.length) return [];
+  if (after.squares < 2 && !inPlace(before, after)) return [];
+  return before.pieces.filter((id) => !after.pieces.includes(id));
+};
+
+// The pieces a move that never left its own square set down there as it
+// ended, by a tap, a move hotkey, Escape or choosing a piece from the
+// reserve, once it had set some down there before: all of them still on
+// that square, in the same game. Putting a whole hand back is silent.
+const settled = (state, before, after) => {
+  if (
+    before.squares !== 1 ||
+    after.squares > 0 ||
+    !before.lowered ||
+    !before.pieces.length ||
+    before.game !== state.game.name
+  ) {
+    return [];
+  }
+  const pieces = state.game.board.pieces;
+  return before.pieces.every(
+    (id) => pieces[id] && pieces[id].square === before.origin
+  )
+    ? before.pieces
     : [];
+};
 
 // The pieces a move made by taps returned to its own square: it had left it,
 // and it has ended, in the same game, with every piece it took back there
@@ -212,6 +252,7 @@ export default ({ store }) => {
       seen.hand = before.hand;
     }
     seen.hand.taken = takenOf(before.hand, seen.hand);
+    seen.hand.lowered = loweredOf(before.hand, seen.hand);
     const { type, payload } = mutation;
 
     // A move made by taps called back: the pieces it took land together
@@ -222,6 +263,25 @@ export default ({ store }) => {
         delay: state.ui.animateBoard ? PIECE_TRANSITION * soundFactor() : 0,
         volume: gainOf(state.ui.soundVolume),
       });
+    }
+
+    // A move that never left its own square ended there after setting some
+    // pieces down on it: the rest land too
+    if (
+      [
+        "game/SELECT_SQUARE",
+        "game/SELECT_DROP_PIECES",
+        "game/CANCEL_MOVE",
+        "game/SELECT_PIECE",
+      ].includes(type)
+    ) {
+      const rest = landingOf(state, settled(state, before.hand, seen.hand));
+      if (rest && on && state.ui.sound !== "live") {
+        player.play([rest], {
+          delay: state.ui.animateBoard ? PIECE_TRANSITION * soundFactor() : 0,
+          volume: gainOf(state.ui.soundVolume),
+        });
+      }
     }
 
     // A move being made on the board, one tap or move hotkey at a time

@@ -275,8 +275,9 @@ export const SETTINGS = [
 
   // Board / 3D: every setting of the tilted views. Perspective and Buried
   // Pieces apply to 2.5D as well; the rest only to the 3D view. Which view a
-  // device draws, and the 3D view's zoom and angles, are the device's own
-  // (sync "board3D"); the rest are the person's ("always").
+  // device draws is the device's own (sync "board3D"); the 3D view's zoom
+  // and angles are the device's alone, left out of a backup ("never"); the
+  // rest are the person's ("always").
   ui("board3D", {
     label: "Board View",
     keywords: ["2D", "3D", "2.5D", "tilt", "perspective"],
@@ -316,7 +317,7 @@ export const SETTINGS = [
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
     disabledHint: "settings.requires3D",
-    sync: "board3D",
+    sync: "never",
   }),
   ui("perspective", {
     label: "Perspective",
@@ -717,9 +718,11 @@ export const UNLISTED = {
   "ui:board25D": "board3D",
   "ui:board3DMaterials": "always",
   "ui:board3DMaterialsOverTheme": "always",
-  "ui:board3DTurntable": "board3D",
+  // How the 3D board is turned (with boardRotation, its tilt) is the
+  // device's own, and a backup leaves it out
+  "ui:board3DTurntable": "never",
   "ui:boardMenuSections": "never",
-  "ui:boardRotation": "board3D",
+  "ui:boardRotation": "never",
   "ui:boardSize": "never",
   "ui:boardSpace": "never",
   "ui:boardTransform": "never",

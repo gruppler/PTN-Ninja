@@ -36,8 +36,7 @@ You can save your settings to a file, and load them on another device or after c
 - Some settings depend on the device more than on you. If you've already changed these on the device you import to, your choices there are kept:
   - Scroll navigation, scroll sensitivity, and haptic navigation controls
   - The layout: which panels and controls are shown, and the vertical layout
-  - The board view, and the 3D view's zoom and how it is turned. The other settings under Board, 3D, such as Buried Pieces and Rotation, come with the file.
-  - Each engine's settings, such as threads, memory, and search limits
+  - Whether the board is shown in 3D. Its Perspective comes with the file, but how the board is tilted, turned and zoomed doesn't.
 - A file saved by one version of PTN Ninja can be imported by later versions.
 
 ## Games
@@ -184,7 +183,7 @@ The Play/Pause button is hidden by default and can be shown via **Settings** und
 
 :::
 
-Each move animates as you step through a game. Step again before it has finished and it completes at once, then the next move animates, so the board keeps up however fast you go. To turn animation off, use **Animate Board** in **Settings** under Board, View.
+Each move animates as you step through a game. Scroll again before a move has finished and it completes immediately, then the next move animates, so the board keeps up however fast you scroll. To turn animation off, use **Animate Board** in **Settings** under Board, View.
 
 To navigate through a game quickly, you can scrub using a **mouse wheel** or the **Scrub Bar**, which is located above the **Navigation Controls** but disabled by default.
 

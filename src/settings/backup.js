@@ -36,18 +36,19 @@ export const BACKUP_IDS = [
 
 /**
  * Settings that fit the device rather than the person: how it scrolls, the
- * layout its screen suits, which board view it draws (it may not draw 3D)
- * with the 3D view's zoom and angles, and the threads and memory its engines
- * get. An import only fills these in where this device hasn't set them.
+ * layout its screen suits, and which board view it draws (it may not draw
+ * 3D). An import only fills these in where this device hasn't set them. How
+ * the 3D board is tilted, turned and zoomed is the device's alone, and isn't
+ * in a backup at all (sync "never"). Each engine's settings are the
+ * person's: an import replaces them, as it does the rest.
  */
 const DEVICE_GROUPS = ["input", "layout", "board3D"];
-const DEVICE_ALSO = ["analysis:botSettings"];
 const syncOf = (id) => {
   const entry = SETTINGS.find((entry) => entry.id === id);
   return entry ? entry.sync : UNLISTED[id];
 };
-export const DEVICE_IDS = BACKUP_IDS.filter(
-  (id) => DEVICE_GROUPS.includes(syncOf(id)) || DEVICE_ALSO.includes(id)
+export const DEVICE_IDS = BACKUP_IDS.filter((id) =>
+  DEVICE_GROUPS.includes(syncOf(id))
 );
 
 const keyOf = (id) => id.slice(id.indexOf(":") + 1);
