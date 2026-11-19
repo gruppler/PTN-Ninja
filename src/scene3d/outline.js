@@ -4,31 +4,47 @@
 // theme's primary colour. The piece hides the hull's far side wherever it
 // covers it, so what shows is a line round its silhouette, from any angle.
 //
-// The outlined pieces of one column (a stack, or the stack in hand) are
-// outlined together, as one shape, closed at the bottom: the lowest one's
-// hull is whole, and the hull of each one that rests on another outlined
-// piece is cut off at its own base, so that no line shows between two of
-// them. The lowest one's hull reaches below its base, round its foot, where
-// the board or the piece under it would hide it: what lies below its base
-// is drawn where its line of sight crosses the base's plane (just in front
-// of it), on the board round the footprint or over the top of the piece's
-// side under it, so that the line round the silhouette goes on, as wide,
-// down the sides and along the bottom, over the contact shade. Where a
-// piece's side faces the camera its silhouette is its bottom edge, which
-// the board hid before: the line thinned to nothing down the sides, and
-// there was none along the bottom. A piece in the air is outlined whole.
+// Every outlined piece is outlined whole, as the 2D board rings each piece:
+// all the way round what shows of it, its bottom too, whether it rests on
+// the board, on a piece not outlined or on another outlined one. So there is
+// a line between two outlined pieces, one on the other, and a capstone on an
+// outlined flat has a line round its foot over the flat's top as well as the
+// flat's own. Where one lies on another, the upper piece's bottom line lies
+// over the top of the lower piece's side, and the upper piece hides the
+// lower one's line where it covers it.
+//
+// A hull reaches below its piece's base, round its foot, where the board or
+// the piece under it would hide it: what lies below the base is drawn where
+// its line of sight crosses the plane BASE_LIFT over the base, at the same
+// place on the screen but in front of what the piece rests on, on the board
+// round the footprint or over the top of the side of the piece under it.
+// So the line round the silhouette goes on, as wide, down the sides and
+// along the bottom, over the contact shade. A piece in the air, lifted or
+// landing has its hull brought up to where it rests or will rest (scene.js
+// writeOutlines).
+//
+// Before, the hull of an outlined piece resting on another outlined piece
+// was cut off just under its base so that no line showed between them: but
+// what was left of it under the base, a sliver of the rounded bottom edge's
+// hull lying in the groove between the two pieces' rounded edges, faced away
+// from a camera above it and showed there as a broken line one pixel wide
+// (and round a capstone's foot), and faced a camera low down, which culled
+// it, so that from low down there was no line at all.
 //
 // One instanced mesh for each piece shape (a flat's, which a wall shares,
-// and a capstone's), sharing the pieces' geometry, with one material. Each
-// instance's cut-off height is its instance colour's red, and the base its
-// hull is brought up to, its green. The hull casts and takes no shadow, and
-// takes no picks (pick.js picks from the layout).
+// and a capstone's), sharing the pieces' vertices (hullOf), with one
+// material. The base each instance's hull is brought up to is its instance
+// colour's red. The hull casts and takes no shadow, and takes no picks
+// (pick.js picks from the layout).
 import {
   BackSide,
+  BufferAttribute,
+  BufferGeometry,
   Color,
   InstancedBufferAttribute,
   InstancedMesh,
   ShaderMaterial,
+  Vector3,
 } from "three";
 import { INSET_LIFT } from "./dimensions";
 
@@ -43,17 +59,70 @@ export const OUTLINE_WIDTH = 0.025;
 // or a count behind the line is hidden by it, not drawn over it; a faded or
 // see-through piece in front of it is drawn over it, as over anything.
 export const OUTLINE_ORDER = 1.2;
-// How far below a piece's base its hull is cut, so that the base's own edge
-// keeps its line
-const CLIP_BELOW = 0.002;
-// The cut of a hull that is not cut, and the base of one that is not
-// brought up to one
-const WHOLE = -1e6;
+// The base of a hull that is not brought up to one
+const NO_BASE = -1e6;
 // How high over the base's plane what lies below it is drawn, in squares,
 // from every angle: clear of the board's and the lower piece's depth, and of
 // what lies on the squares (the board style's shapes, INSET_LIFT, and the
 // square marks over them, highlights.js)
 const BASE_LIFT = 3 * INSET_LIFT;
+
+// A piece's geometry as its hull: the same vertices, each with how far and
+// which way it is pushed out (`push`, a length of OUTLINE_WIDTH a unit). A
+// vertex's own normal is for shading: where faces meet at an angle (a
+// capstone's foot, and the edge between its foot and its side) it can lean
+// to one of them, and pushed along it the hull would lie nearer than the
+// width to the other, the line drawn thinner there (or flared, past it). So
+// each vertex is pushed along the mean of its faces' normals, as far as
+// takes each face it is on out by the width (a mitre).
+const hullOf = (geometry) => {
+  const position = geometry.getAttribute("position");
+  const index = geometry.getIndex();
+  const count = index ? index.count : position.count;
+  const at = (i) => (index ? index.getX(i) : i);
+  // The faces' normals at each place a vertex is (vertices are repeated
+  // where the faces' shading differs)
+  const key = (i) =>
+    [position.getX(i), position.getY(i), position.getZ(i)]
+      .map((v) => v.toFixed(5))
+      .join();
+  const faces = new Map();
+  const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()];
+  for (let i = 0; i < count; i += 3) {
+    const corners = [at(i), at(i + 1), at(i + 2)];
+    a.fromBufferAttribute(position, corners[0]);
+    b.fromBufferAttribute(position, corners[1]);
+    c.fromBufferAttribute(position, corners[2]);
+    const face = c.sub(b).cross(a.sub(b));
+    if (face.lengthSq() < 1e-14) {
+      continue;
+    }
+    face.normalize();
+    new Set(corners.map(key)).forEach((place) => {
+      const list = faces.get(place) || [];
+      list.push(face.clone());
+      faces.set(place, list);
+    });
+  }
+  const push = new Float32Array(position.count * 3);
+  const mean = new Vector3();
+  for (let i = 0; i < position.count; i++) {
+    const list = faces.get(key(i)) || [];
+    mean.set(0, 0, 0);
+    list.forEach((face) => mean.add(face));
+    mean.normalize();
+    const nearest = Math.min(1, ...list.map((face) => mean.dot(face)));
+    mean.divideScalar(Math.max(nearest, 0.5)).toArray(push, i * 3);
+  }
+  const hull = new BufferGeometry();
+  hull.setAttribute("position", position);
+  hull.setAttribute("normal", geometry.getAttribute("normal"));
+  hull.setAttribute("push", new BufferAttribute(push, 3));
+  if (index) {
+    hull.setIndex(index);
+  }
+  return hull;
+};
 
 const outlineMaterial = (color) =>
   new ShaderMaterial({
@@ -65,16 +134,13 @@ const outlineMaterial = (color) =>
     vertexShader: /* glsl */ `
       uniform float uWidth;
       uniform float uLift;
-      varying float vY;
-      varying float vClip;
+      attribute vec3 push;
       void main() {
-        vec3 pushed = position + normalize(normal) * uWidth;
+        vec3 pushed = position + push * uWidth;
         vec4 world = modelMatrix * instanceMatrix * vec4(pushed, 1.0);
-        vY = world.y;
-        vClip = instanceColor.r;
         // Below the base: drawn where its line of sight crosses the plane
         // uLift over the base, at the same place on the screen
-        float base = instanceColor.g;
+        float base = instanceColor.r;
         vec3 p = world.xyz;
         vec3 sight = isOrthographic
           ? -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])
@@ -87,10 +153,7 @@ const outlineMaterial = (color) =>
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uColor;
-      varying float vY;
-      varying float vClip;
       void main() {
-        if (vY < vClip) discard;
         gl_FragColor = vec4(uColor, 1.0);
         #include <colorspace_fragment>
       }
@@ -108,7 +171,7 @@ export function createOutlines(scene, { flat, cap }) {
   const material = outlineMaterial(color);
   // By shape: "box" (flats and walls) and "cap"
   const meshes = {};
-  const geometries = { box: flat, cap };
+  const geometries = { box: hullOf(flat), cap: hullOf(cap) };
   let shown = 0;
 
   // The shape's mesh, holding at least `count`, made anew only to hold more
@@ -144,10 +207,9 @@ export function createOutlines(scene, { flat, cap }) {
       color.set(String(hex).slice(0, 7));
     },
     // Outlines `pieces` (placements, as drawn), each drawn with
-    // `matrixOf(piece)` and cut off just under `cutOf(piece)`, a height, or
-    // whole where that is null; a whole one's hull below `baseOf(piece)`, a
-    // height or null, is brought up to it
-    write(pieces, matrixOf, cutOf, baseOf = () => null) {
+    // `matrixOf(piece)`, its hull below `baseOf(piece)`, a height or null,
+    // brought up to it
+    write(pieces, matrixOf, baseOf = () => null) {
       shown = 0;
       Object.keys(geometries).forEach((shape) => {
         const list = pieces.filter(
@@ -159,10 +221,8 @@ export function createOutlines(scene, { flat, cap }) {
         const mesh = meshFor(shape, list.length);
         list.forEach((piece, i) => {
           mesh.setMatrixAt(i, matrixOf(piece));
-          const cut = cutOf(piece);
-          const clip = cut === null ? WHOLE : cut - CLIP_BELOW;
-          const base = cut === null ? baseOf(piece) : null;
-          mesh.instanceColor.setXYZ(i, clip, base === null ? WHOLE : base, 0);
+          const base = baseOf(piece);
+          mesh.instanceColor.setXYZ(i, base === null ? NO_BASE : base, 0, 0);
         });
         mesh.count = list.length;
         mesh.visible = list.length > 0;
@@ -181,10 +241,11 @@ export function createOutlines(scene, { flat, cap }) {
     },
     dispose() {
       Object.values(meshes).forEach((mesh) => {
-        // (the geometry is the pieces': the scene frees it)
         scene.remove(mesh);
         mesh.dispose();
       });
+      // (their vertices are the pieces' too, which the scene frees)
+      Object.values(geometries).forEach((geometry) => geometry.dispose());
       material.dispose();
     },
   };

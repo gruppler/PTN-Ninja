@@ -1145,23 +1145,19 @@ export function createScene(
   // The last move's outline, round its pieces as drawn (`drawn`, placed's,
   // and whether each is drawn `faded`): but a faded one, which is never one
   // of them (a move carries at most the board's size of a stack, and only
-  // the pieces under those fade). The pieces of one place are outlined as
-  // one shape, closed at the bottom (outline.js): the lowest one outlined,
-  // at rest or the lowest in hand, whole, its hull brought up to what it
-  // rests on, or to the top of what is left under it as it rises; each one
-  // on another outlined one cut at its base. One in the air is whole, its
-  // hull brought up to where it will rest as it comes down to it.
+  // the pieces under those fade). Each piece is outlined whole, its hull
+  // brought up to what it rests on (outline.js): its own base at rest, or
+  // on another piece in hand; the top of what is left under it as the
+  // lowest in hand rises; where it will rest as it comes down to it in the
+  // air.
   const writeOutlines = (drawn, faded) => {
     const held = new Set();
     above.forEach((upper) => held.add(upper.id));
     const lifted = new Set();
     placed.forEach((piece) => piece.lifted && lifted.add(piece.id));
     const where = ({ x, z }) => `${x.toFixed(3)},${z.toFixed(3)}`;
-    const marked = drawn.filter(
-      (piece, i) => !faded[i] && outlinedIds.has(piece.id)
-    );
     // The top of what stays in each place, lifted pieces and those in the
-    // air left out; and the lowest outlined piece resting there
+    // air left out
     const left = new Map();
     drawn.forEach((piece) => {
       if (!lifted.has(piece.id) && !flying.has(piece.id)) {
@@ -1169,28 +1165,9 @@ export function createScene(
         left.set(where(piece), Math.max(left.get(where(piece)) || 0, top));
       }
     });
-    const lowest = new Map();
-    marked.forEach((piece) => {
-      if (lifted.has(piece.id) || flying.has(piece.id)) {
-        return;
-      }
-      const low = lowest.get(where(piece));
-      if (!low || piece.y < low.y) {
-        lowest.set(where(piece), piece);
-      }
-    });
     outlines.write(
-      marked,
+      drawn.filter((piece, i) => !faded[i] && outlinedIds.has(piece.id)),
       pieceMatrix,
-      (piece) => {
-        if (flying.has(piece.id)) {
-          return null;
-        }
-        if (lifted.has(piece.id)) {
-          return held.has(piece.id) ? piece.y : null;
-        }
-        return lowest.get(where(piece)) === piece ? null : piece.y;
-      },
       (piece) => {
         if (flying.has(piece.id)) {
           // Where it will rest, so that its bottom line is there as it
@@ -1198,7 +1175,7 @@ export function createScene(
           const motion = motions.get(piece.id);
           return motion && motion.to ? Math.min(motion.to.y, piece.y) : null;
         }
-        if (lifted.has(piece.id)) {
+        if (lifted.has(piece.id) && !held.has(piece.id)) {
           return left.has(where(piece)) ? left.get(where(piece)) : 0;
         }
         return piece.y;
