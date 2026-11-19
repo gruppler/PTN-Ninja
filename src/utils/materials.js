@@ -283,20 +283,17 @@ export function copyPlayer(set, from, to) {
   return set;
 }
 
-// Which of a player's colours a slot is drawn in. "wall" is not a material
-// slot: a wall takes the flat slot's material but is drawn in the special
-// colour, so its opacity lives there.
+// Which of a player's colours a slot is drawn in
 const PIECE_COLOR = {
   flat: "flat",
   flatEdge: "special",
   cap: "special",
   flatBorder: "border",
   capBorder: "border",
-  wall: "special",
 };
 
-// The theme colour keys a slot's opacity lives in. `slot` is a slot id, "all"
-// or "wall"; options that are given but not an object give none.
+// The theme colour keys a slot's opacity lives in. `slot` is a slot id or
+// "all"; options that are given but not an object give none.
 export function slotColors(slot, options = {}) {
   if (!isPlainObject(options)) {
     return [];
@@ -411,10 +408,10 @@ export function slotColorChanges(colors, slot, options, alpha) {
   return changes;
 }
 
-// The look a landing piece sounds, as the scene draws it: a flat its flat
-// slot at the flat colour's alpha; a wall (a flat stood on edge) its flat
-// slot at the special colour's alpha; a capstone its cap slot at the special
-// colour's. A player other than 1 or 2 sounds the default material.
+// The look a landing piece sounds, as the scene draws it: a flat or a wall
+// (a flat stood on edge) its flat slot at the flat colour's alpha; a
+// capstone its cap slot at the special colour's. A player other than 1 or 2
+// sounds the default material.
 export function soundMaterial(resolved, player, kind, alphas) {
   alphas = alphas || {};
   const pieces =
@@ -425,9 +422,6 @@ export function soundMaterial(resolved, player, kind, alphas) {
     {};
   if (kind === "cap") {
     return slotLook(pieces.cap, alphas.special).texture;
-  }
-  if (kind === "wall") {
-    return slotLook(pieces.flat, alphas.special).texture;
   }
   return slotLook(pieces.flat, alphas.flat).texture;
 }

@@ -243,7 +243,7 @@ test("bad arguments never throw or add keys", () => {
     ]);
     const r = resolveMaterials(set);
     expect(soundMaterial(r, player, "flat", { flat: 1 })).toBe("none");
-    expect(soundMaterial(r, player, "wall", { special: 0.5 })).toBe("glass");
+    expect(soundMaterial(r, player, "wall", { flat: 0.5 })).toBe("glass");
     expect(soundMaterial(r, player, "cap", { special: 1 })).toBe("none");
     // An omitted player is player 1, as the options' default says
     expect(slotColors("flat", { player, sync: false })).toEqual(
@@ -255,7 +255,7 @@ test("bad arguments never throw or add keys", () => {
   expect(soundMaterial(undefined, 1, "cap", null)).toBe("none");
 
   const colors = { player1flat: "#cfd8dc", board1: "#90a4ae" };
-  for (const slot of ["flat", "wall", "board", "all"]) {
+  for (const slot of ["flat", "board", "all"]) {
     expect(slotColors(slot, null)).toEqual([]);
     expect(slotColorChanges(colors, slot, null, 0.5)).toEqual({});
     expect(slotAlpha(colors, slot, null)).toBe(1);
@@ -390,8 +390,8 @@ test("slotSource names where a slot's material comes from", () => {
 });
 
 test("soundMaterial takes the face, as the scene draws it", () => {
-  // A wall is a flat stood on edge: the flat slot's material, drawn in the
-  // special colour, so glass exactly when the special colour is see-through
+  // A wall is a flat stood on edge: its broad faces are the flat slot in the
+  // flat colour, so it sounds as the flat does
   const r = resolveMaterials(
     withSlots([
       ["flat", 1, W],
@@ -402,7 +402,7 @@ test("soundMaterial takes the face, as the scene draws it", () => {
   const one = { player: 1, sync: false };
   const alphasOf = (colors) => ({
     flat: slotAlpha(colors, "flat", one),
-    special: slotAlpha(colors, "wall", one),
+    special: slotAlpha(colors, "cap", one),
   });
 
   const opaque = alphasOf({
@@ -414,7 +414,7 @@ test("soundMaterial takes the face, as the scene draws it", () => {
   expect(soundMaterial(r, 1, "wall", opaque)).toBe("wood");
   expect(soundMaterial(r, 1, "cap", opaque)).toBe("stone");
 
-  // Flat colour see-through, special opaque: the wall is wood, not glass
+  // Flat colour see-through, special opaque: the wall is glass, as the flat
   const flatGlass = alphasOf({
     player1flat: "#cfd8dc80",
     player1special: "#202b59",
@@ -422,10 +422,10 @@ test("soundMaterial takes the face, as the scene draws it", () => {
   expect(flatGlass.flat).toBeCloseTo(0.502, 3);
   expect(flatGlass.special).toBe(1);
   expect(soundMaterial(r, 1, "flat", flatGlass)).toBe("glass");
-  expect(soundMaterial(r, 1, "wall", flatGlass)).toBe("wood");
+  expect(soundMaterial(r, 1, "wall", flatGlass)).toBe("glass");
   expect(soundMaterial(r, 1, "cap", flatGlass)).toBe("stone");
 
-  // Flat colour opaque, special see-through: the wall is glass
+  // Flat colour opaque, special see-through: the wall is wood, as the flat
   const specialGlass = alphasOf({
     player1flat: "#cfd8dc",
     player1special: "#202b5980",
@@ -433,25 +433,25 @@ test("soundMaterial takes the face, as the scene draws it", () => {
   expect(specialGlass.flat).toBe(1);
   expect(specialGlass.special).toBeCloseTo(0.502, 3);
   expect(soundMaterial(r, 1, "flat", specialGlass)).toBe("wood");
-  expect(soundMaterial(r, 1, "wall", specialGlass)).toBe("glass");
+  expect(soundMaterial(r, 1, "wall", specialGlass)).toBe("wood");
   expect(soundMaterial(r, 1, "cap", specialGlass)).toBe("glass");
 
-  // An opaque wall whose flat slot says Glass falls back as an opaque flat
+  // A flat slot saved as Glass falls back to "none" where the flat is opaque
   const e = resolveMaterials(
     normalizeMaterialSet({ players: { 1: { flat: { texture: "glass" } } } })
   );
-  expect(soundMaterial(e, 1, "wall", specialGlass)).toBe("glass");
-  expect(soundMaterial(e, 1, "wall", flatGlass)).toBe("none");
+  expect(soundMaterial(e, 1, "wall", flatGlass)).toBe("glass");
+  expect(soundMaterial(e, 1, "wall", specialGlass)).toBe("none");
   expect(soundMaterial(e, 1, "flat", specialGlass)).toBe("none");
 
-  // A wall's colours are its player's special colour
-  expect(slotColors("wall", { player: 2, sync: false })).toEqual([
-    "player2special",
-  ]);
-  expect(slotColors("wall", { player: 1, sync: true })).toEqual([
-    "player1special",
-    "player2special",
-  ]);
+  // "wall" is no slot: it has no colours
+  for (const options of [undefined, { player: 2, sync: false }]) {
+    expect(slotColors("wall", options)).toEqual([]);
+    expect(slotAlpha({ player1special: "#202b5980" }, "wall", options)).toBe(1);
+    expect(
+      slotColorChanges({ player1special: "#202b59" }, "wall", options, 0.5)
+    ).toEqual({});
+  }
 });
 
 test("importing a theme repairs its materials", () => {
