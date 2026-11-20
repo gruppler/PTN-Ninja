@@ -378,8 +378,16 @@ export const SETTINGS = [
     sync: "always",
   }),
   ui("board3DStacking", {
-    label: "Stacking",
-    keywords: ["askew", "messy", "hand-placed", "jitter"],
+    label: "Disorder",
+    keywords: [
+      "askew",
+      "chaos",
+      "disorder",
+      "hand-placed",
+      "jitter",
+      "messy",
+      "stacking",
+    ],
     control: "slider",
     min: 0,
     max: 1,

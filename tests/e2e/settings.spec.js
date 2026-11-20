@@ -256,10 +256,18 @@ test.describe("settings registry", () => {
     });
     // Pieces askew on their stacks: none by default, in 3D only
     expect(result.stacking).toEqual({
-      label: "Stacking",
+      label: "Disorder",
       control: "slider",
       range: [0, 1, 0.1],
-      keywords: ["askew", "messy", "hand-placed", "jitter"],
+      keywords: [
+        "askew",
+        "chaos",
+        "disorder",
+        "hand-placed",
+        "jitter",
+        "messy",
+        "stacking",
+      ],
       default: 0,
       disabled: [true, true, false],
       hint: "settings.requires3D",
