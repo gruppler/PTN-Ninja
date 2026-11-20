@@ -1665,13 +1665,26 @@ const timeScale = (page, k) =>
 
 // The pieces as drawn, and as the store places them (with the scale the
 // snapshot reports, 1 by default)
+// (A flat or capstone keeps its own yaw, a quarter turn's multiple, which
+// its shape doesn't show: layout.carryYaws. Where the one drawn is such,
+// it is the one placed.)
 const drawnAndPlaced = (page) =>
   page.evaluate(async () => {
     const { layout } = await window.app.$scene3d();
     const { state } = window.app.$store;
     const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const drawn = window.__vm.BoardScene.scene.snapshot().pieces;
+    const quarters = (yaw) => (2 * yaw) / Math.PI;
+    const ownYaw = (p) => {
+      const shown = drawn.find((q) => q.id === p.id);
+      return shown &&
+        p.kind !== "wall" &&
+        Math.abs(quarters(shown.yaw) - Math.round(quarters(shown.yaw))) < 1e-9
+        ? shown.yaw
+        : p.yaw;
+    };
     return {
-      drawn: window.__vm.BoardScene.scene.snapshot().pieces,
+      drawn,
       placed: layout
         .pieceTransforms({
           pieces: state.game.board.pieces,
@@ -1680,7 +1693,11 @@ const drawnAndPlaced = (page) =>
           showUnplayed: state.ui.unplayedPieces,
           buried: state.ui.board3DBuried,
         })
-        .map((p) => ({ ...p, scale: p.scale === undefined ? 1 : p.scale }))
+        .map((p) => ({
+          ...p,
+          yaw: ownYaw(p),
+          scale: p.scale === undefined ? 1 : p.scale,
+        }))
         .sort(byId),
     };
   });
