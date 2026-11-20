@@ -648,9 +648,17 @@ export function surfaceMaterial(
     return material;
   }
   setLayers(material, layers);
-  const uniforms = materialUniforms(roughness);
+  const uniforms = {
+    ...materialUniforms(roughness),
+    // Its rails (setSurfaceRails): none until set
+    uMatRails: { value: [new Vector4(1, 0, -1, 0), new Vector4()] },
+  };
   material.userData.uniforms = uniforms;
-  material.defines = { ...material.defines, ...textureDefines(group) };
+  material.defines = {
+    ...material.defines,
+    ...textureDefines(group),
+    MAT_SURFACE: "",
+  };
   if (slots > 1) {
     material.defines.MAT_SQUARES = "";
   }
@@ -694,6 +702,23 @@ export function surfaceMaterial(
     shader.fragmentShader = withLook(fragment);
   };
   return material;
+}
+
+// Lays a textured surface's wood (and brushed metal) as rails, each with
+// its grain along its length (textures.js texRailOf): those between the
+// rectangles `inner` and `outer` ({ x0, z0, x1, z1 }, in the part's own
+// position), mitred at the corners, each no wider than RAIL_PLANK or cut
+// as planks; `inner` a line, the rails each side of it. Without `outer`,
+// rails with no width: the sides of a box `inner` is the top of. null for
+// none.
+export function setSurfaceRails(material, inner, outer = inner) {
+  const [a, b] = material.userData.uniforms.uMatRails.value;
+  if (!inner) {
+    a.set(1, 0, -1, 0);
+    return;
+  }
+  a.set(inner.x0, inner.z0, inner.x1, inner.z1);
+  b.set(outer.x0, outer.z0, outer.x1, outer.z1);
 }
 
 // A textured surface's slots, from up to three Looks: a glass one is

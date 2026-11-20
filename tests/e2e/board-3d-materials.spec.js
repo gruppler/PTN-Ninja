@@ -1339,6 +1339,90 @@ test("close up, wood's end grain is gentler than stone", async ({ page }) => {
   expect(relief.wood / relief.stone, JSON.stringify(relief)).toBeLessThan(0.8);
 });
 
+// The luminance of the pixels of each spot (patches3D's, on the plane y,
+// seen from straight above), as drawn now: { w, h, lum } by row from the top
+const pixelsOf = (page, spots) =>
+  page.evaluate(async (spots) => {
+    const { camera } = await window.app.$scene3d();
+    const { scene, camera: cam } = window.__vm.BoardScene;
+    return spots.map(({ x, y, z, halves: [a, b] }) => {
+      const corners = [
+        [x - a, y, z - b],
+        [x + a, y, z + b],
+      ].map((p) => camera.project(cam, p));
+      const x0 = Math.ceil(Math.min(corners[0][0], corners[1][0]));
+      const y0 = Math.ceil(Math.min(corners[0][1], corners[1][1]));
+      const x1 = Math.floor(Math.max(corners[0][0], corners[1][0]));
+      const y1 = Math.floor(Math.max(corners[0][1], corners[1][1]));
+      const ratio = window.devicePixelRatio || 1;
+      return {
+        w: Math.round((x1 - x0) * ratio),
+        h: Math.round((y1 - y0) * ratio),
+        lum: scene
+          .readPixels(x0, y0, x1 - x0, y1 - y0)
+          .map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b),
+      };
+    });
+  }, spots);
+// How much more a pattern (`pixels` less `plain`, pixelsOf's) changes from
+// pixel to pixel across the view than down it: wood's grain running down
+// the view changes most across it
+const acrossOverDown = (pixels, plain) => {
+  const { w, h } = pixels;
+  const at = (i, j) => pixels.lum[j * w + i] - plain.lum[j * w + i];
+  let across = 0;
+  let down = 0;
+  for (let j = 0; j < h - 1; j++) {
+    for (let i = 0; i < w - 1; i++) {
+      across += (at(i + 1, j) - at(i, j)) ** 2;
+      down += (at(i, j + 1) - at(i, j)) ** 2;
+    }
+  }
+  return across / down;
+};
+
+// The frame is four rails, each with its grain along its own length, and
+// the panel one plank along its length: from straight above, the left
+// rail's and the panel's grain run down the view, the near rail's across it
+test("each of the frame's rails has its grain along it", async ({ page }) => {
+  await show(page, "classic", EMPTY_8, [0, 0]);
+  await orthographic(page);
+  const spots = await page.evaluate(async () => {
+    const { dimensions: d } = await window.app.$scene3d();
+    const { frame, hole, panel } = window.__vm.BoardScene.layout;
+    // (clear of the bevels)
+    const across = Math.min(hole.x0 - frame.x0, frame.z1 - hole.z1) / 2 - 0.05;
+    const middle = (hole.z0 + hole.z1) / 2;
+    return [
+      {
+        x: (frame.x0 + hole.x0) / 2,
+        y: d.LIP,
+        z: middle,
+        halves: [across, 1.5],
+      },
+      {
+        x: (hole.x0 + hole.x1) / 2,
+        y: d.LIP,
+        z: (hole.z1 + frame.z1) / 2,
+        halves: [1.5, across],
+      },
+      // (beside the reserve's first column, between two of its piles)
+      { x: panel.x0 + 0.12, y: 0, z: 0, halves: [0.08, 0.3] },
+    ];
+  });
+  await setMaterials(page, allOf("none"));
+  const plain = await pixelsOf(page, spots);
+  await setMaterials(page, allOf("wood", WOOD_1));
+  const wood = await pixelsOf(page, spots);
+  const [left, near, panel] = wood.map((pixels, i) =>
+    acrossOverDown(pixels, plain[i])
+  );
+  const label = `left ${left}, near ${near}, panel ${panel}`;
+  expect(left, label).toBeGreaterThan(2);
+  expect(near, label).toBeLessThan(0.5);
+  expect(panel, label).toBeGreaterThan(2);
+});
+
 test("the pattern moves with its piece", async ({ page }) => {
   // (under software rendering each frame of the held turn takes seconds)
   test.setTimeout(400000);

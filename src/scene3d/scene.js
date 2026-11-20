@@ -122,6 +122,7 @@ import {
   seeThroughShadowMaterial,
   setPieceBorders,
   setStackContact,
+  setSurfaceRails,
   stackContact,
   STACK_CONTACT_FEATHER,
   STACK_SOLID,
@@ -385,6 +386,13 @@ export function createScene(
     index.splice(top.start, top.count);
     box.setIndex(index);
     box.clearGroups();
+    // (its sides' grain along each side)
+    setSurfaceRails(slabMaterial, {
+      x0: -size / 2,
+      z0: -size / 2,
+      x1: size / 2,
+      z1: size / 2,
+    });
     slab = new Mesh(box, slabMaterial);
     slab.castShadow = true;
     slab.receiveShadow = true;
@@ -2062,6 +2070,8 @@ export function createScene(
       counts.layouts++;
       frame = removeMesh(frame);
       frame = new Mesh(frameGeometry(layout), frameMaterial);
+      // Four rails round the hole, each with its grain along it
+      setSurfaceRails(frameMaterial, layout.hole, layout.frame);
       frame.castShadow = true;
       frame.receiveShadow = true;
       scene.add(frame);
@@ -2070,6 +2080,20 @@ export function createScene(
       if (layout.panel) {
         const { x0, z0, x1, z1 } = layout.panel;
         panel = new Mesh(flatPlane(x1 - x0, z1 - z0), panelMaterial);
+        // Rails, each side of its middle line, along its length
+        const w = (x1 - x0) / 2;
+        const d = (z1 - z0) / 2;
+        const along = layout.vertical;
+        setSurfaceRails(
+          panelMaterial,
+          {
+            x0: along ? -w : 0,
+            z0: along ? 0 : -d,
+            x1: along ? w : 0,
+            z1: along ? 0 : d,
+          },
+          { x0: -w, z0: -d, x1: w, z1: d }
+        );
         panel.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
         panel.receiveShadow = true;
         scene.add(panel);

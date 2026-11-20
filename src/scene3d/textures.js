@@ -158,6 +158,12 @@ export const RECIPES = {
   metal: { contrast: 0.12, rough: 0.35, bump: 0.014, scale: 3, gain: 0.5 },
 };
 
+// The widest plank of a rail (the frame's, the panel's), in squares: a
+// wider rail is cut as planks no wider, each its own, so that its wood is
+// cut as a square's (its pith under its middle, RECIPES.wood.pith below)
+// and its stripes are as wide as the squares'
+export const RAIL_PLANK = 1;
+
 // How much finer a group's pattern is than its recipe's scale: a board,
 // panel or frame part is far larger than a piece
 export const GROUP_SCALE = { piece: 1, board: 0.4, panel: 0.4, frame: 0.4 };
@@ -279,7 +285,55 @@ export const TEXTURE_HEAD = /* glsl */ `
     int i = int(min(floor(x), 3.0));
     return mix(WOOD_RAMP[i], WOOD_RAMP[i + 1], x - float(i));
   }
-  Surface surfaceAt(int kind, vec3 p, float seed, vec4 a) {
+  #ifdef MAT_SURFACE
+    // The frame's, the board's sides' and the panel's rails: two
+    // rectangles (x0, z0, x1, z1), the inside and outside of the rails
+    // round it, in the part's own position, or none (the inside's x0 past
+    // its x1)
+    uniform vec4 uMatRails[2];
+    // A point of the part (its own position) as its rail has it: along the
+    // rail in x, across it from the middle of its plank in z (a rail wider
+    // than RAIL_PLANK squares is cut as planks no wider, alike), and which
+    // plank of which rail it is in w (rails 1 and 2 along x, the nearer and
+    // farther; 3 and 4 along z, the left and right; plus 4 for each plank
+    // further out), the corners mitred; or the point as it is and 0, with
+    // no rails or for stone, which is cut as one block. A rail without width
+    // (a box's sides round its top) is one plank, its middle at its edge.
+    vec4 texRailOf(vec3 p, int kind) {
+      vec4 inner = uMatRails[0];
+      vec4 outer = uMatRails[1];
+      if (kind == 1 || inner.x > inner.z) {
+        return vec4(p, 0.0);
+      }
+      float dx = max(inner.x - p.x, p.x - inner.z);
+      float dz = max(inner.y - p.z, p.z - inner.w);
+      bool alongZ = dx > dz;
+      // (on the low side, the left or the near; how far out from the inside
+      // and how wide the rail is)
+      float low = alongZ
+        ? step(p.x, 0.5 * (inner.x + inner.z))
+        : step(p.z, 0.5 * (inner.y + inner.w));
+      float outward = alongZ
+        ? mix(p.x - inner.z, inner.x - p.x, low)
+        : mix(p.z - inner.w, inner.y - p.z, low);
+      float width = alongZ
+        ? mix(outer.z - inner.z, inner.x - outer.x, low)
+        : mix(outer.w - inner.w, inner.y - outer.y, low);
+      float planks = max(1.0, ceil(width / ${glslFloat(RAIL_PLANK)} - 1e-3));
+      float plankWidth = width / planks;
+      float plank = plankWidth > 1e-4
+        ? clamp(floor(outward / plankWidth), 0.0, planks - 1.0)
+        : 0.0;
+      float rail = (alongZ ? 4.0 : 2.0) - low + 4.0 * plank;
+      float across = outward - (plank + 0.5) * plankWidth;
+      return alongZ
+        ? vec4(p.z, p.y, across, rail)
+        : vec4(p.x, p.y, across, rail);
+    }
+  #endif
+  // (laid: its grain already laid along x, a rail's: not turned by
+  // uniqueness)
+  Surface surfaceAt(int kind, vec3 p, float seed, vec4 a, bool laid) {
     // How much of p a pixel spans, and the way across the surface in p (its
     // normal in the part), both taken before anything branches
     float fw = length(fwidth(p));
@@ -296,7 +350,9 @@ export const TEXTURE_HEAD = /* glsl */ `
       texHash11(seed + 3.7),
       texHash11(seed + 9.1)
     ) - 0.5) * 37.0 * uniqueness;
-    if (kind == 2 && uniqueness > 0.001 && texHash11(seed + 5.3) > 0.5) {
+    if (
+      kind == 2 && !laid && uniqueness > 0.001 && texHash11(seed + 5.3) > 0.5
+    ) {
       p = p.zyx;
       across = across.zyx;
     }
@@ -424,7 +480,18 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   vec4 matA = uMatA[MAT_SLOT];
   vec4 matB = uMatB[MAT_SLOT];
   int texKind = int(matA.x + 0.5);
-  Surface tex = surfaceAt(texKind, MAT_POS * MAT_GROUP_SCALE, vMatSeed, matA);
+  // (on a rail, as its rail has it, each rail its own plank)
+  vec4 texRail = vec4(MAT_POS, 0.0);
+  #ifdef MAT_SURFACE
+    texRail = texRailOf(MAT_POS, texKind);
+  #endif
+  Surface tex = surfaceAt(
+    texKind,
+    texRail.xyz * MAT_GROUP_SCALE,
+    vMatSeed + 7.31 * texRail.w,
+    matA,
+    texRail.w > 0.0
+  );
   // (faded out by uMatFade, to plain at 0)
   tex.d *= uMatFade;
   tex.h *= uMatFade;
@@ -446,7 +513,9 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // other's, and its derivatives would tilt the surface steeply in one
   // pixel, a seam, so the bump is left out there. Where the slots share a
   // look the height goes on smoothly across them, and so does the bump.
-  bool texSeam = fwidth(matA.x) + fwidth(matA.z) + fwidth(matA.w) > 0.0;
+  // So too where two rails meet, each its own plank.
+  bool texSeam = fwidth(matA.x) + fwidth(matA.z) + fwidth(matA.w)
+    + fwidth(texRail.w) > 0.0;
 `;
 
 // After <normal_fragment_maps>: the bump, but on a seam (taken outside the
