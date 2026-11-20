@@ -14,7 +14,7 @@ import {
   SELECTED_LIFT,
   WALL_YAW,
 } from "./dimensions";
-import { FOOTPRINTS } from "./layout";
+import { FOOTPRINTS, MINI_OFFSET } from "./layout";
 import { stackKey, unjittered } from "./stacking";
 
 // How long a turn of the board takes, and the shortest a flip takes, in
@@ -277,7 +277,16 @@ export function turnAt(from, to, plan, t) {
 // less where that would take a piece over the frame
 const FLIP_BULGE = 0.35;
 // The room a stack leaves over what it passes, in squares
-const FLIP_CLEARANCE = 0.02;
+export const FLIP_CLEARANCE = 0.02;
+// The least rise (4e(1 − e)) planFlip lifts a stack for: two stacks that
+// would meet only lower, so near the start or the end of the flip, are
+// lifted as if they met at this rise, and it is said once (never so, as
+// stacks are laid out, whose meetings are at rises over 0.5). So no stack
+// rises more than (the top of each stack it passes + FLIP_CLEARANCE) /
+// FLIP_RISE_FLOOR over the one below, and none more than the board's
+// stacks' (top + FLIP_CLEARANCE)s together over FLIP_RISE_FLOOR in all
+// (flipLiftCap): each passes a stack at most once, in a chain lower first.
+export const FLIP_RISE_FLOOR = 0.25;
 // How much longer than a turn a flip lasts for each square of the longest
 // way across beyond the first three, and for each square the highest stack
 // rises, in seconds
@@ -286,13 +295,16 @@ const FLIP_PER_LIFT = 0.08;
 // The longest a flip lasts, in seconds
 export const FLIP_DURATION_MAX = 1.2;
 
-// Whether planFlip has said that two stacks overlap along their line
+// Whether planFlip has said that two stacks overlap along their line, or
+// meet below FLIP_RISE_FLOOR
 let overlapSaid = false;
+let floorSaid = false;
 
-// How far a piece's footprint (before its yaw, layout.FOOTPRINTS, as
-// contactShades has it) reaches from its centre along [nx, nz]
-const extent = ({ kind, yaw = 0 }, [nx, nz]) => {
-  const { width: w, depth: d } = FOOTPRINTS[kind];
+// How far a piece's footprint (layout.FOOTPRINTS, as contactShades has it,
+// turned by its yaw, at its scale) reaches from its centre along [nx, nz]
+const extent = ({ kind, yaw = 0, scale = 1 }, [nx, nz]) => {
+  const w = FOOTPRINTS[kind].width * scale;
+  const d = FOOTPRINTS[kind].depth * scale;
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
   return (
@@ -313,17 +325,53 @@ const reachAlong = ({ kind, yaw = 0, scale = 1 }, [ax, az]) => {
     ((depth * scale) / 2) * Math.abs(ax * s + az * c)
   );
 };
-// How far the moving stack `a` may move along [nx, nz] (the flip's way),
-// relative to `b`, from where both rest, while a piece of each overlaps one
-// of the other by more than FLIP_TOUCH: [t0, t1], or null for never
-// (checked on every side of both footprints)
+// Where, on [-1, 1], the quadratic c2·u² + c1·u + c0 is below 0: a list
+// of [lo, hi]
+const below0 = (c2, c1, c0) => {
+  const all = [[-1, 1]];
+  if (Math.abs(c2) < 1e-12) {
+    if (Math.abs(c1) < 1e-12) return c0 < 0 ? all : [];
+    const root = -c0 / c1;
+    return clip(c1 > 0 ? [[-Infinity, root]] : [[root, Infinity]]);
+  }
+  const disc = c1 * c1 - 4 * c2 * c0;
+  if (disc <= 0) return c2 < 0 ? all : [];
+  const q = Math.sqrt(disc);
+  const r0 = Math.min((-c1 - q) / (2 * c2), (-c1 + q) / (2 * c2));
+  const r1 = Math.max((-c1 - q) / (2 * c2), (-c1 + q) / (2 * c2));
+  return clip(
+    c2 > 0
+      ? [[r0, r1]]
+      : [
+          [-Infinity, r0],
+          [r1, Infinity],
+        ]
+  );
+};
+const clip = (list) =>
+  list
+    .map(([lo, hi]) => [Math.max(lo, -1), Math.min(hi, 1)])
+    .filter(([lo, hi]) => lo < hi);
+// Where two lists of [lo, hi] overlap
+const both = (a, b) =>
+  a.flatMap(([lo, hi]) =>
+    b
+      .map(([lo2, hi2]) => [Math.max(lo, lo2), Math.min(hi, hi2)])
+      .filter(([l, h]) => l < h)
+  );
+
+// Where the moving stack `a` and the stack `b` meet, as u = 1 − 2e goes
+// from 1 to −1 through a flip along the unit `n` (across it, `m`): a piece
+// of each overlapping one of the other by more than FLIP_TOUCH, checked on
+// every side of both footprints. From where both rest, `a` moves by
+// (u − 1)·v along n and by (1 − u²)·dm across it, relative to `b`. A list
+// of [lo, hi] in u.
 const FLIP_TOUCH = 0.001;
-const overlapAlong = (a, b, n) => {
-  let hull = null;
+const meetings = (a, b, n, m, v, dm) => {
+  const out = [];
   a.pieces.forEach((p) =>
     b.pieces.forEach((q) => {
-      let lo = -Infinity;
-      let hi = Infinity;
+      let where = [[-1, 1]];
       const axes = [p, q].flatMap(({ yaw = 0 }) => [
         [Math.cos(yaw), -Math.sin(yaw)],
         [Math.sin(yaw), Math.cos(yaw)],
@@ -331,48 +379,51 @@ const overlapAlong = (a, b, n) => {
       for (const axis of axes) {
         const gap = (q.x - p.x) * axis[0] + (q.z - p.z) * axis[1];
         const room = reachAlong(p, axis) + reachAlong(q, axis) - FLIP_TOUCH;
-        const k = n[0] * axis[0] + n[1] * axis[1];
-        if (Math.abs(k) < 1e-9) {
-          if (Math.abs(gap) >= room) return;
-          continue;
-        }
-        // Overlapping along it while |gap − t·k| < room
-        const t0 = (gap - room) / k;
-        const t1 = (gap + room) / k;
-        lo = Math.max(lo, Math.min(t0, t1));
-        hi = Math.min(hi, Math.max(t0, t1));
+        const k = (n[0] * axis[0] + n[1] * axis[1]) * v;
+        const j = (m[0] * axis[0] + m[1] * axis[1]) * dm;
+        // The gap along it, less a's move, is j·u² − k·u + (gap + k − j):
+        // overlapping while that is within room either way
+        const c0 = gap + k - j;
+        where = both(
+          where,
+          both(below0(j, -k, c0 - room), below0(-j, k, -c0 - room))
+        );
+        if (!where.length) return;
       }
-      if (lo < hi) {
-        hull = hull ? [Math.min(hull[0], lo), Math.max(hull[1], hi)] : [lo, hi];
-      }
+      out.push(...where);
     })
   );
-  return hull;
+  return out;
 };
-// The least rise (4e(1 − e)) at which the moving stack `a` meets the stack
-// `b` of another line as they flip along the unit `n`, or null if they
-// never meet (or overlap where they rest, which no rise can help). Each
+// The least rise (4e(1 − e) = 1 − u²) at which the moving stack `a` meets
+// the stack `b` as they flip along the unit `n`, or null if they never meet
+// (or overlap where they rest or land, which no rise can help). Each
 // stack's middle goes from `s` to −s along n (or stays, `b`'s, if it does
-// not move): `a` moves by t = (u − 1)·v relative to `b`, u = 1 − 2e, v the
-// difference of their `s` (b's 0 if it stays).
-const crossRise = (a, b, n) => {
+// not move), and out by its bulge across it, 0 at rest and at most at the
+// rise's height.
+const crossRise = (a, b, n, m) => {
   const v = a.s - (b.moves ? b.s : 0);
-  if (Math.abs(v) < 1e-9) {
+  const dm = a.bulge - (b.moves ? b.bulge : 0);
+  if (Math.abs(v) < 1e-9 && Math.abs(dm) < 1e-9) {
     return null;
   }
-  const span = overlapAlong(a, b, n);
-  if (!span) {
+  const where = meetings(a, b, n, m, v, dm);
+  if (!where.length) {
     return null;
   }
-  // Moved t relative to it, u is 1 − t / v
-  const us = span.map((t) => 1 + t / v);
-  const u0 = Math.max(Math.min(...us), -1);
-  const u1 = Math.min(Math.max(...us), 1);
-  if (u0 >= u1 || u1 >= 1 - 1e-9 || u0 <= -1 + 1e-9) {
+  const most = Math.max(...where.map(([lo, hi]) => Math.max(-lo, hi)));
+  if (most >= 1 - 1e-9) {
     return null;
   }
-  return 1 - Math.max(u0 * u0, u1 * u1);
+  return 1 - most * most;
 };
+
+// The most planFlip lifts any stack, in squares, for the stacks [{ top }]
+// (each the height of its top over the board, in squares): see
+// FLIP_RISE_FLOOR
+export const flipLiftCap = (stacks) =>
+  stacks.reduce((sum, { top }) => sum + top + FLIP_CLEARANCE, 0) /
+  FLIP_RISE_FLOOR;
 
 // A flip of the board's stacks: `movers` [{ from, to }] the pieces that move
 // (to their mirrored places), `still` the pieces on the mirror line, on a
@@ -385,7 +436,11 @@ export function planFlip(movers, still = [], size = 0) {
     return { duration: 0, paths };
   }
   // The mirror's normal, the way the stacks go, and the direction along it
-  const first = movers[0];
+  // (from a piece that crosses it: one on it may move by a hair, see below)
+  const first =
+    movers.find(
+      ({ from, to }) => Math.hypot(to.x - from.x, to.z - from.z) > 0.5
+    ) || movers[0];
   const dx = first.to.x - first.from.x;
   const dz = first.to.z - first.from.z;
   const n = [dx / Math.hypot(dx, dz), dz / Math.hypot(dx, dz)];
@@ -393,19 +448,28 @@ export function planFlip(movers, still = [], size = 0) {
 
   // Stacks, by square (stacking.stackKey): where they are along the normal
   // (`s`) and across it (`w`), the middle of their square (a piece set
-  // askew, `askew`, off it), how tall they are, and how far they reach
-  // along and across it, each piece as far as it is off that middle too
+  // askew, `askew`, off it, and a mini pile, `pile`, beside it, as
+  // layout.MINI_OFFSET puts it: in a flip, it goes to the pile beside the
+  // mirrored square), how tall they are, and how far they reach along and
+  // across it, each piece as far as it is off that middle too
   const stacks = new Map();
   let half = size / 2;
   const add = (from, moves) => {
     const k = stackKey(from);
     let stack = stacks.get(k);
     if (!stack) {
-      const middle = unjittered(from);
+      const middle = from.mini
+        ? { x: from.x - MINI_OFFSET.x, z: from.z - MINI_OFFSET.z }
+        : unjittered(from);
+      const along = middle.x * n[0] + middle.z * n[1];
       stack = {
         ids: [],
-        moves,
-        s: middle.x * n[0] + middle.z * n[1],
+        // (a stack on the mirror line stays, though a piece of it set
+        // askew beside a mini pile may move by a hair within its square, as
+        // its yaw changes: it goes straight there, `glides`, on the board)
+        moves: moves && Math.abs(along) > 1e-6,
+        glides: [],
+        s: along,
         w: middle.x * m[0] + middle.z * m[1],
         top: 0,
         along: 0,
@@ -413,28 +477,45 @@ export function planFlip(movers, still = [], size = 0) {
         lift: 0,
         pieces: [],
         askew: false,
+        pile: Boolean(from.mini),
       };
       stacks.set(k, stack);
     }
-    // (none off it at stacking 0)
+    // (none off it at stacking 0, but a mini pile)
+    const off = Boolean(from.askew || from.mini);
     const offS = from.x * n[0] + from.z * n[1] - stack.s;
     const offW = from.x * m[0] + from.z * m[1] - stack.w;
     stack.ids.push(from.id);
     stack.pieces.push(from);
     stack.askew = stack.askew || Boolean(from.askew);
-    stack.top = Math.max(stack.top, from.y + PIECE_HEIGHT[from.kind]);
+    stack.top = Math.max(
+      stack.top,
+      from.y +
+        PIECE_HEIGHT[from.kind] * (from.scale === undefined ? 1 : from.scale)
+    );
     stack.along = Math.max(
       stack.along,
-      extent(from, n) + (from.askew ? Math.abs(offS) : 0)
+      extent(from, n) + (off ? Math.abs(offS) : 0)
     );
     stack.across = Math.max(
       stack.across,
-      extent(from, m) + (from.askew ? Math.abs(offW) : 0)
+      extent(from, m) + (off ? Math.abs(offW) : 0)
     );
     half = Math.max(half, Math.abs(from.x) + 0.5, Math.abs(from.z) + 0.5);
     return stack;
   };
-  movers.forEach(({ from }) => add(from, true));
+  movers.forEach(({ from, to }) => {
+    const stack = add(from, true);
+    if (!stack.moves) {
+      // Where it goes is part of the stack too
+      stack.glides.push(from.id);
+      stack.pieces.push(to);
+      stack.top = Math.max(
+        stack.top,
+        to.y + PIECE_HEIGHT[to.kind] * (to.scale === undefined ? 1 : to.scale)
+      );
+    }
+  });
   still.forEach((p) => add(p, false));
 
   // How far each line bows: in proportion to how far out it is, the line on
@@ -460,6 +541,9 @@ export function planFlip(movers, still = [], size = 0) {
   // line, the viewer's (+z), or the right (+x) if the line runs along z
   const toward = m[1] > 1e-9 || (Math.abs(m[1]) < 1e-9 && m[0] > 0) ? 1 : -1;
   const side = (stack) => (stack.w > 1e-9 ? 1 : stack.w < -1e-9 ? -1 : toward);
+  stacks.forEach((stack) => {
+    stack.bulge = stack.moves ? side(stack) * scale * out(stack) : 0;
+  });
 
   // The lines, and on each, the stacks that pass over others: those that
   // stay first, then the taller first, each above all before it wherever
@@ -469,15 +553,18 @@ export function planFlip(movers, still = [], size = 0) {
   // must be over the lower's top.
   const lines = new Map();
   stacks.forEach((stack) => {
-    const line = stack.w.toFixed(3);
+    // (to a thousandth, −0 as 0: a line through the middle may come out a
+    // hair either side of it)
+    const line = Math.round(stack.w * 1000) || 0;
     const list = lines.get(line) || [];
     list.push(stack);
     lines.set(line, list);
   });
   // And a stack set askew (stacking) may reach past its line to graze a
   // stack of the next one as they pass, in a flip across a diagonal, where
-  // squares' stacks pass corner to corner: it passes over that one too
-  // (crossRise), in one order for all, each line's as before.
+  // squares' stacks pass corner to corner, and a mini pile reaches past its
+  // square's middle on every flip: it passes over that one too (crossRise),
+  // in one order for all, each line's as before.
   const order = (a, b) => a.moves - b.moves || b.top - a.top;
   let longest = 0;
   let highest = 0;
@@ -486,18 +573,40 @@ export function planFlip(movers, still = [], size = 0) {
     line.forEach((stack) => (stack.line = key));
   });
   const all = [...stacks.values()].sort(order);
+  const cap = flipLiftCap(all);
+  // `stack` passes over `below`, which it meets while their rise is over
+  // `rise`
+  const raise = (stack, below, rise) => {
+    if (rise < FLIP_RISE_FLOOR) {
+      if (!floorSaid) {
+        floorSaid = true;
+        console.warn(`planFlip: stacks meet at a rise of ${rise}`);
+      }
+    }
+    stack.lift = Math.min(
+      Math.max(
+        stack.lift,
+        below.lift +
+          (below.top + FLIP_CLEARANCE) / Math.max(rise, FLIP_RISE_FLOOR)
+      ),
+      cap
+    );
+  };
   all.forEach((stack, i) => {
     if (!stack.moves) return;
     for (let j = 0; j < i; j++) {
       const below = all[j];
-      if (below.line !== stack.line) {
+      // A mini pile is beside its square's middle, not on it: whatever it
+      // meets, on its line or another, is found exactly (and its own stack,
+      // going along beside it, never)
+      const pile = stack.pile || below.pile;
+      if (pile || below.line !== stack.line) {
         const rise =
-          stack.askew || below.askew ? crossRise(stack, below, n) : null;
+          pile || stack.askew || below.askew
+            ? crossRise(stack, below, n, m)
+            : null;
         if (rise) {
-          stack.lift = Math.max(
-            stack.lift,
-            below.lift + (below.top + FLIP_CLEARANCE) / rise
-          );
+          raise(stack, below, rise);
         }
         continue;
       }
@@ -516,18 +625,17 @@ export function planFlip(movers, still = [], size = 0) {
         }
         continue;
       }
-      const rise = 1 - (r / d) ** 2;
-      stack.lift = Math.max(
-        stack.lift,
-        below.lift + (below.top + FLIP_CLEARANCE) / rise
-      );
+      raise(stack, below, 1 - (r / d) ** 2);
     }
-    const bulge = side(stack) * scale * out(stack);
+    const { bulge } = stack;
     const path = { bulge: [m[0] * bulge, m[1] * bulge], lift: stack.lift };
     stack.ids.forEach((id) => paths.set(id, path));
     longest = Math.max(longest, 2 * Math.abs(stack.s));
     highest = Math.max(highest, stack.lift);
   });
+  stacks.forEach(({ glides }) =>
+    glides.forEach((id) => paths.set(id, { bulge: [0, 0], lift: 0 }))
+  );
   // Longer for a longer way or a higher rise, but never shorter than a turn
   // or longer than FLIP_DURATION_MAX
   const duration = Math.min(

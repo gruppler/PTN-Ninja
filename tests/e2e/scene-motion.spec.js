@@ -2425,62 +2425,136 @@ for (const [name, steps, times = [], buried = "full", vertical = false] of [
   });
 }
 
-// A flip of a game's board with its pieces askew (stacking 1), and squarely
-// (0): every piece of one stack keeps to one path (planFlip's), and askew,
-// no piece meets another of another stack, nor a mini pile, on the way.
-// But for a flip whose pieces meet squarely already (`today`: every flip
-// with mini piles, which planFlip does not keep apart from the stacks
-// beside them, at any stacking). A turning board lifts as high at either,
-// the reserve sitting squarely.
-test("a flip of pieces askew moves each stack as one, clear of the rest", async ({
+// Random boards for the flip tests: `count` boards from the seed `seed`,
+// sizes 5 to 8 in turn, each square empty or holding a stack of up to
+// size + 3 pieces (every other board, size + 12: tall stacks, with mini
+// piles), topped by a flat, a wall or a capstone. As the store's
+// board.pieces: { id: { color, type, square, x, y, z, isCapstone,
+// isStanding, isImmovable, isSelected } }.
+const RANDOM_BOARDS = (seed, count) => {
+  const random = () =>
+    (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const boards = [];
+  for (let b = 0; b < count; b++) {
+    const size = 5 + (b % 4);
+    const most = size + (b % 2 ? 12 : 3);
+    const pieces = {};
+    const counts = { 1: { f: 0, c: 0 }, 2: { f: 0, c: 0 } };
+    for (let x = 0; x < size; x++) {
+      for (let y = 0; y < size; y++) {
+        if (random() < 0.3) continue;
+        const height = 1 + Math.floor(random() ** 2 * most);
+        const top = random();
+        for (let z = 0; z < height; z++) {
+          const color = random() < 0.5 ? 1 : 2;
+          const last = z === height - 1;
+          const cap = last && top < 0.15 && counts[color].c < 2;
+          const wall = last && !cap && top < 0.4;
+          const type = cap ? "c" : "f";
+          const id = `${color}${type}${++counts[color][type]}`;
+          pieces[id] = {
+            color,
+            type: cap ? "cap" : "flat",
+            square: "abcdefgh"[x] + (y + 1),
+            x,
+            y,
+            z,
+            isCapstone: cap,
+            isStanding: wall,
+            isImmovable: z < height - size,
+            isSelected: false,
+          };
+        }
+      }
+    }
+    boards.push({
+      pieces,
+      config: {
+        size,
+        pieceCounts: { 1: { flat: 80, cap: 2 }, 2: { flat: 80, cap: 2 } },
+      },
+    });
+  }
+  return boards;
+};
+
+// Every flip of a game's board and of 8 random ones (sizes 5 to 8, tall
+// stacks among them), with Buried Pieces Fade, Full and Mini, at Stacking 0,
+// 0.1, 0.5 and 1: every piece of one stack keeps to one path (planFlip's),
+// no piece meets one of another stack, nor a mini pile its neighbours, by
+// more than 0.005 on the way; no stack rises over planFlip's cap (the
+// board's stacks' tops and clearances together, over the least rise it
+// plans for); the flip lasts at most FLIP_DURATION_MAX; and every piece
+// leaves from where it rests and lands on its place. A turning board lifts
+// as high at Stacking 0 as at 1, the reserve sitting squarely.
+test("a flip moves each stack as one, clear of the rest, at any stacking, with any buried pieces", async ({
   page,
 }) => {
+  test.setTimeout(240000);
   await loadPTN(
     page,
     '[Size "5"]\n[TPS "2121212,12121212121212121,12121,x2/x,1S,x,2C,x/x,1C,2121S,x2/2S,x,2,1,x/x,2212,x3 1 12"]'
   );
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (RANDOM) => {
     const { layout, motion, stacking, dimensions } =
       await window.app.$scene3d();
-    const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } = dimensions;
+    const { CAP_DIAMETER, FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } =
+      dimensions;
     const { state } = window.app.$store;
-    const size = state.game.config.size;
+    const boards = [
+      {
+        name: "game",
+        pieces: state.game.board.pieces,
+        config: state.game.config,
+        showUnplayed: true,
+      },
+      ...new Function(`return (${RANDOM})`)()(7, 8).map((board, i) => ({
+        ...board,
+        name: `random ${i} (${board.config.size}x${board.config.size})`,
+        showUnplayed: false,
+      })),
+    ];
     const scaleOf = (p) => (p.scale === undefined ? 1 : p.scale);
+    // [width, depth, height] before its scale
     const SIZES = {
-      flat: [FLAT_SIZE, FLAT_THICKNESS],
-      wall: [FLAT_THICKNESS, FLAT_SIZE],
-      cap: [FLAT_SIZE, PIECE_HEIGHT.cap],
+      flat: [FLAT_SIZE, FLAT_SIZE, FLAT_THICKNESS],
+      wall: [FLAT_THICKNESS, FLAT_SIZE, FLAT_SIZE],
+      cap: [CAP_DIAMETER, CAP_DIAMETER, PIECE_HEIGHT.cap],
     };
-    // Its footprint's corners (a capstone's disc as its square, as the
-    // planner's boxes have it), as three.js turns a yaw about y, and its
+    // Its footprint's corners, as three.js turns a yaw about y (a
+    // capstone's disc as the square round it, which no yaw turns), and its
     // height, at its scale
     const shapeOf = (p) => {
       const k = scaleOf(p);
-      const w = SIZES[p.kind][0] * k;
-      const d = FLAT_SIZE * k;
-      const c = Math.cos(p.yaw || 0);
-      const s = Math.sin(p.yaw || 0);
+      const [w, d, h] = SIZES[p.kind].map((v) => v * k);
+      const yaw = p.kind === "cap" ? 0 : p.yaw || 0;
+      const c = Math.cos(yaw);
+      const s = Math.sin(yaw);
+      const corners = [
+        [-w / 2, -d / 2],
+        [w / 2, -d / 2],
+        [w / 2, d / 2],
+        [-w / 2, d / 2],
+      ].map(([u, v]) => [p.x + u * c + v * s, p.z - u * s + v * c]);
+      const xs = corners.map(([x]) => x);
+      const zs = corners.map(([, z]) => z);
       return {
         y0: p.y,
-        y1: p.y + (p.kind === "wall" ? FLAT_SIZE : SIZES[p.kind][1]) * k,
-        corners: [
-          [-w / 2, -d / 2],
-          [w / 2, -d / 2],
-          [w / 2, d / 2],
-          [-w / 2, d / 2],
-        ].map(([u, v]) => [p.x + u * c + v * s, p.z - u * s + v * c]),
+        y1: p.y + h,
+        corners,
+        box: [
+          Math.min(...xs),
+          Math.max(...xs),
+          Math.min(...zs),
+          Math.max(...zs),
+        ],
       };
     };
-    // Whether two shapes reach into each other by more than 0.005 along
-    // every axis that could part them
-    const SLACK = 0.005;
-    const meet = (a, b) => {
-      if (
-        Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) <= SLACK ||
-        !a.corners.length
-      ) {
-        return false;
-      }
+    // How deep two shapes reach into each other: the least overlap along
+    // every axis that could part them (0 if one does)
+    const depth = (a, b) => {
+      let least = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      if (least <= 0) return 0;
       for (const shape of [a.corners, b.corners]) {
         for (let i = 0; i < 4; i++) {
           const [x0, z0] = shape[i];
@@ -2491,112 +2565,184 @@ test("a flip of pieces askew moves each stack as one, clear of the rest", async 
             points.map(([x, z]) => x * axis[0] + z * axis[1]);
           const pa = project(a.corners);
           const pb = project(b.corners);
-          if (
+          least = Math.min(
+            least,
             Math.min(Math.max(...pa), Math.max(...pb)) -
-              Math.max(Math.min(...pa), Math.min(...pb)) <=
-            SLACK
-          ) {
-            return false;
-          }
+              Math.max(Math.min(...pa), Math.min(...pb))
+          );
+          if (least <= 0) return 0;
         }
       }
-      return true;
+      return least;
     };
+    const SLACK = 0.005;
     const out = [];
-    // The pairs that meet squarely, by Buried Pieces and flip
-    const today = new Set();
     let flips = 0;
+    let checked = 0;
+    let highest = 0;
     const lifts = [];
-    [0, 1].forEach((amount) =>
-      ["full", "mini"].forEach((buried) => {
-        const place = (transform) =>
-          layout.pieceTransforms({
-            pieces: state.game.board.pieces,
-            config: state.game.config,
-            transform,
-            showUnplayed: true,
-            buried,
-            stacking: amount,
-          });
-        lifts.push(layout.turnLift(size, place([0, 0])));
-        [
-          [0, 1],
-          [1, 1],
-          [2, 1],
-          [3, 1],
-        ].forEach((to) => {
-          const turn = layout.boardTurn([0, 0], to);
-          if (!turn || turn.kind !== "flip") return;
-          flips++;
-          const label = `${amount} ${buried} ${to}`;
-          const from = place([0, 0]);
-          const was = new Map(from.map((p) => [p.id, p]));
-          const next = layout.carryYaws(place(to), was, turn);
-          const movers = [];
-          const still = [];
-          next.forEach((p) => {
-            const q = was.get(p.id);
-            if (
-              q.x !== p.x ||
-              q.y !== p.y ||
-              q.z !== p.z ||
-              q.kind !== p.kind
-            ) {
-              movers.push({ from: q, to: p });
-            } else if (layout.onBoard(size, p)) {
-              still.push(p);
+    boards.forEach((board) =>
+      [0, 0.1, 0.5, 1].forEach((amount) =>
+        ["fade", "full", "mini"].forEach((buried) => {
+          const size = board.config.size;
+          const place = (transform) =>
+            layout.pieceTransforms({
+              pieces: board.pieces,
+              config: board.config,
+              transform,
+              showUnplayed: board.showUnplayed,
+              buried,
+              stacking: amount,
+            });
+          if (board.name === "game") {
+            lifts.push(layout.turnLift(size, place([0, 0])));
+          }
+          [
+            [0, 1],
+            [1, 1],
+            [2, 1],
+            [3, 1],
+          ].forEach((to) => {
+            const turn = layout.boardTurn([0, 0], to);
+            if (!turn || turn.kind !== "flip") return;
+            flips++;
+            const label = `${board.name} ${buried} ${amount} ${to}`;
+            const from = place([0, 0]);
+            const was = new Map(from.map((p) => [p.id, p]));
+            const next = layout.carryYaws(place(to), was, turn);
+            const movers = [];
+            const still = [];
+            next.forEach((p) => {
+              const q = was.get(p.id);
+              if (
+                q.x !== p.x ||
+                q.y !== p.y ||
+                q.z !== p.z ||
+                q.kind !== p.kind
+              ) {
+                movers.push({ from: q, to: p });
+              } else if (layout.onBoard(size, p)) {
+                still.push(p);
+              }
+            });
+            const plan = motion.planFlip(movers, still, size);
+            if (!(plan.duration <= motion.FLIP_DURATION_MAX)) {
+              out.push(`${label}: lasts ${plan.duration}`);
             }
-          });
-          const plan = motion.planFlip(movers, still, size);
-          // One path for each stack
-          const paths = new Map();
-          movers.forEach(({ from }) => {
-            const key = stacking.stackKey(from);
-            const path = JSON.stringify(plan.paths.get(from.id));
-            if (paths.has(key) && paths.get(key) !== path) {
-              out.push(`${label}: ${from.id} leaves ${key}'s path`);
-            }
-            paths.set(key, path);
-          });
-          if (paths.size < 4) out.push(`${label}: ${paths.size} stacks move`);
-          // Nothing meets anything of another stack on the way
-          const index = new Map(movers.map((m) => [m.from.id, m]));
-          const pieces = from.filter((p) => p.square);
-          for (let k = 0; k <= 120; k++) {
-            const t = (k + 0.37) / 121;
-            const at = pieces.map((p) =>
-              index.has(p.id)
-                ? motion.flipAt(p, index.get(p.id).to, plan, t)
-                : p
-            );
-            const shapes = at.map(shapeOf);
-            for (let i = 0; i < at.length; i++) {
-              for (let j = i + 1; j < at.length; j++) {
-                if (
-                  stacking.stackKey(pieces[i]) !==
-                    stacking.stackKey(pieces[j]) &&
-                  meet(shapes[i], shapes[j])
-                ) {
-                  if (!amount) {
-                    today.add(`${buried} ${to}`);
-                  } else if (!today.has(`${buried} ${to}`)) {
-                    out.push(
-                      `${label} t ${t.toFixed(3)}: ${at[i].id} meets ${
-                        at[j].id
-                      }`
-                    );
+            // One path for each stack
+            const paths = new Map();
+            movers.forEach(({ from }) => {
+              const key = stacking.stackKey(from);
+              const path = JSON.stringify(plan.paths.get(from.id));
+              if (paths.has(key) && paths.get(key) !== path) {
+                out.push(`${label}: ${from.id} leaves ${key}'s path`);
+              }
+              paths.set(key, path);
+            });
+            if (paths.size < 4) out.push(`${label}: ${paths.size} stacks move`);
+            // No higher than the cap: each stack's top, where it rests or
+            // lands, and its clearance, over the least rise
+            const tops = new Map();
+            [...from, ...next]
+              .filter((p) => p.square)
+              .forEach((p) => {
+                const key = stacking.stackKey(p);
+                const top = p.y + PIECE_HEIGHT[p.kind] * scaleOf(p);
+                tops.set(key, Math.max(tops.get(key) || 0, top));
+              });
+            let cap = 0;
+            tops.forEach((top) => (cap += top + motion.FLIP_CLEARANCE));
+            cap /= motion.FLIP_RISE_FLOOR;
+            plan.paths.forEach((path, id) => {
+              highest = Math.max(highest, path.lift);
+              if (!(path.lift >= 0 && path.lift <= cap)) {
+                out.push(`${label}: ${id} rises ${path.lift} (cap ${cap})`);
+              }
+            });
+            // Leaves from where it rests, lands on its place
+            movers.forEach(({ from, to }) => {
+              const start = motion.flipAt(from, to, plan, 0);
+              const end = motion.flipAt(from, to, plan, 1 - 1e-6);
+              if (
+                Math.abs(start.x - from.x) +
+                  Math.abs(start.y - from.y) +
+                  Math.abs(start.z - from.z) >
+                1e-9
+              ) {
+                out.push(`${label}: ${from.id} starts off its place`);
+              }
+              if (
+                motion.flipAt(from, to, plan, 1) !== to ||
+                Math.abs(end.x - to.x) +
+                  Math.abs(end.y - to.y) +
+                  Math.abs(end.z - to.z) >
+                  1e-3
+              ) {
+                out.push(`${label}: ${from.id} doesn't land on its place`);
+              }
+            });
+            // Nothing meets anything of another stack on the way
+            const index = new Map(movers.map((m) => [m.from.id, m]));
+            const pieces = from.filter((p) => p.square);
+            const keys = pieces.map(stacking.stackKey);
+            for (let k = 0; k <= 120; k++) {
+              const t = (k + 0.37) / 121;
+              const shapes = pieces.map((p) =>
+                shapeOf(
+                  index.has(p.id)
+                    ? motion.flipAt(p, index.get(p.id).to, plan, t)
+                    : p
+                )
+              );
+              // Each stack's bounds, to skip the pairs far apart
+              const bounds = new Map();
+              shapes.forEach((shape, i) => {
+                const b = bounds.get(keys[i]);
+                if (!b) {
+                  bounds.set(keys[i], { box: [...shape.box], list: [i] });
+                } else {
+                  b.box[0] = Math.min(b.box[0], shape.box[0]);
+                  b.box[1] = Math.max(b.box[1], shape.box[1]);
+                  b.box[2] = Math.min(b.box[2], shape.box[2]);
+                  b.box[3] = Math.max(b.box[3], shape.box[3]);
+                  b.list.push(i);
+                }
+              });
+              const list = [...bounds.values()];
+              for (let a = 0; a < list.length; a++) {
+                for (let b = a + 1; b < list.length; b++) {
+                  const [A, B] = [list[a].box, list[b].box];
+                  if (
+                    A[0] >= B[1] - SLACK ||
+                    B[0] >= A[1] - SLACK ||
+                    A[2] >= B[3] - SLACK ||
+                    B[2] >= A[3] - SLACK
+                  ) {
+                    continue;
                   }
+                  list[a].list.forEach((i) =>
+                    list[b].list.forEach((j) => {
+                      checked++;
+                      const d = depth(shapes[i], shapes[j]);
+                      if (d > SLACK) {
+                        out.push(
+                          `${label}: ${pieces[i].id} (${keys[i]}) meets ${pieces[j].id} (${keys[j]})`
+                        );
+                      }
+                    })
+                  );
                 }
               }
             }
-          }
-        });
-      })
+          });
+        })
+      )
     );
     return {
       failures: [...new Set(out)].slice(0, 30),
-      today: [...today],
       flips,
+      checked,
+      highest,
       lifts,
       askew: layout
         .pieceTransforms({
@@ -2608,15 +2754,11 @@ test("a flip of pieces askew moves each stack as one, clear of the rest", async 
         })
         .filter((p) => p.askew).length,
     };
-  });
+  }, RANDOM_BOARDS.toString());
   expect(result.failures).toEqual([]);
-  expect(result.today.sort()).toEqual([
-    "mini 0,1",
-    "mini 1,1",
-    "mini 2,1",
-    "mini 3,1",
-  ]);
-  expect(result.flips).toBeGreaterThanOrEqual(8);
+  // 9 boards, 4 stackings, 3 kinds of buried pieces, 4 flips
+  expect(result.flips).toBe(432);
+  expect(result.checked).toBeGreaterThan(10000);
   expect(result.askew).toBeGreaterThan(20);
   expect(new Set(result.lifts).size).toBe(1);
 });
