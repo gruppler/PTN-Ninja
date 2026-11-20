@@ -221,6 +221,9 @@ export function createOutlines(scene, { flat, cap }) {
   const meshes = {};
   const geometries = { box: hullOf(flat), cap: hullOf(cap) };
   let shown = 0;
+  // How far over its base each piece's hull was brought up as last written
+  // (PIECE_LIFT or BASE_LIFT), by id
+  const lifts = new Map();
 
   // The shape's mesh, holding at least `count`, made anew only to hold more
   const meshFor = (shape, count) => {
@@ -260,6 +263,7 @@ export function createOutlines(scene, { flat, cap }) {
     // piece's top (or else the board's surface), or null for none
     write(pieces, matrixOf, baseOf = () => null) {
       shown = 0;
+      lifts.clear();
       Object.keys(geometries).forEach((shape) => {
         const list = pieces.filter(
           (piece) => (piece.kind === "cap") === (shape === "cap")
@@ -271,12 +275,11 @@ export function createOutlines(scene, { flat, cap }) {
         list.forEach((piece, i) => {
           mesh.setMatrixAt(i, matrixOf(piece));
           const base = baseOf(piece);
-          mesh.instanceColor.setXYZ(
-            i,
-            base ? base.y : NO_BASE,
-            base && base.onPiece ? PIECE_LIFT : BASE_LIFT,
-            0
-          );
+          const lift = base && base.onPiece ? PIECE_LIFT : BASE_LIFT;
+          if (base) {
+            lifts.set(piece.id, lift);
+          }
+          mesh.instanceColor.setXYZ(i, base ? base.y : NO_BASE, lift, 0);
         });
         mesh.count = list.length;
         mesh.visible = list.length > 0;
@@ -284,6 +287,12 @@ export function createOutlines(scene, { flat, cap }) {
         mesh.instanceColor.needsUpdate = true;
         shown += mesh.visible ? 1 : 0;
       });
+    },
+    // How far over its base the hull of the piece `id` was brought up as
+    // last written: PIECE_LIFT on a piece, BASE_LIFT on the board; null if
+    // it has no base, or was not written
+    liftOf(id) {
+      return lifts.has(id) ? lifts.get(id) : null;
     },
     // The meshes drawn now
     visible() {

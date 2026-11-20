@@ -75,12 +75,7 @@ import {
 } from "./geometry";
 import { createHighlights, createRoads } from "./highlights";
 import { createLabels } from "./labels";
-import {
-  BASE_LIFT,
-  OUTLINE_WIDTH,
-  PIECE_LIFT,
-  createOutlines,
-} from "./outline";
+import { OUTLINE_WIDTH, createOutlines } from "./outline";
 import {
   composeTurns,
   contactShades,
@@ -2743,11 +2738,12 @@ export function createScene(
         roadSegments: roads.segments(),
         // Each outlined piece's hull as last written: its id, the height
         // below which it is brought up (null for none) and how far over
-        // that (outline.js's PIECE_LIFT on a piece, BASE_LIFT on the board)
+        // that (outline.js's PIECE_LIFT on a piece, BASE_LIFT on the board,
+        // as it set it)
         outlineBases: [...outlineBases].map(([id, base]) => ({
           id,
           base: base ? base.y : null,
-          lift: base ? (base.onPiece ? PIECE_LIFT : BASE_LIFT) : null,
+          lift: outlines.liftOf(id),
         })),
         // The ids of the pieces outlined now, sorted
         outlined: placed
