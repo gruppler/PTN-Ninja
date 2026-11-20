@@ -1546,6 +1546,85 @@ for (const texture of TEXTURES) {
   });
 }
 
+// How many pixels round the flat on d3, as drawn now, stand out from all
+// eight of their neighbours by more than `levels` (luminance, in levels),
+// the same way: one-pixel dots. The relief, its fine detail faded out before
+// it is finer than a pixel or two (texKeep), never draws one; a step in the
+// height that one pixel's derivatives span draws a row of them, ticks along
+// the line where it is
+const dotsRound = (page, levels) =>
+  page.evaluate(
+    async ([levels]) => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const { scene, camera: cam } = window.__vm.BoardScene;
+      const p = scene.snapshot().pieces.find((p) => p.square === "d3");
+      const corners = [];
+      for (const dx of [-1, 1])
+        for (const dz of [-1, 1])
+          for (const y of [p.y, p.y + d.FLAT_THICKNESS])
+            corners.push(
+              camera.project(cam, [
+                p.x + (dx * d.FLAT_SIZE) / 2,
+                y,
+                p.z + (dz * d.FLAT_SIZE) / 2,
+              ])
+            );
+      const x0 = Math.floor(Math.min(...corners.map((c) => c[0]))) - 4;
+      const y0 = Math.floor(Math.min(...corners.map((c) => c[1]))) - 4;
+      const x1 = Math.ceil(Math.max(...corners.map((c) => c[0]))) + 4;
+      const y1 = Math.ceil(Math.max(...corners.map((c) => c[1]))) + 4;
+      const ratio = window.devicePixelRatio || 1;
+      const w = Math.round((x1 - x0) * ratio);
+      const h = Math.round((y1 - y0) * ratio);
+      const lum = scene
+        .readPixels(x0, y0, x1 - x0, y1 - y0)
+        .map(([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b);
+      let dots = 0;
+      for (let j = 1; j < h - 1; j++) {
+        for (let i = 1; i < w - 1; i++) {
+          const v = lum[j * w + i];
+          let above = 0;
+          let below = 0;
+          for (let dj = -1; dj <= 1; dj++) {
+            for (let di = -1; di <= 1; di++) {
+              const n = lum[(j + dj) * w + i + di];
+              above += v - n > levels ? 1 : 0;
+              below += n - v > levels ? 1 : 0;
+            }
+          }
+          dots += above === 8 || below === 8 ? 1 : 0;
+        }
+      }
+      return dots;
+    },
+    [levels]
+  );
+
+// Where a piece's slots meet (its face, edge and border), the relief goes
+// on smoothly where they share a look, and stops where they don't: no ticks
+// of light or dark along the line. Seen from the side, close up, round a
+// flat: as few dots with bump 1 as with bump 0 (none, as measured; the
+// ticks a step of the height drew were 107 there), and as few again with
+// the border's bump 0
+test("bump draws no ticks where a piece's slots meet", async ({ page }) => {
+  await show(page, "classic", LONE_FLAT, [-1, 2]);
+  await orthographic(page);
+  await setUI(page, "board3DZoom", 3);
+  await sceneAtRest(page);
+  const dots = {};
+  await setMaterials(page, allOf("wood", { pattern: 0, bump: 0 }));
+  dots.flat = await dotsRound(page, 12);
+  await setMaterials(page, allOf("wood", { pattern: 0, bump: 1 }));
+  dots.bumped = await dotsRound(page, 12);
+  const border = allOf("wood", { pattern: 0, bump: 1 });
+  border.players[1].flatBorder = { texture: "wood", pattern: 0, bump: 0 };
+  await setMaterials(page, border);
+  dots.borderFlat = await dotsRound(page, 12);
+  const label = JSON.stringify(dots);
+  expect(dots.bumped, label).toBeLessThanOrEqual(dots.flat + 2);
+  expect(dots.borderFlat, label).toBeLessThanOrEqual(dots.flat + 2);
+});
+
 test("bump keeps the colour from straight above", async ({ page }) => {
   await show(page, "classic", WHITE_CAP, [0, 0]);
   await setMaterials(page, allOf("stone", { pattern: 0, bump: 1 }));

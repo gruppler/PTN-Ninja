@@ -396,16 +396,23 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   diffuseColor.rgb *= 1.0 + texAmount * tex.d;
   float texR = tex.r;
   // The height, in the view's units: times the part's own scale (a mini
-  // piece's), as the view's derivatives are; none where the slot changes
-  // within the pixels' quad, whose step in height would draw a seam
+  // piece's), as the view's derivatives are
   float texH = tex.h * matA.w * TEX_BUMP[texKind]
-    * length(dFdx(vViewPosition)) / max(length(dFdx(MAT_POS)), 1e-6)
-    * (fwidth(float(MAT_SLOT)) > 0.0 ? 0.0 : 1.0);
+    * length(dFdx(vViewPosition)) / max(length(dFdx(MAT_POS)), 1e-6);
+  // Whether the look changes between this pixel and a neighbour its
+  // derivatives take (a piece's slots, whose looks may differ, meet within
+  // its triangles): there the height can step from one look's relief to the
+  // other's, and its derivatives would tilt the surface steeply in one
+  // pixel, a seam, so the bump is left out there. Where the slots share a
+  // look the height goes on smoothly across them, and so does the bump.
+  bool texSeam = fwidth(matA.x) + fwidth(matA.z) + fwidth(matA.w) > 0.0;
 `;
 
-// After <normal_fragment_maps>: the bump
+// After <normal_fragment_maps>: the bump, but on a seam (taken outside the
+// branch, as derivatives must be)
 export const TEXTURE_NORMAL = /* glsl */ `
-  normal = texBump(-vViewPosition, normal, texH);
+  vec3 texBumped = texBump(-vViewPosition, normal, texH);
+  normal = texSeam ? normal : texBumped;
 `;
 
 // After <roughnessmap_fragment> and <metalnessmap_fragment>
