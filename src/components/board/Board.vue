@@ -1929,7 +1929,14 @@ export default {
     // left one does from the space around it: without the browser's own
     // scrolling, pasting or opening of links
     middleStart(event) {
-      if (event.button !== 1 || this.middleFrom || !this.board3D) {
+      // With another button already down, a drag of its own may be under
+      // way: two at once would leave the page's cursor grabbing
+      if (
+        event.button !== 1 ||
+        event.buttons !== 4 ||
+        this.middleFrom ||
+        !this.board3D
+      ) {
         return;
       }
       event.preventDefault();
