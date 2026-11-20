@@ -1118,6 +1118,123 @@ test("a flattened wall falls as the capstone lands", async ({ page }) => {
   expect(tip.end).toBe(true);
 });
 
+// Buried Pieces: Mini. A capstone lands on a wall over a stack too tall to
+// keep its bottom flat, which goes into the square's mini pile as the stack
+// comes down a flat: the wall comes down with its stack, standing on the
+// flat under it all the way, before the capstone lands on its real top and
+// rides it down; the capstone's arc is no higher for the burial. Undone,
+// the wall goes up with its stack as it stands up, never sinking into it.
+// So too a wall that stays a wall on such a stack.
+test("a flattened wall on a stack that buries its bottom piece comes down with its stack", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { motion, dimensions } = await window.app.$scene3d();
+    const { FLAT_THICKNESS: t, PIECE_HEIGHT } = dimensions;
+    const at = (square, p) => ({ ...p, square, x: 0, z: 0, yaw: 0 });
+    const flat = (id, y) => at("c4", { id, kind: "flat", y });
+    // Where the bottom flat goes: the square's mini pile, beside the stack
+    const pile = { x: 0.35, y: 0, z: 0.35, mini: true, scale: 0.2 };
+    const wall = (y) => at("c4", { id: "w", kind: "wall", y, yaw: 0.7 });
+    const capOn = (y) => at("c4", { id: "c", kind: "cap", y });
+    const capOff = { ...at("c3", { id: "c", kind: "cap", y: t }), z: 1 };
+    const topOf = (p) =>
+      p.y +
+      (p.kind === "cap"
+        ? PIECE_HEIGHT.cap
+        : motion.standingTop(
+            p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0
+          )) *
+        (p.scale === undefined ? 1 : p.scale);
+    // The motions from `shown` to `targets` (each given its `from` and `to`),
+    // by id, with where each piece is every 5 ms of them, from 0 to the end
+    // of the last
+    const run = (shown, targets) => {
+      const of = (list, id) => list.find((p) => p.id === id);
+      const motions = motion
+        .motionsFor(shown, targets, { animate: true })
+        .map((m) => ({ ...m, from: of(shown, m.id), to: of(targets, m.id) }));
+      const byId = Object.fromEntries(motions.map((m) => [m.id, m]));
+      const end = Math.max(...motions.map(motion.motionEnd));
+      const still = Object.fromEntries(targets.map((p) => [p.id, p]));
+      const frames = [];
+      for (let e = 0; e <= end + 0.005; e += 0.005) {
+        const frame = { e };
+        targets.forEach(({ id }) => {
+          frame[id] = byId[id] ? motion.placementAt(byId[id], e) : still[id];
+        });
+        frames.push(frame);
+      }
+      return { byId, frames, end };
+    };
+    // Where the wall's base is off the top of the flat under it, by frame
+    const gaps = ({ frames }) =>
+      frames
+        .map((f) => [f.e, f.w.y - topOf(f.f2)])
+        .filter(([, gap]) => Math.abs(gap) > 1e-6)
+        .map(([e, gap]) => `${e.toFixed(3)}: ${gap.toFixed(4)}`);
+    const before = [flat("f1", 0), flat("f2", t), wall(2 * t), capOff];
+    const after = [
+      { ...flat("f1", 0), ...pile },
+      flat("f2", 0),
+      { ...wall(t), kind: "flat", yaw: 0 },
+      capOn(2 * t),
+    ];
+    const smash = run(before, after);
+    const { c: cap } = smash.byId;
+    const lands = cap.delay + cap.duration;
+    // On the wall's top from landing to the end
+    const ride = smash.frames
+      .filter((f) => f.e >= lands)
+      .map((f) => [f.e, f.c.y - topOf(f.w)])
+      .filter(([, gap]) => Math.abs(gap) > 1e-9)
+      .map(([e, gap]) => `${e.toFixed(3)}: ${gap.toFixed(4)}`);
+    const peak = ({ frames }) => Math.max(...frames.map((f) => f.c.y));
+    // The same move with nothing buried: the stack stays as it is
+    const plain = run(before, [
+      flat("f1", 0),
+      flat("f2", t),
+      { ...wall(2 * t), kind: "flat", yaw: 0 },
+      capOn(3 * t),
+    ]);
+    const undo = run(after, before);
+    // A wall that stays a wall on the stack as it comes down, and goes up
+    const standing = run(
+      [flat("f1", 0), flat("f2", t), wall(2 * t)],
+      [{ ...flat("f1", 0), ...pile }, flat("f2", 0), wall(t)]
+    );
+    const standingUndo = run(
+      [{ ...flat("f1", 0), ...pile }, flat("f2", 0), wall(t)],
+      [flat("f1", 0), flat("f2", t), wall(2 * t)]
+    );
+    return {
+      lands,
+      kinds: Object.values(smash.byId)
+        .map((m) => [m.id, m.kind])
+        .sort(),
+      smash: gaps(smash),
+      ride,
+      peak: peak(smash),
+      plainPeak: peak(plain),
+      undo: gaps(undo),
+      standing: gaps(standing),
+      standingUndo: gaps(standingUndo),
+    };
+  });
+  expect(result.kinds).toEqual([
+    ["c", "arc"],
+    ["f1", "lift"],
+    ["f2", "lift"],
+    ["w", "tip"],
+  ]);
+  expect(result.smash).toEqual([]);
+  expect(result.ride).toEqual([]);
+  expect(result.peak).toBeLessThanOrEqual(result.plainPeak + 0.01);
+  expect(result.undo).toEqual([]);
+  expect(result.standing).toEqual([]);
+  expect(result.standingUndo).toEqual([]);
+});
+
 test("a move mid-flight goes on from where the piece is", async ({ page }) => {
   await loadPTN(page, POSITION);
   const { before, after } = await across(page, "game/INSERT_PLY", "a3");

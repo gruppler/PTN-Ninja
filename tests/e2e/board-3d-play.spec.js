@@ -1017,6 +1017,126 @@ test.describe("mini buried pieces", () => {
       await setUI(page, "boardTransform", [0, 0]);
     }
   });
+
+  // b2's capstone smashes e2's wall, on top of six: seven is over the carry
+  // limit, so e2's bottom flat goes into its mini pile as the capstone comes,
+  // and the stack comes down a flat under the wall. Frame by frame, played
+  // and undone, no piece passes into another (as "a step by the hotkey
+  // before a move has landed" checks: deeper than 0.005), and the wall's
+  // base stays on the flat under it.
+  test("a wall smashed on a stack that buries a piece comes down with it", async ({
+    page,
+  }) => {
+    test.setTimeout(480000);
+    await loadPTN(
+      page,
+      '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1121C,x2,121212S,x/x6 1 10"]'
+    );
+    await setUI(page, "board3DBuried", "mini");
+    await enter3D(page);
+    const dims = await page.evaluate(
+      async () => (await window.app.$scene3d()).dimensions
+    );
+    const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT, SELECTED_LIFT } = dims;
+    const { cap, wall, ids } = await page.evaluate(() => {
+      const pieces = Object.values(window.app.$store.state.game.board.pieces);
+      const on = (square) => pieces.filter((p) => p.square === square);
+      return {
+        cap: on("b2").find((p) => p.isCapstone).id,
+        wall: on("e2").find((p) => p.isStanding).id,
+        ids: window.__vm.BoardScene.scene.snapshot().pieces.map((p) => p.id),
+      };
+    });
+    const scaleOf = (p) => (p.scale === undefined ? 1 : p.scale);
+    // A capstone's disc, or a flat's footprint stood on its edge as far as
+    // it stands, then turned by its yaw
+    const boxOf = (p) => {
+      const k = scaleOf(p);
+      const stand = p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
+      const a = (stand * Math.PI) / 2;
+      const height =
+        p.kind === "cap"
+          ? PIECE_HEIGHT.cap * k
+          : (FLAT_THICKNESS * Math.cos(a) + FLAT_SIZE * Math.sin(a)) * k;
+      let hx = (FLAT_SIZE / 2) * k;
+      let hz = hx;
+      if (p.kind !== "cap") {
+        const across =
+          (FLAT_SIZE * Math.cos(a) + FLAT_THICKNESS * Math.sin(a)) / 2;
+        const c = Math.abs(Math.cos(p.yaw || 0));
+        const s = Math.abs(Math.sin(p.yaw || 0));
+        hx = (across * c + (FLAT_SIZE / 2) * s) * k;
+        hz = (across * s + (FLAT_SIZE / 2) * c) * k;
+      }
+      return [p.x - hx, p.x + hx, p.y, p.y + height, p.z - hz, p.z + hz];
+    };
+    const depthOf = (a, b) =>
+      Math.min(
+        Math.min(a[1], b[1]) - Math.max(a[0], b[0]),
+        Math.min(a[3], b[3]) - Math.max(a[2], b[2]),
+        Math.min(a[5], b[5]) - Math.max(a[4], b[4])
+      );
+    // The pairs of pieces passing into each other, with the first frame
+    // each does, and the frames at which the wall's base is off the top of
+    // the full-size piece under it
+    const faults = (frames) => {
+      const found = new Map();
+      const off = [];
+      frames.forEach(({ others }, i) => {
+        const shown = Object.values(others).filter((p) => p && !p.faded);
+        const boxes = shown.map(boxOf);
+        for (let j = 0; j < shown.length; j++) {
+          for (let k = j + 1; k < shown.length; k++) {
+            const depth = depthOf(boxes[j], boxes[k]);
+            const pair = [shown[j].id, shown[k].id].sort().join(" ");
+            if (depth > 0.005 && !found.has(pair)) {
+              found.set(pair, `frame ${i}: ${depth.toFixed(4)}`);
+            }
+          }
+        }
+        const w = others[wall];
+        const under = shown
+          .filter(
+            (p) =>
+              p.id !== wall &&
+              !p.mini &&
+              Math.abs(p.x - w.x) < 1e-6 &&
+              Math.abs(p.z - w.z) < 1e-6 &&
+              p.y < w.y
+          )
+          .sort((a, b) => b.y - a.y)[0];
+        const gap = w.y - (under.y + FLAT_THICKNESS * scaleOf(under));
+        if (Math.abs(gap) > 1e-6) {
+          off.push(`frame ${i}: ${gap.toFixed(4)}`);
+        }
+      });
+      return { overlaps: Object.fromEntries(found), off };
+    };
+    const smash = await playFrames(
+      page,
+      cap,
+      [["true", `"game/INSERT_PLY", "4b2>121*"`]],
+      SELECTED_LIFT,
+      ids
+    );
+    expect(smash.done).toBe(1);
+    const flattened = smash.frames[smash.frames.length - 1].others[wall];
+    expect(flattened.kind).toBe("flat");
+    expect(faults(smash.frames)).toEqual({ overlaps: {}, off: [] });
+    await atRest(page);
+    const undone = await playFrames(
+      page,
+      cap,
+      [["true", `"game/PREV", { half: false, times: 1 }`]],
+      SELECTED_LIFT,
+      ids
+    );
+    expect(undone.done).toBe(1);
+    expect(undone.frames[undone.frames.length - 1].others[wall].kind).toBe(
+      "wall"
+    );
+    expect(faults(undone.frames)).toEqual({ overlaps: {}, off: [] });
+  });
 });
 
 test("a touch forgets where the mouse was", async ({ browser, baseURL }) => {

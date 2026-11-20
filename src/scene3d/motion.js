@@ -1069,8 +1069,26 @@ const tuckAt = (from, to, t, duration = PIECE_TRANSITION) => {
 // way while it waits, and sets off from where that has it then (`depart`).
 // A capstone landing on a wall (`perch`) arcs onto the
 // standing wall's top and rides it down as it falls; a wall flattened while
-// in the air (`stood`) lands standing, and falls at `fallAt`.
+// in the air (`stood`) lands standing, and falls at `fallAt`. A piece
+// changing stance on a stack that comes down or goes up as a piece below is
+// buried or freed (`sink`, { delay, duration }: its stack's clock) goes down
+// or up with its stack on that clock, and changes stance on its own.
 export function placementAt(motion, elapsed) {
+  if (motion.sink) {
+    const { sink, from, to } = motion;
+    const placed = placementAt({ ...motion, sink: null }, elapsed);
+    const s = (elapsed - sink.delay) / sink.duration;
+    if (s >= 1 && placed === to) {
+      return to;
+    }
+    const y =
+      s <= 0
+        ? from.y
+        : s >= 1
+        ? to.y
+        : liftAt(from, { ...from, y: to.y }, s, sink.duration).y;
+    return placed.y === y ? placed : { ...placed, y };
+  }
   const { to, kind, delay = 0, duration, prior } = motion;
   const from = motion.depart || motion.from;
   const t = (elapsed - delay) / duration;
@@ -1129,7 +1147,10 @@ export const motionEnd = (motion) =>
     ? motion.delay + motion.duration + FLATTEN_TIME
     : motion.stood
     ? motion.fallAt + FLATTEN_TIME
-    : (motion.delay || 0) + motion.duration;
+    : Math.max(
+        (motion.delay || 0) + motion.duration,
+        motion.sink ? motion.sink.delay + motion.sink.duration : 0
+      );
 
 // Whether two placements are drawn alike
 const samePose = (a, b) =>
@@ -1742,8 +1763,8 @@ const setOff = (motion, d, leaving) => {
 // The motions that take the pieces as drawn (`shown`, placements) to their
 // `targets` (pieceTransforms'), each from its drawn placement, so that a move
 // arriving mid-flight goes on from where the piece is: [{ id, kind, delay,
-// duration, h?, perch?, stood?, fallAt?, tuck? }], none for a piece drawn
-// where it belongs, nor for one that comes or goes, nor for one in `keep`
+// duration, h?, perch?, stood?, fallAt?, tuck?, sink? }], none for a piece
+// drawn where it belongs, nor for one that comes or goes, nor for one in `keep`
 // (by id, a motion still under way, with its `from`, `to` and `elapsed`
 // seconds, which goes on as it is). Empty when !animate.
 //   arc  — a piece changing square, between the reserve and the board, or
@@ -1799,7 +1820,10 @@ const setOff = (motion, d, leaving) => {
 //          and the stack above it moves in the other: down after it has
 //          gone, up before it comes.
 //   tip  — in the same place, a wall become a flat or a flat a wall:
-//          PIECE_TRANSITION. A wall flattened by a capstone landing on its
+//          PIECE_TRANSITION. On a stack that comes down or goes up as a
+//          piece below is buried or freed, it does so with the stack, on
+//          the stack's clock (`sink`), and changes stance on its own. A
+//          wall flattened by a capstone landing on its
 //          square falls as the capstone lands, after its delay and duration,
 //          over FLATTEN_TIME; the capstone lands on the standing wall's top
 //          (`perch`, how far above its own place) and rides it down. A wall
@@ -1863,32 +1887,41 @@ export function motionsFor(
 
   // A piece buried into a mini pile goes in the first half, and its stack
   // comes down in the second; a freed one comes out in the second half, once
-  // its stack has gone up
+  // its stack has gone up. A piece of the stack changing stance (a wall a
+  // capstone flattens, or one standing up again as that is undone) goes
+  // down or up with it on that clock (`sink`), keeping its own for its
+  // stance.
   const half = PIECE_TRANSITION / 2;
   const squares = new Map();
   list.forEach((motion) => {
-    if (motion.kind === "lift" && motion.to.square) {
+    if ((motion.kind === "lift" || motion.kind === "tip") && motion.to.square) {
       const key = motion.to.square;
       squares.set(key, [...(squares.get(key) || []), motion]);
     }
   });
   squares.forEach((lifts) => {
     const tucked = lifts.filter(
-      ({ from, to }) => Boolean(from.mini) !== Boolean(to.mini)
+      ({ kind, from, to }) =>
+        kind === "lift" && Boolean(from.mini) !== Boolean(to.mini)
     );
     if (!tucked.length) {
       return;
     }
     const buried = Boolean(tucked[0].to.mini);
     lifts.forEach((motion) => {
-      motion.duration = half;
       const tuck = tucked.includes(motion);
+      // Buried: it goes first, then the stack; freed: the stack first
+      const second = tuck ? !buried : buried && !motion.from.mini;
+      const delay = second ? half : 0;
+      if (motion.kind === "tip") {
+        motion.sink = { delay, duration: half };
+        return;
+      }
+      motion.duration = half;
       if (tuck) {
         motion.tuck = true;
       }
-      // Buried: it goes first, then the stack; freed: the stack first
-      const second = tuck ? !buried : buried && !motion.from.mini;
-      motion.delay = second ? half : 0;
+      motion.delay = delay;
     });
   });
 
