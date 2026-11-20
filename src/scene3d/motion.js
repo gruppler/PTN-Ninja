@@ -2199,10 +2199,11 @@ export function motionsFor(
       motion.delay = lands;
       motion.duration = FLATTEN_TIME;
     } else if (motion.kind === "arc") {
+      // (at the yaw layout gives a wall there, its askew turn too)
       motion.stood = {
         ...to,
         kind: "wall",
-        yaw: WALL_YAW[to.color],
+        yaw: WALL_YAW[to.color] + (to.askew ? to.askew.yaw : 0),
       };
       motion.duration = Math.min(motion.duration, lands);
       motion.fallAt = lands;

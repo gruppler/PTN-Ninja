@@ -1118,6 +1118,56 @@ test("a flattened wall falls as the capstone lands", async ({ page }) => {
   expect(tip.end).toBe(true);
 });
 
+// A wall flattened as it lands, set askew (stacking): it lands standing at
+// the yaw layout gives a wall there, its askew turn and all, so it turns
+// only as it falls, not round and back as it lands
+test("a wall flattened in the air lands standing at its askew wall's yaw", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { motion, dimensions } = await window.app.$scene3d();
+    const { FLAT_THICKNESS: t, WALL_YAW } = dimensions;
+    const askew = { dx: 0.01, dz: -0.02, yaw: 0.05 };
+    const wallFrom = {
+      id: "w",
+      color: 1,
+      kind: "wall",
+      square: "c3",
+      x: 0,
+      y: 0,
+      z: 1,
+      yaw: WALL_YAW[1] - 0.03,
+    };
+    const wallTo = {
+      id: "w",
+      color: 1,
+      kind: "flat",
+      square: "c4",
+      x: askew.dx,
+      y: 0,
+      z: askew.dz,
+      yaw: askew.yaw,
+      askew,
+    };
+    const capFrom = { id: "c", color: 2, kind: "cap", square: "c5", x: 0 };
+    const capTo = { id: "c", color: 2, kind: "cap", square: "c4", x: 0 };
+    const wall = motion
+      .motionsFor(
+        [wallFrom, { ...capFrom, y: 0, z: -1, yaw: 0 }],
+        [wallTo, { ...capTo, y: t, z: 0, yaw: 0 }],
+        { animate: true }
+      )
+      .find((m) => m.id === "w");
+    return {
+      kind: wall.kind,
+      stood: wall.stood && wall.stood.yaw,
+      expected: WALL_YAW[1] + askew.yaw,
+    };
+  });
+  expect(result.kind).toBe("arc");
+  expect(result.stood).toBeCloseTo(result.expected, 12);
+});
+
 // Buried Pieces: Mini. A capstone lands on a wall over a stack too tall to
 // keep its bottom flat, which goes into the square's mini pile as the stack
 // comes down a flat: the wall comes down with its stack, standing on the
