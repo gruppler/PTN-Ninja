@@ -23,6 +23,7 @@ const {
   topView,
   holdWhen,
   shadeFrames,
+  contactJumps,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -9666,9 +9667,10 @@ test("a piece setting off late is shaded as near as it is all the way", async ({
     const { scene } = window.__scene;
     scene.setPieces(lists[0], window.app.$store.state.game.config.pieceCounts);
   }, plan.lists);
-  const { SELECTED_LIFT } = await page.evaluate(
+  const dims = await page.evaluate(
     async () => (await window.app.$scene3d()).dimensions
   );
+  const { SELECTED_LIFT } = dims;
   const set = (i) =>
     `window.__lateAt = performance.now(); window.__scene.scene.setPieces(window.__late[${i}], window.app.$store.state.game.config.pieceCounts, { animate: true })`;
   const { frames, done } = await shadeFrames(
@@ -9681,29 +9683,43 @@ test("a piece setting off late is shaded as near as it is all the way", async ({
         set(2),
       ],
     ],
-    { step: 0.005 }
+    { step: 0.005, others: plan.lists[2].map(({ id }) => id) }
   );
   await dropScene(page);
   expect(done).toBe(2);
   const near = ({ shade, contact }) => shade + contact;
+  // Its shade on the board, as it changes from frame to frame over `q`, by
+  // no more than its height does over SELECTED_LIFT
   const jumps = (q) =>
     frames.slice(1).flatMap((b, i) => {
       const a = frames[i];
       const over = (p) =>
         Math.abs(p.x - q.x) < 0.5 && Math.abs(p.z - q.z) < 0.5;
-      const change = Math.abs(near(b) - near(a));
+      const change = Math.abs(b.shade - a.shade);
       return over(a.p) &&
         over(b.p) &&
         change > Math.abs(b.p.y - a.p.y) / SELECTED_LIFT + 1e-6
         ? [
-            `frame ${i + 1}: ${near(a).toFixed(3)} at y ${a.p.y.toFixed(
+            `frame ${i + 1}: ${a.shade.toFixed(3)} at y ${a.p.y.toFixed(
               3
-            )} to ${near(b).toFixed(3)} at y ${b.p.y.toFixed(3)}`,
+            )} to ${b.shade.toFixed(3)} at y ${b.p.y.toFixed(3)}`,
           ]
         : [];
     });
   expect(jumps(plan.c1), "over c1").toEqual([]);
   expect(jumps(plan.d1), "over d1").toEqual([]);
+  // And its stack contact on each piece it is over, by no more than the gap
+  // between them (as it slides off the piece it rode on, or comes down onto
+  // d1's stack)
+  const lowers = new Set(
+    frames.flatMap(({ contacts }) =>
+      contacts.filter((c) => c.upper === "h1").map((c) => c.id)
+    )
+  );
+  expect(lowers.size).toBeGreaterThan(0);
+  lowers.forEach((lower) =>
+    expect(contactJumps(frames, lower, "h1", dims), `on ${lower}`).toEqual([])
+  );
   // Shaded as it comes down onto d1's stack, and whole there
   const last = frames[frames.length - 1];
   expect(last.p.y).toBeCloseTo(plan.lands, 9);

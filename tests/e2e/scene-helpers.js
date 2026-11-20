@@ -566,7 +566,91 @@ const shadeFrames = (
     [id, steps, scene, step, most, others]
   );
 
+// How far a flat or wall (a drawn piece) stands: 0 lying, 1 standing
+const standOf = (p) =>
+  p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
+// How far `upper` (a drawn piece) is from lying on `lower`, as the scene
+// grades their stack contact: up over its top (as it stands), or out to the
+// side over the outer half of their footprints' overlap (SELECTED_LIFT at its
+// edge), whichever is more; null if their footprints do not overlap.
+// `dims`: the scene's dimensions
+const contactGap = (upper, lower, dims) => {
+  const half = ({ kind, scale = 1 }) =>
+    ((kind === "cap" ? dims.CAP_DIAMETER : dims.FLAT_SIZE) / 2) * scale;
+  const near = half(upper) + half(lower);
+  const off = Math.max(
+    Math.abs(upper.x - lower.x),
+    Math.abs(upper.z - lower.z)
+  );
+  if (off >= near) {
+    return null;
+  }
+  const a = (standOf(lower) * Math.PI) / 2;
+  const top =
+    lower.y +
+    (lower.kind === "cap"
+      ? dims.PIECE_HEIGHT.cap
+      : dims.FLAT_THICKNESS * Math.cos(a) + dims.FLAT_SIZE * Math.sin(a)) *
+      (lower.scale === undefined ? 1 : lower.scale);
+  return Math.max(
+    0,
+    upper.y - top,
+    dims.SELECTED_LIFT * ((2 * off) / near - 1)
+  );
+};
+// The stack contact `upper` makes on `lower` in a shadeFrames frame (0 for
+// none)
+const contactIn = ({ contacts }, lower, upper) => {
+  const contact = contacts.find((c) => c.id === lower && c.upper === upper);
+  return contact ? contact.opacity : 0;
+};
+// The shadeFrames frames in a row, `upper` drawn over `lower` in either, at
+// which the contact `upper` makes on `lower` changes by more than the gap
+// between them (contactGap) does, over SELECTED_LIFT, plus the change in how
+// far `lower` stands, give or take 1e-6. The pieces as drawn are each
+// frame's `others`, `p` the frame's own piece.
+const contactJumps = (frames, lower, upper, dims) =>
+  frames.slice(1).flatMap((b, i) => {
+    const a = frames[i];
+    const drawn = (frame, id) =>
+      frame.others[id] || (frame.p.id === id ? frame.p : null);
+    const gap = (frame) => {
+      const u = drawn(frame, upper);
+      const l = drawn(frame, lower);
+      return u && l ? contactGap(u, l, dims) : null;
+    };
+    // (clear of it in one of them: as far as no contact)
+    const [ga, gb] = [gap(a), gap(b)];
+    if (ga === null && gb === null) {
+      return [];
+    }
+    const far = (g) => (g === null ? dims.SELECTED_LIFT : g);
+    const change = Math.abs(
+      contactIn(b, lower, upper) - contactIn(a, lower, upper)
+    );
+    const allowed =
+      Math.abs(far(gb) - far(ga)) / dims.SELECTED_LIFT +
+      Math.abs(standOf(drawn(b, lower)) - standOf(drawn(a, lower))) +
+      1e-6;
+    return change > allowed
+      ? [
+          `frame ${i + 1}: ${upper} on ${lower} ${contactIn(
+            a,
+            lower,
+            upper
+          ).toFixed(3)} at gap ${far(ga).toFixed(3)} to ${contactIn(
+            b,
+            lower,
+            upper
+          ).toFixed(3)} at gap ${far(gb).toFixed(3)}`,
+        ]
+      : [];
+  });
+
 module.exports = {
+  contactGap,
+  contactIn,
+  contactJumps,
   shadeFrames,
   holdWhen,
   rgbOf,

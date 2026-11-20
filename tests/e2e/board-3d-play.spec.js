@@ -16,6 +16,8 @@ const {
   showing,
   holdWhen,
   shadeFrames,
+  contactIn,
+  contactJumps,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -3411,9 +3413,80 @@ for (const [name, ptn, pieceOf, place, steps] of [
   });
 }
 
+// How far a flat or wall (a drawn piece) stands: 0 lying, 1 standing
+const standOf = (p) =>
+  p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
+
+// Pieces carried together keep their contact whole all the way; the one
+// carried lowest parts from the piece left under it, and comes down onto
+// the stack it lands on, its contact with each graded by the gap between
+// them, nothing popping
+test("pieces carried together stay in contact all the way", async ({
+  page,
+}) => {
+  // (each frame drawn and looked at in turn)
+  test.setTimeout(480000);
+  // c3: three white flats; d3: a black flat; 2c3> carries the top two
+  await loadPTN(
+    page,
+    '[Size "5"]\n\n1. a1 e5 2. c3 d3 3. c2 b3 4. c2+ b4 5. c2 b5 6. c2+ a5'
+  );
+  await enter3D(page);
+  const [left, carried, top, onto] = await page.evaluate(() => {
+    const pieces = Object.values(window.app.$store.state.game.board.pieces);
+    const stack = pieces
+      .filter((p) => p.square === "c3")
+      .sort((a, b) => a.z - b.z)
+      .map((p) => p.id);
+    return [...stack, pieces.find((p) => p.square === "d3").id];
+  });
+  const dims = await page.evaluate(
+    async () => (await window.app.$scene3d()).dimensions
+  );
+  const { SELECTED_LIFT } = dims;
+  const { frames, done } = await playFrames(
+    page,
+    carried,
+    [["true", `"game/INSERT_PLY", "2c3>"`]],
+    SELECTED_LIFT,
+    [left, carried, top, onto]
+  );
+  expect(done).toBe(1);
+  // It flew
+  expect(Math.max(...frames.map(({ p }) => p.y))).toBeGreaterThan(
+    SELECTED_LIFT
+  );
+  const parted = frames.flatMap((frame, i) => {
+    const contact = contactIn(frame, carried, top);
+    return contact < 0.98 ? [`frame ${i}: ${contact.toFixed(3)}`] : [];
+  });
+  expect(parted, "the carried pair's contact").toEqual([]);
+  expect(
+    contactJumps(frames, left, carried, dims),
+    "with the piece left behind"
+  ).toEqual([]);
+  expect(
+    contactJumps(frames, onto, carried, dims),
+    "with the stack it lands on"
+  ).toEqual([]);
+  // Graded on the way down onto d3, not only at rest
+  expect(
+    frames.some(({ contacts }) => {
+      const c = contacts.find((c) => c.id === onto);
+      return c && c.opacity > 0 && c.opacity < 1;
+    }),
+    "graded onto d3"
+  ).toBe(true);
+  const last = frames[frames.length - 1];
+  expect(contactIn(last, carried, top)).toBe(1);
+  expect(contactIn(last, onto, carried)).toBe(1);
+});
+
 // A capstone flattening a wall: the wall has no stack contact while it
-// stands or falls, only once it lies flat under the capstone (then whole);
-// and called back, none once it starts to stand up again, and none at rest
+// stands, and gets one as it lies down under the capstone, graded by how
+// flat it lies and how near the capstone is, whole once both rest; called
+// back, it loses it likewise as the capstone rises and the wall stands up,
+// none once it stands; nothing popping either way
 test("a capstone crushing a wall darkens it only once it lies flat", async ({
   page,
 }) => {
@@ -3428,15 +3501,17 @@ test("a capstone crushing a wall darkens it only once it lies flat", async ({
         ).id
     )
   );
-  const { SELECTED_LIFT } = await page.evaluate(
+  const dims = await page.evaluate(
     async () => (await window.app.$scene3d()).dimensions
   );
+  const { SELECTED_LIFT } = dims;
   const d3 = await squareOf(page, "d3");
   const lying = (p) => p.kind === "flat" && p.stand === undefined;
+  // No contact while it stands
   const wrong = (frames) =>
     frames.flatMap(({ p, contacts, others }, i) => {
       const contact = contacts.find((c) => c.id === wall);
-      return contact && !lying(others[wall])
+      return contact && standOf(others[wall]) >= 1
         ? [
             `frame ${i}: ${contact.opacity.toFixed(3)} on the wall, ${
               others[wall].kind
@@ -3457,11 +3532,12 @@ test("a capstone crushing a wall darkens it only once it lies flat", async ({
     cap,
     [["true", `"game/INSERT_PLY", "c3>"`]],
     SELECTED_LIFT,
-    [wall]
+    [wall, cap]
   );
   expect(crush.done).toBe(1);
   expect(overWall(crush.frames)).toBeGreaterThan(2);
   expect(wrong(crush.frames)).toEqual([]);
+  expect(contactJumps(crush.frames, wall, cap, dims)).toEqual([]);
   const crushed = crush.frames[crush.frames.length - 1];
   expect(lying(crushed.others[wall])).toBe(true);
   expect(crushed.contacts).toContainEqual({
@@ -3475,10 +3551,19 @@ test("a capstone crushing a wall darkens it only once it lies flat", async ({
     cap,
     [["true", `"game/PREV", { half: false, times: 1 }`]],
     SELECTED_LIFT,
-    [wall]
+    [wall, cap]
   );
   expect(undone.done).toBe(1);
   expect(wrong(undone.frames)).toEqual([]);
+  expect(contactJumps(undone.frames, wall, cap, dims)).toEqual([]);
+  // Graded as it goes, not dropped at once
+  expect(
+    undone.frames.some(({ contacts }) => {
+      const c = contacts.find((c) => c.id === wall);
+      return c && c.opacity > 0 && c.opacity < 1;
+    }),
+    "graded as the capstone leaves"
+  ).toBe(true);
   const stood = undone.frames[undone.frames.length - 1];
   expect(stood.others[wall].kind).toBe("wall");
   expect(stood.contacts.find((c) => c.id === wall)).toBe(undefined);
