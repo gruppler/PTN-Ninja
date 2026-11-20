@@ -2,8 +2,8 @@
 // slotLook's) reaches a shader as two vec4 uniforms per slot, set without
 // recompiling; the shader picks its slot (MAT_SLOT, which the material
 // defines) and applies the texture to the colour, the roughness and
-// metalness to three.js's, and sheen and clearcoat to its layers. No texture
-// is drawn yet: every texture, as "none", changes nothing.
+// metalness to three.js's, and sheen and clearcoat to its layers. Stone, wood
+// and brushed metal are drawn in the theme's colours (TEXTURE_HEAD).
 import { DEFAULTS } from "../utils/materials";
 
 export const TEXTURE_INDEX = { none: 0, stone: 1, wood: 2, metal: 3, glass: 4 };
@@ -83,31 +83,255 @@ export function replaceChunk(source, chunk, text) {
   return source.replace(include, text);
 }
 
-// The uniforms, three slots of each, and the textures: each gives, at a
-// point, its colour's zero-mean change d (the colour times 1 + d), its
-// height h (for the bump) and its roughness's change r. Texture 0 (none) is
-// the only one here: d = h = r = 0.
+// How many octaves of noise the textures add up: the PROC_OCTAVES define
+// (materials.js), until Task 8 sets it per Quality tier
+export const OCTAVES = 3;
+
+// Each texture's recipe: its colour's contrast at pattern 0.5 (at pattern p
+// the colour is multiplied by 1 + 2·p·contrast·d), its roughness's
+// variation (likewise), its height at bump 1, in squares, how many of its
+// features a square holds, and its fBm's gain. Wood is Craig's Blender
+// recipe: fBm stretched `stretch` to 1 along the grain, its coordinates
+// warped by a second fBm `distortion` times over, through a colour ramp of
+// five stops, odd about the noise's middle so that its mean is zero. Stone
+// and metal follow the spike's (prototype/photoreal-3d procSurface):
+// stone's clouds, veins and speckle, metal's slow blotches and fine streaks.
+// Stone's veins lie on one side of the colour; `veins` is their mean, which
+// is taken off them. Measured: the veins' mean at 400,000 random points of
+// the noise ported to JavaScript, at OCTAVES 3 (0.309 at 2, 0.360 at 4).
+export const RECIPES = {
+  stone: {
+    contrast: 0.25,
+    rough: 0.2,
+    bump: 0.003,
+    scale: 4,
+    gain: 0.5,
+    veins: 0.343,
+  },
+  wood: {
+    contrast: 0.35,
+    rough: 0.15,
+    bump: 0.004,
+    scale: 5,
+    gain: 0.75,
+    stretch: 18,
+    distortion: 2,
+    ramp: [-1, -0.45, 0, 0.45, 1],
+  },
+  metal: { contrast: 0.12, rough: 0.35, bump: 0.002, scale: 3, gain: 0.5 },
+};
+
+// How much finer a group's pattern is than its recipe's scale: a board,
+// panel or frame part is far larger than a piece
+export const GROUP_SCALE = { piece: 1, board: 0.4, panel: 0.4, frame: 0.4 };
+
+// How far either side of its middle the fBm's values mostly lie: what is
+// taken as its whole range, from -1 to 1, before a ramp or a mix
+const NOISE_SPAN = 0.2;
+
+const glslFloat = (value) => {
+  const text = String(value);
+  return /[.e]/.test(text) ? text : `${text}.0`;
+};
+// A recipe's field for each texture index, as a GLSL const array: none
+// first, glass last, both 0
+const byKind = (field) =>
+  `float[5](0.0, ${["stone", "wood", "metal"]
+    .map((name) => glslFloat(RECIPES[name][field]))
+    .join(", ")}, 0.0)`;
+
+// The uniforms, three slots of each, and the textures. surfaceAt gives, at
+// a point p (object space, in squares, times GROUP_SCALE), for a material's
+// a (uMatA: texture index, pattern, uniqueness, bump) and the part's seed
+// (layout.pieceSeed), its colour's zero-mean change d, in [-1, 1], its
+// height h (for the bump, unscaled) and its roughness's change r (pattern
+// applied). Textures "none" and "glass" give d = h = r = 0. Fine detail fades
+// out, by fwidth, before it is finer than a pixel, where it would shimmer.
+// (Not `texture`, which is GLSL's own function's name.)
 export const TEXTURE_HEAD = /* glsl */ `
   uniform vec4 uMatA[3];
   uniform vec4 uMatB[3];
   varying float vMatSeed;
-  void textureAt(vec4 matA, float seed, out float d, out float h, out float r) {
-    d = 0.0;
-    h = 0.0;
-    r = 0.0;
+  const float TEX_SCALE[5] = ${byKind("scale")};
+  const float TEX_CONTRAST[5] = ${byKind("contrast")};
+  const float TEX_ROUGH[5] = ${byKind("rough")};
+  const float TEX_BUMP[5] = ${byKind("bump")};
+  const float WOOD_RAMP[5] = float[5](${RECIPES.wood.ramp
+    .map(glslFloat)
+    .join(", ")});
+  struct Surface {
+    float d;
+    float h;
+    float r;
+  };
+  float texHash11(float p) {
+    p = fract(p * 0.1031);
+    p *= p + 33.33;
+    p *= p + p;
+    return fract(p);
+  }
+  float texHash13(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
+  // Value noise, in [0, 1], its mean 0.5
+  float texNoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(
+        mix(texHash13(i), texHash13(i + vec3(1, 0, 0)), f.x),
+        mix(texHash13(i + vec3(0, 1, 0)), texHash13(i + vec3(1, 1, 0)), f.x),
+        f.y
+      ),
+      mix(
+        mix(texHash13(i + vec3(0, 0, 1)), texHash13(i + vec3(1, 0, 1)), f.x),
+        mix(texHash13(i + vec3(0, 1, 1)), texHash13(i + vec3(1, 1, 1)), f.x),
+        f.y
+      ),
+      f.z
+    );
+  }
+  // How much of a noise of frequency f (per unit of p) to keep where a
+  // pixel spans fw of p: all of it to a quarter of a feature, none from half
+  float texKeep(float fw, float f) {
+    return clamp(2.0 - 4.0 * fw * f, 0.0, 1.0);
+  }
+  // fBm, lacunarity 2: PROC_OCTAVES octaves of value noise, each weighed
+  // gain times the last, fading out by texKeep (to its mean); in [0, 1]
+  float texFbm(vec3 p, float gain, float fw) {
+    float a = 1.0;
+    float f = 1.0;
+    float sum = 0.0;
+    float norm = 0.0;
+    for (int i = 0; i < PROC_OCTAVES; i++) {
+      sum += a * mix(0.5, texNoise(p), texKeep(fw, f));
+      norm += a;
+      p = p * 2.0 + 17.1;
+      a *= gain;
+      f *= 2.0;
+    }
+    return sum / norm;
+  }
+  // The fBm's value from -1 to 1 (NOISE_SPAN either side of its middle)
+  float texSigned(float n) {
+    return clamp((n - 0.5) / ${glslFloat(NOISE_SPAN)}, -1.0, 1.0);
+  }
+  // Wood's ramp of five stops, at -1, -0.5, 0, 0.5 and 1
+  float texWoodRamp(float u) {
+    float x = (clamp(u, -1.0, 1.0) + 1.0) * 2.0;
+    int i = int(min(floor(x), 3.0));
+    return mix(WOOD_RAMP[i], WOOD_RAMP[i + 1], x - float(i));
+  }
+  Surface surfaceAt(int kind, vec3 p, float seed, vec4 a) {
+    // How much of p a pixel spans (taken before anything branches)
+    float fw = length(fwidth(p));
+    Surface s = Surface(0.0, 0.0, 0.0);
+    if (kind < 1 || kind > 3) {
+      return s;
+    }
+    // Uniqueness moves each piece (or square) to its own region of the
+    // pattern, and turns wood's grain one way or the other
+    float uniqueness = a.z;
+    vec3 offset = (vec3(
+      texHash11(seed),
+      texHash11(seed + 3.7),
+      texHash11(seed + 9.1)
+    ) - 0.5) * 37.0 * uniqueness;
+    if (kind == 2 && uniqueness > 0.001 && texHash11(seed + 5.3) > 0.5) {
+      p = p.zyx;
+    }
+    float scale = TEX_SCALE[kind];
+    p = p * scale + offset;
+    fw *= scale;
+    float rd;
+    if (kind == 1) {
+      // Stone: clouds, veins that follow them, and fine speckle
+      float n = texFbm(p * 1.4, ${glslFloat(RECIPES.stone.gain)}, fw * 1.4);
+      float v = texFbm(
+        p * 0.9 + n * 1.8 + 11.0,
+        ${glslFloat(RECIPES.stone.gain)},
+        fw * 0.9
+      );
+      float veins = pow(1.0 - abs(2.0 * v - 1.0), 7.0)
+        - ${glslFloat(RECIPES.stone.veins)};
+      float speck = (texNoise(p * 8.0) - 0.5) * 2.0 * texKeep(fw, 8.0);
+      float clouds = texSigned(n);
+      s.d = 0.55 * clouds - 0.35 * veins + 0.1 * speck;
+      s.h = 0.3 * clouds - 0.3 * veins + 0.4 * speck;
+      rd = 0.5 * clouds - 0.5 * veins;
+    } else if (kind == 2) {
+      // Wood: fBm stretched along the grain (x), warped, through the ramp
+      vec3 q = vec3(p.x / ${glslFloat(RECIPES.wood.stretch)}, p.y, p.z);
+      float warp = texFbm(q * 1.3 + 4.1, ${glslFloat(
+        RECIPES.wood.gain
+      )}, fw * 1.3) - 0.5;
+      float n = texFbm(
+        q + ${glslFloat(RECIPES.wood.distortion)} * warp,
+        ${glslFloat(RECIPES.wood.gain)},
+        fw
+      );
+      s.d = texWoodRamp(texSigned(n));
+      s.h = s.d;
+      rd = s.d;
+    } else {
+      // Brushed metal: fine streaks along x over slow blotches
+      float streak = texSigned(texFbm(
+        vec3(p.x * 0.6, p.y * 14.0, p.z * 14.0),
+        ${glslFloat(RECIPES.metal.gain)},
+        fw * 14.0
+      ));
+      float blotch = texSigned(texFbm(
+        p * 1.2,
+        ${glslFloat(RECIPES.metal.gain)},
+        fw * 1.2
+      ));
+      s.d = 0.5 * blotch + 0.5 * streak;
+      s.h = streak;
+      rd = 0.75 * streak + 0.25 * blotch;
+    }
+    s.r = 2.0 * a.y * TEX_ROUGH[kind] * rd;
+    return s;
+  }
+  // The normal tilted by a height h (in squares) over the surface at pos
+  // (the view), by its screen derivatives
+  vec3 texBump(vec3 pos, vec3 nrm, float h) {
+    vec3 sx = dFdx(pos);
+    vec3 sy = dFdy(pos);
+    vec3 r1 = cross(sy, nrm);
+    vec3 r2 = cross(nrm, sx);
+    float det = dot(sx, r1);
+    vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+    vec3 bumped = abs(det) * nrm - grad;
+    return dot(bumped, bumped) > 0.0 ? normalize(bumped) : nrm;
   }
 `;
 
 // The slot's material (MAT_SLOT, an int the material defines) and its
-// texture on diffuseColor
+// texture on diffuseColor, at MAT_POS (the material's object-space
+// position) times MAT_GROUP_SCALE (both the material's defines). The
+// colour is multiplied by 1 + amount·d in linear light, the amount never
+// letting a channel pass 1 (nor 0, as |d| ≤ 1 and amount ≤ 1).
 export const TEXTURE_FRAGMENT = /* glsl */ `
   vec4 matA = uMatA[MAT_SLOT];
   vec4 matB = uMatB[MAT_SLOT];
-  float texD;
-  float texH;
-  float texR;
-  textureAt(matA, vMatSeed, texD, texH, texR);
-  diffuseColor.rgb *= 1.0 + texD;
+  int texKind = int(matA.x + 0.5);
+  Surface tex = surfaceAt(texKind, MAT_POS * MAT_GROUP_SCALE, vMatSeed, matA);
+  float texTop = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
+  float texAmount = clamp(min(
+    2.0 * matA.y * TEX_CONTRAST[texKind],
+    1.0 / max(texTop, 1e-4) - 1.0
+  ), 0.0, 1.0);
+  diffuseColor.rgb *= 1.0 + texAmount * tex.d;
+  float texR = tex.r;
+  float texH = tex.h * matA.w * TEX_BUMP[texKind];
+`;
+
+// After <normal_fragment_maps>: the bump
+export const TEXTURE_NORMAL = /* glsl */ `
+  normal = texBump(-vViewPosition, normal, texH);
 `;
 
 // After <roughnessmap_fragment> and <metalnessmap_fragment>

@@ -152,6 +152,7 @@ test("squares follow the board transform", async ({ page }) => {
     z: 2.5,
     dark: true,
     ring: 1,
+    yaw: 0,
   });
   expect(await at([0, 0], "b1")).toEqual({
     coord: "b1",
@@ -159,8 +160,9 @@ test("squares follow the board transform", async ({ page }) => {
     z: 2.5,
     dark: false,
     ring: 1,
+    yaw: 0,
   });
-  expect(await at([1, 0], "a1")).toEqual({
+  expect(await at([1, 0], "a1")).toMatchObject({
     coord: "a1",
     x: -2.5,
     z: -2.5,
@@ -173,7 +175,96 @@ test("squares follow the board transform", async ({ page }) => {
     z: 2.5,
     dark: true,
     ring: 1,
+    yaw: 0,
   });
+});
+
+// A turn ends at `to` (motion.turnAt at t ≥ 1), and on its way turns a piece
+// with the board: a flat's or a capstone's yaw at rest carries the board's
+// turns (layout.turnYaw), so that its texture, which turns with it, doesn't
+// jump as the turn ends. The squares carry them too. Walls turn back through
+// a turn, as before.
+test("a turn leaves every flat and capstone at the yaw it rode to", async ({
+  page,
+}) => {
+  // Flats, walls, capstones, and on a5 and b5 stacks with mini piles
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "2121212,12121212121212121,12121,x2/x,1S,x,2C,x/x,1C,x3/2S,x,2,1,x/x5 1 12"]'
+  );
+  const failures = await page.evaluate(async () => {
+    const { layout, motion, dimensions } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const { pieces } = state.game.board;
+    const TRANSFORMS = [
+      [0, 0],
+      [1, 0],
+      [2, 0],
+      [3, 0],
+      [1, 1],
+    ];
+    const place = (transform) =>
+      layout.pieceTransforms({
+        pieces,
+        config: state.game.config,
+        transform,
+        showUnplayed: false,
+        buried: "mini",
+      });
+    // How far a yaw is from a multiple of a whole turn
+    const offTurn = (yaw) =>
+      Math.abs(yaw - 2 * Math.PI * Math.round(yaw / (2 * Math.PI)));
+    const out = [];
+    let turns = 0;
+    let minis = 0;
+    TRANSFORMS.forEach((a) =>
+      TRANSFORMS.forEach((b) => {
+        const turn = layout.boardTurn(a, b);
+        if (!turn || turn.kind !== "turn") {
+          return;
+        }
+        turns++;
+        const plan = motion.planTurn(turn.angle, dimensions.LIP, () => 0);
+        const from = place(a);
+        const to = new Map(place(b).map((p) => [p.id, p]));
+        from
+          .filter((p) => p.kind !== "wall")
+          .forEach((p) => {
+            minis += p.mini ? 1 : 0;
+            const end = to.get(p.id);
+            const rode = motion.turnAt(p, end, plan, 1 - 1e-9);
+            if (offTurn(rode.yaw - end.yaw) > 1e-6) {
+              out.push(`${a} to ${b}: ${p.id} rode to ${rode.yaw}, ${end.yaw}`);
+            }
+          });
+        // The squares turn with the board as well
+        const size = state.game.config.size;
+        const was = layout.squares({ size, transform: a })[0].yaw;
+        const now = layout.squares({ size, transform: b })[0].yaw;
+        if (offTurn(was - turn.angle - now) > 1e-6) {
+          out.push(`${a} to ${b}: the squares at ${now}, rode to ${was}`);
+        }
+      })
+    );
+    if (turns !== 12) {
+      out.push(`${turns} turns`);
+    }
+    if (!minis) {
+      out.push("no mini pieces");
+    }
+    // Walls lean as they did, whatever the transform
+    TRANSFORMS.forEach((transform) =>
+      place(transform)
+        .filter((p) => p.kind === "wall")
+        .forEach((p) => {
+          if (p.yaw !== dimensions.WALL_YAW[p.color]) {
+            out.push(`${transform}: wall ${p.id} at ${p.yaw}`);
+          }
+        })
+    );
+    return out;
+  });
+  expect(failures).toEqual([]);
 });
 
 // Each square's ring as the game numbers it (Game/Board/Square.js): 1 at the

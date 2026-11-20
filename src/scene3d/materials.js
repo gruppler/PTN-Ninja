@@ -12,10 +12,13 @@ import {
 } from "three";
 import { withoutRoomLight } from "./lights";
 import {
+  GROUP_SCALE,
+  OCTAVES,
   TEXTURE_FRAGMENT,
   TEXTURE_HEAD,
   TEXTURE_LAYERS,
   TEXTURE_METALNESS,
+  TEXTURE_NORMAL,
   TEXTURE_ROUGHNESS,
   afterChunk,
   packMaterial,
@@ -240,13 +243,22 @@ const copyLayers = (to, from) => {
   to.clearcoat = from.clearcoat;
 };
 
-// A lit fragment shader with its slot's roughness, metalness, sheen and
-// clearcoat (after TEXTURE_FRAGMENT)
+// A lit fragment shader with its slot's roughness, metalness, bump, sheen
+// and clearcoat (after TEXTURE_FRAGMENT)
 const withLook = (fragment) => {
   fragment = afterChunk(fragment, "roughnessmap_fragment", TEXTURE_ROUGHNESS);
   fragment = afterChunk(fragment, "metalnessmap_fragment", TEXTURE_METALNESS);
+  fragment = afterChunk(fragment, "normal_fragment_maps", TEXTURE_NORMAL);
   return afterChunk(fragment, "lights_physical_fragment", TEXTURE_LAYERS);
 };
+
+// The defines a textured material's shaders need: how many octaves its
+// noise adds up, and how much finer its group's pattern is (GROUP_SCALE).
+// Defines, so that each group's programs are its own.
+const textureDefines = (group) => ({
+  PROC_OCTAVES: OCTAVES,
+  MAT_GROUP_SCALE: GROUP_SCALE[group].toFixed(4),
+});
 
 // A piece's material. `shape` is "box" (flats and walls, centered on their
 // middle) or "cylinder" (capstones, base at the origin). `edge` colors the
@@ -301,10 +313,11 @@ export function pieceMaterial({
     },
   };
   material.userData.uniforms = uniforms;
+  // Defines added to three.js's own (STANDARD, PHYSICAL), without which the
+  // shader ignores specularIntensity, and a capstone shines at full strength
+  material.defines = { ...material.defines, ...textureDefines("piece") };
   if (cylinder) {
-    // Added to three.js's own (STANDARD, PHYSICAL), without which the shader
-    // ignores specularIntensity, and a capstone shines at full strength
-    material.defines = { ...material.defines, RIM_CYLINDER: "" };
+    material.defines.RIM_CYLINDER = "";
   }
   material.onBeforeCompile = (shader) => {
     withoutRoomLight(shader);
@@ -341,8 +354,11 @@ export function pieceMaterial({
       ${RIM_HEAD}
       ${TEXTURE_HEAD}
       // A piece's slots: 0 its faces, 1 its edges, 2 its border, as
-      // RIM_FRAGMENT tells them apart (its colours blend between them)
-      #define MAT_SLOT (rimAmount > 0.5 ? 2 : rimFace > 0.5 ? 0 : 1)`
+      // RIM_FRAGMENT tells them apart (its colours blend between them); its
+      // texture lies in its own frame, before the instance's matrix, so it
+      // moves and turns with it
+      #define MAT_SLOT (rimAmount > 0.5 ? 2 : rimFace > 0.5 ? 0 : 1)
+      #define MAT_POS vRimPos`
     );
     fragment = replaceChunk(
       fragment,
@@ -605,12 +621,13 @@ export function setPieceBorders(material, on) {
 // The board, panel, frame and table, and the squares' highlights. One
 // `textured` takes its look from its slots (setSurfaceMaterials), `slots` of
 // them: with more than one, each instance's slot is its aSquare's (vec2: its
-// seed, its slot), as the board's squares have it. With `layers`, the
-// sheen's and clearcoat's layers are compiled in.
+// seed, its slot), as the board's squares have it. Its texture is at its
+// `group`'s scale (textures.js GROUP_SCALE). With `layers`, the sheen's and
+// clearcoat's layers are compiled in.
 export function surfaceMaterial(
   color,
   roughness,
-  { textured = false, layers = false, slots = 1 } = {}
+  { textured = false, layers = false, slots = 1, group = "board" } = {}
 ) {
   const material = new MeshPhysicalMaterial({ color, roughness, metalness: 0 });
   material.specularIntensity = SURFACE_SPECULAR;
@@ -621,8 +638,9 @@ export function surfaceMaterial(
   setLayers(material, layers);
   const uniforms = materialUniforms(roughness);
   material.userData.uniforms = uniforms;
+  material.defines = { ...material.defines, ...textureDefines(group) };
   if (slots > 1) {
-    material.defines = { ...material.defines, MAT_SQUARES: "" };
+    material.defines.MAT_SQUARES = "";
   }
   material.onBeforeCompile = (shader) => {
     withoutRoomLight(shader);
@@ -633,12 +651,14 @@ export function surfaceMaterial(
         "common",
         `varying float vMatSeed;
         varying float vMatSlot;
+        varying vec3 vMatPos;
         #ifdef MAT_SQUARES
           attribute vec2 aSquare;
         #endif`
       ),
       "begin_vertex",
-      `#ifdef MAT_SQUARES
+      `vMatPos = position;
+      #ifdef MAT_SQUARES
         vMatSeed = aSquare.x;
         vMatSlot = aSquare.y;
       #else
@@ -651,8 +671,10 @@ export function surfaceMaterial(
         shader.fragmentShader,
         "common",
         `varying float vMatSlot;
+        varying vec3 vMatPos;
         ${TEXTURE_HEAD}
-        #define MAT_SLOT int(vMatSlot + 0.5)`
+        #define MAT_SLOT int(vMatSlot + 0.5)
+        #define MAT_POS vMatPos`
       ),
       "color_fragment",
       TEXTURE_FRAGMENT

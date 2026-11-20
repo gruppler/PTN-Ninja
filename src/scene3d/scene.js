@@ -269,8 +269,14 @@ export function createScene(
   // (looks.js applyLooks)
   const textured = { textured: true, layers: true };
   const tableMaterial = surfaceMaterial(PLACEHOLDER, 0.9);
-  const frameMaterial = surfaceMaterial(PLACEHOLDER, 0.6, textured);
-  const panelMaterial = surfaceMaterial(PLACEHOLDER, 0.8, textured);
+  const frameMaterial = surfaceMaterial(PLACEHOLDER, 0.6, {
+    ...textured,
+    group: "frame",
+  });
+  const panelMaterial = surfaceMaterial(PLACEHOLDER, 0.8, {
+    ...textured,
+    group: "panel",
+  });
   // The squares take their colors from instance colors: the ground from
   // `grounds`, and the board style's shape on it from `squares`; and their
   // slots from aSquare: board1, board2 or rings
@@ -279,7 +285,10 @@ export function createScene(
   const insetMaterial = surfaceMaterial("#ffffff", 0.8, squaresTextured);
   // The sides and underside of the square part of the board, in the frame's
   // colour
-  const slabMaterial = surfaceMaterial(PLACEHOLDER, 0.6, textured);
+  const slabMaterial = surfaceMaterial(PLACEHOLDER, 0.6, {
+    ...textured,
+    group: "frame",
+  });
   // The surfaces' materials by the slot they take
   const surfaceSlots = {
     board: [boardMaterial, insetMaterial],
@@ -1086,6 +1095,13 @@ export function createScene(
   const Z = new Vector3(0, 0, 1);
   const onEdge = new Quaternion().setFromAxisAngle(Z, Math.PI / 2);
 
+  // A square's matrix (layout.squares's), `y` above the board: turned by its
+  // yaw, the board's turns, which its shape doesn't show but its texture does
+  const squareMatrix = ({ x, z, yaw = 0 }, y) => {
+    position.set(x, y, z);
+    return matrix.makeRotationY(yaw).setPosition(position);
+  };
+
   // Lays the board style's shapes on squareList, one above each square's
   // ground, making their mesh anew when the number of squares changes; with a
   // blank style there are none
@@ -1105,10 +1121,9 @@ export function createScene(
       insets.receiveShadow = true;
       body.add(insets);
     }
-    squareList.forEach((square, i) => {
-      position.set(square.x, INSET_LIFT, square.z);
-      insets.setMatrixAt(i, matrix.makeTranslation(position));
-    });
+    squareList.forEach((square, i) =>
+      insets.setMatrixAt(i, squareMatrix(square, INSET_LIFT))
+    );
     insets.instanceMatrix.needsUpdate = true;
   };
 
@@ -2366,10 +2381,9 @@ export function createScene(
         body.add(board);
       }
       squareList = squares;
-      squares.forEach((square, i) => {
-        position.set(square.x, 0, square.z);
-        board.setMatrixAt(i, matrix.makeTranslation(position));
-      });
+      squares.forEach((square, i) =>
+        board.setMatrixAt(i, squareMatrix(square, 0))
+      );
       board.instanceMatrix.needsUpdate = true;
       placeInsets();
       // The squares' marks go with their squares; as the board flips, each
@@ -2590,6 +2604,9 @@ export function createScene(
         const size = boardSize();
         const movers = [];
         const still = [];
+        // A piece on the mirror line stays where it is, taking the yaw the
+        // board's turns give it at once (layout.turnYaw: a mirror is no
+        // yaw, so its texture turns as the flip starts)
         placed.forEach((to) => {
           const from = before.get(to.id);
           if (
@@ -2597,8 +2614,7 @@ export function createScene(
             (from.x !== to.x ||
               from.y !== to.y ||
               from.z !== to.z ||
-              from.kind !== to.kind ||
-              from.yaw !== to.yaw)
+              from.kind !== to.kind)
           ) {
             movers.push({ from, to });
             shown.set(to.id, from);

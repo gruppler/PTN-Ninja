@@ -4,7 +4,10 @@
 // World coordinates: one square is 1. The origin is the board's center on its
 // top surface. x runs to the right of the screen, z toward the bottom of the
 // screen, y up out of the board. A rect is { x0, z0, x1, z1 }.
-import { transformBoardXY } from "../utils/boardTransform";
+import {
+  normalizeBoardTransform,
+  transformBoardXY,
+} from "../utils/boardTransform";
 import {
   BODY_THICKNESS,
   CAP_DIAMETER,
@@ -172,8 +175,11 @@ export const shownRing = (
   return ring > count ? 0 : ring;
 };
 
-// One entry per square, where the board draws it, with its ring (ringOf)
+// One entry per square, where the board draws it, with its ring (ringOf),
+// and its yaw: the board's turns (turnYaw), so that a square's texture turns
+// with it
 export function squares({ size, transform }) {
+  const yaw = turnYaw(transform);
   const list = [];
   for (let rank = 0; rank < size; rank++) {
     for (let file = 0; file < size; file++) {
@@ -184,6 +190,7 @@ export function squares({ size, transform }) {
         z: (size - 1) / 2 - row,
         dark: file % 2 === rank % 2,
         ring: ringOf(file, rank, size),
+        yaw,
       });
     }
   }
@@ -262,6 +269,19 @@ export function composeTurns(first, then) {
       Math.abs(m[1][1] - 1) <
     1e-9;
   return still ? null : turnOf(m);
+}
+
+// The yaw the board's turns alone give a piece lying on it at `transform`:
+// the yaw a flat at transform [0, f] has after riding turns to `transform`.
+// A turn rides a piece round by its angle a, a yaw of −a (motion.js
+// turnAt), and then leaves it at rest at `to`: so that a flat's or
+// capstone's texture, which turns with it, doesn't jump as the turn ends,
+// its yaw at rest is this. A flip (from [r, 0] to [r, 1]) can't be a yaw;
+// its pieces turn from one to the other on their way.
+export function turnYaw(transform) {
+  const [rotate, flip] = normalizeBoardTransform(transform);
+  const turn = boardTurn([0, flip], [rotate, flip]);
+  return turn ? -turn.angle : 0;
 }
 
 // The turn or flip that a 2 × 2 orthogonal matrix on [x, z] is
@@ -480,7 +500,9 @@ export const MINI_OFFSET = { x: 0.75 + 0.15 / 2 - 0.5, z: 0.5 - (0.25 + 0.04) };
 const SHOWN_PAST_SIZE = 10;
 
 // Every piece's base, in squares: { id, color, kind, square, x, y, z, yaw },
-// `square` its coord on the board or null for an unplayed piece. The pieces
+// `square` its coord on the board or null for an unplayed piece, `yaw` a
+// wall's WALL_YAW, a played flat's or capstone's turnYaw (mini ones too),
+// and 0 for an unplayed piece. The pieces
 // on the board buried below the top `size` of their stack (Piece.vue's
 // immovable) are drawn as `buried` says: "fade", each `faded: true`, as the
 // 2.5D board fades them; "mini", each `mini: true` with `scale` MINI_SCALE,
@@ -501,6 +523,9 @@ export function pieceTransforms({
 }) {
   const size = config.size;
   const mini = buried === "mini";
+  // A played flat's or capstone's yaw; a wall leans its own way in the
+  // room, and turns back through a turn (motion.js wallReturn)
+  const yaw = turnYaw(transform);
   // How many pieces each square holds
   const heights = {};
   if (mini) {
@@ -559,7 +584,7 @@ export function pieceTransforms({
       x: col - (size - 1) / 2,
       y,
       z: (size - 1) / 2 - row,
-      yaw: kind === "wall" ? WALL_YAW[piece.color] : 0,
+      yaw: kind === "wall" ? WALL_YAW[piece.color] : piece.square ? yaw : 0,
       ...(buried === "fade" && piece.square && piece.isImmovable
         ? { faded: true }
         : {}),
