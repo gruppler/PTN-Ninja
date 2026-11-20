@@ -47,23 +47,56 @@ export function withoutRoomLight(shader) {
   );
 }
 
-// How much the lamps widen every specular lobe they light (α = roughness²):
-// α' = min(1, α + LAMP_SOFTNESS × H / distance to the lamp), for the base
-// layer and the clearcoat; no energy normalisation. The environment's
-// reflections are untouched. To three.js a lamp is a point, whose highlight
-// is a hot spot: on a dark top in the middle of the board, under the key
-// lamp, it lifted the colour about 7 levels. Widened, it spreads out: from
-// above the tops are their colour, and a tilted top still shows a faint
-// highlight. The tuning panel's Lamp softness (scene.js
-// TUNING_DEFAULTS.lampSoftness) sets it; at 0 the lamps are three.js's.
-export const LAMP_SOFTNESS = 0.25;
+// To three.js a lamp is a point, whose highlight is a hot spot: on a dark
+// top in the middle of the board, under the key lamp, it lifted the colour
+// about 7 levels, and on a glossy top it is a pin-prick. The lamps give every
+// specular lobe they light a size (α = roughness², H the lamps' height
+// (lampScale), d the distance to the lamp):
+// - the base layer: α' = min(1, LAMP_SPREAD × H / d + LAMP_GAIN × α);
+// - the clearcoat: α' = min(1, α + LAMP_SPREAD × H / d).
+// No energy normalisation; the environment's reflections are untouched.
+// LAMP_SPREAD alone makes the lamp a disc instead of a point, so that a
+// glossy top shows a lamp-sized highlight, not a dot; LAMP_GAIN widens a
+// rougher lobe in proportion, so that the default roughness's highlight no
+// longer lifts a dark top from above, while roughness 0, 0.25 and 1 still
+// read apart. Measured on the GPU at full quality, classic, 1600 x 1200 (see
+// board-3d's "from straight above, an opaque flat's top is its colour" and
+// board-3d-materials' "roughness changes a piece" and "a glossy top shows the
+// lamp as a disc, not a dot"):
+// - from above, the lamps' lift on black's flat and capstone on d3 of a 6x6,
+//   in linear light, at most 0.0044 and 0.0035 (bound 0.006; at LAMP_GAIN
+//   1.6 and 1.8, or LAMP_SPREAD 0.04, the capstone read 0.0053, a level
+//   from it);
+// - at TILT, the brightest row of white's flat on d1 at roughness 0, 0.25
+//   and 1: 238.5, 215.3 and 210.6 levels (23.2 and 27.9 apart; as points,
+//   238.0, 239.4 and 210.6);
+// - at roughness 0 its brightest pixel 240.5, and 237.5 on c3 of a 5x5
+//   from above (as points, 255 at TILT; at LAMP_SPREAD 0.04 too, and 228.6
+//   at 0.08, a wash with no lamp in it), and no pixel a level above the
+//   median of the 5x5 round it.
+export const LAMP_SPREAD = 0.06;
+export const LAMP_GAIN = 2;
+// The tuning panel's Lamp softness (scene.js TUNING_DEFAULTS.lampSoftness):
+// it scales LAMP_SPREAD, and takes LAMP_GAIN to 1 as it goes to 0, where the
+// lamps are three.js's points
+export const LAMP_SOFTNESS = 1;
 
-// The uniforms softLamps gives every lit material: the lamps' softness, and
-// H (lampScale) of the layout the lamps hang over (updateLights). One set for
-// the page, which has one scene at a time.
+// The uniforms softLamps gives every lit material: the lamps' spread and
+// gain at the softness in use (setLightLook), and H (lampScale) of the layout
+// the lamps hang over (updateLights). One set for the page, which has one
+// scene at a time: a second scene on the page (an export of another size,
+// say) would share them, and the H of whichever updateLights ran last.
 const LAMP_UNIFORMS = {
-  uLampSoftness: { value: LAMP_SOFTNESS },
+  uLampSpread: { value: LAMP_SPREAD * LAMP_SOFTNESS },
+  uLampGain: { value: LAMP_GAIN },
   uLampHeight: { value: 1 },
+};
+let softness = LAMP_SOFTNESS;
+const setLampSoftness = (value) => {
+  softness = value;
+  LAMP_UNIFORMS.uLampSpread.value = LAMP_SPREAD * value;
+  LAMP_UNIFORMS.uLampGain.value =
+    1 + (LAMP_GAIN - 1) * Math.min(1, Math.max(0, value));
 };
 
 const PARS_INCLUDE = "#include <lights_pars_begin>";
@@ -88,15 +121,18 @@ const LOBES = [
 
 // After lights_pars_begin: each spot lamp of the loop, as its light is
 // worked out, sets how much it widens the lobes it lights (lampSpread). The
-// scene's only direct lights are its spot lamps.
+// scene's only direct lights are its spot lamps: point lights, earlier in the
+// loop, would take 0, and a directional light, after it, the last spot
+// lamp's spread.
 const SOFT_SPOT = /* glsl */ `
-  uniform float uLampSoftness;
+  uniform float uLampSpread;
+  uniform float uLampGain;
   uniform float uLampHeight;
   float lampSpread = 0.0;
   #if NUM_SPOT_LIGHTS > 0
     void softSpotLightInfo( const in SpotLight spotLight, const in vec3 geometryPosition, out IncidentLight light ) {
       getSpotLightInfo( spotLight, geometryPosition, light );
-      lampSpread = uLampSoftness * uLampHeight
+      lampSpread = uLampSpread * uLampHeight
         / max( length( spotLight.position - geometryPosition ), 1e-4 );
     }
     #define getSpotLightInfo softSpotLightInfo
@@ -107,7 +143,7 @@ const SOFT_SPOT = /* glsl */ `
 const SOFT_LOBES = /* glsl */ `
   vec3 BRDF_GGX_Lamp( const in vec3 lightDir, const in vec3 viewDir, const in vec3 normal, const in PhysicalMaterial material ) {
     PhysicalMaterial lamp = material;
-    lamp.roughness = sqrt( min( 1.0, pow2( max( material.roughness, 0.045 ) ) + lampSpread ) );
+    lamp.roughness = sqrt( min( 1.0, lampSpread + uLampGain * pow2( max( material.roughness, 0.045 ) ) ) );
     return BRDF_GGX( lightDir, viewDir, normal, lamp );
   }
   #ifdef USE_CLEARCOAT
@@ -120,8 +156,8 @@ const SOFT_LOBES = /* glsl */ `
 `;
 
 // A lit material's shader (onBeforeCompile's) with soft lamps: each spot
-// lamp widens the specular lobes it lights by LAMP_SOFTNESS (uLampSoftness)
-// as above. The loop of lights_fragment_begin gets each lamp's spread where
+// lamp widens the specular lobes it lights by LAMP_SPREAD and LAMP_GAIN as
+// above. The loop of lights_fragment_begin gets each lamp's spread where
 // its light is worked out, and RE_Direct_Physical's two lobes take it; the
 // normal they light is the shader's own (bumped, where a texture bumps it).
 // Throws if three.js no longer has the code this changes, which would leave
@@ -174,7 +210,7 @@ export function litShader(shader) {
 }
 
 // The lamps' softness in use (LAMP_SOFTNESS by default; setLightLook sets it)
-export const lampSoftness = () => LAMP_UNIFORMS.uLampSoftness.value;
+export const lampSoftness = () => softness;
 
 // The lamps' brightness. Set by measurement, with no tone mapping, the
 // pieces' specular at PIECE_SPECULAR and the board's and frame's at
@@ -339,7 +375,7 @@ export function setLightLook(group, look = {}) {
   const fill = value("fillLamps", FILL_LAMPS) / FILL_LAMPS;
   const normal = lightNormal(look, group.userData.rig);
   group.userData.scale = { key, fill, normal };
-  LAMP_UNIFORMS.uLampSoftness.value = value("lampSoftness", LAMP_SOFTNESS);
+  setLampSoftness(value("lampSoftness", LAMP_SOFTNESS));
   group.children.forEach((light) => {
     if (light.userData.ambient) {
       // With what the environment no longer lights (see above)

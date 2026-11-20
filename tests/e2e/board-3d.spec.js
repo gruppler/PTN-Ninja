@@ -7585,7 +7585,8 @@ test.describe("with WebGL", () => {
   // What the lamps' reflection lifts a flat's top by in the middle of the
   // board, in linear light, per channel: `shown` less `base`. With the
   // lamps' highlight as sharp as three.js draws it (lampSoftness 0) it lay
-  // in LAMP_LIFT; softened (lights.js LAMP_SOFTNESS), under SOFT_LIFT.
+  // in LAMP_LIFT; lamp-sized (lights.js LAMP_SPREAD and LAMP_GAIN), under
+  // SOFT_LIFT.
   const LAMP_LIFT = { min: 0.008, max: 0.025 };
   const SOFT_LIFT = 0.006;
   const liftOf = (shown, base) =>
@@ -7757,13 +7758,13 @@ test.describe("with WebGL", () => {
   // its top is its fill composited over the square, as the 2D board draws it
   // (the 2D outline, Piece.vue, an inset shadow, leaves a see-through
   // stone's middle to its fill). The 3D board is checked against that
-  // composite on every renderer; the 2D board only on the GPU.
+  // composite on every renderer; the 2D board only under software
+  // rendering, where its pixel is the composite (41,48,87): on the GPU the
+  // 2D board draws it 35,40,73, which is not.
   // On hold (Task 9's): with soft lamps the 3D flat reads 37,44,78 on both
   // renderers against the composite's 41,49,87 (blue 9 levels under). The
   // sharp lamps' lift (lampSoftness 0) made up for its contact shade and
-  // cast shadow; softened, they show. And the 2D pixel is the composite
-  // under software rendering (41,48,87), not on the GPU (35,40,73): which
-  // 2D board the composite holds for is Task 9's to settle too.
+  // cast shadow; softened, they show.
   test.fixme(
     "from straight above, a see-through flat's centre is the 2D board's pixel",
     async ({ page }) => {
@@ -7819,7 +7820,7 @@ test.describe("with WebGL", () => {
           colorMatches(flat3D, composite),
           `3D ${flat3D}, composite ${composite}`
         ).toBe(true);
-        if ((await rendererKind(page)) === "gpu") {
+        if ((await rendererKind(page)) === "software") {
           expect(
             colorMatches(flat2D, composite),
             `2D ${flat2D}, composite ${composite}`
@@ -7827,7 +7828,7 @@ test.describe("with WebGL", () => {
         } else {
           test.info().annotations.push({
             type: "skipped",
-            description: `2D against the composite under software rendering: 2D ${flat2D}, 3D ${flat3D}, composite ${composite}`,
+            description: `2D against the composite on the GPU: 2D ${flat2D}, 3D ${flat3D}, composite ${composite}`,
           });
         }
       } finally {

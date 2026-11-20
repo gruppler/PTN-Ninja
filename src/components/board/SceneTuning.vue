@@ -89,8 +89,9 @@ const SLIDERS = [
   },
   { key: "keyLamp", label: "Key lamp", max: 16, step: 0.01 },
   { key: "fillLamps", label: "Fill lamps", max: 2, step: 0.01 },
-  // How much the lamps widen their highlight (lights.js LAMP_SOFTNESS)
-  { key: "lampSoftness", label: "Lamp softness", max: 1, step: 0.01 },
+  // How big the lamps are (lights.js LAMP_SOFTNESS: at 1 they widen the
+  // highlight by LAMP_SPREAD and LAMP_GAIN, at 0 they are points)
+  { key: "lampSoftness", label: "Lamp softness", max: 2, step: 0.01 },
   { key: "shadowStrength", label: "Shadow strength", max: 1, step: 0.01 },
   // Up to lights.js's SHADOW_RADIUS_MAX
   { key: "shadowRadius", label: "Shadow softness", max: 12, step: 0.5 },

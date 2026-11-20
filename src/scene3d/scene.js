@@ -210,6 +210,9 @@ export const TUNING_DEFAULTS = Object.freeze({
 // 2D: a flat's the flat border, a wall's the wall border, in the same place.
 // A capstone is the wall color all over.
 
+// One scene per page: the lamps' uniforms (lights.js LAMP_UNIFORMS: their
+// softness and height) are shared by every scene on it, so a second scene
+// (an export render of another size, say) would take the last one's.
 export function createScene(
   canvas,
   {

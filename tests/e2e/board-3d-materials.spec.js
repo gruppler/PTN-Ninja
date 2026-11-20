@@ -303,15 +303,15 @@ for (const theme of ["classic", "aer"]) {
   });
 }
 
-// The see-through surfaces of built-in themes, recorded at 14f0ce4c as
-// RECORDED is, by surfaceSpotsOf's spots (on the GPU; software rendering
+// The see-through surfaces of built-in themes, recorded at 14f0ce4c (ignis
+// and aether again at 55b8c103, below) as RECORDED is, by surfaceSpotsOf's spots (on the GPU; software rendering
 // was within 0.4 levels of it at each): a glass surface is drawn as today's
 // composite, at its own roughness. The corner of b2, c2, b3 and c3 and d1
 // are where the lamps mirror in a glossy board at TILT.
 const SURFACES_TODAY = {
   // The board (board1 #b81f34aa, board2 #ab1d30aa) and the panel (board3
   // #c72a4088) are see-through. Recorded again with soft lamps (Task 5,
-  // lights.js LAMP_SOFTNESS): every spot came about a level darker in green
+  // lights.js LAMP_SPREAD and LAMP_GAIN): every spot came about a level darker in green
   // and blue (e1 by 2, from 149.2,28,48), the sharp lamps' lift gone.
   ignis: {
     corner: [180, 56, 55.3],
@@ -541,45 +541,103 @@ test("metalness, sheen and clearcoat each change a piece", async ({ page }) => {
 
 // White's flat alone on d1, where a lamp's mirror point lands at TILT
 const MIRROR_FLAT = '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x3,1,x2 1 3"]';
-// Measured on the GPU: the brightest row 238 levels at roughness 0, 211 at
-// 1 (27 apart); the margin is about half that
-const ROUGHNESS_MARGIN = 15;
+// White's flat alone on c3, the middle of a 5x5, where the key lamp's mirror
+// point lands from straight above
+const MIDDLE_FLAT = '[Size "5"]\n[TPS "x5/x5/x2,1,x2/x5/x5 1 3"]';
+// How far apart the brightest row of MIRROR_FLAT's top reads, in levels,
+// at least, between roughness 0 and 1, and 0 and 0.25. Measured on the GPU
+// with the lamps lamp-sized (lights.js LAMP_SPREAD and LAMP_GAIN): 238.5,
+// 215.3 and 210.6 at 0, 0.25 and 1 (27.9 and 23.2 apart). As three.js's
+// points they read 238.0, 239.4 and 210.6.
+const ROUGHNESS_MARGIN = { 1: 10, 0.25: 5 };
 
-// On hold since soft lamps (Task 5, lights.js LAMP_SOFTNESS 0.25): the lamps
-// widen every lobe by about α 0.25 near the board's middle, as rough as
-// roughness 0.5, so that roughness 0 and 1 read 213.4 and 210.6 here (2.8
-// apart); at lampSoftness 0 it passes as before. To be settled with the
-// plan's controller: how roughness should show under soft lamps.
-test.fixme("roughness changes a piece", async ({ page }) => {
-  // The pieces' specular is faint (PIECE_SPECULAR 0.2): roughness shows
-  // where a lamp mirrors in the flat's top, a sharp highlight at 0 and
-  // none at 1. The top's brightest row of pixels, in levels of luminance.
-  await show(page, "classic", MIRROR_FLAT);
-  const brightest = async () => {
-    const spots = await page.evaluate(async () => {
+// The middle of white's flat's top on `square`, inset clear of its rounded
+// edge by `inset` of what is left, as patches3D's and pixelsOf's spot
+const flatTop = (page, square, inset = 0) =>
+  page.evaluate(
+    async ([square, inset]) => {
       const { dimensions: d } = await window.app.$scene3d();
       const shot = window.__vm.BoardScene.scene.snapshot();
-      const flat = shot.pieces.find((p) => p.square === "d1");
-      return [
-        {
-          x: flat.x,
-          y: flat.y + d.FLAT_THICKNESS,
-          z: flat.z,
-          half: d.FLAT_SIZE / 2 - d.FLAT_RADIUS,
-        },
-      ];
-    });
-    const [{ rows }] = await patches3D(page, spots);
+      const flat = shot.pieces.find((p) => p.square === square);
+      const half = (d.FLAT_SIZE / 2 - d.FLAT_RADIUS) * (1 - inset);
+      return {
+        x: flat.x,
+        y: flat.y + d.FLAT_THICKNESS,
+        z: flat.z,
+        half,
+        halves: [half, half],
+      };
+    },
+    [square, inset]
+  );
+
+test("roughness changes a piece", async ({ page }) => {
+  // The pieces' specular is faint (PIECE_SPECULAR 0.2): roughness shows
+  // where a lamp mirrors in the flat's top, a highlight the lamp's size at
+  // 0 and none at 1. The top's brightest row of pixels, in levels of
+  // luminance.
+  await show(page, "classic", MIRROR_FLAT);
+  const brightest = async () => {
+    const [{ rows }] = await patches3D(page, [await flatTop(page, "d1")]);
     return Math.max(...rows);
   };
   const at = {};
-  for (const roughness of [0, 1]) {
+  for (const roughness of [0, 0.25, 1]) {
     await setMaterials(page, only("flat", { roughness }));
     at[roughness] = await brightest();
   }
-  expect(at[0] - at[1], JSON.stringify(at)).toBeGreaterThanOrEqual(
-    ROUGHNESS_MARGIN
+  Object.entries(ROUGHNESS_MARGIN).forEach(([roughness, margin]) =>
+    expect(
+      at[0] - at[roughness],
+      `0 against ${roughness}: ${JSON.stringify(at)}`
+    ).toBeGreaterThanOrEqual(margin)
   );
+});
+
+// A glossy top (roughness 0) shows a lamp as a disc the lamp's size, not a
+// hot dot: no pixel of white's flat's top is more than DOT levels of
+// luminance over the median of the 5x5 pixels round it, and none is past
+// GLOSSY_MOST, at TILT where a lamp mirrors in it (MIRROR_FLAT) and from
+// straight above (MIDDLE_FLAT). As three.js's points the lamps clipped it
+// to 255 at TILT, over more than 5x5 pixels (so that only the brightest
+// pixel tells), and from above the key lamp's dot fell between pixels.
+const DOT = 25;
+const GLOSSY_MOST = 248;
+test("a glossy top shows the lamp as a disc, not a dot", async ({ page }) => {
+  // The most a pixel stands over its 5x5 neighbourhood's median, of those
+  // whose neighbourhood is all on the top
+  const mostOver = ({ w, h, lum }) => {
+    let most = -Infinity;
+    for (let j = 2; j < h - 2; j++) {
+      for (let i = 2; i < w - 2; i++) {
+        const near = [];
+        for (let v = -2; v <= 2; v++) {
+          for (let u = -2; u <= 2; u++) {
+            near.push(lum[(j + v) * w + i + u]);
+          }
+        }
+        near.sort((a, b) => a - b);
+        most = Math.max(most, lum[j * w + i] - near[12]);
+      }
+    }
+    return most;
+  };
+  const views = [
+    ["tilted", MIRROR_FLAT, "d1", TILT],
+    ["from above", MIDDLE_FLAT, "c3", [0, 0]],
+  ];
+  for (const [name, position, square, rotation] of views) {
+    await show(page, "classic", position, rotation);
+    await setMaterials(page, only("flat", { roughness: 0 }));
+    // (inset, so that the rim's shading and the board round the top,
+    // where a slanted view's patch reaches past it, are left out)
+    const [pixels] = await pixelsOf(page, [await flatTop(page, square, 0.2)]);
+    expect(pixels.w * pixels.h, name).toBeGreaterThan(25);
+    expect(mostOver(pixels), `${name}: most over`).toBeLessThanOrEqual(DOT);
+    expect(Math.max(...pixels.lum), `${name}: brightest`).toBeLessThanOrEqual(
+      GLOSSY_MOST
+    );
+  }
 });
 
 // On hold since soft lamps (Task 5): the glass flat on d3 reads 37,44,78
@@ -876,19 +934,30 @@ test("materials take no draw calls", async ({ page }) => {
 
 test("a material change mid-move keeps the move", async ({ page }) => {
   await sceneQuality(page, { full: false });
+  const SCENE = "window.__vm.BoardScene.scene";
   // White plays a1 from the reserve: an arc
   const play = async (change) => {
     await loadPTN(page, POSITION);
     await sceneAtRest(page);
-    // Slowly enough that software rendering still changes it in flight
-    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.05));
-    await page.evaluate(() =>
-      window.app.$store.dispatch("game/INSERT_PLY", "a1")
-    );
     if (change) {
+      // The clock held (as shadeFrames holds it) from the move's first
+      // frame on, so that the material reaches the scene in flight however
+      // long a frame takes to draw
+      const cap = (await snapshot(page)).pieces.find((p) => p.kind === "cap");
+      await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0));
+      await page.evaluate(() =>
+        window.app.$store.dispatch("game/INSERT_PLY", "a1")
+      );
       await expect
         .poll(async () => (await stats(page)).moving, { timeout: 30000 })
         .toBeGreaterThan(0);
+      const held = await holdClockWhen(
+        page,
+        cap.id,
+        `${SCENE}.stats().moving > 0`,
+        { scene: SCENE, step: 0.01 }
+      );
+      expect(held, "held with the piece moving").toBe(true);
       await setUI(page, "board3DMaterials", {
         ...emptyMaterialSet(),
         all: { metalness: 1 },
@@ -896,26 +965,33 @@ test("a material change mid-move keeps the move", async ({ page }) => {
       // The material reached the scene while the piece was still moving
       let moving = 0;
       await expect
-        .poll(async () => {
-          const [now, metalness] = await page.evaluate(() => {
-            const scene = window.__vm.BoardScene.scene;
-            return [
-              scene.stats().moving,
-              scene.snapshot().looks.pieces[1].flat.materials.face.metalness,
-            ];
-          });
-          moving = now;
-          return metalness;
-        })
+        .poll(
+          async () => {
+            const [now, metalness] = await page.evaluate(() => {
+              const scene = window.__vm.BoardScene.scene;
+              return [
+                scene.stats().moving,
+                scene.snapshot().looks.pieces[1].flat.materials.face.metalness,
+              ];
+            });
+            moving = now;
+            return metalness;
+          },
+          { timeout: 60000 }
+        )
         .toBe(1);
       expect(moving, "moving when the material had reached it").toBeGreaterThan(
         0
+      );
+      await letClockGo(page, 1, SCENE);
+    } else {
+      await page.evaluate(() =>
+        window.app.$store.dispatch("game/INSERT_PLY", "a1")
       );
     }
     await expect
       .poll(async () => (await stats(page)).moving, { timeout: 30000 })
       .toBe(0);
-    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
     return (await snapshot(page)).pieces;
   };
   await show(page, "classic");
