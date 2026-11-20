@@ -287,7 +287,10 @@ const topView = (page) => {
 // and each pixel row's mean luminance, from the top, and each column's, from
 // the left. A half of 0 is the one pixel the point projects to. A spot with
 // `plane` "x" or "z" is a patch upright on that plane through the point
-// instead, `halves` [across, up] (else half each way). One frame is drawn for all of them. Needs
+// instead, `halves` [across, up] (else half each way). A spot with `grid`
+// also gives each pixel's luminance, `grid` rows from the top (null outside
+// the patch), and `at`, where the spot's point lies on that grid, in pixels
+// from its top left corner. One frame is drawn for all of them. Needs
 // window.__vm.BoardScene (topView's enter3D finds it).
 const patches3D = (page, spots) =>
   page.evaluate(async (spots) => {
@@ -332,83 +335,96 @@ const patches3D = (page, spots) =>
       }
       return pixels;
     };
-    return spots.map(({ x, y, z, half = 0, plane = "y", halves = null }) => {
-      const [a, b] = halves || [half, half];
-      half = Math.max(a, b);
-      // The patch's corners on the drawing buffer, in order round it
-      const corners = [
-        [-a, -b],
-        [a, -b],
-        [a, b],
-        [-a, b],
-      ].map(([u, v]) =>
-        camera
-          .project(
-            cam,
-            plane === "x"
-              ? [x, y + v, z + u]
-              : plane === "z"
-              ? [x + u, y + v, z]
-              : [x + u, y, z + v]
-          )
-          .map((value) => value * ratio)
-      );
-      const xs = corners.map((p) => p[0]);
-      const ys = corners.map((p) => p[1]);
-      const x0 = Math.floor(Math.min(...xs));
-      const y0 = Math.floor(Math.min(...ys));
-      const x1 = Math.max(x0 + 1, Math.ceil(Math.max(...xs)));
-      const y1 = Math.max(y0 + 1, Math.ceil(Math.max(...ys)));
-      const w = x1 - x0;
-      const h = y1 - y0;
-      const back = readBack(x0, y0, w, h);
-      const fore = front.getContext("2d").getImageData(x0, y0, w, h).data;
-      // Whether a pixel's middle is inside the patch (a convex quad), or,
-      // for a point, the one pixel
-      const cross = (a, b, p) =>
-        (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-      const inside = (p) => {
-        if (half <= 0) return true;
-        const signs = corners.map((a, i) =>
-          Math.sign(cross(a, corners[(i + 1) % 4], p))
+    return spots.map(
+      ({ x, y, z, half = 0, plane = "y", halves = null, grid = false }) => {
+        const [a, b] = halves || [half, half];
+        half = Math.max(a, b);
+        // The patch's corners on the drawing buffer, in order round it
+        const corners = [
+          [-a, -b],
+          [a, -b],
+          [a, b],
+          [-a, b],
+        ].map(([u, v]) =>
+          camera
+            .project(
+              cam,
+              plane === "x"
+                ? [x, y + v, z + u]
+                : plane === "z"
+                ? [x + u, y + v, z]
+                : [x + u, y, z + v]
+            )
+            .map((value) => value * ratio)
         );
-        return signs.every((s) => s >= 0) || signs.every((s) => s <= 0);
-      };
-      const sum = [0, 0, 0];
-      const lums = [];
-      const rows = [];
-      const colSums = new Array(w).fill(0);
-      const colCounts = new Array(w).fill(0);
-      for (let row = 0; row < h; row++) {
-        let rowSum = 0;
-        let rowCount = 0;
-        for (let col = 0; col < w; col++) {
-          if (!inside([x0 + col + 0.5, y0 + row + 0.5])) continue;
-          const i = row * w + col;
-          const a = fore[i * 4 + 3] / 255;
-          const rgb = [0, 1, 2].map(
-            (c) => fore[i * 4 + c] * a + back[i][c] * (1 - a)
+        const xs = corners.map((p) => p[0]);
+        const ys = corners.map((p) => p[1]);
+        const x0 = Math.floor(Math.min(...xs));
+        const y0 = Math.floor(Math.min(...ys));
+        const x1 = Math.max(x0 + 1, Math.ceil(Math.max(...xs)));
+        const y1 = Math.max(y0 + 1, Math.ceil(Math.max(...ys)));
+        const w = x1 - x0;
+        const h = y1 - y0;
+        const back = readBack(x0, y0, w, h);
+        const fore = front.getContext("2d").getImageData(x0, y0, w, h).data;
+        // Whether a pixel's middle is inside the patch (a convex quad), or,
+        // for a point, the one pixel
+        const cross = (a, b, p) =>
+          (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        const inside = (p) => {
+          if (half <= 0) return true;
+          const signs = corners.map((a, i) =>
+            Math.sign(cross(a, corners[(i + 1) % 4], p))
           );
-          rgb.forEach((v, c) => (sum[c] += linear(v)));
-          const l = luminance(rgb);
-          lums.push(l);
-          rowSum += l;
-          rowCount++;
-          colSums[col] += l;
-          colCounts[col]++;
+          return signs.every((s) => s >= 0) || signs.every((s) => s <= 0);
+        };
+        const sum = [0, 0, 0];
+        const lums = [];
+        const rows = [];
+        const colSums = new Array(w).fill(0);
+        const colCounts = new Array(w).fill(0);
+        const pixels = [];
+        for (let row = 0; row < h; row++) {
+          let rowSum = 0;
+          let rowCount = 0;
+          pixels.push(new Array(w).fill(null));
+          for (let col = 0; col < w; col++) {
+            if (!inside([x0 + col + 0.5, y0 + row + 0.5])) continue;
+            const i = row * w + col;
+            const a = fore[i * 4 + 3] / 255;
+            const rgb = [0, 1, 2].map(
+              (c) => fore[i * 4 + c] * a + back[i][c] * (1 - a)
+            );
+            rgb.forEach((v, c) => (sum[c] += linear(v)));
+            const l = luminance(rgb);
+            pixels[row][col] = l;
+            lums.push(l);
+            rowSum += l;
+            rowCount++;
+            colSums[col] += l;
+            colCounts[col]++;
+          }
+          if (rowCount) rows.push(rowSum / rowCount);
         }
-        if (rowCount) rows.push(rowSum / rowCount);
+        const cols = colSums
+          .map((total, col) => (colCounts[col] ? total / colCounts[col] : null))
+          .filter((value) => value !== null);
+        const n = lums.length;
+        const meanLum = lums.reduce((s, l) => s + l, 0) / n;
+        const sd = Math.sqrt(
+          lums.reduce((s, l) => s + (l - meanLum) ** 2, 0) / n
+        );
+        const result = { mean: sum.map((s) => level(s / n)), sd, rows, cols };
+        if (grid) {
+          const point = camera
+            .project(cam, [x, y, z])
+            .map((value) => value * ratio);
+          result.grid = pixels;
+          result.at = [point[0] - x0, point[1] - y0];
+        }
+        return result;
       }
-      const cols = colSums
-        .map((total, col) => (colCounts[col] ? total / colCounts[col] : null))
-        .filter((value) => value !== null);
-      const n = lums.length;
-      const meanLum = lums.reduce((s, l) => s + l, 0) / n;
-      const sd = Math.sqrt(
-        lums.reduce((s, l) => s + (l - meanLum) ** 2, 0) / n
-      );
-      return { mean: sum.map((s) => level(s / n)), sd, rows, cols };
-    });
+    );
   }, spots);
 
 // Sets the global material set and waits for the scene to be at rest

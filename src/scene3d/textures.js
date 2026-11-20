@@ -5,6 +5,7 @@
 // metalness to three.js's, and sheen and clearcoat to its layers. Stone, wood
 // and brushed metal are drawn in the theme's colours (TEXTURE_HEAD).
 import { DEFAULTS } from "../utils/materials";
+import { CAP_DIAMETER } from "./dimensions";
 
 export const TEXTURE_INDEX = { none: 0, stone: 1, wood: 2, metal: 3, glass: 4 };
 
@@ -138,16 +139,26 @@ export const RECIPES = {
     distortion: 2,
     ramp: [-1, -0.45, 0, 0.45, 1],
     // The log the wood is cut from: its pith, the axis its rings go round,
-    // runs along the grain `pith` from the part's middle (a capstone's
-    // `capPith`), in squares times GROUP_SCALE: outside the part, so that
-    // no ring closes on it. Across the grain it lies `pithTurn` round from
+    // runs along the grain `pith` from the part's middle (but a capstone's,
+    // below), in squares times GROUP_SCALE: outside the part, so that no
+    // ring closes on it. Across the grain it lies `pithTurn` round from
     // straight below, and the rings, which cross a face along the grain at
     // that slant, lie `rings` times as close as the recipe's stripes, so
     // that they cross such a face as far apart as the stripes did.
     pith: 0.4,
-    capPith: 0.3,
     pithTurn: Math.PI / 4,
     rings: Math.SQRT2,
+    // A capstone is turned from its log's middle: its pith is its axis, its
+    // rings centred on its top, `capRings` times as close as other parts'
+    // (no face of it crosses them at a slant, and so many show as end
+    // grain, not a target). Uniqueness spaces them up to `capSpacing`
+    // closer or further apart (and moves their phase and warp, as every
+    // part's); their warp varies `capWarp` times as slowly across the grain
+    // as the fBm's, a few waves round the rim, and fades in toward the
+    // middle with the square of the radius, so that the rings stay centred.
+    capRings: 3,
+    capSpacing: 0.4,
+    capWarp: 0.4,
     // On a face across the grain the rings' relief keeps no finer detail
     // than this many pixels a square show (the default view's), however
     // close it is seen: their slope there is then the long grain's (see
@@ -379,40 +390,69 @@ export const TEXTURE_HEAD = /* glsl */ `
       rd = 0.5 * clouds - 0.5 * veins;
     } else if (kind == 2) {
       // Wood: a log whose grain runs along x (a capstone's up its height),
-      // its pith below the part, or beside a capstone, each part's turned
-      // its own way by uniqueness; fBm of how far along the grain, out from
-      // the pith and round it, stretched along the grain and round the
-      // rings, warped, through the ramp
+      // its pith below the part (a capstone's on its axis), each part's
+      // turned its own way by uniqueness; fBm of how far along the grain,
+      // out from the pith and round it, stretched along the grain and round
+      // the rings, warped, through the ramp
       #ifdef MAT_GRAIN_UP
         o = o.yxz;
         across = across.yxz;
-        float pithTurn = ${glslFloat(RECIPES.wood.pithTurn)}
-          + 6.2832 * uniqueness * texHash11(seed + 7.7);
-        float pithReach = ${glslFloat(RECIPES.wood.capPith)};
+        // (the rings' spacing, its own by uniqueness; how far out from the
+        // axis, and round it the way across the top, which does not wrap)
+        float ringSpacing = ${glslFloat(
+          RECIPES.wood.rings * RECIPES.wood.capRings
+        )} * mix(
+          1.0,
+          1.0 + ${glslFloat(RECIPES.wood.capSpacing)}
+            * (2.0 * texHash11(seed + 7.7) - 1.0),
+          uniqueness
+        );
+        float ringOut = length(o.yz);
+        vec3 w = vec3(o.x, ringOut * ringSpacing, o.z) * scale + offset;
+        vec3 q = vec3(w.x / MAT_WOOD_STRETCH, w.y, w.z / MAT_WOOD_STRETCH);
+        float wfw = fw * ringSpacing;
+        // The warp, of the point itself, slow round the rings, moves the
+        // rings out or in by as much as the other parts' do at the rim
+        // (RECIPES.wood.capWarp), less toward the middle, so that the rings
+        // stay centred on it
+        vec3 wq = vec3(
+          o.x * scale / MAT_WOOD_STRETCH,
+          o.yz * scale * ${glslFloat(RECIPES.wood.capWarp)}
+        ) + offset;
+        float warp = texFbm(wq * 1.3 + 4.1, ${glslFloat(
+          RECIPES.wood.gain
+        )}, fw * 1.3 * ${glslFloat(RECIPES.wood.capWarp)}) - 0.5;
+        vec3 warped = q + vec3(
+          0.0,
+          ${glslFloat(RECIPES.wood.distortion)} * warp
+            * pow(min(ringOut / ${glslFloat(CAP_DIAMETER / 2)}, 1.0), 2.0),
+          0.0
+        );
       #else
         float pithTurn = ${glslFloat(RECIPES.wood.pithTurn)}
           * mix(1.0, 2.0 * texHash11(seed + 7.7) - 1.0, uniqueness);
         float pithReach = ${glslFloat(RECIPES.wood.pith)};
+        // (where it is across the grain, from the pith; and the way from
+        // the pith to the part's middle, round from which the angle is
+        // taken, so that it never wraps on the part)
+        vec2 toPith = pithReach * vec2(-cos(pithTurn), sin(pithTurn));
+        vec2 fromPith = o.yz - toPith;
+        vec2 inward = -toPith / pithReach;
+        float ringOut = length(fromPith);
+        float ringRound = atan(
+          inward.x * fromPith.y - inward.y * fromPith.x,
+          dot(inward, fromPith)
+        ) * ringOut;
+        float ringSpacing = ${glslFloat(RECIPES.wood.rings)};
+        vec3 w = vec3(o.x, ringOut * ringSpacing, ringRound) * scale + offset;
+        vec3 q = vec3(w.x / MAT_WOOD_STRETCH, w.y, w.z / MAT_WOOD_STRETCH);
+        // (the rings lie closer than p, by up to RECIPES.wood.rings)
+        float wfw = fw * ringSpacing;
+        float warp = texFbm(q * 1.3 + 4.1, ${glslFloat(
+          RECIPES.wood.gain
+        )}, wfw * 1.3) - 0.5;
+        vec3 warped = q + ${glslFloat(RECIPES.wood.distortion)} * warp;
       #endif
-      // (where it is across the grain, from the pith; and the way from the
-      // pith to the part's middle, round from which the angle is taken, so
-      // that it never wraps on the part)
-      vec2 toPith = pithReach * vec2(-cos(pithTurn), sin(pithTurn));
-      vec2 fromPith = o.yz - toPith;
-      vec2 inward = -toPith / pithReach;
-      float ringOut = length(fromPith);
-      float ringRound = atan(
-        inward.x * fromPith.y - inward.y * fromPith.x,
-        dot(inward, fromPith)
-      ) * ringOut;
-      vec3 w = vec3(o.x, ringOut * ${glslFloat(RECIPES.wood.rings)}, ringRound)
-        * scale + offset;
-      vec3 q = vec3(w.x / MAT_WOOD_STRETCH, w.y, w.z / MAT_WOOD_STRETCH);
-      // (the rings lie closer than p, by up to RECIPES.wood.rings)
-      float wfw = fw * ${glslFloat(RECIPES.wood.rings)};
-      float warp = texFbm(q * 1.3 + 4.1, ${glslFloat(
-        RECIPES.wood.gain
-      )}, wfw * 1.3) - 0.5;
       // (how far the surface faces along the grain: 1 on an end face, 0
       // along it; there the relief's fine rings fade out as at
       // RECIPES.wood.endPixels pixels a square, the colour's don't)
@@ -423,10 +463,10 @@ export const TEXTURE_HEAD = /* glsl */ `
         wfw,
         endward * ${glslFloat(
           Number((Math.SQRT2 / RECIPES.wood.endPixels).toFixed(6))
-        )} * MAT_GROUP_SCALE * scale * ${glslFloat(RECIPES.wood.rings)}
+        )} * MAT_GROUP_SCALE * scale * ringSpacing
       );
       vec2 n = texFbm2(
-        q + ${glslFloat(RECIPES.wood.distortion)} * warp,
+        warped,
         ${glslFloat(RECIPES.wood.gain)},
         wfw,
         hfw

@@ -1258,28 +1258,198 @@ test("from straight above, capstones' end grain averages to their colours", asyn
   );
 });
 
+// A patch's grid (patches3D's, less `plain`'s where given), read at a point
+// [x, y] in pixels from its top left corner, bilinearly; null where any
+// pixel it takes is outside the patch
+const gridAt = (patch, plain, [x, y]) => {
+  const c = x - 0.5;
+  const r = y - 0.5;
+  const c0 = Math.floor(c);
+  const r0 = Math.floor(r);
+  let sum = 0;
+  for (const [dc, dr] of [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+  ]) {
+    const row = patch.grid[r0 + dr];
+    const v = row && row[c0 + dc];
+    if (v === null || v === undefined) return null;
+    const less = plain ? plain.grid[r0 + dr][c0 + dc] : 0;
+    if (less === null || less === undefined) return null;
+    sum +=
+      (v - less) * (dc ? c - c0 : 1 - (c - c0)) * (dr ? r - r0 : 1 - (r - r0));
+  }
+  return sum;
+};
+// How alike a patch is to itself turned `angle` about `centre` (its point,
+// `at`, unless given), each pixel less the patch drawn plain
+const turnedAlike = (patch, plain, angle, centre = patch.at) => {
+  const a = [];
+  const b = [];
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  patch.grid.forEach((row, r) =>
+    row.forEach((_, c) => {
+      const [dx, dy] = [c + 0.5 - centre[0], r + 0.5 - centre[1]];
+      const here = gridAt(patch, plain, [c + 0.5, r + 0.5]);
+      const there = gridAt(patch, plain, [
+        centre[0] + cos * dx - sin * dy,
+        centre[1] + sin * dx + cos * dy,
+      ]);
+      if (here !== null && there !== null) {
+        a.push(here);
+        b.push(there);
+      }
+    })
+  );
+  return correlation(a, b);
+};
+
+// The tops of the pieces on the board, `CAP_HALF` squares round their
+// middles, with their grids
+const CAP_HALF = 0.13;
+const capTops = async (page) =>
+  patches3D(
+    page,
+    (await snapshot(page)).pieces
+      .filter((p) => p.square)
+      .map((p) => ({ x: p.x, y: p.y, z: p.z, half: CAP_HALF, grid: true }))
+  );
+
+// Pixel by pixel, as drawn (nothing taken off): rows and columns, whose
+// means are even about a centred top's middle, are alike on any two
 test("uniqueness 0 repeats a capstone's end grain, 1 varies it", async ({
   page,
 }) => {
   await show(page, "classic", TWO_CAPS, [0, 0]);
   await orthographic(page);
-  // Each top's pattern alone: its rows and columns less the top's drawn
-  // plain, so that the shading they share is left out
-  await setMaterials(page, allOf("none"));
-  const plain = await pieceTops(page, 0.13);
-  const pattern = (top, i) => [
-    ...top.rows.map((v, k) => v - plain[i].rows[k]),
-    ...top.cols.map((v, k) => v - plain[i].cols[k]),
-  ];
   const alike = {};
   for (const uniqueness of [0, 1]) {
     await setMaterials(page, allOf("wood", { ...WOOD_1, uniqueness }));
-    const [a, b] = await pieceTops(page, 0.13);
-    alike[uniqueness] = correlation(pattern(a, 0), pattern(b, 1));
+    // The second top read where the first's pixels lie about its middle
+    const [a, b] = await capTops(page);
+    const as = [];
+    const bs = [];
+    a.grid.forEach((row, r) =>
+      row.forEach((v, c) => {
+        const there = gridAt(b, null, [
+          b.at[0] + c + 0.5 - a.at[0],
+          b.at[1] + r + 0.5 - a.at[1],
+        ]);
+        if (v !== null && there !== null) {
+          as.push(v);
+          bs.push(there);
+        }
+      })
+    );
+    alike[uniqueness] = correlation(as, bs);
   }
   expect(alike[0], JSON.stringify(alike)).toBeGreaterThan(0.9);
   expect(alike[1], JSON.stringify(alike)).toBeLessThan(0.5);
 });
+
+// The capstone's pith is its axis: its rings are centred on its top, at
+// any uniqueness, which varies their spacing, warp and phase
+test("a capstone's rings are centred on its top", async ({ page }) => {
+  await show(page, "classic", TWO_CAPS, [0, 0]);
+  await orthographic(page);
+  await setMaterials(page, allOf("none"));
+  const plain = await capTops(page);
+  const found = {};
+  for (const uniqueness of [0, 1]) {
+    await setMaterials(page, allOf("wood", { ...WOOD_1, uniqueness }));
+    found[uniqueness] = (await capTops(page)).map((top, i) => {
+      // Where the rings' centre looks to be: the point, within 3 pixels of
+      // the middle, the top is most alike to itself turned half round
+      const px = top.grid.length / (2 * CAP_HALF);
+      let best = { r: -2 };
+      for (let dy = -6; dy <= 6; dy++) {
+        for (let dx = -6; dx <= 6; dx++) {
+          const centre = [top.at[0] + dx / 2, top.at[1] + dy / 2];
+          const r = turnedAlike(top, plain[i], Math.PI, centre);
+          if (r > best.r) best = { r, off: Math.hypot(dx, dy) / 2 / px };
+        }
+      }
+      return {
+        half: turnedAlike(top, plain[i], Math.PI),
+        quarter: turnedAlike(top, plain[i], Math.PI / 2),
+        // (off the middle, in squares)
+        off: best.off,
+      };
+    });
+  }
+  const label = JSON.stringify(found);
+  for (const uniqueness of [0, 1]) {
+    for (const top of found[uniqueness]) {
+      expect(top.half, label).toBeGreaterThan(0.8);
+      expect(top.quarter, label).toBeGreaterThan(0.6);
+      // (5 % of the face's width, CAP_DIAMETER 0.5)
+      expect(top.off, label).toBeLessThanOrEqual(0.025);
+    }
+  }
+});
+
+// A flat's end face as it was drawn before capstones' rings were centred
+// (wood pattern 1, uniqueness 0, bump 0): its rows' luminance from the top,
+// by renderer
+const FLAT_END_ROWS = {
+  gpu: [
+    111.75, 110.32, 112.3, 113.65, 113.47, 113.83, 114.79, 115.44, 115.68,
+    115.82, 115.91, 115.88, 115.84, 115.67, 115.57, 115.62, 115.63, 115.67,
+    115.64, 115.73, 115.79, 115.97, 116.15, 116.44, 116.58, 116.5, 116.56,
+    116.63, 116.74, 116.92, 117.23, 117.74, 118.2, 118.82, 119.33, 119.81,
+    120.15, 120.03, 119.55, 118.33, 116.78, 115.99, 116.65,
+  ],
+  software: [
+    111.75, 110.17, 112.32, 113.73, 113.49, 113.85, 114.78, 115.45, 115.69,
+    115.85, 115.92, 115.96, 115.87, 115.7, 115.63, 115.64, 115.7, 115.7, 115.69,
+    115.78, 115.84, 116.01, 116.19, 116.49, 116.6, 116.57, 116.6, 116.67,
+    116.76, 116.99, 117.25, 117.77, 118.2, 118.84, 119.34, 119.82, 120.16,
+    120.03, 119.61, 118.34, 116.87, 116.32, 116.65,
+  ],
+};
+
+test("a flat's end face is as it was", async ({ page }) => {
+  await show(page, "classic", LONE_FLAT, [0, 0]);
+  await orthographic(page);
+  await setUI(page, "board3DZoom", 3);
+  await setMaterials(page, allOf("wood", WOOD_1));
+  const { rows } = await flatFace(page, [2, 2.5], "x");
+  const recorded = FLAT_END_ROWS[await rendererKind(page)];
+  const label = JSON.stringify(rows.map((v) => Math.round(v * 100) / 100));
+  expect(rows.length, label).toBe(recorded.length);
+  rows.forEach((v, i) =>
+    expect(Math.abs(v - recorded[i]), label).toBeLessThanOrEqual(1)
+  );
+});
+
+// The face of d3's flat across `axis` that faces the camera, from the side
+// at `rotation` (a turntable's, nearly level): grain along x, its x faces
+// are its end faces, its z faces its long edges
+const flatFace = async (page, rotation, axis) => {
+  await view(page, rotation);
+  const spot = await page.evaluate(
+    async ([axis]) => {
+      const { dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const eye = vm.camera.position;
+      const p = vm.scene.snapshot().pieces.find((p) => p.square === "d3");
+      const toward = axis === "x" ? eye[0] - p.x : eye[2] - p.z;
+      const out = (Math.sign(toward) * d.FLAT_SIZE) / 2;
+      return {
+        x: axis === "x" ? p.x + out : p.x,
+        y: p.y + d.FLAT_THICKNESS / 2,
+        z: axis === "z" ? p.z + out : p.z,
+        plane: axis,
+        // (clear of the rounded edges)
+        halves: [d.FLAT_SIZE / 2 - 0.07, d.FLAT_THICKNESS / 2 - 0.06],
+      };
+    },
+    [axis]
+  );
+  return (await patches3D(page, [spot]))[0];
+};
 
 test("a flat's end face is end grain, its long edge long grain", async ({
   page,
@@ -1287,35 +1457,9 @@ test("a flat's end face is end grain, its long edge long grain", async ({
   await show(page, "classic", LONE_FLAT, [0, 0]);
   await orthographic(page);
   await setUI(page, "board3DZoom", 3);
-  // The face of d3's flat across `axis` that faces the camera, from the
-  // side at `rotation` (a turntable's, nearly level): grain along x, its x
-  // faces are its end faces, its z faces its long edges
-  const face = async (rotation, axis) => {
-    await view(page, rotation);
-    const spot = await page.evaluate(
-      async ([axis]) => {
-        const { dimensions: d } = await window.app.$scene3d();
-        const vm = window.__vm.BoardScene;
-        const eye = vm.camera.position;
-        const p = vm.scene.snapshot().pieces.find((p) => p.square === "d3");
-        const toward = axis === "x" ? eye[0] - p.x : eye[2] - p.z;
-        const out = (Math.sign(toward) * d.FLAT_SIZE) / 2;
-        return {
-          x: axis === "x" ? p.x + out : p.x,
-          y: p.y + d.FLAT_THICKNESS / 2,
-          z: axis === "z" ? p.z + out : p.z,
-          plane: axis,
-          // (clear of the rounded edges)
-          halves: [d.FLAT_SIZE / 2 - 0.07, d.FLAT_THICKNESS / 2 - 0.06],
-        };
-      },
-      [axis]
-    );
-    return (await patches3D(page, [spot]))[0];
-  };
   const both = async () => ({
-    end: await face([2, 2.5], "x"),
-    edge: await face([0, 2.5], "z"),
+    end: await flatFace(page, [2, 2.5], "x"),
+    edge: await flatFace(page, [0, 2.5], "z"),
   });
   await setMaterials(page, allOf("none"));
   const plain = await both();
