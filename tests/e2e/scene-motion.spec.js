@@ -1417,6 +1417,276 @@ test("a flattened wall on a burying stack keeps to its stack through a take-over
   });
 });
 
+// The tester's game (6 × 6): 4b2>121* takes the capstone onto e2's wall
+const SMASH_TPS =
+  '[Size "6"]\n[TPS "2,2,1,x,1,2/1,2,x,121212,1S,2/x2,1S,221,1,x/x,2S,x2,12C,1/x,11121C,2,x,121212S,x/x,2,2,1,x,1 1 32"]';
+const SMASH = ["game/INSERT_PLY", "4b2>121*"];
+// For each of `runs` ({ stages: indices into `stages`, times }), the
+// motions from the first stage at rest to each next one, the k-th starting
+// at times[k - 1], each taking over from the last as scene.js's
+// startMotions does, under the scene's ceiling, sampled every 2 ms until
+// all are done. Gives, for the capstone that ends on `square` and the piece
+// under it there: the capstone's peak and its fastest speed, and from its
+// landing there (if its last motion takes it there) to the end, the most
+// it is above that piece's top (`over`) and inside it (`into`); and each
+// run's first batch's motions, as made
+const smashRuns = (page, stages, runs, square) =>
+  page.evaluate(
+    async ([stages, runs, square, metrics]) => {
+      const { motion, layout, lights } = await window.app.$scene3d();
+      const STEP = 0.002;
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const ceiling =
+        lights.shadowCeilings(
+          layout.boardLayout(metrics, { size: stages[0].size })
+        ).key - 0.05;
+      const ending = stages.map((stage) =>
+        stage.pieces
+          .filter((p) => p.square === square)
+          .sort((a, b) => a.y - b.y)
+      );
+      const last = ending.find((list) => list.some((p) => p.kind === "cap"));
+      const capId = last[last.length - 1].id;
+      const wallId = last[last.length - 2].id;
+      const topOf = (p) =>
+        p.y +
+        motion.standingTop(
+          p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0
+        ) *
+          (p.scale === undefined ? 1 : p.scale);
+      return runs.map(({ stages: order, times }) => {
+        let running = new Map();
+        let targets = new Map(stages[order[0]].pieces.map((p) => [p.id, p]));
+        const drawnAt = (now, id) => {
+          const run = running.get(id);
+          return run && now - run.start < motion.motionEnd(run.m)
+            ? motion.placementAt(run.m, now - run.start)
+            : targets.get(id);
+        };
+        const batches = [];
+        let lands = Infinity;
+        order.slice(1).forEach((index, k) => {
+          const start = k === 0 ? 0 : times[k - 1];
+          const next = new Map(stages[index].pieces.map((p) => [p.id, p]));
+          const keep = new Map();
+          running.forEach((run, id) => {
+            const e = start - run.start;
+            if (
+              next.has(id) &&
+              same(next.get(id), targets.get(id)) &&
+              e < motion.motionEnd(run.m)
+            ) {
+              keep.set(id, { ...run.m, elapsed: e });
+            }
+          });
+          const withSpeed = (id) => {
+            const p = drawnAt(start, id);
+            const run = running.get(id);
+            if (!run || keep.has(id)) return p;
+            const e = start - run.start;
+            const waits = run.m.prior ? 0 : run.m.delay || 0;
+            if (e - 1e-3 <= waits || e >= motion.motionEnd(run.m)) return p;
+            const a = motion.placementAt(run.m, e - 1e-3);
+            return {
+              ...p,
+              velocity: [
+                (p.x - a.x) / 1e-3,
+                (p.y - a.y) / 1e-3,
+                (p.z - a.z) / 1e-3,
+              ],
+              prior: { ...run.m, elapsed: e },
+            };
+          };
+          const drawn = new Map(
+            [...next.keys()]
+              .filter((id) => targets.has(id))
+              .map((id) => [id, withSpeed(id)])
+          );
+          const fresh = motion.motionsFor(
+            [...drawn.values()],
+            stages[index].pieces,
+            { animate: true, ceiling, keep }
+          );
+          batches.push(fresh);
+          const kept = new Map();
+          running.forEach((run, id) => keep.has(id) && kept.set(id, run));
+          running = kept;
+          fresh.forEach((m) => {
+            if (keep.has(m.id)) return;
+            running.set(m.id, {
+              m: { ...m, from: drawn.get(m.id), to: next.get(m.id) },
+              start,
+            });
+          });
+          targets = next;
+          const cap = fresh.find((m) => m.id === capId);
+          lands =
+            cap && next.get(capId).square === square
+              ? start + cap.delay + cap.duration
+              : Infinity;
+        });
+        let end = 0;
+        running.forEach((run) => {
+          end = Math.max(end, run.start + motion.motionEnd(run.m));
+        });
+        let peak = -Infinity;
+        let speed = 0;
+        let over = 0;
+        let into = 0;
+        let before = null;
+        for (let k = 0; k * STEP <= end + STEP; k++) {
+          const now = k * STEP;
+          const cap = drawnAt(now, capId);
+          peak = Math.max(peak, cap.y);
+          if (before) {
+            speed = Math.max(
+              speed,
+              Math.hypot(cap.x - before.x, cap.y - before.y, cap.z - before.z) /
+                STEP
+            );
+          }
+          before = cap;
+          if (now >= lands - 1e-9) {
+            const gap = cap.y - topOf(drawnAt(now, wallId));
+            over = Math.max(over, gap);
+            into = Math.max(into, -gap);
+          }
+        }
+        return {
+          peak,
+          speed,
+          lands: lands < Infinity,
+          over,
+          into,
+          first: batches[0],
+        };
+      });
+    },
+    [stages, runs, square, motionMetrics(stages[0].size, false)]
+  );
+
+// A capstone flattening a wall that is still part-way stood up (the move
+// called back and played again, or played and called back, soon after):
+// in every Buried Pieces mode it goes no faster than half again the plain
+// moves from rest, from its landing rides the wall's top down, and arcs no
+// higher than the plain moves or the same take-over with a flat where the
+// wall is, by more than the standing wall's height over the flat's (its
+// perch). (A take-over arcs higher than a move from rest even with no
+// wall: the plain moves' own peak alone is too low a bound.)
+test("a capstone flattening a wall part-way stood up arcs as from rest and rides its top", async ({
+  page,
+}) => {
+  const delays = [];
+  for (let k = 1; k <= 15; k++) delays.push(Math.round(k * 20) / 1000);
+  const sequences = [
+    { stages: [0, 1], times: [] },
+    { stages: [1, 0], times: [] },
+    ...delays.flatMap((d) => [
+      { stages: [1, 0, 1], times: [d] },
+      { stages: [0, 1, 0], times: [d] },
+    ]),
+  ];
+  const perch = await page.evaluate(async () => {
+    const { PIECE_HEIGHT } = (await window.app.$scene3d()).dimensions;
+    return PIECE_HEIGHT.wall - PIECE_HEIGHT.flat;
+  });
+  const found = [];
+  for (const buried of ["fade", "full", "mini"]) {
+    // 0: before the move, 1: after it
+    const stages = await stagesOf(page, [SMASH_TPS, SMASH], buried);
+    const [smash, undo, ...runs] = await smashRuns(
+      page,
+      stages,
+      sequences,
+      "e2"
+    );
+    // The same with e2's wall a flat
+    const flats = (
+      await smashRuns(
+        page,
+        await stagesOf(
+          page,
+          [SMASH_TPS.replace("121212S", "121212"), SMASH],
+          buried
+        ),
+        sequences,
+        "e2"
+      )
+    ).slice(2);
+    expect(smash.lands, buried).toBe(true);
+    const peak = Math.max(smash.peak, undo.peak);
+    const speed = Math.max(smash.speed, undo.speed);
+    runs.forEach((run, i) => {
+      const name = `${buried} ${i % 2 ? "NEXT, PREV" : "PREV, NEXT"} +${
+        delays[Math.floor(i / 2)]
+      }`;
+      const high = Math.max(peak, flats[i].peak + perch);
+      const say = (what) =>
+        found.push(
+          `${name}: ${what} (peak ${run.peak.toFixed(3)} of ${high.toFixed(
+            3
+          )}, speed ${run.speed.toFixed(1)} of ${speed.toFixed(
+            1
+          )}, over ${run.over.toFixed(4)}, into ${run.into.toFixed(4)})`
+        );
+      if (run.peak > high + 0.05) say("too high");
+      if (run.speed > speed * 1.5) say("too fast");
+      if (run.over > 0.005) say("above the wall");
+      if (run.into > 0.005) say("into the wall");
+      if (i % 2 === 0 && !run.lands) say("never lands");
+    });
+  }
+  expect(found).toEqual([]);
+});
+
+// The same move from rest, as made before a part-way stood wall was
+// planned for: each motion's id, kind, delay, duration, arch, perch, by
+// Buried Pieces mode
+const SMASH_FROM_REST = {
+  fade: [
+    '{"id":"1c1","delay":0,"kind":"arc","duration":0.48,"perch":0.3125,"lead":1.6,"h":0.7999999999999999}',
+    '{"id":"1f4","delay":0,"kind":"arc","duration":0.3,"h":0.5}',
+    '{"id":"1f5","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
+    '{"id":"2f3","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
+    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.055}',
+  ],
+  full: [
+    '{"id":"1c1","delay":0,"kind":"arc","duration":0.48,"perch":0.3125,"lead":1.6,"h":0.7999999999999999}',
+    '{"id":"1f4","delay":0,"kind":"arc","duration":0.3,"h":0.5}',
+    '{"id":"1f5","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
+    '{"id":"2f3","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
+    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.055}',
+  ],
+  mini: [
+    '{"id":"1c1","delay":0,"kind":"arc","duration":0.48,"perch":0.3125,"lead":1.6,"h":0.7999999999999999}',
+    '{"id":"1f4","delay":0,"kind":"arc","duration":0.3,"h":0.5}',
+    '{"id":"1f5","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
+    '{"id":"1f6","delay":0,"kind":"lift","duration":0.15,"tuck":true}',
+    '{"id":"1f7","delay":0.15,"kind":"lift","duration":0.15}',
+    '{"id":"1f8","delay":0.15,"kind":"lift","duration":0.15}',
+    '{"id":"2f3","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
+    '{"id":"2f5","delay":0.15,"kind":"lift","duration":0.15}',
+    '{"id":"2f6","delay":0.15,"kind":"lift","duration":0.15}',
+    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.055,"sink":{"delay":0.15,"duration":0.15}}',
+  ],
+};
+test("a capstone flattening a standing wall from rest moves as it did", async ({
+  page,
+}) => {
+  const made = {};
+  for (const buried of ["fade", "full", "mini"]) {
+    const stages = await stagesOf(page, [SMASH_TPS, SMASH], buried);
+    const [{ first }] = await smashRuns(
+      page,
+      stages,
+      [{ stages: [0, 1], times: [] }],
+      "e2"
+    );
+    made[buried] = first.map((m) => JSON.stringify(m)).sort();
+  }
+  expect(made).toEqual(SMASH_FROM_REST);
+});
+
 test("a move mid-flight goes on from where the piece is", async ({ page }) => {
   await loadPTN(page, POSITION);
   const { before, after } = await across(page, "game/INSERT_PLY", "a3");

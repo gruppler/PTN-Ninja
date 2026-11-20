@@ -1112,11 +1112,14 @@ export function placementAt(motion, elapsed) {
     if (fall >= 1) {
       return to;
     }
-    // On the falling wall's top: its base, a flat's thickness below
+    // On the falling wall's top: its base, a flat's thickness below, as
+    // far as it stood when the move was planned (`perchStand`, standing
+    // fully unless said), falling by the same share as its tip
     const base = to.y - PIECE_HEIGHT.flat;
+    const stand = motion.perchStand === undefined ? 1 : motion.perchStand;
     return {
       ...to,
-      y: base + standingTop(1 - liftShare(fall, FLATTEN_TIME)),
+      y: base + standingTop(stand * (1 - liftShare(fall, FLATTEN_TIME))),
       air: true,
     };
   }
@@ -1829,7 +1832,8 @@ const setOff = (motion, d, leaving) => {
 //          wall flattened by a capstone landing on its
 //          square falls as the capstone lands, after its delay and duration,
 //          over FLATTEN_TIME; the capstone lands on the standing wall's top
-//          (`perch`, how far above its own place) and rides it down. A wall
+//          (`perch`, how far above its own place; a wall drawn part-way
+//          stood up, at `perchStand`) and rides it down. A wall
 //          that is in the air as it is flattened lands standing (`stood`) by
 //          then, and falls at `fallAt`.
 export function motionsFor(
@@ -1972,6 +1976,13 @@ export function motionsFor(
       return;
     }
     cap.perch = PIECE_HEIGHT.wall - PIECE_HEIGHT.flat;
+    // A wall drawn part-way stood up (called back and played again before
+    // it had stood) falls from where it is drawn: the capstone lands on its
+    // top as drawn, which a part-stood wall's box may pass a standing one's
+    if (motion.kind === "tip" && standOf(from) < 1) {
+      cap.perchStand = standOf(from);
+      cap.perch = standingTop(cap.perchStand) - PIECE_HEIGHT.flat;
+    }
     const lands = cap.delay + cap.duration;
     if (motion.kind === "tip") {
       motion.delay = lands;
