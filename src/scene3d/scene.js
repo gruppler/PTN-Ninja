@@ -426,6 +426,13 @@ export function createScene(
   let insetShown = [];
   let fadeFrom = null;
   let fade = 1;
+  // While a flip's cross-fade is short of its middle, each place keeps the
+  // square that lay there before (its yaw, seed and slot: its pattern), by
+  // squareList's index, so that no pattern changes until it has faded out;
+  // null otherwise
+  let heldSquares = null;
+  // The squares whose patterns are drawn, by squareList's index
+  const patternSquares = () => heldSquares || squareList;
   let layout = null;
 
   // The table's colours for the lights and the layout: part lit, for the
@@ -1055,7 +1062,7 @@ export function createScene(
   const slotSquares = () => {
     counts.squareSlotWrites++;
     const size = Math.round(Math.sqrt(squareList.length));
-    squareSlots = squareList.map((square) =>
+    squareSlots = patternSquares().map((square) =>
       sceneColors && looksShown
         ? squareSlot(square, size, sceneColors, looksShown.surfaces)
         : "board1"
@@ -1065,7 +1072,7 @@ export function createScene(
       if (!attribute) {
         return;
       }
-      squareList.forEach((square, i) =>
+      patternSquares().forEach((square, i) =>
         attribute.setXY(
           i,
           seedOf(square.coord),
@@ -1081,8 +1088,14 @@ export function createScene(
     // The squares' marks fade by place as their colours do
     highlights.setPlaceFade(fadeFrom ? fade : 1);
     roads.setPlaceFade(fadeFrom ? fade : 1);
-    // and their patterns, whose places change at once, fade out and back
-    // over the cross-fade, gone at its middle: never seen to jump
+    // and their patterns fade out and back over the cross-fade, gone at its
+    // middle, where each place's changes to its new square's: never seen to
+    // jump
+    if (heldSquares && (!fadeFrom || fade >= 0.5)) {
+      heldSquares = null;
+      placeSquares();
+      slotSquares();
+    }
     const strength = fadeFrom ? Math.abs(2 * fade - 1) : 1;
     [boardMaterial, insetMaterial].forEach(
       (material) => (material.userData.uniforms.uMatFade.value = strength)
@@ -1133,10 +1146,21 @@ export function createScene(
       insets.receiveShadow = true;
       body.add(insets);
     }
-    squareList.forEach((square, i) =>
+    patternSquares().forEach((square, i) =>
       insets.setMatrixAt(i, squareMatrix(square, INSET_LIFT))
     );
     insets.instanceMatrix.needsUpdate = true;
+  };
+  // The ground's and the shapes' matrices, by the squares whose patterns
+  // are drawn (each place's, so the same place either way)
+  const placeSquares = () => {
+    if (board) {
+      patternSquares().forEach((square, i) =>
+        board.setMatrixAt(i, squareMatrix(square, 0))
+      );
+      board.instanceMatrix.needsUpdate = true;
+    }
+    placeInsets();
   };
 
   // A placement's matrix: `scale` (default 1) scales the piece about its base
@@ -2374,7 +2398,11 @@ export function createScene(
       const before = new Map(
         squareList.map((square, i) => [
           where(square),
-          { ground: groundShown[i].clone(), inset: insetShown[i].clone() },
+          {
+            ground: groundShown[i].clone(),
+            inset: insetShown[i].clone(),
+            square: patternSquares()[i],
+          },
         ])
       );
       if (!board || board.instanceMatrix.count !== squares.length) {
@@ -2393,11 +2421,14 @@ export function createScene(
         body.add(board);
       }
       squareList = squares;
-      squares.forEach((square, i) =>
-        board.setMatrixAt(i, squareMatrix(square, 0))
-      );
-      board.instanceMatrix.needsUpdate = true;
-      placeInsets();
+      // A flip's cross-fade: from what each place showed
+      const from =
+        (how === "fresh" || how === "on") && turn.kind !== "turn"
+          ? squares.map((square) => before.get(where(square)))
+          : null;
+      const fading = Boolean(from && from.every(Boolean));
+      heldSquares = fading ? from.map(({ square }) => square) : null;
+      placeSquares();
       // The squares' marks go with their squares; as the board flips, each
       // place's fade from what it showed, as its colours
       highlights.setSquares(squares, {
@@ -2410,15 +2441,10 @@ export function createScene(
       roads.set(roadList);
       fadeFrom = null;
       fade = 1;
-      if (how === "fresh" || how === "on") {
-        if (turn.kind === "turn") {
-          startTurn(turn);
-        } else {
-          const from = squares.map((square) => before.get(where(square)));
-          if (from.every(Boolean)) {
-            startSquareFade(turn, from);
-          }
-        }
+      if ((how === "fresh" || how === "on") && turn.kind === "turn") {
+        startTurn(turn);
+      } else if (fading) {
+        startSquareFade(turn, from);
       }
       slotSquares();
       colorSquares();
@@ -2846,14 +2872,23 @@ export function createScene(
         outlined: placed
           .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)
           .map((piece) => piece.id),
-        squares: squareList.map(({ coord, x, z }, i) => ({
-          coord,
-          x,
-          z,
-          color: "#" + groundShown[i].getHexString(),
-          // Its material's slot
-          material: squareSlots[i] || "board1",
-        })),
+        squares: squareList.map(({ coord, x, z }, i) => {
+          // Its pattern as written: its seed (aSquare's), and the yaw its
+          // matrix turns it by
+          const seed = board.geometry.getAttribute("aSquare").getX(i);
+          board.getMatrixAt(i, matrix);
+          const e = matrix.elements;
+          return {
+            coord,
+            x,
+            z,
+            color: "#" + groundShown[i].getHexString(),
+            // Its material's slot
+            material: squareSlots[i] || "board1",
+            patternSeed: seed,
+            patternYaw: Math.atan2(e[8], e[0]),
+          };
+        }),
         // How strongly the squares' patterns show, from 0 to 1: less only
         // while a flip cross-fades their colours
         squarePattern: boardMaterial.userData.uniforms.uMatFade.value,

@@ -3675,6 +3675,13 @@ const yawFrames = (page, act, step = 0.01) =>
               shot.pieces.map((p) => [p.id, p.yaw || 0])
             ),
             squarePattern: shot.squarePattern,
+            // Each place's square pattern as written: "x,z" to [seed, yaw]
+            squares: Object.fromEntries(
+              shot.squares.map((q) => [
+                `${q.x.toFixed(3)},${q.z.toFixed(3)}`,
+                [q.patternSeed, q.patternYaw],
+              ])
+            ),
           });
           if (!scene.stats().animating) {
             break;
@@ -3811,6 +3818,68 @@ test("a flip turns no piece's pattern, and fades the squares' through it", async
       expect(strengths[strengths.length - 1], label).toBe(1);
       // Back at once
       await page.evaluate((to) => window.__showAt(to, [0, 0], false), to);
+    }
+  } finally {
+    await dropScene(page);
+  }
+});
+
+test("a flip changes each place's square pattern only at its middle", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x4,1/x2,1,x2/1C,x4/x3,1S,x 2 5"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    await page.evaluate(new Function(SHOW_AT));
+    await page.evaluate(() => window.__showAt([0, 0], [0, 0], false));
+    for (const to of [
+      [0, 1],
+      [1, 1],
+    ]) {
+      const label = `to ${to}`;
+      const frames = await yawFrames(
+        page,
+        `return window.__showAt([0, 0], ${JSON.stringify(to)}, true);`
+      );
+      // The patterns before (as the flip starts, before its first frame
+      // draws a change) and after it, at rest
+      const before = await page.evaluate(async (to) => {
+        await window.__showAt(to, [0, 0], false);
+        return window.__scene.scene.snapshot().squares;
+      }, to);
+      const placeOf = (q) => `${q.x.toFixed(3)},${q.z.toFixed(3)}`;
+      const was = Object.fromEntries(
+        before.map((q) => [placeOf(q), [q.patternSeed, q.patternYaw]])
+      );
+      const now = frames[frames.length - 1].squares;
+      // Some place's pattern changes, or the test shows nothing
+      expect(
+        Object.keys(now).some((place) => now[place][0] !== was[place][0]),
+        label
+      ).toBe(true);
+      const least = frames.reduce(
+        (k, frame, i) =>
+          frame.squarePattern < frames[k].squarePattern ? i : k,
+        0
+      );
+      expect(frames[least].squarePattern, label).toBeLessThan(0.05);
+      const wrong = [];
+      frames.forEach((frame, i) => {
+        if (frame.squarePattern <= 0.05) {
+          return;
+        }
+        const want = i < least ? was : now;
+        Object.keys(frame.squares).forEach((place) => {
+          const [seed, yaw] = frame.squares[place];
+          if (seed !== want[place][0] || !sameYaw(yaw, want[place][1])) {
+            wrong.push(
+              `frame ${i} (${frame.squarePattern.toFixed(2)}): ${place}`
+            );
+          }
+        });
+      });
+      expect(wrong.slice(0, 8), label).toEqual([]);
     }
   } finally {
     await dropScene(page);

@@ -791,7 +791,11 @@ test("all's texture keeps every part's own defaults, and glass untextured", asyn
   );
 });
 
-test("a square cross-fade writes the squares' slots once", async ({ page }) => {
+// (twice: each place's old square's held as the flip starts, its new one's
+// at the cross-fade's middle, where the pattern has faded out)
+test("a square cross-fade writes the squares' slots twice", async ({
+  page,
+}) => {
   await sceneQuality(page, { full: false });
   await show(page, "aer");
   const before = await stats(page);
@@ -805,7 +809,7 @@ test("a square cross-fade writes the squares' slots once", async ({ page }) => {
   await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
   const after = await stats(page);
   expect(after.frames - before.frames, "frames").toBeGreaterThan(3);
-  expect(after.squareSlotWrites - before.squareSlotWrites).toBe(1);
+  expect(after.squareSlotWrites - before.squareSlotWrites).toBe(2);
   expect((await snapshot(page)).squares.map((q) => q.material)).toContain(
     "board2"
   );
@@ -1249,6 +1253,51 @@ test("a flat's end face is end grain, its long edge long grain", async ({
   expect(edge, label).toBeGreaterThan(4);
   expect(end, label).toBeLessThan(2);
   expect(end, label).toBeGreaterThan(0.5);
+});
+
+test("a flip keeps each place's square pattern on its first frame", async ({
+  page,
+}) => {
+  await show(page, "classic", POSITION, [0, 0]);
+  await orthographic(page);
+  // e1's place: empty before and after a diagonal flip
+  const { x, z } = (await snapshot(page)).squares.find((q) => q.coord === "e1");
+  const patch = async () => {
+    const [p] = await patches3D(page, [{ x, y: 0, z, half: 0.35 }]);
+    return [...p.rows, ...p.cols];
+  };
+  // Its pattern alone: less the place drawn plain, so that the shading is
+  // left out
+  const less = (a, b) => a.map((v, i) => v - b[i]);
+  const stone = allOf("stone", { pattern: 1, uniqueness: 1 });
+  await setMaterials(page, allOf("none"));
+  const plainBefore = await patch();
+  await setMaterials(page, stone);
+  const before = less(await patch(), plainBefore);
+  const id = (await snapshot(page)).pieces.find((p) => p.square).id;
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0));
+  await setUI(page, "boardTransform", [1, 1]);
+  const held = await holdClockWhen(page, id, "shot.squarePattern < 0.999", {
+    scene: "window.__vm.BoardScene.scene",
+    step: 0.01,
+  });
+  expect(held, "held on the flip's first frame").toBe(true);
+  const first = less(await patch(), plainBefore);
+  await letClockGo(page, 1, "window.__vm.BoardScene.scene");
+  await expect
+    .poll(async () => (await stats(page)).animating, { timeout: 30000 })
+    .toBe(false);
+  await sceneAtRest(page);
+  const rest = await patch();
+  await setMaterials(page, allOf("none"));
+  const after = less(rest, await patch());
+  const label = `first frame ${correlation(
+    first,
+    before
+  )}, at rest ${correlation(after, before)}`;
+  expect(correlation(first, before), label).toBeGreaterThan(0.95);
+  // (the place shows another square at rest: the test can see a change)
+  expect(correlation(after, before), label).toBeLessThan(0.5);
 });
 
 test("the pattern moves with its piece", async ({ page }) => {
