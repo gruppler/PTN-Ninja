@@ -1938,6 +1938,7 @@ export default {
       window.addEventListener("mousemove", this.middleMove, true);
       window.addEventListener("mouseup", this.middleUp, true);
       window.addEventListener("blur", this.middleBlur);
+      this.middleGrab(true);
       this.rotateBoard(this.middlePan(event, true, false));
     },
     middleMove(event) {
@@ -1995,6 +1996,29 @@ export default {
       window.removeEventListener("mousemove", this.middleMove, true);
       window.removeEventListener("mouseup", this.middleUp, true);
       window.removeEventListener("blur", this.middleBlur);
+      this.middleGrab(false);
+    },
+    // While a middle-button drag lasts, the page as v-touch-pan leaves it for
+    // a mouse drag: the grabbing hand everywhere, nothing under the pointer
+    // reacting to it (no hover, no ply preview, no tooltip) and nothing
+    // selected; all as it was once the drag ends
+    middleGrab(on) {
+      const { body, documentElement } = document;
+      if (on) {
+        if (this.middleCursor === null) {
+          this.middleCursor = documentElement.style.cursor || "";
+        }
+        documentElement.style.cursor = "grabbing";
+        body.classList.add("no-pointer-events--children", "non-selectable");
+        const selection = window.getSelection && window.getSelection();
+        if (selection) {
+          selection.removeAllRanges();
+        }
+      } else if (this.middleCursor !== null) {
+        documentElement.style.cursor = this.middleCursor;
+        this.middleCursor = null;
+        body.classList.remove("no-pointer-events--children", "non-selectable");
+      }
     },
     gestureStart(event) {
       event.preventDefault();
@@ -2156,6 +2180,8 @@ export default {
     // Where a middle-button drag began, while it goes on
     this.middleFrom = null;
     this.middleLastX = 0;
+    // The page's own cursor it took over (middleGrab), while it lasts
+    this.middleCursor = null;
     // The space's observer, the frames that wait for it to settle and for
     // its update to have been drawn, and the container's size that its fit
     // was made for

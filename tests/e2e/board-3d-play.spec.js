@@ -4466,6 +4466,59 @@ test.describe("hover while the view turns or zooms", () => {
     await resetView3D(page);
   });
 
+  // As a left-button drag: the grabbing hand all the way, and nothing off
+  // the board reacts to the pointer (no ply preview) until it is let go
+  test("a middle-button drag over the PTN panel previews no ply until let go", async ({
+    page,
+  }) => {
+    await setUI(page, "showPTN", true);
+    const ply = page.locator(".q-drawer .ptn.ply[data-tps-after]").first();
+    await ply.waitFor();
+    // (once the panel has slid open)
+    let box = null;
+    await expect
+      .poll(async () => {
+        const was = box;
+        box = await ply.boundingBox();
+        return JSON.stringify(was) === JSON.stringify(box);
+      })
+      .toBe(true);
+    const target = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const preview = page.locator(".ply-preview-tooltip");
+    const cursorAt = ({ x, y }) =>
+      page.evaluate(
+        ([x, y]) => {
+          const under = document.elementFromPoint(x, y);
+          return under ? getComputedStyle(under).cursor : null;
+        },
+        [x, y]
+      );
+    // (hovered, it shows its preview)
+    await page.mouse.move(target.x, target.y);
+    await expect(preview).toHaveCount(1);
+    const c3 = await hoverC3(page);
+    await expect(preview).toHaveCount(0);
+    await page.mouse.down({ button: "middle" });
+    for (let i = 1; i <= 8; i++) {
+      await page.mouse.move(
+        c3.x + ((target.x - c3.x) * i) / 8,
+        c3.y + ((target.y - c3.y) * i) / 8
+      );
+      await page.waitForTimeout(50);
+    }
+    await page.waitForTimeout(300);
+    expect(await preview.count(), "no preview while dragging").toBe(0);
+    expect(await cursorAt(target)).toBe("grabbing");
+    await page.mouse.up({ button: "middle" });
+    await atRest(page);
+    expect(await cursorAt(target)).not.toBe("grabbing");
+    // Hovered again, the ply shows its preview
+    await page.mouse.move(target.x, target.y + 60);
+    await page.mouse.move(target.x, target.y);
+    await expect(preview).toHaveCount(1);
+    await resetView3D(page);
+  });
+
   test("a drag from the space across the board hovers nothing until let go", async ({
     page,
   }) => {
