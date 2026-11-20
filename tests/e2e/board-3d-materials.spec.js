@@ -276,7 +276,7 @@ test.afterEach(async ({ page }) => {
   await setUI(page, "boardTransform", [0, 0]);
   await page.evaluate(async () => {
     const { state, dispatch } = window.app.$store;
-    for (const key of ["perspective", "board3DBuried"]) {
+    for (const key of ["perspective", "board3DBuried", "board3DZoom"]) {
       await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
     }
   });
@@ -1296,27 +1296,26 @@ test("glass shows no pattern", async ({ page }) => {
 // POSITION with white's capstone on c4 (a light colour shows shading best)
 const WHITE_CAP = '[Size "6"]\n[TPS "x6/x6/x2,1C,x3/x3,1,x2/x,1S,x4/x6 2 5"]';
 
-// On hold: at RECIPES' heights the bump is too slight to see at TILT's
-// default zoom. Measured on the GPU: the white capstone's flank's sd moves
-// by -0.06 levels from bump 0 to 1 (1.85 to 1.79); with the heights 6 and
-// 10 times RECIPES' it passes, the top's mean from above still within 6
-// levels; at 20 times the top reads 194,203,207 for 207,216,220.
-test.fixme("bump tilts the surface", async ({ page }) => {
-  await show(page, "classic", WHITE_CAP);
-  // The capstone's flank toward the camera, half way up
-  const flank = async () => {
-    const spots = await spotsOf(page);
-    return (await patches3D(page, [{ ...spots.cap, half: 0.06 }]))[0];
-  };
-  await setMaterials(page, allOf("stone", { pattern: 0, bump: 0 }));
-  const smooth = await flank();
-  await setMaterials(page, allOf("stone", { pattern: 0, bump: 1 }));
-  const bumped = await flank();
-  expect(
-    bumped.sd - smooth.sd,
-    `${bumped.sd}, ${smooth.sd}`
-  ).toBeGreaterThanOrEqual(1);
-});
+// Bump at 1 tilts the surface by about 6° rms at the default view
+// (textures.js RECIPES): on the white capstone's flank, at TILT, it shows
+for (const texture of TEXTURES) {
+  test(`bump tilts the surface: ${texture}`, async ({ page }) => {
+    await show(page, "classic", WHITE_CAP);
+    // The capstone's flank toward the camera, half way up
+    const flank = async () => {
+      const spots = await spotsOf(page);
+      return (await patches3D(page, [{ ...spots.cap, half: 0.06 }]))[0];
+    };
+    await setMaterials(page, allOf(texture, { pattern: 0, bump: 0 }));
+    const smooth = await flank();
+    await setMaterials(page, allOf(texture, { pattern: 0, bump: 1 }));
+    const bumped = await flank();
+    expect(
+      bumped.sd - smooth.sd,
+      `${bumped.sd}, ${smooth.sd}`
+    ).toBeGreaterThanOrEqual(1);
+  });
+}
 
 test("bump keeps the colour from straight above", async ({ page }) => {
   await show(page, "classic", WHITE_CAP, [0, 0]);
@@ -1326,6 +1325,24 @@ test("bump keeps the colour from straight above", async ({ page }) => {
   expect(colorMatches(top.mean, rgbOf("#cfd8dc")), `${top.mean}, #cfd8dc`).toBe(
     true
   );
+});
+
+// Close up, where nothing of the relief has faded, it is steepest
+test("bump keeps the colour from straight above, close up", async ({
+  page,
+}) => {
+  await show(page, "classic", LONE_FLAT, [0, 0]);
+  await orthographic(page);
+  await setUI(page, "board3DZoom", 3);
+  await sceneAtRest(page);
+  for (const texture of TEXTURES) {
+    await setMaterials(page, allOf(texture, { pattern: 0, bump: 1 }));
+    const [top] = await pieceTops(page, 0.15);
+    expect(
+      colorMatches(top.mean, rgbOf("#cfd8dc")),
+      `${texture}: ${top.mean}, #cfd8dc`
+    ).toBe(true);
+  }
 });
 
 test("textures take no programs or calls", async ({ page }) => {

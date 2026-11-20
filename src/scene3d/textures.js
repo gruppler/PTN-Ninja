@@ -99,11 +99,18 @@ export const OCTAVES = 3;
 // Stone's veins lie on one side of the colour; `veins` is their mean, which
 // is taken off them. Measured: the veins' mean at 400,000 random points of
 // the noise ported to JavaScript, at OCTAVES 3 (0.309 at 2, 0.360 at 4).
+// Each `bump` is set so that bump 1 tilts the surface by about 6° rms at
+// the default view, about 67 pixels a square (TILT, a 1280 × 720 window).
+// Measured on the heights ported to JavaScript (finite differences, the
+// fwidth fade included): stone 1.06° and wood 2.21° at their first heights
+// (0.003, 0.004), metal's blotches with a quarter of its streaks 0.85° at
+// 0.002. Close up, with nothing faded, they come to about 14° (stone),
+// 13° (wood) and 15° (metal).
 export const RECIPES = {
   stone: {
     contrast: 0.25,
     rough: 0.2,
-    bump: 0.003,
+    bump: 0.017,
     scale: 4,
     gain: 0.5,
     veins: 0.343,
@@ -111,14 +118,14 @@ export const RECIPES = {
   wood: {
     contrast: 0.35,
     rough: 0.15,
-    bump: 0.004,
+    bump: 0.011,
     scale: 5,
     gain: 0.75,
     stretch: 18,
     distortion: 2,
     ramp: [-1, -0.45, 0, 0.45, 1],
   },
-  metal: { contrast: 0.12, rough: 0.35, bump: 0.002, scale: 3, gain: 0.5 },
+  metal: { contrast: 0.12, rough: 0.35, bump: 0.014, scale: 3, gain: 0.5 },
 };
 
 // How much finer a group's pattern is than its recipe's scale: a board,
@@ -289,7 +296,9 @@ export const TEXTURE_HEAD = /* glsl */ `
         fw * 1.2
       ));
       s.d = 0.5 * blotch + 0.5 * streak;
-      s.h = streak;
+      // (the streaks fade out at the default view: the blotches are the
+      // relief that is still seen there)
+      s.h = blotch + 0.25 * streak;
       rd = 0.75 * streak + 0.25 * blotch;
     }
     s.r = 2.0 * a.y * TEX_ROUGH[kind] * rd;
