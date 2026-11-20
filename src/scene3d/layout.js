@@ -276,12 +276,41 @@ export function composeTurns(first, then) {
 // A turn rides a piece round by its angle a, a yaw of −a (motion.js
 // turnAt), and then leaves it at rest at `to`: so that a flat's or
 // capstone's texture, which turns with it, doesn't jump as the turn ends,
-// its yaw at rest is this. A flip (from [r, 0] to [r, 1]) can't be a yaw;
-// its pieces turn from one to the other on their way.
+// its yaw at rest is this, where it has no other to keep (carryYaws). A
+// flip (from [r, 0] to [r, 1]) can't be a yaw: a piece keeps its own
+// through one (carryYaws).
 export function turnYaw(transform) {
   const [rotate, flip] = normalizeBoardTransform(transform);
   const turn = boardTurn([0, flip], [rotate, flip]);
   return turn ? -turn.angle : 0;
+}
+
+// A yaw as the same turn within [−π, π]
+const normalYaw = (yaw) => yaw - 2 * Math.PI * Math.round(yaw / (2 * Math.PI));
+
+// The placements (pieceTransforms') with each flat's and capstone's yaw as
+// it carries it from `last` (a Map by id of the placements it had last;
+// empty for none). A flat's or capstone's pattern turns with it, but its
+// shape looks the same a quarter turn round, so its yaw is seen only in its
+// pattern: it keeps the yaw it had through anything, a move, a placement
+// from the reserve, a flip, being buried or uncovered, but a turn of the
+// board it rides (`turn`, boardTurn's, taking a piece on the board from yaw
+// a to a − angle, as motion.turnAt rides it). So no pattern spins in flight
+// or jumps in a flip. A piece with no yaw to keep (none last, or a wall
+// last) keeps pieceTransforms' (turnYaw on the board, 0 in the reserve); a
+// wall's is its own (WALL_YAW). Every yaw it gives is a quarter turn's
+// multiple, as every yaw it starts from is.
+export function carryYaws(placements, last, turn = null) {
+  const angle = turn && turn.kind === "turn" ? turn.angle : 0;
+  return placements.map((piece) => {
+    const had = last.get(piece.id);
+    if (piece.kind === "wall" || !had || had.kind === "wall") {
+      return piece;
+    }
+    const rides = Boolean(piece.square && had.square);
+    const yaw = normalYaw((had.yaw || 0) - (rides ? angle : 0));
+    return yaw === piece.yaw ? piece : { ...piece, yaw };
+  });
 }
 
 // The turn or flip that a 2 × 2 orthogonal matrix on [x, z] is
@@ -502,7 +531,8 @@ const SHOWN_PAST_SIZE = 10;
 // Every piece's base, in squares: { id, color, kind, square, x, y, z, yaw },
 // `square` its coord on the board or null for an unplayed piece, `yaw` a
 // wall's WALL_YAW, a played flat's or capstone's turnYaw (mini ones too),
-// and 0 for an unplayed piece. The pieces
+// and 0 for an unplayed piece: the yaws the scene keeps for a piece it has
+// nothing of yet (carryYaws). The pieces
 // on the board buried below the top `size` of their stack (Piece.vue's
 // immovable) are drawn as `buried` says: "fade", each `faded: true`, as the
 // 2.5D board fades them; "mini", each `mini: true` with `scale` MINI_SCALE,

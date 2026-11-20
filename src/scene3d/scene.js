@@ -77,6 +77,7 @@ import { createHighlights, createRoads } from "./highlights";
 import { createLabels } from "./labels";
 import { OUTLINE_WIDTH, createOutlines } from "./outline";
 import {
+  carryYaws,
   composeTurns,
   contactShades,
   onBoard,
@@ -851,7 +852,9 @@ export function createScene(
       api.setSquares(waiting.squares);
     }
     if (waiting && waiting.pieces) {
-      api.setPieces(waiting.pieces, waiting.pieceCounts);
+      api.setPieces(waiting.pieces, waiting.pieceCounts, {
+        rode: waiting.turn,
+      });
     }
     writeMoved();
     return true;
@@ -1078,6 +1081,12 @@ export function createScene(
     // The squares' marks fade by place as their colours do
     highlights.setPlaceFade(fadeFrom ? fade : 1);
     roads.setPlaceFade(fadeFrom ? fade : 1);
+    // and their patterns, whose places change at once, fade out and back
+    // over the cross-fade, gone at its middle: never seen to jump
+    const strength = fadeFrom ? Math.abs(2 * fade - 1) : 1;
+    [boardMaterial, insetMaterial].forEach(
+      (material) => (material.userData.uniforms.uMatFade.value = strength)
+    );
   };
 
   const removeInsets = () => {
@@ -2443,6 +2452,10 @@ export function createScene(
     // without (any other change: a step by a button or hotkey, a ply
     // played, a move being made by taps, its hand moving on mid-way), from
     // where they are drawn.
+    // Each flat and capstone keeps the yaw it had, but for a turn it rides
+    // (layout.carryYaws): its pattern never spins or jumps. With `forget`
+    // (another game), none is kept: each takes the one given. `rode` is a
+    // turn the pieces were placed for that is already over (finishTurns's).
     setPieces(
       pieces,
       pieceCounts,
@@ -2452,6 +2465,8 @@ export function createScene(
         jump = false,
         together = false,
         finish = false,
+        forget = false,
+        rode = null,
       } = {}
     ) {
       if (disposed) {
@@ -2462,16 +2477,22 @@ export function createScene(
         Object.assign(enqueue(turn), { pieces, pieceCounts });
         return;
       }
-      const next = pieces.map((piece) => ({ ...piece })).sort(byId);
+      const next = carryYaws(
+        pieces,
+        new Map(forget ? [] : placed.map((piece) => [piece.id, piece])),
+        turn || rode
+      )
+        .map((piece) => ({ ...piece }))
+        .sort(byId);
       if (
         !turn &&
         turning() &&
-        sameList(
-          next,
-          queued && queued.pieces
-            ? queued.pieces.map((piece) => ({ ...piece })).sort(byId)
-            : placed
-        )
+        (queued && queued.pieces
+          ? sameList(
+              pieces.map((piece) => ({ ...piece })).sort(byId),
+              queued.pieces.map((piece) => ({ ...piece })).sort(byId)
+            )
+          : sameList(next, placed))
       ) {
         return;
       }
@@ -2607,9 +2628,8 @@ export function createScene(
         const size = boardSize();
         const movers = [];
         const still = [];
-        // A piece on the mirror line stays where it is, taking the yaw the
-        // board's turns give it at once (layout.turnYaw: a mirror is no
-        // yaw, so its texture turns as the flip starts)
+        // A piece on the mirror line stays where it is; every piece keeps
+        // its yaw (layout.carryYaws)
         placed.forEach((to) => {
           const from = before.get(to.id);
           if (
@@ -2830,6 +2850,9 @@ export function createScene(
           // Its material's slot
           material: squareSlots[i] || "board1",
         })),
+        // How strongly the squares' patterns show, from 0 to 1: less only
+        // while a flip cross-fades their colours
+        squarePattern: boardMaterial.userData.uniforms.uMatFade.value,
         // Each piece's and surface's look as applied (looks.js applyLooks):
         // { pieces: pieceLooks's, after lowFrost, surfaces: surfaceLooks's
         // looks }

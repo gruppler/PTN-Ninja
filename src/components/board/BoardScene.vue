@@ -373,6 +373,8 @@ export default {
         jump,
         together,
         finish,
+        // Another game's pieces keep no yaw from this one's
+        forget: !sameGame,
       });
 
       this.given("pieces");

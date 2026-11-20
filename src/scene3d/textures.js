@@ -180,6 +180,7 @@ const byKind = (field) =>
 export const TEXTURE_HEAD = /* glsl */ `
   uniform vec4 uMatA[3];
   uniform vec4 uMatB[3];
+  uniform float uMatFade;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
@@ -382,6 +383,10 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   vec4 matB = uMatB[MAT_SLOT];
   int texKind = int(matA.x + 0.5);
   Surface tex = surfaceAt(texKind, MAT_POS * MAT_GROUP_SCALE, vMatSeed, matA);
+  // (faded out by uMatFade, to plain at 0)
+  tex.d *= uMatFade;
+  tex.h *= uMatFade;
+  tex.r *= uMatFade;
   float texTop = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
   float texAmount = clamp(min(
     2.0 * matA.y * TEX_CONTRAST[texKind],

@@ -3648,6 +3648,223 @@ const atRestWithMarks = (page) =>
     return scene.stats().marks > 0;
   });
 
+// A flat's or capstone's pattern turns with it, and its shape looks the
+// same a quarter turn round: each keeps its yaw (layout.carryYaws) but for
+// the turns of the board it rides, so its pattern never spins or jumps.
+// Plays what `act` (code run in the page, which may give a promise) starts
+// on buildScene's scene, frame by frame on a held clock moved on `step`
+// seconds a frame (as shadeFrames'), until nothing animates: each frame's
+// yaw of every piece drawn, by id, and the squares' pattern strength.
+const yawFrames = (page, act, step = 0.01) =>
+  page.evaluate(
+    async ([act, step]) => {
+      const { scene } = window.__scene;
+      const now = performance.now.bind(performance);
+      let t = now();
+      performance.now = () => t;
+      const frames = [];
+      try {
+        scene.setTimeScale(1);
+        const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+        await new AsyncFunction(act)();
+        for (let i = 0; i < 3000; i++) {
+          scene.drawNow();
+          const shot = scene.snapshot();
+          frames.push({
+            yaws: Object.fromEntries(
+              shot.pieces.map((p) => [p.id, p.yaw || 0])
+            ),
+            squarePattern: shot.squarePattern,
+          });
+          if (!scene.stats().animating) {
+            break;
+          }
+          t += step * 1000;
+        }
+      } finally {
+        scene.setTimeScale(0);
+        performance.now = now;
+        scene.setTimeScale(1);
+      }
+      return frames;
+    },
+    [act, step]
+  );
+// Whether two yaws are the same turn
+const sameYaw = (a, b) => {
+  const d = (a - b) / (2 * Math.PI);
+  return Math.abs(d - Math.round(d)) < 1e-9;
+};
+// The yaws that change from frame to frame, as "frame: id a to b"
+const yawJumps = (frames) =>
+  frames.slice(1).flatMap((frame, i) =>
+    Object.keys(frame.yaws)
+      .filter((id) => !sameYaw(frame.yaws[id], frames[i].yaws[id]))
+      .map(
+        (id) =>
+          `frame ${i + 1}: ${id} ${frames[i].yaws[id]} to ${frame.yaws[id]}`
+      )
+  );
+// In the page: buildScene's scene shown at `transform`, the board turned or
+// flipped there from where it was (`from`), animated or at once
+const SHOW_AT = `
+  window.__showAt = async (from, to, animate) => {
+    const s = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const { scene } = window.__scene;
+    const turn = s.layout.boardTurn(from, to);
+    scene.setSquares(s.layout.squares({ size: state.game.config.size, transform: to }), { turn, animate });
+    scene.setPieces(
+      s.layout.pieceTransforms({
+        pieces: state.game.board.pieces,
+        config: state.game.config,
+        transform: to,
+        showUnplayed: true,
+      }),
+      state.game.config.pieceCounts,
+      { turn, animate }
+    );
+  };
+`;
+
+test("a flat placed from the reserve on a turned board never spins", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1,x3/x6/x6 2 3"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    // The board turned a quarter, at once; then black's flat placed on d4,
+    // from the reserve, as it flies
+    await page.evaluate(new Function(SHOW_AT));
+    await page.evaluate(() => window.__showAt([0, 0], [1, 0], false));
+    const placed = await page.evaluate(async () => {
+      await window.app.$store.dispatch("game/INSERT_PLY", "d4");
+      const { state } = window.app.$store;
+      return Object.keys(state.game.board.pieces).find(
+        (id) => state.game.board.pieces[id].square === "d4"
+      );
+    });
+    const frames = await yawFrames(
+      page,
+      `const s = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      window.__scene.scene.setPieces(
+        s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [1, 0],
+          showUnplayed: true,
+        }),
+        state.game.config.pieceCounts,
+        { animate: true }
+      );`
+    );
+    expect(frames.length).toBeGreaterThan(10);
+    expect(yawJumps(frames)).toEqual([]);
+    // It lands with the yaw it had in the reserve
+    expect(frames[frames.length - 1].yaws[placed]).toBe(0);
+  } finally {
+    await dropScene(page);
+  }
+});
+
+test("a flip turns no piece's pattern, and fades the squares' through it", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // On a 5 × 5 board: white's flat on c3, on every mirror line; white's
+  // flat on e4, capstone on a2 and wall on d1, on none
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x4,1/x2,1,x2/1C,x4/x3,1S,x 2 5"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    await page.evaluate(new Function(SHOW_AT));
+    // (buildScene's squares are 6 × 6)
+    await page.evaluate(() => window.__showAt([0, 0], [0, 0], false));
+    // Each of the four mirrors, from [0, 0]
+    for (const to of [
+      [0, 1],
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ]) {
+      const before = await page.evaluate(() =>
+        Object.fromEntries(
+          window.__scene.scene.snapshot().pieces.map((p) => [p.id, p.yaw || 0])
+        )
+      );
+      const frames = await yawFrames(
+        page,
+        `return window.__showAt([0, 0], ${JSON.stringify(to)}, true);`
+      );
+      const label = `to ${to}`;
+      expect(frames.length, label).toBeGreaterThan(10);
+      expect(yawJumps(frames), label).toEqual([]);
+      const after = frames[frames.length - 1].yaws;
+      Object.keys(before).forEach((id) =>
+        expect(sameYaw(after[id], before[id]), `${label}: ${id}`).toBe(true)
+      );
+      // The squares' patterns gone at the cross-fade's middle, back at rest
+      const strengths = frames.map((frame) => frame.squarePattern);
+      expect(Math.min(...strengths), label).toBeLessThan(0.05);
+      expect(strengths[0], label).toBe(1);
+      expect(strengths[strengths.length - 1], label).toBe(1);
+      // Back at once
+      await page.evaluate((to) => window.__showAt(to, [0, 0], false), to);
+    }
+  } finally {
+    await dropScene(page);
+  }
+});
+
+test("a turn, a move and the turn undone leave the moved flat's pattern as it was", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1,x3/x6/x6 2 3"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    await page.evaluate(new Function(SHOW_AT));
+    const yawOf = () =>
+      page.evaluate(() => {
+        const { state } = window.app.$store;
+        const id = Object.keys(state.game.board.pieces).find(
+          (id) =>
+            state.game.board.pieces[id].color === 1 &&
+            state.game.board.pieces[id].square
+        );
+        return window.__scene.scene.snapshot().pieces.find((p) => p.id === id)
+          .yaw;
+      });
+    const start = await yawOf();
+    // A quarter turn, ridden
+    await yawFrames(page, "return window.__showAt([0, 0], [1, 0], true);");
+    const turned = await yawOf();
+    // White's flat moved from c3 to d3 on the board as it lies turned
+    await page.evaluate(async () => {
+      await window.app.$store.dispatch("game/INSERT_PLY", "e5");
+      await window.app.$store.dispatch("game/INSERT_PLY", "c3>");
+    });
+    await yawFrames(page, "return window.__showAt([1, 0], [1, 0], true);");
+    const moved = await yawOf();
+    // The turn undone
+    await yawFrames(page, "return window.__showAt([1, 0], [0, 0], true);");
+    const back = await yawOf();
+    const label = `${start}, ${turned}, ${moved}, ${back}`;
+    // It rode the turn, kept its yaw through the move, and rode back: the
+    // yaw it started with
+    expect(
+      sameYaw(turned, start - Math.PI / 2) ||
+        sameYaw(turned, start + Math.PI / 2),
+      label
+    ).toBe(true);
+    expect(sameYaw(moved, turned), label).toBe(true);
+    expect(sameYaw(back, start), label).toBe(true);
+  } finally {
+    await dropScene(page);
+  }
+});
+
 test.describe("with WebGL", () => {
   test.beforeEach(async ({ page }) => {
     test.skip(!(await hasWebGL(page)), "no WebGL");

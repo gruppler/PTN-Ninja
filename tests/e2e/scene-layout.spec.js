@@ -267,6 +267,89 @@ test("a turn leaves every flat and capstone at the yaw it rode to", async ({
   expect(failures).toEqual([]);
 });
 
+// A flat or capstone keeps its yaw (carryYaws) but for the turns it rides:
+// "consistent" is that after any changes, its yaw is the one it started
+// with (or had in the reserve) less the angles of the turns it rode on the
+// board, a quarter turn's multiple
+test("a flat or capstone keeps its yaw but for the turns it rides", async ({
+  page,
+}) => {
+  // White's flat on c3 and capstone on b2, black's wall on d4
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x3,2S,x/x2,1,x2/x,1C,x3/x5 1 4"]');
+  const failures = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state, dispatch } = window.app.$store;
+    const place = (transform) =>
+      layout.pieceTransforms({
+        pieces: state.game.board.pieces,
+        config: state.game.config,
+        transform,
+        showUnplayed: true,
+      });
+    const byId = (list) => new Map(list.map((p) => [p.id, p]));
+    const offTurn = (yaw) =>
+      Math.abs(yaw - 2 * Math.PI * Math.round(yaw / (2 * Math.PI)));
+    const offQuarter = (yaw) => {
+      const quarters = (2 * yaw) / Math.PI;
+      return Math.abs(quarters - Math.round(quarters));
+    };
+    const out = [];
+    // With nothing kept, each keeps pieceTransforms'
+    const fresh = layout.carryYaws(place([1, 0]), new Map());
+    if (JSON.stringify(fresh) !== JSON.stringify(place([1, 0]))) {
+      out.push("nothing kept: not pieceTransforms'");
+    }
+    // A turn, a flip, a move, a placement from the reserve, then the flip
+    // and the turn undone: each step's yaws carried from the last, each
+    // piece's wanted yaw its own less the turns it rode
+    let last = place([0, 0]);
+    const wanted = new Map(last.map((p) => [p.id, p.yaw]));
+    let at = [0, 0];
+    const step = async (label, to, act) => {
+      const turn = layout.boardTurn(at, to);
+      if (act) await act();
+      const next = layout.carryYaws(place(to), byId(last), turn);
+      const before = byId(last);
+      next.forEach((p) => {
+        if (p.kind === "wall") {
+          if (p.yaw !== Math.PI / 4 && p.yaw !== -Math.PI / 4) {
+            out.push(`${label}: wall ${p.id} at ${p.yaw}`);
+          }
+          return;
+        }
+        const was = before.get(p.id);
+        if (turn && turn.kind === "turn" && p.square && was.square) {
+          wanted.set(p.id, wanted.get(p.id) - turn.angle);
+        }
+        if (offQuarter(p.yaw) > 1e-9) {
+          out.push(`${label}: ${p.id} at ${p.yaw}, not a quarter's multiple`);
+        }
+        if (offTurn(p.yaw - wanted.get(p.id)) > 1e-9) {
+          out.push(`${label}: ${p.id} at ${p.yaw}, not ${wanted.get(p.id)}`);
+        }
+      });
+      last = next;
+      at = to;
+    };
+    await step("a quarter turn", [1, 0]);
+    await step("a flip", [1, 1]);
+    await step("a move", [1, 1], () => dispatch("game/INSERT_PLY", "c3>"));
+    await step("a placement", [1, 1], () => dispatch("game/INSERT_PLY", "a5"));
+    await step("the flip undone", [1, 0]);
+    await step("the turn undone", [0, 0]);
+    // White's flat and capstone rode the turn and back: as they started
+    last
+      .filter((p) => p.color === 1 && p.square && p.kind !== "wall")
+      .forEach((p) => {
+        if (offTurn(p.yaw) > 1e-9) {
+          out.push(`at the end: ${p.id} at ${p.yaw}, not 0`);
+        }
+      });
+    return out;
+  });
+  expect(failures).toEqual([]);
+});
+
 // Each square's ring as the game numbers it (Game/Board/Square.js): 1 at the
 // edge, counting inward
 test("each square's ring is the game's", async ({ page }) => {

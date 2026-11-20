@@ -221,7 +221,13 @@ const materialUniforms = (roughness) => {
   const { a, b } = packMaterial(roughness === undefined ? {} : { roughness });
   const slots = (values) =>
     [0, 1, 2].map(() => new Vector4().fromArray(values));
-  return { uMatA: { value: slots(a) }, uMatB: { value: slots(b) } };
+  return {
+    uMatA: { value: slots(a) },
+    uMatB: { value: slots(b) },
+    // How strongly its pattern shows (TEXTURE_FRAGMENT): 1, but for the
+    // squares' through a flip (scene.js colorSquares)
+    uMatFade: { value: 1 },
+  };
 };
 
 // Writes Looks into a material's slots
