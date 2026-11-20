@@ -1,6 +1,18 @@
 // Stacking: the played pieces sit a little askew on each other, as if set
 // down by hand. Plain functions: no GPU and no three.js in here.
-import { pieceSeed } from "./layout";
+
+// A piece's (or a square's) seed, from its id: the 32-bit FNV-1a hash of the
+// id as a string, over 2^32, so in [0, 1). The same id always has the same
+// seed, so that a texture stays with its piece wherever it goes.
+export const pieceSeed = (id) => {
+  const text = String(id);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash / 4294967296;
+};
 
 // How far a played piece may sit off its square's centre, in squares (the
 // radius of a disc), and turn from its yaw, in radians either way (4°), at

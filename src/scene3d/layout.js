@@ -23,22 +23,13 @@ import {
   SELECTED_LIFT,
   WALL_YAW,
 } from "./dimensions";
-import { JITTER_OFFSET, jitter } from "./stacking";
+import { JITTER_OFFSET, jitter, pieceSeed } from "./stacking";
 
 const COLUMNS = "abcdefgh";
 
-// A piece's (or a square's) seed, from its id: the 32-bit FNV-1a hash of the
-// id as a string, over 2^32, so in [0, 1). The same id always has the same
-// seed, so that a texture stays with its piece wherever it goes.
-export const pieceSeed = (id) => {
-  const text = String(id);
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash / 4294967296;
-};
+// A piece's (or a square's) seed (stacking.pieceSeed, kept there so that
+// stacking need not import layout)
+export { pieceSeed };
 
 const numbers = (value) =>
   String(value)
