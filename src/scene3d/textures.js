@@ -26,9 +26,17 @@ const unit = (value, otherwise) =>
 // A Look as two vec4s: a = [texture index, pattern, uniqueness, bump],
 // b = [roughness, metalness, sheen, clearcoat]. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
-// in the default piece material.
-export function packMaterial(look, { lowGlass = false } = {}) {
+// in the default piece material. With `surface`, a glass surface (board,
+// panel, frame) drawn as today's composite: at the slot's own roughness,
+// a = [4, 0, 0, 0], b = [roughness, 0, 0, 0].
+export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
   look = look || {};
+  if (look.texture === "glass" && surface) {
+    return {
+      a: [TEXTURE_INDEX.glass, 0, 0, 0],
+      b: [unit(look.roughness, DEFAULTS.piece.roughness), 0, 0, 0],
+    };
+  }
   if (look.texture === "glass") {
     return lowGlass
       ? { a: [0, 0, 0, 0], b: [DEFAULTS.piece.roughness, 0, 0, 0] }

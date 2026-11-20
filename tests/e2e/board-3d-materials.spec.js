@@ -270,6 +270,7 @@ test.afterEach(async ({ page }) => {
       state.ui.themes.filter((theme) => !theme.id.startsWith(saved)),
     ]);
   }, SAVED);
+  await setUI(page, "boardTransform", [0, 0]);
   await setUI(page, "board3D", false);
   await setUI(page, "board25D", false);
   if (viewport) {
@@ -286,10 +287,119 @@ for (const theme of ["classic", "aer"]) {
     const shown = await read(page, Object.keys(today));
     Object.entries(today).forEach(([spot, rgb]) =>
       expect(
-        colorMatches(shown[spot], rgb),
+        apart(shown[spot], rgb),
         `${theme} ${spot}: ${shown[spot]}, today ${rgb}`
-      ).toBe(true)
+      ).toBeLessThan(2)
     );
+  });
+}
+
+// The see-through surfaces of built-in themes, recorded at 14f0ce4c as
+// RECORDED is, by surfaceSpotsOf's spots (on the GPU; software rendering
+// was within 0.4 levels of it at each): a glass surface is drawn as today's
+// composite, at its own roughness. The corner of b2, c2, b3 and c3 and d1
+// are where the lamps mirror in a glossy board at TILT.
+const SURFACES_TODAY = {
+  // The board (board1 #b81f34aa, board2 #ab1d30aa) and the panel (board3
+  // #c72a4088) are see-through
+  ignis: {
+    corner: [180, 56.8, 56.1],
+    d1: [163.4, 30, 51],
+    a1: [149, 27, 47],
+    c5: [179, 45, 52],
+    f6: [149, 27, 47],
+    e1: [149.2, 28, 48],
+    panel: [128, 28, 50],
+    panelFar: [127, 28, 50],
+  },
+  // The light squares (board1 #858585cc) are see-through
+  retro: {
+    corner: [122.1, 122.1, 122.1],
+    d1: [125, 125, 125],
+    c5: [126, 126, 126],
+  },
+  // The frame (secondary #777777cc) is see-through
+  backlit: {
+    frameTop: [118, 118, 118],
+    frameFace: [50, 50, 50],
+  },
+  // The panel (board3 #b6cdcf88) is see-through
+  aer: {
+    panel: [187, 209, 210],
+    panelNear: [186, 207.8, 208.7],
+    panelFar: [186, 207.6, 208.4],
+  },
+  // The panel (board3 #00000000) is see-through
+  aether: {
+    panel: [6, 6, 6],
+    panelNear: [6, 6, 6],
+    panelFar: [5, 5, 5],
+  },
+};
+
+// SURFACES_TODAY's spots, in the room, at the view now: the corner where
+// b2, c2, b3 and c3 meet; the middles of d1 (most of it), a1, c5, f6 and
+// e1; the frame's top 0.15 in from its near edge, and its near face 0.85 of
+// the way down it; and the panel beside the reserve's first column, half
+// way, by a1 and by a6
+const surfaceSpotsOf = (page) =>
+  page.evaluate(async () => {
+    const { dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const shot = vm.scene.snapshot();
+    const layout = vm.layout;
+    const eye = vm.camera.position;
+    const square = (coord) => {
+      const { x, z } = shot.squares.find((q) => q.coord === coord);
+      return { x, z };
+    };
+    const b2 = square("b2");
+    const c3 = square("c3");
+    const f = layout.frame;
+    const x = (f.x0 + f.x1) / 2;
+    const near =
+      Math.abs(eye[2] - f.z1) < Math.abs(eye[2] - f.z0) ? f.z1 : f.z0;
+    const inward = near === f.z1 ? -1 : 1;
+    const spots = {
+      corner: { x: (b2.x + c3.x) / 2, y: 0, z: (b2.z + c3.z) / 2, half: 0.1 },
+      d1: { ...square("d1"), y: 0, half: 0.3 },
+      frameTop: { x, y: d.LIP, z: near + inward * 0.15, half: 0.05 },
+      frameFace: { x, y: d.LIP - d.FRAME_DEPTH * 0.85, z: near, half: 0.004 },
+    };
+    ["a1", "c5", "f6", "e1"].forEach(
+      (coord) => (spots[coord] = { ...square(coord), y: 0, half: 0.15 })
+    );
+    if (layout.panel) {
+      const px = layout.panel.x0 + 0.12;
+      spots.panel = { x: px, y: 0, z: 0, half: 0.05 };
+      spots.panelNear = { x: px, y: 0, z: square("a1").z, half: 0.05 };
+      spots.panelFar = { x: px, y: 0, z: square("a6").z, half: 0.05 };
+    }
+    return spots;
+  });
+
+for (const theme of Object.keys(SURFACES_TODAY)) {
+  test(`a see-through surface draws as it did: ${theme}`, async ({ page }) => {
+    const today = SURFACES_TODAY[theme];
+    await show(page, theme);
+    const spots = await surfaceSpotsOf(page);
+    const names = Object.keys(today);
+    const patches = await patches3D(
+      page,
+      names.map((name) => spots[name])
+    );
+    names.forEach((name, i) =>
+      expect(
+        apart(patches[i].mean, today[name]),
+        `${theme} ${name}: ${patches[i].mean}, today ${today[name]}`
+      ).toBeLessThan(2)
+    );
+    // Glass all the same, at its own roughness
+    const { looks } = await snapshot(page);
+    const glass = Object.entries(looks.surfaces).filter(
+      ([, look]) => look && look.texture === "glass"
+    );
+    expect(glass.length, "glass surfaces").toBeGreaterThan(0);
   });
 }
 
@@ -417,21 +527,41 @@ test("metalness, sheen and clearcoat each change a piece", async ({ page }) => {
   );
 });
 
-// On hold: with the pieces' faint specular (PIECE_SPECULAR 0.2, F0 0.008),
-// roughness barely shows on a flat. Measured on the GPU at 14f0ce4c's look
-// plus this task (1600 x 1200, TILT): over a 120 px box round the d3 flat,
-// roughness 0 changes no pixel by more than 6 levels and the top, edge and
-// far edge spots by 2 at most; roughness 1 changes no pixel by more than 2.
-test.fixme("roughness changes a piece", async ({ page }) => {
-  const changes = await fieldChanges(page, [
-    ["roughness", 0],
-    ["roughness", 1],
-  ]);
-  changes.forEach(({ field, value, by, shown }) =>
-    expect(
-      by,
-      `${field} ${value}: ${JSON.stringify(shown)}`
-    ).toBeGreaterThanOrEqual(3)
+// White's flat alone on d1, where a lamp's mirror point lands at TILT
+const MIRROR_FLAT = '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/x3,1,x2 1 3"]';
+// Measured on the GPU: the brightest row 238 levels at roughness 0, 211 at
+// 1 (27 apart); the margin is about half that
+const ROUGHNESS_MARGIN = 15;
+
+test("roughness changes a piece", async ({ page }) => {
+  // The pieces' specular is faint (PIECE_SPECULAR 0.2): roughness shows
+  // where a lamp mirrors in the flat's top, a sharp highlight at 0 and
+  // none at 1. The top's brightest row of pixels, in levels of luminance.
+  await show(page, "classic", MIRROR_FLAT);
+  const brightest = async () => {
+    const spots = await page.evaluate(async () => {
+      const { dimensions: d } = await window.app.$scene3d();
+      const shot = window.__vm.BoardScene.scene.snapshot();
+      const flat = shot.pieces.find((p) => p.square === "d1");
+      return [
+        {
+          x: flat.x,
+          y: flat.y + d.FLAT_THICKNESS,
+          z: flat.z,
+          half: d.FLAT_SIZE / 2 - d.FLAT_RADIUS,
+        },
+      ];
+    });
+    const [{ rows }] = await patches3D(page, spots);
+    return Math.max(...rows);
+  };
+  const at = {};
+  for (const roughness of [0, 1]) {
+    await setMaterials(page, only("flat", { roughness }));
+    at[roughness] = await brightest();
+  }
+  expect(at[0] - at[1], JSON.stringify(at)).toBeGreaterThanOrEqual(
+    ROUGHNESS_MARGIN
   );
 });
 
@@ -481,7 +611,10 @@ test("a see-through colour is glass whatever the material", async ({
   expect((await looks()).glass.face).toBe(true);
 });
 
-// On hold: today's see-through piece (the Low tier's glass) darkens the
+// On hold, and not this task's: it predates materials. Today's see-through
+// piece (the Low tier's glass) darkens the board under it by its contact
+// shade and its shadow; Task 9 decides how glass is drawn at each tier.
+// Today's see-through piece (the Low tier's glass) darkens the
 // board under it by its contact shade and its shadow, as solid as it is,
 // which the 2D board has neither of. Measured on the GPU: classic's flat at
 // #cfd8dc33 on d3 (#90a4ae) reads 140,156,163 from straight above against
@@ -558,6 +691,92 @@ test("a see-through board is glass, the 2D colour from above", async ({
   expect((await surfaces()).board1.texture).toBe("glass");
 });
 
+// The whole canvas as shown (the front canvas over the scene's), drawn
+// afresh: kept in the page as `key`, or, with `against`, compared with the
+// one kept as that: { most, over } (the most any channel of any pixel
+// differs by, and how many pixels differ by 2 levels or more)
+const wholeFrame = (page, key, against = null) =>
+  page.evaluate(
+    ([key, against]) => {
+      const { scene } = window.__vm.BoardScene;
+      const front = window.__vm.BoardScene.front();
+      scene.readPixel(0, 0);
+      const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const back = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, back);
+      const fore = front.getContext("2d").getImageData(0, 0, w, h).data;
+      const shown = new Uint8Array(w * h * 3);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const f = (y * w + x) * 4;
+          const b = ((h - 1 - y) * w + x) * 4;
+          const a = fore[f + 3] / 255;
+          for (let c = 0; c < 3; c++) {
+            shown[(y * w + x) * 3 + c] = Math.round(
+              fore[f + c] * a + back[b + c] * (1 - a)
+            );
+          }
+        }
+      }
+      window.__materialsFrames = window.__materialsFrames || {};
+      window.__materialsFrames[key] = shown;
+      if (!against) {
+        return null;
+      }
+      const other = window.__materialsFrames[against];
+      let most = 0;
+      let over = 0;
+      for (let i = 0; i < shown.length; i += 3) {
+        let by = 0;
+        for (let c = 0; c < 3; c++) {
+          by = Math.max(by, Math.abs(shown[i + c] - other[i + c]));
+        }
+        most = Math.max(most, by);
+        over += by >= 2 ? 1 : 0;
+      }
+      delete window.__materialsFrames;
+      return { most, over };
+    },
+    [key, against]
+  );
+
+test("all's texture keeps every part's own defaults", async ({ page }) => {
+  // Setting all to a texture leaves the board's and the frame's roughness
+  // at their own defaults: Bubbletron (glass pieces) looks as it did
+  await show(page, "bubbletron");
+  await wholeFrame(page, "plain");
+  await setMaterials(page, { ...emptyMaterialSet(), all: { texture: "wood" } });
+  const { looks } = await snapshot(page);
+  expect(looks.surfaces.board1.roughness).toBe(0.8);
+  expect(looks.surfaces.frame.roughness).toBe(0.6);
+  expect(await wholeFrame(page, "wood", "plain")).toEqual({
+    most: expect.any(Number),
+    over: 0,
+  });
+});
+
+test("a square cross-fade writes the squares' slots once", async ({ page }) => {
+  await sceneQuality(page, { full: false });
+  await show(page, "aer");
+  const before = await stats(page);
+  // A flip: each place's colours cross-fade, slowly enough for several
+  // frames under software rendering
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.05));
+  await setUI(page, "boardTransform", [0, 1]);
+  await expect
+    .poll(async () => (await stats(page)).animating, { timeout: 30000 })
+    .toBe(false);
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  const after = await stats(page);
+  expect(after.frames - before.frames, "frames").toBeGreaterThan(3);
+  expect(after.squareSlotWrites - before.squareSlotWrites).toBe(1);
+  expect((await snapshot(page)).squares.map((q) => q.material)).toContain(
+    "board2"
+  );
+});
+
 test("a material change draws one frame, no shadows, and compiles nothing", async ({
   page,
 }) => {
@@ -577,6 +796,18 @@ test("a material change draws one frame, no shadows, and compiles nothing", asyn
     expect(
       await change({ ...emptyMaterialSet(), all: { [field]: 1 } }),
       field
+    ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
+  }
+  // A texture is uniforms alone too, on opaque and see-through surfaces
+  expect(
+    await change({ ...emptyMaterialSet(), all: { texture: "wood" } }),
+    "texture"
+  ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
+  await saveCopy(page, "classic", { board1: "#90a4ae80", board3: "#90a4ae80" });
+  for (const texture of ["stone", "none"]) {
+    expect(
+      await change({ ...emptyMaterialSet(), all: { texture } }),
+      `see-through board, ${texture}`
     ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
   }
   // Frost at Low changes how solid the glass is: its shadow too, once
@@ -624,7 +855,24 @@ test("a material change mid-move keeps the move", async ({ page }) => {
         ...emptyMaterialSet(),
         all: { metalness: 1 },
       });
-      expect((await stats(page)).moving).toBeGreaterThan(0);
+      // The material reached the scene while the piece was still moving
+      let moving = 0;
+      await expect
+        .poll(async () => {
+          const [now, metalness] = await page.evaluate(() => {
+            const scene = window.__vm.BoardScene.scene;
+            return [
+              scene.stats().moving,
+              scene.snapshot().looks.pieces[1].flat.materials.face.metalness,
+            ];
+          });
+          moving = now;
+          return metalness;
+        })
+        .toBe(1);
+      expect(moving, "moving when the material had reached it").toBeGreaterThan(
+        0
+      );
     }
     await expect
       .poll(async () => (await stats(page)).moving, { timeout: 30000 })

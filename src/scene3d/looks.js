@@ -151,7 +151,7 @@ export function squareSlot(square, size, theme, looks) {
 // alpha (surfaceAlpha); rings (resolved.rings, or null) opaque, as a ring's
 // tint is never glass; and the scene theme's surface colours, glass ones
 // with lowFrost's colour (a glass surface is drawn opaque, as today's
-// composite, with glass's gloss and frost)
+// composite, at its slot's own roughness: setSurfaceMaterials)
 export function surfaceLooks(theme, resolved) {
   const alpha = { ...SURFACE_OPAQUE, ...(theme.surfaceAlpha || {}) };
   const looks = {
@@ -252,12 +252,8 @@ export function applyLooks(
           ? [looks.board1, looks.board2, looks.rings || looks.board1]
           : [looks[slot]]
       );
-      const key = drawnKey(
-        null,
-        slot === "board"
-          ? [looks.board1.texture, looks.board2.texture]
-          : looks[slot].texture
-      );
+      // A glass surface is drawn opaque: only an alpha it is drawn at counts
+      const key = drawnKey(material.transparent ? material.opacity : 1, null);
       if (material.userData.drawn !== key) {
         glassChanged = glassChanged || material.userData.drawn !== undefined;
         material.userData.drawn = key;

@@ -90,6 +90,33 @@ test("all reaches every slot without its own", () => {
   expect(r.rings).toBeNull();
 });
 
+test("all gives only what it sets: the rest are each part's defaults", () => {
+  const sets = [
+    normalizeMaterialSet({ all: { texture: "wood" } }),
+    withSlots([["all", 1, { texture: "wood" }]]),
+  ];
+  for (const set of sets) {
+    expect(set.all).toEqual({ texture: "wood" });
+    const r = resolveMaterials(set);
+    expect(r.pieces[1].flat).toEqual({ ...PIECE, texture: "wood" });
+    expect(r.board1).toEqual({ ...PIECE, texture: "wood", roughness: 0.8 });
+    expect(r.board2.roughness).toBe(0.8);
+    expect(r.panel.roughness).toBe(0.8);
+    expect(r.frame).toEqual({ ...PIECE, texture: "wood", roughness: 0.6 });
+  }
+  // What all sets reaches every part; a part's own still beats it
+  let set = withSlots([["all", 1, { texture: "wood", roughness: 0.3 }]]);
+  expect(resolveMaterials(set).board1.roughness).toBe(0.3);
+  expect(resolveMaterials(set).frame.roughness).toBe(0.3);
+  set = setSlot(set, "frame", 1, { metalness: 1 });
+  expect(resolveMaterials(set).frame).toEqual({
+    ...PIECE,
+    roughness: 0.6,
+    metalness: 1,
+  });
+  expect(hasMaterials(normalizeMaterialSet({ all: {} }))).toBe(true);
+});
+
 test("a slot's own beats its parent", () => {
   let set = emptyMaterialSet();
   set.players.sync = false;
@@ -308,7 +335,8 @@ test("normalising repairs anything and never throws", () => {
     table: {},
     junk: true,
   });
-  expect(set.all).toEqual({ ...PIECE, roughness: 1 });
+  // all keeps only what it sets (each part fills in its own defaults)
+  expect(set.all).toEqual({ texture: "none", roughness: 1 });
   expect(set.all).not.toHaveProperty("opacity");
   expect(set.players.sync).toBe(true);
   expect(set.players[1].flat).toBeNull();
@@ -462,11 +490,8 @@ test("importing a theme repairs its materials", () => {
       materials: { all: { texture: "wood", roughness: 2 } },
     })
   );
-  expect(theme.materials.all).toEqual({
-    ...PIECE,
-    texture: "wood",
-    roughness: 1,
-  });
+  // all keeps only what it sets
+  expect(theme.materials.all).toEqual({ texture: "wood", roughness: 1 });
   const bad = parseImportedTheme(
     JSON.stringify({ name: "T", colors: { primary: "#fff" }, materials: "bad" })
   );

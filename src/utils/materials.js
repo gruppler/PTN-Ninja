@@ -1,7 +1,10 @@
 // The 3D view's materials: what each part of the board and pieces is made of.
 // Plain data and pure functions; a material has no colour (colours come from
 // the theme), and a part is glass exactly when its theme colour is
-// see-through.
+// see-through. A slot's material is whole (its group's defaults fill in what
+// it lacks), except `all`'s, which keeps only what it sets: a part taking
+// all's gets what all sets and its own defaults for the rest, so that a
+// texture for everything leaves the board's and frame's roughness alone.
 import { cloneDeep, isPlainObject } from "lodash";
 
 // The textures a material stores
@@ -125,12 +128,29 @@ export function normalizeMaterial(input, group = "piece") {
   return result;
 }
 
+// all's material: only the numbers it sets (each clamped), and its texture
+// ("none" unless one is set)
+const normalizeAll = (input) => {
+  if (!isPlainObject(input)) {
+    return null;
+  }
+  const result = {
+    texture: TEXTURES.includes(input.texture) ? input.texture : "none",
+  };
+  FIELDS.forEach((field) => {
+    if (isNumber(input[field])) {
+      result[field] = clamp(input[field]);
+    }
+  });
+  return result;
+};
+
 export function normalizeMaterialSet(input) {
   const set = emptyMaterialSet();
   if (!isPlainObject(input)) {
     return set;
   }
-  set.all = normalizeMaterial(input.all, SLOT_GROUP.all);
+  set.all = normalizeAll(input.all);
   BOARD_SLOTS.forEach((slot) => {
     set[slot] = normalizeMaterial(input[slot], SLOT_GROUP[slot]);
   });
@@ -189,9 +209,15 @@ const sourceSlot = (set, slot, player) => {
   return null;
 };
 
+// A slot's material: its own or its nearest parent's; all's over the
+// slot's own defaults
 const resolveSlot = (set, slot, player) => {
   const from = sourceSlot(set, slot, player);
-  return cloneDeep(from ? own(set, from, player) : DEFAULTS[SLOT_GROUP[slot]]);
+  const defaults = cloneDeep(DEFAULTS[SLOT_GROUP[slot]]);
+  if (from === "all") {
+    return { ...defaults, ...cloneDeep(set.all) };
+  }
+  return from ? cloneDeep(own(set, from, player)) : defaults;
 };
 
 export function resolveMaterials(set) {
@@ -253,7 +279,10 @@ export function slotSource(set, slot, player = 1) {
 // (with sync on, a piece slot ignores `player` and writes player 1's).
 export function setSlot(set, slot, player, material) {
   set = normalizeMaterialSet(cloneDeep(set));
-  material = normalizeMaterial(material, SLOT_GROUP[slot]);
+  material =
+    slot === "all"
+      ? normalizeAll(material)
+      : normalizeMaterial(material, SLOT_GROUP[slot]);
   if (PIECE_SLOTS.includes(slot)) {
     if (set.players.sync) {
       set.players[1][slot] = material;

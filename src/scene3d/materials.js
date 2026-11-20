@@ -371,10 +371,17 @@ export const FADED_OPACITY = 0.6;
 // shadow falls (that of the piece itself, or of a neighbour, would fall on
 // its outside). Its faces are left out (the board shows through a
 // see-through underside). It shares the material's colors and uniforms.
-const INNER_LIGHTS = ShaderChunk.lights_fragment_begin.replace(
-  /receiveShadow/g,
-  "( receiveShadow && gl_FrontFacing )"
-);
+// Throws, as afterChunk does, if three.js's chunk no longer reads
+// receiveShadow, which would leave the insides shadowed unseen
+const innerLights = () => {
+  const chunk = ShaderChunk.lights_fragment_begin;
+  if (!/receiveShadow/.test(chunk)) {
+    throw new Error(
+      "scene3d: three.js's lights_fragment_begin has no receiveShadow to replace"
+    );
+  }
+  return chunk.replace(/receiveShadow/g, "( receiveShadow && gl_FrontFacing )");
+};
 export function innerSideMaterial(material) {
   const inner = new MeshPhysicalMaterial({
     roughness: material.roughness,
@@ -391,7 +398,7 @@ export function innerSideMaterial(material) {
     shader.fragmentShader = replaceChunk(
       shader.fragmentShader,
       "lights_fragment_begin",
-      INNER_LIGHTS
+      innerLights()
     );
   };
   return inner;
@@ -655,10 +662,11 @@ export function surfaceMaterial(
   return material;
 }
 
-// A textured surface's slots, from up to three Looks: a glass one is its
-// gloss and frost on today's colour
+// A textured surface's slots, from up to three Looks: a glass one is
+// today's composite colour (frost whitening it, looks.js lowFrost) at the
+// slot's own roughness
 export function setSurfaceMaterials(material, looks) {
-  setSlots(material, looks, { lowGlass: false });
+  setSlots(material, looks, { surface: true });
 }
 
 // A geometry for an instanced mesh: `base`'s index, groups and attributes,

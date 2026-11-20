@@ -598,6 +598,8 @@ export function createScene(
     calls: 0,
     triangles: 0,
     layouts: 0,
+    // How many times the squares' slots (aSquare) were written
+    squareSlotWrites: 0,
     lampsBuilt: 0,
     // The pieces in the last frame drawn, and how many of them were faded
     pieces: 0,
@@ -1033,8 +1035,10 @@ export function createScene(
       mesh.instanceColor.needsUpdate = true;
     }
   };
-  // Each square's slot and seed, in its aSquare on the ground and the shape
+  // Each square's slot and seed, in its aSquare on the ground and the shape:
+  // on a new theme, new materials or new squares, never in a fade's frames
   const slotSquares = () => {
+    counts.squareSlotWrites++;
     const size = Math.round(Math.sqrt(squareList.length));
     squareSlots = squareList.map((square) =>
       sceneColors && looksShown
@@ -1057,7 +1061,6 @@ export function createScene(
     });
   };
   const colorSquares = () => {
-    slotSquares();
     colorLayer(board, groundColors, rings.grounds, "ground", groundShown);
     colorLayer(insets, squareColors, rings.squares, "inset", insetShown);
     // The squares' marks fade by place as their colours do
@@ -2240,6 +2243,7 @@ export function createScene(
       squareShape = shape ? { ...shape } : null;
       placeInsets();
       highlights.setShape(squareShape);
+      slotSquares();
       colorSquares();
       shadowsDirty = true;
       invalidate();
@@ -2259,6 +2263,7 @@ export function createScene(
         return;
       }
       const glassChanged = applyAll();
+      slotSquares();
       colorSquares();
       if (glassChanged) {
         orderSeeThrough();
@@ -2341,6 +2346,7 @@ export function createScene(
           }
         }
       }
+      slotSquares();
       colorSquares();
       if (cut && !animations.length && onSettled) {
         onSettled();
