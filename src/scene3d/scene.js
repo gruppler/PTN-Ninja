@@ -145,6 +145,7 @@ import {
   standingTop,
   turnAt,
 } from "./motion";
+import { stackKey } from "./stacking";
 
 const TABLE_SIZE = 400;
 // From and to how far from the board's centre the table fades into the clear
@@ -1225,10 +1226,19 @@ export function createScene(
     mesh.count = count;
     mesh.visible = count > 0;
     mesh.instanceMatrix.needsUpdate = true;
-    // Each piece's seed; what lies on it is not moved yet (0, 0)
+    // Each piece's seed, and how far what lies on it is off its middle, in
+    // the room, as drawn (the piece above's x and z less its own): set
+    // askew on it (stacking), or moving on or off it
     const aPiece = mesh.geometry.getAttribute("aPiece");
     for (let i = 0; i < count; i++) {
-      aPiece.setXYZ(i, seedOf(list[i].id), 0, 0);
+      const piece = list[i];
+      const upper = stackedOn(piece.id);
+      aPiece.setXYZ(
+        i,
+        seedOf(piece.id),
+        upper ? upper.x - piece.x : 0,
+        upper ? upper.z - piece.z : 0
+      );
     }
     aPiece.needsUpdate = true;
     if (mesh.instanceColor) {
@@ -1340,7 +1350,8 @@ export function createScene(
     above.forEach((upper) => held.add(upper.id));
     const lifted = new Set();
     placed.forEach((piece) => piece.lifted && lifted.add(piece.id));
-    const where = ({ x, z }) => `${x.toFixed(3)},${z.toFixed(3)}`;
+    // Each stack's place (stacking.stackKey): its pieces sit askew on it
+    const where = stackKey;
     // The top of what stays in each place, lifted pieces and those in the
     // air left out
     const left = new Map();
@@ -1452,9 +1463,9 @@ export function createScene(
     place && !place.air && overlaps(piece, place)
       ? 1 - (piece.y - floorOf(place)) / SELECTED_LIFT
       : 0;
-  // Whether `a` and `b` (placements) are in the same place
-  const samePlace = (a, b) =>
-    Math.abs(a.x - b.x) < 1e-3 && Math.abs(a.z - b.z) < 1e-3;
+  // Whether `a` and `b` (placements where pieces rest) are in the same
+  // place: of one stack (stacking.stackKey), each piece perhaps askew on it
+  const samePlace = (a, b) => stackKey(a) === stackKey(b);
   // How far a flat or wall (a placement) stands: 0 lying, 1 standing
   const standOf = (piece) =>
     piece.stand !== undefined ? piece.stand : piece.kind === "wall" ? 1 : 0;
@@ -1613,11 +1624,13 @@ export function createScene(
     // its top, in the same place. A lifted piece (layout.pieceTransforms)
     // lies on none it has left, only on another lifted one, on its way up
     // and down too. A piece in the air touches nothing.
+    // (A stack is told by its square, stacking.stackKey, not where its
+    // pieces are drawn: each may sit askew on it)
     const columns = {};
     const lifted = new Set();
     drawn.forEach((piece, i) => {
       if (!faded[i] && !flying.has(piece.id)) {
-        const where = `${piece.x.toFixed(3)},${piece.z.toFixed(3)}`;
+        const where = stackKey(piece);
         (columns[where] = columns[where] || []).push(piece);
       }
       if (placed[i].lifted) {

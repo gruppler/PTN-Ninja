@@ -340,6 +340,7 @@ export default {
   Spectator: "Spectator",
   Squares: "Squares",
   "Stack Counts": "Stack Counts",
+  Stacking: "Stacking",
   "Start from Current Position": "Start from Current Position",
   "Starting Position": "Starting Position",
   Style: "Style",

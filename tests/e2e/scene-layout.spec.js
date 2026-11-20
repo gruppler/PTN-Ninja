@@ -1195,6 +1195,291 @@ test("a lifted stack taller than the carry limit leaves its buried pieces", asyn
   expect(all.full.shaded.length).toBe(1);
 });
 
+// Stacking (stacking.js): the played pieces sit a little askew on their
+// stacks, as if set down by hand; none at 0
+const STACKING_POSITIONS = [
+  [MIDGAME, [0, 0], "full"],
+  [MIDGAME, [1, 0], "fade"],
+  [MIDGAME, [3, 1], "mini"],
+  [
+    '[Size "5"]\n[TPS "2121212,12121212121212121,12121,x2/x,1S,x,2C,x/x,1C,x3/2S,x,2,1,x/x5 1 12"]',
+    [2, 1],
+    "mini",
+  ],
+  ['[Size "6"]\n[Opening "double black stack"]\n\n1. a1', [2, 1], "full"],
+];
+
+test("stacking 0 places every piece squarely", async ({ page }) => {
+  for (const [ptn, transform, buried] of STACKING_POSITIONS) {
+    await loadPTN(page, ptn);
+    const [with0, without] = await page.evaluate(
+      async ([transform, buried]) => {
+        const { layout } = await window.app.$scene3d();
+        const { state } = window.app.$store;
+        const args = {
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform,
+          showUnplayed: true,
+          buried,
+        };
+        return [
+          layout.pieceTransforms({ ...args, stacking: 0 }),
+          layout.pieceTransforms(args),
+        ];
+      },
+      [transform, buried]
+    );
+    expect(without.length, ptn).toBeGreaterThan(0);
+    expect(with0, `${ptn} ${transform} ${buried}`).toEqual(without);
+  }
+});
+
+// Every square of a board of each size a 10-stack of mixed flats with a
+// wall or capstone on top (ids as the game's, in order), as the store's
+// pieces have them; `size` more than the board's size are buried
+const TALL_BOARD = (size) => {
+  const pieces = {};
+  const counts = { 1: { flat: 0, cap: 0 }, 2: { flat: 0, cap: 0 } };
+  const files = "abcdefgh";
+  for (let rank = 0; rank < size; rank++) {
+    for (let file = 0; file < size; file++) {
+      for (let z = 0; z < 10; z++) {
+        const color = ((file + rank + z) % 2) + 1;
+        const top = z === 9;
+        const cap = top && (file + 2 * rank) % 2 === 0;
+        const type = cap ? "cap" : "flat";
+        const index = counts[color][type]++;
+        pieces[`${color}${cap ? "c" : "f"}${index + 1}`] = {
+          color,
+          type,
+          index,
+          square: files[file] + (rank + 1),
+          x: file,
+          y: rank,
+          z,
+          isCapstone: cap,
+          isStanding: top && !cap,
+          isImmovable: z < 10 - size,
+          isSelected: false,
+        };
+      }
+    }
+  }
+  return pieces;
+};
+
+test("stacking keeps a piece in its square and off its neighbours", async ({
+  page,
+}) => {
+  const failures = await page.evaluate(async (TALL_BOARD) => {
+    const { layout, stacking } = await window.app.$scene3d();
+    const board = new Function(`return (${TALL_BOARD})`)();
+    const { FOOTPRINTS } = layout;
+    const out = [];
+    let pieces = 0;
+    let most = 0;
+    for (let size = 3; size <= 8; size++) {
+      for (const transform of [
+        [0, 0],
+        [1, 1],
+      ]) {
+        for (const buried of ["full", "mini"]) {
+          const args = {
+            pieces: board(size),
+            config: { size, pieceCounts: { 1: {}, 2: {} } },
+            transform,
+            showUnplayed: false,
+            buried,
+          };
+          const square = layout.pieceTransforms(args);
+          const askew = layout.pieceTransforms({ ...args, stacking: 1 });
+          const middle = new Map(
+            layout.squares({ size, transform }).map((q) => [q.coord, q])
+          );
+          askew.forEach((p, i) => {
+            const was = square[i];
+            const label = `${size} ${transform} ${buried} ${p.id}`;
+            if (p.mini) {
+              return;
+            }
+            pieces++;
+            const at = middle.get(p.square);
+            const dx = p.x - at.x;
+            const dz = p.z - at.z;
+            if (Math.hypot(dx, dz) > stacking.JITTER_OFFSET + 1e-9) {
+              out.push(`${label}: ${Math.hypot(dx, dz)} off its square`);
+            }
+            if (Math.abs(p.yaw - was.yaw) > stacking.JITTER_YAW + 1e-9) {
+              out.push(`${label}: turned ${p.yaw - was.yaw}`);
+            }
+            // Its footprint, turned by its yaw, and where it is
+            const { width: w, depth: d, radius: r } = FOOTPRINTS[p.kind];
+            const c = Math.abs(Math.cos(p.yaw));
+            const s = Math.abs(Math.sin(p.yaw));
+            const hx = (w / 2 - r) * c + (d / 2 - r) * s + r;
+            const hz = (w / 2 - r) * s + (d / 2 - r) * c + r;
+            const reach = Math.max(hx + Math.abs(dx), hz + Math.abs(dz));
+            most = Math.max(most, reach);
+            if (reach > 0.2969) {
+              out.push(`${label}: reaches ${reach}`);
+            }
+            // Beside a mini pile, its box (motion.js's) is clear of it
+            if (buried === "mini") {
+              const across = p.kind === "wall" ? 0.09375 : 0.25;
+              const box = p.kind === "cap" ? 0.25 : across * c + 0.25 * s;
+              if (dx + box > 0.25 + 1e-9) {
+                out.push(`${label}: reaches into its mini pile`);
+              }
+            }
+          });
+        }
+      }
+    }
+    if (pieces < 1000) {
+      out.push(`only ${pieces} pieces`);
+    }
+    // Pieces of neighbouring squares keep 0.40 apart
+    if (1 - 2 * most < 0.4) {
+      out.push(`neighbours ${1 - 2 * most} apart`);
+    }
+    return out;
+  }, TALL_BOARD.toString());
+  expect(failures).toEqual([]);
+});
+
+test("a piece keeps its place on its stack wherever it goes", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5');
+  const result = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const config = state.game.config;
+    const pieces = state.game.board.pieces;
+    const id = Object.keys(pieces).find((key) => pieces[key].square === "a1");
+    const moved = { ...pieces, [id]: { ...pieces[id], square: "b1", x: 1 } };
+    const middle = new Map(
+      layout
+        .squares({ size: config.size, transform: [0, 0] })
+        .map((q) => [q.coord, q])
+    );
+    const placeOf = (list, stacking) =>
+      layout
+        .pieceTransforms({
+          pieces: list,
+          config,
+          transform: [0, 0],
+          showUnplayed: false,
+          stacking,
+        })
+        .find((p) => p.id === id);
+    const offset = (list) => {
+      const square = placeOf(list, 0);
+      const askew = placeOf(list, 1);
+      const at = middle.get(askew.square);
+      return {
+        square: askew.square,
+        dx: Math.round((askew.x - at.x) * 1e9) / 1e9,
+        dz: Math.round((askew.z - at.z) * 1e9) / 1e9,
+        turn: Math.round((askew.yaw - square.yaw) * 1e9) / 1e9,
+      };
+    };
+    return [offset(pieces), offset(moved)];
+  });
+  const [a1, b1] = result;
+  expect(a1.square).toBe("a1");
+  expect(b1.square).toBe("b1");
+  expect(Math.hypot(a1.dx, a1.dz) + Math.abs(a1.turn)).toBeGreaterThan(0);
+  expect({ ...b1, square: "a1" }).toEqual(a1);
+});
+
+test("unplayed and mini pieces sit squarely at any stacking", async ({
+  page,
+}) => {
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "2121212,12121212121212121,12121,x2/x5/x5/x5/x5 1 12"]'
+  );
+  const result = await page.evaluate(async () => {
+    const { layout } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const args = {
+      pieces: state.game.board.pieces,
+      config: state.game.config,
+      transform: [1, 0],
+      showUnplayed: true,
+      buried: "mini",
+    };
+    const square = layout.pieceTransforms(args);
+    const askew = layout.pieceTransforms({ ...args, stacking: 1 });
+    const still = askew.filter((p) => !p.square || p.mini);
+    return {
+      unplayed: still.filter((p) => !p.square).length,
+      mini: still.filter((p) => p.mini).length,
+      moved: still
+        .filter((p) => {
+          const was = square.find((q) => q.id === p.id);
+          return p.x !== was.x || p.z !== was.z || p.yaw !== was.yaw;
+        })
+        .map((p) => p.id),
+      // and the rest do sit askew
+      askew: askew.filter((p) => p.square && !p.mini && p.askew).length,
+    };
+  });
+  expect(result.unplayed).toBeGreaterThan(0);
+  expect(result.mini).toBeGreaterThan(0);
+  expect(result.askew).toBeGreaterThan(0);
+  expect(result.moved).toEqual([]);
+});
+
+test("stackKey groups a jittered stack", async ({ page }) => {
+  // a5: two buried mini beside five; b5, ten mini beside five; c5, five
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "2121212,12121212121212121,12121,x2/x5/x5/x5/x5 1 12"]'
+  );
+  const result = await page.evaluate(async () => {
+    const { layout, stacking } = await window.app.$scene3d();
+    const { state } = window.app.$store;
+    const list = layout.pieceTransforms({
+      pieces: state.game.board.pieces,
+      config: state.game.config,
+      transform: [0, 0],
+      showUnplayed: true,
+      buried: "mini",
+      stacking: 1,
+    });
+    const keys = (filter) => [
+      ...new Set(list.filter(filter).map(stacking.stackKey)),
+    ];
+    // The reserve's piles: each player's flats, and their capstones
+    const piles = new Set(
+      list.filter((p) => !p.square).map((p) => `${p.x},${p.z}`)
+    );
+    return {
+      a5: keys((p) => p.square === "a5" && !p.mini),
+      a5mini: keys((p) => p.square === "a5" && p.mini),
+      a5spread: new Set(
+        list.filter((p) => p.square === "a5" && !p.mini).map((p) => p.x)
+      ).size,
+      b5: keys((p) => p.square === "b5" && !p.mini),
+      b5mini: keys((p) => p.square === "b5" && p.mini),
+      reserve: keys((p) => !p.square),
+      piles: piles.size,
+    };
+  });
+  expect(result.a5spread).toBeGreaterThan(1);
+  expect(result.a5).toHaveLength(1);
+  expect(result.a5mini).toHaveLength(1);
+  expect(result.a5mini).not.toEqual(result.a5);
+  expect(result.b5).toHaveLength(1);
+  expect(result.b5mini).toHaveLength(1);
+  expect(result.b5mini).not.toEqual(result.b5);
+  expect(result.piles).toBeGreaterThanOrEqual(2);
+  expect(result.reserve).toHaveLength(result.piles);
+});
+
 test("coordinates follow the board transform", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await setUI(page, "axisLabelsSmall", false);

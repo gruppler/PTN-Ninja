@@ -145,6 +145,7 @@ export default {
         showUnplayed: state.ui.unplayedPieces,
         buried: state.ui.board3DBuried,
         vertical: this.vertical,
+        stacking: state.ui.board3DStacking,
       });
     },
     // The pieces the last move is shown on, outlined, with Highlight Last

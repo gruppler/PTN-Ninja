@@ -225,6 +225,7 @@ test.describe("settings backup", () => {
       board3DTurntable: [40, 30],
       board3DBuried: "mini",
       board3DRotation: "tilt",
+      board3DStacking: 0.7,
     });
     const data = await exportFile(source.page);
     await source.context.close();
@@ -233,6 +234,7 @@ test.describe("settings backup", () => {
       "ui:board25D": true,
       "ui:board3DBuried": "mini",
       "ui:board3DRotation": "tilt",
+      "ui:board3DStacking": 0.7,
     });
     expect(data.settings).not.toHaveProperty("ui:board3DZoom");
     expect(data.settings).not.toHaveProperty("ui:board3DTurntable");
@@ -243,6 +245,7 @@ test.describe("settings backup", () => {
       board3DTurntable: [-20, 10],
       board3DBuried: "full",
       board3DRotation: "turntable",
+      board3DStacking: 0.2,
     });
     await importFile(target.page, {
       ...data,
@@ -254,6 +257,7 @@ test.describe("settings backup", () => {
     });
     expect(await ui(target.page, "board3DBuried")).toBe("mini");
     expect(await ui(target.page, "board3DRotation")).toBe("tilt");
+    expect(await ui(target.page, "board3DStacking")).toBe(0.7);
     expect(await ui(target.page, "board3D")).toBe(false);
     expect(await ui(target.page, "board3DZoom")).toBe(1.5);
     expect(await ui(target.page, "board3DTurntable")).toEqual([-20, 10]);

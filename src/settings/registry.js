@@ -377,6 +377,19 @@ export const SETTINGS = [
         : null,
     sync: "always",
   }),
+  ui("board3DStacking", {
+    label: "Stacking",
+    keywords: ["askew", "messy", "hand-placed", "jitter"],
+    control: "slider",
+    min: 0,
+    max: 1,
+    step: 0.1,
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "always",
+  }),
 
   // Board / Sound
   ui("sound", {

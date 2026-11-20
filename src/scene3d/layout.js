@@ -23,6 +23,7 @@ import {
   SELECTED_LIFT,
   WALL_YAW,
 } from "./dimensions";
+import { JITTER_OFFSET, jitter } from "./stacking";
 
 const COLUMNS = "abcdefgh";
 
@@ -285,6 +286,9 @@ export function turnYaw(transform) {
   return turn ? -turn.angle : 0;
 }
 
+// A placement's own turn askew on its stack (pieceTransforms' `askew`)
+const askewYaw = (placement) => (placement.askew ? placement.askew.yaw : 0);
+
 // A yaw as the same turn within [−π, π]
 const normalYaw = (yaw) => yaw - 2 * Math.PI * Math.round(yaw / (2 * Math.PI));
 
@@ -298,8 +302,9 @@ const normalYaw = (yaw) => yaw - 2 * Math.PI * Math.round(yaw / (2 * Math.PI));
 // a to a − angle, as motion.turnAt rides it). So no pattern spins in flight
 // or jumps in a flip. A piece with no yaw to keep (none last, or a wall
 // last) keeps pieceTransforms' (turnYaw on the board, 0 in the reserve); a
-// wall's is its own (WALL_YAW). Every yaw it gives is a quarter turn's
-// multiple, as every yaw it starts from is.
+// wall's is its own (WALL_YAW). A piece set askew (stacking) adds its own
+// small turn (`askew.yaw`) to the yaw it keeps: so, less that, every yaw it
+// gives is a quarter turn's multiple, as every yaw it starts from is.
 export function carryYaws(placements, last, turn = null) {
   const angle = turn && turn.kind === "turn" ? turn.angle : 0;
   return placements.map((piece) => {
@@ -308,7 +313,11 @@ export function carryYaws(placements, last, turn = null) {
       return piece;
     }
     const rides = Boolean(piece.square && had.square);
-    const yaw = normalYaw((had.yaw || 0) - (rides ? angle : 0));
+    // (its turn askew, pieceTransforms' `askew`, is not part of its
+    // pattern's yaw: each placement has its own, kept apart)
+    const yaw =
+      normalYaw((had.yaw || 0) - askewYaw(had) - (rides ? angle : 0)) +
+      askewYaw(piece);
     return yaw === piece.yaw ? piece : { ...piece, yaw };
   });
 }
@@ -542,7 +551,14 @@ const SHOWN_PAST_SIZE = 10;
 // chosen, rises SELECTED_LIFT from where it would rest, `lifted: true`
 // (absent otherwise); the pieces left under it stay where they are. The
 // unplayed pieces wait in the panel beside the board, or, `vertical`, under
-// it (unplayedPlace).
+// it (unplayedPlace). With `stacking` (0 to 1), each played piece but a
+// mini one sits askew on its stack, as if set down by hand: moved by
+// stacking.jitter(id, stacking) and turned by its yaw (added to its turnYaw
+// or its WALL_YAW), which it carries as `askew: { dx, dz, yaw }`; but, on a
+// square with a mini pile, never so far right as to reach into the pile
+// (its box's right side no further right than a flat sitting squarely
+// reaches, where the pile begins). Unplayed and mini pieces sit squarely, and nothing is
+// added at stacking 0.
 export function pieceTransforms({
   pieces,
   config,
@@ -550,6 +566,7 @@ export function pieceTransforms({
   showUnplayed,
   buried = "full",
   vertical = false,
+  stacking = 0,
 }) {
   const size = config.size;
   const mini = buried === "mini";
@@ -606,15 +623,38 @@ export function pieceTransforms({
     if (lifted) {
       y += SELECTED_LIFT;
     }
+    let x = col - (size - 1) / 2;
+    let z = (size - 1) / 2 - row;
+    let turn = kind === "wall" ? WALL_YAW[piece.color] : piece.square ? yaw : 0;
+    let askew = null;
+    if (stacking > 0 && piece.square && !small) {
+      askew = jitter(id, stacking);
+      turn += askew.yaw;
+      if (mini && heights[piece.square] > size) {
+        const most = FLAT_SIZE / 2 - boxHalfX(kind, turn);
+        if (askew.dx > most) {
+          // (and no further from its square's middle than any piece: at
+          // most a quarter of the turn's 0.07 off, it keeps within the disc)
+          const room = Math.sqrt(
+            Math.max(0, (stacking * JITTER_OFFSET) ** 2 - most * most)
+          );
+          const dz = Math.sign(askew.dz) * Math.min(Math.abs(askew.dz), room);
+          askew = { ...askew, dx: most, dz };
+        }
+      }
+      x += askew.dx;
+      z += askew.dz;
+    }
     list.push({
       id,
       color: piece.color,
       kind,
       square: piece.square || null,
-      x: col - (size - 1) / 2,
+      x,
       y,
-      z: (size - 1) / 2 - row,
-      yaw: kind === "wall" ? WALL_YAW[piece.color] : piece.square ? yaw : 0,
+      z,
+      yaw: turn,
+      ...(askew ? { askew } : {}),
       ...(buried === "fade" && piece.square && piece.isImmovable
         ? { faded: true }
         : {}),
@@ -624,6 +664,18 @@ export function pieceTransforms({
   });
   return list;
 }
+
+// Half the width along x of the box round a piece of this kind lying at
+// rest, turned by `yaw` (as motion.js's boxes have it)
+const boxHalfX = (kind, yaw) => {
+  if (kind === "cap") {
+    return CAP_DIAMETER / 2;
+  }
+  const across = (kind === "wall" ? FLAT_THICKNESS : FLAT_SIZE) / 2;
+  return (
+    across * Math.abs(Math.cos(yaw)) + (FLAT_SIZE / 2) * Math.abs(Math.sin(yaw))
+  );
+};
 
 // What can be picked (pick.js), from the placements as they are going
 // (pieceTransforms' output), the squares (squares()'s) and the layout:
@@ -659,7 +711,7 @@ const CONTACT_LIFT = 0.0005;
 
 // What each kind of piece covers of what it stands on, in squares, before
 // its yaw: a wall is a flat stood on edge about z, as scene.js turns it
-const FOOTPRINTS = {
+export const FOOTPRINTS = {
   flat: { width: FLAT_SIZE, depth: FLAT_SIZE, radius: FLAT_RADIUS },
   wall: { width: FLAT_THICKNESS, depth: FLAT_SIZE, radius: FLAT_RADIUS },
   cap: { width: CAP_DIAMETER, depth: CAP_DIAMETER, radius: CAP_DIAMETER / 2 },

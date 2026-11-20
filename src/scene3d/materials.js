@@ -105,6 +105,8 @@ const RIM_VERTEX = /* glsl */ `
   // half thickness or a cylinder's height above its origin
   vStackRel = (rimModel * vec4(position, 1.0)).xyz
     - (rimModel * vec4(0.0, uRimSize.y, 0.0, 1.0)).xyz;
+  // How far what lies on it is off its middle, in the room
+  vStackOff = aPiece.yz;
 `;
 // The pieces have no vertex colors: the instance color, when the mesh has
 // one, is what lies on each piece (STACK_FRAGMENT), not a color, so
@@ -190,12 +192,14 @@ const STACK_FRAGMENT = /* glsl */ `
       vec3 stackShape = stackScale * (stackKind < 1.5
         ? ${STACK_SHAPES.flat}
         : stackKind < 2.5 ? ${STACK_SHAPES.wall} : ${STACK_SHAPES.cap});
-      // Into the frame of the piece above, turned by its yaw
+      // Into the frame of the piece above: moved to its middle (aPiece.yz,
+      // where it lies off this one's), then turned by its yaw
+      vec2 stackRel = vStackRel.xz - vStackOff;
       float stackCos = cos(vColor.g);
       float stackSin = sin(vColor.g);
       vec2 stackP = vec2(
-        vStackRel.x * stackCos - vStackRel.z * stackSin,
-        vStackRel.x * stackSin + vStackRel.z * stackCos
+        stackRel.x * stackCos - stackRel.y * stackSin,
+        stackRel.x * stackSin + stackRel.y * stackCos
       );
       // How far outside the footprint in plan, and below it
       float stackOut = max(
@@ -342,6 +346,7 @@ export function pieceMaterial({
       invariant gl_Position;
       varying vec3 vRimPos;
       varying vec3 vStackRel;
+      varying vec2 vStackOff;
       varying float vMatSeed;
       attribute vec3 aPiece;
       uniform vec3 uRimSize;`
@@ -352,6 +357,7 @@ export function pieceMaterial({
       "common",
       `varying vec3 vRimPos;
       varying vec3 vStackRel;
+      varying vec2 vStackOff;
       uniform vec3 uRimColor;
       uniform vec3 uEdgeColor;
       uniform float uFaceAlpha;

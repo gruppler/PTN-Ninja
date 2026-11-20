@@ -110,6 +110,7 @@ async function resetView3D(page) {
       "board3DBuried",
       "board3DFadeBuriedOpacity",
       "board3DPieceBorders",
+      "board3DStacking",
     ]) {
       const value = defaults[key];
       await dispatch("ui/SET_UI", [

@@ -14,6 +14,7 @@ export * as motion from "./motion";
 export * as outline from "./outline";
 export * as pick from "./pick";
 export * as slowMotion from "./slowMotion";
+export * as stacking from "./stacking";
 export * as textures from "./textures";
 export { createScene } from "./scene";
 export { default as BoardScene } from "../components/board/BoardScene.vue";

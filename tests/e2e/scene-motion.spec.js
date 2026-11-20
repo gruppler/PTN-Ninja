@@ -1780,10 +1780,16 @@ test("a flip is never shorter than a turn or longer than its cap", async ({
 // `steps` (a PTN to load, or [type, payload] to dispatch), with Buried
 // Pieces `buried`, on the board as the store has it, reserve shown, beside
 // the board or, `vertical`, under it
-const stagesOf = async (page, steps, buried = "full", vertical = false) => {
+const stagesOf = async (
+  page,
+  steps,
+  buried = "full",
+  vertical = false,
+  stacking = 0
+) => {
   const take = () =>
     page.evaluate(
-      async ([buried, vertical]) => {
+      async ([buried, vertical, stacking]) => {
         const { layout } = await window.app.$scene3d();
         const { state } = window.app.$store;
         return {
@@ -1796,10 +1802,11 @@ const stagesOf = async (page, steps, buried = "full", vertical = false) => {
             showUnplayed: true,
             buried,
             vertical,
+            ...(stacking ? { stacking } : {}),
           }),
         };
       },
-      [buried, vertical]
+      [buried, vertical, stacking]
     );
   const stages = [];
   for (const step of steps) {
@@ -2346,6 +2353,273 @@ for (const [name, steps, times = [], buried = "full", vertical = false] of [
     expect(found).toEqual([]);
   });
 }
+
+// The same, with every played piece askew on its stack (stacking 1): the
+// planner clears each piece's box as it sits; and each motion ends when
+// it does with the pieces sitting squarely, so every landing keeps its time
+// (and its sound)
+const motionEnds = (page, before, after, size, vertical) =>
+  page.evaluate(
+    async ([before, after, metrics, size]) => {
+      const { layout, motion, lights } = await window.app.$scene3d();
+      const ceiling =
+        lights.shadowCeilings(layout.boardLayout(metrics, { size })).key - 0.05;
+      const ends = {};
+      motion
+        .motionsFor(before, after, { animate: true, ceiling })
+        .forEach((m) => {
+          ends[m.id] = `${m.kind} ${motion.motionEnd(m).toFixed(6)}`;
+        });
+      return ends;
+    },
+    [before, after, motionMetrics(size, vertical), size]
+  );
+for (const [name, steps, times = [], buried = "full", vertical = false] of [
+  ...CASES,
+  ...VERTICAL_CASES.map(([name, steps]) => [
+    `${name} (vertical)`,
+    steps,
+    [],
+    "full",
+    true,
+  ]),
+]) {
+  test(`nothing passes through anything at stacking 1: ${name}`, async ({
+    page,
+  }) => {
+    const stages = await stagesOf(page, steps, buried, vertical, 1);
+    expect(stages.some((stage) => stage.pieces.some((p) => p.askew))).toBe(
+      true
+    );
+    const found = [];
+    if (times.length) {
+      found.push(...(await collisions(page, stages, times)));
+    } else {
+      for (let i = 1; i < stages.length; i++) {
+        found.push(...(await collisions(page, [stages[i - 1], stages[i]])));
+      }
+    }
+    expect(found).toEqual([]);
+    const square = await stagesOf(page, steps, buried, vertical);
+    for (let i = 1; i < stages.length; i++) {
+      const size = stages[i].size;
+      expect(
+        await motionEnds(
+          page,
+          stages[i - 1].pieces,
+          stages[i].pieces,
+          size,
+          vertical
+        ),
+        `${name}: stage ${i}`
+      ).toEqual(
+        await motionEnds(
+          page,
+          square[i - 1].pieces,
+          square[i].pieces,
+          size,
+          vertical
+        )
+      );
+    }
+  });
+}
+
+// A flip of a game's board with its pieces askew (stacking 1), and squarely
+// (0): every piece of one stack keeps to one path (planFlip's), and askew,
+// no piece meets another of another stack, nor a mini pile, on the way.
+// But for a flip whose pieces meet squarely already (`today`: every flip
+// with mini piles, which planFlip does not keep apart from the stacks
+// beside them, at any stacking). A turning board lifts as high at either,
+// the reserve sitting squarely.
+test("a flip of pieces askew moves each stack as one, clear of the rest", async ({
+  page,
+}) => {
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "2121212,12121212121212121,12121,x2/x,1S,x,2C,x/x,1C,2121S,x2/2S,x,2,1,x/x,2212,x3 1 12"]'
+  );
+  const result = await page.evaluate(async () => {
+    const { layout, motion, stacking, dimensions } =
+      await window.app.$scene3d();
+    const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } = dimensions;
+    const { state } = window.app.$store;
+    const size = state.game.config.size;
+    const scaleOf = (p) => (p.scale === undefined ? 1 : p.scale);
+    const SIZES = {
+      flat: [FLAT_SIZE, FLAT_THICKNESS],
+      wall: [FLAT_THICKNESS, FLAT_SIZE],
+      cap: [FLAT_SIZE, PIECE_HEIGHT.cap],
+    };
+    // Its footprint's corners (a capstone's disc as its square, as the
+    // planner's boxes have it), as three.js turns a yaw about y, and its
+    // height, at its scale
+    const shapeOf = (p) => {
+      const k = scaleOf(p);
+      const w = SIZES[p.kind][0] * k;
+      const d = FLAT_SIZE * k;
+      const c = Math.cos(p.yaw || 0);
+      const s = Math.sin(p.yaw || 0);
+      return {
+        y0: p.y,
+        y1: p.y + (p.kind === "wall" ? FLAT_SIZE : SIZES[p.kind][1]) * k,
+        corners: [
+          [-w / 2, -d / 2],
+          [w / 2, -d / 2],
+          [w / 2, d / 2],
+          [-w / 2, d / 2],
+        ].map(([u, v]) => [p.x + u * c + v * s, p.z - u * s + v * c]),
+      };
+    };
+    // Whether two shapes reach into each other by more than 0.005 along
+    // every axis that could part them
+    const SLACK = 0.005;
+    const meet = (a, b) => {
+      if (
+        Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) <= SLACK ||
+        !a.corners.length
+      ) {
+        return false;
+      }
+      for (const shape of [a.corners, b.corners]) {
+        for (let i = 0; i < 4; i++) {
+          const [x0, z0] = shape[i];
+          const [x1, z1] = shape[(i + 1) % 4];
+          const length = Math.hypot(z0 - z1, x1 - x0);
+          const axis = [(z0 - z1) / length, (x1 - x0) / length];
+          const project = (points) =>
+            points.map(([x, z]) => x * axis[0] + z * axis[1]);
+          const pa = project(a.corners);
+          const pb = project(b.corners);
+          if (
+            Math.min(Math.max(...pa), Math.max(...pb)) -
+              Math.max(Math.min(...pa), Math.min(...pb)) <=
+            SLACK
+          ) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+    const out = [];
+    // The pairs that meet squarely, by Buried Pieces and flip
+    const today = new Set();
+    let flips = 0;
+    const lifts = [];
+    [0, 1].forEach((amount) =>
+      ["full", "mini"].forEach((buried) => {
+        const place = (transform) =>
+          layout.pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform,
+            showUnplayed: true,
+            buried,
+            stacking: amount,
+          });
+        lifts.push(layout.turnLift(size, place([0, 0])));
+        [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+          [3, 1],
+        ].forEach((to) => {
+          const turn = layout.boardTurn([0, 0], to);
+          if (!turn || turn.kind !== "flip") return;
+          flips++;
+          const label = `${amount} ${buried} ${to}`;
+          const from = place([0, 0]);
+          const was = new Map(from.map((p) => [p.id, p]));
+          const next = layout.carryYaws(place(to), was, turn);
+          const movers = [];
+          const still = [];
+          next.forEach((p) => {
+            const q = was.get(p.id);
+            if (
+              q.x !== p.x ||
+              q.y !== p.y ||
+              q.z !== p.z ||
+              q.kind !== p.kind
+            ) {
+              movers.push({ from: q, to: p });
+            } else if (layout.onBoard(size, p)) {
+              still.push(p);
+            }
+          });
+          const plan = motion.planFlip(movers, still, size);
+          // One path for each stack
+          const paths = new Map();
+          movers.forEach(({ from }) => {
+            const key = stacking.stackKey(from);
+            const path = JSON.stringify(plan.paths.get(from.id));
+            if (paths.has(key) && paths.get(key) !== path) {
+              out.push(`${label}: ${from.id} leaves ${key}'s path`);
+            }
+            paths.set(key, path);
+          });
+          if (paths.size < 4) out.push(`${label}: ${paths.size} stacks move`);
+          // Nothing meets anything of another stack on the way
+          const index = new Map(movers.map((m) => [m.from.id, m]));
+          const pieces = from.filter((p) => p.square);
+          for (let k = 0; k <= 120; k++) {
+            const t = (k + 0.37) / 121;
+            const at = pieces.map((p) =>
+              index.has(p.id)
+                ? motion.flipAt(p, index.get(p.id).to, plan, t)
+                : p
+            );
+            const shapes = at.map(shapeOf);
+            for (let i = 0; i < at.length; i++) {
+              for (let j = i + 1; j < at.length; j++) {
+                if (
+                  stacking.stackKey(pieces[i]) !==
+                    stacking.stackKey(pieces[j]) &&
+                  meet(shapes[i], shapes[j])
+                ) {
+                  if (!amount) {
+                    today.add(`${buried} ${to}`);
+                  } else if (!today.has(`${buried} ${to}`)) {
+                    out.push(
+                      `${label} t ${t.toFixed(3)}: ${at[i].id} meets ${
+                        at[j].id
+                      }`
+                    );
+                  }
+                }
+              }
+            }
+          }
+        });
+      })
+    );
+    return {
+      failures: [...new Set(out)].slice(0, 30),
+      today: [...today],
+      flips,
+      lifts,
+      askew: layout
+        .pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: true,
+          stacking: 1,
+        })
+        .filter((p) => p.askew).length,
+    };
+  });
+  expect(result.failures).toEqual([]);
+  expect(result.today.sort()).toEqual([
+    "mini 0,1",
+    "mini 1,1",
+    "mini 2,1",
+    "mini 3,1",
+  ]);
+  expect(result.flips).toBeGreaterThanOrEqual(8);
+  expect(result.askew).toBeGreaterThan(20);
+  expect(new Set(result.lifts).size).toBe(1);
+});
 
 // A move made by taps, as PlayTak's hand moves: the stack in hand slides on
 // to the next square, never in an arc, and the piece it sets down there goes

@@ -59,6 +59,7 @@ test.describe("settings registry", () => {
           "ui:board3DPieceBorders",
           "ui:board3DBuried",
           "ui:board3DFadeBuriedOpacity",
+          "ui:board3DStacking",
         ].map((id) => [id, syncOf(id)])
       );
     });
@@ -73,6 +74,7 @@ test.describe("settings registry", () => {
       "ui:board3DPieceBorders": "always",
       "ui:board3DBuried": "always",
       "ui:board3DFadeBuriedOpacity": "always",
+      "ui:board3DStacking": "always",
     });
   });
 
@@ -144,6 +146,22 @@ test.describe("settings registry", () => {
           sync: byId("ui:board3DFadeBuriedOpacity").sync,
           hotkey: byId("ui:board3DFadeBuriedOpacity").hotkey,
         },
+        stacking: byId("ui:board3DStacking") && {
+          label: byId("ui:board3DStacking").label,
+          control: byId("ui:board3DStacking").control,
+          range: ["min", "max", "step"].map(
+            (key) => byId("ui:board3DStacking")[key]
+          ),
+          keywords: byId("ui:board3DStacking").keywords,
+          default: window.app.$store.state.ui.defaults.board3DStacking,
+          disabled: [
+            view(false, false),
+            view(true, true),
+            view(true, false),
+          ].map((state) => byId("ui:board3DStacking").disabledWhen(state)),
+          hint: byId("ui:board3DStacking").disabledHint,
+          sync: byId("ui:board3DStacking").sync,
+        },
         // No row takes Board View's state: only the opacity of the faded
         // pieces is another's child, Buried Pieces'
         children: SETTINGS.filter(
@@ -178,6 +196,7 @@ test.describe("settings registry", () => {
       "ui:board3DPieceBorders",
       "ui:board3DBuried",
       "ui:board3DFadeBuriedOpacity",
+      "ui:board3DStacking",
     ]);
     expect(result.inView).toEqual([
       "ui:animateBoard",
@@ -234,6 +253,17 @@ test.describe("settings registry", () => {
       hints: ["settings.requiresTiltedView", null],
       sync: "always",
       hotkey: undefined,
+    });
+    // Pieces askew on their stacks: none by default, in 3D only
+    expect(result.stacking).toEqual({
+      label: "Stacking",
+      control: "slider",
+      range: [0, 1, 0.1],
+      keywords: ["askew", "messy", "hand-placed", "jitter"],
+      default: 0,
+      disabled: [true, true, false],
+      hint: "settings.requires3D",
+      sync: "always",
     });
     // The pieces are always in front of the interface
     expect(result.interfaceOnTop).toBe(false);
