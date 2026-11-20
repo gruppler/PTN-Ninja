@@ -3817,6 +3817,62 @@ test("a flip turns no piece's pattern, and fades the squares' through it", async
   }
 });
 
+test("a ply played while a turn waits for a flip spins no piece's pattern", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "5"]\n[TPS "x5/x4,1/x2,1,x2/1C,x4/x3,1S,x 2 5"]');
+  expect(await buildScene(page)).toBe(true);
+  try {
+    await page.evaluate(new Function(SHOW_AT));
+    await page.evaluate(() => window.__showAt([0, 0], [0, 0], false));
+    const before = await page.evaluate(() =>
+      Object.fromEntries(
+        window.__scene.scene
+          .snapshot()
+          .pieces.filter((p) => p.square && p.kind !== "wall")
+          .map((p) => [p.id, p.yaw || 0])
+      )
+    );
+    // A flip under way, a quarter turn given during it (it waits), then a
+    // ply played before the flip ends: the turn ends at once, and the ply's
+    // flat flies from the reserve
+    const frames = await yawFrames(
+      page,
+      `await window.__showAt([0, 0], [0, 1], true);
+      await window.__showAt([0, 1], [1, 1], true);
+      await window.app.$store.dispatch("game/INSERT_PLY", "a5");
+      const s = await window.app.$scene3d();
+      const { state } = window.app.$store;
+      window.__scene.scene.setPieces(
+        s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [1, 1],
+          showUnplayed: true,
+        }),
+        state.game.config.pieceCounts,
+        { animate: true }
+      );`
+    );
+    expect(frames.length).toBeGreaterThan(10);
+    expect(yawJumps(frames)).toEqual([]);
+    // Each rode the turn: its yaw less the turn's angle
+    const { angle } = await page.evaluate(async () =>
+      (await window.app.$scene3d()).layout.boardTurn([0, 1], [1, 1])
+    );
+    const after = frames[frames.length - 1].yaws;
+    Object.keys(before).forEach((id) =>
+      expect(
+        sameYaw(after[id], before[id] - angle),
+        `${id}: ${before[id]} to ${after[id]}, angle ${angle}`
+      ).toBe(true)
+    );
+  } finally {
+    await dropScene(page);
+  }
+});
+
 test("a turn, a move and the turn undone leave the moved flat's pattern as it was", async ({
   page,
 }) => {

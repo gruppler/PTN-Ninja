@@ -2477,13 +2477,16 @@ export function createScene(
         Object.assign(enqueue(turn), { pieces, pieceCounts });
         return;
       }
-      const next = carryYaws(
-        pieces,
-        new Map(forget ? [] : placed.map((piece) => [piece.id, piece])),
-        turn || rode
-      )
-        .map((piece) => ({ ...piece }))
-        .sort(byId);
+      // (carried from the pieces as placed: after finishTurns, if it runs,
+      // whose queued pieces ride the turn they waited for)
+      const carried = () =>
+        carryYaws(
+          pieces,
+          new Map(forget ? [] : placed.map((piece) => [piece.id, piece])),
+          turn || rode
+        )
+          .map((piece) => ({ ...piece }))
+          .sort(byId);
       if (
         !turn &&
         turning() &&
@@ -2492,11 +2495,12 @@ export function createScene(
               pieces.map((piece) => ({ ...piece })).sort(byId),
               queued.pieces.map((piece) => ({ ...piece })).sort(byId)
             )
-          : sameList(next, placed))
+          : sameList(carried(), placed))
       ) {
         return;
       }
       const cut = how === "snap" && finishTurns();
+      const next = carried();
       // Whether any piece is placed anew
       const changed = !sameList(next, placed);
       // The pieces' own motions end where they are drawn: what comes now
