@@ -1283,8 +1283,32 @@ const tuckAt = (from, to, t, duration = PIECE_TRANSITION) => {
 // in the air (`stood`) lands standing, and falls at `fallAt`. A piece
 // changing stance on a stack that comes down or goes up as a piece below is
 // buried or freed (`sink`, { delay, duration }: its stack's clock) goes down
-// or up with its stack on that clock, and changes stance on its own.
+// or up with its stack on that clock, and changes stance on its own. One
+// placed anew a hair off where it was going (`nudge`) lands there in time.
 export function placementAt(motion, elapsed) {
+  if (motion.nudge) {
+    // Placed anew a hair off where it was going while under way (`nudge`,
+    // { base, at }: the motion as it was, and when, in seconds of it): on
+    // that one's way, moved over to its new place from then to the end, on
+    // smoothstep, so that it lands on it when that one would have
+    const { base, at } = motion.nudge;
+    const { to } = motion;
+    const end = motionEnd(base);
+    if (elapsed >= end) {
+      return to;
+    }
+    const placed = placementAt(base, elapsed);
+    const s = smooth((elapsed - at) / (end - at));
+    if (s <= 0) {
+      return placed;
+    }
+    return {
+      ...placed,
+      x: placed.x + (to.x - base.to.x) * s,
+      z: placed.z + (to.z - base.to.z) * s,
+      yaw: (placed.yaw || 0) + ((to.yaw || 0) - (base.to.yaw || 0)) * s,
+    };
+  }
   if (motion.sink) {
     // (only a tip has one, and a tip never sets off late: no `prior` nor
     // `depart` to go on from)

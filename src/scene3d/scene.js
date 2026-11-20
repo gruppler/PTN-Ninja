@@ -1874,6 +1874,21 @@ export function createScene(
   // another lands on its stack fades as that one lands. Gives the end times
   // of the arcs onto the board started, and of the pieces dropped from the
   // hand as it moves on (motion.motionsFor's "drop").
+  // Whether the piece of `old`, a motion under way that lands with its
+  // sound, last placed at `last`, now placed at `to`, is only set down a
+  // hair off where it was going: in the same square, of the same kind, at
+  // the same height and size, a little across or turned (Stacking)
+  const nudges = (old, last, to) =>
+    (old.kind === "arc" || old.kind === "drop") &&
+    Boolean(to.square) &&
+    last.square === to.square &&
+    last.kind === to.kind &&
+    last.y === to.y &&
+    last.scale === to.scale &&
+    Boolean(last.mini) === Boolean(to.mini) &&
+    Boolean(last.lifted) === Boolean(to.lifted) &&
+    Boolean(last.faded) === Boolean(to.faded) &&
+    Math.hypot(to.x - last.x, to.z - last.z) < 0.1;
   const startMotions = (before, was, running, jump, together) => {
     const now = clock();
     const drawn = [];
@@ -1881,7 +1896,12 @@ export function createScene(
     placed.forEach((to) => {
       const old = running.get(to.id);
       const last = was.get(to.id);
-      const kept = old && last && sameList([last], [to]);
+      const same = old && last && sameList([last], [to]);
+      // A piece landing with its sound, set down a hair off where it was
+      // going (Stacking changed while it flies), goes on as it was and
+      // lands when it would have, moved over on the way (motion.js nudge)
+      const nudged = old && last && !same && nudges(old, last, to);
+      const kept = same || nudged;
       if (before.has(to.id)) {
         // A piece whose motion this one takes over from goes on at the
         // speed it had there, and may go on with that motion a while
@@ -1897,10 +1917,14 @@ export function createScene(
             : before.get(to.id)
         );
       }
-      if (kept) {
+      if (same) {
         old.to = to;
         keep.set(to.id, { ...old, elapsed: now - old.start });
         motions.set(to.id, old);
+      } else if (nudged) {
+        const run = { ...old, to, nudge: { base: old, at: now - old.start } };
+        keep.set(to.id, { ...run, elapsed: now - old.start });
+        motions.set(to.id, run);
       }
     });
     const fresh = motionsFor(drawn, placed, {

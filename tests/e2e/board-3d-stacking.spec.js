@@ -11,6 +11,7 @@ const {
   useWebGLArgs,
   hasWebGL,
   sceneAtRest,
+  shadeFrames,
   topView,
 } = require("./scene-helpers");
 
@@ -249,6 +250,135 @@ test("the outline hugs every piece of a jittered stack", async ({ page }) => {
   await sceneAtRest(page);
   expect(held).toEqual((await snapshot(page)).outlined);
   expect(held.length).toBeGreaterThan(0);
+});
+
+// Disorder (Stacking) changed while a piece is in the air: it lands where
+// the setting now puts it, when it would have (with its sound, heard once),
+// moving over smoothly on the way
+test("a piece in the air when Disorder changes lands with its sound, on its new place", async ({
+  page,
+}) => {
+  await loadPTN(page, SPREAD);
+  await fromAbove(page);
+  // The piece e1 is played with
+  const id = await page.evaluate(async () => {
+    const { dispatch, state } = window.app.$store;
+    await dispatch("game/INSERT_PLY", "e1");
+    const [played] = Object.keys(state.game.board.pieces).filter(
+      (key) => state.game.board.pieces[key].square === "e1"
+    );
+    await dispatch("game/UNDO");
+    return played;
+  });
+  await sceneAtRest(page);
+  const sound = await page.evaluate(() => {
+    const { ui } = window.app.$store.state;
+    return [ui.sound, ui.soundVolume];
+  });
+  await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
+  await setUI(page, "sound", "moves");
+  await setUI(page, "soundVolume", 80);
+  // The frames of e1 played, at 5 ms a frame, Stacking set to `change` as
+  // the piece is half-way up its arc (or left as it is)
+  const play = (change) =>
+    shadeFrames(
+      page,
+      id,
+      [
+        [
+          "true",
+          `window.app.$sound.player.history.length = 0;
+          return window.app.$store.dispatch("game/INSERT_PLY", "e1")`,
+        ],
+        ...(change === null
+          ? []
+          : [
+              [
+                "p.square === 'e1' && p.y > 0.3",
+                `return window.app.$store.dispatch("ui/SET_UI", ["board3DStacking", ${change}])`,
+              ],
+            ]),
+      ],
+      { scene: "window.__vm.BoardScene.scene", step: 0.005 }
+    );
+  // From the frame the ply is played, the first frame at which the piece
+  // is where it ends
+  const landing = ({ frames }) => {
+    const start = frames.findIndex((f) => f.p.square === "e1");
+    const end = frames[frames.length - 1].p;
+    const at = frames.findIndex(
+      (f, i) =>
+        i >= start &&
+        frames
+          .slice(i)
+          .every(
+            ({ p }) =>
+              Math.abs(p.x - end.x) +
+                Math.abs(p.y - end.y) +
+                Math.abs(p.z - end.z) <
+              1e-9
+          )
+    );
+    return { at: at - start, end };
+  };
+  // The largest change in a frame's step across the board, as it goes
+  const jerk = ({ frames }) => {
+    let most = 0;
+    for (let i = 2; i < frames.length; i++) {
+      const [a, b, c] = frames.slice(i - 2, i + 1).map(({ p }) => p);
+      most = Math.max(
+        most,
+        Math.hypot(c.x - 2 * b.x + a.x, c.z - 2 * b.z + a.z)
+      );
+    }
+    return most;
+  };
+  const heard = () =>
+    page.evaluate(() => window.app.$sound.player.history.length);
+  try {
+    const plain = await play(null);
+    const plainHeard = await heard();
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await sceneAtRest(page);
+    const changed = await play(1);
+    const changedHeard = await heard();
+    expect(changed.done).toBe(2);
+    const placed = await page.evaluate(
+      async ([id]) => {
+        const { layout } = await window.app.$scene3d();
+        const { state } = window.app.$store;
+        return layout
+          .pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform: state.ui.boardTransform,
+            showUnplayed: state.ui.unplayedPieces,
+            buried: state.ui.board3DBuried,
+            stacking: 1,
+          })
+          .find((p) => p.id === id);
+      },
+      [id]
+    );
+    const a = landing(plain);
+    const b = landing(changed);
+    // Lands on the same frame, on its place at Stacking 1
+    expect(b.at).toBe(a.at);
+    expect(b.end.x).toBeCloseTo(placed.x, 9);
+    expect(b.end.z).toBeCloseTo(placed.z, 9);
+    expect(Math.hypot(placed.x - a.end.x, placed.z - a.end.z)).toBeGreaterThan(
+      0.001
+    );
+    // Heard once, as without the change
+    expect(plainHeard).toBe(1);
+    expect(changedHeard).toBe(1);
+    // No sudden turn of its way across the board
+    expect(jerk(changed)).toBeLessThan(2 * jerk(plain) + 0.002);
+  } finally {
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await setUI(page, "sound", sound[0]);
+    await setUI(page, "soundVolume", sound[1]);
+  }
 });
 
 test("stacking takes no draw calls or programs", async ({ page }) => {
