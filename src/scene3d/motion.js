@@ -1075,6 +1075,8 @@ const tuckAt = (from, to, t, duration = PIECE_TRANSITION) => {
 // or up with its stack on that clock, and changes stance on its own.
 export function placementAt(motion, elapsed) {
   if (motion.sink) {
+    // (only a tip has one, and a tip never sets off late: no `prior` nor
+    // `depart` to go on from)
     const { sink, from, to } = motion;
     const placed = placementAt({ ...motion, sink: null }, elapsed);
     const s = (elapsed - sink.delay) / sink.duration;
@@ -1820,9 +1822,10 @@ const setOff = (motion, d, leaving) => {
 //          and the stack above it moves in the other: down after it has
 //          gone, up before it comes.
 //   tip  — in the same place, a wall become a flat or a flat a wall:
-//          PIECE_TRANSITION. On a stack that comes down or goes up as a
-//          piece below is buried or freed, it does so with the stack, on
-//          the stack's clock (`sink`), and changes stance on its own. A
+//          PIECE_TRANSITION. On a stack that comes down or goes up (as a
+//          piece below is buried or freed, or taking over from that), it
+//          does so with the stack, on the clock of the piece under it
+//          (`sink`), and changes stance on its own. A
 //          wall flattened by a capstone landing on its
 //          square falls as the capstone lands, after its delay and duration,
 //          over FLATTEN_TIME; the capstone lands on the standing wall's top
@@ -1922,6 +1925,32 @@ export function motionsFor(
         motion.tuck = true;
       }
       motion.delay = delay;
+    });
+  });
+  // A piece changing stance on a stack that comes down or goes up for any
+  // other reason (taking over from a burial or freeing whose piece has not
+  // yet gone or come: no piece changes size in this batch) goes down or up
+  // with the piece under it, on its clock
+  squares.forEach((lifts) => {
+    lifts.forEach((motion) => {
+      const { kind, from, to } = motion;
+      if (kind !== "tip" || motion.sink || from.y === to.y) {
+        return;
+      }
+      let under = null;
+      lifts.forEach((other) => {
+        if (
+          other.kind === "lift" &&
+          !other.to.mini &&
+          other.to.y < to.y &&
+          (!under || other.to.y > under.to.y)
+        ) {
+          under = other;
+        }
+      });
+      if (under) {
+        motion.sink = { delay: under.delay, duration: under.duration };
+      }
     });
   });
 

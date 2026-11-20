@@ -1235,6 +1235,188 @@ test("a flattened wall on a stack that buries its bottom piece comes down with i
   expect(result.standingUndo).toEqual([]);
 });
 
+// The same smash taken over: played, called back (PREV) 0.1 s on, before
+// the buried flat has left the stack, and played again (NEXT) soon after,
+// before the freed flat has come out of the pile; and the other way round.
+// The wall comes down or goes up with its stack whatever moves it, the
+// capstone lands on its real top, and its arc is no higher for the burial.
+// Without a burial nothing changes: no motion follows its stack's clock.
+test("a flattened wall on a burying stack keeps to its stack through a take-over", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const { motion, dimensions } = await window.app.$scene3d();
+    const { FLAT_THICKNESS: t, PIECE_HEIGHT } = dimensions;
+    const at = (square, p) => ({ ...p, square, x: 0, z: 0, yaw: 0 });
+    const flat = (id, y) => at("c4", { id, kind: "flat", y });
+    const pile = { x: 0.35, y: 0, z: 0.35, mini: true, scale: 0.2 };
+    const wall = (y) => at("c4", { id: "w", kind: "wall", y, yaw: 0.7 });
+    const capOn = (y) => at("c4", { id: "c", kind: "cap", y });
+    const capOff = { ...at("c3", { id: "c", kind: "cap", y: t }), z: 1 };
+    const topOf = (p) =>
+      p.y +
+      (p.kind === "cap"
+        ? PIECE_HEIGHT.cap
+        : motion.standingTop(
+            p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0
+          )) *
+        (p.scale === undefined ? 1 : p.scale);
+    const before = [flat("f1", 0), flat("f2", t), wall(2 * t), capOff];
+    const after = [
+      { ...flat("f1", 0), ...pile },
+      flat("f2", 0),
+      { ...wall(t), kind: "flat", yaw: 0 },
+      capOn(2 * t),
+    ];
+    // The same move with nothing buried
+    const plain = [
+      flat("f1", 0),
+      flat("f2", t),
+      { ...wall(2 * t), kind: "flat", yaw: 0 },
+      capOn(3 * t),
+    ];
+    // The motions from stages[0] at rest to each next stage, the k-th
+    // starting at times[k], each taking over from the last as scene.js's
+    // startMotions does (a piece whose place is unchanged goes on with its
+    // motion; one under way carries its speed and that motion, `prior`):
+    // every batch made, and each piece every 5 ms until all are done
+    const takeOver = (stages, times) => {
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      let running = new Map();
+      let targets = new Map(stages[0].map((p) => [p.id, p]));
+      const drawnAt = (now) => {
+        const drawn = new Map();
+        targets.forEach((p, id) => {
+          const run = running.get(id);
+          const e = run && now - run.start;
+          drawn.set(
+            id,
+            run && e < motion.motionEnd(run.m)
+              ? motion.placementAt(run.m, e)
+              : p
+          );
+        });
+        return drawn;
+      };
+      const batches = [];
+      const frames = [];
+      let now = 0;
+      const sampleUntil = (until) => {
+        for (; now <= until + 1e-9; now += 0.005) {
+          frames.push({ e: now, ...Object.fromEntries(drawnAt(now)) });
+        }
+      };
+      stages.slice(1).forEach((stage, k) => {
+        const start = times[k];
+        sampleUntil(start - 1e-6);
+        const drawn = drawnAt(start);
+        const next = new Map(stage.map((p) => [p.id, p]));
+        const keep = new Map();
+        running.forEach((run, id) => {
+          const e = start - run.start;
+          if (
+            same(next.get(id), targets.get(id)) &&
+            e < motion.motionEnd(run.m)
+          ) {
+            keep.set(id, { ...run.m, elapsed: e });
+          }
+        });
+        const withSpeed = (id) => {
+          const p = drawn.get(id);
+          const run = running.get(id);
+          if (!run || keep.has(id)) return p;
+          const e = start - run.start;
+          const waits = run.m.prior ? 0 : run.m.delay || 0;
+          if (e - 1e-3 <= waits || e >= motion.motionEnd(run.m)) return p;
+          const a = motion.placementAt(run.m, e - 1e-3);
+          return {
+            ...p,
+            velocity: [
+              (p.x - a.x) / 1e-3,
+              (p.y - a.y) / 1e-3,
+              (p.z - a.z) / 1e-3,
+            ],
+            prior: { ...run.m, elapsed: e },
+          };
+        };
+        const fresh = motion.motionsFor(
+          stage.map((p) => withSpeed(p.id)),
+          stage,
+          { animate: true, keep }
+        );
+        batches.push({ start, motions: fresh });
+        const kept = new Map();
+        running.forEach((run, id) => keep.has(id) && kept.set(id, run));
+        running = kept;
+        fresh.forEach((m) => {
+          running.set(m.id, {
+            m: { ...m, from: drawn.get(m.id), to: next.get(m.id) },
+            start,
+          });
+        });
+        targets = next;
+      });
+      let end = 0;
+      running.forEach((run) => {
+        end = Math.max(end, run.start + motion.motionEnd(run.m));
+      });
+      sampleUntil(end + 0.005);
+      return { batches, frames };
+    };
+    const off = (list) =>
+      list
+        .filter(([, gap]) => Math.abs(gap) > 1e-6)
+        .map(([e, gap]) => `${e.toFixed(3)}: ${gap.toFixed(4)}`);
+    const check = (stages, plainStages, times) => {
+      const run = takeOver(stages, times);
+      const last = run.batches[run.batches.length - 1];
+      const cap = last.motions.find((m) => m.id === "c");
+      // From the capstone's landing on the wall, if it lands on it
+      const lands =
+        cap && cap.perch ? last.start + cap.delay + cap.duration : Infinity;
+      const peak = ({ frames }) => Math.max(...frames.map((f) => f.c.y));
+      const plainRun = takeOver(plainStages, times);
+      return {
+        gaps: off(run.frames.map((f) => [f.e, f.w.y - topOf(f.f2)])),
+        ride: off(
+          run.frames
+            .filter((f) => f.e >= lands - 1e-9)
+            .map((f) => [f.e, f.c.y - topOf(f.w)])
+        ),
+        lands: lands < Infinity,
+        peak: peak(run),
+        plainPeak: peak(plainRun),
+        // Every motion of the take-over without a burial, as made
+        plain: plainRun.batches,
+      };
+    };
+    const results = {};
+    for (const d of [0.05, 0.1, 0.15, 0.25]) {
+      results[`PREV, NEXT +${d}`] = check(
+        [before, after, before, after],
+        [before, plain, before, plain],
+        [0, 0.1, 0.1 + d]
+      );
+      results[`NEXT, PREV +${d}`] = check(
+        [after, before, after, before],
+        [plain, before, plain, before],
+        [0, 0.1, 0.1 + d]
+      );
+    }
+    return results;
+  });
+  Object.entries(result).forEach(([name, r]) => {
+    expect(r.gaps, name).toEqual([]);
+    expect(r.ride, name).toEqual([]);
+    expect(r.lands, name).toBe(name.startsWith("PREV"));
+    expect(r.peak, name).toBeLessThanOrEqual(r.plainPeak + 0.01);
+    // Nothing buried: no motion goes on its stack's clock
+    r.plain.forEach(({ motions }) => {
+      motions.forEach((m) => expect(m.sink, `${name} ${m.id}`).toBeFalsy());
+    });
+  });
+});
+
 test("a move mid-flight goes on from where the piece is", async ({ page }) => {
   await loadPTN(page, POSITION);
   const { before, after } = await across(page, "game/INSERT_PLY", "a3");
