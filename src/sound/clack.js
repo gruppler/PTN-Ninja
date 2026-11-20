@@ -244,11 +244,18 @@ SOUNDS.smash = {
 // longer than stone.
 //   pitch: multiplier on every frequency; tilt: dB per octave, brighter when
 //   positive; length: multiplier on every decay; contact: multiplier on how
-//   long the surfaces touch
+//   long the surfaces touch; level: dB added to the sound's own (none if
+//   absent)
 export const MATERIALS = {
   stone: { pitch: 1, tilt: 0, length: 1, contact: 1 },
   wood: { pitch: 0.8, tilt: -2.5, length: 0.9, contact: 1.7 },
   metal: { pitch: 1.15, tilt: 2, length: 1.2, contact: 0.6 },
+  // No texture: stone on a table under a tablecloth, a little duller,
+  // shorter and quieter
+  none: { pitch: 0.95, tilt: -3, length: 0.55, contact: 2.2, level: -4 },
+  // Higher than metal and brighter, ringing a little longer than stone, with
+  // a harder contact than stone
+  glass: { pitch: 1.3, tilt: 3, length: 1.15, contact: 0.7 },
 };
 
 // The most resonances a band gets, and the fewest
@@ -294,7 +301,7 @@ export function synth(
         g = 10 ** (p.db / 20);
       for (let i = 0; i < p.data.length; i++) out[start + i] += p.data[i] * g;
     });
-    return finish(out, (sound.gain || 0) + level);
+    return finish(out, (sound.gain || 0) + level + (m.level || 0));
   }
 
   const rand = rng(seed);
@@ -363,7 +370,7 @@ export function synth(
       }
     });
   });
-  return finish(out, (sound.gain || 0) + level);
+  return finish(out, (sound.gain || 0) + level + (m.level || 0));
 }
 
 // Normalize to a fixed peak, then apply the level

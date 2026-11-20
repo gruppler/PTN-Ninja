@@ -27,6 +27,266 @@ test("no two seeds sound the same", async ({ page }) => {
   expect(a[3]).not.toBeCloseTo(b[3], 4);
 });
 
+// Every sound in stone, wood and metal at seed 3, by stats, recorded at
+// b03b6c04 (before "none" and "glass"): these three keep their sound
+const BEFORE = [
+  [
+    "flat",
+    "stone",
+    [
+      6774, 0.5663565993309021, 0.036611991023690595, -0.06728944182395935,
+      -0.007724983152002096,
+    ],
+  ],
+  [
+    "flat",
+    "wood",
+    [
+      6363, 0.5663565993309021, 0.04664479207436162, 0.17384132742881775,
+      0.0001308087375946343,
+    ],
+  ],
+  [
+    "flat",
+    "metal",
+    [
+      7596, 0.5663565993309021, 0.03415105230277479, 0.012033829465508461,
+      0.007386314682662487,
+    ],
+  ],
+  [
+    "flatStack",
+    "stone",
+    [
+      4199, 0.5663565993309021, 0.06308542501722547, -0.10392064601182938,
+      -0.042062971740961075,
+    ],
+  ],
+  [
+    "flatStack",
+    "wood",
+    [
+      3950, 0.5663565993309021, 0.0973508998839183, 0.06384630501270294,
+      -0.029888562858104706,
+    ],
+  ],
+  [
+    "flatStack",
+    "metal",
+    [
+      4696, 0.5663565993309021, 0.04404444403505286, -0.01786419190466404,
+      -0.002522969152778387,
+    ],
+  ],
+  [
+    "cap",
+    "stone",
+    [
+      6016, 0.800000011920929, 0.0789096121588296, -0.4408888518810272,
+      -0.004007089417427778,
+    ],
+  ],
+  [
+    "cap",
+    "wood",
+    [
+      5575, 0.800000011920929, 0.12255651157744198, 0.6007006168365479,
+      -0.01834717206656933,
+    ],
+  ],
+  [
+    "cap",
+    "metal",
+    [
+      6898, 0.800000011920929, 0.07004321563115466, 0.10041972994804382,
+      -0.004519867245107889,
+    ],
+  ],
+  [
+    "capStack",
+    "stone",
+    [
+      4781, 0.800000011920929, 0.06341033028840787, -0.1752205640077591,
+      0.02948092482984066,
+    ],
+  ],
+  [
+    "capStack",
+    "wood",
+    [
+      4569, 0.800000011920929, 0.08977196356833622, 0.16764232516288757,
+      0.006598928011953831,
+    ],
+  ],
+  [
+    "capStack",
+    "metal",
+    [
+      5204, 0.800000011920929, 0.0587105756710124, 0.020688433200120926,
+      0.010570419020950794,
+    ],
+  ],
+  [
+    "wall",
+    "stone",
+    [
+      4947, 0.35734686255455017, 0.02781900508902147, 0.0054928273893892765,
+      -0.0016495987074449658,
+    ],
+  ],
+  [
+    "wall",
+    "wood",
+    [
+      4618, 0.35734686255455017, 0.038601688283281296, 0.15117275714874268,
+      -0.0007861499907448888,
+    ],
+  ],
+  [
+    "wall",
+    "metal",
+    [
+      5604, 0.35734686255455017, 0.024922919803279518, 0.01099328137934208,
+      0.0025014816783368587,
+    ],
+  ],
+  [
+    "wallStack",
+    "stone",
+    [
+      3648, 0.35734686255455017, 0.04239931830892283, -0.06283637136220932,
+      -0.001324339653365314,
+    ],
+  ],
+  [
+    "wallStack",
+    "wood",
+    [
+      3449, 0.35734686255455017, 0.06117122594385574, 0.07445026934146881,
+      0.00041875048191286623,
+    ],
+  ],
+  [
+    "wallStack",
+    "metal",
+    [
+      4046, 0.35734686255455017, 0.034607074246415154, -0.0032811900600790977,
+      0.0034841049928218126,
+    ],
+  ],
+  [
+    "slap",
+    "stone",
+    [
+      4993, 0.800000011920929, 0.08480692665038318, -0.14679181575775146,
+      0.08989456295967102,
+    ],
+  ],
+  [
+    "slap",
+    "wood",
+    [
+      4744, 0.800000011920929, 0.1295915474528481, 0.0867529958486557,
+      0.09542225301265717,
+    ],
+  ],
+  [
+    "slap",
+    "metal",
+    [
+      5490, 0.800000011920929, 0.06403744445794368, -0.025233842432498932,
+      0.02525172382593155,
+    ],
+  ],
+  [
+    "smash",
+    "stone",
+    [
+      7419, 0.800000011920929, 0.08394040739722548, -0.1752205640077591,
+      0.02948092482984066,
+    ],
+  ],
+  [
+    "smash",
+    "wood",
+    [
+      7170, 0.800000011920929, 0.10246216015139366, 0.16764232516288757,
+      0.006598928011953831,
+    ],
+  ],
+  [
+    "smash",
+    "metal",
+    [
+      7916, 0.800000011920929, 0.06864512967229996, 0.020688433200120926,
+      0.010570419020950794,
+    ],
+  ],
+];
+
+test("stone, wood and metal sound as they did", async ({ page }) => {
+  for (const [name, material, before] of BEFORE) {
+    const now = await stats(page, name, { seed: 3, material });
+    expect(now[0], `${name} in ${material}`).toBe(before[0]);
+    for (let i = 1; i < before.length; i++) {
+      expect(now[i], `${name} in ${material}, stat ${i}`).toBeCloseTo(
+        before[i],
+        5
+      );
+    }
+  }
+});
+
+// How often a synthesized sound crosses zero, per sample: the higher and
+// brighter, the more often
+const crossings = (page, name, options) =>
+  page.evaluate(
+    ([name, options]) => {
+      const x = window.app.$sound.clack.synth(name, options);
+      let count = 0;
+      for (let i = 1; i < x.length; i++) {
+        if (x[i - 1] < 0 !== x[i] < 0) count++;
+      }
+      return count / x.length;
+    },
+    [name, options]
+  );
+
+const soundNames = (page) =>
+  page.evaluate(() => Object.keys(window.app.$sound.clack.SOUNDS));
+
+test("none is the stone sound, muted", async ({ page }) => {
+  for (const name of await soundNames(page)) {
+    const stone = await stats(page, name, { seed: 3, material: "stone" });
+    const none = await stats(page, name, { seed: 3, material: "none" });
+    expect(none[0], name).toBeLessThan(stone[0]);
+    expect(none[1] / stone[1], name).toBeCloseTo(10 ** (-4 / 20), 4);
+    expect(
+      await crossings(page, name, { seed: 3, material: "none" }),
+      name
+    ).toBeLessThan(await crossings(page, name, { seed: 3, material: "stone" }));
+  }
+});
+
+test("glass rings brighter and a little longer than stone", async ({
+  page,
+}) => {
+  for (const name of await soundNames(page)) {
+    const stone = await stats(page, name, { seed: 3, material: "stone" });
+    const metal = await stats(page, name, { seed: 3, material: "metal" });
+    const glass = await stats(page, name, { seed: 3, material: "glass" });
+    expect(glass[0], name).toBeGreaterThan(stone[0]);
+    expect(glass[0], name).toBeLessThan(metal[0]);
+    expect(glass[1], name).toBeCloseTo(stone[1], 4);
+    expect(
+      await crossings(page, name, { seed: 3, material: "glass" }),
+      name
+    ).toBeGreaterThan(
+      await crossings(page, name, { seed: 3, material: "stone" })
+    );
+  }
+});
+
 const GAME = `[Size "5"]
 
 1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2 5. 2c3<11 b2+ 6. a3> c4- 7. b3> a2+ 8. Sd1 e1 9. d1> a4 10. 2c3>11`;
@@ -372,12 +632,222 @@ test.describe("playing on moves", () => {
     expect(
       await heard(page, () => dispatch(page, "game/INSERT_PLY", "e1"))
     ).toEqual(["flat 0.30 true"]);
-    // No textures yet: every piece is stone
+    // The 2D board draws no materials: its pieces sound "none"
     expect(
       await page.evaluate(() =>
         window.app.$sound.player.history.map((request) => request.material)
       )
-    ).toEqual(["stone"]);
+    ).toEqual(["none"]);
+  });
+
+  // Each landing sounds the material its piece shows: in 3D, by the set in
+  // use and the theme's colours; in 2D and 2.5D, which draw no materials,
+  // "none"
+  test.describe("in their material", () => {
+    // Software rendering can take seconds to build the 3D scene
+    test.describe.configure({ timeout: 180000 });
+    const SAVED = "sounds-test";
+
+    test.afterEach(async ({ page }) => {
+      await page.evaluate(async (saved) => {
+        const { state, dispatch } = window.app.$store;
+        for (const key of [
+          "board3D",
+          "board25D",
+          "board3DMaterials",
+          "board3DMaterialsOverTheme",
+        ]) {
+          await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
+        }
+        await dispatch("ui/SET_UI", ["themeID", "classic"]);
+        await dispatch("ui/SET_UI", [
+          "themes",
+          state.ui.themes.filter((theme) => !theme.id.startsWith(saved)),
+        ]);
+      }, SAVED);
+    });
+
+    const setView = (page, view) =>
+      page.evaluate(async (view) => {
+        const { dispatch } = window.app.$store;
+        // board25D first, so as never to pass through the other tilted view
+        if (view !== "2d") {
+          await dispatch("ui/SET_UI", ["board25D", view === "2.5d"]);
+        }
+        await dispatch("ui/SET_UI", ["board3D", view !== "2d"]);
+      }, view);
+
+    // A copy of classic, saved and shown, with these colours and more
+    const saveCopy = (page, colors, more = {}) =>
+      page.evaluate(
+        async ([saved, colors, more]) => {
+          const { state, getters, dispatch } = window.app.$store;
+          const theme = JSON.parse(
+            JSON.stringify(getters["ui/theme"]("classic"))
+          );
+          const copy = {
+            ...theme,
+            ...more,
+            id: `${saved}-classic`,
+            name: "Sounds test classic",
+            isBuiltIn: false,
+            colors: { ...theme.colors, ...colors },
+          };
+          await dispatch("ui/SET_UI", [
+            "themes",
+            [...state.ui.themes.filter((t) => t.id !== copy.id), copy],
+          ]);
+          await dispatch("ui/SET_UI", ["themeID", copy.id]);
+        },
+        [SAVED, colors, more]
+      );
+
+    // Classic's player 1 flat colour at alpha 0x80
+    const seeThrough = (page) =>
+      page.evaluate(
+        () =>
+          window.app.$store.getters["ui/theme"]("classic").colors.player1flat +
+          "80"
+      );
+
+    // The materials the landings of `plies`, played in a new game, sound in
+    const materialsOf = async (page, plies) => {
+      await loadPTN(page, '[Size "5"]');
+      await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+      for (const ply of plies) {
+        await dispatch(page, "game/INSERT_PLY", ply);
+      }
+      return page.evaluate(() =>
+        window.app.$sound.player.history.map((request) => request.material)
+      );
+    };
+
+    // Black's flat (White's first move), White's flat, White's capstone
+    const OPENING = ["a1", "e5", "Cc3"];
+    // Black's flat, White's flat, White's wall, Black's flat, White's
+    // capstone
+    const EVERY_KIND = ["a1", "e5", "Sc3", "b1", "Cd3"];
+
+    test("a move in 3D sounds its pieces' material", async ({ page }) => {
+      await setView(page, "3d");
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: {
+          sync: false,
+          1: { flat: { texture: "wood" }, cap: { texture: "stone" } },
+          2: { flat: { texture: "metal" } },
+        },
+      });
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "metal",
+        "wood",
+        "stone",
+      ]);
+    });
+
+    test("untextured pieces sound none in every view", async ({ page }) => {
+      for (const view of ["3d", "2d", "2.5d"]) {
+        await setView(page, view);
+        expect(await materialsOf(page, OPENING), view).toEqual([
+          "none",
+          "none",
+          "none",
+        ]);
+      }
+    });
+
+    test("see-through pieces sound glass in 3D", async ({ page }) => {
+      await saveCopy(page, { player1flat: await seeThrough(page) });
+      await setView(page, "3d");
+      expect(await materialsOf(page, EVERY_KIND)).toEqual([
+        "none",
+        "glass",
+        "glass",
+        "none",
+        "none",
+      ]);
+      // Glass whatever its texture
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: { sync: true, 1: { flat: { texture: "wood" } } },
+      });
+      expect(await materialsOf(page, EVERY_KIND)).toEqual([
+        "wood",
+        "glass",
+        "glass",
+        "wood",
+        "none",
+      ]);
+      await setView(page, "2d");
+      expect(await materialsOf(page, EVERY_KIND)).toEqual([
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+      ]);
+    });
+
+    test("the face decides", async ({ page }) => {
+      await setView(page, "3d");
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: {
+          sync: true,
+          1: {
+            flat: { texture: "none" },
+            flatEdge: { texture: "wood" },
+            flatBorder: { texture: "metal" },
+          },
+        },
+      });
+      expect(await materialsOf(page, EVERY_KIND)).toEqual([
+        "none",
+        "none",
+        "none",
+        "none",
+        "none",
+      ]);
+    });
+
+    test("a theme's materials sound unless mine are on top", async ({
+      page,
+    }) => {
+      await saveCopy(page, {}, { materials: { all: { texture: "wood" } } });
+      await setView(page, "3d");
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "wood",
+        "wood",
+        "wood",
+      ]);
+      await setUI(page, "board3DMaterialsOverTheme", true);
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "none",
+        "none",
+        "none",
+      ]);
+    });
+
+    test("the materials in use are made ahead", async ({ page }) => {
+      await page.evaluate(() =>
+        window.app.$sound.player.setContextFactory(null)
+      );
+      const ready = (material) =>
+        page.evaluate(
+          (material) => window.app.$sound.player.ready("flat", material),
+          material
+        );
+      expect(await ready("wood")).toBe(0);
+      await setView(page, "3d");
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: { sync: true, 1: { flat: { texture: "wood" } } },
+      });
+      await expect.poll(() => ready("wood"), { timeout: 30000 }).toBe(2);
+      expect(await ready("glass")).toBe(0);
+      await saveCopy(page, { player1flat: await seeThrough(page) });
+      await expect.poll(() => ready("glass"), { timeout: 30000 }).toBe(2);
+    });
   });
 
   test("a stack being spread sounds each drop", async ({ page }) => {
@@ -738,6 +1208,58 @@ test.describe("playing on moves", () => {
           () => window.app.$store.state.game.position.ply.text
         )
       ).toBe("b2");
+    });
+
+    test("pieces set down by taps or hotkeys, or called back, sound their material", async ({
+      page,
+    }) => {
+      // Software rendering can take seconds to build the 3D scene
+      test.setTimeout(180000);
+      // In 3D, every piece wood
+      await setUI(page, "board25D", false);
+      await setUI(page, "board3D", true);
+      await setUI(page, "board3DMaterials", {
+        all: { texture: "wood" },
+        players: { sync: true },
+      });
+      try {
+        const sounds = () =>
+          page.evaluate(() =>
+            window.app.$sound.player.history.map(
+              ({ name, material }) => `${name} ${material}`
+            )
+          );
+        // Spread by taps
+        await heard(page, async () => {
+          await tap(page, "c3");
+          await tap(page, "b3");
+          await tap(page, "a3");
+        });
+        expect(await sounds()).toEqual(["flat wood", "cap wood"]);
+        await dispatch(page, "game/UNDO");
+        // The same move by hotkeys
+        await heard(page, async () => {
+          await key(page, "c3", "2");
+          await key(page, "b3", "1");
+          await key(page, null, "1");
+        });
+        expect(await sounds()).toEqual(["flat wood", "cap wood"]);
+        await dispatch(page, "game/UNDO");
+        // Called back
+        await heard(page, async () => {
+          await tap(page, "c3");
+          await tap(page, "b3");
+          await dispatch(page, "game/CANCEL_MOVE");
+        });
+        expect(await sounds()).toEqual(["flat wood", "cap wood"]);
+      } finally {
+        await page.evaluate(async () => {
+          const { state, dispatch } = window.app.$store;
+          for (const key of ["board3D", "board25D", "board3DMaterials"]) {
+            await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
+          }
+        });
+      }
     });
 
     test("a capstone flattening a wall by hotkeys sounds the smash", async ({
@@ -1104,8 +1626,9 @@ test.describe("playing on moves", () => {
   });
 
   test("a silent embed makes no sounds ahead", async ({ page }) => {
+    // (in the material the 2D board's pieces sound)
     const ready = (body) =>
-      body.evaluate(() => window.app.$sound.player.ready("flat"));
+      body.evaluate(() => window.app.$sound.player.ready("flat", "none"));
     await inEmbed(page, "", async (body) => {
       await page.waitForTimeout(1000);
       expect(await ready(body)).toBe(0);

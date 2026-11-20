@@ -270,6 +270,8 @@ Pieces make a sound when they land. Choose when in **Piece Sounds**, in the Soun
 
 The volume is set there too.
 
+Pieces with no texture land with a softer clack. In 3D, pieces sound like their material, and glass ones with a brighter clack.
+
 # PTN
 
 [PTN](https://ustak.org/portable-tak-notation/) is the notation that describes the moves of the game. PTN Ninja reads and writes information using this notation.

@@ -2,6 +2,13 @@ import { getSyncedMainlinePlyIDs } from "../bots/liveFollow";
 import { landingsOf, player } from "../sound";
 // The 3D board's slow motion (a developer's tool), while its scene shows
 import { soundFactor } from "../scene3d/slowMotion";
+import { parseHexRgba } from "../themes";
+import { getBoardView } from "../utils/boardView";
+import {
+  effectiveMaterialSet,
+  resolveMaterials,
+  soundMaterial,
+} from "../utils/materials";
 
 // How long a piece takes to travel to its square, in seconds. Mirrors
 // $transition-duration in src/css/quasar.variables.scss. The 3D arcs are
@@ -11,10 +18,55 @@ export const PIECE_TRANSITION = 0.3;
 // Seconds between the landings of one move's pieces
 export const DROP_GAP = 0.09;
 
-// The material of a player's pieces as the board shows them now. Nothing is
-// textured yet, so every piece is stone; a later plan fills this in.
-// eslint-disable-next-line no-unused-vars
-export const materialOf = (state, player) => "stone";
+// The alpha of a theme colour, 1 if it has none
+const alphaOf = (color) => {
+  const rgba = parseHexRgba(color);
+  return rgba && typeof rgba.a === "number" && !Number.isNaN(rgba.a)
+    ? rgba.a
+    : 1;
+};
+
+// The look a player's piece of `kind` ("flat", "wall" or "cap") sounds, as
+// the board shows it now: in the 3D view, its material, or glass if its
+// colour is see-through (a wall sounds as a flat of the same player); "none"
+// in 2D and 2.5D, which draw no materials
+export const materialOf = (state, player, kind = "flat") => {
+  const ui = state.ui;
+  if (getBoardView(ui) !== "3d") {
+    return "none";
+  }
+  const colors = (ui.theme && ui.theme.colors) || {};
+  return soundMaterial(
+    resolveMaterials(effectiveMaterialSet(ui)),
+    player,
+    kind,
+    {
+      flat: alphaOf(colors[`player${player}flat`]),
+      special: alphaOf(colors[`player${player}special`]),
+    }
+  );
+};
+
+// The kind of piece a sound is of: a flattened wall is the capstone's
+const SOUND_KIND = {
+  cap: "cap",
+  capStack: "cap",
+  smash: "cap",
+  wall: "wall",
+  wallStack: "wall",
+};
+const kindOfSound = (name) => SOUND_KIND[name] || "flat";
+
+// The looks both players' flats, walls and capstones sound now
+const materialsInUse = (state) => {
+  const looks = new Set();
+  [1, 2].forEach((player) =>
+    ["flat", "wall", "cap"].forEach((kind) =>
+      looks.add(materialOf(state, player, kind))
+    )
+  );
+  return looks;
+};
 
 // Identifies the newest ply, so that a plain APPEND_PLY, which adds one at the
 // end of the game, can be told from one that added nothing.
@@ -195,10 +247,10 @@ const landingOf = (state, ids) => {
     .sort((a, b) => a.z - b.z);
   if (!group.length) return null;
   const top = group[group.length - 1];
-  const name = top.isCapstone ? "cap" : top.isStanding ? "wall" : "flat";
+  const kind = top.isCapstone ? "cap" : top.isStanding ? "wall" : "flat";
   return {
-    name: group[0].z > 0 ? name + "Stack" : name,
-    material: materialOf(state, top.color),
+    name: group[0].z > 0 ? kind + "Stack" : kind,
+    material: materialOf(state, top.color, kind),
   };
 };
 
@@ -208,9 +260,18 @@ const isOn = (state) =>
 
 export default ({ store }) => {
   let seen = seenOf(store.state);
-  // Sounds are made ahead of need only for someone who will hear them
+  // Sounds are made ahead of need only for someone who will hear them, in
+  // the looks in use: each new one as it comes into use
+  let inUse = new Set();
+  const primeInUse = (state) => {
+    const looks = materialsInUse(state);
+    looks.forEach((look) => {
+      if (!inUse.has(look)) player.prime(look);
+    });
+    inUse = looks;
+  };
   let on = isOn(store.state);
-  if (on) player.prime();
+  if (on) primeInUse(store.state);
 
   // Some browsers (Safari) start audio only while a gesture is being handled,
   // and a live move arrives outside of one: start it on the first touch
@@ -239,7 +300,15 @@ export default ({ store }) => {
   function onMutation(mutation, state) {
     const wasOn = on;
     on = isOn(state);
-    if (on && !wasOn) player.prime();
+    if (on && !wasOn) {
+      inUse = new Set();
+      primeInUse(state);
+    } else if (
+      on &&
+      (mutation.type === "ui/SET_UI" || mutation.type === "ui/SET_THEME")
+    ) {
+      primeInUse(state);
+    }
 
     const before = seen;
     seen = seenOf(state);
@@ -309,7 +378,7 @@ export default ({ store }) => {
 
     const sounds = landingsOf(ply).map(({ name, player: owner }) => ({
       name,
-      material: materialOf(state, owner),
+      material: materialOf(state, owner, kindOfSound(name)),
     }));
     if (!sounds.length) return;
 
