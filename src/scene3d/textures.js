@@ -91,9 +91,14 @@ export const OCTAVES = 3;
 // the colour is multiplied by 1 + 2·p·contrast·d), its roughness's
 // variation (likewise), its height at bump 1, in squares, how many of its
 // features a square holds, and its fBm's gain. Wood is Craig's Blender
-// recipe: fBm stretched `stretch` to 1 along the grain, its coordinates
+// recipe: fBm stretched `stretch` to 1 along the grain (by group), its coordinates
 // warped by a second fBm `distortion` times over, through a colour ramp of
-// five stops, odd about the noise's middle so that its mean is zero. Stone
+// five stops, odd about the noise's middle so that its mean is zero. It is
+// a solid, one function of the point, cut from a log: the fBm's coordinates
+// are how far along the grain, how far out from the pith and how far round
+// it, the last stretched as the first, so that a face along the grain shows
+// the recipe's long grain and a face across it the growth rings, arcs about
+// the pith, the same bands meeting at their edges. Stone
 // and metal follow the spike's (prototype/photoreal-3d procSurface):
 // stone's clouds, veins and speckle, metal's slow blotches and fine streaks.
 // Stone's veins lie on one side of the colour; `veins` is their mean, which
@@ -101,11 +106,13 @@ export const OCTAVES = 3;
 // the noise ported to JavaScript, at OCTAVES 3 (0.309 at 2, 0.360 at 4).
 // Each `bump` is set so that bump 1 tilts the surface by about 6° rms at
 // the default view, about 67 pixels a square (TILT, a 1280 × 720 window).
-// Measured on the heights ported to JavaScript (finite differences, the
-// fwidth fade included): stone 1.06° and wood 2.21° at their first heights
-// (0.003, 0.004), metal's blotches with a quarter of its streaks 0.85° at
-// 0.002. Close up, with nothing faded, they come to about 14° (stone),
-// 13° (wood) and 15° (metal).
+// Measured on the heights ported to JavaScript and Python (finite
+// differences, the fwidth fade included): stone 1.06° at its first height
+// (0.003), metal's blotches with a quarter of its streaks 0.85° at 0.002,
+// so 0.017 and 0.014; wood, the solid cut from its log, at 0.011, 4.5° on a
+// flat's top (long grain) and 5.8° on its end faces, whose rings lie
+// closer. Close up, with nothing faded, they come to about 14° (stone),
+// 15° (metal), 12° (wood's long grain) and 23° (its end grain).
 export const RECIPES = {
   stone: {
     contrast: 0.25,
@@ -121,9 +128,24 @@ export const RECIPES = {
     bump: 0.011,
     scale: 5,
     gain: 0.75,
-    stretch: 18,
+    // By group (GROUP_SCALE's): a piece's grain is Craig's 18 to 1; on the
+    // board, panel and frame, where a square holds two of the noise's
+    // features, 18 ran one of them over nine squares, unbroken streaks like
+    // brushed vinyl, and 7 breaks them up as a plank's grain is
+    stretch: { piece: 18, board: 7, panel: 7, frame: 7 },
     distortion: 2,
     ramp: [-1, -0.45, 0, 0.45, 1],
+    // The log the wood is cut from: its pith, the axis its rings go round,
+    // runs along the grain `pith` from the part's middle (a capstone's
+    // `capPith`), in squares times GROUP_SCALE: outside the part, so that
+    // no ring closes on it. Across the grain it lies `pithTurn` round from
+    // straight below, and the rings, which cross a face along the grain at
+    // that slant, lie `rings` times as close as the recipe's stripes, so
+    // that they cross such a face as far apart as the stripes did.
+    pith: 0.4,
+    capPith: 0.3,
+    pithTurn: Math.PI / 4,
+    rings: Math.SQRT2,
   },
   metal: { contrast: 0.12, rough: 0.35, bump: 0.014, scale: 3, gain: 0.5 },
 };
@@ -250,6 +272,8 @@ export const TEXTURE_HEAD = /* glsl */ `
     if (kind == 2 && uniqueness > 0.001 && texHash11(seed + 5.3) > 0.5) {
       p = p.zyx;
     }
+    // (as it is in the part, before the texture's scale)
+    vec3 o = p;
     float scale = TEX_SCALE[kind];
     p = p * scale + offset;
     fw *= scale;
@@ -270,15 +294,44 @@ export const TEXTURE_HEAD = /* glsl */ `
       s.h = 0.3 * clouds - 0.3 * veins + 0.4 * speck;
       rd = 0.5 * clouds - 0.5 * veins;
     } else if (kind == 2) {
-      // Wood: fBm stretched along the grain (x), warped, through the ramp
-      vec3 q = vec3(p.x / ${glslFloat(RECIPES.wood.stretch)}, p.y, p.z);
+      // Wood: a log whose grain runs along x (a capstone's up its height),
+      // its pith below the part, or beside a capstone, each part's turned
+      // its own way by uniqueness; fBm of how far along the grain, out from
+      // the pith and round it, stretched along the grain and round the
+      // rings, warped, through the ramp
+      #ifdef MAT_GRAIN_UP
+        o = o.yxz;
+        float pithTurn = ${glslFloat(RECIPES.wood.pithTurn)}
+          + 6.2832 * uniqueness * texHash11(seed + 7.7);
+        float pithReach = ${glslFloat(RECIPES.wood.capPith)};
+      #else
+        float pithTurn = ${glslFloat(RECIPES.wood.pithTurn)}
+          * mix(1.0, 2.0 * texHash11(seed + 7.7) - 1.0, uniqueness);
+        float pithReach = ${glslFloat(RECIPES.wood.pith)};
+      #endif
+      // (where it is across the grain, from the pith; and the way from the
+      // pith to the part's middle, round from which the angle is taken, so
+      // that it never wraps on the part)
+      vec2 toPith = pithReach * vec2(-cos(pithTurn), sin(pithTurn));
+      vec2 fromPith = o.yz - toPith;
+      vec2 inward = -toPith / pithReach;
+      float ringOut = length(fromPith);
+      float ringRound = atan(
+        inward.x * fromPith.y - inward.y * fromPith.x,
+        dot(inward, fromPith)
+      ) * ringOut;
+      vec3 w = vec3(o.x, ringOut * ${glslFloat(RECIPES.wood.rings)}, ringRound)
+        * scale + offset;
+      vec3 q = vec3(w.x / MAT_WOOD_STRETCH, w.y, w.z / MAT_WOOD_STRETCH);
+      // (the rings lie closer than p, by up to RECIPES.wood.rings)
+      float wfw = fw * ${glslFloat(RECIPES.wood.rings)};
       float warp = texFbm(q * 1.3 + 4.1, ${glslFloat(
         RECIPES.wood.gain
-      )}, fw * 1.3) - 0.5;
+      )}, wfw * 1.3) - 0.5;
       float n = texFbm(
         q + ${glslFloat(RECIPES.wood.distortion)} * warp,
         ${glslFloat(RECIPES.wood.gain)},
-        fw
+        wfw
       );
       s.d = texWoodRamp(texSigned(n));
       s.h = s.d;
@@ -320,7 +373,8 @@ export const TEXTURE_HEAD = /* glsl */ `
 
 // The slot's material (MAT_SLOT, an int the material defines) and its
 // texture on diffuseColor, at MAT_POS (the material's object-space
-// position) times MAT_GROUP_SCALE (both the material's defines). The
+// position) times MAT_GROUP_SCALE, wood's grain stretched MAT_WOOD_STRETCH
+// to 1 (all three the material's defines). The
 // colour is multiplied by 1 + amount·d in linear light, the amount never
 // letting a channel pass 1 (nor 0, as |d| ≤ 1 and amount ≤ 1).
 export const TEXTURE_FRAGMENT = /* glsl */ `

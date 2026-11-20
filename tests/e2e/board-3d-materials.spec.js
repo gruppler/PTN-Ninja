@@ -959,9 +959,11 @@ const SPREAD_8 = `[Size "8"]\n[TPS "${new Array(8)
 const TWO_FLATS = '[Size "6"]\n[TPS "x6/x6/x6/x,1,x2,1,x/x6/x6 1 3"]';
 // White's flat on c3
 const C3_FLAT = '[Size "6"]\n[TPS "x6/x6/x6/x2,1,x3/x6/x6 1 3"]';
-// Nine of white's walls
-const WALLS =
-  '[Size "5"]\n[TPS "1S,x,1S,x,1S/x5/1S,x,1S,x,1S/x5/1S,x,1S,x,1S 1 10"]';
+// 16 walls of each player, none beside another
+const WALLS = `[Size "8"]\n[TPS "${new Array(8)
+  .fill(0)
+  .map((_, row) => (row % 2 ? "x,2S,x,1S,x,2S,x,1S" : "1S,x,2S,x,1S,x,2S,x"))
+  .join("/")} 1 17"]`;
 // An 8-stack on b3, three of it buried, white's wall on d2 and white's flat
 // on e5
 const TALL = '[Size "5"]\n[TPS "x4,1/x5/x,12121212,x3/x3,1S,x/x5 1 10"]';
@@ -1103,6 +1105,150 @@ test("uniqueness 0 repeats a piece, 1 varies it", async ({ page }) => {
   }
   expect(alike[0], JSON.stringify(alike)).toBeGreaterThan(0.9);
   expect(alike[1], JSON.stringify(alike)).toBeLessThan(0.5);
+});
+
+// End grain (textures.js wood): the solid's rings, round a pith along the
+// grain, where a face cuts across it; stripes along it elsewhere.
+// White's capstone on b3 and white's flat on e3
+const CAP_AND_FLAT = '[Size "6"]\n[TPS "x6/x6/x6/x,1C,x2,1,x/x6/x6 1 3"]';
+// White's capstones on b5 and f5
+const TWO_CAPS = '[Size "8"]\n[TPS "x8/x8/x8/x,1C,x3,1C,x2/x8/x8/x8/x8 1 3"]';
+// 16 capstones of each player, none beside another
+const SPREAD_CAPS = `[Size "8"]\n[Caps "16"]\n[TPS "${new Array(8)
+  .fill(0)
+  .map((_, row) => (row % 2 ? "x,2C,x,1C,x,2C,x,1C" : "1C,x,2C,x,1C,x,2C,x"))
+  .join("/")} 1 17"]`;
+const varianceOf = (list) => {
+  const mean = list.reduce((s, v) => s + v, 0) / list.length;
+  return list.reduce((s, v) => s + (v - mean) ** 2, 0) / list.length;
+};
+// How much more a patch's pattern varies down it than across it: the
+// variance of its rows' means over that of its columns', each less the same
+// patch drawn plain (`plain`), so that the shading is left out
+const downOverAcross = (patch, plain) =>
+  varianceOf(patch.rows.map((v, i) => v - plain.rows[i])) /
+  varianceOf(patch.cols.map((v, i) => v - plain.cols[i]));
+const WOOD_1 = { texture: "wood", pattern: 1, uniqueness: 0, bump: 0 };
+
+test("a capstone's top is end grain, a flat's top long grain", async ({
+  page,
+}) => {
+  await show(page, "classic", CAP_AND_FLAT, [0, 0]);
+  await orthographic(page);
+  const tops = async () => {
+    const [cap, flat] = await pieceTops(page, 0.13);
+    return { cap, flat };
+  };
+  await setMaterials(page, allOf("none"));
+  const plain = await tops();
+  await setMaterials(page, allOf("wood", WOOD_1));
+  const wood = await tops();
+  const cap = downOverAcross(wood.cap, plain.cap);
+  const flat = downOverAcross(wood.flat, plain.flat);
+  const label = `capstone ${cap}, flat ${flat}`;
+  // Arcs on the capstone, as much down it as across; the flat's grain
+  // along x, its stripes across the rows
+  expect(cap, label).toBeLessThan(2);
+  expect(cap, label).toBeGreaterThan(0.5);
+  expect(flat, label).toBeGreaterThan(4);
+});
+
+test("from straight above, capstones' end grain averages to their colours", async ({
+  page,
+}) => {
+  await show(page, "classic", SPREAD_CAPS, [0, 0]);
+  await orthographic(page);
+  const means = async () => {
+    const tops = await pieceTops(page, 0.13);
+    return [1, 2].map((player) => {
+      const mine = tops.filter((top) => top.color === player);
+      expect(mine.length).toBe(16);
+      return meanOf(mine.map((top) => top.mean));
+    });
+  };
+  await setMaterials(page, allOf("none"));
+  const plain = await means();
+  await setMaterials(page, allOf("wood", { pattern: 1, uniqueness: 1 }));
+  const wood = await means();
+  [0, 1].forEach((i) =>
+    expect(
+      colorMatches(wood[i], plain[i]),
+      `player ${i + 1}: ${wood[i]}, plain ${plain[i]}`
+    ).toBe(true)
+  );
+});
+
+test("uniqueness 0 repeats a capstone's end grain, 1 varies it", async ({
+  page,
+}) => {
+  await show(page, "classic", TWO_CAPS, [0, 0]);
+  await orthographic(page);
+  // Each top's pattern alone: its rows and columns less the top's drawn
+  // plain, so that the shading they share is left out
+  await setMaterials(page, allOf("none"));
+  const plain = await pieceTops(page, 0.13);
+  const pattern = (top, i) => [
+    ...top.rows.map((v, k) => v - plain[i].rows[k]),
+    ...top.cols.map((v, k) => v - plain[i].cols[k]),
+  ];
+  const alike = {};
+  for (const uniqueness of [0, 1]) {
+    await setMaterials(page, allOf("wood", { ...WOOD_1, uniqueness }));
+    const [a, b] = await pieceTops(page, 0.13);
+    alike[uniqueness] = correlation(pattern(a, 0), pattern(b, 1));
+  }
+  expect(alike[0], JSON.stringify(alike)).toBeGreaterThan(0.9);
+  expect(alike[1], JSON.stringify(alike)).toBeLessThan(0.5);
+});
+
+test("a flat's end face is end grain, its long edge long grain", async ({
+  page,
+}) => {
+  await show(page, "classic", LONE_FLAT, [0, 0]);
+  await orthographic(page);
+  await setUI(page, "board3DZoom", 3);
+  // The face of d3's flat across `axis` that faces the camera, from the
+  // side at `rotation` (a turntable's, nearly level): grain along x, its x
+  // faces are its end faces, its z faces its long edges
+  const face = async (rotation, axis) => {
+    await view(page, rotation);
+    const spot = await page.evaluate(
+      async ([axis]) => {
+        const { dimensions: d } = await window.app.$scene3d();
+        const vm = window.__vm.BoardScene;
+        const eye = vm.camera.position;
+        const p = vm.scene.snapshot().pieces.find((p) => p.square === "d3");
+        const toward = axis === "x" ? eye[0] - p.x : eye[2] - p.z;
+        const out = (Math.sign(toward) * d.FLAT_SIZE) / 2;
+        return {
+          x: axis === "x" ? p.x + out : p.x,
+          y: p.y + d.FLAT_THICKNESS / 2,
+          z: axis === "z" ? p.z + out : p.z,
+          plane: axis,
+          // (clear of the rounded edges)
+          halves: [d.FLAT_SIZE / 2 - 0.07, d.FLAT_THICKNESS / 2 - 0.06],
+        };
+      },
+      [axis]
+    );
+    return (await patches3D(page, [spot]))[0];
+  };
+  const both = async () => ({
+    end: await face([2, 2.5], "x"),
+    edge: await face([0, 2.5], "z"),
+  });
+  await setMaterials(page, allOf("none"));
+  const plain = await both();
+  await setMaterials(page, allOf("wood", WOOD_1));
+  const wood = await both();
+  const end = downOverAcross(wood.end, plain.end);
+  const edge = downOverAcross(wood.edge, plain.edge);
+  const label = `end ${end}, edge ${edge}`;
+  // The long edge's stripes run along it; the end face's rings curve
+  // across it, as much down it as across
+  expect(edge, label).toBeGreaterThan(4);
+  expect(end, label).toBeLessThan(2);
+  expect(end, label).toBeGreaterThan(0.5);
 });
 
 test("the pattern moves with its piece", async ({ page }) => {
@@ -1257,23 +1403,45 @@ test("faded, mini and two-toned pieces keep working with a texture", async ({
   expect(colorMatches(mini.mean, full.mean), `${mini.mean}, ${full.mean}`).toBe(
     true
   );
-  // The walls' top edges: a wall's edge is a narrow strip, too little of
-  // its pattern to average out alone, so nine walls, each in its own region
-  // of the pattern
+  // The walls' top edges, as drawn plain: a wall's edge is a narrow strip,
+  // too little of its pattern to average out alone, so 16 walls of each
+  // player, each in its own region of the pattern (and half of them, their
+  // grain along their height, showing end grain there)
   await loadPTN(page, WALLS);
+  const wallTops = async () => {
+    const spots = await page.evaluate(async () => {
+      const { dimensions: d } = await window.app.$scene3d();
+      return window.__vm.BoardScene.scene
+        .snapshot()
+        .pieces.filter((p) => p.square)
+        .map((p) => ({
+          color: p.color,
+          spot: { x: p.x, y: p.y + d.FLAT_SIZE, z: p.z, half: 0.03 },
+        }));
+    });
+    expect(spots.length).toBe(32);
+    const patches = await patches3D(
+      page,
+      spots.map(({ spot }) => spot)
+    );
+    return [1, 2].map((player) =>
+      meanOf(
+        patches
+          .filter((_, i) => spots[i].color === player)
+          .map((patch) => patch.mean)
+      )
+    );
+  };
+  await setMaterials(page, allOf("none"));
+  const plainWalls = await wallTops();
   await setMaterials(page, allOf("wood", { pattern: 1, uniqueness: 1 }));
-  const wallTops = await page.evaluate(async () => {
-    const { dimensions: d } = await window.app.$scene3d();
-    return window.__vm.BoardScene.scene
-      .snapshot()
-      .pieces.filter((p) => p.square)
-      .map((p) => ({ x: p.x, y: p.y + d.FLAT_SIZE, z: p.z, half: 0.03 }));
-  });
-  expect(wallTops.length).toBe(9);
-  const walls = meanOf(
-    (await patches3D(page, wallTops)).map((patch) => patch.mean)
+  const walls = await wallTops();
+  [0, 1].forEach((i) =>
+    expect(
+      colorMatches(walls[i], plainWalls[i]),
+      `walls ${i + 1}: ${walls[i]}, plain ${plainWalls[i]}`
+    ).toBe(true)
   );
-  expect(colorMatches(walls, rgbOf("#eceff1")), `${walls}, #eceff1`).toBe(true);
 });
 
 test("glass shows no pattern", async ({ page }) => {
@@ -1297,19 +1465,31 @@ test("glass shows no pattern", async ({ page }) => {
 const WHITE_CAP = '[Size "6"]\n[TPS "x6/x6/x2,1C,x3/x3,1,x2/x,1S,x4/x6 2 5"]';
 
 // Bump at 1 tilts the surface by about 6° rms at the default view
-// (textures.js RECIPES): on the white capstone's flank, at TILT, it shows
+// (textures.js RECIPES): on the white flat's edge face toward the camera at
+// TILT, lit at a slant, it shows
 for (const texture of TEXTURES) {
   test(`bump tilts the surface: ${texture}`, async ({ page }) => {
     await show(page, "classic", WHITE_CAP);
-    // The capstone's flank toward the camera, half way up
-    const flank = async () => {
+    // (clear of its rounded edges)
+    const face = async () => {
       const spots = await spotsOf(page);
-      return (await patches3D(page, [{ ...spots.cap, half: 0.06 }]))[0];
+      const { dimensions: d } = await page.evaluate(() =>
+        window.app.$scene3d()
+      );
+      return (
+        await patches3D(page, [
+          {
+            ...spots.edge,
+            plane: "z",
+            halves: [d.FLAT_SIZE / 2 - 0.07, d.FLAT_THICKNESS / 2 - 0.06],
+          },
+        ])
+      )[0];
     };
     await setMaterials(page, allOf(texture, { pattern: 0, bump: 0 }));
-    const smooth = await flank();
+    const smooth = await face();
     await setMaterials(page, allOf(texture, { pattern: 0, bump: 1 }));
-    const bumped = await flank();
+    const bumped = await face();
     expect(
       bumped.sd - smooth.sd,
       `${bumped.sd}, ${smooth.sd}`
@@ -1327,21 +1507,26 @@ test("bump keeps the colour from straight above", async ({ page }) => {
   );
 });
 
-// Close up, where nothing of the relief has faded, it is steepest
+// Close up, where nothing of the relief has faded, it is steepest: a
+// flat's top (long grain, for wood) and a capstone's (end grain)
 test("bump keeps the colour from straight above, close up", async ({
   page,
 }) => {
-  await show(page, "classic", LONE_FLAT, [0, 0]);
+  await show(page, "classic", CAP_AND_FLAT, [0, 0]);
   await orthographic(page);
   await setUI(page, "board3DZoom", 3);
   await sceneAtRest(page);
+  await setMaterials(page, allOf("none"));
+  const plain = await pieceTops(page, 0.13);
   for (const texture of TEXTURES) {
     await setMaterials(page, allOf(texture, { pattern: 0, bump: 1 }));
-    const [top] = await pieceTops(page, 0.15);
-    expect(
-      colorMatches(top.mean, rgbOf("#cfd8dc")),
-      `${texture}: ${top.mean}, #cfd8dc`
-    ).toBe(true);
+    const tops = await pieceTops(page, 0.13);
+    tops.forEach((top, i) =>
+      expect(
+        colorMatches(top.mean, plain[i].mean),
+        `${texture} ${top.id}: ${top.mean}, plain ${plain[i].mean}`
+      ).toBe(true)
+    );
   }
 });
 

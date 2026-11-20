@@ -284,8 +284,10 @@ const topView = (page) => {
 // 2·half on the plane y round (x, z) projects to, as shown (the front canvas
 // over the scene's), drawn afresh: their mean in linear light (as sRGB
 // levels, unrounded), the standard deviation of their luminance in levels,
-// and each pixel row's mean luminance, from the top. A half of 0 is the one
-// pixel the point projects to. One frame is drawn for all of them. Needs
+// and each pixel row's mean luminance, from the top, and each column's, from
+// the left. A half of 0 is the one pixel the point projects to. A spot with
+// `plane` "x" or "z" is a patch upright on that plane through the point
+// instead, `halves` [across, up] (else half each way). One frame is drawn for all of them. Needs
 // window.__vm.BoardScene (topView's enter3D finds it).
 const patches3D = (page, spots) =>
   page.evaluate(async (spots) => {
@@ -330,15 +332,26 @@ const patches3D = (page, spots) =>
       }
       return pixels;
     };
-    return spots.map(({ x, y, z, half = 0 }) => {
+    return spots.map(({ x, y, z, half = 0, plane = "y", halves = null }) => {
+      const [a, b] = halves || [half, half];
+      half = Math.max(a, b);
       // The patch's corners on the drawing buffer, in order round it
       const corners = [
-        [x - half, z - half],
-        [x + half, z - half],
-        [x + half, z + half],
-        [x - half, z + half],
-      ].map(([cx, cz]) =>
-        camera.project(cam, [cx, y, cz]).map((v) => v * ratio)
+        [-a, -b],
+        [a, -b],
+        [a, b],
+        [-a, b],
+      ].map(([u, v]) =>
+        camera
+          .project(
+            cam,
+            plane === "x"
+              ? [x, y + v, z + u]
+              : plane === "z"
+              ? [x + u, y + v, z]
+              : [x + u, y, z + v]
+          )
+          .map((value) => value * ratio)
       );
       const xs = corners.map((p) => p[0]);
       const ys = corners.map((p) => p[1]);
@@ -364,6 +377,8 @@ const patches3D = (page, spots) =>
       const sum = [0, 0, 0];
       const lums = [];
       const rows = [];
+      const colSums = new Array(w).fill(0);
+      const colCounts = new Array(w).fill(0);
       for (let row = 0; row < h; row++) {
         let rowSum = 0;
         let rowCount = 0;
@@ -379,15 +394,20 @@ const patches3D = (page, spots) =>
           lums.push(l);
           rowSum += l;
           rowCount++;
+          colSums[col] += l;
+          colCounts[col]++;
         }
         if (rowCount) rows.push(rowSum / rowCount);
       }
+      const cols = colSums
+        .map((total, col) => (colCounts[col] ? total / colCounts[col] : null))
+        .filter((value) => value !== null);
       const n = lums.length;
       const meanLum = lums.reduce((s, l) => s + l, 0) / n;
       const sd = Math.sqrt(
         lums.reduce((s, l) => s + (l - meanLum) ** 2, 0) / n
       );
-      return { mean: sum.map((s) => level(s / n)), sd, rows };
+      return { mean: sum.map((s) => level(s / n)), sd, rows, cols };
     });
   }, spots);
 

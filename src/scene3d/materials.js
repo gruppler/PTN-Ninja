@@ -14,6 +14,7 @@ import { litShader } from "./lights";
 import {
   GROUP_SCALE,
   OCTAVES,
+  RECIPES,
   TEXTURE_FRAGMENT,
   TEXTURE_HEAD,
   TEXTURE_LAYERS,
@@ -253,11 +254,14 @@ const withLook = (fragment) => {
 };
 
 // The defines a textured material's shaders need: how many octaves its
-// noise adds up, and how much finer its group's pattern is (GROUP_SCALE).
-// Defines, so that each group's programs are its own.
+// noise adds up, how much finer its group's pattern is (GROUP_SCALE), and
+// how far its wood's grain is stretched (RECIPES.wood.stretch). Defines, so
+// that each group's programs are its own (the board, panel and frame,
+// alike in both, share theirs).
 const textureDefines = (group) => ({
   PROC_OCTAVES: OCTAVES,
   MAT_GROUP_SCALE: GROUP_SCALE[group].toFixed(4),
+  MAT_WOOD_STRETCH: RECIPES.wood.stretch[group].toFixed(4),
 });
 
 // A piece's material. `shape` is "box" (flats and walls, centered on their
@@ -318,6 +322,8 @@ export function pieceMaterial({
   material.defines = { ...material.defines, ...textureDefines("piece") };
   if (cylinder) {
     material.defines.RIM_CYLINDER = "";
+    // A capstone's wood grain runs up it (textures.js)
+    material.defines.MAT_GRAIN_UP = "";
   }
   material.onBeforeCompile = (shader) => {
     litShader(shader);
