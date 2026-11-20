@@ -136,6 +136,30 @@ test("with ?tune3d the saved values light the scene, and the panel sets them", a
   );
 });
 
+// The lamps' softness (lights.js LAMP_SOFTNESS) is one of the panel's
+// values: at 0 the lamps' highlight is as sharp as three.js draws it
+test("the panel sets the lamps' softness", async ({ page }) => {
+  test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+  const panel = page.locator(".scene-tuning");
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  await expect(panel).toContainText("Lamp softness");
+  const softness = await page.evaluate(
+    async () => (await window.app.$scene3d()).lights.LAMP_SOFTNESS
+  );
+  expect(softness).toBeGreaterThan(0);
+  expect((await tuning(page)).lampSoftness).toBe(softness);
+  try {
+    await panel.locator('input[name="lampSoftness"]').evaluate((input) => {
+      input.value = "0";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect((await tuning(page)).lampSoftness).toBe(0);
+  } finally {
+    await panel.locator(".scene-tuning-reset").click();
+  }
+  expect((await tuning(page)).lampSoftness).toBe(softness);
+});
+
 // Slow motion (2x): off at first; on, every 3D animation takes twice as
 // long (board-3d-play's "slow motion doubles ..."), and nothing is saved
 test("the panel's Slow motion doubles the animations for the page only", async ({

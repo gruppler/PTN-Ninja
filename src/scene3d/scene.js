@@ -106,7 +106,8 @@ import {
   raiseKeyShadow,
   shadowCeilings,
   updateLights,
-  withoutRoomLight,
+  LAMP_SOFTNESS,
+  litShader,
 } from "./lights";
 import {
   FADED_OPACITY,
@@ -179,7 +180,8 @@ const SHADOW_ROOM = 0.05;
 
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
 // developer only) sets them with setTuning: today's values. The lamps'
-// brightness as fractions of their power (lights.js), the shadow's strength
+// brightness as fractions of their power (lights.js) and their softness
+// (lights.js LAMP_SOFTNESS, set on every lit material), the shadow's strength
 // (three.js's shadow intensity: the share of a lamp's light a shadow takes
 // away) and blur, the contact shade on the board (contact.js) and the stack
 // contact (materials.js), each with its strength, its reach and the width of
@@ -189,6 +191,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   environment: ENVIRONMENT,
   keyLamp: KEY_LAMP,
   fillLamps: FILL_LAMPS,
+  lampSoftness: LAMP_SOFTNESS,
   shadowStrength: SHADOW_STRENGTH,
   shadowRadius: SHADOW_RADIUS,
   contactStrength: CONTACT_STRENGTH,
@@ -318,7 +321,7 @@ export function createScene(
   // a program of its own, not shared with the frame and the other surfaces
   // (compiled once; it costs no draw calls).
   tableMaterial.onBeforeCompile = (shader) => {
-    withoutRoomLight(shader);
+    litShader(shader);
     shader.uniforms.tableFadeColor = { value: clearColor };
     shader.vertexShader = afterChunk(
       afterChunk(shader.vertexShader, "common", "varying vec2 vTableOffset;"),

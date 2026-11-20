@@ -7,7 +7,8 @@
 // hang over the board: lighting by it, a stack's face turned to its own
 // shadow could be its brightest. What it gave a face looking up, the
 // hemisphere gives instead, from above, evenly round every piece. Each lit
-// material of the scene takes withoutRoomLight in its onBeforeCompile.
+// material of the scene takes litShader in its onBeforeCompile: that, and
+// soft lamps (softLamps).
 import {
   Group,
   HemisphereLight,
@@ -45,6 +46,135 @@ export function withoutRoomLight(shader) {
     chunk.replace(ROOM_DIFFUSE, "")
   );
 }
+
+// How much the lamps widen every specular lobe they light (α = roughness²):
+// α' = min(1, α + LAMP_SOFTNESS × H / distance to the lamp), for the base
+// layer and the clearcoat; no energy normalisation. The environment's
+// reflections are untouched. To three.js a lamp is a point, whose highlight
+// is a hot spot: on a dark top in the middle of the board, under the key
+// lamp, it lifted the colour about 7 levels. Widened, it spreads out: from
+// above the tops are their colour, and a tilted top still shows a faint
+// highlight. The tuning panel's Lamp softness (scene.js
+// TUNING_DEFAULTS.lampSoftness) sets it; at 0 the lamps are three.js's.
+export const LAMP_SOFTNESS = 0.25;
+
+// The uniforms softLamps gives every lit material: the lamps' softness, and
+// H (lampScale) of the layout the lamps hang over (updateLights). One set for
+// the page, which has one scene at a time.
+const LAMP_UNIFORMS = {
+  uLampSoftness: { value: LAMP_SOFTNESS },
+  uLampHeight: { value: 1 },
+};
+
+const PARS_INCLUDE = "#include <lights_pars_begin>";
+const PHYSICAL_INCLUDE = "#include <lights_physical_pars_fragment>";
+const BEGIN_INCLUDE = "#include <lights_fragment_begin>";
+// In lights_fragment_begin's spot-light loop: where each lamp's light is
+// worked out, and the lamp is known
+const SPOT_INFO =
+  "getSpotLightInfo( spotLight, geometryPosition, directLight );";
+const SPOT_INFO_HEAD =
+  "void getSpotLightInfo( const in SpotLight spotLight, const in vec3 geometryPosition, out IncidentLight light )";
+const DIRECT = "void RE_Direct_Physical(";
+// RE_Direct_Physical's two specular lobes: the base layer's and the
+// clearcoat's
+const LOBES = [
+  ["BRDF_GGX( directLight.direction,", "BRDF_GGX_Lamp( directLight.direction,"],
+  [
+    "BRDF_GGX_Clearcoat( directLight.direction,",
+    "BRDF_GGX_ClearcoatLamp( directLight.direction,",
+  ],
+];
+
+// After lights_pars_begin: each spot lamp of the loop, as its light is
+// worked out, sets how much it widens the lobes it lights (lampSpread). The
+// scene's only direct lights are its spot lamps.
+const SOFT_SPOT = /* glsl */ `
+  uniform float uLampSoftness;
+  uniform float uLampHeight;
+  float lampSpread = 0.0;
+  #if NUM_SPOT_LIGHTS > 0
+    void softSpotLightInfo( const in SpotLight spotLight, const in vec3 geometryPosition, out IncidentLight light ) {
+      getSpotLightInfo( spotLight, geometryPosition, light );
+      lampSpread = uLampSoftness * uLampHeight
+        / max( length( spotLight.position - geometryPosition ), 1e-4 );
+    }
+    #define getSpotLightInfo softSpotLightInfo
+  #endif
+`;
+
+// Before RE_Direct_Physical: its lobes, widened by lampSpread
+const SOFT_LOBES = /* glsl */ `
+  vec3 BRDF_GGX_Lamp( const in vec3 lightDir, const in vec3 viewDir, const in vec3 normal, const in PhysicalMaterial material ) {
+    PhysicalMaterial lamp = material;
+    lamp.roughness = sqrt( min( 1.0, pow2( max( material.roughness, 0.045 ) ) + lampSpread ) );
+    return BRDF_GGX( lightDir, viewDir, normal, lamp );
+  }
+  #ifdef USE_CLEARCOAT
+    vec3 BRDF_GGX_ClearcoatLamp( const in vec3 lightDir, const in vec3 viewDir, const in vec3 normal, const in PhysicalMaterial material ) {
+      PhysicalMaterial lamp = material;
+      lamp.clearcoatRoughness = sqrt( min( 1.0, pow2( max( material.clearcoatRoughness, 0.045 ) ) + lampSpread ) );
+      return BRDF_GGX_Clearcoat( lightDir, viewDir, normal, lamp );
+    }
+  #endif
+`;
+
+// A lit material's shader (onBeforeCompile's) with soft lamps: each spot
+// lamp widens the specular lobes it lights by LAMP_SOFTNESS (uLampSoftness)
+// as above. The loop of lights_fragment_begin gets each lamp's spread where
+// its light is worked out, and RE_Direct_Physical's two lobes take it; the
+// normal they light is the shader's own (bumped, where a texture bumps it).
+// Throws if three.js no longer has the code this changes, which would leave
+// the lamps sharp unseen.
+export function softLamps(shader) {
+  const missing = (what) => {
+    throw new Error(`scene3d: soft lamps: ${what}`);
+  };
+  [PARS_INCLUDE, PHYSICAL_INCLUDE, BEGIN_INCLUDE].forEach((include) => {
+    if (!shader.fragmentShader.includes(include)) {
+      missing(`the lit material's shader has no ${include}`);
+    }
+  });
+  if (!ShaderChunk.lights_pars_begin.includes(SPOT_INFO_HEAD)) {
+    missing("three.js's lights_pars_begin has no getSpotLightInfo");
+  }
+  if (!ShaderChunk.lights_fragment_begin.includes(SPOT_INFO)) {
+    missing("three.js's spot-light loop no longer calls getSpotLightInfo");
+  }
+  const physical = ShaderChunk.lights_physical_pars_fragment;
+  const start = physical.indexOf(DIRECT);
+  const end = start < 0 ? -1 : physical.indexOf("\n}\n", start);
+  if (end < 0) {
+    missing(
+      "three.js's lights_physical_pars_fragment has no RE_Direct_Physical"
+    );
+  }
+  let direct = physical.slice(start, end);
+  LOBES.forEach(([call, lamp]) => {
+    if (!direct.includes(call)) {
+      missing(`three.js's RE_Direct_Physical no longer calls ${call}`);
+    }
+    direct = direct.split(call).join(lamp);
+  });
+  Object.assign(shader.uniforms, LAMP_UNIFORMS);
+  shader.fragmentShader = shader.fragmentShader
+    .replace(PARS_INCLUDE, () => `${PARS_INCLUDE}\n${SOFT_SPOT}`)
+    .replace(
+      PHYSICAL_INCLUDE,
+      () => physical.slice(0, start) + SOFT_LOBES + direct + physical.slice(end)
+    );
+}
+
+// withoutRoomLight(shader) then softLamps(shader): every lit material's
+// onBeforeCompile calls it (pieces, surfaces, the table, highlights through
+// surfaceMaterial, counts, labels)
+export function litShader(shader) {
+  withoutRoomLight(shader);
+  softLamps(shader);
+}
+
+// The lamps' softness in use (LAMP_SOFTNESS by default; setLightLook sets it)
+export const lampSoftness = () => LAMP_UNIFORMS.uLampSoftness.value;
 
 // The lamps' brightness. Set by measurement, with no tone mapping, the
 // pieces' specular at PIECE_SPECULAR and the board's and frame's at
@@ -166,10 +296,10 @@ export function lightNormal(look = {}, rig = "soft") {
 // `rig` is "single" (one lamp) or "soft" (a lamp and a ring of four around
 // it, whose shadows overlap into one soft edge). The group holds the lamps,
 // their targets and the fill light; `updateLights` hangs them over `layout`.
-// `look` may override AMBIENT, KEY_LAMP, FILL_LAMPS, SHADOW_STRENGTH and
-// SHADOW_RADIUS (as ambient, keyLamp, fillLamps, shadowStrength and
-// shadowRadius), and give the environment's intensity (environment), which
-// the level counts: see setLightLook. `shadowSamples`, for tests only, takes
+// `look` may override AMBIENT, KEY_LAMP, FILL_LAMPS, SHADOW_STRENGTH,
+// SHADOW_RADIUS and LAMP_SOFTNESS (as ambient, keyLamp, fillLamps,
+// shadowStrength, shadowRadius and lampSoftness), and give the
+// environment's intensity (environment), which the level counts: see setLightLook. `shadowSamples`, for tests only, takes
 // that many samples across the blur, in place of blurSamples's.
 export function createLights(
   layout,
@@ -209,6 +339,7 @@ export function setLightLook(group, look = {}) {
   const fill = value("fillLamps", FILL_LAMPS) / FILL_LAMPS;
   const normal = lightNormal(look, group.userData.rig);
   group.userData.scale = { key, fill, normal };
+  LAMP_UNIFORMS.uLampSoftness.value = value("lampSoftness", LAMP_SOFTNESS);
   group.children.forEach((light) => {
     if (light.userData.ambient) {
       // With what the environment no longer lights (see above)
@@ -243,7 +374,7 @@ export const lightScale = (group) => group.userData.scale.normal;
 // What the lights are set to, as setLightLook takes it: read from the
 // lights, less the scale they share
 export function lightLook(group) {
-  const look = {};
+  const look = { lampSoftness: lampSoftness() };
   const normal = lightScale(group);
   group.children.forEach((light) => {
     if (light.userData.ambient) {
@@ -311,9 +442,6 @@ const SHADOW_FAR = 1.42;
 // Where a lamp hangs over a board measured by H
 const lampPosition = (lamp, H) => [lamp.dx * H, lamp.height * H, lamp.dz * H];
 
-// The key lamp: the rig's first
-const keyLamp = (group) => (RIGS[group.userData.rig] || RIGS.soft)[0];
-
 // How far the key lamp's shadow camera's near plane is from the lamp, in
 // squares, with its ceiling (shadowCeilings) `raise` higher: the plane lies
 // across the lamp's aim, so it rises as it comes nearer by its aim's slope
@@ -323,11 +451,66 @@ const keyNear = (lamp, H, raise) => {
   return Math.max(0.05 * H, SHADOW_NEAR * H - raise * down);
 };
 
+// The corners of `layout`'s hole (its squares and reserve)
+const holeCorners = (hole) => [
+  [hole.x0, hole.z0],
+  [hole.x1, hole.z0],
+  [hole.x0, hole.z1],
+  [hole.x1, hole.z1],
+];
+
+// The lowest that the near plane of the shadow camera of `lamp`, `near` from
+// it, comes over `layout`'s squares and reserve (its hole), in squares: the
+// plane lies across the lamp's aim, so over a rectangle it is lowest at a
+// corner
+const ceilingUnder = (lamp, layout, near) => {
+  const { hole } = layout;
+  const p = lampPosition(lamp, lampScale(layout));
+  const length = Math.hypot(...p);
+  const a = p.map((v) => -v / length);
+  // Where the plane (q − p)·a = near crosses the vertical through (x, z)
+  return Math.min(
+    ...holeCorners(hole).map(
+      ([x, z]) => p[1] + (near - (x - p[0]) * a[0] - (z - p[2]) * a[2]) / a[1]
+    )
+  );
+};
+// The key lamp of the rig `lamp` belongs to
+const keyOf = (lamp) =>
+  (Object.values(RIGS).find((rig) => rig.includes(lamp)) || RIGS.soft)[0];
+
+// A fill lamp's shadow near plane: the largest that keeps every point over the
+// hole (the squares and reserve) up to the key lamp's ceiling at `raise`
+// beyond it; the key lamp's stays keyNear's. At SHADOW_NEAR, a fill lamp's
+// plane, tilted across the board, came lower than the key lamp's over the
+// far side of the hole, and cut its shadow off a tall stack's top there:
+// the stack's shadow lost the fill lamps' share of its soft edge.
+export function nearFor(lamp, layout, raise = 0) {
+  const H = lampScale(layout);
+  const key = keyOf(lamp);
+  const keyPlane = keyNear(key, H, raise);
+  if (lamp === key) {
+    return keyPlane;
+  }
+  const top = ceilingUnder(key, layout, keyPlane);
+  const p = lampPosition(lamp, H);
+  const length = Math.hypot(...p);
+  const a = p.map((v) => -v / length);
+  return Math.max(
+    0.05 * H,
+    Math.min(
+      ...holeCorners(layout.hole).map(
+        ([x, z]) => (x - p[0]) * a[0] + (top - p[1]) * a[1] + (z - p[2]) * a[2]
+      )
+    )
+  );
+}
+
 export function updateLights(group, layout) {
   const { size } = layout;
   const H = lampScale(layout);
-  const key = keyLamp(group);
   const raise = group.userData.raise || 0;
+  LAMP_UNIFORMS.uLampHeight.value = H;
   group.children.forEach((light) => {
     const lamp = light.userData.lamp;
     if (!lamp) {
@@ -343,8 +526,7 @@ export function updateLights(group, layout) {
     light.userData.power =
       LIGHT_SCALE / (lamp.dx * lamp.dx + lamp.dz * lamp.dz + lamp.height ** 2);
     light.intensity = lampIntensity(group, light);
-    light.shadow.camera.near =
-      lamp === key ? keyNear(lamp, H, raise) : SHADOW_NEAR * H;
+    light.shadow.camera.near = nearFor(lamp, layout, raise);
     light.shadow.camera.far = SHADOW_FAR * H;
     light.shadow.camera.updateProjectionMatrix();
   });
@@ -352,41 +534,25 @@ export function updateLights(group, layout) {
 
 // The height, in squares, under which anything over `layout`'s squares and
 // reserve still lies beyond the near planes of the lamps' shadow cameras
-// (updateLights' depth ranges), and so casts their shadows: the lowest
-// those planes come over that area, for the key lamp and for every lamp of
-// the rig. Each plane lies across its lamp's aim, `near` from the lamp. With
-// `raise`, the key lamp's raised by that much (raiseKeyShadow).
+// (updateLights' depth ranges, nearFor's), and so casts their shadows: the
+// lowest those planes come over that area, for the key lamp and for every
+// lamp of the rig. With `raise`, the key lamp's raised by that much, and the
+// fill lamps' with it (raiseKeyShadow).
 export function shadowCeilings(layout, rig = "soft", raise = 0) {
-  const { hole } = layout;
-  const H = lampScale(layout);
-  const corners = [
-    [hole.x0, hole.z0],
-    [hole.x1, hole.z0],
-    [hole.x0, hole.z1],
-    [hole.x1, hole.z1],
-  ];
-  const under = (lamp, near = SHADOW_NEAR * H) => {
-    const p = lampPosition(lamp, H);
-    const length = Math.hypot(...p);
-    const a = p.map((v) => -v / length);
-    // Where the plane (q − p)·a = near crosses the vertical through (x, z)
-    return Math.min(
-      ...corners.map(
-        ([x, z]) => p[1] + (near - (x - p[0]) * a[0] - (z - p[2]) * a[2]) / a[1]
-      )
-    );
-  };
   const lamps = RIGS[rig] || RIGS.soft;
+  const under = (lamp) =>
+    ceilingUnder(lamp, layout, nearFor(lamp, layout, raise));
   return {
-    key: under(lamps[0], keyNear(lamps[0], H, raise)),
-    all: Math.min(...lamps.map(under)),
+    key: under(lamps[0]),
+    all: Math.min(...lamps.map((lamp) => under(lamp))),
   };
 }
 
 // Raises the key lamp's shadow camera's ceiling (shadowCeilings's key) by
-// `raise` squares, or brings it back with 0: while the board turns or flips
-// lifted, so that a tall stack on it stays in its shadow camera. Its depth
-// range is then a little deeper, only for so long.
+// `raise` squares, and the fill lamps' with it (nearFor), or brings them
+// back with 0: while the board turns or flips lifted, so that a tall stack
+// on it stays in every lamp's shadow camera. Their depth ranges are then a
+// little deeper, only for so long.
 export function raiseKeyShadow(group, layout, raise = 0) {
   if ((group.userData.raise || 0) === raise) {
     return false;

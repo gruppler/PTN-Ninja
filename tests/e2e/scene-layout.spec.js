@@ -1569,3 +1569,61 @@ test.describe("vertical layout", () => {
     expect(result.need).toBeCloseTo(result.tallest + result.clearance, 9);
   });
 });
+
+// The key lamp's shadow ceiling (lights.shadowCeilings's key) at rest over
+// A's board at each size, as it was before the fill lamps' near planes
+// followed it (lights.nearFor)
+const KEY_CEILINGS = {
+  3: 1.8971658271094807,
+  4: 2.5295544361459745,
+  5: 3.1619430451824675,
+  6: 3.7943316542189613,
+  7: 4.426720263255454,
+  8: 5.059108872291949,
+};
+
+// Every lamp's shadow camera holds what the key lamp's does over the squares
+// and the reserve: at rest, and with the key lamp's ceiling raised as a turn
+// lifts the board over the fullest reserve (every piece unplayed). A fill
+// lamp's lower ceiling cut its shadow off a tall stack's top, leaving it
+// the key lamp's hard edge there.
+test("every lamp's shadow reaches as high as the key lamp's", async ({
+  page,
+}) => {
+  const rows = [];
+  for (let size = 3; size <= 8; size++) {
+    await loadPTN(page, `[Size "${size}"]`);
+    rows.push(
+      await page.evaluate(
+        async ([metrics, size]) => {
+          const { layout, lights } = await window.app.$scene3d();
+          const { state } = window.app.$store;
+          const L = layout.boardLayout(metrics, { size });
+          const raise = layout.turnLift(
+            size,
+            layout.pieceTransforms({
+              pieces: state.game.board.pieces,
+              config: state.game.config,
+              transform: [0, 0],
+              showUnplayed: true,
+            })
+          );
+          return {
+            size,
+            raise,
+            rest: lights.shadowCeilings(L, "soft", 0),
+            raised: lights.shadowCeilings(L, "soft", raise),
+          };
+        },
+        [A, size]
+      )
+    );
+  }
+  rows.forEach(({ size, raise, rest, raised }) => {
+    const label = `${size}x${size}`;
+    expect(raise, label).toBeGreaterThan(0);
+    expect(rest.all, label).toBeGreaterThanOrEqual(rest.key - 0.01);
+    expect(raised.all, label).toBeGreaterThanOrEqual(raised.key - 0.01);
+    expect(rest.key, label).toBeCloseTo(KEY_CEILINGS[size], 6);
+  });
+});

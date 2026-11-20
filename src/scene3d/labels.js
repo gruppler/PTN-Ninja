@@ -10,7 +10,7 @@ import {
   SRGBColorSpace,
 } from "three";
 import { LIP } from "./dimensions";
-import { withoutRoomLight } from "./lights";
+import { litShader } from "./lights";
 
 // The canvas's pixels per square, and the most it has along a side
 const PX_PER_UNIT = 256;
@@ -53,7 +53,7 @@ function makePlane(rect) {
       polygonOffsetFactor: -2,
     })
   );
-  mesh.material.onBeforeCompile = withoutRoomLight;
+  mesh.material.onBeforeCompile = litShader;
   mesh.position.set(
     (rect.x0 + rect.x1) / 2,
     LIP + 0.0015,

@@ -27,7 +27,7 @@ import {
 } from "three";
 import { INSET_LIFT } from "./dimensions";
 import { flatPlane } from "./geometry";
-import { withoutRoomLight } from "./lights";
+import { litShader } from "./lights";
 
 // The atlas's side and its cells' side, in px: 256 cells
 const ATLAS_PX = 1024;
@@ -94,7 +94,7 @@ function glyphLayer(parent, invalidate, { lit, renderOrder }) {
     : new MeshBasicMaterial({ ...common, transparent: true });
   material.onBeforeCompile = lit
     ? (shader) => {
-        withoutRoomLight(shader);
+        litShader(shader);
         showCell(shader);
       }
     : showCell;

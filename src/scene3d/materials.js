@@ -10,7 +10,7 @@ import {
   Vector3,
   Vector4,
 } from "three";
-import { withoutRoomLight } from "./lights";
+import { litShader } from "./lights";
 import {
   GROUP_SCALE,
   OCTAVES,
@@ -320,7 +320,7 @@ export function pieceMaterial({
     material.defines.RIM_CYLINDER = "";
   }
   material.onBeforeCompile = (shader) => {
-    withoutRoomLight(shader);
+    litShader(shader);
     Object.assign(shader.uniforms, uniforms);
     const vertex = afterChunk(
       shader.vertexShader,
@@ -632,7 +632,7 @@ export function surfaceMaterial(
   const material = new MeshPhysicalMaterial({ color, roughness, metalness: 0 });
   material.specularIntensity = SURFACE_SPECULAR;
   if (!textured) {
-    material.onBeforeCompile = withoutRoomLight;
+    material.onBeforeCompile = litShader;
     return material;
   }
   setLayers(material, layers);
@@ -643,7 +643,7 @@ export function surfaceMaterial(
     material.defines.MAT_SQUARES = "";
   }
   material.onBeforeCompile = (shader) => {
-    withoutRoomLight(shader);
+    litShader(shader);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = afterChunk(
       afterChunk(

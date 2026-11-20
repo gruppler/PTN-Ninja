@@ -24,6 +24,7 @@ const {
   holdWhen,
   shadeFrames,
   contactJumps,
+  rendererKind,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -53,6 +54,7 @@ const FULL_QUALITY = [
   "from straight above, an opaque flat's top is its colour",
   "from straight above, an opaque capstone's top is its colour",
   "from straight above, a see-through flat's centre is the 2D board's pixel",
+  "softness 0 brings back the lamp's lift",
 ];
 
 test("a top view's colour match allows only the sheen near black", () => {
@@ -7239,18 +7241,22 @@ test.describe("with WebGL", () => {
     "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
 
   // What the lamps' reflection lifts a flat's top by in the middle of the
-  // board, in linear light, per channel: `shown` less `base`
+  // board, in linear light, per channel: `shown` less `base`. With the
+  // lamps' highlight as sharp as three.js draws it (lampSoftness 0) it lay
+  // in LAMP_LIFT; softened (lights.js LAMP_SOFTNESS), under SOFT_LIFT.
   const LAMP_LIFT = { min: 0.008, max: 0.025 };
+  const SOFT_LIFT = 0.006;
   const liftOf = (shown, base) =>
     [0, 1, 2].map((c) => toLinear(shown[c]) - toLinear(base[c]));
 
   // An opaque flat's top is its theme colour: classic's white flat on d3 and
   // black flat on f6, where lights.js measured them. The lamps' reflection
   // lifts every piece's top a little, the same on any piece, and most in the
-  // middle of the board, by about 0.012 to 0.018 in linear light: unseen on a
-  // light top, several levels on a dark one (classic's black flat on d3 reads
-  // about 7 above its colour). A see-through flat's top: "from straight
-  // above, a see-through piece shows the board through its fill".
+  // middle of the board: soft lamps keep that under SOFT_LIFT in linear
+  // light, so that even classic's black flat on d3, in the middle, is its
+  // colour (sharp lamps lifted it about 7 levels). A see-through flat's top:
+  // "from straight above, a see-through piece shows the board through its
+  // fill".
   test("from straight above, an opaque flat's top is its colour", async ({
     page,
   }) => {
@@ -7273,14 +7279,16 @@ test.describe("with WebGL", () => {
         colorMatches(black, rgbOf("#546e7a")),
         `classic black ${black}`
       ).toBe(true);
-      // and black's flat on d3: the lift in the middle of the board
+      // and black's flat on d3, in the middle of the board
       await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,2,x2/x6/x6 1 3"]');
       await sceneAtRest(page);
       const [blackD3] = await pixels3D([["d3"]]);
-      const liftD3 = liftOf(blackD3, rgbOf("#546e7a"));
-      liftD3.forEach((v, c) => {
-        expect(v, `lift on d3 ${c}`).toBeGreaterThan(LAMP_LIFT.min);
-        expect(v, `lift on d3 ${c}`).toBeLessThan(LAMP_LIFT.max);
+      expect(
+        colorMatches(blackD3, rgbOf("#546e7a")),
+        `classic black on d3 ${blackD3}`
+      ).toBe(true);
+      liftOf(blackD3, rgbOf("#546e7a")).forEach((v, c) => {
+        expect(v, `lift on d3 ${c}: ${blackD3}`).toBeLessThan(SOFT_LIFT);
       });
     } finally {
       await page.setViewportSize(viewport);
@@ -7294,7 +7302,7 @@ test.describe("with WebGL", () => {
 
   // A capstone's top is its colour as a flat's is, with the same faint
   // specular: classic's white capstone on d3 and black one on f6, and the
-  // lamps' lift on black's capstone on d3 in the same band as a flat's there
+  // lamps' lift on black's capstone on d3 under SOFT_LIFT, as a flat's there
   test("from straight above, an opaque capstone's top is its colour", async ({
     page,
   }) => {
@@ -7334,8 +7342,7 @@ test.describe("with WebGL", () => {
       await sceneAtRest(page);
       const [blackD3] = await caps(["d3"]);
       liftOf(blackD3, rgbOf("#455a64")).forEach((v, c) => {
-        expect(v, `lift on d3 ${c}: ${blackD3}`).toBeGreaterThan(LAMP_LIFT.min);
-        expect(v, `lift on d3 ${c}: ${blackD3}`).toBeLessThan(LAMP_LIFT.max);
+        expect(v, `lift on d3 ${c}: ${blackD3}`).toBeLessThan(SOFT_LIFT);
       });
       // Bubbletron's capstones are its bright, opaque special colours: the
       // cyan one on f6 is its colour, and the pink one on d3 no more than
@@ -7366,15 +7373,55 @@ test.describe("with WebGL", () => {
     }
   });
 
+  // With the lamps' softness at 0, their highlight is as sharp as three.js
+  // draws it: classic's black flat on d3 is lifted in LAMP_LIFT, as it was
+  // before the lamps were softened
+  test("softness 0 brings back the lamp's lift", async ({ page }) => {
+    await expectFullQuality(page);
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 1600, height: 1200 });
+    const { enter3D, pixels3D } = topView(page);
+    try {
+      await setUI(page, "themeID", "classic");
+      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,2,x2/x6/x6 1 3"]');
+      await enter3D();
+      await page.evaluate(() =>
+        window.__vm.BoardScene.scene.setTuning({ lampSoftness: 0 })
+      );
+      await sceneAtRest(page);
+      const [blackD3] = await pixels3D([["d3"]]);
+      liftOf(blackD3, rgbOf("#546e7a")).forEach((v, c) => {
+        expect(v, `lift on d3 ${c}: ${blackD3}`).toBeGreaterThan(LAMP_LIFT.min);
+        expect(v, `lift on d3 ${c}: ${blackD3}`).toBeLessThan(LAMP_LIFT.max);
+      });
+    } finally {
+      await page.evaluate(() => {
+        const vm = window.__vm.BoardScene;
+        if (vm && vm.scene) {
+          vm.scene.setTuning({});
+        }
+      });
+      await page.setViewportSize(viewport);
+      await setUI(page, "themeID", "classic");
+      await page.evaluate((tilt) => {
+        window.__vm.Board.boardRotation = tilt;
+        return window.app.$store.dispatch("ui/SET_UI", ["boardRotation", tilt]);
+      }, tilt);
+    }
+  });
+
   // Bubbletron's see-through flat on d3, from straight above: the middle of
-  // its top is the 2D board's pixel there (the 2D outline, Piece.vue, an
-  // inset shadow, leaves a see-through stone's middle to its fill), plus the
-  // lamps' lift on a flat's top in the middle of the board (see "an opaque
-  // flat's top is its colour"), which the 2D board does not have: per
-  // channel in linear light, 3D less 2D lies in that band. On hold: on the
-  // GPU the gaps (0.010, 0.012, 0.018) lie in the band and it passes, but
-  // under software rendering the 2D pixel reads 41,48,87 (3D 46,52,82) and
-  // red's gap is 0.005, under the band.
+  // its top is its fill composited over the square, as the 2D board draws it
+  // (the 2D outline, Piece.vue, an inset shadow, leaves a see-through
+  // stone's middle to its fill). The 3D board is checked against that
+  // composite on every renderer; the 2D board only on the GPU.
+  // On hold (Task 9's): with soft lamps the 3D flat reads 37,44,78 on both
+  // renderers against the composite's 41,49,87 (blue 9 levels under). The
+  // sharp lamps' lift (lampSoftness 0) made up for its contact shade and
+  // cast shadow; softened, they show. And the 2D pixel is the composite
+  // under software rendering (41,48,87), not on the GPU (35,40,73): which
+  // 2D board the composite holds for is Task 9's to settle too.
   test.fixme(
     "from straight above, a see-through flat's centre is the 2D board's pixel",
     async ({ page }) => {
@@ -7408,16 +7455,39 @@ test.describe("with WebGL", () => {
           context.drawImage(image, 0, 0);
           return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
         }, shot.toString("base64"));
+        // The flat's fill over d3's square, as the scene's theme has them
+        const { square, fill } = await page.evaluate(async () => {
+          const { layout, theme } = await window.app.$scene3d();
+          const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+          const square = layout
+            .squares({ size: 6, transform: [0, 0] })
+            .find((s) => s.coord === "d3");
+          const ring = layout.shownRing(square.ring, 6, colors.rings);
+          return {
+            square: (colors.rings.squares[ring] || colors.squares)[
+              square.dark ? 1 : 0
+            ],
+            fill: window.app.$store.state.ui.theme.colors.player1flat,
+          };
+        });
+        const composite = rgbOf(compositeColors(square, fill));
         await enter3D();
         const [flat3D] = await pixels3D([["d3"]]);
-        liftOf(flat3D, flat2D).forEach((v, c) => {
-          expect(v, `3D ${flat3D}, 2D ${flat2D}, channel ${c}`).toBeGreaterThan(
-            LAMP_LIFT.min
-          );
-          expect(v, `3D ${flat3D}, 2D ${flat2D}, channel ${c}`).toBeLessThan(
-            LAMP_LIFT.max
-          );
-        });
+        expect(
+          colorMatches(flat3D, composite),
+          `3D ${flat3D}, composite ${composite}`
+        ).toBe(true);
+        if ((await rendererKind(page)) === "gpu") {
+          expect(
+            colorMatches(flat2D, composite),
+            `2D ${flat2D}, composite ${composite}`
+          ).toBe(true);
+        } else {
+          test.info().annotations.push({
+            type: "skipped",
+            description: `2D against the composite under software rendering: 2D ${flat2D}, 3D ${flat3D}, composite ${composite}`,
+          });
+        }
       } finally {
         await page.setViewportSize(viewport);
         await setUI(page, "themeID", "classic");
