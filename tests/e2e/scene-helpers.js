@@ -566,6 +566,75 @@ const shadeFrames = (
     [id, steps, scene, step, most, others]
   );
 
+// Holds the scene's clock (`scene`, an expression; buildScene's unless
+// given) as shadeFrames does: performance.now is held, and moved on `step`
+// seconds before each frame, which is drawn at once, until the piece `id`,
+// as drawn, passes `when` (an expression of `p`, the piece, and `shot`, the
+// scene's snapshot). The clock stays held there, every frame drawn as it is
+// then, until letClockGo. True if the piece was caught; false if nothing
+// animates any more first, or `most` frames pass. No frame's length counts,
+// as it does for holdWhen's slowed clock: the same under software rendering
+// as on the GPU. `slow` is a list of [expression, seconds], as holdWhen's:
+// from the first frame at which the piece passes one, the last of them it
+// passes, each frame moves the clock on by that many seconds instead.
+const holdClockWhen = (
+  page,
+  id,
+  when,
+  { scene = "window.__scene.scene", step = 0.002, slow = [], most = 3000 } = {}
+) =>
+  page.evaluate(
+    ([id, when, sceneOf, step, slow, most]) => {
+      const scene = new Function(`return ${sceneOf}`)();
+      const passes = new Function("p", "shot", `return Boolean(${when})`);
+      const stages = slow.map(([test, seconds]) => [
+        new Function("p", "shot", `return Boolean(${test})`),
+        seconds,
+      ]);
+      if (!window.__realNow) {
+        window.__realNow = performance.now.bind(performance);
+      }
+      let t = window.__realNow();
+      performance.now = () => t;
+      scene.setTimeScale(1);
+      for (let i = 0; i < most; i++) {
+        scene.drawNow();
+        const shot = scene.snapshot();
+        const p = shot.pieces.find((p) => p.id === id);
+        if (!p) {
+          throw new Error(`no piece ${id} drawn`);
+        }
+        if (passes(p, shot)) {
+          return true;
+        }
+        if (!scene.stats().animating) {
+          return false;
+        }
+        const stage = stages.filter(([test]) => test(p, shot)).pop();
+        t += (stage ? stage[1] : step) * 1000;
+      }
+      return false;
+    },
+    [id, when, scene, step, slow, most]
+  );
+// Lets the clock holdClockWhen held run on from where it was held, at time
+// scale `scale`; does nothing to a clock not held but set its scale
+const letClockGo = (page, scale = 1, scene = "window.__scene.scene") =>
+  page.evaluate(
+    ([sceneOf, scale]) => {
+      const scene = new Function(`return ${sceneOf}`)();
+      // (stopped first, so that it neither jumps nor runs back as the real
+      // time comes back)
+      if (scene) scene.setTimeScale(0);
+      if (window.__realNow) {
+        performance.now = window.__realNow;
+        delete window.__realNow;
+      }
+      if (scene) scene.setTimeScale(scale);
+    },
+    [scene, scale]
+  );
+
 // How far a flat or wall (a drawn piece) stands: 0 lying, 1 standing
 const standOf = (p) =>
   p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
@@ -653,6 +722,8 @@ module.exports = {
   contactJumps,
   shadeFrames,
   holdWhen,
+  holdClockWhen,
+  letClockGo,
   rgbOf,
   toLinear,
   toLevel,

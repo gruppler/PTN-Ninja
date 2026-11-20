@@ -21,7 +21,8 @@ const {
   setMaterials,
   rendererKind,
   saveTheme,
-  holdWhen,
+  holdClockWhen,
+  letClockGo,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -257,10 +258,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  await page.evaluate(() =>
-    window.__vm && window.__vm.BoardScene && window.__vm.BoardScene.scene
-      ? window.__vm.BoardScene.scene.setTimeScale(1)
-      : null
+  // (a clock a failed test left held let go too)
+  await letClockGo(
+    page,
+    1,
+    "window.__vm && window.__vm.BoardScene && window.__vm.BoardScene.scene"
   );
   await setUI(page, "board3DMaterials", emptyMaterialSet());
   await setUI(page, "themeID", "classic");
@@ -1104,6 +1106,8 @@ test("uniqueness 0 repeats a piece, 1 varies it", async ({ page }) => {
 });
 
 test("the pattern moves with its piece", async ({ page }) => {
+  // (under software rendering each frame of the held turn takes seconds)
+  test.setTimeout(400000);
   await show(page, "classic", C3_FLAT, [0, 0]);
   await orthographic(page);
   // The grain along the piece's own x (uniqueness 0), so that its rows show
@@ -1141,7 +1145,8 @@ test("the pattern moves with its piece", async ({ page }) => {
   );
 
   // A quarter turn, from [1, 0] back to [0, 0]: a frame of its last moments,
-  // held, and the board at rest after it
+  // on a held clock moved on a fixed step a frame (so the same under
+  // software rendering), and the board at rest after it
   await loadPTN(page, C3_FLAT);
   await sceneAtRest(page);
   id = await flatId();
@@ -1152,19 +1157,19 @@ test("the pattern moves with its piece", async ({ page }) => {
   await sceneAtRest(page);
   await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0));
   await setUI(page, "boardTransform", [0, 0]);
-  const held = await holdWhen(
+  const held = await holdClockWhen(
     page,
     id,
     `shot.body && Math.abs(shot.body.angle) > ${(0.999 * Math.PI) / 2}`,
-    [
-      ["true", 0.02],
-      ["shot.body && Math.abs(shot.body.angle) > 1.3", 0.005],
-    ],
-    "window.__vm.BoardScene.scene"
+    {
+      scene: "window.__vm.BoardScene.scene",
+      step: 0.04,
+      slow: [["shot.body && Math.abs(shot.body.angle) > 1.2", 0.01]],
+    }
   );
   expect(held, "held in the turn's last moments").toBe(true);
   const ending = await top();
-  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  await letClockGo(page, 1, "window.__vm.BoardScene.scene");
   await expect
     .poll(async () => (await stats(page)).animating, { timeout: 30000 })
     .toBe(false);
