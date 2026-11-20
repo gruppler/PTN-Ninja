@@ -359,13 +359,14 @@ export const TEXTURE_HEAD = /* glsl */ `
     return s;
   }
   // The normal tilted by a height h (in squares) over the surface at pos
-  // (the view), by its screen derivatives
+  // (the view), by its screen derivatives; on a back face (a DoubleSide
+  // material's), the other way, as three.js's own bump map does
   vec3 texBump(vec3 pos, vec3 nrm, float h) {
     vec3 sx = dFdx(pos);
     vec3 sy = dFdy(pos);
     vec3 r1 = cross(sy, nrm);
     vec3 r2 = cross(nrm, sx);
-    float det = dot(sx, r1);
+    float det = dot(sx, r1) * (gl_FrontFacing ? 1.0 : -1.0);
     vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
     vec3 bumped = abs(det) * nrm - grad;
     return dot(bumped, bumped) > 0.0 ? normalize(bumped) : nrm;
@@ -394,7 +395,12 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   ), 0.0, 1.0);
   diffuseColor.rgb *= 1.0 + texAmount * tex.d;
   float texR = tex.r;
-  float texH = tex.h * matA.w * TEX_BUMP[texKind];
+  // The height, in the view's units: times the part's own scale (a mini
+  // piece's), as the view's derivatives are; none where the slot changes
+  // within the pixels' quad, whose step in height would draw a seam
+  float texH = tex.h * matA.w * TEX_BUMP[texKind]
+    * length(dFdx(vViewPosition)) / max(length(dFdx(MAT_POS)), 1e-6)
+    * (fwidth(float(MAT_SLOT)) > 0.0 ? 0.0 : 1.0);
 `;
 
 // After <normal_fragment_maps>: the bump
