@@ -112,7 +112,9 @@ export const OCTAVES = 3;
 // so 0.017 and 0.014; wood, the solid cut from its log, at 0.011, 4.5° on a
 // flat's top (long grain) and 5.8° on its end faces, whose rings lie
 // closer. Close up, with nothing faded, they come to about 14° (stone),
-// 15° (metal), 12° (wood's long grain) and 23° (its end grain).
+// 15° (metal) and 12° (wood's long grain); wood's end grain, its relief no
+// finer than at the default view (RECIPES.wood.endPixels), to 10° (23° with
+// every ring's relief).
 export const RECIPES = {
   stone: {
     contrast: 0.25,
@@ -146,6 +148,12 @@ export const RECIPES = {
     capPith: 0.3,
     pithTurn: Math.PI / 4,
     rings: Math.SQRT2,
+    // On a face across the grain the rings' relief keeps no finer detail
+    // than this many pixels a square show (the default view's), however
+    // close it is seen: their slope there is then the long grain's (see
+    // the bump's measures above), where its finest rings were twice as
+    // steep. The colour keeps every ring.
+    endPixels: 67,
   },
   metal: { contrast: 0.12, rough: 0.35, bump: 0.014, scale: 3, gain: 0.5 },
 };
@@ -229,6 +237,22 @@ export const TEXTURE_HEAD = /* glsl */ `
   float texKeep(float fw, float f) {
     return clamp(2.0 - 4.0 * fw * f, 0.0, 1.0);
   }
+  // As texFbm, and in y the same fBm faded as if a pixel spanned fw2 of p
+  // (fw2 ≥ fw: less of its fine detail), from the same noise
+  vec2 texFbm2(vec3 p, float gain, float fw, float fw2) {
+    float a = 1.0;
+    float f = 1.0;
+    vec2 sum = vec2(0.0);
+    float norm = 0.0;
+    for (int i = 0; i < PROC_OCTAVES; i++) {
+      sum += a * (texNoise(p) - 0.5) * vec2(texKeep(fw, f), texKeep(fw2, f));
+      norm += a;
+      p = p * 2.0 + 17.1;
+      a *= gain;
+      f *= 2.0;
+    }
+    return 0.5 + sum / norm;
+  }
   // fBm, lacunarity 2: PROC_OCTAVES octaves of value noise, each weighed
   // gain times the last, fading out by texKeep (to its mean); in [0, 1]
   float texFbm(vec3 p, float gain, float fw) {
@@ -256,8 +280,10 @@ export const TEXTURE_HEAD = /* glsl */ `
     return mix(WOOD_RAMP[i], WOOD_RAMP[i + 1], x - float(i));
   }
   Surface surfaceAt(int kind, vec3 p, float seed, vec4 a) {
-    // How much of p a pixel spans (taken before anything branches)
+    // How much of p a pixel spans, and the way across the surface in p (its
+    // normal in the part), both taken before anything branches
     float fw = length(fwidth(p));
+    vec3 across = cross(dFdx(p), dFdy(p));
     Surface s = Surface(0.0, 0.0, 0.0);
     if (kind < 1 || kind > 3) {
       return s;
@@ -272,6 +298,7 @@ export const TEXTURE_HEAD = /* glsl */ `
     ) - 0.5) * 37.0 * uniqueness;
     if (kind == 2 && uniqueness > 0.001 && texHash11(seed + 5.3) > 0.5) {
       p = p.zyx;
+      across = across.zyx;
     }
     // (as it is in the part, before the texture's scale)
     vec3 o = p;
@@ -302,6 +329,7 @@ export const TEXTURE_HEAD = /* glsl */ `
       // rings, warped, through the ramp
       #ifdef MAT_GRAIN_UP
         o = o.yxz;
+        across = across.yxz;
         float pithTurn = ${glslFloat(RECIPES.wood.pithTurn)}
           + 6.2832 * uniqueness * texHash11(seed + 7.7);
         float pithReach = ${glslFloat(RECIPES.wood.capPith)};
@@ -329,13 +357,26 @@ export const TEXTURE_HEAD = /* glsl */ `
       float warp = texFbm(q * 1.3 + 4.1, ${glslFloat(
         RECIPES.wood.gain
       )}, wfw * 1.3) - 0.5;
-      float n = texFbm(
+      // (how far the surface faces along the grain: 1 on an end face, 0
+      // along it; there the relief's fine rings fade out as at
+      // RECIPES.wood.endPixels pixels a square, the colour's don't)
+      float endward = dot(across, across) > 0.0
+        ? abs(normalize(across).x)
+        : 0.0;
+      float hfw = max(
+        wfw,
+        endward * ${glslFloat(
+          Number((Math.SQRT2 / RECIPES.wood.endPixels).toFixed(6))
+        )} * MAT_GROUP_SCALE * scale * ${glslFloat(RECIPES.wood.rings)}
+      );
+      vec2 n = texFbm2(
         q + ${glslFloat(RECIPES.wood.distortion)} * warp,
         ${glslFloat(RECIPES.wood.gain)},
-        wfw
+        wfw,
+        hfw
       );
-      s.d = texWoodRamp(texSigned(n));
-      s.h = s.d;
+      s.d = texWoodRamp(texSigned(n.x));
+      s.h = texWoodRamp(texSigned(n.y));
       rd = s.d;
     } else {
       // Brushed metal: fine streaks along x over slow blotches

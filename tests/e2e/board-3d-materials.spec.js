@@ -1300,6 +1300,45 @@ test("a flip keeps each place's square pattern on its first frame", async ({
   expect(correlation(after, before), label).toBeLessThan(0.5);
 });
 
+// Close up, wood's relief on a flat's end face, its rings, is gentler than
+// stone's (textures.js RECIPES: about 10° against stone's 14°; it was 23°):
+// the patch's sd with bump 1 over that with bump 0 (pattern 0), on the
+// same face seen the same way, so that how the lamps light it is left out
+test("close up, wood's end grain is gentler than stone", async ({ page }) => {
+  await show(page, "classic", LONE_FLAT, [0, 0]);
+  await orthographic(page);
+  await setUI(page, "board3DZoom", 3);
+  await view(page, [2, 2.5]);
+  // d3's flat's end face toward the camera (its grain along x)
+  const spot = await page.evaluate(async () => {
+    const { dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const eye = vm.camera.position;
+    const p = vm.scene.snapshot().pieces.find((p) => p.square === "d3");
+    return {
+      x: p.x + (Math.sign(eye[0] - p.x) * d.FLAT_SIZE) / 2,
+      y: p.y + d.FLAT_THICKNESS / 2,
+      z: p.z,
+      plane: "x",
+      // (clear of the rounded edges)
+      halves: [d.FLAT_SIZE / 2 - 0.07, d.FLAT_THICKNESS / 2 - 0.06],
+    };
+  });
+  const relief = {};
+  for (const texture of ["stone", "wood"]) {
+    const sd = [];
+    for (const bump of [0, 1]) {
+      await setMaterials(
+        page,
+        allOf(texture, { pattern: 0, uniqueness: 0, bump })
+      );
+      sd.push((await patches3D(page, [spot]))[0].sd);
+    }
+    relief[texture] = Math.sqrt(Math.max(0, sd[1] ** 2 - sd[0] ** 2));
+  }
+  expect(relief.wood / relief.stone, JSON.stringify(relief)).toBeLessThan(0.8);
+});
+
 test("the pattern moves with its piece", async ({ page }) => {
   // (under software rendering each frame of the held turn takes seconds)
   test.setTimeout(400000);
