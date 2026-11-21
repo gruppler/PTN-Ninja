@@ -276,7 +276,10 @@ test("the panel reads out the quality, and switches the fill shadows", async ({
   expect(await fill()).toBe(true);
 
   const readout = panel.locator(".scene-tuning-quality");
-  await expect(readout).toContainText(/^Quality (low|medium|high)/);
+  // The tier asked for, and the tier drawn
+  await expect(readout).toContainText(
+    /^Quality (low|medium|high), drawn (low|medium|high) · /
+  );
   // Moves from the reserve, until a check has measured them
   for (const ply of ["a1", "e5", "a2", "e4", "a3", "e3"]) {
     await page.evaluate(
@@ -292,7 +295,7 @@ test("the panel reads out the quality, and switches the fill shadows", async ({
     if (/median \d/.test(await readout.innerText())) break;
   }
   await expect(readout).toHaveText(
-    /^Quality (low|medium|high) · moving median \d+\.\d, p75 \d+\.\d, period \d+\.\d · /,
+    /^Quality (low|medium|high), drawn (low|medium|high) · moving median \d+\.\d, p75 \d+\.\d, period \d+\.\d · /,
     { timeout: 30000 }
   );
 });

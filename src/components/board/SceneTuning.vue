@@ -178,9 +178,9 @@ export default {
     // page, not saved
     oldMotion: Boolean,
     setOldMotion: Function,
-    // The Quality tier in use and Auto's last check (BoardScene's
-    // qualityReadout: { tier, median, p75, period, verdict }), kept up to
-    // date by the board
+    // The Quality tier asked for and the tier applied, and Auto's last
+    // check (BoardScene's qualityReadout: { tier, applied, median, p75,
+    // period, verdict }), kept up to date by the board
     quality: Object,
     // Whether the fill lamps' shadow maps are drawn while pieces move
     // (the scene's setFillShadowsMoving), and what sets it: for the page,
@@ -203,14 +203,17 @@ export default {
     };
   },
   computed: {
-    // "Quality <tier> · moving median <ms>, p75 <ms>, period <ms> ·
-    // <verdict>", in milliseconds, "–" for what no check has measured yet
+    // "Quality <tier>, drawn <tier> · moving median <ms>, p75 <ms>, period
+    // <ms> · <verdict>", in milliseconds, "–" for what no check has measured
+    // yet
     qualityText() {
-      const { tier, median, p75, period, verdict } = this.quality;
+      const { tier, applied, median, p75, period, verdict } = this.quality;
       const ms = (value) => (Number.isFinite(value) ? value.toFixed(1) : "–");
-      return `Quality ${tier || "–"} · moving median ${ms(median)}, p75 ${ms(
-        p75
-      )}, period ${ms(period)} · ${verdict || "–"}`;
+      return `Quality ${tier || "–"}, drawn ${
+        applied || "–"
+      } · moving median ${ms(median)}, p75 ${ms(p75)}, period ${ms(period)} · ${
+        verdict || "–"
+      }`;
     },
   },
   mounted() {

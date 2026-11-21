@@ -240,6 +240,8 @@ const state = {
   expandBranchRequest: null,
   scrubbing: false,
   plyPreviewActive: false,
+  // Whether Play is stepping through the game (NavControls)
+  playing: false,
   branchMenuOpen: false,
   thumbnails: {},
   shortLinks: {},

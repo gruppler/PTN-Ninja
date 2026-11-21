@@ -255,7 +255,17 @@ export default {
       }
     },
   },
+  beforeDestroy() {
+    if (this.isPlaying) {
+      this.$store.commit("ui/SET_PLAYING", false);
+    }
+  },
   watch: {
+    // Play's state, for what must not happen while it runs (the 3D board's
+    // change of Quality tier)
+    isPlaying(playing) {
+      this.$store.commit("ui/SET_PLAYING", playing);
+    },
     // Make playback speed respond immediately to speed changes
     "$store.state.ui.playSpeed"(speed) {
       let now = new Date().getTime();

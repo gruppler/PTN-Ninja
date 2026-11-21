@@ -62,6 +62,10 @@ export const SET_SCRUBBING = (state, phase) => {
   state.scrubbing = phase === "start";
 };
 
+export const SET_PLAYING = (state, playing) => {
+  state.playing = playing;
+};
+
 export const SET_PLY_PREVIEW_ACTIVE = (state, active) => {
   state.plyPreviewActive = active;
 };

@@ -31,6 +31,9 @@ const POSITION = '[Size "6"]\n[TPS "x6/x6/x2,2C,x3/x3,1,x2/x,1S,x4/x6 1 5"]';
 // on e5
 const TALL = '[Size "5"]\n[TPS "x4,1/x5/x,12121212,x3/x3,1S,x/x5 1 10"]';
 const TILT = [0, 0.65];
+// tiers.js QUIET_MS and STARVE_MS
+const QUIET_MS = 300;
+const STARVE_MS = 10000;
 // The custom themes the tests save start with this
 const SAVED = "quality-test";
 
@@ -100,6 +103,10 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(async ({ page }) => {
   await page.evaluate(() => {
     const vm = window.__vm && window.__vm.BoardScene;
+    if (window.__tierSpy) window.__tierSpy.stop();
+    if (vm && vm.tierChange && vm.tierChange.useClock) {
+      vm.tierChange.useClock(null);
+    }
     if (vm && vm.scene) {
       vm.scene.setTuning({});
       vm.scene.setFillShadowsMoving(true);
@@ -704,61 +711,445 @@ test("a tier that fails its trial is dropped for the session", async ({
   expect(await tierShown(page)).toBe("medium");
 });
 
+// The tier change timed by a clock the test moves on (window.__tierClock),
+// from 0, in place of real time; let go of by afterEach
+const holdClock = (page) =>
+  page.evaluate(() => {
+    window.__tierClock = 0;
+    const change = window.__vm.BoardScene.tierChange;
+    if (change.useClock) change.useClock(() => window.__tierClock);
+  });
+const moveClock = (page, ms) =>
+  page.evaluate((ms) => (window.__tierClock += ms), ms);
+// Once the tier change has looked again, in a task after a few frames
+const looked = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let left = 4;
+        const frame = () =>
+          --left ? requestAnimationFrame(frame) : setTimeout(resolve, 0);
+        requestAnimationFrame(frame);
+      })
+  );
+// Quiet for `ms` on the tier change's clock: looked at quiet, the clock
+// moved on, looked at again
+const quietFor = async (page, ms) => {
+  await looked(page);
+  await moveClock(page, ms);
+  await looked(page);
+};
+const pending = (page) =>
+  page.evaluate(() => window.__vm.BoardScene.tierChange.pending());
+// Records, in order, each compile of a tier (the scene's compileQuality)
+// and each tier applied (BoardScene's applyQuality), with the scene's rest,
+// its pieces moving, Board's sceneUserBusy and Play then, and the tier
+// change's clock; each settle, and the next animation frame after it (by
+// then the settle's frame has been presented); and the spinner (Board's
+// sceneLoading) as it comes and goes. `stopSpying` gives it.
+const spyTier = (page) =>
+  page.evaluate(() => {
+    const vm = window.__vm.BoardScene;
+    const board = window.__vm.Board;
+    const scene = vm.scene;
+    const log = [];
+    const note = (what, extra = {}) =>
+      log.push({
+        what,
+        atRest: scene.atRest(),
+        moving: scene.stats().moving,
+        busy: board.sceneUserBusy ? board.sceneUserBusy() : null,
+        playing: Boolean(window.app.$store.state.ui.playing),
+        clock: window.__tierClock,
+        ...extra,
+      });
+    const apply = vm.applyQuality;
+    vm.applyQuality = (tier) => {
+      note("apply", { tier });
+      return apply.call(vm, tier);
+    };
+    const compile = scene.compileQuality;
+    scene.compileQuality = (tier) => {
+      note("compile", { tier });
+      return compile(tier);
+    };
+    const onSettled = () => {
+      note("settled");
+      requestAnimationFrame(() => note("presented"));
+    };
+    vm.$on("settled", onSettled);
+    const unwatch = board.$watch(
+      "sceneLoading",
+      (on) => note(on ? "spinner" : "spinner off"),
+      { sync: true }
+    );
+    window.__tierSpy = {
+      stop() {
+        vm.applyQuality = apply;
+        scene.compileQuality = compile;
+        vm.$off("settled", onSettled);
+        unwatch();
+        window.__tierSpy = null;
+        return log;
+      },
+    };
+  });
+const stopSpying = (page) =>
+  page.evaluate(() => (window.__tierSpy ? window.__tierSpy.stop() : []));
+const named = (log, ...what) =>
+  log.filter((entry) => what.includes(entry.what));
+// Each compile and swap in `log` came after the frame of the settle before
+// it had been presented
+const afterPresented = (log) => {
+  log.forEach((entry, i) => {
+    if (!["compile", "apply"].includes(entry.what)) return;
+    const before = log.slice(0, i);
+    const settle = before.map((e) => e.what).lastIndexOf("settled");
+    if (settle < 0) return;
+    expect(
+      before.slice(settle).some((e) => e.what === "presented"),
+      JSON.stringify(log)
+    ).toBe(true);
+  });
+};
+// A point on the board's space with nothing of the board over it
+const emptySpace = async (page) => {
+  const find = () =>
+    page.evaluate(() => {
+      const space = document
+        .querySelector(".board-space")
+        .getBoundingClientRect();
+      for (const fy of [0.8, 0.7, 0.6, 0.5]) {
+        for (const dx of [40, 80, 120]) {
+          const x = space.left + dx;
+          const y = space.top + space.height * fy;
+          const at = document.elementFromPoint(x, y);
+          if (at && at.classList.contains("board-space")) {
+            return [x, y];
+          }
+        }
+      }
+      return null;
+    });
+  await expect.poll(find, { timeout: 30000 }).not.toBe(null);
+  return find();
+};
+
+test("a tier waits while the view is dragged, and is applied once it has been quiet", async ({
+  page,
+}) => {
+  await sceneQuality(page);
+  await show(page);
+  await chooseQuality(page, "medium");
+  const [x, y] = await emptySpace(page);
+  await holdClock(page);
+  await spyTier(page);
+  let log;
+  try {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 4; i++) {
+      await page.mouse.move(x + 10 * i, y - 10 * i);
+    }
+    expect(await page.evaluate(() => window.__vm.Board.rotating)).toBe(true);
+    await setUI(page, "board3DQuality", "low");
+    // Held still: the scene reads as at rest between the drag's moves
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.BoardScene.scene.atRest()), {
+        timeout: 30000,
+      })
+      .toBe(true);
+    await quietFor(page, QUIET_MS * 4);
+    await page.mouse.move(x + 50, y - 50);
+    await quietFor(page, QUIET_MS * 4);
+    expect(await pending(page)).toBe(true);
+    expect((await stats(page)).quality.tier).toBe("medium");
+    await page.mouse.up();
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.rotating))
+      .toBe(false);
+    await sceneAtRest(page);
+    // Not at once, but once quiet for QUIET_MS
+    await quietFor(page, QUIET_MS - 50);
+    expect(await pending(page)).toBe(true);
+    await quietFor(page, 50);
+    await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+  } finally {
+    await page.mouse.up();
+    log = await stopSpying(page);
+  }
+  const applied = named(log, "apply");
+  expect(applied.length, JSON.stringify(log)).toBe(1);
+  expect(applied[0]).toEqual(
+    expect.objectContaining({ tier: "low", atRest: true, busy: false })
+  );
+});
+
+test("a tier waits while the wheel zooms, and while a resize settles", async ({
+  page,
+}) => {
+  await sceneQuality(page);
+  await show(page);
+  await chooseQuality(page, "medium");
+  await holdClock(page);
+  await spyTier(page);
+  let log;
+  try {
+    // The wheel, with Ctrl, every 100 ms: zooming till 300 ms after the last
+    await page.evaluate(() => {
+      const wrapper = window.__vm.Board.$refs.wrapper;
+      const { left, top, width, height } = wrapper.getBoundingClientRect();
+      const wheel = () =>
+        wrapper.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: 1,
+            ctrlKey: true,
+            clientX: left + width / 2,
+            clientY: top + height / 2,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      wheel();
+      window.__wheeling = setInterval(wheel, 100);
+    });
+    await setUI(page, "board3DQuality", "low");
+    await quietFor(page, QUIET_MS * 4);
+    await quietFor(page, QUIET_MS * 4);
+    expect(await page.evaluate(() => window.__vm.Board.zooming)).toBe(true);
+    expect(await pending(page)).toBe(true);
+    await page.evaluate(() => clearInterval(window.__wheeling));
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.zooming))
+      .toBe(false);
+    await sceneAtRest(page);
+    await quietFor(page, QUIET_MS);
+    await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+
+    // A resize, till it has settled (Board's jumpView, then endJump)
+    await page.evaluate(() => {
+      window.__vm.Board.jumpView(true);
+      window.__vm.Board.resizing = true;
+    });
+    await setUI(page, "board3DQuality", "medium");
+    // (held for the test: jumpView's own end comes in LAYOUT_SETTLE)
+    await page.evaluate(() => {
+      const board = window.__vm.Board;
+      clearTimeout(board.resizeTimer);
+      board.resizeTimer = -1;
+    });
+    await quietFor(page, QUIET_MS * 4);
+    await quietFor(page, QUIET_MS * 4);
+    expect(await page.evaluate(() => window.__vm.Board.resizing)).toBe(true);
+    expect(await pending(page)).toBe(true);
+    expect((await stats(page)).quality.tier).toBe("low");
+    await page.evaluate(() => window.__vm.Board.endJump());
+    await sceneAtRest(page);
+    await quietFor(page, QUIET_MS);
+    await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("medium");
+  } finally {
+    await page.evaluate(() => {
+      clearInterval(window.__wheeling);
+      window.__vm.Board.endJump();
+    });
+    log = await stopSpying(page);
+  }
+  const applied = named(log, "apply");
+  expect(
+    applied.map((entry) => entry.tier),
+    JSON.stringify(log)
+  ).toEqual(["low", "medium"]);
+  applied.forEach((entry) =>
+    expect(entry).toEqual(
+      expect.objectContaining({ atRest: true, busy: false })
+    )
+  );
+});
+
 // Ten placements from the reserve
 const PLACED = '[Size "6"]\n\n1. a1 f6 2. a2 f5 3. a3 f4 4. a4 f3 5. a5 f2';
 
-test("Auto's step during held navigation is applied at the first rest", async ({
+// Steps Backward `count` times, each `rest` ms (real) after the scene has
+// settled from the last, moving the tier change's clock on by `clockStep`
+// as each starts (so that no rest is quiet for long on it); `first` runs
+// before the first step. Gives each step's { left, tier, clock }.
+const stepBack = (page, { count, rest, clockStep }, first = null) =>
+  page.evaluate(
+    ({ count, rest, clockStep, first }) =>
+      new Promise((resolve) => {
+        const vm = window.__vm.BoardScene;
+        const { dispatch } = window.app.$store;
+        const steps = [];
+        let left = count;
+        const next = () => {
+          steps.push({
+            left,
+            tier: vm.scene.quality(),
+            clock: window.__tierClock,
+          });
+          if (left-- > 0) {
+            window.__tierClock += clockStep;
+            dispatch("game/PREV", { half: false, times: 1 });
+          } else {
+            vm.$off("settled", onSettled);
+            resolve(steps);
+          }
+        };
+        const onSettled = () => setTimeout(next, rest);
+        vm.$on("settled", onSettled);
+        if (first === "slow") vm.autoQualityCheck(new Array(30).fill(40));
+        next();
+      }),
+    { count, rest, clockStep, first }
+  );
+
+test("Auto's step during steps that never rest long is applied after STARVE_MS", async ({
   page,
 }) => {
   await sceneQuality(page, { auto: true });
   await show(page, PLACED);
+  test.skip(
+    !(await page.evaluate(() =>
+      window.__vm.BoardScene.scene.parallelCompile()
+    )),
+    "no parallel compiles here"
+  );
   await freshAuto(page);
   const programs = (await stats(page)).movingPrograms;
-  await watchFrames(page);
-  let seen;
+  await holdClock(page);
+  await spyTier(page);
   let steps;
+  let log;
   try {
-    // Backward, held: each step sent as the scene settles from the last,
-    // as Navigation Speed's next step can be; Auto's check, finding the
-    // moves slow, as the first starts
-    steps = await page.evaluate(
-      () =>
-        new Promise((resolve) => {
-          const vm = window.__vm.BoardScene;
-          const { dispatch } = window.app.$store;
-          const steps = [];
-          let left = 6;
-          const next = () => {
-            steps.push({ left, tier: vm.scene.quality() });
-            if (left-- > 0) {
-              dispatch("game/PREV", { half: false, times: 1 });
-            } else {
-              vm.$off("settled", onSettled);
-              resolve(steps);
-            }
-          };
-          const onSettled = () => setTimeout(next, 0);
-          vm.$on("settled", onSettled);
-          vm.autoQualityCheck(new Array(30).fill(40));
-          next();
-        })
+    // As Play does (no rest quiet), each step 2 s on the clock, its rest
+    // 150 ms real and none on it; Auto's check, finding the moves slow, as
+    // the first starts
+    await page.evaluate(() => window.app.$store.commit("ui/SET_PLAYING", true));
+    steps = await stepBack(
+      page,
+      { count: 9, rest: 150, clockStep: STARVE_MS / 5 },
+      "slow"
     );
     await sceneAtRest(page);
   } finally {
-    seen = await stopWatching(page);
+    await page.evaluate(() =>
+      window.app.$store.commit("ui/SET_PLAYING", false)
+    );
+    log = await stopSpying(page);
   }
-  const label = JSON.stringify(steps);
-  // Applied between two steps, while they still came
+  const label = JSON.stringify({ steps, log });
+  // Compiled at a rest, applied at a rest once STARVE_MS had passed, while
+  // steps still came
+  const compiled = named(log, "compile");
+  expect(compiled.length, label).toBe(1);
+  expect(compiled[0], label).toEqual(
+    expect.objectContaining({ tier: "low", atRest: true, moving: 0 })
+  );
+  const applied = named(log, "apply");
+  expect(applied.length, label).toBe(1);
+  expect(applied[0], label).toEqual(
+    expect.objectContaining({
+      tier: "low",
+      atRest: true,
+      moving: 0,
+      busy: false,
+      playing: true,
+    })
+  );
+  expect(applied[0].clock, label).toBeGreaterThanOrEqual(STARVE_MS);
   const first = steps.findIndex((step) => step.tier === "low");
   expect(first, label).toBeGreaterThan(0);
   expect(steps[first].left, label).toBeGreaterThan(0);
   steps.slice(first).forEach((step) => expect(step.tier, label).toBe("low"));
-  const after = await stats(page);
-  expect(after.tierSwitch).toEqual(
-    expect.objectContaining({ tier: "low", atRest: true })
-  );
-  expect(after.movingPrograms).toBe(programs);
-  expect(seen.frames.some((frame) => frame.moving > 0)).toBe(true);
+  // After the frame the scene settled in had been presented
+  afterPresented(log);
+  expect((await stats(page)).movingPrograms).toBe(programs);
+});
+
+test("the landing frame of a move is presented before a tier is compiled or applied", async ({
+  page,
+}) => {
+  await sceneQuality(page, { auto: true });
+  await show(page);
+  await freshAuto(page);
+  await spyTier(page);
+  let log;
+  try {
+    // Auto's check, as the scene settles, finding the moves slow
+    await page.evaluate(() => {
+      const vm = window.__vm.BoardScene;
+      const check = () => {
+        vm.$off("settled", check);
+        vm.autoQualityCheck(new Array(30).fill(40));
+      };
+      vm.$on("settled", check);
+    });
+    await playAndSettle(page, "a1");
+    await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+  } finally {
+    log = await stopSpying(page);
+  }
+  expect(named(log, "apply").length, JSON.stringify(log)).toBe(1);
+  afterPresented(log);
+});
+
+test("without parallel compiles, nothing compiles or spins while Play runs", async ({
+  page,
+}) => {
+  try {
+    await patchedPage(page, { hideParallel: true });
+    await show(page, PLACED);
+    expect(await find(page, "NavControls")).toBe(true);
+    await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+    await sceneAtRest(page);
+    await holdClock(page);
+    await spyTier(page);
+    let log;
+    try {
+      // Play from the first ply, a ply a second (resting between them);
+      // High asked for as it starts; the clock running on (ten times as
+      // fast as real time) all the while, so that each rest is long on it
+      await page.evaluate(() => {
+        window.__ticking = setInterval(() => (window.__tierClock += 500), 50);
+        window.__vm.NavControls.play();
+      });
+      await setUI(page, "board3DQuality", "high");
+      await expect
+        .poll(() => page.evaluate(() => window.app.$store.state.ui.playing), {
+          timeout: 120000,
+        })
+        .toBe(false);
+      await expect
+        .poll(() => tierShown(page), { timeout: 120000 })
+        .toBe("high");
+    } finally {
+      await page.evaluate(() => {
+        clearInterval(window.__ticking);
+        window.__vm.NavControls.pause();
+      });
+      log = await stopSpying(page);
+    }
+    const label = JSON.stringify(log);
+    // Play ran, with rests between its steps
+    expect(named(log, "settled").length, label).toBeGreaterThan(3);
+    // Spinner, compile and swap only once Play had stopped, at rest
+    const tier = named(log, "compile", "spinner", "apply", "spinner off");
+    expect(
+      tier.map((entry) => entry.what),
+      label
+    ).toEqual(["compile", "spinner", "apply", "spinner off"]);
+    tier
+      .slice(0, 3)
+      .forEach((entry) =>
+        expect(entry, label).toEqual(
+          expect.objectContaining({ playing: false, atRest: true, moving: 0 })
+        )
+      );
+    const end = log.map((entry) => entry.what).lastIndexOf("settled");
+    expect(log.indexOf(tier[0]), label).toBeGreaterThan(end);
+  } finally {
+    await openApp(page, { timeout: 120000 });
+  }
 });
 
 test("Auto stays off under a pinned tier", async ({ page }) => {

@@ -126,6 +126,9 @@ export default {
     // The square under the mouse and whether it takes a tap, { coord, valid }
     // (Board's sceneHoverState)
     hover: Object,
+    // Whether the user is doing something with the board that a change of
+    // Quality tier must not land in (Board's sceneUserBusy)
+    busy: { type: Function, default: () => false },
   },
   data() {
     const test = testHook();
@@ -139,11 +142,12 @@ export default {
       autoAllowed: !test || test.autoQuality === true,
       // The tier Auto has chosen for the session
       autoTier: autoSession.tier,
-      // What the tuning panel shows of the quality: the tier in use, and
-      // Auto's last check (the moving frames' median, 75th percentile and
-      // period, in ms, and its verdict)
+      // What the tuning panel shows of the quality: the tier asked for and
+      // the tier applied, and Auto's last check (the moving frames' median,
+      // 75th percentile and period, in ms, and its verdict)
       qualityReadout: {
         tier: null,
+        applied: null,
         median: null,
         p75: null,
         period: null,
@@ -717,8 +721,7 @@ export default {
       if (this.autoOn && this.scene && !this.tierChange.pending()) {
         this.autoQualityCheck();
       }
-      // A change of tier waiting for the scene to be at rest is applied now,
-      // before anything that comes after
+      // A change of tier waiting for a quiet rest counts it from now
       this.tierChange.settled();
     },
     // One check of Auto (utils/quality.js autoQuality) on the moving
@@ -753,14 +756,16 @@ export default {
     // The scene drawn at `tier`. Before the first frame, or while the scene
     // is lost or kept outside 3D, at once (given's precompile follows);
     // after it, where it can't be seen or felt (tiers.js createTierChange):
-    // compiled while the scene draws on, applied in one task at rest, behind
-    // Board's spinner (`compiling`) only if the compile takes long
+    // compiled while the scene draws on, applied in one task at a quiet rest
+    // (no move, nothing the user does with the board (`busy`), and no Play),
+    // behind Board's spinner (`compiling`) only if the compile takes long
     giveQuality(tier) {
       this.qualityReadout.tier = tier;
       if (!this.scene) return;
       if (!this.started || this.lost || !this.wanted) {
         this.tierChange.cancel();
         this.scene.setQuality(tier);
+        this.qualityReadout.applied = tier;
         return;
       }
       this.tierChange.want(tier);
@@ -769,6 +774,7 @@ export default {
     applyQuality(tier) {
       if (!this.scene || this.isDestroyed) return;
       this.scene.setQuality(tier);
+      this.qualityReadout.applied = tier;
       if (this.started && !this.lost && this.wanted) {
         this.scene.precompile();
         this.giveSize(this.metrics);
@@ -799,6 +805,7 @@ export default {
       this.parts = {};
       // (a change of tier dropped as it was lost)
       this.scene.setQuality(this.qualityInUse);
+      this.qualityReadout.applied = this.qualityInUse;
       this.giveAll();
     },
     // The developer's tuning panel (SceneTuning.vue), in a chunk of its own,
@@ -877,6 +884,7 @@ export default {
         if (this.tierChange.pending()) {
           this.tierChange.cancel();
           this.scene.setQuality(this.qualityInUse);
+          this.qualityReadout.applied = this.qualityInUse;
         }
         this.forgetTurn();
         this.stopView();
@@ -1026,6 +1034,8 @@ export default {
     this.tierChange = createTierChange({
       inUse: () => this.scene.quality(),
       atRest: () => this.scene.atRest(),
+      busy: () => this.busy(),
+      stepping: () => this.$store.state.ui.playing,
       compile: (tier) => this.scene.compileQuality(tier),
       parallel: () => this.scene.parallelCompile(),
       apply: (tier) => this.applyQuality(tier),
@@ -1054,6 +1064,7 @@ export default {
     }
     this.scene.setPaused(true);
     this.qualityReadout.tier = this.qualityInUse;
+    this.qualityReadout.applied = this.scene.quality();
     // The developer's slow motion: the scene's clock runs that much slower
     const slow = (factor) => this.scene.setSlowMotion(factor);
     if (motionFactor() !== 1) {

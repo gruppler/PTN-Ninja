@@ -40,6 +40,7 @@
       :animate="!disableAnimations"
       :scrolling="isWheelScrubbing"
       :hover="sceneHoverState"
+      :busy="sceneUserBusy"
       ref="scene"
       @ready="sceneReady"
       @settled="sceneRehover"
@@ -1276,6 +1277,20 @@ export default {
       if (this.sceneListening && this.scenePointer) {
         this.sceneHover(this.scenePointer);
       }
+    },
+    // Whether the user is doing something with the board that a change of
+    // Quality tier must not land in (BoardScene's `busy`): turning or zooming
+    // the view (the wheel's zoom till it has settled), a resize till it has
+    // settled, or stepping through the game by the scrubber or the wheel
+    sceneUserBusy() {
+      return (
+        this.rotating ||
+        this.zooming ||
+        this.pinching ||
+        this.resizing ||
+        this.scrubbing ||
+        this.isWheelScrubbing
+      );
     },
     // A double click resets the zoom where nothing is picked
     sceneDoubleClick(event) {

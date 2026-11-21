@@ -254,30 +254,52 @@ export function compileTier(
 }
 
 // How long (ms) a tier's programs may compile before the spinner shows,
-// and before the switch stops waiting for them and applies the tier at once
-// (behind the spinner, which shows by then)
+// and before the switch stops waiting for them (and compiles them as it
+// applies the tier, as it would without parallel compiles)
 export const SPINNER_AFTER = 150;
 export const COMPILE_TIMEOUT = 5000;
+// How long (ms) the scene must have been quiet (tierChange's `quiet`) for a
+// tier to be applied; and how long a change may wait for that, where its
+// programs are ready, before it takes any rest instead
+export const QUIET_MS = 300;
+export const STARVE_MS = 10000;
 
 // Changes of the Quality tier, each applied where it can't be seen or felt:
 // `want(tier)` asks for one, the latest taking over from any before it
-// (and none if it is the tier in use). It waits for the scene to be at rest
-// (`atRest()`), then compiles the tier's programs (`compile(tier)`,
-// compileTier's, or null) while the scene goes on drawing at the tier in
-// use; once they are ready and the scene is at rest, `apply(tier)` draws it,
-// in one task. A move that starts meanwhile is drawn at the tier in use,
-// and the tier is applied when it is at rest again: at the first rest after
-// the programs are ready, however short, since `settled()` (said as the
-// scene settles) applies it before anything that comes after. The spinner
-// (`onCompiling(true)`, then false) shows only once a compile has gone on
-// for SPINNER_AFTER; where programs compile on the page's thread
-// (`parallel()` false), the first use of new ones does, so the spinner is
-// painted before that; never for programs already made. `cancel()` drops a
-// change waiting (the scene lost, left or let go); `pending()` says if one
-// is.
+// (and none if it is the tier in use).
+//
+// The scene is free when it is at rest (`atRest()`: nothing animates,
+// waits to, or drives the view) and the user is doing nothing with it
+// (`busy()` false: no drag, zoom, resize or scrubbing); quiet when it is
+// free and not stepping through the game either (`stepping()` false: no
+// Play); and at a quiet rest once it has been quiet for QUIET_MS. Nothing
+// is done in a frame: a task after the frame (and, in a rest, after the
+// rest's first frame has been presented) looks again and acts.
+//
+// With parallel compiles (`parallel()`), the tier's programs are compiled
+// (`compile(tier)`, compileTier's, or null) at the first rest the user is
+// doing nothing in (free), while the scene goes on drawing at the tier in
+// use, and the tier is applied (`apply(tier)`, in one task) at the first
+// quiet rest once they are ready; or, after STARVE_MS of waiting (Play, or
+// steps that never pause long enough), at the first free rest of any
+// length. The spinner (`onCompiling(true)`, then false) shows once a
+// compile has gone on for SPINNER_AFTER, at a quiet rest only.
+//
+// Without them (`parallel()` false), the first use of new programs compiles
+// them on the page's thread: nothing is done before a quiet rest, where the
+// spinner is shown and painted (two frames) before the tier is applied with
+// them; a rest that ends meanwhile takes the spinner away, and the next
+// quiet rest starts again. Never for programs already made.
+//
+// `settled()` is said as the scene settles (which a quiet rest starts
+// from); `cancel()` drops a change waiting (the scene lost, left or let
+// go); `pending()` says if one is. For tests, `useClock(now)` times all of
+// it by `now()` in place of performance.now (null: by that again).
 export function createTierChange({
   inUse,
   atRest,
+  busy = () => false,
+  stepping = () => false,
   compile,
   parallel,
   apply,
@@ -286,6 +308,31 @@ export function createTierChange({
   let job = null;
   let spinning = false;
   let frame = null;
+  let task = null;
+  let clock = null;
+  const now = () => (clock ? clock() : performance.now());
+  // Since when the scene has been quiet (as last looked), or null
+  let quietSince = null;
+  // Whether a frame has been presented since the rest began, and the frame
+  // asked for to say so
+  let landed = false;
+  let mark = null;
+  const unland = () => {
+    landed = false;
+    if (mark !== null) {
+      cancelAnimationFrame(mark);
+      mark = null;
+    }
+  };
+  // (a frame asked for now comes after the one being drawn, or last
+  // drawn, has been presented)
+  const land = () => {
+    if (landed || mark !== null) return;
+    mark = requestAnimationFrame(() => {
+      mark = null;
+      landed = true;
+    });
+  };
   const spin = (on) => {
     if (spinning !== on) {
       spinning = on;
@@ -297,6 +344,7 @@ export function createTierChange({
       job.compiled.dispose();
     }
     job = null;
+    spin(false);
   };
   const swap = () => {
     const { tier, compiled } = job;
@@ -308,95 +356,136 @@ export function createTierChange({
       spin(false);
     }
   };
-  // `tick`: from an animation frame, which a spinner shown before a
-  // compile on the page's thread waits two of, to be painted
-  const step = (tick = false) => {
+  const start = (t) => {
+    let compiled = null;
+    try {
+      compiled = compile(job.tier);
+    } catch (error) {
+      console.warn(error);
+    }
+    job.compiled = compiled;
+    if (compiled && !compiled.fresh) {
+      job.phase = "ready";
+    } else if (!compiled || !parallel()) {
+      // Compiled as it is applied
+      job.phase = "sync";
+    } else {
+      job.phase = "compiling";
+      job.start = t;
+      const mine = job;
+      compiled.ready.then(() => {
+        if (job === mine && mine.phase === "compiling") {
+          mine.phase = "ready";
+        }
+      });
+    }
+  };
+  // In a task after a frame: looks, and acts
+  const step = () => {
+    task = null;
     if (!job) {
       spin(false);
       return;
     }
-    const now = performance.now();
+    const t = now();
+    const free = atRest() && !busy();
+    const still = free && !stepping();
+    if (free) {
+      land();
+    } else {
+      unland();
+    }
+    if (!still) {
+      quietSince = null;
+    } else if (quietSince === null) {
+      quietSince = t;
+    }
+    const quiet = still && landed && t - quietSince >= QUIET_MS;
+    const starved = free && landed && parallel() && t - job.since >= STARVE_MS;
     if (job.phase === "waiting") {
-      if (!atRest()) return;
-      try {
-        job.compiled = compile(job.tier);
-      } catch (error) {
-        console.warn(error);
-        job.compiled = null;
-      }
-      job.start = now;
-      if (!job.compiled || !job.compiled.fresh) {
-        job.phase = "ready";
-      } else if (!parallel()) {
-        job.phase = "painting";
-        job.frames = 0;
-        spin(true);
-        return;
-      } else {
-        job.phase = "compiling";
-        const mine = job;
-        mine.compiled.ready.then(() => {
-          if (job === mine && mine.phase === "compiling") {
-            mine.phase = "ready";
-            step();
-          }
-        });
-      }
+      if (!(parallel() ? free && landed : quiet)) return;
+      start(t);
     }
     if (job.phase === "compiling") {
-      const waited = now - job.start;
+      const waited = t - job.start;
       if (waited < COMPILE_TIMEOUT) {
-        if (waited >= SPINNER_AFTER) spin(true);
+        // (not over a board that moves, or that the user is moving)
+        if (!still) spin(false);
+        else if (quiet && waited >= SPINNER_AFTER) spin(true);
         return;
       }
-      // Taking too long: compiled as it is applied, behind the spinner
-      job.phase = "ready";
-      job.painted = true;
+      // Taking too long: compiled as it is applied
+      job.phase = "sync";
     }
-    if (job.phase === "painting") {
-      if (tick) job.frames++;
-      if (job.frames < 2) return;
-      job.phase = "ready";
-      job.painted = true;
-    }
-    if (!atRest()) {
-      // The programs are ready: the spinner goes, unless they are compiled
-      // as the tier is applied
-      if (!job.painted) spin(false);
+    if (job.phase === "ready") {
+      if (quiet || starved) {
+        swap();
+      } else {
+        spin(false);
+      }
       return;
     }
-    swap();
+    if (job.phase === "sync") {
+      if (!quiet) {
+        spin(false);
+        return;
+      }
+      job.phase = "painting";
+      job.frames = 0;
+      spin(true);
+      return;
+    }
+    // Painting the spinner: applied once it has been, if still quiet
+    if (!still) {
+      job.phase = "sync";
+      spin(false);
+      return;
+    }
+    if (job.frames >= 2) swap();
   };
   const loop = () => {
     frame = null;
-    step(true);
-    if (job) frame = requestAnimationFrame(loop);
+    if (!job) return;
+    if (job.phase === "painting") job.frames++;
+    if (task === null) task = setTimeout(step, 0);
+    frame = requestAnimationFrame(loop);
   };
-  const run = () => {
-    step();
-    if (job && frame === null) frame = requestAnimationFrame(loop);
+  const stop = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+    if (task !== null) {
+      clearTimeout(task);
+      task = null;
+    }
+    unland();
   };
   return {
     want(tier) {
       if (job && job.tier === tier) return;
       drop();
-      if (tier !== inUse()) {
-        job = { tier, phase: "waiting", painted: false };
+      if (tier === inUse()) {
+        stop();
+        return;
       }
-      run();
+      job = { tier, phase: "waiting", since: now(), compiled: null };
+      quietSince = null;
+      unland();
+      if (frame === null) frame = requestAnimationFrame(loop);
     },
     settled() {
-      if (job) Promise.resolve().then(run);
+      quietSince = null;
+      unland();
     },
     cancel() {
       drop();
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-        frame = null;
-      }
-      spin(false);
+      stop();
     },
     pending: () => job !== null,
+    useClock(next) {
+      clock = next || null;
+    },
   };
 }
 
