@@ -2,6 +2,7 @@
 const fs = require("fs");
 const { devices } = require("@playwright/test");
 const { test, expect } = require("./helpers");
+const { importSettings } = require("../../src/settings/backup.js");
 
 /**
  * Settings > General > Backup: exporting the settings to a file and
@@ -430,6 +431,31 @@ test.describe("settings backup", () => {
       },
     });
     expect(await ui(target.page, "board3DQuality")).toBe("medium");
+    // What the import reports of them (settings/backup.js importSettings,
+    // as Settings > Backup imports the file): skipped, not written
+    const stored = new Map();
+    const storage = {
+      has: (key) => stored.has(key),
+      getItem: (key) => (stored.has(key) ? stored.get(key) : null),
+      set: (key, value) => stored.set(key, value),
+      remove: (key) => stored.delete(key),
+    };
+    const report = importSettings(
+      storage,
+      JSON.stringify({
+        ...data,
+        settings: {
+          ...data.settings,
+          "ui:board3DQuality": "high",
+          "ui:board3DAutoQuality": "high",
+        },
+      })
+    );
+    expect(report.skipped).toEqual(
+      expect.arrayContaining(["ui:board3DQuality", "ui:board3DAutoQuality"])
+    );
+    expect(report.applied).not.toContain("ui:board3DQuality");
+    expect(stored.has("board3DQuality")).toBe(false);
     expect(await ui(target.page, "board3DAutoQuality")).toBe(null);
     expect(
       await target.page.evaluate(() =>
