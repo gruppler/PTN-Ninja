@@ -11,6 +11,7 @@ import {
   Vector4,
 } from "three";
 import { litShader } from "./lights";
+import { pieceBordersOf } from "../utils/pieceBorders";
 import {
   GROUP_SCALE,
   OCTAVES,
@@ -74,7 +75,20 @@ export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
 // lies on the rounding of the broad face and goes no further than the
 // rounding goes (or onto the face, for a width above the rounding): the four
 // narrow faces between are the edge color. A capstone is a cylinder: the band
-// on the rim of its top seen from above, and one at its base.
+// on the rim of its top seen from above, and one at its base (its base's
+// disc and the band of its side `uRimWidth` up from it).
+//
+// That is Piece Borders' "ring" (uRimOn 1). Its "edge" (uRimOn 2) draws the
+// same band along every edge of the piece, on each face that meets there.
+// On a box, the ring as it is (which already lies on the rounding of the
+// edges round the broad faces), and on the narrow faces, below the broad
+// faces' rounding, a band as wide from where each rounding meets the face:
+// along its long edges, and at its ends, where it covers the rounding to
+// the next narrow face as well, so that the band runs on across it. From
+// straight above a flat, the narrow faces are out of sight: Edge is Ring.
+// A narrow face narrower than two bands is all border. On a capstone, the
+// band of its side runs below its top's rounding too. Each lies in the
+// piece's own frame, and is drawn with the border's slot, as the ring is.
 //
 // A box-shaped piece is two-toned: its broad faces are `color`, its narrow
 // faces `edge`, blended across the outer half of the rounding between them,
@@ -112,13 +126,17 @@ const RIM_VERTEX = /* glsl */ `
 // one, is what lies on each piece (STACK_FRAGMENT), not a color, so
 // <color_fragment> is left out
 const RIM_FRAGMENT = /* glsl */ `
+  // 1 with Piece Borders' Edge, 0 with Ring or None
+  float rimEdge = step(1.5, uRimOn);
   float rimBand;
   #ifdef RIM_CYLINDER
     // uRimSize: radius, height, the top's rounding
     float rimTop = uRimSize.y - vRimPos.y;
     float rimInTop = rimUnder(rimTop, uRimSize.z);
+    // On the side, up from its base, and with Edge, down from where the
+    // top's rounding meets it
     rimBand = mix(
-      rimUnder(min(vRimPos.y, rimTop), uRimWidth),
+      rimUnder(min(vRimPos.y, rimTop - rimEdge * uRimSize.z), uRimWidth),
       rimUnder(uRimSize.x - length(vRimPos.xz), uRimWidth),
       rimInTop
     );
@@ -140,6 +158,20 @@ const RIM_FRAGMENT = /* glsl */ `
     float rimE = uRimSize.y - rimA.y;
     float rimD = rimInset(rimA.xz, uRimSize.xx, rimRadius);
     rimBand = rimUnder(rimE, rimRadius) * rimUnder(rimD, uRimWidth);
+    // With Edge, on the narrow faces, past the broad faces' rounding: as
+    // wide from where it ends, and from where the rounding to the next
+    // narrow face begins (each of them, on a narrow face, is at 0 from its
+    // own plane's), or on that rounding
+    float rimSide = max(
+      rimUnder(rimE - rimRadius, uRimWidth),
+      rimUnder(uRimSize.x - min(rimA.x, rimA.z) - rimRadius, uRimWidth)
+    );
+    // On the broad faces' rounding, only where the ring lies (so that,
+    // from straight above, it is the ring): it fills the ring's own
+    // softening there, where the narrow face shows edge on, and the two
+    // meet with no seam
+    rimSide *= mix(rimUnder(rimD, uRimWidth), 1.0, step(rimRadius, rimE));
+    rimBand = max(rimBand, rimEdge * rimSide);
     // 1 where the broad faces' color is, 0 where the edge's
     float rimFace = 1.0 - smoothstep(0.5 * rimRadius, rimRadius, rimE);
     diffuseColor.rgb = mix(uEdgeColor, diffuseColor.rgb, rimFace);
@@ -151,8 +183,8 @@ const RIM_FRAGMENT = /* glsl */ `
   #ifdef INNER_SIDE
     if (rimFace > 0.5) discard;
   #endif
-  // uRimOn is 0 with the piece borders off, and a width of 0 draws none
-  float rimAmount = uRimOn * step(1e-6, uRimWidth) * rimBand;
+  // uRimOn is 0 with Piece Borders' None, and a width of 0 draws none
+  float rimAmount = step(0.5, uRimOn) * step(1e-6, uRimWidth) * rimBand;
   diffuseColor.rgb = mix(diffuseColor.rgb, rimColor, rimAmount);
   // How much of what is behind shows through: none, but for a see-through
   // material, each part as its colour's alpha has it, times the material's
@@ -631,9 +663,12 @@ export function setPieceMaterials(
   setSlots(material, [face, edge, border], { lowGlass });
 }
 
-// Whether a piece's material draws its rim (the theme's piece border) at all
-export function setPieceBorders(material, on) {
-  material.userData.uniforms.uRimOn.value = on ? 1 : 0;
+// How a piece's material draws its rim (the theme's piece border): Piece
+// Borders' "ring", "edge" or "none" (pieceBordersOf: true is "ring", false
+// "none")
+const RIM_ON = { none: 0, ring: 1, edge: 2 };
+export function setPieceBorders(material, mode) {
+  material.userData.uniforms.uRimOn.value = RIM_ON[pieceBordersOf(mode)];
 }
 
 // The board, panel, frame and table, and the squares' highlights. One

@@ -468,11 +468,11 @@ export default {
       if (!this.scene || this.lost || !roads) return;
       this.scene.setRoads(roads, { animate: this.animate && this.started });
     },
-    // Whether the pieces show the theme's borders (a 3D setting, not the
-    // theme's)
-    giveBorders(on) {
+    // How the pieces show the theme's borders, Piece Borders' "ring",
+    // "edge" or "none" (a 3D setting, not the theme's)
+    giveBorders(mode) {
       if (!this.scene || this.lost || !this.wanted) return;
-      this.scene.setPieceBorders(on);
+      this.scene.setPieceBorders(mode);
     },
     // How much of a faded buried piece shows (a 3D setting)
     giveFadedOpacity(opacity) {

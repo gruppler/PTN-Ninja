@@ -312,6 +312,52 @@ test.describe("settings backup", () => {
     await context.close();
   });
 
+  // Piece Borders was a switch: a backup or a device that stored it on is
+  // Ring, off None
+  test("an older Piece Borders switch restores as Ring or None", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL,
+      { board3DPieceBorders: "edge" }
+    );
+    for (const [stored, expected] of [
+      [false, "none"],
+      [true, "ring"],
+    ]) {
+      await importFile(page, {
+        format: "ptn-ninja-settings",
+        version: 1,
+        settings: { "ui:board3DPieceBorders": stored },
+      });
+      expect(await ui(page, "board3DPieceBorders"), `file ${stored}`).toBe(
+        expected
+      );
+    }
+    // In this device's storage, as the old switch stored it (Quasar's
+    // LocalStorage writes a boolean so)
+    for (const [stored, expected] of [
+      [false, "none"],
+      [true, "ring"],
+    ]) {
+      await page.evaluate(
+        (stored) =>
+          localStorage.setItem(
+            "board3DPieceBorders",
+            stored ? "__q_bool|1" : "__q_bool|0"
+          ),
+        stored
+      );
+      await page.reload();
+      await ready(page);
+      expect(await ui(page, "board3DPieceBorders"), `stored ${stored}`).toBe(
+        expected
+      );
+    }
+    await context.close();
+  });
+
   // Perspective is the person's, and comes with the file even where the
   // device has set its own. The board's tilt is the device's: it isn't
   // saved, and a file that holds one leaves the device's tilt alone

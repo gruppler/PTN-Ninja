@@ -351,7 +351,13 @@ export const SETTINGS = [
 
   ui("board3DPieceBorders", {
     label: "Piece Borders",
-    keywords: ["outline", "rim", "edge"],
+    keywords: ["outline", "rim", "edge", "ring", "border"],
+    control: "select",
+    options: [
+      { label: "Ring", value: "ring" },
+      { label: "Edge", value: "edge" },
+      { label: "None", value: "none" },
+    ],
     category: "board",
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",

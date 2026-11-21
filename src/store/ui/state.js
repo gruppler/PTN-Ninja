@@ -2,6 +2,7 @@ import { LocalStorage, Platform } from "quasar";
 import { cloneDeep, defaultsDeep, pick } from "lodash";
 import { THEMES } from "../../themes";
 import { emptyMaterialSet } from "../../utils/materials";
+import { pieceBordersOf } from "../../utils/pieceBorders";
 
 const defaultState = {
   offline: !navigator.onLine,
@@ -28,7 +29,7 @@ const defaultState = {
   // over a theme's own
   board3DMaterials: emptyMaterialSet(),
   board3DMaterialsOverTheme: false,
-  board3DPieceBorders: true,
+  board3DPieceBorders: "ring",
   // How far the 3D view's played pieces sit askew on their stacks, as if
   // set down by hand: 0, squarely, to 1 (scene3d/stacking.js)
   board3DStacking: 0,
@@ -278,5 +279,7 @@ if (
 if (state.textTab === "analysis") {
   state.textTab = "notes";
 }
+// Piece Borders was a switch
+state.board3DPieceBorders = pieceBordersOf(state.board3DPieceBorders);
 
 export default state;

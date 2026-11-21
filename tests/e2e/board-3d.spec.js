@@ -582,6 +582,213 @@ test("a piece's border is where 2D draws it, and a wall's is a flat's", async ({
   }
 });
 
+test("Edge borders every edge of a piece, and from above is Ring", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // paper's border is 0.026 wide. White's flat on a1, wall on c1, capstone
+  // on e1, as above.
+  await setUI(page, "themeID", "paper");
+  try {
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/1,x,1S,x,1C,x 2 2"]');
+    expect(await buildScene(page)).toBe(true);
+    const w = 0.026;
+    // The wall's broad faces face along x = -z, so across its thickness
+    const across = [-Math.SQRT1_2, 0, Math.SQRT1_2];
+    const wallTop = [-0.5, 0.5, 2.5];
+    // [name, view (null: straight above; else the horizontal normal the
+    // camera looks back along), point]: on a flat's narrow face toward
+    // +z, seen face on, half the border's width in from where each rounded
+    // edge meets it, and its middle; on the wall's narrow top, seen from
+    // above, likewise; on the capstone's side, below its top's rounding,
+    // and its middle (its band up from its base, Ring's too, is behind the
+    // frame seen level)
+    const side = 0.1875 / 2;
+    const probes = [
+      ["flat side's top", [0, 1], [-2.5, 0.1875 - 0.05 - w / 2, 2.75]],
+      ["flat side's bottom", [0, 1], [-2.5, 0.05 + w / 2, 2.75]],
+      ["flat side's left end", [0, 1], [-2.5 - (0.2 - w / 2), side, 2.75]],
+      ["flat side's right end", [0, 1], [-2.5 + (0.2 - w / 2), side, 2.75]],
+      ["flat side's middle", [0, 1], [-2.5, side, 2.75]],
+      [
+        "wall top's edge",
+        null,
+        wallTop.map((v, i) => v + across[i] * (side - 0.05 - w / 2)),
+      ],
+      ["wall top's middle", null, wallTop],
+      ["capstone side's top", [0, 1], [1.5, 0.5 - 0.05 - w / 2, 2.75]],
+      ["capstone side's middle", [0, 1], [1.5, 0.25, 2.75]],
+    ];
+    const view = (mode) =>
+      page.evaluate(
+        async ([probes, mode]) => {
+          const lib = await window.app.$scene3d();
+          const { scene } = window.__scene;
+          scene.setPieceBorders(mode);
+          const metrics = {
+            space: { width: 800, height: 500 },
+            origin: { x: 400, y: 250 },
+            width: 465,
+            height: 395.2,
+            cols: [0, 360, 105],
+            rows: [0, 35.2, 360, 0, 0],
+            em: 15.75,
+          };
+          const layout = lib.layout.boardLayout(metrics, { size: 6 });
+          // Orthographic, 600 px a square
+          const camera = (view, centre) => {
+            if (!view) {
+              const make = (x, y) =>
+                lib.camera.cameraFor({
+                  matrix: lib.camera.cssMatrix({
+                    rotation: [0, 0],
+                    scale: 10,
+                    x,
+                    y,
+                  }),
+                  metrics,
+                  layout,
+                  perspective: 0,
+                });
+              const at = lib.camera.project(make(0, 0), centre);
+              return make(400 - at[0], 250 - at[1]);
+            }
+            const [nx, nz] = view;
+            const turn = Math.atan2(nx, nz);
+            return {
+              position: [centre[0] + nx * 10, centre[1], centre[2] + nz * 10],
+              quaternion: [0, Math.sin(turn / 2), 0, Math.cos(turn / 2)],
+              orthographic: true,
+              fov: 0,
+              aspect: 800 / 500,
+              halfHeight: 250 / 600,
+              near: 1,
+              far: 30,
+              width: 800,
+              height: 500,
+            };
+          };
+          const points = {};
+          for (const [name, view, p] of probes) {
+            const cam = camera(view, p);
+            scene.setCamera(cam);
+            points[name] = scene.readPixel(...lib.camera.project(cam, p));
+          }
+          // From straight above, the flat and the capstone whole (each 300
+          // px across, on a 340 px square)
+          const above = {};
+          for (const [name, centre] of [
+            ["flat", [-2.5, 0.1875, 2.5]],
+            ["capstone", [1.5, 0.5, 2.5]],
+          ]) {
+            const cam = camera(null, centre);
+            scene.setCamera(cam);
+            const [x, y] = lib.camera.project(cam, centre);
+            above[name] = scene
+              .readPixels(Math.round(x) - 170, Math.round(y) - 170, 340, 340)
+              .flatMap(([r, g, b]) => [r, g, b]);
+          }
+          return { points, above };
+        },
+        [probes, mode]
+      );
+    // A blue piece with a red border: where the border is, and isn't
+    const theme = (bare = false) =>
+      page.evaluate(async (bare) => {
+        const s = await window.app.$scene3d();
+        const paper = window.app.$store.getters["ui/theme"]("paper");
+        const colors = {
+          ...paper.colors,
+          player1flat: "#0000ff",
+          player1special: "#0000ff",
+          player1border: "#ff0000",
+        };
+        const vars = { ...paper.vars };
+        if (bare) vars["piece-border-width"] = 0;
+        window.__scene.scene.setTheme(
+          s.theme.sceneTheme({ ...paper, colors, vars })
+        );
+      }, bare);
+    await theme();
+    const ring = await view("ring");
+    const edge = await view("edge");
+    const none = await view("none");
+    const off = await view(false);
+    const on = await view(true);
+    const red = ([r, , b]) => r - b > 30;
+    const blue = ([r, , b]) => b - r > 30;
+    const inEdge = Object.fromEntries(
+      probes.map(([name]) => [name, !/middle/.test(name)])
+    );
+    for (const [name] of probes) {
+      // Edge: the border along every edge, the edge's own colour between
+      expect(
+        red(edge.points[name]),
+        `edge, ${name}: ${edge.points[name]}`
+      ).toBe(inEdge[name]);
+      expect(blue(edge.points[name]), `edge, ${name}`).toBe(!inEdge[name]);
+      // Ring: only round the broad faces, out of sight of these
+      expect(
+        blue(ring.points[name]),
+        `ring, ${name}: ${ring.points[name]}`
+      ).toBe(true);
+      // None: no border anywhere
+      expect(
+        blue(none.points[name]),
+        `none, ${name}: ${none.points[name]}`
+      ).toBe(true);
+    }
+    // The pixels (each [x, y] from the middle) where two reads differ by
+    // more than `tolerance` in any channel
+    const differing = (a, b, tolerance) => {
+      const pixels = [];
+      for (let i = 0; i < a.length; i += 3) {
+        if ([0, 1, 2].some((c) => Math.abs(a[i + c] - b[i + c]) > tolerance)) {
+          const n = i / 3;
+          pixels.push([(n % 340) - 169.5, Math.floor(n / 340) - 169.5]);
+        }
+      }
+      return pixels;
+    };
+    // How far a pixel is in from the outline in plan, in px (600 a square):
+    // a flat's rounded square, 300 px with corners of 30, or a capstone's
+    // circle
+    const inset = {
+      flat: ([x, y]) => {
+        const qx = Math.abs(x) - 120;
+        const qy = Math.abs(y) - 120;
+        return (
+          30 -
+          Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) -
+          Math.min(Math.max(qx, qy), 0)
+        );
+      },
+      capstone: ([x, y]) => 150 - Math.hypot(x, y),
+    };
+    for (const name of ["flat", "capstone"]) {
+      // From straight above, Edge is Ring, but at the outline's last
+      // pixels, where the narrow faces' rounding shows edge on (the border
+      // is 15.6 px wide)
+      const edgeOnly = differing(edge.above[name], ring.above[name], 4);
+      expect(
+        edgeOnly.filter((p) => inset[name](p) > 3),
+        `${name}: Edge unlike Ring inside the outline`
+      ).toEqual([]);
+      // A stored true or false is Ring or None
+      expect(differing(on.above[name], ring.above[name], 0), name).toEqual([]);
+      expect(differing(off.above[name], none.above[name], 0), name).toEqual([]);
+      // And Ring is a border there
+      expect(
+        differing(ring.above[name], none.above[name], 4).length,
+        name
+      ).toBeGreaterThan(1000);
+    }
+  } finally {
+    await dropScene(page);
+    await setUI(page, "themeID", "classic");
+  }
+});
+
 test("buried pieces fade, in front as on the canvas", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   // A stack of 8 on c1, two past the carry limit, its bottom two black
@@ -4928,24 +5135,28 @@ test.describe("with WebGL", () => {
     expect(after.shadowFrames - before.shadowFrames).toBe(1);
   });
 
-  test("turning piece borders off draws one frame and no shadows", async ({
+  test("changing Piece Borders draws one frame and no shadows", async ({
     page,
   }) => {
     const stats = () =>
       page.evaluate(() => window.__vm.BoardScene.scene.stats());
     await sceneAtRest(page);
-    const before = await stats();
     try {
-      await setUI(page, "board3DPieceBorders", false);
-      await expect
-        .poll(async () => (await stats()).frames, { timeout: 30000 })
-        .toBeGreaterThan(before.frames);
-      await sceneAtRest(page);
-      const after = await stats();
-      expect(after.frames).toBe(before.frames + 1);
-      expect(after.shadowFrames).toBe(before.shadowFrames);
+      for (const mode of ["edge", "none", "ring"]) {
+        const before = await stats();
+        await setUI(page, "board3DPieceBorders", mode);
+        await expect
+          .poll(async () => (await stats()).frames, { timeout: 30000 })
+          .toBeGreaterThan(before.frames);
+        await sceneAtRest(page);
+        const after = await stats();
+        expect(after.frames, mode).toBe(before.frames + 1);
+        expect(after.shadowFrames, mode).toBe(before.shadowFrames);
+        // No new programs
+        expect(after.programs, mode).toBe(before.programs);
+      }
     } finally {
-      await setUI(page, "board3DPieceBorders", true);
+      await setUI(page, "board3DPieceBorders", "ring");
     }
   });
 

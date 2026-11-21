@@ -257,7 +257,10 @@ These are in **Settings** under Board, 3D, and in the 3D section of the **Board 
   - **Fade**, the default: see-through, as much as **Buried Piece Opacity** says.
   - **Mini**: small, beside their stack, as the 2D board draws them.
   - **Full Size**: like any other piece.
-- **Piece Borders** draws your theme's piece borders on the 3D pieces.
+- **Piece Borders** sets how the 3D pieces show your theme's piece borders:
+  - **Ring**, the default: round each piece's top and bottom, as the 2D board draws them.
+  - **Edge**: along every edge of each piece.
+  - **None**: no borders.
 - **Disorder** sets how far 3D pieces sit askew, on each other and on the board, as if placed by hand.
 
 ## Sound

@@ -102,7 +102,12 @@ test.describe("settings registry", () => {
         in25D: zoom.disabledWhen(view(true, true)),
         in3D: zoom.disabledWhen(view(true, false)),
         borders: {
+          label: byId("ui:board3DPieceBorders").label,
+          control: byId("ui:board3DPieceBorders").control,
+          options: byId("ui:board3DPieceBorders").options,
+          keywords: byId("ui:board3DPieceBorders").keywords,
           default: window.app.$store.state.ui.defaults.board3DPieceBorders,
+          in25D: byId("ui:board3DPieceBorders").disabledWhen(view(true, true)),
           in2D: byId("ui:board3DPieceBorders").disabledWhen(view(false, false)),
           in3D: byId("ui:board3DPieceBorders").disabledWhen(view(true, false)),
         },
@@ -221,7 +226,21 @@ test.describe("settings registry", () => {
       in25D: true,
       in3D: false,
     });
-    expect(result.borders).toEqual({ default: true, in2D: true, in3D: false });
+    // Ring by default, in 3D only
+    expect(result.borders).toEqual({
+      label: "Piece Borders",
+      control: "select",
+      options: [
+        { label: "Ring", value: "ring" },
+        { label: "Edge", value: "edge" },
+        { label: "None", value: "none" },
+      ],
+      keywords: ["outline", "rim", "edge", "ring", "border"],
+      default: "ring",
+      in2D: true,
+      in25D: true,
+      in3D: false,
+    });
     // Faded by default, for 2.5D and 3D alike; the old toggle is gone
     expect(result.buried).toEqual({
       label: "Buried Pieces",
@@ -639,6 +658,53 @@ test.describe("settings dialog", () => {
     await openURL(page, "/");
     expect(await getUI(page, "board3DFadeBuriedOpacity")).toBe(chosen);
     await setUI(page, { board3DFadeBuriedOpacity: 0.6 });
+  });
+
+  test("Piece Borders offers Ring, Edge and None, in 3D only", async ({
+    page,
+  }) => {
+    await setUI(page, {
+      board3D: true,
+      board25D: false,
+      board3DPieceBorders: "ring",
+    });
+    await openSettings(page, "/settings/board/scene3d");
+    const borders = row(page, "ui:board3DPieceBorders");
+    const buttons = buttonsOf(borders);
+    await expect(borders).toContainText("Piece Borders");
+    await expect(buttons).toHaveText(["Ring", "Edge", "None"]);
+    await expect(buttons.nth(0)).toHaveAttribute("aria-pressed", "true");
+    for (const [i, value] of [
+      [1, "edge"],
+      [2, "none"],
+      [0, "ring"],
+    ]) {
+      await buttons.nth(i).click();
+      await expect.poll(() => getUI(page, "board3DPieceBorders")).toBe(value);
+      await expect(buttons.nth(i)).toHaveAttribute("aria-pressed", "true");
+    }
+    // Disabled in 2D and 2.5D
+    for (const view of [
+      { board3D: false, board25D: false },
+      { board3D: true, board25D: true },
+    ]) {
+      await setUI(page, view);
+      await expect(borders.locator("button[disabled]")).toHaveCount(3);
+    }
+    await setUI(page, { board3D: false, board25D: false });
+    // The old switch's values, as an embed or its host may still send them,
+    // are Ring and None
+    for (const [value, expected] of [
+      [false, "none"],
+      [true, "ring"],
+    ]) {
+      await page.evaluate(
+        (value) =>
+          window.app.$store.commit("ui/SET_UI", ["board3DPieceBorders", value]),
+        value
+      );
+      expect(await getUI(page, "board3DPieceBorders")).toBe(expected);
+    }
   });
 
   test("a select with three or fewer options is a row of buttons", async ({

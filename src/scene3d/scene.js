@@ -2313,13 +2313,14 @@ export function createScene(
       invalidate();
     },
 
-    // Whether the pieces show the theme's borders: a frame, no new shadows
-    setPieceBorders(on) {
+    // How the pieces show the theme's borders, "ring", "edge" or "none" (or
+    // the old switch's true or false): a frame, no new shadows
+    setPieceBorders(mode) {
       if (disposed) {
         return;
       }
       Object.values(materials).forEach((material) =>
-        setPieceBorders(material, on)
+        setPieceBorders(material, mode)
       );
       invalidate();
     },
