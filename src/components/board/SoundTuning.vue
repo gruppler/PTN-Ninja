@@ -189,7 +189,7 @@
 // `?tunesound` in the URL or `tunesound` in localStorage (sound/tuning.js),
 // over every board view. Its English labels are for the developer only, so
 // they are not i18n strings.
-import { MATERIALS, SOUNDS, synth } from "../../sound/clack";
+import { MATERIALS, SOUNDS } from "../../sound/clack";
 import { player } from "../../sound/player";
 import {
   FIELDS,
@@ -429,12 +429,15 @@ export default {
       return this.seed;
     },
     // Each of `names` in the selected material with the panel's numbers, in
-    // turn, made now
+    // turn, made in the sound worker as soon as it can
     audition(names) {
       const seed = this.nextSeed();
       this.lastSound = names[names.length - 1];
-      player.playSamples(
-        names.map((name) => synth(name, { seed, material: this.selected })),
+      player.playSounds(
+        names.map((name) => ({
+          name,
+          options: { seed, material: this.selected },
+        })),
         { gap: GAP, volume: this.volume() }
       );
     },
@@ -444,10 +447,10 @@ export default {
       const seed = this.nextSeed();
       const material = this.selected;
       const name = this.lastSound;
-      player.playSamples(
+      player.playSounds(
         [
-          synth(name, { seed, material, numbers: MATERIALS[material] }),
-          synth(name, { seed, material }),
+          { name, options: { seed, material, numbers: MATERIALS[material] } },
+          { name, options: { seed, material } },
         ],
         { gap: GAP * 2, volume: this.volume() }
       );

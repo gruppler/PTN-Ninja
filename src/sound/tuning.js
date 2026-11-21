@@ -9,7 +9,7 @@
 // to every material on top of its own.
 //   { materials: { wood: { tilt: 1.5 } }, master: { pitch: 1.1 },
 //     selected: "wood", forAll: false, position: { left, top } }
-import { MATERIALS, tuneMaterials } from "./clack";
+import { MATERIALS } from "./clack";
 import { player } from "./player";
 
 // Where the panel keeps its values, as JSON
@@ -161,6 +161,6 @@ export function tunedMaterials({ materials = {}, master = {} }) {
 // Makes the synth and the player use `values`: the code's own numbers,
 // untouched, when nothing differs from them
 export function applySoundTuning(values) {
-  tuneMaterials(changesSound(values) ? tunedMaterials(values) : null);
+  player.tune(changesSound(values) ? tunedMaterials(values) : null);
   player.useMaterial(values.forAll ? values.selected : null);
 }

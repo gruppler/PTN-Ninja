@@ -1,4 +1,5 @@
-import { SAMPLE_RATE, SOUNDS, synth } from "./clack";
+import { SAMPLE_RATE, SOUNDS, synth, tuneMaterials } from "./clack";
+import { soundWorker, synthInWorker, tuneWorker } from "../workers/sound";
 
 // A request made while this many landings are still to come is dropped
 const MAX_PENDING = 8;
@@ -9,6 +10,10 @@ const HISTORY_LENGTH = 50;
 const POOL_SIZE = 2;
 // The longest a refill waits for the page to be idle, in ms
 const IDLE_TIMEOUT = 1000;
+// A sound asked of the worker that hasn't come this long, in seconds, before
+// it is to start is made on the main thread instead, as is one asked with
+// less time than this to spare. Making one there takes up to about 40 ms.
+const FALLBACK_MARGIN = 0.06;
 
 const defaultFactory = () => new AudioContext({ sampleRate: SAMPLE_RATE });
 
@@ -21,10 +26,16 @@ let pending = [];
 // Landings waiting for a suspended context to start, each until the time, on
 // performance.now()'s clock, it would be too late to play
 let waiting = [];
-// Sounds made ahead of need, by name and material. Making one takes 10 to 25
-// ms, too long to do while a move is being made.
+// Sounds made ahead of need, by name and material. Making one takes 10 to 40
+// ms, too long to do on the main thread while a move is being made: they are
+// made in a worker (workers/sound.js), one at a time so that a sound wanted
+// now waits behind one of them at most, or in idle time where there is no
+// worker.
 let pools = new Map();
 let refilling = false;
+// Counts the changes that make a sound made ahead, but not yet back from the
+// worker, unwanted: numbers changed, or a new context
+let epoch = 0;
 // No sound is made ahead before this time, on performance.now()'s clock: the
 // sound tuning panel's sliders are still moving
 let quietUntil = 0;
@@ -35,6 +46,10 @@ let forced = null;
 export const player = {
   context: null,
   history: [],
+  // How many sounds have been made, and where: `here` on the main thread
+  // (`late` of them because the worker's wouldn't have come in time),
+  // `worker` in the worker
+  made: { here: 0, late: 0, worker: 0 },
 
   /**
    * Sound each of the given sounds, `gap` seconds apart, after `delay` seconds.
@@ -107,8 +122,42 @@ export const player = {
         pool.samples = [];
       }
     });
+    epoch++;
     quietUntil = Math.max(quietUntil, performance.now() + wait);
     refill();
+  },
+
+  /**
+   * Make every sound with the sound tuning panel's numbers for each
+   * material, or the code's with null (clack.js's tuneMaterials), here and
+   * in the worker
+   */
+  tune(materials) {
+    tuneMaterials(materials);
+    tuneWorker(materials);
+  },
+
+  /**
+   * The samples of `synth(name, options)`, made in the worker as soon as it
+   * can, or here where there is no worker
+   * @returns {Promise<Float32Array>}
+   */
+  makeSound(name, options) {
+    return soon({ name, options });
+  },
+
+  /**
+   * Make each of the given sounds, as makeSound, and play them as
+   * playSamples does: the sound tuning panel's auditions. The context is
+   * started now, while the click that asks is being handled.
+   * @param {{name: string, options: Object}[]} list
+   * @param {{gap?: number, volume?: number}} [options]
+   */
+  playSounds(list, options) {
+    player.unlock();
+    Promise.all(list.map(soon))
+      .then((samples) => player.playSamples(samples, options))
+      .catch(() => {});
   },
 
   /**
@@ -183,6 +232,7 @@ export const player = {
     pending = [];
     waiting = [];
     pools = new Map();
+    epoch++;
     quietUntil = 0;
     if (old && typeof old.close === "function") {
       Promise.resolve(old.close()).catch(() => {});
@@ -218,20 +268,38 @@ function poolOf(name, material) {
 
 // Each sound is made with its own seed and its own wander in pitch and level,
 // and is played once, so no two landings are alike
-function make(name, material) {
-  return synth(name, {
+const recipe = (name, material) => ({
+  name,
+  options: {
     seed: ++seed,
     pitch: 0.94 + Math.random() * 0.12,
     level: (Math.random() * 2 - 1) * 1.8,
     material,
+  },
+});
+
+// A sound made now, on the main thread
+function makeHere({ name, options }) {
+  player.made.here++;
+  return synth(name, options);
+}
+
+// A sound made in the worker
+function makeThere({ name, options }) {
+  return synthInWorker(name, options).then((samples) => {
+    player.made.worker++;
+    return samples;
   });
 }
 
-// A sound made ahead if there is one, else one made now
+// A sound made in the worker, or here if it can't be
+const soon = (sound) => makeThere(sound).catch(() => makeHere(sound));
+
+// A sound made ahead, if there is one
 function take(name, material) {
   const samples = poolOf(name, material).samples.shift();
   refill();
-  return samples || make(name, material);
+  return samples;
 }
 
 const whenIdle = (callback) =>
@@ -239,7 +307,8 @@ const whenIdle = (callback) =>
     ? requestIdleCallback(callback, { timeout: IDLE_TIMEOUT })
     : setTimeout(callback, 0);
 
-// Make one sound in each idle moment until every pool is full again
+// Make one sound at a time, in the worker or else in each idle moment, until
+// every pool is full again
 function refill() {
   if (refilling) {
     return;
@@ -258,8 +327,23 @@ function refill() {
       refilling = false;
       return;
     }
-    pool.samples.push(make(pool.name, pool.material));
-    whenIdle(refillOne);
+    const sound = recipe(pool.name, pool.material);
+    if (!soundWorker()) {
+      pool.samples.push(makeHere(sound));
+      whenIdle(refillOne);
+      return;
+    }
+    // Kept only if nothing has made it unwanted while it was being made
+    const asked = epoch;
+    makeThere(sound).then(
+      (samples) => {
+        if (asked === epoch) {
+          pool.samples.push(samples);
+        }
+        refillOne();
+      },
+      () => whenIdle(refillOne)
+    );
   });
 }
 
@@ -276,9 +360,55 @@ function source(context, samples) {
 function schedule(context, requests, elapsed, volume) {
   master.gain.value = volume;
   for (const request of requests) {
-    const start = context.currentTime + Math.max(0, request.at - elapsed);
-    source(context, take(request.name, request.material)).start(start);
+    const ahead = Math.max(0, request.at - elapsed);
+    const start = context.currentTime + ahead;
+    const samples = take(request.name, request.material);
+    if (samples) {
+      source(context, samples).start(start);
+    } else {
+      makeInTime(context, recipe(request.name, request.material), start, ahead);
+    }
     pending.push(start);
     request.played = true;
   }
+}
+
+// A sound not made ahead, to start at `start`, `ahead` seconds from now: from
+// the worker if it comes in time, else made here, at once if there is no time
+// to ask. It plays once either way, and never later than it would have.
+function makeInTime(context, sound, start, ahead) {
+  if (ahead < FALLBACK_MARGIN || !soundWorker()) {
+    source(context, makeHere(sound)).start(start);
+    return;
+  }
+  let done = false;
+  const play = (samples) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    if (context !== player.context) return;
+    // Outside the move's commit now, but reported as a failure there is
+    // (boot/sound.js): logged, never thrown
+    try {
+      source(context, samples).start(start);
+    } catch (error) {
+      console.error(error);
+    }
+  };
+  const instead = () => {
+    if (done) return;
+    player.made.late++;
+    let samples;
+    try {
+      samples = makeHere(sound);
+    } catch (error) {
+      done = true;
+      clearTimeout(timer);
+      console.error(error);
+      return;
+    }
+    play(samples);
+  };
+  const timer = setTimeout(instead, (ahead - FALLBACK_MARGIN) * 1000);
+  makeThere(sound).then(play, instead);
 }

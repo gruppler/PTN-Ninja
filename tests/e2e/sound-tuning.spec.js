@@ -279,3 +279,63 @@ test("the values survive a reload, and Copy gives them as clack.js's MATERIALS",
   expect(copied.stone.level).toBeUndefined();
   expect(copied.none.level).toBe(-4);
 });
+
+test("auditions are made in the worker, with the panel's numbers", async ({
+  page,
+}) => {
+  await open(page, "/?tunesound");
+  await expect(panel(page)).toBeVisible({ timeout: 60000 });
+  await captureSamples(page);
+  await panel(page).locator('select[name="material"]').selectOption("wood");
+  await setField(page, "pitch", 1.3);
+  await panel(page).locator('input[name="sameSeed"]').check();
+  const before = await page.evaluate(() => ({
+    ...window.app.$sound.player.made,
+  }));
+
+  // Each sound played, by its bits, and the same sounds made here
+  const played = () =>
+    page.evaluate(() => {
+      const hash = (x) => {
+        const u = new Uint32Array(Float32Array.from(x).buffer);
+        let h = 0x811c9dc5;
+        for (const v of u) h = Math.imul(h ^ v, 0x01000193) >>> 0;
+        return `${x.length}:${h.toString(16)}`;
+      };
+      return window.__played.map(hash);
+    });
+  const madeHere = (list) =>
+    page.evaluate((list) => {
+      const { clack } = window.app.$sound;
+      const hash = (x) => {
+        const u = new Uint32Array(x.buffer, x.byteOffset, x.length);
+        let h = 0x811c9dc5;
+        for (const v of u) h = Math.imul(h ^ v, 0x01000193) >>> 0;
+        return `${x.length}:${h.toString(16)}`;
+      };
+      return list.map(([name, numbers]) =>
+        hash(
+          clack.synth(name, {
+            seed: 1,
+            material: "wood",
+            numbers: numbers ? clack.MATERIALS.wood : undefined,
+          })
+        )
+      );
+    }, list);
+
+  await panel(page).locator('button[data-sound="cap"]').click();
+  await expect.poll(played).toEqual(await madeHere([["cap"]]));
+  // A/B: the code's numbers, then the panel's
+  await panel(page).locator(".compare").click();
+  await expect
+    .poll(played)
+    .toEqual(await madeHere([["cap"], ["cap", true], ["cap"]]));
+
+  const after = await page.evaluate(() => ({
+    ...window.app.$sound.player.made,
+  }));
+  // (sounds made ahead in the meantime count too)
+  expect(after.worker - before.worker).toBeGreaterThanOrEqual(3);
+  expect(after.here).toBe(before.here);
+});
