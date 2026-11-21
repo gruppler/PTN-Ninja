@@ -13,6 +13,13 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { QUALITY } from "../utils/quality";
+import {
+  glassBackMaterial,
+  glassMaterial,
+  hookGeometry,
+  hookMaterial,
+  standInMaterial,
+} from "./glass";
 import { freezeLamps, setShadowSize } from "./lights";
 import {
   fadedPieceMaterial,
@@ -401,21 +408,28 @@ export function createTierChange({
 // whose shaders and settings are alike, so the stand-ins' programs are the
 // scene's pieces'; they are kept as long as the scene, so that those
 // programs are never let go of while it lasts. `flat`, `cap` and
-// `flatSides` are the pieces' geometries; `stack` and `edgeBand` the
-// uniforms every piece material shares; `noShadow` what a piece that casts
-// no shadow draws into the shadow maps. Returns { variants (precompile's),
-// materials (for applyTier), dispose }.
+// `flatSides` are the pieces' geometries; `stack`, `edgeBand` and `glass`
+// the uniforms every piece material shares; `noShadow` what a piece that
+// casts no shadow draws into the shadow maps. And for each glass mode
+// (QUALITY's `glass`, glass.js), what else it draws: at "fake", a glass
+// piece's material, its far faces and its stand-in; at "screen", those and
+// the frame copy's hook. Returns { variants (precompile's, every tier's),
+// glass ({ fake, screen }: the variants a tier at that mode adds),
+// variantsAt (tier): those a tier needs, materials (for applyTier),
+// dispose }.
 export function pieceVariants({
   flat,
   cap,
   flatSides,
   stack,
   edgeBand,
+  glass = {},
   noShadow,
 }) {
   const materials = [];
   const geometries = [];
   const variants = [];
+  const glassVariants = { fake: [], screen: [] };
   const keep = (material) => {
     materials.push(material);
     return material;
@@ -440,6 +454,7 @@ export function pieceVariants({
           shape,
           stack,
           edgeBand,
+          glass,
         })
       );
     const opaque = make();
@@ -450,6 +465,7 @@ export function pieceVariants({
       rimWidth: 0,
       alpha: { face: 0.5, edge: 0.5, rim: 0.5 },
     });
+    const seeThroughDepth = keep(seeThroughShadowMaterial(seeThrough));
     const faded = keep(fadedPieceMaterial(opaque));
     const geometry = geometryOf(base);
     const piece = { geometry, color: true, castShadow: true };
@@ -459,7 +475,7 @@ export function pieceVariants({
         ...piece,
         material: seeThrough,
         receiveShadow: true,
-        depth: keep(seeThroughShadowMaterial(seeThrough)),
+        depth: seeThroughDepth,
       },
       { geometry, color: true, material: keep(nearSurfaceMaterial(opaque)) },
       {
@@ -469,6 +485,29 @@ export function pieceVariants({
         depth: noShadow,
       },
       { geometry, material: keep(nearSurfaceMaterial(faded)) }
+    );
+    const standIn = keep(standInMaterial());
+    ["fake", "screen"].forEach((mode) =>
+      glassVariants[mode].push(
+        {
+          ...piece,
+          material: keep(glassMaterial(seeThrough, mode)),
+          receiveShadow: true,
+          depth: seeThroughDepth,
+        },
+        {
+          geometry,
+          color: true,
+          material: keep(glassBackMaterial(seeThrough, mode)),
+          receiveShadow: true,
+          depth: noShadow,
+        },
+        {
+          ...piece,
+          material: standIn,
+          depth: seeThroughDepth,
+        }
+      )
     );
     if (shape === "box") {
       variants.push({
@@ -480,12 +519,22 @@ export function pieceVariants({
       });
     }
   });
+  const hook = hookGeometry();
+  geometries.push(hook);
+  glassVariants.screen.push({ geometry: hook, material: keep(hookMaterial()) });
   return {
     variants,
+    glass: glassVariants,
+    variantsAt: (tier) => [
+      ...variants,
+      ...(glassVariants[(QUALITY[tier] || QUALITY.medium).glass] || []),
+    ],
     materials,
     dispose() {
       materials.forEach((material) => material.dispose());
-      geometries.forEach((geometry) => freeInstancedGeometry(geometry));
+      geometries.forEach((geometry) =>
+        geometry === hook ? hook.dispose() : freeInstancedGeometry(geometry)
+      );
     },
   };
 }

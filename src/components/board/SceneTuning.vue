@@ -135,6 +135,14 @@ const SLIDERS = [
     max: 1,
     step: 0.05,
   },
+  // How strongly glass pieces reflect the environment at Medium and High, as
+  // a share of three.js's (glass.js GLASS_REFLECTION)
+  {
+    key: "glassReflection",
+    label: "Glass reflection",
+    max: 3,
+    step: 0.05,
+  },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would

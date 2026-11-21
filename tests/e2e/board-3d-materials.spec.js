@@ -640,90 +640,82 @@ test("a glossy top shows the lamp as a disc, not a dot", async ({ page }) => {
   }
 });
 
-// On hold since soft lamps (Task 5): the glass flat on d3 reads 37,44,78
-// against the 39,50,92 worked out below (it passes at lampSoftness 0, the
-// sharp lamps' lift making up for the flat's contact shade and cast
-// shadow): the same gap as board-3d's "from straight above, a see-through
-// flat's centre is the 2D board's pixel", which is Task 9's to settle.
-test.fixme(
-  "a see-through colour is glass whatever the material",
-  async ({ page }) => {
-    const looks = async () => (await snapshot(page)).looks.pieces[1].flat;
-    const centre = async () => (await topView(page).pixels3D([["d3"]]))[0];
-    // The lamps' lift on d3, from classic's black flat there
-    await show(
-      page,
-      "classic",
-      '[Size "6"]\n[TPS "x6/x6/x6/x3,2,x2/x6/x6 1 3"]',
-      [0, 0]
-    );
-    const black = await centre();
-    const lift = [0, 1, 2].map(
-      (c) => toLinear(black[c]) - toLinear(rgbOf("#546e7a")[c])
-    );
-    const lifted = (rgb) => rgb.map((v, c) => toLevel(toLinear(v) + lift[c]));
-    // Bubbletron's flat, #202b59cc, over a black one as see-through: as
-    // "from straight above, a see-through piece shows the board through its
-    // fill" works it out
-    await loadPTN(page, LONE_FLAT);
-    await saveCopy(page, "bubbletron", { player1flat: "#000000cc" });
-    const overBlack = await centre();
-    await selectTheme(page, "bubbletron");
-    const fill = lifted(rgbOf("#202b59"));
-    const dark = lifted([0, 0, 0]);
-    const wanted = overBlack.map((v, c) =>
-      Math.round(v + 0.8 * (fill[c] - dark[c]))
-    );
-    const glass = await centre();
-    expect(colorMatches(glass, wanted), `${glass}, wanted ${wanted}`).toBe(
-      true
-    );
-    expect((await looks()).glass.face).toBe(true);
+// At Low, today's see-through drawing (Medium and High draw glass as glass:
+// board-3d-glass.spec.js): Bubbletron's flat, #202b59cc, on d3 from straight
+// above is the 2D board's composite of its fill over the square, as
+// board-3d.spec.js's "from straight above, a see-through flat's centre is
+// the 2D board's pixel" has it, with the lighter contact shade and shadow
+// under a see-through piece (contact.js CONTACT_UNDER, glass.js LOW_SHADOW).
+// (On hold since soft lamps, this read the flat against a model built from
+// a black see-through flat, lifted by the lamps' lift: 39,50,92 then
+// against 37,44,78; now 43,59,97 against 43,49,84, the composite 41,49,87.
+// The model asks 10 to 13 levels more green and blue than the 2D board, so
+// it gives way to the composite, which the user's rule binds.)
+test("a see-through colour is glass whatever the material", async ({
+  page,
+}) => {
+  const looks = async () => (await snapshot(page)).looks.pieces[1].flat;
+  const centre = async () => (await topView(page).pixels3D([["d3"]]))[0];
+  await show(page, "bubbletron", LONE_FLAT, [0, 0]);
+  await atTier(page, "low");
+  // (the square's shape's colour, as the 2D board draws d3)
+  const square = await page.evaluate(async () => {
+    const { layout, theme } = await window.app.$scene3d();
+    const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+    const square = layout
+      .squares({ size: 6, transform: [0, 0] })
+      .find((s) => s.coord === "d3");
+    const ring = layout.shownRing(square.ring, 6, colors.rings);
+    return (colors.rings.squares[ring] || colors.squares)[square.dark ? 1 : 0];
+  });
+  const wanted = rgbOf(compositeColors(square, "#202b59cc"));
+  const glass = await centre();
+  expect(colorMatches(glass, wanted), `${glass}, 2D ${wanted}`).toBe(true);
+  expect((await looks()).glass.face).toBe(true);
 
-    // Wood changes nothing of it
-    await setMaterials(page, {
-      ...emptyMaterialSet(),
-      all: { texture: "wood" },
-    });
-    const wood = await looks();
-    expect(wood.glass.face).toBe(true);
-    expect(wood.alpha.face).toBeCloseTo(0.8, 2);
-    const woodCentre = await centre();
-    expect(colorMatches(woodCentre, glass), `${woodCentre}, ${glass}`).toBe(
-      true
-    );
+  // Wood changes nothing of it
+  await setMaterials(page, {
+    ...emptyMaterialSet(),
+    all: { texture: "wood" },
+  });
+  const wood = await looks();
+  expect(wood.glass.face).toBe(true);
+  expect(wood.alpha.face).toBeCloseTo(0.8, 2);
+  const woodCentre = await centre();
+  expect(colorMatches(woodCentre, glass), `${woodCentre}, ${glass}`).toBe(true);
 
-    // A see-through flat in classic is glass too
-    await saveCopy(page, "classic", { player1flat: "#cfd8dc33" });
-    expect((await looks()).glass.face).toBe(true);
-  }
-);
+  // A see-through flat in classic is glass too
+  await saveCopy(page, "classic", { player1flat: "#cfd8dc33" });
+  expect((await looks()).glass.face).toBe(true);
+});
 
-// On hold, and not this task's: it predates materials. Today's see-through
-// piece (the Low tier's glass) darkens the board under it by its contact
-// shade and its shadow; Task 9 decides how glass is drawn at each tier.
-// Today's see-through piece (the Low tier's glass) darkens the
-// board under it by its contact shade and its shadow, as solid as it is,
-// which the 2D board has neither of. Measured on the GPU: classic's flat at
-// #cfd8dc33 on d3 (#90a4ae) reads 140,156,163 from straight above against
-// the 2D composite's 157,174,183; 143,160,167 without the shadow,
-// 151,169,177 without the contact shade, and 155,173,182 without both.
-test.fixme(
-  "from straight above, a see-through flat is the 2D board's composite",
-  async ({ page }) => {
-    await show(page, "classic", LONE_FLAT, [0, 0]);
-    await saveCopy(page, "classic", { player1flat: "#cfd8dc33" });
-    const square = (await snapshot(page)).squares.find((q) => q.coord === "d3");
-    const [pane] = await topView(page).pixels3D([["d3"]]);
-    const expected = rgbOf(compositeColors(square.color, "#cfd8dc", 0.2));
-    expect(colorMatches(pane, expected), `${pane}, 2D ${expected}`).toBe(true);
-  }
-);
+// Today's see-through piece (the Low tier's glass) darkened the board under
+// it by its contact shade and its shadow, as solid as it is, which the 2D
+// board has neither of. Measured on the GPU: classic's flat at #cfd8dc33 on
+// d3 (#90a4ae) read 140,156,163 from straight above against the 2D
+// composite's 157,174,183; 143,160,167 without the shadow, 151,169,177
+// without the contact shade, and 155,173,182 without both. Both are lighter
+// under a see-through piece now (contact.js CONTACT_UNDER, glass.js
+// LOW_SHADOW): 153,169,178.
+test("from straight above, a see-through flat is the 2D board's composite", async ({
+  page,
+}) => {
+  await show(page, "classic", LONE_FLAT, [0, 0]);
+  await atTier(page, "low");
+  await saveCopy(page, "classic", { player1flat: "#cfd8dc33" });
+  const square = (await snapshot(page)).squares.find((q) => q.coord === "d3");
+  const [pane] = await topView(page).pixels3D([["d3"]]);
+  const expected = rgbOf(compositeColors(square.color, "#cfd8dc", 0.2));
+  expect(colorMatches(pane, expected), `${pane}, 2D ${expected}`).toBe(true);
+});
 
 test("a see-through border shows the fill and takes its material", async ({
   page,
 }) => {
   await show(page, "classic", LONE_FLAT);
+  // (at Low, today's see-through drawing: board-3d-glass.spec.js has the
+  // other tiers)
+  await atTier(page, "low");
   // The border laid at 0.5 over the flat, as an opaque border
   await saveCopy(page, "classic", {
     player1border: compositeColors("#cfd8dc", "#546e7a80"),
@@ -747,6 +739,8 @@ test("a see-through border shows the fill and takes its material", async ({
 
 test("frost whitens today's glass", async ({ page }) => {
   await show(page, "classic", LONE_FLAT, [0, 0]);
+  // (today's glass: the Low tier's)
+  await atTier(page, "low");
   await saveCopy(page, "classic", { player1flat: "#cfd8dc80" });
   const centre = async () => (await topView(page).pixels3D([["d3"]]))[0];
   await setMaterials(page, only("flat", { frost: 0 }));
@@ -907,6 +901,7 @@ test("a material change draws one frame, no shadows, and compiles nothing", asyn
     ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
   }
   // Frost at Low changes how solid the glass is: its shadow too, once
+  await atTier(page, "low");
   await saveCopy(page, "classic", { player1flat: "#cfd8dc80" });
   await change(only("flat", { frost: 0 }));
   expect(await change(only("flat", { frost: 1 }))).toEqual({

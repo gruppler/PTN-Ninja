@@ -123,6 +123,24 @@ const blockWebGL = () => {
 // `shadowSize` says otherwise; in the `theme` named (classic by default),
 // with Buried Pieces `buried` ("full" by default), multisampled unless
 // `antialias` is false.
+// Draws at Quality tier `tier`, chosen as the setting is, once nothing is
+// being compiled (resetView3D sets it back)
+const pinTier = async (page, tier) => {
+  await setUI(page, "board3DQuality", tier);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          window.__vm.Board.sceneCompiling
+            ? null
+            : window.__vm.BoardScene.scene.stats().quality.tier
+        ),
+      { timeout: 60000 }
+    )
+    .toBe(tier);
+  await sceneAtRest(page);
+};
+
 const buildScene = (page, options = {}) =>
   page.evaluate(async (options) => {
     const {
@@ -130,6 +148,7 @@ const buildScene = (page, options = {}) =>
       theme = "classic",
       buried = "full",
       antialias,
+      quality,
     } = options;
     const s = await window.app.$scene3d();
     const { state, getters } = window.app.$store;
@@ -141,6 +160,9 @@ const buildScene = (page, options = {}) =>
       pixelRatio: 1,
       shadowSize,
       ...(antialias === undefined ? {} : { antialias }),
+      // (the Quality tier: Medium unless given; "low" for today's
+      // see-through pieces, which Medium and High draw as glass)
+      ...(quality === undefined ? {} : { quality }),
     });
     if (!scene) return false;
     const metrics = {
@@ -1110,7 +1132,7 @@ test("a see-through stack shows the opaque piece behind it, all the way round", 
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
-  expect(await buildScene(page)).toBe(true);
+  expect(await buildScene(page, { quality: "low" })).toBe(true);
   try {
     // White's pieces see-through red (#ff000040 over a #ff000040 border),
     // black's opaque black
@@ -1218,7 +1240,7 @@ test("see-through pieces of every kind keep their order all the way round", asyn
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
-  expect(await buildScene(page)).toBe(true);
+  expect(await buildScene(page, { quality: "low" })).toBe(true);
   try {
     // Bubbletron: white's flats, walls and capstones are see-through
     await page.evaluate(async () => {
@@ -1976,7 +1998,7 @@ test("a see-through piece darkens the board as much as it is solid", async ({
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
-  expect(await buildScene(page)).toBe(true);
+  expect(await buildScene(page, { quality: "low" })).toBe(true);
   // At the softness this was measured at (6.5), the tuned default till
   // then: at today's 4 the lone flat's shadow is sharper, and just past
   // its edge (board 2) the solid flat darkens the board by 36 levels but a
@@ -2084,13 +2106,27 @@ test("a see-through piece darkens the board as much as it is solid", async ({
         const full = none[name] - solid[name];
         // Each is darkened somewhere, by the shade or the shadow
         expect(full, name).toBeGreaterThan(5);
-        expect(
-          none[name] - part[name],
-          `${name} at ${alpha}: ${part[name]}, solid ${solid[name]}, none ${none[name]}`
-        ).toBeGreaterThan(alpha * full - 0.15 * full - 2);
-        expect(none[name] - part[name], `${name} at ${alpha}`).toBeLessThan(
+        const message = `${name} at ${alpha}: ${part[name]}, solid ${solid[name]}, none ${none[name]}`;
+        // Never darker than as solid as it is
+        expect(none[name] - part[name], message).toBeLessThan(
           alpha * full + 0.15 * full + 2
         );
+        // Where its contact shade or stack contact darkens it (board 3, on
+        // the side away from the shadow, and the groove), as much as it is
+        // solid. Just past its other edges, where its cast shadow darkens
+        // the board, lighter: a see-through piece casts its shadow from
+        // LOW_SHADOW of what its alpha covers (glass.js), so that the board
+        // seen through it from straight above is the 2D board's colour,
+        // and the shadow maps' VSM test cuts a faint shadow off (measured
+        // on the GPU: 0.06 to 0.07 of the solid flat's at 0.3, 0.14 to 0.24
+        // at 0.6, where they were about as solid)
+        if (name === "board 3" || name === "groove") {
+          expect(none[name] - part[name], message).toBeGreaterThan(
+            alpha * full - 0.15 * full - 2
+          );
+        } else {
+          expect(none[name] - part[name], message).toBeGreaterThanOrEqual(0);
+        }
       }
     }
     // Wholly see-through, nothing darkens the board: as bare as far away
@@ -2110,7 +2146,7 @@ test("a see-through piece's faces and sides each show as much as their colours l
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
-  expect(await buildScene(page)).toBe(true);
+  expect(await buildScene(page, { quality: "low" })).toBe(true);
   // At the softness this was measured at (6.5), the tuned default till
   // then: at today's 4, a third-solid side shows the flats behind it 16
   // levels where its share would be over 20 (task 16's report)
@@ -2279,7 +2315,7 @@ test("a see-through piece behind a see-through wall shows its near side", async 
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
-  expect(await buildScene(page)).toBe(true);
+  expect(await buildScene(page, { quality: "low" })).toBe(true);
   try {
     // Bubbletron as shipped: see-through faces in opaque sides. White's flat
     // on c4, and, as `wall` says, black's wall on c3 right in front of it,
@@ -2416,7 +2452,7 @@ test("an opaque theme takes none of the see-through pieces' extra passes", async
     page,
     '[Size "6"]\n[TPS "x2,2,x3/x,1,21,2S,x2/x,12,1C,x,2,x/2,x,121,2C,1,x/x,1,x,2,x2/1,x,21212121,x3 1 14"]'
   );
-  expect(await buildScene(page)).toBe(true);
+  expect(await buildScene(page, { quality: "low" })).toBe(true);
   try {
     // classic, Full Size and Fade, from above and tilted: the frame that
     // draws the shadow maps, and one that doesn't
@@ -8388,82 +8424,82 @@ test.describe("with WebGL", () => {
   // composite on every renderer; the 2D board only under software
   // rendering, where its pixel is the composite (41,48,87): on the GPU the
   // 2D board draws it 35,40,73, which is not.
-  // On hold (Task 9's): with soft lamps the 3D flat reads 37,44,78 on both
-  // renderers against the composite's 41,49,87 (blue 9 levels under). The
-  // sharp lamps' lift (lampSoftness 0) made up for its contact shade and
-  // cast shadow; softened, they show.
-  test.fixme(
-    "from straight above, a see-through flat's centre is the 2D board's pixel",
-    async ({ page }) => {
-      await expectFullQuality(page);
-      const viewport = page.viewportSize();
-      await page.setViewportSize({ width: 1600, height: 1200 });
-      const { enter3D, pixels3D } = topView(page);
-      try {
-        await setUI(page, "themeID", "bubbletron");
-        await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,1,x2/x6/x6 2 2"]');
-        await choose(page, "2d");
-        const stone = page
-          .locator(".board .stone:not(.unplayed):not(.outline)")
-          .first();
-        const box = await stone.boundingBox();
-        const shot = await page.screenshot({
-          clip: {
-            x: box.x + box.width / 2,
-            y: box.y + box.height / 2,
-            width: 1,
-            height: 1,
-          },
-        });
-        const flat2D = await page.evaluate(async (data) => {
-          const image = new Image();
-          image.src = "data:image/png;base64," + data;
-          await image.decode();
-          const canvas = document.createElement("canvas");
-          canvas.width = canvas.height = 1;
-          const context = canvas.getContext("2d");
-          context.drawImage(image, 0, 0);
-          return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
-        }, shot.toString("base64"));
-        // The flat's fill over d3's square, as the scene's theme has them
-        const { square, fill } = await page.evaluate(async () => {
-          const { layout, theme } = await window.app.$scene3d();
-          const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
-          const square = layout
-            .squares({ size: 6, transform: [0, 0] })
-            .find((s) => s.coord === "d3");
-          const ring = layout.shownRing(square.ring, 6, colors.rings);
-          return {
-            square: (colors.rings.squares[ring] || colors.squares)[
-              square.dark ? 1 : 0
-            ],
-            fill: window.app.$store.state.ui.theme.colors.player1flat,
-          };
-        });
-        const composite = rgbOf(compositeColors(square, fill));
-        await enter3D();
-        const [flat3D] = await pixels3D([["d3"]]);
+  // At Low (Medium and High draw it as glass: board-3d-glass.spec.js). With
+  // soft lamps the flat's contact shade and cast shadow darkened the board
+  // seen through it (37,44,78); they are lighter under a see-through piece
+  // (contact.js CONTACT_UNDER, glass.js LOW_SHADOW).
+  test("from straight above, a see-through flat's centre is the 2D board's pixel", async ({
+    page,
+  }) => {
+    await expectFullQuality(page);
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 1600, height: 1200 });
+    const { enter3D, pixels3D } = topView(page);
+    try {
+      await setUI(page, "themeID", "bubbletron");
+      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,1,x2/x6/x6 2 2"]');
+      await choose(page, "2d");
+      const stone = page
+        .locator(".board .stone:not(.unplayed):not(.outline)")
+        .first();
+      const box = await stone.boundingBox();
+      const shot = await page.screenshot({
+        clip: {
+          x: box.x + box.width / 2,
+          y: box.y + box.height / 2,
+          width: 1,
+          height: 1,
+        },
+      });
+      const flat2D = await page.evaluate(async (data) => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + data;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      }, shot.toString("base64"));
+      // The flat's fill over d3's square, as the scene's theme has them
+      const { square, fill } = await page.evaluate(async () => {
+        const { layout, theme } = await window.app.$scene3d();
+        const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+        const square = layout
+          .squares({ size: 6, transform: [0, 0] })
+          .find((s) => s.coord === "d3");
+        const ring = layout.shownRing(square.ring, 6, colors.rings);
+        return {
+          square: (colors.rings.squares[ring] || colors.squares)[
+            square.dark ? 1 : 0
+          ],
+          fill: window.app.$store.state.ui.theme.colors.player1flat,
+        };
+      });
+      const composite = rgbOf(compositeColors(square, fill));
+      await enter3D();
+      await pinTier(page, "low");
+      const [flat3D] = await pixels3D([["d3"]]);
+      expect(
+        colorMatches(flat3D, composite),
+        `3D ${flat3D}, composite ${composite}`
+      ).toBe(true);
+      if ((await rendererKind(page)) === "software") {
         expect(
-          colorMatches(flat3D, composite),
-          `3D ${flat3D}, composite ${composite}`
+          colorMatches(flat2D, composite),
+          `2D ${flat2D}, composite ${composite}`
         ).toBe(true);
-        if ((await rendererKind(page)) === "software") {
-          expect(
-            colorMatches(flat2D, composite),
-            `2D ${flat2D}, composite ${composite}`
-          ).toBe(true);
-        } else {
-          test.info().annotations.push({
-            type: "skipped",
-            description: `2D against the composite on the GPU: 2D ${flat2D}, 3D ${flat3D}, composite ${composite}`,
-          });
-        }
-      } finally {
-        await page.setViewportSize(viewport);
-        await setUI(page, "themeID", "classic");
+      } else {
+        test.info().annotations.push({
+          type: "skipped",
+          description: `2D against the composite on the GPU: 2D ${flat2D}, 3D ${flat3D}, composite ${composite}`,
+        });
       }
+    } finally {
+      await page.setViewportSize(viewport);
+      await setUI(page, "themeID", "classic");
     }
-  );
+  });
 
   // A see-through flat is a pane: its fill over what is behind it, and its
   // border a band laid over the fill. White's flat on d3 in Bubbletron with
@@ -8516,6 +8552,8 @@ test.describe("with WebGL", () => {
       await setUI(page, "themeID", "classic");
       await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x3,2,x2/x6/x6 1 3"]');
       await enter3D();
+      // (today's see-through drawing, which Low keeps)
+      await pinTier(page, "low");
       const [blackD3] = await pixels3D([["d3"]]);
       const lift = [0, 1, 2].map(
         (c) => toLinear(blackD3[c]) - toLinear(rgbOf("#546e7a")[c])
@@ -10426,6 +10464,7 @@ test.describe("the last move's outline", () => {
         antialias: false,
         theme: "bubbletron",
         buried: "fade",
+        quality: "low",
       })
     ).toBe(true);
     await look(page, TILT);

@@ -12,12 +12,18 @@ import {
 } from "three";
 import { litShader } from "./lights";
 import { pieceBordersOf } from "../utils/pieceBorders";
+import { DEFAULTS } from "../utils/materials";
 import {
+  GLASS_FROST_COVER,
+  GLASS_FROST_ROUGHNESS,
+  GLASS_FROST_WHITE,
+  GLASS_ROUGHNESS,
   GROUP_SCALE,
   OCTAVES,
   RECIPES,
   TEXTURE_FRAGMENT,
   TEXTURE_HEAD,
+  TEXTURE_INDEX,
   TEXTURE_LAYERS,
   TEXTURE_METALNESS,
   TEXTURE_NORMAL,
@@ -290,6 +296,32 @@ const STACK_FRAGMENT = /* glsl */ `
   #endif
 `;
 
+// A glass slot (textures.js packMaterial's, at Medium and High) of a
+// material not drawn as glass (glass.js): a faded piece's. Drawn as Low draws
+// it, as today's see-through piece: its frost (from its roughness,
+// glassRoughness) whitening its colour and raising its alpha as looks.js
+// lowFrost does, at the default piece roughness.
+const LOW_GLASS_FRAGMENT = /* glsl */ `
+  #if !defined(GLASS_FAKE) && !defined(GLASS_SCREEN)
+    if (texKind == ${TEXTURE_INDEX.glass}) {
+      float lowFrost = clamp((matB.x - ${GLASS_ROUGHNESS.toFixed(
+        4
+      )}) / ${GLASS_FROST_ROUGHNESS.toFixed(4)}, 0.0, 1.0);
+      float lowAlpha = clamp(mix(pieceAlpha, uRimAlpha, rimAmount), 0.0, 1.0);
+      float lowK = (1.0 - lowAlpha) * lowFrost;
+      diffuseColor.rgb = sRGBTransferEOTF(vec4(mix(
+        sRGBTransferOETF(vec4(diffuseColor.rgb, 1.0)).rgb,
+        vec3(1.0),
+        ${GLASS_FROST_WHITE.toFixed(4)} * lowK
+      ), 1.0)).rgb;
+      diffuseColor.a *= lowAlpha > 0.0
+        ? (lowAlpha + ${GLASS_FROST_COVER.toFixed(4)} * lowK) / lowAlpha
+        : 1.0;
+      matB = vec4(${DEFAULTS.piece.roughness.toFixed(4)}, 0.0, 0.0, 0.0);
+    }
+  #endif
+`;
+
 // The uniforms of a material's three slots (TEXTURE_HEAD), each the default
 // piece material until set (setPieceMaterials, setSurfaceMaterials)
 const materialUniforms = (roughness) => {
@@ -407,6 +439,7 @@ export function pieceMaterial({
   edge = color,
   stack = stackContact(),
   edgeBand = { value: EDGE_BAND },
+  glass = {},
   layers = true,
 }) {
   const material = new MeshPhysicalMaterial({ roughness: 0.5, metalness: 0 });
@@ -432,6 +465,9 @@ export function pieceMaterial({
     uEdgeBand: edgeBand,
     ...materialUniforms(),
     ...stack,
+    // The glass's uniforms (glass.js glassUniforms), shared by every piece
+    // material of a scene
+    ...glass,
     uRimSize: {
       value: cylinder
         ? new Vector3(CAP_DIAMETER / 2, CAP_HEIGHT, CAP_RADIUS)
@@ -494,7 +530,7 @@ export function pieceMaterial({
     fragment = replaceChunk(
       fragment,
       "color_fragment",
-      RIM_FRAGMENT + STACK_FRAGMENT + TEXTURE_FRAGMENT
+      RIM_FRAGMENT + STACK_FRAGMENT + TEXTURE_FRAGMENT + LOW_GLASS_FRAGMENT
     );
     shader.fragmentShader = withLook(fragment);
   };
@@ -520,7 +556,7 @@ export const FADED_OPACITY = 0.6;
 // see-through underside). It shares the material's colors and uniforms.
 // Throws, as afterChunk does, if three.js's chunk no longer reads
 // receiveShadow, which would leave the insides shadowed unseen
-const innerLights = () => {
+export const innerLights = () => {
   const chunk = ShaderChunk.lights_fragment_begin;
   if (!/receiveShadow/.test(chunk)) {
     throw new Error(
@@ -647,8 +683,18 @@ export function seeThroughShadowMaterial(material) {
   const depth = new MeshDepthMaterial();
   depth.defines = { ...material.defines };
   const { uFaceAlpha, uEdgeAlpha, uRimSize } = material.userData.uniforms;
+  // How dark it is, as a share of how solid the piece is (glass.js
+  // glassUniforms' uGlassShadow, shared by a scene's piece materials)
+  const uGlassShadow = material.userData.uniforms.uGlassShadow || {
+    value: 1,
+  };
   depth.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uFaceAlpha, uEdgeAlpha, uRimSize });
+    Object.assign(shader.uniforms, {
+      uFaceAlpha,
+      uEdgeAlpha,
+      uRimSize,
+      uGlassShadow,
+    });
     shader.vertexShader = afterChunk(
       afterChunk(shader.vertexShader, "common", "varying vec3 vHashPos;"),
       "begin_vertex",
@@ -661,6 +707,7 @@ export function seeThroughShadowMaterial(material) {
         `varying vec3 vHashPos;
         uniform float uFaceAlpha;
         uniform float uEdgeAlpha;
+        uniform float uGlassShadow;
         uniform vec3 uRimSize;`
       ),
       "clipping_planes_fragment",
@@ -683,6 +730,8 @@ export function seeThroughShadowMaterial(material) {
           );
         #endif
         float hashAlpha = mix(uEdgeAlpha, uFaceAlpha, hashFace);
+        // (an opaque surface's whole)
+        hashAlpha = hashAlpha >= 1.0 ? 1.0 : uGlassShadow * hashAlpha;
         if (float(h & 65535u) / 65536.0 >= hashAlpha) discard;`
     );
   };

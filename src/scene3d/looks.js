@@ -6,6 +6,7 @@
 import { compositeColors } from "../themes";
 import { slotLook } from "../utils/materials";
 import { shownRing } from "./layout";
+import { GLASS_FROST_COVER, GLASS_FROST_WHITE } from "./textures";
 import {
   setPieceColors,
   setPieceMaterials,
@@ -14,9 +15,9 @@ import {
 
 // Frost as a see-through drawing shows it, with uniforms only: the colour
 // towards white by GLASS_FROST_WHITE · frost · (1 − alpha), the alpha
-// towards 1 by GLASS_FROST_COVER · frost · (1 − alpha)
-export const GLASS_FROST_WHITE = 0.2;
-export const GLASS_FROST_COVER = 0.5;
+// towards 1 by GLASS_FROST_COVER · frost · (1 − alpha) (in textures.js,
+// which the shaders that draw it in place of this read too)
+export { GLASS_FROST_COVER, GLASS_FROST_WHITE };
 
 // An alpha to 4 places, as theme.js has them
 const round = (alpha) => Math.round(alpha * 10000) / 10000;
@@ -200,11 +201,12 @@ const drawnKey = (alpha, glass) => JSON.stringify([alpha, glass]);
 // their colours (a glass piece's at Low through lowFrost) and their slots'
 // uniforms. `pieces` are the solid pieces' materials, keyed player and kind
 // ("1flat"), `surfaces` the surfaces' by slot: { board, panel, frame }, each
-// a list. A glass piece is drawn as today's see-through piece with
-// `lowGlass` (until Task 9 makes it per tier). Returns { glassChanged:
-// whether any alpha drawn or any mesh's glass changed since this was last
-// called with it, pieces: pieceLooks' as applied (after lowFrost),
-// surfaces: surfaceLooks' }.
+// a list. With `lowGlass` (the Low tier's: QUALITY's glass "today"), a glass
+// piece is drawn as today's see-through piece, its frost by lowFrost;
+// without, its slots are glass, which glass.js's materials draw, frost and
+// all. Returns { glassChanged: whether any alpha drawn or any mesh's glass
+// changed since this was last called with it, pieces: pieceLooks' as
+// applied (after lowFrost, at Low), surfaces: surfaceLooks' }.
 export function applyLooks(
   { pieces, surfaces },
   theme,
@@ -216,9 +218,12 @@ export function applyLooks(
   [1, 2].forEach((player) =>
     KINDS.forEach((kind) => {
       const look = looked[player][kind];
-      const face = lowFrost(look.color, look.alpha.face, look.frost.face);
-      const edge = lowFrost(look.edge, look.alpha.edge, look.frost.edge);
-      const rim = lowFrost(look.rim, look.alpha.rim, look.frost.rim);
+      // (at Medium and High the glass's shader draws its frost)
+      const frosted = (color, alpha, frost) =>
+        lowGlass ? lowFrost(color, alpha, frost) : { color, alpha };
+      const face = frosted(look.color, look.alpha.face, look.frost.face);
+      const edge = frosted(look.edge, look.alpha.edge, look.frost.edge);
+      const rim = frosted(look.rim, look.alpha.rim, look.frost.rim);
       Object.assign(look, {
         color: face.color,
         edge: edge.color,

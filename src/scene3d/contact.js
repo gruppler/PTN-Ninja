@@ -5,7 +5,9 @@
 // it only darkens and never tints. Only a stack's bottom piece has one, on
 // the board or the table: a piece on another has the stack contact
 // (materials.js). A see-through piece's shade is as dark as the piece is
-// solid: its `opacity`, its fill's alpha (1, the whole shade, by default).
+// solid: its `opacity`, its fill's alpha (1, the whole shade, by default);
+// and under it, inside its footprint, where only the board seen through it
+// shows, as dark as its `under` (its opacity by default): see CONTACT_UNDER.
 import {
   AddEquation,
   CustomBlending,
@@ -33,6 +35,13 @@ export const CONTACT_SPREAD = 0.03;
 // wider than the spread, a ramp that starts under the piece, so that the
 // footprint's edge is already part-way out
 export const CONTACT_FEATHER = 0.1;
+// How dark the shade under a see-through piece is inside its footprint, as a
+// share of its opacity: lighter than round it, so that the board seen
+// through it from straight above is the 2D board's colour, as the 2D board
+// draws no shade under a see-through piece (where the shade round its edge
+// shows the piece standing on the board). Its own ramp first: from the
+// ramp's inner end, over as much again inward.
+export const CONTACT_UNDER = 0.25;
 
 // The distance from a rounded rectangle centered on the origin, with these
 // half sizes and corner radius, negative inside it
@@ -45,16 +54,19 @@ const ROUNDED_RECT = /* glsl */ `
 
 const vertexShader = /* glsl */ `
   attribute vec4 footprint;
+  attribute float under;
   uniform float spread;
   varying vec2 local;
   varying vec3 shape;
   varying float solid;
+  varying float solidUnder;
   void main() {
     // The unit plane runs from -0.5 to 0.5; the instance's scale stretches it
     // over the footprint and the spread on every side
     local = position.xz * 2.0 * (footprint.xy + spread);
     shape = footprint.xyz;
     solid = footprint.w;
+    solidUnder = under;
     gl_Position =
       projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   }
@@ -67,13 +79,20 @@ const fragmentShader = /* glsl */ `
   varying vec2 local;
   varying vec3 shape;
   varying float solid;
+  varying float solidUnder;
   ${ROUNDED_RECT}
   void main() {
     float d = roundedRect(local, shape.xy, shape.z);
     // At least a pixel wide, so that a hard edge is still smooth
     float ramp = max(feather, fwidth(d));
+    // (as solid as under it inside its ramp, the same for an opaque piece)
+    float dark = mix(
+      solidUnder,
+      solid,
+      smoothstep(spread - 2.0 * ramp, spread - ramp, d)
+    );
     float shade =
-      1.0 - strength * solid * (1.0 - smoothstep(spread - ramp, spread, d));
+      1.0 - strength * dark * (1.0 - smoothstep(spread - ramp, spread, d));
     gl_FragColor = vec4(vec3(shade), 1.0);
   }
 `;
@@ -133,6 +152,10 @@ export function createContactShade(parent) {
       "footprint",
       new InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
     );
+    geometry.setAttribute(
+      "under",
+      new InstancedBufferAttribute(new Float32Array(capacity), 1)
+    );
     mesh = new InstancedMesh(geometry, material, capacity);
     mesh.userData.capacity = capacity;
     mesh.frustumCulled = false;
@@ -158,20 +181,24 @@ export function createContactShade(parent) {
       }
       reserve(shades.length);
       const footprint = mesh.geometry.getAttribute("footprint");
+      const under = mesh.geometry.getAttribute("under");
       shades.forEach((shade, i) => {
         position.set(shade.x, shade.y, shade.z);
         quaternion.setFromAxisAngle(Y, shade.yaw || 0);
         scale.set(shade.width + 2 * spread, 1, shade.depth + 2 * spread);
         mesh.setMatrixAt(i, matrix.compose(position, quaternion, scale));
+        const opacity = shade.opacity === undefined ? 1 : shade.opacity;
         footprint.setXYZW(
           i,
           shade.width / 2,
           shade.depth / 2,
           shade.radius,
-          shade.opacity === undefined ? 1 : shade.opacity
+          opacity
         );
+        under.setX(i, shade.under === undefined ? opacity : shade.under);
       });
       footprint.needsUpdate = true;
+      under.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.count = shades.length;
       mesh.visible = true;

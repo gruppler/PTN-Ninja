@@ -52,6 +52,7 @@ import {
   CONTACT_FEATHER,
   CONTACT_SPREAD,
   CONTACT_STRENGTH,
+  CONTACT_UNDER,
   createContactShade,
 } from "./contact";
 import { COUNT_LIFT, createCounts, createMarks } from "./counts";
@@ -88,6 +89,12 @@ import {
   turnNeed,
 } from "./layout";
 import { applyLooks, squareSlot } from "./looks";
+import {
+  GLASS_REFLECTION,
+  GLASS_SHADOW,
+  createGlassLayer,
+  glassUniforms,
+} from "./glass";
 import { emptyMaterialSet, resolveMaterials } from "../utils/materials";
 import { afterChunk, replaceChunk } from "./textures";
 import {
@@ -204,7 +211,8 @@ const SHADOW_ROOM = 0.05;
 // contact (materials.js), each with its strength, its reach and the width of
 // the soft ramp at its edge; and how wide the band Piece Borders' Edge adds
 // to a piece's narrow faces is, as a share of the ring's (materials.js
-// EDGE_BAND).
+// EDGE_BAND); and how strongly glass pieces reflect the environment, at
+// Medium and High (glass.js GLASS_REFLECTION).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -220,6 +228,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   stackReach: STACK_CONTACT_REACH,
   stackFeather: STACK_CONTACT_FEATHER,
   edgeBand: EDGE_BAND,
+  glassReflection: GLASS_REFLECTION,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -597,6 +606,9 @@ export function createScene(
   // The width of Edge's band (TUNING_DEFAULTS.edgeBand), which every piece
   // material shares
   const edgeBand = { value: EDGE_BAND };
+  // The glass's uniforms (glass.js glassUniforms), which every piece
+  // material shares
+  const glassShared = glassUniforms();
   [1, 2].forEach((color) => {
     KINDS.forEach((kind) => {
       const material = pieceMaterial({
@@ -606,6 +618,7 @@ export function createScene(
         shape: kind === "cap" ? "cylinder" : "box",
         stack,
         edgeBand,
+        glass: glassShared,
       });
       materials[color + kind] = material;
       fadedMaterials[color + kind] = fadedPieceMaterial(material);
@@ -628,11 +641,21 @@ export function createScene(
     flatSides,
     stack,
     edgeBand,
+    glass: glassShared,
     noShadow,
   });
-  // Every piece material, the stand-ins' too, and every textured surface's,
-  // as a tier sets them (tiers.js applyTier)
+  // Glass pieces at Medium and High (glass.js): their materials, far faces
+  // and stand-ins, and High's frame copy
+  const glass = createGlassLayer(scene, renderer, {
+    materials,
+    uniforms: glassShared,
+    noShadow,
+  });
+  glass.setMode(QUALITY[tier].glass);
+  // Every piece material, the stand-ins' and the glass's too, and every
+  // textured surface's, as a tier sets them (tiers.js applyTier)
   const tierPieces = () => [
+    ...glass.materials(),
     ...Object.values(materials),
     ...Object.values(fadedMaterials),
     ...Object.values(nearMaterials),
@@ -770,10 +793,14 @@ export function createScene(
     // The marks on the squares belong to the board too: in front only while
     // it turns, with it
     highlightGroup.visible = Boolean(ride);
+    // Glass at Medium and High is drawn in the main pass: here only its
+    // depth, so that it hides what it hides
+    const glassBack = glass.beforeFront();
     try {
       renderer.render(scene, camera);
       counts.frontCalls = renderer.info.render.calls;
     } finally {
+      glassBack();
       // Whatever happens, the whole frame keeps its board
       surfaces.forEach((material) => (material.colorWrite = true));
       labelGroup.visible = true;
@@ -857,11 +884,15 @@ export function createScene(
     // The faded pieces, and those of a see-through theme color, are
     // see-through: drawn twice, in front and here, they would show twice as
     // strong. With a front canvas they are drawn there only, over the
-    // interface and the whole frame under it.
+    // interface and the whole frame under it; but glass, at Medium and
+    // High, here only (glass.js).
     const hidden = frontContext
       ? Object.keys(meshes)
           .filter(
-            (key) => meshes[key].material.transparent && meshes[key].visible
+            (key) =>
+              meshes[key].material.transparent &&
+              meshes[key].visible &&
+              glass.hiddenInMain(key)
           )
           // (and the inside of their sides, which shows only through them:
           // in front, they cover it whole)
@@ -1077,6 +1108,7 @@ export function createScene(
     }
     lost = false;
     makeEnvironment();
+    glass.restore();
     shadowsDirty = true;
     if (onContextRestored) {
       onContextRestored();
@@ -1129,7 +1161,8 @@ export function createScene(
     const applied = applyLooks(
       { pieces: materials, surfaces: surfaceSlots },
       sceneColors,
-      resolved
+      resolved,
+      { lowGlass: QUALITY[tier].glass === "today" }
     );
     looksShown = { pieces: applied.pieces, surfaces: applied.surfaces.looks };
     const colors = applied.surfaces.colors;
@@ -1378,7 +1411,12 @@ export function createScene(
   // is hidden by the pile's near surface, as a see-through piece behind it
   // would be.
   // Opaque meshes keep three.js's own order.
-  const orderSeeThrough = () =>
+  const orderSeeThrough = () => {
+    // Which meshes are glass, and their materials (glass.js)
+    glass.update(
+      { meshes, nearMeshes, innerMeshes },
+      looksShown ? looksShown.pieces : null
+    );
     Object.keys(meshes).forEach((key) => {
       const mesh = meshes[key];
       const faded = key.endsWith(FADED);
@@ -1392,17 +1430,28 @@ export function createScene(
         ? shadowMaterials[key]
         : undefined;
     });
+  };
 
   // How solid a piece is, as its contact shades are dark: the alpha of
   // the surface it rests on (a wall's side, a flat's or a capstone's face),
-  // 1 for an opaque piece
+  // 1 for an opaque piece; glass's, at Medium and High, GLASS_SHADOW of that
   const solidity = ({ color, kind }) => {
     const material = materials[color + kind];
     if (!material || !material.transparent) {
       return 1;
     }
     const { uFaceAlpha, uEdgeAlpha } = material.userData.uniforms;
-    return kind === "wall" ? uEdgeAlpha.value : uFaceAlpha.value;
+    const alpha = kind === "wall" ? uEdgeAlpha.value : uFaceAlpha.value;
+    return alpha < 1 && glass.isGlass(color + kind)
+      ? alpha * GLASS_SHADOW
+      : alpha;
+  };
+
+  // How dark a piece's contact shade is under it, inside its footprint
+  // (contact.js CONTACT_UNDER): as round it, but for a see-through piece's
+  const underOf = ({ color, kind }, opacity) => {
+    const material = materials[color + kind];
+    return material && material.transparent ? opacity * CONTACT_UNDER : opacity;
   };
 
   // Each near-surface mesh is drawn with its mesh, with as many pieces, while
@@ -1428,6 +1477,8 @@ export function createScene(
         counts.innerSides += inner.visible ? 1 : 0;
       }
     });
+    // and the glass's far faces, stand-ins and frame copy with them
+    glass.sync();
   };
 
   // Where each outlined piece's hull was brought up to as last written, by
@@ -1779,12 +1830,12 @@ export function createScene(
     });
     const shades = contactShades(resting);
     const byId = new Map(resting.map((piece) => [piece.id, piece]));
-    shades.forEach(
-      (shade) =>
-        (shade.opacity =
-          solidity(byId.get(shade.id)) *
-          (nearness.has(shade.id) ? nearness.get(shade.id) : 1))
-    );
+    shades.forEach((shade) => {
+      shade.opacity =
+        solidity(byId.get(shade.id)) *
+        (nearness.has(shade.id) ? nearness.get(shade.id) : 1);
+      shade.under = underOf(byId.get(shade.id), shade.opacity);
+    });
     if (ride) {
       // The shades of the pieces riding the board, as they lay before it
       // turned, carried with it: each turned with its piece
@@ -1793,9 +1844,11 @@ export function createScene(
       const from = new Map(ride.from.map((piece) => [piece.id, piece]));
       contactShades(ride.from).forEach((shade) => {
         const piece = shown.get(shade.id);
+        const opacity = solidity(from.get(shade.id));
         shades.push({
           ...shade,
-          opacity: solidity(from.get(shade.id)),
+          opacity,
+          under: underOf(from.get(shade.id), opacity),
           x: shade.x * cos - shade.z * sin,
           y: shade.y + ride.lift,
           z: shade.x * sin + shade.z * cos,
@@ -2472,6 +2525,7 @@ export function createScene(
         feather: tuning.stackFeather,
       });
       edgeBand.value = tuning.edgeBand;
+      glassShared.uGlassReflection.value = tuning.glassReflection;
       invalidate();
     },
 
@@ -2492,6 +2546,7 @@ export function createScene(
         stackReach: stack.uStackReach.value,
         stackFeather: stack.uStackFeather.value,
         edgeBand: edgeBand.value,
+        glassReflection: glassShared.uGlassReflection.value,
       };
     },
 
@@ -2541,8 +2596,9 @@ export function createScene(
       const glassChanged = applyAll();
       slotSquares();
       colorSquares();
+      // (and the glass's frost, whose frame copy takes mipmaps)
+      orderSeeThrough();
       if (glassChanged) {
-        orderSeeThrough();
         piecesMoved = true;
         shadowsDirty = true;
       }
@@ -2995,13 +3051,19 @@ export function createScene(
     // Draws at Quality tier `tier` (utils/quality.js QUALITY's): its
     // resolution, shadow maps and their blur, textures' octaves and layers
     // (one recompile, as the next frame or precompile draws), and its glass
-    // mode (every one drawn as "today" for now); the shadows drawn again, and
-    // one frame
+    // mode (glass.js); the shadows drawn again, and one frame
     setQuality(next) {
       if (disposed || !QUALITY[next]) {
         return;
       }
       tier = next;
+      glass.setMode(QUALITY[tier].glass);
+      if (sceneColors) {
+        // (frost drawn by lowFrost at Low only)
+        applyAll();
+      }
+      orderSeeThrough();
+      piecesMoved = true;
       applyTier(tier, {
         renderer,
         lights,
@@ -3036,7 +3098,7 @@ export function createScene(
       }
       return compileTier(renderer, scene, camera, {
         tier: next,
-        variants: standIns.variants,
+        variants: standIns.variantsAt(next),
         surfaces: tierSurfaces,
       });
     },
@@ -3055,7 +3117,7 @@ export function createScene(
       if (disposed || lost || !lights) {
         return;
       }
-      precompileTier(renderer, scene, camera, standIns.variants);
+      precompileTier(renderer, scene, camera, standIns.variantsAt(tier));
       shadowsDirty = true;
     },
 
@@ -3218,6 +3280,9 @@ export function createScene(
         seeThrough: Object.values(materials).filter(
           (material) => material.transparent
         ).length,
+        // Glass pieces (glass.js): the mode drawn, the glass meshes shown,
+        // and the bytes of High's frame copy
+        glass: glass.stats(),
       };
     },
 
@@ -3331,6 +3396,7 @@ export function createScene(
         disposeLights(lights);
       }
       standIns.dispose();
+      glass.dispose();
       flat.dispose();
       cap.dispose();
       flatSides.dispose();

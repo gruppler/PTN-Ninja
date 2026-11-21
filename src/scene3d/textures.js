@@ -14,6 +14,10 @@ export const GLASS_ROUGHNESS = 0.06;
 export const GLASS_FROST_ROUGHNESS = 0.45;
 export const glassRoughness = (frost) =>
   GLASS_ROUGHNESS + GLASS_FROST_ROUGHNESS * frost;
+// How frost whitens see-through glass's colour and raises its alpha
+// (looks.js lowFrost, and the shaders that draw it in its place)
+export const GLASS_FROST_WHITE = 0.2;
+export const GLASS_FROST_COVER = 0.5;
 
 // The roughness of the sheen's and the clearcoat's layers
 export const SHEEN_ROUGHNESS = 0.6;
