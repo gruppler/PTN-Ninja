@@ -63,6 +63,12 @@ export const STACK_CONTACT_REACH = 0.03;
 // under it
 export const STACK_CONTACT_FEATHER = 0.05;
 
+// How wide the band Piece Borders' Edge adds to a piece's narrow faces (and
+// a capstone's side) is, as a share of the ring's width: the tuning panel's
+// edgeBand. pieceMaterial's `edgeBand` is the uniform holding it, which
+// every piece material of a scene shares.
+export const EDGE_BAND = 0.35;
+
 // What can lie on a piece, as the stack contact knows it (STACK_FRAGMENT)
 export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
 
@@ -78,17 +84,21 @@ export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
 // on the rim of its top seen from above, and one at its base (its base's
 // disc and the band of its side `uRimWidth` up from it).
 //
-// That is Piece Borders' "ring" (uRimOn 1). Its "edge" (uRimOn 2) draws the
-// same band along every edge of the piece, on each face that meets there.
-// On a box, the ring as it is (which already lies on the rounding of the
-// edges round the broad faces), and on the narrow faces, below the broad
-// faces' rounding, a band as wide from where each rounding meets the face:
-// along its long edges, and at its ends, where it covers the rounding to
-// the next narrow face as well, so that the band runs on across it. From
-// straight above a flat, the narrow faces are out of sight: Edge is Ring.
-// A narrow face narrower than two bands is all border. On a capstone, the
-// band of its side runs below its top's rounding too. Each lies in the
-// piece's own frame, and is drawn with the border's slot, as the ring is.
+// That is Piece Borders' "ring" (uRimOn 1). Its "edge" (uRimOn 2) draws a
+// band along every edge of the piece, on each face that meets there. On a
+// box, the ring as it is (which already lies on the rounding of the edges
+// round the broad faces, where seen from the side it shows as a band too),
+// and on the narrow faces, past the broad faces' rounding, a thinner band
+// from where each rounding meets the face: `uEdgeBand` times the ring's
+// width, no more than a third of a flat's narrow face, and faded rather
+// than drawn thinner than a pixel. At a narrow face's ends, the band is as
+// wide, seen face on, as the border along its long edges is (the ring's
+// part of the rounding and the thinner band): it lies across the rounding
+// to the next narrow face, from each face's side of it, so that it runs on
+// round the corner. From straight above a flat, the narrow faces are out of
+// sight: Edge is Ring. On a capstone, the thinner band runs down its side
+// below its top's rounding. Each lies in the piece's own frame, and is
+// drawn with the border's slot, as the ring is.
 //
 // A box-shaped piece is two-toned: its broad faces are `color`, its narrow
 // faces `edge`, blended across the outer half of the rounding between them,
@@ -98,6 +108,15 @@ const RIM_HEAD = /* glsl */ `
   float rimUnder(float d, float edge) {
     float soft = max(fwidth(d), 1e-5);
     return 1.0 - smoothstep(edge - soft, edge, d);
+  }
+  // 1 below 0, and a band from 0 to width: as rimUnder, but no thinner
+  // than a pixel, and as much fainter as it is thinner than one
+  float rimThin(float d, float width) {
+    float soft = max(fwidth(d), 1e-5);
+    float wide = max(width, soft);
+    float cover = min(width / soft, 1.0);
+    return (1.0 - smoothstep(wide - soft, wide, d))
+      * mix(1.0, cover, smoothstep(-soft, 0.0, d));
   }
   // How far p (made positive) is inward from the outline of a rounded
   // rectangle of half sizes size and corner radius radius
@@ -133,10 +152,18 @@ const RIM_FRAGMENT = /* glsl */ `
     // uRimSize: radius, height, the top's rounding
     float rimTop = uRimSize.y - vRimPos.y;
     float rimInTop = rimUnder(rimTop, uRimSize.z);
+    // With Edge, the thinner band: no more than a third of the side
+    float rimEdgeWidth = min(
+      uEdgeBand * uRimWidth,
+      (uRimSize.y - uRimSize.z) / 3.0
+    );
     // On the side, up from its base, and with Edge, down from where the
     // top's rounding meets it
     rimBand = mix(
-      rimUnder(min(vRimPos.y, rimTop - rimEdge * uRimSize.z), uRimWidth),
+      max(
+        rimUnder(min(vRimPos.y, rimTop), uRimWidth),
+        rimEdge * rimThin(rimTop - uRimSize.z, rimEdgeWidth)
+      ),
       rimUnder(uRimSize.x - length(vRimPos.xz), uRimWidth),
       rimInTop
     );
@@ -158,13 +185,23 @@ const RIM_FRAGMENT = /* glsl */ `
     float rimE = uRimSize.y - rimA.y;
     float rimD = rimInset(rimA.xz, uRimSize.xx, rimRadius);
     rimBand = rimUnder(rimE, rimRadius) * rimUnder(rimD, uRimWidth);
-    // With Edge, on the narrow faces, past the broad faces' rounding: as
-    // wide from where it ends, and from where the rounding to the next
-    // narrow face begins (each of them, on a narrow face, is at 0 from its
-    // own plane's), or on that rounding
+    // With Edge, the thinner band, no more than a third of a flat's narrow
+    // face (between its roundings); and how far the ring's part of the
+    // broad faces' rounding reaches down a narrow face, seen face on
+    float rimEdgeWidth = min(
+      uEdgeBand * uRimWidth,
+      (uRimSize.y - rimRadius) * 2.0 / 3.0
+    );
+    float rimOut = 1.0 - min(uRimWidth / rimRadius, 1.0);
+    float rimRise = rimRadius * sqrt(max(1.0 - rimOut * rimOut, 0.0));
+    // With Edge, on the narrow faces: the thinner band past the broad faces'
+    // rounding, from where it ends; and at each end, a band as wide, seen
+    // face on, as that and the ring's part of the rounding together, in from
+    // the outline (on a narrow face or the rounding to the next, the nearer
+    // of the two narrow faces' outlines is the one it is seen from)
     float rimSide = max(
-      rimUnder(rimE - rimRadius, uRimWidth),
-      rimUnder(uRimSize.x - min(rimA.x, rimA.z) - rimRadius, uRimWidth)
+      rimThin(rimE - rimRadius, rimEdgeWidth),
+      rimUnder(uRimSize.x - min(rimA.x, rimA.z), rimRise + rimEdgeWidth)
     );
     // On the broad faces' rounding, only where the ring lies (so that,
     // from straight above, it is the ring): it fills the ring's own
@@ -330,6 +367,7 @@ export function pieceMaterial({
   shape,
   edge = color,
   stack = stackContact(),
+  edgeBand = { value: EDGE_BAND },
   layers = true,
 }) {
   const material = new MeshPhysicalMaterial({ roughness: 0.5, metalness: 0 });
@@ -350,6 +388,7 @@ export function pieceMaterial({
     uRimAlpha: { value: 1 },
     uRimWidth: { value: 0 },
     uRimOn: { value: 1 },
+    uEdgeBand: edgeBand,
     ...materialUniforms(),
     ...stack,
     uRimSize: {
@@ -397,6 +436,7 @@ export function pieceMaterial({
       uniform float uRimAlpha;
       uniform float uRimWidth;
       uniform float uRimOn;
+      uniform float uEdgeBand;
       uniform vec3 uRimSize;
       uniform float uStackStrength;
       uniform float uStackReach;
@@ -510,6 +550,7 @@ const NEAR_FRAGMENT = /* glsl */ `
   uniform float uRimAlpha;
   uniform float uRimWidth;
   uniform float uRimOn;
+  uniform float uEdgeBand;
   uniform vec3 uRimSize;
   ${RIM_HEAD}
   void main() {

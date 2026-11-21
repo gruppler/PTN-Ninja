@@ -111,6 +111,7 @@ import {
   litShader,
 } from "./lights";
 import {
+  EDGE_BAND,
   FADED_OPACITY,
   fadedPieceMaterial,
   freeInstancedGeometry,
@@ -189,7 +190,9 @@ const SHADOW_ROOM = 0.05;
 // (three.js's shadow intensity: the share of a lamp's light a shadow takes
 // away) and blur, the contact shade on the board (contact.js) and the stack
 // contact (materials.js), each with its strength, its reach and the width of
-// the soft ramp at its edge.
+// the soft ramp at its edge; and how wide the band Piece Borders' Edge adds
+// to a piece's narrow faces is, as a share of the ring's (materials.js
+// EDGE_BAND).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -204,6 +207,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   stackStrength: STACK_CONTACT_STRENGTH,
   stackReach: STACK_CONTACT_REACH,
   stackFeather: STACK_CONTACT_FEATHER,
+  edgeBand: EDGE_BAND,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -567,6 +571,9 @@ export function createScene(
   const meshes = {};
   // The stack contact's uniforms, which every piece material shares
   const stack = stackContact();
+  // The width of Edge's band (TUNING_DEFAULTS.edgeBand), which every piece
+  // material shares
+  const edgeBand = { value: EDGE_BAND };
   [1, 2].forEach((color) => {
     KINDS.forEach((kind) => {
       const material = pieceMaterial({
@@ -575,6 +582,7 @@ export function createScene(
         rimWidth: 0,
         shape: kind === "cap" ? "cylinder" : "box",
         stack,
+        edgeBand,
       });
       materials[color + kind] = material;
       fadedMaterials[color + kind] = fadedPieceMaterial(material);
@@ -2374,6 +2382,7 @@ export function createScene(
         reach: tuning.stackReach,
         feather: tuning.stackFeather,
       });
+      edgeBand.value = tuning.edgeBand;
       invalidate();
     },
 
@@ -2393,6 +2402,7 @@ export function createScene(
         stackStrength: stack.uStackStrength.value,
         stackReach: stack.uStackReach.value,
         stackFeather: stack.uStackFeather.value,
+        edgeBand: edgeBand.value,
       };
     },
 

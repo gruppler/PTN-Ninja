@@ -586,45 +586,89 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
   page,
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
-  // paper's border is 0.026 wide. White's flat on a1, wall on c1, capstone
-  // on e1, as above.
+  // White's flat on a1, wall on c1, capstone on e1, as above
   await setUI(page, "themeID", "paper");
   try {
     await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/1,x,1S,x,1C,x 2 2"]');
     expect(await buildScene(page)).toBe(true);
-    const w = 0.026;
+    // The band Edge adds at a theme's border width and the tuning's
+    // edgeBand (materials.js EDGE_BAND, 0.35 by default): `e` on a narrow
+    // face from where a rounding meets it, no more than a third of the
+    // flat's narrow face (0.0875 between its roundings); and at a narrow
+    // face's ends, as wide from the outline as the long edges' border shows
+    // seen face on (`s`: the ring's part of the rounding, then `e`)
+    const band = (width, factor = 0.35) => {
+      const w = 0.013 * width;
+      const e = Math.min(factor * w, 0.0875 / 3);
+      const t = 1 - Math.min(w / 0.05, 1);
+      return { e, s: 0.05 * Math.sqrt(1 - t * t) + e };
+    };
+    // How far past a band's inner edge the edge's own colour is probed
+    const gap = 0.006;
     // The wall's broad faces face along x = -z, so across its thickness
     const across = [-Math.SQRT1_2, 0, Math.SQRT1_2];
     const wallTop = [-0.5, 0.5, 2.5];
-    // [name, view (null: straight above; else the horizontal normal the
-    // camera looks back along), point]: on a flat's narrow face toward
-    // +z, seen face on, half the border's width in from where each rounded
-    // edge meets it, and its middle; on the wall's narrow top, seen from
-    // above, likewise; on the capstone's side, below its top's rounding,
-    // and its middle (its band up from its base, Ring's too, is behind the
-    // frame seen level)
     const side = 0.1875 / 2;
-    const probes = [
-      ["flat side's top", [0, 1], [-2.5, 0.1875 - 0.05 - w / 2, 2.75]],
-      ["flat side's bottom", [0, 1], [-2.5, 0.05 + w / 2, 2.75]],
-      ["flat side's left end", [0, 1], [-2.5 - (0.2 - w / 2), side, 2.75]],
-      ["flat side's right end", [0, 1], [-2.5 + (0.2 - w / 2), side, 2.75]],
-      ["flat side's middle", [0, 1], [-2.5, side, 2.75]],
-      [
-        "wall top's edge",
-        null,
-        wallTop.map((v, i) => v + across[i] * (side - 0.05 - w / 2)),
-      ],
-      ["wall top's middle", null, wallTop],
-      ["capstone side's top", [0, 1], [1.5, 0.5 - 0.05 - w / 2, 2.75]],
-      ["capstone side's middle", [0, 1], [1.5, 0.25, 2.75]],
-    ];
-    const view = (mode) =>
+    // [name, view (null: straight above; else the horizontal normal the
+    // camera looks back along), point, in the band]: on a flat's narrow face
+    // toward +z, seen face on, in the band along its top and bottom and at
+    // its ends, just past each, and its middle; on the wall's narrow top,
+    // seen from above, likewise along its long edge; on the capstone's
+    // side, below its top's rounding, and its middle (its band up from its
+    // base, Ring's too, is behind the frame seen level)
+    const probesFor = ({ e, s }) => {
+      const top = 0.1875 - 0.05;
+      const wallIn = (d) => wallTop.map((v, i) => v + across[i] * d);
+      return [
+        ["flat side's top", [0, 1], [-2.5, top - e / 2, 2.75], true],
+        ["flat side under its top", [0, 1], [-2.5, top - e - gap, 2.75], false],
+        ["flat side's bottom", [0, 1], [-2.5, 0.05 + e / 2, 2.75], true],
+        [
+          "flat side over its bottom",
+          [0, 1],
+          [-2.5, 0.05 + e + gap, 2.75],
+          false,
+        ],
+        ["flat side's left end", [0, 1], [-2.75 + s / 2, side, 2.75], true],
+        [
+          "flat side in from its left end",
+          [0, 1],
+          [-2.75 + s + gap, side, 2.75],
+          false,
+        ],
+        ["flat side's right end", [0, 1], [-2.25 - s / 2, side, 2.75], true],
+        [
+          "flat side in from its right end",
+          [0, 1],
+          [-2.25 - s - gap, side, 2.75],
+          false,
+        ],
+        ["flat side's middle", [0, 1], [-2.5, side, 2.75], false],
+        ["wall top's edge", null, wallIn(side - 0.05 - e / 2), true],
+        [
+          "wall top in from its edge",
+          null,
+          wallIn(side - 0.05 - e - gap),
+          false,
+        ],
+        ["wall top's middle", null, wallTop, false],
+        ["capstone side's top", [0, 1], [1.5, 0.45 - e / 2, 2.75], true],
+        [
+          "capstone side under its top",
+          [0, 1],
+          [1.5, 0.45 - e - gap, 2.75],
+          false,
+        ],
+        ["capstone side's middle", [0, 1], [1.5, 0.25, 2.75], false],
+      ];
+    };
+    const view = (mode, probes, { edgeBand, above = false } = {}) =>
       page.evaluate(
-        async ([probes, mode]) => {
+        async ([probes, mode, edgeBand, above]) => {
           const lib = await window.app.$scene3d();
           const { scene } = window.__scene;
           scene.setPieceBorders(mode);
+          scene.setTuning(edgeBand ? { edgeBand } : {});
           const metrics = {
             space: { width: 800, height: 500 },
             origin: { x: 400, y: 250 },
@@ -676,25 +720,29 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
           }
           // From straight above, the flat and the capstone whole (each 300
           // px across, on a 340 px square)
-          const above = {};
-          for (const [name, centre] of [
-            ["flat", [-2.5, 0.1875, 2.5]],
-            ["capstone", [1.5, 0.5, 2.5]],
-          ]) {
-            const cam = camera(null, centre);
-            scene.setCamera(cam);
-            const [x, y] = lib.camera.project(cam, centre);
-            above[name] = scene
-              .readPixels(Math.round(x) - 170, Math.round(y) - 170, 340, 340)
-              .flatMap(([r, g, b]) => [r, g, b]);
+          const seen = {};
+          if (above) {
+            for (const [name, centre] of [
+              ["flat", [-2.5, 0.1875, 2.5]],
+              ["capstone", [1.5, 0.5, 2.5]],
+            ]) {
+              const cam = camera(null, centre);
+              scene.setCamera(cam);
+              const [x, y] = lib.camera.project(cam, centre);
+              seen[name] = scene
+                .readPixels(Math.round(x) - 170, Math.round(y) - 170, 340, 340)
+                .flatMap(([r, g, b]) => [r, g, b]);
+            }
           }
-          return { points, above };
+          scene.setTuning({});
+          return { points, above: seen };
         },
-        [probes, mode]
+        [probes, mode, edgeBand || null, above]
       );
-    // A blue piece with a red border: where the border is, and isn't
-    const theme = (bare = false) =>
-      page.evaluate(async (bare) => {
+    // A blue piece with a red border `width` wide (the theme's
+    // piece-border-width): where the border is, and isn't
+    const theme = (width) =>
+      page.evaluate(async (width) => {
         const s = await window.app.$scene3d();
         const paper = window.app.$store.getters["ui/theme"]("paper");
         const colors = {
@@ -703,40 +751,67 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
           player1special: "#0000ff",
           player1border: "#ff0000",
         };
-        const vars = { ...paper.vars };
-        if (bare) vars["piece-border-width"] = 0;
+        const vars = { ...paper.vars, "piece-border-width": width };
         window.__scene.scene.setTheme(
           s.theme.sceneTheme({ ...paper, colors, vars })
         );
-      }, bare);
-    await theme();
-    const ring = await view("ring");
-    const edge = await view("edge");
-    const none = await view("none");
-    const off = await view(false);
-    const on = await view(true);
+      }, width);
     const red = ([r, , b]) => r - b > 30;
     const blue = ([r, , b]) => b - r > 30;
-    const inEdge = Object.fromEntries(
-      probes.map(([name]) => [name, !/middle/.test(name)])
-    );
-    for (const [name] of probes) {
-      // Edge: the border along every edge, the edge's own colour between
-      expect(
-        red(edge.points[name]),
-        `edge, ${name}: ${edge.points[name]}`
-      ).toBe(inEdge[name]);
-      expect(blue(edge.points[name]), `edge, ${name}`).toBe(!inEdge[name]);
-      // Ring: only round the broad faces, out of sight of these
-      expect(
-        blue(ring.points[name]),
-        `ring, ${name}: ${ring.points[name]}`
-      ).toBe(true);
-      // None: no border anywhere
-      expect(
-        blue(none.points[name]),
-        `none, ${name}: ${none.points[name]}`
-      ).toBe(true);
+    // Edge: a thin border along every edge, the edge's own colour between,
+    // at every border width the theme editor offers; Ring: only round the
+    // broad faces, out of sight of these; None: no border anywhere
+    for (const width of [1, 2, 3, 4]) {
+      await theme(width);
+      const probes = probesFor(band(width));
+      const edge = await view("edge", probes);
+      const ring = await view("ring", probes);
+      const none = await view("none", probes);
+      for (const [name, , , inEdge] of probes) {
+        const at = `width ${width}, ${name}`;
+        expect(
+          red(edge.points[name]),
+          `edge, ${at}: ${edge.points[name]}`
+        ).toBe(inEdge);
+        expect(
+          blue(edge.points[name]),
+          `edge, ${at}: ${edge.points[name]}`
+        ).toBe(!inEdge);
+        expect(
+          blue(ring.points[name]),
+          `ring, ${at}: ${ring.points[name]}`
+        ).toBe(true);
+        expect(
+          blue(none.points[name]),
+          `none, ${at}: ${none.points[name]}`
+        ).toBe(true);
+      }
+    }
+    // The tuning's edgeBand scales it: at width 2, a point on the flat's
+    // narrow face and on the capstone's side between the band at 0.35 and
+    // at 0.6, and between 0.2 and 0.35
+    await theme(2);
+    const between = (a, b) => (band(2, a).e + band(2, b).e) / 2;
+    const scaled = (d) => [
+      ["flat side", [0, 1], [-2.5, 0.1375 - d, 2.75]],
+      ["capstone side", [0, 1], [1.5, 0.45 - d, 2.75]],
+    ];
+    for (const [low, high] of [
+      [0.35, 0.6],
+      [0.2, 0.35],
+    ]) {
+      const probes = scaled(between(low, high));
+      const thin = await view("edge", probes, { edgeBand: low });
+      const wide = await view("edge", probes, { edgeBand: high });
+      for (const [name] of probes) {
+        const at = `${name} between ${low} and ${high}`;
+        expect(blue(thin.points[name]), `${at}: ${thin.points[name]}`).toBe(
+          true
+        );
+        expect(red(wide.points[name]), `${at}: ${wide.points[name]}`).toBe(
+          true
+        );
+      }
     }
     // The pixels (each [x, y] from the middle) where two reads differ by
     // more than `tolerance` in any channel
@@ -765,23 +840,35 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
       },
       capstone: ([x, y]) => 150 - Math.hypot(x, y),
     };
-    for (const name of ["flat", "capstone"]) {
-      // From straight above, Edge is Ring, but at the outline's last
-      // pixels, where the narrow faces' rounding shows edge on (the border
-      // is 15.6 px wide)
-      const edgeOnly = differing(edge.above[name], ring.above[name], 4);
-      expect(
-        edgeOnly.filter((p) => inset[name](p) > 3),
-        `${name}: Edge unlike Ring inside the outline`
-      ).toEqual([]);
-      // A stored true or false is Ring or None
-      expect(differing(on.above[name], ring.above[name], 0), name).toEqual([]);
-      expect(differing(off.above[name], none.above[name], 0), name).toEqual([]);
-      // And Ring is a border there
-      expect(
-        differing(ring.above[name], none.above[name], 4).length,
-        name
-      ).toBeGreaterThan(1000);
+    // From straight above, at paper's width (2), and at the widest edgeBand
+    for (const edgeBand of [null, 1]) {
+      const options = { above: true, edgeBand };
+      const ring = await view("ring", [], options);
+      const edge = await view("edge", [], options);
+      const none = await view("none", [], options);
+      const off = await view(false, [], options);
+      const on = await view(true, [], options);
+      for (const name of ["flat", "capstone"]) {
+        // Edge is Ring, but at the outline's last pixels, where the narrow
+        // faces' rounding shows edge on (the border is 15.6 px wide)
+        const edgeOnly = differing(edge.above[name], ring.above[name], 4);
+        expect(
+          edgeOnly.filter((p) => inset[name](p) > 3),
+          `${name}, edgeBand ${edgeBand}: Edge unlike Ring inside the outline`
+        ).toEqual([]);
+        // A stored true or false is Ring or None
+        expect(differing(on.above[name], ring.above[name], 0), name).toEqual(
+          []
+        );
+        expect(differing(off.above[name], none.above[name], 0), name).toEqual(
+          []
+        );
+        // And Ring is a border there
+        expect(
+          differing(ring.above[name], none.above[name], 4).length,
+          name
+        ).toBeGreaterThan(1000);
+      }
     }
   } finally {
     await dropScene(page);

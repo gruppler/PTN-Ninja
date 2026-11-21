@@ -116,6 +116,15 @@ const SLIDERS = [
     max: 0.2,
     step: 0.005,
   },
+  // How wide the band Piece Borders' Edge adds to a piece's narrow faces is,
+  // as a share of the ring's (materials.js EDGE_BAND)
+  {
+    key: "edgeBand",
+    label: "Edge border width",
+    min: 0.05,
+    max: 1,
+    step: 0.05,
+  },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would
