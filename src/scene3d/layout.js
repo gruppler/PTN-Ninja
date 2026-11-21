@@ -622,7 +622,12 @@ export function pieceTransforms({
       askew = jitter(id, stacking);
       turn += askew.yaw;
       if (mini && heights[piece.square] > size) {
-        const most = FLAT_SIZE / 2 - boxHalfX(kind, turn);
+        // (a flat's box is the same a quarter turn round, and the board
+        // turns by quarter turns: so, from its own small turn alone, it
+        // comes out exactly alike however the board is turned, and a piece
+        // on a flip's mirror line stays exactly where it is)
+        const most =
+          FLAT_SIZE / 2 - boxHalfX(kind, kind === "flat" ? askew.yaw : turn);
         if (askew.dx > most) {
           // (and no further from its square's middle than any piece: at
           // most a quarter of the turn's 0.07 off, it keeps within the disc)

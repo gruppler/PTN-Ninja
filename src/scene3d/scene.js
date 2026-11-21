@@ -1726,7 +1726,7 @@ export function createScene(
   // flip, all at once from now, over `still`, the board's pieces that stay
   const startFlip = (turn, movers, still) => {
     const start = clock();
-    const plan = planFlip(movers, still, boardSize());
+    const plan = planFlip(movers, still, boardSize(), turn.normal);
     moving = movers.length;
     // The highest the movers are lifted, for the key lamp's shadow
     const raise = Math.max(

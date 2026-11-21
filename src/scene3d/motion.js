@@ -425,26 +425,34 @@ export const flipLiftCap = (stacks) =>
   stacks.reduce((sum, { top }) => sum + top + FLIP_CLEARANCE, 0) /
   FLIP_RISE_FLOOR;
 
+// How far across the board a piece moves in a flip, at most, for planFlip to
+// take it as not moving: it goes straight there, on the board, with its stack
+const FLIP_HAIR = 1e-6;
+
 // A flip of the board's stacks: `movers` [{ from, to }] the pieces that move
 // (to their mirrored places), `still` the pieces on the mirror line, on a
-// board `size` squares across (by default, as far out as the pieces go).
-// Gives { duration, paths }: how long it lasts, in seconds, and each moving
+// board `size` squares across (0: as far out as the pieces go), across the
+// mirror whose unit normal is `normal` ([x, z], layout.boardTurn's). Gives
+// { duration, paths }: how long it lasts, in seconds, and each moving
 // piece's path by id, { bulge: [x, z], lift }, for flipAt.
-export function planFlip(movers, still = [], size = 0) {
+export function planFlip(movers, still, size, normal) {
   const paths = new Map();
   if (!movers.length) {
     return { duration: 0, paths };
   }
-  // The mirror's normal, the way the stacks go, and the direction along it
-  // (from a piece that crosses it: one on it may move by a hair, see below)
-  const first =
-    movers.find(
-      ({ from, to }) => Math.hypot(to.x - from.x, to.z - from.z) > 0.5
-    ) || movers[0];
-  const dx = first.to.x - first.from.x;
-  const dz = first.to.z - first.from.z;
-  const n = [dx / Math.hypot(dx, dz), dz / Math.hypot(dx, dz)];
+  // The way the stacks go: the mirror's normal (either way along it), and
+  // across it
+  const n = normal;
   const m = [-n[1], n[0]];
+  // A piece moving no more than a hair across the board (one of a stack on
+  // the mirror line, say) moves with its stack, as if it stayed
+  const hairs = movers.filter(
+    ({ from, to }) => Math.hypot(to.x - from.x, to.z - from.z) <= FLIP_HAIR
+  );
+  if (hairs.length) {
+    movers = movers.filter((mover) => !hairs.includes(mover));
+    still = [...still, ...hairs.map(({ from }) => from)];
+  }
 
   // Stacks, by square (stacking.stackKey): where they are along the normal
   // (`s`) and across it (`w`), the middle of their square (a piece set
@@ -464,9 +472,8 @@ export function planFlip(movers, still = [], size = 0) {
       const along = middle.x * n[0] + middle.z * n[1];
       stack = {
         ids: [],
-        // (a stack on the mirror line stays, though a piece of it set
-        // askew beside a mini pile may move by a hair within its square, as
-        // its yaw changes: it goes straight there, `glides`, on the board)
+        // (a stack on the mirror line stays: should a piece of it move
+        // within its square, it goes straight there, `glides`, on the board)
         moves: moves && Math.abs(along) > 1e-6,
         glides: [],
         s: along,
@@ -636,6 +643,7 @@ export function planFlip(movers, still = [], size = 0) {
   stacks.forEach(({ glides }) =>
     glides.forEach((id) => paths.set(id, { bulge: [0, 0], lift: 0 }))
   );
+  hairs.forEach(({ from }) => paths.set(from.id, { bulge: [0, 0], lift: 0 }));
   // Longer for a longer way or a higher rise, but never shorter than a turn
   // or longer than FLIP_DURATION_MAX
   const duration = Math.min(

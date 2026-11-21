@@ -682,18 +682,22 @@ test("a flip moves every stack at once, on a slight arc, never through another",
           (i, j) => tops[(2 * i + j) % 3],
         ],
       };
-      // Each mirror, and the line of a stack: across the direction of travel
+      // Each mirror, the line of a stack: across the direction of travel
       // (`w`, with the side a stack's path should bulge toward), or null
-      // where paths may run straight
+      // where paths may run straight, and the mirror's normal
       const MIRRORS = {
         // Across x = 0: a line is a row, and the lower half (+z, nearer the
         // viewer) bulges toward the lower edge, the upper half toward the
         // upper, the centre row toward the viewer
-        horizontal: [(p) => ({ ...p, x: -p.x }), (p) => [p.z, 1]],
+        horizontal: [(p) => ({ ...p, x: -p.x }), (p) => [p.z, 1], [1, 0]],
         // Across z = 0: the same with the axes swapped
-        vertical: [(p) => ({ ...p, z: -p.z }), (p) => [p.x, 0]],
+        vertical: [(p) => ({ ...p, z: -p.z }), (p) => [p.x, 0], [0, 1]],
         // Across x = z
-        diagonal: [(p) => ({ ...p, x: p.z, z: p.x }), null],
+        diagonal: [
+          (p) => ({ ...p, x: p.z, z: p.x }),
+          null,
+          [Math.SQRT1_2, -Math.SQRT1_2],
+        ],
       };
       const failures = [];
       const durations = {};
@@ -701,7 +705,7 @@ test("a flip moves every stack at once, on a slight arc, never through another",
         Object.keys(MIRRORS).forEach((mirrorName) => {
           const [size, height, top] = BOARDS[name];
           const label = `${size} ${name} ${mirrorName}`;
-          const [mirror, lineOf] = MIRRORS[mirrorName];
+          const [mirror, lineOf, normal] = MIRRORS[mirrorName];
           const from = board(dimensions, size, height, top);
           const to = from.map(mirror);
           const movers = [];
@@ -710,7 +714,7 @@ test("a flip moves every stack at once, on a slight arc, never through another",
             if (p.x === to[i].x && p.z === to[i].z) still.push(p);
             else movers.push({ from: p, to: to[i] });
           });
-          const plan = motion.planFlip(movers, still);
+          const plan = motion.planFlip(movers, still, 0, normal);
           durations[label] = plan.duration;
           if (
             !(plan.duration >= motion.TURN_DURATION) ||
@@ -856,8 +860,8 @@ test("a flip of two stacks that overlap along their line still plans, and says s
     console.warn = (...args) => warnings.push(args.join(" "));
     try {
       const plans = [
-        motion.planFlip(movers, [], 6),
-        motion.planFlip(movers, [], 6),
+        motion.planFlip(movers, [], 6, [1, 0]),
+        motion.planFlip(movers, [], 6, [1, 0]),
       ];
       return {
         warnings,
@@ -1792,9 +1796,9 @@ test("a flip is never shorter than a turn or longer than its cap", async ({
     const far = { from: piece("a", -2.5, 0.5), to: piece("a", 2.5, 0.5) };
     const near = { from: piece("b", -0.5, 0.5), to: piece("b", 0.5, 0.5) };
     const plans = {
-      far: motion.planFlip([far]),
-      near: motion.planFlip([near]),
-      none: motion.planFlip([]),
+      far: motion.planFlip([far], [], 0, [1, 0]),
+      near: motion.planFlip([near], [], 0, [1, 0]),
+      none: motion.planFlip([], [], 0, [1, 0]),
     };
     const landed = (mover, plan) => {
       const half = motion.flipAt(mover.from, mover.to, plan, 0.5);
@@ -2529,14 +2533,17 @@ const RANDOM_BOARDS = (seed, count) => {
 };
 
 // Every flip of a game's board and of 8 random ones (sizes 5 to 8, tall
-// stacks among them), with Buried Pieces Fade, Full and Mini, at Stacking 0,
+// stacks among them), and the one flip of boards with tall stacks only on
+// its mirror line, with Buried Pieces Fade, Full and Mini, at Stacking 0,
 // 0.1, 0.5 and 1: every piece of one stack keeps to one path (planFlip's),
-// no piece meets one of another stack, nor a mini pile its neighbours, by
-// more than 0.005 on the way; no stack rises over planFlip's cap (the
-// board's stacks' tops and clearances together, over the least rise it
-// plans for); the flip lasts at most FLIP_DURATION_MAX; and every piece
-// leaves from where it rests and lands on its place. A turning board lifts
-// as high at Stacking 0 as at 1, the reserve sitting squarely.
+// no piece meets one of another stack, nor a mini pile its neighbours, nor
+// one of its own stack going another way, by more than 0.005 on the way;
+// nothing on the mirror line moves, and would go straight if it moved by a
+// hair; no stack rises over the board's stacks' tops and clearances
+// together, over a rise of a half (and planFlip never says it lifted for
+// less); the flip lasts at most FLIP_DURATION_MAX; and every piece leaves
+// from where it rests and lands on its place. A turning board lifts as high
+// at Stacking 0 as at 1, the reserve sitting squarely.
 test("a flip moves each stack as one, clear of the rest, at any stacking, with any buried pieces", async ({
   page,
 }) => {
@@ -2564,6 +2571,87 @@ test("a flip moves each stack as one, clear of the rest, at any stacking, with a
         showUnplayed: false,
       })),
     ];
+    // For each flip, boards whose stacks are all on its mirror line, each
+    // taller than the board (so with mini piles): no piece crosses it, and
+    // none should move
+    const FLIPS = [
+      [0, 1],
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ];
+    FLIPS.forEach((to) =>
+      [5, 6].forEach((size) => {
+        const config = {
+          size,
+          pieceCounts: { 1: { flat: 99, cap: 2 }, 2: { flat: 99, cap: 2 } },
+        };
+        const one = {};
+        for (let x = 0; x < size; x++) {
+          for (let y = 0; y < size; y++) {
+            one[`${x},${y}`] = {
+              color: 1,
+              type: "flat",
+              square: "abcdefgh"[x] + (y + 1),
+              x,
+              y,
+              z: 0,
+              isCapstone: false,
+              isStanding: false,
+              isImmovable: false,
+              isSelected: false,
+            };
+          }
+        }
+        const at = (transform) =>
+          new Map(
+            layout
+              .pieceTransforms({
+                pieces: one,
+                config,
+                transform,
+                showUnplayed: false,
+              })
+              .map((p) => [p.id, p])
+          );
+        const [a, b] = [at([0, 0]), at(to)];
+        const line = [...a.keys()].filter(
+          (key) =>
+            a.get(key).x === b.get(key).x && a.get(key).z === b.get(key).z
+        );
+        if (!line.length) return;
+        const pieces = {};
+        const counts = { 1: { f: 0, c: 0 }, 2: { f: 0, c: 0 } };
+        line.forEach((key, i) => {
+          const [x, y] = key.split(",").map(Number);
+          const height = size + 1 + ((i * 5) % 8);
+          for (let z = 0; z < height; z++) {
+            const color = ((z * 7 + i) % 3) % 2 ? 2 : 1;
+            const last = z === height - 1;
+            const cap = last && i % 3 === 1 && counts[color].c < 2;
+            const wall = last && i % 3 === 2;
+            const type = cap ? "c" : "f";
+            const id = `${color}${type}${++counts[color][type]}`;
+            pieces[id] = {
+              ...one[key],
+              color,
+              type: cap ? "cap" : "flat",
+              z,
+              isCapstone: cap,
+              isStanding: wall,
+              isImmovable: z < height - size,
+            };
+          }
+        });
+        boards.push({
+          name: `line ${to} (${size}x${size})`,
+          pieces,
+          config,
+          showUnplayed: false,
+          only: to,
+        });
+      })
+    );
     const scaleOf = (p) => (p.scale === undefined ? 1 : p.scale);
     // [width, depth, height] before its scale
     const SIZES = {
@@ -2631,163 +2719,226 @@ test("a flip moves each stack as one, clear of the rest, at any stacking, with a
     let checked = 0;
     let highest = 0;
     const lifts = [];
-    boards.forEach((board) =>
-      [0, 0.1, 0.5, 1].forEach((amount) =>
-        ["fade", "full", "mini"].forEach((buried) => {
-          const size = board.config.size;
-          const place = (transform) =>
-            layout.pieceTransforms({
-              pieces: board.pieces,
-              config: board.config,
-              transform,
-              showUnplayed: board.showUnplayed,
-              buried,
-              stacking: amount,
-            });
-          if (board.name === "game") {
-            lifts.push(layout.turnLift(size, place([0, 0])));
-          }
-          [
-            [0, 1],
-            [1, 1],
-            [2, 1],
-            [3, 1],
-          ].forEach((to) => {
-            const turn = layout.boardTurn([0, 0], to);
-            if (!turn || turn.kind !== "flip") return;
-            flips++;
-            const label = `${board.name} ${buried} ${amount} ${to}`;
-            const from = place([0, 0]);
-            const was = new Map(from.map((p) => [p.id, p]));
-            const next = layout.carryYaws(place(to), was, turn);
-            const movers = [];
-            const still = [];
-            next.forEach((p) => {
-              const q = was.get(p.id);
-              if (
-                q.x !== p.x ||
-                q.y !== p.y ||
-                q.z !== p.z ||
-                q.kind !== p.kind
-              ) {
-                movers.push({ from: q, to: p });
-              } else if (layout.onBoard(size, p)) {
-                still.push(p);
-              }
-            });
-            const plan = motion.planFlip(movers, still, size);
-            if (!(plan.duration <= motion.FLIP_DURATION_MAX)) {
-              out.push(`${label}: lasts ${plan.duration}`);
-            }
-            // One path for each stack
-            const paths = new Map();
-            movers.forEach(({ from }) => {
-              const key = stacking.stackKey(from);
-              const path = JSON.stringify(plan.paths.get(from.id));
-              if (paths.has(key) && paths.get(key) !== path) {
-                out.push(`${label}: ${from.id} leaves ${key}'s path`);
-              }
-              paths.set(key, path);
-            });
-            if (paths.size < 4) out.push(`${label}: ${paths.size} stacks move`);
-            // No higher than the cap: each stack's top, where it rests or
-            // lands, and its clearance, over the least rise
-            const tops = new Map();
-            [...from, ...next]
-              .filter((p) => p.square)
-              .forEach((p) => {
-                const key = stacking.stackKey(p);
-                const top = p.y + PIECE_HEIGHT[p.kind] * scaleOf(p);
-                tops.set(key, Math.max(tops.get(key) || 0, top));
+    // (planFlip says when it lifts a stack for less than its least rise)
+    const warn = console.warn;
+    console.warn = (...args) => out.push(`warned: ${args.join(" ")}`);
+    try {
+      boards.forEach((board) =>
+        [0, 0.1, 0.5, 1].forEach((amount) =>
+          ["fade", "full", "mini"].forEach((buried) => {
+            const size = board.config.size;
+            const place = (transform) =>
+              layout.pieceTransforms({
+                pieces: board.pieces,
+                config: board.config,
+                transform,
+                showUnplayed: board.showUnplayed,
+                buried,
+                stacking: amount,
               });
-            let cap = 0;
-            tops.forEach((top) => (cap += top + motion.FLIP_CLEARANCE));
-            cap /= motion.FLIP_RISE_FLOOR;
-            plan.paths.forEach((path, id) => {
-              highest = Math.max(highest, path.lift);
-              if (!(path.lift >= 0 && path.lift <= cap)) {
-                out.push(`${label}: ${id} rises ${path.lift} (cap ${cap})`);
-              }
-            });
-            // Leaves from where it rests, lands on its place
-            movers.forEach(({ from, to }) => {
-              const start = motion.flipAt(from, to, plan, 0);
-              const end = motion.flipAt(from, to, plan, 1 - 1e-6);
-              if (
-                Math.abs(start.x - from.x) +
-                  Math.abs(start.y - from.y) +
-                  Math.abs(start.z - from.z) >
-                1e-9
-              ) {
-                out.push(`${label}: ${from.id} starts off its place`);
-              }
-              if (
-                motion.flipAt(from, to, plan, 1) !== to ||
-                Math.abs(end.x - to.x) +
-                  Math.abs(end.y - to.y) +
-                  Math.abs(end.z - to.z) >
-                  1e-3
-              ) {
-                out.push(`${label}: ${from.id} doesn't land on its place`);
-              }
-            });
-            // Nothing meets anything of another stack on the way
-            const index = new Map(movers.map((m) => [m.from.id, m]));
-            const pieces = from.filter((p) => p.square);
-            const keys = pieces.map(stacking.stackKey);
-            for (let k = 0; k <= 120; k++) {
-              const t = (k + 0.37) / 121;
-              const shapes = pieces.map((p) =>
-                shapeOf(
-                  index.has(p.id)
-                    ? motion.flipAt(p, index.get(p.id).to, plan, t)
-                    : p
-                )
-              );
-              // Each stack's bounds, to skip the pairs far apart
-              const bounds = new Map();
-              shapes.forEach((shape, i) => {
-                const b = bounds.get(keys[i]);
-                if (!b) {
-                  bounds.set(keys[i], { box: [...shape.box], list: [i] });
-                } else {
-                  b.box[0] = Math.min(b.box[0], shape.box[0]);
-                  b.box[1] = Math.max(b.box[1], shape.box[1]);
-                  b.box[2] = Math.min(b.box[2], shape.box[2]);
-                  b.box[3] = Math.max(b.box[3], shape.box[3]);
-                  b.list.push(i);
+            if (board.name === "game") {
+              lifts.push(layout.turnLift(size, place([0, 0])));
+            }
+            FLIPS.forEach((to) => {
+              if (board.only && String(board.only) !== String(to)) return;
+              const turn = layout.boardTurn([0, 0], to);
+              if (!turn || turn.kind !== "flip") return;
+              flips++;
+              const label = `${board.name} ${buried} ${amount} ${to}`;
+              const from = place([0, 0]);
+              const was = new Map(from.map((p) => [p.id, p]));
+              const next = layout.carryYaws(place(to), was, turn);
+              const movers = [];
+              const still = [];
+              next.forEach((p) => {
+                const q = was.get(p.id);
+                if (
+                  q.x !== p.x ||
+                  q.y !== p.y ||
+                  q.z !== p.z ||
+                  q.kind !== p.kind
+                ) {
+                  movers.push({ from: q, to: p });
+                } else if (layout.onBoard(size, p)) {
+                  still.push(p);
                 }
               });
-              const list = [...bounds.values()];
-              for (let a = 0; a < list.length; a++) {
-                for (let b = a + 1; b < list.length; b++) {
-                  const [A, B] = [list[a].box, list[b].box];
-                  if (
-                    A[0] >= B[1] - SLACK ||
-                    B[0] >= A[1] - SLACK ||
-                    A[2] >= B[3] - SLACK ||
-                    B[2] >= A[3] - SLACK
-                  ) {
-                    continue;
+              const plan = motion.planFlip(movers, still, size, turn.normal);
+              if (!(plan.duration <= motion.FLIP_DURATION_MAX)) {
+                out.push(`${label}: lasts ${plan.duration}`);
+              }
+              // One path for each stack
+              const paths = new Map();
+              movers.forEach(({ from }) => {
+                const key = stacking.stackKey(from);
+                const path = JSON.stringify(plan.paths.get(from.id));
+                if (paths.has(key) && paths.get(key) !== path) {
+                  out.push(`${label}: ${from.id} leaves ${key}'s path`);
+                }
+                paths.set(key, path);
+              });
+              if (board.only) {
+                // Nothing on the mirror line moves, not by a hair
+                movers.forEach(({ from, to }) =>
+                  out.push(
+                    `${label}: ${from.id} moves ${Math.hypot(
+                      to.x - from.x,
+                      to.z - from.z
+                    )}`
+                  )
+                );
+                // And should a piece of it move by a hair, it goes straight
+                // there, on the board, whatever way that hair goes
+                [1, -1].forEach((sign) => {
+                  const hairs = from
+                    .filter((p) => p.square)
+                    .map((p) => ({
+                      from: p,
+                      to: { ...p, x: p.x + sign * 1e-12, z: p.z - 2e-12 },
+                    }));
+                  const glide = JSON.stringify({ bulge: [0, 0], lift: 0 });
+                  const hairPlan = motion.planFlip(
+                    hairs,
+                    [],
+                    size,
+                    turn.normal
+                  );
+                  hairs.forEach(({ from: p }) => {
+                    const path = JSON.stringify(hairPlan.paths.get(p.id));
+                    if (path !== glide) {
+                      out.push(
+                        `${label}: ${p.id} moved by a hair goes ${path}`
+                      );
+                    }
+                  });
+                });
+              } else if (paths.size < 4) {
+                out.push(`${label}: ${paths.size} stacks move`);
+              }
+              // No higher than the most stacks laid out need: each stack's
+              // top, where it rests or lands, and its clearance, over a rise
+              // of a half (stacks so laid out meet at rises over that; planFlip
+              // allows for less, down to FLIP_RISE_FLOOR)
+              const tops = new Map();
+              [...from, ...next]
+                .filter((p) => p.square)
+                .forEach((p) => {
+                  const key = stacking.stackKey(p);
+                  const top = p.y + PIECE_HEIGHT[p.kind] * scaleOf(p);
+                  tops.set(key, Math.max(tops.get(key) || 0, top));
+                });
+              let cap = 0;
+              tops.forEach((top) => (cap += top + motion.FLIP_CLEARANCE));
+              cap /= 0.5;
+              plan.paths.forEach((path, id) => {
+                highest = Math.max(highest, path.lift);
+                if (!(path.lift >= 0 && path.lift <= cap)) {
+                  out.push(`${label}: ${id} rises ${path.lift} (cap ${cap})`);
+                }
+              });
+              // Leaves from where it rests, lands on its place
+              movers.forEach(({ from, to }) => {
+                const start = motion.flipAt(from, to, plan, 0);
+                const end = motion.flipAt(from, to, plan, 1 - 1e-6);
+                if (
+                  Math.abs(start.x - from.x) +
+                    Math.abs(start.y - from.y) +
+                    Math.abs(start.z - from.z) >
+                  1e-9
+                ) {
+                  out.push(`${label}: ${from.id} starts off its place`);
+                }
+                if (
+                  motion.flipAt(from, to, plan, 1) !== to ||
+                  Math.abs(end.x - to.x) +
+                    Math.abs(end.y - to.y) +
+                    Math.abs(end.z - to.z) >
+                    1e-3
+                ) {
+                  out.push(`${label}: ${from.id} doesn't land on its place`);
+                }
+              });
+              // Nothing meets anything of another stack on the way
+              const index = new Map(movers.map((m) => [m.from.id, m]));
+              const pieces = from.filter((p) => p.square);
+              const keys = pieces.map(stacking.stackKey);
+              // Nor a piece of its own stack, where its pieces don't all go
+              // alike (one moving, another not)
+              const ways = new Map();
+              pieces.forEach((p, i) => {
+                const set = ways.get(keys[i]) || new Set();
+                set.add(JSON.stringify(plan.paths.get(p.id) || null));
+                ways.set(keys[i], set);
+              });
+              for (let k = 0; k <= 120; k++) {
+                const t = (k + 0.37) / 121;
+                const shapes = pieces.map((p) =>
+                  shapeOf(
+                    index.has(p.id)
+                      ? motion.flipAt(p, index.get(p.id).to, plan, t)
+                      : p
+                  )
+                );
+                // Each stack's bounds, to skip the pairs far apart
+                const bounds = new Map();
+                shapes.forEach((shape, i) => {
+                  const b = bounds.get(keys[i]);
+                  if (!b) {
+                    bounds.set(keys[i], { box: [...shape.box], list: [i] });
+                  } else {
+                    b.box[0] = Math.min(b.box[0], shape.box[0]);
+                    b.box[1] = Math.max(b.box[1], shape.box[1]);
+                    b.box[2] = Math.min(b.box[2], shape.box[2]);
+                    b.box[3] = Math.max(b.box[3], shape.box[3]);
+                    b.list.push(i);
                   }
-                  list[a].list.forEach((i) =>
-                    list[b].list.forEach((j) => {
+                });
+                bounds.forEach(({ list }, key) => {
+                  if (ways.get(key).size < 2) return;
+                  list.forEach((i, a) =>
+                    list.slice(a + 1).forEach((j) => {
                       checked++;
-                      const d = depth(shapes[i], shapes[j]);
-                      if (d > SLACK) {
+                      if (depth(shapes[i], shapes[j]) > SLACK) {
                         out.push(
-                          `${label}: ${pieces[i].id} (${keys[i]}) meets ${pieces[j].id} (${keys[j]})`
+                          `${label}: ${pieces[i].id} meets ${pieces[j].id} of its own stack (${key})`
                         );
                       }
                     })
                   );
+                });
+                const list = [...bounds.values()];
+                for (let a = 0; a < list.length; a++) {
+                  for (let b = a + 1; b < list.length; b++) {
+                    const [A, B] = [list[a].box, list[b].box];
+                    if (
+                      A[0] >= B[1] - SLACK ||
+                      B[0] >= A[1] - SLACK ||
+                      A[2] >= B[3] - SLACK ||
+                      B[2] >= A[3] - SLACK
+                    ) {
+                      continue;
+                    }
+                    list[a].list.forEach((i) =>
+                      list[b].list.forEach((j) => {
+                        checked++;
+                        const d = depth(shapes[i], shapes[j]);
+                        if (d > SLACK) {
+                          out.push(
+                            `${label}: ${pieces[i].id} (${keys[i]}) meets ${pieces[j].id} (${keys[j]})`
+                          );
+                        }
+                      })
+                    );
+                  }
                 }
               }
-            }
-          });
-        })
-      )
-    );
+            });
+          })
+        )
+      );
+    } finally {
+      console.warn = warn;
+    }
     return {
       failures: [...new Set(out)].slice(0, 30),
       flips,
@@ -2806,8 +2957,9 @@ test("a flip moves each stack as one, clear of the rest, at any stacking, with a
     };
   }, RANDOM_BOARDS.toString());
   expect(result.failures).toEqual([]);
-  // 9 boards, 4 stackings, 3 kinds of buried pieces, 4 flips
-  expect(result.flips).toBe(432);
+  // 9 boards, 4 stackings, 3 kinds of buried pieces, 4 flips; and 6 boards
+  // with stacks only on a flip's mirror line, each flipped that way
+  expect(result.flips).toBe(432 + 72);
   expect(result.checked).toBeGreaterThan(10000);
   expect(result.askew).toBeGreaterThan(20);
   expect(new Set(result.lifts).size).toBe(1);
