@@ -644,8 +644,9 @@ test("a glossy top shows the lamp as a disc, not a dot", async ({ page }) => {
 // board-3d-glass.spec.js): Bubbletron's flat, #202b59cc, on d3 from straight
 // above is the 2D board's composite of its fill over the square, as
 // board-3d.spec.js's "from straight above, a see-through flat's centre is
-// the 2D board's pixel" has it, with the lighter contact shade and shadow
-// under a see-through piece (contact.js CONTACT_UNDER, glass.js LOW_SHADOW).
+// the 2D board's pixel" has it, with no contact shade and a lighter shadow
+// under a see-through piece (contact.js CONTACT_UNDER, materials.js
+// SEE_THROUGH_SHADOW_POWER).
 // (On hold since soft lamps, this read the flat against a model built from
 // a black see-through flat, lifted by the lamps' lift: 39,50,92 then
 // against 37,44,78; now 43,59,97 against 43,49,84, the composite 41,49,87.
@@ -684,6 +685,20 @@ test("a see-through colour is glass whatever the material", async ({
   const woodCentre = await centre();
   expect(colorMatches(woodCentre, glass), `${woodCentre}, ${glass}`).toBe(true);
 
+  // and at Medium, the default tier, where it is drawn as glass, too
+  await atTier(page, "medium");
+  const woodMedium = await centre();
+  await setMaterials(page, emptyMaterialSet());
+  const plainMedium = await centre();
+  expect(
+    colorMatches(woodMedium, plainMedium),
+    `Medium: wood ${woodMedium}, plain ${plainMedium}`
+  ).toBe(true);
+  expect(
+    colorMatches(plainMedium, wanted),
+    `Medium: ${plainMedium}, 2D ${wanted}`
+  ).toBe(true);
+
   // A see-through flat in classic is glass too
   await saveCopy(page, "classic", { player1flat: "#cfd8dc33" });
   expect((await looks()).glass.face).toBe(true);
@@ -695,8 +710,8 @@ test("a see-through colour is glass whatever the material", async ({
 // d3 (#90a4ae) read 140,156,163 from straight above against the 2D
 // composite's 157,174,183; 143,160,167 without the shadow, 151,169,177
 // without the contact shade, and 155,173,182 without both. Both are lighter
-// under a see-through piece now (contact.js CONTACT_UNDER, glass.js
-// LOW_SHADOW): 153,169,178.
+// under a see-through piece now (contact.js CONTACT_UNDER, materials.js
+// SEE_THROUGH_SHADOW_POWER).
 test("from straight above, a see-through flat is the 2D board's composite", async ({
   page,
 }) => {

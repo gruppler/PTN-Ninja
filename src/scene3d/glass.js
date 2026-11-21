@@ -28,6 +28,7 @@ import {
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   Vector2,
+  Vector3,
 } from "three";
 import { innerLights } from "./materials";
 import {
@@ -42,32 +43,50 @@ import {
 export const GLASS_IOR = 1.5;
 // The specular intensity of glass pieces (other pieces' is 0.2)
 export const GLASS_SPECULAR = 0.5;
-// How much of a see-through piece's surface casts its dithered shadow
-// (materials.js seeThroughShadowMaterial), as a share of its alpha, at Low:
-// so that the board seen through it from straight above is the 2D board's
-// composite, with the lighter contact shade under it (contact.js
-// CONTACT_UNDER). Measured on the GPU from straight above at d3, 1600 x
-// 1200: Bubbletron's flat (#202b59cc) reads 43,49,84 against the
-// composite's 41,49,87 (36,42,77 at 1 with the whole contact shade), and
-// classic's flat at #cfd8dc33 153,169,178 against 157,174,183 (142,157,166).
-export const LOW_SHADOW = 0.5;
 // How dark the see-through shadow and the contact shade under glass are, as
 // a share of Low's: the contact shade's opacity, and how much of the piece
-// casts the shadow (whose darkness, through the shadow maps' VSM test, is
-// not in proportion to it)
+// casts the shadow (materials.js SEE_THROUGH_SHADOW_POWER; whose darkness,
+// through the shadow maps' VSM test, is not in proportion to it)
 export const GLASS_SHADOW = 0.6;
 // High: frost 1 blurs what is behind over this share of the drawing
 // buffer's height
 export const GLASS_BLUR = 0.02;
 // How strongly glass reflects the room's environment, as a share of
-// three.js's: the tuning panel's glassReflection. To be the largest value
-// at which the nearest glass flat keeps its colour and glass from straight
-// above is the 2D board's colour (board-3d-glass.spec.js). None is: from
-// straight above the lamps' highlights, not the environment, lift glass
-// far from the 2D board's colour (task 9's report, Step 4), so this is
-// three.js's own until that is settled. (The nearest flat keeps its colour
-// up to about 3.)
-export const GLASS_REFLECTION = 1;
+// three.js's: the tuning panel's glassReflection. The largest value, in
+// steps of 0.5, at which the nearest glass flat keeps its colour with some
+// margin (board-3d-glass.spec.js; glass from straight above shows no
+// shine, glassShine, so the top-view parity no longer depends on it).
+// Measured on the GPU, GLASS on the spike's position at [0, 0.65], 1280 x
+// 800, d1's flat, the mean's linear distance to its fill over its square
+// against to white: at High 0.654 / 0.670 at 2, 0.659 / 0.665 at 2.5,
+// 0.664 / 0.660 at 3 (fails); at Medium 0.603 / 0.720 at 2, 0.613 / 0.710
+// at 3. No pixel near white at any.
+export const GLASS_REFLECTION = 2;
+// How far the camera is tilted from straight above, in degrees, where glass's
+// shine (the lamps' highlights and the environment's reflection on it) starts
+// to show, and where it is whole: none from straight above, so that glass
+// there is the 2D board's composite (its gloss, GLASS_ROUGHNESS, puts the
+// key lamp's mirror point on the middle squares), easing in smoothly with
+// the camera's tilt, whole well before the default view's (ui/state.js's
+// boardRotation [0, 0.65], 19.5°)
+export const GLASS_SHINE_FROM = 2;
+export const GLASS_SHINE_TO = 12;
+
+const DEGREES = 180 / Math.PI;
+const forward = new Vector3();
+// How much of glass's shine shows from `camera`: 0 at GLASS_SHINE_FROM° or
+// less from straight above (and at Perspective 0's top view), 1 from
+// GLASS_SHINE_TO° on, smoothly between. One value for the whole frame, from
+// the camera's tilt alone: it changes only as the camera does.
+export function glassShine(camera) {
+  forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const tilt = Math.acos(Math.min(1, Math.max(-1, -forward.y))) * DEGREES;
+  const t = Math.min(
+    1,
+    Math.max(0, (tilt - GLASS_SHINE_FROM) / (GLASS_SHINE_TO - GLASS_SHINE_FROM))
+  );
+  return t * t * (3 - 2 * t);
+}
 
 // The glass modes, QUALITY's `glass`
 export const GLASS_MODES = ["today", "fake", "screen"];
@@ -77,14 +96,17 @@ const glsl = (value) => value.toFixed(4);
 
 // The uniforms every glass program of a scene shares (each piece material
 // holds them: materials.js pieceMaterial's `glass`): how much of a
-// see-through piece casts its shadow (LOW_SHADOW at Low, GLASS_SHADOW of
-// that at Medium and High), how
-// strongly glass reflects the environment, and High's frame copy and its
-// size in pixels
+// see-through piece casts its shadow (all that materials.js
+// SEE_THROUGH_SHADOW_POWER leaves at Low, GLASS_SHADOW of that at Medium and
+// High), how
+// strongly glass reflects the environment, how much of its shine shows
+// (glassShine, set in each frame), and High's frame copy and its size in
+// pixels
 export function glassUniforms() {
   return {
     uGlassShadow: { value: 1 },
     uGlassReflection: { value: GLASS_REFLECTION },
+    uGlassShine: { value: 1 },
     uGlassCopy: { value: null },
     uGlassRes: { value: new Vector2(1, 1) },
   };
@@ -111,6 +133,7 @@ const FRAGMENT_HEAD = /* glsl */ `
     uniform mat4 projectionMatrix;
   #endif
   uniform float uGlassReflection;
+  uniform float uGlassShine;
   uniform sampler2D uGlassCopy;
   uniform vec2 uGlassRes;
   varying vec3 vGlassDir;
@@ -178,9 +201,10 @@ const COMPOSE = /* glsl */ `
   float glassF0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
   // What the surface reflects rather than lets through
   float glassF = glassF0 + (1.0 - glassF0) * pow(1.0 - glassNdotV, 5.0);
-  // The environment's reflection scaled (uGlassReflection)
-  vec3 glassSpecular = reflectedLight.directSpecular
-    + reflectedLight.indirectSpecular * uGlassReflection;
+  // The environment's reflection scaled (uGlassReflection), and the whole
+  // shine as much as the camera's tilt shows it (uGlassShine)
+  vec3 glassSpecular = (reflectedLight.directSpecular
+    + reflectedLight.indirectSpecular * uGlassReflection) * uGlassShine;
   #ifdef GLASS_BACK
     // The far inner faces: a faint tinted sheet and a reflection
     float glassCover = glassAlpha * 0.3;
@@ -548,8 +572,7 @@ export function createGlassLayer(
         if (parts.meshes[key] !== made[key].mesh) drop(key);
       });
       copy.setMips(frosted);
-      uniforms.uGlassShadow.value =
-        mode === "today" ? LOW_SHADOW : LOW_SHADOW * GLASS_SHADOW;
+      uniforms.uGlassShadow.value = mode === "today" ? 1 : GLASS_SHADOW;
     },
     sync() {
       let shown = false;

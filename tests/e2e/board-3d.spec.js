@@ -117,12 +117,6 @@ const blockWebGL = () => {
     return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
   };
 };
-// Builds a scene on a canvas of its own, 800 x 500, showing the current game
-// from above and a little tilted. Leaves it at window.__scene with what was
-// given to it, for the test to probe. Its shadow maps are small (256), unless
-// `shadowSize` says otherwise; in the `theme` named (classic by default),
-// with Buried Pieces `buried` ("full" by default), multisampled unless
-// `antialias` is false.
 // Draws at Quality tier `tier`, chosen as the setting is, once nothing is
 // being compiled (resetView3D sets it back)
 const pinTier = async (page, tier) => {
@@ -147,6 +141,12 @@ const pinTier = async (page, tier) => {
 // SHADOW_RADIUS_MAX (12), a blur of 6
 const AT_LOW_65 = Math.min(6.5 * (1024 / 512), 12);
 
+// Builds a scene on a canvas of its own, 800 x 500, showing the current game
+// from above and a little tilted. Leaves it at window.__scene with what was
+// given to it, for the test to probe. Its shadow maps are small (256), unless
+// `shadowSize` says otherwise; in the `theme` named (classic by default),
+// with Buried Pieces `buried` ("full" by default), multisampled unless
+// `antialias` is false.
 const buildScene = (page, options = {}) =>
   page.evaluate(async (options) => {
     const {
@@ -2122,11 +2122,10 @@ test("a see-through piece darkens the board as much as it is solid", async ({
         // the side away from the shadow, and the groove), as much as it is
         // solid. Just past its other edges, where its cast shadow darkens
         // the board, lighter: a see-through piece casts its shadow from
-        // LOW_SHADOW of what its alpha covers (glass.js), so that the board
-        // seen through it from straight above is the 2D board's colour,
-        // and the shadow maps' VSM test cuts a faint shadow off (measured
-        // on the GPU: 0.06 to 0.07 of the solid flat's at 0.3, 0.14 to 0.24
-        // at 0.6, where they were about as solid)
+        // its alpha to the fourth (materials.js SEE_THROUGH_SHADOW_POWER),
+        // so that the board seen through it from straight above is the 2D
+        // board's colour, and the shadow maps' VSM test cuts a faint shadow
+        // off: at 0.3 and 0.6 next to none of it shows
         if (name === "board 3" || name === "groove") {
           expect(none[name] - part[name], message).toBeGreaterThan(
             alpha * full - 0.15 * full - 2
@@ -8434,8 +8433,9 @@ test.describe("with WebGL", () => {
   // 2D board draws it 35,40,73, which is not.
   // At Low (Medium and High draw it as glass: board-3d-glass.spec.js). With
   // soft lamps the flat's contact shade and cast shadow darkened the board
-  // seen through it (37,44,78); they are lighter under a see-through piece
-  // (contact.js CONTACT_UNDER, glass.js LOW_SHADOW).
+  // seen through it (37,44,78); under a see-through piece there is no
+  // contact shade and a lighter shadow (contact.js CONTACT_UNDER,
+  // materials.js SEE_THROUGH_SHADOW_POWER).
   test("from straight above, a see-through flat's centre is the 2D board's pixel", async ({
     page,
   }) => {

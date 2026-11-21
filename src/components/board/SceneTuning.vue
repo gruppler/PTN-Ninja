@@ -143,6 +143,15 @@ const SLIDERS = [
     max: 3,
     step: 0.05,
   },
+  // How much of glass's shine (the lamps' highlights and the environment's
+  // reflection on it) shows, as a share of what the camera's tilt shows
+  // (glass.js glassShine: none from straight above)
+  {
+    key: "glassShine",
+    label: "Glass shine",
+    max: 2,
+    step: 0.05,
+  },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would

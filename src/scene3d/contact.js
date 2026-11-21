@@ -6,7 +6,7 @@
 // the board or the table: a piece on another has the stack contact
 // (materials.js). A see-through piece's shade is as dark as the piece is
 // solid: its `opacity`, its fill's alpha (1, the whole shade, by default);
-// and under it, inside its footprint, where only the board seen through it
+// and under it, over its footprint, where only the board seen through it
 // shows, as dark as its `under` (its opacity by default): see CONTACT_UNDER.
 import {
   AddEquation,
@@ -21,6 +21,7 @@ import {
   Vector3,
   ZeroFactor,
 } from "three";
+import { FLAT_RADIUS } from "./dimensions";
 import { flatPlane } from "./geometry";
 
 // How much darker the footprint's edge is drawn: the blend multiplies the
@@ -35,13 +36,37 @@ export const CONTACT_SPREAD = 0.03;
 // wider than the spread, a ramp that starts under the piece, so that the
 // footprint's edge is already part-way out
 export const CONTACT_FEATHER = 0.1;
-// How dark the shade under a see-through piece is inside its footprint, as a
-// share of its opacity: lighter than round it, so that the board seen
-// through it from straight above is the 2D board's colour, as the 2D board
-// draws no shade under a see-through piece (where the shade round its edge
-// shows the piece standing on the board). Its own ramp first: from the
-// ramp's inner end, over as much again inward.
-export const CONTACT_UNDER = 0.25;
+// How dark the shade under a see-through piece is over its footprint, as a
+// share of its opacity: none, so that the board seen through it from
+// straight above is the 2D board's colour, as the 2D board draws no shade
+// under a see-through piece (the shade round its edge, as dark as the piece
+// is solid, shows it standing on the board). It holds over the whole
+// footprint, out to the edge of its flat top, and turns to the shade round
+// it across the piece's rounded edge (CONTACT_UNDER_RAMP). (At 0.25, the
+// board under classic's flat at #cfd8dc80 read 4 levels darker from above.)
+export const CONTACT_UNDER = 0;
+// From this alpha up to 1 a see-through piece's shade under it darkens to
+// the whole of its opacity (underShare), so that it follows the alpha with
+// no step where a piece turns opaque or see-through
+export const CONTACT_UNDER_FROM = 0.9;
+// How wide the turn from the shade under a see-through piece to the shade
+// round it is, inward from the footprint's edge, in squares: the pieces'
+// edge rounding (dimensions.js FLAT_RADIUS and CAP_RADIUS)
+export const CONTACT_UNDER_RAMP = FLAT_RADIUS;
+
+// How dark a piece's shade under it is, as a share of its opacity, at the
+// alpha `alpha` of the surface it rests on: CONTACT_UNDER up to
+// CONTACT_UNDER_FROM, then smoothly to 1 at 1 (an opaque piece's whole)
+export function underShare(alpha) {
+  if (alpha >= 1) {
+    return 1;
+  }
+  const t = Math.max(
+    0,
+    (alpha - CONTACT_UNDER_FROM) / (1 - CONTACT_UNDER_FROM)
+  );
+  return CONTACT_UNDER + (1 - CONTACT_UNDER) * t * t * (3 - 2 * t);
+}
 
 // The distance from a rounded rectangle centered on the origin, with these
 // half sizes and corner radius, negative inside it
@@ -84,13 +109,22 @@ const fragmentShader = /* glsl */ `
   void main() {
     float d = roundedRect(local, shape.xy, shape.z);
     // At least a pixel wide, so that a hard edge is still smooth
-    float ramp = max(feather, fwidth(d));
-    // (as solid as under it inside its ramp, the same for an opaque piece)
-    float dark = mix(
-      solidUnder,
-      solid,
-      smoothstep(spread - 2.0 * ramp, spread - ramp, d)
-    );
+    float fw = fwidth(d);
+    float ramp = max(feather, fw);
+    // As solid as under it over its footprint, turning to as solid as round
+    // it across its rounded edge (the same, and untouched, for an opaque
+    // piece)
+    float dark = solidUnder == solid
+      ? solid
+      : mix(
+        solidUnder,
+        solid,
+        smoothstep(
+          -max(${CONTACT_UNDER_RAMP.toFixed(4)}, fw),
+          0.0,
+          d
+        )
+      );
     float shade =
       1.0 - strength * dark * (1.0 - smoothstep(spread - ramp, spread, d));
     gl_FragColor = vec4(vec3(shade), 1.0);

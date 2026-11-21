@@ -52,8 +52,8 @@ import {
   CONTACT_FEATHER,
   CONTACT_SPREAD,
   CONTACT_STRENGTH,
-  CONTACT_UNDER,
   createContactShade,
+  underShare,
 } from "./contact";
 import { COUNT_LIFT, createCounts, createMarks } from "./counts";
 import {
@@ -93,6 +93,7 @@ import {
   GLASS_REFLECTION,
   GLASS_SHADOW,
   createGlassLayer,
+  glassShine,
   glassUniforms,
 } from "./glass";
 import { emptyMaterialSet, resolveMaterials } from "../utils/materials";
@@ -212,7 +213,9 @@ const SHADOW_ROOM = 0.05;
 // the soft ramp at its edge; and how wide the band Piece Borders' Edge adds
 // to a piece's narrow faces is, as a share of the ring's (materials.js
 // EDGE_BAND); and how strongly glass pieces reflect the environment, at
-// Medium and High (glass.js GLASS_REFLECTION).
+// Medium and High (glass.js GLASS_REFLECTION), and how much of their shine
+// (the lamps' highlights and that reflection) shows, as a share of what the
+// camera's tilt shows (glass.js glassShine).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -229,6 +232,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   stackFeather: STACK_CONTACT_FEATHER,
   edgeBand: EDGE_BAND,
   glassReflection: GLASS_REFLECTION,
+  glassShine: 1,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -873,6 +877,8 @@ export function createScene(
       counts.lastShadowFrame = counts.frames + 1;
     }
     showNear();
+    // Glass's shine, as much as the camera's tilt shows (glass.js)
+    glassShared.uGlassShine.value = tuning.glassShine * glassShine(camera);
     // The programs made in this frame, if pieces move in it
     const programsBefore = programCount();
     // The first render updates the shadow maps, if they need it
@@ -1449,9 +1455,15 @@ export function createScene(
 
   // How dark a piece's contact shade is under it, inside its footprint
   // (contact.js CONTACT_UNDER): as round it, but for a see-through piece's
+  // (by its alpha, contact.js underShare: no step where it turns opaque)
   const underOf = ({ color, kind }, opacity) => {
     const material = materials[color + kind];
-    return material && material.transparent ? opacity * CONTACT_UNDER : opacity;
+    if (!material || !material.transparent) {
+      return opacity;
+    }
+    const { uFaceAlpha, uEdgeAlpha } = material.userData.uniforms;
+    const alpha = kind === "wall" ? uEdgeAlpha.value : uFaceAlpha.value;
+    return opacity * underShare(alpha);
   };
 
   // Each near-surface mesh is drawn with its mesh, with as many pieces, while
@@ -3281,8 +3293,9 @@ export function createScene(
           (material) => material.transparent
         ).length,
         // Glass pieces (glass.js): the mode drawn, the glass meshes shown,
-        // and the bytes of High's frame copy
-        glass: glass.stats(),
+        // and the bytes of High's frame copy; and how much of its shine
+        // the last frame showed (glass.js glassShine)
+        glass: { ...glass.stats(), shine: glassShared.uGlassShine.value },
       };
     },
 

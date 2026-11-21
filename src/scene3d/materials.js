@@ -679,12 +679,25 @@ export function noShadowMaterial() {
 // moves with the piece and doesn't change with the view, so the shadow
 // neither crawls nor flickers.
 const SHADOW_CELL = 0.004;
+// How much of a see-through surface casts its dithered shadow: its alpha to
+// this power, so that a faint piece casts next to none, a deep one most of
+// its own, and an opaque one its whole, with no step between them. From
+// straight above the board seen through a see-through piece is the 2D
+// board's composite, which has no shadow, and the key lamp hangs over the
+// board's middle, so the shadow lies under the piece. Measured on the GPU
+// from straight above at d3, 1600 x 1200, over most of the flat's top, with
+// no contact shade under it (contact.js CONTACT_UNDER): classic's flat at
+// #cfd8dc80 (the composite 176,190,197; 174,188,195 with no shadow) reads
+// 168,181,188 casting from half its alpha, 173,187,194 from a fifth of it;
+// at the power 4, a sixteenth.
+export const SEE_THROUGH_SHADOW_POWER = 4;
 export function seeThroughShadowMaterial(material) {
   const depth = new MeshDepthMaterial();
   depth.defines = { ...material.defines };
   const { uFaceAlpha, uEdgeAlpha, uRimSize } = material.userData.uniforms;
-  // How dark it is, as a share of how solid the piece is (glass.js
-  // glassUniforms' uGlassShadow, shared by a scene's piece materials)
+  // How dark it is, as a share of what SEE_THROUGH_SHADOW_POWER leaves it
+  // (glass.js glassUniforms' uGlassShadow, shared by a scene's piece
+  // materials: less under glass at Medium and High)
   const uGlassShadow = material.userData.uniforms.uGlassShadow || {
     value: 1,
   };
@@ -731,7 +744,11 @@ export function seeThroughShadowMaterial(material) {
         #endif
         float hashAlpha = mix(uEdgeAlpha, uFaceAlpha, hashFace);
         // (an opaque surface's whole)
-        hashAlpha = hashAlpha >= 1.0 ? 1.0 : uGlassShadow * hashAlpha;
+        hashAlpha = hashAlpha >= 1.0
+          ? 1.0
+          : uGlassShadow * pow(hashAlpha, ${SEE_THROUGH_SHADOW_POWER.toFixed(
+            1
+          )});
         if (float(h & 65535u) / 65536.0 >= hashAlpha) discard;`
     );
   };
