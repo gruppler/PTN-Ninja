@@ -1690,10 +1690,10 @@ test("the frame is as wide outside the coordinates as inside them", async ({
       ["file", row.bounds.z1 - row.hole.z1],
     ]) {
       const { inside, outside } = row[band];
-      // As much outside as inside, in squares; no nearer the space's edge
-      // than the room it leaves; and no narrower a band than the margin
+      // As much outside as inside, in squares, but no more than the margin
+      // every other edge has; and no narrower a band than the margin
       const even = Math.max(
-        Math.min(inside / row.unit, row.room),
+        Math.min(inside / row.unit, row.margin),
         row.margin - labelBand
       );
       expect(
@@ -1703,6 +1703,108 @@ test("the frame is as wide outside the coordinates as inside them", async ({
         )}px, outside ${outside.toFixed(2)}px`
       ).toBeLessThan(tolerance);
     }
+  }
+});
+
+// Evening the coordinates' bands only ever trims the frame: on boards from
+// 320 to 1600px wide, in both layouts, no edge of it reaches past where it
+// was with the margin all round (the container and the margin)
+test("the frame round the coordinates is never larger than the margin's", async ({
+  page,
+}) => {
+  test.setTimeout(600000);
+  const rows = [];
+  try {
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", false);
+    for (const [width, height] of [
+      [340, 800],
+      [480, 1000],
+      [600, 1100],
+      [800, 1400],
+      [640, 600],
+      [800, 700],
+      [1000, 800],
+      [1280, 720],
+      [1500, 1000],
+      [1800, 1200],
+      [2400, 1600],
+      [3000, 2000],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (let size = 3; size <= 8; size++) {
+        await loadPTN(page, `[Size "${size}"]`);
+        // Once the board's width has ended its transition
+        let last = null;
+        await expect
+          .poll(
+            async () => {
+              const now = await page.evaluate(
+                () =>
+                  getComputedStyle(document.querySelector(".board-container"))
+                    .gridTemplateColumns
+              );
+              const same = now === last;
+              last = now;
+              return same;
+            },
+            { timeout: 30000, intervals: [300] }
+          )
+          .toBe(true);
+        rows.push(
+          ...(await page.evaluate(
+            async ([size, label]) => {
+              const { layout } = await window.app.$scene3d();
+              const m = layout.measure(
+                document.querySelector(".board-space"),
+                document.querySelector(".board-container")
+              );
+              // As measured, and in a space with room all round, where the
+              // margin is the whole FRAME_MARGIN
+              return [0, 200].map((more) => {
+                const L = layout.boardLayout(
+                  {
+                    ...m,
+                    space: {
+                      width: m.space.width + 2 * more,
+                      height: m.space.height + 2 * more,
+                    },
+                    origin: { x: m.origin.x + more, y: m.origin.y + more },
+                  },
+                  { size }
+                );
+                return {
+                  label: more ? `${label} with room` : label,
+                  width: m.width,
+                  rankWidth: m.rankWidth,
+                  frame: L.frame,
+                  before: {
+                    x0: L.bounds.x0 - L.margin,
+                    z0: L.bounds.z0 - L.margin,
+                    x1: L.bounds.x1 + L.margin,
+                    z1: L.bounds.z1 + L.margin,
+                  },
+                };
+              });
+            },
+            [size, `${width}x${height} ${size}x${size}`]
+          ))
+        );
+      }
+    }
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await setUI(page, "axisLabelsSmall", true);
+  }
+  const widths = rows.map((row) => row.width);
+  expect(Math.min(...widths)).toBeLessThanOrEqual(320);
+  expect(Math.max(...widths)).toBeGreaterThanOrEqual(1600);
+  for (const { label, rankWidth, frame, before } of rows) {
+    expect(rankWidth, label).toBeGreaterThan(0);
+    expect(frame.x0, `${label} left`).toBeGreaterThanOrEqual(before.x0);
+    expect(frame.z0, `${label} top`).toBe(before.z0);
+    expect(frame.x1, `${label} right`).toBe(before.x1);
+    expect(frame.z1, `${label} bottom`).toBeLessThanOrEqual(before.z1);
   }
 });
 

@@ -66,11 +66,13 @@ export function measure(space, container) {
     rows: numbers(style.gridTemplateRows),
     em: parseFloat(style.fontSize),
     // The widest line box of the coordinates beside the board (.y-axis's,
-    // each as wide as its text), or 0 where the 2D board has none there
+    // each as wide as its text), or 0 where the 2D board has none there. Its
+    // laid-out width, as the others: its box on screen has the view's
+    // transform in it.
     rankWidth: Math.max(
       0,
       ...[...container.querySelectorAll(".y-axis > *")].map(
-        (el) => el.getBoundingClientRect().width
+        (el) => parseFloat(getComputedStyle(el).width) || 0
       )
     ),
   };
@@ -130,8 +132,6 @@ export function boardLayout(metrics, { size }) {
   );
   const margin =
     Math.max(0, Math.min(FRAME_MARGIN * unit, gap - FRAME_GAP_PX)) / unit;
-  // How far past the container the space lets the frame reach
-  const room = Math.max(0, gap - FRAME_GAP_PX) / unit;
   const frame = {
     x0: bounds.x0 - margin,
     z0: bounds.z0 - margin,
@@ -143,11 +143,12 @@ export function boardLayout(metrics, { size }) {
     // them have as much frame outside each label's line box as between it
     // and the squares (or the panel under them): the rank numbers', left
     // in their band, across it; the file letters', one em high on the
-    // band's bottom, down it. Never nearer the space's edges than
-    // FRAME_GAP_PX, and no band narrower than one with no labels (the
-    // margin past what it holds). The labels keep their place.
+    // band's bottom, down it. Only ever trimmed: never more than the margin
+    // outside the container, as every other edge has, and no band narrower
+    // than one with no labels (the margin past what it holds). The labels
+    // keep their place.
     const even = (band, inside) =>
-      Math.max(Math.min(inside, room), margin - band);
+      Math.max(Math.min(inside, margin), margin - band);
     const left = hole.x0 - bounds.x0;
     const under = bounds.z1 - hole.z1;
     frame.x0 = bounds.x0 - even(left, left - metrics.rankWidth / unit);

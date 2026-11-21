@@ -7131,6 +7131,198 @@ test.describe("with WebGL", () => {
     }
   });
 
+  // The frame is laid out from the 2D board's own layout, never from how a
+  // view shows it: measured again under any tilt, zoom or turntable, or
+  // first measured under the 2.5D board's tilt, it is the same, and the
+  // coordinates stay on it. A measure that changes nothing, or a resize
+  // that leaves the board its size, leaves a turn under way to go on.
+  test("the frame is the same whatever view it is measured in", async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    // Board's measures taken now, and the frame laid out from them
+    const measured = () =>
+      page.evaluate(() => {
+        const { Board } = window.__vm;
+        Board.measureScene();
+        return {
+          metrics: JSON.parse(JSON.stringify(Board.sceneMetrics)),
+          frame: { ...Board.sceneLayout.frame },
+        };
+      });
+    const view = async ({ rotation = [0, 0], zoom = 1, turntable = null }) => {
+      await setUI(page, "board3DZoom", zoom);
+      await setUI(page, "board3DRotation", turntable ? "turntable" : "tilt");
+      await page.evaluate(
+        ([rotation, turntable]) => {
+          const { Board } = window.__vm;
+          if (turntable) {
+            Board.turntable = turntable;
+            return window.app.$store.dispatch("ui/SET_UI", [
+              "board3DTurntable",
+              turntable,
+            ]);
+          }
+          Board.boardRotation = rotation;
+        },
+        [rotation, turntable]
+      );
+      await sceneAtRest(page);
+    };
+    const labels = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats().labels);
+    try {
+      await setUI(page, "axisLabelsSmall", false);
+      await view({});
+      await expect.poll(labels, { timeout: 30000 }).toBe(12);
+      // Once the board's width has ended its transition
+      let last = null;
+      await expect
+        .poll(
+          async () => {
+            const now = JSON.stringify(await measured());
+            const same = now === last;
+            last = now;
+            return same;
+          },
+          { timeout: 30000, intervals: [500] }
+        )
+        .toBe(true);
+      const reference = await measured();
+      expect(reference.metrics.rankWidth).toBeGreaterThan(0);
+      for (const options of [
+        { rotation: [0, 0.65] },
+        { zoom: 2 },
+        { rotation: [0.6, 0.8], zoom: 3 },
+        { rotation: [0, 2.5], zoom: 0.5 },
+        { turntable: [30, 40], zoom: 1.5 },
+      ]) {
+        await view(options);
+        const label = JSON.stringify(options);
+        expect(await measured(), label).toEqual(reference);
+        // The rank numbers too, however near the view comes
+        expect(await labels(), label).toBe(12);
+      }
+
+      // A measure that changes nothing, mid-turn: the turn goes on
+      await view({ rotation: [0, 0.65], zoom: 1.5 });
+      const turn = await page.evaluate(async () => {
+        const { Board, BoardScene } = window.__vm;
+        const { scene } = BoardScene;
+        const layouts = scene.stats().layouts;
+        scene.setTimeScale(0.02);
+        await window.app.$store.dispatch("ui/ROTATE_RIGHT");
+        await window.app.$nextTick();
+        scene.drawNow();
+        const started = scene.stats().turning;
+        Board.measureScene();
+        await window.app.$nextTick();
+        await window.app.$nextTick();
+        return {
+          started,
+          turning: scene.stats().turning,
+          layouts: scene.stats().layouts - layouts,
+        };
+      });
+      expect(turn).toEqual({ started: true, turning: true, layouts: 0 });
+      await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+      await setUI(page, "boardTransform", [0, 0]);
+      await view({ rotation: [0.6, 0.8], zoom: 2 });
+
+      // The window resized and back, in a view near and tilted
+      await page.setViewportSize({ width: 1000, height: 720 });
+      await expect
+        .poll(async () => (await measured()).metrics.space.width, {
+          timeout: 30000,
+        })
+        .not.toBe(reference.metrics.space.width);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await expect
+        .poll(async () => (await measured()).metrics.space.width, {
+          timeout: 30000,
+        })
+        .toBe(reference.metrics.space.width);
+      await sceneAtRest(page);
+      // The 2D board can come back a hair from where it was (its square
+      // size from boardSize.js, not from its observer): the frame measured
+      // in this view is the one measured from straight above
+      const resized = await measured();
+      await view({});
+      expect(await measured()).toEqual(resized);
+
+      // A wider window, where the board and its frame stay as they are,
+      // mid-turn: the turn goes on
+      await view({ rotation: [0, 0.65], zoom: 1.5 });
+      await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        scene.setTimeScale(0.02);
+        await window.app.$store.dispatch("ui/ROTATE_LEFT");
+      });
+      await page.setViewportSize({ width: 1320, height: 720 });
+      await expect
+        .poll(
+          () => page.evaluate(() => window.__vm.Board.sceneMetrics.space.width),
+          { timeout: 30000 }
+        )
+        .toBe(1320);
+      await page.evaluate(async () => {
+        await window.app.$nextTick();
+      });
+      expect(
+        await page.evaluate(() => ({
+          turning: window.__vm.BoardScene.scene.stats().turning,
+          frame: { ...window.__vm.Board.sceneLayout.frame },
+        }))
+      ).toEqual({ turning: true, frame: resized.frame });
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+
+      // First measured under the 2.5D board's tilt, on the way into 3D
+      await choose(page, "2.5d");
+      await page.evaluate(() => (window.__vm.Board.boardRotation = [0.6, 0.8]));
+      // Once the 2.5D board's tilt has eased to its end
+      let shown = null;
+      await expect
+        .poll(
+          async () => {
+            const now = await page.evaluate(
+              () =>
+                getComputedStyle(document.querySelector(".board-container"))
+                  .transform
+            );
+            const same = now === shown && now !== "none";
+            shown = now;
+            return same;
+          },
+          { timeout: 30000, intervals: [300] }
+        )
+        .toBe(true);
+      const tilted = await page.evaluate(async () => {
+        const { layout } = await window.app.$scene3d();
+        return JSON.parse(
+          JSON.stringify(
+            layout.measure(
+              document.querySelector(".board-space"),
+              document.querySelector(".board-container")
+            )
+          )
+        );
+      });
+      expect(tilted).toEqual(resized.metrics);
+      await choose(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      await sceneAtRest(page);
+      expect(
+        await page.evaluate(() => ({ ...window.__vm.Board.sceneLayout.frame }))
+      ).toEqual(resized.frame);
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+      await setUI(page, "boardTransform", [0, 0]);
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+
   // The pixels of the scene's canvas over the projection of a box on the
   // board, x0..x1 by z0..z1 at height y, with the marks on the board and
   // without them, and the front pass's draw calls each way

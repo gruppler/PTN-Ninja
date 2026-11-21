@@ -46,6 +46,7 @@ import {
   VSMShadowMap,
   WebGLRenderer,
 } from "three";
+import { isEqual } from "lodash";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
   CONTACT_FEATHER,
@@ -2126,7 +2127,11 @@ export function createScene(
       if (!next) {
         return;
       }
-      finishTurnsAndSettle();
+      // A turn under way ends only for a layout that changes something (a
+      // resize can measure the board again and find it as it was)
+      if (!isEqual(next, layout)) {
+        finishTurnsAndSettle();
+      }
       layout = next;
       counts.layouts++;
       frame = removeMesh(frame);
