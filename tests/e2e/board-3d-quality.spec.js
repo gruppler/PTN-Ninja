@@ -432,6 +432,42 @@ test("a tier chosen during a move is applied once it is at rest", async ({
   );
 });
 
+test("Auto times the frame loop's moving frames only", async ({ page }) => {
+  await sceneQuality(page);
+  await show(page);
+  await page.evaluate(() => {
+    const scene = window.__vm.BoardScene.scene;
+    scene.clearMotionIntervals();
+    // A frame drawn at once (a resize's) right after each of the loop's
+    // while pieces move
+    window.__drawing = true;
+    const look = () => {
+      if (!window.__drawing) return;
+      if (scene.stats().moving > 0) setTimeout(() => scene.drawNow(), 0);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  try {
+    await slowMove(page, "a1");
+    await expect
+      .poll(async () => (await stats(page)).moving, { timeout: 60000 })
+      .toBe(0);
+  } finally {
+    await page.evaluate(() => {
+      window.__drawing = false;
+      window.__vm.BoardScene.scene.setTimeScale(1);
+    });
+  }
+  const intervals = await page.evaluate(() =>
+    window.__vm.BoardScene.scene.motionIntervals()
+  );
+  expect(intervals.length).toBeGreaterThan(3);
+  // At the loop's pace: nothing near the instant between a loop frame and
+  // the frame drawn after it
+  expect(Math.min(...intervals), JSON.stringify(intervals)).toBeGreaterThan(4);
+});
+
 test("two quick changes of tier end on the last", async ({ page }) => {
   await sceneQuality(page);
   await show(page);

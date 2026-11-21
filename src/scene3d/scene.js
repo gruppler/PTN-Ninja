@@ -798,7 +798,9 @@ export function createScene(
     }
   };
 
-  const draw = () => {
+  // `looped`: drawn by the frame loop, at its pace (not drawNow's, which
+  // draws at once)
+  const draw = (looped = false) => {
     if (lost || disposed) {
       return;
     }
@@ -823,10 +825,13 @@ export function createScene(
     }
     writeMoved();
     raiseShadows();
-    // Auto's timing, in real time; and, with the developer's switch off,
-    // the fill lamps' maps left as they are while pieces move, drawn again
-    // once they settle
-    frameTimer.frame(performance.now(), moving > 0);
+    // Auto's timing, in real time, of the frame loop's frames only (a frame
+    // drawn at once between two of them would add an interval of next to
+    // nothing); and, with the developer's switch off, the fill lamps' maps
+    // left as they are while pieces move, drawn again once they settle
+    if (looped) {
+      frameTimer.frame(performance.now(), moving > 0);
+    }
     if (freezeFillShadows(lights, !fillShadowsMoving && moving > 0)) {
       shadowsDirty = true;
     }
@@ -924,7 +929,7 @@ export function createScene(
     }
     pending = requestAnimationFrame(() => {
       pending = null;
-      draw();
+      draw(true);
       if (busy()) {
         invalidate();
       }
