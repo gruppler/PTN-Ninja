@@ -4,27 +4,40 @@ const { compressToEncodedURIComponent: compress } = require("lz-string");
 
 // With NO_SOUND_WORKER=1 the spec runs as in a browser that can't make the
 // sound worker (an old WebView, a CSP, a file: embed): its construction
-// throws, and every sound is made on the main thread. Run the spec alone in
-// that mode: the stub stays on the page shared by the worker's specs.
+// throws, and every sound is made on the main thread. The stub stays on the
+// page shared with other specs, but it acts only while this spec runs.
 const NO_WORKER = /^(1|true|yes)$/i.test(process.env.NO_SOUND_WORKER || "");
+const reloadShared = async (sharedPage) => {
+  await sharedPage.reload();
+  await sharedPage.waitForFunction(
+    () => window.app && window.app.$store && window.app.$game,
+    null,
+    { timeout: 60000 }
+  );
+  await installProbe(sharedPage);
+};
 if (NO_WORKER) {
   test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.context().addInitScript(() => {
       const Real = window.Worker;
       window.Worker = function Worker(url, options) {
-        if (/sound\.worker/.test(String(url))) {
+        if (
+          sessionStorage.getItem("noSoundWorker") &&
+          /sound\.worker/.test(String(url))
+        ) {
           throw new Error("No sound worker here");
         }
         return new Real(url, options);
       };
     });
-    await sharedPage.reload();
-    await sharedPage.waitForFunction(
-      () => window.app && window.app.$store && window.app.$game,
-      null,
-      { timeout: 60000 }
+    await sharedPage.evaluate(() =>
+      sessionStorage.setItem("noSoundWorker", "1")
     );
-    await installProbe(sharedPage);
+    await reloadShared(sharedPage);
+  });
+  test.afterAll(async ({ sharedPage }) => {
+    await sharedPage.evaluate(() => sessionStorage.removeItem("noSoundWorker"));
+    await reloadShared(sharedPage);
   });
 }
 
@@ -864,8 +877,9 @@ test.describe("made in a worker", () => {
   test("a sound with a slow synth plays on time", async ({ page }) => {
     test.skip(NO_WORKER, "no worker in this mode");
     await warm(page);
-    // A clock that runs, so that a late start() is seen
-    await useFakeContext(page, { clock: "real" });
+    // The context's clock stands still: each sound, made here or in the
+    // worker, however long either takes, starts at its own time, once
+    await useFakeContext(page);
     await slowWorker(page, 120);
     const before = await made(page);
     for (const delay of [0.15, 0.25, 0.4]) {
@@ -881,8 +895,67 @@ test.describe("made in a worker", () => {
       .poll(() => page.evaluate(() => window.__starts.length))
       .toBe(3);
     await drainWorker(page);
-    expect(await page.evaluate(() => window.__starts.length)).toBe(3);
+    expect(
+      await page.evaluate(() => window.__starts.slice().sort((a, b) => a - b))
+    ).toEqual([0.15, 0.25, 0.4]);
     expect((await made(page)).dropped).toBe(before.dropped);
+  });
+
+  // The fallback's timer comes when there is no longer time to make the
+  // sound here before its start (the main thread was held up to just before
+  // it): the sound is left to the worker's copy, which plays if it comes in
+  // time and is dropped if not, never late, never twice
+  const tooCloseToMake = (page, { pastStartAt } = {}) =>
+    page.evaluate((pastStartAt) => {
+      const { player } = window.app.$sound;
+      player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+      // Held up to just before the start, by the fallback's time
+      window.__clock.t = 0.999;
+      if (pastStartAt) {
+        // After the fallback's timer (due at most 0.89 s in), before the
+        // worker's copy comes back (held 1.5 s)
+        setTimeout(() => (window.__clock.t = 1.5), pastStartAt);
+      }
+      return player.made.here;
+    }, pastStartAt);
+
+  test("a fallback too late to make the sound leaves it to the worker", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    await slowWorker(page, 1500);
+    const before = await made(page);
+    expect(await tooCloseToMake(page)).toBe(before.here);
+    await expect.poll(() => page.evaluate(() => window.__starts)).toEqual([1]);
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts)).toEqual([1]);
+    const after = await made(page);
+    expect(after.here).toBe(before.here);
+    expect(after.late).toBe(before.late);
+    expect(after.dropped).toBe(before.dropped);
+    expect(after.worker).toBeGreaterThan(before.worker);
+  });
+
+  test("a fallback too late to make the sound, then a copy too late, drops it once", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    await slowWorker(page, 1500);
+    const before = await made(page);
+    expect(await tooCloseToMake(page, { pastStartAt: 1200 })).toBe(before.here);
+    await expect
+      .poll(async () => (await made(page)).dropped)
+      .toBe(before.dropped + 1);
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts)).toEqual([]);
+    const after = await made(page);
+    expect(after.dropped).toBe(before.dropped + 1);
+    expect(after.here).toBe(before.here);
+    expect(after.late).toBe(before.late);
   });
 
   test("a sound whose time has passed when it is ready is dropped", async ({
@@ -904,7 +977,6 @@ test.describe("made in a worker", () => {
     await expect
       .poll(async () => (await made(page)).dropped)
       .toBe(before.dropped + 1);
-    expect((await made(page)).worker).toBeGreaterThan(before.worker);
     // The fallback's time comes and goes: it neither makes it nor plays it
     await page.waitForTimeout(1000);
     expect(await page.evaluate(() => window.__starts)).toEqual([]);

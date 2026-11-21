@@ -20,12 +20,13 @@ const IDLE_TIMEOUT = 1000;
 const MIN_MARGIN = 0.06;
 const TIMER_SLACK = 0.05;
 // Before any sound has been timed, making one is taken to take this long,
-// in seconds, and the worker is asked only with UNMEASURED_LEAD to spare
+// in seconds (so the worker is then asked only with 0.29 s and more to spare)
 const UNMEASURED = 0.08;
-const UNMEASURED_LEAD = 0.25;
 // A sound ready to start only after its start time has passed by more than
 // this, in seconds (about two of the audio thread's 128-sample blocks), is
-// dropped: a landing's sound never plays late
+// dropped: a landing's sound never plays late. Where the context's clock
+// moves once per audio callback (10 to 20 ms on some systems), it can trail
+// the sound being played, and a start that passes may still be that late.
 const LATE_TOLERANCE = 0.005;
 // A sound due to start within this many seconds is left where it is when
 // its landing is retimed: the audio thread may have it under way already
@@ -78,8 +79,8 @@ export const player = {
   history: [],
   // How many sounds have been made, and where: `here` on the main thread
   // (`late` of them because the worker's wouldn't have come in time),
-  // `worker` in the worker; and how many were `dropped` because they were
-  // ready only after their time
+  // `worker` in the worker (those kept or played); and how many were
+  // `dropped` because they were ready only after their time
   made: { here: 0, late: 0, worker: 0, dropped: 0 },
 
   /**
@@ -392,7 +393,6 @@ function makeThere({ name, options }) {
   return synthInWorker(name, options, cost * 1000).then(
     ({ samples, ms }) => {
       settle();
-      player.made.worker++;
       if (ms >= 0) {
         measure("worker", key, ms / 1000);
       }
@@ -406,7 +406,14 @@ function makeThere({ name, options }) {
 }
 
 // A sound made in the worker, or here if it can't be
-const soon = (sound) => makeThere(sound).catch(() => makeHere(sound));
+const soon = (sound) =>
+  makeThere(sound).then(
+    (samples) => {
+      player.made.worker++;
+      return samples;
+    },
+    () => makeHere(sound)
+  );
 
 // A sound made ahead, if there is one
 function take(name, material) {
@@ -427,10 +434,20 @@ function refill() {
     return;
   }
   refilling = true;
-  whenIdle(function refillOne() {
+  // A failure leaves the pools as they are until the next refill
+  const safely = () => {
+    try {
+      refillOne();
+    } catch (error) {
+      refilling = false;
+      console.error(error);
+    }
+  };
+  whenIdle(safely);
+  function refillOne() {
     const quiet = quietUntil - performance.now();
     if (quiet > 0) {
-      setTimeout(() => whenIdle(refillOne), quiet);
+      setTimeout(() => whenIdle(safely), quiet);
       return;
     }
     const pool = [...pools.values()].find(
@@ -443,7 +460,7 @@ function refill() {
     const sound = recipe(pool.name, pool.material);
     if (!soundWorker()) {
       pool.samples.push(makeHere(sound));
-      whenIdle(refillOne);
+      whenIdle(safely);
       return;
     }
     // Kept only if nothing has made it unwanted while it was being made
@@ -451,18 +468,14 @@ function refill() {
     makeThere(sound).then(
       (samples) => {
         if (asked === epoch) {
+          player.made.worker++;
           pool.samples.push(samples);
         }
-        try {
-          refillOne();
-        } catch (error) {
-          refilling = false;
-          console.error(error);
-        }
+        safely();
       },
-      () => whenIdle(refillOne)
+      () => whenIdle(safely)
     );
-  });
+  }
 }
 
 // A source of `samples`, connected to the master gain
@@ -505,8 +518,10 @@ function schedule(context, requests, elapsed, volume) {
 // A sound not made ahead, to start at `start`, `ahead` seconds from now. It
 // is made here at once, as it always was, unless the worker can make it with
 // time to spare (see MIN_MARGIN). Then a timer makes it here after all if
-// the worker's hasn't come by the time that takes. It plays once whichever
-// way, at `start`, and is dropped if it is ready only after that.
+// the worker's hasn't come by the time that takes; if the timer itself comes
+// too late for that (the main thread was held), the sound is left to the
+// worker's. It plays once whichever way, at `start`, and is dropped if it is
+// ready only after that.
 function makeInTime(context, sound, start, ahead) {
   const key = poolKey(sound.name, sound.options.material);
   const here = expected("here", key) || expected("worker", key);
@@ -517,12 +532,7 @@ function makeInTime(context, sound, start, ahead) {
   // in time, rather than risk playing it late or dropping it, and there is
   // nothing on screen for the work to hold up
   const hidden = typeof document !== "undefined" && document.hidden;
-  if (
-    hidden ||
-    ahead < needs ||
-    (here === null && ahead < UNMEASURED_LEAD) ||
-    !soundWorker()
-  ) {
+  if (hidden || ahead < needs || !soundWorker()) {
     startAt(context, makeHere(sound), start);
     return;
   }
@@ -535,7 +545,7 @@ function makeInTime(context, sound, start, ahead) {
       clearTimeout(timer);
       fallbacks.delete(timer);
       const left = next - context.currentTime;
-      timer = setTimeout(instead, Math.max(0, left - margin) * 1000);
+      timer = setTimeout(fallback, Math.max(0, left - margin) * 1000);
       fallbacks.add(timer);
     },
   };
@@ -570,8 +580,11 @@ function makeInTime(context, sound, start, ahead) {
   const fromWorker = (samples) => {
     if (done) return;
     finish();
+    if (!wanted()) return;
+    player.made.worker++;
     play(samples);
   };
+  // The worker failed: made here, if there is still time
   const instead = () => {
     if (done) return;
     finish();
@@ -586,7 +599,27 @@ function makeInTime(context, sound, start, ahead) {
     }
     play(samples);
   };
-  let timer = setTimeout(instead, Math.max(0, ahead - margin) * 1000);
+  // The worker is late: made here, unless there is no longer the time to,
+  // when the worker's is waited for (a failure comes to `instead` in the
+  // end: the worker is given up when it stops answering). A retime that
+  // moves the start sets this timer again.
+  const fallback = () => {
+    if (done) return;
+    const now = context.currentTime;
+    const takes =
+      expected("here", key) || expected("worker", key) || UNMEASURED;
+    if (
+      context === player.context &&
+      now <= slot.start + LATE_TOLERANCE &&
+      now + takes > slot.start + LATE_TOLERANCE
+    ) {
+      clearTimeout(timer);
+      fallbacks.delete(timer);
+      return;
+    }
+    instead();
+  };
+  let timer = setTimeout(fallback, Math.max(0, ahead - margin) * 1000);
   fallbacks.add(timer);
   making.add(slot);
   makeThere(sound).then(fromWorker, instead);
