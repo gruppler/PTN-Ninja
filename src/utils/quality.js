@@ -1,0 +1,145 @@
+// Quality (ui.board3DQuality): how finely the 3D view is drawn, Low, Medium
+// or High, or Auto, which picks one by how smoothly pieces move on this
+// device and keeps it (ui.board3DAutoQuality). Plain code: scene3d/tiers.js
+// applies a tier to the scene, BoardScene.vue runs Auto.
+
+// pixelRatio caps min(devicePixelRatio, pixelRatio); shadowSize is the key
+// lamp's map, the fill lamps' half (never under 256); layers: sheen and
+// clearcoat compiled; glass: how glass pieces are drawn ("today", "fake",
+// "screen"; until glass pieces are drawn otherwise, every one as "today").
+// Shadows are redrawn in every moving frame at every tier.
+export const QUALITY = {
+  low: {
+    pixelRatio: 1,
+    octaves: 2,
+    shadowSize: 512,
+    layers: false,
+    glass: "today",
+  },
+  medium: {
+    pixelRatio: 1.5,
+    octaves: 3,
+    shadowSize: 1024,
+    layers: true,
+    glass: "fake",
+  },
+  high: {
+    pixelRatio: 2,
+    octaves: 4,
+    shadowSize: 2048,
+    layers: true,
+    glass: "screen",
+  },
+};
+
+// The tiers from lowest to highest
+export const TIERS = ["low", "medium", "high"];
+
+const isTier = (tier) => TIERS.includes(tier);
+
+// Auto's thresholds, provisional (no device numbers are coming):
+//   slowMs: a check is slow when the median moving interval is above it;
+//   keepPace: fast when the 75th percentile is at most keepPace × the period
+//     (the 10th percentile), and periodMax: the period at most this;
+//   checks: fast checks in a row before stepping up; minIntervals: fewer
+//     change nothing
+export const AUTO = {
+  slowMs: 25,
+  keepPace: 1.2,
+  periodMax: 17.5,
+  checks: 3,
+  minIntervals: 30,
+};
+
+// The tier in use: board3DQuality unless "auto"; then `pinned` (the test
+// hook's tier) if given, else board3DAutoQuality, else "medium"
+export function qualityTier(ui, pinned = null) {
+  const chosen = ui && ui.board3DQuality;
+  if (chosen !== "auto" && isTier(chosen)) {
+    return chosen;
+  }
+  if (isTier(pinned)) {
+    return pinned;
+  }
+  const remembered = ui && ui.board3DAutoQuality;
+  return isTier(remembered) ? remembered : "medium";
+}
+
+// The q-th quantile of sorted values, linearly between neighbours
+const quantile = (sorted, q) => {
+  const at = q * (sorted.length - 1);
+  const below = Math.floor(at);
+  const above = Math.min(below + 1, sorted.length - 1);
+  return sorted[below] + (sorted[above] - sorted[below]) * (at - below);
+};
+
+// How the moving frames' intervals (ms) went, with their median, 75th
+// percentile and period (10th percentile); null fields with too few
+export function measure(intervals) {
+  const list = (intervals || []).filter((value) => Number.isFinite(value));
+  if (list.length < AUTO.minIntervals) {
+    return { median: null, p75: null, period: null, verdict: null };
+  }
+  const sorted = [...list].sort((a, b) => a - b);
+  const median = quantile(sorted, 0.5);
+  const p75 = quantile(sorted, 0.75);
+  const period = quantile(sorted, 0.1);
+  let verdict = "between";
+  if (median > AUTO.slowMs) {
+    verdict = "slow";
+  } else if (p75 <= AUTO.keepPace * period && period <= AUTO.periodMax) {
+    verdict = "fast";
+  }
+  return { median, p75, period, verdict };
+}
+
+// "slow" | "fast" | "between" | null (too few)
+export function judge(intervals) {
+  return measure(intervals).verdict;
+}
+
+// One check of Auto, after a move settles; pure. state = { tier, streak,
+// trial, refused }. Slow: one tier down (stay at low); if `trial`, the tier
+// left joins `refused`; streak 0, trial false. Fast: streak + 1; at
+// AUTO.checks, when the next tier up exists and is not refused: step up,
+// streak 0, trial true. Between: streak 0. A check that is not slow ends a
+// trial. `remember`: the tier to store, or null (a tier stepped down to at
+// once; one stepped up to when its trial ends without being slow)
+export function autoQuality(state, intervals) {
+  const verdict = judge(intervals);
+  let { tier, streak, trial } = state;
+  const refused = [...(state.refused || [])];
+  let remember = null;
+  if (verdict === null) {
+    return { tier, streak, trial, refused, remember, verdict };
+  }
+  const index = TIERS.indexOf(tier);
+  if (verdict === "slow") {
+    if (trial && !refused.includes(tier)) {
+      refused.push(tier);
+    }
+    if (index > 0) {
+      tier = TIERS[index - 1];
+      remember = tier;
+    }
+    streak = 0;
+    trial = false;
+    return { tier, streak, trial, refused, remember, verdict };
+  }
+  if (trial) {
+    trial = false;
+    remember = tier;
+  }
+  if (verdict === "fast") {
+    streak += 1;
+    const up = TIERS[index + 1];
+    if (streak >= AUTO.checks && up && !refused.includes(up)) {
+      tier = up;
+      streak = 0;
+      trial = true;
+    }
+  } else {
+    streak = 0;
+  }
+  return { tier, streak, trial, refused, remember, verdict };
+}
