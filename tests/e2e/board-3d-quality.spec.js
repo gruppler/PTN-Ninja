@@ -386,10 +386,10 @@ test("a change to a tier already compiled shows no spinner", async ({
   );
 });
 
-// A move under way, slowed so that it lasts many frames, while the tier
-// changes
+// A move under way, slowed so that it lasts many frames even under a slow
+// software renderer
 const slowMove = async (page, ply) => {
-  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.1));
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.02));
   await page.evaluate(
     (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
     ply
