@@ -610,11 +610,20 @@ export function createScene(
   let driver = null;
   let stepping = false;
   // The animations' clock, in seconds, running timeScale times as fast: the
-  // scale asked for (setTimeScale, for looks and tests) over the developer's
-  // slow motion (setSlowMotion), each kept as given
+  // scale asked for (setTimeScale, for looks and tests) times Animation
+  // Speed (setSpeed) over the developer's slow motion (setSlowMotion), each
+  // kept as given
   let askedScale = 1;
+  let speed = 1;
   let slowMotion = 1;
   let timeScale = 1;
+  // The clock's rate changed from where it is now, so that nothing drawn
+  // jumps
+  const rescale = () => {
+    clockBase = clock();
+    clockStart = performance.now();
+    timeScale = (askedScale * speed) / slowMotion;
+  };
   let clockBase = 0;
   let clockStart = performance.now();
   const clock = () =>
@@ -2864,19 +2873,23 @@ export function createScene(
 
     // Time runs k times as fast for the animations, for looks and tests
     setTimeScale(k) {
-      clockBase = clock();
-      clockStart = performance.now();
       askedScale = k;
-      timeScale = askedScale / slowMotion;
+      rescale();
     },
 
     // Every animation takes `factor` times as long, whatever setTimeScale
     // asks for (scene3d/slowMotion.js, the tuning panel's)
     setSlowMotion(factor) {
-      clockBase = clock();
-      clockStart = performance.now();
       slowMotion = factor > 0 ? factor : 1;
-      timeScale = askedScale / slowMotion;
+      rescale();
+    },
+
+    // Every animation runs `k` times as fast (Animation Speed), with
+    // whatever setTimeScale and setSlowMotion ask for: what is under way
+    // carries on from where it is drawn, at the new rate
+    setSpeed(k) {
+      speed = k > 0 ? k : 1;
+      rescale();
     },
 
     // The pieces as drawn now, sorted by id: every field each placement was

@@ -512,7 +512,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
     left: 0;
     right: 0;
     opacity: 0;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing;
     transition-property: background-color, opacity;
   }
@@ -679,7 +679,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
     > div {
       opacity: 0;
       position: absolute;
-      transition-duration: $transition-duration;
+      transition-duration: $board-transition-duration;
       transition-timing-function: $transition-easing-road-out;
       transition-property: opacity, background-color;
       &.center {
@@ -728,7 +728,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   &.s .road .s,
   &.w .road .w {
     opacity: 0.2;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing-road-in;
     transition-property: opacity, background-color;
   }

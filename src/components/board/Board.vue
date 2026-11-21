@@ -14,6 +14,7 @@
       '--board-size-grid': config.size + 'fr',
       '--frame-lip': frameLip,
       '--fade-buried-opacity': fadeBuriedOpacity,
+      '--animation-speed': animationSpeed,
       'perspective-origin': sceneOrigin,
       cursor: sceneCursor,
     }"
@@ -211,10 +212,11 @@ import {
 } from "./boardInput";
 import { wheelDeltaY } from "../../utilities";
 import { EMK, boardWidth } from "./boardSize";
+import { animationSpeedOf } from "../../utils/animationSpeed";
 
-// How long a position change animates: $transition-duration in
-// src/css/quasar.variables.scss, and a little more, since a transition only
-// starts once the board has drawn
+// How long a position change animates at 1× (Animation Speed):
+// $transition-duration in src/css/quasar.variables.scss, and a little more,
+// since a transition only starts once the board has drawn
 const ANIMATION_MS = 350;
 const MAX_ANGLE = 30;
 const ROTATE_SENSITIVITY = 3;
@@ -442,6 +444,11 @@ export default {
     },
     scrollThreshold() {
       return this.$store.state.ui.scrollThreshold;
+    },
+    // How many times as fast the board animates (Animation Speed): the
+    // transitions' durations are divided by it, as --animation-speed
+    animationSpeed() {
+      return animationSpeedOf(this.$store.state.ui);
     },
     disableAnimations() {
       return (
@@ -966,7 +973,7 @@ export default {
         finish &&
         container &&
         !this.disableAnimations &&
-        now - this.animatedAt < ANIMATION_MS
+        now - this.animatedAt < ANIMATION_MS / this.animationSpeed
       ) {
         container.classList.add("finishing");
         void container.offsetWidth;

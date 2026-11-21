@@ -12,6 +12,8 @@ const defaultState = {
     positionNotes: true,
   },
   animateBoard: true,
+  // How many times as fast every board animation runs (utils/animationSpeed.js)
+  animationSpeed: 1,
   autoAnnotateTak: false,
   axisLabels: true,
   axisLabelsSmall: true,

@@ -45,6 +45,7 @@ import {
   setSceneShown,
   setSlowMotion,
 } from "../../scene3d/slowMotion";
+import { animationSpeedOf } from "../../utils/animationSpeed";
 
 // For tests only: a spec that sets window.__sceneTest before the scene is
 // made has it drawn as cheaply as that says, where it measures nothing that
@@ -116,6 +117,10 @@ export default {
     };
   },
   computed: {
+    // How many times as fast every animation runs (Animation Speed)
+    animationSpeed() {
+      return animationSpeedOf(this.$store.state.ui);
+    },
     // The ply the board shows the position after, as the store's position
     // has it: { id, before, from, tps }, its id (null before the first ply),
     // the position before it, the square it was played from, and the
@@ -709,6 +714,11 @@ export default {
     },
   },
   watch: {
+    // The scene's clock changes its rate where it is: what is under way
+    // carries on from where it is drawn (boot/sound.js moves its sounds)
+    animationSpeed(speed) {
+      if (this.scene) this.scene.setSpeed(speed);
+    },
     // A new position stepped to by the wheel (finishes): the square
     // highlights' and roads' fades end where they were going, as the 2D
     // board's finishAnimations snaps its transitions, before this flush
@@ -890,6 +900,10 @@ export default {
     const slow = (factor) => this.scene.setSlowMotion(factor);
     if (motionFactor() !== 1) {
       slow(motionFactor());
+    }
+    // Animation Speed: as many times as fast
+    if (this.animationSpeed !== 1) {
+      this.scene.setSpeed(this.animationSpeed);
     }
     setSceneShown(this.showing);
     this.stopSlowMotion = onSlowMotion(slow);

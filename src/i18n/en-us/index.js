@@ -14,6 +14,7 @@ export default {
   "Analysis Note Notifications": "Analysis Note Notifications",
   "Analysis Visuals": "Analysis Visuals",
   "Animate Board": "Animate Board",
+  "Animation Speed": "Animation Speed",
   Apply: "Apply",
   "Apply Transformation": "Apply Transformation",
   Author: "Author",

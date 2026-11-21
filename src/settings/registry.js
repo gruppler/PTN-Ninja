@@ -19,6 +19,8 @@
  *                 labels too long to share a line
  *   min?, max?, step?
  *   unit?         i18n key shown after a slider's value
+ *   format?       (value) => the text a slider shows for its value, in
+ *                 place of the value and its unit
  *   component?    name of the component rendered for "component"
  *   dependsOn?    id of the parent, which must come before it in SETTINGS
  *   disabledWhen? (rootState) => boolean, disabled while true
@@ -36,6 +38,7 @@
  */
 
 import { HOTKEYS } from "../keymap";
+import { formatSpeed } from "../utils/animationSpeed";
 import {
   BOARD_VIEW_OPTIONS,
   boardViewFlags,
@@ -255,6 +258,19 @@ export const SETTINGS = [
     label: "Animate Board",
     category: "board",
     section: "view",
+    sync: "always",
+  }),
+  ui("animationSpeed", {
+    label: "Animation Speed",
+    keywords: ["animation", "fast", "slow", "speed"],
+    control: "slider",
+    min: 0.25,
+    max: 2,
+    step: 0.25,
+    format: formatSpeed,
+    category: "board",
+    section: "view",
+    dependsOn: "ui:animateBoard",
     sync: "always",
   }),
   ui("verticalLayout", {

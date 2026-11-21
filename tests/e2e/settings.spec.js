@@ -200,6 +200,7 @@ test.describe("settings registry", () => {
     ]);
     expect(result.inView).toEqual([
       "ui:animateBoard",
+      "ui:animationSpeed",
       "ui:verticalLayout",
       "ui:verticalLayoutAuto",
     ]);

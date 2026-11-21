@@ -4811,3 +4811,241 @@ test("slow motion doubles a move's landings and its sounds' delays", async ({
     await setUI(page, "soundVolume", sound[1]);
   }
 });
+
+// Animation Speed (ui.animationSpeed): every 3D animation runs that many
+// times as fast, and the sounds of a move wait as long for its landings; it
+// multiplies with the developer's slow motion
+test.describe("Animation Speed", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => window.app.$sound.player.setContextFactory(null));
+    await loadPTN(page, POSITION);
+    await enter3D(page);
+    await setUI(page, "sound", "moves");
+    await setUI(page, "soundVolume", 80);
+  });
+
+  test.afterEach(async ({ page }) => {
+    await page.evaluate(async () => {
+      const { slowMotion } = await window.app.$scene3d();
+      slowMotion.setSlowMotion(false);
+      window.app.$sound.player.setContextFactory(null);
+    });
+    await setUI(page, "animationSpeed", 1);
+    await timeScale(page, 1);
+    await setUI(page, "sound", "off");
+  });
+
+  const slow = (page, on) =>
+    page.evaluate(async (on) => {
+      const { slowMotion } = await window.app.$scene3d();
+      slowMotion.setSlowMotion(on);
+    }, on);
+
+  // The spread's sounds' delays and its landings, in seconds, then undone
+  const spread = async (page) => {
+    await page.evaluate(() => (window.app.$sound.player.history.length = 0));
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "2c3<11")
+    );
+    await expect
+      .poll(
+        () => page.evaluate(() => window.app.$sound.player.history.length),
+        { timeout: 30000 }
+      )
+      .toBe(2);
+    const result = await page.evaluate(() => ({
+      heard: window.app.$sound.player.history.map(({ at }) => at),
+      landings: window.__vm.BoardScene.scene.landings(),
+    }));
+    await atRest(page);
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await atRest(page);
+    return result;
+  };
+  const expectTimes = (times, expected) => {
+    expect(times.heard).toHaveLength(expected.length);
+    expect(times.landings).toHaveLength(expected.length);
+    expected.forEach((t, i) => {
+      expect(times.heard[i]).toBeCloseTo(t, 9);
+      expect(times.landings[i]).toBeCloseTo(t, 9);
+    });
+  };
+
+  test("scales a move's landings and its sounds' delays", async ({ page }) => {
+    // At 1×, exactly as ever
+    const ever = await spread(page);
+    expect(ever.heard).toEqual([0.3, 0.3 + 0.09]);
+    expect(ever.landings.map((t) => t.toFixed(2))).toEqual(["0.30", "0.39"]);
+    await setUI(page, "animationSpeed", 2);
+    expectTimes(await spread(page), [0.15, 0.195]);
+    await setUI(page, "animationSpeed", 0.5);
+    expectTimes(await spread(page), [0.6, 0.78]);
+    // Times the developer's slow motion
+    await slow(page, true);
+    expectTimes(await spread(page), [1.2, 1.56]);
+    await setUI(page, "animationSpeed", 2);
+    expectTimes(await spread(page), [0.3, 0.39]);
+    await slow(page, false);
+    await setUI(page, "animationSpeed", 1);
+    expectTimes(await spread(page), [0.3, 0.39]);
+  });
+
+  // The scene's clock changes its rate where it is, so that a piece in the
+  // air goes on from where it is drawn, faster; and the sound of its
+  // landing, scheduled already, moves with it
+  test("a change mid-arc carries on from where the piece is, its sound with it", async ({
+    page,
+  }) => {
+    // A clock that stands still at 0 for the sounds: window.__starts has
+    // each start() time, window.__stops each source's stopped before it
+    // started
+    const fakeContext = () =>
+      page.evaluate(() => {
+        window.__starts = [];
+        window.__stops = [];
+        window.app.$sound.player.setContextFactory(() => ({
+          state: "running",
+          currentTime: 0,
+          destination: {},
+          resume: () => Promise.resolve(),
+          close: () => Promise.resolve(),
+          createBuffer: () => ({ copyToChannel() {} }),
+          createGain: () => ({ gain: {}, connect() {} }),
+          createBufferSource: () => {
+            let start = null;
+            return {
+              connect() {},
+              start(time) {
+                start = time;
+                window.__starts.push(time);
+              },
+              stop() {
+                window.__stops.push(start);
+              },
+            };
+          },
+        }));
+      });
+    await fakeContext();
+    // A tenth of the speed, for the test to catch the piece in the air
+    await timeScale(page, 0.1);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "a3")
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.__starts), { timeout: 30000 })
+      .toEqual([0.3]);
+    const result = await page.evaluate(async () => {
+      const { BoardScene } = window.__vm;
+      const { scene } = BoardScene;
+      const { state, dispatch } = window.app.$store;
+      const { id } = Object.values(state.game.board.pieces).find(
+        (piece) => piece.square === "a3"
+      );
+      const frame = () =>
+        new Promise((resolve) => requestAnimationFrame(resolve));
+      // A piece's place as drawn, and the clock, now
+      const sample = () => {
+        scene.drawNow();
+        const piece = scene.snapshot().pieces.find((p) => p.id === id);
+        return {
+          clock: scene.now(),
+          real: performance.now(),
+          at: [piece.x, piece.y, piece.z],
+        };
+      };
+      // Into the arc
+      for (let i = 0; i < 3; i++) await frame();
+      const before = [sample()];
+      await frame();
+      before.push(sample());
+      await dispatch("ui/SET_UI", ["animationSpeed", 2]);
+      await BoardScene.$nextTick();
+      const after = [sample()];
+      await frame();
+      after.push(sample());
+      const rate = ([a, b]) => (b.clock - a.clock) / ((b.real - a.real) / 1000);
+      const dist = (a, b) => Math.hypot(...a.at.map((v, i) => v - b.at[i]));
+      const speed = ([a, b]) => dist(a, b) / (b.clock - a.clock);
+      const acrossClock = after[0].clock - before[1].clock;
+      return {
+        rates: [rate(before), rate(after)],
+        // The step across the change, and as far as the arc's speed on
+        // either side (per second of the clock) goes in its clock time
+        step: dist(before[1], after[0]),
+        bound: Math.max(speed(before), speed(after)) * acrossClock,
+        acrossClock,
+        acrossReal: (after[0].real - before[1].real) / 1000,
+        flying: scene.stats().animating,
+        moved: dist(before[0], after[1]) > 0,
+      };
+    });
+    // Still in the air throughout, and moving
+    expect(result.flying).toBe(true);
+    expect(result.moved).toBe(true);
+    // Twice the rate after
+    expect(result.rates[0]).toBeCloseTo(0.1, 3);
+    expect(result.rates[1]).toBeCloseTo(0.2, 3);
+    // The clock ran on across the change, no faster than its new rate
+    expect(result.acrossClock).toBeGreaterThanOrEqual(0);
+    expect(result.acrossClock).toBeLessThanOrEqual(
+      result.acrossReal * 0.2 + 1e-9
+    );
+    // No jump: the step across the change no longer than the arc goes in
+    // that time (twice, for its curve)
+    expect(result.step).toBeLessThanOrEqual(2 * result.bound + 1e-6);
+    // The sound waits half as long from now (the context's clock is still at
+    // 0): its old source stopped, a new one at its new time
+    await expect
+      .poll(() => page.evaluate(() => window.__starts))
+      .toEqual([0.3, 0.15]);
+    expect(await page.evaluate(() => window.__stops)).toEqual([0.3]);
+    await timeScale(page, 1);
+    await atRest(page);
+    // Slow motion moves it as well (a new context: this one's clock never
+    // reached the last sound)
+    await fakeContext();
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await atRest(page);
+    await timeScale(page, 0.1);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "a3")
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.__starts), { timeout: 30000 })
+      .toEqual([0.15]);
+    await slow(page, true);
+    await expect
+      .poll(() => page.evaluate(() => window.__starts))
+      .toEqual([0.15, 0.3]);
+    expect(await page.evaluate(() => window.__stops)).toEqual([0.15]);
+    await timeScale(page, 1);
+    await atRest(page);
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await atRest(page);
+  });
+
+  // Steps coming faster than the pieces' slides end carry on from where the
+  // pieces are drawn: at 0.25× the board still comes to rest an arc's time
+  // after the last step, not a queue of them
+  test("at 0.25× quick steps carry on, and nothing queues up", async ({
+    page,
+  }) => {
+    await setUI(page, "animationSpeed", 0.25);
+    await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+    await atRest(page);
+    const last = await page.evaluate(async () => {
+      const { dispatch } = window.app.$store;
+      for (let i = 0; i < 8; i++) {
+        await dispatch("game/NEXT", { half: false, times: 1 });
+      }
+      return window.__vm.BoardScene.scene.now();
+    });
+    await atRest(page);
+    // Well under the eight steps' arcs in a row (2.4 s of the clock)
+    const settled = await page.evaluate(() =>
+      window.__vm.BoardScene.scene.now()
+    );
+    expect(settled - last).toBeLessThan(1.2);
+  });
+});

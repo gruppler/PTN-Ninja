@@ -18,6 +18,9 @@ export const motionFactor = () => factor;
 // factor while the 3D scene shows (setSceneShown), else 1
 export const soundFactor = () => (shown ? factor : 1);
 
+// Whether the 3D scene shows now (setSceneShown)
+export const sceneShown = () => shown;
+
 // Whether the 3D scene shows now (BoardScene's `showing`)
 export function setSceneShown(on) {
   shown = Boolean(on);

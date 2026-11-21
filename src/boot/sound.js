@@ -7,7 +7,13 @@ import {
   storedSoundTuning,
 } from "../sound/tuning";
 // The 3D board's slow motion (a developer's tool), while its scene shows
-import { soundFactor } from "../scene3d/slowMotion";
+import {
+  motionFactor,
+  onSlowMotion,
+  sceneShown,
+  soundFactor,
+} from "../scene3d/slowMotion";
+import { animationSpeedOf } from "../utils/animationSpeed";
 import { parseHexRgba } from "../themes";
 import { getBoardView } from "../utils/boardView";
 import {
@@ -23,6 +29,10 @@ export const PIECE_TRANSITION = 0.3;
 
 // Seconds between the landings of one move's pieces
 export const DROP_GAP = 0.09;
+
+// How many times as long the pieces' sounds wait for their landings, on
+// every view: the 3D board's slow motion over Animation Speed
+const stretchOf = (state) => soundFactor() / animationSpeedOf(state.ui);
 
 // The alpha of a theme colour, 1 if it has none
 const alphaOf = (color) => {
@@ -299,6 +309,18 @@ export default ({ store }) => {
   };
   gestures.forEach((type) => document.addEventListener(type, unlock, options));
 
+  // The 3D scene's clock changes its rate where it is, so that pieces in
+  // the air come down sooner or later (Animation Speed or slow motion
+  // changed): the sounds of their landings move with them. The 2D and 2.5D
+  // boards' transitions under way keep their durations, and so do their
+  // sounds.
+  let speed = animationSpeedOf(store.state.ui);
+  let slowed = motionFactor();
+  onSlowMotion((factor) => {
+    if (sceneShown()) player.retime(factor / slowed);
+    slowed = factor;
+  });
+
   // Runs inside the commit of the move: a failure here must not undo it
   store.subscribe((mutation, state) => {
     try {
@@ -309,6 +331,12 @@ export default ({ store }) => {
   });
 
   function onMutation(mutation, state) {
+    const nextSpeed = animationSpeedOf(state.ui);
+    if (nextSpeed !== speed) {
+      if (sceneShown()) player.retime(speed / nextSpeed);
+      speed = nextSpeed;
+    }
+
     const wasOn = on;
     on = isOn(state);
     if (on && !wasOn) {
@@ -340,7 +368,7 @@ export default ({ store }) => {
     const back = landingOf(state, returned(state, before.hand, seen.hand));
     if (back && on && state.ui.sound !== "live") {
       player.play([back], {
-        delay: state.ui.animateBoard ? PIECE_TRANSITION * soundFactor() : 0,
+        delay: state.ui.animateBoard ? PIECE_TRANSITION * stretchOf(state) : 0,
         volume: gainOf(state.ui.soundVolume),
       });
     }
@@ -358,7 +386,9 @@ export default ({ store }) => {
       const rest = landingOf(state, settled(state, before.hand, seen.hand));
       if (rest && on && state.ui.sound !== "live") {
         player.play([rest], {
-          delay: state.ui.animateBoard ? PIECE_TRANSITION * soundFactor() : 0,
+          delay: state.ui.animateBoard
+            ? PIECE_TRANSITION * stretchOf(state)
+            : 0,
           volume: gainOf(state.ui.soundVolume),
         });
       }
@@ -370,7 +400,9 @@ export default ({ store }) => {
       const landing = landingOf(state, setDown(before.hand, seen.hand));
       if (landing && on && state.ui.sound !== "live") {
         player.play([landing], {
-          delay: state.ui.animateBoard ? PIECE_TRANSITION * soundFactor() : 0,
+          delay: state.ui.animateBoard
+            ? PIECE_TRANSITION * stretchOf(state)
+            : 0,
           volume: gainOf(state.ui.soundVolume),
         });
       }
@@ -393,7 +425,7 @@ export default ({ store }) => {
     }));
     if (!sounds.length) return;
 
-    const slowed = soundFactor();
+    const slowed = stretchOf(state);
     const delay = state.ui.animateBoard ? PIECE_TRANSITION * slowed : 0;
 
     if (

@@ -319,6 +319,9 @@ export default {
         : "";
     },
     sliderLabel() {
+      if (this.entry.format) {
+        return this.entry.format(this.state.value);
+      }
       return this.entry.unit
         ? this.state.value + " " + this.$t(this.entry.unit)
         : this.state.value;

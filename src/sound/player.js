@@ -27,6 +27,9 @@ const UNMEASURED_LEAD = 0.25;
 // this, in seconds (about two of the audio thread's 128-sample blocks), is
 // dropped: a landing's sound never plays late
 const LATE_TOLERANCE = 0.005;
+// A sound due to start within this many seconds is left where it is when
+// its landing is retimed: the audio thread may have it under way already
+const RETIME_MARGIN = 0.01;
 
 const defaultFactory = () => new AudioContext({ sampleRate: SAMPLE_RATE });
 
@@ -36,6 +39,11 @@ let unavailable = false;
 let seed = 0;
 // Start times, on the context's clock, of the landings that may still be ahead
 let pending = [];
+// The sounds started ahead of their time, which may still be ahead, each
+// { context, samples, node, start }: what retime moves
+let upcoming = [];
+// The sounds being made, still to start, each { start, move(start) }
+const making = new Set();
 // Landings waiting for a suspended context to start, each until the time, on
 // performance.now()'s clock, it would be too late to play
 let waiting = [];
@@ -123,6 +131,42 @@ export const player = {
         }
       })
       .catch(stopWaiting);
+  },
+
+  /**
+   * Every landing still to come comes `stretch` times as far from now (the
+   * 3D board's clock has slowed down, 2, or sped up, 0.5): the sounds of
+   * those landings, scheduled or still being made, move with them. A sound
+   * already playing, or about to, stays.
+   * @param {number} stretch
+   */
+  retime(stretch) {
+    const context = player.context;
+    if (!context || !(stretch > 0) || stretch === 1) {
+      return;
+    }
+    const now = context.currentTime;
+    const due = now + RETIME_MARGIN;
+    const moved = (time) => (time > due ? now + (time - now) * stretch : time);
+    pending = pending.map(moved);
+    upcoming = upcoming.filter((sound) => sound.start > now);
+    upcoming.forEach((sound) => {
+      if (
+        sound.start <= due ||
+        sound.context !== context ||
+        typeof sound.node.stop !== "function"
+      ) {
+        return;
+      }
+      // Never heard where it was: started again where its landing is now
+      sound.node.stop();
+      sound.start = moved(sound.start);
+      sound.node = source(context, sound.samples);
+      sound.node.start(sound.start);
+    });
+    making.forEach((sound) => {
+      if (sound.start > due) sound.move(moved(sound.start));
+    });
   },
 
   /**
@@ -253,6 +297,8 @@ export const player = {
     master = null;
     unavailable = false;
     pending = [];
+    upcoming = [];
+    making.clear();
     waiting = [];
     pools = new Map();
     epoch++;
@@ -429,6 +475,17 @@ function source(context, samples) {
   return node;
 }
 
+// Starts `samples` at `start`, where retime can find it while it is ahead
+function startAt(context, samples, start) {
+  const node = source(context, samples);
+  node.start(start);
+  const now = context.currentTime;
+  upcoming = upcoming.filter((sound) => sound.start > now);
+  if (start > now) {
+    upcoming.push({ context, samples, node, start });
+  }
+}
+
 function schedule(context, requests, elapsed, volume) {
   master.gain.value = volume;
   for (const request of requests) {
@@ -436,7 +493,7 @@ function schedule(context, requests, elapsed, volume) {
     const start = context.currentTime + ahead;
     const samples = take(request.name, request.material);
     if (samples) {
-      source(context, samples).start(start);
+      startAt(context, samples, start);
     } else {
       makeInTime(context, recipe(request.name, request.material), start, ahead);
     }
@@ -466,14 +523,27 @@ function makeInTime(context, sound, start, ahead) {
     (here === null && ahead < UNMEASURED_LEAD) ||
     !soundWorker()
   ) {
-    source(context, makeHere(sound)).start(start);
+    startAt(context, makeHere(sound), start);
     return;
   }
   let done = false;
+  // Its start, which retime may move, and with it the fallback's timer
+  const slot = {
+    start,
+    move(next) {
+      slot.start = next;
+      clearTimeout(timer);
+      fallbacks.delete(timer);
+      const left = next - context.currentTime;
+      timer = setTimeout(instead, Math.max(0, left - margin) * 1000);
+      fallbacks.add(timer);
+    },
+  };
   const finish = () => {
     done = true;
     clearTimeout(timer);
     fallbacks.delete(timer);
+    making.delete(slot);
   };
   // Whether the sound is still wanted: not if its context is gone, nor if
   // its time has passed, when it is dropped
@@ -481,7 +551,7 @@ function makeInTime(context, sound, start, ahead) {
     if (context !== player.context) {
       return false;
     }
-    if (context.currentTime > start + LATE_TOLERANCE) {
+    if (context.currentTime > slot.start + LATE_TOLERANCE) {
       player.made.dropped++;
       return false;
     }
@@ -492,7 +562,7 @@ function makeInTime(context, sound, start, ahead) {
     // Outside the move's commit now, but reported as a failure there is
     // (boot/sound.js): logged, never thrown
     try {
-      source(context, samples).start(start);
+      startAt(context, samples, slot.start);
     } catch (error) {
       console.error(error);
     }
@@ -516,7 +586,8 @@ function makeInTime(context, sound, start, ahead) {
     }
     play(samples);
   };
-  const timer = setTimeout(instead, Math.max(0, ahead - margin) * 1000);
+  let timer = setTimeout(instead, Math.max(0, ahead - margin) * 1000);
   fallbacks.add(timer);
+  making.add(slot);
   makeThere(sound).then(fromWorker, instead);
 }

@@ -57,11 +57,12 @@
 import { last } from "lodash";
 import { pieceIsSelectable, selectReservePiece } from "./boardInput";
 import { isPlyPiece as plyPieceRule } from "../../utils/moveHighlight";
+import { animationSpeedOf } from "../../utils/animationSpeed";
 
 const SELECTED_GAP = 3;
 
 // The longest a piece moving lower keeps its old z-index, in case its move's
-// transition never ends
+// transition never ends, at 1× (Animation Speed)
 const Z_INDEX_HOLD = 1000;
 
 // The z-index between one piece of a stack and the next
@@ -526,7 +527,10 @@ export default {
         // Let go when the piece arrives. The timer is for a move with no
         // transition to end; it runs long because the board can take a while
         // to render the move, and the transition only starts then.
-        this.zIndexTimer = setTimeout(this.releaseZIndex, Z_INDEX_HOLD);
+        this.zIndexTimer = setTimeout(
+          this.releaseZIndex,
+          Z_INDEX_HOLD / animationSpeedOf(this.$store.state.ui)
+        );
       }
     },
     // A piece takes the ring's corners while it wears one. Those come and go
@@ -634,7 +638,7 @@ export default {
   .board-space.board-3D & {
     transform: translate3d(var(--x), var(--y), var(--z));
   }
-  transition-duration: $transition-duration;
+  transition-duration: $board-transition-duration;
   transition-timing-function: $transition-easing;
   transition-property: transform, opacity;
 
@@ -664,7 +668,7 @@ export default {
     padding: 0.5px;
     background: var(--stone-fill) content-box;
     will-change: transform, box-shadow;
-    transition-duration: $transition-duration;
+    transition-duration: $board-transition-duration;
     transition-timing-function: $transition-easing;
     transition-property: opacity, transform, width, height, left, border-radius,
       --stone-fill, --stone-stroke, box-shadow;

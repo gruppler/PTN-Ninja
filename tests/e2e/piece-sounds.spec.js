@@ -392,7 +392,8 @@ test.afterEach(async ({ page }) => {
  * Its clock, `currentTime`, is window.__clock.t, which stands still until a
  * test moves it, or with `clock: "real"` runs in real time from the
  * context's making. window.__starts has each start() time and
- * window.__startedAt each [time, currentTime] at the call.
+ * window.__startedAt each [time, currentTime] at the call, and
+ * window.__stops the start time of each source stopped.
  */
 const useFakeContext = (
   page,
@@ -402,6 +403,7 @@ const useFakeContext = (
     ([state, resumeAfter, clock]) => {
       window.__resumes = 0;
       window.__starts = [];
+      window.__stops = [];
       window.__startedAt = [];
       window.__clock = { t: 0 };
       // The timer as it is now, should a test slow the page's timers down
@@ -429,13 +431,18 @@ const useFakeContext = (
           close: () => Promise.resolve(),
           createBuffer: () => ({ copyToChannel() {} }),
           createGain: () => (window.__gain = { gain: {}, connect() {} }),
-          createBufferSource: () => ({
-            connect() {},
-            start: (time) => {
-              window.__starts.push(time);
-              window.__startedAt.push([time, context.currentTime]);
-            },
-          }),
+          createBufferSource: () => {
+            let start = null;
+            return {
+              connect() {},
+              start: (time) => {
+                start = time;
+                window.__starts.push(time);
+                window.__startedAt.push([time, context.currentTime]);
+              },
+              stop: () => window.__stops.push(start),
+            };
+          },
         };
         return context;
       });
@@ -1181,6 +1188,87 @@ const touch = (page) =>
       new PointerEvent("pointerdown", { bubbles: true })
     )
   );
+
+// A landing that comes sooner or later than it was going to (the 3D board's
+// Animation Speed or slow motion changed mid-flight): its sound, scheduled
+// already or still being made, moves with it
+test.describe("retimed", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      player.setContextFactory(null);
+      player.history.length = 0;
+    });
+  });
+  test.afterEach(async ({ page }) => {
+    await drainWorker(page);
+  });
+
+  const readyFlat = async (page) => {
+    await page.evaluate(() => window.app.$sound.player.prime("stone"));
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.app.$sound.player.ready("flat", "stone"))
+      )
+      .toBeGreaterThan(0);
+  };
+
+  test("a scheduled sound moves with its landing", async ({ page }) => {
+    await useFakeContext(page);
+    await readyFlat(page);
+    await page.evaluate(() => {
+      window.__clock.t = 0.1;
+      window.app.$sound.player.play([{ name: "flat" }], { delay: 0.6 });
+    });
+    expect(await page.evaluate(() => window.__starts)).toEqual([0.7]);
+    // Half as long from now: stopped, and started anew at its new time
+    await page.evaluate(() => window.app.$sound.player.retime(0.5));
+    const [starts, stops] = await page.evaluate(() => [
+      window.__starts,
+      window.__stops,
+    ]);
+    expect(stops).toEqual([0.7]);
+    expect(starts[0]).toBe(0.7);
+    expect(starts[1]).toBeCloseTo(0.4, 9);
+    // And back: from the new one
+    await page.evaluate(() => window.app.$sound.player.retime(2));
+    const again = await page.evaluate(() => [window.__starts, window.__stops]);
+    expect(again[1][1]).toBeCloseTo(0.4, 9);
+    expect(again[0][2]).toBeCloseTo(0.7, 9);
+  });
+
+  test("a sound already started, or about to, stays", async ({ page }) => {
+    await useFakeContext(page);
+    await readyFlat(page);
+    await page.evaluate(() => {
+      window.app.$sound.player.play([{ name: "flat" }], { delay: 0.3 });
+      window.__clock.t = 0.299;
+      window.app.$sound.player.retime(2);
+      window.__clock.t = 0.5;
+      window.app.$sound.player.retime(2);
+    });
+    expect(await page.evaluate(() => window.__starts)).toEqual([0.3]);
+    expect(await page.evaluate(() => window.__stops)).toEqual([]);
+  });
+
+  test("a sound still being made plays at its new time", async ({ page }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    await slowWorker(page, 300);
+    await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      // Nothing made ahead: it is made in the worker, which is slow
+      player.forget();
+      player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+      player.retime(1.5);
+    });
+    await expect
+      .poll(() => page.evaluate(() => window.__starts), { timeout: 10000 })
+      .toEqual([1.5]);
+    expect(await page.evaluate(() => window.__stops)).toEqual([]);
+  });
+});
 
 test.describe("playing on moves", () => {
   test.beforeEach(async ({ page }) => {
