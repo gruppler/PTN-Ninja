@@ -21,6 +21,7 @@
  *   unit?         i18n key shown after a slider's value
  *   format?       (value) => the text a slider shows for its value, in
  *                 place of the value and its unit
+ *   per?          what a slider's value is divided by to be shown
  *   component?    name of the component rendered for "component"
  *   dependsOn?    id of the parent, which must come before it in SETTINGS
  *   disabledWhen? (rootState) => boolean, disabled while true
@@ -648,15 +649,17 @@ export const SETTINGS = [
     sync: "layout",
   }),
   ui("playSpeed", {
-    label: "Play Speed",
+    label: "Navigation Speed",
+    keywords: ["play speed", "playback", "hold"],
     control: "slider",
+    // Stored as steps a minute, shown as steps a second
     min: 30,
-    max: 160,
-    step: 10,
-    unit: "FPM",
+    max: 300,
+    step: 30,
+    per: 60,
+    unit: "steps/s",
     category: "navigation",
     section: "controls",
-    dependsOn: "ui:showPlayButton",
     sync: "always",
   }),
   ui("showScrubber", {
