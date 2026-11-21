@@ -43,7 +43,8 @@ const CHEAP_SCENE = { shadowSize: 256, shadowSamples: 4, antialias: false };
 // at the Quality tier `tier` (which pins the tier Auto stands for, and so
 // turns Auto off). Set before the scene is made; a page whose scene was made
 // another way is opened again, for a scene made anew. With `auto`, no tier
-// is pinned and Auto runs (autoQuality).
+// is pinned and Auto runs (autoQuality). (Without this, a page opened by
+// helpers.js openApp pins Medium alone.)
 const sceneQuality = async (
   page,
   { full = false, tier = "medium", auto = false } = {}

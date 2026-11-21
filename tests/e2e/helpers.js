@@ -14,10 +14,28 @@ const { test: base, expect, devices } = require("@playwright/test");
 const IGNORED_PAGE_ERRORS = [/Game not found/];
 
 /**
+ * Every load of a page opened here has the 3D view's Quality pinned to
+ * Medium (window.__sceneTest, which BoardScene reads as it makes the scene):
+ * Auto, which judges real frame times, never steps the tier down under a
+ * loaded machine in a spec that measures nothing of it. A spec sets
+ * window.__sceneTest of its own before the scene is made (scene-helpers.js
+ * sceneQuality), or null, or { autoQuality: true }, to run Auto.
+ */
+const PINNED = new WeakSet();
+async function pinQuality(page) {
+  if (PINNED.has(page)) return;
+  PINNED.add(page);
+  await page.addInitScript(() => {
+    window.__sceneTest = { quality: "medium" };
+  });
+}
+
+/**
  * Open the app and wait until the store and a game exist. `timeout` is for
  * pages that boot slowly, such as under software WebGL with tests in parallel.
  */
 async function openApp(page, { timeout = 30000 } = {}) {
+  await pinQuality(page);
   await page.goto("/", { timeout });
   await page.waitForFunction(
     () => window.app && window.app.$store && window.app.$game,

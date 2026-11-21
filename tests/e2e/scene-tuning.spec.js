@@ -23,8 +23,9 @@ const OVERRIDE = { ambient: 0.55, keyLamp: 2, stackStrength: 0.25 };
 
 // Opens the app at `path` with OVERRIDE saved as the panel's values, in 3D,
 // and finds the scene's component as window.__boardScene. False without
-// WebGL.
-const open = async (page, path) => {
+// WebGL. With `auto`, the scene runs Auto (helpers.js pins Medium on every
+// page it opens).
+const open = async (page, path, { auto = false } = {}) => {
   await page.addInitScript((values) => {
     localStorage.setItem("tune3d-values", JSON.stringify(values));
   }, OVERRIDE);
@@ -40,6 +41,9 @@ const open = async (page, path) => {
     ))
   ) {
     return false;
+  }
+  if (auto) {
+    await page.evaluate(() => (window.__sceneTest = null));
   }
   await page.evaluate(() => {
     const r = window.app.$settingsRegistry;
@@ -252,9 +256,10 @@ test("the panel's Old motion brings back the old curves for the page only", asyn
 test("the panel reads out the quality, and switches the fill shadows", async ({
   page,
 }) => {
-  test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+  test.skip(!(await open(page, "/?tune3d", { auto: true })), "no WebGL");
   const panel = page.locator(".scene-tuning");
   await expect(panel).toBeVisible({ timeout: 30000 });
+  expect(await page.evaluate(() => window.__boardScene.autoOn)).toBe(true);
   const checks = panel.locator('input[type="checkbox"]');
   expect(
     await checks.evaluateAll((inputs) => inputs.map((input) => input.name))
