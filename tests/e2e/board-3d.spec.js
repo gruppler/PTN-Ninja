@@ -141,6 +141,12 @@ const pinTier = async (page, tier) => {
   await sceneAtRest(page);
 };
 
+// The softness that blurs the shadows at Low as 6.5 does at Medium: Low's
+// key map is 512 against tiers.js's SOFTNESS_SIZE 1024, so applyTier halves
+// the softness there; twice 6.5, but no more than lights.js's
+// SHADOW_RADIUS_MAX (12), a blur of 6
+const AT_LOW_65 = Math.min(6.5 * (1024 / 512), 12);
+
 const buildScene = (page, options = {}) =>
   page.evaluate(async (options) => {
     const {
@@ -1999,13 +2005,14 @@ test("a see-through piece darkens the board as much as it is solid", async ({
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
   expect(await buildScene(page, { quality: "low" })).toBe(true);
-  // At the softness this was measured at (6.5), the tuned default till
-  // then: at today's 4 the lone flat's shadow is sharper, and just past
+  // At the softness this was measured at (6.5, at Medium's blur: AT_LOW_65
+  // here at Low), the tuned default till then: at today's 4 the lone flat's shadow is sharper, and just past
   // its edge (board 2) the solid flat darkens the board by 36 levels but a
   // see-through one at 0.3 by only 3, its contact shade's share: its cast
   // shadow does not show there (task 16's report)
-  await page.evaluate(() =>
-    window.__scene.scene.setTuning({ shadowRadius: 6.5 })
+  await page.evaluate(
+    (radius) => window.__scene.scene.setTuning({ shadowRadius: radius }),
+    AT_LOW_65
   );
   try {
     // White's flat alone on c3, and white's flat on black's on b3; white's
@@ -2147,11 +2154,12 @@ test("a see-through piece's faces and sides each show as much as their colours l
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
   expect(await buildScene(page, { quality: "low" })).toBe(true);
-  // At the softness this was measured at (6.5), the tuned default till
-  // then: at today's 4, a third-solid side shows the flats behind it 16
+  // At the softness this was measured at (6.5, at Medium's blur: AT_LOW_65
+  // here at Low), the tuned default till then: at today's 4, a third-solid side shows the flats behind it 16
   // levels where its share would be over 20 (task 16's report)
-  await page.evaluate(() =>
-    window.__scene.scene.setTuning({ shadowRadius: 6.5 })
+  await page.evaluate(
+    (radius) => window.__scene.scene.setTuning({ shadowRadius: radius }),
+    AT_LOW_65
   );
   try {
     // White's flat or capstone on c3, its faces red and see-through, its
