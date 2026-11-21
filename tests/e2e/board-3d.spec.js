@@ -6907,6 +6907,143 @@ test.describe("with WebGL", () => {
     await setUI(page, "axisLabelsSmall", true);
   });
 
+  // From straight above, the coordinates on the frame have as much frame
+  // outside them as between them and the squares: "1" across the band
+  // beside the board, "a" down the band under it
+  test("from straight above, the frame is as wide outside a coordinate as inside it", async ({
+    page,
+  }) => {
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    try {
+      await page.evaluate(() => {
+        window.__vm.Board.boardRotation = [0, 0];
+      });
+      await setUI(page, "axisLabelsSmall", false);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => window.__vm.BoardScene.scene.stats().labels),
+          { timeout: 30000 }
+        )
+        .toBe(12);
+      await sceneAtRest(page);
+      // In px of the canvas, across the band from the squares' edge to the
+      // frame's outer edge (its top's, where it rounds over) on the label's
+      // line: where the squares and the frame end, and where the label's
+      // ink starts and ends, where it is half as strong as at its
+      // strongest
+      const across = (which) =>
+        page.evaluate(async (which) => {
+          const { camera, dimensions } = await window.app.$scene3d();
+          const { LIP } = dimensions;
+          const { scene, camera: cam } = window.__vm.BoardScene;
+          const L = window.__vm.Board.sceneLayout;
+          const half = L.size / 2;
+          const rank = which === "rank";
+          // The label's line: "1" on the bottom row, "a" on the left column
+          const at = (u) =>
+            camera.project(
+              cam,
+              rank
+                ? [u, u === -half ? 0 : LIP, half - 0.5]
+                : [-half + 0.5, u === L.hole.z1 ? 0 : LIP, u]
+            );
+          const squares = at(rank ? -half : L.hole.z1);
+          const edge = at(rank ? L.frame.x0 : L.frame.z1);
+          const i = rank ? 0 : 1;
+          const lo = Math.floor(Math.min(squares[i], edge[i])) - 2;
+          const hi = Math.ceil(Math.max(squares[i], edge[i])) + 2;
+          const n = hi - lo;
+          // A third of a square either side of the line
+          const side = Math.round(L.unit / 3);
+          const strip = rank
+            ? scene.readPixels(lo, Math.round(squares[1]) - side, n, 2 * side)
+            : scene.readPixels(Math.round(squares[0]) - side, lo, 2 * side, n);
+          // The frame's colour, beside the squares
+          const frame = rank
+            ? strip[side * n + (Math.round(squares[0]) - lo - 3)]
+            : strip[(Math.round(squares[1]) - lo + 3) * 2 * side + side];
+          // At each px along, the most a px across differs from the frame
+          const ink = [];
+          for (let k = 0; k < n; k++) {
+            let most = 0;
+            for (let j = 0; j < 2 * side; j++) {
+              const p = rank ? strip[j * n + k] : strip[k * 2 * side + j];
+              most = Math.max(
+                most,
+                ...[0, 1, 2].map((c) => Math.abs(p[c] - frame[c]))
+              );
+            }
+            ink.push(most);
+          }
+          // Only between the squares and the frame's edge
+          const from = Math.min(squares[i], edge[i]) - lo + 1;
+          const to = Math.max(squares[i], edge[i]) - lo - 1;
+          const inner = ink.map((v, k) => (k > from && k < to ? v : 0));
+          const strongest = Math.max(...inner);
+          const crossing = (k0, k1) =>
+            // px k's middle is lo + k + 0.5
+            lo +
+            k0 +
+            0.5 +
+            ((strongest / 2 - inner[k0]) / (inner[k1] - inner[k0])) * (k1 - k0);
+          const start = inner.findIndex((v) => v >= strongest / 2);
+          let end = inner.length - 1;
+          while (inner[end] < strongest / 2) end--;
+          // How far the label's line box (as the 2D board lays it out: the
+          // rank's as wide as its text, from the band's left; the file's
+          // one em high, about its middle) lies past its ink, outward and
+          // inward, in px: from the glyph's own measures in the font it is
+          // drawn in
+          const em = window.__vm.Board.sceneMetrics.em;
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.font = `400 ${em}px ${
+            getComputedStyle(document.querySelector(".board-container"))
+              .fontFamily
+          }`;
+          ctx.textBaseline = "middle";
+          const glyph = ctx.measureText(rank ? "1" : "a");
+          const box = rank
+            ? [
+                -glyph.actualBoundingBoxLeft,
+                glyph.width - glyph.actualBoundingBoxRight,
+              ]
+            : [
+                em / 2 - glyph.actualBoundingBoxDescent,
+                em / 2 - glyph.actualBoundingBoxAscent,
+              ];
+          // Outward first: the rank's ink runs left to right, the file's
+          // top to bottom
+          const ends = [crossing(start - 1, start), crossing(end, end + 1)];
+          const [outer, inner_] = rank ? ends : [ends[1], ends[0]];
+          return {
+            // Ink to the squares and to the frame's edge
+            ink: [Math.abs(squares[i] - inner_), Math.abs(outer - edge[i])],
+            box,
+          };
+        }, which);
+      for (const which of ["rank", "file"]) {
+        const { ink, box } = await across(which);
+        // The line box's: the ink's less what the box takes of it
+        const inside = ink[0] - box[1];
+        const outside = ink[1] - box[0];
+        expect(
+          Math.abs(outside - inside),
+          `${which}: line box ${inside.toFixed(1)}px inside, ${outside.toFixed(
+            1
+          )}px outside; ink ${ink[0].toFixed(1)}px inside, ${ink[1].toFixed(
+            1
+          )}px outside`
+        ).toBeLessThan(1);
+      }
+    } finally {
+      await setUI(page, "axisLabelsSmall", true);
+      await page.evaluate((tilt) => {
+        window.__vm.Board.boardRotation = tilt;
+      }, tilt);
+    }
+  });
+
   // The pixels of the scene's canvas over the projection of a box on the
   // board, x0..x1 by z0..z1 at height y, with the marks on the board and
   // without them, and the front pass's draw calls each way

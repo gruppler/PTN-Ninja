@@ -65,6 +65,14 @@ export function measure(space, container) {
     cols: numbers(style.gridTemplateColumns),
     rows: numbers(style.gridTemplateRows),
     em: parseFloat(style.fontSize),
+    // The widest line box of the coordinates beside the board (.y-axis's,
+    // each as wide as its text), or 0 where the 2D board has none there
+    rankWidth: Math.max(
+      0,
+      ...[...container.querySelectorAll(".y-axis > *")].map(
+        (el) => el.getBoundingClientRect().width
+      )
+    ),
   };
 }
 
@@ -122,6 +130,29 @@ export function boardLayout(metrics, { size }) {
   );
   const margin =
     Math.max(0, Math.min(FRAME_MARGIN * unit, gap - FRAME_GAP_PX)) / unit;
+  // How far past the container the space lets the frame reach
+  const room = Math.max(0, gap - FRAME_GAP_PX) / unit;
+  const frame = {
+    x0: bounds.x0 - margin,
+    z0: bounds.z0 - margin,
+    x1: bounds.x1 + margin,
+    z1: bounds.z1 + margin,
+  };
+  if (metrics.rankWidth > 0) {
+    // With the coordinates on the frame (frameLabels), the bands that hold
+    // them have as much frame outside each label's line box as between it
+    // and the squares (or the panel under them): the rank numbers', left
+    // in their band, across it; the file letters', one em high on the
+    // band's bottom, down it. Never nearer the space's edges than
+    // FRAME_GAP_PX, and no band narrower than one with no labels (the
+    // margin past what it holds). The labels keep their place.
+    const even = (band, inside) =>
+      Math.max(Math.min(inside, room), margin - band);
+    const left = hole.x0 - bounds.x0;
+    const under = bounds.z1 - hole.z1;
+    frame.x0 = bounds.x0 - even(left, left - metrics.rankWidth / unit);
+    frame.z1 = bounds.z1 + even(under, under - em / unit);
+  }
   return {
     size,
     unit,
@@ -132,12 +163,7 @@ export function boardLayout(metrics, { size }) {
     hole,
     panelRadius: (0.35 * em) / unit,
     margin,
-    frame: {
-      x0: bounds.x0 - margin,
-      z0: bounds.z0 - margin,
-      x1: bounds.x1 + margin,
-      z1: bounds.z1 + margin,
-    },
+    frame,
     center: {
       x: (bounds.x0 + bounds.x1) / 2,
       z: (bounds.z0 + bounds.z1) / 2,

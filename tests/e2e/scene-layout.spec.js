@@ -1550,6 +1550,162 @@ test("coordinates are placed where the 2D board has them", async ({ page }) => {
     .toBeLessThan(2);
 });
 
+// With the coordinates on the frame, each band that holds them has as much
+// frame outside a label's line box as between it and the squares (the
+// panel, under it in the vertical layout): the rank numbers' across the
+// band, the file letters' down it. Only the frame's outer edge moves: the
+// labels keep their place by the squares, and the edges without labels are
+// as they were. A band is never narrower than an edge without labels (the
+// margin past the squares), nor reaches nearer the space's edge than the
+// margin lets it.
+test("the frame is as wide outside the coordinates as inside them", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  const rows = [];
+  try {
+    for (const [width, height] of [
+      [1280, 720],
+      [390, 844],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (let size = 3; size <= 8; size++) {
+        await loadPTN(page, `[Size "${size}"]`);
+        for (const labels of ["large", "small", "off"]) {
+          await setUI(page, "axisLabels", labels !== "off");
+          await setUI(page, "axisLabelsSmall", labels !== "large");
+          await page.waitForTimeout(600); // the board's width transition
+          rows.push(
+            await page.evaluate(
+              async ([size, labels, width]) => {
+                const { layout, dimensions } = await window.app.$scene3d();
+                const space = document.querySelector(".board-space");
+                const m = layout.measure(
+                  space,
+                  document.querySelector(".board-container")
+                );
+                const L = layout.boardLayout(m, { size });
+                const s = space.getBoundingClientRect();
+                const px = (x, z) => [
+                  s.left + m.origin.x + L.board.x + L.unit * x,
+                  s.top + m.origin.y + L.board.y + L.unit * z,
+                ];
+                const rects = (selector) =>
+                  [...document.querySelectorAll(selector)].map((el) =>
+                    el.getBoundingClientRect()
+                  );
+                const ranks = rects(".y-axis > div");
+                const files = rects(".x-axis > div");
+                const [frameLeft, frameBottom] = px(L.frame.x0, L.frame.z1);
+                const [holeLeft, holeBottom] = px(L.hole.x0, L.hole.z1);
+                const half = (size - 1) / 2;
+                const axes = layout.axisLabels({ size, transform: [0, 0] });
+                // The room the space leaves the frame past the container,
+                // in squares (boardLayout's gap)
+                const gap = Math.min(
+                  m.origin.x - m.width / 2,
+                  m.space.width - (m.origin.x + m.width / 2),
+                  m.origin.y - m.height / 2,
+                  m.space.height - (m.origin.y + m.height / 2)
+                );
+                return {
+                  label: `${width}px ${size}x${size} ${labels}`,
+                  labels,
+                  unit: L.unit,
+                  margin: L.margin,
+                  room: Math.max(0, gap - dimensions.FRAME_GAP_PX) / L.unit,
+                  frame: L.frame,
+                  // The frame as it was: the container and the margin round it
+                  before: {
+                    x0: L.bounds.x0 - L.margin,
+                    z0: L.bounds.z0 - L.margin,
+                    x1: L.bounds.x1 + L.margin,
+                    z1: L.bounds.z1 + L.margin,
+                  },
+                  hole: L.hole,
+                  bounds: L.bounds,
+                  // In px: from the rank numbers' line boxes to the squares
+                  // and to the frame's outer edge, and the file letters'
+                  rank: ranks.length
+                    ? {
+                        inside:
+                          holeLeft - Math.max(...ranks.map((r) => r.right)),
+                        outside:
+                          Math.min(...ranks.map((r) => r.left)) - frameLeft,
+                      }
+                    : null,
+                  file: files.length
+                    ? {
+                        inside:
+                          Math.min(...files.map((r) => r.top)) - holeBottom,
+                        outside:
+                          frameBottom - Math.max(...files.map((r) => r.bottom)),
+                      }
+                    : null,
+                  // The labels on the frame, and where they were before
+                  placed: layout.frameLabels(L, m, axes),
+                  expected: [
+                    ...axes.x.map((text, i) => ({
+                      text,
+                      x: i - half,
+                      z: L.hole.z1 + m.em / L.unit,
+                      align: "center",
+                    })),
+                    ...axes.y.map((text, i) => ({
+                      text,
+                      x: L.bounds.x0,
+                      z: half - i,
+                      align: "left",
+                    })),
+                  ],
+                };
+              },
+              [size, labels, width]
+            )
+          );
+        }
+      }
+    }
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+  for (const row of rows) {
+    const { label, frame, before } = row;
+    // The edges without labels, as they were
+    expect(frame.x1, label).toBe(before.x1);
+    expect(frame.z0, label).toBe(before.z0);
+    // The labels, where they were
+    expect(row.placed, label).toEqual(row.expected);
+    if (row.labels !== "large") {
+      expect(frame, label).toEqual(before);
+      expect(row.rank, label).toBe(null);
+      expect(row.file, label).toBe(null);
+      continue;
+    }
+    const tolerance = 0.01 * row.unit;
+    for (const [band, labelBand] of [
+      ["rank", row.hole.x0 - row.bounds.x0],
+      ["file", row.bounds.z1 - row.hole.z1],
+    ]) {
+      const { inside, outside } = row[band];
+      // As much outside as inside, in squares; no nearer the space's edge
+      // than the room it leaves; and no narrower a band than the margin
+      const even = Math.max(
+        Math.min(inside / row.unit, row.room),
+        row.margin - labelBand
+      );
+      expect(
+        Math.abs(outside - even * row.unit),
+        `${label} ${band}: inside ${inside.toFixed(
+          2
+        )}px, outside ${outside.toFixed(2)}px`
+      ).toBeLessThan(tolerance);
+    }
+  }
+});
+
 test("the marks in the board are placed where the 2D board has them", async ({
   page,
 }) => {
