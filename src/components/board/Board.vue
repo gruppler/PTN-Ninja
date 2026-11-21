@@ -180,6 +180,8 @@
       transition-show="none"
       :aria-label="$t('Loading')"
     />
+    <!-- The developer's sound tuning panel (?tunesound), over every view -->
+    <SoundTuning v-if="soundTuning" />
   </div>
 </template>
 
@@ -191,6 +193,7 @@ import Square from "./Square";
 import TurnIndicator from "./TurnIndicator";
 import WdlBar from "../WdlBar";
 import { HOTKEYS } from "../../keymap";
+import { soundTuningEnabled } from "../../sound/tuning";
 import { normalizeWDL } from "../../bots/wdl";
 import {
   computePlyEvalSuffix,
@@ -334,6 +337,9 @@ export default {
     Piece,
     TurnIndicator,
     WdlBar,
+    // A chunk of its own, loaded only while it is on
+    SoundTuning: () =>
+      import(/* webpackChunkName: "tunesound" */ "./SoundTuning.vue"),
   },
   props: {
     hideNames: Boolean,
@@ -375,6 +381,7 @@ export default {
       // The 3D scene: its module once loaded (frozen, so Vue doesn't walk
       // three.js), how far it has got, and the 2D board as measured for it
       scene3d: null,
+      soundTuning: soundTuningEnabled(),
       sceneState: "idle", // idle | loading | loaded | ready | lost | failed
       sceneMetrics: null,
       // Whether the scene's component is kept: from the time 3D is chosen

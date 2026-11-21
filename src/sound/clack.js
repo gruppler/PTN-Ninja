@@ -258,6 +258,18 @@ export const MATERIALS = {
   glass: { pitch: 1.3, tilt: 3, length: 1.15, contact: 0.7 },
 };
 
+// The numbers the sound tuning panel gives each material (sound/tuning.js),
+// or null while it is off
+let tuned = null;
+export function tuneMaterials(materials) {
+  tuned = materials || null;
+}
+
+// A material's numbers as the synth uses them: MATERIALS' own unless the
+// sound tuning panel has given others
+export const materialValues = (material) =>
+  (tuned && tuned[material]) || MATERIALS[material];
+
 // The most resonances a band gets, and the fewest
 const DENSITY = 5;
 const FILL = 3;
@@ -271,14 +283,16 @@ const FILL = 3;
  *   material's own
  * @param {number} [options.level] - dB
  * @param {string} [options.material] - a key of MATERIALS
+ * @param {Object} [options.numbers] - the material's numbers to use instead
+ *   of its own (materialValues)
  * @returns {Float32Array}
  */
 export function synth(
   name,
-  { seed = 1, pitch = 1, level = 0, material = "stone" } = {}
+  { seed = 1, pitch = 1, level = 0, material = "stone", numbers } = {}
 ) {
   const sound = SOUNDS[name];
-  const m = MATERIALS[material];
+  const m = numbers || materialValues(material);
   const SR = SAMPLE_RATE;
 
   if (sound.parts) {
@@ -289,6 +303,7 @@ export function synth(
         pitch,
         level: 0,
         material,
+        numbers,
       }),
     }));
     const out = new Float32Array(

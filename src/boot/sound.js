@@ -1,5 +1,11 @@
 import { getSyncedMainlinePlyIDs } from "../bots/liveFollow";
 import { landingsOf, player } from "../sound";
+// The developer's sound tuning (a hidden panel), while it is on
+import {
+  applySoundTuning,
+  soundTuningEnabled,
+  storedSoundTuning,
+} from "../sound/tuning";
 // The 3D board's slow motion (a developer's tool), while its scene shows
 import { soundFactor } from "../scene3d/slowMotion";
 import { parseHexRgba } from "../themes";
@@ -259,6 +265,11 @@ const isOn = (state) =>
   state.ui.sound !== "off" && gainOf(state.ui.soundVolume) > 0;
 
 export default ({ store }) => {
+  // The sound tuning panel's saved numbers take effect before any sound is
+  // made ahead; the panel itself loads with the board
+  if (soundTuningEnabled()) {
+    applySoundTuning(storedSoundTuning());
+  }
   let seen = seenOf(store.state);
   // Sounds are made ahead of need only for someone who will hear them, in
   // the looks in use: each new one as it comes into use

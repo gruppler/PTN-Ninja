@@ -25,6 +25,12 @@ let waiting = [];
 // ms, too long to do while a move is being made.
 let pools = new Map();
 let refilling = false;
+// No sound is made ahead before this time, on performance.now()'s clock: the
+// sound tuning panel's sliders are still moving
+let quietUntil = 0;
+// The material every landing sounds as, whatever its own (the sound tuning
+// panel's "use for every piece"), or null
+let forced = null;
 
 export const player = {
   context: null,
@@ -38,7 +44,7 @@ export const player = {
   play(sounds, { delay = 0, gap = 0, volume = 1 } = {}) {
     const requests = sounds.map(({ name, material = "stone" }, i) => ({
       name,
-      material,
+      material: forced || material,
       at: delay + i * gap,
       played: false,
     }));
@@ -91,6 +97,55 @@ export const player = {
   },
 
   /**
+   * Drop the sounds made ahead in the given materials (all with null), whose
+   * numbers have changed, and make them again in idle time once `wait` ms
+   * have passed with no other change. Until then, any played is made then.
+   */
+  forget(materials = null, { wait = 0 } = {}) {
+    pools.forEach((pool) => {
+      if (!materials || materials.includes(pool.material)) {
+        pool.samples = [];
+      }
+    });
+    quietUntil = Math.max(quietUntil, performance.now() + wait);
+    refill();
+  },
+
+  /**
+   * Make every landing sound as `material`, or each as its own with null
+   */
+  useMaterial(material) {
+    forced = material || null;
+  },
+
+  /**
+   * Play the given samples now, `gap` seconds apart, whatever the app's
+   * sound setting: the sound tuning panel's auditions
+   * @param {Float32Array[]} list
+   * @param {{gap?: number, volume?: number}} [options]
+   */
+  playSamples(list, { gap = 0, volume = 1 } = {}) {
+    const context = getContext();
+    if (!context) {
+      return;
+    }
+    const start = () => {
+      master.gain.value = volume;
+      const now = context.currentTime + 0.02;
+      list.forEach((samples, i) =>
+        source(context, samples).start(now + i * gap)
+      );
+    };
+    if (context.state === "running") {
+      start();
+    } else {
+      Promise.resolve(context.resume())
+        .then(start)
+        .catch(() => {});
+    }
+  },
+
+  /**
    * How many of a sound, in a material, are made and ready to play
    */
   ready(name, material = "stone") {
@@ -128,6 +183,7 @@ export const player = {
     pending = [];
     waiting = [];
     pools = new Map();
+    quietUntil = 0;
     if (old && typeof old.close === "function") {
       Promise.resolve(old.close()).catch(() => {});
     }
@@ -190,6 +246,11 @@ function refill() {
   }
   refilling = true;
   whenIdle(function refillOne() {
+    const quiet = quietUntil - performance.now();
+    if (quiet > 0) {
+      setTimeout(() => whenIdle(refillOne), quiet);
+      return;
+    }
     const pool = [...pools.values()].find(
       ({ samples }) => samples.length < POOL_SIZE
     );
@@ -202,17 +263,21 @@ function refill() {
   });
 }
 
+// A source of `samples`, connected to the master gain
+function source(context, samples) {
+  const buffer = context.createBuffer(1, samples.length, SAMPLE_RATE);
+  buffer.copyToChannel(samples, 0);
+  const node = context.createBufferSource();
+  node.buffer = buffer;
+  node.connect(master);
+  return node;
+}
+
 function schedule(context, requests, elapsed, volume) {
   master.gain.value = volume;
   for (const request of requests) {
-    const samples = take(request.name, request.material);
-    const buffer = context.createBuffer(1, samples.length, SAMPLE_RATE);
-    buffer.copyToChannel(samples, 0);
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(master);
     const start = context.currentTime + Math.max(0, request.at - elapsed);
-    source.start(start);
+    source(context, take(request.name, request.material)).start(start);
     pending.push(start);
     request.played = true;
   }
