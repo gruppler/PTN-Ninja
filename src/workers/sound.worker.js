@@ -1,6 +1,6 @@
 // Makes the piece sounds (sound/clack.js) off the main thread, where making
 // one takes 10 to 40 ms. The page asks (workers/sound.js); each sound's
-// samples go back transferred, not copied.
+// samples go back transferred, not copied, with the ms it took to make.
 import { synth, tuneMaterials } from "../sound/clack";
 
 self.onmessage = ({ data }) => {
@@ -14,8 +14,10 @@ self.onmessage = ({ data }) => {
     return;
   }
   try {
+    const begun = performance.now();
     const samples = synth(data.name, data.options);
-    self.postMessage({ id, samples }, [samples.buffer]);
+    const ms = performance.now() - begun;
+    self.postMessage({ id, samples, ms }, [samples.buffer]);
   } catch (error) {
     self.postMessage({
       id,

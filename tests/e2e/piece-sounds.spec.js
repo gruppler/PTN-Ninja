@@ -6,7 +6,7 @@ const { compressToEncodedURIComponent: compress } = require("lz-string");
 // sound worker (an old WebView, a CSP, a file: embed): its construction
 // throws, and every sound is made on the main thread. Run the spec alone in
 // that mode: the stub stays on the page shared by the worker's specs.
-const NO_WORKER = Boolean(process.env.NO_SOUND_WORKER);
+const NO_WORKER = /^(1|true|yes)$/i.test(process.env.NO_SOUND_WORKER || "");
 if (NO_WORKER) {
   test.beforeAll(async ({ sharedPage }) => {
     await sharedPage.context().addInitScript(() => {
@@ -366,22 +366,55 @@ const plyCount = (page) =>
 const contextMade = (page) =>
   page.evaluate(() => window.app.$sound.player.context !== null);
 
+// How late, in seconds, the player may call start() for a time already past
+// (player.js's LATE_TOLERANCE)
+const LATE_TOLERANCE = 0.005;
+
+// Every start() the fakes saw is called before its time is past
+test.beforeEach(async ({ page }) => {
+  await page.evaluate(() => (window.__startedAt = []));
+});
+test.afterEach(async ({ page }) => {
+  const late = await page.evaluate(
+    (tolerance) =>
+      (window.__startedAt || []).filter(
+        ([time, now]) => time < now - tolerance
+      ),
+    LATE_TOLERANCE
+  );
+  expect(late, "[start, currentTime] of sounds started late").toEqual([]);
+});
+
 /**
  * Make the player's contexts fakes that play nothing. The latest one's gain
  * node is window.__gain, and window.__resumes counts the calls to resume().
  * A suspended one stays suspended unless `resumeAfter` (ms) is given.
+ * Its clock, `currentTime`, is window.__clock.t, which stands still until a
+ * test moves it, or with `clock: "real"` runs in real time from the
+ * context's making. window.__starts has each start() time and
+ * window.__startedAt each [time, currentTime] at the call.
  */
-const useFakeContext = (page, { state = "running", resumeAfter } = {}) =>
+const useFakeContext = (
+  page,
+  { state = "running", resumeAfter, clock = "still" } = {}
+) =>
   page.evaluate(
-    ([state, resumeAfter]) => {
+    ([state, resumeAfter, clock]) => {
       window.__resumes = 0;
       window.__starts = [];
+      window.__startedAt = [];
+      window.__clock = { t: 0 };
       // The timer as it is now, should a test slow the page's timers down
       const wait = window.setTimeout.bind(window);
       window.app.$sound.player.setContextFactory(() => {
+        const born = performance.now();
         const context = {
           state,
-          currentTime: 0,
+          get currentTime() {
+            return clock === "real"
+              ? (performance.now() - born) / 1000
+              : window.__clock.t;
+          },
           destination: {},
           resume() {
             window.__resumes++;
@@ -398,13 +431,16 @@ const useFakeContext = (page, { state = "running", resumeAfter } = {}) =>
           createGain: () => (window.__gain = { gain: {}, connect() {} }),
           createBufferSource: () => ({
             connect() {},
-            start: (time) => window.__starts.push(time),
+            start: (time) => {
+              window.__starts.push(time);
+              window.__startedAt.push([time, context.currentTime]);
+            },
           }),
         };
         return context;
       });
     },
-    [state, resumeAfter === undefined ? null : resumeAfter]
+    [state, resumeAfter === undefined ? null : resumeAfter, clock]
   );
 
 test.describe("the player", () => {
@@ -620,6 +656,52 @@ test.describe("the player", () => {
 const made = (page) =>
   page.evaluate(() => ({ ...window.app.$sound.player.made }));
 
+// The worker started, and the time a sound takes timed, as in a session
+// some time after the first sounds
+const warm = (page) =>
+  page.evaluate(async () => {
+    const { player } = window.app.$sound;
+    await player.makeSound("flat", { seed: 1, material: "glass" });
+  });
+
+// Every sound asked of the worker from now on reaches it `ms` late, as if it
+// took that long to make, which the player can't know
+const slowWorker = (page, ms) =>
+  page.evaluate((ms) => {
+    if (!window.__post) {
+      window.__post = Worker.prototype.postMessage;
+    }
+    const post = window.__post;
+    window.__held = 0;
+    Worker.prototype.postMessage = function (message, transfer) {
+      if (message && message.type === "synth") {
+        window.__held++;
+        setTimeout(() => {
+          window.__held--;
+          post.call(this, message, transfer);
+        }, ms);
+      } else {
+        post.call(this, message, transfer);
+      }
+    };
+  }, ms);
+
+// The worker as it was, once every sound held back has reached it and been
+// made
+const drainWorker = async (page) => {
+  await expect
+    .poll(() => page.evaluate(() => window.__held || 0), { timeout: 10000 })
+    .toBe(0);
+  await page.evaluate(async () => {
+    if (window.__post) {
+      Worker.prototype.postMessage = window.__post;
+      delete window.__post;
+    }
+    // Answered in order: once this one is back, so are the others
+    await window.app.$sound.player.makeSound("flat", { seed: 1 });
+  });
+};
+
 test.describe("made in a worker", () => {
   test.beforeEach(async ({ page }) => {
     await page.evaluate(() => {
@@ -627,6 +709,9 @@ test.describe("made in a worker", () => {
       player.setContextFactory(null);
       player.history.length = 0;
     });
+  });
+  test.afterEach(async ({ page }) => {
+    await drainWorker(page);
   });
 
   test("the worker makes each sound as the main thread does", async ({
@@ -676,20 +761,21 @@ test.describe("made in a worker", () => {
     page,
   }) => {
     test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
     await useFakeContext(page);
     const before = await made(page);
     await page.evaluate(() =>
       window.app.$sound.player.play([{ name: "flat", material: "glass" }], {
-        delay: 0.3,
+        delay: 0.6,
       })
     );
     await expect
       .poll(() => page.evaluate(() => window.__starts))
-      .toEqual([0.3]);
+      .toEqual([0.6]);
     const after = await made(page);
     expect(after.here).toBe(before.here);
     expect(after.worker).toBeGreaterThan(before.worker);
-    expect(await requests(page)).toEqual(["flat 0.30 true"]);
+    expect(await requests(page)).toEqual(["flat 0.60 true"]);
   });
 
   test("a sound wanted with no time to spare is made at once, and plays once", async ({
@@ -711,13 +797,14 @@ test.describe("made in a worker", () => {
     expect(await page.evaluate(() => window.__starts)).toEqual([0, 0.03]);
   });
 
-  test("a sound the busy worker can't make in time is made here, on time, once", async ({
+  test("a sound the busy worker can't make in time is made here at once", async ({
     page,
   }) => {
     test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
     await useFakeContext(page);
     const before = await made(page);
-    const busy = page.evaluate(() => {
+    const here = await page.evaluate(() => {
       const { player } = window.app.$sound;
       // A second's work and more for the worker, asked first
       const list = [];
@@ -727,19 +814,265 @@ test.describe("made in a worker", () => {
         );
       }
       window.__busy = Promise.all(list).then(() => true);
-      player.play([{ name: "flat", material: "wood" }], { delay: 0.2 });
+      player.play([{ name: "flat", material: "wood" }], { delay: 0.4 });
+      // Made in the request's own task, started there
+      return [player.made.here, window.__starts.slice()];
     });
-    await busy;
-    await expect
-      .poll(() => page.evaluate(() => window.__starts))
-      .toEqual([0.2]);
-    expect(await page.evaluate(() => window.__busy)).toBe(true);
-    // The worker's copy, made since, is not played as well
-    await page.waitForTimeout(300);
-    expect(await page.evaluate(() => window.__starts)).toEqual([0.2]);
+    expect(here).toEqual([before.here + 1, [0.4]]);
+    await expect.poll(() => page.evaluate(() => window.__busy)).toBe(true);
+    expect(await page.evaluate(() => window.__starts)).toEqual([0.4]);
     const after = await made(page);
+    expect(after.late).toBe(before.late);
+    expect(after.dropped).toBe(before.dropped);
+  });
+
+  test("a sound the worker is slow with is made here by its time, once", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    // Every request reaches the worker 1.2 s late, which the player can't know
+    await slowWorker(page, 1200);
+    const before = await made(page);
+    const here = await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      player.play([{ name: "flat", material: "wood" }], { delay: 1 });
+      return player.made.here;
+    });
+    // Asked of the worker
+    expect(here).toBe(before.here);
+    await expect.poll(() => page.evaluate(() => window.__starts)).toEqual([1]);
+    let after = await made(page);
     expect(after.late - before.late).toBe(1);
     expect(after.here - before.here).toBe(1);
+    // The worker's copy, made since, is not played as well
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts)).toEqual([1]);
+    after = await made(page);
+    expect(after.worker).toBeGreaterThan(before.worker);
+    expect(after.dropped).toBe(before.dropped);
+  });
+
+  test("a sound with a slow synth plays on time", async ({ page }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    // A clock that runs, so that a late start() is seen
+    await useFakeContext(page, { clock: "real" });
+    await slowWorker(page, 120);
+    const before = await made(page);
+    for (const delay of [0.15, 0.25, 0.4]) {
+      await page.evaluate(
+        (delay) =>
+          window.app.$sound.player.play([{ name: "flat", material: "metal" }], {
+            delay,
+          }),
+        delay
+      );
+    }
+    await expect
+      .poll(() => page.evaluate(() => window.__starts.length))
+      .toBe(3);
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts.length)).toBe(3);
+    expect((await made(page)).dropped).toBe(before.dropped);
+  });
+
+  test("a sound whose time has passed when it is ready is dropped", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    const before = await made(page);
+    // The worker's copy comes after the start: the main thread was held
+    // past it
+    const here = await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+      window.__clock.t = 1.5;
+      return player.made.here;
+    });
+    expect(here).toBe(before.here);
+    await expect
+      .poll(async () => (await made(page)).dropped)
+      .toBe(before.dropped + 1);
+    expect((await made(page)).worker).toBeGreaterThan(before.worker);
+    // The fallback's time comes and goes: it neither makes it nor plays it
+    await page.waitForTimeout(1000);
+    expect(await page.evaluate(() => window.__starts)).toEqual([]);
+    expect((await made(page)).here).toBe(before.here);
+    expect((await made(page)).dropped).toBe(before.dropped + 1);
+
+    // The fallback's time comes after the start: dropped, not made
+    await slowWorker(page, 1200);
+    await page.evaluate(() => {
+      window.__clock.t = 0;
+      window.app.$sound.player.play([{ name: "wall", material: "glass" }], {
+        delay: 1,
+      });
+      window.__clock.t = 1.5;
+    });
+    await expect
+      .poll(async () => (await made(page)).dropped)
+      .toBe(before.dropped + 2);
+    await drainWorker(page);
+    expect(await page.evaluate(() => window.__starts)).toEqual([]);
+    const after = await made(page);
+    expect(after.here).toBe(before.here);
+    expect(after.late).toBe(before.late);
+  });
+
+  test("without board animation a spread starts each sound at its time", async ({
+    page,
+  }) => {
+    await warm(page);
+    const sound = await page.evaluate(() => window.app.$store.state.ui.sound);
+    try {
+      await setUI(page, "animateBoard", true);
+      await loadPTN(
+        page,
+        '[Size "5"]\n\n1. a1 e5 2. c3 Sc4 3. Cd3 a2 4. d3< b2'
+      );
+      await setUI(page, "animateBoard", false);
+      await setUI(page, "sound", "moves");
+      await useFakeContext(page);
+      const before = await made(page);
+      // None of its sounds made ahead, and the move's commit, Vue and the
+      // board hold the main thread 100 ms after they are asked for
+      await page.evaluate(() => {
+        const { $store, $sound } = window.app;
+        const stop = $store.subscribe(({ type }) => {
+          if (type === "game/INSERT_PLY") {
+            window.__clock.t += 0.1;
+            stop();
+          }
+        });
+        $sound.player.forget();
+        return $store.dispatch("game/INSERT_PLY", "2c3<11");
+      });
+      expect(await requests(page)).toEqual(["flat 0.00 true", "cap 0.09 true"]);
+      await expect
+        .poll(() => page.evaluate(() => window.__starts))
+        .toEqual([0, 0.09]);
+      await page.waitForTimeout(500);
+      expect(await page.evaluate(() => window.__starts)).toEqual([0, 0.09]);
+      const after = await made(page);
+      expect(after.dropped).toBe(before.dropped);
+    } finally {
+      await setUI(page, "animateBoard", true);
+      await setUI(page, "sound", sound);
+    }
+  });
+
+  test("a hidden page makes its sounds at once", async ({ page }) => {
+    await warm(page);
+    await useFakeContext(page);
+    const before = await made(page);
+    const here = await page.evaluate(() => {
+      const { player } = window.app.$sound;
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
+      try {
+        player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+      } finally {
+        delete document.hidden;
+      }
+      return [player.made.here, window.__starts.slice()];
+    });
+    expect(here).toEqual([before.here + 1, [1]]);
+  });
+
+  test("a fallback pending when the context is replaced makes nothing", async ({
+    page,
+  }) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    await warm(page);
+    await useFakeContext(page);
+    await slowWorker(page, 1200);
+    const before = await made(page);
+    await page.evaluate(() =>
+      window.app.$sound.player.play([{ name: "flat", material: "wood" }], {
+        delay: 1,
+      })
+    );
+    await useFakeContext(page);
+    // Past the fallback's time and the worker's copy
+    await page.waitForTimeout(1200);
+    await drainWorker(page);
+    const after = await made(page);
+    expect(after.here).toBe(before.here);
+    expect(after.late).toBe(before.late);
+    expect(after.dropped).toBe(before.dropped);
+    expect(await page.evaluate(() => window.__starts)).toEqual([]);
+  });
+
+  test("a worker that stops answering is given up", async ({
+    browser,
+  }, testInfo) => {
+    test.skip(NO_WORKER, "no worker in this mode");
+    test.setTimeout(180000);
+    const context = await browser.newContext({
+      baseURL: testInfo.project.use.baseURL,
+    });
+    try {
+      // A worker that answers once, then hangs without an error
+      await context.route(/sound\.worker\.js/, (route) =>
+        route.fulfill({
+          contentType: "application/javascript",
+          // As the page is cross-origin isolated, so must its worker be
+          headers: {
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+          },
+          body: `let answered = false;
+self.onmessage = ({ data }) => {
+  if (!data || data.type !== "synth" || answered) return;
+  answered = true;
+  const samples = new Float32Array(64);
+  self.postMessage({ id: data.id, samples, ms: 1 }, [samples.buffer]);
+};`,
+        })
+      );
+      const page = await context.newPage();
+      const errors = [];
+      page.on("pageerror", (error) => {
+        if (!/Game not found/.test(error.message)) errors.push(error.message);
+      });
+      await page.goto("/", { timeout: 120000 });
+      await page.waitForFunction(
+        () => window.app && window.app.$store && window.app.$game,
+        null,
+        { timeout: 120000 }
+      );
+      await page.evaluate(() => window.app.$sound.player.prime("wood"));
+      // Made on the main thread once the worker is given up
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() =>
+              window.app.$sound.player.ready("smash", "wood")
+            ),
+          { timeout: 60000 }
+        )
+        .toBe(2);
+      const counts = await made(page);
+      expect(counts.worker).toBe(1);
+      expect(counts.here).toBeGreaterThan(0);
+      // and a landing then is made here at once
+      await useFakeContext(page);
+      const here = await page.evaluate(() => {
+        const { player } = window.app.$sound;
+        player.play([{ name: "flat", material: "glass" }], { delay: 1 });
+        return player.made.here;
+      });
+      expect(here).toBe(counts.here + 1);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
   });
 
   test("sounds made ahead are made off the main thread", async ({ page }) => {

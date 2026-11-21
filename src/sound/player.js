@@ -10,10 +10,23 @@ const HISTORY_LENGTH = 50;
 const POOL_SIZE = 2;
 // The longest a refill waits for the page to be idle, in ms
 const IDLE_TIMEOUT = 1000;
-// A sound asked of the worker that hasn't come this long, in seconds, before
-// it is to start is made on the main thread instead, as is one asked with
-// less time than this to spare. Making one there takes up to about 40 ms.
-const FALLBACK_MARGIN = 0.06;
+// A sound not made ahead is made in the worker only when there is time for
+// the worker to make it, and for it to be made here after all should the
+// worker be late: else it is made here at once, while it is asked for, as
+// it always was. The time to make it here is kept aside for that, twice
+// over and at least MIN_MARGIN seconds, and TIMER_SLACK seconds more for the
+// rest of the move's work (its commit, Vue, the board), which holds the
+// main thread after the sound is asked for.
+const MIN_MARGIN = 0.06;
+const TIMER_SLACK = 0.05;
+// Before any sound has been timed, making one is taken to take this long,
+// in seconds, and the worker is asked only with UNMEASURED_LEAD to spare
+const UNMEASURED = 0.08;
+const UNMEASURED_LEAD = 0.25;
+// A sound ready to start only after its start time has passed by more than
+// this, in seconds (about two of the audio thread's 128-sample blocks), is
+// dropped: a landing's sound never plays late
+const LATE_TOLERANCE = 0.005;
 
 const defaultFactory = () => new AudioContext({ sampleRate: SAMPLE_RATE });
 
@@ -36,6 +49,15 @@ let refilling = false;
 // Counts the changes that make a sound made ahead, but not yet back from the
 // worker, unwanted: numbers changed, or a new context
 let epoch = 0;
+// How long making a sound takes, in seconds, by name and material: `here`
+// on the main thread, `worker` in the worker. Each rises at once with a
+// slower sound and falls back slowly.
+const timing = { here: new Map(), worker: new Map() };
+// The time, in seconds, the sounds asked of the worker and not yet back are
+// expected to take
+let queued = 0;
+// The timers of sounds to be made here should the worker's come too late
+const fallbacks = new Set();
 // No sound is made ahead before this time, on performance.now()'s clock: the
 // sound tuning panel's sliders are still moving
 let quietUntil = 0;
@@ -48,8 +70,9 @@ export const player = {
   history: [],
   // How many sounds have been made, and where: `here` on the main thread
   // (`late` of them because the worker's wouldn't have come in time),
-  // `worker` in the worker
-  made: { here: 0, late: 0, worker: 0 },
+  // `worker` in the worker; and how many were `dropped` because they were
+  // ready only after their time
+  made: { here: 0, late: 0, worker: 0, dropped: 0 },
 
   /**
    * Sound each of the given sounds, `gap` seconds apart, after `delay` seconds.
@@ -157,7 +180,7 @@ export const player = {
     player.unlock();
     Promise.all(list.map(soon))
       .then((samples) => player.playSamples(samples, options))
-      .catch(() => {});
+      .catch((error) => console.error(error));
   },
 
   /**
@@ -234,6 +257,8 @@ export const player = {
     pools = new Map();
     epoch++;
     quietUntil = 0;
+    fallbacks.forEach(clearTimeout);
+    fallbacks.clear();
     if (old && typeof old.close === "function") {
       Promise.resolve(old.close()).catch(() => {});
     }
@@ -278,18 +303,60 @@ const recipe = (name, material) => ({
   },
 });
 
+function measure(where, key, seconds) {
+  const map = timing[where];
+  const last = map.get(key);
+  map.set(
+    key,
+    last === undefined ? seconds : Math.max(seconds, last * 0.8 + seconds * 0.2)
+  );
+}
+
+// How long a sound is expected to take to make, in seconds: as timed, or as
+// the slowest timed, or null before any is
+function expected(where, key) {
+  const map = timing[where];
+  if (map.has(key)) {
+    return map.get(key);
+  }
+  return map.size ? Math.max(...map.values()) : null;
+}
+
 // A sound made now, on the main thread
 function makeHere({ name, options }) {
   player.made.here++;
-  return synth(name, options);
+  const begun = performance.now();
+  const samples = synth(name, options);
+  measure(
+    "here",
+    poolKey(name, options.material),
+    (performance.now() - begun) / 1000
+  );
+  return samples;
 }
 
 // A sound made in the worker
 function makeThere({ name, options }) {
-  return synthInWorker(name, options).then((samples) => {
-    player.made.worker++;
-    return samples;
-  });
+  const key = poolKey(name, options.material);
+  const cost = expected("worker", key) || expected("here", key) || UNMEASURED;
+  queued += cost;
+  const settle = () => {
+    queued = Math.max(0, queued - cost);
+  };
+  return synthInWorker(name, options, cost * 1000).then(
+    ({ samples, ms }) => {
+      settle();
+      player.made.worker++;
+      if (ms >= 0) {
+        measure("worker", key, ms / 1000);
+      }
+      return samples;
+    },
+    (error) => {
+      settle();
+      throw error;
+    }
+  );
 }
 
 // A sound made in the worker, or here if it can't be
@@ -340,7 +407,12 @@ function refill() {
         if (asked === epoch) {
           pool.samples.push(samples);
         }
-        refillOne();
+        try {
+          refillOne();
+        } catch (error) {
+          refilling = false;
+          console.error(error);
+        }
       },
       () => whenIdle(refillOne)
     );
@@ -373,20 +445,50 @@ function schedule(context, requests, elapsed, volume) {
   }
 }
 
-// A sound not made ahead, to start at `start`, `ahead` seconds from now: from
-// the worker if it comes in time, else made here, at once if there is no time
-// to ask. It plays once either way, and never later than it would have.
+// A sound not made ahead, to start at `start`, `ahead` seconds from now. It
+// is made here at once, as it always was, unless the worker can make it with
+// time to spare (see MIN_MARGIN). Then a timer makes it here after all if
+// the worker's hasn't come by the time that takes. It plays once whichever
+// way, at `start`, and is dropped if it is ready only after that.
 function makeInTime(context, sound, start, ahead) {
-  if (ahead < FALLBACK_MARGIN || !soundWorker()) {
+  const key = poolKey(sound.name, sound.options.material);
+  const here = expected("here", key) || expected("worker", key);
+  const there = expected("worker", key) || here;
+  const margin = Math.max(MIN_MARGIN, 2 * (here || UNMEASURED)) + TIMER_SLACK;
+  const needs = queued + (there || UNMEASURED) + margin;
+  // A hidden page's timers are held back, by seconds: its sound is made now,
+  // in time, rather than risk playing it late or dropping it, and there is
+  // nothing on screen for the work to hold up
+  const hidden = typeof document !== "undefined" && document.hidden;
+  if (
+    hidden ||
+    ahead < needs ||
+    (here === null && ahead < UNMEASURED_LEAD) ||
+    !soundWorker()
+  ) {
     source(context, makeHere(sound)).start(start);
     return;
   }
   let done = false;
-  const play = (samples) => {
-    if (done) return;
+  const finish = () => {
     done = true;
     clearTimeout(timer);
-    if (context !== player.context) return;
+    fallbacks.delete(timer);
+  };
+  // Whether the sound is still wanted: not if its context is gone, nor if
+  // its time has passed, when it is dropped
+  const wanted = () => {
+    if (context !== player.context) {
+      return false;
+    }
+    if (context.currentTime > start + LATE_TOLERANCE) {
+      player.made.dropped++;
+      return false;
+    }
+    return true;
+  };
+  const play = (samples) => {
+    if (!wanted()) return;
     // Outside the move's commit now, but reported as a failure there is
     // (boot/sound.js): logged, never thrown
     try {
@@ -395,20 +497,26 @@ function makeInTime(context, sound, start, ahead) {
       console.error(error);
     }
   };
+  const fromWorker = (samples) => {
+    if (done) return;
+    finish();
+    play(samples);
+  };
   const instead = () => {
     if (done) return;
+    finish();
+    if (!wanted()) return;
     player.made.late++;
     let samples;
     try {
       samples = makeHere(sound);
     } catch (error) {
-      done = true;
-      clearTimeout(timer);
       console.error(error);
       return;
     }
     play(samples);
   };
-  const timer = setTimeout(instead, (ahead - FALLBACK_MARGIN) * 1000);
-  makeThere(sound).then(play, instead);
+  const timer = setTimeout(instead, Math.max(0, ahead - margin) * 1000);
+  fallbacks.add(timer);
+  makeThere(sound).then(fromWorker, instead);
 }
