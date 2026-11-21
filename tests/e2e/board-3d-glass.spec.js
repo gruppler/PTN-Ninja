@@ -758,7 +758,13 @@ test("a part turned to glass mid-move keeps the move and compiles nothing", asyn
     await loadPTN(page, LONE_FLAT);
     await sceneAtRest(page);
     const before = (await stats(page)).programs;
-    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.25));
+    // (with the change, the clock held from the move's first frame, as
+    // holdClockWhen holds it, so that the theme reaches the scene in flight
+    // however long a frame takes to draw)
+    await page.evaluate(
+      (k) => window.__vm.BoardScene.scene.setTimeScale(k),
+      change ? 0 : 0.25
+    );
     await page.evaluate(() =>
       window.app.$store.dispatch("game/INSERT_PLY", "a1")
     );
@@ -766,8 +772,9 @@ test("a part turned to glass mid-move keeps the move and compiles nothing", asyn
       .poll(async () => (await stats(page)).moving, { timeout: 30000 })
       .toBeGreaterThan(0);
     if (change) {
+      // (any piece: the watch is on whether anything moves)
       const id = (await snapshot(page)).pieces.find(
-        (p) => p.square === "a1"
+        (p) => p.square === "d3"
       ).id;
       expect(
         await holdClockWhen(page, id, `${SCENE}.stats().moving > 0`, {
