@@ -1295,10 +1295,11 @@ const tuckAt = (from, to, t, duration = PIECE_TRANSITION) => {
 // placed anew a hair off where it was going (`nudge`) lands there in time.
 export function placementAt(motion, elapsed) {
   if (motion.nudge) {
-    // Placed anew a hair off where it was going while under way (`nudge`,
+    // Placed anew a hair off where it was going before it landed (`nudge`,
     // { base, at }: the motion as it was, and when, in seconds of it): on
-    // that one's way, moved over to its new place from then to the end, on
-    // smoothstep, so that it lands on it when that one would have
+    // that one's way, moved over to its new place evenly from then, or from
+    // when it sets off if it has yet to, to the end, so that it lands on it
+    // when that one would have, never moving over faster at the last
     const { base, at } = motion.nudge;
     const { to } = motion;
     const end = motionEnd(base);
@@ -1306,8 +1307,9 @@ export function placementAt(motion, elapsed) {
       return to;
     }
     const placed = placementAt(base, elapsed);
-    const s = smooth((elapsed - at) / (end - at));
-    if (s <= 0) {
+    const from = Math.max(at, base.delay || 0);
+    const s = Math.min(1, (elapsed - from) / (end - from));
+    if (!(s > 0)) {
       return placed;
     }
     return {
@@ -1388,6 +1390,13 @@ export function placementAt(motion, elapsed) {
     ? tuckAt(from, to, t, duration)
     : liftAt(from, to, t, duration);
 }
+
+// The motion `motion` placed anew at `to`, a hair off where it was going,
+// `at` seconds into it (see placementAt), or null if it has already landed
+export const nudgeOf = (motion, to, at) =>
+  at < motionEnd(motion)
+    ? { ...motion, to, nudge: { base: motion, at } }
+    : null;
 
 // When a motion ends, in seconds from its start
 export const motionEnd = (motion) =>

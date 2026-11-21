@@ -1786,6 +1786,110 @@ test("without animation nothing moves", async ({ page }) => {
   ).toEqual([]);
 });
 
+// A piece in the air placed anew a hair off where it was going (Disorder
+// changed: motion.nudgeOf) moves over evenly on the way, from then or from
+// when it sets off, so that no frame's step is more than its own path's
+// that frame and the shift spread evenly over the frames it has left; it
+// doesn't move over before it sets off, and lands on its new place when it
+// would have. One already down is not nudged.
+test("a piece nudged in the air moves over evenly and lands on time", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  const change = await across(page, "game/INSERT_PLY", "2c3<11");
+  const result = await page.evaluate(async ({ before, after }) => {
+    const { motion } = await window.app.$scene3d();
+    const from = new Map(before.map((p) => [p.id, p]));
+    const to = new Map(after.map((p) => [p.id, p]));
+    const arcs = motion
+      .motionsFor(before, after, { animate: true })
+      .filter((m) => m.kind === "arc")
+      .map((m) => ({ ...m, from: from.get(m.id), to: to.get(m.id) }));
+    const runs = [...arcs, ...arcs.map((run) => ({ ...run, delay: 0.1 }))];
+    const DT = 0.005;
+    const out = [];
+    let checked = 0;
+    runs.forEach((run) => {
+      const end = motion.motionEnd(run);
+      const delay = run.delay || 0;
+      const moved = {
+        ...run.to,
+        x: run.to.x + 0.03,
+        z: run.to.z - 0.02,
+        yaw: (run.to.yaw || 0) + 0.07,
+      };
+      const label = `${run.id} (delay ${delay})`;
+      [end, end + 0.003].forEach((at) => {
+        if (motion.nudgeOf(run, moved, at) !== null) {
+          out.push(`${label}: nudged ${at - end} s after it landed`);
+        }
+      });
+      [0, delay / 2, delay + 0.05, end * 0.5, end - 0.004, end - 0.001]
+        .filter((at) => at < end)
+        .forEach((at) => {
+          const nudged = motion.nudgeOf(run, moved, at);
+          const label2 = `${label} at ${at.toFixed(3)}`;
+          if (!nudged) {
+            out.push(`${label2}: not nudged`);
+            return;
+          }
+          if (
+            motion.motionEnd(nudged) !== end ||
+            motion.placementAt(nudged, end) !== moved
+          ) {
+            out.push(`${label2}: doesn't land on its place on time`);
+          }
+          const left = end - Math.max(at, delay);
+          const most = {
+            way: (Math.hypot(0.03, 0.02) * DT) / left,
+            yaw: (0.07 * DT) / left,
+          };
+          let last = [
+            motion.placementAt(run, at),
+            motion.placementAt(nudged, at),
+          ];
+          for (let t = at + DT; t < end + DT; t += DT) {
+            const now = [
+              motion.placementAt(run, t),
+              motion.placementAt(nudged, t),
+            ];
+            const [plain, shifted] = [0, 1].map((i) => ({
+              way: Math.hypot(now[i].x - last[i].x, now[i].z - last[i].z),
+              yaw: Math.abs((now[i].yaw || 0) - (last[i].yaw || 0)),
+            }));
+            checked++;
+            ["way", "yaw"].forEach((key) => {
+              if (shifted[key] > plain[key] + most[key] + 1e-9) {
+                out.push(
+                  `${label2}: steps ${shifted[key]} ${key} at ${t.toFixed(
+                    3
+                  )} (its path ${plain[key]}, most ${most[key]})`
+                );
+              }
+            });
+            if (
+              t < delay &&
+              (now[1].x !== now[0].x ||
+                now[1].z !== now[0].z ||
+                (now[1].yaw || 0) !== (now[0].yaw || 0))
+            ) {
+              out.push(`${label2}: moves over at ${t} before it sets off`);
+            }
+            last = now;
+          }
+        });
+    });
+    return {
+      failures: [...new Set(out)].slice(0, 20),
+      runs: runs.length,
+      checked,
+    };
+  }, change);
+  expect(result.failures).toEqual([]);
+  expect(result.runs).toBe(4);
+  expect(result.checked).toBeGreaterThan(200);
+});
+
 test("a flip is never shorter than a turn or longer than its cap", async ({
   page,
 }) => {

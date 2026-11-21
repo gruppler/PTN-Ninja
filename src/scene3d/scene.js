@@ -138,6 +138,7 @@ import {
   flipAt,
   motionEnd,
   motionsFor,
+  nudgeOf,
   placementAt,
   planFlip,
   planTurn,
@@ -1899,9 +1900,13 @@ export function createScene(
       const same = old && last && sameList([last], [to]);
       // A piece landing with its sound, set down a hair off where it was
       // going (Stacking changed while it flies), goes on as it was and
-      // lands when it would have, moved over on the way (motion.js nudge)
-      const nudged = old && last && !same && nudges(old, last, to);
-      const kept = same || nudged;
+      // lands when it would have, moved over on the way (motion.js nudgeOf;
+      // one already down goes over as any piece at rest does)
+      const nudged =
+        old && last && !same && nudges(old, last, to)
+          ? nudgeOf(old, to, now - old.start)
+          : null;
+      const kept = same || Boolean(nudged);
       if (before.has(to.id)) {
         // A piece whose motion this one takes over from goes on at the
         // speed it had there, and may go on with that motion a while
@@ -1922,9 +1927,8 @@ export function createScene(
         keep.set(to.id, { ...old, elapsed: now - old.start });
         motions.set(to.id, old);
       } else if (nudged) {
-        const run = { ...old, to, nudge: { base: old, at: now - old.start } };
-        keep.set(to.id, { ...run, elapsed: now - old.start });
-        motions.set(to.id, run);
+        keep.set(to.id, { ...nudged, elapsed: now - old.start });
+        motions.set(to.id, nudged);
       }
     });
     const fresh = motionsFor(drawn, placed, {
