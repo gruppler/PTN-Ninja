@@ -3,6 +3,7 @@ import { cloneDeep, defaultsDeep, pick } from "lodash";
 import { THEMES } from "../../themes";
 import { emptyMaterialSet } from "../../utils/materials";
 import { pieceBordersOf } from "../../utils/pieceBorders";
+import { TIERS } from "../../utils/quality";
 
 const defaultState = {
   offline: !navigator.onLine,
@@ -30,6 +31,11 @@ const defaultState = {
   board3DMaterials: emptyMaterialSet(),
   board3DMaterialsOverTheme: false,
   board3DPieceBorders: "ring",
+  // How finely the 3D view is drawn (utils/quality.js): "auto", or "low",
+  // "medium" or "high"; and the tier Auto has settled on on this device
+  // (null until it has)
+  board3DQuality: "auto",
+  board3DAutoQuality: null,
   // How far the 3D view's played pieces sit askew on their stacks, as if
   // set down by hand: 0, squarely, to 1 (scene3d/stacking.js)
   board3DStacking: 0,
@@ -251,6 +257,15 @@ if (!state.embed && !LocalStorage.isEmpty()) {
   }
 } else if (!LocalStorage.isEmpty()) {
   state.theme = load("theme", state.theme);
+}
+
+// Quality is a tier or Auto, and the tier Auto settled on a tier or none
+// (a null stored comes back as the text "null")
+if (!["auto", ...TIERS].includes(state.board3DQuality)) {
+  state.board3DQuality = defaultState.board3DQuality;
+}
+if (!TIERS.includes(state.board3DAutoQuality)) {
+  state.board3DAutoQuality = null;
 }
 
 // Orthographic was a switch of its own, and is now a perspective of 0

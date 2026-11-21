@@ -60,6 +60,8 @@ test.describe("settings registry", () => {
           "ui:board3DBuried",
           "ui:board3DFadeBuriedOpacity",
           "ui:board3DStacking",
+          "ui:board3DQuality",
+          "ui:board3DAutoQuality",
         ].map((id) => [id, syncOf(id)])
       );
     });
@@ -75,6 +77,9 @@ test.describe("settings registry", () => {
       "ui:board3DBuried": "always",
       "ui:board3DFadeBuriedOpacity": "always",
       "ui:board3DStacking": "always",
+      // What each device draws smoothly is its own
+      "ui:board3DQuality": "never",
+      "ui:board3DAutoQuality": "never",
     });
   });
 
@@ -167,6 +172,19 @@ test.describe("settings registry", () => {
           hint: byId("ui:board3DStacking").disabledHint,
           sync: byId("ui:board3DStacking").sync,
         },
+        quality: byId("ui:board3DQuality") && {
+          label: byId("ui:board3DQuality").label,
+          control: byId("ui:board3DQuality").control,
+          options: byId("ui:board3DQuality").options,
+          default: window.app.$store.state.ui.defaults.board3DQuality,
+          remembered: window.app.$store.state.ui.defaults.board3DAutoQuality,
+          disabled: [
+            view(false, false),
+            view(true, true),
+            view(true, false),
+          ].map((state) => byId("ui:board3DQuality").disabledWhen(state)),
+          hint: byId("ui:board3DQuality").disabledHint,
+        },
         // No row takes Board View's state: only the opacity of the faded
         // pieces is another's child, Buried Pieces'
         children: SETTINGS.filter(
@@ -202,6 +220,7 @@ test.describe("settings registry", () => {
       "ui:board3DBuried",
       "ui:board3DFadeBuriedOpacity",
       "ui:board3DStacking",
+      "ui:board3DQuality",
     ]);
     expect(result.inView).toEqual([
       "ui:animateBoard",
@@ -210,6 +229,21 @@ test.describe("settings registry", () => {
       "ui:verticalLayoutAuto",
     ]);
     expect(result.children).toEqual(["ui:board3DFadeBuriedOpacity"]);
+    // Quality: Auto, Low, Medium or High, Auto by default, in 3D only
+    expect(result.quality).toEqual({
+      label: "Quality",
+      control: "select",
+      options: [
+        { label: "Auto", value: "auto" },
+        { label: "Low", value: "low" },
+        { label: "Medium", value: "medium" },
+        { label: "High", value: "high" },
+      ],
+      default: "auto",
+      remembered: null,
+      disabled: [true, true, false],
+      hint: "settings.requires3D",
+    });
     // Perspective: disabled in 2D, enabled in 2.5D and 3D; 0 is
     // orthographic, and there's no switch of its own
     expect(result.camera).toEqual([true, false, false]);

@@ -246,6 +246,52 @@ test("the panel's Old motion brings back the old curves for the page only", asyn
   expect(await old()).toBe(false);
 });
 
+// Quality: the panel reads out the tier in use and Auto's last check of the
+// moving frames (in ms); and "Fill shadows while moving", after Old motion,
+// is on at first, and sets the scene's switch for the page only
+test("the panel reads out the quality, and switches the fill shadows", async ({
+  page,
+}) => {
+  test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+  const panel = page.locator(".scene-tuning");
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  const checks = panel.locator('input[type="checkbox"]');
+  expect(
+    await checks.evaluateAll((inputs) => inputs.map((input) => input.name))
+  ).toEqual(["slowMotion", "oldMotion", "fillShadowsMoving"]);
+  const box = panel.locator('input[name="fillShadowsMoving"]');
+  await expect(panel).toContainText("Fill shadows while moving");
+  await expect(box).toBeChecked();
+  const fill = () =>
+    page.evaluate(() => window.__boardScene.scene.fillShadowsMoving());
+  expect(await fill()).toBe(true);
+  await box.uncheck();
+  expect(await fill()).toBe(false);
+  await box.check();
+  expect(await fill()).toBe(true);
+
+  const readout = panel.locator(".scene-tuning-quality");
+  await expect(readout).toContainText(/^Quality (low|medium|high)/);
+  // Moves from the reserve, until a check has measured them
+  for (const ply of ["a1", "e5", "a2", "e4", "a3", "e3"]) {
+    await page.evaluate(
+      (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
+      ply
+    );
+    await expect
+      .poll(
+        () => page.evaluate(() => window.__boardScene.scene.stats().moving),
+        { timeout: 30000 }
+      )
+      .toBe(0);
+    if (/median \d/.test(await readout.innerText())) break;
+  }
+  await expect(readout).toHaveText(
+    /^Quality (low|medium|high) · moving median \d+\.\d, p75 \d+\.\d, period \d+\.\d · /,
+    { timeout: 30000 }
+  );
+});
+
 test("without the flag the saved values are ignored and there is no panel", async ({
   page,
 }) => {

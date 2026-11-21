@@ -37,6 +37,7 @@ You can save your settings to a file, and load them on another device or after c
   - Scroll navigation, scroll sensitivity, and haptic navigation controls
   - The layout: which panels and controls are shown, and the vertical layout
   - Whether the board is shown in 3D. Its other 3D settings, such as Perspective and Buried Pieces, come with the file, but how the board is tilted, turned and zoomed doesn't.
+- The 3D view's Quality isn't in a backup: each device keeps its own.
 - A file saved by one version of PTN Ninja can be imported by later versions.
 
 ## Games
@@ -262,6 +263,7 @@ These are in **Settings** under Board, 3D, and in the 3D section of the **Board 
   - **Edge**: along every edge of each piece.
   - **None**: no borders.
 - **Disorder** sets how far 3D pieces sit askew, on each other and on the board, as if placed by hand.
+- **Quality** sets how finely the 3D view is drawn: Auto (the default) adjusts it to how smoothly pieces move on this device; Low, Medium and High fix it. Glass looks most like glass at High.
 
 ## Sound
 

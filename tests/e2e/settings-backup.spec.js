@@ -403,6 +403,42 @@ test.describe("settings backup", () => {
     await fresh.context.close();
   });
 
+  // Quality, and the tier Auto settled on, are each device's own: not in a
+  // backup, and a file that holds them leaves the device's alone
+  test("a backup leaves out the 3D view's Quality", async ({
+    browser,
+  }, testInfo) => {
+    const baseURL = testInfo.project.use.baseURL;
+    const source = await freshPage(browser, baseURL, {
+      board3DQuality: "low",
+      board3DAutoQuality: "low",
+    });
+    const data = await exportFile(source.page);
+    await source.context.close();
+    expect(data.settings).not.toHaveProperty("ui:board3DQuality");
+    expect(data.settings).not.toHaveProperty("ui:board3DAutoQuality");
+
+    const target = await freshPage(browser, baseURL, {
+      board3DQuality: "medium",
+    });
+    await importFile(target.page, {
+      ...data,
+      settings: {
+        ...data.settings,
+        "ui:board3DQuality": "high",
+        "ui:board3DAutoQuality": "high",
+      },
+    });
+    expect(await ui(target.page, "board3DQuality")).toBe("medium");
+    expect(await ui(target.page, "board3DAutoQuality")).toBe(null);
+    expect(
+      await target.page.evaluate(() =>
+        localStorage.getItem("board3DAutoQuality")
+      )
+    ).toBe(null);
+    await target.context.close();
+  });
+
   test("a file that isn't settings changes nothing", async ({
     browser,
   }, testInfo) => {

@@ -24,7 +24,9 @@ import {
   TEXTURE_ROUGHNESS,
   afterChunk,
   packMaterial,
+  noiseSpan,
   replaceChunk,
+  veinsMean,
 } from "./textures";
 import {
   CAP_DIAMETER,
@@ -321,6 +323,7 @@ const setLayers = (material, on) => {
 const copyLayers = (to, from) => {
   to.sheen = from.sheen;
   to.clearcoat = from.clearcoat;
+  to.userData.layered = from.userData.layered;
 };
 
 // A lit fragment shader with its slot's roughness, metalness, bump, sheen
@@ -332,16 +335,52 @@ const withLook = (fragment) => {
   return afterChunk(fragment, "lights_physical_fragment", TEXTURE_LAYERS);
 };
 
+// The defines that set how many octaves a textured material's noise adds
+// up, the mean of stone's veins at that many (textures.js veinsMean), and
+// each texture's span of the noise (textures.js noiseSpan)
+const octaveDefines = (octaves) => ({
+  PROC_OCTAVES: octaves,
+  PROC_VEINS: veinsMean(octaves).toFixed(4),
+  PROC_SPAN_STONE: noiseSpan(octaves, "stone").toFixed(4),
+  PROC_SPAN_WOOD: noiseSpan(octaves, "wood").toFixed(4),
+  PROC_SPAN_METAL: noiseSpan(octaves, "metal").toFixed(4),
+});
+
 // The defines a textured material's shaders need: how many octaves its
-// noise adds up, how much finer its group's pattern is (GROUP_SCALE), and
-// how far its wood's grain is stretched (RECIPES.wood.stretch). Defines, so
-// that each group's programs are its own (the board, panel and frame,
-// alike in both, share theirs).
+// noise adds up (octaveDefines), how much finer its group's pattern is
+// (GROUP_SCALE), and how far its wood's grain is stretched
+// (RECIPES.wood.stretch). Defines, so that each group's programs are its own
+// (the board, panel and frame, alike in both, share theirs).
 const textureDefines = (group) => ({
-  PROC_OCTAVES: OCTAVES,
+  ...octaveDefines(OCTAVES),
   MAT_GROUP_SCALE: GROUP_SCALE[group].toFixed(4),
   MAT_WOOD_STRETCH: RECIPES.wood.stretch[group].toFixed(4),
 });
+
+// Sets how finely a material draws its texture, for a Quality tier
+// (tiers.js): `octaves` of noise, where it has a texture (and so its
+// defines: its near surface's, faded twin's, inner sides' and shadow's too,
+// which copy them), and with `layers` the sheen's and clearcoat's layers
+// compiled in, where it has them at all (made with `layers`, or a twin of
+// one). Recompiles it if anything changed; returns whether it did.
+export function setMaterialDetail(material, { octaves, layers }) {
+  let changed = false;
+  if (material.defines && "PROC_OCTAVES" in material.defines) {
+    const next = octaveDefines(octaves);
+    if (material.defines.PROC_OCTAVES !== next.PROC_OCTAVES) {
+      Object.assign(material.defines, next);
+      changed = true;
+    }
+  }
+  if (material.userData.layered && material.sheen > 0 !== layers) {
+    setLayers(material, layers);
+    changed = true;
+  }
+  if (changed) {
+    material.needsUpdate = true;
+  }
+  return changed;
+}
 
 // A piece's material. `shape` is "box" (flats and walls, centered on their
 // middle) or "cylinder" (capstones, base at the origin). `edge` colors the
@@ -375,6 +414,8 @@ export function pieceMaterial({
   // their strengths each slot's (TEXTURE_LAYERS), so that a material's
   // change is a uniform's
   setLayers(material, layers);
+  // (its layers follow the Quality tier: setMaterialDetail)
+  material.userData.layered = true;
   // A faint specular, so that the lamps' highlight and the environment's
   // reflection, which are white whatever the piece, don't lift a dark color
   // away from the theme's. Settled with LIGHT_SCALE (see lights.js).
@@ -730,6 +771,8 @@ export function surfaceMaterial(
     return material;
   }
   setLayers(material, layers);
+  // (its layers follow the Quality tier from here: setMaterialDetail)
+  material.userData.layered = true;
   const uniforms = {
     ...materialUniforms(roughness),
     // Its rails (setSurfaceRails): none until set

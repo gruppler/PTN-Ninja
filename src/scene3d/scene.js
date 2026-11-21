@@ -98,6 +98,7 @@ import {
   SHADOW_STRENGTH,
   createLights,
   disposeLights,
+  lampShadows,
   lightLook,
   lightNormal,
   lightOn,
@@ -149,6 +150,15 @@ import {
   turnAt,
 } from "./motion";
 import { stackKey } from "./stacking";
+import {
+  SOFTNESS_SIZE,
+  applyTier,
+  createFrameTimer,
+  freezeFillShadows,
+  pieceVariants,
+  precompile as precompileTier,
+} from "./tiers";
+import { QUALITY } from "../utils/quality";
 
 const TABLE_SIZE = 400;
 // From and to how far from the board's centre the table fades into the clear
@@ -223,8 +233,13 @@ export const TUNING_DEFAULTS = Object.freeze({
 export function createScene(
   canvas,
   {
-    pixelRatio = Math.min(window.devicePixelRatio, 1.5),
-    shadowSize = 1024,
+    // The Quality tier (utils/quality.js QUALITY's) to draw at; setQuality
+    // changes it
+    quality = "medium",
+    // Where given, these hold whatever the tier: the drawing buffer's pixel
+    // ratio, and the key lamp's shadow map size (tests' cheap scenes)
+    pixelRatio = null,
+    shadowSize = null,
     rig = "soft",
     // For tests only, cheaper drawing: no multisampling, and this many
     // samples across the shadows' blur (lights.js)
@@ -254,7 +269,13 @@ export function createScene(
     alpha: true,
     powerPreference: "high-performance",
   });
-  renderer.setPixelRatio(pixelRatio);
+  // The tier in use (setQuality), as QUALITY names it
+  let tier = QUALITY[quality] ? quality : "medium";
+  renderer.setPixelRatio(
+    pixelRatio === null
+      ? Math.min(window.devicePixelRatio || 1, QUALITY[tier].pixelRatio)
+      : pixelRatio
+  );
   renderer.toneMapping = NoToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = VSMShadowMap;
@@ -598,6 +619,40 @@ export function createScene(
     });
   });
 
+  // Stand-ins for every way a piece is drawn, which precompile compiles
+  // (tiers.js pieceVariants), kept while the scene lasts
+  const standIns = pieceVariants({
+    flat,
+    cap,
+    flatSides,
+    stack,
+    edgeBand,
+    noShadow,
+  });
+  // Every piece material, the stand-ins' too, and every textured surface's,
+  // as a tier sets them (tiers.js applyTier)
+  const tierPieces = () => [
+    ...Object.values(materials),
+    ...Object.values(fadedMaterials),
+    ...Object.values(nearMaterials),
+    ...Object.values(shadowMaterials),
+    ...Object.values(innerMaterials),
+    ...standIns.materials,
+  ];
+  const tierSurfaces = surfaces.filter((material) => material.userData.layered);
+  // The moving frames' intervals, for Auto (tiers.js createFrameTimer)
+  const frameTimer = createFrameTimer();
+  // Whether the fill lamps' shadow maps are drawn in frames where pieces
+  // move (setFillShadowsMoving, the developer's switch)
+  let fillShadowsMoving = true;
+  // Every material as the tier draws it, before anything is compiled
+  applyTier(tier, {
+    renderer: null,
+    lights: null,
+    pieces: tierPieces(),
+    surfaces: tierSurfaces,
+  });
+
   // The front canvas and its 2D context, or null
   let front = null;
   let frontContext = null;
@@ -761,6 +816,13 @@ export function createScene(
     }
     writeMoved();
     raiseShadows();
+    // Auto's timing, in real time; and, with the developer's switch off,
+    // the fill lamps' maps left as they are while pieces move, drawn again
+    // once they settle
+    frameTimer.frame(performance.now(), moving > 0);
+    if (freezeFillShadows(lights, !fillShadowsMoving && moving > 0)) {
+      shadowsDirty = true;
+    }
     // The marks on the board name the squares as they are at rest: none
     // while the board turns or flips, or waits to
     marks.setShown(!turning());
@@ -2174,7 +2236,9 @@ export function createScene(
       } else {
         lights = createLights(layout, {
           rig,
-          shadowSize,
+          shadowSize:
+            shadowSize === null ? QUALITY[tier].shadowSize : shadowSize,
+          radiusScale: QUALITY[tier].shadowSize / SOFTNESS_SIZE,
           look: tuning,
           shadowSamples,
         });
@@ -2908,6 +2972,66 @@ export function createScene(
       rescale();
     },
 
+    // Draws at Quality tier `tier` (utils/quality.js QUALITY's): its
+    // resolution, shadow maps and their blur, textures' octaves and layers
+    // (one recompile, as the next frame or precompile draws), and its glass
+    // mode (every one drawn as "today" for now); the shadows drawn again, and
+    // one frame
+    setQuality(next) {
+      if (disposed || !QUALITY[next]) {
+        return;
+      }
+      tier = next;
+      applyTier(tier, {
+        renderer,
+        lights,
+        pieces: tierPieces(),
+        surfaces: tierSurfaces,
+        softness: tuning.shadowRadius,
+        pixelRatio,
+        shadowSize,
+      });
+      sizeFront();
+      frameTimer.clear();
+      shadowsDirty = true;
+      invalidate();
+    },
+
+    // Compiles every program a piece or surface can take at the tier in use
+    // (tiers.js precompile), so that none is compiled while something moves:
+    // before the first frame, and after setQuality. Draw a frame at once
+    // after it (drawNow): it leaves the canvas and the shadow maps drawn for
+    // it alone. Nothing while the context is lost or there are no lamps yet.
+    precompile() {
+      if (disposed || lost || !lights) {
+        return;
+      }
+      precompileTier(renderer, scene, camera, standIns.variants);
+      shadowsDirty = true;
+    },
+
+    // The intervals, in real milliseconds, between the last (up to 60)
+    // frames drawn while pieces moved, oldest first; and forgetting them
+    motionIntervals() {
+      return frameTimer.intervals();
+    },
+    clearMotionIntervals() {
+      frameTimer.clear();
+    },
+
+    // The developer's switch (not a setting, not saved, on by default): off,
+    // the fill lamps' shadow maps are left as they are in frames where
+    // pieces move (the key lamp's are drawn), and drawn again once they
+    // settle
+    setFillShadowsMoving(on) {
+      fillShadowsMoving = Boolean(on);
+      if (fillShadowsMoving && freezeFillShadows(lights, false)) {
+        shadowsDirty = true;
+        invalidate();
+      }
+    },
+    fillShadowsMoving: () => fillShadowsMoving,
+
     // The pieces as drawn now, sorted by id: every field each placement was
     // given, and its scale; the number of contact shades, and each shade; the stack counts on
     // the pieces, where each lies; the marks on the board, and the marks on
@@ -3004,6 +3128,15 @@ export function createScene(
         ...counts,
         // The shader programs made so far
         programs: renderer.info.programs ? renderer.info.programs.length : 0,
+        // The tier in use and what it sets (pixelRatio as drawn)
+        quality: {
+          tier,
+          ...QUALITY[tier],
+          pixelRatio: renderer.getPixelRatio(),
+        },
+        // Each lamp's shadow map size, blur, and whether its map is drawn
+        // with the shadows, the key lamp first
+        lamps: lights ? lampShadows(lights) : [],
         moving,
         animating: animations.length > 0,
         // Whether the square highlights or roads fade now
@@ -3145,6 +3278,7 @@ export function createScene(
       if (lights) {
         disposeLights(lights);
       }
+      standIns.dispose();
       flat.dispose();
       cap.dispose();
       flatSides.dispose();

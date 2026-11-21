@@ -85,7 +85,8 @@ export function replaceChunk(source, chunk, text) {
 }
 
 // How many octaves of noise the textures add up: the PROC_OCTAVES define
-// (materials.js), until Task 8 sets it per Quality tier
+// (materials.js), Medium's; each Quality tier sets its own
+// (utils/quality.js QUALITY's octaves, tiers.js)
 export const OCTAVES = 3;
 
 // Each texture's recipe: its colour's contrast at pattern 0.5 (at pattern p
@@ -103,8 +104,10 @@ export const OCTAVES = 3;
 // and metal follow the spike's (prototype/photoreal-3d procSurface):
 // stone's clouds, veins and speckle, metal's slow blotches and fine streaks.
 // Stone's veins lie on one side of the colour; `veins` is their mean, which
-// is taken off them. Measured: the veins' mean at 400,000 random points of
-// the noise ported to JavaScript, at OCTAVES 3 (0.309 at 2, 0.360 at 4).
+// is taken off them, by the number of octaves (it changes with them, and a
+// mean left in would move stone's colour off the theme's). Measured: the
+// veins' mean at 400,000 random points of the noise ported to JavaScript,
+// at 2, 3 and 4 octaves.
 // Each `bump` is set so that bump 1 tilts the surface by about 6° rms at
 // the default view, about 67 pixels a square (TILT, a 1280 × 720 window).
 // Measured on the heights ported to JavaScript and Python (finite
@@ -123,7 +126,7 @@ export const RECIPES = {
     bump: 0.017,
     scale: 4,
     gain: 0.5,
-    veins: 0.343,
+    veins: { 2: 0.309, 3: 0.343, 4: 0.36 },
   },
   wood: {
     contrast: 0.35,
@@ -169,6 +172,13 @@ export const RECIPES = {
   metal: { contrast: 0.12, rough: 0.35, bump: 0.014, scale: 3, gain: 0.5 },
 };
 
+// The mean of stone's veins at `octaves` octaves (RECIPES.stone.veins): the
+// PROC_VEINS define (materials.js)
+export const veinsMean = (octaves) =>
+  RECIPES.stone.veins[octaves] === undefined
+    ? RECIPES.stone.veins[OCTAVES]
+    : RECIPES.stone.veins[octaves];
+
 // The widest plank of a rail (the frame's, the panel's), in squares: a
 // wider rail is cut as planks no wider, each its own, so that its wood is
 // cut as a square's (its pith under its middle, RECIPES.wood.pith below)
@@ -179,9 +189,32 @@ export const RAIL_PLANK = 1;
 // panel or frame part is far larger than a piece
 export const GROUP_SCALE = { piece: 1, board: 0.4, panel: 0.4, frame: 0.4 };
 
-// How far either side of its middle the fBm's values mostly lie: what is
-// taken as its whole range, from -1 to 1, before a ramp or a mix
+// How far either side of its middle the fBm's values mostly lie, at OCTAVES
+// octaves: what is taken as its whole range, from -1 to 1, before a ramp or
+// a mix
 const NOISE_SPAN = 0.2;
+
+// The fBm's spread (its standard deviation, as a share of one octave's) at
+// `octaves` octaves of gain `gain`: each octave's weight over their sum,
+// added in quadrature
+const fbmSpread = (octaves, gain) => {
+  let sum = 0;
+  let squares = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += gain ** i;
+    squares += gain ** (2 * i);
+  }
+  return Math.sqrt(squares) / sum;
+};
+// NOISE_SPAN for a texture's fBm (its recipe's gain) at `octaves` octaves:
+// as much wider or narrower as the fBm's spread is, so that a tier of more
+// or fewer octaves (tiers.js) draws the same contrast, with the same share
+// of the noise clamped at its ends: the PROC_SPAN_* defines (materials.js)
+export const noiseSpan = (octaves, kind) =>
+  octaves === OCTAVES
+    ? NOISE_SPAN
+    : (NOISE_SPAN * fbmSpread(octaves, RECIPES[kind].gain)) /
+      fbmSpread(OCTAVES, RECIPES[kind].gain);
 
 const glslFloat = (value) => {
   const text = String(value);
@@ -286,9 +319,10 @@ export const TEXTURE_HEAD = /* glsl */ `
     }
     return sum / norm;
   }
-  // The fBm's value from -1 to 1 (NOISE_SPAN either side of its middle)
-  float texSigned(float n) {
-    return clamp((n - 0.5) / ${glslFloat(NOISE_SPAN)}, -1.0, 1.0);
+  // The fBm's value from -1 to 1 (span, noiseSpan's, either side of its
+  // middle)
+  float texSigned(float n, float span) {
+    return clamp((n - 0.5) / span, -1.0, 1.0);
   }
   // Wood's ramp of five stops, at -1, -0.5, 0, 0.5 and 1
   float texWoodRamp(float u) {
@@ -382,9 +416,9 @@ export const TEXTURE_HEAD = /* glsl */ `
         fw * 0.9
       );
       float veins = pow(1.0 - abs(2.0 * v - 1.0), 7.0)
-        - ${glslFloat(RECIPES.stone.veins)};
+        - PROC_VEINS;
       float speck = (texNoise(p * 8.0) - 0.5) * 2.0 * texKeep(fw, 8.0);
-      float clouds = texSigned(n);
+      float clouds = texSigned(n, PROC_SPAN_STONE);
       s.d = 0.55 * clouds - 0.35 * veins + 0.1 * speck;
       s.h = 0.3 * clouds - 0.3 * veins + 0.4 * speck;
       rd = 0.5 * clouds - 0.5 * veins;
@@ -471,8 +505,8 @@ export const TEXTURE_HEAD = /* glsl */ `
         wfw,
         hfw
       );
-      s.d = texWoodRamp(texSigned(n.x));
-      s.h = texWoodRamp(texSigned(n.y));
+      s.d = texWoodRamp(texSigned(n.x, PROC_SPAN_WOOD));
+      s.h = texWoodRamp(texSigned(n.y, PROC_SPAN_WOOD));
       rd = s.d;
     } else {
       // Brushed metal: fine streaks along x over slow blotches
@@ -480,12 +514,12 @@ export const TEXTURE_HEAD = /* glsl */ `
         vec3(p.x * 0.6, p.y * 14.0, p.z * 14.0),
         ${glslFloat(RECIPES.metal.gain)},
         fw * 14.0
-      ));
+      ), PROC_SPAN_METAL);
       float blotch = texSigned(texFbm(
         p * 1.2,
         ${glslFloat(RECIPES.metal.gain)},
         fw * 1.2
-      ));
+      ), PROC_SPAN_METAL);
       s.d = 0.5 * blotch + 0.5 * streak;
       // (the streaks fade out at the default view: the blotches are the
       // relief that is still seen there)

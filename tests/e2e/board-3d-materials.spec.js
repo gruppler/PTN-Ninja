@@ -1089,67 +1089,93 @@ const squarePatch = async (page, coord, half) => {
   return (await patches3D(page, [{ x, y: 0, z, half }]))[0];
 };
 
-for (const theme of ["classic", "aer"]) {
-  test(`from straight above, a textured board averages to its theme colour: ${theme}`, async ({
-    page,
-  }) => {
-    await show(page, theme, EMPTY_8, [0, 0]);
-    // The light and dark squares' colours
-    const wanted = await page.evaluate(async () => {
-      const { theme } = await window.app.$scene3d();
-      return theme
-        .sceneTheme(window.app.$store.state.ui.theme)
-        .squares.map((hex) =>
-          [1, 3, 5].map((i) => parseInt(hex.substr(i, 2), 16))
-        );
-    });
-    const dark = (coord) =>
-      (coord.charCodeAt(0) - 97) % 2 === (Number(coord.slice(1)) - 1) % 2;
-    for (const texture of TEXTURES) {
-      for (const pattern of [0.5, 1]) {
-        await setMaterials(page, allOf(texture, { pattern, uniqueness: 1 }));
-        const { squares } = await snapshot(page);
-        const patches = await patches3D(
-          page,
-          squares.map(({ x, z }) => ({ x, y: 0, z, half: 0.3 }))
-        );
-        [0, 1].forEach((kind) => {
-          const mean = meanOf(
-            patches
-              .filter((_, i) => Number(dark(squares[i].coord)) === kind)
-              .map((p) => p.mean)
-          );
-          expect(
-            colorMatches(mean, wanted[kind]),
-            `${texture} ${pattern} ${kind ? "dark" : "light"}: ${mean}, ${
-              wanted[kind]
-            }`
-          ).toBe(true);
-        });
-      }
-    }
-  });
-}
+// Each Quality tier adds up its own number of octaves (QUALITY's octaves):
+// a pattern averages to its colour at each. At Medium, the tier every other
+// test pins, the tests keep their names.
+const TIERED = ["medium", "low", "high"];
+const tierTitle = (tier) => (tier === "medium" ? "" : ` (${tier})`);
+// Draws at `tier`, as chosen (sceneQuality pins Medium only for Auto)
+const atTier = async (page, tier) => {
+  await setUI(page, "board3DQuality", tier);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() =>
+          window.__vm.Board.sceneCompiling
+            ? null
+            : window.__vm.BoardScene.scene.stats().quality.tier
+        ),
+      { timeout: 60000 }
+    )
+    .toBe(tier);
+  await sceneAtRest(page);
+};
 
-test("from straight above, textured pieces average to their colours", async ({
-  page,
-}) => {
-  await show(page, "classic", SPREAD_8, [0, 0]);
-  const wanted = { 1: rgbOf("#cfd8dc"), 2: rgbOf("#546e7a") };
-  for (const texture of TEXTURES) {
-    await setMaterials(page, allOf(texture, { pattern: 1, uniqueness: 1 }));
-    const tops = await pieceTops(page, 0.15);
-    [1, 2].forEach((player) => {
-      const mine = tops.filter((top) => top.color === player);
-      expect(mine.length).toBe(16);
-      const mean = meanOf(mine.map((top) => top.mean));
-      expect(
-        colorMatches(mean, wanted[player]),
-        `${texture} ${player}: ${mean}, ${wanted[player]}`
-      ).toBe(true);
+for (const tier of TIERED)
+  for (const theme of ["classic", "aer"]) {
+    test(`from straight above, a textured board averages to its theme colour: ${theme}${tierTitle(
+      tier
+    )}`, async ({ page }) => {
+      await show(page, theme, EMPTY_8, [0, 0]);
+      await atTier(page, tier);
+      // The light and dark squares' colours
+      const wanted = await page.evaluate(async () => {
+        const { theme } = await window.app.$scene3d();
+        return theme
+          .sceneTheme(window.app.$store.state.ui.theme)
+          .squares.map((hex) =>
+            [1, 3, 5].map((i) => parseInt(hex.substr(i, 2), 16))
+          );
+      });
+      const dark = (coord) =>
+        (coord.charCodeAt(0) - 97) % 2 === (Number(coord.slice(1)) - 1) % 2;
+      for (const texture of TEXTURES) {
+        for (const pattern of [0.5, 1]) {
+          await setMaterials(page, allOf(texture, { pattern, uniqueness: 1 }));
+          const { squares } = await snapshot(page);
+          const patches = await patches3D(
+            page,
+            squares.map(({ x, z }) => ({ x, y: 0, z, half: 0.3 }))
+          );
+          [0, 1].forEach((kind) => {
+            const mean = meanOf(
+              patches
+                .filter((_, i) => Number(dark(squares[i].coord)) === kind)
+                .map((p) => p.mean)
+            );
+            expect(
+              colorMatches(mean, wanted[kind]),
+              `${texture} ${pattern} ${kind ? "dark" : "light"}: ${mean}, ${
+                wanted[kind]
+              }`
+            ).toBe(true);
+          });
+        }
+      }
     });
   }
-});
+
+for (const tier of TIERED)
+  test(`from straight above, textured pieces average to their colours${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    await show(page, "classic", SPREAD_8, [0, 0]);
+    await atTier(page, tier);
+    const wanted = { 1: rgbOf("#cfd8dc"), 2: rgbOf("#546e7a") };
+    for (const texture of TEXTURES) {
+      await setMaterials(page, allOf(texture, { pattern: 1, uniqueness: 1 }));
+      const tops = await pieceTops(page, 0.15);
+      [1, 2].forEach((player) => {
+        const mine = tops.filter((top) => top.color === player);
+        expect(mine.length).toBe(16);
+        const mean = meanOf(mine.map((top) => top.mean));
+        expect(
+          colorMatches(mean, wanted[player]),
+          `${texture} ${player}: ${mean}, ${wanted[player]}`
+        ).toBe(true);
+      });
+    }
+  });
 
 test("pattern sets how visible the pattern is", async ({ page }) => {
   await show(page, "classic", EMPTY_8, [0, 0]);
@@ -1233,30 +1259,32 @@ test("a capstone's top is end grain, a flat's top long grain", async ({
   expect(flat, label).toBeGreaterThan(4);
 });
 
-test("from straight above, capstones' end grain averages to their colours", async ({
-  page,
-}) => {
-  await show(page, "classic", SPREAD_CAPS, [0, 0]);
-  await orthographic(page);
-  const means = async () => {
-    const tops = await pieceTops(page, 0.13);
-    return [1, 2].map((player) => {
-      const mine = tops.filter((top) => top.color === player);
-      expect(mine.length).toBe(16);
-      return meanOf(mine.map((top) => top.mean));
-    });
-  };
-  await setMaterials(page, allOf("none"));
-  const plain = await means();
-  await setMaterials(page, allOf("wood", { pattern: 1, uniqueness: 1 }));
-  const wood = await means();
-  [0, 1].forEach((i) =>
-    expect(
-      colorMatches(wood[i], plain[i]),
-      `player ${i + 1}: ${wood[i]}, plain ${plain[i]}`
-    ).toBe(true)
-  );
-});
+for (const tier of TIERED)
+  test(`from straight above, capstones' end grain averages to their colours${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    await show(page, "classic", SPREAD_CAPS, [0, 0]);
+    await atTier(page, tier);
+    await orthographic(page);
+    const means = async () => {
+      const tops = await pieceTops(page, 0.13);
+      return [1, 2].map((player) => {
+        const mine = tops.filter((top) => top.color === player);
+        expect(mine.length).toBe(16);
+        return meanOf(mine.map((top) => top.mean));
+      });
+    };
+    await setMaterials(page, allOf("none"));
+    const plain = await means();
+    await setMaterials(page, allOf("wood", { pattern: 1, uniqueness: 1 }));
+    const wood = await means();
+    [0, 1].forEach((i) =>
+      expect(
+        colorMatches(wood[i], plain[i]),
+        `player ${i + 1}: ${wood[i]}, plain ${plain[i]}`
+      ).toBe(true)
+    );
+  });
 
 // A patch's grid (patches3D's, less `plain`'s where given), read at a point
 // [x, y] in pixels from its top left corner, bilinearly; null where any

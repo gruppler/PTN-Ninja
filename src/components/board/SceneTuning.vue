@@ -46,6 +46,16 @@
         />
         Old motion
       </label>
+      <label class="scene-tuning-check">
+        <input
+          type="checkbox"
+          name="fillShadowsMoving"
+          :checked="fillMoving"
+          @change="toggleFillMoving($event.target.checked)"
+        />
+        Fill shadows while moving
+      </label>
+      <div v-if="quality" class="scene-tuning-quality">{{ qualityText }}</div>
       <div class="scene-tuning-actions">
         <button type="button" class="scene-tuning-reset" @click="reset">
           Reset
@@ -160,6 +170,15 @@ export default {
     // page, not saved
     oldMotion: Boolean,
     setOldMotion: Function,
+    // The Quality tier in use and Auto's last check (BoardScene's
+    // qualityReadout: { tier, median, p75, period, verdict }), kept up to
+    // date by the board
+    quality: Object,
+    // Whether the fill lamps' shadow maps are drawn while pieces move
+    // (the scene's setFillShadowsMoving), and what sets it: for the page,
+    // not saved
+    fillShadowsMoving: { type: Boolean, default: true },
+    setFillShadowsMoving: Function,
   },
   data() {
     return {
@@ -172,7 +191,19 @@ export default {
       sliders: SLIDERS,
       slowMotion: this.slow,
       old: this.oldMotion,
+      fillMoving: this.fillShadowsMoving,
     };
+  },
+  computed: {
+    // "Quality <tier> · moving median <ms>, p75 <ms>, period <ms> ·
+    // <verdict>", in milliseconds, "–" for what no check has measured yet
+    qualityText() {
+      const { tier, median, p75, period, verdict } = this.quality;
+      const ms = (value) => (Number.isFinite(value) ? value.toFixed(1) : "–");
+      return `Quality ${tier || "–"} · moving median ${ms(median)}, p75 ${ms(
+        p75
+      )}, period ${ms(period)} · ${verdict || "–"}`;
+    },
   },
   mounted() {
     this.block = (event) => {
@@ -190,6 +221,12 @@ export default {
     );
   },
   methods: {
+    toggleFillMoving(on) {
+      this.fillMoving = on;
+      if (this.setFillShadowsMoving) {
+        this.setFillShadowsMoving(on);
+      }
+    },
     toggleOld(on) {
       this.old = on;
       if (this.setOldMotion) {
@@ -303,7 +340,9 @@ export default {
   right: 8px;
   z-index: 3;
   max-width: calc(100% - 16px);
-  max-height: calc(100% - 16px);
+  // (clear of the page's floating button in the bottom right corner, which
+  // would cover its last rows)
+  max-height: calc(100% - 80px);
   overflow: auto;
   padding: 4px 8px;
   border-radius: 4px;
@@ -348,6 +387,10 @@ export default {
       flex: 1;
       font: 11px/1.3 monospace;
     }
+  }
+  .scene-tuning-quality {
+    padding: 4px 0 0;
+    font-variant-numeric: tabular-nums;
   }
   .scene-tuning-message {
     padding: 2px 0;

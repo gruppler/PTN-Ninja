@@ -335,28 +335,33 @@ export function lightNormal(look = {}, rig = "soft") {
 // `look` may override AMBIENT, KEY_LAMP, FILL_LAMPS, SHADOW_STRENGTH,
 // SHADOW_RADIUS and LAMP_SOFTNESS (as ambient, keyLamp, fillLamps,
 // shadowStrength, shadowRadius and lampSoftness), and give the
-// environment's intensity (environment), which the level counts: see setLightLook. `shadowSamples`, for tests only, takes
-// that many samples across the blur, in place of blurSamples's.
+// environment's intensity (environment), which the level counts: see
+// setLightLook. `shadowSamples`, for tests only, takes that many samples
+// across the blur, in place of blurSamples's. `radiusScale` scales every
+// lamp's blur (setShadowSize).
 export function createLights(
   layout,
-  { rig = "soft", shadowSize = 1024, look = {}, shadowSamples = null } = {}
+  {
+    rig = "soft",
+    shadowSize = 1024,
+    radiusScale = 1,
+    look = {},
+    shadowSamples = null,
+  } = {}
 ) {
   const group = new Group();
   group.userData.rig = rig;
   group.userData.samples = shadowSamples;
-  const half = Math.max(256, shadowSize / 2);
+  group.userData.radiusScale = radiusScale;
   (RIGS[rig] || RIGS.soft).forEach((lamp) => {
     // No decay: see updateLights
     const light = new SpotLight(WHITE, 0, 0, LAMP_ANGLE, 1, 0);
-    const mapSize = lamp.full ? shadowSize : half;
     light.castShadow = true;
-    light.shadow.mapSize.set(mapSize, mapSize);
-    light.shadow.radius = SHADOW_RADIUS;
-    light.shadow.blurSamples = shadowSamples || blurSamples(SHADOW_RADIUS);
     light.shadow.bias = SHADOW_BIAS;
     light.userData.lamp = lamp;
     group.add(light, light.target);
   });
+  setShadowSize(group, shadowSize, radiusScale);
   const hemisphere = new HemisphereLight(WHITE, "#444444", AMBIENT);
   hemisphere.userData.ambient = true;
   group.add(hemisphere);
@@ -385,17 +390,82 @@ export function setLightLook(group, look = {}) {
       group.userData.ambient = value("ambient", AMBIENT);
     } else if (light.userData.lamp) {
       light.shadow.intensity = value("shadowStrength", SHADOW_STRENGTH);
-      const radius = Math.min(
+      group.userData.softness = Math.min(
         value("shadowRadius", SHADOW_RADIUS),
         SHADOW_RADIUS_MAX
       );
-      light.shadow.radius = radius;
-      light.shadow.blurSamples = group.userData.samples || blurSamples(radius);
+      blurLamp(group, light);
       if (light.userData.power) {
         light.intensity = lampIntensity(group, light);
       }
     }
   });
+}
+
+// A lamp's blur: the softness in use (setLightLook's shadowRadius) times the
+// group's radiusScale (setShadowSize), in texels of its map
+const blurLamp = (group, light) => {
+  const softness =
+    group.userData.softness === undefined
+      ? SHADOW_RADIUS
+      : group.userData.softness;
+  const radius = softness * (group.userData.radiusScale || 1);
+  light.shadow.radius = radius;
+  light.shadow.blurSamples = group.userData.samples || blurSamples(radius);
+};
+
+// Every lamp's shadow map size: the key lamp's `size`, the fill lamps' half
+// of it (never under 256); and every lamp's blur `radiusScale` times the
+// softness (setLightLook's shadowRadius, or `softness` when given), so that
+// a larger map blurs as far across the board (tiers.js). A map of another
+// size is made again as it is next drawn.
+export function setShadowSize(group, size, radiusScale = 1, softness) {
+  group.userData.radiusScale = radiusScale;
+  if (softness !== undefined) {
+    group.userData.softness = Math.min(softness, SHADOW_RADIUS_MAX);
+  }
+  const half = Math.max(256, size / 2);
+  group.children.forEach((light) => {
+    if (!light.userData.lamp) {
+      return;
+    }
+    const mapSize = light.userData.lamp.full ? size : half;
+    light.shadow.mapSize.set(mapSize, mapSize);
+    blurLamp(group, light);
+  });
+}
+
+// Each lamp's shadow map size, blur and whether its map is drawn when the
+// shadows are (three.js's shadow.autoUpdate), the key lamp first
+export const lampShadows = (group) =>
+  group.children
+    .filter((light) => light.userData.lamp)
+    .map((light) => ({
+      mapSize: light.shadow.mapSize.x,
+      radius: light.shadow.radius,
+      autoUpdate: light.shadow.autoUpdate,
+    }));
+
+// Freezes the fill lamps' maps (shadow.autoUpdate false) while `frozen`,
+// and asks one redraw of each (needsUpdate) as they thaw; returns whether
+// any thawed. The key lamp's are left alone. Never touches castShadow (a
+// change of castShadow recompiles every lit program).
+export function freezeLamps(group, frozen) {
+  let thawed = false;
+  group.children.forEach((light) => {
+    const { lamp } = light.userData;
+    if (!lamp || lamp.full) {
+      return;
+    }
+    if (frozen) {
+      light.shadow.autoUpdate = false;
+    } else if (!light.shadow.autoUpdate) {
+      light.shadow.autoUpdate = true;
+      light.shadow.needsUpdate = true;
+      thawed = true;
+    }
+  });
+  return thawed;
 }
 
 const lampIntensity = (group, light) => {
@@ -421,7 +491,8 @@ export function lightLook(group) {
       if (lamp.full) {
         look.keyLamp = KEY_LAMP * scale;
         look.shadowStrength = light.shadow.intensity;
-        look.shadowRadius = light.shadow.radius;
+        look.shadowRadius =
+          light.shadow.radius / (group.userData.radiusScale || 1);
       } else {
         look.fillLamps = FILL_LAMPS * scale;
       }

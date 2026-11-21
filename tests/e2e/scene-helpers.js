@@ -39,11 +39,19 @@ const expectClose = (actual, expected, digits, label = "") => {
 // multisampling. BoardScene reads window.__sceneTest once, as it makes the
 // scene, which it then keeps for the page; the app never sets it.
 const CHEAP_SCENE = { shadowSize: 256, shadowSamples: 4, antialias: false };
-// Has the page's scene drawn cheaply, or with `full` as the app draws it.
-// Set before the scene is made; a page whose scene was made the other way
-// is opened again, for a scene made anew.
-const sceneQuality = async (page, { full = false } = {}) => {
-  const wanted = full ? null : CHEAP_SCENE;
+// Has the page's scene drawn cheaply, or with `full` as the app draws it,
+// at the Quality tier `tier` (which pins the tier Auto stands for, and so
+// turns Auto off). Set before the scene is made; a page whose scene was made
+// another way is opened again, for a scene made anew. With `auto`, no tier
+// is pinned and Auto runs (autoQuality).
+const sceneQuality = async (
+  page,
+  { full = false, tier = "medium", auto = false } = {}
+) => {
+  const wanted = {
+    ...(full ? {} : CHEAP_SCENE),
+    ...(auto ? { autoQuality: true } : { quality: tier }),
+  };
   const { made, current } = await page.evaluate(() => {
     const walk = (vm) =>
       vm.$options.name === "BoardScene"
@@ -81,8 +89,9 @@ const expectFullQuality = async (page) =>
  * worker's tests share: the board view, the tilt (stored, and Board's own
  * copy, which a test may set alone), the zoom, the rotation mode and the
  * turntable's view, the transform, the projection, board animation, the 3D
- * settings, and the tuning panel's overrides. A scene already made keeps its
- * context but has its clock and tuning set back. Call it in `beforeEach`, so
+ * settings (Quality too), and the tuning panel's overrides. A scene already
+ * made keeps its context but has its clock, tuning and fill shadows set
+ * back. Call it in `beforeEach`, so
  * that no test depends on what ran before it.
  */
 async function resetView3D(page) {
@@ -111,6 +120,8 @@ async function resetView3D(page) {
       "board3DFadeBuriedOpacity",
       "board3DPieceBorders",
       "board3DStacking",
+      "board3DQuality",
+      "board3DAutoQuality",
     ]) {
       const value = defaults[key];
       await dispatch("ui/SET_UI", [
@@ -131,6 +142,7 @@ async function resetView3D(page) {
     if (boardScene && boardScene.scene) {
       boardScene.scene.setTimeScale(1);
       boardScene.scene.setTuning({});
+      boardScene.scene.setFillShadowsMoving(true);
     }
   });
 }

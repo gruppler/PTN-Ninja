@@ -420,6 +420,23 @@ export const SETTINGS = [
     disabledHint: "settings.requires3D",
     sync: "always",
   }),
+  // Each device's own: what it draws smoothly
+  ui("board3DQuality", {
+    label: "Quality",
+    keywords: ["detail", "performance", "resolution", "shadows", "smooth"],
+    control: "select",
+    options: [
+      { label: "Auto", value: "auto" },
+      { label: "Low", value: "low" },
+      { label: "Medium", value: "medium" },
+      { label: "High", value: "high" },
+    ],
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "never",
+  }),
 
   // Board / Sound
   ui("sound", {
@@ -761,6 +778,8 @@ export const UNLISTED = {
   "ui:board25D": "board3D",
   "ui:board3DMaterials": "always",
   "ui:board3DMaterialsOverTheme": "always",
+  // The Quality tier Auto settled on: the device's alone
+  "ui:board3DAutoQuality": "never",
   // How the 3D board is turned (with boardRotation, its tilt) is the
   // device's own, and a backup leaves it out
   "ui:board3DTurntable": "never",

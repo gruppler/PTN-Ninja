@@ -46,6 +46,7 @@ import {
   setSlowMotion,
 } from "../../scene3d/slowMotion";
 import { animationSpeedOf } from "../../utils/animationSpeed";
+import { autoQuality, measure, qualityTier } from "../../utils/quality";
 
 // For tests only: a spec that sets window.__sceneTest before the scene is
 // made has it drawn as cheaply as that says, where it measures nothing that
@@ -61,6 +62,31 @@ const testQuality = () => {
   }
   return options;
 };
+
+// The test hook's own fields: `quality`, the tier that Auto stands for
+// (pinned, Auto off), and `autoQuality`, true to run Auto all the same
+const testHook = () => {
+  const test = window.__sceneTest;
+  return test && typeof test === "object" ? test : null;
+};
+
+// Auto's state for the session (utils/quality.js autoQuality's): { tier,
+// streak, trial, refused }, from the stored tier (or Medium) when Auto is
+// first used, and again whenever Auto is chosen after a tier chosen by hand
+let autoSession = null;
+const freshAuto = (ui) => ({
+  tier: qualityTier({ ...ui, board3DQuality: "auto" }),
+  streak: 0,
+  trial: false,
+  refused: [],
+});
+
+// Two frames from now: anything shown meanwhile (the spinner) has been
+// painted
+const afterPaint = () =>
+  new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))
+  );
 
 // What the scene must have been given before its first frame. Not the
 // coordinates, the marks on the board or the stack counts: their font may
@@ -108,7 +134,27 @@ export default {
     hover: Object,
   },
   data() {
+    const test = testHook();
+    if (!autoSession) {
+      autoSession = freshAuto(this.$store.state.ui);
+    }
     return {
+      // The tier the test hook pins, if any, and whether Auto may run with
+      // the test hook set (read once, as the scene is made)
+      pinnedQuality: test && test.quality ? test.quality : null,
+      autoAllowed: !test || test.autoQuality === true,
+      // The tier Auto has chosen for the session
+      autoTier: autoSession.tier,
+      // What the tuning panel shows of the quality: the tier in use, and
+      // Auto's last check (the moving frames' median, 75th percentile and
+      // period, in ms, and its verdict)
+      qualityReadout: {
+        tier: null,
+        median: null,
+        p75: null,
+        period: null,
+        verdict: null,
+      },
       // Whether the layout has the panel under the board, where the
       // unplayed pieces wait (layout.js): from the layout given, changed only
       // when it changes, so that the pieces follow a new layout only when it
@@ -117,6 +163,21 @@ export default {
     };
   },
   computed: {
+    // Whether Auto chooses the tier: Quality is Auto, and no test pins it
+    autoOn() {
+      return (
+        this.$store.state.ui.board3DQuality === "auto" &&
+        this.autoAllowed &&
+        !this.pinnedQuality
+      );
+    },
+    // The Quality tier the scene draws at (utils/quality.js qualityTier's,
+    // or Auto's for the session)
+    qualityInUse() {
+      return this.autoOn
+        ? this.autoTier
+        : qualityTier(this.$store.state.ui, this.pinnedQuality);
+    },
     // How many times as fast every animation runs (Animation Speed)
     animationSpeed() {
       return animationSpeedOf(this.$store.state.ui);
@@ -548,6 +609,9 @@ export default {
       this.easing = null;
       this.shown = this.view;
       this.showView(this.shown);
+      // Every program the tier needs, behind the spinner that shows until
+      // `ready`, so that none is compiled while something moves
+      this.scene.precompile();
       this.scene.setPaused(false);
       this.scene.render();
       this.$emit("ready");
@@ -656,6 +720,67 @@ export default {
       this.turnSettled = true;
       this.giveLabels(this.labels);
       this.$emit("settled");
+      if (this.autoOn && this.scene && !this.compiling) {
+        this.autoQualityCheck();
+      }
+    },
+    // One check of Auto (utils/quality.js autoQuality) on the moving
+    // frames' intervals, the scene's since the last check unless given:
+    // applies a changed tier, and stores the tier to remember. Returns the
+    // check's result, or null where Auto is off.
+    autoQualityCheck(intervals) {
+      if (!this.autoOn) return null;
+      const list =
+        intervals || (this.scene ? this.scene.motionIntervals() : []);
+      const next = autoQuality(autoSession, list);
+      const { tier, streak, trial, refused, remember, verdict } = next;
+      autoSession = { tier, streak, trial, refused };
+      const measured = measure(list);
+      Object.assign(this.qualityReadout, {
+        tier,
+        median: measured.median,
+        p75: measured.p75,
+        period: measured.period,
+        verdict,
+      });
+      // The intervals a check judged are not judged again
+      if (verdict !== null && this.scene) {
+        this.scene.clearMotionIntervals();
+      }
+      if (remember !== null) {
+        this.$store.dispatch("ui/SET_UI", ["board3DAutoQuality", remember]);
+      }
+      this.autoTier = tier;
+      return next;
+    },
+    // The scene drawn at `tier`. Before the first frame, at once (given's
+    // precompile follows); after it, behind Board's spinner: `compiling`
+    // true, once it has been painted the tier and its programs, the frame
+    // drawn again at once, and `compiling` false
+    giveQuality(tier) {
+      this.qualityReadout.tier = tier;
+      if (!this.scene) return;
+      if (!this.started || this.lost || !this.wanted) {
+        this.scene.setQuality(tier);
+        return;
+      }
+      const token = (this.qualityToken = (this.qualityToken || 0) + 1);
+      this.compiling = true;
+      this.$emit("compiling", true);
+      afterPaint().then(() => {
+        // A later change has taken over
+        if (token !== this.qualityToken) return;
+        if (this.scene && !this.isDestroyed) {
+          this.scene.setQuality(tier);
+          if (this.started && !this.lost) {
+            this.scene.precompile();
+            this.giveSize(this.metrics);
+            this.drawNow();
+          }
+        }
+        this.compiling = false;
+        this.$emit("compiling", false);
+      });
     },
     // A turn that ends with the scene's leaving or loss is drawn at its end;
     // the scene says nothing of it
@@ -692,6 +817,7 @@ export default {
             return;
           }
           const scene = this.scene;
+          const readout = this.qualityReadout;
           this.tuning = new Vue({
             parent: this,
             render: (h) =>
@@ -704,6 +830,9 @@ export default {
                   setSlow: setSlowMotion,
                   oldMotion: isOldMotion(),
                   setOldMotion,
+                  quality: readout,
+                  fillShadowsMoving: scene.fillShadowsMoving(),
+                  setFillShadowsMoving: (on) => scene.setFillShadowsMoving(on),
                 },
               }),
           }).$mount();
@@ -714,6 +843,16 @@ export default {
     },
   },
   watch: {
+    qualityInUse: "giveQuality",
+    // Auto chosen again after a tier chosen by hand starts afresh from the
+    // stored tier
+    "$store.state.ui.board3DQuality"(next, previous) {
+      if (next === "auto" && previous !== "auto") {
+        autoSession = freshAuto(this.$store.state.ui);
+        this.autoTier = autoSession.tier;
+      }
+      this.qualityReadout.tier = this.qualityInUse;
+    },
     // The scene's clock changes its rate where it is: what is under way
     // carries on from where it is drawn (boot/sound.js moves its sounds)
     animationSpeed(speed) {
@@ -875,8 +1014,13 @@ export default {
     // pieces were last given
     this.piecesHand = 0;
     this.piecesFrom = null;
+    // Whether a change of tier is being compiled, behind the spinner, and
+    // which change is the latest
+    this.compiling = false;
+    this.qualityToken = 0;
     try {
       this.scene = createScene(this.$el, {
+        quality: this.qualityInUse,
         ...testQuality(),
         onContextLost: this.onContextLost,
         onContextRestored: this.onContextRestored,
@@ -896,6 +1040,7 @@ export default {
       return;
     }
     this.scene.setPaused(true);
+    this.qualityReadout.tier = this.qualityInUse;
     // The developer's slow motion: the scene's clock runs that much slower
     const slow = (factor) => this.scene.setSlowMotion(factor);
     if (motionFactor() !== 1) {
@@ -919,6 +1064,10 @@ export default {
   },
   beforeDestroy() {
     this.isDestroyed = true;
+    if (this.compiling) {
+      this.compiling = false;
+      this.$emit("compiling", false);
+    }
     if (this.stopSlowMotion) {
       this.stopSlowMotion();
       this.stopSlowMotion = null;

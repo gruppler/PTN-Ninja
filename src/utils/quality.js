@@ -73,17 +73,21 @@ const quantile = (sorted, q) => {
   return sorted[below] + (sorted[above] - sorted[below]) * (at - below);
 };
 
-// How the moving frames' intervals (ms) went, with their median, 75th
-// percentile and period (10th percentile); null fields with too few
+// How the moving frames' intervals (ms) went: their median, 75th
+// percentile and period (10th percentile), null for none, and the verdict,
+// null for fewer than AUTO.minIntervals
 export function measure(intervals) {
   const list = (intervals || []).filter((value) => Number.isFinite(value));
-  if (list.length < AUTO.minIntervals) {
+  if (!list.length) {
     return { median: null, p75: null, period: null, verdict: null };
   }
   const sorted = [...list].sort((a, b) => a - b);
   const median = quantile(sorted, 0.5);
   const p75 = quantile(sorted, 0.75);
   const period = quantile(sorted, 0.1);
+  if (list.length < AUTO.minIntervals) {
+    return { median, p75, period, verdict: null };
+  }
   let verdict = "between";
   if (median > AUTO.slowMs) {
     verdict = "slow";

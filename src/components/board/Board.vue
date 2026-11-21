@@ -46,6 +46,7 @@
       @targets="sceneRehover"
       @lost="sceneLost"
       @unavailable="sceneUnavailable"
+      @compiling="sceneCompiling = $event"
     />
     <!-- src/scene3d/layout.js (measure) reads the inline margin-top below to
       tell a centred board from one with a fixed top margin: keep it inline,
@@ -396,6 +397,9 @@ export default {
       // Whether the scene is being made anew for this stay in 3D: the
       // spinner shows meanwhile
       sceneBuilding: false,
+      // Whether the scene is compiling a new Quality tier's programs
+      // (BoardScene's `compiling`), behind the spinner
+      sceneCompiling: false,
       // On for the update that switches between the 2.5D board and the
       // scene, whose transforms must not be blended
       sceneSwitching: false,
@@ -789,12 +793,14 @@ export default {
     // The spinner over the board, from the moment 3D is chosen until the
     // scene's first frame, while a scene is being made: not for a return to
     // a scene kept, nor once it can't be made (the board shown meanwhile
-    // stays, as it always has)
+    // stays, as it always has); and while the scene compiles a new Quality
+    // tier
     sceneLoading() {
       return (
         this.sceneWanted &&
-        this.sceneBuilding &&
-        (this.sceneState === "loading" || this.sceneState === "loaded")
+        ((this.sceneBuilding &&
+          (this.sceneState === "loading" || this.sceneState === "loaded")) ||
+          this.sceneCompiling)
       );
     },
     // The turntable's view, in 3D with the turntable chosen, or null
@@ -1542,6 +1548,7 @@ export default {
     // context; coming back to 3D makes them again
     releaseScene() {
       this.sceneReleaseTimer = null;
+      this.sceneCompiling = false;
       this.sceneKept = false;
       this.sceneMountable = false;
       if (this.sceneState === "lost") {
