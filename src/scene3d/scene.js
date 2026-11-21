@@ -648,9 +648,9 @@ export function createScene(
     glass: glassShared,
     noShadow,
   });
-  // Glass pieces at Medium and High (glass.js): their materials, far faces
-  // and stand-ins, and High's frame copy
-  const glass = createGlassLayer(scene, renderer, {
+  // Glass pieces at Medium and High (glass.js): their materials and far
+  // faces
+  const glass = createGlassLayer(scene, {
     materials,
     uniforms: glassShared,
     noShadow,
@@ -797,14 +797,10 @@ export function createScene(
     // The marks on the squares belong to the board too: in front only while
     // it turns, with it
     highlightGroup.visible = Boolean(ride);
-    // Glass at Medium and High is drawn in the main pass: here only its
-    // depth, so that it hides what it hides
-    const glassBack = glass.beforeFront();
     try {
       renderer.render(scene, camera);
       counts.frontCalls = renderer.info.render.calls;
     } finally {
-      glassBack();
       // Whatever happens, the whole frame keeps its board
       surfaces.forEach((material) => (material.colorWrite = true));
       labelGroup.visible = true;
@@ -890,15 +886,12 @@ export function createScene(
     // The faded pieces, and those of a see-through theme color, are
     // see-through: drawn twice, in front and here, they would show twice as
     // strong. With a front canvas they are drawn there only, over the
-    // interface and the whole frame under it; but glass, at Medium and
-    // High, here only (glass.js).
+    // interface and the whole frame under it, glass at every tier too, its
+    // far faces with it (glass.js).
     const hidden = frontContext
       ? Object.keys(meshes)
           .filter(
-            (key) =>
-              meshes[key].material.transparent &&
-              meshes[key].visible &&
-              glass.hiddenInMain(key)
+            (key) => meshes[key].material.transparent && meshes[key].visible
           )
           // (and the inside of their sides, which shows only through them:
           // in front, they cover it whole)
@@ -910,7 +903,7 @@ export function createScene(
           // (and the last move's outline, which goes with its pieces: where
           // they are see-through, only their depth there keeps it a line
           // round them)
-          .concat(outlines.visible())
+          .concat(outlines.visible(), glass.frontOnly())
       : [];
     hidden.forEach((mesh) => (mesh.visible = false));
     try {
@@ -1114,7 +1107,6 @@ export function createScene(
     }
     lost = false;
     makeEnvironment();
-    glass.restore();
     shadowsDirty = true;
     if (onContextRestored) {
       onContextRestored();
@@ -1489,7 +1481,7 @@ export function createScene(
         counts.innerSides += inner.visible ? 1 : 0;
       }
     });
-    // and the glass's far faces, stand-ins and frame copy with them
+    // and the glass's far faces with them
     glass.sync();
   };
 
@@ -2608,7 +2600,7 @@ export function createScene(
       const glassChanged = applyAll();
       slotSquares();
       colorSquares();
-      // (and the glass's frost, whose frame copy takes mipmaps)
+      // (which pieces are glass, and their order)
       orderSeeThrough();
       if (glassChanged) {
         piecesMoved = true;
@@ -3292,9 +3284,9 @@ export function createScene(
         seeThrough: Object.values(materials).filter(
           (material) => material.transparent
         ).length,
-        // Glass pieces (glass.js): the mode drawn, the glass meshes shown,
-        // and the bytes of High's frame copy; and how much of its shine
-        // the last frame showed (glass.js glassShine)
+        // Glass pieces (glass.js): the mode drawn and the glass meshes
+        // shown; and how much of its shine the last frame showed (glass.js
+        // glassShine)
         glass: { ...glass.stats(), shine: glassShared.uGlassShine.value },
       };
     },

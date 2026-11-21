@@ -1,9 +1,9 @@
 // @ts-check
 // Glass pieces (scene3d/glass.js): a piece whose theme colour is
 // see-through is glass. Low draws it as see-through pieces always were;
-// Medium as "fake" glass (Fresnel, the path through it, its far faces), in
-// the main pass under the interface; High as Medium with the frame copy
-// (refraction, and frost that blurs)
+// Medium and High as "fake" glass (Fresnel, the path through it, its far
+// faces). At every tier it is drawn in the front pass, over the interface,
+// as an opaque piece is.
 const { test, expect, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
@@ -240,41 +240,26 @@ test("glass draws by tier", async ({ page }) => {
   await saveCopy(page, "classic", GLASS_COLORS);
   await atTier(page, "low");
   const low = await frameCalls(page);
-  expect(low.glass).toMatchObject({ mode: "today", meshes: 0, copyBytes: 0 });
+  expect(low.glass).toMatchObject({ mode: "today", meshes: 0 });
   expect(low.calls, "Low's calls as before").toBe(LOW_CALLS);
 
-  await atTier(page, "medium");
-  const medium = await frameCalls(page);
-  expect(medium.glass.mode).toBe("fake");
-  // Every kind of both players' pieces shows, and is glass
-  expect(medium.glass.meshes).toBe(6);
-  expect(medium.glass.copyBytes).toBe(0);
-  // Its far faces and its stand-in, each glass mesh
-  expect(medium.calls).toBe(low.calls + 2 * medium.glass.meshes);
-
-  await atTier(page, "high");
-  const high = await frameCalls(page);
-  expect(high.glass.mode).toBe("screen");
-  expect(high.glass.meshes).toBe(6);
-  // and the frame copy's hook
-  expect(high.calls).toBe(low.calls + 2 * high.glass.meshes + 1);
-  const pixels = await page.evaluate(() => {
-    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
-    return gl.drawingBufferWidth * gl.drawingBufferHeight;
-  });
-  expect(high.glass.copyBytes).toBe(4 * pixels);
-  // With frost, mipmaps
-  await setMaterials(page, only("flat", { frost: 0.5 }));
-  expect((await frameCalls(page)).glass.copyBytes).toBe(
-    Math.round((4 * pixels * 4) / 3)
-  );
-  // Nothing kept without glass
+  // Medium and High draw glass alike (High's refraction could not lie over
+  // the interface: glass.js)
+  for (const tier of ["medium", "high"]) {
+    await atTier(page, tier);
+    const drawn = await frameCalls(page);
+    expect(drawn.glass.mode, tier).toBe("fake");
+    // Every kind of both players' pieces shows, and is glass
+    expect(drawn.glass.meshes, tier).toBe(6);
+    // Its far faces, each glass mesh: 33
+    expect(drawn.calls, tier).toBe(low.calls + drawn.glass.meshes);
+  }
+  // None without glass
   await setUI(page, "themeID", "classic");
   await sceneAtRest(page);
   expect((await frameCalls(page)).glass).toMatchObject({
-    mode: "screen",
+    mode: "fake",
     meshes: 0,
-    copyBytes: 0,
   });
 });
 
@@ -427,7 +412,10 @@ test("glass's shine eases as the view does", async ({ page }) => {
     const y = flat.y + d.FLAT_THICKNESS;
     const inner = d.FLAT_SIZE / 2 - d.FLAT_RADIUS;
     // The mean luminance of its top, inside its rounded edge, as this
-    // frame's camera has it, drawn afresh
+    // frame's camera has it, drawn afresh: the front canvas (where glass
+    // is drawn) over the main one
+    const front = vm.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
     const top = () => {
       const corners = [
         [-1, -1],
@@ -444,7 +432,19 @@ test("glass's shine eases as the view does", async ({ page }) => {
       const x1 = Math.floor([...xs].sort((a, b) => a - b)[2]);
       const y0 = Math.ceil([...ys].sort((a, b) => a - b)[1]);
       const y1 = Math.floor([...ys].sort((a, b) => a - b)[2]);
-      const pixels = scene.readPixels(x0, y0, x1 - x0, y1 - y0);
+      const back = scene.readPixels(x0, y0, x1 - x0, y1 - y0);
+      const fore = front
+        .getContext("2d")
+        .getImageData(
+          Math.floor(x0 * ratio),
+          Math.floor(y0 * ratio),
+          Math.round((x1 - x0) * ratio),
+          Math.round((y1 - y0) * ratio)
+        ).data;
+      const pixels = back.map((rgb, i) => {
+        const a = fore[i * 4 + 3] / 255;
+        return [0, 1, 2].map((c) => fore[i * 4 + c] * a + rgb[c] * (1 - a));
+      });
       return (
         pixels.reduce(
           (sum, [r, g, b]) => sum + 0.2126 * r + 0.7152 * g + 0.0722 * b,
@@ -645,7 +645,7 @@ test("glass surfaces look the same at every tier", async ({ page }) => {
 // with glass's shine off (no lamp highlight in the patch: glassShine 0) and
 // no stack contact (stackStrength 0), so that only what shows through
 // changes: frost 1 against frost 0, at each tier
-test("frost blurs what is behind at High, and only whitens at Medium and Low", async ({
+test("frost whitens what is behind glass at every tier, and blurs it at none", async ({
   page,
 }) => {
   await show(
@@ -704,13 +704,8 @@ test("frost blurs what is behind at High, and only whitens at Medium and Low", a
     // frost 1 (looks.js lowFrost, and the glass shaders as it), so what
     // shows through is that much less sharp at every tier
     const covered = clear.sd * (1 - GLASS_FROST_COVER);
-    if (tier === "high") {
-      // and at High blurred besides: well under what the cover leaves
-      expect(frosted.sd, all).toBeLessThan(covered * 0.6);
-    } else {
-      // Not blurred: no less sharp than the cover leaves it, within a level
-      expect(frosted.sd, all).toBeGreaterThanOrEqual(covered - 1);
-    }
+    // Not blurred: no less sharp than the cover leaves it, within a level
+    expect(frosted.sd, all).toBeGreaterThanOrEqual(covered - 1);
     const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
     expect(lum(frosted.mean) - lum(clear.mean), all).toBeGreaterThanOrEqual(3);
   }
@@ -838,9 +833,7 @@ test("shadows under glass are lighter, not tinted", async ({ page }) => {
   );
 });
 
-test("glass lies under the interface at Medium and High, over it at Low", async ({
-  page,
-}) => {
+test("glass lies over the interface at every tier", async ({ page }) => {
   await show(page, "classic", LONE_FLAT);
   for (const tier of TIERS) {
     await atTier(page, tier);
@@ -849,11 +842,161 @@ test("glass lies under the interface at Medium and High, over it at Low", async 
     expect(await frontAlpha(page, "d3"), `${tier}: opaque`).toBeGreaterThan(0);
     await saveCopy(page, "classic", GLASS_COLORS);
     const alpha = await frontAlpha(page, "d3");
-    if (tier === "low") {
-      expect(alpha, `${tier}: glass`).toBeGreaterThan(0);
-    } else {
-      expect(alpha, `${tier}: glass`).toBe(0);
+    expect(alpha, `${tier}: glass`).toBeGreaterThan(0);
+    expect(alpha, `${tier}: glass, see-through`).toBeLessThan(255);
+  }
+});
+
+// The user's case (2026-11-21): Bubbletron in the vertical layout on a
+// phone, tilted back, a tall stack on the far row topped by a see-through
+// capstone, which rises over the turn indicator. Where the capstone is over
+// the indicator, the front canvas draws it, see-through: the page shows the
+// indicator through the glass, tinted by it, not the indicator over it.
+test("a glass capstone over the turn indicator lies over it, the indicator showing through", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setUI(page, "themeID", "bubbletron");
+  // c6's five flats under white's capstone
+  await loadPTN(page, '[Size "6"]\n[TPS "x2,121211C,x3/x6/x6/x6/x6/x6 1 6"]');
+  await topView(page).enter3D();
+  await expectFullQuality(page);
+  await view(page, [0, 1]);
+  // (white's capstone in black's colour, so that it tints white's bar)
+  await saveCopy(page, "bubbletron", { player1special: "#50ffe199" });
+  // The page's pixel at each CSS point
+  const pagePixels = async (points) => {
+    const out = [];
+    for (const [x, y] of points) {
+      const png = await page.screenshot({
+        clip: { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1 },
+      });
+      out.push(
+        await page.evaluate(async (data) => {
+          const image = new Image();
+          image.src = "data:image/png;base64," + data;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext("2d");
+          context.drawImage(image, 0, 0);
+          return Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+        }, png.toString("base64"))
+      );
     }
+    return out;
+  };
+  for (const tier of TIERS) {
+    await atTier(page, tier);
+    // Up the middle of the capstone, at its side toward the camera: the
+    // points over the indicator (inside its box by 2 px), as page points,
+    // with the front canvas's alpha there
+    const points = await page.evaluate(async () => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      vm.scene.readPixel(0, 0);
+      const cap = vm.scene
+        .snapshot()
+        .pieces.find((p) => p.square === "c6" && p.kind === "cap");
+      const front = vm.front();
+      const box = front.getBoundingClientRect();
+      const ratio = front.width / box.width;
+      const header = document
+        .querySelector(".turn-indicator")
+        .getBoundingClientRect();
+      const towardZ = Math.sign(vm.camera.position[2] - cap.z) || 1;
+      return Array.from({ length: 24 }, (_, i) =>
+        camera.project(vm.camera, [
+          cap.x,
+          cap.y + ((i + 0.5) / 24) * d.CAP_HEIGHT,
+          cap.z + towardZ * d.CAP_RADIUS * 0.9,
+        ])
+      )
+        .map(([x, y]) => [x, y, box.left + x, box.top + y])
+        .filter(
+          ([, , px, py]) =>
+            px > header.left + 2 &&
+            px < header.right - 2 &&
+            py > header.top + 2 &&
+            py < header.bottom - 2
+        )
+        .map(([x, y, px, py]) => ({
+          page: [px, py],
+          alpha: front
+            .getContext("2d")
+            .getImageData(Math.floor(x * ratio), Math.floor(y * ratio), 1, 1)
+            .data[3],
+        }));
+    });
+    expect(points.length, `${tier}: points over it`).toBeGreaterThan(1);
+    const alphas = points.map((p) => p.alpha);
+    // In front everywhere; see-through but where an opaque part (the flat
+    // under it, with its opaque border) lies behind it
+    alphas.forEach((alpha) =>
+      expect(alpha, `${tier}: ${alphas}`).toBeGreaterThan(0)
+    );
+    expect(
+      alphas.filter((alpha) => alpha < 255).length,
+      `${tier}: ${alphas}`
+    ).toBeGreaterThanOrEqual(alphas.length / 2);
+    // The page shows the glass over the indicator: it differs from the
+    // indicator alone (the front canvas hidden) where the glass is
+    const shown = await pagePixels(points.map((p) => p.page));
+    await page.evaluate(
+      () => (window.__vm.BoardScene.front().style.visibility = "hidden")
+    );
+    let under;
+    try {
+      under = await pagePixels(points.map((p) => p.page));
+    } finally {
+      await page.evaluate(
+        () => (window.__vm.BoardScene.front().style.visibility = "")
+      );
+    }
+    const tinted = shown.filter((rgb, i) => apart(rgb, under[i]) > 3).length;
+    expect(
+      tinted,
+      `${tier}: shown ${JSON.stringify(shown)}, under ${JSON.stringify(under)}`
+    ).toBe(shown.length);
+  }
+});
+
+// An opaque piece behind glass shows through it: white's see-through flat
+// on black's opaque flat on c3, the glass's top read at TILT, with the
+// lower flat black and then white
+test("an opaque piece behind glass shows through it at every tier", async ({
+  page,
+}) => {
+  await show(
+    page,
+    "classic",
+    '[Size "6"]\n[TPS "x6/x6/x6/x2,21,x3/x6/x6 1 3"]'
+  );
+  const read = async () => {
+    const half = await page.evaluate(async () => {
+      const { dimensions: d } = await window.app.$scene3d();
+      return d.FLAT_SIZE / 2 - d.FLAT_RADIUS - 0.02;
+    });
+    return (await topOf(page, "c3", half)).mean;
+  };
+  for (const tier of TIERS) {
+    await atTier(page, tier);
+    const found = [];
+    for (const lower of ["#000000", "#ffffff"]) {
+      await saveCopy(page, "classic", {
+        player1flat: "#cfd8dc4d",
+        player1border: "#cfd8dc4d",
+        player2flat: lower,
+        player2border: lower,
+      });
+      found.push(await read());
+    }
+    const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    expect(
+      lum(found[1]) - lum(found[0]),
+      `${tier}: on black ${found[0]}, on white ${found[1]}`
+    ).toBeGreaterThan(60);
   }
 });
 
@@ -1047,7 +1190,7 @@ test("a restored context keeps glass", async ({ page }) => {
   const d3 = async () => (await topOf(page, "d3", 0.2)).mean;
   const before = await d3();
   const glass = (await frameCalls(page)).glass;
-  expect(glass.mode).toBe("screen");
+  expect(glass.mode).toBe("fake");
   const lose = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
     window.__lose = gl.getExtension("WEBGL_lose_context");

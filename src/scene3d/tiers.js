@@ -13,13 +13,7 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { QUALITY } from "../utils/quality";
-import {
-  glassBackMaterial,
-  glassMaterial,
-  hookGeometry,
-  hookMaterial,
-  standInMaterial,
-} from "./glass";
+import { glassBackMaterial, glassMaterial } from "./glass";
 import { freezeLamps, setShadowSize } from "./lights";
 import {
   fadedPieceMaterial,
@@ -501,9 +495,8 @@ export function createTierChange({
 // the uniforms every piece material shares; `noShadow` what a piece that
 // casts no shadow draws into the shadow maps. And for each glass mode
 // (QUALITY's `glass`, glass.js), what else it draws: at "fake", a glass
-// piece's material, its far faces and its stand-in; at "screen", those and
-// the frame copy's hook. Returns { variants (precompile's, every tier's),
-// glass ({ fake, screen }: the variants a tier at that mode adds),
+// piece's material and its far faces. Returns { variants (precompile's,
+// every tier's), glass ({ fake }: the variants a tier at that mode adds),
 // variantsAt (tier): those a tier needs, materials (for applyTier),
 // dispose }.
 export function pieceVariants({
@@ -518,7 +511,7 @@ export function pieceVariants({
   const materials = [];
   const geometries = [];
   const variants = [];
-  const glassVariants = { fake: [], screen: [] };
+  const glassVariants = { fake: [] };
   const keep = (material) => {
     materials.push(material);
     return material;
@@ -575,28 +568,20 @@ export function pieceVariants({
       },
       { geometry, material: keep(nearSurfaceMaterial(faded)) }
     );
-    const standIn = keep(standInMaterial());
-    ["fake", "screen"].forEach((mode) =>
-      glassVariants[mode].push(
-        {
-          ...piece,
-          material: keep(glassMaterial(seeThrough, mode)),
-          receiveShadow: true,
-          depth: seeThroughDepth,
-        },
-        {
-          geometry,
-          color: true,
-          material: keep(glassBackMaterial(seeThrough, mode)),
-          receiveShadow: true,
-          depth: noShadow,
-        },
-        {
-          ...piece,
-          material: standIn,
-          depth: seeThroughDepth,
-        }
-      )
+    glassVariants.fake.push(
+      {
+        ...piece,
+        material: keep(glassMaterial(seeThrough, "fake")),
+        receiveShadow: true,
+        depth: seeThroughDepth,
+      },
+      {
+        geometry,
+        color: true,
+        material: keep(glassBackMaterial(seeThrough, "fake")),
+        receiveShadow: true,
+        depth: noShadow,
+      }
     );
     if (shape === "box") {
       variants.push({
@@ -608,9 +593,6 @@ export function pieceVariants({
       });
     }
   });
-  const hook = hookGeometry();
-  geometries.push(hook);
-  glassVariants.screen.push({ geometry: hook, material: keep(hookMaterial()) });
   return {
     variants,
     glass: glassVariants,
@@ -621,9 +603,7 @@ export function pieceVariants({
     materials,
     dispose() {
       materials.forEach((material) => material.dispose());
-      geometries.forEach((geometry) =>
-        geometry === hook ? hook.dispose() : freeInstancedGeometry(geometry)
-      );
+      geometries.forEach((geometry) => freeInstancedGeometry(geometry));
     },
   };
 }

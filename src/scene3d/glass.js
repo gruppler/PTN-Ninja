@@ -7,29 +7,20 @@
 // its colour as deep as the path through the piece is long (traced in the
 // piece's own frame: a box for flats and walls, a cylinder for capstones),
 // its highlights and reflections not dimmed by its alpha, and its far inner
-// faces (glassBackMaterial) drawn before it; no refraction. At High
-// ("screen"), Medium and the frame copy (createFrameCopy): what the main
-// pass drew before the glass, sampled where the refracted ray leaves the
-// piece, and blurred by frost. At Medium and High glass is drawn in the main
-// pass, under the front canvas (so the DOM between the canvases lies over
-// it), with its depth alone in the front pass (glassStandIn), so that it
-// hides what it hides there. The outline stays in the front pass. Opaque
+// faces (glassBackMaterial) drawn before it; no refraction. High draws glass
+// as Medium does. At every tier glass is drawn in the front pass, over the
+// interface (the DOM between the two canvases), where see-through pieces
+// always were, as an opaque piece is: its premultiplied colour and alpha
+// composited over the main canvas and the DOM by the page, as Low's
+// see-through pieces are. (High's refraction, a copy of the frame sampled
+// where the refracted ray leaves the piece, was dropped (fix round 2 of task
+// 9, 2026-11-21): over the interface what lies behind the glass is the DOM,
+// which no copy holds, and the main canvas, opaque everywhere, cannot tell
+// the glass where the DOM lies; drawn opaque, it hid the interface.) Opaque
 // surfaces of a glass piece draw opaque; faded pieces are drawn as they are
 // at every tier. Ported from the spike (712d470b), without its URL options,
 // bench, transmission or debug paths.
-import {
-  BackSide,
-  BufferGeometry,
-  Float32BufferAttribute,
-  FramebufferTexture,
-  InstancedMesh,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  MeshBasicMaterial,
-  MeshPhysicalMaterial,
-  Vector2,
-  Vector3,
-} from "three";
+import { BackSide, InstancedMesh, MeshPhysicalMaterial, Vector3 } from "three";
 import { innerLights } from "./materials";
 import {
   GLASS_FROST_COVER,
@@ -48,9 +39,6 @@ export const GLASS_SPECULAR = 0.5;
 // casts the shadow (materials.js SEE_THROUGH_SHADOW_POWER; whose darkness,
 // through the shadow maps' VSM test, is not in proportion to it)
 export const GLASS_SHADOW = 0.6;
-// High: frost 1 blurs what is behind over this share of the drawing
-// buffer's height
-export const GLASS_BLUR = 0.02;
 // How strongly glass reflects the room's environment, as a share of
 // three.js's: the tuning panel's glassReflection. The largest value, in
 // steps of 0.5, at which the nearest glass flat keeps its colour with some
@@ -89,8 +77,8 @@ export function glassShine(camera) {
 }
 
 // The glass modes, QUALITY's `glass`
-export const GLASS_MODES = ["today", "fake", "screen"];
-const DEFINE = { fake: "GLASS_FAKE", screen: "GLASS_SCREEN" };
+export const GLASS_MODES = ["today", "fake"];
+const DEFINE = { fake: "GLASS_FAKE" };
 
 const glsl = (value) => value.toFixed(4);
 
@@ -98,17 +86,13 @@ const glsl = (value) => value.toFixed(4);
 // holds them: materials.js pieceMaterial's `glass`): how much of a
 // see-through piece casts its shadow (all that materials.js
 // SEE_THROUGH_SHADOW_POWER leaves at Low, GLASS_SHADOW of that at Medium and
-// High), how
-// strongly glass reflects the environment, how much of its shine shows
-// (glassShine, set in each frame), and High's frame copy and its size in
-// pixels
+// High), how strongly glass reflects the environment, and how much of its
+// shine shows (glassShine, set in each frame)
 export function glassUniforms() {
   return {
     uGlassShadow: { value: 1 },
     uGlassReflection: { value: GLASS_REFLECTION },
     uGlassShine: { value: 1 },
-    uGlassCopy: { value: null },
-    uGlassRes: { value: new Vector2(1, 1) },
   };
 }
 
@@ -129,13 +113,8 @@ const VERTEX = /* glsl */ `
 
 // After the fragment's last declarations (uRimSize is declared before)
 const FRAGMENT_HEAD = /* glsl */ `
-  #ifdef GLASS_SCREEN
-    uniform mat4 projectionMatrix;
-  #endif
   uniform float uGlassReflection;
   uniform float uGlassShine;
-  uniform sampler2D uGlassCopy;
-  uniform vec2 uGlassRes;
   varying vec3 vGlassDir;
   // How far the ray d from p (in the piece's frame) runs inside the piece
   float glassPath(vec3 p, vec3 d) {
@@ -162,13 +141,6 @@ const FRAGMENT_HEAD = /* glsl */ `
     #else
       return 2.0 * uRimSize.y;
     #endif
-  }
-  // The frame copy at uv, clamped to the screen's edges, in linear light;
-  // blurred over frost × GLASS_BLUR of its height
-  vec3 glassSample(vec2 uv, float frost) {
-    uv = clamp(uv, vec2(0.0), vec2(1.0));
-    float lod = log2(max(1.0, frost * ${glsl(GLASS_BLUR)} * uGlassRes.y));
-    return sRGBTransferEOTF(textureLod(uGlassCopy, uv, lod)).rgb;
   }
 `;
 
@@ -228,18 +200,8 @@ const COMPOSE = /* glsl */ `
       float glassThrough = (1.0 - glassCover) * (1.0 - glassF);
       vec3 glassRgb = totalDiffuse * glassCover * (1.0 - glassF)
         + glassSpecular + totalEmissiveRadiance;
-      #ifdef GLASS_SCREEN
-        // Refraction: where the refracted ray leaves the piece, on screen
-        vec3 glassRay = refract(-glassToEye, normal, 1.0 / ior);
-        vec4 glassClip = projectionMatrix
-          * vec4(-vViewPosition + glassRay * glassL, 1.0);
-        vec2 glassUv = glassClip.xy / glassClip.w * 0.5 + 0.5;
-        vec3 glassBg = glassSample(glassUv, glassFrost);
-        gl_FragColor = vec4(glassRgb + glassBg * glassThrough, 1.0);
-      #else
-        float glassOut = 1.0 - glassThrough;
-        gl_FragColor = vec4(glassRgb / max(glassOut, 1e-4), glassOut);
-      #endif
+      float glassOut = 1.0 - glassThrough;
+      gl_FragColor = vec4(glassRgb / max(glassOut, 1e-4), glassOut);
     }
   #endif
 `;
@@ -268,9 +230,8 @@ const uniformsOf = (material) => ({
   ...material.userData.uniforms,
 });
 
-// A glass material of `material` (pieceMaterial's) at `mode` ("fake" or
-// "screen"): three.js's PHYSICAL defines kept, and GLASS_FAKE or
-// GLASS_SCREEN; its colours, slots and uniforms shared with it (setPieceColors,
+// A glass material of `material` (pieceMaterial's) at `mode` ("fake"):
+// three.js's PHYSICAL defines kept, and GLASS_FAKE; its colours, slots and uniforms shared with it (setPieceColors,
 // setPieceMaterials and setPieceBorders on it set this too), its layers as
 // it has them (setMaterialDetail sets this as a tier does)
 export function glassMaterial(material, mode) {
@@ -333,181 +294,50 @@ export function glassBackMaterial(material, mode) {
   return back;
 }
 
-// What a glass piece's stand-in draws: its depth alone
-export function standInMaterial() {
-  return new MeshBasicMaterial({ colorWrite: false });
-}
-
-// A glass mesh's depth alone, drawn in the front pass in its place (render
-// order −1, before everything there): the same geometry and instances. The
-// shadow maps are drawn in the front pass, so it casts the mesh's shadow
-// there (its customDepthMaterial, which sync gives it).
-export function glassStandIn(mesh, material = standInMaterial()) {
-  const standIn = new InstancedMesh(
-    mesh.geometry,
-    material,
-    mesh.instanceMatrix.count
-  );
-  standIn.instanceMatrix = mesh.instanceMatrix;
-  // (as the mesh has them, so that its shadow's program is the mesh's)
-  standIn.instanceColor = mesh.instanceColor;
-  standIn.count = mesh.count;
-  standIn.frustumCulled = false;
-  standIn.castShadow = mesh.castShadow;
-  standIn.receiveShadow = false;
-  standIn.renderOrder = -1;
-  standIn.visible = false;
-  return standIn;
-}
-
-// The frame copy's hook: a mesh of one degenerate triangle, drawn (as
-// nothing) at render order 0.92, after the opaque things, the board's
-// marks, the contact shades, the glass's far faces and the near surfaces,
-// and before the glass
-export function hookMaterial() {
-  return new MeshBasicMaterial({
-    colorWrite: false,
-    depthWrite: false,
-    depthTest: false,
-    transparent: true,
-  });
-}
-export function hookGeometry() {
-  const geometry = new BufferGeometry();
-  geometry.setAttribute(
-    "position",
-    new Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3)
-  );
-  return geometry;
-}
-
-// High: the copy of the frame as the main pass has drawn it when its hook
-// is drawn, into a drawing-buffer-sized RGBA8 texture (4 bytes a pixel, a
-// third more with mipmaps, which frost needs), shared through `uniforms`
-// (glassUniforms'). Returns { hook (the mesh: shown in the main pass only,
-// while glass is), texture (), bytes () (the texture's, 0 without one),
-// setMips (on), free () (lets the texture go: nothing is kept while no glass
-// shows), dispose () }.
-export function createFrameCopy(renderer, uniforms = glassUniforms()) {
-  const geometry = hookGeometry();
-  const material = hookMaterial();
-  const hook = new InstancedMesh(geometry, material, 1);
-  hook.frustumCulled = false;
-  hook.renderOrder = 0.92;
-  hook.visible = false;
-  let texture = null;
-  let mips = false;
-  const free = () => {
-    if (texture) {
-      texture.dispose();
-      texture = null;
-      uniforms.uGlassCopy.value = null;
-    }
-  };
-  hook.onBeforeRender = () => {
-    const gl = renderer.getContext();
-    const w = gl.drawingBufferWidth;
-    const h = gl.drawingBufferHeight;
-    if (
-      !texture ||
-      texture.image.width !== w ||
-      texture.image.height !== h ||
-      texture.userData.mips !== mips
-    ) {
-      free();
-      texture = new FramebufferTexture(w, h);
-      texture.magFilter = LinearFilter;
-      texture.minFilter = mips ? LinearMipmapLinearFilter : LinearFilter;
-      texture.userData.mips = mips;
-      uniforms.uGlassCopy.value = texture;
-    }
-    renderer.copyFramebufferToTexture(texture);
-    if (mips) {
-      const handle = renderer.properties.get(texture).__webglTexture;
-      renderer.state.bindTexture(gl.TEXTURE_2D, handle, gl.TEXTURE0);
-      gl.generateMipmap(gl.TEXTURE_2D);
-      renderer.state.unbindTexture();
-    }
-    uniforms.uGlassRes.value.set(w, h);
-  };
-  return {
-    hook,
-    texture: () => texture,
-    bytes: () =>
-      texture
-        ? Math.round(
-            texture.image.width *
-              texture.image.height *
-              4 *
-              (texture.userData.mips ? 4 / 3 : 1)
-          )
-        : 0,
-    setMips(on) {
-      mips = Boolean(on);
-    },
-    free,
-    dispose() {
-      free();
-      geometry.dispose();
-      material.dispose();
-    },
-  };
-}
-
 // The faded pieces' meshes' keys end in this (scene.js's FADED)
 const FADED = "faded";
 
-// The glass of a scene's pieces: which pass draws each piece mesh at the
-// mode in use, and with what. `materials` are the solid pieces' materials,
-// keyed as their meshes are ("1flat"), `uniforms` glassUniforms' (shared
-// with them), `noShadow` what a mesh that casts no shadow draws into the
-// shadow maps. At "today" nothing changes: see-through meshes are drawn in
-// the front pass as they always were. At "fake" and "screen" a glass mesh
-// takes its glass material and is drawn in the main pass, its near surface
-// and its opaque sides with it, its far faces before it, and its stand-in in
-// the front pass in their place; at "screen", the frame copy's hook too.
+// The glass of a scene's pieces: what draws each piece mesh at the mode in
+// use. `materials` are the solid pieces' materials, keyed as their meshes are
+// ("1flat"), `uniforms` glassUniforms' (shared with them), `noShadow` what a
+// mesh that casts no shadow draws into the shadow maps. At "today" nothing
+// changes: see-through meshes are drawn as they always were. At "fake" a
+// glass mesh takes its glass material and its far faces are drawn before it.
+// Either way a see-through mesh is drawn in the front pass, with its near
+// surface (its depth, nearest first) and its opaque sides, and casts its
+// shadow there (the shadow maps are drawn in the front pass); the main pass
+// leaves it and its far faces out (frontOnly).
 // Returns { setMode (mode), mode (), update ({ meshes, nearMeshes,
 // innerMeshes }, looks) (after the meshes, the theme or the mode change:
 // looks is pieceLooks'), sync () (in each frame, before it is drawn),
-// hiddenInMain (key) (whether a see-through mesh is drawn in front only),
-// isGlass (key), standIns (), beforeFront () → after () (the front pass's
-// meshes swapped in, and back), materials () (for applyTier), stats (),
-// restore () (after a context restored), dispose () }.
+// isGlass (key), frontOnly () (the far faces shown, which the main pass
+// leaves out), materials () (for applyTier), stats (), dispose () }.
 export function createGlassLayer(
   scene,
-  renderer,
   { materials, uniforms = glassUniforms(), noShadow = null } = {}
 ) {
   let mode = "today";
   const front = {};
   const back = {};
-  ["fake", "screen"].forEach((m) => {
-    front[m] = {};
-    back[m] = {};
-    Object.entries(materials).forEach(([key, material]) => {
-      front[m][key] = glassMaterial(material, m);
-      back[m][key] = glassBackMaterial(material, m);
-    });
+  Object.entries(materials).forEach(([key, material]) => {
+    front[key] = glassMaterial(material, "fake");
+    back[key] = glassBackMaterial(material, "fake");
   });
-  const standInShared = standInMaterial();
-  const copy = createFrameCopy(renderer, uniforms);
-  scene.add(copy.hook);
-  // By key: the mesh each set was made for, its far faces and its stand-in
+  // By key: the mesh its far faces were made for, and them
   const made = {};
   // The keys drawn as glass now
   let glassy = new Set();
-  let parts = { meshes: {}, nearMeshes: {}, innerMeshes: {} };
+  let parts = { meshes: {} };
 
   const drop = (key) => {
     const set = made[key];
     if (set) {
-      scene.remove(set.back, set.standIn);
+      scene.remove(set.back);
       set.back.dispose();
-      set.standIn.dispose();
       delete made[key];
     }
   };
-  // Its far faces and stand-in, for the mesh it has now
+  // Its far faces, for the mesh it has now
   const ensure = (key, mesh) => {
     if (made[key] && made[key].mesh === mesh) {
       return made[key];
@@ -515,7 +345,7 @@ export function createGlassLayer(
     drop(key);
     const far = new InstancedMesh(
       mesh.geometry,
-      back.fake[key],
+      back[key],
       mesh.instanceMatrix.count
     );
     far.instanceMatrix = mesh.instanceMatrix;
@@ -527,9 +357,8 @@ export function createGlassLayer(
     far.frustumCulled = false;
     far.visible = false;
     far.renderOrder = 0.85;
-    const standIn = glassStandIn(mesh, standInShared);
-    scene.add(far, standIn);
-    made[key] = { mesh, back: far, standIn };
+    scene.add(far);
+    made[key] = { mesh, back: far };
     return made[key];
   };
 
@@ -543,7 +372,6 @@ export function createGlassLayer(
     update(next, looks) {
       parts = next;
       glassy = new Set();
-      let frosted = false;
       Object.keys(parts.meshes).forEach((key) => {
         if (!solidKey(key)) return;
         const mesh = parts.meshes[key];
@@ -554,12 +382,8 @@ export function createGlassLayer(
           Object.values(look.glass).some(Boolean);
         if (glass) {
           glassy.add(key);
-          Object.entries(look.glass).forEach(([part, on]) => {
-            if (on && look.frost[part] > 0) frosted = true;
-          });
-          const set = ensure(key, mesh);
-          set.back.material = back[mode][key];
-          mesh.material = front[mode][key];
+          ensure(key, mesh);
+          mesh.material = front[key];
         } else {
           mesh.material = materials[key];
           if (made[key]) {
@@ -567,79 +391,34 @@ export function createGlassLayer(
           }
         }
       });
-      // Its far faces and stand-in gone with a mesh no longer there
+      // Its far faces gone with a mesh no longer there
       Object.keys(made).forEach((key) => {
         if (parts.meshes[key] !== made[key].mesh) drop(key);
       });
-      copy.setMips(frosted);
       uniforms.uGlassShadow.value = mode === "today" ? 1 : GLASS_SHADOW;
     },
     sync() {
-      let shown = false;
       Object.keys(made).forEach((key) => {
-        const { mesh, back: far, standIn } = made[key];
-        const on = glassy.has(key) && mesh.visible;
+        const { mesh, back: far } = made[key];
         far.count = mesh.count;
-        far.visible = on;
-        standIn.count = mesh.count;
-        standIn.visible = false;
-        standIn.customDepthMaterial = mesh.customDepthMaterial;
-        shown = shown || on;
+        far.visible = glassy.has(key) && mesh.visible;
       });
-      copy.hook.visible = shown && mode === "screen";
-      if (!copy.hook.visible) {
-        copy.free();
-      }
     },
     isGlass: (key) => glassy.has(key),
-    hiddenInMain: (key) => !glassy.has(key),
-    standIns: () => Object.values(made).map((set) => set.standIn),
-    beforeFront() {
-      const off = [];
-      const on = [];
-      glassy.forEach((key) => {
-        const set = made[key];
-        if (!set || !set.mesh.visible) return;
-        [
-          set.mesh,
-          parts.nearMeshes[key],
-          parts.innerMeshes[key],
-          set.back,
-        ].forEach((mesh) => mesh && mesh.visible && off.push(mesh));
-        on.push(set.standIn);
-      });
-      if (copy.hook.visible) {
-        off.push(copy.hook);
-      }
-      off.forEach((mesh) => (mesh.visible = false));
-      on.forEach((mesh) => (mesh.visible = true));
-      return () => {
-        off.forEach((mesh) => (mesh.visible = true));
-        on.forEach((mesh) => (mesh.visible = false));
-      };
-    },
-    materials: () => [
-      ...Object.values(front.fake),
-      ...Object.values(front.screen),
-      ...Object.values(back.fake),
-      ...Object.values(back.screen),
-    ],
+    frontOnly: () =>
+      Object.values(made)
+        .map((set) => set.back)
+        .filter((far) => far.visible),
+    materials: () => [...Object.values(front), ...Object.values(back)],
     stats() {
       return {
         mode,
         meshes: [...glassy].filter((key) => made[key] && made[key].mesh.visible)
           .length,
-        copyBytes: copy.bytes(),
       };
-    },
-    restore() {
-      copy.free();
     },
     dispose() {
       Object.keys(made).forEach(drop);
-      scene.remove(copy.hook);
-      copy.dispose();
-      standInShared.dispose();
       layer.materials().forEach((material) => material.dispose());
     },
   };
