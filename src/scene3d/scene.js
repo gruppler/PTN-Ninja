@@ -153,6 +153,7 @@ import { stackKey } from "./stacking";
 import {
   SOFTNESS_SIZE,
   applyTier,
+  compileTier,
   createFrameTimer,
   freezeFillShadows,
   pieceVariants,
@@ -645,6 +646,8 @@ export function createScene(
   // Whether the fill lamps' shadow maps are drawn in frames where pieces
   // move (setFillShadowsMoving, the developer's switch)
   let fillShadowsMoving = true;
+  // The last tier applied by setQuality (stats().tierSwitch)
+  let tierSwitch = null;
   // Every material as the tier draws it, before anything is compiled
   applyTier(tier, {
     renderer: null,
@@ -696,8 +699,12 @@ export function createScene(
   let lost = false;
   let disposed = false;
   let shadowsDirty = true;
+  const programCount = () =>
+    renderer.info.programs ? renderer.info.programs.length : 0;
   const counts = {
     frames: 0,
+    // The shader programs made in frames drawn while pieces moved
+    movingPrograms: 0,
     shadowFrames: 0,
     // The frame whose shadows were drawn last
     lastShadowFrame: 0,
@@ -834,6 +841,8 @@ export function createScene(
       counts.lastShadowFrame = counts.frames + 1;
     }
     showNear();
+    // The programs made in this frame, if pieces move in it
+    const programsBefore = programCount();
     // The first render updates the shadow maps, if they need it
     if (frontContext) {
       drawFront();
@@ -866,6 +875,9 @@ export function createScene(
       renderer.render(scene, camera);
     } finally {
       hidden.forEach((mesh) => (mesh.visible = true));
+    }
+    if (moving > 0) {
+      counts.movingPrograms += programCount() - programsBefore;
     }
     counts.frames++;
     counts.pieces = Object.values(meshes).reduce(
@@ -900,6 +912,9 @@ export function createScene(
 
   // Whether the frame loop runs: while something animates or the view moves
   const busy = () => (animations.length > 0 || driver !== null) && !lost;
+
+  // Whether nothing animates or waits to, and the view is not driven
+  const atRest = () => !animations.length && driver === null && queued === null;
 
   // Asks for a frame. While something animates, this is the frame loop:
   // each frame asks for the next until the last animation has ended.
@@ -2994,8 +3009,37 @@ export function createScene(
       sizeFront();
       frameTimer.clear();
       shadowsDirty = true;
+      // Where it was applied: the frame drawn last, and whether anything
+      // moved, animated or waited to
+      tierSwitch = { tier, frame: counts.frames, atRest: atRest() };
       invalidate();
     },
+
+    // The tier in use
+    quality: () => tier,
+
+    // Whether nothing moves, animates or waits to, and the view is not
+    // driven: where a tier can be applied unseen
+    atRest: () => atRest(),
+
+    // Compiles the programs `next` needs, while the scene draws on at the
+    // tier in use (tiers.js compileTier: { fresh, ready, dispose }); null
+    // while the context is lost or there are no lamps yet
+    compileQuality(next) {
+      if (disposed || lost || !lights || !QUALITY[next]) {
+        return null;
+      }
+      return compileTier(renderer, scene, camera, {
+        tier: next,
+        variants: standIns.variants,
+        surfaces: tierSurfaces,
+      });
+    },
+
+    // Whether programs compile off the page's thread
+    // (KHR_parallel_shader_compile)
+    parallelCompile: () =>
+      renderer.extensions.has("KHR_parallel_shader_compile"),
 
     // Compiles every program a piece or surface can take at the tier in use
     // (tiers.js precompile), so that none is compiled while something moves:
@@ -3139,6 +3183,9 @@ export function createScene(
         lamps: lights ? lampShadows(lights) : [],
         moving,
         animating: animations.length > 0,
+        // The last tier setQuality applied: { tier, frame (the frame drawn
+        // last), atRest (atRest's then) }, or null
+        tierSwitch,
         // Whether the square highlights or roads fade now
         fading: animations.some(
           (animation) => animation.highlights || animation.roads

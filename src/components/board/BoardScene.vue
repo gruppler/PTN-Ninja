@@ -47,6 +47,7 @@ import {
 } from "../../scene3d/slowMotion";
 import { animationSpeedOf } from "../../utils/animationSpeed";
 import { autoQuality, measure, qualityTier } from "../../utils/quality";
+import { createTierChange } from "../../scene3d/tiers";
 
 // For tests only: a spec that sets window.__sceneTest before the scene is
 // made has it drawn as cheaply as that says, where it measures nothing that
@@ -80,13 +81,6 @@ const freshAuto = (ui) => ({
   trial: false,
   refused: [],
 });
-
-// Two frames from now: anything shown meanwhile (the spinner) has been
-// painted
-const afterPaint = () =>
-  new Promise((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(resolve))
-  );
 
 // What the scene must have been given before its first frame. Not the
 // coordinates, the marks on the board or the stack counts: their font may
@@ -720,9 +714,12 @@ export default {
       this.turnSettled = true;
       this.giveLabels(this.labels);
       this.$emit("settled");
-      if (this.autoOn && this.scene && !this.compiling) {
+      if (this.autoOn && this.scene && !this.tierChange.pending()) {
         this.autoQualityCheck();
       }
+      // A change of tier waiting for the scene to be at rest is applied now,
+      // before anything that comes after
+      this.tierChange.settled();
     },
     // One check of Auto (utils/quality.js autoQuality) on the moving
     // frames' intervals, the scene's since the last check unless given:
@@ -753,34 +750,34 @@ export default {
       this.autoTier = tier;
       return next;
     },
-    // The scene drawn at `tier`. Before the first frame, at once (given's
-    // precompile follows); after it, behind Board's spinner: `compiling`
-    // true, once it has been painted the tier and its programs, the frame
-    // drawn again at once, and `compiling` false
+    // The scene drawn at `tier`. Before the first frame, or while the scene
+    // is lost or kept outside 3D, at once (given's precompile follows);
+    // after it, where it can't be seen or felt (tiers.js createTierChange):
+    // compiled while the scene draws on, applied in one task at rest, behind
+    // Board's spinner (`compiling`) only if the compile takes long
     giveQuality(tier) {
       this.qualityReadout.tier = tier;
       if (!this.scene) return;
       if (!this.started || this.lost || !this.wanted) {
+        this.tierChange.cancel();
         this.scene.setQuality(tier);
         return;
       }
-      const token = (this.qualityToken = (this.qualityToken || 0) + 1);
-      this.compiling = true;
-      this.$emit("compiling", true);
-      afterPaint().then(() => {
-        // A later change has taken over
-        if (token !== this.qualityToken) return;
-        if (this.scene && !this.isDestroyed) {
-          this.scene.setQuality(tier);
-          if (this.started && !this.lost) {
-            this.scene.precompile();
-            this.giveSize(this.metrics);
-            this.drawNow();
-          }
-        }
-        this.compiling = false;
-        this.$emit("compiling", false);
-      });
+      this.tierChange.want(tier);
+    },
+    // The tier applied, at rest, its programs ready: drawn at once
+    applyQuality(tier) {
+      if (!this.scene || this.isDestroyed) return;
+      this.scene.setQuality(tier);
+      if (this.started && !this.lost && this.wanted) {
+        this.scene.precompile();
+        this.giveSize(this.metrics);
+        this.drawNow();
+      }
+    },
+    onCompiling(on) {
+      this.compiling = on;
+      this.$emit("compiling", on);
     },
     // A turn that ends with the scene's leaving or loss is drawn at its end;
     // the scene says nothing of it
@@ -791,6 +788,7 @@ export default {
     },
     onContextLost() {
       this.lost = true;
+      this.tierChange.cancel();
       this.forgetTurn();
       this.stopView();
       this.$emit("lost");
@@ -799,6 +797,8 @@ export default {
       this.lost = false;
       this.started = false;
       this.parts = {};
+      // (a change of tier dropped as it was lost)
+      this.scene.setQuality(this.qualityInUse);
       this.giveAll();
     },
     // The developer's tuning panel (SceneTuning.vue), in a chunk of its own,
@@ -872,6 +872,12 @@ export default {
       if (!this.scene) return;
       this.scene.setPaused(true);
       if (!wanted) {
+        // A change of tier under way is applied at once, before the first
+        // frame back
+        if (this.tierChange.pending()) {
+          this.tierChange.cancel();
+          this.scene.setQuality(this.qualityInUse);
+        }
         this.forgetTurn();
         this.stopView();
         // Back in 3D, every part is given again before the first frame and
@@ -1014,10 +1020,17 @@ export default {
     // pieces were last given
     this.piecesHand = 0;
     this.piecesFrom = null;
-    // Whether a change of tier is being compiled, behind the spinner, and
-    // which change is the latest
+    // Whether a change of tier is being compiled behind the spinner, and
+    // the changes of tier (tiers.js createTierChange)
     this.compiling = false;
-    this.qualityToken = 0;
+    this.tierChange = createTierChange({
+      inUse: () => this.scene.quality(),
+      atRest: () => this.scene.atRest(),
+      compile: (tier) => this.scene.compileQuality(tier),
+      parallel: () => this.scene.parallelCompile(),
+      apply: (tier) => this.applyQuality(tier),
+      onCompiling: this.onCompiling,
+    });
     try {
       this.scene = createScene(this.$el, {
         quality: this.qualityInUse,
@@ -1064,10 +1077,7 @@ export default {
   },
   beforeDestroy() {
     this.isDestroyed = true;
-    if (this.compiling) {
-      this.compiling = false;
-      this.$emit("compiling", false);
-    }
+    this.tierChange.cancel();
     if (this.stopSlowMotion) {
       this.stopSlowMotion();
       this.stopSlowMotion = null;

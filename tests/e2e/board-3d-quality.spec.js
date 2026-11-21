@@ -298,24 +298,268 @@ for (const tier of TIERS) {
   });
 }
 
-test("a tier change compiles behind the spinner", async ({ page }) => {
+// Watches, in the page, every frame the scene draws (by animation frame):
+// its tier, programs and pieces moving; every `compiling` the scene says;
+// and every value Board's spinner (sceneLoading) takes, as it takes it.
+// `stopWatching` ends it and gives what was seen.
+const watchFrames = (page) =>
+  page.evaluate(() => {
+    const vm = window.__vm.BoardScene;
+    const seen = { frames: [], compiling: [], spinner: [] };
+    const onCompiling = (on) => seen.compiling.push(on);
+    vm.$on("compiling", onCompiling);
+    const unwatch = window.__vm.Board.$watch(
+      "sceneLoading",
+      (on) => seen.spinner.push(on),
+      { sync: true }
+    );
+    let last = -1;
+    let frame = null;
+    const look = () => {
+      const now = vm.scene.stats();
+      if (now.frames !== last) {
+        last = now.frames;
+        seen.frames.push({
+          tier: now.quality.tier,
+          moving: now.moving,
+          animating: now.animating,
+        });
+      }
+      frame = requestAnimationFrame(look);
+    };
+    frame = requestAnimationFrame(look);
+    window.__watching = {
+      seen,
+      stop() {
+        cancelAnimationFrame(frame);
+        vm.$off("compiling", onCompiling);
+        unwatch();
+        return seen;
+      },
+    };
+  });
+const stopWatching = (page) => page.evaluate(() => window.__watching.stop());
+// The middle of the board, around the pieces, drawn afresh
+const middlePixels = (page) =>
+  page.evaluate(() => {
+    const vm = window.__vm.BoardScene;
+    const { width, height } = vm.$el.getBoundingClientRect();
+    return vm.scene.readPixels(
+      Math.round(width / 2 - 150),
+      Math.round(height / 2 - 150),
+      300,
+      300
+    );
+  });
+const worstDifference = (a, b) => {
+  let worst = 0;
+  a.forEach((pixel, i) =>
+    [0, 1, 2].forEach((c) => {
+      worst = Math.max(worst, Math.abs(pixel[c] - b[i][c]));
+    })
+  );
+  return worst;
+};
+
+test("a change to a tier already compiled shows no spinner", async ({
+  page,
+}) => {
+  await sceneQuality(page);
+  await show(page);
+  await chooseQuality(page, "high");
+  await chooseQuality(page, "medium");
+  const before = await middlePixels(page);
+  await watchFrames(page);
+  let seen;
+  try {
+    await chooseQuality(page, "high");
+    await chooseQuality(page, "medium");
+  } finally {
+    seen = await stopWatching(page);
+  }
+  expect(seen.compiling).toEqual([]);
+  expect(seen.spinner).toEqual([]);
+  expect(seen.frames.map((frame) => frame.tier)).toContain("high");
+  // Back at the tier it was: drawn as it was
+  expect(worstDifference(before, await middlePixels(page))).toBeLessThanOrEqual(
+    1
+  );
+});
+
+// A move under way, slowed so that it lasts many frames, while the tier
+// changes
+const slowMove = async (page, ply) => {
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.1));
+  await page.evaluate(
+    (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
+    ply
+  );
+  await expect
+    .poll(async () => (await stats(page)).moving, { timeout: 30000 })
+    .toBeGreaterThan(0);
+};
+
+test("a tier chosen during a move is applied once it is at rest", async ({
+  page,
+}) => {
   await sceneQuality(page);
   await show(page);
   await chooseQuality(page, "medium");
-  await page.evaluate(() => {
-    window.__spinner = false;
-    window.__unwatch = window.__vm.Board.$watch("sceneLoading", (on) => {
-      if (on) window.__spinner = true;
-    });
-  });
+  const programs = (await stats(page)).movingPrograms;
+  await watchFrames(page);
+  let seen;
   try {
-    await chooseQuality(page, "high");
-    expect(await page.evaluate(() => window.__spinner)).toBe(true);
+    await slowMove(page, "a1");
+    await setUI(page, "board3DQuality", "low");
+    await expect
+      .poll(async () => (await stats(page)).moving, { timeout: 60000 })
+      .toBe(0);
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+    await sceneAtRest(page);
+  } finally {
+    seen = await stopWatching(page);
+  }
+  const moving = seen.frames.filter((frame) => frame.moving > 0);
+  expect(moving.length).toBeGreaterThan(3);
+  // Every frame of the move at the tier it started at, and nothing compiled
+  // in any of them
+  moving.forEach((frame) => expect(frame.tier).toBe("medium"));
+  const after = await stats(page);
+  expect(after.movingPrograms).toBe(programs);
+  expect(after.tierSwitch).toEqual(
+    expect.objectContaining({ tier: "low", atRest: true })
+  );
+});
+
+test("two quick changes of tier end on the last", async ({ page }) => {
+  await sceneQuality(page);
+  await show(page);
+  await chooseQuality(page, "medium");
+  await watchFrames(page);
+  let seen;
+  try {
+    // Away and back before anything is applied: nothing changes
+    await page.evaluate(async () => {
+      const { dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", ["board3DQuality", "high"]);
+      await dispatch("ui/SET_UI", ["board3DQuality", "medium"]);
+    });
+    await sceneAtRest(page);
+    expect(await tierShown(page)).toBe("medium");
+    // Two others, one after the other: the last
+    await page.evaluate(async () => {
+      const { dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", ["board3DQuality", "high"]);
+      await dispatch("ui/SET_UI", ["board3DQuality", "low"]);
+    });
+    await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+    await sceneAtRest(page);
+  } finally {
+    seen = await stopWatching(page);
+  }
+  const tiers = seen.frames.map((frame) => frame.tier);
+  expect(tiers).not.toContain("high");
+  expect(tiers[tiers.length - 1]).toBe("low");
+  expect(await page.evaluate(() => window.__vm.Board.sceneLoading)).toBe(false);
+  expect(
+    await page.evaluate(() => window.__vm.BoardScene.tierChange.pending())
+  ).toBe(false);
+  expect(seen.compiling[seen.compiling.length - 1] || false).toBe(false);
+});
+
+// A page of its own whose WebGL hides KHR_parallel_shader_compile, or holds
+// every program's compile as not yet done while window.__holdCompile; opened
+// again afterwards for the tests after it
+const patchedPage = async (page, { hideParallel = false } = {}) => {
+  await openApp(page, { timeout: 120000 });
+  await page.evaluate((hideParallel) => {
+    const proto = WebGL2RenderingContext.prototype;
+    const getExtension = proto.getExtension;
+    const getProgramParameter = proto.getProgramParameter;
+    proto.getExtension = function (name) {
+      return hideParallel && name === "KHR_parallel_shader_compile"
+        ? null
+        : getExtension.call(this, name);
+    };
+    // COMPLETION_STATUS_KHR
+    proto.getProgramParameter = function (program, name) {
+      return name === 0x91b1 && window.__holdCompile
+        ? false
+        : getProgramParameter.call(this, program, name);
+    };
+  }, hideParallel);
+  await sceneQuality(page);
+};
+
+test("without parallel compiles, a new tier compiles behind the spinner", async ({
+  page,
+}) => {
+  try {
+    await patchedPage(page, { hideParallel: true });
+    await show(page);
+    expect(
+      await page.evaluate(() => window.__vm.BoardScene.scene.parallelCompile())
+    ).toBe(false);
+    await watchFrames(page);
+    let seen;
+    try {
+      await chooseQuality(page, "high");
+    } finally {
+      seen = await stopWatching(page);
+    }
+    expect(seen.compiling).toEqual([true, false]);
+    expect(seen.spinner).toEqual([true, false]);
+    // Once compiled, not again
+    await chooseQuality(page, "medium");
+    await watchFrames(page);
+    try {
+      await chooseQuality(page, "high");
+    } finally {
+      seen = await stopWatching(page);
+    }
+    expect(seen.compiling).toEqual([]);
+  } finally {
+    await openApp(page, { timeout: 120000 });
+  }
+});
+
+test("a long compile shows the spinner, and is given up on", async ({
+  page,
+}) => {
+  try {
+    await patchedPage(page);
+    await show(page);
+    test.skip(
+      !(await page.evaluate(() =>
+        window.__vm.BoardScene.scene.parallelCompile()
+      )),
+      "no parallel compiles here"
+    );
+    await page.evaluate(() => (window.__holdCompile = true));
+    await watchFrames(page);
+    let seen;
+    try {
+      await setUI(page, "board3DQuality", "high");
+      // The spinner, after a while, over the tier in use
+      await expect
+        .poll(() => page.evaluate(() => window.__vm.Board.sceneLoading), {
+          timeout: 30000,
+        })
+        .toBe(true);
+      expect((await stats(page)).quality.tier).toBe("medium");
+      // Given up on: applied, the spinner gone
+      await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("high");
+    } finally {
+      seen = await stopWatching(page);
+      await page.evaluate(() => (window.__holdCompile = false));
+    }
+    expect(seen.compiling).toEqual([true, false]);
     expect(await page.evaluate(() => window.__vm.Board.sceneLoading)).toBe(
       false
     );
   } finally {
-    await page.evaluate(() => window.__unwatch());
+    await openApp(page, { timeout: 120000 });
   }
 });
 
@@ -422,6 +666,63 @@ test("a tier that fails its trial is dropped for the session", async ({
   }
   await sceneAtRest(page);
   expect(await tierShown(page)).toBe("medium");
+});
+
+// Ten placements from the reserve
+const PLACED = '[Size "6"]\n\n1. a1 f6 2. a2 f5 3. a3 f4 4. a4 f3 5. a5 f2';
+
+test("Auto's step during held navigation is applied at the first rest", async ({
+  page,
+}) => {
+  await sceneQuality(page, { auto: true });
+  await show(page, PLACED);
+  await freshAuto(page);
+  const programs = (await stats(page)).movingPrograms;
+  await watchFrames(page);
+  let seen;
+  let steps;
+  try {
+    // Backward, held: each step sent as the scene settles from the last,
+    // as Navigation Speed's next step can be; Auto's check, finding the
+    // moves slow, as the first starts
+    steps = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const vm = window.__vm.BoardScene;
+          const { dispatch } = window.app.$store;
+          const steps = [];
+          let left = 6;
+          const next = () => {
+            steps.push({ left, tier: vm.scene.quality() });
+            if (left-- > 0) {
+              dispatch("game/PREV", { half: false, times: 1 });
+            } else {
+              vm.$off("settled", onSettled);
+              resolve(steps);
+            }
+          };
+          const onSettled = () => setTimeout(next, 0);
+          vm.$on("settled", onSettled);
+          vm.autoQualityCheck(new Array(30).fill(40));
+          next();
+        })
+    );
+    await sceneAtRest(page);
+  } finally {
+    seen = await stopWatching(page);
+  }
+  const label = JSON.stringify(steps);
+  // Applied between two steps, while they still came
+  const first = steps.findIndex((step) => step.tier === "low");
+  expect(first, label).toBeGreaterThan(0);
+  expect(steps[first].left, label).toBeGreaterThan(0);
+  steps.slice(first).forEach((step) => expect(step.tier, label).toBe("low"));
+  const after = await stats(page);
+  expect(after.tierSwitch).toEqual(
+    expect.objectContaining({ tier: "low", atRest: true })
+  );
+  expect(after.movingPrograms).toBe(programs);
+  expect(seen.frames.some((frame) => frame.moving > 0)).toBe(true);
 });
 
 test("Auto stays off under a pinned tier", async ({ page }) => {
