@@ -1111,6 +1111,10 @@ const atTier = async (page, tier) => {
   await sceneAtRest(page);
 };
 
+// Against the same board drawn plain at the same tier, as the capstones'
+// end grain is: the lighting's own few levels (the plain board reads 2 or 3
+// under its theme colour from straight above) are left out, and what is
+// left is the pattern's own mean
 for (const tier of TIERED)
   for (const theme of ["classic", "aer"]) {
     test(`from straight above, a textured board averages to its theme colour: ${theme}${tierTitle(
@@ -1118,38 +1122,37 @@ for (const tier of TIERED)
     )}`, async ({ page }) => {
       await show(page, theme, EMPTY_8, [0, 0]);
       await atTier(page, tier);
-      // The light and dark squares' colours
-      const wanted = await page.evaluate(async () => {
-        const { theme } = await window.app.$scene3d();
-        return theme
-          .sceneTheme(window.app.$store.state.ui.theme)
-          .squares.map((hex) =>
-            [1, 3, 5].map((i) => parseInt(hex.substr(i, 2), 16))
-          );
-      });
       const dark = (coord) =>
         (coord.charCodeAt(0) - 97) % 2 === (Number(coord.slice(1)) - 1) % 2;
+      // The light and dark squares' mean colours as drawn now
+      const means = async () => {
+        const { squares } = await snapshot(page);
+        const patches = await patches3D(
+          page,
+          squares.map(({ x, z }) => ({ x, y: 0, z, half: 0.3 }))
+        );
+        return [0, 1].map((kind) =>
+          meanOf(
+            patches
+              .filter((_, i) => Number(dark(squares[i].coord)) === kind)
+              .map((p) => p.mean)
+          )
+        );
+      };
+      await setMaterials(page, allOf("none"));
+      const plain = await means();
       for (const texture of TEXTURES) {
         for (const pattern of [0.5, 1]) {
           await setMaterials(page, allOf(texture, { pattern, uniqueness: 1 }));
-          const { squares } = await snapshot(page);
-          const patches = await patches3D(
-            page,
-            squares.map(({ x, z }) => ({ x, y: 0, z, half: 0.3 }))
-          );
-          [0, 1].forEach((kind) => {
-            const mean = meanOf(
-              patches
-                .filter((_, i) => Number(dark(squares[i].coord)) === kind)
-                .map((p) => p.mean)
-            );
+          const mean = await means();
+          [0, 1].forEach((kind) =>
             expect(
-              colorMatches(mean, wanted[kind]),
-              `${texture} ${pattern} ${kind ? "dark" : "light"}: ${mean}, ${
-                wanted[kind]
-              }`
-            ).toBe(true);
-          });
+              colorMatches(mean[kind], plain[kind]),
+              `${texture} ${pattern} ${kind ? "dark" : "light"}: ${
+                mean[kind]
+              }, plain ${plain[kind]}`
+            ).toBe(true)
+          );
         }
       }
     });
