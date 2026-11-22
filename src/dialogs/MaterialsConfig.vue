@@ -13,7 +13,6 @@
     no-backdrop-dismiss
     seamless
     v-bind="$attrs"
-    :back-steps="pushed ? 2 : 1"
   >
     <template v-slot:header>
       <dialog-header icon="materials" :title="page || $t('Materials')">
@@ -165,6 +164,10 @@ export default {
   props: {
     // Whether the theme editor is open too
     otherOpen: Boolean,
+    // Whether the open part's page was pushed over the list's in the
+    // history (Editors.vue keeps it): Back, and the back arrow, return to
+    // the list
+    partPushed: Boolean,
   },
   data() {
     const theme = cloneDeep(this.$store.state.ui.theme);
@@ -179,9 +182,6 @@ export default {
       name: "",
       // The part whose page is shown alone, by name, or null
       page: null,
-      // Whether the open part's route was pushed over the list's (a page
-      // of its own): Back, and the back arrow, return to the list
-      pushed: false,
       seethrough: false,
       disablePointerEvents: false,
     };
@@ -229,17 +229,6 @@ export default {
     },
   },
   watch: {
-    // Back on the list: nothing pushed over it
-    part(part) {
-      if (!part) {
-        this.pushed = false;
-      }
-    },
-    // The editors shown changed: a part page pushed before is no longer
-    // the step just back
-    "$route.name"() {
-      this.pushed = false;
-    },
     // The theme changed elsewhere (the theme editor, or saved): this
     // editor's copy follows; another theme, and Reset's colours for a
     // theme of your own are its, as it is now
@@ -289,12 +278,11 @@ export default {
         this.$router.replace(route);
       } else {
         this.$router.push(route);
-        this.pushed = true;
       }
     },
     // From a part's page to the list, as Back does
     back() {
-      if (this.pushed) {
+      if (this.partPushed) {
         this.$router.back();
       } else {
         this.openPart(null, true);

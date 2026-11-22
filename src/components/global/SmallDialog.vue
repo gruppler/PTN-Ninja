@@ -46,8 +46,6 @@ export default {
   props: {
     value: Boolean,
     goBack: Boolean,
-    // How many steps of history closing goes back (go-back)
-    backSteps: { type: Number, default: 1 },
     noMaximize: Boolean,
     // No backdrop: what's around it works as if no dialog were open, and
     // Escape closes it only from inside it (Quasar's own Escape is for
@@ -125,7 +123,7 @@ export default {
     },
     hide() {
       if (this.goBack) {
-        this.$router.go(-this.backSteps);
+        this.$router.go(-1);
       }
     },
   },

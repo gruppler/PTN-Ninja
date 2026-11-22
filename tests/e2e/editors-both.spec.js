@@ -302,3 +302,155 @@ test("another dialog closes both", async ({ page }) => {
       await store(page, 'getters["ui/theme"]("classic").colors.player1special')
     );
 });
+
+// History: the editors and the materials editor's part pages, closed in
+// any order and any way, leave nothing behind
+
+// A marked entry for the history to come back to, under the editors
+const markHistory = (page) =>
+  page.evaluate(() =>
+    window.history.pushState(
+      { ...window.history.state, editorsTest: true },
+      "",
+      window.location.href
+    )
+  );
+const atMark = (page) =>
+  page.evaluate(() =>
+    Boolean(window.history.state && window.history.state.editorsTest)
+  );
+// No editor mounted, back on the marked entry; one Back opens none
+const allClosed = async (page) => {
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  await expect.poll(() => path(page)).toBe("/");
+  await expect.poll(() => atMark(page)).toBe(true);
+  await page.goBack();
+  await expect.poll(() => atMark(page)).toBe(false);
+  await expect.poll(() => path(page)).toBe("/");
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+};
+const openPartPage = async (page, part) => {
+  await materialsCard(page).locator(`[data-material-part="${part}"]`).click();
+  await expect(
+    materialsCard(page).locator("[data-material-editing]")
+  ).toHaveAttribute("data-material-editing", part);
+};
+// Both open: "none" Theme then Materials; "before" Materials, its Frame
+// page, then Theme; "after" Theme, Materials, then the Frame page
+const OPENINGS = {
+  none: async (page) => {
+    await openBoth(page);
+  },
+  before: async (page) => {
+    await go(page, "/materials");
+    await expect(materialsCard(page)).toBeVisible();
+    await openPartPage(page, "frame");
+    await expect.poll(() => path(page)).toBe("/materials/frame");
+    await otherButton(materialsCard(page)).click();
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await expect.poll(() => path(page)).toBe("/materials/frame/theme");
+  },
+  after: async (page) => {
+    await openBoth(page);
+    await openPartPage(page, "frame");
+    await expect.poll(() => path(page)).toBe("/theme/materials/frame");
+  },
+};
+const CARDS = { theme: themeCard, materials: materialsCard };
+// Closes an editor: its header's X, its footer's button, Escape from
+// inside it
+const WAYS = {
+  // (first in the header's reversed row of buttons: DialogHeader.vue)
+  x: (page, editor) =>
+    CARDS[editor](page)
+      .locator("header .q-item__section--top .q-btn")
+      .first()
+      .click(),
+  footer: (page, editor) =>
+    (editor === "theme" ? cancelTheme : closeMaterials)(page),
+  escape: async (page, editor) => {
+    await CARDS[editor](page).locator("[data-editor-other]").focus();
+    await page.keyboard.press("Escape");
+  },
+};
+
+test.describe("history", () => {
+  for (const opening of Object.keys(OPENINGS)) {
+    for (const first of ["theme", "materials"]) {
+      const second = first === "theme" ? "materials" : "theme";
+      for (const way of Object.keys(WAYS)) {
+        test(`part page ${opening}: ${first} then ${second}, by ${way}`, async ({
+          page,
+        }) => {
+          await markHistory(page);
+          await OPENINGS[opening](page);
+          await WAYS[way](page, first);
+          await expect(CARDS[first](page)).toHaveCount(0);
+          await expect(CARDS[second](page)).toBeVisible();
+          await settledDialogs(page);
+          await WAYS[way](page, second);
+          await allClosed(page);
+        });
+      }
+    }
+    test(`part page ${opening}: both by Back`, async ({ page }) => {
+      await markHistory(page);
+      await OPENINGS[opening](page);
+      for (let i = 0; i < 4 && (await page.locator(".q-dialog").count()); i++) {
+        await page.goBack();
+        await settledDialogs(page);
+      }
+      await allClosed(page);
+    });
+  }
+
+  test("a part page under the theme editor: Cancel, then Close, leaves no editor", async ({
+    page,
+  }) => {
+    const classic = await store(
+      page,
+      'getters["ui/theme"]("classic").colors.player1special'
+    );
+    await markHistory(page);
+    await go(page, "/materials");
+    await chooseTexture(page, "cap", "glass");
+    await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+    await expect.poll(() => path(page)).toBe("/materials/cap");
+    await otherButton(materialsCard(page)).click();
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await cancelTheme(page);
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect.poll(() => path(page)).toBe("/materials/cap");
+    await settledDialogs(page);
+    await closeMaterials(page);
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+    await expect.poll(() => path(page)).toBe("/");
+    await expect.poll(() => atMark(page)).toBe(true);
+    // The built-in theme's unsaved Glass put back
+    await expect.poll(() => color(page, "player1special")).toBe(classic);
+    // And it opens again
+    await page.evaluate(async () => {
+      await window.app.$router.push({ name: "materials" }).catch(() => {});
+    });
+    await expect(materialsCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await closeMaterials(page);
+    await allClosed(page);
+  });
+
+  test("Materials closed first with a part page under Theme: Cancel does not reopen it", async ({
+    page,
+  }) => {
+    await markHistory(page);
+    await OPENINGS.before(page);
+    await closeMaterials(page);
+    await expect(materialsCard(page)).toHaveCount(0);
+    await expect(themeCard(page)).toBeVisible();
+    await expect.poll(() => path(page)).toBe("/theme");
+    await settledDialogs(page);
+    await cancelTheme(page);
+    await allClosed(page);
+  });
+});

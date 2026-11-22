@@ -8,6 +8,7 @@
       :key="editor"
       v-bind="attrsOf(editor)"
       :other-open="shown.length > 1"
+      :part-pushed="partPushed"
       @other="toggleEditor(otherOf(editor))"
       @hide="hidden(editor)"
     />
@@ -18,6 +19,7 @@
 import ThemeConfig from "./ThemeConfig";
 import MaterialsConfig from "./MaterialsConfig";
 
+import { findLastIndex, isEqual } from "lodash";
 import { onScreen } from "../components/global/movableDialog";
 
 // The editors a route opens, in the order they opened
@@ -34,10 +36,21 @@ const WIDE = 760;
 // Between the two cards side by side
 const GAP = 16;
 
+// What marks a history entry as one of the editors', and which: the
+// session (one for each time the editors open) and its place in it
+const SESSION = "editorsSession";
+const INDEX = "editorsIndex";
+let sessions = 0;
+
 // The theme editor (/theme) and the materials editor (/materials), alone
 // or both at once on a wide screen (/theme/materials, /materials/theme: the
 // one opened last last). One component for every route that shows them, so
 // one that is open stays open, as it is, while the other opens or closes.
+//
+// The history is this component's to keep: every entry since the first
+// editor opened (its own, the other's, a part page's) is marked and listed
+// here with what it showed, so closing either editor, or both, goes back
+// exactly past what they pushed, however they were opened and closed.
 export default {
   name: "Editors",
   inheritAttrs: false,
@@ -46,6 +59,9 @@ export default {
       components: { theme: ThemeConfig, materials: MaterialsConfig },
       // An editor closing in the other's place, on a narrow screen
       swapping: null,
+      // The history since the first editor opened, the first entry first:
+      // the editors each showed, and the materials editor's part
+      entries: [],
     };
   },
   computed: {
@@ -62,8 +78,25 @@ export default {
     part() {
       return this.$route.params.part;
     },
+    // The part's page was pushed over the list: Back returns to the list
+    partPushed() {
+      const count = this.entries.length;
+      if (count < 2) {
+        return false;
+      }
+      const top = this.entries[count - 1];
+      const below = this.entries[count - 2];
+      return (
+        Boolean(top.part) && !below.part && isEqual(top.editors, below.editors)
+      );
+    },
   },
   watch: {
+    $route(route) {
+      if (editorsOf(route).length) {
+        this.track();
+      }
+    },
     // The other opened beside the one open: side by side
     opened(opened, was) {
       if (opened.length > was.length && this.shown.length > 1) {
@@ -72,6 +105,8 @@ export default {
     },
   },
   created() {
+    this.session = `${Date.now()}:${++sessions}`;
+    this.track();
     // From an address naming both, on a narrow screen: the one opened last
     if (this.opened.length > 1 && !this.wide) {
       this.$router.replace(this.routeOf(this.opened.slice(-1)));
@@ -87,6 +122,25 @@ export default {
     this.arrive(to, next);
   },
   methods: {
+    // The history entry now shown, listed: one of ours (Back to it, or
+    // replaced) or a new one (pushed), marked as ours
+    track() {
+      const state = window.history.state || {};
+      const entry = {
+        editors: this.opened,
+        part: this.$route.params.part || null,
+      };
+      const index = state[INDEX];
+      if (state[SESSION] === this.session && index <= this.entries.length) {
+        this.entries = [...this.entries.slice(0, index), entry];
+      } else {
+        window.history.replaceState(
+          { ...state, [SESSION]: this.session, [INDEX]: this.entries.length },
+          ""
+        );
+        this.entries = [...this.entries, entry];
+      }
+    },
     arrive(to, next) {
       const target = this.redirect;
       this.redirect = null;
@@ -117,21 +171,11 @@ export default {
           editors.includes("materials") && this.part ? { part: this.part } : {},
       };
     },
-    // Each editor goes back through the history on its own when it is the
-    // only one; with both, closing one is the work of `hidden`
-    attrsOf(editor) {
-      const attrs = { ...this.$attrs };
-      if (this.shown.length > 1 || this.swapping === editor) {
-        attrs["go-back"] = false;
-      }
-      return attrs;
+    // Closing goes through the history here (`hidden`), never by itself
+    attrsOf() {
+      return { ...this.$attrs, "go-back": false };
     },
-    // How far back the history is from where the editors shown last
-    // changed: the materials editor's part page, if it pushed one since
-    historySteps() {
-      const materials = this.editorVm("materials");
-      return materials && materials.pushed ? 1 : 0;
-    },
+    // `steps` back through the history, arriving at `route`
     leaveTo(route, steps) {
       if (steps > 0) {
         this.redirect = route;
@@ -142,15 +186,30 @@ export default {
     },
     // An editor's dialog closed (its Close, Cancel, Save or Escape)
     hidden(editor) {
-      if (this.swapping === editor) {
-        // (on a narrow screen: the other in its place)
-        this.swapping = null;
-        this.leaveTo(this.routeOf([this.otherOf(editor)]), this.historySteps());
-      } else if (this.shown.length > 1) {
-        this.leaveTo(
-          this.routeOf(this.opened.filter((other) => other !== editor)),
-          1 + this.historySteps()
+      // (already gone from the address: Back, or another dialog)
+      if (!this.opened.includes(editor)) {
+        return;
+      }
+      const swapped = this.swapping === editor;
+      this.swapping = null;
+      const rest = swapped
+        ? [this.otherOf(editor)]
+        : this.opened.filter((other) => other !== editor);
+      const count = this.entries.length;
+      if (rest.length) {
+        // Back to the last entry without it (the other before it opened),
+        // else to the first editor's own, as the other is now
+        const to = Math.max(
+          0,
+          findLastIndex(
+            this.entries,
+            (entry) => !entry.editors.includes(editor)
+          )
         );
+        this.leaveTo(this.routeOf(rest), count - 1 - to);
+      } else {
+        // Back past every entry the editors were on
+        this.$router.go(-count);
       }
     },
     // The header's button, or the theme hotkey: an editor opened, beside
@@ -167,7 +226,6 @@ export default {
         const current = this.shown[0];
         const vm = this.editorVm(current);
         this.swapping = current;
-        // (closed once it no longer goes back by itself)
         this.$nextTick(() => vm && vm.close());
       }
     },
