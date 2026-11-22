@@ -962,10 +962,12 @@ export default {
           }
           break;
         case "theme":
-          if (this.$route.name !== "theme") {
-            this.$router.push({ name: "theme" });
+          // (the editors' own: opened beside the materials editor, or
+          // closed)
+          if (this.$refs.dialog && this.$refs.dialog.toggleEditor) {
+            this.$refs.dialog.toggleEditor("theme");
           } else {
-            this.$refs.dialog.$children[0].hide();
+            this.$router.push({ name: "theme" });
           }
           break;
       }

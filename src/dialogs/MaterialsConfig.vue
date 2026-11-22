@@ -1,7 +1,9 @@
 <template>
   <small-dialog
+    ref="dialog"
     :value="true"
     @before-hide="restore"
+    @hide="$emit('hide')"
     :content-class="{
       seethrough,
       disablePointerEvents,
@@ -30,6 +32,19 @@
           </q-btn>
         </template>
         <template v-slot:buttons>
+          <!-- The theme editor: beside this one on a wide screen, in
+               its place on a narrow one; or, open, closed -->
+          <q-btn
+            data-editor-other
+            icon="color"
+            :aria-label="$t('Theme')"
+            :color="otherOpen ? 'primary' : null"
+            @click="$emit('other')"
+            dense
+            flat
+          >
+            <hint>{{ $t("Theme") }}</hint>
+          </q-btn>
           <q-btn
             icon="visibility_off"
             @mousedown="hide"
@@ -139,12 +154,7 @@ import {
   normalizeMaterialSet,
 } from "../utils/materials";
 import { qualityTier } from "../utils/quality";
-import {
-  isUniqueThemeName,
-  isValidThemeName,
-  themeID,
-  withSavedTheme,
-} from "../utils/themeNames";
+import { isUniqueThemeName, isValidThemeName } from "../utils/themeNames";
 
 // How often a change reaches the store, and with it the board behind
 const THROTTLE = 50;
@@ -152,6 +162,10 @@ const THROTTLE = 50;
 export default {
   name: "MaterialsConfig",
   components: { MaterialEditor },
+  props: {
+    // Whether the theme editor is open too
+    otherOpen: Boolean,
+  },
   data() {
     const theme = cloneDeep(this.$store.state.ui.theme);
     return {
@@ -159,7 +173,6 @@ export default {
       // The working copies: what the editor shows, ahead of the store
       materials: normalizeMaterialSet(this.$store.state.ui.board3DMaterials),
       theme,
-      initialTheme: cloneDeep(theme),
       // Its colours as the editor found them: what Reset puts back on a
       // theme of your own
       openedColors: cloneDeep(theme.colors),
@@ -174,6 +187,11 @@ export default {
     };
   },
   computed: {
+    // The theme as closing puts it back: one for both editors (store/
+    // themeEditor.js)
+    initialTheme() {
+      return this.$store.state.themeEditor.initialTheme || this.theme;
+    },
     // On a phone held upright, the editor at the foot of the screen, the
     // board above it
     bottom() {
@@ -217,6 +235,22 @@ export default {
         this.pushed = false;
       }
     },
+    // The editors shown changed: a part page pushed before is no longer
+    // the step just back
+    "$route.name"() {
+      this.pushed = false;
+    },
+    // The theme changed elsewhere (the theme editor, or saved): this
+    // editor's copy follows; another theme, and Reset's colours for a
+    // theme of your own are its, as it is now
+    "$store.state.ui.theme"(theme) {
+      if (!isEqual(theme, this.sentTheme) && !isEqual(theme, this.theme)) {
+        if (theme.id !== this.theme.id) {
+          this.openedColors = cloneDeep(theme.colors);
+        }
+        this.theme = cloneDeep(theme);
+      }
+    },
     // A change from elsewhere (not one this dialog sent)
     stored(stored) {
       if (!isEqual(stored, this.sent) && !isEqual(stored, this.materials)) {
@@ -225,6 +259,7 @@ export default {
     },
   },
   created() {
+    this.$store.dispatch("themeEditor/OPEN", "materials");
     this.sent = this.stored;
     this.restored = false;
     this.sendMaterials = throttle(() => {
@@ -235,6 +270,7 @@ export default {
   },
   beforeDestroy() {
     this.restore();
+    this.$store.dispatch("themeEditor/CLOSE", "materials");
   },
   methods: {
     // A part opened: on a page of its own, over the list in the history
@@ -244,7 +280,11 @@ export default {
       if (part === this.part) {
         return;
       }
-      const route = { name: "materials", params: { part: part || undefined } };
+      // (the route showing this editor, alone or with the theme editor)
+      const route = {
+        name: this.$route.name,
+        params: { part: part || undefined },
+      };
       if (replace || !part) {
         this.$router.replace(route);
       } else {
@@ -285,18 +325,10 @@ export default {
       this.sendTheme();
     },
     // The working theme drawn; a custom one kept at once, in its place
+    // (themeEditor/PREVIEW)
     showTheme() {
-      this.$store.commit("ui/SET_THEME", this.theme);
-      if (!this.theme.isBuiltIn) {
-        const theme = cloneDeep(this.theme);
-        this.$store.dispatch("ui/SET_UI", [
-          "themes",
-          this.$store.state.ui.themes.map((other) =>
-            other.id === theme.id ? theme : other
-          ),
-        ]);
-        this.initialTheme = cloneDeep(theme);
-      }
+      this.$store.dispatch("themeEditor/PREVIEW", this.theme);
+      this.sentTheme = cloneDeep(this.$store.state.ui.theme);
     },
     // The built-in theme's changes saved as a theme of your own, and chosen
     save() {
@@ -304,14 +336,10 @@ export default {
         return;
       }
       this.sendTheme.flush();
-      const themes = withSavedTheme(this.$store.state.ui.themes, {
+      this.$store.dispatch("themeEditor/SAVE", {
         ...this.theme,
         name: this.name,
       });
-      this.theme = cloneDeep(themes[0]);
-      this.initialTheme = cloneDeep(this.theme);
-      this.$store.dispatch("ui/SET_UI", ["themes", themes]);
-      this.$store.dispatch("ui/SET_UI", ["themeID", themeID(this.name)]);
     },
     // Your materials cleared, or (`fromTheme`) a copy of the theme's; and
     // the see-through Glass and Opacity gave the colours put back (a
@@ -342,22 +370,23 @@ export default {
         },
       });
     },
-    // On the way out: every change sent, and a built-in theme's colours
-    // put back unless saved
+    // On the way out: every change sent. What is put back (a built-in
+    // theme's unsaved colours) is decided as the editor goes
+    // (themeEditor/CLOSE), with the theme editor's changes in mind.
     restore() {
       if (this.restored) {
         return;
       }
       this.restored = true;
       this.sendMaterials.flush();
-      if (this.theme.isBuiltIn) {
-        this.sendTheme.cancel();
-        if (this.unsaved) {
-          this.$store.commit("ui/SET_THEME", this.initialTheme);
-        }
-      } else {
-        this.sendTheme.flush();
-      }
+      this.sendTheme.flush();
+    },
+    // Closed as its Close closes it
+    close() {
+      this.$refs.dialog.$refs.dialog.hide();
+    },
+    card() {
+      return this.$refs.dialog && this.$refs.dialog.$refs.content;
     },
   },
 };

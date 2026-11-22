@@ -199,10 +199,17 @@ const routes = [
         path: "/image",
         component: () => import("../dialogs/PNGConfig"),
       },
+      // The theme and materials editors, alone or both at once, the one
+      // opened last last: one component for them all (dialogs/Editors.vue)
+      {
+        name: "materials-theme",
+        path: "/materials/:part?/theme",
+        component: () => import("../dialogs/Editors"),
+      },
       {
         name: "materials",
         path: "/materials/:part?",
-        component: () => import("../dialogs/MaterialsConfig"),
+        component: () => import("../dialogs/Editors"),
       },
       {
         name: "preferences",
@@ -226,9 +233,14 @@ const routes = [
         component: () => import("../dialogs/Settings"),
       },
       {
+        name: "theme-materials",
+        path: "/theme/materials/:part?",
+        component: () => import("../dialogs/Editors"),
+      },
+      {
         name: "theme",
         path: "/theme",
-        component: () => import("../dialogs/ThemeConfig"),
+        component: () => import("../dialogs/Editors"),
       },
     ],
   },

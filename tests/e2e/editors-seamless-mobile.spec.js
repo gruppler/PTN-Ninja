@@ -91,3 +91,30 @@ test("on a phone, the theme editor is seamless", async ({ page }) => {
     .toBe(!before);
   await expect(card).toBeVisible();
 });
+
+test("on a phone, the other editor opens in the editor's place", async ({
+  page,
+}) => {
+  await openApp(page);
+  const materials = await open(
+    page,
+    "/materials",
+    ".materials-config .dialog-content"
+  );
+  await materials.locator("[data-editor-other]").tap();
+  const theme = page.locator(".theme-config .dialog-content");
+  await expect(theme).toBeVisible();
+  await expect(materials).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$route.path))
+    .toBe("/theme");
+  // One at a time: back the other way, then out to where it began
+  await theme.locator("[data-editor-other]").tap();
+  await expect(materials).toBeVisible();
+  await expect(theme).toHaveCount(0);
+  await materials.getByRole("button", { name: "Close" }).tap();
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$route.path))
+    .toBe("/");
+});

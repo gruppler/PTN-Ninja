@@ -13,7 +13,7 @@
     <div
       ref="content"
       class="dialog-content column no-wrap bg-ui"
-      :class="{ 'dialog-moving': isMoving }"
+      :class="{ 'dialog-moving': isMoving, 'dialog-gliding': isGliding }"
       :style="moveStyle"
     >
       <header
@@ -134,6 +134,10 @@ export default {
 
 <style lang="scss">
 .small-dialog {
+  // Moved beside another dialog (movableDialog's moveTo)
+  .dialog-content.dialog-gliding {
+    transition: transform 300ms cubic-bezier(0.25, 0.8, 0.5, 1);
+  }
   header,
   footer {
     position: sticky;

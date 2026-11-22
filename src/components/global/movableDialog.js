@@ -22,13 +22,16 @@
 // $generic-hover-transition on a large dialog's height, and some more
 const RESIZE_MS = 400;
 
+// How long a dialog glides when it is moved for the user (moveTo)
+const GLIDE_MS = 300;
+
 // Pointer travel before a press on the header becomes a drag, so a click
 // with a shaky hand still clicks
 const THRESHOLD = 4;
 
 // Where a dialog's left or top edge may go, along one axis: anywhere that
 // keeps all of it in view, or the start, header first, when it doesn't fit
-const onScreen = (start, size, view) =>
+export const onScreen = (start, size, view) =>
   Math.max(0, Math.min(start, view - size));
 // Presses on these work as they would anywhere else
 const INTERACTIVE =
@@ -39,6 +42,8 @@ export default {
     return {
       moveOffset: { x: 0, y: 0 },
       isMoving: false,
+      // Moved by moveTo, on its way there
+      isGliding: false,
       // Where it was up and down before it was maximized, to go back to
       restoreY: 0,
     };
@@ -90,9 +95,22 @@ export default {
   },
   beforeDestroy() {
     clearTimeout(this.resizeTimer);
+    clearTimeout(this.glideTimer);
     this.unwatchSize();
   },
   methods: {
+    // Put somewhere for the user (beside another dialog): `glide`, it
+    // eases there from where it is
+    moveTo(offset, glide) {
+      if (glide) {
+        this.isGliding = true;
+        clearTimeout(this.glideTimer);
+        this.glideTimer = setTimeout(() => {
+          this.isGliding = false;
+        }, GLIDE_MS + 50);
+      }
+      this.moveOffset = { x: offset.x, y: offset.y };
+    },
     resetMove() {
       this.moveOffset = { x: 0, y: 0 };
       this.restoreY = 0;

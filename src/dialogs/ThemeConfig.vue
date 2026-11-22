@@ -1,7 +1,9 @@
 <template>
   <small-dialog
+    ref="dialog"
     :value="true"
     @before-hide="restore"
+    @hide="$emit('hide')"
     :content-class="{
       seethrough,
       disablePointerEvents,
@@ -14,6 +16,19 @@
     <template v-slot:header>
       <dialog-header icon="color" :title="$t('Theme')">
         <template v-slot:buttons>
+          <!-- The materials editor: beside this one on a wide screen, in
+               its place on a narrow one; or, open, closed -->
+          <q-btn
+            data-editor-other
+            icon="materials"
+            :aria-label="$t('Materials')"
+            :color="otherOpen ? 'primary' : null"
+            @click="$emit('other')"
+            dense
+            flat
+          >
+            <hint>{{ $t("Materials") }}</hint>
+          </q-btn>
           <q-btn
             icon="visibility_off"
             @mousedown="hide"
@@ -303,12 +318,15 @@ import {
   isUniqueThemeName,
   isValidThemeName,
   themeID,
-  withSavedTheme,
 } from "../utils/themeNames";
 
 export default {
   name: "ThemeConfig",
   components: { ImportButton, ThemeSelector, ColorPicker },
+  props: {
+    // Whether the materials editor is open too
+    otherOpen: Boolean,
+  },
   data() {
     const theme = cloneDeep(this.$store.state.ui.theme);
     return {
@@ -316,7 +334,6 @@ export default {
       boardStyles: BOARD_STYLES,
       theme,
       initialThemeID: theme.id,
-      initialTheme: cloneDeep(theme),
       palette: [],
       seethrough: false,
       disablePointerEvents: false,
@@ -325,6 +342,11 @@ export default {
   computed: {
     themes() {
       return this.$store.getters["ui/themes"];
+    },
+    // The theme as closing puts it back: one for both editors (store/
+    // themeEditor.js)
+    initialTheme() {
+      return this.$store.state.themeEditor.initialTheme || this.theme;
     },
     // Manual mode outlives the dialog: someone who edits every colour wants
     // the full palette the next time they open it, not the short list.
@@ -387,19 +409,17 @@ export default {
     getText(key) {
       return this.$t("theme." + key);
     },
+    // The theme being edited, as the board shows it: this editor's copy
+    // to change, sent back by `preview`
     init() {
       this.theme = cloneDeep(this.$store.state.ui.theme);
-      this.initialTheme = cloneDeep(this.theme);
-      this.initialThemeID = this.initialTheme.id;
+      this.initialThemeID = this.theme.id;
       this.updatePalette();
     },
     selectTheme(themeID) {
       const success = () => {
-        this.theme = cloneDeep(this.$store.getters["ui/theme"](themeID));
-        this.initialTheme = cloneDeep(this.theme);
-        this.initialThemeID = this.initialTheme.id;
-        this.updatePalette();
-        this.$store.dispatch("ui/SET_UI", ["themeID", this.initialThemeID]);
+        this.initialThemeID = themeID;
+        this.$store.dispatch("themeEditor/SELECT", themeID);
       };
       if (!this.isSaved) {
         this.prompt({
@@ -482,30 +502,50 @@ export default {
       if (!this.isValid) {
         return false;
       }
-      const themes = withSavedTheme(this.$store.state.ui.themes, this.theme);
-      this.theme = themes[0];
-      this.initialTheme = cloneDeep(this.theme);
+      this.preview.cancel();
       this.initialThemeID = this.id;
-      this.$store.dispatch("ui/SET_UI", ["themes", themes]);
-      this.$store.dispatch("ui/SET_UI", ["themeID", this.id]);
+      this.$store.dispatch("themeEditor/SAVE", this.theme);
     },
+    // The change drawn, and seen by the materials editor (and kept, on a
+    // theme of your own, while that is open)
     preview: throttle(function () {
-      this.$store.commit("ui/SET_THEME", this.theme);
+      this.$store.dispatch("themeEditor/PREVIEW", this.theme);
+      this.sent = cloneDeep(this.$store.state.ui.theme);
     }, 10),
     // On the way out, however it goes (Cancel, Escape, or another
-    // dialog opened in its place): the theme as it was, unless saved
+    // dialog opened in its place): every change sent. What is put back is
+    // decided as the editor goes (themeEditor/CLOSE), with the other
+    // editor's changes in mind.
     restore() {
       if (this.restored) {
         return;
       }
+      this.preview.flush();
       this.restored = true;
-      this.preview.cancel();
-      this.$store.commit("ui/SET_THEME", this.initialTheme);
+    },
+    // Closed as its Cancel closes it
+    close() {
+      this.$refs.dialog.$refs.dialog.hide();
+    },
+    card() {
+      return this.$refs.dialog && this.$refs.dialog.$refs.content;
+    },
+  },
+  watch: {
+    // The theme changed elsewhere (the materials editor, or saved): this
+    // editor's copy follows
+    "$store.state.ui.theme"(theme) {
+      if (!isEqual(theme, this.sent) && !isEqual(theme, this.theme)) {
+        this.theme = cloneDeep(theme);
+        this.initialThemeID = theme.id;
+        this.updatePalette();
+      }
     },
   },
   created() {
+    this.$store.dispatch("themeEditor/OPEN", "theme");
     this.init();
-    // (nothing drawn once it has put the theme back on its way out)
+    // (nothing sent once it is on its way out)
     const preview = this.preview;
     this.preview = debounce(() => this.restored || preview(), 50);
   },
@@ -514,6 +554,7 @@ export default {
   },
   beforeDestroy() {
     this.restore();
+    this.$store.dispatch("themeEditor/CLOSE", "theme");
   },
 };
 </script>
