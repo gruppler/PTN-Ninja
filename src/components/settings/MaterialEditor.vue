@@ -734,10 +734,18 @@ export default {
     // Focus on the page that turned in, never lost to the page's body: from
     // the keyboard, on the back arrow going in and on the part's row coming
     // back (`from`), where the next key is wanted; else on the page itself,
-    // which shows no ring
+    // which shows no ring. Only when focus was in the editor already: a
+    // page turned by Back, with focus on the board, leaves it there.
     focusPage(from) {
+      // (as the page turns, before what had focus may be gone with it)
+      const focused = document.activeElement;
+      const had = Boolean(
+        this.$el &&
+          focused &&
+          focused.closest(".q-dialog") === this.$el.closest(".q-dialog")
+      );
       this.$nextTick(() => {
-        if (!this.$el) {
+        if (!this.$el || !had) {
           return;
         }
         const card = this.$el.closest(".dialog-content");

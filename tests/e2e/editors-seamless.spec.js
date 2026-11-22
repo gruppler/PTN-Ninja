@@ -260,3 +260,79 @@ for (const editor of Object.values(EDITORS)) {
     });
   });
 }
+
+// (M4a) Focus on the materials editor's page itself, after a page turned
+// by a pointer, is on no control: Enter and Space are the game's there.
+// And a page turned by Back, with focus outside the editor, leaves focus
+// where it was.
+test.describe("the materials editor's pages", () => {
+  // Whether the focused element was marked as owning the key, as the
+  // game's listeners then see it (after the editor's own, on the window
+  // as the key goes down)
+  const ownedKey = (page, key) =>
+    page.evaluate(
+      (key) =>
+        new Promise((resolve) => {
+          const seen = () => {
+            window.removeEventListener("keydown", seen, true);
+            resolve(document.activeElement.hasAttribute("data-own-keys"));
+          };
+          window.addEventListener("keydown", seen, true);
+          document.activeElement.dispatchEvent(
+            new KeyboardEvent("keydown", { key, bubbles: true })
+          );
+          document.activeElement.dispatchEvent(
+            new KeyboardEvent("keyup", { key, bubbles: true })
+          );
+        }),
+      key
+    );
+  const inCard = (page) =>
+    page.evaluate(() =>
+      Boolean(document.activeElement.closest(".materials-config"))
+    );
+
+  test("Enter and Space on a page, not a control, are the game's", async ({
+    page,
+  }) => {
+    const card = await open(page, EDITORS.materials);
+    await card.locator('[data-material-part="flat"]').click();
+    await expect(card.locator("[data-material-editing]")).toHaveAttribute(
+      "data-material-editing",
+      "flat"
+    );
+    // (focus on the page itself, as a tap leaves it)
+    await expect.poll(() => inCard(page)).toBe(true);
+    expect(
+      await page.evaluate(() =>
+        document.activeElement.matches(".material-part")
+      )
+    ).toBe(true);
+    expect(await ownedKey(page, " ")).toBe(false);
+    expect(await ownedKey(page, "Enter")).toBe(false);
+    // While on a control of its own they are its
+    await card.locator("[data-material-back]").focus();
+    expect(await ownedKey(page, "Enter")).toBe(true);
+  });
+
+  test("Back with focus outside the editor leaves focus outside", async ({
+    page,
+  }) => {
+    const card = await open(page, EDITORS.materials);
+    await card.locator('[data-material-part="flat"]').click();
+    await expect(card.locator("[data-material-editing]")).toHaveAttribute(
+      "data-material-editing",
+      "flat"
+    );
+    await page.evaluate(() => document.activeElement.blur());
+    expect(await inCard(page)).toBe(false);
+    await page.goBack();
+    await expect(card.locator(".material-parts")).toBeVisible();
+    await expect(
+      page.locator(
+        ".material-forward-leave-active, .material-back-enter-active"
+      )
+    ).toHaveCount(0);
+    expect(await inCard(page)).toBe(false);
+  });
+});

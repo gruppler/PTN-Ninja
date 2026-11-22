@@ -34,7 +34,7 @@
 </template>
 
 <script>
-import movableDialog from "./movableDialog";
+import movableDialog, { INTERACTIVE } from "./movableDialog";
 import maximizableDialog from "./maximizableDialog";
 
 // Marks the control whose Enter or Space is its own (src/boot/shortkey.js)
@@ -101,11 +101,14 @@ export default {
         }
       } else if (
         (event.key === "Enter" || event.key === " ") &&
-        this.$refs.content.contains(document.activeElement)
+        this.$refs.content.contains(document.activeElement) &&
+        document.activeElement.matches(INTERACTIVE)
       ) {
         // Enter and Space work the control that has focus, as with no
         // game behind: vue-shortkey leaves keys alone while the focused
-        // element is marked (src/boot/shortkey.js), till the key is up
+        // element is marked (src/boot/shortkey.js), till the key is up.
+        // On no control (a page of its own, focused to keep focus in it),
+        // they are the game's.
         document.activeElement.setAttribute(OWN_KEYS, "");
       }
     },

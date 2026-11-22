@@ -33,8 +33,9 @@ const THRESHOLD = 4;
 // keeps all of it in view, or the start, header first, when it doesn't fit
 export const onScreen = (start, size, view) =>
   Math.max(0, Math.min(start, view - size));
-// Presses on these work as they would anywhere else
-const INTERACTIVE =
+// Presses on these work as they would anywhere else; and Enter and Space
+// on them are theirs (SmallDialog)
+export const INTERACTIVE =
   "button, a, input, textarea, select, .q-btn, .q-field, .q-tab, .q-toggle, .q-checkbox, [role='button'], [role='tab'], [tabindex]:not([tabindex='-1'])";
 
 export default {
