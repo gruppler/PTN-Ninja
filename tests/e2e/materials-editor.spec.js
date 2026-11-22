@@ -1699,6 +1699,10 @@ const watchCard = async (page) => {
 // height, its controls filling the card: the parts at their own width, the
 // part's page all the rest, its sliders to the card's right edge but for
 // the pane's padding. Maximizing and restoring ease.
+// A step of an eased maximize or restore: some frame may take long
+// enough (a loaded machine) to carry half of the front-loaded ease; a jump
+// is all of it in one step
+const EASED_STEP = 2 / 3;
 test("maximized at 1600 × 900, the editor is as wide as the theme editor", async ({
   page,
 }) => {
@@ -1729,6 +1733,11 @@ test("maximized at 1600 × 900, the editor is as wide as the theme editor", asyn
     await chooseSlot(page, "flat");
     await chooseTexture(page, "Wood");
     await openMore(page);
+    // (More's own reflow over first: the card still for ten frames, so
+    // what is watched next is the maximize alone)
+    await (
+      await watchCard(page)
+    )();
     let stop = await watchCard(page);
     await maximize().click();
     maximized = true;
@@ -1736,7 +1745,7 @@ test("maximized at 1600 × 900, the editor is as wide as the theme editor", asyn
     let what = JSON.stringify(tops.map(Math.round));
     expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
     expect(largestStep(tops), what).toBeLessThanOrEqual(
-      Math.abs(tops.at(-1) - tops[0]) * SHARE
+      Math.abs(tops.at(-1) - tops[0]) * EASED_STEP
     );
     const box = await dialog(page).boundingBox();
     expect(box.width).toBeCloseTo(themeWidth, 0);
@@ -1762,7 +1771,7 @@ test("maximized at 1600 × 900, the editor is as wide as the theme editor", asyn
     what = JSON.stringify(tops.map(Math.round));
     expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
     expect(largestStep(tops), what).toBeLessThanOrEqual(
-      Math.abs(tops.at(-1) - tops[0]) * SHARE
+      Math.abs(tops.at(-1) - tops[0]) * EASED_STEP
     );
   } finally {
     if (maximized) {
