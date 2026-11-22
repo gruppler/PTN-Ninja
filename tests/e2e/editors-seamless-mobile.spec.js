@@ -532,3 +532,19 @@ test("on a phone, a sheet snaps to maximized only within 10% of the top", async 
     /mdi-fullscreen-exit/
   );
 });
+
+// (n1) Clamped to a shorter window only as drawn: turned back, the sheet
+// has the height it was dragged to
+test("on a phone, a dragged height comes back after a turn", async ({
+  page,
+}) => {
+  await openApp(page);
+  await open(page, "/theme", THEME);
+  await dragTo(page, THEME, 600);
+  expect((await box(page, THEME)).height).toBeCloseTo(600, 0);
+  await page.setViewportSize({ width: 851, height: 393 });
+  await expect(page.locator(THEME)).toBeVisible();
+  await page.setViewportSize({ width: 393, height: 727 });
+  await settledSheet(page, THEME);
+  expect((await box(page, THEME)).height).toBeCloseTo(600, 0);
+});

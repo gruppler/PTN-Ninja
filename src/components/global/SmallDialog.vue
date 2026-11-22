@@ -127,6 +127,12 @@ export default {
     sheetSized() {
       return this.isSheet && !this.maximized && sheet.height !== null;
     },
+    // The dragged height, drawn no taller than the window (a turn, a
+    // keyboard: the header always on screen); kept as dragged for when the
+    // window is tall again
+    sheetHeight() {
+      return Math.min(sheet.height, this.$q.screen.height);
+    },
     contentStyle() {
       if (this.sheetHold) {
         // (held, or easing, between maximized and not)
@@ -141,7 +147,7 @@ export default {
       return this.sheetSized
         ? {
             ...this.moveStyle,
-            height: sheet.height + "px",
+            height: this.sheetHeight + "px",
             maxHeight: "none",
           }
         : this.moveStyle;
@@ -214,7 +220,7 @@ export default {
         const keys = ["width", "height", "maxWidth", "maxHeight"];
         const held = keys.map((key) => style[key]);
         style.width = style.maxWidth = "";
-        style.height = this.sheetSized ? sheet.height + "px" : "";
+        style.height = this.sheetSized ? this.sheetHeight + "px" : "";
         style.maxHeight = this.sheetSized ? "none" : "";
         const to = size();
         keys.forEach((key, i) => (style[key] = held[i]));
@@ -241,7 +247,6 @@ export default {
     if (this.sheetCapable) {
       sheets.add(this);
       clearTimeout(sheetReset);
-      window.addEventListener("resize", this.fitSheet);
     }
     if (this.seamless) {
       // On the window, in its capture phase: before vue-shortkey's
@@ -259,7 +264,6 @@ export default {
     if (sheets.delete(this)) {
       // (the dragged height forgotten once no editor is open, after one
       // put in another's place has had its turn, in the same change)
-      window.removeEventListener("resize", this.fitSheet);
       clearTimeout(sheetReset);
       sheetReset = setTimeout(() => {
         if (!sheets.size) {
@@ -357,13 +361,6 @@ export default {
     // follows the pointer, from the header alone to the whole screen. Let
     // go near the top, it is maximized (and its Maximize button then goes
     // back to the height it had); else it keeps the height let go at.
-    // A dragged height no taller than the window, as it gets shorter (a
-    // turn, a keyboard): the header always on screen
-    fitSheet() {
-      if (sheet.height !== null && sheet.height > window.innerHeight) {
-        sheet.height = window.innerHeight;
-      }
-    },
     sheetHandle(event) {
       if (
         // (one pointer at a time: another while it is down is ignored)
