@@ -890,6 +890,12 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // piece's), as the view's derivatives are
   float texH = tex.h * matA.w * TEX_BUMP[texKind]
     * length(dFdx(vViewPosition)) / max(length(dFdx(MAT_POS)), 1e-6);
+  // (wood's relief as deep as its pattern is large, so that a Bump tilts it
+  // alike at every Scale: its range is finer than its recipe's size, where
+  // TEX_BUMP's tilt was set)
+  if (texKind == 2) {
+    texH /= max(matC.x, 1e-4);
+  }
   // Whether the look changes between this pixel and a neighbour its
   // derivatives take (a piece's slots, whose looks may differ, meet within
   // its triangles): there the height can step from one look's relief to the

@@ -2827,21 +2827,12 @@ test("bump draws no ticks where a piece's slots meet", async ({ page }) => {
   await setUI(page, "board3DZoom", 3);
   await sceneAtRest(page);
   const dots = {};
-  // (wood at its coarsest Scale, WOOD_1's: the relief's slope at the
-  // seam as these counts were set at; finer, the same height tilts it
-  // more steeply)
-  const scale = WOOD_1.scale;
-  await setMaterials(page, allOf("wood", { pattern: 0, bump: 0, scale }));
+  await setMaterials(page, allOf("wood", { pattern: 0, bump: 0 }));
   dots.flat = await dotsRound(page, 12);
-  await setMaterials(page, allOf("wood", { pattern: 0, bump: 1, scale }));
+  await setMaterials(page, allOf("wood", { pattern: 0, bump: 1 }));
   dots.bumped = await dotsRound(page, 12);
-  const border = allOf("wood", { pattern: 0, bump: 1, scale });
-  border.players[1].flatBorder = {
-    texture: "wood",
-    pattern: 0,
-    bump: 0,
-    scale,
-  };
+  const border = allOf("wood", { pattern: 0, bump: 1 });
+  border.players[1].flatBorder = { texture: "wood", pattern: 0, bump: 0 };
   await setMaterials(page, border);
   dots.borderFlat = await dotsRound(page, 12);
   const label = JSON.stringify(dots);
