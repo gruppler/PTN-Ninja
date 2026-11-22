@@ -117,3 +117,29 @@ test("on a phone, Back returns to the list where it was scrolled", async ({
     .toBeGreaterThan(top - 2);
   await expect(partRow(page, "frame")).toBeInViewport();
 });
+
+// Focus stays in the editor as its page changes: from the keyboard, on the
+// part page's back arrow going in and on the part's row coming back; from a
+// tap, on the page itself
+test("a page change keeps focus in the editor", async ({ page }) => {
+  await openMaterials(page);
+  const focusedIn = () =>
+    page.evaluate(() => {
+      const el = document.activeElement;
+      return Boolean(el && el.closest(".materials-config .dialog-content"));
+    });
+  await partRow(page, "flat").focus();
+  await page.keyboard.press("Enter");
+  await expect(editing(page)).toHaveAttribute("data-material-editing", "flat");
+  await expect(backButton(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await atList(page);
+  await expect(partRow(page, "flat")).toBeFocused();
+
+  await partRow(page, "cap").tap();
+  await expect(editing(page)).toHaveAttribute("data-material-editing", "cap");
+  await expect.poll(focusedIn).toBe(true);
+  await backButton(page).tap();
+  await atList(page);
+  await expect.poll(focusedIn).toBe(true);
+});

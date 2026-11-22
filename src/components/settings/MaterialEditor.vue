@@ -15,6 +15,7 @@
             v-if="wide || !chosen"
             key="parts"
             class="material-parts"
+            tabindex="-1"
             :dark="dark"
           >
             <template v-for="item in listItems">
@@ -94,6 +95,7 @@
             v-if="shown"
             :key="wide ? 'part' : shown"
             class="material-part"
+            tabindex="-1"
             :data-material-editing="shown"
           >
             <!-- Its name (beside the list; else in the dialog's header),
@@ -588,9 +590,16 @@ export default {
       ];
     },
   },
+  mounted() {
+    // Whether a page change came from the keyboard, for where focus goes
+    window.addEventListener("keydown", this.keyed, true);
+    window.addEventListener("pointerdown", this.pointed, true);
+  },
   beforeDestroy() {
     clearTimeout(this.easing);
     cancelAnimationFrame(this.scrolling);
+    window.removeEventListener("keydown", this.keyed, true);
+    window.removeEventListener("pointerdown", this.pointed, true);
   },
   watch: {
     // A piece's part is the players' together, or player 1's: the route
@@ -603,6 +612,7 @@ export default {
         this.transition = "material-fade";
       } else if (Boolean(chosen) !== Boolean(was)) {
         this.turnPage(chosen ? "material-forward" : "material-back");
+        this.focusPage(chosen ? null : was);
       }
     },
     title: {
@@ -711,6 +721,38 @@ export default {
         this.transition = "material-fade";
       }
       this.width = width;
+    },
+    keyed() {
+      this.byKeyboard = true;
+    },
+    pointed() {
+      this.byKeyboard = false;
+    },
+    // Focus on the page that turned in, never lost to the page's body: from
+    // the keyboard, on the back arrow going in and on the part's row coming
+    // back (`from`), where the next key is wanted; else on the page itself,
+    // which shows no ring
+    focusPage(from) {
+      this.$nextTick(() => {
+        if (!this.$el) {
+          return;
+        }
+        const card = this.$el.closest(".dialog-content");
+        let target = null;
+        if (this.byKeyboard && card) {
+          target = from
+            ? this.$el.querySelector(`[data-material-part="${from}"]`)
+            : card.querySelector("[data-material-back]");
+        }
+        if (!target) {
+          target = this.$el.querySelector(
+            from ? ".material-parts" : ".material-part"
+          );
+        }
+        if (target) {
+          target.focus({ preventScroll: true });
+        }
+      });
     },
     // A part's page; or, beside the list, its editor
     open(part) {
@@ -991,6 +1033,11 @@ export default {
 
 <style lang="scss">
 .material-editor {
+  // (focus is put on a page as it turns in: no ring for that)
+  .material-parts:focus,
+  .material-part:focus {
+    outline: none;
+  }
   .material-columns {
     position: relative;
     // (a page sliding in or out never scrolls the dialog sideways)
