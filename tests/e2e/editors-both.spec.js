@@ -1010,6 +1010,49 @@ test.describe("stacking", () => {
     await expect.poll(off).toBeLessThan(1);
   });
 
+  // (n4) The header button for the other raises it even over a card not
+  // maximized; a press on a maximized card does not
+  test("the button raises a maximized editor over the other, and back", async ({
+    page,
+  }) => {
+    await openBoth(page);
+    const field = await colorField(page, "Player 1 Flat");
+    await field.fill("#336699");
+    await expect.poll(() => color(page, "player1flat")).toBe("#336699");
+    // Where the Theme card's middle is: Materials, maximized, under it
+    const middle = async (card) => {
+      const box = await card.boundingBox();
+      return { x: box.x + box.width / 2, y: box.y + 30 };
+    };
+    const hitIn = (point, selector) =>
+      page.evaluate(
+        ({ point, selector }) => {
+          const hit = document.elementFromPoint(point.x, point.y);
+          return Boolean(hit && hit.closest(selector));
+        },
+        { point, selector }
+      );
+    try {
+      await maximize(materialsCard(page));
+      await settledDialogs(page);
+      await expect.poll(() => onTop(themeCard(page))).toBe(true);
+      const point = await middle(themeCard(page));
+      // A press on Materials leaves Theme on top
+      await pressTitle(materialsCard(page));
+      await expect.poll(() => hitIn(point, ".theme-config")).toBe(true);
+      // Theme's button: Materials in front, where the Theme card was
+      await otherButton(themeCard(page)).click();
+      await expect.poll(() => hitIn(point, ".materials-config")).toBe(true);
+      // Materials' button: Theme in front again
+      await otherButton(materialsCard(page)).click();
+      await expect.poll(() => hitIn(point, ".theme-config")).toBe(true);
+      expect(await path(page)).toBe("/theme/materials");
+      expect(await color(page, "player1flat")).toBe("#336699");
+    } finally {
+      await maximize(materialsCard(page)).catch(() => {});
+    }
+  });
+
   test("the card pressed last is in front", async ({ page }) => {
     await openBoth(page);
     await pressTitle(materialsCard(page));

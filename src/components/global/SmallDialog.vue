@@ -72,7 +72,9 @@ let sheetReset = null;
 // dialog the height of the window. Below Quasar's own layer ($z-fullscreen)
 // but for the one in front, so menus and other dialogs stay above them.
 const Z_FRONT = 6000;
-const stack = Vue.observable({ order: [] });
+// `top`: one raised in front of all (raise(true): the other editor's
+// header button), maximized or not, till another is raised
+const stack = Vue.observable({ order: [], top: null });
 
 export default {
   name: "small-dialog",
@@ -110,6 +112,7 @@ export default {
       }
       const ranked = [...stack.order].sort(
         (a, b) =>
+          Number(a === stack.top) - Number(b === stack.top) ||
           Number(!a.maximized) - Number(!b.maximized) ||
           stack.order.indexOf(a) - stack.order.indexOf(b)
       );
@@ -250,6 +253,9 @@ export default {
   },
   beforeDestroy() {
     stack.order = stack.order.filter((dialog) => dialog !== this);
+    if (stack.top === this) {
+      stack.top = null;
+    }
     if (sheets.delete(this)) {
       // (the dragged height forgotten once no editor is open, after one
       // put in another's place has had its turn, in the same change)
@@ -320,11 +326,25 @@ export default {
       }
     },
     // In front of the other seamless dialogs (stackStyle)
-    raise() {
-      if (!this.seamless || stack.order[stack.order.length - 1] === this) {
+    // In front of the other seamless dialogs (stackStyle): `top`, in
+    // front of all, even one not maximized while this one is (the other
+    // editor's header button); else as it ranks (a press, maximized, or
+    // opened), one raised before on top of all then no longer so
+    raise(top) {
+      if (!this.seamless) {
         return;
       }
-      stack.order = [...stack.order.filter((dialog) => dialog !== this), this];
+      if (top === true) {
+        stack.top = this;
+      } else if (stack.top !== this) {
+        stack.top = null;
+      }
+      if (stack.order[stack.order.length - 1] !== this) {
+        stack.order = [
+          ...stack.order.filter((dialog) => dialog !== this),
+          this,
+        ];
+      }
     },
     pointerDown(event) {
       if (this.isSheet) {
