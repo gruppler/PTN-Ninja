@@ -1266,7 +1266,7 @@ test("Reset offers the theme's materials when it has them", async ({
   await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
   await closeMaterials(page);
 
-  // Settings keeps one button, which opens the editor
+  // Settings keeps one item, which opens the editor
   await page.evaluate(async () => {
     await window.app.$router.push("/settings/board/scene3d").catch(() => {});
   });
@@ -1276,7 +1276,12 @@ test("Reset offers the theme's materials when it has them", async ({
   await expect(
     settings.getByRole("button", { name: "Copy the Theme's Materials" })
   ).toHaveCount(0);
-  await settings.getByRole("button", { name: "Edit Materials" }).click();
+  await settings.locator("[data-edit-materials]").click();
+  await expect(dialog(page)).toBeVisible();
+  await closeMaterials(page, "/settings/board/scene3d");
+  // From the keyboard too
+  await settings.locator("[data-edit-materials]").focus();
+  await page.keyboard.press("Enter");
   await expect(dialog(page)).toBeVisible();
   await closeMaterials(page, "/settings/board/scene3d");
 });
@@ -1335,9 +1340,21 @@ test("the 3D section shows the rows", async ({ page }) => {
   const materialsRow = settings.locator('[data-setting="ui:board3DMaterials"]');
   await expect(materialsRow).toContainText("Materials");
   await expect(materialsRow).toContainText("Materials show in the 3D view");
-  await expect(materialsRow.locator(".q-btn")).toHaveCount(1);
-  await expect(materialsRow.locator(".q-btn")).toHaveText(/Edit Materials/);
-  await expect(materialsRow.locator(".q-btn--outline")).toHaveCount(0);
+  // Its editor opened from a list item built as Import Theme's is: a
+  // clickable row, the materials icon in its avatar column, the label
+  const item = materialsRow.locator("[data-edit-materials]");
+  await expect(item).toHaveCount(1);
+  await expect(item).toHaveText(/Edit Materials/);
+  await expect(item).toHaveClass(/q-item--clickable/);
+  await expect(item.locator(".q-item__section--avatar .q-icon")).toHaveCount(1);
+  await expect(materialsRow.locator(".q-btn")).toHaveCount(0);
+  // (a list item's own padding and height, as Import Theme's)
+  expect(
+    await item.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return [style.paddingLeft, style.minHeight];
+    })
+  ).toEqual(["16px", "48px"]);
   await expect(
     settings.locator('[data-setting="ui:board3DMaterialsOverTheme"]')
   ).toContainText("Use My Materials Over the Theme's");

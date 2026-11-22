@@ -317,7 +317,7 @@ export default {
     componentProps() {
       const component = this.$options.components[this.entry.component];
       return pick(
-        { entry: this.entry, disable: this.state.disabled },
+        { entry: this.entry, disable: this.state.disabled, dark: this.dark },
         Object.keys((component && component.props) || {})
       );
     },
