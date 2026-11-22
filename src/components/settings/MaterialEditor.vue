@@ -196,6 +196,26 @@
                   </div>
                 </div>
               </template>
+              <!-- Back to its look's own numbers -->
+              <q-item class="material-reset-look" :dark="dark" dense>
+                <q-item-section>
+                  <q-btn
+                    data-material-reset-look
+                    class="self-start"
+                    :label="
+                      $t('materials.resetLook', {
+                        texture: $t('materials.textures.' + look),
+                      })
+                    "
+                    :disable="lookIsDefault"
+                    @click="resetLook"
+                    icon="undo"
+                    no-caps
+                    flat
+                    dense
+                  />
+                </q-item-section>
+              </q-item>
             </div>
           </div>
         </transition>
@@ -221,11 +241,10 @@ import {
   slotColorChanges,
   slotColors,
   slotSource,
+  textureDefaults,
 } from "../../utils/materials";
 import { configScope, localEntry } from "../../settings/scope";
 
-// Brushed Metal's suggestion, for a slot at its defaults
-const METAL = { metalness: 1, roughness: 0.35 };
 // The slider fields: the most used first, the rest under More. Pattern is
 // shown as Noise: how strongly the texture's variation shows.
 const MAIN_FIELDS = ["roughness", "scale", "pattern"];
@@ -360,8 +379,22 @@ export default {
     material() {
       return this.materialOf(this.slot, this.player);
     },
-    defaults() {
-      return DEFAULTS[SLOT_GROUP[this.slot]] || DEFAULTS.piece;
+    group() {
+      return SLOT_GROUP[this.slot] || "piece";
+    },
+    // Whether it shows its look's own numbers (textureDefaults'; glass's:
+    // half see-through, unfrosted), which Reset puts back
+    lookIsDefault() {
+      if (this.isGlass) {
+        return round(this.alpha) === 0.5 && this.material.frost === 0;
+      }
+      if (this.slot === "all") {
+        return !this.set.all || Object.keys(this.set.all).length === 1;
+      }
+      const look = textureDefaults(this.material.texture, this.group);
+      return FIELDS.every(
+        (field) => field === "frost" || this.material[field] === look[field]
+      );
     },
     alpha() {
       return slotAlpha(this.colors, this.slot, this.colorOptions);
@@ -652,9 +685,13 @@ export default {
     materialOf(slot, player) {
       const source = slotSource(this.set, slot, player);
       const at = source === "own" ? slot : source;
-      const defaults = cloneDeep(DEFAULTS[SLOT_GROUP[slot]] || DEFAULTS.piece);
+      const group = SLOT_GROUP[slot] || "piece";
+      const defaults = cloneDeep(DEFAULTS[group] || DEFAULTS.piece);
       if (at === "all") {
-        return { ...defaults, ...cloneDeep(this.set.all) };
+        return {
+          ...textureDefaults(this.set.all.texture, group),
+          ...cloneDeep(this.set.all),
+        };
       }
       if (at === "square") {
         return this.materialOf("board1", player);
@@ -694,15 +731,29 @@ export default {
           slotColorChanges(this.colors, this.slot, this.colorOptions, 1)
         );
       }
-      const changes = { texture };
-      if (
-        texture === "metal" &&
-        this.material.metalness === this.defaults.metalness &&
-        this.material.roughness === this.defaults.roughness
-      ) {
-        Object.assign(changes, METAL);
+      this.setLook(texture);
+    },
+    // The texture with its own look, whatever the slot had: all's is the
+    // texture alone, each part taking its own kind's look
+    setLook(texture) {
+      if (this.slot === "all") {
+        this.$emit("input", setSlot(this.set, "all", this.player, { texture }));
+      } else {
+        this.write(textureDefaults(texture, this.group));
       }
-      this.write(changes);
+    },
+    // Back to its look's own numbers
+    resetLook() {
+      if (this.isGlass) {
+        if (round(this.alpha) !== 0.5) {
+          this.setOpacity(0.5);
+        }
+        if (this.material.frost !== 0) {
+          this.write({ frost: 0 });
+        }
+        return;
+      }
+      this.setLook(this.material.texture);
     },
     setOpacity(alpha) {
       this.emitColors(

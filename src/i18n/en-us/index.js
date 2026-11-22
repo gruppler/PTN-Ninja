@@ -517,6 +517,7 @@ export default {
     own: "Own material",
     panel: "Unplayed Pieces",
     player: "Player {n}",
+    resetLook: "Reset to {texture}'s defaults",
     rings: "Rings",
     shared: "Also changes {slots}",
     squares: "Uses each square's",

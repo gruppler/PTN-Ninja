@@ -88,13 +88,51 @@ const material = (roughness) => ({
   frost: 0,
 });
 
-// Today's look
+// Today's look: a part with no material, or whose material lacks a number
+// (and the look of "none")
 export const DEFAULTS = {
   piece: material(0.5),
   board: material(0.8),
   panel: material(0.8),
   frame: material(0.6),
 };
+
+// Each texture's own look, by group: what a part given that texture starts
+// from (the editor's choice of a texture, and its Reset to the texture's
+// defaults), and what a stored material of that texture lacks. Only what
+// differs from DEFAULTS is listed. Tuned by eye at High (task-10-fix2).
+export const TEXTURE_LOOKS = {
+  none: {},
+  stone: {
+    piece: { roughness: 0.45, clearcoat: 0.15 },
+    board: { roughness: 0.6, bump: 0.4 },
+    panel: { roughness: 0.6, bump: 0.4 },
+    frame: { roughness: 0.55 },
+  },
+  wood: {
+    piece: { roughness: 0.6, sheen: 0.15, pattern: 0.65 },
+    board: { roughness: 0.7, pattern: 0.7 },
+    panel: { roughness: 0.7, pattern: 0.7 },
+    frame: { roughness: 0.65, pattern: 0.7 },
+  },
+  metal: {
+    piece: { roughness: 0.35, metalness: 1 },
+    board: { roughness: 0.5, metalness: 0.85, pattern: 0.4 },
+    panel: { roughness: 0.5, metalness: 0.85, pattern: 0.4 },
+    frame: { roughness: 0.4, metalness: 1 },
+  },
+};
+
+// The look a part of `group` takes with `texture`: every number
+export function textureDefaults(texture, group = "piece") {
+  texture = TEXTURES.includes(texture) ? texture : "none";
+  const looks = TEXTURE_LOOKS[texture] || {};
+  return {
+    ...cloneDeep(DEFAULTS[group] || DEFAULTS.piece),
+    ...cloneDeep(looks[group] || looks.piece || {}),
+    texture,
+  };
+}
 
 const emptyPlayer = () => {
   const player = {};
@@ -119,10 +157,10 @@ export function normalizeMaterial(input, group = "piece") {
   if (!isPlainObject(input)) {
     return null;
   }
-  const defaults = DEFAULTS[group] || DEFAULTS.piece;
   const result = {
     texture: TEXTURES.includes(input.texture) ? input.texture : "none",
   };
+  const defaults = textureDefaults(result.texture, group);
   FIELDS.forEach((field) => {
     const value = input[field];
     result[field] =
@@ -218,11 +256,15 @@ const sourceSlot = (set, slot, player) => {
 // slot's own defaults
 const resolveSlot = (set, slot, player) => {
   const from = sourceSlot(set, slot, player);
-  const defaults = cloneDeep(DEFAULTS[SLOT_GROUP[slot]]);
   if (from === "all") {
-    return { ...defaults, ...cloneDeep(set.all) };
+    return {
+      ...textureDefaults(set.all.texture, SLOT_GROUP[slot]),
+      ...cloneDeep(set.all),
+    };
   }
-  return from ? cloneDeep(own(set, from, player)) : defaults;
+  return from
+    ? cloneDeep(own(set, from, player))
+    : cloneDeep(DEFAULTS[SLOT_GROUP[slot]]);
 };
 
 export function resolveMaterials(set) {

@@ -5,7 +5,10 @@
 // None of it needs WebGL but the last test, which watches the board drawn
 // live behind the dialog.
 const { test, expect, loadPTN } = require("./helpers");
-const { emptyMaterialSet } = require("../../src/utils/materials.js");
+const {
+  emptyMaterialSet,
+  textureDefaults,
+} = require("../../src/utils/materials.js");
 const {
   setUI,
   sceneQuality,
@@ -193,6 +196,21 @@ const setSlider = async (page, field, value) => {
 const disabled = async (page, field) =>
   (await slider(page, field).getAttribute("aria-disabled")) === "true";
 const useButton = (page) => dialog(page).locator("[data-material-use]");
+// "Also change the N other parts using this material": shown while other
+// parts have this one's material, on each time the dialog opens
+const linkedToggle = (page) =>
+  editing(page).locator('[data-material-linked] [role="switch"]');
+// Only the part open changes (the toggle off, if shown; it stays off till
+// the dialog closes)
+const unlink = async (page) => {
+  if (
+    (await linkedToggle(page).count()) &&
+    (await linkedToggle(page).getAttribute("aria-checked")) === "true"
+  ) {
+    await linkedToggle(page).click();
+    await expect(linkedToggle(page)).toHaveAttribute("aria-checked", "false");
+  }
+};
 const toggleRow = (page, id) =>
   dialog(page).locator(`[data-setting="${id}"] [role="switch"]`).first();
 
@@ -241,18 +259,7 @@ test("editing an inherited slot makes it its own", async ({ page }) => {
   await chooseTexture(page, "Wood");
   await expect
     .poll(async () => (await materials(page)).players[1].flat)
-    .toEqual({
-      texture: "wood",
-      pattern: 0.5,
-      scale: 0.5,
-      uniqueness: 0.5,
-      roughness: 0.5,
-      metalness: 0,
-      sheen: 0,
-      clearcoat: 0,
-      bump: 0.5,
-      frost: 0,
-    });
+    .toEqual(textureDefaults("wood", "piece"));
   expect((await materials(page)).all).toBeNull();
   expect(await captionOf(page, "flat")).toBe("Own material");
   expect(await captionOf(page, "flatEdge")).toBe("Uses Flats");
@@ -291,6 +298,8 @@ test("Use … names the slot it would take from", async ({ page }) => {
 test("Everything reaches what has no material of its own", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "flat");
+  // (Flats alone: Capstones keep taking Everything's)
+  await unlink(page);
   await chooseTexture(page, "Wood");
   await chooseSlot(page, "all");
   await chooseTexture(page, "Stone");
@@ -680,6 +689,8 @@ test("a border's glass takes its piece's frost", async ({ page }) => {
 test("the players can share, copy, or differ", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "flat");
+  // (each part alone: the players' flats then differ)
+  await unlink(page);
   await chooseTexture(page, "Wood");
   // (on the list, beside the pieces)
   await toList(page);
@@ -775,29 +786,71 @@ test("a field that needs a texture is off without one", async ({ page }) => {
   await closeMaterials(page);
 });
 
-test("Brushed Metal suggests metal", async ({ page }) => {
+// Each texture has its own look by kind of part: choosing it gives the part
+// exactly that look, whatever it had; Reset brings it back after an edit
+const LOOK_SLOTS = {
+  flat: "piece",
+  board1: "board",
+  panel: "panel",
+  frame: "frame",
+};
+const TEXTURE_LABELS = {
+  none: "None",
+  stone: "Stone",
+  wood: "Wood",
+  metal: "Brushed Metal",
+};
+const own = (set, slot) =>
+  PIECE_SLOT_NAMES.includes(slot) ? set.players[1][slot] : set[slot];
+const PIECE_SLOT_NAMES = ["flat", "flatEdge", "flatBorder", "cap", "capBorder"];
+const resetLook = (page) => editing(page).locator("[data-material-reset-look]");
+
+test("choosing a texture gives its own look; Reset brings it back", async ({
+  page,
+}) => {
   await openMaterials(page);
-  await chooseSlot(page, "frame");
-  await chooseTexture(page, "Brushed Metal");
-  await expect
-    .poll(async () => (await materials(page)).frame)
-    .toMatchObject({ texture: "metal", metalness: 1, roughness: 0.35 });
-  // A roughness of its own is kept
-  await chooseSlot(page, "panel");
-  await setSlider(page, "roughness", 0.7);
-  await expect
-    .poll(async () => (await materials(page)).panel)
-    .toMatchObject({ roughness: 0.7 });
-  await chooseTexture(page, "Brushed Metal");
-  await expect
-    .poll(async () => (await materials(page)).panel)
-    .toMatchObject({ texture: "metal", metalness: 0, roughness: 0.7 });
-  // Everything's too, written as all's alone
+  for (const [slot, group] of Object.entries(LOOK_SLOTS)) {
+    await chooseSlot(page, slot);
+    // (each part alone, leaving the others to take Everything's)
+    await unlink(page);
+    // (a number of its own first, which the texture replaces)
+    await setSlider(page, "roughness", 0.95);
+    for (const [texture, label] of Object.entries(TEXTURE_LABELS)) {
+      await chooseTexture(page, label);
+      const look = textureDefaults(texture, group);
+      await expect
+        .poll(
+          async () => own(await materials(page), slot),
+          `${slot} ${texture}`
+        )
+        .toEqual(look);
+      await expect(resetLook(page)).toBeDisabled();
+      // An edit, then Reset: the texture's look again
+      await setSlider(page, "roughness", look.roughness > 0.5 ? 0.1 : 0.9);
+      await expect(resetLook(page)).toBeEnabled();
+      await resetLook(page).click();
+      await expect
+        .poll(
+          async () => own(await materials(page), slot),
+          `${slot} ${texture} reset`
+        )
+        .toEqual(look);
+    }
+  }
+  // Everything's is the texture alone: each part takes its own kind's look
   await chooseSlot(page, "all");
-  await chooseTexture(page, "Brushed Metal");
+  await setSlider(page, "roughness", 0.95);
+  await chooseTexture(page, "Wood");
   await expect
     .poll(async () => (await materials(page)).all)
-    .toEqual({ texture: "metal", metalness: 1, roughness: 0.35 });
+    .toEqual({ texture: "wood" });
+  // (Capstones and Dark Squares, which have none of their own)
+  const shown = await store(
+    page,
+    '(({ pieces, board2 }) => ({ cap: pieces[1].cap, board2 }))(getters["ui/materials"])'
+  );
+  expect(shown.cap).toMatchObject(textureDefaults("wood", "piece"));
+  expect(shown.board2).toMatchObject(textureDefaults("wood", "board"));
   await closeMaterials(page);
 });
 
@@ -811,7 +864,9 @@ test("Reset clears the materials and leaves the colours", async ({ page }) => {
   await expect
     .poll(async () => (await materials(page)).frame)
     .toMatchObject({ texture: "wood" });
-  await dialog(page).getByRole("button", { name: "Reset" }).click();
+  await dialog(page)
+    .getByRole("button", { name: "Reset", exact: true })
+    .click();
   await page.locator(".q-dialog").getByRole("button", { name: "OK" }).click();
   await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
   expect((await savedTheme(page, id)).colors.player1flat).toMatch(/80$/);
@@ -823,7 +878,8 @@ test("Reset clears the materials and leaves the colours", async ({ page }) => {
 test("Reset offers the theme's materials when it has them", async ({
   page,
 }) => {
-  const reset = () => dialog(page).getByRole("button", { name: "Reset" });
+  const reset = () =>
+    dialog(page).getByRole("button", { name: "Reset", exact: true });
   const confirm = () =>
     page.locator(".q-dialog").getByRole("button", { name: "OK" }).click();
   const menuItem = (name) =>

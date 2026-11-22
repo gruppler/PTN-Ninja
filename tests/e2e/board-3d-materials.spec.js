@@ -4,7 +4,11 @@
 // where nothing is set
 const { test, expect, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
-const { emptyMaterialSet } = require("../../src/utils/materials.js");
+const {
+  DEFAULTS,
+  emptyMaterialSet,
+  textureDefaults,
+} = require("../../src/utils/materials.js");
 const {
   setUI,
   sceneQuality,
@@ -793,12 +797,13 @@ test("a see-through board is glass, the 2D colour from above", async ({
 const samePatch = (a, b) =>
   apart(a.mean, b.mean) < 0.5 && Math.abs(a.sd - b.sd) < 0.5;
 
-test("all's texture keeps every part's own defaults, and glass untextured", async ({
+test("all's texture gives every part its own kind's look, and glass untextured", async ({
   page,
 }) => {
-  // Setting all to a texture leaves the board's and the frame's roughness
-  // at their own defaults, and what is glass glass, with no pattern: on
-  // Bubbletron, the flats' faces; on ignis, the board and the panel
+  // Setting all to a texture gives the board and the frame that texture's
+  // look for a board and a frame (textureDefaults), and leaves what is
+  // glass glass, with no pattern: on Bubbletron, the flats' faces; on
+  // ignis, the board and the panel
   const ALL_WOOD = {
     ...emptyMaterialSet(),
     all: { texture: "wood", pattern: 1, uniqueness: 1 },
@@ -806,8 +811,12 @@ test("all's texture keeps every part's own defaults, and glass untextured", asyn
   await show(page, "bubbletron");
   await setMaterials(page, ALL_WOOD);
   const { looks } = await snapshot(page);
-  expect(looks.surfaces.board1.roughness).toBe(0.8);
-  expect(looks.surfaces.frame.roughness).toBe(0.6);
+  expect(looks.surfaces.board1.roughness).toBe(
+    textureDefaults("wood", "board").roughness
+  );
+  expect(looks.surfaces.frame.roughness).toBe(
+    textureDefaults("wood", "frame").roughness
+  );
   expect(looks.pieces[1].flat.glass.face).toBe(true);
   // The flats' glass faces alone in wood: what shows through them (the
   // board, the flats' opaque sides) stays as it is
@@ -1163,10 +1172,15 @@ test("a material change mid-move keeps the move", async ({ page }) => {
 // colours that average to them, move with their pieces and draw no more
 const TEXTURES = ["stone", "wood", "metal"];
 // Every part in `texture`, with `fields`
-const allOf = (texture, fields = {}) => ({
-  ...emptyMaterialSet(),
-  all: { texture, ...fields },
-});
+// (as its own material, at today's numbers for its kind of part
+// (DEFAULTS), not the texture's own look: these tests measure the pattern)
+const allOf = (texture, fields = {}) => {
+  const set = emptyMaterialSet();
+  const at = (group) => ({ ...DEFAULTS[group], texture, ...fields });
+  ["board", "panel", "frame"].forEach((slot) => (set[slot] = at(slot)));
+  ["flat", "cap"].forEach((slot) => (set.players[1][slot] = at("piece")));
+  return set;
+};
 // Colours' mean in linear light, as levels
 const meanOf = (colors) =>
   [0, 1, 2].map((c) =>

@@ -280,13 +280,13 @@ In the 3D view, each part of the board and pieces is made of a material. **Mater
 
 Each part says where its material comes from: its **Own material**, another part's ("Uses Flats"), or the **Default**. Changing anything gives a part its own material, starting from what it showed; **Use …** gives it up again, so it takes its material from where it did before.
 
-Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Its numbers, each from 0 to 1 (the most used first, the rest under **More**):
+Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ); **Reset to … defaults** puts them back after you change them. Its numbers, each from 0 to 1 (the most used first, the rest under **More**):
 
 - **Roughness**: matte at 1, glossy toward 0.
 - **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
 - **Noise**: how strongly the texture's variation (its grain, veins or speckle) shows; at 0 the surface is its plain colour.
 - **Uniqueness**: how much each piece and square differs from the next.
-- **Metalness**: how much it reflects like metal. Choosing Brushed Metal for a part that still has the default roughness and metalness makes it fully metal.
+- **Metalness**: how much it reflects like metal.
 - **Sheen**: a soft, cloth-like glow at grazing angles.
 - **Clearcoat**: a glossy varnish over the surface.
 - **Bump**: how deep the texture's relief is.
