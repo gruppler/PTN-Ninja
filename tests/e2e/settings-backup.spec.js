@@ -39,8 +39,11 @@ async function freshPage(browser, baseURL, storage = {}) {
 // A material set with something in it (utils/materials.js)
 const MATERIALS = (() => {
   const set = emptyMaterialSet();
-  set.all = { texture: "wood", roughness: 0.3 };
-  set.frame = normalizeMaterial({ texture: "metal", metalness: 1 }, "frame");
+  set.all = { texture: "wood", roughness: 0.3, scale: 0.8, pattern: 0.15 };
+  set.frame = normalizeMaterial(
+    { texture: "metal", metalness: 1, scale: 0.2 },
+    "frame"
+  );
   return set;
 })();
 

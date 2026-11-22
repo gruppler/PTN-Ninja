@@ -226,10 +226,13 @@ import { configScope, localEntry } from "../../settings/scope";
 
 // Brushed Metal's suggestion, for a slot at its defaults
 const METAL = { metalness: 1, roughness: 0.35 };
-// The slider fields: the most used first, the rest under More
-const MAIN_FIELDS = ["roughness", "pattern"];
+// The slider fields: the most used first, the rest under More. Pattern is
+// shown as Noise: how strongly the texture's variation shows.
+const MAIN_FIELDS = ["roughness", "scale", "pattern"];
 const MORE_FIELDS = ["uniqueness", "metalness", "sheen", "clearcoat", "bump"];
-const NEED_TEXTURE = ["pattern", "uniqueness", "bump"];
+// The pattern's own: not shown without a texture
+const PATTERN_FIELDS = ["scale", "pattern"];
+const NEED_TEXTURE = ["uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
 const BORDERS = ["flatBorder", "capBorder"];
 // What may be glass: all but the rings
@@ -465,7 +468,11 @@ export default {
     },
     // Under Glass, its opacity and frost alone
     mainEntries() {
-      const fields = this.isGlass ? ["opacity", "frost"] : MAIN_FIELDS;
+      const fields = this.isGlass
+        ? ["opacity", "frost"]
+        : MAIN_FIELDS.filter(
+            (field) => this.look !== "none" || !PATTERN_FIELDS.includes(field)
+          );
       return fields.map((field) => this.allEntries[field]);
     },
     moreEntries() {

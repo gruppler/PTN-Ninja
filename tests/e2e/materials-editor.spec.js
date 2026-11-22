@@ -244,6 +244,7 @@ test("editing an inherited slot makes it its own", async ({ page }) => {
     .toEqual({
       texture: "wood",
       pattern: 0.5,
+      scale: 0.5,
       uniqueness: 0.5,
       roughness: 0.5,
       metalness: 0,
@@ -346,10 +347,11 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
     .poll(async () => (await materials(page)).players[1].flat.texture)
     .toBe("wood");
   // (the most used first, the rest under More)
-  expect(await fieldRows(page)).toEqual(["roughness", "pattern"]);
+  expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
   await openMore(page);
   expect(await fieldRows(page)).toEqual([
     "roughness",
+    "scale",
     "pattern",
     "uniqueness",
     "metalness",
@@ -398,9 +400,10 @@ const largestStep = (tops) =>
   Math.max(...tops.slice(1).map((top, i) => Math.abs(top - tops[i])));
 const movingFrames = (tops) =>
   tops.slice(1).filter((top, i) => Math.abs(top - tops[i]) > 0.5).length;
-// Glass and back move the header about 115 px; the reflow's steepest frames
-// take about 32 px of it. A jump takes it in one or two frames: an eased move
-// takes several, none more than about a third of the whole.
+// Glass and back move the header some 15 to 115 px (by the rows each
+// shows); the reflow's steepest frames take about a quarter of it. A jump
+// takes it in one or two frames: an eased move takes several, none more
+// than about a third of the whole.
 const MIN_FRAMES = 5;
 const SHARE = 1 / 3;
 
@@ -414,7 +417,7 @@ test("the dialog moves smoothly as its height changes", async ({ page }) => {
     const tops = await stop();
     const total = Math.abs(tops.at(-1) - tops[0]);
     // (it did move)
-    expect(total).toBeGreaterThan(30);
+    expect(total).toBeGreaterThan(10);
     expect(movingFrames(tops)).toBeGreaterThanOrEqual(MIN_FRAMES);
     expect(largestStep(tops)).toBeLessThanOrEqual(total * SHARE);
   }
@@ -744,15 +747,21 @@ test("a field that needs a texture is off without one", async ({ page }) => {
   await chooseSlot(page, "cap");
   expect(await textureShown(page)).toBe("None");
   await openMore(page);
-  for (const field of ["pattern", "uniqueness", "bump"]) {
+  // Scale and Noise are the pattern's: not shown without one
+  for (const field of ["scale", "pattern"]) {
+    await expect(row(page, field), field).toHaveCount(0);
+  }
+  for (const field of ["uniqueness", "bump"]) {
     expect(await disabled(page, field), field).toBe(true);
   }
-  await expect(row(page, "pattern")).toContainText("Needs a texture");
+  await expect(row(page, "uniqueness")).toContainText("Needs a texture");
   for (const field of ["roughness", "metalness", "sheen", "clearcoat"]) {
     expect(await disabled(page, field), field).toBe(false);
   }
   await chooseTexture(page, "Wood");
-  for (const field of ["pattern", "uniqueness", "bump"]) {
+  await expect(row(page, "scale")).toContainText("Scale");
+  await expect(row(page, "pattern")).toContainText("Noise");
+  for (const field of ["scale", "pattern", "uniqueness", "bump"]) {
     expect(await disabled(page, field), field).toBe(false);
   }
   // Sheen and clearcoat aren't drawn at Low
@@ -1099,6 +1108,52 @@ test("maximized, the parts stay beside the editor, which fills the rest", async 
   await closeMaterials(page);
 });
 
+// Scale and Noise are uniforms: dragged, the board is drawn anew, nothing
+// is compiled and no shadow is drawn again
+test("dragging Scale and Noise draws live and compiles nothing", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await sceneQuality(page);
+  await resetView3D(page);
+  await topView(page).enter3D();
+  await sceneAtRest(page);
+  const stats = () => page.evaluate(() => window.__vm.BoardScene.scene.stats());
+  await openMaterials(page);
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Wood");
+  await sceneAtRest(page);
+  const before = await stats();
+  for (const field of ["scale", "pattern"]) {
+    const thumb = slider(page, field);
+    await thumb.scrollIntoViewIfNeeded();
+    const box = await thumb.boundingBox();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + 0.5, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 20; i++) {
+      await page.mouse.move(box.x + (box.width - 0.5) * (i / 20), y);
+    }
+    await page.mouse.up();
+    await expect.poll(() => sliderValue(page, field), field).toBe(1);
+  }
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "wood", scale: 1, pattern: 1 });
+  await sceneAtRest(page);
+  const after = await stats();
+  expect(after.frames).toBeGreaterThan(before.frames);
+  expect(after.shadowFrames).toBe(before.shadowFrames);
+  expect(after.programs).toBe(before.programs);
+  expect(
+    await store(
+      page,
+      '(({ scale, pattern }) => [scale, pattern])(getters["ui/materials"].pieces[1].flat)'
+    )
+  ).toEqual([1, 1]);
+  await closeMaterials(page);
+});
+
 test("editing draws the board live", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await sceneQuality(page);
@@ -1113,6 +1168,7 @@ test("editing draws the board live", async ({ page }) => {
   const before = await stats();
   // Metalness dragged to 1, through the steps between
   const thumb = slider(page, "metalness");
+  await thumb.scrollIntoViewIfNeeded();
   const box = await thumb.boundingBox();
   const y = box.y + box.height / 2;
   await page.mouse.move(box.x + 0.5, y);

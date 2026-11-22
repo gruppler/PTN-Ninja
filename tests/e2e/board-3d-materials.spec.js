@@ -965,6 +965,72 @@ test("a flip eases each place's numbers from its old square's to its new one's",
   expect(middle[1], "metalness at the middle").toBeLessThan(0.9);
 });
 
+// Noise and Scale change only the pattern, which a flip fades out at its
+// middle, where each place takes its new square's slot: each place's are
+// its old square's, then its new one's, changed only while its pattern is
+// (nearly) gone
+test("a flip changes a place's Noise and Scale only where its pattern is faded out", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: false });
+  await show(page, "aer");
+  const light = { texture: "wood", pattern: 0.2, scale: 0.1 };
+  const dark = { texture: "wood", pattern: 0.9, scale: 0.9 };
+  await setMaterials(page, {
+    ...emptyMaterialSet(),
+    board1: light,
+    board2: dark,
+  });
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.05));
+  const watch = page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const scene = window.__vm.BoardScene.scene;
+        const frames = [];
+        let last = -1;
+        let started = false;
+        const tick = () => {
+          const { frames: drawn, animating } = scene.stats();
+          if (animating) started = true;
+          if (drawn !== last) {
+            last = drawn;
+            const shot = scene.snapshot();
+            const byPlace = {};
+            shot.squares.forEach((q) => (byPlace[`${q.x},${q.z}`] = q.pattern));
+            frames.push({ byPlace, fade: shot.squarePattern });
+          }
+          if (started && !animating) {
+            resolve(frames);
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
+        tick();
+      })
+  );
+  await setUI(page, "boardTransform", [0, 1]);
+  const frames = await watch;
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  expect(frames.length, "frames").toBeGreaterThan(10);
+  let changes = 0;
+  let most = 0;
+  for (let f = 1; f < frames.length; f++) {
+    Object.entries(frames[f].byPlace).forEach(([at, now]) => {
+      const was = frames[f - 1].byPlace[at];
+      if (now.some((v, c) => Math.abs(v - was[c]) > 1e-6)) {
+        changes++;
+        // (its pattern's strength in the frame it changed in)
+        most = Math.max(most, frames[f].fade, frames[f - 1].fade);
+      }
+    });
+  }
+  // every place changed, once, its pattern faded to almost nothing then
+  expect(changes, "places changed").toBe(Object.keys(frames[0].byPlace).length);
+  expect(most, "pattern shown where Noise and Scale changed").toBeLessThan(
+    0.25
+  );
+});
+
 test("a material change draws one frame, no shadows, and compiles nothing", async ({
   page,
 }) => {
@@ -1203,6 +1269,63 @@ const atTier = async (page, tier) => {
     .toBe(tier);
   await sceneAtRest(page);
 };
+
+// Scale and Noise (the material's `scale` and `pattern`): the size of a
+// texture's pattern and how strongly its variation shows, from straight
+// above on d4, bump off so that only the pattern's colour is seen
+const NOISE_SCALE_SQUARE = "d4";
+// How much neighbouring pixels differ, on average: a finer pattern more
+const roughnessOf = (grid) => {
+  let sum = 0;
+  let n = 0;
+  grid.forEach((row) =>
+    row.forEach((l, col) => {
+      const next = row[col + 1];
+      if (l !== null && next !== null && next !== undefined) {
+        sum += Math.abs(next - l);
+        n++;
+      }
+    })
+  );
+  return sum / n;
+};
+const d4 = async (page, fields) => {
+  const { x, z } = (await snapshot(page)).squares.find(
+    (q) => q.coord === NOISE_SCALE_SQUARE
+  );
+  return (await patches3D(page, [{ x, y: 0, z, half: 0.4, grid: true }]))[0];
+};
+test("Noise and Scale set the pattern's strength and size", async ({
+  page,
+}) => {
+  await show(page, "classic", EMPTY_8, [0, 0]);
+  for (const texture of TEXTURES) {
+    const at = async (fields) => {
+      await setMaterials(page, allOf(texture, { bump: 0, ...fields }));
+      return d4(page);
+    };
+    // Noise 0 is the plain colour; the default shows the pattern
+    const flat = await at({ pattern: 0 });
+    const plain = await at({ pattern: 0.5 });
+    const strong = await at({ pattern: 1 });
+    const what = `${texture}: sd ${[flat, plain, strong]
+      .map((p) => p.sd.toFixed(2))
+      .join(", ")}`;
+    expect(flat.sd, what).toBeLessThan(plain.sd * 0.3);
+    expect(strong.sd, what).toBeGreaterThan(plain.sd * 1.3);
+    // Scale: finer toward 0, larger toward 1 (each a quarter of the way,
+    // twice as fine or as large: a pattern four times finer fades out its
+    // finest detail where a pixel would hold it, by design)
+    const fine = roughnessOf((await at({ pattern: 1, scale: 0.25 })).grid);
+    const usual = roughnessOf((await at({ pattern: 1, scale: 0.5 })).grid);
+    const large = roughnessOf((await at({ pattern: 1, scale: 0.75 })).grid);
+    const sizes = `${texture}: neighbours differ ${[fine, usual, large]
+      .map((v) => v.toFixed(3))
+      .join(", ")}`;
+    expect(fine, sizes).toBeGreaterThan(usual * 1.2);
+    expect(usual, sizes).toBeGreaterThan(large * 1.2);
+  }
+});
 
 // Against the same board drawn plain at the same tier, as the capstones'
 // end grain is: the lighting's own few levels (the plain board reads 2 or 3

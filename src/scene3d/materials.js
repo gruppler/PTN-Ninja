@@ -325,12 +325,15 @@ const LOW_GLASS_FRAGMENT = /* glsl */ `
 // The uniforms of a material's three slots (TEXTURE_HEAD), each the default
 // piece material until set (setPieceMaterials, setSurfaceMaterials)
 const materialUniforms = (roughness) => {
-  const { a, b } = packMaterial(roughness === undefined ? {} : { roughness });
+  const { a, b, c } = packMaterial(
+    roughness === undefined ? {} : { roughness }
+  );
   const slots = (values) =>
     [0, 1, 2].map(() => new Vector4().fromArray(values));
   return {
     uMatA: { value: slots(a) },
     uMatB: { value: slots(b) },
+    uMatC: { value: slots(c) },
     // How strongly its pattern shows (TEXTURE_FRAGMENT): 1, but for the
     // squares' through a flip (scene.js colorSquares)
     uMatFade: { value: 1 },
@@ -339,11 +342,12 @@ const materialUniforms = (roughness) => {
 
 // Writes Looks into a material's slots
 const setSlots = (material, looks, options) => {
-  const { uMatA, uMatB } = material.userData.uniforms;
+  const { uMatA, uMatB, uMatC } = material.userData.uniforms;
   looks.slice(0, 3).forEach((look, i) => {
-    const { a, b } = packMaterial(look, options);
+    const { a, b, c } = packMaterial(look, options);
     uMatA.value[i].fromArray(a);
     uMatB.value[i].fromArray(b);
+    uMatC.value[i].fromArray(c);
   });
 };
 

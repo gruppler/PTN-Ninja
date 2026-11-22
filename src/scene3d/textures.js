@@ -28,8 +28,15 @@ const unit = (value, otherwise) =>
     ? Math.min(1, Math.max(0, value))
     : otherwise;
 
-// A Look as two vec4s: a = [texture index, pattern, uniqueness, bump],
-// b = [roughness, metalness, sheen, clearcoat]. Glass is its gloss and frost
+// How much finer a material's pattern is drawn for its Scale (0..1): its
+// recipe's size at 0.5, four times larger at 1, a quarter at 0
+export const PATTERN_SCALE_RANGE = 4;
+export const patternScale = (scale) =>
+  PATTERN_SCALE_RANGE ** (1 - 2 * unit(scale, 0.5));
+
+// A Look as three vec4s: a = [texture index, pattern, uniqueness, bump],
+// b = [roughness, metalness, sheen, clearcoat], c = [how much finer its
+// pattern is (patternScale), 0, 0, 0]. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
 // in the default piece material. With `surface`, a glass surface (board,
 // panel, frame) drawn as today's composite: at the slot's own roughness,
@@ -40,14 +47,20 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
     return {
       a: [TEXTURE_INDEX.glass, 0, 0, 0],
       b: [unit(look.roughness, DEFAULTS.piece.roughness), 0, 0, 0],
+      c: [1, 0, 0, 0],
     };
   }
   if (look.texture === "glass") {
     return lowGlass
-      ? { a: [0, 0, 0, 0], b: [DEFAULTS.piece.roughness, 0, 0, 0] }
+      ? {
+          a: [0, 0, 0, 0],
+          b: [DEFAULTS.piece.roughness, 0, 0, 0],
+          c: [1, 0, 0, 0],
+        }
       : {
           a: [TEXTURE_INDEX.glass, 0, 0, 0],
           b: [glassRoughness(unit(look.frost, 0)), 0, 0, 0],
+          c: [1, 0, 0, 0],
         };
   }
   const piece = DEFAULTS.piece;
@@ -65,6 +78,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
       field("sheen"),
       field("clearcoat"),
     ],
+    c: [patternScale(field("scale")), 0, 0, 0],
   };
 }
 
@@ -233,7 +247,8 @@ const byKind = (field) =>
 
 // The uniforms, three slots of each, and the textures. surfaceAt gives, at
 // a point p (object space, in squares, times GROUP_SCALE), for a material's
-// a (uMatA: texture index, pattern, uniqueness, bump) and the part's seed
+// a (uMatA: texture index, pattern, uniqueness, bump), its pattern's
+// scale (uMatC's x: how much finer, patternScale) and the part's seed
 // (layout.pieceSeed), its colour's zero-mean change d, in [-1, 1], its
 // height h (for the bump, unscaled) and its roughness's change r (pattern
 // applied). Textures "none" and "glass" give d = h = r = 0. Fine detail fades
@@ -242,6 +257,7 @@ const byKind = (field) =>
 export const TEXTURE_HEAD = /* glsl */ `
   uniform vec4 uMatA[3];
   uniform vec4 uMatB[3];
+  uniform vec4 uMatC[3];
   uniform float uMatFade;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
@@ -382,7 +398,14 @@ export const TEXTURE_HEAD = /* glsl */ `
   #endif
   // (laid: its grain already laid along x, a rail's: not turned by
   // uniqueness)
-  Surface surfaceAt(int kind, vec3 p, float seed, vec4 a, bool laid) {
+  Surface surfaceAt(
+    int kind,
+    vec3 p,
+    float seed,
+    vec4 a,
+    float patternScale,
+    bool laid
+  ) {
     // How much of p a pixel spans, and the way across the surface in p (its
     // normal in the part), both taken before anything branches
     float fw = length(fwidth(p));
@@ -407,7 +430,7 @@ export const TEXTURE_HEAD = /* glsl */ `
     }
     // (as it is in the part, before the texture's scale)
     vec3 o = p;
-    float scale = TEX_SCALE[kind];
+    float scale = TEX_SCALE[kind] * patternScale;
     p = p * scale + offset;
     fw *= scale;
     float rd;
@@ -557,6 +580,10 @@ export const TEXTURE_HEAD = /* glsl */ `
 export const TEXTURE_FRAGMENT = /* glsl */ `
   vec4 matA = uMatA[MAT_SLOT];
   vec4 matB = uMatB[MAT_SLOT];
+  // (its pattern's scale: its slot's, as the pattern is, never eased; a
+  // flip changes a square's slot at its cross-fade's middle, where the
+  // pattern is faded out)
+  vec4 matC = uMatC[MAT_SLOT];
   // (a square's numbers eased toward another slot's, through a flip)
   #ifdef MAT_SLOT_BLEND
     matB = mix(matB, uMatB[MAT_SLOT_BLEND], uMatBlend);
@@ -572,6 +599,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     texRail.xyz * MAT_GROUP_SCALE,
     vMatSeed + 7.31 * texRail.w,
     matA,
+    matC.x,
     texRail.w > 0.0
   );
   // (faded out by uMatFade, to plain at 0)
@@ -597,7 +625,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // look the height goes on smoothly across them, and so does the bump.
   // So too where two rails meet, each its own plank.
   bool texSeam = fwidth(matA.x) + fwidth(matA.z) + fwidth(matA.w)
-    + fwidth(texRail.w) > 0.0;
+    + fwidth(matC.x) + fwidth(texRail.w) > 0.0;
 `;
 
 // After <normal_fragment_maps>: the bump, but on a seam (taken outside the

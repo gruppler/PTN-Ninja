@@ -11,9 +11,13 @@ import { cloneDeep, isPlainObject } from "lodash";
 export const TEXTURES = ["none", "stone", "wood", "metal"];
 // What a part shows
 export const LOOKS = [...TEXTURES, "glass"];
-// A material's numbers, each 0..1; frost is glass's
+// A material's numbers, each 0..1; frost is glass's. "pattern" is how
+// strongly the texture's variation shows (the editor's Noise), "scale" the
+// size of its pattern (0.5 as drawn before it: scene3d/textures.js
+// patternScale)
 export const FIELDS = [
   "pattern",
+  "scale",
   "uniqueness",
   "roughness",
   "metalness",
@@ -74,6 +78,7 @@ export const SLOT_GROUP = {
 const material = (roughness) => ({
   texture: "none",
   pattern: 0.5,
+  scale: 0.5,
   uniqueness: 0.5,
   roughness,
   metalness: 0,

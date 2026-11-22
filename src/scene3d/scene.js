@@ -3303,6 +3303,17 @@ export function createScene(
             numbers: ["x", "y", "z", "w"].map(
               (c) => own[c] + (other[c] - own[c]) * blend
             ),
+            // Its pattern's strength (Noise) and how much finer it is
+            // drawn (Scale's), its slot's: never eased, changed with the
+            // slot where the pattern is faded out
+            pattern: [
+              boardMaterial.userData.uniforms.uMatA.value[
+                Math.round(aSquare.getY(i))
+              ].y,
+              boardMaterial.userData.uniforms.uMatC.value[
+                Math.round(aSquare.getY(i))
+              ].x,
+            ],
             patternSeed: seed,
             patternYaw: Math.atan2(e[8], e[0]),
           };

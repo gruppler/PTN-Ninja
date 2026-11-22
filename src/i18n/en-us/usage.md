@@ -282,15 +282,16 @@ Each part says where its material comes from: its **Own material**, another part
 
 Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Its numbers, each from 0 to 1 (the most used first, the rest under **More**):
 
-- **Pattern**: how strongly the texture shows.
-- **Uniqueness**: how much each piece and square differs from the next.
 - **Roughness**: matte at 1, glossy toward 0.
+- **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
+- **Noise**: how strongly the texture's variation (its grain, veins or speckle) shows; at 0 the surface is its plain colour.
+- **Uniqueness**: how much each piece and square differs from the next.
 - **Metalness**: how much it reflects like metal. Choosing Brushed Metal for a part that still has the default roughness and metalness makes it fully metal.
 - **Sheen**: a soft, cloth-like glow at grazing angles.
 - **Clearcoat**: a glossy varnish over the surface.
 - **Bump**: how deep the texture's relief is.
 
-Pattern, Uniqueness and Bump need a texture. Sheen and Clearcoat are not drawn at Low quality.
+Scale and Noise show only with a texture, and Uniqueness and Bump need one. Sheen and Clearcoat are not drawn at Low quality.
 
 **Glass**: a part is glass when its theme colour is see-through. Choosing Glass makes the part's colour see-through, and **Opacity** sets how much: these change your theme's colour, so the 2D board shows the change too. Some parts share a colour (Flat Edges and Capstones, the borders, the Board and its squares), and the editor says which others it changes. Glass on Everything is for the pieces only; give the board and the frame Glass on their own. On a built-in theme, the change is shown until you close the editor: give it a name and **Save** it as a theme of your own to keep it. Choosing another texture makes the colour solid again. **Frost** blurs and whitens what shows through glass; a border takes its piece's frost. At Low quality, glass pieces are drawn see-through; at Medium they show their thickness and reflections; at High, what is behind them bends and blurs through them.
 
