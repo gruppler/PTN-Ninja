@@ -63,13 +63,16 @@ const withKeys = (theme, keys, from) =>
 // What an editor changed since it opened: `snapshot`, the theme as it
 // opened (or as last saved); `touched`, the keys it changed since; and
 // `others`, the keys the other editor changed since, as it left them.
-// `keep`: it is closing in the other's place, or hidden (a narrow screen),
-// and takes nothing back; `done`: it already has.
+// `keep`: it is closing in the other's place, or hidden, and takes nothing
+// back; `hidden`: unmounted by a narrow screen while the address still
+// names it, so still open (the other is not the last); `done`: it has
+// taken back what it takes back.
 const session = (theme) => ({
   snapshot: cloneDeep(theme),
   touched: {},
   others: {},
   keep: false,
+  hidden: false,
   done: false,
 });
 
@@ -141,6 +144,10 @@ export default {
       if (!state.editors.length && !state.initialTheme) {
         commit("SET_INITIAL_THEME", rootState.ui.theme);
       }
+      if (state.editors.includes(editor)) {
+        // (hidden, and shown again: the same session)
+        commit("MARK_SESSION", { editor, keep: false, hidden: false });
+      }
       commit("ADD_EDITOR", { editor, theme: rootState.ui.theme });
     },
     // What a closing editor takes back, at once. The last one: whatever
@@ -183,6 +190,11 @@ export default {
     KEEP({ commit }, editor) {
       commit("MARK_SESSION", { editor, keep: true });
     },
+    // Hidden by a narrow screen, the address still naming it: open still,
+    // nothing taken back, till it shows again or the address drops it
+    HIDE({ commit }, editor) {
+      commit("MARK_SESSION", { editor, keep: true, hidden: true });
+    },
     // An editor's dialog starts to close (not in the other's place)
     LEAVE({ dispatch }, editor) {
       return dispatch("TAKE_BACK", editor);
@@ -191,7 +203,15 @@ export default {
     // Back, another dialog). The last one puts back what was not kept;
     // one closed in the other's place (a phone), a tick later, once the
     // other has opened and carries on with the same changes.
-    async CLOSE({ state, commit, dispatch, rootState }, editor) {
+    // A hidden one stays open as it unmounts; closed when the address no
+    // longer names it (`drop`).
+    async CLOSE({ state, commit, dispatch, rootState }, payload) {
+      const { editor, drop } =
+        typeof payload === "string" ? { editor: payload } : payload;
+      const session = state.sessions[editor];
+      if (session && session.hidden && !drop) {
+        return;
+      }
       await dispatch("TAKE_BACK", editor);
       commit("REMOVE_EDITOR", editor);
       await Promise.resolve();

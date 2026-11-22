@@ -423,6 +423,56 @@ test("Cancel puts the board's theme back as the editor starts to close", async (
   await expect.poll(() => color(page, "player1flat")).toBe(classic);
 });
 
+// (F2) On a narrow screen with both in the address, the editor shown is
+// not the last: its Cancel takes back its own changes only, and the other
+// (hidden) keeps its own
+test("Cancel on a narrow screen leaves the hidden editor's changes", async ({
+  page,
+}) => {
+  const flat = await color(page, "player1flat");
+  await go(page, "/materials");
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+  const glass = await color(page, "player1special");
+  await otherButton(materialsCard(page)).click();
+  await expect(themeCard(page)).toBeVisible();
+  await settledDialogs(page);
+  const field = await colorField(page, "Player 1 Flat");
+  await field.fill("#336699");
+  await expect.poll(() => color(page, "player1flat")).toBe("#336699");
+  // Narrower: Theme (opened last) shown alone
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(materialsCard(page)).toHaveCount(0);
+  await expect(themeCard(page)).toBeVisible();
+  await settledDialogs(page);
+  await cancelTheme(page);
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect(materialsCard(page)).toBeVisible();
+  await expect.poll(() => color(page, "player1flat")).toBe(flat);
+  expect(await color(page, "player1special")).toBe(glass);
+  await expect(
+    materialsCard(page).locator('[data-texture="glass"]')
+  ).toHaveAttribute("tabindex", "0");
+});
+
+// (F2) The hidden editor is still open: another dialog then closes it
+// too, and a built-in theme is left as it was
+test("another dialog on a narrow screen closes the hidden editor too", async ({
+  page,
+}) => {
+  const classic = await color(page, "player1special");
+  await openBoth(page);
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(themeCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  await go(page, "/help");
+  await expect(materialsCard(page)).toHaveCount(0);
+  await expect.poll(() => color(page, "player1special")).toBe(classic);
+  expect(await store(page, "state.themeEditor.editors")).toEqual([]);
+});
+
 test("Materials' Reset puts the colours back in the Theme editor too", async ({
   page,
 }) => {

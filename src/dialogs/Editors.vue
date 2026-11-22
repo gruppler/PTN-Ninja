@@ -143,15 +143,16 @@ export default {
       if (editorsOf(route).length) {
         this.track();
       }
+      this.dropHidden();
     },
     // The other shown beside the one shown (opened beside it, or the
     // window widened with both open): side by side
     shown(shown, was) {
-      // (one hidden by a narrower window: as if swapped, not closed)
+      // (one hidden by a narrower window: still open, not closed)
       was
         .filter((editor) => !shown.includes(editor))
         .filter((editor) => this.opened.includes(editor))
-        .forEach((editor) => this.$store.dispatch("themeEditor/KEEP", editor));
+        .forEach((editor) => this.$store.dispatch("themeEditor/HIDE", editor));
       if (shown.length > 1 && was.length === 1) {
         const still = was[0];
         this.$nextTick(() => this.place(still, this.otherOf(still), true));
@@ -182,6 +183,9 @@ export default {
       this.$nextTick(() => this.place(this.shown[0], this.shown[1], false));
     }
   },
+  beforeDestroy() {
+    this.dropHidden(true);
+  },
   // Back (or Close) from both to one: the history walked back past what
   // was pushed since the second opened, arriving at the one left as it is
   // now, in its own route
@@ -211,6 +215,17 @@ export default {
         this.entries = [...this.entries, entry];
       }
       this.save();
+    },
+    // Editors hidden by a narrow screen that the address no longer names
+    // (or, `all`, every one, the editors going): closed
+    dropHidden(all) {
+      const { editors, sessions } = this.$store.state.themeEditor;
+      editors
+        .filter((editor) => sessions[editor] && sessions[editor].hidden)
+        .filter((editor) => all || !this.opened.includes(editor))
+        .forEach((editor) =>
+          this.$store.dispatch("themeEditor/CLOSE", { editor, drop: true })
+        );
     },
     save() {
       saveSession(this.session, {
