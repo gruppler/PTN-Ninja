@@ -25,6 +25,13 @@ const materialsCard = (page) =>
   page.locator(".materials-config .dialog-content");
 const otherButton = (card) => card.locator("[data-editor-other]");
 
+// The two cards apart, side by side
+const apart = async (page) => {
+  const a = await themeCard(page).boundingBox();
+  const b = await materialsCard(page).boundingBox();
+  return Boolean(a && b) && (a.x + a.width <= b.x || b.x + b.width <= a.x);
+};
+
 const settledDialogs = (page) =>
   expect(page.locator('.q-dialog [class*="-enter-active"]')).toHaveCount(0);
 const go = async (page, route) => {
@@ -203,6 +210,9 @@ test("Back closes the editor opened last; reload opens what the address says", a
   await expect(
     materialsCard(page).locator("[data-material-editing]")
   ).toHaveAttribute("data-material-editing", "cap");
+  // Side by side, not one on top of the other
+  await settledDialogs(page);
+  await expect.poll(() => apart(page)).toBe(true);
 });
 
 test("closing the editor opened first leaves the other at its own address", async ({
@@ -452,5 +462,91 @@ test.describe("history", () => {
     await settledDialogs(page);
     await cancelTheme(page);
     await allClosed(page);
+  });
+});
+
+// A card's left edge each frame, and the window's width then, till stopped
+const watchLeft = (page, selector) =>
+  page
+    .evaluate((selector) => {
+      window.__lefts = [];
+      const step = () => {
+        const card = document.querySelector(selector);
+        if (card) {
+          window.__lefts.push({
+            width: window.innerWidth,
+            left: card.getBoundingClientRect().left,
+          });
+        }
+        window.__leftsFrame = requestAnimationFrame(step);
+      };
+      step();
+    }, selector)
+    .then(
+      () => () =>
+        page.evaluate(() => {
+          cancelAnimationFrame(window.__leftsFrame);
+          const lefts = window.__lefts;
+          delete window.__lefts;
+          delete window.__leftsFrame;
+          return lefts;
+        })
+    );
+const dragHeader = async (page, card, dx, dy) => {
+  const title = card.locator("header .text-h6");
+  const box = await title.boundingBox();
+  const x = box.x + 10;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 5 });
+  await page.mouse.move(x + dx, y + dy, { steps: 5 });
+  await page.mouse.up();
+};
+
+test.describe("placement", () => {
+  test("widening the window with both open shows the other beside, nothing jumping", async ({
+    page,
+  }) => {
+    await openBoth(page);
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect(materialsCard(page)).toBeVisible();
+    expect(await path(page)).toBe("/theme/materials");
+    await settledDialogs(page);
+    const stop = await watchLeft(page, ".materials-config .dialog-content");
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await expect.poll(() => apart(page)).toBe(true);
+    // Materials, at the new width, stays where it is or eases: never a
+    // jump
+    const lefts = (await stop())
+      .filter(({ width }) => width === 1600)
+      .map(({ left }) => left);
+    const what = JSON.stringify(lefts.map(Math.round));
+    const total = Math.abs(lefts.at(-1) - lefts[0]);
+    const steps = lefts.slice(1).map((left, i) => Math.abs(left - lefts[i]));
+    expect(Math.max(0, ...steps), what).toBeLessThanOrEqual(
+      Math.max(1, total / 3)
+    );
+  });
+
+  test("a card the user moved stays as the other comes back beside it", async ({
+    page,
+  }) => {
+    await openBoth(page);
+    await dragHeader(page, materialsCard(page), -300, 40);
+    const moved = await materialsCard(page).boundingBox();
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(themeCard(page)).toHaveCount(0);
+    await settledDialogs(page);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await expect.poll(() => apart(page)).toBe(true);
+    const after = await materialsCard(page).boundingBox();
+    expect(Math.abs(after.x - moved.x)).toBeLessThan(1);
+    expect(Math.abs(after.y - moved.y)).toBeLessThan(1);
   });
 });

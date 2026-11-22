@@ -97,10 +97,12 @@ export default {
         this.track();
       }
     },
-    // The other opened beside the one open: side by side
-    opened(opened, was) {
-      if (opened.length > was.length && this.shown.length > 1) {
-        this.$nextTick(() => this.place(opened[0], opened[1]));
+    // The other shown beside the one shown (opened beside it, or the
+    // window widened with both open): side by side
+    shown(shown, was) {
+      if (shown.length > 1 && was.length === 1) {
+        const still = was[0];
+        this.$nextTick(() => this.place(still, this.otherOf(still), true));
       }
     },
   },
@@ -110,6 +112,12 @@ export default {
     // From an address naming both, on a narrow screen: the one opened last
     if (this.opened.length > 1 && !this.wide) {
       this.$router.replace(this.routeOf(this.opened.slice(-1)));
+    }
+  },
+  mounted() {
+    // Both at once from the start (a reload, an address): side by side
+    if (this.shown.length > 1) {
+      this.$nextTick(() => this.place(this.shown[0], this.shown[1], false));
     }
   },
   // Back (or Close) from both to one: the history walked back past what
@@ -229,33 +237,46 @@ export default {
         this.$nextTick(() => vm && vm.close());
       }
     },
-    // The card opened last put beside the other: the pair centred while
-    // the first is where it opened, else beside it where there is more
-    // room. The first glides there; the second opens in its place.
-    place(first, second) {
-      const a = this.editorVm(first);
-      const b = this.editorVm(second);
+    // The card coming into view (`coming`) put beside the other
+    // (`still`): the pair centred, in the order they opened, while `still`
+    // is where it opened (it glides there, if `glide`); else beside it
+    // where there is more room, `still` left where the user put it. Placed
+    // by where each card's layout puts it, not where it is drawn, which
+    // its opening transition may still be scaling.
+    place(still, coming, glide, tries = 0) {
+      const a = this.editorVm(still);
+      const b = this.editorVm(coming);
       const cardA = a && a.card();
       const cardB = b && b.card();
       if (!cardA || !cardB) {
+        // (its dialog not drawn yet)
+        if (tries < 10 && a && b) {
+          requestAnimationFrame(() =>
+            this.place(still, coming, glide, tries + 1)
+          );
+        }
         return;
       }
       const width = window.innerWidth;
-      const rect = cardA.getBoundingClientRect();
+      const widthA = cardA.offsetWidth;
       const widthB = cardB.offsetWidth;
+      const homeA = (width - widthA) / 2;
       const homeB = (width - widthB) / 2;
       const dialogA = a.$refs.dialog;
       const { x, y } = dialogA.moveOffset;
       let left;
-      if (!x && !y && rect.width + GAP + widthB <= width) {
-        const start = (width - rect.width - GAP - widthB) / 2;
-        dialogA.moveTo({ x: x + start - rect.left, y }, true);
-        left = start + rect.width + GAP;
+      if (!x && !y && widthA + GAP + widthB <= width) {
+        const start = (width - widthA - GAP - widthB) / 2;
+        const firstA = this.opened.indexOf(still) < this.opened.indexOf(coming);
+        dialogA.moveTo(
+          { x: (firstA ? start : start + widthB + GAP) - homeA, y },
+          glide
+        );
+        left = firstA ? start + widthA + GAP : start;
       } else {
-        left =
-          width - rect.right >= rect.left
-            ? rect.right + GAP
-            : rect.left - GAP - widthB;
+        const leftA = homeA + x;
+        const rightA = leftA + widthA;
+        left = width - rightA >= leftA ? rightA + GAP : leftA - GAP - widthB;
         left = onScreen(left, widthB, width);
       }
       b.$refs.dialog.moveTo({ x: left - homeB, y: 0 });
