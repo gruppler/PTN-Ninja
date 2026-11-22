@@ -1,6 +1,7 @@
 // @ts-check
 // Quality (ui.board3DQuality, utils/quality.js, scene3d/tiers.js): what each
 // tier draws, the programs compiled before they are needed, and Auto
+const { devices } = require("@playwright/test");
 const { test, expect, loadPTN, openApp } = require("./helpers");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
 const { QUALITY } = require("../../src/utils/quality.js");
@@ -17,6 +18,7 @@ const {
   saveTheme,
   find,
   showing,
+  CHEAP_SCENE,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -636,6 +638,36 @@ test("without parallel compiles, a new tier compiles behind the spinner", async 
     }
     expect(seen.compiling).toEqual([]);
   } finally {
+    await openApp(page, { timeout: 120000 });
+  }
+});
+
+// A theme change may make the pieces' programs anew: a tier compiled
+// before it is not counted as compiled after it, so without parallel
+// compiles it is compiled behind the spinner again
+test("without parallel compiles, a tier compiled before a theme change compiles behind the spinner after it", async ({
+  page,
+}) => {
+  try {
+    await patchedPage(page, { hideParallel: true });
+    await show(page);
+    await chooseQuality(page, "high");
+    await chooseQuality(page, "medium");
+    await setUI(page, "themeID", "bubbletron");
+    await sceneAtRest(page);
+    await watchFrames(page);
+    let seen;
+    try {
+      await chooseQuality(page, "high");
+    } finally {
+      seen = await stopWatching(page);
+    }
+    expect(seen.spinner).toEqual([true, false]);
+  } finally {
+    await page.evaluate(() => {
+      const { state, dispatch } = window.app.$store;
+      return dispatch("ui/SET_UI", ["themeID", state.ui.defaults.themeID]);
+    });
     await openApp(page, { timeout: 120000 });
   }
 });
@@ -1390,6 +1422,82 @@ test("a drag whose end goes unseen stops counting as busy", async ({
   } finally {
     await page.mouse.up();
     await sceneAtRest(page);
+  }
+});
+
+// On a touch screen the browser may send a finger's pointercancel while
+// Quasar's touch-pan goes on following its touch events: the drag goes on
+// (it ends by its own touchend, or blur, or going stale)
+test("a finger's drag of the view goes on through a pointercancel", async ({
+  browser,
+  baseURL,
+}) => {
+  // A second app loaded beside the worker's own
+  test.setTimeout(400000);
+  // A touchscreen from the start, in a page of its own: Quasar's
+  // v-touch-pan listens for touches only where the page found one when it
+  // loaded
+  const context = await browser.newContext({
+    ...devices["Desktop Chrome"],
+    hasTouch: true,
+    baseURL,
+  });
+  const page = await context.newPage();
+  try {
+    const cdp = await context.newCDPSession(page);
+    await openApp(page, { timeout: 120000 });
+    await page.evaluate(
+      (options) => (window.__sceneTest = options),
+      CHEAP_SCENE
+    );
+    await setUI(page, "showPTN", false);
+    await loadPTN(page, POSITION);
+    await topView(page).enter3D();
+    expect(await page.evaluate(() => window.app.$q.platform.has.touch)).toBe(
+      true
+    );
+    await sceneAtRest(page);
+    const touch = (type, points) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      });
+    // The view: its tilt and its turntable's turn (which a drag turns, as
+    // chosen)
+    const rotation = () =>
+      page.evaluate(() => {
+        const { boardRotation, turntable } = window.__vm.Board;
+        return [...boardRotation, ...turntable];
+      });
+    const [x, y] = await emptySpace(page);
+    await touch("touchStart", [[x, y]]);
+    try {
+      for (let i = 1; i <= 4; i++) {
+        await touch("touchMove", [[x + 10 * i, y - 10 * i]]);
+      }
+      expect(await page.evaluate(() => window.__vm.Board.rotating)).toBe(true);
+      await page.evaluate(() =>
+        window.dispatchEvent(
+          new PointerEvent("pointercancel", { pointerType: "touch" })
+        )
+      );
+      // (past the wait a missed release is ended after)
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => window.__vm.Board.rotating)).toBe(true);
+      const before = await rotation();
+      for (let i = 5; i <= 8; i++) {
+        await touch("touchMove", [[x + 10 * i, y - 10 * i]]);
+      }
+      expect(await page.evaluate(() => window.__vm.Board.rotating)).toBe(true);
+      expect(await rotation()).not.toEqual(before);
+    } finally {
+      await touch("touchEnd", []);
+    }
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.rotating))
+      .toBe(false);
+  } finally {
+    await context.close();
   }
 });
 

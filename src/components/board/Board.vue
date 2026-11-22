@@ -1231,14 +1231,16 @@ export default {
     gestureBlur() {
       this.endViewGesture(true);
     },
-    // A pointer let go, or taken over by the browser, while the view turns:
+    // A mouse let go, or taken over by the browser, while the view turns:
     // once the drag's own handlers have had it, a drag they leave under way
     // (and no drag begun since) ends (a release outside the window they
-    // missed)
+    // missed). Not a finger's: the browser may cancel its pointer while
+    // touch-pan goes on following its touch events, and its drag ends by
+    // its own touchend or touchcancel (or blur, or going stale).
     gestureRelease(event) {
       if (
-        event.type === "pointerup" &&
-        (event.pointerType !== "mouse" || event.buttons & 5)
+        event.pointerType !== "mouse" ||
+        (event.type === "pointerup" && event.buttons & 5)
       ) {
         return;
       }

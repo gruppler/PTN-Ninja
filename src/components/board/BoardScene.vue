@@ -376,11 +376,14 @@ export default {
     giveTheme(colors) {
       if (!this.scene || this.lost || !colors) return;
       this.scene.setTheme(colors);
+      // (its programs perhaps made anew: no tier counts as compiled)
+      this.tierChange.forget();
       this.given("theme");
     },
     giveMaterials(materials) {
       if (!this.scene || this.lost || !materials) return;
       this.scene.setMaterials(materials);
+      this.tierChange.forget();
       this.given("materials");
     },
     // A turn of the board, if one is pending, goes with the squares and the
@@ -803,7 +806,9 @@ export default {
       this.lost = false;
       this.started = false;
       this.parts = {};
-      // (a change of tier dropped as it was lost)
+      // (a change of tier dropped as it was lost; and only the tier in use
+      // compiled again)
+      this.tierChange.forget();
       this.scene.setQuality(this.qualityInUse);
       this.qualityReadout.applied = this.qualityInUse;
       this.giveAll();

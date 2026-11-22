@@ -296,8 +296,10 @@ export const STARVE_MS = 10000;
 //
 // `settled()` is said as the scene settles (which a quiet rest starts
 // from); `cancel()` drops a change waiting (the scene lost, left or let
-// go); `pending()` says if one is. For tests, `useClock(now)` times all of
-// it by `now()` in place of performance.now (null: by that again).
+// go); `forget()` counts no tier as compiled before (the materials made
+// anew: a theme or materials given, a context restored); `pending()` says
+// if one is. For tests, `useClock(now)` times all of it by `now()` in place
+// of performance.now (null: by that again).
 export function createTierChange({
   inUse,
   atRest,
@@ -503,6 +505,9 @@ export function createTierChange({
     cancel() {
       drop();
       stop();
+    },
+    forget() {
+      known.clear();
     },
     pending: () => job !== null,
     useClock(next) {
