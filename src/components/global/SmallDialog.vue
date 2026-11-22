@@ -5,6 +5,7 @@
     :value="model"
     :maximized="maximized"
     :seamless="seamless"
+    :content-style="stackStyle"
     @before-show="resetMove"
     @hide="hide"
     v-on="$listeners"
@@ -20,6 +21,7 @@
       }"
       :style="contentStyle"
       :data-sheet-sized="sheetSized ? '' : null"
+      @pointerdown.capture="raise"
     >
       <header
         class="bg-accent"
@@ -64,6 +66,14 @@ const sheet = Vue.observable({ height: null });
 let sheets = 0;
 let sheetReset = null;
 
+// Seamless dialogs open at once (the theme and materials editors), the one
+// raised last last: pressed, maximized, or opened last. One not maximized
+// is always drawn above one maximized, so a card is never buried under a
+// dialog that fills the window. Below Quasar's own layer ($z-fullscreen)
+// but for the one in front, so menus and other dialogs stay above them.
+const Z_FRONT = 6000;
+const stack = Vue.observable({ order: [] });
+
 export default {
   name: "small-dialog",
   mixins: [movableDialog, maximizableDialog],
@@ -88,6 +98,17 @@ export default {
   computed: {
     model() {
       return this.value;
+    },
+    stackStyle() {
+      if (!this.seamless || stack.order.length < 2) {
+        return null;
+      }
+      const ranked = [...stack.order].sort(
+        (a, b) =>
+          Number(!a.maximized) - Number(!b.maximized) ||
+          stack.order.indexOf(a) - stack.order.indexOf(b)
+      );
+      return { zIndex: Z_FRONT - (ranked.length - 1 - ranked.indexOf(this)) };
     },
     // At the foot of the screen (position "bottom"): its header drags its
     // height
@@ -151,6 +172,9 @@ export default {
     // Held at its size till Quasar's dialog (drawn on its own) has taken
     // the new one, then eased there (`sheetHold`).
     maximized(maximized) {
+      if (maximized) {
+        this.raise();
+      }
       const content = this.$refs.content;
       if (
         !(this.isSheet || this.fillMaximized) ||
@@ -211,6 +235,9 @@ export default {
     },
   },
   mounted() {
+    if (this.seamless) {
+      this.raise();
+    }
     if (this.isSheet) {
       sheets++;
       clearTimeout(sheetReset);
@@ -224,6 +251,7 @@ export default {
     }
   },
   beforeDestroy() {
+    stack.order = stack.order.filter((dialog) => dialog !== this);
     if (this.isSheet) {
       // (the dragged height forgotten once no sheet is open, after one
       // put in another's place has had its turn)
@@ -292,6 +320,13 @@ export default {
           marked.forEach((element) => element.removeAttribute(OWN_KEYS))
         );
       }
+    },
+    // In front of the other seamless dialogs (stackStyle)
+    raise() {
+      if (!this.seamless || stack.order[stack.order.length - 1] === this) {
+        return;
+      }
+      stack.order = [...stack.order.filter((dialog) => dialog !== this), this];
     },
     pointerDown(event) {
       if (this.isSheet) {

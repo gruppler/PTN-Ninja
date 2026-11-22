@@ -9,7 +9,7 @@
       v-bind="attrsOf(editor)"
       :other-open="shown.length > 1"
       :part-pushed="partPushed"
-      @other="toggleEditor(otherOf(editor))"
+      @other="showOther(otherOf(editor))"
       @closing="closing(editor)"
       @hide="hidden(editor)"
     />
@@ -318,7 +318,29 @@ export default {
         this.$router.go(-count);
       }
     },
-    // The header's button, or the theme hotkey: an editor opened, beside
+    // An editor's header button for the other: it opened (as the hotkey
+    // does); or, open, brought forward (behind the first, or hidden by a
+    // narrow screen, in its place). Never closed: its edits are kept.
+    showOther(editor) {
+      if (!this.opened.includes(editor)) {
+        this.toggleEditor(editor);
+      } else if (!this.shown.includes(editor)) {
+        // (the address, in the other order: it shown, this one hidden)
+        this.$router.replace(
+          this.routeOf([
+            ...this.opened.filter((other) => other !== editor),
+            editor,
+          ])
+        );
+      } else {
+        const vm = this.editorVm(editor);
+        if (vm && vm.$refs.dialog) {
+          vm.$refs.dialog.raise();
+        }
+      }
+    },
+    // The theme hotkey (and the header's button for an editor not open):
+    // an editor opened, beside
     // the one open where there is room, else in its place; or closed
     toggleEditor(editor) {
       if (this.opened.includes(editor)) {

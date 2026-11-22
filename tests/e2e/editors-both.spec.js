@@ -520,6 +520,9 @@ test("Materials' Reset puts the colours back in the Theme editor too", async ({
   await chooseTexture(page, "cap", "glass");
   const special = await colorField(page, "Player 1 Special");
   await expect(special).toHaveValue(/80$/);
+  // (Materials, grown wider by its part's page, under the Theme card last
+  // pressed: brought to the front by a press on its header)
+  await materialsCard(page).locator("header .text-h6").click();
   await materialsCard(page)
     .getByRole("button", { name: "Reset", exact: true })
     .click();
@@ -913,5 +916,124 @@ test.describe("placement", () => {
     const after = await materialsCard(page).boundingBox();
     expect(Math.abs(after.x - moved.x)).toBeLessThan(1);
     expect(Math.abs(after.y - moved.y)).toBeLessThan(1);
+  });
+});
+
+// (N2) Two cards, one or both maximized: the one pressed last in front,
+// one not maximized always above one maximized, and each header's button
+// for the other brings it forward, never closing it
+test.describe("stacking", () => {
+  // The stacking of an editor's dialog, and whether its card's middle is
+  // its own (nothing over it)
+  const zOf = (page, card) =>
+    card.evaluate((el) =>
+      Number(getComputedStyle(el.closest(".q-dialog")).zIndex)
+    );
+  const onTop = (card) =>
+    card.evaluate((el) => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        left + width / 2,
+        top + Math.min(height / 2, 30)
+      );
+      return Boolean(hit && el.contains(hit));
+    });
+  const pressTitle = (card) => card.locator("header .text-h6").click();
+  const maximize = (card) => card.locator(".dialog-maximize").click();
+  test("a maximized Materials never buries the Theme card", async ({
+    page,
+  }) => {
+    await openBoth(page);
+    try {
+      await maximize(materialsCard(page));
+      await settledDialogs(page);
+      await expect
+        .poll(async () => (await materialsCard(page).boundingBox()).width)
+        .toBeGreaterThan(1598);
+      await expect.poll(() => onTop(themeCard(page))).toBe(true);
+      // Its controls take clicks
+      const style = themeCard(page)
+        .locator(".q-expansion-item .q-item")
+        .filter({ hasText: "Style" });
+      await style.click();
+      await expect(style).toHaveAttribute("aria-expanded", "true");
+      // Pressing Materials leaves the Theme card above it
+      await pressTitle(materialsCard(page));
+      await expect.poll(() => onTop(themeCard(page))).toBe(true);
+    } finally {
+      await maximize(materialsCard(page));
+    }
+  });
+
+  test("the card pressed last is in front", async ({ page }) => {
+    await openBoth(page);
+    await pressTitle(materialsCard(page));
+    await expect
+      .poll(
+        async () =>
+          (await zOf(page, materialsCard(page))) >
+          (await zOf(page, themeCard(page)))
+      )
+      .toBe(true);
+    await pressTitle(themeCard(page));
+    await expect
+      .poll(
+        async () =>
+          (await zOf(page, themeCard(page))) >
+          (await zOf(page, materialsCard(page)))
+      )
+      .toBe(true);
+  });
+
+  test("both maximized, each one's button brings the other forward", async ({
+    page,
+  }) => {
+    await openBoth(page);
+    const field = await colorField(page, "Player 1 Flat");
+    await field.fill("#336699");
+    await expect.poll(() => color(page, "player1flat")).toBe("#336699");
+    try {
+      await maximize(materialsCard(page));
+      await settledDialogs(page);
+      await maximize(themeCard(page));
+      await settledDialogs(page);
+      // Maximized last: Theme in front
+      await expect.poll(() => onTop(themeCard(page))).toBe(true);
+      await otherButton(themeCard(page)).click();
+      await expect.poll(() => onTop(materialsCard(page))).toBe(true);
+      await expect(themeCard(page)).toHaveCount(1);
+      await otherButton(materialsCard(page)).click();
+      await expect.poll(() => onTop(themeCard(page))).toBe(true);
+      await expect(materialsCard(page)).toHaveCount(1);
+      // Nothing closed, nothing lost
+      expect(await path(page)).toBe("/theme/materials");
+      expect(await color(page, "player1flat")).toBe("#336699");
+    } finally {
+      await maximize(themeCard(page));
+      await otherButton(themeCard(page)).click();
+      await maximize(materialsCard(page));
+    }
+  });
+
+  test("on a narrow screen, the button shows the hidden editor", async ({
+    page,
+  }) => {
+    await openBoth(page);
+    const field = await colorField(page, "Player 1 Flat");
+    await field.fill("#336699");
+    await expect.poll(() => color(page, "player1flat")).toBe("#336699");
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(themeCard(page)).toHaveCount(0);
+    await settledDialogs(page);
+    await otherButton(materialsCard(page)).click();
+    await expect(themeCard(page)).toBeVisible();
+    await expect(materialsCard(page)).toHaveCount(0);
+    expect(await color(page, "player1flat")).toBe("#336699");
+    // And back
+    await settledDialogs(page);
+    await otherButton(themeCard(page)).click();
+    await expect(materialsCard(page)).toBeVisible();
+    await expect(themeCard(page)).toHaveCount(0);
+    expect(await color(page, "player1flat")).toBe("#336699");
   });
 });
