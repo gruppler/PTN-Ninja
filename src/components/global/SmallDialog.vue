@@ -40,6 +40,11 @@ import maximizableDialog from "./maximizableDialog";
 // Marks the control whose Enter or Space is its own (src/boot/shortkey.js)
 const OWN_KEYS = "data-own-keys";
 
+// How a sheet at the foot of the screen eases to its new height, maximized
+// or restored ($generic-hover-transition)
+const SHEET_MS = 300;
+const SHEET_EASE = `${SHEET_MS}ms cubic-bezier(0.25, 0.8, 0.5, 1)`;
+
 export default {
   name: "small-dialog",
   mixins: [movableDialog, maximizableDialog],
@@ -65,6 +70,59 @@ export default {
       );
     },
   },
+  watch: {
+    // A sheet at the foot of the screen (position "bottom"), maximized or
+    // restored, eases from the one size to the other, its header with it.
+    // Held at its size till Quasar's dialog (drawn on its own) has taken
+    // the new one, then eased there.
+    maximized(maximized) {
+      const content = this.$refs.content;
+      if (this.$attrs.position !== "bottom" || !content) {
+        return;
+      }
+      const style = content.style;
+      const inner = content.parentElement;
+      const size = () => ({
+        width: content.offsetWidth,
+        height: content.offsetHeight,
+      });
+      const hold = ({ width, height }) => {
+        style.maxWidth = style.maxHeight = "none";
+        style.width = width + "px";
+        style.height = height + "px";
+      };
+      const clear = () => {
+        ["transition", "width", "height", "maxWidth", "maxHeight"].forEach(
+          (key) => (style[key] = "")
+        );
+      };
+      clearTimeout(this.sheetTimer);
+      cancelAnimationFrame(this.sheetFrame);
+      clear();
+      const from = size();
+      style.transition = "none";
+      hold(from);
+      let frames = 0;
+      const ease = () => {
+        const taken =
+          inner.classList.contains("q-dialog__inner--maximized") === maximized;
+        if (!taken && frames++ < 10) {
+          this.sheetFrame = requestAnimationFrame(ease);
+          return;
+        }
+        // (its new size, measured unheld, then eased to from where it is)
+        clear();
+        const to = size();
+        style.transition = "none";
+        hold(from);
+        content.getBoundingClientRect();
+        style.transition = `width ${SHEET_EASE}, height ${SHEET_EASE}`;
+        hold(to);
+        this.sheetTimer = setTimeout(clear, SHEET_MS + 50);
+      };
+      this.$nextTick(ease);
+    },
+  },
   mounted() {
     if (this.seamless) {
       // On the window, in its capture phase: before vue-shortkey's
@@ -75,6 +133,8 @@ export default {
     }
   },
   beforeDestroy() {
+    clearTimeout(this.sheetTimer);
+    cancelAnimationFrame(this.sheetFrame);
     window.removeEventListener("keydown", this.keydown, true);
     window.removeEventListener("keyup", this.keyup, true);
   },
@@ -142,6 +202,12 @@ export default {
 
 <style lang="scss">
 .small-dialog {
+  // A sheet at the foot of the screen, maximized: the whole screen, still
+  // from its foot, as it eases between the two (the maximized watcher)
+  .q-dialog__inner--maximized.q-dialog__inner--bottom {
+    top: 0;
+    align-items: flex-end;
+  }
   // Moved beside another dialog (movableDialog's moveTo)
   .dialog-content.dialog-gliding {
     transition: transform 300ms cubic-bezier(0.25, 0.8, 0.5, 1);

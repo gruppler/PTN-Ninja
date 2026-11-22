@@ -9,6 +9,7 @@
       disablePointerEvents,
       'theme-config non-selectable': true,
     }"
+    :position="bottom ? 'bottom' : 'standard'"
     no-backdrop-dismiss
     seamless
     v-bind="$attrs"
@@ -45,7 +46,7 @@
       </dialog-header>
     </template>
 
-    <q-list style="width: 320px">
+    <q-list class="theme-config-list">
       <ThemeSelector
         :value="initialThemeID"
         @input="selectTheme"
@@ -343,6 +344,11 @@ export default {
     themes() {
       return this.$store.getters["ui/themes"];
     },
+    // On a phone held upright, the editor at the foot of the screen, the
+    // board above it (as the materials editor)
+    bottom() {
+      return this.$q.screen.width < this.$q.screen.sizes.sm;
+    },
     // The theme as closing puts it back: one for both editors (store/
     // themeEditor.js)
     initialTheme() {
@@ -571,6 +577,25 @@ export default {
 </script>
 
 <style lang="scss">
+.theme-config-list {
+  width: 320px;
+  max-width: 100%;
+  // (maximized, or a sheet across the foot of a phone's screen)
+  .q-dialog__inner--maximized &,
+  .q-dialog__inner--bottom & {
+    width: 100%;
+  }
+}
+// At the foot of a phone's screen, no taller than the materials editor's
+// sheet: the board's top rows show above it, and take its taps (the dialog
+// is seamless). Over Quasar's own cap for a phone's browser
+// (body.platform-android .q-dialog__inner--minimized > div)
+body
+  .q-dialog.theme-config
+  .q-dialog__inner--minimized.q-dialog__inner--bottom
+  > .dialog-content {
+  max-height: 60vh;
+}
 .q-dialog.theme-config {
   &.seethrough {
     .dialog-content,
