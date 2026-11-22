@@ -37,6 +37,11 @@ const WIDE = 760;
 // Between the two cards side by side
 const GAP = 16;
 
+// Where closing the editors goes when they opened with the page itself
+// (an address typed or followed): the history before them is not the
+// app's to go back to
+const HOME = { path: "/" };
+
 // What marks a history entry as one of the editors', and which: the
 // session (one for each time the editors open) and its place in it
 const SESSION = "editorsSession";
@@ -55,6 +60,15 @@ let sessions = 0;
 export default {
   name: "Editors",
   inheritAttrs: false,
+  // (opened with the page: no route of the app's before it. Run again,
+  // on the same component, as one editors' route follows another)
+  beforeRouteEnter(to, from, next) {
+    next((vm) => {
+      if (!from.matched.length) {
+        vm.withPage = true;
+      }
+    });
+  },
   data() {
     return {
       components: { theme: ThemeConfig, materials: MaterialsConfig },
@@ -63,6 +77,8 @@ export default {
       // The history since the first editor opened, the first entry first:
       // the editors each showed, and the materials editor's part
       entries: [],
+      // Opened with the page
+      withPage: false,
     };
   },
   computed: {
@@ -229,6 +245,9 @@ export default {
           )
         );
         this.leaveTo(this.routeOf(rest), count - 1 - to);
+      } else if (this.withPage) {
+        // (back to the first entry, then the app in its place)
+        this.leaveTo(HOME, count - 1);
       } else {
         // Back past every entry the editors were on
         this.$router.go(-count);

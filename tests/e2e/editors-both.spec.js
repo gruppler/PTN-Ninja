@@ -592,6 +592,28 @@ test.describe("history", () => {
     await allClosed(page);
   });
 
+  // (M2) An address naming both, opened with the page: closing them
+  // never leaves the app, nor takes the entry before the editors
+  test("opened with the page, closing both stays in the app", async ({
+    page,
+  }) => {
+    await page.goto("/theme/materials");
+    await page.waitForFunction(() => window.app && window.app.$game);
+    await installProbe(page);
+    await page.evaluate(() => (window.__samePage = true));
+    await expect(themeCard(page)).toBeVisible();
+    await expect(materialsCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await cancelTheme(page);
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect.poll(() => path(page)).toBe("/materials");
+    await settledDialogs(page);
+    await closeMaterials(page);
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+    await expect.poll(() => path(page)).toBe("/");
+    expect(await page.evaluate(() => window.__samePage)).toBe(true);
+  });
+
   test("Materials closed first with a part page under Theme: Cancel does not reopen it", async ({
     page,
   }) => {
