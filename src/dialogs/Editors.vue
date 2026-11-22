@@ -10,6 +10,7 @@
       :other-open="shown.length > 1"
       :part-pushed="partPushed"
       @other="toggleEditor(otherOf(editor))"
+      @closing="closing(editor)"
       @hide="hidden(editor)"
     />
   </div>
@@ -100,6 +101,11 @@ export default {
     // The other shown beside the one shown (opened beside it, or the
     // window widened with both open): side by side
     shown(shown, was) {
+      // (one hidden by a narrower window: as if swapped, not closed)
+      was
+        .filter((editor) => !shown.includes(editor))
+        .filter((editor) => this.opened.includes(editor))
+        .forEach((editor) => this.$store.dispatch("themeEditor/KEEP", editor));
       if (shown.length > 1 && was.length === 1) {
         const still = was[0];
         this.$nextTick(() => this.place(still, this.otherOf(still), true));
@@ -191,6 +197,14 @@ export default {
       } else {
         this.$router.replace(route);
       }
+    },
+    // An editor's dialog starts to close: what it takes back, unless the
+    // other opens in its place (themeEditor/LEAVE)
+    closing(editor) {
+      this.$store.dispatch(
+        this.swapping === editor ? "themeEditor/KEEP" : "themeEditor/LEAVE",
+        editor
+      );
     },
     // An editor's dialog closed (its Close, Cancel, Save or Escape)
     hidden(editor) {

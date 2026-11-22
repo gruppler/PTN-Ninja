@@ -3,7 +3,7 @@
 // each header opens the other, side by side; they edit one theme, so a
 // change in either shows in both; the address names both, and Back closes
 // the one opened last.
-const { test, expect, loadPTN } = require("./helpers");
+const { test, expect, loadPTN, installProbe } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
 
@@ -153,6 +153,7 @@ test("a colour changed in either shows in the other", async ({ page }) => {
 test("closing one leaves the other with its unsaved changes", async ({
   page,
 }) => {
+  const classic = await color(page, "player1flat");
   await openBoth(page);
   const field = await colorField(page, "Player 1 Flat");
   await field.fill("#336699");
@@ -170,7 +171,8 @@ test("closing one leaves the other with its unsaved changes", async ({
   await expect(
     themeCard(page).getByRole("button", { name: "Reset" })
   ).toBeEnabled();
-  // Materials again, then Theme closed: Materials keeps them, unsaved
+  // Materials again, then Theme cancelled: its colour taken back, the
+  // Glass left to Materials, unsaved
   await otherButton(themeCard(page)).click();
   await expect(materialsCard(page)).toBeVisible();
   await settledDialogs(page);
@@ -178,7 +180,8 @@ test("closing one leaves the other with its unsaved changes", async ({
   await expect(themeCard(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toMatch(/^\/materials/);
   await expect(materialsCard(page)).toBeVisible();
-  expect(await color(page, "player1flat")).toBe("#336699");
+  await expect.poll(() => color(page, "player1flat")).toBe(classic);
+  expect(await color(page, "player1special")).toMatch(/80$/);
   await expect(
     materialsCard(page).locator("[data-material-save]")
   ).toBeVisible();
@@ -252,8 +255,11 @@ test("a built-in theme is left as it was when both close", async ({ page }) => {
   expect(await store(page, "state.ui.themeID")).toBe("classic");
 });
 
-test("a theme of your own keeps the changes from both", async ({ page }) => {
-  await page.evaluate(async () => {
+// The theme editor's Cancel takes back its own changes, and only those,
+// with the materials editor open or not; the materials editor keeps only
+// its own on a theme of your own
+const ownTheme = (page) =>
+  page.evaluate(async () => {
     const { state, getters, dispatch } = window.app.$store;
     const theme = JSON.parse(JSON.stringify(getters["ui/theme"]("classic")));
     delete theme.isBuiltIn;
@@ -261,6 +267,104 @@ test("a theme of your own keeps the changes from both", async ({ page }) => {
     await dispatch("ui/SET_UI", ["themes", [...state.ui.themes, theme]]);
     await dispatch("ui/SET_UI", ["themeID", "both-editors"]);
   });
+const storedColor = (page, key) =>
+  store(
+    page,
+    `state.ui.themes.find((theme) => theme.id === "both-editors").colors.${key}`
+  );
+
+for (const custom of [false, true]) {
+  test(`Cancel in the theme editor takes back its colour, not the materials editor's Glass${
+    custom ? ", on a theme of your own" : ""
+  }`, async ({ page }) => {
+    if (custom) {
+      await ownTheme(page);
+    }
+    const flat = await color(page, "player1flat");
+    // A colour in Theme, then Materials opened and Glass on Capstones
+    await go(page, "/theme");
+    await expect(themeCard(page)).toBeVisible();
+    const field = await colorField(page, "Player 1 Flat");
+    await field.fill("#336699");
+    await expect.poll(() => color(page, "player1flat")).toBe("#336699");
+    await otherButton(themeCard(page)).click();
+    await expect(materialsCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await chooseTexture(page, "cap", "glass");
+    await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+    const glass = await color(page, "player1special");
+    if (custom) {
+      // Materials keeps its Glass at once; the Theme editor's colour waits
+      // for its Save, which (with Reset) stays enabled
+      await expect.poll(() => storedColor(page, "player1special")).toBe(glass);
+      expect(await storedColor(page, "player1flat")).toBe(flat);
+      await expect(
+        themeCard(page).getByRole("button", { name: "Save" })
+      ).toBeEnabled();
+      await expect(
+        themeCard(page).getByRole("button", { name: "Reset" })
+      ).toBeEnabled();
+    }
+    await cancelTheme(page);
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect(materialsCard(page)).toBeVisible();
+    // The colour back, the part still glass
+    await expect.poll(() => color(page, "player1flat")).toBe(flat);
+    expect(await color(page, "player1special")).toBe(glass);
+    // (the materials editor still shows the Capstones' page, Glass chosen)
+    await expect(
+      materialsCard(page).locator('[data-texture="glass"]')
+    ).toHaveAttribute("tabindex", "0");
+    if (custom) {
+      expect(await storedColor(page, "player1flat")).toBe(flat);
+      expect(await storedColor(page, "player1special")).toBe(glass);
+      // And after a reload: the colour change not saved, the Glass is
+      await page.reload();
+      await page.waitForFunction(() => window.app && window.app.$game);
+      await installProbe(page);
+      await expect(materialsCard(page)).toBeVisible();
+      expect(await storedColor(page, "player1flat")).toBe(flat);
+      expect(await storedColor(page, "player1special")).toBe(glass);
+      expect(await color(page, "player1flat")).toBe(flat);
+      expect(await color(page, "player1special")).toBe(glass);
+    }
+  });
+}
+
+// A colour both changed: Cancel in the theme editor leaves it as the
+// materials editor last made it, when that was after the theme editor
+// opened; else as it was when the theme editor opened
+test("a colour both editors changed goes back to the materials editor's", async ({
+  page,
+}) => {
+  await openBoth(page);
+  const special = await colorField(page, "Player 1 Special");
+  // Theme, then Materials' Glass on it: Materials' is the later
+  await special.fill("#112233");
+  await expect.poll(() => color(page, "player1special")).toBe("#112233");
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toBe("#11223380");
+  await cancelTheme(page);
+  await expect(themeCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  expect(await color(page, "player1special")).toBe("#11223380");
+  // Materials' Glass, then Theme over it: Theme's is taken back
+  await otherButton(materialsCard(page)).click();
+  await expect(themeCard(page)).toBeVisible();
+  await settledDialogs(page);
+  const again = await colorField(page, "Player 1 Special");
+  await again.fill("#445566");
+  await expect.poll(() => color(page, "player1special")).toBe("#445566");
+  await cancelTheme(page);
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect.poll(() => color(page, "player1special")).toBe("#11223380");
+});
+
+test("a theme of your own keeps the materials editor's changes, not the cancelled theme editor's", async ({
+  page,
+}) => {
+  await ownTheme(page);
+  const flat = await color(page, "player1flat");
   await openBoth(page);
   const field = await colorField(page, "Player 1 Flat");
   await field.fill("#336699");
@@ -271,13 +375,10 @@ test("a theme of your own keeps the changes from both", async ({ page }) => {
   await expect(themeCard(page)).toHaveCount(0);
   await closeMaterials(page);
   await expect(page.locator(".q-dialog")).toHaveCount(0);
-  const kept = await store(
-    page,
-    'state.ui.themes.find((theme) => theme.id === "both-editors").colors'
-  );
-  expect(kept.player1flat).toBe("#336699");
-  expect(kept.player1special).toMatch(/80$/);
-  expect(await color(page, "player1flat")).toBe("#336699");
+  expect(await storedColor(page, "player1flat")).toBe(flat);
+  expect(await storedColor(page, "player1special")).toMatch(/80$/);
+  expect(await color(page, "player1flat")).toBe(flat);
+  expect(await color(page, "player1special")).toMatch(/80$/);
 });
 
 test("Materials' Reset puts the colours back in the Theme editor too", async ({

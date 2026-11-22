@@ -2,7 +2,7 @@
   <small-dialog
     ref="dialog"
     :value="true"
-    @before-hide="restore"
+    @before-hide="beforeHide"
     @hide="$emit('hide')"
     :content-class="{
       seethrough,
@@ -503,19 +503,30 @@ export default {
         return false;
       }
       this.preview.cancel();
+      this.saving = true;
       this.initialThemeID = this.id;
       this.$store.dispatch("themeEditor/SAVE", this.theme);
     },
-    // The change drawn, and seen by the materials editor (and kept, on a
-    // theme of your own, while that is open)
+    // The change drawn, and seen by the materials editor
     preview: throttle(function () {
-      this.$store.dispatch("themeEditor/PREVIEW", this.theme);
+      this.$store.dispatch("themeEditor/PREVIEW", {
+        editor: "theme",
+        theme: this.theme,
+      });
       this.sent = cloneDeep(this.$store.state.ui.theme);
     }, 10),
+    // Closing: every change sent, then (`closing`) this editor's own
+    // changes taken back, unless saved (themeEditor/LEAVE)
+    beforeHide() {
+      this.restore();
+      if (!this.saving) {
+        this.$emit("closing");
+      }
+    },
     // On the way out, however it goes (Cancel, Escape, or another
     // dialog opened in its place): every change sent. What is put back is
-    // decided as the editor goes (themeEditor/CLOSE), with the other
-    // editor's changes in mind.
+    // decided as the editor goes (themeEditor/LEAVE and CLOSE), with the
+    // other editor's changes in mind.
     restore() {
       if (this.restored) {
         return;

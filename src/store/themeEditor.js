@@ -1,38 +1,138 @@
 // The theme as the theme and materials editors edit it, one copy for both:
 // the working theme is ui.theme itself (what the board draws); this holds
-// which editors are open, in the order they opened, and the theme closing
-// puts back.
+// which editors are open, in the order they opened, the theme closing the
+// last one puts back, and what each editor changed since it opened.
 //
-// The rules, the same whichever editor made a change:
+// The rules:
 // - A built-in theme's changes are a preview until saved as a theme of your
 //   own (the theme editor's Save, the materials editor's name bar).
-// - A custom theme's changes are kept at once while the materials editor is
-//   open (as it always kept them); with the theme editor alone, on Save.
-// - Closing one editor while the other is open puts nothing back; the last
-//   one closed puts back what was not kept.
-import { cloneDeep, isEqual } from "lodash";
+// - The materials editor keeps its own changes to a custom theme at once,
+//   and only its own; the theme editor's wait for its Save, as with the
+//   theme editor alone.
+// - The theme editor's Cancel (any close but Save) takes back its own
+//   changes at once, whether or not the materials editor is open: each key
+//   it changed goes back to what it was when it opened, or to what the
+//   materials editor has since made it.
+// - The last editor closed puts back what was not kept.
+import { cloneDeep, isEqual, isPlainObject, union } from "lodash";
 import { withSavedTheme } from "../utils/themeNames";
+
+// A theme's values by key: "boardStyle", "colors.player1flat", …
+const keyOf = (key) => {
+  const dot = key.indexOf(".");
+  return dot < 0 ? [key] : [key.slice(0, dot), key.slice(dot + 1)];
+};
+const getKey = (theme, key) => {
+  const [top, sub] = keyOf(key);
+  if (sub === undefined) {
+    return theme[top];
+  }
+  return theme[top] ? theme[top][sub] : undefined;
+};
+const setKey = (theme, key, value) => {
+  const [top, sub] = keyOf(key);
+  const target = sub === undefined ? theme : (theme[top] = theme[top] || {});
+  const name = sub === undefined ? top : sub;
+  if (value === undefined) {
+    delete target[name];
+  } else {
+    target[name] = cloneDeep(value);
+  }
+  return theme;
+};
+// The keys whose values differ between two themes
+export const changedKeys = (a, b) => {
+  const keys = [];
+  union(Object.keys(a), Object.keys(b)).forEach((top) => {
+    if (isPlainObject(a[top]) && isPlainObject(b[top])) {
+      union(Object.keys(a[top]), Object.keys(b[top])).forEach((sub) => {
+        if (!isEqual(a[top][sub], b[top][sub])) {
+          keys.push(`${top}.${sub}`);
+        }
+      });
+    } else if (!isEqual(a[top], b[top])) {
+      keys.push(top);
+    }
+  });
+  return keys;
+};
+const withKeys = (theme, keys, from) =>
+  keys.reduce((theme, key) => setKey(theme, key, getKey(from, key)), theme);
+
+// What an editor changed since it opened: `snapshot`, the theme as it
+// opened (or as last saved); `touched`, the keys it changed since; and
+// `others`, the keys the other editor changed since, as it left them.
+// `keep`: it is closing in the other's place, or hidden (a narrow screen),
+// and takes nothing back; `done`: it already has.
+const session = (theme) => ({
+  snapshot: cloneDeep(theme),
+  touched: {},
+  others: {},
+  keep: false,
+  done: false,
+});
 
 export default {
   namespaced: true,
   state: () => ({
     editors: [],
     initialTheme: null,
+    sessions: {},
   }),
-  getters: {
-    isOpen: (state) => (editor) => state.editors.includes(editor),
-  },
   mutations: {
-    ADD_EDITOR(state, editor) {
+    ADD_EDITOR(state, { editor, theme }) {
       if (!state.editors.includes(editor)) {
         state.editors.push(editor);
+        state.sessions = { ...state.sessions, [editor]: session(theme) };
       }
     },
     REMOVE_EDITOR(state, editor) {
       state.editors = state.editors.filter((other) => other !== editor);
+      const sessions = { ...state.sessions };
+      delete sessions[editor];
+      state.sessions = sessions;
     },
     SET_INITIAL_THEME(state, theme) {
       state.initialTheme = theme ? cloneDeep(theme) : null;
+    },
+    // Keys kept: what closing puts back, from now on
+    SET_INITIAL_KEYS(state, { keys, theme }) {
+      state.initialTheme = withKeys(cloneDeep(state.initialTheme), keys, theme);
+    },
+    // `editor` changed `keys`, to their values in `theme`
+    TOUCH(state, { editor, keys, theme }) {
+      const sessions = {};
+      Object.entries(state.sessions).forEach(([name, session]) => {
+        session = { ...session };
+        if (name === editor) {
+          session.touched = { ...session.touched };
+          keys.forEach((key) => (session.touched[key] = true));
+        } else {
+          session.others = { ...session.others };
+          keys.forEach(
+            (key) => (session.others[key] = cloneDeep(getKey(theme, key)))
+          );
+        }
+        sessions[name] = session;
+      });
+      state.sessions = sessions;
+    },
+    // Saved, or another theme chosen: every editor starts again from it
+    RESTART_SESSIONS(state, theme) {
+      const sessions = {};
+      Object.keys(state.sessions).forEach((name) => {
+        sessions[name] = { ...state.sessions[name], ...session(theme) };
+        sessions[name].keep = state.sessions[name].keep;
+      });
+      state.sessions = sessions;
+    },
+    MARK_SESSION(state, { editor, ...marks }) {
+      if (state.sessions[editor]) {
+        state.sessions = {
+          ...state.sessions,
+          [editor]: { ...state.sessions[editor], ...marks },
+        };
+      }
     },
   },
   actions: {
@@ -40,34 +140,74 @@ export default {
       if (!state.editors.length && !state.initialTheme) {
         commit("SET_INITIAL_THEME", rootState.ui.theme);
       }
-      commit("ADD_EDITOR", editor);
+      commit("ADD_EDITOR", { editor, theme: rootState.ui.theme });
+    },
+    // The theme editor's own changes taken back, as it closes beside the
+    // materials editor: each key as it was when it opened, or as the
+    // materials editor has made it since
+    TAKE_BACK({ state, commit, rootState }, editor) {
+      const session = state.sessions[editor];
+      if (!session || session.keep || session.done) {
+        return;
+      }
+      commit("MARK_SESSION", { editor, done: true });
+      if (editor !== "theme" || state.editors.length < 2) {
+        return;
+      }
+      const theme = cloneDeep(rootState.ui.theme);
+      Object.keys(session.touched).forEach((key) =>
+        setKey(
+          theme,
+          key,
+          key in session.others
+            ? session.others[key]
+            : getKey(session.snapshot, key)
+        )
+      );
+      if (!isEqual(theme, rootState.ui.theme)) {
+        commit("ui/SET_THEME", theme, { root: true });
+      }
+    },
+    // Closing in the other's place, or hidden: nothing taken back
+    KEEP({ commit }, editor) {
+      commit("MARK_SESSION", { editor, keep: true });
+    },
+    // An editor's dialog starts to close (not in the other's place)
+    LEAVE({ dispatch }, editor) {
+      return dispatch("TAKE_BACK", editor);
     },
     // An editor closed. The last one puts back what was not kept, a tick
     // later: an editor that opens in its place (on a phone, the other
     // editor) carries on with the same changes.
-    CLOSE({ state, commit, rootState }, editor) {
+    async CLOSE({ state, commit, dispatch, rootState }, editor) {
+      await dispatch("TAKE_BACK", editor);
       commit("REMOVE_EDITOR", editor);
-      return Promise.resolve().then(() => {
-        if (state.editors.length || !state.initialTheme) {
-          return;
-        }
-        if (!isEqual(rootState.ui.theme, state.initialTheme)) {
-          commit("ui/SET_THEME", state.initialTheme, { root: true });
-        }
-        commit("SET_INITIAL_THEME", null);
-      });
+      await Promise.resolve();
+      if (state.editors.length || !state.initialTheme) {
+        return;
+      }
+      if (!isEqual(rootState.ui.theme, state.initialTheme)) {
+        commit("ui/SET_THEME", state.initialTheme, { root: true });
+      }
+      commit("SET_INITIAL_THEME", null);
     },
-    // A change drawn; a custom theme's kept at once while the materials
-    // editor is open, in its place, under the name it was kept by
-    PREVIEW({ state, commit, dispatch, rootState }, theme) {
+    // A change drawn, by `editor`; on a custom theme, the materials
+    // editor's kept at once in its place, its own changes only
+    PREVIEW({ state, commit, dispatch, rootState }, { editor, theme }) {
+      const keys = changedKeys(rootState.ui.theme, theme);
+      if (!keys.length) {
+        return;
+      }
+      commit("TOUCH", { editor, keys, theme });
       commit("ui/SET_THEME", theme, { root: true });
-      if (
+      const stored =
+        editor === "materials" &&
         !theme.isBuiltIn &&
-        state.editors.includes("materials") &&
         state.initialTheme &&
-        theme.id === state.initialTheme.id
-      ) {
-        const kept = { ...cloneDeep(theme), name: state.initialTheme.name };
+        theme.id === state.initialTheme.id &&
+        rootState.ui.themes.find((other) => other.id === theme.id);
+      if (stored) {
+        const kept = withKeys(cloneDeep(stored), keys, theme);
         dispatch(
           "ui/SET_UI",
           [
@@ -78,23 +218,24 @@ export default {
           ],
           { root: true }
         );
-        commit("SET_INITIAL_THEME", {
-          ...cloneDeep(rootState.ui.theme),
-          name: kept.name,
-        });
+        commit("SET_INITIAL_KEYS", { keys, theme: rootState.ui.theme });
       }
     },
-    // The theme as a theme of your own, under `theme.name`, and chosen
+    // The theme as a theme of your own, under `theme.name`, and chosen:
+    // nothing of either editor's left to take back
     async SAVE({ commit, dispatch, rootState }, theme) {
+      commit("RESTART_SESSIONS", theme);
       const themes = withSavedTheme(rootState.ui.themes, theme);
       await dispatch("ui/SET_UI", ["themes", themes], { root: true });
       await dispatch("ui/SET_UI", ["themeID", themes[0].id], { root: true });
       commit("SET_INITIAL_THEME", rootState.ui.theme);
+      commit("RESTART_SESSIONS", rootState.ui.theme);
     },
     // Another theme chosen: what closing puts back from now on
     async SELECT({ commit, dispatch, rootState }, id) {
       await dispatch("ui/SET_UI", ["themeID", id], { root: true });
       commit("SET_INITIAL_THEME", rootState.ui.theme);
+      commit("RESTART_SESSIONS", rootState.ui.theme);
     },
   },
 };

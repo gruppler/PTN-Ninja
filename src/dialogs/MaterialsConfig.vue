@@ -2,7 +2,7 @@
   <small-dialog
     ref="dialog"
     :value="true"
-    @before-hide="restore"
+    @before-hide="beforeHide"
     @hide="$emit('hide')"
     :content-class="{
       seethrough,
@@ -312,10 +312,13 @@ export default {
       });
       this.sendTheme();
     },
-    // The working theme drawn; a custom one kept at once, in its place
-    // (themeEditor/PREVIEW)
+    // The working theme drawn; on a custom one, this editor's changes kept
+    // at once, in its place (themeEditor/PREVIEW)
     showTheme() {
-      this.$store.dispatch("themeEditor/PREVIEW", this.theme);
+      this.$store.dispatch("themeEditor/PREVIEW", {
+        editor: "materials",
+        theme: this.theme,
+      });
       this.sentTheme = cloneDeep(this.$store.state.ui.theme);
     },
     // The built-in theme's changes saved as a theme of your own, and chosen
@@ -358,9 +361,15 @@ export default {
         },
       });
     },
+    // Closing: every change sent, then (`closing`) what goes back decided
+    beforeHide() {
+      this.restore();
+      this.$emit("closing");
+    },
     // On the way out: every change sent. What is put back (a built-in
     // theme's unsaved colours) is decided as the editor goes
-    // (themeEditor/CLOSE), with the theme editor's changes in mind.
+    // (themeEditor/LEAVE and CLOSE), with the theme editor's changes in
+    // mind.
     restore() {
       if (this.restored) {
         return;
