@@ -695,6 +695,8 @@ test("the players can share, copy, or differ", async ({ page }) => {
     .toBe("metal");
   expect((await materials(page)).players[1].flat.texture).toBe("wood");
   await expect(dialog(page).locator("[data-material-copy]")).toHaveCount(2);
+  // (no button of the dialog outlined)
+  await expect(dialog(page).locator(".q-btn--outline")).toHaveCount(0);
   await dialog(page).locator('[data-material-copy="2-1"]').click();
   await expect
     .poll(async () => (await materials(page)).players[1].flat.texture)
@@ -866,6 +868,8 @@ test("the 3D section shows the rows", async ({ page }) => {
   const materialsRow = settings.locator('[data-setting="ui:board3DMaterials"]');
   await expect(materialsRow).toContainText("Materials");
   await expect(materialsRow).toContainText("Materials show in the 3D view");
+  await expect(materialsRow.locator(".q-btn")).toHaveCount(2);
+  await expect(materialsRow.locator(".q-btn--outline")).toHaveCount(0);
   await expect(
     settings.locator('[data-setting="ui:board3DMaterialsOverTheme"]')
   ).toContainText("Use My Materials Over the Theme's");

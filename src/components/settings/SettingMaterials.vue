@@ -12,7 +12,7 @@
           :disable="disable"
           icon="edit"
           no-caps
-          outline
+          flat
           dense
         />
         <q-btn
@@ -21,7 +21,7 @@
           :disable="disable || !themeHasMaterials"
           icon="copy"
           no-caps
-          outline
+          flat
           dense
         />
       </div>

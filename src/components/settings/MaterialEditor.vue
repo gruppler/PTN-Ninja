@@ -102,7 +102,7 @@
               icon="copy"
               class="col"
               no-caps
-              outline
+              flat
             >
               <hint>{{ $t(`Copy Player ${from} to Player ${to}`) }}</hint>
             </q-btn>
