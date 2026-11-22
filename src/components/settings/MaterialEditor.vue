@@ -222,11 +222,7 @@
                   <q-btn
                     data-material-reset-look
                     class="self-start"
-                    :label="
-                      $t('materials.resetLook', {
-                        texture: $t('materials.textures.' + look),
-                      })
-                    "
+                    :label="resetLabel"
                     :disable="lookIsDefault"
                     @click="resetLook"
                     icon="undo"
@@ -442,6 +438,18 @@ export default {
       return FIELDS.every(
         (field) => field === "frost" || this.material[field] === look[field]
       );
+    },
+    // What its reset puts back: Glass's Opacity and Frost (it stays Glass),
+    // or its texture's numbers
+    resetLabel() {
+      if (this.isGlass) {
+        return this.$t("materials.resetGlass");
+      }
+      return this.look === "none"
+        ? this.$t("Reset to defaults")
+        : this.$t("materials.resetLook", {
+            texture: this.$t("materials.textures." + this.look),
+          });
     },
     alpha() {
       return slotAlpha(this.colors, this.slot, this.colorOptions);

@@ -1009,22 +1009,136 @@ test("parts made all the same go back to Everything", async ({ page }) => {
   await closeMaterials(page);
 });
 
-test("Reset clears the materials and leaves the colours", async ({ page }) => {
-  const id = await saveCopy(page, "classic");
-  await openMaterials(page);
-  await chooseSlot(page, "flat");
-  await chooseTexture(page, "Glass");
-  await chooseSlot(page, "frame");
-  await chooseTexture(page, "Wood");
-  await expect
-    .poll(async () => (await materials(page)).frame)
-    .toMatchObject({ texture: "wood" });
+// Reset puts back what the editor changed: the materials, and the colours
+// its Glass and Opacity wrote (a custom theme's as they were when the
+// editor opened); a part is glass again only where the theme made it so
+const resetDialog = async (page, item = null) => {
   await dialog(page)
     .getByRole("button", { name: "Reset", exact: true })
     .click();
+  if (item) {
+    await page.locator(".q-menu .q-item").filter({ hasText: item }).click();
+  }
   await page.locator(".q-dialog").getByRole("button", { name: "OK" }).click();
+};
+const PIECE_COLORS = [1, 2].flatMap((n) =>
+  ["flat", "special", "border"].map((c) => `player${n}${c}`)
+);
+const glassColors = (page, keys) =>
+  store(
+    page,
+    `(({ colors }) => ${JSON.stringify(
+      keys
+    )}.map((key) => colors[key]))(state.ui.theme)`
+  );
+
+test("Reset puts back the colours Glass changed, on a theme of your own", async ({
+  page,
+}) => {
+  const id = await saveCopy(page, "classic");
+  const keys = [...PIECE_COLORS, "secondary"];
+  const before = await glassColors(page, keys);
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  // (the part's own reset: Opacity and Frost, still Glass)
+  await setSlider(page, "opacity", 0.2);
+  await expect(resetLook(page)).toHaveText(/Reset Opacity and Frost/);
+  await resetLook(page).click();
+  await expect.poll(() => sliderValue(page, "opacity")).toBe(0.5);
+  expect(await textureShown(page)).toBe("Glass");
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "Wood");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(async () => (await savedTheme(page, id)).colors.secondary)
+    .toMatch(/80$/);
+  await resetDialog(page);
   await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
-  expect((await savedTheme(page, id)).colors.player1flat).toMatch(/80$/);
+  // The open part's page shows it
+  await expect.poll(() => textureShown(page)).toBe("None");
+  await expect.poll(() => glassColors(page, keys)).toEqual(before);
+  await expect
+    .poll(async () => {
+      const { colors } = await savedTheme(page, id);
+      return keys.map((key) => colors[key]);
+    })
+    .toEqual(before);
+  expect(await captionOf(page, "flat")).toBe("Default");
+  await closeMaterials(page);
+});
+
+test("Reset puts back a built-in theme's colours", async ({ page }) => {
+  const before = await glassColors(page, PIECE_COLORS);
+  await openMaterials(page);
+  await chooseSlot(page, "cap");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(() => store(page, "state.ui.theme.colors.player1special"))
+    .toMatch(/80$/);
+  await expect(dialog(page).locator("[data-material-save]")).toBeVisible();
+  await resetDialog(page);
+  await expect.poll(() => glassColors(page, PIECE_COLORS)).toEqual(before);
+  expect(await textureShown(page)).toBe("None");
+  // (nothing left to save)
+  await expect(dialog(page).locator("[data-material-save]")).toHaveCount(0);
+  await closeMaterials(page);
+});
+
+// A colour the theme itself makes see-through stays so, through either of
+// Reset's choices: only the editor's changes are put back
+test("Reset leaves glass the theme's own see-through colours", async ({
+  page,
+}) => {
+  const id = await saveCopy(
+    page,
+    "classic",
+    { player2flat: "#546e7a80" },
+    { materials: { all: { texture: "wood" } } }
+  );
+  const before = await glassColors(page, PIECE_COLORS);
+  for (const [item, texture] of [
+    ["Reset to the theme's materials", "Wood"],
+    ["Reset to defaults", "None"],
+  ]) {
+    await openMaterials(page);
+    // Flats are glass already (Player 2's colour): less see-through, then
+    // Capstones made glass
+    await chooseSlot(page, "flat");
+    expect(await textureShown(page)).toBe("Glass");
+    await setSlider(page, "opacity", 0.2);
+    await chooseSlot(page, "cap");
+    await chooseTexture(page, "Glass");
+    await expect
+      .poll(async () => (await savedTheme(page, id)).colors.player1special)
+      .toMatch(/80$/);
+    await resetDialog(page, item);
+    await expect
+      .poll(() => glassColors(page, PIECE_COLORS), item)
+      .toEqual(before);
+    expect(await textureShown(page), item).toBe(texture);
+    await chooseSlot(page, "flat");
+    expect(await textureShown(page), item).toBe("Glass");
+    await closeMaterials(page);
+  }
+});
+
+// The scene with it: the glass gone with the colour, at once
+test("Reset makes a glass part solid in the scene", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await sceneQuality(page);
+  await resetView3D(page);
+  await topView(page).enter3D();
+  await sceneAtRest(page);
+  const glassMeshes = () =>
+    page.evaluate(() => window.__vm.BoardScene.scene.stats().glass.meshes);
+  expect(await glassMeshes()).toBe(0);
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  await expect.poll(glassMeshes).toBeGreaterThan(0);
+  await resetDialog(page);
+  await expect.poll(glassMeshes).toBe(0);
   await closeMaterials(page);
 });
 

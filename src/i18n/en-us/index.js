@@ -519,6 +519,7 @@ export default {
     own: "Own material",
     panel: "Unplayed Pieces",
     player: "Player {n}",
+    resetGlass: "Reset Opacity and Frost",
     resetLook: "Reset to {texture}'s defaults",
     rings: "Rings",
     shared: "Also changes {slots}",

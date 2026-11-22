@@ -132,6 +132,7 @@ import MaterialEditor from "../components/settings/MaterialEditor";
 import { cloneDeep, isEqual, throttle } from "lodash";
 import { MAX_THEME_NAME_LENGTH, computeFrom } from "../themes";
 import {
+  alphaChanges,
   emptyMaterialSet,
   hasMaterials,
   normalizeMaterialSet,
@@ -158,6 +159,9 @@ export default {
       materials: normalizeMaterialSet(this.$store.state.ui.board3DMaterials),
       theme,
       initialTheme: cloneDeep(theme),
+      // Its colours as the editor found them: what Reset puts back on a
+      // theme of your own
+      openedColors: cloneDeep(theme.colors),
       name: "",
       // The part whose page is shown alone, by name, or null
       page: null,
@@ -308,17 +312,33 @@ export default {
       this.$store.dispatch("ui/SET_UI", ["themes", themes]);
       this.$store.dispatch("ui/SET_UI", ["themeID", themeID(this.name)]);
     },
-    // Your materials cleared, or (`fromTheme`) a copy of the theme's
+    // Your materials cleared, or (`fromTheme`) a copy of the theme's; and
+    // the see-through Glass and Opacity gave the colours put back (a
+    // built-in theme's as it is built, else as they were when the editor
+    // opened), both drawn in one frame
     reset(fromTheme) {
       this.prompt({
         title: this.$t("Confirm"),
         message: this.$t("confirm.resetMaterials"),
-        success: () =>
+        success: () => {
+          const builtIn =
+            this.theme.isBuiltIn &&
+            this.$store.getters["ui/theme"](this.theme.id);
           this.setMaterials(
             fromTheme
               ? normalizeMaterialSet(cloneDeep(this.theme.materials))
               : emptyMaterialSet()
-          ),
+          );
+          const colors = alphaChanges(
+            this.theme.colors,
+            builtIn ? builtIn.colors : this.openedColors
+          );
+          if (Object.keys(colors).length) {
+            this.setColors(colors);
+          }
+          this.sendMaterials.flush();
+          this.sendTheme.flush();
+        },
       });
     },
     // On the way out: every change sent, and a built-in theme's colours

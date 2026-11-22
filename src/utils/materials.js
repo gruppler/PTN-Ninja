@@ -509,6 +509,35 @@ export function slotColorChanges(colors, slot, options, alpha) {
   return changes;
 }
 
+// Every colour whose alpha Glass and Opacity write (slotColorChanges')
+export const GLASS_COLORS = [
+  ...[1, 2].flatMap((p) =>
+    ["flat", "special", "border"].map((c) => `player${p}${c}`)
+  ),
+  "board1",
+  "board2",
+  "board3",
+  "secondary",
+];
+
+// The colour writes that put back `reference`'s alpha on each of
+// GLASS_COLORS that differs from it, its colour kept
+export function alphaChanges(colors, reference) {
+  colors = colors || {};
+  reference = reference || {};
+  const changes = {};
+  GLASS_COLORS.forEach((key) => {
+    const parsed = parseHex(colors[key]);
+    if (parsed && parseHex(reference[key])) {
+      const alpha = alphaOf(reference[key]);
+      if (Math.round(alpha * 255) !== Math.round(parsed[1] * 255)) {
+        changes[key] = withAlpha(colors[key], alpha);
+      }
+    }
+  });
+  return changes;
+}
+
 // The look a landing piece sounds, as the scene draws it: a flat or a wall
 // (a flat stood on edge) its flat slot at the flat colour's alpha; a
 // capstone its cap slot at the special colour's. A player other than 1 or 2
