@@ -381,6 +381,47 @@ test("a theme of your own keeps the materials editor's changes, not the cancelle
   expect(await color(page, "player1special")).toMatch(/80$/);
 });
 
+// (M1) The last editor closed puts the board's theme back as it starts to
+// close, not once it has gone
+test("Cancel puts the board's theme back as the editor starts to close", async ({
+  page,
+}) => {
+  const classic = await color(page, "player1flat");
+  await go(page, "/theme");
+  await expect(themeCard(page)).toBeVisible();
+  const field = await colorField(page, "Player 1 Flat");
+  await field.fill("#336699");
+  await expect.poll(() => color(page, "player1flat")).toBe("#336699");
+  // Each frame till the card has gone: whether it is there, and the colour
+  await page.evaluate(() => {
+    window.__frames = [];
+    const step = () => {
+      const card = document.querySelector(".theme-config .dialog-content");
+      window.__frames.push({
+        card: Boolean(card),
+        flat: window.app.$store.state.ui.theme.colors.player1flat,
+      });
+      if (card || window.__frames.length < 2) {
+        requestAnimationFrame(step);
+      }
+    };
+    step();
+  });
+  await cancelTheme(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  const frames = await page.evaluate(() => {
+    const frames = window.__frames;
+    delete window.__frames;
+    return frames;
+  });
+  // Put back while the card was still fading out
+  expect(
+    frames.some(({ card, flat }) => card && flat === classic),
+    JSON.stringify(frames)
+  ).toBe(true);
+  await expect.poll(() => color(page, "player1flat")).toBe(classic);
+});
+
 test("Materials' Reset puts the colours back in the Theme editor too", async ({
   page,
 }) => {

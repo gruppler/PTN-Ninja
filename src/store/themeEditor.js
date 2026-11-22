@@ -13,7 +13,8 @@
 //   changes at once, whether or not the materials editor is open: each key
 //   it changed goes back to what it was when it opened, or to what the
 //   materials editor has since made it.
-// - The last editor closed puts back what was not kept.
+// - The last editor closed puts back what was not kept, as it starts to
+//   close.
 import { cloneDeep, isEqual, isPlainObject, union } from "lodash";
 import { withSavedTheme } from "../utils/themeNames";
 
@@ -142,16 +143,26 @@ export default {
       }
       commit("ADD_EDITOR", { editor, theme: rootState.ui.theme });
     },
-    // The theme editor's own changes taken back, as it closes beside the
-    // materials editor: each key as it was when it opened, or as the
-    // materials editor has made it since
+    // What a closing editor takes back, at once. The last one: whatever
+    // was not kept. The theme editor beside the materials editor: its own
+    // changes, each key as it was when it opened, or as the materials
+    // editor has made it since.
     TAKE_BACK({ state, commit, rootState }, editor) {
       const session = state.sessions[editor];
       if (!session || session.keep || session.done) {
         return;
       }
       commit("MARK_SESSION", { editor, done: true });
-      if (editor !== "theme" || state.editors.length < 2) {
+      if (!state.editors.some((other) => other !== editor)) {
+        if (
+          state.initialTheme &&
+          !isEqual(rootState.ui.theme, state.initialTheme)
+        ) {
+          commit("ui/SET_THEME", state.initialTheme, { root: true });
+        }
+        return;
+      }
+      if (editor !== "theme") {
         return;
       }
       const theme = cloneDeep(rootState.ui.theme);
@@ -176,9 +187,10 @@ export default {
     LEAVE({ dispatch }, editor) {
       return dispatch("TAKE_BACK", editor);
     },
-    // An editor closed. The last one puts back what was not kept, a tick
-    // later: an editor that opens in its place (on a phone, the other
-    // editor) carries on with the same changes.
+    // An editor closed (its dialog gone, or the route gone from under it:
+    // Back, another dialog). The last one puts back what was not kept;
+    // one closed in the other's place (a phone), a tick later, once the
+    // other has opened and carries on with the same changes.
     async CLOSE({ state, commit, dispatch, rootState }, editor) {
       await dispatch("TAKE_BACK", editor);
       commit("REMOVE_EDITOR", editor);
