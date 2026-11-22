@@ -1587,6 +1587,150 @@ test("wood's default Scale draws a finer grain than before", async ({
   expect(apart, label).toBeGreaterThan(3);
 });
 
+// Wood's Color Variation (the material's colorVariation): the grain and
+// its bands move the theme colour both ways in lightness, and in hue and
+// chroma as much as the colour has of them, its mean the theme colour. Read
+// from straight above, close up (zoom 3), at wood's coarsest Scale (WOOD_1),
+// on the Zen theme: its board's tan (c3 of an empty 5x5) and its black
+// player's grey flat (c3). Each pixel in linear light, the share of its
+// light in red and in blue: a darken-only pattern scales a pixel's three
+// channels alike, which leaves those shares as the plain surface's.
+const ZEN_EMPTY = '[Size "5"]';
+const ZEN_GREY_FLAT = '[Size "5"]\n[TPS "x5/x5/x2,2,x2/x5/x5 1 3"]';
+const huesOf = (patch, plain) => {
+  const pixels = [];
+  patch.pixels.forEach((rgb, i) => {
+    const flat = plain.pixels[i];
+    if (!rgb || !flat) return;
+    const lin = rgb.map(toLinear);
+    const base = flat.map(toLinear);
+    const sum = lin[0] + lin[1] + lin[2];
+    const baseSum = base[0] + base[1] + base[2];
+    pixels.push({
+      lum: 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2],
+      baseLum: 0.2126 * flat[0] + 0.7152 * flat[1] + 0.0722 * flat[2],
+      // (the shares, less the plain surface's there)
+      red: lin[0] / sum - base[0] / baseSum,
+      blue: lin[2] / sum - base[2] / baseSum,
+    });
+  });
+  const share = (test) => pixels.filter(test).length / pixels.length;
+  const spread = (key) =>
+    Math.sqrt(pixels.reduce((s, p) => s + p[key] ** 2, 0) / pixels.length);
+  return {
+    lighter: share((p) => p.lum > p.baseLum + 3),
+    darker: share((p) => p.lum < p.baseLum - 3),
+    hue: Math.max(spread("red"), spread("blue")),
+  };
+};
+// A patch's pixels as [r, g, b] (null outside it), as drawn now
+const pixelsAt = (page, spot) =>
+  page.evaluate(async (spot) => {
+    const { camera } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const gl = vm.$el.getContext("webgl2");
+    vm.scene.readPixel(0, 0);
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    const data = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const ratio = w / vm.$el.getBoundingClientRect().width;
+    const pixels = [];
+    const n = 48;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const [x, y] = camera.project(vm.camera, [
+          spot.x + spot.half * ((2 * i) / (n - 1) - 1),
+          spot.y,
+          spot.z + spot.half * ((2 * j) / (n - 1) - 1),
+        ]);
+        const k =
+          ((h - 1 - Math.floor(y * ratio)) * w + Math.floor(x * ratio)) * 4;
+        pixels.push([data[k], data[k + 1], data[k + 2]]);
+      }
+    }
+    return { pixels };
+  }, spot);
+test("wood's Color Variation moves the colour both ways, its mean the theme's", async ({
+  page,
+}) => {
+  const read = async (position, at) => {
+    await show(page, "zen", position, [0, 0]);
+    await orthographic(page);
+    await setUI(page, "board3DZoom", 3);
+    const spot = await at();
+    const draw = async (set) => {
+      await setMaterials(page, set);
+      const patch = await pixelsAt(page, spot);
+      const mean = meanOf(patch.pixels);
+      return { ...patch, mean };
+    };
+    const plain = await draw(allOf("none"));
+    const found = {};
+    for (const colorVariation of [0, 1]) {
+      found[colorVariation] = await draw(
+        allOf("wood", { ...WOOD_1, colorVariation })
+      );
+    }
+    return { plain, found };
+  };
+  // The board's tan
+  const board = await read(ZEN_EMPTY, async () => {
+    const { x, z } = (await snapshot(page)).squares.find(
+      (q) => q.coord === "c3"
+    );
+    return { x, y: 0, z, half: 0.4 };
+  });
+  const tan = [0, 1].map((v) => huesOf(board.found[v], board.plain));
+  const label = JSON.stringify({
+    tan,
+    means: [board.plain.mean, board.found[0].mean, board.found[1].mean],
+  });
+  // Darken-only at 0: the shares as plain's; at 1 they move, and the
+  // surface goes lighter and darker than the theme colour, its mean moved
+  // no further from the theme colour than wood's own at 0 (the pattern's
+  // own few levels over one square: within 3 of it, in each channel)
+  expect(tan[0].hue, label).toBeLessThan(0.004);
+  expect(tan[1].hue, label).toBeGreaterThan(0.01);
+  expect(tan[1].lighter, label).toBeGreaterThan(0.1);
+  expect(tan[1].darker, label).toBeGreaterThan(0.1);
+  [0, 1, 2].forEach((c) => {
+    expect(
+      Math.abs(board.found[1].mean[c] - board.found[0].mean[c]),
+      label
+    ).toBeLessThanOrEqual(3);
+    expect(
+      Math.abs(board.found[1].mean[c] - board.plain.mean[c]),
+      label
+    ).toBeLessThanOrEqual(
+      Math.abs(board.found[0].mean[c] - board.plain.mean[c]) + 3
+    );
+  });
+  // A grey stays grey: the black player's grey flat (#606060), its shares
+  // moving no more at 1 than at 0, its mean as near the theme colour
+  const grey = await read(ZEN_GREY_FLAT, () =>
+    page.evaluate(async () => {
+      const { dimensions: d } = await window.app.$scene3d();
+      const p = window.__vm.BoardScene.scene
+        .snapshot()
+        .pieces.find((q) => q.square === "c3");
+      return { x: p.x, y: p.y + d.FLAT_THICKNESS, z: p.z, half: 0.15 };
+    })
+  );
+  const greys = [0, 1].map((v) => huesOf(grey.found[v], grey.plain));
+  const greyLabel = JSON.stringify({
+    greys,
+    means: [grey.plain.mean, grey.found[0].mean, grey.found[1].mean],
+  });
+  expect(greys[1].hue, greyLabel).toBeLessThanOrEqual(greys[0].hue + 0.001);
+  [0, 1, 2].forEach((c) =>
+    expect(
+      Math.abs(grey.found[1].mean[c] - grey.found[0].mean[c]),
+      greyLabel
+    ).toBeLessThanOrEqual(3)
+  );
+});
+
 test("a capstone's top is end grain, a flat's top long grain", async ({
   page,
 }) => {

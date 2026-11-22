@@ -14,10 +14,12 @@ export const LOOKS = [...TEXTURES, "glass"];
 // A material's numbers, each 0..1; frost is glass's. "pattern" is how
 // strongly the texture's variation shows (the editor's Noise), "scale" the
 // size of its pattern (0.5 as drawn before it: scene3d/textures.js
-// patternScale)
+// patternScale), "colorVariation" how far wood's grain moves its colour about
+// itself (the editor's Color Variation; 0 only darker or lighter, as before)
 export const FIELDS = [
   "pattern",
   "scale",
+  "colorVariation",
   "uniqueness",
   "roughness",
   "metalness",
@@ -79,6 +81,7 @@ const material = (roughness) => ({
   texture: "none",
   pattern: 0.5,
   scale: 0.5,
+  colorVariation: 0,
   uniqueness: 0.5,
   roughness,
   metalness: 0,
@@ -97,6 +100,10 @@ export const DEFAULTS = {
   frame: material(0.6),
 };
 
+// Wood's own Color Variation (scene3d/textures.js texVary), by eye (task 9
+// fix 10): subtle, its grain and bands clearly more than darker
+const WOOD_COLOR_VARIATION = 0.5;
+
 // Each texture's own look, by group: what a part given that texture starts
 // from (the editor's choice of a texture, and its Reset to the texture's
 // defaults), and what a stored material of that texture lacks. Only what
@@ -110,10 +117,27 @@ export const TEXTURE_LOOKS = {
     frame: { roughness: 0.55 },
   },
   wood: {
-    piece: { roughness: 0.6, sheen: 0.15, pattern: 0.65 },
-    board: { roughness: 0.7, pattern: 0.7 },
-    panel: { roughness: 0.7, pattern: 0.7 },
-    frame: { roughness: 0.65, pattern: 0.7 },
+    piece: {
+      roughness: 0.6,
+      sheen: 0.15,
+      pattern: 0.65,
+      colorVariation: WOOD_COLOR_VARIATION,
+    },
+    board: {
+      roughness: 0.7,
+      pattern: 0.7,
+      colorVariation: WOOD_COLOR_VARIATION,
+    },
+    panel: {
+      roughness: 0.7,
+      pattern: 0.7,
+      colorVariation: WOOD_COLOR_VARIATION,
+    },
+    frame: {
+      roughness: 0.65,
+      pattern: 0.7,
+      colorVariation: WOOD_COLOR_VARIATION,
+    },
   },
   metal: {
     piece: { roughness: 0.35, metalness: 1 },

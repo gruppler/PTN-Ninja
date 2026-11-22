@@ -356,16 +356,22 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   // (the most used first, the rest under More)
   expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
   await openMore(page);
+  // (wood's own Color Variation first under More)
   expect(await fieldRows(page)).toEqual([
     "roughness",
     "scale",
     "pattern",
+    "colorVariation",
     "uniqueness",
     "metalness",
     "sheen",
     "clearcoat",
     "bump",
   ]);
+  // (and no other texture's)
+  await chooseTexture(page, "Stone");
+  await openMore(page);
+  expect(await fieldRows(page)).not.toContain("colorVariation");
   await closeMaterials(page);
 });
 

@@ -46,7 +46,7 @@ export const patternScale = (scale, texture) => {
 
 // A Look as three vec4s: a = [texture index, pattern, uniqueness, bump],
 // b = [roughness, metalness, sheen, clearcoat], c = [how much finer its
-// pattern is (patternScale), 0, 0, 0]. Glass is its gloss and frost
+// pattern is (patternScale), wood's Color Variation, 0, 0]. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
 // in the default piece material. With `surface`, a glass surface (board,
 // panel, frame) drawn as today's composite: at the slot's own roughness,
@@ -88,7 +88,12 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
       field("sheen"),
       field("clearcoat"),
     ],
-    c: [patternScale(field("scale"), look.texture), 0, 0, 0],
+    c: [
+      patternScale(field("scale"), look.texture),
+      field("colorVariation"),
+      0,
+      0,
+    ],
   };
 }
 
@@ -237,6 +242,22 @@ export const METAL_ACROSS = 14;
 export const METAL_SIDE = 0.9;
 export const METAL_FACE = 0.99;
 
+// Wood's Color Variation (TEXTURE_FRAGMENT's texVary): at 1, in Oklab, its
+// grain scales the colour's light by up to WOOD_VARY_L either way (late
+// wood darker, early lighter), and its bands (WOOD_BANDS times as slow
+// across the grain as it) by WOOD_BAND_L; late wood WOOD_VARY_C more saturated and
+// turned WOOD_VARY_HUE radians warmer, early wood the other way, each band
+// turned by up to WOOD_BAND_HUE. The light moves only as far as the colour
+// has room below white beside the pattern's own (the pattern's rule), and
+// hue and chroma as the colour has chroma (a grey stays grey): each a shift
+// about the colour, both ways, whose mean is the colour.
+export const WOOD_BANDS = 0.3;
+export const WOOD_VARY_L = 0.25;
+export const WOOD_BAND_L = 0.15;
+export const WOOD_VARY_C = 0.3;
+export const WOOD_VARY_HUE = 0.15;
+export const WOOD_BAND_HUE = 0.12;
+
 // How much finer a group's pattern is than its recipe's scale: a board,
 // panel or frame part is far larger than a piece
 export const GROUP_SCALE = { piece: 1, board: 0.4, panel: 0.4, frame: 0.4 };
@@ -332,6 +353,7 @@ export const TEXTURE_HEAD = /* glsl */ `
     float d;
     float h;
     float r;
+    float v;
   };
   float texHash11(float p) {
     p = fract(p * 0.1031);
@@ -455,6 +477,57 @@ export const TEXTURE_HEAD = /* glsl */ `
   float texSigned(float n, float span) {
     return clamp((n - 0.5) / span, -1.0, 1.0);
   }
+  // Oklab (Björn Ottosson's) of a linear sRGB colour, and back
+  vec3 texOklab(vec3 c) {
+    vec3 lms = mat3(
+      0.4122214708, 0.2119034982, 0.0883024619,
+      0.5363325363, 0.6806995451, 0.2817188376,
+      0.0514459929, 0.1073969566, 0.6299787005
+    ) * max(c, 0.0);
+    return mat3(
+      0.2104542553, 1.9779984951, 0.0259040371,
+      0.7936177850, -2.4285922050, 0.7827717662,
+      -0.0040720468, 0.4505937099, -0.8086757660
+    ) * pow(lms, vec3(1.0 / 3.0));
+  }
+  vec3 texFromOklab(vec3 lab) {
+    vec3 lms = mat3(
+      1.0, 1.0, 1.0,
+      0.3963377774, -0.1055613458, -0.0894841775,
+      0.2158037573, -0.0638541728, -1.2914855480
+    ) * lab;
+    return mat3(
+      4.0767416621, -1.2684380046, -0.0041960863,
+      -3.3077115913, 2.6097574011, -0.7034186147,
+      0.2309699292, -0.3413193965, 1.7076147010
+    ) * (lms * lms * lms);
+  }
+  // Wood's Color Variation (WOOD_VARY_L and the rest): the linear colour
+  // rgb (base, as it was before the pattern darkened or lightened it) moved
+  // about itself by the grain d and the band v, at amount, its light by no
+  // more than room (a share of base) either way. Every shift is odd in d
+  // and v, so that, as theirs, its mean is none: the light a factor on base
+  // added to the pattern's; hue and chroma the half difference of base
+  // moved in Oklab one way and the other (their curve's bend cancelling),
+  // the chroma scaled and the hue turned (as a shear) by base's own chroma,
+  // so that a grey stays grey.
+  vec3 texVary(vec3 rgb, vec3 base, float d, float v, float amount, float room) {
+    float light = min(
+      amount,
+      room / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))}
+    ) * (${glslFloat(WOOD_VARY_L)} * d + ${glslFloat(WOOD_BAND_L)} * v);
+    vec3 lab0 = texOklab(base);
+    float turn = amount * (
+      ${glslFloat(WOOD_VARY_HUE)} * d + ${glslFloat(WOOD_BAND_HUE)} * v
+    );
+    vec3 shift = vec3(
+      0.0,
+      -amount * ${glslFloat(WOOD_VARY_C)} * d * lab0.yz
+        + turn * vec2(-lab0.z, lab0.y)
+    );
+    vec3 hue = 0.5 * (texFromOklab(lab0 + shift) - texFromOklab(lab0 - shift));
+    return clamp(rgb + base * light + hue, 0.0, 1.0);
+  }
   // Wood's ramp of five stops, at -1, -0.5, 0, 0.5 and 1
   float texWoodRamp(float u) {
     float x = (clamp(u, -1.0, 1.0) + 1.0) * 2.0;
@@ -517,13 +590,14 @@ export const TEXTURE_HEAD = /* glsl */ `
     float seed,
     vec4 a,
     float patternScale,
+    float variation,
     bool laid
   ) {
     // How much of p a pixel spans, and the way across the surface in p (its
     // normal in the part), both taken before anything branches
     float fw = length(fwidth(p));
     vec3 across = cross(dFdx(p), dFdy(p));
-    Surface s = Surface(0.0, 0.0, 0.0);
+    Surface s = Surface(0.0, 0.0, 0.0, 0.0);
     if (kind < 1 || kind > 3) {
       return s;
     }
@@ -658,6 +732,16 @@ export const TEXTURE_HEAD = /* glsl */ `
       s.d = texWoodRamp(texSigned(n.x, PROC_SPAN_WOOD));
       s.h = texWoodRamp(texSigned(n.y, PROC_SPAN_WOOD));
       rd = s.d;
+      // With Color Variation, its bands' tones: slow across the grain
+      // (its rings' and round them, unwarped), even along it, each band
+      // (board) of the wood its own, from -1 to 1
+      if (variation > 0.0) {
+        s.v = texSigned(texFbm(
+          vec3(0.0, q.y, q.z) * ${glslFloat(WOOD_BANDS)} + 5.3,
+          ${glslFloat(RECIPES.wood.gain)},
+          wfw * ${glslFloat(WOOD_BANDS)}
+        ), PROC_SPAN_WOOD);
+      }
     } else {
       // Brushed metal: fine streaks over slow blotches, brushed in the plane
       // of each face, so that no face shows their ends (dots): the streaks
@@ -774,18 +858,33 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     vMatSeed + 7.31 * texRail.w,
     matA,
     matC.x,
+    matC.y,
     texRail.w > 0.0
   );
   // (faded out by uMatFade, to plain at 0)
   tex.d *= uMatFade;
   tex.h *= uMatFade;
   tex.r *= uMatFade;
+  tex.v *= uMatFade;
   float texTop = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
   float texAmount = clamp(min(
     2.0 * matA.y * TEX_CONTRAST[texKind],
     1.0 / max(texTop, 1e-4) - 1.0
   ), 0.0, 1.0);
+  vec3 texBase = diffuseColor.rgb;
   diffuseColor.rgb *= 1.0 + texAmount * tex.d;
+  // Wood's Color Variation (matC.y): the colour moved about itself as well
+  // (texVary); at 0, as it was
+  if (texKind == 2 && matC.y > 0.0) {
+    diffuseColor.rgb = texVary(
+      diffuseColor.rgb,
+      texBase,
+      tex.d,
+      tex.v,
+      matC.y,
+      max(1.0 / max(texTop, 1e-4) - 1.0 - texAmount, 0.0)
+    );
+  }
   float texR = tex.r;
   // The height, in the view's units: times the part's own scale (a mini
   // piece's), as the view's derivatives are

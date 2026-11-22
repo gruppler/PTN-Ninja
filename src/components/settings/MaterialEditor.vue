@@ -269,7 +269,16 @@ import { configScope, localEntry } from "../../settings/scope";
 // The slider fields: the most used first, the rest under More. Pattern is
 // shown as Noise: how strongly the texture's variation shows.
 const MAIN_FIELDS = ["roughness", "scale", "pattern"];
-const MORE_FIELDS = ["uniqueness", "metalness", "sheen", "clearcoat", "bump"];
+const MORE_FIELDS = [
+  "colorVariation",
+  "uniqueness",
+  "metalness",
+  "sheen",
+  "clearcoat",
+  "bump",
+];
+// Wood's own: not shown for any other texture
+const WOOD_FIELDS = ["colorVariation"];
 // The pattern's own: not shown without a texture
 const PATTERN_FIELDS = ["scale", "pattern"];
 const NEED_TEXTURE = ["uniqueness", "bump"];
@@ -573,7 +582,9 @@ export default {
     moreEntries() {
       return this.isGlass
         ? []
-        : MORE_FIELDS.map((field) => this.allEntries[field]);
+        : MORE_FIELDS.filter(
+            (field) => this.look === "wood" || !WOOD_FIELDS.includes(field)
+          ).map((field) => this.allEntries[field]);
     },
     syncEntry() {
       return this.allEntries.sync;

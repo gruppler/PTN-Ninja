@@ -20,6 +20,7 @@ const {
   slotLook,
   slotSource,
   soundMaterial,
+  textureDefaults,
   withAlpha,
 } = require("../../src/utils/materials.js");
 const { parseImportedTheme } = require("../../src/themes.js");
@@ -28,6 +29,7 @@ const PIECE = {
   texture: "none",
   pattern: 0.5,
   scale: 0.5,
+  colorVariation: 0,
   uniqueness: 0.5,
   roughness: 0.5,
   metalness: 0,
@@ -106,12 +108,14 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       roughness: 0.6,
       sheen: 0.15,
       pattern: 0.65,
+      colorVariation: 0.5,
     });
     expect(r.board1).toEqual({
       ...PIECE,
       texture: "wood",
       roughness: 0.7,
       pattern: 0.7,
+      colorVariation: 0.5,
     });
     expect(r.board2.roughness).toBe(0.7);
     expect(r.panel.roughness).toBe(0.7);
@@ -120,6 +124,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       texture: "wood",
       roughness: 0.65,
       pattern: 0.7,
+      colorVariation: 0.5,
     });
   }
   // What all sets reaches every part; a part's own still beats it
@@ -514,4 +519,25 @@ test("importing a theme repairs its materials", () => {
     JSON.stringify({ name: "T", colors: { primary: "#fff" }, materials: "bad" })
   );
   expect(bad).not.toHaveProperty("materials");
+});
+
+// Color Variation is a number as the others: wood's own default, 0 for
+// every other texture, clamped, kept whole in a slot and sparse in all
+test("Color Variation is wood's, stored as the other numbers", () => {
+  expect(textureDefaults("wood").colorVariation).toBe(0.5);
+  for (const texture of ["none", "stone", "metal"]) {
+    expect(textureDefaults(texture).colorVariation).toBe(0);
+  }
+  expect(normalizeMaterial({ texture: "wood" }).colorVariation).toBe(0.5);
+  expect(
+    normalizeMaterial({ texture: "wood", colorVariation: 2 }).colorVariation
+  ).toBe(1);
+  expect(
+    normalizeMaterial({ texture: "stone", colorVariation: 0.3 }).colorVariation
+  ).toBe(0.3);
+  const set = normalizeMaterialSet({
+    all: { texture: "wood", colorVariation: 0.8 },
+  });
+  expect(set.all).toEqual({ texture: "wood", colorVariation: 0.8 });
+  expect(resolveMaterials(set).board1.colorVariation).toBe(0.8);
 });

@@ -500,6 +500,7 @@ export default {
     fields: {
       bump: "Bump",
       clearcoat: "Clearcoat",
+      colorVariation: "Color Variation",
       frost: "Frost",
       metalness: "Metalness",
       opacity: "Opacity",
