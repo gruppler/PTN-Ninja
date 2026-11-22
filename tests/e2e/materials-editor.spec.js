@@ -1639,10 +1639,6 @@ for (const [width, height] of MAXIMIZED_SIZES) {
   });
 }
 
-// Maximized on a wide window, the editor fills the whole window, not a
-// card of 800 px in its middle: the parts at their own width, the part's
-// page all the rest, its sliders to the window's right edge but for the
-// pane's padding. Maximizing and restoring ease.
 // The card's top edge each frame, from now till still for ten frames
 const watchCard = async (page) => {
   await page.evaluate(() => {
@@ -1675,67 +1671,84 @@ const watchCard = async (page) => {
     });
   };
 };
-for (const [width, height] of [
-  [1600, 900],
-  [1920, 1080],
-]) {
-  test(`maximized at ${width} × ${height}, the editor fills the window`, async ({
-    page,
-  }) => {
-    const viewport = page.viewportSize();
-    await page.setViewportSize({ width, height });
-    const maximize = () => dialog(page).locator(".dialog-maximize");
-    let maximized = false;
-    try {
-      await openMaterials(page);
-      await chooseSlot(page, "flat");
-      await chooseTexture(page, "Wood");
-      await openMore(page);
-      let stop = await watchCard(page);
+// Maximized on a wide window, the editor is as wide as the other dialogs
+// of its kind maximized (the theme editor's card: 800 px), the whole
+// height, its controls filling the card: the parts at their own width, the
+// part's page all the rest, its sliders to the card's right edge but for
+// the pane's padding. Maximizing and restoring ease.
+test("maximized at 1600 × 900, the editor is as wide as the theme editor", async ({
+  page,
+}) => {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const maximize = () => dialog(page).locator(".dialog-maximize");
+  let maximized = false;
+  try {
+    // The theme editor's maximized card
+    const theme = page.locator(".theme-config .dialog-content");
+    await page.evaluate(async () => {
+      await window.app.$router.push({ name: "theme" }).catch(() => {});
+    });
+    await expect(theme).toBeVisible();
+    await theme.locator(".dialog-maximize").click();
+    await expect
+      .poll(async () => (await theme.boundingBox()).height)
+      .toBeGreaterThan(898);
+    const themeWidth = (await theme.boundingBox()).width;
+    await theme.locator(".dialog-maximize").click();
+    await expect
+      .poll(async () => (await theme.boundingBox()).height)
+      .toBeLessThan(898);
+    await theme.getByRole("button", { name: "Cancel" }).click();
+    await expect(theme).toHaveCount(0);
+
+    await openMaterials(page);
+    await chooseSlot(page, "flat");
+    await chooseTexture(page, "Wood");
+    await openMore(page);
+    let stop = await watchCard(page);
+    await maximize().click();
+    maximized = true;
+    let tops = await stop();
+    let what = JSON.stringify(tops.map(Math.round));
+    expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
+    expect(largestStep(tops), what).toBeLessThanOrEqual(
+      Math.abs(tops.at(-1) - tops[0]) * SHARE
+    );
+    const box = await dialog(page).boundingBox();
+    expect(box.width).toBeCloseTo(themeWidth, 0);
+    expect(box.width).toBeLessThanOrEqual(801);
+    expect(box.y).toBeCloseTo(0, 0);
+    expect(box.height).toBeCloseTo(900, 0);
+    const shape = await rightEdges(page);
+    expect(shape.sliders.length).toBeGreaterThan(0);
+    shape.sliders.forEach((short) =>
+      expect(short, JSON.stringify(shape)).toBeLessThanOrEqual(
+        SHORT.sliders + 1
+      )
+    );
+    shape.tiles.forEach((short) =>
+      expect(short, JSON.stringify(shape)).toBeLessThanOrEqual(SHORT.tiles + 1)
+    );
+    expect(shape.parts, JSON.stringify(shape)).toBeGreaterThan(200);
+    // Restored: eased back to its card
+    stop = await watchCard(page);
+    await maximize().click();
+    maximized = false;
+    tops = await stop();
+    what = JSON.stringify(tops.map(Math.round));
+    expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
+    expect(largestStep(tops), what).toBeLessThanOrEqual(
+      Math.abs(tops.at(-1) - tops[0]) * SHARE
+    );
+  } finally {
+    if (maximized) {
       await maximize().click();
-      maximized = true;
-      let tops = await stop();
-      let what = JSON.stringify(tops.map(Math.round));
-      expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
-      expect(largestStep(tops), what).toBeLessThanOrEqual(
-        Math.abs(tops.at(-1) - tops[0]) * SHARE
-      );
-      const box = await dialog(page).boundingBox();
-      expect(box.x).toBeCloseTo(0, 0);
-      expect(box.y).toBeCloseTo(0, 0);
-      expect(box.width).toBeCloseTo(width, 0);
-      expect(box.height).toBeCloseTo(height, 0);
-      const shape = await rightEdges(page);
-      expect(shape.sliders.length).toBeGreaterThan(0);
-      shape.sliders.forEach((short) =>
-        expect(short, JSON.stringify(shape)).toBeLessThanOrEqual(
-          SHORT.sliders + 1
-        )
-      );
-      expect(shape.parts, JSON.stringify(shape)).toBeGreaterThan(200);
-      expect(shape.parts, JSON.stringify(shape)).toBeLessThanOrEqual(
-        width * 0.4
-      );
-      // Restored: eased back to its card
-      stop = await watchCard(page);
-      await maximize().click();
-      maximized = false;
-      tops = await stop();
-      what = JSON.stringify(tops.map(Math.round));
-      expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
-      expect(largestStep(tops), what).toBeLessThanOrEqual(
-        Math.abs(tops.at(-1) - tops[0]) * SHARE
-      );
-      expect((await dialog(page).boundingBox()).width).toBeLessThan(800);
-    } finally {
-      if (maximized) {
-        await maximize().click();
-      }
-      await page.setViewportSize(viewport);
     }
-    await closeMaterials(page);
-  });
-}
+    await page.setViewportSize(viewport);
+  }
+  await closeMaterials(page);
+});
 
 // Scale and Noise are uniforms: dragged, the board is drawn anew, nothing
 // is compiled and no shadow is drawn again

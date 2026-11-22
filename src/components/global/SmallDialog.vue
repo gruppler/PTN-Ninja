@@ -17,7 +17,6 @@
       :class="{
         'dialog-moving': isMoving,
         'dialog-gliding': isGliding,
-        'dialog-fill-maximized': fillMaximized,
       }"
       :style="contentStyle"
       :data-sheet-sized="sheetSized ? '' : null"
@@ -70,7 +69,7 @@ let sheetReset = null;
 // Seamless dialogs open at once (the theme and materials editors), the one
 // raised last last: pressed, maximized, or opened last. One not maximized
 // is always drawn above one maximized, so a card is never buried under a
-// dialog that fills the window. Below Quasar's own layer ($z-fullscreen)
+// dialog the height of the window. Below Quasar's own layer ($z-fullscreen)
 // but for the one in front, so menus and other dialogs stay above them.
 const Z_FRONT = 6000;
 const stack = Vue.observable({ order: [] });
@@ -86,8 +85,8 @@ export default {
     // Escape closes it only from inside it (Quasar's own Escape is for
     // modal dialogs)
     seamless: Boolean,
-    // Maximized, the whole window at any width, not 800 px of it
-    fillMaximized: Boolean,
+    // Maximized or restored, it eases from the one size to the other
+    easeMaximized: Boolean,
   },
   data() {
     return {
@@ -99,11 +98,6 @@ export default {
   computed: {
     model() {
       return this.value;
-    },
-    originOffset() {
-      return this.fillMaximized && this.maximized
-        ? { x: 0, y: 0 }
-        : this.moveOffset;
     },
     // A sheet on a phone, now or when it is turned (only the editors
     // choose a position)
@@ -130,19 +124,11 @@ export default {
     sheetSized() {
       return this.isSheet && !this.maximized && sheet.height !== null;
     },
-    // Maximized to fill the window: not movable, and where it was moved
-    // kept for when it is restored
-    maximizedWidth() {
-      return this.fillMaximized ? Infinity : 800;
-    },
-    placedStyle() {
-      return this.fillMaximized && this.maximized ? null : this.moveStyle;
-    },
     contentStyle() {
       if (this.sheetHold) {
         // (held, or easing, between maximized and not)
         return {
-          ...this.placedStyle,
+          ...this.moveStyle,
           width: this.sheetHold.width + "px",
           height: this.sheetHold.height + "px",
           maxWidth: "none",
@@ -151,11 +137,11 @@ export default {
       }
       return this.sheetSized
         ? {
-            ...this.placedStyle,
+            ...this.moveStyle,
             height: sheet.height + "px",
             maxHeight: "none",
           }
-        : this.placedStyle;
+        : this.moveStyle;
     },
     autoMaximized() {
       return (
@@ -170,8 +156,7 @@ export default {
     // Moved (beside another dialog, or by the user): it opens and closes
     // (Quasar's scale) about its own middle, not the window's, so it never
     // sweeps across what is beside it
-    // (maximized to fill the window, its own middle is the window's)
-    originOffset({ x, y }) {
+    moveOffset({ x, y }) {
       const inner = this.$refs.content && this.$refs.content.parentElement;
       if (inner) {
         inner.style.transformOrigin =
@@ -179,7 +164,7 @@ export default {
       }
     },
     // A sheet at the foot of the screen (position "bottom"), or a dialog
-    // that fills the window maximized, maximized or restored, eases from
+    // that asks to (easeMaximized), maximized or restored, eases from
     // the one size (and place) to the other, its header with it.
     // Held at its size till Quasar's dialog (drawn on its own) has taken
     // the new one, then eased there (`sheetHold`).
@@ -189,7 +174,7 @@ export default {
       }
       const content = this.$refs.content;
       if (
-        !(this.isSheet || this.fillMaximized) ||
+        !(this.isSheet || this.easeMaximized) ||
         !content ||
         this.sheetDragging
       ) {
@@ -209,7 +194,7 @@ export default {
       const from = content.getBoundingClientRect();
       this.sheetHold = size();
       // (where it was moved to, or from, glides too: dialog-gliding)
-      this.isGliding = this.fillMaximized;
+      this.isGliding = this.easeMaximized;
       let frames = 0;
       const ease = () => {
         const taken =
@@ -465,10 +450,6 @@ export default {
   .q-dialog__inner--maximized.q-dialog__inner--bottom {
     top: 0;
     align-items: flex-end;
-  }
-  // Maximized, the whole window (src/css/app.scss caps it at 800 px)
-  .dialog-content.dialog-fill-maximized {
-    --maximized-width: 100vw;
   }
   // Moved beside another dialog (movableDialog's moveTo)
   .dialog-content.dialog-gliding {

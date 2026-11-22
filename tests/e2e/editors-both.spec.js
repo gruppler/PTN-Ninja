@@ -965,8 +965,8 @@ test.describe("stacking", () => {
       await maximize(materialsCard(page));
       await settledDialogs(page);
       await expect
-        .poll(async () => (await materialsCard(page).boundingBox()).width)
-        .toBeGreaterThan(1598);
+        .poll(async () => (await materialsCard(page).boundingBox()).height)
+        .toBeGreaterThan(898);
       await expect.poll(() => onTop(themeCard(page))).toBe(true);
       // Its controls take clicks
       const style = themeCard(page)
@@ -982,22 +982,32 @@ test.describe("stacking", () => {
     }
   });
 
-  // (m-c) Maximized, a card placed beside the other closes about its own
-  // middle, not where it had been moved to
+  // (m-c) Maximized, a card scales (closing) about its own middle
   test("a maximized card scales about its own middle", async ({ page }) => {
     await openBoth(page);
-    const origin = () =>
-      materialsCard(page).evaluate(
-        (el) => el.parentElement.style.transformOrigin
-      );
-    expect(await origin()).toMatch(/calc\(50% \+ \d/);
+    // How far the transform's origin is from the card's middle, across
+    const off = () =>
+      materialsCard(page).evaluate((el) => {
+        const inner = el.parentElement;
+        const match = /calc\(50% \+ (-?[\d.]+)px\)/.exec(
+          inner.style.transformOrigin
+        );
+        const shift = match ? Number(match[1]) : 0;
+        const card = el.getBoundingClientRect();
+        const box = inner.getBoundingClientRect();
+        return Math.abs(
+          box.left + box.width / 2 + shift - (card.left + card.width / 2)
+        );
+      });
+    expect(await off()).toBeLessThan(1);
     try {
       await maximize(materialsCard(page));
-      await expect.poll(origin).toBe("");
+      await settledDialogs(page);
+      await expect.poll(off).toBeLessThan(1);
     } finally {
       await maximize(materialsCard(page));
     }
-    await expect.poll(origin).toMatch(/calc\(50% \+ \d/);
+    await expect.poll(off).toBeLessThan(1);
   });
 
   test("the card pressed last is in front", async ({ page }) => {
