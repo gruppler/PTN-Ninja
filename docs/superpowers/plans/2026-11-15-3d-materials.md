@@ -67,7 +67,7 @@ Every task's requirements include these.
 - **Glass, decided:** a part is glass exactly when its theme colour's alpha is below 1 (`slotLook`), at that alpha, whatever its material's texture. Rings never are (a ring tint's alpha is its strength; a ring square is glass when its own square is); the table has no material and is never glass. A rim's colour is the border laid over its fill, as today: a see-through border shows the fill, never the board, and takes the fill's material. Glass is set and cleared only by writing theme colours: on a custom theme the change is saved into it; on a built-in theme it is a preview until saved as a custom theme under a new name, as the theme editor does (Task 10).
 - **Which colour is a slot's:** flats `playerNflat`; flat edges and capstones `playerNspecial`; flat borders and capstone borders `playerNborder`; board `board1` (and `board2` on a checkered theme); light squares `board1`; dark squares `board2`; panel `board3`; frame `secondary`; rings none; Everything the six piece colours only. With players in sync, a piece slot's colours are both players'.
 - **No recompiles for materials:** changing any material changes uniforms only: `stats().programs` and `stats().calls` stay. A material change draws one frame and no shadows, unless it changes an alpha the scene draws (frost at Low), which redraws shadows once. A theme colour turning a part glass or opaque is a theme change (shadows redrawn, as today), and at Medium and High switches a piece mesh to or from its glass variant, compiled by `precompile()`.
-- **Render orders** stay as drift-notes describe at Low. At Medium and High, Task 9's glass orders apply (far faces 0.85, near 0.9, the frame copy 0.92, glass 1, the stand-in −1 in the front pass); faded pieces (1.4/1.5), the outline (1.2) and counts (2) keep theirs. Textures change colour and normal, never alpha.
+- **Render orders** stay as drift-notes describe at Low. Glass is drawn in the front pass at every tier (far faces 0.85, near 0.9, glass 1), as see-through pieces are at Low; High adds, in the main pass only, the frame copy's hook (0.92) and each glass mesh's opaque patch (0.95). No stand-ins (Task 9 fix rounds 2 and 3); faded pieces (1.4/1.5), the outline (1.2) and counts (2) keep theirs. Textures change colour and normal, never alpha.
 - **The last-move outline** (`src/scene3d/outline.js`): every marked piece is outlined whole, each with its own `{ y, onPiece }` base, a mitred hull following its instance matrix. No task edits `outline.js`; Task 6 changes only how `scene.js` groups stacks for those bases. The outline's tests pass unchanged at every tier, with opaque and glass pieces, at stacking 0 and 1.
 - **Lighting:** drift-notes freeze lighting constants and `TUNING_DEFAULTS`. Lifted for Task 5 (lamp softness, fill lamps' near planes), Task 8 (shadow map size per tier, softness scaled by map size), Task 9 (`glassReflection` only). Shadow softness stays 4 at Medium's map size.
 - **Sound:** never edit `RECORDING` or `restored()` in `src/sound/clack.js`. Stone, wood and metal keep their output exactly (Task 7 records it first and pins it).
@@ -96,7 +96,7 @@ Every task's requirements include these.
 | `src/scene3d/looks.js`                                                                                                                                                                                                          | New. What each piece and surface shows (colours, glass, frost, slot materials), and applying it to the scene's materials.             |
 | `src/scene3d/stacking.js`                                                                                                                                                                                                       | New. The askew placement of played pieces; the stack key.                                                                             |
 | `src/scene3d/tiers.js`                                                                                                                                                                                                          | New. Applying a tier to the renderer, lamps and materials; `precompile`; moving-frame timing; freezing the fill lamps' maps.          |
-| `src/scene3d/glass.js`                                                                                                                                                                                                          | New. Glass pieces at Medium (fake) and High (screen): GLSL, variants, far faces, stand-ins, the frame copy, which pass draws them.    |
+| `src/scene3d/glass.js`                                                                                                                                                                                                          | New. Glass pieces at Medium (fake) and High (screen): GLSL, variants, far faces, High's patches and frame copy, which pass draws them. |
 | `src/scene3d/materials.js`                                                                                                                                                                                                      | Piece and surface materials take slot materials, textures, sheen and clearcoat; per-piece seed.                                       |
 | `src/scene3d/lights.js`                                                                                                                                                                                                         | Soft lamps (`litShader`); fill lamps' near planes; map sizes and softness per tier.                                                   |
 | `src/scene3d/layout.js`                                                                                                                                                                                                         | `pieceSeed`, `turnYaw`, stacking in `pieceTransforms`.                                                                                |
@@ -667,8 +667,8 @@ export const SOFTNESS_SIZE = 1024;
 export function applyTier(tier, { renderer, lights, pieces, surfaces, softness })
 // Compiles, in the real scene with its lights (renderer.compile), every
 // program a piece or surface can take at this tier: each piece material
-// opaque and see-through (from Task 9 its glass variant, far faces and
-// stand-in), faded, near, inner, see-through shadow, and the surfaces; one
+// opaque and see-through (from Task 9 its glass variant and far faces, and
+// at High its patch and the frame copy's hook), faded, near, inner, see-through shadow, and the surfaces; one
 // throwaway mesh per variant
 export function precompile(renderer, scene, camera, variants)
 // The last ≤ 60 frame intervals (ms) drawn while pieces moved
@@ -758,7 +758,7 @@ autoQualityCheck(intervals) // runs autoQuality on Auto's state (for the
 **Files:**
 
 - Create: `src/scene3d/glass.js`, `tests/e2e/board-3d-glass.spec.js`
-- Modify: `src/scene3d/materials.js` (glass variants share the piece material's uniforms), `src/scene3d/looks.js` (`lowGlass` from the tier), `src/scene3d/tiers.js` (`precompile`'s glass variants), `src/scene3d/scene.js` (wiring: which pass draws glass meshes, stand-ins, the frame copy hook, `TUNING_DEFAULTS.glassReflection`, stats), `src/scene3d/contact.js` (lighter contact under glass), `src/components/board/SceneTuning.vue` (`glassReflection` slider), `tests/e2e/board-3d.spec.js` and `tests/e2e/board-3d-materials.spec.js` (tests of today's see-through drawing pinned to Low)
+- Modify: `src/scene3d/materials.js` (glass variants share the piece material's uniforms), `src/scene3d/looks.js` (`lowGlass` from the tier), `src/scene3d/tiers.js` (`precompile`'s glass variants), `src/scene3d/scene.js` (wiring: which pass draws glass meshes, High's patches and frame copy hook, `TUNING_DEFAULTS.glassReflection`, stats), `src/scene3d/contact.js` (lighter contact under glass), `src/components/board/SceneTuning.vue` (`glassReflection` slider), `tests/e2e/board-3d.spec.js` and `tests/e2e/board-3d-materials.spec.js` (tests of today's see-through drawing pinned to Low)
 
 **Interfaces:**
 
@@ -775,22 +775,24 @@ export const GLASS_SHADOW = 0.6;    // shadow and contact shade under glass, × 
 export const GLASS_BLUR = 0.02;     // High: frost 1 blurs over 2% of the buffer's height
 export const GLASS_REFLECTION;      // the environment's reflection on glass, × three's;
                                     // settled in Step 4 (tuning value glassReflection)
-export function glassMaterial(material, mode)     // "fake" | "screen": three's PHYSICAL
-                                    // defines kept, GLASS_FAKE or GLASS_SCREEN defined,
-                                    // the piece material's uniforms shared, premultiplied
-                                    // output as the spike's GLASS_COMPOSE
-export function glassBackMaterial(material, mode) // far inner faces (BackSide, 0.85)
-export function glassStandIn(mesh)  // depth only, renderOrder −1, front pass, same
-                                    // geometry and instances
-export function createFrameCopy(renderer) // High: → { hook, texture, bytes(), dispose() }
-// Which pass draws each piece mesh at a mode, and the stand-ins: at "today"
-// see-through meshes stay in the front pass as now; at "fake" and "screen" a
-// glass mesh (its near and inner meshes too) leaves the main pass's hidden
-// list and is drawn there with its far faces, and its stand-in in the front
-// pass; the outline stays front-only
-export function createGlassLayer(scene, renderer) // → { setMode(mode),
-  //   update(meshes, looks), hiddenInMain(mesh), standIns, beforeMain(),
-  //   stats(), dispose(), restore() }
+export function glassMaterial(material) // three's PHYSICAL defines kept,
+                                    // GLASS_FAKE defined, the piece material's uniforms
+                                    // shared, premultiplied output (no channel over its
+                                    // alpha), front pass, at Medium and High
+export function glassBackMaterial(material) // far inner faces (BackSide, 0.85)
+export function glassPatchMaterial(material) // High: GLASS_SCREEN, the copy sampled
+                                    // refracted, opaque, main pass (0.95), the piece's
+                                    // own geometry, instances and vertex shader
+export function createFrameCopy(renderer) // High: → { hook, bytes(), setMips(),
+                                    //   free(), dispose() }
+// Which pass draws each piece mesh at a mode: at every mode a see-through
+// mesh (glass or not), its near and inner meshes and its far faces are drawn
+// in the front pass only (frontOnly), over the interface; at "screen" the
+// main pass also draws each glass mesh's patch after the copy's hook
+// (mainOnly), under the interface
+export function createGlassLayer(scene, renderer) // → { setMode(mode), mode(),
+  //   update(meshes, looks), sync(), isGlass(key), frontOnly(), mainOnly(),
+  //   materials(), stats(), restore(), dispose() }
 // scene.js: stats() gains glass: { mode, meshes (glass meshes shown), copyBytes }
 ```
 
@@ -799,21 +801,21 @@ Glass pieces, decided (glass surfaces stay as Task 3 draws them, at every tier):
 - **Which meshes:** a piece mesh is glass when any of its surfaces is (`pieceLooks(…).glass`). Opaque surfaces of a glass mesh draw opaque. Faded pieces are drawn as today's faded pieces at every tier (front pass, 1.4/1.5); mini pieces are glass like any piece.
 - **Low (`today`):** the branch head's see-through drawing plus `lowFrost`, as Task 3 left it (`lowGlass` true). No new programs, passes or memory.
 - **Medium (`fake`):** the spike's fake glass: Schlick Fresnel at `GLASS_IOR`; the path through the piece traced in its own frame (box for flats and walls, cylinder for capstones, the orthographic camera at Perspective 0 handled); `T = (1 − alpha)^(L / L0)`, L0 the thickness the alpha means (a flat face-on, a capstone's height), L/L0 clamped to 0.6..6; highlights and reflections not dimmed by alpha; far inner faces; roughness `glassRoughness(frost)`; frost raises the cover and whitens with `GLASS_FROST_COVER` and `GLASS_FROST_WHITE` in the shader (`lowFrost` not applied). No refraction.
-- **High (`screen`):** Medium plus the frame copy: the refracted ray (1/ior) walked the traced path, the exit point projected and the copy sampled there (sRGB-decoded, clamped at the screen's edges), output opaque; frost samples the copy at lod `log2(max(1, frost × GLASS_BLUR × height px))`. Through glass shows what the main pass drew before it.
-- **Where (Medium, High):** in the main pass, with `glassStandIn` in the front pass. Known change: the DOM between the canvases (header, player bars, move number, coordinates) draws over glass pieces where they overlap it (open question). Low keeps today's order. The outline stays in the front pass at 1.2.
+- **High (`screen`):** the front pass draws Medium's glass. The main pass, after its opaque things, copies the frame (the hook, 0.92) and draws over each glass mesh an opaque patch (`glassPatchMaterial`, 0.95, depth-tested and written): the refracted ray (1/ior) walked the traced path, the exit point projected and the copy sampled there (sRGB-decoded, clamped at the screen's edges); frost samples the copy at lod `log2(max(1, frost × GLASS_BLUR × height px))`. No glass colour or highlights in the patch. Over the board the page composites the front's glass over it, `glassRgb + through · refracted`; over the interface the DOM covers the patch and the glass is Medium's there, with no seam. An opaque piece behind glass is seen straight (it is in the front canvas too); glass behind glass refracts the copy (the board) only.
+- **Where (every tier, fix round 2):** glass is drawn in the front pass, over the DOM between the canvases (header, player bars, move number, coordinates), as see-through pieces are at Low; its output is valid premultiplied colour. The outline stays in the front pass at 1.2.
 - **Shadows:** under glass the dithered see-through shadow and the contact shade are `GLASS_SHADOW` × today's, untinted. Low keeps today's.
 - **Readable colour:** glass's environment reflection is scaled by `GLASS_REFLECTION` so that the nearest glass flat keeps its colour and the top-view parity holds.
-- **Budgets** (the spike's, RTX 3090, all pieces glass): GPU per frame today 0.62-0.94 ms, fake 1.16-1.31, screen 1.10-1.49; software 1095 / 1395 / 1340 ms. New programs: Medium +4, High +5, compiled by `precompile()`. High's copy: 4 B/px, +1/3 with mips (1280×800 at DSF 1 about 3.0 MB, 4.0 with mips; 1920×1080 at DSF 2 about 26.5 MB, 35); nothing without glass shown.
+- **Budgets** (the spike's, RTX 3090, all pieces glass): GPU per frame today 0.62-0.94 ms, fake 1.16-1.31, screen 1.10-1.49; software 1095 / 1395 / 1340 ms. New programs: Medium +4, High +5 (planned; measured after fix round 3, GLASS on the position, 1280×800, a fresh page: Low 26, Medium 47, High 57), compiled by `precompile()`. High's copy: 4 B/px, +1/3 with mips (1280×800 at DSF 1 about 3.0 MB, 4.0 with mips; 1920×1080 at DSF 2 about 26.5 MB, 35); nothing without glass shown.
 
 - [ ] **Step 1: Write the failing tests** in `board-3d-glass.spec.js` (`useWebGLArgs(test)`, 180 s, skip without WebGL; full quality, the tier pinned per test; `GLASS` = a saved copy of classic with `player1flat`, `player2flat`, `player1special`, `player2special` at alpha `80`, as the spike's S1):
-  - "glass draws by tier": GLASS on the spike's 6×6 position (NOTES.md "Position"): at low `stats().glass` `{ mode: "today", copyBytes: 0 }` and `calls + frontCalls` equal the parent commit's (recorded into the test); at medium `mode` "fake" and `calls + frontCalls` = low's + 2 × `glass.meshes` (far faces and stand-in per glass mesh); at high `mode` "screen", low's + 2 × `glass.meshes` + 1 (the copy hook), `copyBytes` 4 × the drawing buffer's pixels (× 4/3 once a slot has frost 0.5), and 0 after switching to classic.
+  - "glass draws by tier": GLASS on the spike's 6×6 position (NOTES.md "Position"): at low `stats().glass` `{ mode: "today", copyBytes: 0 }` and `calls + frontCalls` equal the parent commit's (recorded into the test); at medium `mode` "fake" and `calls + frontCalls` = low's + `glass.meshes` (far faces per glass mesh); at high `mode` "screen", low's + 2 × `glass.meshes` + 1 (far faces and patch per glass mesh, the copy hook), `copyBytes` 4 × the drawing buffer's pixels (× 4/3 once a slot has frost 0.5), and 0 after switching to classic.
   - "from straight above, glass is the 2D board's colour at every tier": Task 5's parity test (Bubbletron, d3) at low, medium and high, the 3D side against the composite.
   - "a see-through border shows the fill at every tier": Task 3's border test at medium and high.
   - "glass surfaces look the same at every tier": the saved classic with `board1` `#90a4ae80`: the a6 centre from straight above at low, medium and high within 1 level.
   - "frost blurs what is behind at High, and only whitens at Medium and Low": a saved aer with `player1flat` at alpha `4d` on c3, seen at `[0, 0.65]` so a square edge lies behind it: the `sd` of the patch over the edge, frost 1 against frost 0: at high lower by ≥ 2 levels; at medium and low within 1 level; the mean at frost 1 lighter than at 0 by ≥ 3 levels at every tier.
   - "the nearest glass flat keeps its colour": GLASS, the spike's position at `[0, 0.65]`, 1280×800, medium and high: over the top of the flat on d1 (half 0.2) the mean is nearer, in linear light, to `player1flat` laid over its square than to white, and fewer than 20% of its pixels are above 245 in every channel.
   - "shadows under glass are lighter, not tinted": classic and GLASS, a lone capstone on c3, medium: how much its shadow (0.3 beyond it, away from the key lamp) darkens the square is 0.6 ± 0.1 of the opaque capstone's, and its channel ratios equal the square's within 2 levels; at low, as today's see-through shadow.
-  - "glass lies under the interface at Medium and High, over it at Low": GLASS, the front canvas (`getImageData`) at a glass flat's centre: alpha > 0 at low, 0 at medium and high; at an opaque piece's centre (classic) > 0 at every tier.
+  - "glass lies over the interface at every tier" (fix round 2): GLASS, the front canvas (`getImageData`) at a glass flat's centre: 0 < alpha < 255 at every tier; at an opaque piece's centre (classic) > 0 at every tier.
   - "the outline is the same round glass": GLASS at medium, after `1. a1`: `stats().outlines` equals classic's, and the outline's pixels round a1 differ from the square behind by ≥ 6 levels, as the outline tests read them.
   - "faded and mini glass pieces": GLASS, `[Size "5"]` with an 8-stack, medium: `stats().faded` > 0 and the faded pieces lie in the front canvas (alpha > 0 there); `board3DBuried` "mini": the mini pieces count in `stats().glass.meshes`.
   - "a part turned to glass mid-move keeps the move and compiles nothing": medium, a saved custom copy of classic, `setTimeScale(0.25)`, an arcing move by `game/INSERT_PLY`; make `player1flat` see-through (`ui/SET_THEME` with the colour at alpha `80`) while `moving > 0`: the move ends with `snapshot().pieces` equal to a run without the change; `programs` unchanged.

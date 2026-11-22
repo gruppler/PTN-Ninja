@@ -5,8 +5,8 @@
 
 // pixelRatio caps min(devicePixelRatio, pixelRatio); shadowSize is the key
 // lamp's map, the fill lamps' half (never under 256); layers: sheen and
-// clearcoat compiled; glass: how glass pieces are drawn ("today", "fake":
-// scene3d/glass.js; High draws glass as Medium does, glass.js says why).
+// clearcoat compiled; glass: how glass pieces are drawn ("today", "fake",
+// "screen": scene3d/glass.js).
 // Shadows are redrawn in every moving frame at every tier.
 export const QUALITY = {
   low: {
@@ -28,7 +28,7 @@ export const QUALITY = {
     octaves: 4,
     shadowSize: 2048,
     layers: true,
-    glass: "fake",
+    glass: "screen",
   },
 };
 

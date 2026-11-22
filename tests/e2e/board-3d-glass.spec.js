@@ -3,7 +3,9 @@
 // see-through is glass. Low draws it as see-through pieces always were;
 // Medium and High as "fake" glass (Fresnel, the path through it, its far
 // faces). At every tier it is drawn in the front pass, over the interface,
-// as an opaque piece is.
+// as an opaque piece is. High besides draws, in the main pass under the
+// interface, an opaque patch over each glass piece: the frame copy,
+// refracted and blurred by frost, which the front's glass lies over.
 const { test, expect, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
@@ -45,6 +47,8 @@ const POSITION =
 const LONE_FLAT = '[Size "6"]\n[TPS "x6/x6/x6/x3,1,x2/x6/x6 1 3"]';
 // White's flat alone on d2, where the lamps' highlight lies at TILT
 const LONE_D2 = '[Size "6"]\n[TPS "x6/x6/x6/x6/x3,1,x2/x6 1 3"]';
+// White's flat alone on c3
+const LONE_C3 = '[Size "6"]\n[TPS "x6/x6/x6/x2,1,x3/x6/x6 1 3"]';
 // White's capstone alone on c3
 const LONE_CAP = '[Size "6"]\n[TPS "x6/x6/x6/x2,1C,x3/x6/x6 1 3"]';
 const TILT = [0, 0.65];
@@ -240,26 +244,41 @@ test("glass draws by tier", async ({ page }) => {
   await saveCopy(page, "classic", GLASS_COLORS);
   await atTier(page, "low");
   const low = await frameCalls(page);
-  expect(low.glass).toMatchObject({ mode: "today", meshes: 0 });
+  expect(low.glass).toMatchObject({ mode: "today", meshes: 0, copyBytes: 0 });
   expect(low.calls, "Low's calls as before").toBe(LOW_CALLS);
 
-  // Medium and High draw glass alike (High's refraction could not lie over
-  // the interface: glass.js)
-  for (const tier of ["medium", "high"]) {
-    await atTier(page, tier);
-    const drawn = await frameCalls(page);
-    expect(drawn.glass.mode, tier).toBe("fake");
-    // Every kind of both players' pieces shows, and is glass
-    expect(drawn.glass.meshes, tier).toBe(6);
-    // Its far faces, each glass mesh: 33
-    expect(drawn.calls, tier).toBe(low.calls + drawn.glass.meshes);
-  }
-  // None without glass
+  await atTier(page, "medium");
+  const medium = await frameCalls(page);
+  expect(medium.glass.mode).toBe("fake");
+  // Every kind of both players' pieces shows, and is glass
+  expect(medium.glass.meshes).toBe(6);
+  expect(medium.glass.copyBytes).toBe(0);
+  // Its far faces, each glass mesh: 33
+  expect(medium.calls).toBe(low.calls + medium.glass.meshes);
+
+  await atTier(page, "high");
+  const high = await frameCalls(page);
+  expect(high.glass.mode).toBe("screen");
+  expect(high.glass.meshes).toBe(6);
+  // and its patch, each glass mesh, and the frame copy's hook: 40
+  expect(high.calls).toBe(low.calls + 2 * high.glass.meshes + 1);
+  const pixels = await page.evaluate(() => {
+    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+    return gl.drawingBufferWidth * gl.drawingBufferHeight;
+  });
+  expect(high.glass.copyBytes).toBe(4 * pixels);
+  // With frost, mipmaps
+  await setMaterials(page, only("flat", { frost: 0.5 }));
+  expect((await frameCalls(page)).glass.copyBytes).toBe(
+    Math.round((4 * pixels * 4) / 3)
+  );
+  // Nothing kept without glass
   await setUI(page, "themeID", "classic");
   await sceneAtRest(page);
   expect((await frameCalls(page)).glass).toMatchObject({
-    mode: "fake",
+    mode: "screen",
     meshes: 0,
+    copyBytes: 0,
   });
 });
 
@@ -391,6 +410,88 @@ test("glass shines only as the view tilts", async ({ page }) => {
     );
   } finally {
     await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+  }
+});
+
+// The front pass's drawing buffer, read as it is copied to the front
+// canvas (premultiplied, as the page composites it), over the top of d2's
+// glass flat at TILT, where the lamps' highlight lies: no channel over the
+// alpha, within a level, at every tier (rgb over alpha is undefined over the
+// DOM, and some browsers grey it)
+test("glass's highlights are valid premultiplied colour at every tier", async ({
+  page,
+}) => {
+  await show(page, "classic", LONE_D2);
+  // (clear glass, whose highlight is brighter than its alpha)
+  await saveCopy(page, "classic", {
+    player1flat: "#cfd8dc1a",
+    player1border: "#cfd8dc1a",
+  });
+  for (const tier of TIERS) {
+    await atTier(page, tier);
+    const found = await page.evaluate(async () => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const flat = vm.scene.snapshot().pieces.find((p) => p.square === "d2");
+      const front = vm.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const half = d.FLAT_SIZE / 2;
+      const corners = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ].map(([u, v]) =>
+        camera
+          .project(vm.camera, [
+            flat.x + u * half,
+            flat.y + d.FLAT_THICKNESS,
+            flat.z + v * half,
+          ])
+          .map((value) => value * ratio)
+      );
+      const x0 = Math.floor(Math.min(...corners.map((p) => p[0])));
+      const x1 = Math.ceil(Math.max(...corners.map((p) => p[0])));
+      const y0 = Math.floor(Math.min(...corners.map((p) => p[1])));
+      const y1 = Math.ceil(Math.max(...corners.map((p) => p[1])));
+      const gl = vm.$el.getContext("webgl2");
+      const context = front.getContext("2d");
+      const drawImage = context.drawImage;
+      let data = null;
+      context.drawImage = function (...args) {
+        data = new Uint8Array((x1 - x0) * (y1 - y0) * 4);
+        gl.readPixels(
+          x0,
+          gl.drawingBufferHeight - y1,
+          x1 - x0,
+          y1 - y0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data
+        );
+        return drawImage.apply(this, args);
+      };
+      try {
+        vm.scene.readPixel(0, 0);
+      } finally {
+        delete context.drawImage;
+      }
+      let worst = { over: -Infinity };
+      let brightest = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const top = Math.max(data[i], data[i + 1], data[i + 2]);
+        brightest = Math.max(brightest, top);
+        if (data[i + 3] > 0 && top - data[i + 3] > worst.over) {
+          worst = { over: top - data[i + 3], pixel: [...data.slice(i, i + 4)] };
+        }
+      }
+      return { worst, brightest };
+    });
+    expect(found.brightest, `${tier}: the glass is read`).toBeGreaterThan(100);
+    expect(
+      found.worst.over,
+      `${tier}: ${JSON.stringify(found)}`
+    ).toBeLessThanOrEqual(1);
   }
 });
 
@@ -639,46 +740,51 @@ test("glass surfaces look the same at every tier", async ({ page }) => {
 });
 
 // What is behind white's see-through flat (alpha 0x4d, its border too) on
-// c3, seen at TILT: black's opaque flat under it, black with a white border,
-// whose border's edge is a sharp line seen through the glass's top. Read
-// over the glass's top inside its rounded edge, which takes in that line,
-// with glass's shine off (no lamp highlight in the patch: glassShine 0) and
-// no stack contact (stackStrength 0), so that only what shows through
-// changes: frost 1 against frost 0, at each tier
-test("frost whitens what is behind glass at every tier, and blurs it at none", async ({
+// c3, lifted in hand, seen tilted back ([0, 1]): the board, whose squares
+// are black and white, so that the line between c3 and the square beyond it
+// is a sharp edge seen through the glass's top. (The board, not an opaque
+// piece: an opaque piece is drawn in the front canvas too, so where one lies
+// behind glass it is seen straight through it at every tier, and High's
+// patch under it does not show: glass.js.) Read over the glass's top inside
+// its rounded edge on its far side, with glass's shine off (no lamp
+// highlight in the patch: glassShine 0) and no stack contact (stackStrength 0), so that only what
+// shows through changes: frost 1 against frost 0, at each tier
+test("frost blurs what is behind at High, and only whitens at Medium and Low", async ({
   page,
 }) => {
-  await show(
-    page,
-    "classic",
-    '[Size "6"]\n[TPS "x6/x6/x6/x2,21,x3/x6/x6 1 3"]'
+  await show(page, "classic", LONE_C3, [0, 1]);
+  await saveCopy(page, "classic", {
+    player1flat: "#cfd8dc4d",
+    player1border: "#cfd8dc4d",
+    board1: "#000000",
+    board2: "#ffffff",
+  });
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SELECT_SQUARE", { square: "c3" })
   );
-  // (borders wide enough to reach in over the flats' tops)
-  const vars = await page.evaluate(
-    () => window.app.$store.getters["ui/theme"]("classic").vars
-  );
-  await saveCopy(
-    page,
-    "classic",
-    {
-      player1flat: "#cfd8dc4d",
-      player1border: "#cfd8dc4d",
-      player2flat: "#000000",
-      player2border: "#ffffff",
-    },
-    { vars: { ...vars, "piece-border-width": 6 } }
-  );
+  await sceneAtRest(page);
   await page.evaluate(() =>
     window.__vm.BoardScene.scene.setTuning({ glassShine: 0, stackStrength: 0 })
   );
   const found = {};
   try {
+    // (its far half, where the edge shows, clear of the count in hand on
+    // its middle)
     const patch = async () => {
-      const half = await page.evaluate(async () => {
+      const spot = await page.evaluate(async () => {
         const { dimensions: d } = await window.app.$scene3d();
-        return d.FLAT_SIZE / 2 - d.FLAT_RADIUS - 0.005;
+        const vm = window.__vm.BoardScene;
+        const flat = vm.scene.snapshot().pieces.find((p) => p.square === "c3");
+        const away = -Math.sign(vm.camera.position[2] - flat.z) || -1;
+        const inner = d.FLAT_SIZE / 2 - d.FLAT_RADIUS - 0.005;
+        return {
+          x: flat.x,
+          y: flat.y + d.FLAT_THICKNESS,
+          z: flat.z + away * (inner - 0.07),
+          half: 0.07,
+        };
       });
-      return topOf(page, "c3", half);
+      return (await patches3D(page, [spot]))[0];
     };
     for (const tier of TIERS) {
       await atTier(page, tier);
@@ -688,7 +794,10 @@ test("frost whitens what is behind glass at every tier, and blurs it at none", a
       found[tier] = { clear, frosted: await patch() };
     }
   } finally {
-    await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+    await page.evaluate(() => {
+      window.__vm.BoardScene.scene.setTuning({});
+      return window.app.$store.dispatch("game/CANCEL_MOVE");
+    });
   }
   const all = TIERS.map((tier) => {
     const { clear, frosted } = found[tier];
@@ -704,8 +813,13 @@ test("frost whitens what is behind glass at every tier, and blurs it at none", a
     // frost 1 (looks.js lowFrost, and the glass shaders as it), so what
     // shows through is that much less sharp at every tier
     const covered = clear.sd * (1 - GLASS_FROST_COVER);
-    // Not blurred: no less sharp than the cover leaves it, within a level
-    expect(frosted.sd, all).toBeGreaterThanOrEqual(covered - 1);
+    if (tier === "high") {
+      // and at High blurred besides: well under what the cover leaves
+      expect(frosted.sd, all).toBeLessThan(covered * 0.6);
+    } else {
+      // Not blurred: no less sharp than the cover leaves it, within a level
+      expect(frosted.sd, all).toBeGreaterThanOrEqual(covered - 1);
+    }
     const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
     expect(lum(frosted.mean) - lum(clear.mean), all).toBeGreaterThanOrEqual(3);
   }
@@ -962,9 +1076,138 @@ test("a glass capstone over the turn indicator lies over it, the indicator showi
   }
 });
 
+// High's patch lies exactly under the glass: the frame copy filled with
+// magenta as it is taken (so the patch draws magenta wherever it lies), a
+// row of pixels across the left edge of white's glass flat on d3, over the
+// board, at rest and lifted in hand. At each pixel, how much of it the
+// patch covers (the main canvas's way from the board, as Medium draws it
+// there, to magenta) and whether the front canvas draws glass there: no
+// pixel of the patch without glass (a refracted halo), none of glass
+// without the patch (an unrefracted rim), but at the edge's one shared,
+// antialiased pixel.
+test("High's patch lies exactly under the glass", async ({ page }) => {
+  await show(page, "classic", LONE_FLAT);
+  await saveCopy(page, "classic", GLASS_COLORS);
+  // The main canvas's pixels and the front canvas's alphas along the row
+  // through the middle of d3's flat, from a little left of its left edge
+  // to its middle; magenta: the frame copy filled with it
+  const row = (magenta) =>
+    page.evaluate(async (magenta) => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const flat = vm.scene.snapshot().pieces.find((p) => p.square === "d3");
+      const front = vm.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const [cx, cy] = camera
+        .project(vm.camera, [flat.x, flat.y + d.FLAT_THICKNESS / 2, flat.z])
+        .map((v) => v * ratio);
+      const [ex] = camera
+        .project(vm.camera, [
+          flat.x - d.FLAT_SIZE / 2,
+          flat.y + d.FLAT_THICKNESS / 2,
+          flat.z,
+        ])
+        .map((v) => v * ratio);
+      const y = Math.floor(cy);
+      const x0 = Math.floor(ex) - 12;
+      const w = Math.floor(cx) - x0;
+      const gl = vm.$el.getContext("webgl2");
+      const copy = gl.copyTexSubImage2D;
+      if (magenta) {
+        gl.copyTexSubImage2D = function (...args) {
+          copy.apply(this, args);
+          const [target, level, xo, yo, , , cw, ch] = args;
+          const fill = new Uint8Array(cw * ch * 4);
+          for (let i = 0; i < fill.length; i += 4) {
+            fill[i] = 255;
+            fill[i + 2] = 255;
+            fill[i + 3] = 255;
+          }
+          gl.texSubImage2D(
+            target,
+            level,
+            xo,
+            yo,
+            cw,
+            ch,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            fill
+          );
+        };
+      }
+      const main = new Uint8Array(w * 4);
+      try {
+        vm.scene.readPixel(0, 0);
+        gl.readPixels(
+          x0,
+          gl.drawingBufferHeight - y - 1,
+          w,
+          1,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          main
+        );
+      } finally {
+        delete gl.copyTexSubImage2D;
+      }
+      const alphas = Array.from(
+        front.getContext("2d").getImageData(x0, y, w, 1).data
+      ).filter((v, i) => i % 4 === 3);
+      return {
+        main: Array.from({ length: w }, (_, i) => [
+          main[i * 4],
+          main[i * 4 + 1],
+          main[i * 4 + 2],
+        ]),
+        alphas,
+      };
+    }, magenta);
+  for (const lifted of [false, true]) {
+    if (lifted) {
+      await page.evaluate(() =>
+        window.app.$store.dispatch("game/SELECT_SQUARE", { square: "d3" })
+      );
+      await sceneAtRest(page);
+    }
+    try {
+      await atTier(page, "medium");
+      const board = (await row(false)).main;
+      await atTier(page, "high");
+      const { main, alphas } = await row(true);
+      // How much of each pixel the patch covers: its green's way from the
+      // board's to magenta's (0)
+      const covered = main.map((rgb, i) =>
+        Math.min(1, Math.max(0, 1 - rgb[1] / Math.max(1, board[i][1])))
+      );
+      const what = `${lifted ? "lifted" : "at rest"}: covered ${covered
+        .map((c) => c.toFixed(2))
+        .join(",")}; alphas ${alphas.join(",")}`;
+      // The row crosses the edge: board, then glass
+      expect(alphas[0], what).toBe(0);
+      expect(alphas[alphas.length - 1], what).toBeGreaterThan(0);
+      expect(covered[0], what).toBeLessThan(0.05);
+      expect(covered[covered.length - 1], what).toBeGreaterThan(0.95);
+      const odd = covered.filter(
+        (c, i) => (alphas[i] > 0 && c < 0.5) || (alphas[i] === 0 && c > 0.05)
+      ).length;
+      expect(odd, what).toBeLessThanOrEqual(1);
+    } finally {
+      if (lifted) {
+        await page.evaluate(() =>
+          window.app.$store.dispatch("game/CANCEL_MOVE")
+        );
+      }
+    }
+  }
+});
+
 // An opaque piece behind glass shows through it: white's see-through flat
 // on black's opaque flat on c3, the glass's top read at TILT, with the
-// lower flat black and then white
+// lower flat black and then white. Read from the front canvas alone (the
+// opaque flat is in the main canvas too, which would show it through glass
+// the front pass drew wrongly): there the glass's top, over the lower flat,
+// is opaque, and it is the lower flat's colour that changes it.
 test("an opaque piece behind glass shows through it at every tier", async ({
   page,
 }) => {
@@ -973,13 +1216,43 @@ test("an opaque piece behind glass shows through it at every tier", async ({
     "classic",
     '[Size "6"]\n[TPS "x6/x6/x6/x2,21,x3/x6/x6 1 3"]'
   );
-  const read = async () => {
-    const half = await page.evaluate(async () => {
-      const { dimensions: d } = await window.app.$scene3d();
-      return d.FLAT_SIZE / 2 - d.FLAT_RADIUS - 0.02;
+  // The front canvas's pixels (unpremultiplied) over the glass's top,
+  // inside its rounded edge: each one's alpha, and their mean colour
+  const read = () =>
+    page.evaluate(async () => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const top = vm.scene
+        .snapshot()
+        .pieces.filter((p) => p.square === "c3")
+        .sort((a, b) => b.y - a.y)[0];
+      vm.scene.readPixel(0, 0);
+      const front = vm.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      // (where the lower flat lies behind the glass's top as seen)
+      const half = (d.FLAT_SIZE / 2 - d.FLAT_RADIUS) * 0.6;
+      const context = front.getContext("2d");
+      const alphas = [];
+      const sum = [0, 0, 0];
+      for (let i = 0; i <= 8; i++) {
+        for (let j = 0; j <= 8; j++) {
+          const [x, y] = camera.project(vm.camera, [
+            top.x + (i / 4 - 1) * half,
+            top.y + d.FLAT_THICKNESS,
+            top.z + (j / 4 - 1) * half,
+          ]);
+          const data = context.getImageData(
+            Math.floor(x * ratio),
+            Math.floor(y * ratio),
+            1,
+            1
+          ).data;
+          alphas.push(data[3]);
+          [0, 1, 2].forEach((c) => (sum[c] += data[c] / 81));
+        }
+      }
+      return { alphas, mean: sum };
     });
-    return (await topOf(page, "c3", half)).mean;
-  };
   for (const tier of TIERS) {
     await atTier(page, tier);
     const found = [];
@@ -992,10 +1265,13 @@ test("an opaque piece behind glass shows through it at every tier", async ({
       });
       found.push(await read());
     }
+    found.forEach(({ alphas }, i) =>
+      expect(Math.min(...alphas), `${tier}, lower ${i}: ${alphas}`).toBe(255)
+    );
     const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
     expect(
-      lum(found[1]) - lum(found[0]),
-      `${tier}: on black ${found[0]}, on white ${found[1]}`
+      lum(found[1].mean) - lum(found[0].mean),
+      `${tier}: on black ${found[0].mean}, on white ${found[1].mean}`
     ).toBeGreaterThan(60);
   }
 });
@@ -1190,7 +1466,8 @@ test("a restored context keeps glass", async ({ page }) => {
   const d3 = async () => (await topOf(page, "d3", 0.2)).mean;
   const before = await d3();
   const glass = (await frameCalls(page)).glass;
-  expect(glass.mode).toBe("fake");
+  expect(glass.mode).toBe("screen");
+  expect(glass.copyBytes).toBeGreaterThan(0);
   const lose = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
     window.__lose = gl.getExtension("WEBGL_lose_context");

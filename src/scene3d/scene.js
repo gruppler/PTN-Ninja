@@ -649,8 +649,8 @@ export function createScene(
     noShadow,
   });
   // Glass pieces at Medium and High (glass.js): their materials and far
-  // faces
-  const glass = createGlassLayer(scene, {
+  // faces, and High's patches and frame copy
+  const glass = createGlassLayer(scene, renderer, {
     materials,
     uniforms: glassShared,
     noShadow,
@@ -801,10 +801,14 @@ export function createScene(
     // The marks on the squares belong to the board too: in front only while
     // it turns, with it
     highlightGroup.visible = Boolean(ride);
+    // High's glass patches and frame copy are the main pass's (glass.js)
+    const mainOnly = glass.mainOnly();
+    mainOnly.forEach((mesh) => (mesh.visible = false));
     try {
       renderer.render(scene, camera);
       counts.frontCalls = renderer.info.render.calls;
     } finally {
+      mainOnly.forEach((mesh) => (mesh.visible = true));
       // Whatever happens, the whole frame keeps its board
       surfaces.forEach((material) => (material.colorWrite = true));
       labelGroup.visible = true;
@@ -1111,6 +1115,7 @@ export function createScene(
     }
     lost = false;
     makeEnvironment();
+    glass.restore();
     shadowsDirty = true;
     if (onContextRestored) {
       onContextRestored();
@@ -3291,9 +3296,9 @@ export function createScene(
         seeThrough: Object.values(materials).filter(
           (material) => material.transparent
         ).length,
-        // Glass pieces (glass.js): the mode drawn and the glass meshes
-        // shown; and how much of its shine the last frame showed (glass.js
-        // glassShine)
+        // Glass pieces (glass.js): the mode drawn, the glass meshes shown,
+        // and the bytes of High's frame copy; and how much of its shine the
+        // last frame showed (glass.js glassShine)
         glass: { ...glass.stats(), shine: glassShared.uGlassShine.value },
       };
     },
