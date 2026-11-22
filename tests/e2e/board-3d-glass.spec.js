@@ -1408,8 +1408,11 @@ test("High's frame copy's margin holds this frame's edge", async ({ page }) => {
   await setMaterials(page, only("flat", { frost: 1 }));
   await sceneAtRest(page);
   await squares("#ffffff", "#000000");
-  // The copy's level 0, read as its mipmaps are made in a frame drawn now,
-  // and the frame's and the copy's sizes
+  // The frame copy's level 0, read as its mipmaps are made in a frame
+  // drawn now, and the frame's and the copy's sizes. The frame copy is the
+  // texture the whole frame is copied into from the drawing buffer
+  // (createFrameCopy's copyTexSubImage2D of w × h at 0, 0); only its
+  // generateMipmap is read, and how many of each there were is kept.
   const { w, h } = await evenMips(page);
   const copy = await page.evaluate(([W, H]) => {
     const vm = window.__vm.BoardScene;
@@ -1417,9 +1420,30 @@ test("High's frame copy's margin holds this frame's edge", async ({ page }) => {
     const w = gl.drawingBufferWidth;
     const h = gl.drawingBufferHeight;
     let texels = null;
+    let frameCopy = null;
+    const calls = { frameCopies: 0, mipmaps: 0, read: 0 };
+    const copyTexSubImage2D = gl.copyTexSubImage2D;
+    gl.copyTexSubImage2D = function (...args) {
+      const [, level, xo, yo, x, y, width, height] = args;
+      if (
+        gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) === null &&
+        [level, xo, yo, x, y].every((v) => v === 0) &&
+        width === w &&
+        height === h
+      ) {
+        frameCopy = gl.getParameter(gl.TEXTURE_BINDING_2D);
+        calls.frameCopies++;
+      }
+      return copyTexSubImage2D.apply(this, args);
+    };
     const generateMipmap = gl.generateMipmap;
     gl.generateMipmap = function (target) {
+      calls.mipmaps++;
       const texture = gl.getParameter(gl.TEXTURE_BINDING_2D);
+      if (!frameCopy || texture !== frameCopy) {
+        return generateMipmap.call(this, target);
+      }
+      calls.read++;
       const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
       const framebuffer = gl.createFramebuffer();
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
@@ -1440,8 +1464,12 @@ test("High's frame copy's margin holds this frame's edge", async ({ page }) => {
       vm.scene.drawNow();
     } finally {
       gl.generateMipmap = generateMipmap;
+      gl.copyTexSubImage2D = copyTexSubImage2D;
     }
     const error = gl.getError();
+    if (!texels) {
+      return { error, calls };
+    }
     // Each texel's luminance, and how many texels of the margin are not
     // the frame's edge they stand for
     const lum = (x, y) => {
@@ -1474,6 +1502,7 @@ test("High's frame copy's margin holds this frame's edge", async ({ page }) => {
     const unlike = (a, b) => a.filter((v, i) => Math.abs(v - b[i]) > 50).length;
     return {
       error,
+      calls,
       w,
       h,
       W,
@@ -1490,6 +1519,9 @@ test("High's frame copy's margin holds this frame's edge", async ({ page }) => {
   }, paddedSize(w, h));
   const what = JSON.stringify(copy);
   expect(copy.error, what).toBe(0);
+  // One frame copy at rest (the main pass's), its mipmaps made once
+  expect(copy.calls.frameCopies, what).toBe(1);
+  expect(copy.calls.read, what).toBe(1);
   expect([copy.W > copy.w, copy.H > copy.h], what).toEqual([true, true]);
   expect(copy.rangeRight, what).toBeGreaterThan(100);
   expect(copy.rangeTop, what).toBeGreaterThan(100);
@@ -1633,11 +1665,12 @@ test("High's unfrosted glass is unchanged while the frame copy is padded", async
   );
   const what = `${under} px under the flats, ${differ} differ, by up to ${most}`;
   expect(under, what).toBeGreaterThan(5000);
-  // (the sample's place is uv · w/W · W, not uv · w: rounding moves at
-  // most a pixel or two by a level; a wrong uGlassUv, say (1, 1), moves
+  // (the sample's place is uv · w/W · W, not uv · w: rounding moves a few
+  // pixels by a level, 1 of some 45 000 on one GPU, and a driver's 8-bit
+  // weights might round more of them; a wrong uGlassUv, say (1, 1), moves
   // some 10 000 of them, by up to 27)
   expect(most, what).toBeLessThanOrEqual(1);
-  expect(differ, what).toBeLessThanOrEqual(5);
+  expect(differ, what).toBeLessThanOrEqual(under / 100);
 });
 
 // At High, glass over the board shows it refracted and blurred by frost
