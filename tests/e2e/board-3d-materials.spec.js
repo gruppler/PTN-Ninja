@@ -1907,56 +1907,93 @@ test("each of the frame's rails has its grain along it", async ({ page }) => {
   expect(panel, label).toBeGreaterThan(2);
 });
 
-// Brushed metal is brushed on every face of a piece: streaks, never their
-// ends (dots), wherever the face looks. Each face is read on a grid of its
-// own (u along it, v across it, a pixel or so apart), the pattern less the
-// same face drawn plain, and its structure tensor taken: how much the
-// pattern changes along u and along v, and together. Its coherence (0 for
-// dots, which change alike every way; 1 for streaks, which change only
-// across themselves) and the streaks' way, in degrees from u.
+// Brushed metal is brushed on every face: streaks, never their ends
+// (dots), wherever the face looks. Each face is read on a grid of its own
+// (u along it, v across it, a pixel or so apart), the pattern less the same
+// face drawn plain, and its structure tensor taken: how much the pattern
+// changes along u and along v, and together. Its coherence (0 for dots,
+// which change alike every way; 1 for streaks, which change only across
+// themselves) and the streaks' way, in degrees from u; and from level in
+// the room, where the face is not level itself.
 const METAL_1 = { texture: "metal", pattern: 1, uniqueness: 0, bump: 0 };
 // White's wall, and white's capstone, alone on c3, the middle of a 5x5
 const MIDDLE_WALL = '[Size "5"]\n[TPS "x5/x5/x2,1S,x2/x5/x5 1 3"]';
 const MIDDLE_CAP = '[Size "5"]\n[TPS "x5/x5/x2,1C,x2/x5/x5 1 3"]';
-// The faces of a piece to read, each { name, center, u, v, halves } in the
-// piece's own frame (scene.js pieceMatrix: a box's middle at its origin, a
-// capstone's base; a wall is the flat turned on its edge about z), u
-// horizontal on a flat's sides; read on whichever side of the piece faces
-// the camera. A capstone's side is read straight toward the camera.
+// The faces of a piece to read, each { name, center, u, v, normal, halves }
+// in the piece's own frame (scene.js pieceMatrix: a box's middle at its
+// origin, a capstone's base; a wall is the flat turned on its edge about
+// z); a box's faces are read on whichever side faces the camera
+// (`either`). A capstone's side is read straight toward the camera, and its
+// top part way out, where its rings run along u. A box's rounded edges
+// between its top and its x and z sides are read at their middles, along
+// them; and the board's frame's near side, in the room (`room`).
 const pieceFaces = (kind, d) => {
   if (kind === "cap") {
-    return [{ name: "side", halves: [0.05, d.CAP_HEIGHT / 2 - 0.08] }];
+    const H = d.CAP_HEIGHT;
+    return [
+      { name: "side", side: true, halves: [0.05, H / 2 - 0.08] },
+      {
+        name: "top",
+        center: [0.13, H, 0],
+        u: [0, 0, 1],
+        v: [1, 0, 0],
+        normal: [0, 1, 0],
+        halves: [0.04, 0.04],
+      },
+    ];
   }
-  const [a, b] = [d.FLAT_SIZE / 2, d.FLAT_THICKNESS / 2];
+  const [a, b, r] = [d.FLAT_SIZE / 2, d.FLAT_THICKNESS / 2, d.FLAT_RADIUS];
   // (clear of the rounded edges)
   const [s, t] = [a - 0.07, b - 0.06];
+  const c = Math.SQRT1_2;
+  const face = (name, center, u, v, halves) => ({
+    name,
+    center,
+    u,
+    v,
+    normal: center.map((x) => x / Math.hypot(...center)),
+    halves,
+    either: true,
+  });
   return [
+    face("y face", [0, b, 0], [1, 0, 0], [0, 0, 1], [s, s]),
+    face("x face", [a, 0, 0], [0, 0, 1], [0, 1, 0], [s, t]),
+    face("z face", [0, 0, a], [1, 0, 0], [0, 1, 0], [s, t]),
     {
-      name: "y face",
-      center: [0, b, 0],
+      name: "z bevel",
+      center: [0, b - r + r * c, a - r + r * c],
       u: [1, 0, 0],
-      v: [0, 0, 1],
-      halves: [s, s],
+      v: [0, c, -c],
+      normal: [0, c, c],
+      halves: [s, r * 0.3],
+      either: true,
     },
     {
-      name: "x face",
-      center: [a, 0, 0],
+      name: "x bevel",
+      center: [a - r + r * c, b - r + r * c, 0],
       u: [0, 0, 1],
-      v: [0, 1, 0],
-      halves: [s, t],
-    },
-    {
-      name: "z face",
-      center: [0, 0, a],
-      u: [1, 0, 0],
-      v: [0, 1, 0],
-      halves: [s, t],
+      v: [-c, c, 0],
+      normal: [c, c, 0],
+      halves: [s, r * 0.3],
+      either: true,
     },
   ];
 };
-// Each face's grid (as above) of c3's piece (`faces`, pieceFaces's), as
-// drawn now, and how squarely it faces the camera (the cosine of its normal
-// to the eye)
+const ROOM_FACES = (d, frame) => [
+  {
+    name: "frame's side",
+    room: true,
+    center: [(frame.x0 + frame.x1) / 2, d.LIP - d.FRAME_DEPTH / 2, frame.z1],
+    u: [1, 0, 0],
+    v: [0, 1, 0],
+    normal: [0, 0, 1],
+    halves: [0.8, d.FRAME_DEPTH / 2 - 0.06],
+  },
+];
+// Each face's grid (as above) of c3's piece, or the room (`faces`,
+// pieceFaces's and ROOM_FACES's), as drawn now; how squarely it faces the
+// camera (the cosine of its normal to the eye), and how far u is from
+// level in the room (the sine of its slope)
 const faceGrids = (page, faces) =>
   page.evaluate(async (faces) => {
     const { camera, dimensions: d } = await window.app.$scene3d();
@@ -1968,15 +2005,6 @@ const faceGrids = (page, faces) =>
     const lift =
       p.kind === "flat" ? d.FLAT_THICKNESS / 2 : stand ? d.FLAT_SIZE / 2 : 0;
     const [c, s] = [Math.cos(p.yaw || 0), Math.sin(p.yaw || 0)];
-    const turn = ([x, y, z]) => {
-      // (on its edge about z, then the yaw about y)
-      const [x1, y1] = stand ? [-y, x] : [x, y];
-      return [x1 * c + z * s, y1, -x1 * s + z * c];
-    };
-    const place = (point) => {
-      const [x, y, z] = turn(point);
-      return [p.x + x, p.y + lift + y, p.z + z];
-    };
     const eye = vm.camera.position;
     vm.scene.readPixel(0, 0);
     const w = gl.drawingBufferWidth;
@@ -1988,33 +2016,46 @@ const faceGrids = (page, faces) =>
       const i = ((h - 1 - Math.floor(y)) * w + Math.floor(x)) * 4;
       return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
     };
-    const project = (point) =>
-      camera.project(vm.camera, place(point)).map((v) => v * ratio);
     const unit = (v) => v.map((x) => x / Math.hypot(...v));
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const toEye = (point) => unit(place(point).map((x, i) => eye[i] - x));
-    const kind = p.kind === "cap" ? "cap" : "flat";
     return faces.map((face) => {
-      let { center, u, v } = face;
+      // (the piece's turn, or none for the room's)
+      const turn = face.room
+        ? (v) => v
+        : ([x, y, z]) => {
+            // (on its edge about z, then the yaw about y)
+            const [x1, y1] = stand ? [-y, x] : [x, y];
+            return [x1 * c + z * s, y1, -x1 * s + z * c];
+          };
+      const place = face.room
+        ? (v) => v
+        : (point) => {
+            const [x, y, z] = turn(point);
+            return [p.x + x, p.y + lift + y, p.z + z];
+          };
+      const project = (point) =>
+        camera.project(vm.camera, place(point)).map((v) => v * ratio);
+      const toEye = (point) => unit(place(point).map((x, i) => eye[i] - x));
+      let { center, u, v, normal } = face;
       const [a, b] = face.halves;
-      let normal;
-      if (kind === "cap") {
-        // Its side straight toward the camera, at half its height
+      if (face.side) {
+        // A capstone's side straight toward the camera, at half its height
         const [ox, oz] = unit([eye[0] - p.x, eye[2] - p.z]);
         const R = d.CAP_DIAMETER / 2;
         center = [ox * R, d.CAP_HEIGHT / 2, oz * R];
         u = [-oz, 0, ox];
         v = [0, 1, 0];
         normal = [ox, 0, oz];
-      } else {
-        normal = unit(center);
+      } else if (face.either && dot(turn(normal), toEye(center)) < 0) {
         // (the side of it toward the camera)
-        if (dot(turn(normal), toEye(center)) < 0) {
-          center = center.map((x) => -x);
-          normal = normal.map((x) => -x);
-        }
+        const flip = (vector) => vector.map((x) => -x);
+        center = flip(center);
+        normal = flip(normal);
+        // (as seen, the same way round)
+        u = flip(u);
       }
       const facing = dot(turn(normal), toEye(center));
+      const slope = turn(u)[1];
       const at = (i, j) => center.map((x, k) => x + u[k] * i + v[k] * j);
       // As many points each way as the face spans pixels
       const span = (from, to) => {
@@ -2038,7 +2079,7 @@ const faceGrids = (page, faces) =>
         }
         grid.push(row);
       }
-      return { name: face.name, facing, grid };
+      return { name: face.name, facing, slope, grid };
     });
   }, faces);
 // A face's pattern (grid less plain): its coherence and its streaks' way
@@ -2062,10 +2103,45 @@ const brushOf = (grid, plain) => {
 };
 // How squarely a face must face the camera to be read
 const SQUARELY = 0.85;
+// Each piece, and the views it is read from: straight above, and from the
+// side square on to it (a wall stands at 45°: and square on to its upright
+// rounded edges), and at 45° down onto its rounded edges, the board as it
+// is and turned a quarter
+const BRUSH_VIEWS = {
+  flat: [
+    [0, 0],
+    [0, 2.5],
+    [0, 1.5],
+  ],
+  wall: [
+    [0, 0],
+    [1, 2.5],
+    [-1, 2.5],
+    [0, 2.5],
+    [1, 1.5],
+    [-1, 1.5],
+  ],
+  cap: [
+    [0, 0],
+    [0, 2.5],
+  ],
+};
+// Faces whose streaks must run level in the room: every one but a flat's
+// top and the bevel (any straight way) and a wall's narrow ends (a wall is
+// the flat stood up, its ends the flat's z sides: they run up it)
+const LEVEL_FACES = [
+  "flat x face",
+  "flat z face",
+  "wall y face",
+  "wall x face",
+  "cap side",
+  "board frame's side",
+];
 test("brushed metal is brushed on every face, never end on", async ({
   page,
 }) => {
-  // (48 frames drawn and read whole: 15 minutes under software rendering)
+  // (50 frames drawn and read whole: about 15 minutes under software
+  // rendering)
   test.setTimeout(1800000);
   // (the piece's sizes, dimensions.js's, as plain numbers)
   const d = await page.evaluate(async () =>
@@ -2085,15 +2161,8 @@ test("brushed metal is brushed on every face, never end on", async ({
     await orthographic(page);
     await setUI(page, "board3DZoom", 3);
     const faces = pieceFaces(kind === "cap" ? "cap" : "flat", d);
-    // From straight above, and from the side, square on and at 45° each
-    // way, with the board as it is and turned a quarter
     for (const [transform, rotation] of [0, 1].flatMap((turn) =>
-      [
-        [0, 0],
-        [0, 2.5],
-        [1, 2.5],
-        [-1, 2.5],
-      ].map((r) => [[turn, 0], r])
+      BRUSH_VIEWS[kind].map((r) => [[turn, 0], r])
     )) {
       await setUI(page, "boardTransform", transform);
       await view(page, rotation);
@@ -2101,39 +2170,79 @@ test("brushed metal is brushed on every face, never end on", async ({
       const plain = await faceGrids(page, faces);
       await setMaterials(page, allOf("metal", METAL_1));
       const metal = await faceGrids(page, faces);
-      metal.forEach(({ name, facing, grid }, i) => {
+      metal.forEach(({ name, facing, slope, grid }, i) => {
         if (facing >= SQUARELY) {
           found.push({
             what: `${kind} ${name} from [${rotation}], turned ${transform[0]}`,
             face: `${kind} ${name}`,
+            slope,
             ...brushOf(grid, plain[i].grid),
           });
         }
       });
     }
   }
+  // The board's frame, its near side square on
+  await show(page, "classic", MIDDLE_FLAT, [0, 2.5]);
+  await setUI(page, "boardTransform", [0, 0]);
+  await setUI(page, "board3DZoom", 1);
+  await orthographic(page);
+  const frame = await page.evaluate(() => ({
+    ...window.__vm.BoardScene.layout.frame,
+  }));
+  const room = ROOM_FACES(d, frame);
+  await setMaterials(page, allOf("none"));
+  const plain = await faceGrids(page, room);
+  await setMaterials(page, allOf("metal", METAL_1));
+  (await faceGrids(page, room)).forEach(({ name, facing, slope, grid }, i) =>
+    found.push({
+      what: `board ${name} from [0,2.5] (facing ${facing.toFixed(2)})`,
+      face: `board ${name}`,
+      slope,
+      ...brushOf(grid, plain[i].grid),
+    })
+  );
+  // The streaks' way from level in the room: u's slope taken off
+  found.forEach((face) => {
+    let level = face.way + (Math.asin(face.slope) * 180) / Math.PI;
+    if (level > 90) level -= 180;
+    if (level < -90) level += 180;
+    face.level = level;
+  });
   const label = JSON.stringify(
-    found.map(({ what, coherence, way }) => [
+    found.map(({ what, coherence, way, level }) => [
       what,
       Math.round(coherence * 100) / 100,
       Math.round(way),
+      Math.round(level),
     ])
   );
   // Every face read, from one side or another
   expect([...new Set(found.map(({ face }) => face))].sort(), label).toEqual([
+    "board frame's side",
     "cap side",
+    "cap top",
+    "flat x bevel",
     "flat x face",
     "flat y face",
+    "flat z bevel",
     "flat z face",
+    "wall x bevel",
     "wall x face",
     "wall y face",
+    "wall z bevel",
     "wall z face",
   ]);
   for (const face of found) {
-    // Streaks, not dots (dots read 0.17 to 0.3, streaks 0.66 to 0.99)
+    // Streaks, not dots (on the GPU dots read 0.17 to 0.38, streaks 0.65
+    // and over)
     expect(face.coherence, `${face.what}: ${label}`).toBeGreaterThan(0.5);
-    // round the piece on its sides (level in its own frame)
-    if (!face.face.endsWith("y face")) {
+    // level in the room on the sides of a piece, as the piece stands
+    if (LEVEL_FACES.includes(face.face)) {
+      expect(Math.abs(face.level), `${face.what}: ${label}`).toBeLessThan(20);
+    }
+    // a capstone's top round it (along u), a bevel along its edge
+    if (face.face === "cap top" || face.face.endsWith("bevel")) {
       expect(Math.abs(face.way), `${face.what}: ${label}`).toBeLessThan(20);
     }
   }

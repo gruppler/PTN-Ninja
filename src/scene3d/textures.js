@@ -213,14 +213,19 @@ export const RAIL_PLANK = 1;
 
 // Brushed metal's streaks (surfaceAt): a point's coordinates times
 // METAL_ALONG along them and METAL_ACROSS across, so that they run long
-// and fine. A face is brushed in its own plane: a piece's faces up and down
-// along x, its sides level round it, a capstone round its axis as on a
-// lathe; where a surface faces up or down by between METAL_SIDE and
-// METAL_FACE (the y of its normal), a bevel's, the two are blended.
+// and fine. A face is brushed in its own plane: a flat's faces up and down
+// along z, the axis it stands about (scene.js pieceMatrix), so that a
+// standing piece's broad faces run level; a board part's along x (its
+// length, as a rail is laid); every side level round its part; a capstone
+// round its axis as on a lathe. A rounded edge is brushed as the sides are,
+// along it whichever way it runs, but for its last few degrees toward the
+// face: where a surface faces up or down by between METAL_SIDE and
+// METAL_FACE (the y of its normal) the two are blended, which along an edge
+// across the face's streaks crosses them in that thin strip only.
 export const METAL_ALONG = 0.6;
 export const METAL_ACROSS = 14;
-export const METAL_SIDE = 0.5;
-export const METAL_FACE = 0.8;
+export const METAL_SIDE = 0.9;
+export const METAL_FACE = 0.99;
 
 // How much finer a group's pattern is than its recipe's scale: a board,
 // panel or frame part is far larger than a piece
@@ -257,10 +262,14 @@ const glslFloat = (value) => {
   const text = String(value);
   return /[.e]/.test(text) ? text : `${text}.0`;
 };
-// (brushed metal's coordinates, along and across its streaks)
+// (brushed metal's coordinates, along and across its streaks; and round a
+// side, along it both ways level and across it up)
 const METAL_STRETCH = `vec3(${glslFloat(METAL_ALONG)}, ${glslFloat(
   METAL_ACROSS
 )}, ${glslFloat(METAL_ACROSS)})`;
+const METAL_ROUND = `vec3(${glslFloat(METAL_ALONG)}, ${glslFloat(
+  METAL_ACROSS
+)}, ${glslFloat(METAL_ALONG)})`;
 // A recipe's field for each texture index, as a GLSL const array: none
 // first, glass last, both 0
 const byKind = (field) =>
@@ -654,9 +663,11 @@ export const TEXTURE_HEAD = /* glsl */ `
           fw * ${glslFloat(METAL_ACROSS)}
         ), PROC_SPAN_METAL);
       #else
-        // Its faces up and down brushed along x; its sides level, round it
-        // (along the way round, by its height); between them (a bevel),
-        // the two blended by how far the surface faces up or down
+        // Its faces up and down brushed straight (a piece's along z, a board
+        // part's along x); its sides level round it: squeezed only up, so
+        // that along a side, flat or rounded, the streaks run on at the
+        // surface's own pace; between them (a bevel), the two blended by
+        // how far the surface faces up or down
         vec3 n = dot(nrm, nrm) > 0.0 ? normalize(nrm) : vec3(0.0, 1.0, 0.0);
         float facingUp = smoothstep(
           ${glslFloat(METAL_SIDE)},
@@ -666,19 +677,20 @@ export const TEXTURE_HEAD = /* glsl */ `
         float face = 0.0;
         float side = 0.0;
         if (facingUp > 0.0) {
+          #ifdef MAT_SURFACE
+            vec3 straight = p;
+          #else
+            vec3 straight = p.zxy;
+          #endif
           face = texSigned(texFbm(
-            p * ${METAL_STRETCH},
+            straight * ${METAL_STRETCH},
             ${glslFloat(RECIPES.metal.gain)},
             fw * ${glslFloat(METAL_ACROSS)}
           ), PROC_SPAN_METAL);
         }
         if (facingUp < 1.0) {
-          vec2 roundWay = dot(n.xz, n.xz) > 1e-8
-            ? normalize(vec2(-n.z, n.x))
-            : vec2(1.0, 0.0);
-          vec3 brushed = vec3(dot(o.xz, roundWay), o.y, 0.0) * scale + offset;
           side = texSigned(texFbm(
-            brushed * ${METAL_STRETCH},
+            p * ${METAL_ROUND},
             ${glslFloat(RECIPES.metal.gain)},
             fw * ${glslFloat(METAL_ACROSS)}
           ), PROC_SPAN_METAL);
