@@ -341,3 +341,36 @@ test.describe("the materials editor's pages", () => {
     expect(await inCard(page)).toBe(false);
   });
 });
+
+// (M4b) Escape in a menu of the theme editor's (a colour picker) closes
+// the menu, and is not the game's too
+test("Escape in the theme editor's colour picker is the picker's alone", async ({
+  page,
+}) => {
+  const card = await open(page, EDITORS.theme);
+  await page.locator('.square[data-coord="e5"]').click({ timeout: 5000 });
+  await expect
+    .poll(() => store(page, "state.game.selected.pieces.length"))
+    .toBe(1);
+  await card.getByText("Colors", { exact: true }).click();
+  const colors = card
+    .locator(".q-expansion-item")
+    .filter({ hasText: "Manual Mode" });
+  await colors.locator(".q-field .q-btn").first().click();
+  await expect(page.locator(".q-menu")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => Boolean(document.activeElement.closest(".q-menu")))
+    )
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+  await expect(card).toBeVisible();
+  expect(await store(page, "state.game.selected.pieces.length")).toBe(1);
+  // (put down: Escape with focus outside the editor is the game's)
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => store(page, "state.game.selected.pieces.length"))
+    .toBe(0);
+});

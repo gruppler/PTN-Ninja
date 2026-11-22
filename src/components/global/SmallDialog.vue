@@ -88,6 +88,13 @@ export default {
       );
     },
     keydown(event) {
+      const focused = document.activeElement;
+      if (event.key === "Escape" && focused && focused.closest(".q-menu")) {
+        // Escape in a menu (one of its own, portalled out of it: a colour
+        // picker, a select) closes the menu, and is not the game's too
+        focused.setAttribute(OWN_KEYS, "");
+        return;
+      }
       if (!this.hasFocus()) {
         return;
       }
@@ -113,7 +120,7 @@ export default {
       }
     },
     keyup(event) {
-      if (event.key === "Enter" || event.key === " ") {
+      if (["Enter", " ", "Escape"].includes(event.key)) {
         const marked = document.querySelectorAll(`[${OWN_KEYS}]`);
         // (after vue-shortkey's own keyup listener has let it pass)
         setTimeout(() =>
