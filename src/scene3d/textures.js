@@ -125,7 +125,8 @@ export const OCTAVES = 3;
 // is taken off them, by the number of octaves (it changes with them, and a
 // mean left in would move stone's colour off the theme's). Measured: the
 // veins' mean at 400,000 random points of the noise ported to JavaScript,
-// at 2, 3 and 4 octaves.
+// at 2, 3 and 4 octaves (stone's own noise, texStoneNoise: re-measured with
+// it in task-10 fix 3, from 0.309, 0.343 and 0.36).
 // Each `bump` is set so that bump 1 tilts the surface by about 6° rms at
 // the default view, about 67 pixels a square (TILT, a 1280 × 720 window).
 // Measured on the heights ported to JavaScript and Python (finite
@@ -136,15 +137,22 @@ export const OCTAVES = 3;
 // closer. Close up, with nothing faded, they come to about 14° (stone),
 // 15° (metal) and 12° (wood's long grain); wood's end grain, its relief no
 // finer than at the default view (RECIPES.wood.endPixels), to 10° (23° with
-// every ring's relief).
+// every ring's relief). Stone's relief since task-10 fix 3 (its own noise,
+// its veins' crests rounded, its speckle's relief faded at twice the span:
+// texStoneNoise, TEX_VEIN_ROUND, TEX_RELIEF_FADE), by one forward
+// difference a pixel on a plane, as ported to JavaScript: 4.9° at the
+// default view at 0.02, as the old relief at 0.017 by the same measure
+// (the crests' spikes gone took off a sixth), and 16° close up with
+// nothing faded; close up on screen its speckle's relief is faded, which
+// was most of its relief there.
 export const RECIPES = {
   stone: {
     contrast: 0.25,
     rough: 0.2,
-    bump: 0.017,
+    bump: 0.02,
     scale: 4,
     gain: 0.5,
-    veins: { 2: 0.309, 3: 0.343, 4: 0.36 },
+    veins: { 2: 0.286, 3: 0.32, 4: 0.337 },
   },
   wood: {
     contrast: 0.35,
@@ -245,6 +253,25 @@ const byKind = (field) =>
     .map((name) => glslFloat(RECIPES[name][field]))
     .join(", ")}, 0.0)`;
 
+// Stone's turn (texStoneNoise): a rotation of 0.83 rad about (1, 2, 3), so
+// that no lattice of its noise lines up with a part's axes, as GLSL's mat3
+// takes it (column by column)
+const STONE_TURN = (() => {
+  const axis = [1, 2, 3].map((v) => v / Math.sqrt(14));
+  const t = 0.83;
+  const c = Math.cos(t);
+  const s = Math.sin(t);
+  const [x, y, z] = axis;
+  const rows = [
+    [c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s],
+    [y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s],
+    [z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c)],
+  ];
+  return [0, 1, 2]
+    .flatMap((col) => rows.map((row) => row[col].toFixed(6)))
+    .join(", ");
+})();
+
 // The uniforms, three slots of each, and the textures. surfaceAt gives, at
 // a point p (object space, in squares, times GROUP_SCALE), for a material's
 // a (uMatA: texture index, pattern, uniqueness, bump), its pattern's
@@ -302,6 +329,41 @@ export const TEXTURE_HEAD = /* glsl */ `
       f.z
     );
   }
+  // Stone's relief keeps its speckle only where a pixel spans half what
+  // its colour's would (texKeep at TEX_RELIEF_FADE times fw): the bump
+  // lights the height's slope, as steep as the speckle is fine, and where a
+  // feature spans 2 to 4 pixels the pixels' derivatives (taken over pairs
+  // of them) light it as blocks. Its veins' crests are rounded TEX_VEIN_ROUND
+  // across (the colour's keep their edge): a crease, lit, is a line a pixel
+  // wide, stepped as the pixels are.
+  const float TEX_RELIEF_FADE = 2.0;
+  const float TEX_VEIN_ROUND = 0.08;
+  // Stone's noise: as texNoise, of the point turned (STONE_TURN), eased
+  // by a quintic, whose slope is smooth across the lattice's cells. Value
+  // noise eased by a cubic has creases in its slope on each cell's faces,
+  // which the bump lights as facets along the part's axes where the
+  // pattern is fine (a low Scale), plainest on a capstone's curved side.
+  // Turned, its lattice lies along no face of a part.
+  const mat3 TEX_STONE_TURN = mat3(${STONE_TURN});
+  float texStoneNoise(vec3 p) {
+    p = TEX_STONE_TURN * p;
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    return mix(
+      mix(
+        mix(texHash13(i), texHash13(i + vec3(1, 0, 0)), f.x),
+        mix(texHash13(i + vec3(0, 1, 0)), texHash13(i + vec3(1, 1, 0)), f.x),
+        f.y
+      ),
+      mix(
+        mix(texHash13(i + vec3(0, 0, 1)), texHash13(i + vec3(1, 0, 1)), f.x),
+        mix(texHash13(i + vec3(0, 1, 1)), texHash13(i + vec3(1, 1, 1)), f.x),
+        f.y
+      ),
+      f.z
+    );
+  }
   // How much of a noise of frequency f (per unit of p) to keep where a
   // pixel spans fw of p: all of it to a quarter of a feature, none from half
   float texKeep(float fw, float f) {
@@ -334,6 +396,21 @@ export const TEXTURE_HEAD = /* glsl */ `
       sum += a * mix(0.5, texNoise(p), texKeep(fw, f));
       norm += a;
       p = p * 2.0 + 17.1;
+      a *= gain;
+      f *= 2.0;
+    }
+    return sum / norm;
+  }
+  // As texFbm, of stone's noise: each octave turned again
+  float texStoneFbm(vec3 p, float gain, float fw) {
+    float a = 1.0;
+    float f = 1.0;
+    float sum = 0.0;
+    float norm = 0.0;
+    for (int i = 0; i < PROC_OCTAVES; i++) {
+      sum += a * mix(0.5, texStoneNoise(p), texKeep(fw, f));
+      norm += a;
+      p = TEX_STONE_TURN * p * 2.0 + 17.1;
       a *= gain;
       f *= 2.0;
     }
@@ -436,18 +513,28 @@ export const TEXTURE_HEAD = /* glsl */ `
     float rd;
     if (kind == 1) {
       // Stone: clouds, veins that follow them, and fine speckle
-      float n = texFbm(p * 1.4, ${glslFloat(RECIPES.stone.gain)}, fw * 1.4);
-      float v = texFbm(
+      float n = texStoneFbm(
+        p * 1.4,
+        ${glslFloat(RECIPES.stone.gain)},
+        fw * 1.4
+      );
+      float v = texStoneFbm(
         p * 0.9 + n * 1.8 + 11.0,
         ${glslFloat(RECIPES.stone.gain)},
         fw * 0.9
       );
       float veins = pow(1.0 - abs(2.0 * v - 1.0), 7.0)
         - PROC_VEINS;
-      float speck = (texNoise(p * 8.0) - 0.5) * 2.0 * texKeep(fw, 8.0);
+      float speck = (texStoneNoise(p * 8.0) - 0.5) * 2.0 * texKeep(fw, 8.0);
       float clouds = texSigned(n, PROC_SPAN_STONE);
       s.d = 0.55 * clouds - 0.35 * veins + 0.1 * speck;
-      s.h = 0.3 * clouds - 0.3 * veins + 0.4 * speck;
+      float veinX = 2.0 * v - 1.0;
+      float veinsH = pow(
+        max(1.0 - sqrt(veinX * veinX + TEX_VEIN_ROUND * TEX_VEIN_ROUND), 0.0),
+        7.0
+      );
+      s.h = 0.3 * clouds - 0.3 * veinsH
+        + 0.4 * speck * texKeep(fw * TEX_RELIEF_FADE, 8.0);
       rd = 0.5 * clouds - 0.5 * veins;
     } else if (kind == 2) {
       // Wood: a log whose grain runs along x (a capstone's up its height),

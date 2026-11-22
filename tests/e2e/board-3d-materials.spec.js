@@ -1784,7 +1784,10 @@ test("a flip keeps each place's square pattern on its first frame", async ({
 // Close up, wood's relief on a flat's end face, its rings, is gentler than
 // stone's (textures.js RECIPES: about 10° against stone's 14°; it was 23°):
 // the patch's sd with bump 1 over that with bump 0 (pattern 0), on the
-// same face seen the same way, so that how the lamps light it is left out
+// same face seen the same way, so that how the lamps light it is left out.
+// Measured here: wood 13.3, stone 15.2 (22.0 until task-10 fix 3, when its
+// speckle's relief, which close up drew as blocks, was faded sooner); the
+// end grain's 23° would come to about twice wood's.
 test("close up, wood's end grain is gentler than stone", async ({ page }) => {
   await show(page, "classic", LONE_FLAT, [0, 0]);
   await orthographic(page);
@@ -1817,7 +1820,7 @@ test("close up, wood's end grain is gentler than stone", async ({ page }) => {
     }
     relief[texture] = Math.sqrt(Math.max(0, sd[1] ** 2 - sd[0] ** 2));
   }
-  expect(relief.wood / relief.stone, JSON.stringify(relief)).toBeLessThan(0.8);
+  expect(relief.wood / relief.stone, JSON.stringify(relief)).toBeLessThan(0.9);
 });
 
 // The luminance of the pixels of each spot (patches3D's, on the plane y,
