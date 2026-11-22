@@ -330,6 +330,10 @@ export default {
     };
   },
   computed: {
+    // Whether the open part has a material of its own
+    ownsShown() {
+      return Boolean(this.shown) && this.owns(this.shown);
+    },
     set() {
       return normalizeMaterialSet(this.value);
     },
@@ -612,6 +616,15 @@ export default {
         this.relink();
       },
       immediate: true,
+    },
+    // The open part back to taking its material from elsewhere ("Use …"):
+    // linked to none, so the next edit makes it its own alone. (A part
+    // made its own by an edit stays linked to none until it is opened
+    // again: never mid-drag.)
+    ownsShown(owns) {
+      if (!owns) {
+        this.linked = [];
+      }
     },
     // A set from elsewhere (Reset, a copy between players): the parts
     // with the same material found again

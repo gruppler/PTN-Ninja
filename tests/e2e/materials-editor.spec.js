@@ -992,6 +992,35 @@ test("an edit to a part that inherits changes it alone", async ({ page }) => {
   await closeMaterials(page);
 });
 
+// "Use …" on a linked part: it inherits now, so it is linked to none, and
+// the next edit leaves the parts it shared a material with as they were
+test("a part that goes back to inheriting is linked to none", async ({
+  page,
+}) => {
+  const accent = { ...textureDefaults("metal", "piece"), roughness: 0.3 };
+  const set = emptyMaterialSet();
+  set.players[1].flatBorder = accent;
+  set.players[1].capBorder = accent;
+  set.frame = accent;
+  await setUI(page, "board3DMaterials", set);
+  await openMaterials(page);
+  await chooseSlot(page, "flatBorder");
+  await expect(editing(page).locator("[data-material-linked]")).toBeVisible();
+  await useButton(page).click();
+  await expect
+    .poll(async () => (await materials(page)).players[1].flatBorder)
+    .toBeNull();
+  await expect(editing(page).locator("[data-material-linked]")).toHaveCount(0);
+  await setSlider(page, "roughness", 0.8);
+  await expect
+    .poll(async () => (await materials(page)).players[1].flatBorder)
+    .toMatchObject({ roughness: 0.8 });
+  const after = await materials(page);
+  expect(after.players[1].capBorder).toEqual(accent);
+  expect(after.frame).toEqual(accent);
+  await closeMaterials(page);
+});
+
 // With the players apart, a part is linked to its own player's parts and
 // the board's, never the other player's: straight after the switch, and in a
 // later opening
