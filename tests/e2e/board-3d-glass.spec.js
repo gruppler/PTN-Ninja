@@ -1161,29 +1161,133 @@ test("High's frame copy holds no stack count, at rest or through a turn", async 
   }
 });
 
+// A window whose 3D view draws at 1024 × 608 (the side panel takes 300 by
+// 218): every mip level of High's frame copy that frost samples (to 1 at
+// frost 1, lod about 3.6) is then made from an even-sized one. How a level
+// made from an odd-sized one is filtered is the implementation's choice
+// (OpenGL ES 3.0 §3.8.10): SwiftShader's box drops the odd row or column,
+// so that its deeper levels lie up to a few pixels off a GPU's, which moves
+// a blurred edge near a spot measured on it (drift-notes, Task 9 round 6).
+const EVEN_VIEWPORT = { width: 1324, height: 826 };
+// The drawing buffer's size, and whether frost's levels are all made from
+// even-sized ones
+const evenMips = (page) =>
+  page.evaluate(() => {
+    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    return { w, h, even: w % 16 === 0 && h % 16 === 0 };
+  });
+
+// At rest, High's frost blurs what is behind more as frost grows: its
+// sharpness against Medium's (which only whitens) the same at frost 0,
+// falling with each step of frost, to well under it at frost 1. Measured
+// where c3's edge shows through white's lifted flat (as the turn test
+// below), at a size whose frost levels are all made from even-sized ones,
+// and at the suite's 1280 × 800, where they are not.
+for (const [size, viewport] of [
+  ["even", EVEN_VIEWPORT],
+  ["odd", { width: 1280, height: 800 }],
+]) {
+  test(`High's frost blurs more as frost grows, at rest (${size} mips)`, async ({
+    page,
+  }) => {
+    test.fixme(
+      size === "odd" && (await rendererKind(page)) === "software",
+      "SwiftShader's mips from odd-sized levels lie off a GPU's (drift-notes)"
+    );
+    test.setTimeout(600000);
+    await page.setViewportSize(viewport);
+    await show(page, "classic", MIDDLE_C3, [0, 1]);
+    expect((await evenMips(page)).even).toBe(size === "even");
+    await saveCopy(page, "classic", {
+      player1flat: "#cfd8dc1a",
+      player1border: "#cfd8dc1a",
+      board1: "#000000",
+      board2: "#ffffff",
+    });
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SELECT_SQUARE", { square: "c3" })
+    );
+    await sceneAtRest(page);
+    await page.evaluate(() =>
+      window.__vm.BoardScene.scene.setTuning({
+        glassShine: 0,
+        stackStrength: 0,
+      })
+    );
+    const frosts = [0, 0.25, 0.5, 0.75, 1];
+    const sd = {};
+    let offset = null;
+    try {
+      await atTier(page, "medium");
+      await setMaterials(page, only("flat", { frost: 0 }));
+      await sceneAtRest(page);
+      const offsets = [0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1];
+      const [{ spots }] = await watchTop(page, { offsets, half: 0.03 });
+      offset =
+        offsets[spots.reduce((a, b, i) => (b.sd > spots[a].sd ? i : a), 0)];
+      for (const tier of ["medium", "high"]) {
+        await atTier(page, tier);
+        for (const frost of frosts) {
+          await setMaterials(page, only("flat", { frost }));
+          await sceneAtRest(page);
+          const [
+            {
+              spots: [spot],
+            },
+          ] = await watchTop(page, {
+            offsets: [offset],
+            half: 0.03,
+          });
+          sd[`${tier} ${frost}`] = spot.sd;
+        }
+      }
+    } finally {
+      await page.evaluate(() => {
+        window.__vm.BoardScene.scene.setTuning({});
+        return window.app.$store.dispatch("game/CANCEL_MOVE");
+      });
+    }
+    // High's sharpness over Medium's, at each frost
+    const ratio = frosts.map((f) => sd[`high ${f}`] / sd[`medium ${f}`]);
+    const all = `offset ${offset}; ${frosts
+      .map(
+        (f, i) =>
+          `${f}: ${sd[`medium ${f}`].toFixed(1)}/${sd[`high ${f}`].toFixed(
+            1
+          )} (${ratio[i].toFixed(2)})`
+      )
+      .join(", ")}`;
+    // the same unfrosted (the patch shows the copy unblurred)
+    expect(Math.abs(ratio[0] - 1), all).toBeLessThan(0.05);
+    // less sharp with every step of frost
+    ratio.slice(1).forEach((r, i) => expect(r, all).toBeLessThan(ratio[i]));
+    // and well blurred by half frost and full
+    expect(ratio[2], all).toBeLessThan(0.85);
+    expect(ratio[4], all).toBeLessThan(0.65);
+  });
+}
+
 // At High, glass over the board shows it refracted and blurred by frost
 // through a board turn or flip, as at rest: no step at the turn's ends
 // beyond what the motion makes at Medium, and as blurred all through
 test("High's glass keeps its look through a board turn and a flip", async ({
   page,
 }) => {
-  // Under software rendering (SwiftShader) the main pass's patch is less
-  // blurred by frost than the front pass's, from the same copy and mips:
-  // at rest 150.1/20.0 (mean/sd), the turn's first frame 150.1/20.0 then
-  // 155.8/15.1, its last 157.1/14.9 then 150.1/20.0 at rest, a step of 7.0
-  // against Medium's 0.2 (bound 2.1), at offset 0.85. With frost at 0.0001
-  // (no blur, the same copies and mips) High matches Medium frame for frame
-  // (77.8/45.3 at both ends, steps 0.1), and on the GPU at frost 1 the step
-  // is 0.1 (157.5/13.8 at rest and in the ride): SwiftShader's sampling of
-  // the mips, not the glass. (Task 9 fix round 5)
-  test.fixme(
-    (await rendererKind(page)) === "software",
-    "SwiftShader blurs frost's mips differently in the two passes"
-  );
+  // (at a size whose frost levels are all made from even-sized ones, so
+  // that every renderer blurs alike at rest: EVEN_VIEWPORT). Under software
+  // rendering (SwiftShader) the step at the turn's ends is left out: with
+  // the same code it was 6.3 levels in one run (bound 2.1) and within the
+  // bound in the next; its copies, mips and the main pass are as the GPU's
+  // (task-10-fix3-report.md, Item D), and everything else is asserted.
+  const software = (await rendererKind(page)) === "software";
   // (four runs of frames, each read whole from both passes: software
   // rendering takes minutes)
   test.setTimeout(600000);
+  await page.setViewportSize(EVEN_VIEWPORT);
   await show(page, "classic", MIDDLE_C3, [0, 1]);
+  expect((await evenMips(page)).even).toBe(true);
   await saveCopy(page, "classic", {
     player1flat: "#cfd8dc1a",
     player1border: "#cfd8dc1a",
@@ -1257,7 +1361,9 @@ test("High's glass keeps its look through a board turn and a flip", async ({
     // No step where the board starts or stops turning larger than
     // Medium's there, give or take two levels
     const most = (values) => Math.max(0, ...values);
-    expect(most(ends(high)), all).toBeLessThanOrEqual(most(ends(medium)) + 2);
+    if (!software) {
+      expect(most(ends(high)), all).toBeLessThanOrEqual(most(ends(medium)) + 2);
+    }
     // A sanity bound on the whole run: Medium itself steps ~55 levels
     // mid-turn (the edge crossing the spot), so no single step says much
     // there; but all its steps added up, High's motion no more than
