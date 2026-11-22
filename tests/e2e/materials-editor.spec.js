@@ -458,6 +458,43 @@ test("the arrow keys move a focused slider, not the game", async ({ page }) => {
   await closeMaterials(page);
 });
 
+// The texture tiles are one radio group: one tab stop, the chosen tile, and
+// the arrow keys choose the next or the one before, not the game's moves
+test("the arrow keys choose among the textures, not the game", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 e4');
+  const position = () =>
+    store(
+      page,
+      "state.game.position.ply && [state.game.position.ply.id, state.game.position.plyIsDone]"
+    );
+  const before = await position();
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  const stops = () =>
+    textureTiles(page).evaluateAll(
+      (tiles) => tiles.filter((tile) => tile.tabIndex >= 0).length
+    );
+  expect(await stops()).toBe(1);
+  const chosen = editing(page).locator(
+    '.material-textures [aria-checked="true"]'
+  );
+  await chosen.focus();
+  await expect(chosen).toHaveAttribute("data-texture", "none");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => textureShown(page)).toBe("Stone");
+  await expect(chosen).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => textureShown(page)).toBe("Wood");
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(() => textureShown(page)).toBe("Stone");
+  await expect(chosen).toBeFocused();
+  expect(await stops()).toBe(1);
+  expect(await position()).toEqual(before);
+  await closeMaterials(page);
+});
+
 test("Glass on a built-in theme makes a theme of your own only on Save", async ({
   page,
 }) => {
@@ -882,6 +919,17 @@ test("an edit changes every part with the same material, or this one alone", asy
     ].map((material) => material && material.roughness);
   };
   await expect.poll(roughness).toEqual([0.8, 0.8, 0.8, null, null, null, null]);
+  // A texture chosen goes to them all, as this part's look: still alike
+  await chooseTexture(page, "Wood");
+  const wood = textureDefaults("wood", "piece");
+  await expect
+    .poll(async () => {
+      const m = await materials(page);
+      return [m.players[1].flatBorder, m.players[1].capBorder, m.frame];
+    })
+    .toEqual([wood, wood, wood]);
+  await chooseTexture(page, "Brushed Metal");
+  await setSlider(page, "roughness", 0.8);
   // Off: this one alone
   await unlink(page);
   await setSlider(page, "roughness", 0.2);
@@ -1098,8 +1146,8 @@ test("Reset leaves glass the theme's own see-through colours", async ({
   );
   const before = await glassColors(page, PIECE_COLORS);
   for (const [item, texture] of [
-    ["Reset to the theme's materials", "Wood"],
-    ["Reset to defaults", "None"],
+    ["Reset to the Theme's Materials", "Wood"],
+    ["Reset to Defaults", "None"],
   ]) {
     await openMaterials(page);
     // Flats are glass already (Player 2's colour): less see-through, then
@@ -1160,7 +1208,7 @@ test("Reset offers the theme's materials when it has them", async ({
   });
   await openMaterials(page);
   await reset().click();
-  await expect(menuItem("Reset to the theme's materials")).toHaveCount(0);
+  await expect(menuItem("Reset to the Theme's Materials")).toHaveCount(0);
   await confirm();
   await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
   await closeMaterials(page);
@@ -1178,13 +1226,13 @@ test("Reset offers the theme's materials when it has them", async ({
   });
   await openMaterials(page);
   await reset().click();
-  await menuItem("Reset to the theme's materials").click();
+  await menuItem("Reset to the Theme's Materials").click();
   await confirm();
   await expect
     .poll(async () => (await materials(page)).all)
     .toEqual({ texture: "wood" });
   await reset().click();
-  await menuItem("Reset to defaults").click();
+  await menuItem("Reset to Defaults").click();
   await confirm();
   await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
   await closeMaterials(page);

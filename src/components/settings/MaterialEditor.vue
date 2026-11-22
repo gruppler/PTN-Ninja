@@ -146,6 +146,7 @@
               class="material-textures"
               role="radiogroup"
               :aria-label="$t('materials.fields.texture')"
+              @keydown="tileKey"
             >
               <q-btn
                 v-for="texture in textures"
@@ -154,6 +155,7 @@
                 :class="{ 'material-texture--chosen': texture === look }"
                 role="radio"
                 :aria-checked="String(texture === look)"
+                :tabindex="texture === look ? 0 : -1"
                 :data-texture="texture"
                 @click="setTexture(texture)"
                 no-caps
@@ -362,9 +364,6 @@ export default {
     title() {
       return this.chosen && !this.wide ? this.partLabel(this.chosen) : null;
     },
-    pieceSlots() {
-      return PIECE_SLOTS;
-    },
     linkedNames() {
       return this.linked.map((part) => this.partLabel(part)).join(", ");
     },
@@ -446,7 +445,7 @@ export default {
         return this.$t("materials.resetGlass");
       }
       return this.look === "none"
-        ? this.$t("Reset to defaults")
+        ? this.$t("Reset to Defaults")
         : this.$t("materials.resetLook", {
             texture: this.$t("materials.textures." + this.look),
           });
@@ -587,6 +586,7 @@ export default {
   },
   beforeDestroy() {
     clearTimeout(this.easing);
+    cancelAnimationFrame(this.scrolling);
   },
   watch: {
     // A piece's part is the players' together, or player 1's: the route
@@ -723,9 +723,20 @@ export default {
       }
       scroller.scrollTo({ top: 0 });
       clearTimeout(this.easing);
+      cancelAnimationFrame(this.scrolling);
       this.$nextTick(() => {
         if (back && this.listTop) {
-          scroller.scrollTop = this.listTop;
+          // (in each frame while the dialog's height eases to the list's,
+          // as far as it lets it scroll)
+          const top = this.listTop;
+          const end = performance.now() + PAGE_MS + 100;
+          const follow = () => {
+            scroller.scrollTop = top;
+            if (performance.now() < end) {
+              this.scrolling = requestAnimationFrame(follow);
+            }
+          };
+          follow();
         }
         const columns = pages.firstElementChild;
         const cap = parseFloat(getComputedStyle(scroller).maxHeight);
@@ -888,6 +899,31 @@ export default {
       } else {
         this.write(textureDefaults(texture, this.group));
       }
+    },
+    // The arrow keys on the tiles: the next texture, or the one before,
+    // chosen and focused (one tab stop, the chosen tile's)
+    tileKey(event) {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[
+        event.key
+      ];
+      if (!step) {
+        return;
+      }
+      event.preventDefault();
+      const at = this.textures.indexOf(this.look);
+      const next =
+        this.textures[
+          (at + step + this.textures.length) % this.textures.length
+        ];
+      this.setTexture(next);
+      this.$nextTick(() => {
+        const tile = this.$el.querySelector(
+          `.material-textures [data-texture="${next}"]`
+        );
+        if (tile) {
+          tile.focus();
+        }
+      });
     },
     // Back to its look's own numbers
     resetLook() {

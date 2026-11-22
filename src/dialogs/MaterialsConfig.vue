@@ -110,11 +110,11 @@
             <q-list>
               <q-item @click="reset(true)" clickable>
                 <q-item-section>
-                  {{ $t("Reset to the theme's materials") }}
+                  {{ $t("Reset to the Theme's Materials") }}
                 </q-item-section>
               </q-item>
               <q-item @click="reset(false)" clickable>
-                <q-item-section>{{ $t("Reset to defaults") }}</q-item-section>
+                <q-item-section>{{ $t("Reset to Defaults") }}</q-item-section>
               </q-item>
             </q-list>
           </q-menu>

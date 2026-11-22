@@ -100,3 +100,20 @@ test("beside the list, Back closes the editor", async ({ page }) => {
   await expect(dialog(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toBe("/");
 });
+
+test("on a phone, Back returns to the list where it was scrolled", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  const scroller = dialog(page);
+  await partRow(page, "frame").scrollIntoViewIfNeeded();
+  const top = await scroller.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(50);
+  await openPart(page, "frame");
+  await page.goBack();
+  await atList(page);
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(top - 2);
+  await expect(partRow(page, "frame")).toBeInViewport();
+});

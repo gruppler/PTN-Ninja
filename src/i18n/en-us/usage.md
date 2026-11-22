@@ -282,7 +282,7 @@ Each part says where its material comes from: its **Own material**, another part
 
 When the part you are editing has its own material and other parts have their own material exactly like it, a switch, **Also change the other parts using this material**, names them: on (as it is each time the editor opens), every change goes to them all, so a brushed-metal accent stays the same everywhere; off, only this part changes. Parts that take their material from elsewhere (Everything, another part, or the Default) are never among them, and while the players' materials differ, neither are the other player's pieces. When every part ends up the same, they all take Everything's again.
 
-Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ); **Reset to … defaults** puts them back after you change them. Its numbers, each from 0 to 1 (the most used first, the rest under **More**):
+Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ); **Reset to … Defaults** puts them back after you change them. Its numbers, each from 0 to 1 (the most used first, the rest under **More**):
 
 - **Roughness**: matte at 1, glossy toward 0.
 - **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
@@ -299,7 +299,7 @@ Scale and Noise show only with a texture, and Uniqueness and Bump need one. Shee
 
 **Same Materials for Both Players**, on the list under Pieces and on by default, gives both players' pieces the same materials. Turn it off to give each player their own; **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.
 
-A theme can carry materials of its own, which show instead of yours unless **Use My Materials Over the Theme's** is on. **Reset**, in the editor, clears your materials and makes solid again what you made Glass (or less see-through what you changed with Opacity): a built-in theme's colours go back to its own, and a theme of your own's to what they were when you opened the editor, so a part the theme itself makes see-through stays glass; when the theme has materials, it offers **Reset to the theme's materials**, which makes a copy of them yours, to change, and **Reset to defaults**.
+A theme can carry materials of its own, which show instead of yours unless **Use My Materials Over the Theme's** is on. **Reset**, in the editor, clears your materials and makes solid again what you made Glass (or less see-through what you changed with Opacity): a built-in theme's colours go back to its own, and a theme of your own's to what they were when you opened the editor, so a part the theme itself makes see-through stays glass; when the theme has materials, it offers **Reset to the Theme's Materials**, which makes a copy of them yours, to change, and **Reset to Defaults**.
 
 ## Sound
 
