@@ -1,114 +1,205 @@
 <template>
-  <div class="material-editor">
-    <!-- The slot: everything, a piece's part (each player's while they
-         differ), the board's, or the frame -->
-    <div data-material-slot>
-      <q-select
-        :value="selected"
-        @input="select"
-        :options="slotOptions"
-        :display-value="selectedLabel"
-        :dark="dark"
-        behavior="menu"
-        transition-show="none"
-        transition-hide="none"
-        map-options
-        emit-value
-        filled
-        square
-      >
-        <template v-slot:prepend>
-          <q-icon name="materials" />
-        </template>
-        <template v-slot:option="scope">
-          <q-item-label
-            v-if="scope.opt.header"
-            class="material-slot-header"
-            header
+  <div
+    class="material-editor"
+    :class="{ 'material-editor--wide': wide }"
+    :data-material-layout="wide ? 'wide' : 'narrow'"
+  >
+    <q-resize-observer @resize="resize" />
+    <!-- One reflow for every change of height: the page's, the fields'
+         and More's (nested, two would fight) -->
+    <smooth-reflow class="material-pages" height-only>
+      <div class="material-columns">
+        <!-- The parts, each with its material: tapped, its editor -->
+        <transition :name="transition">
+          <q-list
+            v-if="wide || !part"
+            key="parts"
+            class="material-parts"
+            :dark="dark"
           >
-            {{ scope.opt.label }}
-          </q-item-label>
-          <q-item
-            v-else
-            v-bind="scope.itemProps"
-            v-on="scope.itemEvents"
-            :data-slot-option="scope.opt.value"
-            :class="{ 'material-slot-own': scope.opt.own }"
-            dense
+            <template v-for="item in listItems">
+              <q-item-label
+                v-if="item.header"
+                :key="item.key"
+                :class="item.sub ? 'material-subgroup' : 'material-group'"
+                header
+              >
+                {{ item.label }}
+              </q-item-label>
+              <!-- The players' pieces: the same, or each their own -->
+              <setting-row
+                v-else-if="item.sync"
+                :key="item.key"
+                :entry="syncEntry"
+                :dark="dark"
+              />
+              <div v-else-if="item.copy" :key="item.key">
+                <div v-if="!sync" class="material-copy row no-wrap q-px-sm">
+                  <q-btn
+                    v-for="[from, to] in copies"
+                    :key="from"
+                    :data-material-copy="`${from}-${to}`"
+                    :aria-label="$t(`Copy Player ${from} to Player ${to}`)"
+                    :label="`${from} → ${to}`"
+                    @click="copy(from, to)"
+                    icon="copy"
+                    class="col"
+                    no-caps
+                    flat
+                  >
+                    <hint>{{ $t(`Copy Player ${from} to Player ${to}`) }}</hint>
+                  </q-btn>
+                </div>
+              </div>
+              <q-item
+                v-else
+                :key="item.key"
+                :data-material-part="item.key"
+                :active="wide && shown === item.key"
+                active-class="material-part--active"
+                :dark="dark"
+                @click="open(item.key)"
+                clickable
+              >
+                <q-item-section avatar>
+                  <div
+                    class="material-swatch"
+                    :class="`material-swatch--${item.look}`"
+                    :style="{ backgroundColor: item.color }"
+                  />
+                </q-item-section>
+                <q-item-section>
+                  <q-item-label>{{ item.label }}</q-item-label>
+                  <q-item-label caption>
+                    <span data-material-look>{{ item.lookName }}</span>
+                    ·
+                    <span
+                      data-material-source
+                      :class="{ 'material-own': item.own }"
+                      >{{ item.caption }}</span
+                    >
+                  </q-item-label>
+                </q-item-section>
+                <q-item-section v-if="!wide" side>
+                  <q-icon name="forward" />
+                </q-item-section>
+              </q-item>
+            </template>
+          </q-list>
+        </transition>
+
+        <!-- The part's material -->
+        <transition :name="transition">
+          <div
+            v-if="shown"
+            :key="wide ? 'part' : shown"
+            class="material-part"
+            :data-material-editing="shown"
           >
-            <q-item-section>
-              <q-item-label>{{ scope.opt.label }}</q-item-label>
-              <q-item-label caption>{{ scope.opt.caption }}</q-item-label>
-            </q-item-section>
-          </q-item>
-        </template>
-      </q-select>
-    </div>
+            <!-- Its name (beside the list; else in the dialog's header),
+                 where its material comes from, and the way back for one of
+                 its own -->
+            <q-item class="material-source" :dark="dark" dense>
+              <q-item-section>
+                <q-item-label v-if="wide" class="material-part-name">
+                  {{ partLabel(shown) }}
+                </q-item-label>
+                <q-item-label caption data-material-part-source>
+                  {{ captionOf(source) }}
+                </q-item-label>
+              </q-item-section>
+              <q-item-section v-if="source === 'own'" side>
+                <q-btn
+                  data-material-use
+                  :label="useLabel"
+                  @click="clear"
+                  icon="undo"
+                  no-caps
+                  flat
+                  dense
+                />
+              </q-item-section>
+            </q-item>
 
-    <!-- Where its material comes from, and the way back for one of its own -->
-    <q-item class="material-source" :dark="dark" dense>
-      <q-item-section>
-        <q-item-label caption>{{ captionOf(source) }}</q-item-label>
-      </q-item-section>
-      <q-item-section v-if="source === 'own'" side>
-        <q-btn
-          data-material-use
-          :label="useLabel"
-          @click="clear"
-          icon="undo"
-          no-caps
-          flat
-          dense
-        />
-      </q-item-section>
-    </q-item>
-
-    <smooth-reflow class="material-fields" height-only>
-      <setting-row :entry="allEntries.texture" :dark="dark" />
-      <q-item
-        v-if="sharedText"
-        data-material-shared
-        class="material-shared"
-        :dark="dark"
-        dense
-      >
-        <q-item-section>
-          <q-item-label caption>{{ sharedText }}</q-item-label>
-        </q-item-section>
-      </q-item>
-      <setting-row
-        v-for="entry in fieldEntries"
-        :key="entry.id"
-        :entry="entry"
-        :dark="dark"
-      />
-    </smooth-reflow>
-
-    <q-separator :dark="dark" />
-
-    <!-- The players' pieces: the same, or each their own -->
-    <setting-row :entry="syncEntry" :dark="dark" />
-    <smooth-reflow height-only>
-      <q-item v-if="!sync" class="material-copy" :dark="dark">
-        <q-item-section>
-          <div class="row no-wrap q-gutter-sm">
-            <q-btn
-              v-for="[from, to] in copies"
-              :key="from"
-              :data-material-copy="`${from}-${to}`"
-              :aria-label="$t(`Copy Player ${from} to Player ${to}`)"
-              :label="`${from} → ${to}`"
-              @click="copy(from, to)"
-              icon="copy"
-              class="col"
-              no-caps
-              flat
+            <!-- Its texture, from swatches -->
+            <div
+              class="material-textures"
+              role="radiogroup"
+              :aria-label="$t('materials.fields.texture')"
             >
-              <hint>{{ $t(`Copy Player ${from} to Player ${to}`) }}</hint>
-            </q-btn>
+              <q-btn
+                v-for="texture in textures"
+                :key="texture"
+                class="material-texture"
+                :class="{ 'material-texture--chosen': texture === look }"
+                role="radio"
+                :aria-checked="String(texture === look)"
+                :data-texture="texture"
+                @click="setTexture(texture)"
+                no-caps
+                flat
+              >
+                <div class="column items-center no-wrap full-width">
+                  <div
+                    class="material-swatch"
+                    :class="`material-swatch--${texture}`"
+                    :style="{ backgroundColor: swatchColor(texture) }"
+                  />
+                  <div class="material-texture-label">
+                    {{ $t("materials.textures." + texture) }}
+                  </div>
+                </div>
+              </q-btn>
+            </div>
+
+            <div class="material-fields">
+              <q-item
+                v-if="sharedText"
+                data-material-shared
+                class="material-shared"
+                :dark="dark"
+                dense
+              >
+                <q-item-section>
+                  <q-item-label caption>{{ sharedText }}</q-item-label>
+                </q-item-section>
+              </q-item>
+              <setting-row
+                v-for="entry in mainEntries"
+                :key="entry.id"
+                :entry="entry"
+                :dark="dark"
+              />
+              <template v-if="moreEntries.length">
+                <q-item
+                  data-material-more
+                  :dark="dark"
+                  @click="more = !more"
+                  :aria-expanded="String(more)"
+                  clickable
+                >
+                  <q-item-section>
+                    <q-item-label>{{ $t("More") }}</q-item-label>
+                  </q-item-section>
+                  <q-item-section side>
+                    <q-icon :name="more ? 'up' : 'down'" />
+                  </q-item-section>
+                </q-item>
+                <div>
+                  <div v-if="more" data-material-more-fields>
+                    <setting-row
+                      v-for="entry in moreEntries"
+                      :key="entry.id"
+                      :entry="entry"
+                      :dark="dark"
+                    />
+                  </div>
+                </div>
+              </template>
+            </div>
           </div>
-        </q-item-section>
-      </q-item>
+        </transition>
+      </div>
     </smooth-reflow>
   </div>
 </template>
@@ -135,16 +226,9 @@ import { configScope, localEntry } from "../../settings/scope";
 
 // Brushed Metal's suggestion, for a slot at its defaults
 const METAL = { metalness: 1, roughness: 0.35 };
-// The slider fields, in the order they are shown
-const TEXTURED_FIELDS = [
-  "pattern",
-  "uniqueness",
-  "roughness",
-  "metalness",
-  "sheen",
-  "clearcoat",
-  "bump",
-];
+// The slider fields: the most used first, the rest under More
+const MAIN_FIELDS = ["roughness", "pattern"];
+const MORE_FIELDS = ["uniqueness", "metalness", "sheen", "clearcoat", "bump"];
 const NEED_TEXTURE = ["pattern", "uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
 const BORDERS = ["flatBorder", "capBorder"];
@@ -152,7 +236,13 @@ const BORDERS = ["flatBorder", "capBorder"];
 const GLASS_SLOTS = [...PIECE_SLOTS, ...BOARD_SLOTS].filter(
   (slot) => slot !== "rings"
 );
+// The editor beside the parts, at least this wide (px): else one page at a
+// time
+const WIDE = 600;
 const round = (value) => Math.round(value * 100) / 100;
+// How a page change eases the dialog's height: as smooth-reflow does
+const PAGE_MS = 300;
+const PAGE_EASE = `${PAGE_MS}ms cubic-bezier(0.25, 0.8, 0.5, 1)`;
 
 export default {
   name: "MaterialEditor",
@@ -182,7 +272,14 @@ export default {
     lowQuality: Boolean,
   },
   data() {
-    return { selected: "all" };
+    return {
+      // The part open ("flat", "flat:2" while the players differ, …), or
+      // null for the list of parts
+      part: null,
+      width: 0,
+      more: false,
+      transition: "material-forward",
+    };
   },
   computed: {
     set() {
@@ -191,55 +288,59 @@ export default {
     sync() {
       return this.set.players.sync;
     },
-    // The slot chosen and its player (1 with sync on, or for none)
+    wide() {
+      return this.width >= WIDE;
+    },
+    // The part whose editor shows: beside the list, Everything until one
+    // is chosen
+    shown() {
+      return this.part || (this.wide ? "all" : null);
+    },
+    // Its slot and player (1 with sync on, or for none)
     slot() {
-      return this.selected.split(":")[0];
+      return (this.shown || "all").split(":")[0];
     },
     player() {
-      return Number(this.selected.split(":")[1]) || 1;
+      return Number((this.shown || "all").split(":")[1]) || 1;
     },
-    colorOptions() {
-      return { player: this.player, sync: this.sync, checker: this.checker };
+    // In the dialog's header while a part's page is shown alone
+    title() {
+      return this.part && !this.wide ? this.partLabel(this.part) : null;
     },
-    slotOptions() {
-      const option = (slot, player) => {
-        const source = slotSource(this.set, slot, player || 1);
-        return {
-          value: player ? `${slot}:${player}` : slot,
-          label: this.labelOf(slot),
-          caption: this.captionOf(source),
-          own: source === "own",
-        };
-      };
-      const header = (label) => ({
-        value: "header:" + label,
-        label,
+    pieceSlots() {
+      return PIECE_SLOTS;
+    },
+    // The list: headers, the players' rows and each part
+    listItems() {
+      const header = (label, sub = false) => ({
+        key: "header:" + label,
         header: true,
-        disable: true,
+        sub,
+        label,
       });
       const pieces = (player) =>
-        PIECE_SLOTS.map((slot) => option(slot, player));
+        PIECE_SLOTS.map((slot) => this.partItem(slot, player));
       return [
-        option("all"),
+        this.partItem("all"),
+        header(this.$t("Pieces")),
+        { key: "sync", sync: true },
+        { key: "copy", copy: true },
         ...(this.sync
-          ? [header(this.$t("Pieces")), ...pieces()]
+          ? pieces()
           : [1, 2].flatMap((n) => [
-              header(this.$t("materials.player", { n })),
+              header(this.$t("materials.player", { n }), true),
               ...pieces(n),
             ])),
         header(this.$t("materials.board")),
         ...BOARD_SLOTS.filter((slot) => slot !== "frame").map((slot) =>
-          option(slot)
+          this.partItem(slot)
         ),
         header(this.$t("materials.frame")),
-        option("frame"),
+        this.partItem("frame"),
       ];
     },
-    selectedLabel() {
-      const label = this.labelOf(this.slot);
-      return !this.sync && PIECE_SLOTS.includes(this.slot)
-        ? `${this.$t("materials.player", { n: this.player })}: ${label}`
-        : label;
+    colorOptions() {
+      return { player: this.player, sync: this.sync, checker: this.checker };
     },
     source() {
       return slotSource(this.set, this.slot, this.player);
@@ -263,7 +364,16 @@ export default {
       return slotAlpha(this.colors, this.slot, this.colorOptions);
     },
     isGlass() {
-      return GLASS_SLOTS.concat("all").includes(this.slot) && this.alpha < 1;
+      return this.glassAt(this.slot, this.player);
+    },
+    // What it shows: its texture, or glass
+    look() {
+      return this.isGlass ? "glass" : this.material.texture;
+    },
+    textures() {
+      return ["none", "stone", "wood", "metal"].concat(
+        this.slot === "rings" ? [] : ["glass"]
+      );
     },
     // The other slots whose colour its Glass and Opacity change
     shared() {
@@ -277,7 +387,7 @@ export default {
           intersection(keys, slotColors(slot, this.colorOptions)).length
       );
     },
-    // Under the texture: what else its Glass changes, or, for Everything,
+    // Under the textures: what else its Glass changes, or, for Everything,
     // what its Glass leaves alone
     sharedText() {
       if (this.slot === "all") {
@@ -295,7 +405,7 @@ export default {
       return {
         material: {
           ...this.material,
-          texture: this.isGlass ? "glass" : this.material.texture,
+          texture: this.look,
           opacity: round(this.alpha),
           sync: this.sync,
         },
@@ -310,6 +420,7 @@ export default {
         localEntry("material:" + field, {
           label: "materials.fields." + field,
           control: "slider",
+          inline: true,
           min: 0,
           max: 1,
           step: 0.05,
@@ -317,20 +428,7 @@ export default {
           set: (dispatch, value) => this.setField(field, value),
           ...fields,
         });
-      const textures = ["none", "stone", "wood", "metal"].concat(
-        this.slot === "rings" ? [] : ["glass"]
-      );
       return {
-        texture: localEntry("material:texture", {
-          label: "materials.fields.texture",
-          control: "select",
-          dropdown: true,
-          options: textures.map((value) => ({
-            label: "materials.textures." + value,
-            value,
-          })),
-          set: (dispatch, value) => this.setTexture(value),
-        }),
         opacity: slider("opacity", {
           min: 0.05,
           max: 0.95,
@@ -341,7 +439,7 @@ export default {
           disabledHint: "hint.borderFrost",
         }),
         ...Object.fromEntries(
-          TEXTURED_FIELDS.map((field) => [
+          [...MAIN_FIELDS, ...MORE_FIELDS].map((field) => [
             field,
             slider(field, {
               ...(NEED_TEXTURE.includes(field)
@@ -365,10 +463,15 @@ export default {
         }),
       };
     },
-    // Under the texture; under Glass, its opacity and frost alone
-    fieldEntries() {
-      const fields = this.isGlass ? ["opacity", "frost"] : TEXTURED_FIELDS;
+    // Under Glass, its opacity and frost alone
+    mainEntries() {
+      const fields = this.isGlass ? ["opacity", "frost"] : MAIN_FIELDS;
       return fields.map((field) => this.allEntries[field]);
+    },
+    moreEntries() {
+      return this.isGlass
+        ? []
+        : MORE_FIELDS.map((field) => this.allEntries[field]);
     },
     syncEntry() {
       return this.allEntries.sync;
@@ -387,25 +490,136 @@ export default {
       ];
     },
   },
+  beforeDestroy() {
+    clearTimeout(this.easing);
+  },
   watch: {
-    // A piece's slot is the players' together, or player 1's
+    // A piece's part is the players' together, or player 1's
     sync(sync) {
-      if (PIECE_SLOTS.includes(this.slot)) {
-        this.selected = sync ? this.slot : `${this.slot}:1`;
+      if (this.part && PIECE_SLOTS.includes(this.slot)) {
+        this.part = sync ? this.slot : `${this.slot}:1`;
       }
     },
-  },
-  created() {
-    if (!this.sync && PIECE_SLOTS.includes(this.slot)) {
-      this.selected = `${this.slot}:1`;
-    }
+    title: {
+      handler(title) {
+        this.$emit("page", title);
+      },
+      immediate: true,
+    },
   },
   methods: {
-    select(value) {
-      this.selected = value;
+    resize({ width }) {
+      const wide = width >= WIDE;
+      if (wide !== this.wide) {
+        // (one layout for the other: no page slides in)
+        this.transition = "material-fade";
+      }
+      this.width = width;
+    },
+    // A part's page; or, beside the list, its editor
+    open(part) {
+      if (this.wide) {
+        this.transition = "material-fade";
+        this.part = part;
+      } else {
+        this.turnPage("material-forward", part);
+      }
+    },
+    // Back to the list (the editor stays beside it when wide)
+    back() {
+      this.turnPage("material-back", null);
+    },
+    // One page for the other, the dialog easing to its new height. The
+    // dialog scrolls a page taller than it may be, and the reflow inside
+    // would then change its height only in the last few frames: so its own
+    // height is eased, from what it shows to what it will.
+    turnPage(transition, part) {
+      const scroller = this.$el && this.$el.closest(".dialog-content");
+      const pages = this.$el && this.$el.querySelector(".material-pages");
+      const from = scroller ? scroller.offsetHeight : 0;
+      this.transition = transition;
+      this.part = part;
+      if (!scroller || !pages) {
+        return;
+      }
+      scroller.scrollTo({ top: 0 });
+      clearTimeout(this.easing);
+      this.$nextTick(() => {
+        const columns = pages.firstElementChild;
+        const cap = parseFloat(getComputedStyle(scroller).maxHeight);
+        let to =
+          scroller.offsetHeight - pages.offsetHeight + columns.offsetHeight;
+        if (cap > 0) {
+          to = Math.min(to, cap);
+        }
+        if (Math.abs(to - from) < 1) {
+          return;
+        }
+        scroller.style.transition = "none";
+        scroller.style.height = from + "px";
+        // (the start taken before the end is given)
+        scroller.getBoundingClientRect();
+        scroller.style.transition = `height ${PAGE_EASE}`;
+        scroller.style.height = to + "px";
+        this.easing = setTimeout(() => {
+          scroller.style.transition = "";
+          scroller.style.height = "";
+        }, PAGE_MS + 50);
+      });
     },
     labelOf(slot) {
       return this.$t("materials." + (slot === "all" ? "everything" : slot));
+    },
+    // A part's name, with its player while they differ
+    partLabel(part) {
+      const [slot, player] = part.split(":");
+      const label = this.labelOf(slot);
+      return player
+        ? `${this.$t("materials.player", { n: player })}: ${label}`
+        : label;
+    },
+    partItem(slot, player) {
+      const source = slotSource(this.set, slot, player || 1);
+      const look = this.glassAt(slot, player || 1)
+        ? "glass"
+        : this.materialOf(slot, player || 1).texture;
+      return {
+        key: player ? `${slot}:${player}` : slot,
+        label: this.labelOf(slot),
+        caption: this.captionOf(source),
+        own: source === "own",
+        look,
+        lookName: this.$t("materials.textures." + look),
+        color: this.colorOf(slot, player || 1, look === "glass"),
+      };
+    },
+    // A slot's colour, as a swatch shows it: see-through only as glass
+    colorOf(slot, player, glass = false) {
+      const keys = slotColors(slot === "rings" ? "board1" : slot, {
+        player,
+        sync: this.sync,
+        checker: this.checker,
+      });
+      const color = (this.colors || {})[keys[0]] || "#888888";
+      return glass ? color : color.slice(0, 7);
+    },
+    // The open part's colour, as `texture` would show it
+    swatchColor(texture) {
+      const color = this.colorOf(this.slot, this.player, true);
+      if (texture !== "glass") {
+        return color.slice(0, 7);
+      }
+      return color.length > 7 ? color : color + "80";
+    },
+    glassAt(slot, player) {
+      return (
+        GLASS_SLOTS.concat("all").includes(slot) &&
+        slotAlpha(this.colors, slot, {
+          player,
+          sync: this.sync,
+          checker: this.checker,
+        }) < 1
+      );
     },
     // A source by name: a slot's label, or Default
     sourceName(source) {
@@ -508,6 +722,49 @@ export default {
 
 <style lang="scss">
 .material-editor {
+  .material-columns {
+    position: relative;
+    // (a page sliding in or out never scrolls the dialog sideways)
+    overflow-x: clip;
+  }
+  .material-part-name {
+    font-size: 1.1rem;
+    padding-top: 4px;
+  }
+  &.material-editor--wide .material-columns {
+    display: flex;
+    align-items: flex-start;
+  }
+  .material-parts {
+    min-width: 0;
+  }
+  &.material-editor--wide .material-parts {
+    flex: 0 0 300px;
+    max-width: 40%;
+    border-right: 1px solid rgba(128, 128, 128, 0.3);
+  }
+  .material-part {
+    min-width: 0;
+  }
+  &.material-editor--wide .material-part {
+    flex: 1 1 auto;
+  }
+  .material-part--active {
+    color: var(--q-color-primary);
+    background: rgba(128, 128, 128, 0.15);
+  }
+  .material-group {
+    padding-top: 12px;
+    padding-bottom: 4px;
+  }
+  .material-subgroup {
+    padding-top: 8px;
+    padding-bottom: 0;
+    font-size: 0.75rem;
+  }
+  .material-own {
+    color: var(--q-color-primary);
+  }
   .material-source {
     min-height: 0;
   }
@@ -515,12 +772,149 @@ export default {
     min-height: 0;
     padding-top: 0;
   }
+  .material-textures {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+    gap: 4px;
+    padding: 4px 12px 8px;
+  }
+  .material-texture {
+    min-height: 72px;
+    padding: 4px;
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 2px transparent;
+    &.material-texture--chosen {
+      color: var(--q-color-primary);
+      box-shadow: inset 0 0 0 2px var(--q-color-primary);
+    }
+    .q-btn__content {
+      width: 100%;
+    }
+  }
+  .material-texture-label {
+    font-size: 0.75rem;
+    line-height: 1.2;
+    padding-top: 4px;
+    text-align: center;
+  }
+  .material-copy {
+    gap: 8px;
+  }
 }
-.material-slot-header {
-  padding-top: 8px;
-  padding-bottom: 4px;
+
+// A material's look in a square: its colour, and a hint of its texture
+.material-swatch {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.5);
+  background-clip: padding-box;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+  &.material-swatch--stone::after {
+    background-image: radial-gradient(
+        circle at 30% 35%,
+        rgba(0, 0, 0, 0.25) 0 2px,
+        transparent 3px
+      ),
+      radial-gradient(
+        circle at 70% 60%,
+        rgba(255, 255, 255, 0.3) 0 2px,
+        transparent 3px
+      ),
+      radial-gradient(
+        circle at 45% 80%,
+        rgba(0, 0, 0, 0.2) 0 1px,
+        transparent 2px
+      ),
+      linear-gradient(135deg, rgba(255, 255, 255, 0.15), rgba(0, 0, 0, 0.15));
+  }
+  &.material-swatch--wood::after {
+    background-image: repeating-linear-gradient(
+      100deg,
+      rgba(0, 0, 0, 0.18) 0 2px,
+      transparent 2px 7px
+    );
+  }
+  &.material-swatch--metal::after {
+    background-image: repeating-linear-gradient(
+        0deg,
+        rgba(255, 255, 255, 0.12) 0 1px,
+        transparent 1px 3px
+      ),
+      linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.35),
+        rgba(0, 0, 0, 0.2) 60%,
+        rgba(255, 255, 255, 0.2)
+      );
+  }
+  // See-through: a checkerboard under its colour
+  &.material-swatch--glass {
+    background-image: linear-gradient(
+        45deg,
+        rgba(128, 128, 128, 0.5) 25%,
+        transparent 25% 75%,
+        rgba(128, 128, 128, 0.5) 75%
+      ),
+      linear-gradient(
+        45deg,
+        rgba(128, 128, 128, 0.5) 25%,
+        transparent 25% 75%,
+        rgba(128, 128, 128, 0.5) 75%
+      );
+    background-size: 12px 12px;
+    background-position: 0 0, 6px 6px;
+    &::after {
+      background: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, 0.45),
+        transparent 45%
+      );
+    }
+  }
 }
-.material-slot-own .q-item__label--caption {
-  color: var(--q-color-primary);
+
+// The pages' slide, one way and back
+.material-forward-enter-active,
+.material-forward-leave-active,
+.material-back-enter-active,
+.material-back-leave-active,
+.material-fade-enter-active,
+.material-fade-leave-active {
+  transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.5, 1),
+    opacity 0.3s cubic-bezier(0.25, 0.8, 0.5, 1);
+}
+.material-forward-leave-active,
+.material-back-leave-active,
+.material-fade-leave-active {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+.material-editor--wide .material-fade-leave-active {
+  left: auto;
+  width: 0;
+  overflow: hidden;
+}
+.material-forward-enter,
+.material-back-leave-to {
+  transform: translateX(48px);
+  opacity: 0;
+}
+.material-forward-leave-to,
+.material-back-enter {
+  transform: translateX(-48px);
+  opacity: 0;
+}
+.material-fade-enter,
+.material-fade-leave-to {
+  opacity: 0;
 }
 </style>

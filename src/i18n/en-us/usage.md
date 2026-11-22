@@ -271,16 +271,16 @@ These are in **Settings** under Board, 3D, and in the 3D section of the **Board 
 
 ### Materials
 
-In the 3D view, each part of the board and pieces is made of a material. **Materials**, in **Settings** under Board, 3D, opens the editor; the board behind it shows each change as you make it. Choose a part at the top:
+In the 3D view, each part of the board and pieces is made of a material. **Materials**, in **Settings** under Board, 3D, opens the editor; the board behind it shows each change as you make it. It lists the parts, each with a swatch of its material, the material's name and where it comes from; tap one to edit it (on a narrow screen it opens on a page of its own, with a back arrow; on a wide or maximized dialog the list stays on the left):
 
 - **Everything**: every part that has no material of its own.
 - **Pieces**: Flats, Flat Edges, Flat Borders, Capstones and Capstone Borders. Flat Edges and Flat Borders use the Flats' material until you give them their own, and Capstone Borders the Capstones'. Walls are flats stood on edge.
 - **Board**: the Board itself, and its Light Squares and Dark Squares, which use the Board's; the Rings, which use each square's; and the Unplayed Pieces' tray, which uses the Board's.
 - **Frame**: the frame around the board.
 
-Under each part, it says where its material comes from: its **Own material**, another part's ("Uses Flats"), or the **Default**. Changing anything gives a part its own material, starting from what it showed; **Use …** gives it up again, so it takes its material from where it did before.
+Each part says where its material comes from: its **Own material**, another part's ("Uses Flats"), or the **Default**. Changing anything gives a part its own material, starting from what it showed; **Use …** gives it up again, so it takes its material from where it did before.
 
-Each material has a **Texture**: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Its numbers, each from 0 to 1:
+Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Its numbers, each from 0 to 1 (the most used first, the rest under **More**):
 
 - **Pattern**: how strongly the texture shows.
 - **Uniqueness**: how much each piece and square differs from the next.
@@ -294,7 +294,7 @@ Pattern, Uniqueness and Bump need a texture. Sheen and Clearcoat are not drawn a
 
 **Glass**: a part is glass when its theme colour is see-through. Choosing Glass makes the part's colour see-through, and **Opacity** sets how much: these change your theme's colour, so the 2D board shows the change too. Some parts share a colour (Flat Edges and Capstones, the borders, the Board and its squares), and the editor says which others it changes. Glass on Everything is for the pieces only; give the board and the frame Glass on their own. On a built-in theme, the change is shown until you close the editor: give it a name and **Save** it as a theme of your own to keep it. Choosing another texture makes the colour solid again. **Frost** blurs and whitens what shows through glass; a border takes its piece's frost. At Low quality, glass pieces are drawn see-through; at Medium they show their thickness and reflections; at High, what is behind them bends and blurs through them.
 
-**Same Materials for Both Players**, on by default, gives both players' pieces the same materials. Turn it off to give each player their own; **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.
+**Same Materials for Both Players**, on the list under Pieces and on by default, gives both players' pieces the same materials. Turn it off to give each player their own; **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.
 
 A theme can carry materials of its own, which show instead of yours unless **Use My Materials Over the Theme's** is on. **Reset**, in the editor, clears your materials and leaves the theme's colours as they are; when the theme has materials, it offers **Reset to the theme's materials**, which makes a copy of them yours, to change, and **Reset to defaults**.
 

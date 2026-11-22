@@ -72,6 +72,10 @@ const openMaterials = async (page) => {
     await window.app.$router.push("/materials").catch(() => {});
   });
   await expect(dialog(page)).toBeVisible();
+  // (its opening transition over: nothing measured while it scales in)
+  await expect(
+    page.locator('.materials-config [class*="-enter-active"]')
+  ).toHaveCount(0);
 };
 const closeMaterials = async (page, back = "/") => {
   await dialog(page).getByRole("button", { name: "Close" }).click();
@@ -81,84 +85,91 @@ const closeMaterials = async (page, back = "/") => {
     .toBe(back);
 };
 
-const picker = (page) => dialog(page).locator("[data-material-slot]");
-const optionValue = (slot, player) => (player ? `${slot}:${player}` : slot);
-// The slot picker's menu, open
-const openPicker = async (page) => {
-  const items = page.locator(".q-menu [data-slot-option]");
-  await expect(async () => {
-    if (!(await items.count())) {
-      await picker(page).locator(".q-field__control").click();
-    }
-    await expect(items.first()).toBeVisible({ timeout: 2000 });
-  }).toPass({ timeout: 20000 });
+const partKey = (slot, player) => (player ? `${slot}:${player}` : slot);
+const partRow = (page, slot, player) =>
+  dialog(page).locator(`[data-material-part="${partKey(slot, player)}"]`);
+const editing = (page) => dialog(page).locator("[data-material-editing]");
+const backButton = (page) => dialog(page).locator("[data-material-back]");
+// The list of parts, shown (on a narrow dialog, back from a part's page)
+const toList = async (page) => {
+  if (await backButton(page).count()) {
+    await backButton(page).click();
+  }
+  await expect(dialog(page).locator(".material-parts")).toBeVisible();
 };
-const closeMenu = async (page) => {
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".q-menu")).toHaveCount(0);
-};
-// Chooses a slot ("flat", "all", …; `player` 1 or 2 with sync off)
+// Opens a part ("flat", "all", …; `player` 1 or 2 with sync off)
 const chooseSlot = async (page, slot, player) => {
-  await openPicker(page);
-  await page
-    .locator(`.q-menu [data-slot-option="${optionValue(slot, player)}"]`)
-    .click();
-  await expect(page.locator(".q-menu")).toHaveCount(0);
+  await toList(page);
+  await partRow(page, slot, player).click();
+  await expect(editing(page)).toHaveAttribute(
+    "data-material-editing",
+    partKey(slot, player)
+  );
+  // (the page's slide over)
+  await expect(
+    dialog(page).locator(".material-forward-enter-active")
+  ).toHaveCount(0);
 };
-// The slots the picker lists, in order
+// The parts the list shows, in order
 const slotOptions = async (page) => {
-  await openPicker(page);
-  const values = await page
-    .locator(".q-menu [data-slot-option]")
-    .evaluateAll((items) => items.map((item) => item.dataset.slotOption));
-  await closeMenu(page);
-  return values;
+  await toList(page);
+  return dialog(page)
+    .locator("[data-material-part]")
+    .evaluateAll((items) => items.map((item) => item.dataset.materialPart));
 };
-// A slot's caption in the picker: where its material comes from
+// A part's caption in the list: where its material comes from
 const captionOf = async (page, slot, player) => {
-  await openPicker(page);
-  const text = await page
-    .locator(
-      `.q-menu [data-slot-option="${optionValue(
-        slot,
-        player
-      )}"] .q-item__label--caption`
-    )
+  const back = (await backButton(page).count()) > 0;
+  const open = back
+    ? await editing(page).getAttribute("data-material-editing")
+    : null;
+  await toList(page);
+  const text = await partRow(page, slot, player)
+    .locator("[data-material-source]")
     .innerText();
-  await closeMenu(page);
+  if (open) {
+    const [s, p] = open.split(":");
+    await chooseSlot(page, s, p && Number(p));
+  }
   return text.trim();
 };
 
 const row = (page, field) =>
   dialog(page).locator(`[data-setting="material:${field}"]`).first();
+// The rows under More, shown
+const openMore = async (page) => {
+  const more = dialog(page).locator("[data-material-more]");
+  if ((await more.getAttribute("aria-expanded")) !== "true") {
+    await more.click();
+  }
+  await expect(
+    dialog(page).locator("[data-material-more-fields]")
+  ).toBeVisible();
+};
 // The field rows shown, in order, by their field
 const fieldRows = (page) =>
-  dialog(page)
-    .locator(".material-fields [data-setting]")
+  editing(page)
+    .locator("[data-setting]")
     .evaluateAll((rows) =>
       rows
         .map((row) => row.dataset.setting)
         .filter((id) => id.startsWith("material:"))
         .map((id) => id.slice("material:".length))
     );
+const textureTiles = (page) =>
+  editing(page).locator(".material-textures [data-texture]");
 const textureShown = (page) =>
-  row(page, "texture").locator(".q-field__native").innerText();
-// The textures the Texture menu offers
-const textureOptions = async (page) => {
-  await row(page, "texture").locator(".q-field__control").click();
-  const items = page.locator(".q-menu .q-item");
-  await expect(items.first()).toBeVisible();
-  const labels = await items.allInnerTexts();
-  await closeMenu(page);
-  return labels.map((label) => label.trim());
-};
+  editing(page)
+    .locator('.material-textures [aria-checked="true"]')
+    .innerText()
+    .then((text) => text.trim());
+// The textures the swatches offer
+const textureOptions = async (page) =>
+  (await textureTiles(page).allInnerTexts()).map((label) => label.trim());
 const chooseTexture = async (page, label) => {
-  await row(page, "texture").locator(".q-field__control").click();
-  await page
-    .locator(".q-menu .q-item")
-    .filter({ hasText: new RegExp(`^${label}$`) })
+  await textureTiles(page)
+    .filter({ hasText: new RegExp(`^\\s*${label}\\s*$`) })
     .click();
-  await expect(page.locator(".q-menu")).toHaveCount(0);
   await expect.poll(() => textureShown(page)).toBe(label);
 };
 const slider = (page, field) => row(page, field).locator('[role="slider"]');
@@ -315,7 +326,7 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   // The set is left as it was
   expect((await materials(page)).players[1].flat).toBeNull();
   expect(await textureShown(page)).toBe("Glass");
-  expect(await fieldRows(page)).toEqual(["texture", "opacity", "frost"]);
+  expect(await fieldRows(page)).toEqual(["opacity", "frost"]);
   expect(await sliderValue(page, "opacity")).toBe(0.5);
   await setSlider(page, "opacity", 0.3);
   await expect
@@ -334,11 +345,13 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   await expect
     .poll(async () => (await materials(page)).players[1].flat.texture)
     .toBe("wood");
+  // (the most used first, the rest under More)
+  expect(await fieldRows(page)).toEqual(["roughness", "pattern"]);
+  await openMore(page);
   expect(await fieldRows(page)).toEqual([
-    "texture",
+    "roughness",
     "pattern",
     "uniqueness",
-    "roughness",
     "metalness",
     "sheen",
     "clearcoat",
@@ -665,6 +678,8 @@ test("the players can share, copy, or differ", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "flat");
   await chooseTexture(page, "Wood");
+  // (on the list, beside the pieces)
+  await toList(page);
   const sync = toggleRow(page, "material:sync");
   await expect(sync).toHaveAttribute("aria-checked", "true");
   await expect(dialog(page).locator("[data-material-copy]")).toHaveCount(0);
@@ -700,6 +715,7 @@ test("the players can share, copy, or differ", async ({ page }) => {
     .poll(async () => (await materials(page)).players[2].flat.texture)
     .toBe("metal");
   expect((await materials(page)).players[1].flat.texture).toBe("wood");
+  await toList(page);
   await expect(dialog(page).locator("[data-material-copy]")).toHaveCount(2);
   // (no button of the dialog outlined)
   await expect(dialog(page).locator(".q-btn--outline")).toHaveCount(0);
@@ -709,6 +725,7 @@ test("the players can share, copy, or differ", async ({ page }) => {
     .toBe("metal");
   await chooseSlot(page, "flat", 1);
   await chooseTexture(page, "Stone");
+  await toList(page);
   await dialog(page).locator('[data-material-copy="1-2"]').click();
   await expect
     .poll(async () => (await materials(page)).players[2].flat.texture)
@@ -726,6 +743,7 @@ test("a field that needs a texture is off without one", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "cap");
   expect(await textureShown(page)).toBe("None");
+  await openMore(page);
   for (const field of ["pattern", "uniqueness", "bump"]) {
     expect(await disabled(page, field), field).toBe(true);
   }
@@ -914,6 +932,173 @@ test("the 3D section shows the rows", async ({ page }) => {
   ).toContainText("Use My Materials Over the Theme's");
 });
 
+// How the editor fills its dialog: each element's width beside the part's
+// editor's, and whether anything scrolls sideways
+const layoutOf = (page) =>
+  dialog(page).evaluate((content) => {
+    const width = (selector) => {
+      const element = content.querySelector(selector);
+      return element ? element.getBoundingClientRect().width : 0;
+    };
+    const part = content.querySelector("[data-material-editing]");
+    const partWidth = part ? part.getBoundingClientRect().width : 0;
+    return {
+      layout: content.querySelector(".material-editor").dataset.materialLayout,
+      content: content.getBoundingClientRect().width,
+      editor: width(".material-editor"),
+      parts: width(".material-parts"),
+      part: partWidth,
+      textures: width("[data-material-editing] .material-textures"),
+      // each slider's track
+      sliders: [
+        ...content.querySelectorAll("[data-material-editing] .q-slider"),
+      ].map((slider) => slider.getBoundingClientRect().width),
+      sliderHeights: [
+        ...content.querySelectorAll("[data-material-editing] .q-slider"),
+      ].map((slider) => slider.getBoundingClientRect().height),
+      tileHeights: [
+        ...content.querySelectorAll("[data-material-editing] [data-texture]"),
+      ].map((tile) => tile.getBoundingClientRect().height),
+      rowHeights: [...content.querySelectorAll("[data-material-part]")].map(
+        (row) => row.getBoundingClientRect().height
+      ),
+      sideways:
+        content.scrollWidth > content.clientWidth + 1 ||
+        document.documentElement.scrollWidth > window.innerWidth + 1,
+    };
+  });
+// The part's own padding each side, at most
+const PADDING = 16;
+const expectFilled = (shape, what) => {
+  const text = `${what}: ${JSON.stringify(shape)}`;
+  expect(shape.sideways, text).toBe(false);
+  expect(shape.textures, text).toBeGreaterThanOrEqual(shape.part - 2 * PADDING);
+  expect(shape.sliders.length, text).toBeGreaterThan(0);
+  shape.sliders.forEach((width) =>
+    expect(width, text).toBeGreaterThanOrEqual(shape.part - 2 * PADDING - 1)
+  );
+  // (touch targets)
+  [...shape.sliderHeights, ...shape.tileHeights].forEach((height) =>
+    expect(height, text).toBeGreaterThanOrEqual(44)
+  );
+};
+// Edits the open part (a roughness of its own), then goes back to the list
+const editAndBack = async (page, key) => {
+  const [slot, player] = key.split(":");
+  const before = await sliderValue(page, "roughness");
+  await setSlider(page, "roughness", before > 0.5 ? 0.2 : 0.9);
+  await expect.poll(() => sliderValue(page, "roughness")).not.toBe(before);
+  await toList(page);
+  expect(await captionOf(page, slot, player && Number(player)), key).toBe(
+    "Own material"
+  );
+};
+
+test("on a phone, each part opens on a page of its own", async ({ page }) => {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 812 });
+  try {
+    await openMaterials(page);
+    const parts = await slotOptions(page);
+    expect(parts).toHaveLength(12);
+    const list = await layoutOf(page);
+    expect(list.layout).toBe("narrow");
+    expect(list.sideways).toBe(false);
+    list.rowHeights.forEach((height) =>
+      expect(height, "a part's row").toBeGreaterThanOrEqual(44)
+    );
+    for (const key of parts) {
+      const name = (
+        await partRow(page, key).locator(".q-item__label").first().innerText()
+      ).trim();
+      await partRow(page, key).click();
+      await expect(editing(page)).toHaveAttribute("data-material-editing", key);
+      // One page: the list gone, the part's name and the way back above
+      await expect(dialog(page).locator(".material-parts")).toHaveCount(0);
+      await expect(dialog(page).locator("header")).toContainText(name);
+      await expect(backButton(page)).toBeVisible();
+      await expect(
+        dialog(page).locator(".material-forward-enter-active")
+      ).toHaveCount(0);
+      expectFilled(await layoutOf(page), key);
+      await editAndBack(page, key);
+    }
+    await expect(dialog(page).locator("header")).toContainText("Materials");
+    await closeMaterials(page);
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+});
+
+test("on a phone, a page change eases", async ({ page }) => {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 812 });
+  try {
+    await openMaterials(page);
+    for (const step of [
+      () => partRow(page, "flat").click(),
+      () => backButton(page).click(),
+    ]) {
+      const stop = await watchHeader(page);
+      await step();
+      const tops = await stop();
+      const total = Math.abs(tops.at(-1) - tops[0]);
+      const what = JSON.stringify(tops.map(Math.round));
+      expect(total, what).toBeGreaterThan(30);
+      expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
+      expect(largestStep(tops), what).toBeLessThanOrEqual(total * SHARE);
+    }
+    await closeMaterials(page);
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+});
+
+test("maximized, the parts stay beside the editor, which fills the rest", async ({
+  page,
+}) => {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const maximize = () => dialog(page).locator(".dialog-maximize");
+  let maximized = false;
+  try {
+    await openMaterials(page);
+    await maximize().click();
+    maximized = true;
+    await expect(dialog(page).locator(".material-editor")).toHaveAttribute(
+      "data-material-layout",
+      "wide"
+    );
+    // (Everything's editor, until a part is chosen)
+    await expect(editing(page)).toHaveAttribute("data-material-editing", "all");
+    const parts = await slotOptions(page);
+    expect(parts).toHaveLength(12);
+    for (const key of parts) {
+      await partRow(page, key).click();
+      await expect(editing(page)).toHaveAttribute("data-material-editing", key);
+      await expect(dialog(page).locator(".material-parts")).toBeVisible();
+      await expect(backButton(page)).toHaveCount(0);
+      const shape = await layoutOf(page);
+      expectFilled(shape, key);
+      // the editor takes all the list leaves
+      expect(shape.part + shape.parts, JSON.stringify(shape)).toBeGreaterThan(
+        shape.editor - 2
+      );
+      expect(shape.editor, JSON.stringify(shape)).toBeGreaterThan(
+        shape.content - 2
+      );
+      await editAndBack(page, key);
+    }
+  } finally {
+    if (maximized) {
+      // (the choice is kept: back to following the screen)
+      await maximize().click();
+    }
+    await page.setViewportSize(viewport);
+  }
+  await closeMaterials(page);
+});
+
 test("editing draws the board live", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await sceneQuality(page);
@@ -923,6 +1108,7 @@ test("editing draws the board live", async ({ page }) => {
   const stats = () => page.evaluate(() => window.__vm.BoardScene.scene.stats());
   await openMaterials(page);
   await chooseSlot(page, "all");
+  await openMore(page);
   await sceneAtRest(page);
   const before = await stats();
   // Metalness dragged to 1, through the steps between

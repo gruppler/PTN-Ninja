@@ -7,11 +7,26 @@
       disablePointerEvents,
       'materials-config non-selectable': true,
     }"
+    :position="bottom ? 'bottom' : 'standard'"
     no-backdrop-dismiss
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="materials" :title="$t('Materials')">
+      <dialog-header icon="materials" :title="page || $t('Materials')">
+        <!-- A part's page: the way back to the list -->
+        <template v-if="page" v-slot:avatar>
+          <q-btn
+            data-material-back
+            icon="arrow_back"
+            :aria-label="$t('Back')"
+            @click="$refs.editor.back()"
+            dense
+            flat
+            round
+          >
+            <hint>{{ $t("Back") }}</hint>
+          </q-btn>
+        </template>
         <template v-slot:buttons>
           <q-btn
             icon="visibility_off"
@@ -31,6 +46,8 @@
 
     <q-list class="materials-config-list">
       <MaterialEditor
+        ref="editor"
+        @page="page = $event"
         :value="materials"
         @input="setMaterials"
         :colors="theme.colors"
@@ -139,11 +156,18 @@ export default {
       theme,
       initialTheme: cloneDeep(theme),
       name: "",
+      // The part whose page is shown alone, by name, or null
+      page: null,
       seethrough: false,
       disablePointerEvents: false,
     };
   },
   computed: {
+    // On a phone held upright, the editor at the foot of the screen, the
+    // board above it
+    bottom() {
+      return this.$q.screen.width < this.$q.screen.sizes.sm;
+    },
     lowQuality() {
       return qualityTier(this.$store.state.ui) === "low";
     },
@@ -281,8 +305,17 @@ export default {
 
 <style lang="scss">
 .materials-config-list {
-  width: 340px;
+  width: 360px;
   max-width: 100%;
+  .q-dialog__inner--maximized & {
+    width: 100%;
+    flex: 1 1 auto;
+  }
+}
+// At the foot of a phone's screen: the board shows above it
+.materials-config .q-dialog__inner--bottom > .dialog-content,
+.materials-config.q-dialog__inner--bottom > .dialog-content {
+  max-height: 60vh;
 }
 .q-dialog.materials-config {
   &.seethrough {

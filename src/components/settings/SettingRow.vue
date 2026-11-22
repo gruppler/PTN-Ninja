@@ -103,7 +103,13 @@
       :dark="dark"
     >
       <q-item-section>
-        <q-item-label>{{ $t(entry.label) }}</q-item-label>
+        <!-- Inline: the value beside the label, the track tall enough to
+             touch -->
+        <div v-if="entry.inline" class="setting-slider-head">
+          <q-item-label>{{ $t(entry.label) }}</q-item-label>
+          <div class="setting-slider-value">{{ sliderLabel }}</div>
+        </div>
+        <q-item-label v-else>{{ $t(entry.label) }}</q-item-label>
         <smooth-reflow>
           <q-item-label v-if="hintText" caption>{{ hintText }}</q-item-label>
         </smooth-reflow>
@@ -111,14 +117,15 @@
           :value="state.value"
           @input="set"
           @pointerdown.native="slideStart"
+          :class="{ 'setting-slider--touch': entry.inline }"
           :min="entry.min"
           :max="entry.max"
           :step="entry.step"
           :disable="state.disabled"
           :dark="dark"
           :label-value="sliderLabel"
+          :label="!entry.inline"
           snap
-          label
         />
       </q-item-section>
     </q-item>
@@ -417,6 +424,21 @@ export default {
 </script>
 
 <style lang="scss">
+.setting-row .setting-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  .setting-slider-value {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+  }
+}
+// A track a finger can take: 44 px tall
+.setting-row .q-slider.setting-slider--touch {
+  height: 44px;
+}
+
 .setting-row .setting-hotkey {
   font-size: 0.8em;
   opacity: 0.7;
