@@ -9,6 +9,7 @@
 const { test, expect, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
+const { copyMultiple } = require("../../src/scene3d/glass.js");
 // How much of what shows through glass frost 1 hides (textures.js)
 const GLASS_FROST_COVER = 0.5;
 const {
@@ -68,6 +69,13 @@ const TIERS = ["low", "medium", "high"];
 // at Low: as the parent commit (a4185b7d) drew it (21 in front, 6 in the
 // main pass), on the GPU
 const LOW_CALLS = 27;
+
+// The size of High's frame copy with frost (mipmaps), for a drawing buffer
+// w × h: each rounded up to copyMultiple's
+const paddedSize = (w, h) => {
+  const m = copyMultiple(h);
+  return [Math.ceil(w / m) * m, Math.ceil(h / m) * m];
+};
 
 const stats = (page) =>
   page.evaluate(() => window.__vm.BoardScene.scene.stats());
@@ -211,6 +219,7 @@ test.afterEach(async ({ page }) => {
   );
   await setUI(page, "board3DMaterials", emptyMaterialSet());
   await setUI(page, "themeID", "classic");
+  await page.evaluate(() => delete window.__padTest);
   await page.evaluate(async (saved) => {
     const { state, dispatch } = window.app.$store;
     await dispatch("ui/SET_UI", [
@@ -267,16 +276,15 @@ test("glass draws by tier", async ({ page }) => {
     return gl.drawingBufferWidth * gl.drawingBufferHeight;
   });
   expect(high.glass.copyBytes).toBe(4 * pixels);
-  // With frost, mipmaps, the copy rounded up to a multiple of 16 each way
-  // (glass.js copyMultiple: 980 × 582 at 1280 × 800)
+  // With frost, mipmaps, the copy rounded up to copyMultiple's each way
+  // (16: 980 × 582 at 1280 × 800, a copy of 992 × 592)
   await setMaterials(page, only("flat", { frost: 0.5 }));
-  const padded = await page.evaluate(() => {
+  const [W, H] = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
-    const up = (v) => Math.ceil(v / 16) * 16;
-    return up(gl.drawingBufferWidth) * up(gl.drawingBufferHeight);
+    return [gl.drawingBufferWidth, gl.drawingBufferHeight];
   });
   expect((await frameCalls(page)).glass.copyBytes).toBe(
-    Math.round((4 * padded * 4) / 3)
+    Math.round((4 * paddedSize(W, H).reduce((a, b) => a * b) * 4) / 3)
   );
   // Nothing kept without glass
   await setUI(page, "themeID", "classic");
@@ -1189,14 +1197,16 @@ test("High's frame copy holds no stack count, at rest or through a turn", async 
 // margin (glass.js copyMultiple); at the suite's 1280 × 800 it draws at
 // 980 × 582, and the copy is 992 × 592, the frame in its corner.
 const EVEN_VIEWPORT = { width: 1324, height: 826 };
-// The drawing buffer's size, and whether it is a multiple of 16 each way
-const evenMips = (page) =>
-  page.evaluate(() => {
+// The drawing buffer's size, and whether High's frame copy with frost
+// needs no margin (the size a multiple of copyMultiple's each way)
+const evenMips = async (page) => {
+  const [w, h] = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
-    const w = gl.drawingBufferWidth;
-    const h = gl.drawingBufferHeight;
-    return { w, h, even: w % 16 === 0 && h % 16 === 0 };
+    return [gl.drawingBufferWidth, gl.drawingBufferHeight];
   });
+  const [W, H] = paddedSize(w, h);
+  return { w, h, even: W === w && H === h };
+};
 
 // At rest, High's frost blurs what is behind more as frost grows: its
 // sharpness against Medium's (which only whitens) the same at frost 0,
@@ -1367,8 +1377,267 @@ test("High's heavy frost at the view's top and right edges does not darken", asy
     )} unfrosted, ${mean(frosted).toFixed(1)} frosted`;
     expect(clear.length, what).toBeGreaterThan(200);
     expect(frosted.length, what).toBe(clear.length);
-    expect(Math.abs(mean(frosted) - mean(clear)), what).toBeLessThan(2);
+    // (each side checked, though the other fails)
+    expect.soft(Math.abs(mean(frosted) - mean(clear)), what).toBeLessThan(2);
   }
+});
+
+// At High with frost, the frame copy's margin (glass.js createFrameCopy)
+// holds this frame's own edge: each texel right of the frame its row's
+// last pixel, each texel above it its column's top pixel, and the corner
+// the frame's top-right pixel; not black, another row or column, or an
+// earlier frame's. The copy read as frost's mipmaps are made from it
+// (generateMipmap, the margin filled), as the edge test's view draws it at
+// 930 × 582 (the copy 944 × 592), over a board of black and white squares
+// that are then swapped: a margin from an earlier frame holds the other
+// colour.
+test("High's frame copy's margin holds this frame's edge", async ({ page }) => {
+  await page.setViewportSize({ width: 1230, height: 800 });
+  await show(page, "classic", FULL_5, [0, 1]);
+  await setUI(page, "board3DZoom", 3);
+  await sceneAtRest(page);
+  const squares = (board1, board2) =>
+    saveCopy(page, "classic", {
+      player1flat: "#cfd8dc1a",
+      player1border: "#cfd8dc1a",
+      board1,
+      board2,
+    });
+  await squares("#000000", "#ffffff");
+  await atTier(page, "high");
+  await setMaterials(page, only("flat", { frost: 1 }));
+  await sceneAtRest(page);
+  await squares("#ffffff", "#000000");
+  // The copy's level 0, read as its mipmaps are made in a frame drawn now,
+  // and the frame's and the copy's sizes
+  const { w, h } = await evenMips(page);
+  const copy = await page.evaluate(([W, H]) => {
+    const vm = window.__vm.BoardScene;
+    const gl = vm.$el.getContext("webgl2");
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    let texels = null;
+    const generateMipmap = gl.generateMipmap;
+    gl.generateMipmap = function (target) {
+      const texture = gl.getParameter(gl.TEXTURE_BINDING_2D);
+      const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+      const framebuffer = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(
+        gl.READ_FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        texture,
+        0
+      );
+      texels = new Uint8Array(W * H * 4);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, texels);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+      gl.deleteFramebuffer(framebuffer);
+      return generateMipmap.call(this, target);
+    };
+    try {
+      vm.scene.drawNow();
+    } finally {
+      gl.generateMipmap = generateMipmap;
+    }
+    const error = gl.getError();
+    // Each texel's luminance, and how many texels of the margin are not
+    // the frame's edge they stand for
+    const lum = (x, y) => {
+      const i = (y * W + x) * 4;
+      return (
+        0.2126 * texels[i] + 0.7152 * texels[i + 1] + 0.0722 * texels[i + 2]
+      );
+    };
+    const column = (x) => [...Array(h)].map((_, y) => lum(x, y));
+    const row = (y) => [...Array(w)].map((_, x) => lum(x, y));
+    const apart = (a, b) => Math.abs(a - b) > 1;
+    let right = 0;
+    let top = 0;
+    let corner = 0;
+    for (let x = w; x < W; x++) {
+      for (let y = 0; y < h; y++) right += apart(lum(x, y), lum(w - 1, y));
+    }
+    for (let y = h; y < H; y++) {
+      for (let x = 0; x < w; x++) top += apart(lum(x, y), lum(x, h - 1));
+    }
+    for (let x = w; x < W; x++) {
+      for (let y = h; y < H; y++) {
+        corner += apart(lum(x, y), lum(w - 1, h - 1));
+      }
+    }
+    // (the edges dark and light along their length, and unlike the frame's
+    // other side, so that a margin from the wrong row, column or frame
+    // shows)
+    const range = (values) => Math.max(...values) - Math.min(...values);
+    const unlike = (a, b) => a.filter((v, i) => Math.abs(v - b[i]) > 50).length;
+    return {
+      error,
+      w,
+      h,
+      W,
+      H,
+      right,
+      top,
+      corner,
+      rangeRight: range(column(w - 1)),
+      rangeTop: range(row(h - 1)),
+      unlikeRight: unlike(column(w - 1), column(0)),
+      unlikeTop: unlike(row(h - 1), row(0)),
+      corners: [lum(w - 1, h - 1), lum(0, h - 1), lum(w - 1, 0)],
+    };
+  }, paddedSize(w, h));
+  const what = JSON.stringify(copy);
+  expect(copy.error, what).toBe(0);
+  expect([copy.W > copy.w, copy.H > copy.h], what).toEqual([true, true]);
+  expect(copy.rangeRight, what).toBeGreaterThan(100);
+  expect(copy.rangeTop, what).toBeGreaterThan(100);
+  expect(copy.unlikeRight, what).toBeGreaterThan(20);
+  expect(copy.unlikeTop, what).toBeGreaterThan(20);
+  const [corner, topLeft, bottomRight] = copy.corners;
+  expect(Math.abs(corner - topLeft), what).toBeGreaterThan(50);
+  expect(Math.abs(corner - bottomRight), what).toBeGreaterThan(50);
+  expect([copy.right, copy.top, copy.corner], what).toEqual([0, 0, 0]);
+});
+
+// White's flats on c4, c3, a1 and e1, and its capstone in reserve
+const FLATS_5 = '[Size "5"]\n[TPS "x5/x2,1,x2/x2,1,x2/x5/1,x3,1 1 4"]';
+// At High, unfrosted glass is the same while the frame copy is padded: a
+// frosted piece elsewhere (white's capstone, in reserve) turns mipmaps on,
+// and at 1280 × 800's 980 × 582 the copy is padded to 992 × 592
+// (glass.js copyMultiple), the frame in its corner. The flats' patches,
+// sampled through uGlassUv, are then what they are with the capstone
+// unfrosted (no mipmaps, no padding), to the last level: the main canvas
+// under the flats' glass, away from the capstone, over a board of black
+// and white squares, so that a sample a few px off shows.
+test("High's unfrosted glass is unchanged while the frame copy is padded", async ({
+  page,
+}) => {
+  await show(page, "classic", FLATS_5);
+  expect((await evenMips(page)).even).toBe(false);
+  await saveCopy(page, "classic", {
+    player1flat: "#cfd8dc4d",
+    player1special: "#cfd8dc4d",
+    player1border: "#cfd8dc4d",
+    board1: "#000000",
+    board2: "#ffffff",
+  });
+  await atTier(page, "high");
+  // The main canvas and the front canvas as drawn over it, kept in the
+  // page as `key`; the copy's size, and the capstone's box on the canvas
+  // (in the buffer's px, GL rows)
+  const draw = (key) =>
+    page.evaluate(async (key) => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const gl = vm.$el.getContext("webgl2");
+      const context = vm.front().getContext("2d");
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const read = () => {
+        const data = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        return data;
+      };
+      let front = null;
+      const drawImage = context.drawImage;
+      context.drawImage = function (...args) {
+        front = read();
+        return drawImage.apply(this, args);
+      };
+      let main = null;
+      try {
+        vm.scene.drawNow();
+        main = read();
+      } finally {
+        context.drawImage = drawImage;
+      }
+      const cap = vm.scene
+        .snapshot()
+        .pieces.find((p) => p.kind === "cap" && p.color === 1);
+      const ratio = w / vm.$el.getBoundingClientRect().width;
+      const half = d.FLAT_SIZE / 2;
+      const corners = [];
+      for (const dx of [-half, half]) {
+        for (const dy of [0, d.CAP_HEIGHT]) {
+          for (const dz of [-half, half]) {
+            const [x, y] = camera.project(vm.camera, [
+              cap.x + dx,
+              cap.y + dy,
+              cap.z + dz,
+            ]);
+            corners.push([x * ratio, h - y * ratio]);
+          }
+        }
+      }
+      window.__padTest = { ...window.__padTest, [key]: { main, front } };
+      const xs = corners.map(([x]) => x);
+      const ys = corners.map(([, y]) => y);
+      return {
+        w,
+        h,
+        bytes: vm.scene.stats().glass.copyBytes,
+        cap: [
+          Math.min(...xs),
+          Math.min(...ys),
+          Math.max(...xs),
+          Math.max(...ys),
+        ],
+      };
+    }, key);
+  const capped = async (frost) => {
+    const set = only("flat", { frost: 0 });
+    set.players[1].cap = { frost };
+    await setMaterials(page, set);
+    await sceneAtRest(page);
+    return draw(frost ? "padded" : "plain");
+  };
+  const plain = await capped(0);
+  const padded = await capped(1);
+  const { w, h } = plain;
+  // Unpadded without frost, padded with it (to copyMultiple's 16)
+  expect(plain.bytes).toBe(4 * w * h);
+  const [W, H] = paddedSize(w, h);
+  expect([W > w, H > h]).toEqual([true, true]);
+  expect(padded.bytes).toBe(Math.round((4 * W * H * 4) / 3));
+  // Under the flats' glass, 4 px or more from the capstone's box
+  const box = padded.cap.map((v, i) => v + (i < 2 ? -4 : 4));
+  const { under, differ, most } = await page.evaluate(
+    ([w, h, [x0, y0, x1, y1]]) => {
+      const { plain, padded } = window.__padTest;
+      delete window.__padTest;
+      let under = 0;
+      let differ = 0;
+      let most = 0;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          if (plain.front[i + 3] === 0) continue;
+          if (x >= x0 && x <= x1 && y >= y0 && y <= y1) continue;
+          under++;
+          let apart = 0;
+          for (let c = 0; c < 3; c++) {
+            apart = Math.max(
+              apart,
+              Math.abs(plain.main[i + c] - padded.main[i + c])
+            );
+          }
+          if (apart) differ++;
+          most = Math.max(most, apart);
+        }
+      }
+      return { under, differ, most };
+    },
+    [w, h, box]
+  );
+  const what = `${under} px under the flats, ${differ} differ, by up to ${most}`;
+  expect(under, what).toBeGreaterThan(5000);
+  // (the sample's place is uv · w/W · W, not uv · w: rounding moves at
+  // most a pixel or two by a level; a wrong uGlassUv, say (1, 1), moves
+  // some 10 000 of them, by up to 27)
+  expect(most, what).toBeLessThanOrEqual(1);
+  expect(differ, what).toBeLessThanOrEqual(5);
 });
 
 // At High, glass over the board shows it refracted and blurred by frost
