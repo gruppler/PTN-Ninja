@@ -962,8 +962,8 @@ export default {
           }
           break;
         case "theme":
-          // (the editors' own: opened beside the materials editor, or
-          // closed)
+          // (the editors' own: opened beside the materials editor, shown
+          // if a narrow screen hides it, or closed)
           if (this.$refs.dialog && this.$refs.dialog.toggleEditor) {
             this.$refs.dialog.toggleEditor("theme");
           } else {

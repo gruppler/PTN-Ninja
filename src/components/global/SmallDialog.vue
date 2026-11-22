@@ -68,8 +68,9 @@ let sheetReset = null;
 
 // Seamless dialogs open at once (the theme and materials editors), the one
 // raised last last: pressed, maximized, or opened last. One not maximized
-// is always drawn above one maximized, so a card is never buried under a
-// dialog the height of the window. Below Quasar's own layer ($z-fullscreen)
+// is drawn above one maximized, so a stray press never buries a card under
+// a dialog the height of the window; but the other editor's header button
+// raises it in front of all (raise(true)), maximized or not. Below Quasar's own layer ($z-fullscreen)
 // but for the one in front, so menus and other dialogs stay above them.
 const Z_FRONT = 6000;
 // `top`: one raised in front of all (raise(true): the other editor's

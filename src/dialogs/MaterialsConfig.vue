@@ -32,8 +32,10 @@
           </q-btn>
         </template>
         <template v-slot:buttons>
-          <!-- The theme editor: beside this one on a wide screen, in
-               its place on a narrow one; or, open, closed -->
+          <!-- The theme editor: opened beside this one on a wide
+               screen, in its place on a narrow one; open, brought to the
+               front, or shown if a narrow screen hides it. Never closed
+               (Editors.vue showOther) -->
           <q-btn
             data-editor-other
             icon="color"
