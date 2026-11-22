@@ -797,21 +797,67 @@ test.describe("placement", () => {
     await expect(materialsCard(page)).toBeVisible();
     expect(await path(page)).toBe("/theme/materials");
     await settledDialogs(page);
-    const stop = await watchLeft(page, ".materials-config .dialog-content");
+    // Both cards each frame: Materials' left edge, and Theme's rectangle
+    // from its first painted frame
+    await page.evaluate(() => {
+      window.__cards = [];
+      const rect = (selector) => {
+        const card = document.querySelector(selector);
+        if (!card) return null;
+        const { left, right } = card.getBoundingClientRect();
+        return { left, right };
+      };
+      const step = () => {
+        window.__cards.push({
+          width: window.innerWidth,
+          materials: rect(".materials-config .dialog-content"),
+          theme: rect(".theme-config .dialog-content"),
+        });
+        window.__cardsFrame = requestAnimationFrame(step);
+      };
+      step();
+    });
     await page.setViewportSize({ width: 1600, height: 900 });
     await expect(themeCard(page)).toBeVisible();
     await settledDialogs(page);
     await expect.poll(() => apart(page)).toBe(true);
-    // Materials, at the new width, stays where it is or eases: never a
-    // jump
-    const lefts = (await stop())
-      .filter(({ width }) => width === 1600)
-      .map(({ left }) => left);
-    const what = JSON.stringify(lefts.map(Math.round));
-    const total = Math.abs(lefts.at(-1) - lefts[0]);
-    const steps = lefts.slice(1).map((left, i) => Math.abs(left - lefts[i]));
-    expect(Math.max(0, ...steps), what).toBeLessThanOrEqual(
-      Math.max(1, total / 3)
+    const frames = (
+      await page.evaluate(() => {
+        cancelAnimationFrame(window.__cardsFrame);
+        const frames = window.__cards;
+        delete window.__cards;
+        delete window.__cardsFrame;
+        return frames;
+      })
+    ).filter(({ width }) => width === 1600);
+    const noJump = (lefts, label) => {
+      const what = `${label}: ${JSON.stringify(lefts.map(Math.round))}`;
+      const total = Math.abs(lefts.at(-1) - lefts[0]);
+      const steps = lefts.slice(1).map((left, i) => Math.abs(left - lefts[i]));
+      expect(Math.max(0, ...steps), what).toBeLessThanOrEqual(
+        Math.max(1, total / 3)
+      );
+    };
+    // Materials, at the new width, stays where it is or eases
+    noJump(
+      frames.map(({ materials }) => materials.left),
+      "materials"
+    );
+    // Theme, from its first painted frame: never over Materials, and
+    // never a jump (not drawn in the middle, then moved)
+    const shown = frames.filter(
+      ({ theme }) => theme && theme.right > theme.left
+    );
+    expect(shown.length).toBeGreaterThan(1);
+    shown.forEach(({ theme, materials }) =>
+      expect(
+        theme.right <= materials.left || materials.right <= theme.left,
+        JSON.stringify({ theme, materials })
+      ).toBe(true)
+    );
+    noJump(
+      shown.map(({ theme }) => (theme.left + theme.right) / 2),
+      "theme"
     );
   });
 

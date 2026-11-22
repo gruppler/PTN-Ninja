@@ -347,11 +347,15 @@ export default {
       const cardA = a && a.card();
       const cardB = b && b.card();
       if (!cardA || !cardB) {
-        // (its dialog not drawn yet)
-        if (tries < 10 && a && b) {
-          requestAnimationFrame(() =>
-            this.place(still, coming, glide, tries + 1)
-          );
+        // (its dialog not drawn yet: drawn in a tick or two, before the
+        // frame is painted, else in a frame or two)
+        if (tries < 20) {
+          const retry = () => this.place(still, coming, glide, tries + 1);
+          if (tries < 10) {
+            this.$nextTick(retry);
+          } else {
+            requestAnimationFrame(retry);
+          }
         }
         return;
       }

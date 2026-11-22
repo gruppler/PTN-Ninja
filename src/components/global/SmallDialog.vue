@@ -71,6 +71,16 @@ export default {
     },
   },
   watch: {
+    // Moved (beside another dialog, or by the user): it opens and closes
+    // (Quasar's scale) about its own middle, not the window's, so it never
+    // sweeps across what is beside it
+    moveOffset({ x, y }) {
+      const inner = this.$refs.content && this.$refs.content.parentElement;
+      if (inner) {
+        inner.style.transformOrigin =
+          x || y ? `calc(50% + ${x}px) calc(50% + ${y}px)` : "";
+      }
+    },
     // A sheet at the foot of the screen (position "bottom"), maximized or
     // restored, eases from the one size to the other, its header with it.
     // Held at its size till Quasar's dialog (drawn on its own) has taken
