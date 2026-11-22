@@ -27,6 +27,7 @@ const { parseImportedTheme } = require("../../src/themes.js");
 const PIECE = {
   texture: "none",
   pattern: 0.5,
+  scale: 0.5,
   uniqueness: 0.5,
   roughness: 0.5,
   metalness: 0,
@@ -98,11 +99,28 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
   for (const set of sets) {
     expect(set.all).toEqual({ texture: "wood" });
     const r = resolveMaterials(set);
-    expect(r.pieces[1].flat).toEqual({ ...PIECE, texture: "wood" });
-    expect(r.board1).toEqual({ ...PIECE, texture: "wood", roughness: 0.8 });
-    expect(r.board2.roughness).toBe(0.8);
-    expect(r.panel.roughness).toBe(0.8);
-    expect(r.frame).toEqual({ ...PIECE, texture: "wood", roughness: 0.6 });
+    // Each part's own look for wood (TEXTURE_LOOKS), not all's
+    expect(r.pieces[1].flat).toEqual({
+      ...PIECE,
+      texture: "wood",
+      roughness: 0.6,
+      sheen: 0.15,
+      pattern: 0.65,
+    });
+    expect(r.board1).toEqual({
+      ...PIECE,
+      texture: "wood",
+      roughness: 0.7,
+      pattern: 0.7,
+    });
+    expect(r.board2.roughness).toBe(0.7);
+    expect(r.panel.roughness).toBe(0.7);
+    expect(r.frame).toEqual({
+      ...PIECE,
+      texture: "wood",
+      roughness: 0.65,
+      pattern: 0.7,
+    });
   }
   // What all sets reaches every part; a part's own still beats it
   let set = withSlots([["all", 1, { texture: "wood", roughness: 0.3 }]]);
