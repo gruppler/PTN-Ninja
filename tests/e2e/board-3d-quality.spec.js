@@ -1,6 +1,8 @@
 // @ts-check
 // Quality (ui.board3DQuality, utils/quality.js, scene3d/tiers.js): what each
 // tier draws, the programs compiled before they are needed, and Auto
+const fs = require("fs");
+const path = require("path");
 const { devices } = require("@playwright/test");
 const { test, expect, loadPTN, openApp } = require("./helpers");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
@@ -1391,19 +1393,26 @@ test("a drag whose end goes unseen stops counting as busy", async ({
     await page.mouse.up();
     await sceneAtRest(page);
 
-    // The pointer taken over by the browser: likewise
-    await startDrag(page);
-    await page.evaluate(() =>
-      window.dispatchEvent(
-        new PointerEvent("pointercancel", { pointerType: "mouse" })
-      )
-    );
-    await expect
-      .poll(() => page.evaluate(() => window.__vm.Board.rotating))
-      .toBe(false);
-    expect(await userBusy(page)).toBe(false);
-    await page.mouse.up();
-    await sceneAtRest(page);
+    // The pointer taken over by the browser: likewise, a mouse's or a
+    // pen's (a pen's drag goes the mouse's way)
+    for (const pointerType of ["mouse", "pen"]) {
+      await startDrag(page);
+      await page.evaluate(
+        (pointerType) =>
+          window.dispatchEvent(
+            new PointerEvent("pointercancel", { pointerType })
+          ),
+        pointerType
+      );
+      await expect
+        .poll(() => page.evaluate(() => window.__vm.Board.rotating), {
+          message: pointerType,
+        })
+        .toBe(false);
+      expect(await userBusy(page)).toBe(false);
+      await page.mouse.up();
+      await sceneAtRest(page);
+    }
 
     // Held with no input: busy for 2 s, then no longer, though the drag
     // goes on
@@ -1424,6 +1433,17 @@ test("a drag whose end goes unseen stops counting as busy", async ({
     await sceneAtRest(page);
   }
 });
+
+// How long Board.vue waits after a pointer's release before ending a drag
+// its own handlers left under way (its RELEASE_WAIT)
+const RELEASE_WAIT = Number(
+  /const RELEASE_WAIT = (\d+);/.exec(
+    fs.readFileSync(
+      path.join(__dirname, "../../src/components/board/Board.vue"),
+      "utf8"
+    )
+  )[1]
+);
 
 // On a touch screen the browser may send a finger's pointercancel while
 // Quasar's touch-pan goes on following its touch events: the drag goes on
@@ -1482,7 +1502,7 @@ test("a finger's drag of the view goes on through a pointercancel", async ({
         )
       );
       // (past the wait a missed release is ended after)
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(RELEASE_WAIT * 2);
       expect(await page.evaluate(() => window.__vm.Board.rotating)).toBe(true);
       const before = await rotation();
       for (let i = 5; i <= 8; i++) {

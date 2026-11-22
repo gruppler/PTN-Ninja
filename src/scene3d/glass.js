@@ -19,7 +19,11 @@
 // refracted ray leaves the piece, blurred by frost. Over the board the page
 // composites the front's glass over the patch, glassRgb + through ·
 // refracted; over the interface the DOM covers the patch, and the glass
-// shows the DOM through it as at Medium, with no seam. Opaque surfaces of a
+// shows the DOM through it as at Medium, with no seam. While the board turns
+// and lies in the front pass, opaque under the glass, the front pass draws
+// the patches too (inFront), from a copy of its own taken before them,
+// each carrying the copy's alpha (none over the interface), so that glass
+// looks the same before, during and after a turn. Opaque surfaces of a
 // glass piece draw opaque; faded pieces are drawn as they are at every
 // tier. Ported from the spike (712d470b), without its URL options,
 // bench, transmission or debug paths.
@@ -138,12 +142,16 @@ const FRAGMENT_HEAD = /* glsl */ `
     uniform mat4 projectionMatrix;
     uniform sampler2D uGlassCopy;
     uniform vec2 uGlassRes;
-    // The frame copy at uv, clamped to the screen's edges, in linear light;
-    // blurred over frost × GLASS_BLUR of its height
-    vec3 glassSample(vec2 uv, float frost) {
+    // The frame copy at uv, clamped to the screen's edges, blurred over
+    // frost × GLASS_BLUR of its height: its colour in linear light, not
+    // premultiplied, and its alpha (1 in the main pass; in the front pass,
+    // 0 where nothing was drawn, over the interface)
+    vec4 glassSample(vec2 uv, float frost) {
       uv = clamp(uv, vec2(0.0), vec2(1.0));
       float lod = log2(max(1.0, frost * ${glsl(GLASS_BLUR)} * uGlassRes.y));
-      return sRGBTransferEOTF(textureLod(uGlassCopy, uv, lod)).rgb;
+      vec4 seen = textureLod(uGlassCopy, uv, lod);
+      vec3 rgb = seen.a > 0.0 ? seen.rgb / seen.a : vec3(0.0);
+      return vec4(sRGBTransferEOTF(vec4(rgb, 1.0)).rgb, seen.a);
     }
   #endif
   uniform float uGlassReflection;
@@ -199,9 +207,9 @@ const FROST = /* glsl */ `
 
 // In <opaque_fragment>'s place: the glass's colour, premultiplied (the
 // material's premultipliedAlpha), so that what it reflects is not dimmed by
-// its alpha; or, High's patch (GLASS_SCREEN), opaque, what lies behind the
-// glass, refracted (no glass colour, no highlights: the front pass draws
-// those over it)
+// its alpha; or, High's patch (GLASS_SCREEN), what lies behind the glass,
+// refracted, with the copy's alpha (no glass colour, no highlights: the
+// front pass draws those over it)
 const COMPOSE = /* glsl */ `
   vec3 glassToEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vViewPosition);
   #ifdef GLASS_SCREEN
@@ -210,7 +218,7 @@ const COMPOSE = /* glsl */ `
     vec4 glassClip = projectionMatrix
       * vec4(-vViewPosition + glassRay * glassL, 1.0);
     vec2 glassUv = glassClip.xy / glassClip.w * 0.5 + 0.5;
-    gl_FragColor = vec4(glassSample(glassUv, glassFrost), 1.0);
+    gl_FragColor = glassSample(glassUv, glassFrost);
   #else
   float glassNdotV = clamp(abs(dot(normal, glassToEye)), 0.0, 1.0);
   float glassF0 = pow((ior - 1.0) / (ior + 1.0), 2.0);
@@ -350,14 +358,20 @@ export function glassBackMaterial(material) {
 
 // High's patch of a glass piece (GLASS_SCREEN): drawn in the main pass with
 // the piece's own geometry, instances and vertex shader (so exactly over the
-// glass as the front pass draws it), opaque (no blending), its depth
-// written, after the frame copy (render order 0.95, among the transparent
-// things, after the copy's hook): the copy sampled where the refracted ray
-// leaves the piece
+// glass as the front pass draws it), with no blending, its depth written,
+// after the frame copy (render order 0.95, among the transparent things,
+// after the copy's hook): the copy sampled where the refracted ray leaves
+// the piece, premultiplied by the copy's alpha (opaque in the main pass,
+// whose copy is; see-through where the front pass's is, inFront)
 export function glassPatchMaterial(material) {
   return glassOf(
     material,
-    { transparent: true, blending: NoBlending, depthWrite: true },
+    {
+      transparent: true,
+      blending: NoBlending,
+      premultipliedAlpha: true,
+      depthWrite: true,
+    },
     { GLASS_SCREEN: "" }
   );
 }
@@ -474,7 +488,9 @@ const FADED = "faded";
 // looks is pieceLooks'), sync () (in each frame, before it is drawn),
 // isGlass (key), frontOnly () (the far faces shown, which the main pass
 // leaves out), mainOnly () (the patches and the hook shown, which the front
-// pass leaves out), materials () (for applyTier), stats (), restore ()
+// pass leaves out), inFront (on, opaque) (the patches and the hook drawn in
+// the pass that draws the glass), materials () (for applyTier), stats (),
+// restore ()
 // (after a context restored), dispose () }.
 export function createGlassLayer(
   scene,
@@ -492,6 +508,33 @@ export function createGlassLayer(
   });
   const copy = createFrameCopy(renderer, uniforms);
   scene.add(copy.hook);
+  // In a pass with the glass (inFront), the hook that draws `again` once
+  // more over the patches: drawn among the opaque things, before the copy,
+  // they would be in it and under the patches, where the main pass's
+  // composite has them straight, over its patches
+  const redraw = new InstancedMesh(hookGeometry(), hookMaterial(), 1);
+  redraw.frustumCulled = false;
+  redraw.renderOrder = 0.83;
+  redraw.visible = false;
+  let again = [];
+  redraw.onBeforeRender = (renderer, scene, camera) => {
+    again.forEach((mesh) => {
+      mesh.modelViewMatrix.multiplyMatrices(
+        camera.matrixWorldInverse,
+        mesh.matrixWorld
+      );
+      mesh.normalMatrix.getNormalMatrix(mesh.modelViewMatrix);
+      renderer.renderBufferDirect(
+        camera,
+        scene,
+        mesh.geometry,
+        mesh.material,
+        mesh,
+        null
+      );
+    });
+  };
+  scene.add(redraw);
   // By key: the mesh its far faces and patch were made for, and them
   const made = {};
   // The keys drawn as glass now
@@ -608,6 +651,26 @@ export function createGlassLayer(
         .map((set) => set.patch)
         .concat(copy.hook)
         .filter((mesh) => mesh.visible),
+    // The patches and the hook drawn in a pass with the glass (`on`), or
+    // back as the main pass draws them: the copy taken after the opaque
+    // things and the contact shades (0.8), the patches drawn over it
+    // (0.82), and `opaque` (meshes the pass draws among the opaque things
+    // which the main pass's composite has over its patches: opaque pieces
+    // and see-through pieces' opaque sides) drawn once more over them
+    // (0.83), all before the far faces (0.85); the patches writing no
+    // depth, so that the far faces, the near surfaces and the glass draw
+    // over them as they would over the main pass's
+    inFront(on, opaque = []) {
+      copy.hook.renderOrder = on ? 0.8 : 0.92;
+      Object.values(made).forEach(
+        (set) => (set.patch.renderOrder = on ? 0.82 : 0.95)
+      );
+      Object.values(patches).forEach((material) => {
+        material.depthWrite = !on;
+      });
+      again = on ? opaque : [];
+      redraw.visible = copy.hook.visible && again.length > 0;
+    },
     materials: () => [
       ...Object.values(front),
       ...Object.values(back),
@@ -626,7 +689,9 @@ export function createGlassLayer(
     },
     dispose() {
       Object.keys(made).forEach(drop);
-      scene.remove(copy.hook);
+      scene.remove(copy.hook, redraw);
+      redraw.geometry.dispose();
+      redraw.material.dispose();
       copy.dispose();
       layer.materials().forEach((material) => material.dispose());
     },

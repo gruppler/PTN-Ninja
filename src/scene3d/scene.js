@@ -788,6 +788,15 @@ export function createScene(
     }
   };
 
+  // The piece meshes shown among the opaque things: the opaque pieces, and
+  // the opaque sides of see-through ones (glass.inFront)
+  const drawnOpaque = () =>
+    Object.keys(meshes)
+      .filter((key) => !meshes[key].material.transparent)
+      .map((key) => meshes[key])
+      .concat(Object.values(innerMeshes))
+      .filter((mesh) => mesh.visible);
+
   // Only the pieces and what lies on them, copied to the front canvas
   const drawFront = () => {
     renderer.setClearColor(clearColor, 0);
@@ -801,13 +810,24 @@ export function createScene(
     // The marks on the squares belong to the board too: in front only while
     // it turns, with it
     highlightGroup.visible = Boolean(ride);
-    // High's glass patches and frame copy are the main pass's (glass.js)
-    const mainOnly = glass.mainOnly();
+    // High's glass patches and frame copy are the main pass's (glass.js);
+    // but while the board turns, in front opaque under the glass, they are
+    // drawn here too, from a copy of this pass, so that glass keeps its
+    // look all through the turn
+    const mainOnly = ride ? [] : glass.mainOnly();
     mainOnly.forEach((mesh) => (mesh.visible = false));
+    // (and see-through pieces' opaque sides, which the main pass's copy
+    // has not, are drawn only over the patches)
+    const again = ride && glass.mainOnly().length ? drawnOpaque() : [];
+    const sides = again.filter((mesh) => mesh.userData.innerSides);
+    sides.forEach((mesh) => (mesh.visible = false));
+    glass.inFront(Boolean(ride), again);
     try {
       renderer.render(scene, camera);
       counts.frontCalls = renderer.info.render.calls;
     } finally {
+      glass.inFront(false);
+      sides.forEach((mesh) => (mesh.visible = true));
       mainOnly.forEach((mesh) => (mesh.visible = true));
       // Whatever happens, the whole frame keeps its board
       surfaces.forEach((material) => (material.colorWrite = true));
@@ -914,9 +934,16 @@ export function createScene(
           .concat(outlines.visible(), glass.frontOnly())
       : [];
     hidden.forEach((mesh) => (mesh.visible = false));
+    // (and the stack counts, which lie over the pieces in front, drawn here
+    // before High's frame copy (glass.js), so that a count seen through
+    // glass is in what the glass refracts)
+    if (frontContext) {
+      stackCounts.setRenderOrder(0.91);
+    }
     try {
       renderer.render(scene, camera);
     } finally {
+      stackCounts.setRenderOrder();
       hidden.forEach((mesh) => (mesh.visible = true));
     }
     if (moving > 0) {
@@ -2892,6 +2919,7 @@ export function createScene(
             inner.customDepthMaterial = noShadow;
             inner.frustumCulled = false;
             inner.visible = false;
+            inner.userData.innerSides = true;
             innerMeshes[name] = inner;
             scene.add(inner);
           }

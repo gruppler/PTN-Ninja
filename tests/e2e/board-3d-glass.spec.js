@@ -501,6 +501,8 @@ test("glass's highlights are valid premultiplied colour at every tier", async ({
 // frame with glassShine 0) falls steadily to nothing, and what is shown
 // changes by no step between two frames
 test("glass's shine eases as the view does", async ({ page }) => {
+  // (it draws many frames: software rendering takes minutes)
+  test.setTimeout(360000);
   await show(page, "classic", LONE_D2);
   await saveCopy(page, "classic", GLASS_COLORS);
   await atTier(page, "medium");
@@ -747,8 +749,9 @@ test("glass surfaces look the same at every tier", async ({ page }) => {
 // behind glass it is seen straight through it at every tier, and High's
 // patch under it does not show: glass.js.) Read over the glass's top inside
 // its rounded edge on its far side, with glass's shine off (no lamp
-// highlight in the patch: glassShine 0) and no stack contact (stackStrength 0), so that only what
-// shows through changes: frost 1 against frost 0, at each tier
+// highlight in the patch: glassShine 0) and no stack contact
+// (stackStrength 0), so that only what shows through changes: frost 1
+// against frost 0, at each tier
 test("frost blurs what is behind at High, and only whitens at Medium and Low", async ({
   page,
 }) => {
@@ -822,6 +825,336 @@ test("frost blurs what is behind at High, and only whitens at Medium and Low", a
     }
     const lum = (rgb) => 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
     expect(lum(frosted.mean) - lum(clear.mean), all).toBeGreaterThanOrEqual(3);
+  }
+});
+
+// White's flat alone on c3, the middle of a 5 × 5 board
+const MIDDLE_C3 = '[Size "5"]\n[TPS "x5/x5/x2,1,x2/x5/x5 1 4"]';
+// What the page shows on the top of the stack on c3 (its front canvas over
+// its main canvas, as it composites them): the luminance's mean and
+// standard deviation over a square `half` wide each way round a place on
+// the top away from the viewer, `offset` of the way from its middle to
+// where the square meets its rounded edge, for each of `offsets`, in each
+// frame. With `transform`, in every frame from rest
+// through a change of boardTransform to it and on to rest, the scene's
+// clock held and stepped `step` seconds a frame, with whether the board
+// turned in it; else in one frame drawn now.
+const watchTop = (page, { offsets, half, transform = null, step = 1 / 30 }) =>
+  page.evaluate(
+    async ([offsets, half, transform, step]) => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const scene = vm.scene;
+      const gl = vm.$el.getContext("webgl2");
+      const front = vm.front();
+      const context = front.getContext("2d");
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const id = scene
+        .snapshot()
+        .pieces.filter((p) => p.square === "c3")
+        .sort((a, b) => b.y - a.y)[0].id;
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const read = () => {
+        const data = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        return data;
+      };
+      // The front pass, read as it is copied to the front canvas
+      let frontPixels = null;
+      const drawImage = context.drawImage;
+      context.drawImage = function (...args) {
+        frontPixels = read();
+        return drawImage.apply(this, args);
+      };
+      // The spot at `offset`, on the drawing buffer (y down): its middle
+      // and its half width in px
+      const spotAt = (offset) => {
+        const p = scene.snapshot().pieces.find((p) => p.id === id);
+        const away = -Math.sign(vm.camera.position[2] - p.z) || -1;
+        const inner = d.FLAT_SIZE / 2 - d.FLAT_RADIUS - half;
+        const at = [p.x, p.y + d.FLAT_THICKNESS, p.z + away * offset * inner];
+        const [x0, y0] = camera.project(vm.camera, at);
+        const [x1] = camera.project(vm.camera, [at[0] + half, at[1], at[2]]);
+        return {
+          x: Math.round(x0 * ratio),
+          y: Math.round(y0 * ratio),
+          r: Math.max(2, Math.round(Math.abs(x1 - x0) * ratio)),
+        };
+      };
+      const frames = [];
+      const frame = () => {
+        frontPixels = null;
+        scene.drawNow();
+        const main = read();
+        const f = frontPixels;
+        const spots = offsets.map((offset) => {
+          const { x, y, r } = spotAt(offset);
+          const values = [];
+          for (let py = y - r; py <= y + r; py++) {
+            for (let px = x - r; px <= x + r; px++) {
+              const i = ((h - 1 - py) * w + px) * 4;
+              const a = f[i + 3] / 255;
+              // (premultiplied: the front's colour, and what it lets
+              // through)
+              const [cr, cg, cb] = [0, 1, 2].map(
+                (c) => f[i + c] + (1 - a) * main[i + c]
+              );
+              values.push(0.2126 * cr + 0.7152 * cg + 0.0722 * cb);
+            }
+          }
+          const mean = values.reduce((s, v) => s + v, 0) / values.length;
+          const sd = Math.sqrt(
+            values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length
+          );
+          return { mean, sd };
+        });
+        frames.push({ spots, turning: scene.stats().turning });
+      };
+      if (!window.__realNow) {
+        window.__realNow = performance.now.bind(performance);
+      }
+      let t = window.__realNow();
+      performance.now = () => t;
+      try {
+        scene.setTimeScale(1);
+        frame();
+        if (transform) {
+          frame();
+          await window.app.$store.dispatch("ui/SET_UI", [
+            "boardTransform",
+            transform,
+          ]);
+          for (let i = 0; i < 100 && !scene.stats().animating; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          if (!scene.stats().animating) {
+            throw new Error("nothing moved");
+          }
+          for (let i = 0; i < 1000 && scene.stats().animating; i++) {
+            frame();
+            t += step * 1000;
+          }
+          frame();
+          frame();
+        }
+      } finally {
+        context.drawImage = drawImage;
+        performance.now = window.__realNow;
+        delete window.__realNow;
+      }
+      return frames;
+    },
+    [offsets, half, transform, step]
+  );
+
+// On c2, a capstone on three flats; on c3, two flats behind them; all white's
+const BEHIND_C2 = '[Size "5"]\n[TPS "x5/x5/x2,11,x2/x2,111C,x2/x5 1 5"]';
+// What the page shows (its front canvas over its main canvas, as it
+// composites them) round the middle of the top of the stack on `coord`, a
+// square `r` px each way, in a frame drawn now: each pixel's luminance
+const seenOn = (page, coord, r) =>
+  page.evaluate(
+    async ([coord, r]) => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const gl = vm.$el.getContext("webgl2");
+      const front = vm.front();
+      const context = front.getContext("2d");
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const top = vm.scene
+        .snapshot()
+        .pieces.filter((p) => p.square === coord)
+        .sort((a, b) => b.y - a.y)[0];
+      const [cx, cy] = camera
+        .project(vm.camera, [top.x, top.y + d.FLAT_THICKNESS, top.z])
+        .map((v) => Math.round(v * ratio));
+      const w = 2 * r + 1;
+      const read = () => {
+        const data = new Uint8Array(w * w * 4);
+        gl.readPixels(
+          cx - r,
+          gl.drawingBufferHeight - 1 - (cy + r),
+          w,
+          w,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data
+        );
+        return data;
+      };
+      let f = null;
+      const drawImage = context.drawImage;
+      context.drawImage = function (...args) {
+        f = read();
+        return drawImage.apply(this, args);
+      };
+      let m = null;
+      try {
+        vm.scene.drawNow();
+        m = read();
+      } finally {
+        context.drawImage = drawImage;
+      }
+      return Array.from({ length: w * w }, (_, i) => {
+        const a = f[i * 4 + 3] / 255;
+        const [cr, cg, cb] = [0, 1, 2].map(
+          (c) => f[i * 4 + c] + (1 - a) * m[i * 4 + c]
+        );
+        return 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+      });
+    },
+    [coord, r]
+  );
+
+// A stack count seen through glass is drawn into High's frame copy, so the
+// glass refracts it, as Medium shows it straight: c3's count, seen from low
+// down through the glass on c2 in front of it
+test("a stack count behind glass shows through it at High as at Medium", async ({
+  page,
+}) => {
+  await show(page, "classic", BEHIND_C2);
+  await saveCopy(page, "classic", {
+    player1flat: "#cfd8dc1a",
+    player1special: "#cfd8dc1a",
+    player1border: "#cfd8dc1a",
+  });
+  await setUI(page, "board3DRotation", "turntable");
+  await setUI(page, "board3DTurntable", [0, 70]);
+  await sceneAtRest(page);
+  const r = 8;
+  const shows = {};
+  try {
+    await setUI(page, "centerStackCounts", true);
+    for (const tier of ["medium", "high"]) {
+      await atTier(page, tier);
+      const seen = [];
+      for (const on of [false, true]) {
+        await setUI(page, "stackCounts", on);
+        await sceneAtRest(page);
+        seen.push(await seenOn(page, "c3", r));
+      }
+      // How much the count changes what shows there
+      shows[tier] =
+        seen[0].reduce((sum, v, i) => sum + Math.abs(seen[1][i] - v), 0) /
+        seen[0].length;
+    }
+  } finally {
+    await setUI(page, "stackCounts", false);
+    await setUI(page, "centerStackCounts", false);
+    await setUI(page, "board3DRotation", "tilt");
+  }
+  const what = JSON.stringify(shows);
+  // (Medium shows it, through the glass)
+  expect(shows.medium, what).toBeGreaterThan(1.5);
+  expect(shows.high, what).toBeGreaterThan(shows.medium * 0.5);
+});
+
+// At High, glass over the board shows it refracted and blurred by frost
+// through a board turn or flip, as at rest: no step at the turn's ends
+// beyond what the motion makes at Medium, and as blurred all through
+test("High's glass keeps its look through a board turn and a flip", async ({
+  page,
+}) => {
+  // (four runs of frames, each read whole from both passes: software
+  // rendering takes minutes)
+  test.setTimeout(600000);
+  await show(page, "classic", MIDDLE_C3, [0, 1]);
+  await saveCopy(page, "classic", {
+    player1flat: "#cfd8dc1a",
+    player1border: "#cfd8dc1a",
+    board1: "#000000",
+    board2: "#ffffff",
+  });
+  await setMaterials(page, only("flat", { frost: 1 }));
+  // (in hand, lifted: the board seen through it from afar)
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SELECT_SQUARE", { square: "c3" })
+  );
+  await sceneAtRest(page);
+  await page.evaluate(() =>
+    window.__vm.BoardScene.scene.setTuning({ glassShine: 0, stackStrength: 0 })
+  );
+  const half = 0.03;
+  const found = {};
+  let offset = null;
+  try {
+    await atTier(page, "medium");
+    // Where on the far edge of its top c3's edge shows through it, sharpest
+    // at Medium (clear of the count in hand on its middle)
+    const offsets = [0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1];
+    const [{ spots }] = await watchTop(page, { offsets, half });
+    offset =
+      offsets[spots.reduce((a, b, i) => (b.sd > spots[a].sd ? i : a), 0)];
+    for (const tier of ["medium", "high"]) {
+      await atTier(page, tier);
+      for (const [name, transform] of [
+        ["turn", [1, 0]],
+        ["flip", [0, 1]],
+      ]) {
+        found[`${tier} ${name}`] = (
+          await watchTop(page, { offsets: [offset], half, transform })
+        ).map(({ spots: [spot], turning }) => ({ ...spot, turning }));
+        await setUI(page, "boardTransform", [0, 0]);
+        await sceneAtRest(page);
+      }
+    }
+  } finally {
+    await page.evaluate(() => {
+      window.__vm.BoardScene.scene.setTuning({});
+      return window.app.$store.dispatch("game/CANCEL_MOVE");
+    });
+    await setUI(page, "boardTransform", [0, 0]);
+  }
+  // The steps between frames: all of them, and those where the board
+  // starts or stops turning
+  const steps = (frames) =>
+    frames.slice(1).map((f, i) => Math.abs(f.mean - frames[i].mean));
+  const ends = (frames) =>
+    frames
+      .slice(1)
+      .map((f, i) => (f.turning !== frames[i].turning ? i : -1))
+      .filter((i) => i >= 0)
+      .map((i) => steps(frames)[i]);
+  for (const name of ["turn", "flip"]) {
+    const medium = found[`medium ${name}`];
+    const high = found[`high ${name}`];
+    const all = `offset ${offset}; ${name}: ${["medium", "high"]
+      .map(
+        (tier) =>
+          `${tier} ${found[`${tier} ${name}`]
+            .map(
+              (f) =>
+                `${f.mean.toFixed(1)}/${f.sd.toFixed(1)}${f.turning ? "t" : ""}`
+            )
+            .join(" ")}`
+      )
+      .join("; ")}`;
+    // No step where the board starts or stops turning larger than
+    // Medium's there, give or take two levels, and none in the motion
+    // larger than Medium's largest
+    const most = (values) => Math.max(0, ...values);
+    expect(most(ends(high)), all).toBeLessThanOrEqual(most(ends(medium)) + 2);
+    expect(most(steps(high)), all).toBeLessThanOrEqual(most(steps(medium)) + 2);
+    // and blurred all through: in the frames where Medium shows the edge
+    // sharp, High less so, as at rest
+    const blur = (frames, of) =>
+      frames
+        .map((f, i) => [f, medium[i]])
+        .filter(([f, m]) => m && m.sd > 10 && of(f))
+        .map(([f, m]) => f.sd / m.sd);
+    const mean = (values) =>
+      values.reduce((sum, v) => sum + v, 0) / Math.max(1, values.length);
+    const atRest = blur(high, (f) => !f.turning);
+    const turning = blur(high, (f) => f.turning);
+    expect(atRest.length, all).toBeGreaterThan(0);
+    expect(mean(atRest), all).toBeLessThan(0.75);
+    if (name === "turn") {
+      expect(turning.length, all).toBeGreaterThan(0);
+    }
+    if (turning.length) {
+      expect(mean(turning), all).toBeLessThan(0.85);
+    }
   }
 });
 
