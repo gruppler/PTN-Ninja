@@ -982,6 +982,24 @@ test.describe("stacking", () => {
     }
   });
 
+  // (m-c) Maximized, a card placed beside the other closes about its own
+  // middle, not where it had been moved to
+  test("a maximized card scales about its own middle", async ({ page }) => {
+    await openBoth(page);
+    const origin = () =>
+      materialsCard(page).evaluate(
+        (el) => el.parentElement.style.transformOrigin
+      );
+    expect(await origin()).toMatch(/calc\(50% \+ \d/);
+    try {
+      await maximize(materialsCard(page));
+      await expect.poll(origin).toBe("");
+    } finally {
+      await maximize(materialsCard(page));
+    }
+    await expect.poll(origin).toMatch(/calc\(50% \+ \d/);
+  });
+
   test("the card pressed last is in front", async ({ page }) => {
     await openBoth(page);
     await pressTitle(materialsCard(page));

@@ -100,6 +100,11 @@ export default {
     model() {
       return this.value;
     },
+    originOffset() {
+      return this.fillMaximized && this.maximized
+        ? { x: 0, y: 0 }
+        : this.moveOffset;
+    },
     // A sheet on a phone, now or when it is turned (only the editors
     // choose a position)
     sheetCapable() {
@@ -165,7 +170,8 @@ export default {
     // Moved (beside another dialog, or by the user): it opens and closes
     // (Quasar's scale) about its own middle, not the window's, so it never
     // sweeps across what is beside it
-    moveOffset({ x, y }) {
+    // (maximized to fill the window, its own middle is the window's)
+    originOffset({ x, y }) {
       const inner = this.$refs.content && this.$refs.content.parentElement;
       if (inner) {
         inner.style.transformOrigin =
