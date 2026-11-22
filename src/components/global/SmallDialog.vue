@@ -42,6 +42,8 @@ export default {
   props: {
     value: Boolean,
     goBack: Boolean,
+    // How many steps of history closing goes back (go-back)
+    backSteps: { type: Number, default: 1 },
     noMaximize: Boolean,
   },
   computed: {
@@ -63,7 +65,7 @@ export default {
     },
     hide() {
       if (this.goBack) {
-        this.$router.back();
+        this.$router.go(-this.backSteps);
       }
     },
   },

@@ -12,7 +12,7 @@
         <!-- The parts, each with its material: tapped, its editor -->
         <transition :name="transition">
           <q-list
-            v-if="wide || !part"
+            v-if="wide || !chosen"
             key="parts"
             class="material-parts"
             :dark="dark"
@@ -313,12 +313,14 @@ export default {
     checker: Boolean,
     dark: { type: Boolean, default: null },
     lowQuality: Boolean,
+    // The part open ("flat", "flat:2" while the players differ, …), or
+    // null for the list of parts: the route's. A row tapped emits `open`
+    // (the part, and whether it replaces what is shown rather than going
+    // over it).
+    part: String,
   },
   data() {
     return {
-      // The part open ("flat", "flat:2" while the players differ, …), or
-      // null for the list of parts
-      part: null,
       width: 0,
       more: false,
       transition: "material-forward",
@@ -339,10 +341,19 @@ export default {
     wide() {
       return this.width >= WIDE;
     },
+    // The part asked for, if there is one: a piece's for both players
+    // while they are the same, player 1's while they differ
+    chosen() {
+      const [slot, player] = (this.part || "").split(":");
+      if (PIECE_SLOTS.includes(slot)) {
+        return this.sync ? slot : `${slot}:${player === "2" ? 2 : 1}`;
+      }
+      return slot === "all" || BOARD_SLOTS.includes(slot) ? slot : null;
+    },
     // The part whose editor shows: beside the list, Everything until one
     // is chosen
     shown() {
-      return this.part || (this.wide ? "all" : null);
+      return this.chosen || (this.wide ? "all" : null);
     },
     // Its slot and player (1 with sync on, or for none)
     slot() {
@@ -353,7 +364,7 @@ export default {
     },
     // In the dialog's header while a part's page is shown alone
     title() {
-      return this.part && !this.wide ? this.partLabel(this.part) : null;
+      return this.chosen && !this.wide ? this.partLabel(this.chosen) : null;
     },
     pieceSlots() {
       return PIECE_SLOTS;
@@ -570,10 +581,16 @@ export default {
     clearTimeout(this.easing);
   },
   watch: {
-    // A piece's part is the players' together, or player 1's
-    sync(sync) {
-      if (this.part && PIECE_SLOTS.includes(this.slot)) {
-        this.part = sync ? this.slot : `${this.slot}:1`;
+    // A piece's part is the players' together, or player 1's: the route
+    // follows what is shown
+    chosen(chosen, was) {
+      if (chosen && this.part !== chosen) {
+        this.$emit("open", chosen, true);
+      }
+      if (this.wide) {
+        this.transition = "material-fade";
+      } else if (Boolean(chosen) !== Boolean(was)) {
+        this.turnPage(chosen ? "material-forward" : "material-back");
       }
     },
     title: {
@@ -676,33 +693,32 @@ export default {
     },
     // A part's page; or, beside the list, its editor
     open(part) {
-      if (this.wide) {
-        this.transition = "material-fade";
-        this.part = part;
-      } else {
-        this.turnPage("material-forward", part);
-      }
+      this.$emit("open", part, this.wide);
     },
-    // Back to the list (the editor stays beside it when wide)
-    back() {
-      this.turnPage("material-back", null);
-    },
-    // One page for the other, the dialog easing to its new height. The
-    // dialog scrolls a page taller than it may be, and the reflow inside
-    // would then change its height only in the last few frames: so its own
-    // height is eased, from what it shows to what it will.
-    turnPage(transition, part) {
+    // One page for the other (the route's part changed, before it is
+    // drawn), the dialog easing to its new height. The dialog scrolls a
+    // page taller than it may be, and the reflow inside would then change
+    // its height only in the last few frames: so its own height is eased,
+    // from what it shows to what it will. Back on the list, it is scrolled
+    // where it was.
+    turnPage(transition) {
       const scroller = this.$el && this.$el.closest(".dialog-content");
       const pages = this.$el && this.$el.querySelector(".material-pages");
       const from = scroller ? scroller.offsetHeight : 0;
       this.transition = transition;
-      this.part = part;
       if (!scroller || !pages) {
         return;
+      }
+      const back = transition === "material-back";
+      if (!back) {
+        this.listTop = scroller.scrollTop;
       }
       scroller.scrollTo({ top: 0 });
       clearTimeout(this.easing);
       this.$nextTick(() => {
+        if (back && this.listTop) {
+          scroller.scrollTop = this.listTop;
+        }
         const columns = pages.firstElementChild;
         const cap = parseFloat(getComputedStyle(scroller).maxHeight);
         let to =

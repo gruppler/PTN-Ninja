@@ -10,6 +10,7 @@
     :position="bottom ? 'bottom' : 'standard'"
     no-backdrop-dismiss
     v-bind="$attrs"
+    :back-steps="pushed ? 2 : 1"
   >
     <template v-slot:header>
       <dialog-header icon="materials" :title="page || $t('Materials')">
@@ -19,7 +20,7 @@
             data-material-back
             icon="arrow_back"
             :aria-label="$t('Back')"
-            @click="$refs.editor.back()"
+            @click="back"
             dense
             flat
             round
@@ -47,6 +48,8 @@
     <q-list class="materials-config-list">
       <MaterialEditor
         ref="editor"
+        :part="part"
+        @open="openPart"
         @page="page = $event"
         :value="materials"
         @input="setMaterials"
@@ -158,6 +161,9 @@ export default {
       name: "",
       // The part whose page is shown alone, by name, or null
       page: null,
+      // Whether the open part's route was pushed over the list's (a page
+      // of its own): Back, and the back arrow, return to the list
+      pushed: false,
       seethrough: false,
       disablePointerEvents: false,
     };
@@ -191,11 +197,21 @@ export default {
     stored() {
       return this.$store.state.ui.board3DMaterials;
     },
+    // The part open, from the route ("flat", "flat:2", …), or null
+    part() {
+      return this.$route.params.part || null;
+    },
     themeHasMaterials() {
       return hasMaterials(this.theme.materials);
     },
   },
   watch: {
+    // Back on the list: nothing pushed over it
+    part(part) {
+      if (!part) {
+        this.pushed = false;
+      }
+    },
     // A change from elsewhere (not one this dialog sent)
     stored(stored) {
       if (!isEqual(stored, this.sent) && !isEqual(stored, this.materials)) {
@@ -216,6 +232,29 @@ export default {
     this.restore();
   },
   methods: {
+    // A part opened: on a page of its own, over the list in the history
+    // (Back returns to the list); beside the list or in its place
+    // (`replace`), in the list's place
+    openPart(part, replace) {
+      if (part === this.part) {
+        return;
+      }
+      const route = { name: "materials", params: { part: part || undefined } };
+      if (replace || !part) {
+        this.$router.replace(route);
+      } else {
+        this.$router.push(route);
+        this.pushed = true;
+      }
+    },
+    // From a part's page to the list, as Back does
+    back() {
+      if (this.pushed) {
+        this.$router.back();
+      } else {
+        this.openPart(null, true);
+      }
+    },
     hide(disablePointerEvents) {
       this.seethrough = true;
       if (disablePointerEvents === true) {

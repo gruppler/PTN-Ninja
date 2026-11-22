@@ -271,7 +271,7 @@ These are in **Settings** under Board, 3D, and in the 3D section of the **Board 
 
 ### Materials
 
-In the 3D view, each part of the board and pieces is made of a material. **Materials**, in **Settings** under Board, 3D, opens the editor; the board behind it shows each change as you make it. It lists the parts, each with a swatch of its material, the material's name and where it comes from; tap one to edit it (on a narrow screen it opens on a page of its own, with a back arrow; on a wide or maximized dialog the list stays on the left):
+In the 3D view, each part of the board and pieces is made of a material. **Materials**, in **Settings** under Board, 3D, opens the editor; the board behind it shows each change as you make it. It lists the parts, each with a swatch of its material, the material's name and where it comes from; tap one to edit it (on a narrow screen it opens on a page of its own, and the back arrow or your device's Back returns to the list; on a wide or maximized dialog the list stays on the left):
 
 - **Everything**: every part that has no material of its own.
 - **Pieces**: Flats, Flat Edges, Flat Borders, Capstones and Capstone Borders. Flat Edges and Flat Borders use the Flats' material until you give them their own, and Capstone Borders the Capstones'. Walls are flats stood on edge.

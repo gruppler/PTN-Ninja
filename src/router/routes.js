@@ -201,7 +201,7 @@ const routes = [
       },
       {
         name: "materials",
-        path: "/materials",
+        path: "/materials/:part?",
         component: () => import("../dialogs/MaterialsConfig"),
       },
       {
