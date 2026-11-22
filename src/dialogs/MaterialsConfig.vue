@@ -397,11 +397,19 @@ export default {
     width: 100%;
     flex: 1 1 auto;
   }
+  // (a sheet across the foot of a phone's screen: its whole width)
+  .q-dialog__inner--bottom & {
+    width: 100%;
+  }
 }
 // At the foot of a phone's screen: the board shows above it, and takes
-// its taps (the dialog is seamless). Over Quasar's own cap for a phone's
-// browser (body.platform-android .q-dialog__inner--minimized > div)
-body .q-dialog.materials-config .q-dialog__inner--bottom > .dialog-content {
+// its taps (the dialog is seamless); maximized, the whole screen. Over
+// Quasar's own cap for a phone's browser
+// (body.platform-android .q-dialog__inner--minimized > div)
+body
+  .q-dialog.materials-config
+  .q-dialog__inner--minimized.q-dialog__inner--bottom
+  > .dialog-content {
   max-height: 60vh;
 }
 .q-dialog.materials-config {

@@ -181,6 +181,46 @@ test("on a phone, the theme editor is a sheet with the board above it", async ({
   expect(restored.y + restored.height).toBeCloseTo(viewport.height, 0);
 });
 
+// The materials sheet's list fills its width, no strip beside it; and
+// maximized, it fills the screen, easing there and back, as the theme
+// editor's does
+test("on a phone, the materials sheet fills its width, and maximized the screen", async ({
+  page,
+}) => {
+  await openApp(page);
+  const selector = ".materials-config .dialog-content";
+  const card = await open(page, "/materials", selector);
+  const viewport = page.viewportSize();
+  const list = card.locator(".materials-config-list");
+  const across = async () => {
+    const [outer, inner] = [await card.boundingBox(), await list.boundingBox()];
+    expect(inner.x, "its left").toBeCloseTo(outer.x, 0);
+    expect(inner.x + inner.width, "its right").toBeCloseTo(
+      outer.x + outer.width,
+      0
+    );
+  };
+  const sheet = await card.boundingBox();
+  expect(sheet.width).toBeCloseTo(viewport.width, 0);
+  await across();
+
+  // Maximized: the whole screen, eased there; restored, eased back
+  let stop = await watchHeader(page, selector);
+  await card.locator(".dialog-maximize").tap();
+  expectEased(await stop(), "maximized");
+  const full = await card.boundingBox();
+  expect(full.y).toBeLessThan(1);
+  expect(full.height).toBeGreaterThan(viewport.height - 2);
+  await across();
+  stop = await watchHeader(page, selector);
+  await card.locator(".dialog-maximize").tap();
+  expectEased(await stop(), "restored");
+  const restored = await card.boundingBox();
+  expect(restored.height).toBeLessThanOrEqual(viewport.height * 0.6 + 1);
+  expect(restored.y + restored.height).toBeCloseTo(viewport.height, 0);
+  await across();
+});
+
 test("on a phone, the other editor opens in the editor's place", async ({
   page,
 }) => {
