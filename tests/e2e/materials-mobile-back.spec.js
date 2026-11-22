@@ -161,8 +161,8 @@ test("on a phone, the list scrolled as it comes back stays scrolled", async ({
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -top);
   // Once the list is no longer kept in place (its follow loop over: ended
-  // by the wheel, or else by the page's easing), it is where the wheel
-  // left it
+  // by the wheel, or else by the page's easing), it goes where the wheel
+  // takes it
   await expect
     .poll(() =>
       page.evaluate(
@@ -170,5 +170,7 @@ test("on a phone, the list scrolled as it comes back stays scrolled", async ({
       )
     )
     .toBeFalsy();
-  expect(await scroller.evaluate((el) => el.scrollTop)).toBeLessThan(top / 2);
+  await expect
+    .poll(() => scroller.evaluate((el) => el.scrollTop))
+    .toBeLessThan(top / 2);
 });
