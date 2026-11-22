@@ -48,6 +48,32 @@ const SESSION = "editorsSession";
 const INDEX = "editorsIndex";
 let sessions = 0;
 
+// A session's list of entries (and whether it opened with the page), kept
+// in sessionStorage: found again when the editors come back after another
+// dialog, or after a reload, on an entry the session marked
+const STORED = "editors:";
+const loadSession = (session) => {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(STORED + session));
+  } catch (error) {
+    return null;
+  }
+};
+const saveSession = (session, data) => {
+  try {
+    window.sessionStorage.setItem(STORED + session, JSON.stringify(data));
+  } catch (error) {
+    // (kept for this component's life only)
+  }
+};
+const dropSession = (session) => {
+  try {
+    window.sessionStorage.removeItem(STORED + session);
+  } catch (error) {
+    // (nothing kept)
+  }
+};
+
 // The theme editor (/theme) and the materials editor (/materials), alone
 // or both at once on a wide screen (/theme/materials, /materials/theme: the
 // one opened last last). One component for every route that shows them, so
@@ -56,7 +82,9 @@ let sessions = 0;
 // The history is this component's to keep: every entry since the first
 // editor opened (its own, the other's, a part page's) is marked and listed
 // here with what it showed, so closing either editor, or both, goes back
-// exactly past what they pushed, however they were opened and closed.
+// exactly past what they pushed, however they were opened and closed. The
+// list outlives the component (sessionStorage): another dialog over the
+// editors, or a reload, and it is picked up again.
 export default {
   name: "Editors",
   inheritAttrs: false,
@@ -64,8 +92,10 @@ export default {
   // on the same component, as one editors' route follows another)
   beforeRouteEnter(to, from, next) {
     next((vm) => {
-      if (!from.matched.length) {
+      // (a reload of a session's entry is not a new address)
+      if (!from.matched.length && !vm.resumed && !vm.withPage) {
         vm.withPage = true;
+        vm.save();
       }
     });
   },
@@ -129,7 +159,17 @@ export default {
     },
   },
   created() {
-    this.session = `${Date.now()}:${++sessions}`;
+    // On an entry of a session kept: that session, its list as far as here
+    const state = window.history.state || {};
+    const kept = state[SESSION] && loadSession(state[SESSION]);
+    if (kept && state[INDEX] < kept.entries.length) {
+      this.session = state[SESSION];
+      this.entries = kept.entries.slice(0, state[INDEX]);
+      this.withPage = kept.withPage;
+      this.resumed = true;
+    } else {
+      this.session = `${Date.now()}:${++sessions}`;
+    }
     this.track();
     // From an address naming both, on a narrow screen: the one opened last
     if (this.opened.length > 1 && !this.wide) {
@@ -170,6 +210,13 @@ export default {
         );
         this.entries = [...this.entries, entry];
       }
+      this.save();
+    },
+    save() {
+      saveSession(this.session, {
+        entries: this.entries,
+        withPage: this.withPage,
+      });
     },
     arrive(to, next) {
       const target = this.redirect;
@@ -234,6 +281,9 @@ export default {
         ? [this.otherOf(editor)]
         : this.opened.filter((other) => other !== editor);
       const count = this.entries.length;
+      if (!rest.length) {
+        dropSession(this.session);
+      }
       if (rest.length) {
         // Back to the last entry without it (the other before it opened),
         // else to the first editor's own, as the other is now

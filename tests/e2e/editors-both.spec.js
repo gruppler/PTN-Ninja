@@ -593,6 +593,74 @@ test.describe("history", () => {
     await allClosed(page);
   });
 
+  // (F1) Another dialog over the editors and back: the editors pick up
+  // their history where it was
+  const settingsAndBack = async (page, close) => {
+    await go(page, { name: "settings" });
+    await expect(page.locator(".q-dialog")).toHaveCount(1);
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect(materialsCard(page)).toHaveCount(0);
+    await close();
+    await settledDialogs(page);
+  };
+  test("a part page, Settings over it and closed, then Close leaves no editor", async ({
+    page,
+  }) => {
+    await markHistory(page);
+    await go(page, "/materials");
+    await openPartPage(page, "frame");
+    await expect.poll(() => path(page)).toBe("/materials/frame");
+    await settingsAndBack(page, () => page.keyboard.press("Escape"));
+    await expect.poll(() => path(page)).toBe("/materials/frame");
+    await expect(materialsCard(page)).toBeVisible();
+    await closeMaterials(page);
+    await allClosed(page);
+    // And it opens again
+    await page.evaluate(async () => {
+      await window.app.$router.push({ name: "materials" }).catch(() => {});
+    });
+    await expect(materialsCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await closeMaterials(page);
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+  });
+  for (const first of ["theme", "materials"]) {
+    test(`both, Settings over them and Back, then ${first} closed first leaves no editor`, async ({
+      page,
+    }) => {
+      await markHistory(page);
+      await openBoth(page);
+      await settingsAndBack(page, () => page.goBack());
+      await expect.poll(() => path(page)).toBe("/theme/materials");
+      await expect(themeCard(page)).toBeVisible();
+      await expect(materialsCard(page)).toBeVisible();
+      await WAYS.footer(page, first);
+      await expect(CARDS[first](page)).toHaveCount(0);
+      await settledDialogs(page);
+      await WAYS.footer(page, first === "theme" ? "materials" : "theme");
+      await allClosed(page);
+    });
+  }
+  // (m1) A reload keeps the history the editors had
+  test("both open, a reload, then both closed: back where they opened", async ({
+    page,
+  }) => {
+    await markHistory(page);
+    await OPENINGS.after(page);
+    await page.reload();
+    await page.waitForFunction(() => window.app && window.app.$game);
+    await installProbe(page);
+    await expect(themeCard(page)).toBeVisible();
+    await expect(materialsCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await cancelTheme(page);
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect.poll(() => path(page)).toBe("/materials/frame");
+    await settledDialogs(page);
+    await closeMaterials(page);
+    await allClosed(page);
+  });
+
   // (M2) An address naming both, opened with the page: closing them
   // never leaves the app, nor takes the entry before the editors
   test("opened with the page, closing both stays in the app", async ({
