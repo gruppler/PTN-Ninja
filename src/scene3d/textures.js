@@ -28,11 +28,21 @@ const unit = (value, otherwise) =>
     ? Math.min(1, Math.max(0, value))
     : otherwise;
 
-// How much finer a material's pattern is drawn for its Scale (0..1): its
-// recipe's size at 0.5, four times larger at 1, a quarter at 0
+// How much finer a material's pattern is drawn for its Scale (0..1), evenly
+// by ratio along the slider: stone's and metal's their recipe's size at
+// 0.5, four times larger at 1, a quarter at 0; wood's from WOOD_SCALE_FINEST
+// times finer at 0 to WOOD_SCALE_COARSEST at 1 (a sixteenth of its recipe's
+// size to a half: its grain fine to medium, where Scale 0.25 to 1 drew it
+// from a half to four times, broad bands on a piece)
 export const PATTERN_SCALE_RANGE = 4;
-export const patternScale = (scale) =>
-  PATTERN_SCALE_RANGE ** (1 - 2 * unit(scale, 0.5));
+export const WOOD_SCALE_FINEST = 16;
+export const WOOD_SCALE_COARSEST = 2;
+export const patternScale = (scale, texture) => {
+  const s = unit(scale, 0.5);
+  return texture === "wood"
+    ? WOOD_SCALE_FINEST * (WOOD_SCALE_COARSEST / WOOD_SCALE_FINEST) ** s
+    : PATTERN_SCALE_RANGE ** (1 - 2 * s);
+};
 
 // A Look as three vec4s: a = [texture index, pattern, uniqueness, bump],
 // b = [roughness, metalness, sheen, clearcoat], c = [how much finer its
@@ -78,7 +88,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
       field("sheen"),
       field("clearcoat"),
     ],
-    c: [patternScale(field("scale")), 0, 0, 0],
+    c: [patternScale(field("scale"), look.texture), 0, 0, 0],
   };
 }
 
