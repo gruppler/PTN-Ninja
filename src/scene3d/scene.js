@@ -817,17 +817,32 @@ export function createScene(
     const mainOnly = ride ? [] : glass.mainOnly();
     mainOnly.forEach((mesh) => (mesh.visible = false));
     // (and see-through pieces' opaque sides, which the main pass's copy
-    // has not, are drawn only over the patches)
-    const again = ride && glass.mainOnly().length ? drawnOpaque() : [];
-    const sides = again.filter((mesh) => mesh.userData.innerSides);
-    sides.forEach((mesh) => (mesh.visible = false));
-    glass.inFront(Boolean(ride), again);
+    // has not, are drawn only over the patches: among the opaque things
+    // they write nothing, but are still drawn there, so that three uploads
+    // their buffers before the redraw (glass.js) draws them directly)
+    const glassInFront = Boolean(ride) && glass.mainOnly().length > 0;
+    const again = glassInFront ? drawnOpaque() : [];
+    const muted = [
+      ...new Set(
+        again
+          .filter((mesh) => mesh.userData.innerSides)
+          .map((mesh) => mesh.material)
+      ),
+    ];
+    muted.forEach((material) => {
+      material.colorWrite = false;
+      material.depthWrite = false;
+    });
+    glass.inFront(glassInFront, again);
     try {
       renderer.render(scene, camera);
       counts.frontCalls = renderer.info.render.calls;
     } finally {
       glass.inFront(false);
-      sides.forEach((mesh) => (mesh.visible = true));
+      muted.forEach((material) => {
+        material.colorWrite = true;
+        material.depthWrite = true;
+      });
       mainOnly.forEach((mesh) => (mesh.visible = true));
       // Whatever happens, the whole frame keeps its board
       surfaces.forEach((material) => (material.colorWrite = true));
@@ -934,16 +949,14 @@ export function createScene(
           .concat(outlines.visible(), glass.frontOnly())
       : [];
     hidden.forEach((mesh) => (mesh.visible = false));
-    // (and the stack counts, which lie over the pieces in front, drawn here
-    // before High's frame copy (glass.js), so that a count seen through
-    // glass is in what the glass refracts)
-    if (frontContext) {
-      stackCounts.setRenderOrder(0.91);
-    }
+    // (the stack counts stay at their own order, 2, after High's frame copy
+    // (glass.js): a count is never in what glass refracts, so a count seen
+    // through glass is not drawn there at High; it would otherwise show as
+    // a refracted ghost under a glass stack's own count, and change at a
+    // turn's ends, whose front pass copies no counts)
     try {
       renderer.render(scene, camera);
     } finally {
-      stackCounts.setRenderOrder();
       hidden.forEach((mesh) => (mesh.visible = true));
     }
     if (moving > 0) {

@@ -66,8 +66,7 @@ const showCell = (shader) => {
 // (blended, but sorted by `renderOrder` with them, so that what multiplies
 // the board's colour, the contact shades, comes after it); else unlit and
 // see-through.
-function glyphLayer(parent, invalidate, { lit, renderOrder: order }) {
-  let renderOrder = order;
+function glyphLayer(parent, invalidate, { lit, renderOrder }) {
   const canvas = document.createElement("canvas");
   canvas.width = ATLAS_PX;
   canvas.height = ATLAS_PX;
@@ -267,14 +266,6 @@ function glyphLayer(parent, invalidate, { lit, renderOrder: order }) {
       mesh.visible = shown;
     },
 
-    // The render order the texts are drawn at
-    setRenderOrder(value) {
-      renderOrder = value;
-      if (mesh) {
-        mesh.renderOrder = value;
-      }
-    },
-
     // Whether the texts are drawn at all. The caller asks for the frame.
     setShown(value) {
       shown = Boolean(value);
@@ -360,8 +351,6 @@ export function createCounts(parent, invalidate) {
     },
 
     count: () => layer.count(),
-    // Drawn at render order `value`, or back at their own (2) without one
-    setRenderOrder: (value = 2) => layer.setRenderOrder(value),
     dispose: () => layer.dispose(),
   };
 }

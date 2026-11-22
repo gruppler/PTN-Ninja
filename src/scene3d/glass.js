@@ -517,21 +517,36 @@ export function createGlassLayer(
   redraw.renderOrder = 0.83;
   redraw.visible = false;
   let again = [];
+  // Each is drawn writing its colour and depth, whatever its material says
+  // now (a see-through piece's sides write nothing in the opaque things:
+  // scene.js drawFront). renderBufferDirect neither uploads a mesh's buffers
+  // (three's projection does that, which is why each mesh is also drawn
+  // among the opaque things) nor calls its onBeforeRender (no piece mesh
+  // has one).
   redraw.onBeforeRender = (renderer, scene, camera) => {
     again.forEach((mesh) => {
+      const { material } = mesh;
+      const { colorWrite, depthWrite } = material;
+      material.colorWrite = true;
+      material.depthWrite = true;
       mesh.modelViewMatrix.multiplyMatrices(
         camera.matrixWorldInverse,
         mesh.matrixWorld
       );
       mesh.normalMatrix.getNormalMatrix(mesh.modelViewMatrix);
-      renderer.renderBufferDirect(
-        camera,
-        scene,
-        mesh.geometry,
-        mesh.material,
-        mesh,
-        null
-      );
+      try {
+        renderer.renderBufferDirect(
+          camera,
+          scene,
+          mesh.geometry,
+          material,
+          mesh,
+          null
+        );
+      } finally {
+        material.colorWrite = colorWrite;
+        material.depthWrite = depthWrite;
+      }
     });
   };
   scene.add(redraw);
