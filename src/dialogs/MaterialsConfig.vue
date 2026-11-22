@@ -12,6 +12,7 @@
     :position="bottom ? 'bottom' : 'standard'"
     no-backdrop-dismiss
     seamless
+    fill-maximized
     v-bind="$attrs"
   >
     <template v-slot:header>

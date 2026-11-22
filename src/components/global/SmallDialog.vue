@@ -13,7 +13,11 @@
     <div
       ref="content"
       class="dialog-content column no-wrap bg-ui"
-      :class="{ 'dialog-moving': isMoving, 'dialog-gliding': isGliding }"
+      :class="{
+        'dialog-moving': isMoving,
+        'dialog-gliding': isGliding,
+        'dialog-fill-maximized': fillMaximized,
+      }"
       :style="contentStyle"
       :data-sheet-sized="sheetSized ? '' : null"
     >
@@ -71,6 +75,8 @@ export default {
     // Escape closes it only from inside it (Quasar's own Escape is for
     // modal dialogs)
     seamless: Boolean,
+    // Maximized, the whole window at any width, not 800 px of it
+    fillMaximized: Boolean,
   },
   data() {
     return {
@@ -92,11 +98,19 @@ export default {
     sheetSized() {
       return this.isSheet && !this.maximized && sheet.height !== null;
     },
+    // Maximized to fill the window: not movable, and where it was moved
+    // kept for when it is restored
+    maximizedWidth() {
+      return this.fillMaximized ? Infinity : 800;
+    },
+    placedStyle() {
+      return this.fillMaximized && this.maximized ? null : this.moveStyle;
+    },
     contentStyle() {
       if (this.sheetHold) {
         // (held, or easing, between maximized and not)
         return {
-          ...this.moveStyle,
+          ...this.placedStyle,
           width: this.sheetHold.width + "px",
           height: this.sheetHold.height + "px",
           maxWidth: "none",
@@ -104,8 +118,12 @@ export default {
         };
       }
       return this.sheetSized
-        ? { ...this.moveStyle, height: sheet.height + "px", maxHeight: "none" }
-        : this.moveStyle;
+        ? {
+            ...this.placedStyle,
+            height: sheet.height + "px",
+            maxHeight: "none",
+          }
+        : this.placedStyle;
     },
     autoMaximized() {
       return (
@@ -127,13 +145,18 @@ export default {
           x || y ? `calc(50% + ${x}px) calc(50% + ${y}px)` : "";
       }
     },
-    // A sheet at the foot of the screen (position "bottom"), maximized or
-    // restored, eases from the one size to the other, its header with it.
+    // A sheet at the foot of the screen (position "bottom"), or a dialog
+    // that fills the window maximized, maximized or restored, eases from
+    // the one size (and place) to the other, its header with it.
     // Held at its size till Quasar's dialog (drawn on its own) has taken
     // the new one, then eased there (`sheetHold`).
     maximized(maximized) {
       const content = this.$refs.content;
-      if (!this.isSheet || !content || this.sheetDragging) {
+      if (
+        !(this.isSheet || this.fillMaximized) ||
+        !content ||
+        this.sheetDragging
+      ) {
         return;
       }
       const style = content.style;
@@ -143,9 +166,14 @@ export default {
         height: content.offsetHeight,
       });
       clearTimeout(this.sheetTimer);
+      clearTimeout(this.glideTimer);
       cancelAnimationFrame(this.sheetFrame);
       style.transition = "none";
+      style.translate = "";
+      const from = content.getBoundingClientRect();
       this.sheetHold = size();
+      // (where it was moved to, or from, glides too: dialog-gliding)
+      this.isGliding = this.fillMaximized;
       let frames = 0;
       const ease = () => {
         const taken =
@@ -154,6 +182,10 @@ export default {
           this.sheetFrame = requestAnimationFrame(ease);
           return;
         }
+        // (where it is now drawn, at its old size, put back where it was:
+        // Quasar's padding on a dialog not maximized may have moved it)
+        const now = content.getBoundingClientRect();
+        style.translate = `${from.left - now.left}px ${from.top - now.top}px`;
         // (its new size, measured unheld, then eased to from where it is)
         const keys = ["width", "height", "maxWidth", "maxHeight"];
         const held = keys.map((key) => style[key]);
@@ -163,11 +195,16 @@ export default {
         const to = size();
         keys.forEach((key, i) => (style[key] = held[i]));
         content.getBoundingClientRect();
-        style.transition = `width ${SHEET_EASE}, height ${SHEET_EASE}`;
+        style.transition = ["width", "height", "transform", "translate"]
+          .map((property) => `${property} ${SHEET_EASE}`)
+          .join(", ");
+        style.translate = "0px 0px";
         this.sheetHold = to;
         this.sheetTimer = setTimeout(() => {
           style.transition = "";
+          style.translate = "";
           this.sheetHold = null;
+          this.isGliding = false;
         }, SHEET_MS + 50);
       };
       this.$nextTick(ease);
@@ -371,6 +408,10 @@ export default {
   .q-dialog__inner--maximized.q-dialog__inner--bottom {
     top: 0;
     align-items: flex-end;
+  }
+  // Maximized, the whole window (src/css/app.scss caps it at 800 px)
+  .dialog-content.dialog-fill-maximized {
+    --maximized-width: 100vw;
   }
   // Moved beside another dialog (movableDialog's moveTo)
   .dialog-content.dialog-gliding {

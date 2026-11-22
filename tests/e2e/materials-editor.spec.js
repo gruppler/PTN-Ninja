@@ -1639,6 +1639,104 @@ for (const [width, height] of MAXIMIZED_SIZES) {
   });
 }
 
+// Maximized on a wide window, the editor fills the whole window, not a
+// card of 800 px in its middle: the parts at their own width, the part's
+// page all the rest, its sliders to the window's right edge but for the
+// pane's padding. Maximizing and restoring ease.
+// The card's top edge each frame, from now till still for ten frames
+const watchCard = async (page) => {
+  await page.evaluate(() => {
+    const card = document.querySelector(".materials-config .dialog-content");
+    const tops = [];
+    window.__cardTops = tops;
+    const sample = () => {
+      if (window.__cardTops !== tops) {
+        return;
+      }
+      tops.push(card.getBoundingClientRect().top);
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  return async () => {
+    await page.waitForFunction(
+      () =>
+        window.__cardTops.length >= 30 &&
+        window.__cardTops
+          .slice(-10)
+          .every((top) => top === window.__cardTops.at(-1)),
+      null,
+      { timeout: 20000 }
+    );
+    return page.evaluate(() => {
+      const tops = window.__cardTops;
+      delete window.__cardTops;
+      return tops;
+    });
+  };
+};
+for (const [width, height] of [
+  [1600, 900],
+  [1920, 1080],
+]) {
+  test(`maximized at ${width} × ${height}, the editor fills the window`, async ({
+    page,
+  }) => {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width, height });
+    const maximize = () => dialog(page).locator(".dialog-maximize");
+    let maximized = false;
+    try {
+      await openMaterials(page);
+      await chooseSlot(page, "flat");
+      await chooseTexture(page, "Wood");
+      await openMore(page);
+      let stop = await watchCard(page);
+      await maximize().click();
+      maximized = true;
+      let tops = await stop();
+      let what = JSON.stringify(tops.map(Math.round));
+      expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
+      expect(largestStep(tops), what).toBeLessThanOrEqual(
+        Math.abs(tops.at(-1) - tops[0]) * SHARE
+      );
+      const box = await dialog(page).boundingBox();
+      expect(box.x).toBeCloseTo(0, 0);
+      expect(box.y).toBeCloseTo(0, 0);
+      expect(box.width).toBeCloseTo(width, 0);
+      expect(box.height).toBeCloseTo(height, 0);
+      const shape = await rightEdges(page);
+      expect(shape.sliders.length).toBeGreaterThan(0);
+      shape.sliders.forEach((short) =>
+        expect(short, JSON.stringify(shape)).toBeLessThanOrEqual(
+          SHORT.sliders + 1
+        )
+      );
+      expect(shape.parts, JSON.stringify(shape)).toBeGreaterThan(200);
+      expect(shape.parts, JSON.stringify(shape)).toBeLessThanOrEqual(
+        width * 0.4
+      );
+      // Restored: eased back to its card
+      stop = await watchCard(page);
+      await maximize().click();
+      maximized = false;
+      tops = await stop();
+      what = JSON.stringify(tops.map(Math.round));
+      expect(movingFrames(tops), what).toBeGreaterThanOrEqual(MIN_FRAMES);
+      expect(largestStep(tops), what).toBeLessThanOrEqual(
+        Math.abs(tops.at(-1) - tops[0]) * SHARE
+      );
+      expect((await dialog(page).boundingBox()).width).toBeLessThan(800);
+    } finally {
+      if (maximized) {
+        await maximize().click();
+      }
+      await page.setViewportSize(viewport);
+    }
+    await closeMaterials(page);
+  });
+}
+
 // Scale and Noise are uniforms: dragged, the board is drawn anew, nothing
 // is compiled and no shadow is drawn again
 test("dragging Scale and Noise draws live and compiles nothing", async ({
