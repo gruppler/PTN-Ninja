@@ -750,6 +750,23 @@ test.describe("history", () => {
     await allClosed(page);
   });
 
+  // (m1, m-g) The Theme editor alone, reloaded, then cancelled: back where
+  // it opened from
+  test("the theme editor alone, a reload, then Cancel: back where it opened", async ({
+    page,
+  }) => {
+    await markHistory(page);
+    await go(page, "/theme");
+    await expect(themeCard(page)).toBeVisible();
+    await page.reload();
+    await page.waitForFunction(() => window.app && window.app.$game);
+    await installProbe(page);
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await cancelTheme(page);
+    await allClosed(page);
+  });
+
   // (M2) An address naming both, opened with the page: closing them
   // never leaves the app, nor takes the entry before the editors
   test("opened with the page, closing both stays in the app", async ({

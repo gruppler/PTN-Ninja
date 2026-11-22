@@ -407,3 +407,128 @@ test("on a phone, a dragged height stays across a page and the other editor", as
   await settledSheet(page, THEME);
   expect((await box(page, THEME)).height).toBeCloseTo(300, 0);
 });
+
+// Sheet-drag edges: the dragged height kept for as long as an editor is
+// open whatever the window does, clamped to a shorter window; one pointer
+// at a time; a drag out of maximized; the snap's edge
+const dragTo = async (page, selector, height) =>
+  drag(page, selector, (await box(page, selector)).height - height);
+
+test("on a phone, a dragged height is forgotten once closed, whatever the turns", async ({
+  page,
+}) => {
+  await openApp(page);
+  await open(page, "/theme", THEME);
+  const natural = (await box(page, THEME)).height;
+  await dragTo(page, THEME, 300);
+  expect((await box(page, THEME)).height).toBeCloseTo(300, 0);
+  // Turned and back while open: kept
+  await page.setViewportSize({ width: 851, height: 393 });
+  await page.setViewportSize({ width: 393, height: 727 });
+  await settledSheet(page, THEME);
+  expect((await box(page, THEME)).height).toBeCloseTo(300, 0);
+  // Turned, closed, turned back and opened again: its own height
+  await page.setViewportSize({ width: 851, height: 393 });
+  await page.locator(THEME).getByRole("button", { name: "Cancel" }).click();
+  await expect(page.locator(THEME)).toHaveCount(0);
+  await page.setViewportSize({ width: 393, height: 727 });
+  await open(page, "/theme", THEME);
+  await settledSheet(page, THEME);
+  expect((await box(page, THEME)).height).toBeCloseTo(natural, 0);
+});
+
+test("on a phone, a dragged height fits a shorter window", async ({ page }) => {
+  await openApp(page);
+  await open(page, "/theme", THEME);
+  // (88% of 727: not near enough the top to be maximized)
+  await dragTo(page, THEME, 640);
+  expect((await box(page, THEME)).height).toBeCloseTo(640, 0);
+  // Shorter (yet tall enough not to be maximized by itself): the sheet
+  // no taller than the window, its header on screen
+  await page.setViewportSize({ width: 393, height: 620 });
+  await expect
+    .poll(async () => (await box(page, THEME)).height)
+    .toBeLessThanOrEqual(620);
+  expect((await box(page, `${THEME} header`)).y).toBeGreaterThanOrEqual(0);
+});
+
+test("on a phone, a second finger on the header does not drag it", async ({
+  page,
+}) => {
+  await openApp(page);
+  await open(page, "/theme", THEME);
+  const start = (await box(page, THEME)).height;
+  const { x, y } = await grip(page, THEME);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, points) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: points.map(([id, px, py]) => ({ id, x: px, y: py })),
+    });
+  await touch("touchStart", [[1, x, y]]);
+  for (let i = 1; i <= 5; i++) {
+    await touch("touchMove", [[1, x, y - 10 * i]]);
+  }
+  // A second finger down on the header, where it now is
+  await touch("touchStart", [
+    [1, x, y - 50],
+    [2, x + 40, y - 50],
+  ]);
+  for (let i = 1; i <= 5; i++) {
+    await touch("touchMove", [
+      [1, x, y - 50 - 10 * i],
+      [2, x + 40, y - 50 - 40 * i],
+    ]);
+  }
+  // (the second finger moved last, alone)
+  await touch("touchMove", [
+    [1, x, y - 100],
+    [2, x + 40, y - 300],
+  ]);
+  await touch("touchEnd", [[2, x + 40, y - 300]]);
+  await touch("touchEnd", []);
+  await cdp.detach();
+  await settledSheet(page, THEME);
+  expect((await box(page, THEME)).height).toBeCloseTo(start + 100, 0);
+});
+
+test("on a phone, a drag out of maximized starts where it is", async ({
+  page,
+}) => {
+  await openApp(page);
+  await open(page, "/theme", THEME);
+  const viewport = page.viewportSize();
+  await page.locator(`${THEME} .dialog-maximize`).tap();
+  await settledSheet(page, THEME);
+  expect((await box(page, THEME)).height).toBeGreaterThan(viewport.height - 2);
+  await drag(page, THEME, 200, async () => {
+    const early = await box(page, THEME);
+    expect(early.height).toBeCloseTo(viewport.height - 10, 0);
+    expect(early.y + early.height).toBeCloseTo(viewport.height, 0);
+  });
+  await settledSheet(page, THEME);
+  expect((await box(page, THEME)).height).toBeCloseTo(viewport.height - 200, 0);
+  await expect(page.locator(`${THEME} .dialog-maximize i`).first()).toHaveClass(
+    /mdi-fullscreen(?!-exit)/
+  );
+});
+
+test("on a phone, a sheet snaps to maximized only within 10% of the top", async ({
+  page,
+}) => {
+  await openApp(page);
+  await open(page, "/theme", THEME);
+  const viewport = page.viewportSize();
+  // Just outside: kept at that height
+  const outside = Math.round(viewport.height * 0.88);
+  await dragTo(page, THEME, outside);
+  await settledSheet(page, THEME);
+  expect((await box(page, THEME)).height).toBeCloseTo(outside, 0);
+  // Just inside: maximized
+  await dragTo(page, THEME, Math.round(viewport.height * 0.92));
+  await settledSheet(page, THEME);
+  expect((await box(page, THEME)).height).toBeGreaterThan(viewport.height - 2);
+  await expect(page.locator(`${THEME} .dialog-maximize i`).first()).toHaveClass(
+    /mdi-fullscreen-exit/
+  );
+});

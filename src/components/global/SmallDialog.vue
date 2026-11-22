@@ -63,7 +63,8 @@ const SHEET_SNAP = 0.1;
 // The height a sheet's header was dragged to, the same for every sheet
 // (one editor or the other in its place) while one is open; null, its own
 const sheet = Vue.observable({ height: null });
-let sheets = 0;
+// (open dialogs that are sheets on a phone, whichever they are now)
+const sheets = new Set();
 let sheetReset = null;
 
 // Seamless dialogs open at once (the theme and materials editors), the one
@@ -98,6 +99,11 @@ export default {
   computed: {
     model() {
       return this.value;
+    },
+    // A sheet on a phone, now or when it is turned (only the editors
+    // choose a position)
+    sheetCapable() {
+      return "position" in this.$attrs;
     },
     stackStyle() {
       if (!this.seamless || stack.order.length < 2) {
@@ -238,9 +244,10 @@ export default {
     if (this.seamless) {
       this.raise();
     }
-    if (this.isSheet) {
-      sheets++;
+    if (this.sheetCapable) {
+      sheets.add(this);
       clearTimeout(sheetReset);
+      window.addEventListener("resize", this.fitSheet);
     }
     if (this.seamless) {
       // On the window, in its capture phase: before vue-shortkey's
@@ -252,16 +259,16 @@ export default {
   },
   beforeDestroy() {
     stack.order = stack.order.filter((dialog) => dialog !== this);
-    if (this.isSheet) {
-      // (the dragged height forgotten once no sheet is open, after one
-      // put in another's place has had its turn)
-      sheets--;
+    if (sheets.delete(this)) {
+      // (the dragged height forgotten once no editor is open, after one
+      // put in another's place has had its turn, in the same change)
+      window.removeEventListener("resize", this.fitSheet);
       clearTimeout(sheetReset);
       sheetReset = setTimeout(() => {
-        if (!sheets) {
+        if (!sheets.size) {
           sheet.height = null;
         }
-      }, 1000);
+      });
     }
     if (this.endSheetDrag) {
       this.endSheetDrag();
@@ -339,8 +346,17 @@ export default {
     // follows the pointer, from the header alone to the whole screen. Let
     // go near the top, it is maximized (and its Maximize button then goes
     // back to the height it had); else it keeps the height let go at.
+    // A dragged height no taller than the window, as it gets shorter (a
+    // turn, a keyboard): the header always on screen
+    fitSheet() {
+      if (sheet.height !== null && sheet.height > window.innerHeight) {
+        sheet.height = window.innerHeight;
+      }
+    },
     sheetHandle(event) {
       if (
+        // (one pointer at a time: another while it is down is ignored)
+        this.endSheetDrag ||
         (event.pointerType === "mouse" && event.button !== 0) ||
         (event.target.closest && event.target.closest(INTERACTIVE))
       ) {
