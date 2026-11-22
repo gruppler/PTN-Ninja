@@ -1116,6 +1116,9 @@ const copiesOn = (page, { coord, r, transform = null, step = TURN_STEP }) =>
 test("High's frame copy holds no stack count, at rest or through a turn", async ({
   page,
 }) => {
+  // (four runs of frames, a read at every copy: software rendering takes
+  // minutes)
+  test.setTimeout(600000);
   await show(page, "classic", BEHIND_C2);
   await saveCopy(page, "classic", {
     player1flat: "#cfd8dc1a",
