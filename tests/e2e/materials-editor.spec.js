@@ -1510,6 +1510,135 @@ test("maximized, the parts stay beside the editor, which fills the rest", async 
   await closeMaterials(page);
 });
 
+// Maximized, at a phone's size held either way, a tablet's and two
+// windows', the panes fill the card: no strip left on the right of the list
+// of parts or of a part's page. Each control on a part's page (its texture
+// tiles, its sliders, its rows and its reset) reaches the card's right edge
+// but for its pane's padding; one pane at a time on a narrow card, and on a
+// wide one the parts at their own width with the part's page taking all the
+// rest.
+const MAXIMIZED_SIZES = [
+  [375, 812],
+  [812, 375],
+  [768, 1024],
+  [1280, 800],
+  [1920, 1080],
+];
+// How far short of the card's right edge each kind of control may end: its
+// pane's padding
+const SHORT = { tiles: 12, sliders: 16, rows: 0, panes: 0 };
+const rightEdges = (page) =>
+  dialog(page).evaluate((card) => {
+    const right = card.getBoundingClientRect().right;
+    const short = (selector) =>
+      [...card.querySelectorAll(selector)]
+        .map((element) => element.getBoundingClientRect())
+        .filter((box) => box.width > 0)
+        .map((box) => Math.round((right - box.right) * 10) / 10);
+    const box = card.getBoundingClientRect();
+    return {
+      card: [box.left, box.top, box.width, box.height],
+      layout: card.querySelector(".material-editor").dataset.materialLayout,
+      panes: short(
+        ".materials-config-list, .material-editor, [data-material-editing]"
+      ),
+      parts: card.querySelector(".material-parts")
+        ? card.querySelector(".material-parts").getBoundingClientRect().width
+        : 0,
+      // (the rightmost tile of each row of tiles)
+      tiles: short(".material-textures").map((edge, i) => {
+        const tiles = [
+          ...card.querySelectorAll(".material-textures")[i].children,
+        ];
+        return Math.min(
+          ...tiles.map(
+            (tile) =>
+              Math.round((right - tile.getBoundingClientRect().right) * 10) / 10
+          )
+        );
+      }),
+      sliders: short("[data-material-editing] .q-slider"),
+      rows: short(
+        "[data-material-editing] [data-setting], [data-material-editing] .material-reset-look"
+      ),
+      listRows: short("[data-material-part]"),
+    };
+  });
+for (const [width, height] of MAXIMIZED_SIZES) {
+  test(`maximized at ${width} × ${height}, the panes and their controls fill the card`, async ({
+    page,
+  }) => {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width, height });
+    const maximize = () => dialog(page).locator(".dialog-maximize");
+    let maximized = false;
+    try {
+      await openMaterials(page);
+      await maximize().click();
+      maximized = true;
+      // (the card's change of size over: full height, and the same at two
+      // polls running)
+      let last = null;
+      await expect
+        .poll(async () => {
+          const box = await dialog(page).boundingBox();
+          const same = JSON.stringify(box) === JSON.stringify(last);
+          last = box;
+          return same && box.height > height - 2;
+        })
+        .toBe(true);
+      const wide = width >= 600;
+      await expect(dialog(page).locator(".material-editor")).toHaveAttribute(
+        "data-material-layout",
+        wide ? "wide" : "narrow"
+      );
+      const check = (shape, what) => {
+        const text = `${what}: ${JSON.stringify(shape)}`;
+        // the whole screen's height, and its width up to 800 px
+        expect(shape.card[3], text).toBeGreaterThan(height - 2);
+        expect(shape.card[2], text).toBeGreaterThan(Math.min(width, 800) - 2);
+        for (const [kind, most] of Object.entries(SHORT)) {
+          shape[kind].forEach((short) =>
+            expect(short, `${kind}, ${text}`).toBeLessThanOrEqual(most + 1)
+          );
+        }
+      };
+      if (!wide) {
+        // The list of parts, alone
+        await toList(page);
+        const list = await rightEdges(page);
+        expect(list.listRows.length).toBeGreaterThan(0);
+        list.listRows.forEach((short) =>
+          expect(short, JSON.stringify(list)).toBeLessThanOrEqual(1)
+        );
+        check(list, "the list");
+      }
+      for (const key of ["flat", "board"]) {
+        await chooseSlot(page, key);
+        await chooseTexture(page, "Wood");
+        await openMore(page);
+        const shape = await rightEdges(page);
+        expect(shape.sliders.length).toBeGreaterThan(0);
+        expect(shape.tiles.length).toBe(1);
+        check(shape, key);
+        if (wide) {
+          // the parts at their own width, the page all the rest
+          expect(shape.parts, JSON.stringify(shape)).toBeGreaterThan(200);
+          expect(shape.parts, JSON.stringify(shape)).toBeLessThanOrEqual(
+            shape.card[2] * 0.4 + 1
+          );
+        }
+      }
+    } finally {
+      if (maximized) {
+        await maximize().click();
+      }
+      await page.setViewportSize(viewport);
+    }
+    await closeMaterials(page);
+  });
+}
+
 // Scale and Noise are uniforms: dragged, the board is drawn anew, nothing
 // is compiled and no shadow is drawn again
 test("dragging Scale and Noise draws live and compiles nothing", async ({
