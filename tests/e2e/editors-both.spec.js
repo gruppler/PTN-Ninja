@@ -473,6 +473,42 @@ test("another dialog on a narrow screen closes the hidden editor too", async ({
   expect(await store(page, "state.themeEditor.editors")).toEqual([]);
 });
 
+// (N1) Saved while the other editor is hidden: the hidden one stays only
+// as long as the address names it, and leaves nothing behind
+test("a save with the other editor hidden leaves no editor behind", async ({
+  page,
+}) => {
+  const classic = await color(page, "player1special");
+  await openBoth(page);
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect(materialsCard(page)).toBeVisible();
+  await settledDialogs(page);
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+  const bar = materialsCard(page).locator("[data-material-save]");
+  await bar.locator("input").fill("Ghostless");
+  await bar.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => store(page, "state.ui.themeID")).toBe("ghostless");
+  await go(page, "/help");
+  await expect(materialsCard(page)).toHaveCount(0);
+  await expect.poll(() => store(page, "state.themeEditor.editors")).toEqual([]);
+  // Later, Materials alone on a built-in theme: its Close takes back the
+  // unsaved Glass
+  await page.evaluate(async () => {
+    await window.app.$router.replace("/").catch(() => {});
+  });
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  await setUI(page, "themeID", "classic");
+  await go(page, "/materials");
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+  await closeMaterials(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  await expect.poll(() => color(page, "player1special")).toBe(classic);
+  expect(await store(page, "state.ui.themeID")).toBe("classic");
+});
+
 test("Materials' Reset puts the colours back in the Theme editor too", async ({
   page,
 }) => {

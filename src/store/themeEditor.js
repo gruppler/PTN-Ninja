@@ -125,8 +125,9 @@ export default {
     RESTART_SESSIONS(state, theme) {
       const sessions = {};
       Object.keys(state.sessions).forEach((name) => {
-        sessions[name] = { ...state.sessions[name], ...session(theme) };
-        sessions[name].keep = state.sessions[name].keep;
+        // (still closing in the other's place, or hidden, as it was)
+        const { keep, hidden } = state.sessions[name];
+        sessions[name] = { ...session(theme), keep, hidden };
       });
       state.sessions = sessions;
     },
