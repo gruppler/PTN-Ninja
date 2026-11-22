@@ -17,6 +17,8 @@ export default ({ Vue }) => {
       ".setting-buttons *",
       ".material-textures *",
       ".q-dialog-plugin *",
+      // Enter or Space on a control in a seamless dialog (SmallDialog)
+      "[data-own-keys]",
     ],
   });
 };

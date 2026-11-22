@@ -37,6 +37,14 @@ const EDITORS = {
     },
     // A field of its own
     field: (card) => card.getByLabel("Name"),
+    // A control of its own, and whether Enter or Space has worked it
+    control: (card) =>
+      card.locator(".q-expansion-item .q-item").filter({ hasText: "Style" }),
+    worked: async (card) =>
+      (await card
+        .locator(".q-expansion-item .q-item")
+        .filter({ hasText: "Style" })
+        .getAttribute("aria-expanded")) === "true",
   },
   materials: {
     title: "materials",
@@ -54,6 +62,9 @@ const EDITORS = {
         .locator('[role="slider"]');
     },
     field: (card) => card.locator('[data-material-part="all"]'),
+    control: (card) => card.locator('[data-material-part="flat"]'),
+    worked: async (card) =>
+      (await card.locator('[data-material-editing="flat"]').count()) > 0,
   },
 };
 
@@ -151,6 +162,28 @@ for (const editor of Object.values(EDITORS)) {
           "[state.game.position.ply.id, state.game.position.plyIsDone]"
         )
       ).toEqual(position);
+    });
+
+    test("gives Enter and Space to its own controls", async ({ page }) => {
+      const card = await open(page, editor);
+      const control = editor.control(card);
+      await control.focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => editor.worked(card)).toBe(true);
+      if (editor.title === "theme") {
+        // Space on a toggle of its own: Checker, under Style
+        const toggle = card
+          .locator(".q-item")
+          .filter({ hasText: "Checker" })
+          .locator('[role="switch"]');
+        const checked = await toggle.getAttribute("aria-checked");
+        await toggle.focus();
+        await page.keyboard.press(" ");
+        await expect(toggle).not.toHaveAttribute("aria-checked", checked);
+      }
+      // (not the game's: Enter drops nothing, Space plays nothing)
+      expect(await store(page, "state.game.selected.pieces.length")).toBe(0);
+      expect(await lastPly(page)).toBe("e4");
     });
 
     test("closes on Escape from inside it", async ({ page }) => {

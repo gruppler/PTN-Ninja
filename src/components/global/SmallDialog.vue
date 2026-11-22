@@ -37,6 +37,9 @@
 import movableDialog from "./movableDialog";
 import maximizableDialog from "./maximizableDialog";
 
+// Marks the control whose Enter or Space is its own (src/boot/shortkey.js)
+const OWN_KEYS = "data-own-keys";
+
 export default {
   name: "small-dialog",
   mixins: [movableDialog, maximizableDialog],
@@ -67,29 +70,55 @@ export default {
   mounted() {
     if (this.seamless) {
       // On the window, in its capture phase: before vue-shortkey's
-      // listeners on the document, whose Escape is the game's
-      window.addEventListener("keydown", this.escape, true);
+      // listeners on the document, whose Escape, Enter and Space are the
+      // game's
+      window.addEventListener("keydown", this.keydown, true);
+      window.addEventListener("keyup", this.keyup, true);
     }
   },
   beforeDestroy() {
-    window.removeEventListener("keydown", this.escape, true);
+    window.removeEventListener("keydown", this.keydown, true);
+    window.removeEventListener("keyup", this.keyup, true);
   },
   methods: {
-    // Escape with focus inside it closes it, as Close does; not while a
-    // menu or popup of its own is open, which Escape closes first
-    escape(event) {
+    // Focus inside it: on the dialog (as it opens) or one of its controls
+    hasFocus() {
       const content = this.$refs.content;
-      if (
-        event.key !== "Escape" ||
-        !content ||
-        !content.contains(document.activeElement) ||
-        document.querySelector(".q-menu")
-      ) {
+      const focused = document.activeElement;
+      return Boolean(
+        content && focused && content.parentElement.contains(focused)
+      );
+    },
+    keydown(event) {
+      if (!this.hasFocus()) {
         return;
       }
-      event.preventDefault();
-      event.stopPropagation();
-      this.$refs.dialog.hide();
+      if (event.key === "Escape") {
+        // Escape closes it, as Close does; not while a menu or popup of
+        // its own is open, which Escape closes first
+        if (!document.querySelector(".q-menu")) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.$refs.dialog.hide();
+        }
+      } else if (
+        (event.key === "Enter" || event.key === " ") &&
+        this.$refs.content.contains(document.activeElement)
+      ) {
+        // Enter and Space work the control that has focus, as with no
+        // game behind: vue-shortkey leaves keys alone while the focused
+        // element is marked (src/boot/shortkey.js), till the key is up
+        document.activeElement.setAttribute(OWN_KEYS, "");
+      }
+    },
+    keyup(event) {
+      if (event.key === "Enter" || event.key === " ") {
+        const marked = document.querySelectorAll(`[${OWN_KEYS}]`);
+        // (after vue-shortkey's own keyup listener has let it pass)
+        setTimeout(() =>
+          marked.forEach((element) => element.removeAttribute(OWN_KEYS))
+        );
+      }
     },
     moveTarget() {
       return this.$refs.content;
