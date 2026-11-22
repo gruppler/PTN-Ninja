@@ -86,7 +86,7 @@ let saved;
 test.beforeEach(async ({ page }) => {
   saved = await store(
     page,
-    "JSON.parse(JSON.stringify({ themeID: state.ui.themeID, themes: state.ui.themes, materials: state.ui.board3DMaterials }))"
+    "JSON.parse(JSON.stringify({ themeID: state.ui.themeID, themes: state.ui.themes, materials: state.ui.board3DMaterials, board3D: state.ui.board3D, board25D: state.ui.board25D }))"
   );
   await setUI(page, "board3D", false);
   await setUI(page, "board25D", false);
@@ -100,13 +100,18 @@ test.afterEach(async ({ page }) => {
     }
   });
   await expect(page.locator(".q-dialog")).toHaveCount(0);
-  await page.evaluate(async ({ themeID, themes, materials }) => {
-    const { dispatch } = window.app.$store;
-    await dispatch("ui/SET_UI", ["boardTransform", [0, 0]]);
-    await dispatch("ui/SET_UI", ["themes", themes]);
-    await dispatch("ui/SET_UI", ["themeID", themeID]);
-    await dispatch("ui/SET_UI", ["board3DMaterials", materials]);
-  }, saved);
+  await page.evaluate(
+    async ({ themeID, themes, materials, board3D, board25D }) => {
+      const { dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", ["board3D", board3D]);
+      await dispatch("ui/SET_UI", ["board25D", board25D]);
+      await dispatch("ui/SET_UI", ["boardTransform", [0, 0]]);
+      await dispatch("ui/SET_UI", ["themes", themes]);
+      await dispatch("ui/SET_UI", ["themeID", themeID]);
+      await dispatch("ui/SET_UI", ["board3DMaterials", materials]);
+    },
+    saved
+  );
 });
 
 for (const editor of Object.values(EDITORS)) {

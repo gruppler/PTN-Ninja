@@ -160,6 +160,15 @@ test("on a phone, the list scrolled as it comes back stays scrolled", async ({
   const box = await scroller.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -top);
-  await page.waitForTimeout(800);
+  // Once the list is no longer kept in place (its follow loop over: ended
+  // by the wheel, or else by the page's easing), it is where the wheel
+  // left it
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.querySelector(".material-editor").__vue__.followScroller
+      )
+    )
+    .toBeFalsy();
   expect(await scroller.evaluate((el) => el.scrollTop)).toBeLessThan(top / 2);
 });

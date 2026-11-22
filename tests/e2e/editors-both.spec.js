@@ -208,6 +208,7 @@ test("Back closes the editor opened last; reload opens what the address says", a
 
   await page.goto("/materials/cap/theme");
   await page.waitForFunction(() => window.app && window.app.$game);
+  await installProbe(page);
   await expect(themeCard(page)).toBeVisible();
   await expect(materialsCard(page)).toBeVisible();
   await expect(
