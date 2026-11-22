@@ -77,7 +77,28 @@
       </smooth-reflow>
       <q-separator />
       <q-card-actions align="right">
-        <q-btn @click="reset" :label="$t('Reset')" flat />
+        <!-- Back to no materials of your own; or, when the theme has
+             some, to a copy of the theme's, to start from -->
+        <q-btn
+          v-if="!themeHasMaterials"
+          @click="reset(false)"
+          :label="$t('Reset')"
+          flat
+        />
+        <q-btn v-else :label="$t('Reset')" icon-right="arrow_drop_down" flat>
+          <q-menu auto-close>
+            <q-list>
+              <q-item @click="reset(true)" clickable>
+                <q-item-section>
+                  {{ $t("Reset to the theme's materials") }}
+                </q-item-section>
+              </q-item>
+              <q-item @click="reset(false)" clickable>
+                <q-item-section>{{ $t("Reset to defaults") }}</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </q-btn>
         <div class="col-grow" />
         <q-btn :label="$t('Close')" color="primary" flat v-close-popup />
       </q-card-actions>
@@ -90,7 +111,11 @@ import MaterialEditor from "../components/settings/MaterialEditor";
 
 import { cloneDeep, isEqual, throttle } from "lodash";
 import { MAX_THEME_NAME_LENGTH, computeFrom } from "../themes";
-import { emptyMaterialSet, normalizeMaterialSet } from "../utils/materials";
+import {
+  emptyMaterialSet,
+  hasMaterials,
+  normalizeMaterialSet,
+} from "../utils/materials";
 import { qualityTier } from "../utils/quality";
 import {
   isUniqueThemeName,
@@ -141,6 +166,9 @@ export default {
     },
     stored() {
       return this.$store.state.ui.board3DMaterials;
+    },
+    themeHasMaterials() {
+      return hasMaterials(this.theme.materials);
     },
   },
   watch: {
@@ -217,11 +245,17 @@ export default {
       this.$store.dispatch("ui/SET_UI", ["themes", themes]);
       this.$store.dispatch("ui/SET_UI", ["themeID", themeID(this.name)]);
     },
-    reset() {
+    // Your materials cleared, or (`fromTheme`) a copy of the theme's
+    reset(fromTheme) {
       this.prompt({
         title: this.$t("Confirm"),
         message: this.$t("confirm.resetMaterials"),
-        success: () => this.setMaterials(emptyMaterialSet()),
+        success: () =>
+          this.setMaterials(
+            fromTheme
+              ? normalizeMaterialSet(cloneDeep(this.theme.materials))
+              : emptyMaterialSet()
+          ),
       });
     },
     // On the way out: every change sent, and a built-in theme's colours

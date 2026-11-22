@@ -296,7 +296,7 @@ Pattern, Uniqueness and Bump need a texture. Sheen and Clearcoat are not drawn a
 
 **Same Materials for Both Players**, on by default, gives both players' pieces the same materials. Turn it off to give each player their own; **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.
 
-A theme can carry materials of its own, which show instead of yours unless **Use My Materials Over the Theme's** is on. **Copy the Theme's Materials** makes them yours, to change. **Reset**, in the editor, clears your materials and leaves the theme's colours as they are.
+A theme can carry materials of its own, which show instead of yours unless **Use My Materials Over the Theme's** is on. **Reset**, in the editor, clears your materials and leaves the theme's colours as they are; when the theme has materials, it offers **Reset to the theme's materials**, which makes a copy of them yours, to change, and **Reset to defaults**.
 
 ## Sound
 

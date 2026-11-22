@@ -791,30 +791,62 @@ test("Reset clears the materials and leaves the colours", async ({ page }) => {
   await closeMaterials(page);
 });
 
-test("Copy the Theme's Materials", async ({ page }) => {
-  await page.evaluate(async () => {
-    await window.app.$router.push("/settings/board/scene3d").catch(() => {});
+// The theme's materials are a starting point: Reset offers them when the
+// theme has some, else it is the plain Reset
+test("Reset offers the theme's materials when it has them", async ({
+  page,
+}) => {
+  const reset = () => dialog(page).getByRole("button", { name: "Reset" });
+  const confirm = () =>
+    page.locator(".q-dialog").getByRole("button", { name: "OK" }).click();
+  const menuItem = (name) =>
+    page.locator(".q-menu .q-item").filter({ hasText: name });
+  // classic has none: the plain Reset
+  await setUI(page, "board3DMaterials", {
+    ...emptyMaterialSet(),
+    all: { texture: "metal" },
   });
-  const settings = page.locator(".settings-dialog");
-  await expect(settings).toBeVisible();
-  const copy = settings.getByRole("button", {
-    name: "Copy the Theme's Materials",
-  });
-  await expect(copy).toBeDisabled();
-  await expect(settings).not.toContainText("The theme's materials are shown");
+  await openMaterials(page);
+  await reset().click();
+  await expect(menuItem("Reset to the theme's materials")).toHaveCount(0);
+  await confirm();
+  await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
+  await closeMaterials(page);
+
+  // A theme with materials: a menu of both
   await saveCopy(
     page,
     "classic",
     {},
     { materials: { all: { texture: "wood" } } }
   );
-  await expect(copy).toBeEnabled();
-  await expect(settings).toContainText("The theme's materials are shown");
-  await copy.click();
+  await setUI(page, "board3DMaterials", {
+    ...emptyMaterialSet(),
+    all: { texture: "metal" },
+  });
+  await openMaterials(page);
+  await reset().click();
+  await menuItem("Reset to the theme's materials").click();
+  await confirm();
   await expect
     .poll(async () => (await materials(page)).all)
     .toEqual({ texture: "wood" });
-  // Edit Materials opens the editor
+  await reset().click();
+  await menuItem("Reset to defaults").click();
+  await confirm();
+  await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
+  await closeMaterials(page);
+
+  // Settings keeps one button, which opens the editor
+  await page.evaluate(async () => {
+    await window.app.$router.push("/settings/board/scene3d").catch(() => {});
+  });
+  const settings = page.locator(".settings-dialog");
+  await expect(settings).toBeVisible();
+  await expect(settings).toContainText("The theme's materials are shown");
+  await expect(
+    settings.getByRole("button", { name: "Copy the Theme's Materials" })
+  ).toHaveCount(0);
   await settings.getByRole("button", { name: "Edit Materials" }).click();
   await expect(dialog(page)).toBeVisible();
   await closeMaterials(page, "/settings/board/scene3d");
@@ -874,7 +906,8 @@ test("the 3D section shows the rows", async ({ page }) => {
   const materialsRow = settings.locator('[data-setting="ui:board3DMaterials"]');
   await expect(materialsRow).toContainText("Materials");
   await expect(materialsRow).toContainText("Materials show in the 3D view");
-  await expect(materialsRow.locator(".q-btn")).toHaveCount(2);
+  await expect(materialsRow.locator(".q-btn")).toHaveCount(1);
+  await expect(materialsRow.locator(".q-btn")).toHaveText(/Edit Materials/);
   await expect(materialsRow.locator(".q-btn--outline")).toHaveCount(0);
   await expect(
     settings.locator('[data-setting="ui:board3DMaterialsOverTheme"]')

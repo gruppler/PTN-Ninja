@@ -15,27 +15,17 @@
           flat
           dense
         />
-        <q-btn
-          @click="copyTheme"
-          :label="$t('Copy the Theme\'s Materials')"
-          :disable="disable || !themeHasMaterials"
-          icon="copy"
-          no-caps
-          flat
-          dense
-        />
       </div>
     </q-item-section>
   </q-item>
 </template>
 
 <script>
-import { cloneDeep } from "lodash";
 import { getBoardView } from "../../utils/boardView";
-import { hasMaterials, normalizeMaterialSet } from "../../utils/materials";
+import { hasMaterials } from "../../utils/materials";
 
-// Settings › Board › 3D › Materials: the editor, and the theme's materials
-// to start from
+// Settings › Board › 3D › Materials: the editor (whose Reset offers the
+// theme's materials, when it has some, to start from)
 export default {
   name: "SettingMaterials",
   props: {
@@ -61,14 +51,6 @@ export default {
         captions.push(this.$t("hint.materialsIn3D"));
       }
       return captions;
-    },
-  },
-  methods: {
-    copyTheme() {
-      this.$store.dispatch("ui/SET_UI", [
-        "board3DMaterials",
-        normalizeMaterialSet(cloneDeep(this.themeMaterials)),
-      ]);
     },
   },
 };
