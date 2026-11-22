@@ -670,6 +670,10 @@ export function createScene(
   const tierSurfaces = surfaces.filter((material) => material.userData.layered);
   // The moving frames' intervals, for Auto (tiers.js createFrameTimer)
   const frameTimer = createFrameTimer();
+  // Pieces set off: for the frame timer, in real time
+  const movesBegin = () => {
+    if (moving > 0) frameTimer.begin(performance.now());
+  };
   // Whether the fill lamps' shadow maps are drawn in frames where pieces
   // move (setFillShadowsMoving, the developer's switch)
   let fillShadowsMoving = true;
@@ -1886,6 +1890,7 @@ export function createScene(
     const start = clock();
     const plan = planFlip(movers, still, boardSize(), turn.normal);
     moving = movers.length;
+    movesBegin();
     // The highest the movers are lifted, for the key lamp's shadow
     const raise = Math.max(
       0,
@@ -2134,6 +2139,7 @@ export function createScene(
     if (motions.size) {
       animations.push(pieceMotion);
       placeMoving(now);
+      movesBegin();
     }
     return [...new Set(landings.map((t) => Math.round(t * 1e9) / 1e9))].sort(
       (a, b) => a - b
@@ -2214,6 +2220,7 @@ export function createScene(
     };
     animations.push(animation);
     pose(0);
+    movesBegin();
     return animation;
   };
 

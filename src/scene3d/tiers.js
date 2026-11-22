@@ -264,11 +264,12 @@ export const STARVE_MS = 10000;
 //
 // The scene is free when it is at rest (`atRest()`: nothing animates,
 // waits to, or drives the view) and the user is doing nothing with it
-// (`busy()` false: no drag, zoom, resize or scrubbing); quiet when it is
-// free and not stepping through the game either (`stepping()` false: no
-// Play); and at a quiet rest once it has been quiet for QUIET_MS. Nothing
-// is done in a frame: a task after the frame (and, in a rest, after the
-// rest's first frame has been presented) looks again and acts.
+// (`busy()` false: no drag, zoom, resize or scrubbing, no hotkey or slider
+// held); quiet when it is free and not stepping through the game either
+// (`stepping()` false: no Play, no Backward or Forward held); and at a
+// quiet rest once it has been quiet for QUIET_MS. Nothing is done in a
+// frame: a task after the frame (and, in a rest, after the rest's first
+// frame has been presented) looks again and acts.
 //
 // With parallel compiles (`parallel()`), the tier's programs are compiled
 // (`compile(tier)`, compileTier's, or null) at the first rest the user is
@@ -279,11 +280,13 @@ export const STARVE_MS = 10000;
 // length. The spinner (`onCompiling(true)`, then false) shows once a
 // compile has gone on for SPINNER_AFTER, at a quiet rest only.
 //
-// Without them (`parallel()` false), the first use of new programs compiles
-// them on the page's thread: nothing is done before a quiet rest, where the
-// spinner is shown and painted (two frames) before the tier is applied with
-// them; a rest that ends meanwhile takes the spinner away, and the next
-// quiet rest starts again. Never for programs already made.
+// Without them (`parallel()` false), compiling holds up the page's thread:
+// nothing is done before a quiet rest, where the spinner is shown and
+// painted (two frames) before the tier is compiled and applied, in one
+// task; a rest that ends meanwhile takes the spinner away, and the next
+// quiet rest starts again. Never the spinner for a tier compiled before
+// (one applied, or in use when a change was asked for), whose programs
+// three.js keeps with the materials: compiled and applied at once.
 //
 // `settled()` is said as the scene settles (which a quiet rest starts
 // from); `cancel()` drops a change waiting (the scene lost, left or let
@@ -300,6 +303,8 @@ export function createTierChange({
   onCompiling,
 }) {
   let job = null;
+  // The tiers whose programs have been compiled
+  const known = new Set();
   let spinning = false;
   let frame = null;
   let task = null;
@@ -343,6 +348,7 @@ export function createTierChange({
   const swap = () => {
     const { tier, compiled } = job;
     job = null;
+    known.add(tier);
     try {
       apply(tier);
     } finally {
@@ -351,6 +357,7 @@ export function createTierChange({
     }
   };
   const start = (t) => {
+    job.started = true;
     let compiled = null;
     try {
       compiled = compile(job.tier);
@@ -398,7 +405,12 @@ export function createTierChange({
     const starved = free && landed && parallel() && t - job.since >= STARVE_MS;
     if (job.phase === "waiting") {
       if (!(parallel() ? free && landed : quiet)) return;
-      start(t);
+      if (parallel() || known.has(job.tier)) {
+        start(t);
+      } else {
+        // Compiled behind the spinner, once it has been painted
+        job.phase = "sync";
+      }
     }
     if (job.phase === "compiling") {
       const waited = t - job.start;
@@ -429,13 +441,16 @@ export function createTierChange({
       spin(true);
       return;
     }
-    // Painting the spinner: applied once it has been, if still quiet
-    if (!still) {
-      job.phase = "sync";
+    // Painting the spinner: once it has been, if still quiet, compiled (if
+    // it isn't yet) and applied
+    if (!quiet) {
+      job.phase = job.started ? "sync" : "waiting";
       spin(false);
       return;
     }
-    if (job.frames >= 2) swap();
+    if (job.frames < 2) return;
+    if (!job.started) start(t);
+    swap();
   };
   const loop = () => {
     frame = null;
@@ -463,7 +478,14 @@ export function createTierChange({
         stop();
         return;
       }
-      job = { tier, phase: "waiting", since: now(), compiled: null };
+      known.add(inUse());
+      job = {
+        tier,
+        phase: "waiting",
+        since: now(),
+        compiled: null,
+        started: false,
+      };
       quietSince = null;
       unland();
       if (frame === null) frame = requestAnimationFrame(loop);
@@ -608,33 +630,44 @@ export function pieceVariants({
   };
 }
 
-// The last ≤ 60 frame intervals (ms) drawn while pieces moved: `frame(now,
-// moving)` for each frame drawn, at `now` in real milliseconds (not the
-// scene's clock, which Animation Speed and slow motion scale); an interval
-// is taken between two frames in a row that both moved. `clear()` forgets
-// them.
+// The last ≤ 60 frame intervals (ms) drawn while pieces moved: `begin(now)`
+// as pieces start to move, and `frame(now, moving)` for each frame drawn,
+// at `now` in real milliseconds (not the scene's clock, which Animation
+// Speed and slow motion scale). An interval is taken between two frames in
+// a row that both moved, and up to the frame that ends a move (the first
+// that doesn't): from the last frame that moved, or, where none did, from
+// the move's start. So a device that draws a whole move in one frame is
+// timed too. `clear()` forgets them.
 export const FRAME_INTERVALS = 60;
 export function createFrameTimer() {
+  // The last frame that moved, and the start of a move no frame has yet
   let last = null;
+  let began = null;
   let list = [];
+  const take = (interval) => {
+    list.push(interval);
+    if (list.length > FRAME_INTERVALS) {
+      list = list.slice(-FRAME_INTERVALS);
+    }
+  };
   return {
+    begin(now) {
+      if (last === null && began === null) began = now;
+    },
     frame(now, moving) {
-      if (!moving) {
-        last = null;
-        return;
-      }
       if (last !== null) {
-        list.push(now - last);
-        if (list.length > FRAME_INTERVALS) {
-          list = list.slice(-FRAME_INTERVALS);
-        }
+        take(now - last);
+      } else if (began !== null && !moving) {
+        take(now - began);
       }
-      last = now;
+      began = null;
+      last = moving ? now : null;
     },
     intervals: () => [...list],
     clear() {
       list = [];
       last = null;
+      began = null;
     },
   };
 }

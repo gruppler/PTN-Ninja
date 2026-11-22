@@ -110,6 +110,7 @@
         <q-slider
           :value="state.value"
           @input="set"
+          @pointerdown.native="slideStart"
           :min="entry.min"
           :max="entry.max"
           :step="entry.step"
@@ -328,9 +329,39 @@ export default {
       return this.entry.unit ? value + " " + this.$t(this.entry.unit) : value;
     },
   },
+  created() {
+    // Whether its slider is held down (not data: the template never shows it)
+    this.sliding = false;
+  },
+  beforeDestroy() {
+    this.slideEnd();
+  },
   methods: {
     set(value) {
       this.scope.set(this.entry, value);
+    },
+    // A slider held down, till it is let go (or the page loses it): what
+    // must not happen meanwhile (the 3D board's change of Quality tier)
+    // waits
+    slideStart() {
+      if (this.sliding) {
+        return;
+      }
+      this.sliding = true;
+      window.addEventListener("pointerup", this.slideEnd, true);
+      window.addEventListener("pointercancel", this.slideEnd, true);
+      window.addEventListener("blur", this.slideEnd);
+      this.$store.commit("ui/SET_SLIDING", true);
+    },
+    slideEnd() {
+      if (!this.sliding) {
+        return;
+      }
+      this.sliding = false;
+      window.removeEventListener("pointerup", this.slideEnd, true);
+      window.removeEventListener("pointercancel", this.slideEnd, true);
+      window.removeEventListener("blur", this.slideEnd);
+      this.$store.commit("ui/SET_SLIDING", false);
     },
     // Saves theme code and switches to it, without opening the theme editor
     async importTheme(json) {

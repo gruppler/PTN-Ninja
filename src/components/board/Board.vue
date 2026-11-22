@@ -244,6 +244,14 @@ const LAYOUT_SETTLE = 400;
 // How long after a size changes Quasar's QResizeObserver reports it, in ms
 // (its default debounce)
 const OBSERVER_DEBOUNCE = 100;
+// How long a turn or zoom of the view may go with no input of its own, in
+// ms, and still count as under way for a change of Quality tier (its end
+// may have gone unseen)
+const GESTURE_STALE_MS = 2000;
+// How long after a pointer is let go a drag its own handlers leave under way
+// is ended, in ms: after Quasar's touch-pan, which ends a mouse's drag 50 ms
+// after its release
+const RELEASE_WAIT = 150;
 // A zoom the scene can use, whatever was saved (in storage, by sync, or in
 // an embed's settings): within the range, and 1 for anything not a number
 const clampZoom = (zoom) =>
@@ -1078,6 +1086,8 @@ export default {
       if (!listen) {
         window.removeEventListener("pointermove", this.gesturePointer, true);
         window.removeEventListener("blur", this.gestureBlur);
+        window.removeEventListener("pointerup", this.gestureRelease, true);
+        window.removeEventListener("pointercancel", this.gestureRelease, true);
         cancelAnimationFrame(this.sceneHoverFrame);
         this.sceneHoverFrame = null;
         this.sceneHoverEvent = null;
@@ -1215,10 +1225,57 @@ export default {
         };
       }
     },
-    // Focus lost while the view zooms: a trackpad's gestureend, or the
-    // wheel's last event, may never come. The zoom ends where it is.
+    // Focus lost while the view turns or zooms: the button's release, a
+    // trackpad's gestureend, the fingers' lifting or the wheel's last event
+    // may never come. The gesture ends where it is.
     gestureBlur() {
-      if (this.zooming && !this.pinching) {
+      this.endViewGesture(true);
+    },
+    // A pointer let go, or taken over by the browser, while the view turns:
+    // once the drag's own handlers have had it, a drag they leave under way
+    // (and no drag begun since) ends (a release outside the window they
+    // missed)
+    gestureRelease(event) {
+      if (
+        event.type === "pointerup" &&
+        (event.pointerType !== "mouse" || event.buttons & 5)
+      ) {
+        return;
+      }
+      const drag = this.dragCount;
+      setTimeout(() => {
+        if (this.dragCount === drag) {
+          this.endViewGesture(false);
+        }
+      }, RELEASE_WAIT);
+    },
+    // Ends the view's turn and zoom where they are, as their own ends would;
+    // `all`: the zoom too
+    endViewGesture(all) {
+      if (this.middleFrom) {
+        this.middleRelease();
+      } else if (this.rotating && !this.pinching) {
+        this.rotating = false;
+        this.panEnded = true;
+        this.restView();
+      }
+      if (!all) {
+        return;
+      }
+      if (this.pinching) {
+        cancelAnimationFrame(this.pinchFrame);
+        this.pinchFrame = null;
+        this.pinchDistance = null;
+        this.pinching = false;
+        this.zooming = false;
+        this.rotating = false;
+        this.panEnded = true;
+        this.setZoom(this.zoom, true);
+        if (this.pinchTilt) {
+          this.pinchTilt = null;
+          this.restView();
+        }
+      } else if (this.zooming) {
         clearTimeout(this.wheelZoomTimer);
         this.wheelZoomTimer = null;
         this.setZoom(this.zoom, true);
@@ -1280,17 +1337,27 @@ export default {
     },
     // Whether the user is doing something with the board that a change of
     // Quality tier must not land in (BoardScene's `busy`): turning or zooming
-    // the view (the wheel's zoom till it has settled), a resize till it has
-    // settled, or stepping through the game by the scrubber or the wheel
+    // the view (the wheel's zoom till it has settled; no longer once it has
+    // had no input for GESTURE_STALE_MS), a resize till it has settled,
+    // stepping through the game by the scrubber or the wheel, holding down a
+    // hotkey that turns or flips the board, or a slider in Settings
     sceneUserBusy() {
-      return (
-        this.rotating ||
-        this.zooming ||
-        this.pinching ||
-        this.resizing ||
-        this.scrubbing ||
-        this.isWheelScrubbing
+      const { sliding, transformHeld } = this.$store.state.ui;
+      const gesture =
+        (this.rotating || this.zooming || this.pinching) &&
+        performance.now() - this.viewInputAt < GESTURE_STALE_MS;
+      return Boolean(
+        gesture ||
+          this.resizing ||
+          this.scrubbing ||
+          this.isWheelScrubbing ||
+          sliding ||
+          transformHeld
       );
+    },
+    // Input to a turn or zoom of the view
+    viewInput() {
+      this.viewInputAt = performance.now();
     },
     // A double click resets the zoom where nothing is picked
     sceneDoubleClick(event) {
@@ -1595,6 +1662,17 @@ export default {
       if (!this.board3D) {
         return;
       }
+      this.viewInput();
+      // The rest of a drag ended where its end went unseen turns nothing
+      if (event.isFirst) {
+        this.dragCount++;
+        this.panEnded = false;
+      } else if (this.panEnded) {
+        if (event.isFinal) {
+          this.panEnded = false;
+        }
+        return;
+      }
       // Two fingers zoom and tilt by themselves; the pan they began, or end,
       // tilts nothing
       if (this.pinching) {
@@ -1835,6 +1913,7 @@ export default {
       }
     },
     wheelZoom(event) {
+      this.viewInput();
       this.zooming = true;
       this.setZoom(this.zoom * Math.exp(-wheelDeltaY(event) * WHEEL_ZOOM));
       clearTimeout(this.wheelZoomTimer);
@@ -1885,6 +1964,7 @@ export default {
         return;
       }
       if (!this.pinching) {
+        this.viewInput();
         cancelAnimationFrame(this.pinchFrame);
         this.pinchFrame = null;
         this.pinching = true;
@@ -1915,6 +1995,7 @@ export default {
         return;
       }
       event.preventDefault();
+      this.viewInput();
       this.setZoom(
         (this.pinchZoom * touchDistance(event.touches)) / this.pinchDistance
       );
@@ -2065,11 +2146,13 @@ export default {
     },
     gestureStart(event) {
       event.preventDefault();
+      this.viewInput();
       this.zooming = true;
       this.pinchZoom = this.zoom;
     },
     gestureChange(event) {
       event.preventDefault();
+      this.viewInput();
       this.setZoom(this.pinchZoom * event.scale);
     },
     gestureEnd(event) {
@@ -2196,6 +2279,13 @@ export default {
     // gestures as they go
     this.sceneSwitchFrame = null;
     this.sceneReleaseTimer = null;
+    // When the view's turn or zoom last had input (sceneUserBusy); and
+    // whether the left button's drag was ended for it (endViewGesture), so
+    // that the rest of it turns nothing
+    this.viewInputAt = 0;
+    this.panEnded = false;
+    // The drags begun (gestureRelease)
+    this.dragCount = 0;
     // The frame that waits for the spinner to be painted (set already if 3D
     // was chosen as the board was made)
     this.sceneMountFrame = this.sceneMountFrame || null;
@@ -2270,6 +2360,8 @@ export default {
       const method = gesture ? "addEventListener" : "removeEventListener";
       window[method]("pointermove", this.gesturePointer, true);
       window[method]("blur", this.gestureBlur);
+      window[method]("pointerup", this.gestureRelease, true);
+      window[method]("pointercancel", this.gestureRelease, true);
       if (gesture) {
         cancelAnimationFrame(this.sceneHoverFrame);
         this.sceneHoverFrame = null;

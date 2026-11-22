@@ -475,6 +475,79 @@ test("Auto times the frame loop's moving frames only", async ({ page }) => {
   expect(Math.min(...intervals), JSON.stringify(intervals)).toBeGreaterThan(4);
 });
 
+// A move drawn in a single frame: Auto's verdict from the frames that end
+// moves alone (each from the move's start)
+test("Auto steps down where each move is drawn in one slow frame", async ({
+  page,
+}) => {
+  await sceneQuality(page, { auto: true });
+  await show(page, PLACED);
+  await freshAuto(page);
+  await page.evaluate(() => {
+    const scene = window.__vm.BoardScene.scene;
+    scene.clearMotionIntervals();
+    // Every move over at the first frame after it starts, and every frame
+    // held up 50 ms (more than AUTO.slowMs) before the scene draws it
+    scene.setTimeScale(1000);
+    window.__slowFrames = true;
+    const slow = () => {
+      if (!window.__slowFrames) return;
+      const until = performance.now() + 50;
+      while (performance.now() < until);
+      requestAnimationFrame(slow);
+    };
+    requestAnimationFrame(slow);
+  });
+  let steps;
+  try {
+    // Back and forth, AUTO.minIntervals moves, each once the last settled,
+    // counting the frames drawn with pieces moving
+    steps = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const vm = window.__vm.BoardScene;
+          const { dispatch } = window.app.$store;
+          const steps = [];
+          let left = 32;
+          let frames = vm.scene.stats().frames;
+          const next = () => {
+            if (left-- <= 0) {
+              vm.$off("settled", onSettled);
+              resolve(steps);
+              return;
+            }
+            frames = vm.scene.stats().frames;
+            dispatch(left % 2 ? "game/PREV" : "game/NEXT", {
+              half: false,
+              times: 1,
+            });
+          };
+          const onSettled = () => {
+            const stats = vm.scene.stats();
+            steps.push({
+              frames: stats.frames - frames,
+              intervals: vm.scene.motionIntervals().length,
+              tier: vm.autoTier,
+            });
+            setTimeout(next, 0);
+          };
+          vm.$on("settled", onSettled);
+          next();
+        })
+    );
+  } finally {
+    await page.evaluate(() => {
+      window.__slowFrames = false;
+      window.__vm.BoardScene.scene.setTimeScale(1);
+    });
+  }
+  const label = JSON.stringify(steps);
+  // Each move in one frame, or few
+  expect(Math.max(...steps.map((step) => step.frames)), label).toBeLessThan(4);
+  await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+  expect(await stored(page)).toBe("low");
+});
+
 test("two quick changes of tier end on the last", async ({ page }) => {
   await sceneQuality(page);
   await show(page);
@@ -778,12 +851,22 @@ const spyTier = (page) =>
       requestAnimationFrame(() => note("presented"));
     };
     vm.$on("settled", onSettled);
+    // (a frame after the one it shows in has begun: by then that one has
+    // been presented)
     const unwatch = board.$watch(
       "sceneLoading",
-      (on) => note(on ? "spinner" : "spinner off"),
+      (on) => {
+        note(on ? "spinner" : "spinner off");
+        if (on) {
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => note("spinner painted"))
+          );
+        }
+      },
       { sync: true }
     );
     window.__tierSpy = {
+      log,
       stop() {
         vm.applyQuality = apply;
         scene.compileQuality = compile;
@@ -1132,14 +1215,28 @@ test("without parallel compiles, nothing compiles or spins while Play runs", asy
     const label = JSON.stringify(log);
     // Play ran, with rests between its steps
     expect(named(log, "settled").length, label).toBeGreaterThan(3);
-    // Spinner, compile and swap only once Play had stopped, at rest
-    const tier = named(log, "compile", "spinner", "apply", "spinner off");
+    // Spinner, compile and swap only once Play had stopped, at rest: the
+    // spinner painted before the compile
+    const tier = named(
+      log,
+      "compile",
+      "spinner",
+      "spinner painted",
+      "apply",
+      "spinner off"
+    );
     expect(
       tier.map((entry) => entry.what),
       label
-    ).toEqual(["compile", "spinner", "apply", "spinner off"]);
+    ).toEqual([
+      "spinner",
+      "spinner painted",
+      "compile",
+      "apply",
+      "spinner off",
+    ]);
     tier
-      .slice(0, 3)
+      .slice(0, 4)
       .forEach((entry) =>
         expect(entry, label).toEqual(
           expect.objectContaining({ playing: false, atRest: true, moving: 0 })
@@ -1150,6 +1247,231 @@ test("without parallel compiles, nothing compiles or spins while Play runs", asy
   } finally {
     await openApp(page, { timeout: 120000 });
   }
+});
+
+test("without parallel compiles, nothing compiles or spins while Backward is held", async ({
+  page,
+}) => {
+  try {
+    await patchedPage(page, { hideParallel: true });
+    await show(page, PLACED);
+    await setUI(page, "playSpeed", 60);
+    const back = page.locator(".play-controls button:has(.mdi-chevron-left)");
+    await expect(back).toBeVisible();
+    await holdClock(page);
+    await spyTier(page);
+    let log;
+    try {
+      // Backward held, a step a second (resting between them); High asked
+      // for as it starts; the clock running on (ten times as fast as real
+      // time) all the while, so that each rest is long on it
+      const box = await back.boundingBox();
+      await page.evaluate(() => {
+        window.__ticking = setInterval(() => (window.__tierClock += 500), 50);
+      });
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await expect
+        .poll(() => page.evaluate(() => window.app.$store.state.ui.playing))
+        .toBe(true);
+      await setUI(page, "board3DQuality", "high");
+      // Three rests of the hold, then let go
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                window.__tierSpy.log.filter((e) => e.what === "settled").length
+            ),
+          { timeout: 120000 }
+        )
+        .toBeGreaterThan(2);
+      expect(await pending(page)).toBe(true);
+      expect((await stats(page)).quality.tier).toBe("medium");
+      await page.mouse.up();
+      await expect
+        .poll(() => page.evaluate(() => window.app.$store.state.ui.playing))
+        .toBe(false);
+      await expect
+        .poll(() => tierShown(page), { timeout: 120000 })
+        .toBe("high");
+    } finally {
+      await page.mouse.up();
+      await page.evaluate(() => clearInterval(window.__ticking));
+      log = await stopSpying(page);
+      await setUI(page, "playSpeed", 120);
+    }
+    const label = JSON.stringify(log);
+    // Spinner, compile and swap only once the hold had ended, at rest
+    const tier = named(log, "compile", "spinner", "apply");
+    expect(
+      tier.map((entry) => entry.what),
+      label
+    ).toEqual(["spinner", "compile", "apply"]);
+    tier.forEach((entry) =>
+      expect(entry, label).toEqual(
+        expect.objectContaining({ playing: false, atRest: true, moving: 0 })
+      )
+    );
+    const settled = named(log, "settled");
+    expect(settled.length, label).toBeGreaterThan(2);
+    expect(
+      settled.slice(0, 3).every((entry) => entry.playing),
+      label
+    ).toBe(true);
+  } finally {
+    await openApp(page, { timeout: 120000 });
+  }
+});
+
+// Board's sceneUserBusy
+const userBusy = (page) =>
+  page.evaluate(() => window.__vm.Board.sceneUserBusy());
+// A drag of the view begun at the board's empty space, held down
+const startDrag = async (page) => {
+  const [x, y] = await emptySpace(page);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 4; i++) {
+    await page.mouse.move(x + 10 * i, y - 10 * i);
+  }
+  expect(await page.evaluate(() => window.__vm.Board.rotating)).toBe(true);
+  expect(await userBusy(page)).toBe(true);
+  return [x, y];
+};
+
+test("a drag whose end goes unseen stops counting as busy", async ({
+  page,
+}) => {
+  await sceneQuality(page);
+  await show(page);
+  try {
+    // Focus lost mid-drag: it ends there, and the rest of it turns nothing
+    const [x, y] = await startDrag(page);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    expect(await page.evaluate(() => window.__vm.Board.rotating)).toBe(false);
+    expect(await userBusy(page)).toBe(false);
+    const tilt = await page.evaluate(() => window.__vm.Board.boardRotation);
+    await page.mouse.move(x + 100, y - 100);
+    expect(await page.evaluate(() => window.__vm.Board.boardRotation)).toEqual(
+      tilt
+    );
+    await page.mouse.up();
+    await sceneAtRest(page);
+
+    // The pointer taken over by the browser: likewise
+    await startDrag(page);
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new PointerEvent("pointercancel", { pointerType: "mouse" })
+      )
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.rotating))
+      .toBe(false);
+    expect(await userBusy(page)).toBe(false);
+    await page.mouse.up();
+    await sceneAtRest(page);
+
+    // Held with no input: busy for 2 s, then no longer, though the drag
+    // goes on
+    const [x2, y2] = await startDrag(page);
+    // (from the drag's last input)
+    const since = await page.evaluate(() => window.__vm.Board.viewInputAt);
+    await expect
+      .poll(() => userBusy(page), { timeout: 10000, intervals: [100] })
+      .toBe(false);
+    const after = await page.evaluate(() => performance.now());
+    expect(after - since).toBeGreaterThanOrEqual(2000);
+    expect(await page.evaluate(() => window.__vm.Board.rotating)).toBe(true);
+    // Input again: busy again
+    await page.mouse.move(x2 + 60, y2 - 60);
+    expect(await userBusy(page)).toBe(true);
+  } finally {
+    await page.mouse.up();
+    await sceneAtRest(page);
+  }
+});
+
+test("a tier waits while a hotkey turns the board, held down, and while a slider in Settings is", async ({
+  page,
+}) => {
+  await sceneQuality(page);
+  await show(page);
+  await chooseQuality(page, "medium");
+  await holdClock(page);
+  await spyTier(page);
+  let log;
+  try {
+    // Rotate Left's hotkey, held
+    await page.keyboard.down("[");
+    expect(await userBusy(page)).toBe(true);
+    await setUI(page, "board3DQuality", "low");
+    await sceneAtRest(page);
+    await quietFor(page, QUIET_MS * 4);
+    await quietFor(page, QUIET_MS * 4);
+    expect(await userBusy(page)).toBe(true);
+    expect(await pending(page)).toBe(true);
+    await page.keyboard.up("[");
+    expect(await userBusy(page)).toBe(false);
+    await quietFor(page, QUIET_MS);
+    await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
+
+    // Animation Speed's slider in Settings, held down
+    await page.evaluate(() =>
+      window.app.$router.push("/settings/board/view").then(
+        () => null,
+        () => null
+      )
+    );
+    const slider = page
+      .locator('[data-setting="ui:animationSpeed"]')
+      .first()
+      .locator('[role="slider"]');
+    await expect(slider).toBeVisible();
+    await expect(async () => {
+      const box = await slider.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      if (!(await userBusy(page))) {
+        await page.mouse.up();
+        throw new Error("not held");
+      }
+    }).toPass({ timeout: 10000 });
+    await setUI(page, "board3DQuality", "medium");
+    await sceneAtRest(page);
+    await quietFor(page, QUIET_MS * 4);
+    await quietFor(page, QUIET_MS * 4);
+    expect(await userBusy(page)).toBe(true);
+    expect(await pending(page)).toBe(true);
+    expect((await stats(page)).quality.tier).toBe("low");
+    await page.mouse.up();
+    expect(await userBusy(page)).toBe(false);
+    await quietFor(page, QUIET_MS);
+    await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("medium");
+  } finally {
+    await page.keyboard.up("[");
+    await page.mouse.up();
+    await page.evaluate(async () => {
+      await window.app.$router.push("/").then(
+        () => null,
+        () => null
+      );
+      await window.app.$store.dispatch("ui/RESET_TRANSFORM");
+    });
+    await setUI(page, "animationSpeed", 1);
+    log = await stopSpying(page);
+  }
+  const applied = named(log, "apply");
+  expect(
+    applied.map((entry) => entry.tier),
+    JSON.stringify(log)
+  ).toEqual(["low", "medium"]);
+  applied.forEach((entry) =>
+    expect(entry).toEqual(
+      expect.objectContaining({ atRest: true, busy: false })
+    )
+  );
 });
 
 test("Auto stays off under a pinned tier", async ({ page }) => {

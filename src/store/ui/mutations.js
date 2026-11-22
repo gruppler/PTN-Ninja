@@ -66,6 +66,14 @@ export const SET_PLAYING = (state, playing) => {
   state.playing = playing;
 };
 
+export const SET_SLIDING = (state, sliding) => {
+  state.sliding = sliding;
+};
+
+export const SET_TRANSFORM_HELD = (state, held) => {
+  state.transformHeld = held;
+};
+
 export const SET_PLY_PREVIEW_ACTIVE = (state, active) => {
   state.plyPreviewActive = active;
 };

@@ -242,6 +242,11 @@ const state = {
   plyPreviewActive: false,
   // Whether Play is stepping through the game (NavControls)
   playing: false,
+  // Whether a slider in Settings is held down (SettingRow)
+  sliding: false,
+  // Whether a hotkey that turns or flips the board is held down
+  // (BoardToggles)
+  transformHeld: false,
   branchMenuOpen: false,
   thumbnails: {},
   shortLinks: {},

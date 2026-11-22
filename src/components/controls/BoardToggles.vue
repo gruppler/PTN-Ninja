@@ -238,8 +238,35 @@ const SECTIONS = [
   { key: "sound", category: "board", section: "sound" },
 ];
 
+// The hotkeys that turn or flip the board: held down, the 3D board's change
+// of Quality tier waits till they are let go
+const HELD_TRANSFORMS = [
+  "rotate180",
+  "rotateLeft",
+  "rotateRight",
+  "flipHorizontal",
+  "flipVertical",
+];
+// Cmd on a Mac, the Windows key elsewhere ("OS" in older Firefox): a Mac
+// sends no keyup for a key let go while Cmd is down
+const META = ["Meta", "OS"];
+
 export default {
   name: "BoardToggles",
+  created() {
+    // Not data: the template never shows them
+    this.lastKeydown = null;
+    this.heldKey = null;
+  },
+  mounted() {
+    window.addEventListener("keydown", this.onKeydown, true);
+    window.addEventListener("keyup", this.onKeyup, true);
+  },
+  beforeDestroy() {
+    window.removeEventListener("keydown", this.onKeydown, true);
+    window.removeEventListener("keyup", this.onKeyup, true);
+    this.releaseKey();
+  },
   components: { FullscreenToggle, SettingsLink },
   props: ["fullscreenTarget"],
   data() {
@@ -333,6 +360,46 @@ export default {
     },
     transformHotkey({ srcKey }) {
       this[srcKey]();
+      if (HELD_TRANSFORMS.includes(srcKey) && this.lastKeydown) {
+        this.holdKey(this.lastKeydown);
+      }
+    },
+    // A transform's hotkey held down, from its keydown till its keyup (or
+    // a sign the keyup may never come: Cmd, focus lost, the page hidden)
+    holdKey({ key, code }) {
+      if (!this.heldKey) {
+        window.addEventListener("blur", this.releaseKey);
+        document.addEventListener("visibilitychange", this.releaseKey);
+        this.$store.commit("ui/SET_TRANSFORM_HELD", true);
+      }
+      this.heldKey = { key, code };
+    },
+    releaseKey() {
+      if (this.heldKey) {
+        this.heldKey = null;
+        window.removeEventListener("blur", this.releaseKey);
+        document.removeEventListener("visibilitychange", this.releaseKey);
+        this.$store.commit("ui/SET_TRANSFORM_HELD", false);
+      }
+    },
+    // The latest keydown, seen before vue-shortkey handles it, for its
+    // `key` and `code`, which the shortkey event does not carry
+    onKeydown(event) {
+      this.lastKeydown = { key: event.key, code: event.code };
+      if (this.heldKey && META.includes(event.key)) {
+        this.releaseKey();
+      }
+    },
+    onKeyup(event) {
+      const held = this.heldKey;
+      if (
+        held &&
+        (event.key === held.key ||
+          (held.code && event.code === held.code) ||
+          META.includes(event.key))
+      ) {
+        this.releaseKey();
+      }
     },
     toggleHighlighter() {
       this.highlighterEnabled = !this.highlighterEnabled;
