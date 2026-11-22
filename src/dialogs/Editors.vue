@@ -340,10 +340,13 @@ export default {
       }
     },
     // The theme hotkey (and the header's button for an editor not open):
-    // an editor opened, beside
-    // the one open where there is room, else in its place; or closed
+    // an editor opened, beside the one open where there is room, else in
+    // its place; hidden by a narrow screen, shown (as the button shows
+    // it); or, shown, closed
     toggleEditor(editor) {
-      if (this.opened.includes(editor)) {
+      if (this.opened.includes(editor) && !this.shown.includes(editor)) {
+        this.showOther(editor);
+      } else if (this.opened.includes(editor)) {
         const vm = this.editorVm(editor);
         if (vm) {
           vm.close();

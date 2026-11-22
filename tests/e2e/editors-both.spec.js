@@ -1103,6 +1103,22 @@ test.describe("stacking", () => {
     }
   });
 
+  // (n3) Shift+T, the theme editor hidden by a narrow screen: shown
+  test("on a narrow screen, Shift+T shows the hidden theme editor", async ({
+    page,
+  }) => {
+    await openBoth(page);
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect(materialsCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Shift+T");
+    await expect(themeCard(page)).toBeVisible();
+    await expect(materialsCard(page)).toHaveCount(0);
+    expect(await path(page)).toBe("/materials/theme");
+  });
+
   test("on a narrow screen, the button shows the hidden editor", async ({
     page,
   }) => {
