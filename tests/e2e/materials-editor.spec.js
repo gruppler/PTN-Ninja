@@ -298,8 +298,6 @@ test("Use … names the slot it would take from", async ({ page }) => {
 test("Everything reaches what has no material of its own", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "flat");
-  // (Flats alone: Capstones keep taking Everything's)
-  await unlink(page);
   await chooseTexture(page, "Wood");
   await chooseSlot(page, "all");
   await chooseTexture(page, "Stone");
@@ -689,8 +687,6 @@ test("a border's glass takes its piece's frost", async ({ page }) => {
 test("the players can share, copy, or differ", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "flat");
-  // (each part alone: the players' flats then differ)
-  await unlink(page);
   await chooseTexture(page, "Wood");
   // (on the list, beside the pieces)
   await toList(page);
@@ -811,8 +807,6 @@ test("choosing a texture gives its own look; Reset brings it back", async ({
   await openMaterials(page);
   for (const [slot, group] of Object.entries(LOOK_SLOTS)) {
     await chooseSlot(page, slot);
-    // (each part alone, leaving the others to take Everything's)
-    await unlink(page);
     // (a number of its own first, which the texture replaces)
     await setSlider(page, "roughness", 0.95);
     for (const [texture, label] of Object.entries(TEXTURE_LABELS)) {
@@ -903,6 +897,98 @@ test("an edit changes every part with the same material, or this one alone", asy
     "Also change the other part using this material"
   );
   await expect(linkedToggle(page)).toHaveAttribute("aria-checked", "true");
+  await closeMaterials(page);
+});
+
+// A part that takes its material from elsewhere is linked to no other: an
+// edit makes it its own, alone, and the rest keep following Everything
+test("an edit to a part that inherits changes it alone", async ({ page }) => {
+  await setUI(page, "board3DMaterials", {
+    ...emptyMaterialSet(),
+    all: { texture: "wood" },
+  });
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await expect(editing(page).locator("[data-material-linked]")).toHaveCount(0);
+  await setSlider(page, "roughness", 0.9);
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat)
+    .toMatchObject({ texture: "wood", roughness: 0.9 });
+  const set = await materials(page);
+  expect(set.players[1].cap).toBeNull();
+  expect(set.board).toBeNull();
+  expect(set.frame).toBeNull();
+  expect(await captionOf(page, "cap")).toBe("Uses Everything");
+  expect(await captionOf(page, "frame")).toBe("Uses Everything");
+  // Still Everything's: a change there reaches them
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Stone");
+  await expect
+    .poll(() =>
+      store(
+        page,
+        `(({ board1, frame, pieces }) => [board1.texture, frame.texture, pieces[1].cap.texture, pieces[1].flat.texture])(getters["ui/materials"])`
+      )
+    )
+    .toEqual(["stone", "stone", "stone", "wood"]);
+  // A default part is linked to none either
+  await setUI(page, "board3DMaterials", emptyMaterialSet());
+  await chooseSlot(page, "board");
+  await expect(editing(page).locator("[data-material-linked]")).toHaveCount(0);
+  await setSlider(page, "roughness", 0.2);
+  await expect
+    .poll(async () => (await materials(page)).board)
+    .toMatchObject({ roughness: 0.2 });
+  expect((await materials(page)).frame).toBeNull();
+  expect((await materials(page)).players[1].flat).toBeNull();
+  await closeMaterials(page);
+});
+
+// With the players apart, a part is linked to its own player's parts and
+// the board's, never the other player's: straight after the switch, and in a
+// later opening
+test("with the players apart, an edit leaves the other player's", async ({
+  page,
+}) => {
+  const stone = textureDefaults("stone", "piece");
+  const set = emptyMaterialSet();
+  set.players[1].flat = stone;
+  set.players[1].cap = stone;
+  await setUI(page, "board3DMaterials", set);
+  const pieces = async () => {
+    const m = await materials(page);
+    return [1, 2].flatMap((n) =>
+      ["flat", "cap"].map((slot) => m.players[n][slot].roughness)
+    );
+  };
+  await openMaterials(page);
+  await toList(page);
+  await toggleRow(page, "material:sync").click();
+  await expect
+    .poll(async () => (await materials(page)).players.sync)
+    .toBe(false);
+  for (const [roughness, reopen] of [
+    [0.9, false],
+    [0.1, true],
+  ]) {
+    if (reopen) {
+      await closeMaterials(page);
+      await openMaterials(page);
+    }
+    await chooseSlot(page, "flat", 1);
+    const linked = editing(page).locator("[data-material-linked]");
+    await expect(linked).toContainText(
+      "Also change the other part using this material"
+    );
+    await expect(linked).toContainText("Player 1: Capstones");
+    await expect(linked).not.toContainText("Player 2");
+    await expect(linkedToggle(page)).toHaveAttribute("aria-checked", "true");
+    await setSlider(page, "roughness", roughness);
+    // Player 1's two, which own the same material, change together
+    await expect
+      .poll(pieces)
+      .toEqual([roughness, roughness, stone.roughness, stone.roughness]);
+  }
   await closeMaterials(page);
 });
 
@@ -1119,8 +1205,6 @@ const expectFilled = (shape, what) => {
 // Edits the open part (a roughness of its own), then goes back to the list
 const editAndBack = async (page, key) => {
   const [slot, player] = key.split(":");
-  // (this part alone)
-  await unlink(page);
   const before = await sliderValue(page, "roughness");
   await setSlider(page, "roughness", before > 0.5 ? 0.2 : 0.9);
   await expect.poll(() => sliderValue(page, "roughness")).not.toBe(before);

@@ -252,7 +252,6 @@ import {
   FIELDS,
   PIECE_SLOTS,
   SLOT_GROUP,
-  SLOT_PARENT,
   collapse,
   copyPlayer,
   normalizeMaterial,
@@ -598,15 +597,18 @@ export default {
     },
   },
   methods: {
-    // The parts with the open part's material now (none for Everything),
-    // but those that take it from the open part
+    // The other parts that own a material equal to the open part's own:
+    // none while it takes its material from elsewhere (an edit then makes
+    // it its own, alone), and, with the players apart, none of the other
+    // player's
     relink() {
       this.linked =
-        this.shown && this.slot !== "all"
+        this.shown && this.slot !== "all" && this.owns(this.shown)
           ? this.partKeys.filter(
               (part) =>
                 part !== this.shown &&
-                !this.follows(part, this.shown) &&
+                this.owns(part) &&
+                this.samePlayer(part, this.shown) &&
                 this.sameAs(part)
             )
           : [];
@@ -618,27 +620,17 @@ export default {
         this.relink();
       }
     },
-    // Whether `part` takes its material from `from` (by its parents, before
-    // any of its own; rings without their own, from each square's)
-    follows(part, from) {
+    // Whether a part has a material of its own
+    owns(part) {
       const [slot, p] = part.split(":");
-      const [fromSlot, fromP] = from.split(":");
-      if (slot === "rings" && slotSource(this.set, "rings") === "square") {
-        return ["board", "board1", "board2"].includes(fromSlot);
-      }
-      if ((Number(p) || 1) !== (Number(fromP) || 1) && p && fromP) {
-        return false;
-      }
-      const player = Number(p) || Number(fromP) || 1;
-      for (let at = slot; at; at = SLOT_PARENT[at]) {
-        if (at === fromSlot) {
-          return at !== slot;
-        }
-        if (slotSource(this.set, at, player) === "own") {
-          return false;
-        }
-      }
-      return false;
+      return slotSource(this.set, slot, Number(p) || 1) === "own";
+    },
+    // Whether two parts are one player's, or either is the board's (with
+    // the players together, no part is a player's)
+    samePlayer(part, other) {
+      const p = part.split(":")[1];
+      const q = other.split(":")[1];
+      return !p || !q || p === q;
     },
     // A part's look as compared: its material, whether it is glass, and
     // how see-through
@@ -666,14 +658,9 @@ export default {
       return isEqual(this.lookOf(part), this.lookOf(this.shown));
     },
     // The parts an edit goes to: this one and, with the toggle on, the
-    // others with its material, but any that takes it from another of them
+    // others with its material
     targets() {
-      const parts = [this.shown, ...(this.linkOn ? this.linked : [])];
-      return parts.filter(
-        (part) =>
-          part === this.shown ||
-          !parts.some((other) => other !== part && this.follows(part, other))
-      );
+      return [this.shown, ...(this.linkOn ? this.linked : [])];
     },
     emitSet(set) {
       this.emitted = set;
