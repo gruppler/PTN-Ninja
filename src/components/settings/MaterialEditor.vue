@@ -824,6 +824,10 @@ export default {
           );
           follow();
         }
+        // (a sheet whose header was dragged to a height keeps it)
+        if (scroller.hasAttribute("data-sheet-sized")) {
+          return;
+        }
         const columns = pages.firstElementChild;
         const cap = parseFloat(getComputedStyle(scroller).maxHeight);
         let to =

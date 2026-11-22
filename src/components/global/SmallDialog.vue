@@ -14,12 +14,16 @@
       ref="content"
       class="dialog-content column no-wrap bg-ui"
       :class="{ 'dialog-moving': isMoving, 'dialog-gliding': isGliding }"
-      :style="moveStyle"
+      :style="contentStyle"
+      :data-sheet-sized="sheetSized ? '' : null"
     >
       <header
         class="bg-accent"
-        :class="{ 'dialog-handle': isMovable }"
-        @pointerdown="moveHandle"
+        :class="{
+          'dialog-handle': isMovable && !isSheet,
+          'dialog-sheet-handle': isSheet,
+        }"
+        @pointerdown="pointerDown"
       >
         <slot name="header" />
       </header>
@@ -34,6 +38,7 @@
 </template>
 
 <script>
+import Vue from "vue";
 import movableDialog, { INTERACTIVE } from "./movableDialog";
 import maximizableDialog from "./maximizableDialog";
 
@@ -44,6 +49,16 @@ const OWN_KEYS = "data-own-keys";
 // or restored ($generic-hover-transition)
 const SHEET_MS = 300;
 const SHEET_EASE = `${SHEET_MS}ms cubic-bezier(0.25, 0.8, 0.5, 1)`;
+// Pointer travel before a press on a sheet's header becomes a drag, so a
+// tap on one of its buttons still taps
+const SHEET_THRESHOLD = 6;
+// Let go this near the top (a share of the screen's height), maximized
+const SHEET_SNAP = 0.1;
+// The height a sheet's header was dragged to, the same for every sheet
+// (one editor or the other in its place) while one is open; null, its own
+const sheet = Vue.observable({ height: null });
+let sheets = 0;
+let sheetReset = null;
 
 export default {
   name: "small-dialog",
@@ -57,9 +72,40 @@ export default {
     // modal dialogs)
     seamless: Boolean,
   },
+  data() {
+    return {
+      // The size a sheet is held at, or eased to (the maximized watcher)
+      sheetHold: null,
+      sheetDragging: false,
+    };
+  },
   computed: {
     model() {
       return this.value;
+    },
+    // At the foot of the screen (position "bottom"): its header drags its
+    // height
+    isSheet() {
+      return this.$attrs.position === "bottom";
+    },
+    // A sheet at the height its header was dragged to
+    sheetSized() {
+      return this.isSheet && !this.maximized && sheet.height !== null;
+    },
+    contentStyle() {
+      if (this.sheetHold) {
+        // (held, or easing, between maximized and not)
+        return {
+          ...this.moveStyle,
+          width: this.sheetHold.width + "px",
+          height: this.sheetHold.height + "px",
+          maxWidth: "none",
+          maxHeight: "none",
+        };
+      }
+      return this.sheetSized
+        ? { ...this.moveStyle, height: sheet.height + "px", maxHeight: "none" }
+        : this.moveStyle;
     },
     autoMaximized() {
       return (
@@ -84,10 +130,10 @@ export default {
     // A sheet at the foot of the screen (position "bottom"), maximized or
     // restored, eases from the one size to the other, its header with it.
     // Held at its size till Quasar's dialog (drawn on its own) has taken
-    // the new one, then eased there.
+    // the new one, then eased there (`sheetHold`).
     maximized(maximized) {
       const content = this.$refs.content;
-      if (this.$attrs.position !== "bottom" || !content) {
+      if (!this.isSheet || !content || this.sheetDragging) {
         return;
       }
       const style = content.style;
@@ -96,22 +142,10 @@ export default {
         width: content.offsetWidth,
         height: content.offsetHeight,
       });
-      const hold = ({ width, height }) => {
-        style.maxWidth = style.maxHeight = "none";
-        style.width = width + "px";
-        style.height = height + "px";
-      };
-      const clear = () => {
-        ["transition", "width", "height", "maxWidth", "maxHeight"].forEach(
-          (key) => (style[key] = "")
-        );
-      };
       clearTimeout(this.sheetTimer);
       cancelAnimationFrame(this.sheetFrame);
-      clear();
-      const from = size();
       style.transition = "none";
-      hold(from);
+      this.sheetHold = size();
       let frames = 0;
       const ease = () => {
         const taken =
@@ -121,19 +155,29 @@ export default {
           return;
         }
         // (its new size, measured unheld, then eased to from where it is)
-        clear();
+        const keys = ["width", "height", "maxWidth", "maxHeight"];
+        const held = keys.map((key) => style[key]);
+        style.width = style.maxWidth = "";
+        style.height = this.sheetSized ? sheet.height + "px" : "";
+        style.maxHeight = this.sheetSized ? "none" : "";
         const to = size();
-        style.transition = "none";
-        hold(from);
+        keys.forEach((key, i) => (style[key] = held[i]));
         content.getBoundingClientRect();
         style.transition = `width ${SHEET_EASE}, height ${SHEET_EASE}`;
-        hold(to);
-        this.sheetTimer = setTimeout(clear, SHEET_MS + 50);
+        this.sheetHold = to;
+        this.sheetTimer = setTimeout(() => {
+          style.transition = "";
+          this.sheetHold = null;
+        }, SHEET_MS + 50);
       };
       this.$nextTick(ease);
     },
   },
   mounted() {
+    if (this.isSheet) {
+      sheets++;
+      clearTimeout(sheetReset);
+    }
     if (this.seamless) {
       // On the window, in its capture phase: before vue-shortkey's
       // listeners on the document, whose Escape, Enter and Space are the
@@ -143,6 +187,20 @@ export default {
     }
   },
   beforeDestroy() {
+    if (this.isSheet) {
+      // (the dragged height forgotten once no sheet is open, after one
+      // put in another's place has had its turn)
+      sheets--;
+      clearTimeout(sheetReset);
+      sheetReset = setTimeout(() => {
+        if (!sheets) {
+          sheet.height = null;
+        }
+      }, 1000);
+    }
+    if (this.endSheetDrag) {
+      this.endSheetDrag();
+    }
     clearTimeout(this.sheetTimer);
     cancelAnimationFrame(this.sheetFrame);
     window.removeEventListener("keydown", this.keydown, true);
@@ -198,6 +256,102 @@ export default {
         );
       }
     },
+    pointerDown(event) {
+      if (this.isSheet) {
+        this.sheetHandle(event);
+      } else {
+        this.moveHandle(event);
+      }
+    },
+    // A sheet's header dragged up or down, by mouse or finger: its height
+    // follows the pointer, from the header alone to the whole screen. Let
+    // go near the top, it is maximized (and its Maximize button then goes
+    // back to the height it had); else it keeps the height let go at.
+    sheetHandle(event) {
+      if (
+        (event.pointerType === "mouse" && event.button !== 0) ||
+        (event.target.closest && event.target.closest(INTERACTIVE))
+      ) {
+        return;
+      }
+      const content = this.$refs.content;
+      if (!content) {
+        return;
+      }
+      const handle = event.currentTarget;
+      const startY = event.clientY;
+      const start = content.offsetHeight;
+      const before = sheet.height;
+      const wasMaximized = this.maximized;
+      let dragging = false;
+      const move = (moveEvent) => {
+        if (moveEvent.pointerId !== event.pointerId) {
+          return;
+        }
+        const dy = moveEvent.clientY - startY;
+        if (!dragging) {
+          if (Math.abs(dy) < SHEET_THRESHOLD) {
+            return;
+          }
+          dragging = true;
+          this.sheetDragging = true;
+          handle.setPointerCapture(event.pointerId);
+          // (any easing ended where it is; out of maximized, held at the
+          // screen's height)
+          clearTimeout(this.sheetTimer);
+          cancelAnimationFrame(this.sheetFrame);
+          content.style.transition = "";
+          this.sheetHold = null;
+          sheet.height = start;
+          if (wasMaximized) {
+            this.toggleMaximized();
+          }
+        }
+        moveEvent.preventDefault();
+        const height = Math.max(
+          handle.offsetHeight,
+          Math.min(window.innerHeight, start - dy)
+        );
+        sheet.height = height;
+      };
+      const end = (endEvent) => {
+        if (endEvent && endEvent.pointerId !== event.pointerId) {
+          return;
+        }
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+        this.endSheetDrag = null;
+        if (!dragging) {
+          return;
+        }
+        if (handle.hasPointerCapture(event.pointerId)) {
+          handle.releasePointerCapture(event.pointerId);
+        }
+        // (the click that ends the drag swallowed, wherever it lands)
+        const swallow = (clickEvent) => {
+          clickEvent.stopPropagation();
+          clickEvent.preventDefault();
+        };
+        window.addEventListener("click", swallow, {
+          capture: true,
+          once: true,
+        });
+        setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+        const height = content.offsetHeight;
+        this.sheetDragging = false;
+        if (height >= window.innerHeight * (1 - SHEET_SNAP)) {
+          // Maximized, eased there from here (the maximized watcher); its
+          // Maximize then goes back to the height before this drag
+          this.toggleMaximized();
+          sheet.height = wasMaximized ? before : start;
+        }
+      };
+      this.endSheetDrag = end;
+      window.addEventListener("pointermove", move, { passive: false });
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+    },
     moveTarget() {
       return this.$refs.content;
     },
@@ -230,6 +384,18 @@ export default {
   header {
     top: 0;
     box-shadow: $shadow-3;
+  }
+  // A sheet's header drags its height: no scrolling, no pull to refresh,
+  // and over the footer when the sheet is as short as its header
+  header.dialog-sheet-handle {
+    touch-action: none;
+    z-index: 2;
+    cursor: ns-resize;
+    .q-btn,
+    .q-field,
+    input {
+      cursor: pointer;
+    }
   }
   footer {
     bottom: -0.5px;
