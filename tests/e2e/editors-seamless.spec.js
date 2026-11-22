@@ -1,0 +1,229 @@
+// @ts-check
+// The theme editor (/theme) and the materials editor (/materials) are
+// seamless dialogs: the board, the toolbar and the game's hotkeys work
+// beside them as if no dialog were open. Keys go to the editor's own fields
+// and sliders while they have focus, and Escape there closes it.
+const { test, expect, loadPTN } = require("./helpers");
+const { setUI } = require("./scene-helpers");
+
+const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 e4';
+
+const path = (page) => page.evaluate(() => window.app.$route.path);
+const store = (page, expression) =>
+  page.evaluate(
+    (expression) =>
+      // eslint-disable-next-line no-new-func
+      new Function("state", "getters", `return (${expression});`)(
+        window.app.$store.state,
+        window.app.$store.getters
+      ),
+    expression
+  );
+const lastPly = (page) =>
+  store(page, "state.game.position.ply && state.game.position.ply.text");
+
+const EDITORS = {
+  theme: {
+    title: "theme",
+    route: "/theme",
+    selector: ".theme-config .dialog-content",
+    // A slider of its own, shown
+    async slider(card) {
+      await card.getByText("Style", { exact: true }).click();
+      return card
+        .locator(".q-item")
+        .filter({ hasText: "Piece Border Width" })
+        .locator('[role="slider"]');
+    },
+    // A field of its own
+    field: (card) => card.getByLabel("Name"),
+  },
+  materials: {
+    title: "materials",
+    route: "/materials",
+    selector: ".materials-config .dialog-content",
+    async slider(card) {
+      await card.locator('[data-material-part="all"]').click();
+      await expect(card.locator("[data-material-editing]")).toHaveAttribute(
+        "data-material-editing",
+        "all"
+      );
+      return card
+        .locator('[data-setting="material:roughness"]')
+        .first()
+        .locator('[role="slider"]');
+    },
+    field: (card) => card.locator('[data-material-part="all"]'),
+  },
+};
+
+const open = async (page, editor) => {
+  await page.evaluate(async (route) => {
+    await window.app.$router.push(route).catch(() => {});
+  }, editor.route);
+  const card = page.locator(editor.selector);
+  await expect(card).toBeVisible();
+  // (its opening transition over)
+  await expect(page.locator('.q-dialog [class*="-enter-active"]')).toHaveCount(
+    0
+  );
+  return card;
+};
+
+// What the tests change, put back after each: the page is shared
+let saved;
+test.beforeEach(async ({ page }) => {
+  saved = await store(
+    page,
+    "JSON.parse(JSON.stringify({ themeID: state.ui.themeID, themes: state.ui.themes, materials: state.ui.board3DMaterials }))"
+  );
+  await setUI(page, "board3D", false);
+  await setUI(page, "board25D", false);
+  await loadPTN(page, PTN);
+});
+
+test.afterEach(async ({ page }) => {
+  await page.evaluate(async () => {
+    if (!["local", "game"].includes(window.app.$route.name)) {
+      await window.app.$router.replace("/").catch(() => {});
+    }
+  });
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  await page.evaluate(async ({ themeID, themes, materials }) => {
+    const { dispatch } = window.app.$store;
+    await dispatch("ui/SET_UI", ["boardTransform", [0, 0]]);
+    await dispatch("ui/SET_UI", ["themes", themes]);
+    await dispatch("ui/SET_UI", ["themeID", themeID]);
+    await dispatch("ui/SET_UI", ["board3DMaterials", materials]);
+  }, saved);
+});
+
+for (const editor of Object.values(EDITORS)) {
+  test.describe(`the ${editor.title} editor`, () => {
+    test("leaves the board playable", async ({ page }) => {
+      const card = await open(page, editor);
+      expect(await lastPly(page)).toBe("e4");
+      // A square clear of the card: a click there plays on it
+      await page.locator('.square[data-coord="e2"]').click({ timeout: 5000 });
+      await expect.poll(() => lastPly(page)).toBe("e2");
+      await expect(card).toBeVisible();
+      expect(await path(page)).toBe(editor.route);
+    });
+
+    test("leaves the game's hotkeys working outside it", async ({ page }) => {
+      const card = await open(page, editor);
+      // Focus away from the editor, as after a click on the board
+      await page.evaluate(() => document.activeElement.blur());
+      const position = () =>
+        store(
+          page,
+          "[state.game.position.ply.id, state.game.position.plyIsDone]"
+        );
+      const before = await position();
+      await page.keyboard.press("ArrowLeft");
+      await expect.poll(position).not.toEqual(before);
+      // The board's own: a turn of the board
+      await page.keyboard.press("]");
+      await expect
+        .poll(() => store(page, "state.ui.boardTransform"))
+        .not.toEqual([0, 0]);
+      await expect(card).toBeVisible();
+    });
+
+    test("gives the arrow keys to its slider", async ({ page }) => {
+      const card = await open(page, editor);
+      const slider = await editor.slider(card);
+      const value = async () =>
+        Number(await slider.getAttribute("aria-valuenow"));
+      const start = await value();
+      const position = await store(
+        page,
+        "[state.game.position.ply.id, state.game.position.plyIsDone]"
+      );
+      const track = slider.locator(".q-slider__track-container");
+      await track.focus();
+      await expect(track).toBeFocused();
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(value).toBeGreaterThan(start);
+      expect(
+        await store(
+          page,
+          "[state.game.position.ply.id, state.game.position.plyIsDone]"
+        )
+      ).toEqual(position);
+    });
+
+    test("closes on Escape from inside it", async ({ page }) => {
+      const card = await open(page, editor);
+      // A piece picked up on the board: Escape inside the editor closes
+      // the editor, not the move
+      await page.locator('.square[data-coord="e5"]').click({ timeout: 5000 });
+      await expect
+        .poll(() => store(page, "state.game.selected.pieces.length"))
+        .toBe(1);
+      await editor.field(card).focus();
+      await page.keyboard.press("Escape");
+      await expect(card).toHaveCount(0);
+      await expect.poll(() => path(page)).toBe("/");
+      expect(await store(page, "state.game.selected.pieces.length")).toBe(1);
+      // With the editor open and focus outside it, Escape is the game's
+      await open(page, editor);
+      await page.evaluate(() => document.activeElement.blur());
+      await page.keyboard.press("Escape");
+      await expect
+        .poll(() => store(page, "state.game.selected.pieces.length"))
+        .toBe(0);
+      await expect(page.locator(editor.selector)).toBeVisible();
+    });
+
+    test("closes the way it always does when another dialog opens", async ({
+      page,
+    }) => {
+      await setUI(page, "themeID", "classic");
+      await open(page, editor);
+      const before = await store(page, "state.ui.theme.colors.player1flat");
+      // An unsaved change to a built-in theme
+      await page.evaluate(async (title) => {
+        const vm = (function find(vm) {
+          if (
+            vm.$options.name ===
+            (title === "theme" ? "ThemeConfig" : "MaterialsConfig")
+          ) {
+            return vm;
+          }
+          for (const child of vm.$children) {
+            const found = find(child);
+            if (found) return found;
+          }
+        })(window.app);
+        if (title === "theme") {
+          vm.theme.colors.player1flat = "#ff000080";
+          vm.preview();
+          vm.preview.flush();
+        } else {
+          vm.setColors({ player1flat: "#ff000080" });
+          vm.sendTheme.flush();
+        }
+      }, editor.title);
+      await expect
+        .poll(() => store(page, "state.ui.theme.colors.player1flat"))
+        .toBe("#ff000080");
+      await page.evaluate(async () => {
+        await window.app.$router.push("/help").catch(() => {});
+      });
+      await expect(page.locator(editor.selector)).toHaveCount(0);
+      await expect(page.locator(".q-dialog")).toHaveCount(1);
+      expect(await store(page, "state.ui.theme.colors.player1flat")).toBe(
+        before
+      );
+    });
+
+    test("stays open and working as the game changes", async ({ page }) => {
+      const card = await open(page, editor);
+      await loadPTN(page, '[Size "5"]\n\n1. b1 d5', { name: "Other Game" });
+      await expect(card).toBeVisible();
+      await page.locator('.square[data-coord="e2"]').click({ timeout: 5000 });
+      await expect.poll(() => lastPly(page)).toBe("e2");
+    });
+  });
+}

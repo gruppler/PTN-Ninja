@@ -181,6 +181,7 @@ import ToolbarAnalysis from "../components/board/ToolbarAnalysis";
 
 import Game from "../Game";
 import { HOTKEYS } from "../keymap";
+import { isModalRoute } from "../utils/seamlessDialogs";
 
 import { Platform } from "quasar";
 import { forEach, isEqual } from "lodash";
@@ -281,7 +282,7 @@ export default {
       return this.$store.getters["game/disabledOptions"];
     },
     isDialogShowing() {
-      return !["local", "game"].includes(this.$route.name);
+      return isModalRoute(this.$route);
     },
     panelWidth() {
       const largeWidth = 1600;

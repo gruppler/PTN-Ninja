@@ -8,6 +8,7 @@
       'theme-config non-selectable': true,
     }"
     no-backdrop-dismiss
+    seamless
     v-bind="$attrs"
   >
     <template v-slot:header>
@@ -491,16 +492,28 @@ export default {
     preview: throttle(function () {
       this.$store.commit("ui/SET_THEME", this.theme);
     }, 10),
+    // On the way out, however it goes (Cancel, Escape, or another
+    // dialog opened in its place): the theme as it was, unless saved
     restore() {
+      if (this.restored) {
+        return;
+      }
+      this.restored = true;
+      this.preview.cancel();
       this.$store.commit("ui/SET_THEME", this.initialTheme);
     },
   },
   created() {
     this.init();
-    this.preview = debounce(this.preview, 50);
+    // (nothing drawn once it has put the theme back on its way out)
+    const preview = this.preview;
+    this.preview = debounce(() => this.restored || preview(), 50);
   },
   mounted() {
     this.init();
+  },
+  beforeDestroy() {
+    this.restore();
   },
 };
 </script>

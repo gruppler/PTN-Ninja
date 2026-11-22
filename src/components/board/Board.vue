@@ -196,6 +196,7 @@ import Square from "./Square";
 import TurnIndicator from "./TurnIndicator";
 import WdlBar from "../WdlBar";
 import { HOTKEYS } from "../../keymap";
+import { isModalRoute } from "../../utils/seamlessDialogs";
 import { soundTuningEnabled } from "../../sound/tuning";
 import { normalizeWDL } from "../../bots/wdl";
 import {
@@ -963,7 +964,7 @@ export default {
       return this.rotating || this.zooming || this.pinching;
     },
     isDialogOpen() {
-      return !["local", "game"].includes(this.$route.name);
+      return isModalRoute(this.$route);
     },
     isHighlighting() {
       return this.$store.state.game.highlighterEnabled;

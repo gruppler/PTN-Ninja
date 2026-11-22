@@ -4,6 +4,7 @@
     :content-class="['small-dialog', 'non-selectable', $attrs['content-class']]"
     :value="model"
     :maximized="maximized"
+    :seamless="seamless"
     @before-show="resetMove"
     @hide="hide"
     v-on="$listeners"
@@ -45,6 +46,10 @@ export default {
     // How many steps of history closing goes back (go-back)
     backSteps: { type: Number, default: 1 },
     noMaximize: Boolean,
+    // No backdrop: what's around it works as if no dialog were open, and
+    // Escape closes it only from inside it (Quasar's own Escape is for
+    // modal dialogs)
+    seamless: Boolean,
   },
   computed: {
     model() {
@@ -59,7 +64,33 @@ export default {
       );
     },
   },
+  mounted() {
+    if (this.seamless) {
+      // On the window, in its capture phase: before vue-shortkey's
+      // listeners on the document, whose Escape is the game's
+      window.addEventListener("keydown", this.escape, true);
+    }
+  },
+  beforeDestroy() {
+    window.removeEventListener("keydown", this.escape, true);
+  },
   methods: {
+    // Escape with focus inside it closes it, as Close does; not while a
+    // menu or popup of its own is open, which Escape closes first
+    escape(event) {
+      const content = this.$refs.content;
+      if (
+        event.key !== "Escape" ||
+        !content ||
+        !content.contains(document.activeElement) ||
+        document.querySelector(".q-menu")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      this.$refs.dialog.hide();
+    },
     moveTarget() {
       return this.$refs.content;
     },

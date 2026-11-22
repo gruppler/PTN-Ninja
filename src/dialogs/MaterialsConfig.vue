@@ -9,6 +9,7 @@
     }"
     :position="bottom ? 'bottom' : 'standard'"
     no-backdrop-dismiss
+    seamless
     v-bind="$attrs"
     :back-steps="pushed ? 2 : 1"
   >
@@ -371,9 +372,10 @@ export default {
     flex: 1 1 auto;
   }
 }
-// At the foot of a phone's screen: the board shows above it
-.materials-config .q-dialog__inner--bottom > .dialog-content,
-.materials-config.q-dialog__inner--bottom > .dialog-content {
+// At the foot of a phone's screen: the board shows above it, and takes
+// its taps (the dialog is seamless). Over Quasar's own cap for a phone's
+// browser (body.platform-android .q-dialog__inner--minimized > div)
+body .q-dialog.materials-config .q-dialog__inner--bottom > .dialog-content {
   max-height: 60vh;
 }
 .q-dialog.materials-config {

@@ -391,6 +391,7 @@ import OpeningsFilterIcons from "../components/drawers/OpeningsFilterIcons";
 
 import Game from "../Game";
 import { HOTKEYS } from "../keymap";
+import { isModalRoute } from "../utils/seamlessDialogs";
 import { shouldShowChangelogAfterUpdate } from "../utils/changelog";
 
 import { Platform } from "quasar";
@@ -520,7 +521,7 @@ export default {
       return this.$store.getters["game/disabledOptions"];
     },
     isDialogShowing() {
-      return !["local", "game"].includes(this.$route.name);
+      return isModalRoute(this.$route);
     },
     games() {
       return this.$store.state.game.list;
