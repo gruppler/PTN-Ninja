@@ -211,6 +211,17 @@ export const veinsMean = (octaves) =>
 // and its stripes are as wide as the squares'
 export const RAIL_PLANK = 1;
 
+// Brushed metal's streaks (surfaceAt): a point's coordinates times
+// METAL_ALONG along them and METAL_ACROSS across, so that they run long
+// and fine. A face is brushed in its own plane: a piece's faces up and down
+// along x, its sides level round it, a capstone round its axis as on a
+// lathe; where a surface faces up or down by between METAL_SIDE and
+// METAL_FACE (the y of its normal), a bevel's, the two are blended.
+export const METAL_ALONG = 0.6;
+export const METAL_ACROSS = 14;
+export const METAL_SIDE = 0.5;
+export const METAL_FACE = 0.8;
+
 // How much finer a group's pattern is than its recipe's scale: a board,
 // panel or frame part is far larger than a piece
 export const GROUP_SCALE = { piece: 1, board: 0.4, panel: 0.4, frame: 0.4 };
@@ -246,6 +257,10 @@ const glslFloat = (value) => {
   const text = String(value);
   return /[.e]/.test(text) ? text : `${text}.0`;
 };
+// (brushed metal's coordinates, along and across its streaks)
+const METAL_STRETCH = `vec3(${glslFloat(METAL_ALONG)}, ${glslFloat(
+  METAL_ACROSS
+)}, ${glslFloat(METAL_ACROSS)})`;
 // A recipe's field for each texture index, as a GLSL const array: none
 // first, glass last, both 0
 const byKind = (field) =>
@@ -474,10 +489,12 @@ export const TEXTURE_HEAD = /* glsl */ `
     }
   #endif
   // (laid: its grain already laid along x, a rail's: not turned by
-  // uniqueness)
+  // uniqueness; nrm: the surface's normal in the part, as p is, which only
+  // brushed metal reads)
   Surface surfaceAt(
     int kind,
     vec3 p,
+    vec3 nrm,
     float seed,
     vec4 a,
     float patternScale,
@@ -623,12 +640,51 @@ export const TEXTURE_HEAD = /* glsl */ `
       s.h = texWoodRamp(texSigned(n.y, PROC_SPAN_WOOD));
       rd = s.d;
     } else {
-      // Brushed metal: fine streaks along x over slow blotches
-      float streak = texSigned(texFbm(
-        vec3(p.x * 0.6, p.y * 14.0, p.z * 14.0),
-        ${glslFloat(RECIPES.metal.gain)},
-        fw * 14.0
-      ), PROC_SPAN_METAL);
+      // Brushed metal: fine streaks over slow blotches, brushed in the plane
+      // of each face, so that no face shows their ends (dots): the streaks
+      // run along the first of a point's coordinates (stretched), and
+      // across the other two (squeezed)
+      #ifdef MAT_GRAIN_UP
+        // A capstone, turned on a lathe: rings round its axis, up its side
+        // and out across its top (how high it is and how far out)
+        vec3 brushed = vec3(0.0, o.y, length(o.xz)) * scale + offset;
+        float streak = texSigned(texFbm(
+          brushed * ${METAL_STRETCH},
+          ${glslFloat(RECIPES.metal.gain)},
+          fw * ${glslFloat(METAL_ACROSS)}
+        ), PROC_SPAN_METAL);
+      #else
+        // Its faces up and down brushed along x; its sides level, round it
+        // (along the way round, by its height); between them (a bevel),
+        // the two blended by how far the surface faces up or down
+        vec3 n = dot(nrm, nrm) > 0.0 ? normalize(nrm) : vec3(0.0, 1.0, 0.0);
+        float facingUp = smoothstep(
+          ${glslFloat(METAL_SIDE)},
+          ${glslFloat(METAL_FACE)},
+          abs(n.y)
+        );
+        float face = 0.0;
+        float side = 0.0;
+        if (facingUp > 0.0) {
+          face = texSigned(texFbm(
+            p * ${METAL_STRETCH},
+            ${glslFloat(RECIPES.metal.gain)},
+            fw * ${glslFloat(METAL_ACROSS)}
+          ), PROC_SPAN_METAL);
+        }
+        if (facingUp < 1.0) {
+          vec2 roundWay = dot(n.xz, n.xz) > 1e-8
+            ? normalize(vec2(-n.z, n.x))
+            : vec2(1.0, 0.0);
+          vec3 brushed = vec3(dot(o.xz, roundWay), o.y, 0.0) * scale + offset;
+          side = texSigned(texFbm(
+            brushed * ${METAL_STRETCH},
+            ${glslFloat(RECIPES.metal.gain)},
+            fw * ${glslFloat(METAL_ACROSS)}
+          ), PROC_SPAN_METAL);
+        }
+        float streak = mix(side, face, facingUp);
+      #endif
       float blotch = texSigned(texFbm(
         p * 1.2,
         ${glslFloat(RECIPES.metal.gain)},
@@ -681,9 +737,18 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   #ifdef MAT_SURFACE
     texRail = texRailOf(MAT_POS, texKind);
   #endif
+  // (its normal in the part, as the point: on a rail along z, turned as
+  // texRailOf turns the point)
+  vec3 texNormal = MAT_NORMAL;
+  #ifdef MAT_SURFACE
+    if (texRail.w > 0.0 && mod(texRail.w - 1.0, 4.0) >= 2.0) {
+      texNormal = texNormal.zyx;
+    }
+  #endif
   Surface tex = surfaceAt(
     texKind,
     texRail.xyz * MAT_GROUP_SCALE,
+    texNormal,
     vMatSeed + 7.31 * texRail.w,
     matA,
     matC.x,

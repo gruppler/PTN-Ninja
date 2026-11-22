@@ -136,6 +136,7 @@ const RIM_HEAD = /* glsl */ `
 const RIM_VERTEX = /* glsl */ `
   #include <begin_vertex>
   vRimPos = position;
+  vMatNormal = normal;
   // The piece's seed, for its texture (aPiece, instancedGeometry's)
   vMatSeed = aPiece.x;
   mat4 rimModel = modelMatrix;
@@ -497,6 +498,7 @@ export function pieceMaterial({
       // this, as the near-surface pass's depth needs (nearSurfaceMaterial)
       invariant gl_Position;
       varying vec3 vRimPos;
+      varying vec3 vMatNormal;
       varying vec3 vStackRel;
       varying vec2 vStackOff;
       varying float vMatSeed;
@@ -508,6 +510,7 @@ export function pieceMaterial({
       shader.fragmentShader,
       "common",
       `varying vec3 vRimPos;
+      varying vec3 vMatNormal;
       varying vec3 vStackRel;
       varying vec2 vStackOff;
       uniform vec3 uRimColor;
@@ -529,7 +532,8 @@ export function pieceMaterial({
       // texture lies in its own frame, before the instance's matrix, so it
       // moves and turns with it
       #define MAT_SLOT (rimAmount > 0.5 ? 2 : rimFace > 0.5 ? 0 : 1)
-      #define MAT_POS vRimPos`
+      #define MAT_POS vRimPos
+      #define MAT_NORMAL vMatNormal`
     );
     fragment = replaceChunk(
       fragment,
@@ -872,6 +876,7 @@ export function surfaceMaterial(
         `varying float vMatSeed;
         varying float vMatSlot;
         varying vec3 vMatPos;
+        varying vec3 vMatNormal;
         #ifdef MAT_SQUARES
           attribute vec3 aSquare;
           varying float vMatSlotBlend;
@@ -879,6 +884,7 @@ export function surfaceMaterial(
       ),
       "begin_vertex",
       `vMatPos = position;
+      vMatNormal = normal;
       #ifdef MAT_SQUARES
         vMatSeed = aSquare.x;
         vMatSlot = aSquare.y;
@@ -894,6 +900,7 @@ export function surfaceMaterial(
         "common",
         `varying float vMatSlot;
         varying vec3 vMatPos;
+        varying vec3 vMatNormal;
         ${TEXTURE_HEAD}
         #define MAT_SLOT int(vMatSlot + 0.5)
         #ifdef MAT_SQUARES
@@ -901,7 +908,8 @@ export function surfaceMaterial(
           uniform float uMatBlend;
           #define MAT_SLOT_BLEND int(vMatSlotBlend + 0.5)
         #endif
-        #define MAT_POS vMatPos`
+        #define MAT_POS vMatPos
+        #define MAT_NORMAL vMatNormal`
       ),
       "color_fragment",
       TEXTURE_FRAGMENT

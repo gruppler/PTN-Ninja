@@ -1907,6 +1907,238 @@ test("each of the frame's rails has its grain along it", async ({ page }) => {
   expect(panel, label).toBeGreaterThan(2);
 });
 
+// Brushed metal is brushed on every face of a piece: streaks, never their
+// ends (dots), wherever the face looks. Each face is read on a grid of its
+// own (u along it, v across it, a pixel or so apart), the pattern less the
+// same face drawn plain, and its structure tensor taken: how much the
+// pattern changes along u and along v, and together. Its coherence (0 for
+// dots, which change alike every way; 1 for streaks, which change only
+// across themselves) and the streaks' way, in degrees from u.
+const METAL_1 = { texture: "metal", pattern: 1, uniqueness: 0, bump: 0 };
+// White's wall, and white's capstone, alone on c3, the middle of a 5x5
+const MIDDLE_WALL = '[Size "5"]\n[TPS "x5/x5/x2,1S,x2/x5/x5 1 3"]';
+const MIDDLE_CAP = '[Size "5"]\n[TPS "x5/x5/x2,1C,x2/x5/x5 1 3"]';
+// The faces of a piece to read, each { name, center, u, v, halves } in the
+// piece's own frame (scene.js pieceMatrix: a box's middle at its origin, a
+// capstone's base; a wall is the flat turned on its edge about z), u
+// horizontal on a flat's sides; read on whichever side of the piece faces
+// the camera. A capstone's side is read straight toward the camera.
+const pieceFaces = (kind, d) => {
+  if (kind === "cap") {
+    return [{ name: "side", halves: [0.05, d.CAP_HEIGHT / 2 - 0.08] }];
+  }
+  const [a, b] = [d.FLAT_SIZE / 2, d.FLAT_THICKNESS / 2];
+  // (clear of the rounded edges)
+  const [s, t] = [a - 0.07, b - 0.06];
+  return [
+    {
+      name: "y face",
+      center: [0, b, 0],
+      u: [1, 0, 0],
+      v: [0, 0, 1],
+      halves: [s, s],
+    },
+    {
+      name: "x face",
+      center: [a, 0, 0],
+      u: [0, 0, 1],
+      v: [0, 1, 0],
+      halves: [s, t],
+    },
+    {
+      name: "z face",
+      center: [0, 0, a],
+      u: [1, 0, 0],
+      v: [0, 1, 0],
+      halves: [s, t],
+    },
+  ];
+};
+// Each face's grid (as above) of c3's piece (`faces`, pieceFaces's), as
+// drawn now, and how squarely it faces the camera (the cosine of its normal
+// to the eye)
+const faceGrids = (page, faces) =>
+  page.evaluate(async (faces) => {
+    const { camera, dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const gl = vm.$el.getContext("webgl2");
+    const p = vm.scene.snapshot().pieces.find((q) => q.square === "c3");
+    // The piece's frame in the room (scene.js pieceMatrix)
+    const stand = p.kind === "wall";
+    const lift =
+      p.kind === "flat" ? d.FLAT_THICKNESS / 2 : stand ? d.FLAT_SIZE / 2 : 0;
+    const [c, s] = [Math.cos(p.yaw || 0), Math.sin(p.yaw || 0)];
+    const turn = ([x, y, z]) => {
+      // (on its edge about z, then the yaw about y)
+      const [x1, y1] = stand ? [-y, x] : [x, y];
+      return [x1 * c + z * s, y1, -x1 * s + z * c];
+    };
+    const place = (point) => {
+      const [x, y, z] = turn(point);
+      return [p.x + x, p.y + lift + y, p.z + z];
+    };
+    const eye = vm.camera.position;
+    vm.scene.readPixel(0, 0);
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    const data = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const ratio = w / vm.$el.getBoundingClientRect().width;
+    const lum = ([x, y]) => {
+      const i = ((h - 1 - Math.floor(y)) * w + Math.floor(x)) * 4;
+      return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    };
+    const project = (point) =>
+      camera.project(vm.camera, place(point)).map((v) => v * ratio);
+    const unit = (v) => v.map((x) => x / Math.hypot(...v));
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const toEye = (point) => unit(place(point).map((x, i) => eye[i] - x));
+    const kind = p.kind === "cap" ? "cap" : "flat";
+    return faces.map((face) => {
+      let { center, u, v } = face;
+      const [a, b] = face.halves;
+      let normal;
+      if (kind === "cap") {
+        // Its side straight toward the camera, at half its height
+        const [ox, oz] = unit([eye[0] - p.x, eye[2] - p.z]);
+        const R = d.CAP_DIAMETER / 2;
+        center = [ox * R, d.CAP_HEIGHT / 2, oz * R];
+        u = [-oz, 0, ox];
+        v = [0, 1, 0];
+        normal = [ox, 0, oz];
+      } else {
+        normal = unit(center);
+        // (the side of it toward the camera)
+        if (dot(turn(normal), toEye(center)) < 0) {
+          center = center.map((x) => -x);
+          normal = normal.map((x) => -x);
+        }
+      }
+      const facing = dot(turn(normal), toEye(center));
+      const at = (i, j) => center.map((x, k) => x + u[k] * i + v[k] * j);
+      // As many points each way as the face spans pixels
+      const span = (from, to) => {
+        const [p0, p1] = [project(from), project(to)];
+        return Math.max(
+          4,
+          Math.round(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]))
+        );
+      };
+      const nu = span(at(-a, 0), at(a, 0));
+      const nv = span(at(0, -b), at(0, b));
+      const grid = [];
+      for (let j = 0; j < nv; j++) {
+        const row = [];
+        for (let i = 0; i < nu; i++) {
+          const point = at(
+            -a + (2 * a * i) / (nu - 1),
+            -b + (2 * b * j) / (nv - 1)
+          );
+          row.push(lum(project(point)));
+        }
+        grid.push(row);
+      }
+      return { name: face.name, facing, grid };
+    });
+  }, faces);
+// A face's pattern (grid less plain): its coherence and its streaks' way
+const brushOf = (grid, plain) => {
+  let [uu, vv, uv] = [0, 0, 0];
+  const at = (i, j) => grid[j][i] - plain[j][i];
+  for (let j = 0; j < grid.length - 1; j++) {
+    for (let i = 0; i < grid[0].length - 1; i++) {
+      const du = at(i + 1, j) - at(i, j);
+      const dv = at(i, j + 1) - at(i, j);
+      uu += du * du;
+      vv += dv * dv;
+      uv += du * dv;
+    }
+  }
+  const coherence = Math.hypot(uu - vv, 2 * uv) / (uu + vv);
+  // (the way it changes most, turned a right angle; within ±90°)
+  let way = (0.5 * Math.atan2(2 * uv, uu - vv) * 180) / Math.PI + 90;
+  if (way > 90) way -= 180;
+  return { coherence, way };
+};
+// How squarely a face must face the camera to be read
+const SQUARELY = 0.85;
+test("brushed metal is brushed on every face, never end on", async ({
+  page,
+}) => {
+  // (48 frames drawn and read whole: 15 minutes under software rendering)
+  test.setTimeout(1800000);
+  // (the piece's sizes, dimensions.js's, as plain numbers)
+  const d = await page.evaluate(async () =>
+    Object.fromEntries(
+      Object.entries((await window.app.$scene3d()).dimensions).filter(
+        ([, value]) => typeof value === "number"
+      )
+    )
+  );
+  const found = [];
+  for (const [kind, position] of [
+    ["flat", MIDDLE_FLAT],
+    ["wall", MIDDLE_WALL],
+    ["cap", MIDDLE_CAP],
+  ]) {
+    await show(page, "classic", position, [0, 0]);
+    await orthographic(page);
+    await setUI(page, "board3DZoom", 3);
+    const faces = pieceFaces(kind === "cap" ? "cap" : "flat", d);
+    // From straight above, and from the side, square on and at 45° each
+    // way, with the board as it is and turned a quarter
+    for (const [transform, rotation] of [0, 1].flatMap((turn) =>
+      [
+        [0, 0],
+        [0, 2.5],
+        [1, 2.5],
+        [-1, 2.5],
+      ].map((r) => [[turn, 0], r])
+    )) {
+      await setUI(page, "boardTransform", transform);
+      await view(page, rotation);
+      await setMaterials(page, allOf("none"));
+      const plain = await faceGrids(page, faces);
+      await setMaterials(page, allOf("metal", METAL_1));
+      const metal = await faceGrids(page, faces);
+      metal.forEach(({ name, facing, grid }, i) => {
+        if (facing >= SQUARELY) {
+          found.push({
+            what: `${kind} ${name} from [${rotation}], turned ${transform[0]}`,
+            face: `${kind} ${name}`,
+            ...brushOf(grid, plain[i].grid),
+          });
+        }
+      });
+    }
+  }
+  const label = JSON.stringify(
+    found.map(({ what, coherence, way }) => [
+      what,
+      Math.round(coherence * 100) / 100,
+      Math.round(way),
+    ])
+  );
+  // Every face read, from one side or another
+  expect([...new Set(found.map(({ face }) => face))].sort(), label).toEqual([
+    "cap side",
+    "flat x face",
+    "flat y face",
+    "flat z face",
+    "wall x face",
+    "wall y face",
+    "wall z face",
+  ]);
+  for (const face of found) {
+    // Streaks, not dots (dots read 0.17 to 0.3, streaks 0.66 to 0.99)
+    expect(face.coherence, `${face.what}: ${label}`).toBeGreaterThan(0.5);
+    // round the piece on its sides (level in its own frame)
+    if (!face.face.endsWith("y face")) {
+      expect(Math.abs(face.way), `${face.what}: ${label}`).toBeLessThan(20);
+    }
+  }
+});
+
 test("the pattern moves with its piece", async ({ page }) => {
   // (under software rendering each frame of the held turn takes seconds)
   test.setTimeout(400000);
