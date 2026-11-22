@@ -280,6 +280,8 @@ In the 3D view, each part of the board and pieces is made of a material. **Mater
 
 Each part says where its material comes from: its **Own material**, another part's ("Uses Flats"), or the **Default**. Changing anything gives a part its own material, starting from what it showed; **Use …** gives it up again, so it takes its material from where it did before.
 
+When other parts have exactly the material of the part you are editing, a switch, **Also change the other parts using this material**, names them: on (as it is each time the editor opens), every change goes to them all, so a brushed-metal accent stays the same everywhere; off, only this part changes. When every part ends up the same, they all take Everything's again.
+
 Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ); **Reset to … defaults** puts them back after you change them. Its numbers, each from 0 to 1 (the most used first, the rest under **More**):
 
 - **Roughness**: matte at 1, glossy toward 0.

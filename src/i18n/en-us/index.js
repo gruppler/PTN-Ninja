@@ -514,6 +514,8 @@ export default {
     flatBorder: "Flat Borders",
     flatEdge: "Flat Edges",
     frame: "Frame",
+    linked:
+      "Also change the other part using this material | Also change the {count} other parts using this material",
     own: "Own material",
     panel: "Unplayed Pieces",
     player: "Player {n}",

@@ -121,6 +121,26 @@
               </q-item-section>
             </q-item>
 
+            <!-- The other parts with the same material: changed with it,
+                 or (off) this one alone -->
+            <q-item
+              v-if="linked.length"
+              data-material-linked
+              :dark="dark"
+              tag="label"
+              v-ripple
+            >
+              <q-item-section>
+                <q-item-label>
+                  {{ $tc("materials.linked", linked.length) }}
+                </q-item-label>
+                <q-item-label caption>{{ linkedNames }}</q-item-label>
+              </q-item-section>
+              <q-item-section side>
+                <q-toggle :value="linkOn" @input="setLinkOn" :dark="dark" />
+              </q-item-section>
+            </q-item>
+
             <!-- Its texture, from swatches -->
             <div
               class="material-textures"
@@ -225,13 +245,15 @@
 </template>
 
 <script>
-import { cloneDeep, intersection } from "lodash";
+import { cloneDeep, intersection, isEqual } from "lodash";
 import {
   BOARD_SLOTS,
   DEFAULTS,
   FIELDS,
   PIECE_SLOTS,
   SLOT_GROUP,
+  SLOT_PARENT,
+  collapse,
   copyPlayer,
   normalizeMaterial,
   normalizeMaterialSet,
@@ -301,6 +323,11 @@ export default {
       width: 0,
       more: false,
       transition: "material-forward",
+      // Whether an edit changes the other parts with the same material
+      // too (on each time the dialog opens), and which they are: decided
+      // when a part is opened or the toggle turned on, never mid-drag
+      linkOn: true,
+      linked: [],
     };
   },
   computed: {
@@ -331,6 +358,16 @@ export default {
     },
     pieceSlots() {
       return PIECE_SLOTS;
+    },
+    linkedNames() {
+      return this.linked.map((part) => this.partLabel(part)).join(", ");
+    },
+    // Every part's key in the list but Everything
+    partKeys() {
+      const pieces = this.sync
+        ? PIECE_SLOTS
+        : [1, 2].flatMap((n) => PIECE_SLOTS.map((slot) => `${slot}:${n}`));
+      return [...pieces, ...BOARD_SLOTS];
     },
     // The list: headers, the players' rows and each part
     listItems() {
@@ -546,8 +583,102 @@ export default {
       },
       immediate: true,
     },
+    shown: {
+      handler() {
+        this.relink();
+      },
+      immediate: true,
+    },
+    // A set from elsewhere (Reset, a copy between players): the parts
+    // with the same material found again
+    value(value) {
+      if (value !== this.emitted) {
+        this.relink();
+      }
+    },
   },
   methods: {
+    // The parts with the open part's material now (none for Everything),
+    // but those that take it from the open part
+    relink() {
+      this.linked =
+        this.shown && this.slot !== "all"
+          ? this.partKeys.filter(
+              (part) =>
+                part !== this.shown &&
+                !this.follows(part, this.shown) &&
+                this.sameAs(part)
+            )
+          : [];
+    },
+    // (turned on: the parts with its material found again)
+    setLinkOn(on) {
+      this.linkOn = on;
+      if (on) {
+        this.relink();
+      }
+    },
+    // Whether `part` takes its material from `from` (by its parents, before
+    // any of its own; rings without their own, from each square's)
+    follows(part, from) {
+      const [slot, p] = part.split(":");
+      const [fromSlot, fromP] = from.split(":");
+      if (slot === "rings" && slotSource(this.set, "rings") === "square") {
+        return ["board", "board1", "board2"].includes(fromSlot);
+      }
+      if ((Number(p) || 1) !== (Number(fromP) || 1) && p && fromP) {
+        return false;
+      }
+      const player = Number(p) || Number(fromP) || 1;
+      for (let at = slot; at; at = SLOT_PARENT[at]) {
+        if (at === fromSlot) {
+          return at !== slot;
+        }
+        if (slotSource(this.set, at, player) === "own") {
+          return false;
+        }
+      }
+      return false;
+    },
+    // A part's look as compared: its material, whether it is glass, and
+    // how see-through
+    lookOf(part) {
+      const [slot, p] = part.split(":");
+      const player = Number(p) || 1;
+      const glass = this.glassAt(slot, player);
+      const material = this.materialOf(slot, player);
+      return {
+        ...material,
+        frost: glass ? material.frost : 0,
+        glass,
+        alpha: glass
+          ? round(
+              slotAlpha(this.colors, slot, {
+                player,
+                sync: this.sync,
+                checker: this.checker,
+              })
+            )
+          : 1,
+      };
+    },
+    sameAs(part) {
+      return isEqual(this.lookOf(part), this.lookOf(this.shown));
+    },
+    // The parts an edit goes to: this one and, with the toggle on, the
+    // others with its material, but any that takes it from another of them
+    targets() {
+      const parts = [this.shown, ...(this.linkOn ? this.linked : [])];
+      return parts.filter(
+        (part) =>
+          part === this.shown ||
+          !parts.some((other) => other !== part && this.follows(part, other))
+      );
+    },
+    emitSet(set) {
+      this.emitted = set;
+      this.$emit("input", set);
+    },
     resize({ width }) {
       const wide = width >= WIDE;
       if (wide !== this.wide) {
@@ -704,13 +835,22 @@ export default {
         : this.set[at];
       return normalizeMaterial(own, SLOT_GROUP[at]) || defaults;
     },
-    // The slot made its own with `changes`; all's keeps only what is set
+    // The slot made its own with `changes` (and the parts with its
+    // material, with the toggle on); all's keeps only what is set. Every
+    // part the same again: Everything's alone.
     write(changes) {
-      const material =
-        this.slot === "all"
-          ? { ...(this.set.all || {}), ...changes }
-          : { ...this.material, ...changes };
-      this.$emit("input", setSlot(this.set, this.slot, this.player, material));
+      if (this.slot === "all") {
+        const material = { ...(this.set.all || {}), ...changes };
+        this.emitSet(setSlot(this.set, "all", this.player, material));
+        return;
+      }
+      const material = { ...this.material, ...changes };
+      let set = this.set;
+      this.targets().forEach((part) => {
+        const [slot, p] = part.split(":");
+        set = setSlot(set, slot, Number(p) || 1, material);
+      });
+      this.emitSet(collapse(set));
     },
     setField(field, value) {
       if (FIELDS.includes(field)) {
@@ -721,15 +861,11 @@ export default {
     // and the slot its own
     setTexture(texture) {
       if (texture === "glass") {
-        this.emitColors(
-          slotColorChanges(this.colors, this.slot, this.colorOptions, "glass")
-        );
+        this.emitColors(this.colorChanges("glass"));
         return;
       }
       if (this.isGlass) {
-        this.emitColors(
-          slotColorChanges(this.colors, this.slot, this.colorOptions, 1)
-        );
+        this.emitColors(this.colorChanges(1));
       }
       this.setLook(texture);
     },
@@ -737,7 +873,7 @@ export default {
     // texture alone, each part taking its own kind's look
     setLook(texture) {
       if (this.slot === "all") {
-        this.$emit("input", setSlot(this.set, "all", this.player, { texture }));
+        this.emitSet(setSlot(this.set, "all", this.player, { texture }));
       } else {
         this.write(textureDefaults(texture, this.group));
       }
@@ -756,8 +892,23 @@ export default {
       this.setLook(this.material.texture);
     },
     setOpacity(alpha) {
-      this.emitColors(
-        slotColorChanges(this.colors, this.slot, this.colorOptions, alpha)
+      this.emitColors(this.colorChanges(alpha));
+    },
+    // The colour writes for an alpha (or "glass"): the open part's, and
+    // those of the parts an edit goes to
+    colorChanges(alpha) {
+      const parts = this.slot === "all" ? [this.shown] : this.targets();
+      return Object.assign(
+        {},
+        ...parts.map((part) => {
+          const [slot, p] = part.split(":");
+          return slotColorChanges(
+            this.colors,
+            slot,
+            { ...this.colorOptions, player: Number(p) || 1 },
+            alpha
+          );
+        })
       );
     },
     emitColors(changes) {
@@ -766,7 +917,7 @@ export default {
       }
     },
     clear() {
-      this.$emit("input", setSlot(this.set, this.slot, this.player, null));
+      this.emitSet(setSlot(this.set, this.slot, this.player, null));
     },
     setSync(on) {
       this.$emit("input", setSync(this.set, on));

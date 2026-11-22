@@ -5,7 +5,7 @@
 // it lacks), except `all`'s, which keeps only what it sets: a part taking
 // all's gets what all sets and its own defaults for the rest, so that a
 // texture for everything leaves the board's and frame's roughness alone.
-import { cloneDeep, isPlainObject } from "lodash";
+import { cloneDeep, isEqual, isPlainObject } from "lodash";
 
 // The textures a material stores
 export const TEXTURES = ["none", "stone", "wood", "metal"];
@@ -340,6 +340,31 @@ export function setSlot(set, slot, player, material) {
     set[slot] = material;
   }
   return set;
+}
+
+// The set as Everything's alone when every part shows the same material
+// (glass aside: that is the theme's colours), else as it is
+export function collapse(set) {
+  set = normalizeMaterialSet(set);
+  const resolved = resolveMaterials(set);
+  const players = set.players.sync ? [1] : [1, 2];
+  const parts = [
+    ...players.flatMap((player) =>
+      PIECE_SLOTS.map((slot) => resolved.pieces[player][slot])
+    ),
+    resolved.board1,
+    resolved.board2,
+    resolved.panel,
+    resolved.frame,
+    ...(resolved.rings ? [resolved.rings] : []),
+  ];
+  if (!parts.every((part) => isEqual(part, parts[0]))) {
+    return set;
+  }
+  const collapsed = emptyMaterialSet();
+  collapsed.players.sync = set.players.sync;
+  collapsed.all = cloneDeep(parts[0]);
+  return collapsed;
 }
 
 export function setSync(set, on) {
