@@ -4,7 +4,7 @@
 // and Opacity, which write the theme's colours; and the rows in Settings.
 // None of it needs WebGL but the last test, which watches the board drawn
 // live behind the dialog.
-const { test, expect } = require("./helpers");
+const { test, expect, loadPTN } = require("./helpers");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
 const {
   setUI,
@@ -220,6 +220,8 @@ test.afterEach(async ({ page }) => {
     },
     { saved: SAVED, glassy: GLASSY, empty: emptyMaterialSet() }
   );
+  // (the live test's 3D, even when it fails part-way)
+  await resetView3D(page);
 });
 
 test("editing an inherited slot makes it its own", async ({ page }) => {
@@ -342,6 +344,88 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
     "clearcoat",
     "bump",
   ]);
+  await closeMaterials(page);
+});
+
+// The dialog's header top in every frame from now until `stop` resolves
+const watchHeader = async (page) => {
+  await page.evaluate(() => {
+    const header = document.querySelector(".materials-config header");
+    const tops = [];
+    window.__headerTops = tops;
+    const sample = () => {
+      if (window.__headerTops !== tops) {
+        return;
+      }
+      tops.push(header.getBoundingClientRect().top);
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  return async () => {
+    // Long enough for any reflow to finish
+    await page.waitForFunction(
+      () =>
+        window.__headerTops.length >= 40 &&
+        window.__headerTops
+          .slice(-10)
+          .every((top) => top === window.__headerTops.at(-1)),
+      null,
+      { timeout: 20000 }
+    );
+    return page.evaluate(() => {
+      const tops = window.__headerTops;
+      delete window.__headerTops;
+      return tops;
+    });
+  };
+};
+// The largest move between two frames
+const largestStep = (tops) =>
+  Math.max(...tops.slice(1).map((top, i) => Math.abs(top - tops[i])));
+// The most the header may move in one frame: Glass and back move it about
+// 115 px, which the reflow's steepest frames take about 32 px of
+const STEP = 60;
+
+test("the dialog moves smoothly as its height changes", async ({ page }) => {
+  await saveCopy(page, "classic");
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  for (const texture of ["Glass", "Wood"]) {
+    const stop = await watchHeader(page);
+    await chooseTexture(page, texture);
+    const tops = await stop();
+    // (it did move)
+    expect(Math.abs(tops.at(-1) - tops[0])).toBeGreaterThan(STEP);
+    expect(largestStep(tops)).toBeLessThanOrEqual(STEP);
+  }
+  await closeMaterials(page);
+});
+
+test("the arrow keys move a focused slider, not the game", async ({ page }) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. c3 e4');
+  const position = () =>
+    store(
+      page,
+      "state.game.position.ply && [state.game.position.ply.id, state.game.position.plyIsDone]"
+    );
+  const before = await position();
+  expect(before).toBeTruthy();
+  await openMaterials(page);
+  await chooseSlot(page, "all");
+  const start = await sliderValue(page, "roughness");
+  // (the slider's focusable part)
+  const track = slider(page, "roughness").locator(".q-slider__track-container");
+  await track.focus();
+  await expect(track).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(() => sliderValue(page, "roughness"))
+    .toBeGreaterThan(start);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(() => sliderValue(page, "roughness")).toBeLessThan(start);
+  expect(await position()).toEqual(before);
   await closeMaterials(page);
 });
 
@@ -820,5 +904,4 @@ test("editing draws the board live", async ({ page }) => {
     await store(page, 'getters["ui/materials"].pieces[1].flat.metalness')
   ).toBe(1);
   await closeMaterials(page);
-  await resetView3D(page);
 });

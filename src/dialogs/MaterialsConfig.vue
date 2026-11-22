@@ -43,34 +43,38 @@
     <template v-slot:footer>
       <!-- Glass on a built-in theme: its colours kept only as a theme of
            your own -->
-      <div v-if="unsaved" data-material-save class="materials-save">
-        <q-separator />
-        <q-item dense>
-          <q-item-section>
-            <q-item-label caption>{{ $t("hint.builtInColors") }}</q-item-label>
-          </q-item-section>
-        </q-item>
-        <div class="row no-wrap items-center q-px-sm q-pb-sm">
-          <q-input
-            class="col"
-            :label="$t('Name')"
-            v-model.trim="name"
-            :maxlength="maxNameLength"
-            :error="Boolean(name) && !isValid"
-            hide-bottom-space
-            dense
-            filled
-          />
-          <q-btn
-            class="q-ml-sm"
-            @click="save"
-            :label="$t('Save')"
-            :disable="!isValid"
-            color="primary"
-            :text-color="theme.primaryDark ? 'textLight' : 'textDark'"
-          />
+      <smooth-reflow height-only>
+        <div v-if="unsaved" data-material-save class="materials-save">
+          <q-separator />
+          <q-item dense>
+            <q-item-section>
+              <q-item-label caption>{{
+                $t("hint.builtInColors")
+              }}</q-item-label>
+            </q-item-section>
+          </q-item>
+          <div class="row no-wrap items-center q-px-sm q-pb-sm">
+            <q-input
+              class="col"
+              :label="$t('Name')"
+              v-model.trim="name"
+              :maxlength="maxNameLength"
+              :error="Boolean(name) && !isValid"
+              hide-bottom-space
+              dense
+              filled
+            />
+            <q-btn
+              class="q-ml-sm"
+              @click="save"
+              :label="$t('Save')"
+              :disable="!isValid"
+              color="primary"
+              :text-color="theme.primaryDark ? 'textLight' : 'textDark'"
+            />
+          </div>
         </div>
-      </div>
+      </smooth-reflow>
       <q-separator />
       <q-card-actions align="right">
         <q-btn @click="reset" :label="$t('Reset')" flat />

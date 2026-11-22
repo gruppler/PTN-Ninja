@@ -63,7 +63,7 @@
       </q-item-section>
     </q-item>
 
-    <div class="material-fields">
+    <smooth-reflow class="material-fields" height-only>
       <setting-row :entry="allEntries.texture" :dark="dark" />
       <q-item
         v-if="sharedText"
@@ -82,32 +82,34 @@
         :entry="entry"
         :dark="dark"
       />
-    </div>
+    </smooth-reflow>
 
     <q-separator :dark="dark" />
 
     <!-- The players' pieces: the same, or each their own -->
     <setting-row :entry="syncEntry" :dark="dark" />
-    <q-item v-if="!sync" class="material-copy" :dark="dark">
-      <q-item-section>
-        <div class="row no-wrap q-gutter-sm">
-          <q-btn
-            v-for="[from, to] in copies"
-            :key="from"
-            :data-material-copy="`${from}-${to}`"
-            :aria-label="$t(`Copy Player ${from} to Player ${to}`)"
-            :label="`${from} → ${to}`"
-            @click="copy(from, to)"
-            icon="copy"
-            class="col"
-            no-caps
-            outline
-          >
-            <hint>{{ $t(`Copy Player ${from} to Player ${to}`) }}</hint>
-          </q-btn>
-        </div>
-      </q-item-section>
-    </q-item>
+    <smooth-reflow height-only>
+      <q-item v-if="!sync" class="material-copy" :dark="dark">
+        <q-item-section>
+          <div class="row no-wrap q-gutter-sm">
+            <q-btn
+              v-for="[from, to] in copies"
+              :key="from"
+              :data-material-copy="`${from}-${to}`"
+              :aria-label="$t(`Copy Player ${from} to Player ${to}`)"
+              :label="`${from} → ${to}`"
+              @click="copy(from, to)"
+              icon="copy"
+              class="col"
+              no-caps
+              outline
+            >
+              <hint>{{ $t(`Copy Player ${from} to Player ${to}`) }}</hint>
+            </q-btn>
+          </div>
+        </q-item-section>
+      </q-item>
+    </smooth-reflow>
   </div>
 </template>
 
