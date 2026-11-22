@@ -25,12 +25,30 @@ test.describe("scrub bar", () => {
   });
 
   test.afterEach(async ({ page }) => {
-    await page.evaluate(() =>
-      window.app.$store.dispatch("ui/SET_UI", ["showScrubber", false])
-    );
+    await page.evaluate(() => {
+      const { dispatch, state } = window.app.$store;
+      dispatch("ui/SET_UI", ["showScrubber", false]);
+      dispatch("ui/SET_UI", [
+        "showPlayButton",
+        state.ui.defaults.showPlayButton,
+      ]);
+    });
   });
 
+  // (once the bar has settled: it is laid out anew each time it is shown)
   const parts = async (page) => {
+    let last = null;
+    await expect
+      .poll(async () => {
+        const box = await page
+          .locator(".scrubber .q-slider__thumb")
+          .first()
+          .boundingBox();
+        const same = JSON.stringify(box) === JSON.stringify(last);
+        last = box;
+        return same;
+      })
+      .toBe(true);
     const track = await page.locator(".scrubber").first().boundingBox();
     const thumb = await page
       .locator(".scrubber .q-slider__thumb")
@@ -72,5 +90,56 @@ test.describe("scrub bar", () => {
     await page.mouse.move(track.x + track.width * 0.3, y, { steps: 8 });
     await page.mouse.up();
     await expect.poll(() => plyText(page)).not.toBe("c2 done");
+  });
+
+  // The thumb keeps focus after a drag or a click (Quasar never blurs it):
+  // the game's hotkeys must still reach the game
+  const dragThumb = async (page) => {
+    const { track, thumb } = await parts(page);
+    const y = thumb.y + thumb.height / 2;
+    await page.mouse.move(
+      Math.min(thumb.x + thumb.width / 2, track.x + track.width - 3),
+      y
+    );
+    await page.mouse.down();
+    await page.mouse.move(track.x + track.width * 0.5, y, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(() => plyText(page)).not.toBe("c2 done");
+    await expect.poll(() => scrubberFocused(page)).toBe(true);
+  };
+  const scrubberFocused = (page) =>
+    page.evaluate(() => document.activeElement.matches(".scrubber *"));
+
+  test("after a drag, the arrow hotkeys still act on the game", async ({
+    page,
+  }) => {
+    await dragThumb(page);
+    // (Ctrl and an arrow: to the first and last plies, which a slider
+    // moved by its own arrow keys would not reach in one step)
+    await page.keyboard.press("Control+ArrowLeft");
+    await expect.poll(() => plyText(page)).toBe("a1");
+    await page.keyboard.press("Control+ArrowRight");
+    await expect.poll(() => plyText(page)).toBe("c2 done");
+  });
+
+  test("after a click on the thumb, Space still plays", async ({ page }) => {
+    // (Space is the Play button's, shown)
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["showPlayButton", true])
+    );
+    await page.evaluate(() => window.app.$store.dispatch("game/FIRST", {}));
+    const first = await plyText(page);
+    const { thumb } = await parts(page);
+    await page.mouse.click(
+      thumb.x + thumb.width / 2,
+      thumb.y + thumb.height / 2
+    );
+    await expect.poll(() => scrubberFocused(page)).toBe(true);
+    expect(await plyText(page)).toBe(first);
+    await page.keyboard.press("Space");
+    await expect.poll(() => plyText(page)).not.toBe(first);
+    // (and Ctrl+Right ends it at the last ply)
+    await page.keyboard.press("Control+ArrowRight");
+    await expect.poll(() => plyText(page)).toBe("c2 done");
   });
 });

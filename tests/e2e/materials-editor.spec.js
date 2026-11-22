@@ -380,12 +380,16 @@ const watchHeader = async (page) => {
     });
   };
 };
-// The largest move between two frames
+// The largest move between two frames, and how many frames it moved in
 const largestStep = (tops) =>
   Math.max(...tops.slice(1).map((top, i) => Math.abs(top - tops[i])));
-// The most the header may move in one frame: Glass and back move it about
-// 115 px, which the reflow's steepest frames take about 32 px of
-const STEP = 60;
+const movingFrames = (tops) =>
+  tops.slice(1).filter((top, i) => Math.abs(top - tops[i]) > 0.5).length;
+// Glass and back move the header about 115 px; the reflow's steepest frames
+// take about 32 px of it. A jump takes it in one or two frames: an eased move
+// takes several, none more than about a third of the whole.
+const MIN_FRAMES = 5;
+const SHARE = 1 / 3;
 
 test("the dialog moves smoothly as its height changes", async ({ page }) => {
   await saveCopy(page, "classic");
@@ -395,9 +399,11 @@ test("the dialog moves smoothly as its height changes", async ({ page }) => {
     const stop = await watchHeader(page);
     await chooseTexture(page, texture);
     const tops = await stop();
+    const total = Math.abs(tops.at(-1) - tops[0]);
     // (it did move)
-    expect(Math.abs(tops.at(-1) - tops[0])).toBeGreaterThan(STEP);
-    expect(largestStep(tops)).toBeLessThanOrEqual(STEP);
+    expect(total).toBeGreaterThan(30);
+    expect(movingFrames(tops)).toBeGreaterThanOrEqual(MIN_FRAMES);
+    expect(largestStep(tops)).toBeLessThanOrEqual(total * SHARE);
   }
   await closeMaterials(page);
 });
