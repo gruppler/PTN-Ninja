@@ -821,8 +821,10 @@ export function setPieceBorders(material, mode) {
 
 // The board, panel, frame and table, and the squares' highlights. One
 // `textured` takes its look from its slots (setSurfaceMaterials), `slots` of
-// them: with more than one, each instance's slot is its aSquare's (vec2: its
-// seed, its slot), as the board's squares have it. Its texture is at its
+// them: with more than one, each instance's slot is its aSquare's (vec3: its
+// seed, its slot, and the slot whose roughness, metalness, sheen and
+// clearcoat it eases toward by uMatBlend, through a flip), as the board's
+// squares have it. Its texture is at its
 // `group`'s scale (textures.js GROUP_SCALE). With `layers`, the sheen's and
 // clearcoat's layers are compiled in.
 export function surfaceMaterial(
@@ -852,6 +854,9 @@ export function surfaceMaterial(
   };
   if (slots > 1) {
     material.defines.MAT_SQUARES = "";
+    // How far each square's numbers are its aSquare's third slot's: 0 but
+    // through a flip (scene.js colorSquares)
+    uniforms.uMatBlend = { value: 0 };
   }
   material.onBeforeCompile = (shader) => {
     litShader(shader);
@@ -864,7 +869,8 @@ export function surfaceMaterial(
         varying float vMatSlot;
         varying vec3 vMatPos;
         #ifdef MAT_SQUARES
-          attribute vec2 aSquare;
+          attribute vec3 aSquare;
+          varying float vMatSlotBlend;
         #endif`
       ),
       "begin_vertex",
@@ -872,6 +878,7 @@ export function surfaceMaterial(
       #ifdef MAT_SQUARES
         vMatSeed = aSquare.x;
         vMatSlot = aSquare.y;
+        vMatSlotBlend = aSquare.z;
       #else
         vMatSeed = 0.0;
         vMatSlot = 0.0;
@@ -885,6 +892,11 @@ export function surfaceMaterial(
         varying vec3 vMatPos;
         ${TEXTURE_HEAD}
         #define MAT_SLOT int(vMatSlot + 0.5)
+        #ifdef MAT_SQUARES
+          varying float vMatSlotBlend;
+          uniform float uMatBlend;
+          #define MAT_SLOT_BLEND int(vMatSlotBlend + 0.5)
+        #endif
         #define MAT_POS vMatPos`
       ),
       "color_fragment",

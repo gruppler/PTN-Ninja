@@ -882,6 +882,89 @@ test("a square cross-fade writes the squares' slots twice", async ({
   );
 });
 
+// The light and dark squares with numbers of their own: through a flip each
+// place's roughness, metalness, sheen and clearcoat ease from its old
+// square's to its new one's with its colour, never jumping at the middle
+// (where its pattern changes)
+test("a flip eases each place's numbers from its old square's to its new one's", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: false });
+  await show(page, "aer");
+  const light = { roughness: 1, metalness: 0, sheen: 0, clearcoat: 0 };
+  const dark = { roughness: 0.2, metalness: 1, sheen: 1, clearcoat: 1 };
+  await setMaterials(page, {
+    ...emptyMaterialSet(),
+    board1: light,
+    board2: dark,
+  });
+  const numbers = (q) => q.numbers.map((n) => Math.round(n * 1000) / 1000);
+  const before = (await snapshot(page)).squares;
+  // A flip of a board of even size: every place shows the other kind
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.05));
+  const watch = page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const scene = window.__vm.BoardScene.scene;
+        const frames = [];
+        let last = -1;
+        let started = false;
+        const tick = () => {
+          const { frames: drawn, animating } = scene.stats();
+          if (animating) started = true;
+          if (drawn !== last) {
+            last = drawn;
+            // (by place: the squares' order changes with the flip)
+            const byPlace = {};
+            scene
+              .snapshot()
+              .squares.forEach((q) => (byPlace[`${q.x},${q.z}`] = q.numbers));
+            frames.push(byPlace);
+          }
+          if (started && !animating) {
+            resolve(frames);
+          } else {
+            requestAnimationFrame(tick);
+          }
+        };
+        tick();
+      })
+  );
+  await setUI(page, "boardTransform", [0, 1]);
+  const frames = await watch;
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  const after = (await snapshot(page)).squares;
+  expect(frames.length, "frames").toBeGreaterThan(10);
+  // At rest, each place has its new square's numbers; it had the other's
+  const of = (slot) => (slot === "board2" ? dark : light);
+  const expected = (q) => {
+    const m = of(q.material);
+    return [m.roughness, m.metalness, m.sheen, m.clearcoat];
+  };
+  const place = (q) => `${q.x},${q.z}`;
+  before.forEach((q) => {
+    const now = after.find((a) => place(a) === place(q));
+    expect(numbers(q), `${q.coord} before`).toEqual(expected(q));
+    expect(now.material, `${place(q)} changes kind`).not.toBe(q.material);
+    expect(numbers(now), `${place(q)} after`).toEqual(expected(now));
+  });
+  // and no frame moves a number by more than a small step (a jump at the
+  // middle would be half the way, 0.4 to 0.5)
+  let most = 0;
+  for (let f = 1; f < frames.length; f++) {
+    Object.entries(frames[f]).forEach(([at, place]) =>
+      place.forEach((n, c) => {
+        most = Math.max(most, Math.abs(n - frames[f - 1][at][c]));
+      })
+    );
+  }
+  expect(most, `largest step in ${frames.length} frames`).toBeLessThan(0.15);
+  // and a frame in the middle is part-way
+  const middle = frames[Math.floor(frames.length / 2)][place(before[0])];
+  expect(middle[1], "metalness at the middle").toBeGreaterThan(0.1);
+  expect(middle[1], "metalness at the middle").toBeLessThan(0.9);
+});
+
 test("a material change draws one frame, no shadows, and compiles nothing", async ({
   page,
 }) => {

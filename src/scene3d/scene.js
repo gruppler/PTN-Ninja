@@ -1156,7 +1156,7 @@ export function createScene(
   const squaresGeometry = (geometry, count) => {
     geometry.setAttribute(
       "aSquare",
-      new InstancedBufferAttribute(new Float32Array(count * 2), 2)
+      new InstancedBufferAttribute(new Float32Array(count * 3), 3)
     );
     return geometry;
   };
@@ -1211,25 +1211,36 @@ export function createScene(
     }
   };
   // Each square's slot and seed, in its aSquare on the ground and the shape:
-  // on a new theme, new materials or new squares, never in a fade's frames
+  // on a new theme, new materials or new squares, never in a fade's frames.
+  // Through a flip's cross-fade, its third value is the slot of the square
+  // on the other side of the fade (the new one while the old is held, the
+  // old one after), whose roughness, metalness, sheen and clearcoat its own
+  // ease into and out of (colorSquares' uMatBlend), so that they never jump.
   const slotSquares = () => {
     counts.squareSlotWrites++;
     const size = Math.round(Math.sqrt(squareList.length));
-    squareSlots = patternSquares().map((square) =>
+    const slotOf = (square) =>
       sceneColors && looksShown
         ? squareSlot(square, size, sceneColors, looksShown.surfaces)
-        : "board1"
-    );
+        : "board1";
+    squareSlots = patternSquares().map(slotOf);
+    const others = heldSquares
+      ? squareList
+      : fadeFrom
+      ? fadeFrom.map(({ square }) => square)
+      : null;
+    const blendSlots = others ? others.map(slotOf) : squareSlots;
     [board, insets].forEach((mesh) => {
       const attribute = mesh && mesh.geometry.getAttribute("aSquare");
       if (!attribute) {
         return;
       }
       patternSquares().forEach((square, i) =>
-        attribute.setXY(
+        attribute.setXYZ(
           i,
           seedOf(square.coord),
-          SQUARE_SLOTS[squareSlots[i]] || 0
+          SQUARE_SLOTS[squareSlots[i]] || 0,
+          SQUARE_SLOTS[blendSlots[i]] || 0
         )
       );
       attribute.needsUpdate = true;
@@ -1250,9 +1261,17 @@ export function createScene(
       slotSquares();
     }
     const strength = fadeFrom ? Math.abs(2 * fade - 1) : 1;
-    [boardMaterial, insetMaterial].forEach(
-      (material) => (material.userData.uniforms.uMatFade.value = strength)
-    );
+    // How far each square's numbers have eased to the other side's: as far
+    // as its colour, from the held square's toward the new one's, then from
+    // the old one's (its third slot now) back to its own
+    const blend = fadeFrom ? (heldSquares ? fade : 1 - fade) : 0;
+    [boardMaterial, insetMaterial].forEach((material) => {
+      const { uniforms } = material.userData;
+      uniforms.uMatFade.value = strength;
+      if (uniforms.uMatBlend) {
+        uniforms.uMatBlend.value = blend;
+      }
+    });
   };
 
   const removeInsets = () => {
@@ -3223,7 +3242,14 @@ export function createScene(
         squares: squareList.map(({ coord, x, z }, i) => {
           // Its pattern as written: its seed (aSquare's), and the yaw its
           // matrix turns it by
-          const seed = board.geometry.getAttribute("aSquare").getX(i);
+          const aSquare = board.geometry.getAttribute("aSquare");
+          const seed = aSquare.getX(i);
+          // Its roughness, metalness, sheen and clearcoat as the shader
+          // takes them: its slot's, eased toward its third slot's
+          const { uMatB, uMatBlend } = boardMaterial.userData.uniforms;
+          const own = uMatB.value[Math.round(aSquare.getY(i))];
+          const other = uMatB.value[Math.round(aSquare.getZ(i))];
+          const blend = uMatBlend ? uMatBlend.value : 0;
           board.getMatrixAt(i, matrix);
           const e = matrix.elements;
           return {
@@ -3233,6 +3259,9 @@ export function createScene(
             color: "#" + groundShown[i].getHexString(),
             // Its material's slot
             material: squareSlots[i] || "board1",
+            numbers: ["x", "y", "z", "w"].map(
+              (c) => own[c] + (other[c] - own[c]) * blend
+            ),
             patternSeed: seed,
             patternYaw: Math.atan2(e[8], e[0]),
           };

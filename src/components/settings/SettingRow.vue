@@ -197,6 +197,7 @@
 
 <script>
 import OpeningsSettings from "../drawers/OpeningsSettings";
+import SettingMaterials from "./SettingMaterials";
 import SettingScrollThreshold from "./SettingScrollThreshold";
 import SettingsAccount from "./SettingsAccount";
 import SettingsBackup from "./SettingsBackup";
@@ -222,6 +223,7 @@ export default {
   components: {
     ImportButton,
     OpeningsSettings,
+    SettingMaterials,
     SettingScrollThreshold,
     SettingsAccount,
     SettingsBackup,

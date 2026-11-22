@@ -200,6 +200,11 @@ const routes = [
         component: () => import("../dialogs/PNGConfig"),
       },
       {
+        name: "materials",
+        path: "/materials",
+        component: () => import("../dialogs/MaterialsConfig"),
+      },
+      {
         name: "preferences",
         path: "/preferences",
         redirect: { name: "settings" },

@@ -1,0 +1,824 @@
+// @ts-check
+// The materials editor (Settings › Board › 3D › Materials, the /materials
+// dialog): each part's material, set for everything or part by part; Glass
+// and Opacity, which write the theme's colours; and the rows in Settings.
+// None of it needs WebGL but the last test, which watches the board drawn
+// live behind the dialog.
+const { test, expect } = require("./helpers");
+const { emptyMaterialSet } = require("../../src/utils/materials.js");
+const {
+  setUI,
+  sceneQuality,
+  resetView3D,
+  useWebGLArgs,
+  hasWebGL,
+  sceneAtRest,
+  topView,
+} = require("./scene-helpers");
+
+useWebGLArgs(test);
+
+// The last test makes a WebGL context, which software rendering is slow at
+test.describe.configure({ timeout: 180000 });
+
+// The custom themes the tests save start with this, but for the one saved
+// through the dialog's Name bar
+const SAVED = "materials-editor";
+const GLASSY = "glassy";
+
+const store = (page, expression) =>
+  page.evaluate(
+    (expression) =>
+      // eslint-disable-next-line no-new-func
+      new Function("state", "getters", `return (${expression});`)(
+        window.app.$store.state,
+        window.app.$store.getters
+      ),
+    expression
+  );
+const materials = (page) => store(page, "state.ui.board3DMaterials");
+const savedTheme = (page, id) =>
+  page.evaluate(
+    (id) => window.app.$store.state.ui.themes.find((theme) => theme.id === id),
+    id
+  );
+
+// A copy of a built-in theme with `colors` changed (and `more`), saved and
+// selected
+const saveCopy = async (page, base, colors = {}, more = {}) => {
+  const id = `${SAVED}-${base}`;
+  await page.evaluate(
+    async ({ base, id, colors, more }) => {
+      const { state, getters, dispatch } = window.app.$store;
+      const theme = JSON.parse(JSON.stringify(getters["ui/theme"](base)));
+      delete theme.isBuiltIn;
+      Object.assign(theme, more, { id, name: `Editor ${base}` });
+      Object.assign(theme.colors, colors);
+      await dispatch("ui/SET_UI", [
+        "themes",
+        [...state.ui.themes.filter((t) => t.id !== id), theme],
+      ]);
+      await dispatch("ui/SET_UI", ["themeID", id]);
+    },
+    { base, id, colors, more }
+  );
+  return id;
+};
+
+const dialog = (page) => page.locator(".materials-config .dialog-content");
+
+const openMaterials = async (page) => {
+  await page.evaluate(async () => {
+    await window.app.$router.push("/materials").catch(() => {});
+  });
+  await expect(dialog(page)).toBeVisible();
+};
+const closeMaterials = async (page, back = "/") => {
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$router.currentRoute.path))
+    .toBe(back);
+};
+
+const picker = (page) => dialog(page).locator("[data-material-slot]");
+const optionValue = (slot, player) => (player ? `${slot}:${player}` : slot);
+// The slot picker's menu, open
+const openPicker = async (page) => {
+  const items = page.locator(".q-menu [data-slot-option]");
+  await expect(async () => {
+    if (!(await items.count())) {
+      await picker(page).locator(".q-field__control").click();
+    }
+    await expect(items.first()).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20000 });
+};
+const closeMenu = async (page) => {
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+};
+// Chooses a slot ("flat", "all", …; `player` 1 or 2 with sync off)
+const chooseSlot = async (page, slot, player) => {
+  await openPicker(page);
+  await page
+    .locator(`.q-menu [data-slot-option="${optionValue(slot, player)}"]`)
+    .click();
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+};
+// The slots the picker lists, in order
+const slotOptions = async (page) => {
+  await openPicker(page);
+  const values = await page
+    .locator(".q-menu [data-slot-option]")
+    .evaluateAll((items) => items.map((item) => item.dataset.slotOption));
+  await closeMenu(page);
+  return values;
+};
+// A slot's caption in the picker: where its material comes from
+const captionOf = async (page, slot, player) => {
+  await openPicker(page);
+  const text = await page
+    .locator(
+      `.q-menu [data-slot-option="${optionValue(
+        slot,
+        player
+      )}"] .q-item__label--caption`
+    )
+    .innerText();
+  await closeMenu(page);
+  return text.trim();
+};
+
+const row = (page, field) =>
+  dialog(page).locator(`[data-setting="material:${field}"]`).first();
+// The field rows shown, in order, by their field
+const fieldRows = (page) =>
+  dialog(page)
+    .locator(".material-fields [data-setting]")
+    .evaluateAll((rows) =>
+      rows
+        .map((row) => row.dataset.setting)
+        .filter((id) => id.startsWith("material:"))
+        .map((id) => id.slice("material:".length))
+    );
+const textureShown = (page) =>
+  row(page, "texture").locator(".q-field__native").innerText();
+// The textures the Texture menu offers
+const textureOptions = async (page) => {
+  await row(page, "texture").locator(".q-field__control").click();
+  const items = page.locator(".q-menu .q-item");
+  await expect(items.first()).toBeVisible();
+  const labels = await items.allInnerTexts();
+  await closeMenu(page);
+  return labels.map((label) => label.trim());
+};
+const chooseTexture = async (page, label) => {
+  await row(page, "texture").locator(".q-field__control").click();
+  await page
+    .locator(".q-menu .q-item")
+    .filter({ hasText: new RegExp(`^${label}$`) })
+    .click();
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+  await expect.poll(() => textureShown(page)).toBe(label);
+};
+const slider = (page, field) => row(page, field).locator('[role="slider"]');
+const sliderValue = async (page, field) =>
+  Number(await slider(page, field).getAttribute("aria-valuenow"));
+// Sets a slider to `value` with a click on its track, where that value is
+const setSlider = async (page, field, value) => {
+  const thumb = slider(page, field);
+  const [min, max] = await Promise.all(
+    ["aria-valuemin", "aria-valuemax"].map(async (name) =>
+      Number(await thumb.getAttribute(name))
+    )
+  );
+  const box = await thumb.boundingBox();
+  const x = Math.min(
+    box.width - 0.5,
+    (box.width * (value - min)) / (max - min)
+  );
+  await thumb.click({ position: { x: Math.max(0.5, x), y: box.height / 2 } });
+};
+const disabled = async (page, field) =>
+  (await slider(page, field).getAttribute("aria-disabled")) === "true";
+const useButton = (page) => dialog(page).locator("[data-material-use]");
+const toggleRow = (page, id) =>
+  dialog(page).locator(`[data-setting="${id}"] [role="switch"]`).first();
+
+test.beforeEach(async ({ page }) => {
+  await page.evaluate(async () => {
+    const router = window.app.$router;
+    if (router.currentRoute.path !== "/") {
+      await router.push("/").catch(() => {});
+    }
+  });
+  await expect(page.locator(".materials-config")).toHaveCount(0);
+});
+
+test.afterEach(async ({ page }) => {
+  await page.evaluate(async () => {
+    const router = window.app.$router;
+    if (router.currentRoute.path !== "/") {
+      await router.push("/").catch(() => {});
+    }
+  });
+  await page.evaluate(
+    async ({ saved, glassy, empty }) => {
+      const { state, dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", ["board3DMaterials", empty]);
+      await dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", false]);
+      await dispatch("ui/SET_UI", ["themeID", "classic"]);
+      await dispatch("ui/SET_UI", [
+        "themes",
+        state.ui.themes.filter(
+          (theme) => !theme.id.startsWith(saved) && theme.id !== glassy
+        ),
+      ]);
+      for (const key of ["board3DQuality", "themeManualMode"]) {
+        await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
+      }
+    },
+    { saved: SAVED, glassy: GLASSY, empty: emptyMaterialSet() }
+  );
+});
+
+test("editing an inherited slot makes it its own", async ({ page }) => {
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Wood");
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat)
+    .toEqual({
+      texture: "wood",
+      pattern: 0.5,
+      uniqueness: 0.5,
+      roughness: 0.5,
+      metalness: 0,
+      sheen: 0,
+      clearcoat: 0,
+      bump: 0.5,
+      frost: 0,
+    });
+  expect((await materials(page)).all).toBeNull();
+  expect(await captionOf(page, "flat")).toBe("Own material");
+  expect(await captionOf(page, "flatEdge")).toBe("Uses Flats");
+  // Use … clears an override
+  await expect(useButton(page)).toHaveText(/Use Default/i);
+  await useButton(page).click();
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat)
+    .toBeNull();
+  expect(await captionOf(page, "flat")).toBe("Default");
+  await expect(useButton(page)).toHaveCount(0);
+  await closeMaterials(page);
+});
+
+test("Use … names the slot it would take from", async ({ page }) => {
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Wood");
+  await chooseSlot(page, "flatEdge");
+  await chooseTexture(page, "Stone");
+  await expect(useButton(page)).toHaveText(/Use Flats/i);
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Stone");
+  await chooseSlot(page, "flat");
+  await expect(useButton(page)).toHaveText(/Use Everything/i);
+  await useButton(page).click();
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat)
+    .toBeNull();
+  expect(await captionOf(page, "flat")).toBe("Uses Everything");
+  expect(await captionOf(page, "flatEdge")).toBe("Own material");
+  expect(await captionOf(page, "rings")).toBe("Uses each square's");
+  await closeMaterials(page);
+});
+
+test("Everything reaches what has no material of its own", async ({ page }) => {
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Wood");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Stone");
+  await expect
+    .poll(() =>
+      store(
+        page,
+        `(({ board1, frame, pieces }) => [board1.texture, frame.texture, pieces[2].cap.texture, pieces[1].flat.texture])(getters["ui/materials"])`
+      )
+    )
+    .toEqual(["stone", "stone", "stone", "wood"]);
+  // all keeps only what was set
+  expect((await materials(page)).all).toEqual({ texture: "stone" });
+  await closeMaterials(page);
+});
+
+test("Glass writes the theme colour, both ways", async ({ page }) => {
+  const id = await saveCopy(page, "classic");
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  const flats = async () => {
+    const theme = await savedTheme(page, id);
+    return [theme.colors.player1flat, theme.colors.player2flat];
+  };
+  await expect
+    .poll(flats)
+    .toEqual([
+      expect.stringMatching(/^#[0-9a-f]{6}80$/),
+      expect.stringMatching(/^#[0-9a-f]{6}80$/),
+    ]);
+  // (and drawn: the theme in use is the saved one)
+  expect(await store(page, "state.ui.theme.colors.player1flat")).toMatch(/80$/);
+  // The set is left as it was
+  expect((await materials(page)).players[1].flat).toBeNull();
+  expect(await textureShown(page)).toBe("Glass");
+  expect(await fieldRows(page)).toEqual(["texture", "opacity", "frost"]);
+  expect(await sliderValue(page, "opacity")).toBe(0.5);
+  await setSlider(page, "opacity", 0.3);
+  await expect
+    .poll(flats)
+    .toEqual([
+      expect.stringMatching(/^#[0-9a-f]{6}4d$/),
+      expect.stringMatching(/^#[0-9a-f]{6}4d$/),
+    ]);
+  await chooseTexture(page, "Wood");
+  await expect
+    .poll(flats)
+    .toEqual([
+      expect.stringMatching(/^#[0-9a-f]{6}$/),
+      expect.stringMatching(/^#[0-9a-f]{6}$/),
+    ]);
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat.texture)
+    .toBe("wood");
+  expect(await fieldRows(page)).toEqual([
+    "texture",
+    "pattern",
+    "uniqueness",
+    "roughness",
+    "metalness",
+    "sheen",
+    "clearcoat",
+    "bump",
+  ]);
+  await closeMaterials(page);
+});
+
+test("Glass on a built-in theme makes a theme of your own only on Save", async ({
+  page,
+}) => {
+  const classic = await store(page, "state.ui.theme.colors.player1flat");
+  const themes = await store(page, "state.ui.themes");
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(() => store(page, "state.ui.theme.colors.player1flat"))
+    .toBe(classic + "80");
+  expect(await store(page, "state.ui.themes")).toEqual(themes);
+  const bar = dialog(page).locator("[data-material-save]");
+  const save = bar.getByRole("button", { name: "Save" });
+  await expect(bar).toContainText(/save them as a theme of your own/i);
+  await expect(save).toBeDisabled();
+  await bar.locator("input").fill("Glassy");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect
+    .poll(() => store(page, "state.ui.themes[0] && state.ui.themes[0].id"))
+    .toBe(GLASSY);
+  expect(await store(page, "state.ui.themeID")).toBe(GLASSY);
+  expect(await store(page, "state.ui.themes[0].colors.player1flat")).toBe(
+    classic + "80"
+  );
+  expect(await store(page, "state.ui.themes[0].isBuiltIn")).toBeUndefined();
+  // Now a theme of your own: its changes are kept at once
+  await expect(bar).toHaveCount(0);
+  await closeMaterials(page);
+
+  // Again on classic, closed without saving: classic's colours come back
+  await setUI(page, "themeID", "classic");
+  const before = await store(page, "state.ui.themes");
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(() => store(page, "state.ui.theme.colors.player1flat"))
+    .toBe(classic + "80");
+  await closeMaterials(page);
+  expect(await store(page, "state.ui.theme.colors.player1flat")).toBe(classic);
+  expect(await store(page, "state.ui.themeID")).toBe("classic");
+  expect(await store(page, "state.ui.themes")).toEqual(before);
+});
+
+test("the theme editor's see-through colour makes the part Glass", async ({
+  page,
+}) => {
+  await saveCopy(page, "classic");
+  // Player 1's flat colour given an alpha of 80 in the theme editor, in
+  // Manual Mode, and saved
+  await setUI(page, "themeManualMode", true);
+  await page.evaluate(async () => {
+    await window.app.$router.push("/theme").catch(() => {});
+  });
+  const editor = page.locator(".theme-config .dialog-content");
+  await expect(editor).toBeVisible();
+  await editor.getByText("Colors", { exact: true }).click();
+  const input = editor
+    .locator(".q-field")
+    .filter({ hasText: "Player 1 Flat" })
+    .locator("input");
+  const flat = await input.inputValue();
+  await input.fill(flat.slice(0, 7) + "80");
+  await expect
+    .poll(() => store(page, "state.ui.theme.colors.player1flat"))
+    .toBe(flat.slice(0, 7) + "80");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$router.currentRoute.path))
+    .toBe("/");
+
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  expect(await textureShown(page)).toBe("Glass");
+  expect(await sliderValue(page, "opacity")).toBeCloseTo(0.5, 2);
+  // Player 2's flats are opaque: Flats with sync on reads Glass for
+  // player 1's, and Opacity sets both
+  await setSlider(page, "opacity", 0.55);
+  await expect
+    .poll(() =>
+      store(
+        page,
+        "[state.ui.theme.colors.player1flat, state.ui.theme.colors.player2flat]"
+      )
+    )
+    .toEqual([expect.stringMatching(/8c$/), expect.stringMatching(/8c$/)]);
+  await closeMaterials(page);
+});
+
+test("a shared colour is named", async ({ page }) => {
+  await saveCopy(page, "classic");
+  await openMaterials(page);
+  await chooseSlot(page, "cap");
+  await expect(dialog(page)).not.toContainText(/Also changes/);
+  await chooseTexture(page, "Glass");
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
+    "Also changes Flat Edges"
+  );
+  await chooseSlot(page, "flatEdge");
+  expect(await textureShown(page)).toBe("Glass");
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
+    "Also changes Capstones"
+  );
+  // The borders share theirs too
+  await chooseSlot(page, "flatBorder");
+  await chooseTexture(page, "Glass");
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
+    "Also changes Capstone Borders"
+  );
+  // and Board its light and dark squares'
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Glass");
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
+    "Also changes Light Squares, Dark Squares"
+  );
+  // Everything's Glass is for the pieces
+  await chooseSlot(page, "all");
+  await expect(dialog(page)).toContainText(
+    "Glass on Everything is for the pieces; give the board and frame Glass on their own"
+  );
+  await closeMaterials(page);
+});
+
+test("Glass on Everything writes the six piece colours only", async ({
+  page,
+}) => {
+  const id = await saveCopy(page, "classic");
+  await openMaterials(page);
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(async () => {
+      const { colors } = await savedTheme(page, id);
+      return [1, 2].flatMap((p) =>
+        ["flat", "special", "border"].map(
+          (c) => colors[`player${p}${c}`].length
+        )
+      );
+    })
+    .toEqual([9, 9, 9, 9, 9, 9]);
+  const { colors } = await savedTheme(page, id);
+  for (const key of ["board1", "board2", "board3", "secondary"]) {
+    expect(colors[key], key).toMatch(/^#[0-9a-f]{6}$/);
+  }
+  await closeMaterials(page);
+});
+
+test("Glass is offered for the board and frame, not rings", async ({
+  page,
+}) => {
+  const id = await saveCopy(page, "aer");
+  await openMaterials(page);
+  expect(await slotOptions(page)).toEqual([
+    "all",
+    "flat",
+    "flatEdge",
+    "flatBorder",
+    "cap",
+    "capBorder",
+    "board",
+    "board1",
+    "board2",
+    "rings",
+    "panel",
+    "frame",
+  ]);
+  for (const slot of ["board", "board1", "board2", "panel", "frame"]) {
+    await chooseSlot(page, slot);
+    expect(await textureOptions(page), slot).toEqual([
+      "None",
+      "Stone",
+      "Wood",
+      "Brushed Metal",
+      "Glass",
+    ]);
+  }
+  await chooseSlot(page, "rings");
+  expect(await textureOptions(page)).toEqual([
+    "None",
+    "Stone",
+    "Wood",
+    "Brushed Metal",
+  ]);
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(async () => {
+      const { colors } = await savedTheme(page, id);
+      return [colors.board1, colors.board2];
+    })
+    .toEqual([
+      expect.stringMatching(/^#[0-9a-f]{6}80$/),
+      expect.stringMatching(/^#[0-9a-f]{6}80$/),
+    ]);
+  // The frame's colour is the theme's background
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(async () => (await savedTheme(page, id)).colors.secondary)
+    .toMatch(/^#[0-9a-f]{6}80$/);
+  await closeMaterials(page);
+});
+
+test("a border's glass takes its piece's frost", async ({ page }) => {
+  await saveCopy(page, "classic");
+  await openMaterials(page);
+  await chooseSlot(page, "flatBorder");
+  await chooseTexture(page, "Glass");
+  expect(await disabled(page, "frost")).toBe(true);
+  await expect(row(page, "frost")).toContainText(
+    "A border takes the frost of the piece under it"
+  );
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  expect(await disabled(page, "frost")).toBe(false);
+  // Frost is the material's: a slot of its own
+  await setSlider(page, "frost", 0.2);
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat)
+    .toMatchObject({ frost: 0.2, texture: "none" });
+  await closeMaterials(page);
+});
+
+test("the players can share, copy, or differ", async ({ page }) => {
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Wood");
+  const sync = toggleRow(page, "material:sync");
+  await expect(sync).toHaveAttribute("aria-checked", "true");
+  await expect(dialog(page).locator("[data-material-copy]")).toHaveCount(0);
+  await sync.click();
+  await expect
+    .poll(async () => (await materials(page)).players.sync)
+    .toBe(false);
+  const set = await materials(page);
+  expect(set.players[2]).toEqual(set.players[1]);
+  // The picker lists each player's slots
+  expect(await slotOptions(page)).toEqual([
+    "all",
+    "flat:1",
+    "flatEdge:1",
+    "flatBorder:1",
+    "cap:1",
+    "capBorder:1",
+    "flat:2",
+    "flatEdge:2",
+    "flatBorder:2",
+    "cap:2",
+    "capBorder:2",
+    "board",
+    "board1",
+    "board2",
+    "rings",
+    "panel",
+    "frame",
+  ]);
+  await chooseSlot(page, "flat", 2);
+  await chooseTexture(page, "Brushed Metal");
+  await expect
+    .poll(async () => (await materials(page)).players[2].flat.texture)
+    .toBe("metal");
+  expect((await materials(page)).players[1].flat.texture).toBe("wood");
+  await expect(dialog(page).locator("[data-material-copy]")).toHaveCount(2);
+  await dialog(page).locator('[data-material-copy="2-1"]').click();
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat.texture)
+    .toBe("metal");
+  await chooseSlot(page, "flat", 1);
+  await chooseTexture(page, "Stone");
+  await dialog(page).locator('[data-material-copy="1-2"]').click();
+  await expect
+    .poll(async () => (await materials(page)).players[2].flat.texture)
+    .toBe("stone");
+  // Same again: player 1's for both
+  await sync.click();
+  await expect
+    .poll(async () => (await materials(page)).players.sync)
+    .toBe(true);
+  expect(await slotOptions(page)).toContain("flat");
+  await closeMaterials(page);
+});
+
+test("a field that needs a texture is off without one", async ({ page }) => {
+  await openMaterials(page);
+  await chooseSlot(page, "cap");
+  expect(await textureShown(page)).toBe("None");
+  for (const field of ["pattern", "uniqueness", "bump"]) {
+    expect(await disabled(page, field), field).toBe(true);
+  }
+  await expect(row(page, "pattern")).toContainText("Needs a texture");
+  for (const field of ["roughness", "metalness", "sheen", "clearcoat"]) {
+    expect(await disabled(page, field), field).toBe(false);
+  }
+  await chooseTexture(page, "Wood");
+  for (const field of ["pattern", "uniqueness", "bump"]) {
+    expect(await disabled(page, field), field).toBe(false);
+  }
+  // Sheen and clearcoat aren't drawn at Low
+  await setUI(page, "board3DQuality", "low");
+  for (const field of ["sheen", "clearcoat"]) {
+    await expect.poll(() => disabled(page, field), field).toBe(true);
+  }
+  await expect(row(page, "sheen")).toContainText("Not drawn at Low quality");
+  await setUI(page, "board3DQuality", "high");
+  await expect.poll(() => disabled(page, "sheen")).toBe(false);
+  await closeMaterials(page);
+});
+
+test("Brushed Metal suggests metal", async ({ page }) => {
+  await openMaterials(page);
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "Brushed Metal");
+  await expect
+    .poll(async () => (await materials(page)).frame)
+    .toMatchObject({ texture: "metal", metalness: 1, roughness: 0.35 });
+  // A roughness of its own is kept
+  await chooseSlot(page, "panel");
+  await setSlider(page, "roughness", 0.7);
+  await expect
+    .poll(async () => (await materials(page)).panel)
+    .toMatchObject({ roughness: 0.7 });
+  await chooseTexture(page, "Brushed Metal");
+  await expect
+    .poll(async () => (await materials(page)).panel)
+    .toMatchObject({ texture: "metal", metalness: 0, roughness: 0.7 });
+  // Everything's too, written as all's alone
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Brushed Metal");
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "metal", metalness: 1, roughness: 0.35 });
+  await closeMaterials(page);
+});
+
+test("Reset clears the materials and leaves the colours", async ({ page }) => {
+  const id = await saveCopy(page, "classic");
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "Wood");
+  await expect
+    .poll(async () => (await materials(page)).frame)
+    .toMatchObject({ texture: "wood" });
+  await dialog(page).getByRole("button", { name: "Reset" }).click();
+  await page.locator(".q-dialog").getByRole("button", { name: "OK" }).click();
+  await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
+  expect((await savedTheme(page, id)).colors.player1flat).toMatch(/80$/);
+  await closeMaterials(page);
+});
+
+test("Copy the Theme's Materials", async ({ page }) => {
+  await page.evaluate(async () => {
+    await window.app.$router.push("/settings/board/scene3d").catch(() => {});
+  });
+  const settings = page.locator(".settings-dialog");
+  await expect(settings).toBeVisible();
+  const copy = settings.getByRole("button", {
+    name: "Copy the Theme's Materials",
+  });
+  await expect(copy).toBeDisabled();
+  await expect(settings).not.toContainText("The theme's materials are shown");
+  await saveCopy(
+    page,
+    "classic",
+    {},
+    { materials: { all: { texture: "wood" } } }
+  );
+  await expect(copy).toBeEnabled();
+  await expect(settings).toContainText("The theme's materials are shown");
+  await copy.click();
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "wood" });
+  // Edit Materials opens the editor
+  await settings.getByRole("button", { name: "Edit Materials" }).click();
+  await expect(dialog(page)).toBeVisible();
+  await closeMaterials(page, "/settings/board/scene3d");
+});
+
+test("the switch chooses whose materials show", async ({ page }) => {
+  await saveCopy(
+    page,
+    "classic",
+    {},
+    { materials: { all: { texture: "wood" } } }
+  );
+  await setUI(page, "board3DMaterials", {
+    ...emptyMaterialSet(),
+    all: { texture: "metal" },
+  });
+  const board1 = () => store(page, 'getters["ui/materials"].board1.texture');
+  expect(await board1()).toBe("wood");
+  await page.evaluate(async () => {
+    await window.app.$router.push("/settings/board/scene3d").catch(() => {});
+  });
+  const settings = page.locator(".settings-dialog");
+  await settings
+    .locator('[data-setting="ui:board3DMaterialsOverTheme"] [role="switch"]')
+    .click();
+  await expect
+    .poll(() => store(page, "state.ui.board3DMaterialsOverTheme"))
+    .toBe(true);
+  expect(await board1()).toBe("metal");
+  await expect(settings).not.toContainText("The theme's materials are shown");
+});
+
+test("the 3D section shows the rows", async ({ page }) => {
+  await page.evaluate(async () => {
+    await window.app.$router.push("/settings/board/scene3d").catch(() => {});
+  });
+  const settings = page.locator(".settings-dialog");
+  await expect(settings).toBeVisible();
+  const ids = await settings
+    .locator(".settings-section")
+    .filter({ has: page.locator('[data-setting="ui:board3D"]') })
+    .locator("[data-setting]")
+    .evaluateAll((rows) => rows.map((row) => row.dataset.setting));
+  expect(ids).toEqual([
+    "ui:board3D",
+    "ui:board3DRotation",
+    "ui:board3DZoom",
+    "ui:perspective",
+    "ui:board3DPieceBorders",
+    "ui:board3DBuried",
+    "ui:board3DFadeBuriedOpacity",
+    "ui:board3DMaterials",
+    "ui:board3DMaterialsOverTheme",
+    "ui:board3DStacking",
+    "ui:board3DQuality",
+  ]);
+  const materialsRow = settings.locator('[data-setting="ui:board3DMaterials"]');
+  await expect(materialsRow).toContainText("Materials");
+  await expect(materialsRow).toContainText("Materials show in the 3D view");
+  await expect(
+    settings.locator('[data-setting="ui:board3DMaterialsOverTheme"]')
+  ).toContainText("Use My Materials Over the Theme's");
+});
+
+test("editing draws the board live", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await sceneQuality(page);
+  await resetView3D(page);
+  await topView(page).enter3D();
+  await sceneAtRest(page);
+  const stats = () => page.evaluate(() => window.__vm.BoardScene.scene.stats());
+  await openMaterials(page);
+  await chooseSlot(page, "all");
+  await sceneAtRest(page);
+  const before = await stats();
+  // Metalness dragged to 1, through the steps between
+  const thumb = slider(page, "metalness");
+  const box = await thumb.boundingBox();
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 0.5, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) {
+    await page.mouse.move(box.x + (box.width - 0.5) * (i / 20), y);
+  }
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "none", metalness: 1 });
+  await sceneAtRest(page);
+  const after = await stats();
+  expect(after.frames).toBeGreaterThan(before.frames);
+  expect(after.shadowFrames).toBe(before.shadowFrames);
+  expect(after.programs).toBe(before.programs);
+  expect(
+    await store(page, 'getters["ui/materials"].pieces[1].flat.metalness')
+  ).toBe(1);
+  await closeMaterials(page);
+  await resetView3D(page);
+});

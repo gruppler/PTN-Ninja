@@ -400,6 +400,33 @@ export const SETTINGS = [
         : null,
     sync: "always",
   }),
+  // The 3D parts' materials (utils/materials.js): edited in their own
+  // dialog (/materials)
+  ui("board3DMaterials", {
+    label: "Materials",
+    control: "component",
+    component: "SettingMaterials",
+    category: "board",
+    section: "scene3d",
+    keywords: [
+      "texture",
+      "wood",
+      "stone",
+      "metal",
+      "glass",
+      "frost",
+      "sheen",
+      "clearcoat",
+    ],
+    sync: "always",
+  }),
+  ui("board3DMaterialsOverTheme", {
+    label: "Use My Materials Over the Theme's",
+    dependsOn: "ui:board3DMaterials",
+    category: "board",
+    section: "scene3d",
+    sync: "always",
+  }),
   ui("board3DStacking", {
     label: "Disorder",
     keywords: [
@@ -779,8 +806,6 @@ export const SETTINGS = [
 export const UNLISTED = {
   "ui:analysisSections": "layout",
   "ui:board25D": "board3D",
-  "ui:board3DMaterials": "always",
-  "ui:board3DMaterialsOverTheme": "always",
   // The Quality tier Auto settled on: the device's alone
   "ui:board3DAutoQuality": "never",
   // How the 3D board is turned (with boardRotation, its tilt) is the

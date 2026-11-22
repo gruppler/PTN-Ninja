@@ -91,6 +91,7 @@ export default {
   lock_open: "mdi-lock-open-variant",
   logs: "mdi-console",
   make_main: "mdi-source-branch-check",
+  materials: "mdi-texture-box",
   menu_horizontal: "mdi-dots-horizontal",
   menu_vertical: "mdi-dots-vertical",
   more: "mdi-unfold-more-horizontal",

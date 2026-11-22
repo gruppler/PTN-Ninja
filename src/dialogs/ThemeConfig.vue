@@ -289,24 +289,21 @@ import ImportButton from "../components/controls/ImportButton";
 import ThemeSelector from "../components/controls/ThemeSelector";
 import ColorPicker from "../components/controls/ColorPicker";
 
-import {
-  cloneDeep,
-  debounce,
-  isEqual,
-  kebabCase,
-  omit,
-  pick,
-  throttle,
-} from "lodash";
+import { cloneDeep, debounce, isEqual, omit, pick, throttle } from "lodash";
 import {
   BOARD_STYLES,
   PRIMARY_COLOR_IDS,
   HIDDEN_COLOR_IDS,
+  MAX_THEME_NAME_LENGTH,
   computeFrom,
   themeForExport,
 } from "../themes";
-
-const MAX_NAME_LENGTH = 16;
+import {
+  isUniqueThemeName,
+  isValidThemeName,
+  themeID,
+  withSavedTheme,
+} from "../utils/themeNames";
 
 export default {
   name: "ThemeConfig",
@@ -314,7 +311,7 @@ export default {
   data() {
     const theme = cloneDeep(this.$store.state.ui.theme);
     return {
-      maxNameLength: MAX_NAME_LENGTH,
+      maxNameLength: MAX_THEME_NAME_LENGTH,
       boardStyles: BOARD_STYLES,
       theme,
       initialThemeID: theme.id,
@@ -417,7 +414,7 @@ export default {
       }
     },
     getID(name) {
-      return kebabCase(name || "");
+      return themeID(name);
     },
     invertRings() {
       let colors = {};
@@ -432,15 +429,10 @@ export default {
       this.preview();
     },
     isValidName(name) {
-      name = name || "";
-      return name.length > 0 && name.length <= MAX_NAME_LENGTH;
+      return isValidThemeName(name);
     },
     isUniqueID(name) {
-      const id = this.getID(name);
-      return (
-        (id === this.theme.id && (this.isSaved || !this.theme.isBuiltIn)) ||
-        !this.themes.find((theme) => theme.id === id)
-      );
+      return isUniqueThemeName(name, this.theme, this.themes, this.isSaved);
     },
     setColor: throttle(function (key, value) {
       this.theme.colors[key] = value;
@@ -489,14 +481,8 @@ export default {
       if (!this.isValid) {
         return false;
       }
-      delete this.theme.isBuiltIn;
-      this.theme.id = this.id;
-      const themes = cloneDeep(this.$store.state.ui.themes);
-      const index = themes.findIndex((theme) => theme.id === this.id);
-      if (index >= 0) {
-        themes.splice(index, 1);
-      }
-      themes.unshift(this.theme);
+      const themes = withSavedTheme(this.$store.state.ui.themes, this.theme);
+      this.theme = themes[0];
       this.initialTheme = cloneDeep(this.theme);
       this.initialThemeID = this.id;
       this.$store.dispatch("ui/SET_UI", ["themes", themes]);

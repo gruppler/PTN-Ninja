@@ -557,6 +557,10 @@ export const TEXTURE_HEAD = /* glsl */ `
 export const TEXTURE_FRAGMENT = /* glsl */ `
   vec4 matA = uMatA[MAT_SLOT];
   vec4 matB = uMatB[MAT_SLOT];
+  // (a square's numbers eased toward another slot's, through a flip)
+  #ifdef MAT_SLOT_BLEND
+    matB = mix(matB, uMatB[MAT_SLOT_BLEND], uMatBlend);
+  #endif
   int texKind = int(matA.x + 0.5);
   // (on a rail, as its rail has it, each rail its own plank)
   vec4 texRail = vec4(MAT_POS, 0.0);

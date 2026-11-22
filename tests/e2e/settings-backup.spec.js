@@ -3,6 +3,10 @@ const fs = require("fs");
 const { devices } = require("@playwright/test");
 const { test, expect } = require("./helpers");
 const { importSettings } = require("../../src/settings/backup.js");
+const {
+  emptyMaterialSet,
+  normalizeMaterial,
+} = require("../../src/utils/materials.js");
 
 /**
  * Settings > General > Backup: exporting the settings to a file and
@@ -31,6 +35,14 @@ async function freshPage(browser, baseURL, storage = {}) {
   }, storage);
   return { context, page };
 }
+
+// A material set with something in it (utils/materials.js)
+const MATERIALS = (() => {
+  const set = emptyMaterialSet();
+  set.all = { texture: "wood", roughness: 0.3 };
+  set.frame = normalizeMaterial({ texture: "metal", metalness: 1 }, "frame");
+  return set;
+})();
 
 const ui = (page, key) =>
   page.evaluate((key) => window.app.$store.state.ui[key], key);
@@ -227,6 +239,8 @@ test.describe("settings backup", () => {
       board3DBuried: "mini",
       board3DRotation: "tilt",
       board3DStacking: 0.7,
+      board3DMaterials: MATERIALS,
+      board3DMaterialsOverTheme: true,
     });
     const data = await exportFile(source.page);
     await source.context.close();
@@ -236,6 +250,8 @@ test.describe("settings backup", () => {
       "ui:board3DBuried": "mini",
       "ui:board3DRotation": "tilt",
       "ui:board3DStacking": 0.7,
+      "ui:board3DMaterials": MATERIALS,
+      "ui:board3DMaterialsOverTheme": true,
     });
     expect(data.settings).not.toHaveProperty("ui:board3DZoom");
     expect(data.settings).not.toHaveProperty("ui:board3DTurntable");
@@ -259,6 +275,8 @@ test.describe("settings backup", () => {
     expect(await ui(target.page, "board3DBuried")).toBe("mini");
     expect(await ui(target.page, "board3DRotation")).toBe("tilt");
     expect(await ui(target.page, "board3DStacking")).toBe(0.7);
+    expect(await ui(target.page, "board3DMaterials")).toEqual(MATERIALS);
+    expect(await ui(target.page, "board3DMaterialsOverTheme")).toBe(true);
     expect(await ui(target.page, "board3D")).toBe(false);
     expect(await ui(target.page, "board3DZoom")).toBe(1.5);
     expect(await ui(target.page, "board3DTurntable")).toEqual([-20, 10]);

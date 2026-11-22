@@ -59,6 +59,8 @@ test.describe("settings registry", () => {
           "ui:board3DPieceBorders",
           "ui:board3DBuried",
           "ui:board3DFadeBuriedOpacity",
+          "ui:board3DMaterials",
+          "ui:board3DMaterialsOverTheme",
           "ui:board3DStacking",
           "ui:board3DQuality",
           "ui:board3DAutoQuality",
@@ -76,6 +78,8 @@ test.describe("settings registry", () => {
       "ui:board3DPieceBorders": "always",
       "ui:board3DBuried": "always",
       "ui:board3DFadeBuriedOpacity": "always",
+      "ui:board3DMaterials": "always",
+      "ui:board3DMaterialsOverTheme": "always",
       "ui:board3DStacking": "always",
       // What each device draws smoothly is its own
       "ui:board3DQuality": "never",
@@ -186,7 +190,8 @@ test.describe("settings registry", () => {
           hint: byId("ui:board3DQuality").disabledHint,
         },
         // No row takes Board View's state: only the opacity of the faded
-        // pieces is another's child, Buried Pieces'
+        // pieces is another's child, Buried Pieces', and the switch for
+        // your materials over the theme's, Materials'
         children: SETTINGS.filter(
           (e) => e.section === "scene3d" && e.dependsOn
         ).map(({ id }) => id),
@@ -219,6 +224,8 @@ test.describe("settings registry", () => {
       "ui:board3DPieceBorders",
       "ui:board3DBuried",
       "ui:board3DFadeBuriedOpacity",
+      "ui:board3DMaterials",
+      "ui:board3DMaterialsOverTheme",
       "ui:board3DStacking",
       "ui:board3DQuality",
     ]);
@@ -228,7 +235,10 @@ test.describe("settings registry", () => {
       "ui:verticalLayout",
       "ui:verticalLayoutAuto",
     ]);
-    expect(result.children).toEqual(["ui:board3DFadeBuriedOpacity"]);
+    expect(result.children).toEqual([
+      "ui:board3DFadeBuriedOpacity",
+      "ui:board3DMaterialsOverTheme",
+    ]);
     // Quality: Auto, Low, Medium or High, Auto by default, in 3D only
     expect(result.quality).toEqual({
       label: "Quality",
