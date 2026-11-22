@@ -268,10 +268,16 @@ test("glass draws by tier", async ({ page }) => {
     return gl.drawingBufferWidth * gl.drawingBufferHeight;
   });
   expect(high.glass.copyBytes).toBe(4 * pixels);
-  // With frost, mipmaps
+  // With frost, mipmaps, the copy rounded up to a multiple of 16 each way
+  // (glass.js copyMultiple: 980 × 582 at 1280 × 800)
   await setMaterials(page, only("flat", { frost: 0.5 }));
+  const padded = await page.evaluate(() => {
+    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+    const up = (v) => Math.ceil(v / 16) * 16;
+    return up(gl.drawingBufferWidth) * up(gl.drawingBufferHeight);
+  });
   expect((await frameCalls(page)).glass.copyBytes).toBe(
-    Math.round((4 * pixels * 4) / 3)
+    Math.round((4 * padded * 4) / 3)
   );
   // Nothing kept without glass
   await setUI(page, "themeID", "classic");
@@ -1162,15 +1168,11 @@ test("High's frame copy holds no stack count, at rest or through a turn", async 
 });
 
 // A window whose 3D view draws at 1024 × 608 (the side panel takes 300 by
-// 218): every mip level of High's frame copy that frost samples (to 1 at
-// frost 1, lod about 3.6) is then made from an even-sized one. How a level
-// made from an odd-sized one is filtered is the implementation's choice
-// (OpenGL ES 3.0 §3.8.10): SwiftShader's box drops the odd row or column,
-// so that its deeper levels lie up to a few pixels off a GPU's, which moves
-// a blurred edge near a spot measured on it (drift-notes, Task 9 round 6).
+// 218): a multiple of 16 each way, so that High's frame copy needs no
+// margin (glass.js copyMultiple); at the suite's 1280 × 800 it draws at
+// 980 × 582, and the copy is 992 × 592, the frame in its corner.
 const EVEN_VIEWPORT = { width: 1324, height: 826 };
-// The drawing buffer's size, and whether frost's levels are all made from
-// even-sized ones
+// The drawing buffer's size, and whether it is a multiple of 16 each way
 const evenMips = (page) =>
   page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
@@ -1183,8 +1185,9 @@ const evenMips = (page) =>
 // sharpness against Medium's (which only whitens) the same at frost 0,
 // falling with each step of frost, to well under it at frost 1. Measured
 // where c3's edge shows through white's lifted flat (as the turn test
-// below), at a size whose frost levels are all made from even-sized ones,
-// and at the suite's 1280 × 800, where they are not.
+// below), at a drawing buffer a multiple of 16 each way and at the suite's
+// 1280 × 800, which is not (odd, 582 px high): with the copy padded
+// (glass.js copyMultiple), every renderer makes the same levels from both.
 for (const [size, viewport] of [
   ["even", EVEN_VIEWPORT],
   ["odd", { width: 1280, height: 800 }],
@@ -1192,10 +1195,6 @@ for (const [size, viewport] of [
   test(`High's frost blurs more as frost grows, at rest (${size} mips)`, async ({
     page,
   }) => {
-    test.fixme(
-      size === "odd" && (await rendererKind(page)) === "software",
-      "SwiftShader's mips from odd-sized levels lie off a GPU's (drift-notes)"
-    );
     test.setTimeout(600000);
     await page.setViewportSize(viewport);
     await show(page, "classic", MIDDLE_C3, [0, 1]);
@@ -1268,6 +1267,92 @@ for (const [size, viewport] of [
     expect(ratio[4], all).toBeLessThan(0.65);
   });
 }
+
+// Every white flat on a 5 × 5 board
+const FULL_5 =
+  '[Size "5"]\n[TPS "1,1,1,1,1/1,1,1,1,1/1,1,1,1,1/1,1,1,1,1/1,1,1,1,1 2 13"]';
+// At High, heavy frost on glass at the top and right edges of the view
+// blurs what is behind it without darkening it: the frame copy's margin
+// (glass.js createFrameCopy) holds the frame's edge, not black. Glass flats
+// over an even grey board, zoomed in so that they cross the view's top and
+// right edges, at a drawing buffer (930 × 582) that is not a multiple of 16
+// each way: the main canvas under the glass, within 8 px of each edge, at
+// frost 1 against frost 0.
+test("High's heavy frost at the view's top and right edges does not darken", async ({
+  page,
+}) => {
+  test.setTimeout(360000);
+  await page.setViewportSize({ width: 1230, height: 800 });
+  await show(page, "classic", FULL_5, [0, 1]);
+  await setUI(page, "board3DZoom", 3);
+  await sceneAtRest(page);
+  expect((await evenMips(page)).even).toBe(false);
+  await saveCopy(page, "classic", {
+    player1flat: "#cfd8dc1a",
+    player1border: "#cfd8dc1a",
+    board1: "#c0c0c0",
+    board2: "#c0c0c0",
+  });
+  await atTier(page, "high");
+  // The main canvas's luminance under the glass (the front canvas's alpha
+  // over 0) within `n` px of the top edge, and of the right edge
+  const edges = (n) =>
+    page.evaluate((n) => {
+      const vm = window.__vm.BoardScene;
+      const gl = vm.$el.getContext("webgl2");
+      const context = vm.front().getContext("2d");
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const read = () => {
+        const data = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        return data;
+      };
+      let f = null;
+      const drawImage = context.drawImage;
+      context.drawImage = function (...args) {
+        f = read();
+        return drawImage.apply(this, args);
+      };
+      let m = null;
+      try {
+        vm.scene.drawNow();
+        m = read();
+      } finally {
+        context.drawImage = drawImage;
+      }
+      const top = [];
+      const right = [];
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          if (f[i + 3] === 0) continue;
+          const lum = 0.2126 * m[i] + 0.7152 * m[i + 1] + 0.0722 * m[i + 2];
+          // (GL rows: the top is the last)
+          if (y >= h - n) top.push(lum);
+          if (x >= w - n) right.push(lum);
+        }
+      }
+      return { top, right };
+    }, n);
+  const found = {};
+  for (const frost of [0, 1]) {
+    await setMaterials(page, only("flat", { frost }));
+    await sceneAtRest(page);
+    found[frost] = await edges(8);
+  }
+  const mean = (values) =>
+    values.reduce((sum, v) => sum + v, 0) / Math.max(1, values.length);
+  for (const side of ["top", "right"]) {
+    const [clear, frosted] = [found[0][side], found[1][side]];
+    const what = `${side}: ${clear.length} px, ${mean(clear).toFixed(
+      1
+    )} unfrosted, ${mean(frosted).toFixed(1)} frosted`;
+    expect(clear.length, what).toBeGreaterThan(200);
+    expect(frosted.length, what).toBe(clear.length);
+    expect(Math.abs(mean(frosted) - mean(clear)), what).toBeLessThan(2);
+  }
+});
 
 // At High, glass over the board shows it refracted and blurred by frost
 // through a board turn or flip, as at rest: no step at the turn's ends

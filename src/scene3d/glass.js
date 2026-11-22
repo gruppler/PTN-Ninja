@@ -118,6 +118,7 @@ export function glassUniforms() {
     uGlassShine: { value: 1 },
     uGlassCopy: { value: null },
     uGlassRes: { value: new Vector2(1, 1) },
+    uGlassUv: { value: new Vector2(1, 1) },
   };
 }
 
@@ -142,12 +143,14 @@ const FRAGMENT_HEAD = /* glsl */ `
     uniform mat4 projectionMatrix;
     uniform sampler2D uGlassCopy;
     uniform vec2 uGlassRes;
-    // The frame copy at uv, clamped to the screen's edges, blurred over
-    // frost × GLASS_BLUR of its height: its colour in linear light, not
-    // premultiplied, and its alpha (1 in the main pass; in the front pass,
-    // 0 where nothing was drawn, over the interface)
+    uniform vec2 uGlassUv;
+    // The frame copy at uv (on the frame), clamped to the screen's edges,
+    // blurred over frost × GLASS_BLUR of its height: its colour in linear
+    // light, not premultiplied, and its alpha (1 in the main pass; in the
+    // front pass, 0 where nothing was drawn, over the interface). The frame
+    // lies in the copy's corner, uGlassUv of it (createFrameCopy).
     vec4 glassSample(vec2 uv, float frost) {
-      uv = clamp(uv, vec2(0.0), vec2(1.0));
+      uv = clamp(uv, vec2(0.0), vec2(1.0)) * uGlassUv;
       float lod = log2(max(1.0, frost * ${glsl(GLASS_BLUR)} * uGlassRes.y));
       vec4 seen = textureLod(uGlassCopy, uv, lod);
       vec3 rgb = seen.a > 0.0 ? seen.rgb / seen.a : vec3(0.0);
@@ -396,13 +399,35 @@ export function hookGeometry() {
   return geometry;
 }
 
+// The multiple of which High's frame copy is made, for a frame `height` px
+// high, with mipmaps (createFrameCopy). Frost samples the copy's levels to
+// lod log2(GLASS_BLUR · height) at frost 1 (glassSample), trilinearly: so
+// down to level D = floor of that, plus one. Each level from 1 to D is made
+// from the one above it, and how a level made from an odd-sized one is
+// filtered is the implementation's choice (OpenGL ES 3.0 §3.8.10: a plain
+// box on some, which drops the odd row and under-blurs; weighted on
+// others), so that frost would blur differently from one GPU to the next.
+// With the copy a multiple of 2^D each way, levels 0 to D − 1 are all even
+// sized, and every level frost samples is an exact 2 × 2 box everywhere
+// (at 1280 × 800's 980 × 582, D is 4: a multiple of 16).
+export function copyMultiple(height) {
+  const most = GLASS_BLUR * height;
+  return most >= 1 ? 2 ** (Math.floor(Math.log2(most)) + 1) : 1;
+}
+
 // High: the copy of the frame as the main pass has drawn it when its hook
-// is drawn, into a drawing-buffer-sized RGBA8 texture (4 bytes a pixel, a
-// third more with mipmaps, which frost needs), shared through `uniforms`
-// (glassUniforms'). Returns { hook (the mesh: shown in the main pass only,
-// while a patch is), bytes () (the texture's, 0 without one), setMips (on),
-// free () (lets the texture go: nothing is kept while no glass shows),
-// dispose () }.
+// is drawn, into an RGBA8 texture (4 bytes a pixel, a third more with
+// mipmaps, which frost needs), shared through `uniforms` (glassUniforms'):
+// the drawing buffer's size, or, with mipmaps, that rounded up to
+// copyMultiple's, the frame in its corner (uGlassUv of it, so that a
+// sample of the frame's place is the same texel as unpadded) and the
+// frame's last column and row stretched over the margin (clamped, as the
+// texture's edge is: no black or stale texel for frost to blur in). The
+// margin costs two thin copies and three blits a frame (no extra pass),
+// and up to copyMultiple − 1 texels each way. Returns { hook (the mesh:
+// shown in the main pass only, while a patch is), bytes () (the
+// texture's, 0 without one), setMips (on), free () (lets the texture go:
+// nothing is kept while no glass shows), dispose () }.
 export function createFrameCopy(renderer, uniforms = glassUniforms()) {
   const geometry = hookGeometry();
   const material = hookMaterial();
@@ -412,38 +437,152 @@ export function createFrameCopy(renderer, uniforms = glassUniforms()) {
   hook.visible = false;
   let texture = null;
   let mips = false;
+  // The margin's GL objects, for the frame size and texture they were made
+  // for: the frame's last column and last row (each a texture of its own,
+  // filled by a copy), framebuffers to blit from them, and one onto the
+  // copy's level 0
+  let margin = null;
+  // (those of a context lost since are let go, not deleted: deleting them
+  // would be an error)
+  const freeMargin = () => {
+    if (margin) {
+      const gl = renderer.getContext();
+      [margin.column, margin.row]
+        .filter((t) => gl.isTexture(t))
+        .forEach((t) => gl.deleteTexture(t));
+      [margin.fromColumn, margin.fromRow, margin.onto]
+        .filter((f) => gl.isFramebuffer(f))
+        .forEach((f) => gl.deleteFramebuffer(f));
+      margin = null;
+    }
+  };
   const free = () => {
+    freeMargin();
     if (texture) {
       texture.dispose();
       texture = null;
       uniforms.uGlassCopy.value = null;
     }
   };
+  const makeMargin = (gl, w, h, handle) => {
+    const strip = (width, height) => {
+      const t = gl.createTexture();
+      renderer.state.bindTexture(gl.TEXTURE_2D, t, gl.TEXTURE0);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+      return t;
+    };
+    const framebuffer = (t) => {
+      const f = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f);
+      gl.framebufferTexture2D(
+        gl.READ_FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        t,
+        0
+      );
+      return f;
+    };
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const column = strip(1, h);
+    const row = strip(w, 1);
+    renderer.state.unbindTexture();
+    margin = {
+      w,
+      h,
+      handle,
+      column,
+      row,
+      fromColumn: framebuffer(column),
+      fromRow: framebuffer(row),
+      onto: framebuffer(handle),
+    };
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+  };
+  // The frame's last column and row over the copy's margin, right and top
+  // (and their corner the frame's corner), from the framebuffer being read
+  const fillMargin = (gl, w, h, W, H, handle) => {
+    if (W === w && H === h) {
+      return;
+    }
+    if (
+      !margin ||
+      margin.w !== w ||
+      margin.h !== h ||
+      margin.handle !== handle
+    ) {
+      freeMargin();
+      makeMargin(gl, w, h, handle);
+    }
+    renderer.state.bindTexture(gl.TEXTURE_2D, margin.column, gl.TEXTURE0);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w - 1, 0, 1, h);
+    renderer.state.bindTexture(gl.TEXTURE_2D, margin.row, gl.TEXTURE0);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, h - 1, w, 1);
+    renderer.state.unbindTexture();
+    // (a blit is clipped by the scissor; the strips are single-sampled, so
+    // they may be stretched, which the multisampled frame may not be)
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    if (scissor) gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, margin.onto);
+    const blit = (from, x0, y0, x1, y1, X0, Y0, X1, Y1) => {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+      gl.blitFramebuffer(
+        x0,
+        y0,
+        x1,
+        y1,
+        X0,
+        Y0,
+        X1,
+        Y1,
+        gl.COLOR_BUFFER_BIT,
+        gl.NEAREST
+      );
+    };
+    if (W > w) blit(margin.fromColumn, 0, 0, 1, h, w, 0, W, h);
+    if (H > h) blit(margin.fromRow, 0, 0, w, 1, 0, h, w, H);
+    if (W > w && H > h) blit(margin.fromRow, w - 1, 0, w, 1, w, h, W, H);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+    if (scissor) gl.enable(gl.SCISSOR_TEST);
+  };
   hook.onBeforeRender = () => {
     const gl = renderer.getContext();
     const w = gl.drawingBufferWidth;
     const h = gl.drawingBufferHeight;
+    const m = mips ? copyMultiple(h) : 1;
+    const W = Math.ceil(w / m) * m;
+    const H = Math.ceil(h / m) * m;
     if (
       !texture ||
-      texture.image.width !== w ||
-      texture.image.height !== h ||
+      texture.image.width !== W ||
+      texture.image.height !== H ||
       texture.userData.mips !== mips
     ) {
       free();
-      texture = new FramebufferTexture(w, h);
+      texture = new FramebufferTexture(W, H);
       texture.magFilter = LinearFilter;
       texture.minFilter = mips ? LinearMipmapLinearFilter : LinearFilter;
       texture.userData.mips = mips;
       uniforms.uGlassCopy.value = texture;
     }
-    renderer.copyFramebufferToTexture(texture);
+    // (the frame alone: three's copyFramebufferToTexture copies the
+    // texture's whole size; initTexture allocates it the first time)
+    renderer.initTexture(texture);
+    const handle = renderer.properties.get(texture).__webglTexture;
+    renderer.state.bindTexture(gl.TEXTURE_2D, handle, gl.TEXTURE0);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+    renderer.state.unbindTexture();
     if (mips) {
-      const handle = renderer.properties.get(texture).__webglTexture;
+      fillMargin(gl, w, h, W, H, handle);
       renderer.state.bindTexture(gl.TEXTURE_2D, handle, gl.TEXTURE0);
       gl.generateMipmap(gl.TEXTURE_2D);
       renderer.state.unbindTexture();
     }
     uniforms.uGlassRes.value.set(w, h);
+    uniforms.uGlassUv.value.set(w / W, h / H);
   };
   return {
     hook,
