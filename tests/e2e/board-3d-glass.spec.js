@@ -30,7 +30,6 @@ const {
   holdClockWhen,
   letClockGo,
   showing,
-  rendererKind,
 } = require("./scene-helpers");
 
 useWebGLArgs(test);
@@ -835,6 +834,18 @@ test("frost blurs what is behind at High, and only whitens at Medium and Low", a
   }
 });
 
+// The clock's step between the frames of a turn: a hair under a 30th of a
+// second, so that the 12th frame of a turn (motion.js TURN_DURATION, 0.4 s)
+// lands just short of its end: the last frame of the ride has the board
+// where it ends, and the step where the board stops turning is the change
+// of passes alone, as where it starts. At exactly a 30th, the 12th frame
+// lands on the end itself, give or take the held clock's rounding, which
+// goes with performance.now()'s magnitude (how long the page has been
+// open): past the end, the ride ends a frame early and that step holds the
+// turn's last 30th of motion too, which High's frost (blurring the edge
+// near the spot) shows as about 6 levels against Medium's 0.5.
+const TURN_STEP = 1 / 30 - 1e-7;
+
 // White's flat alone on c3, the middle of a 5 × 5 board
 const MIDDLE_C3 = '[Size "5"]\n[TPS "x5/x5/x2,1,x2/x5/x5 1 4"]';
 // What the page shows on the top of the stack on c3 (its front canvas over
@@ -846,7 +857,10 @@ const MIDDLE_C3 = '[Size "5"]\n[TPS "x5/x5/x2,1,x2/x5/x5 1 4"]';
 // through a change of boardTransform to it and on to rest, the scene's
 // clock held and stepped `step` seconds a frame, with whether the board
 // turned in it; else in one frame drawn now.
-const watchTop = (page, { offsets, half, transform = null, step = 1 / 30 }) =>
+const watchTop = (
+  page,
+  { offsets, half, transform = null, step = TURN_STEP }
+) =>
   page.evaluate(
     async ([offsets, half, transform, step]) => {
       const { camera, dimensions: d } = await window.app.$scene3d();
@@ -1018,7 +1032,7 @@ const seenOn = (page, coord, r) =>
 // on `coord`, `r` px each way: the drawing buffer read just before each
 // copy is taken, in a frame drawn now, or, with `transform`, in each frame
 // of that board turn, the clock held and stepped `step` seconds a frame
-const copiesOn = (page, { coord, r, transform = null, step = 1 / 30 }) =>
+const copiesOn = (page, { coord, r, transform = null, step = TURN_STEP }) =>
   page.evaluate(
     async ([coord, r, transform, step]) => {
       const { camera, dimensions: d } = await window.app.$scene3d();
@@ -1360,15 +1374,10 @@ test("High's heavy frost at the view's top and right edges does not darken", asy
 test("High's glass keeps its look through a board turn and a flip", async ({
   page,
 }) => {
-  // (at a size whose frost levels are all made from even-sized ones, so
-  // that every renderer blurs alike at rest: EVEN_VIEWPORT). Under software
-  // rendering (SwiftShader) the step at the turn's ends is left out: with
-  // the same code it was 6.3 levels in one run (bound 2.1) and within the
-  // bound in the next; its copies, mips and the main pass are as the GPU's
-  // (task-10-fix3-report.md, Item D), and everything else is asserted.
-  const software = (await rendererKind(page)) === "software";
-  // (four runs of frames, each read whole from both passes: software
-  // rendering takes minutes)
+  // (at a size a multiple of 16 each way, EVEN_VIEWPORT, as before the
+  // frame copy was padded; four runs of frames, each read whole from both
+  // passes: software rendering takes minutes; the step at the turn's ends
+  // is asserted on every renderer: TURN_STEP)
   test.setTimeout(600000);
   await page.setViewportSize(EVEN_VIEWPORT);
   await show(page, "classic", MIDDLE_C3, [0, 1]);
@@ -1446,9 +1455,7 @@ test("High's glass keeps its look through a board turn and a flip", async ({
     // No step where the board starts or stops turning larger than
     // Medium's there, give or take two levels
     const most = (values) => Math.max(0, ...values);
-    if (!software) {
-      expect(most(ends(high)), all).toBeLessThanOrEqual(most(ends(medium)) + 2);
-    }
+    expect(most(ends(high)), all).toBeLessThanOrEqual(most(ends(medium)) + 2);
     // A sanity bound on the whole run: Medium itself steps ~55 levels
     // mid-turn (the edge crossing the spot), so no single step says much
     // there; but all its steps added up, High's motion no more than
