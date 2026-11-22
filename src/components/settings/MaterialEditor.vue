@@ -286,6 +286,8 @@ const round = (value) => Math.round(value * 100) / 100;
 // How a page change eases the dialog's height: as smooth-reflow does
 const PAGE_MS = 300;
 const PAGE_EASE = `${PAGE_MS}ms cubic-bezier(0.25, 0.8, 0.5, 1)`;
+// The user's own scrolling, which ends the list's being kept in place
+const FOLLOW_ENDS = ["wheel", "touchstart", "pointerdown", "keydown"];
 
 export default {
   name: "MaterialEditor",
@@ -598,6 +600,7 @@ export default {
   beforeDestroy() {
     clearTimeout(this.easing);
     cancelAnimationFrame(this.scrolling);
+    this.stopFollowing();
     window.removeEventListener("keydown", this.keyed, true);
     window.removeEventListener("pointerdown", this.pointed, true);
   },
@@ -754,6 +757,17 @@ export default {
         }
       });
     },
+    // The list's scroll, kept where it was as the dialog eases, till the
+    // user scrolls it
+    stopFollowing() {
+      cancelAnimationFrame(this.scrolling);
+      if (this.followScroller) {
+        FOLLOW_ENDS.forEach((type) =>
+          this.followScroller.removeEventListener(type, this.stopFollowing)
+        );
+        this.followScroller = null;
+      }
+    },
     // A part's page; or, beside the list, its editor
     open(part) {
       this.$emit("open", part, this.wide);
@@ -789,8 +803,17 @@ export default {
             scroller.scrollTop = top;
             if (performance.now() < end) {
               this.scrolling = requestAnimationFrame(follow);
+            } else {
+              this.stopFollowing();
             }
           };
+          this.stopFollowing();
+          this.followScroller = scroller;
+          FOLLOW_ENDS.forEach((type) =>
+            scroller.addEventListener(type, this.stopFollowing, {
+              passive: true,
+            })
+          );
           follow();
         }
         const columns = pages.firstElementChild;

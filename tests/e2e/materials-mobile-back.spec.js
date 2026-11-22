@@ -143,3 +143,23 @@ test("a page change keeps focus in the editor", async ({ page }) => {
   await atList(page);
   await expect.poll(focusedIn).toBe(true);
 });
+
+// A flick of the list as it comes back is the user's: it is not pulled back
+// to where the list was
+test("on a phone, the list scrolled as it comes back stays scrolled", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  const scroller = dialog(page);
+  await partRow(page, "frame").scrollIntoViewIfNeeded();
+  const top = await scroller.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(50);
+  await openPart(page, "frame");
+  await page.goBack();
+  await expect(parts(page)).toBeVisible();
+  const box = await scroller.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -top);
+  await page.waitForTimeout(800);
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBeLessThan(top / 2);
+});
