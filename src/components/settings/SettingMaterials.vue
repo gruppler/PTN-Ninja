@@ -8,8 +8,10 @@
         </q-item-label>
       </q-item-section>
     </q-item>
-    <!-- The editor: a list item, as Import Theme is (ImportButton) -->
+    <!-- The editor: a list item, as Import Theme is (ImportButton). Not in
+         an embed, which offers no theme editor either -->
     <q-item
+      v-if="!ui.embed"
       data-edit-materials
       @click="$router.push({ name: 'materials' })"
       :disable="disable"

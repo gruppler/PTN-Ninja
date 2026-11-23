@@ -1654,6 +1654,53 @@ test.describe("board menu", () => {
     );
     await host.close();
   });
+
+  // (final m5) The embed hides the Theme editor; Edit Materials, whose
+  // header opens it, is not offered either
+  test("an embed's 3D rows offer no Edit Materials", async ({ page }) => {
+    const host = await page.context().newPage();
+    // (no scene made: the rows are the same without one)
+    await host.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+        return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
+      };
+    });
+    await host.route("**/embed-host", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body:
+          '<iframe id="embed" style="width:900px;height:700px" ' +
+          `src="/${compress('[Size "5"]\n\n1. a1 e5')}` +
+          '&board3D=true&showBoardPrefsBtn=true"></iframe>',
+      })
+    );
+    await host.goto("/embed-host", { waitUntil: "commit" });
+    const frame = host.frameLocator("#embed");
+    const sceneState = async () => {
+      const embedded = host.frames().find((f) => f !== host.mainFrame());
+      return embedded
+        ? embedded.evaluate(() => {
+            const walk = (vm) =>
+              vm.$options.name === "Board"
+                ? vm
+                : vm.$children.map(walk).find(Boolean);
+            const board = window.app && walk(window.app);
+            return board ? board.sceneState : null;
+          })
+        : null;
+    };
+    await expect.poll(sceneState, { timeout: 20000 }).toBe("failed");
+    await openMenu(frame);
+    await header(frame, "3D").click();
+    const materials = frame.locator(
+      '.q-menu [data-setting="ui:board3DMaterials"]'
+    );
+    await expect(materials).toBeVisible();
+    await expect(materials).toContainText("Materials");
+    await expect(materials.locator("[data-edit-materials]")).toHaveCount(0);
+    await host.close();
+  });
 });
 
 test.describe("embed", () => {
