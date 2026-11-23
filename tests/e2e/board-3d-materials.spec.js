@@ -2210,6 +2210,43 @@ const flatFace = async (page, rotation, axis) => {
   return (await patches3D(page, [spot]))[0];
 };
 
+// Bump tilts wood's end grain too, at its default Scale, as on its long
+// grain: close up, a capstone's top (MIDDLE_CAPS, at the default tilt) and
+// a flat's end face
+// (LONE_FLAT, its x face, grain along x) vary more with Bump 1 than 0 (the
+// standard deviation of their luminance, Noise 0)
+test("bump tilts wood's end grain at its default Scale", async ({ page }) => {
+  const wood = (bump) => allOf("wood", { pattern: 0, uniqueness: 0, bump });
+  const found = {};
+  await capsClose(page);
+  // (its top at a slant to the view, where a tilt shows)
+  await view(page, TILT);
+  const capTop = await page.evaluate(async () => {
+    const { dimensions: d } = await window.app.$scene3d();
+    const p = window.__vm.BoardScene.scene
+      .snapshot()
+      .pieces.find((q) => q.kind === "cap");
+    return { x: p.x, y: p.y + d.CAP_HEIGHT, z: p.z, half: 0.13 };
+  });
+  for (const bump of [0, 1]) {
+    await setMaterials(page, wood(bump));
+    found[`cap ${bump}`] = (await patches3D(page, [capTop]))[0].sd;
+  }
+  await show(page, "classic", LONE_FLAT, [0, 0]);
+  await orthographic(page);
+  await setUI(page, "board3DZoom", 3);
+  for (const bump of [0, 1]) {
+    await setMaterials(page, wood(bump));
+    found[`end ${bump}`] = (await flatFace(page, [2, 2.5], "x")).sd;
+  }
+  const label = JSON.stringify(found);
+  // (a capstone's top less: its rings, level under the lamps and a quarter
+  // as close as they were before task 9 fix 11, tilt it less steeply; 0
+  // before this fix at the default Scale, about 0.5 at every Scale since)
+  expect(found["cap 1"] - found["cap 0"], label).toBeGreaterThanOrEqual(0.25);
+  expect(found["end 1"] - found["end 0"], label).toBeGreaterThanOrEqual(1);
+});
+
 test("a flat's end face is end grain, its long edge long grain", async ({
   page,
 }) => {

@@ -800,7 +800,10 @@ export const TEXTURE_HEAD = /* glsl */ `
       #endif
       // (how far the surface faces along the grain: 1 on an end face, 0
       // along it; there the relief's fine rings fade out as at
-      // RECIPES.wood.endPixels pixels a square, the colour's don't)
+      // RECIPES.wood.endPixels pixels a square, the colour's don't: a square
+      // of the pattern at its recipe's size, whatever its Scale, so that the
+      // same octaves keep their relief at every Scale, as its depth keeps
+      // their slope, TEXTURE_FRAGMENT)
       float endward = dot(across, across) > 0.0
         ? abs(normalize(across).x)
         : 0.0;
@@ -808,7 +811,7 @@ export const TEXTURE_HEAD = /* glsl */ `
         wfw,
         endward * ${glslFloat(
           Number((Math.SQRT2 / RECIPES.wood.endPixels).toFixed(6))
-        )} * MAT_GROUP_SCALE * scale * ringSpacing
+        )} * MAT_GROUP_SCALE * TEX_SCALE[kind] * ringSpacing
       );
       vec2 n = texFbm2(
         warped,
