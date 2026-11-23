@@ -188,12 +188,44 @@
                   <q-item-label caption>{{ sharedText }}</q-item-label>
                 </q-item-section>
               </q-item>
-              <setting-row
-                v-for="entry in mainEntries"
-                :key="entry.id"
-                :entry="entry"
-                :dark="dark"
-              />
+              <template v-for="entry in mainEntries">
+                <!-- Scale, and Scale Y under it while they are apart, with
+                     the link between them beside -->
+                <div
+                  v-if="entry.id === 'material:scale'"
+                  :key="entry.id"
+                  class="material-scale row no-wrap items-center"
+                >
+                  <div class="col">
+                    <setting-row :entry="entry" :dark="dark" />
+                    <setting-row
+                      v-if="!scaleLinked"
+                      :entry="allEntries.scaleY"
+                      :dark="dark"
+                    />
+                  </div>
+                  <q-btn
+                    data-material-scale-link
+                    class="material-scale-link"
+                    :icon="scaleLinked ? 'scale_linked' : 'scale_unlinked'"
+                    :aria-label="$t('materials.sameScale')"
+                    :aria-pressed="String(scaleLinked)"
+                    :color="scaleLinked ? 'primary' : null"
+                    @click="linkScale(!scaleLinked)"
+                    flat
+                    round
+                    dense
+                  >
+                    <hint>{{ $t("materials.sameScale") }}</hint>
+                  </q-btn>
+                </div>
+                <setting-row
+                  v-else
+                  :key="entry.id"
+                  :entry="entry"
+                  :dark="dark"
+                />
+              </template>
               <template v-if="moreEntries.length">
                 <q-item
                   data-material-more
@@ -249,6 +281,8 @@ import { intersection, isEqual } from "lodash";
 import {
   BOARD_SLOTS,
   FIELDS,
+  ORIENTATIONS,
+  ORIENTED_SLOTS,
   PIECE_SLOTS,
   SLOT_GROUP,
   collapse,
@@ -266,9 +300,11 @@ import {
 } from "../../utils/materials";
 import { configScope, localEntry } from "../../settings/scope";
 
-// The slider fields: the most used first, the rest under More. Pattern is
-// shown as Noise: how strongly the texture's variation shows.
-const MAIN_FIELDS = ["roughness", "scale", "pattern"];
+// The fields: the most used first, the rest under More. Pattern is shown as
+// Noise: how strongly the texture's variation shows. Orientation, the board
+// squares' alone, is a select; the rest are sliders (Scale Y, apart from
+// Scale, shown with it: the template).
+const MAIN_FIELDS = ["roughness", "scale", "pattern", "orientation"];
 const MORE_FIELDS = [
   "colorVariation",
   "uniqueness",
@@ -280,7 +316,9 @@ const MORE_FIELDS = [
 // Wood's own: not shown for any other texture
 const WOOD_FIELDS = ["colorVariation"];
 // The pattern's own: not shown without a texture
-const PATTERN_FIELDS = ["scale", "pattern"];
+const PATTERN_FIELDS = ["scale", "pattern", "orientation"];
+// The fields an edit writes besides FIELDS
+const PATTERN_WAYS = ["scaleY", "orientation"];
 const NEED_TEXTURE = ["uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
 const BORDERS = ["flatBorder", "capBorder"];
@@ -451,7 +489,7 @@ export default {
         return !this.set.all || Object.keys(this.set.all).length === 1;
       }
       const look = textureDefaults(this.material.texture, this.group);
-      return FIELDS.every(
+      return [...FIELDS, ...PATTERN_WAYS].every(
         (field) => field === "frost" || this.material[field] === look[field]
       );
     },
@@ -479,6 +517,10 @@ export default {
     },
     textures() {
       return TEXTURES.concat(this.slot === "rings" ? [] : ["glass"]);
+    },
+    // Whether Scale is the pattern's both ways (no Scale Y of its own)
+    scaleLinked() {
+      return typeof this.material.scaleY !== "number";
     },
     // The other slots whose colour its Glass and Opacity change
     shared() {
@@ -543,10 +585,27 @@ export default {
           disabledWhen: (state) => state.editor.border,
           disabledHint: "hint.borderFrost",
         }),
+        orientation: localEntry("material:orientation", {
+          label: "materials.fields.orientation",
+          control: "select",
+          options: ORIENTATIONS.map((value) => ({
+            label: "materials.orientations." + value,
+            value,
+          })),
+          set: (dispatch, value) => this.setField("orientation", value),
+        }),
+        scaleY: slider("scaleY"),
         ...Object.fromEntries(
-          [...MAIN_FIELDS, ...MORE_FIELDS].map((field) => [
+          [
+            ...MAIN_FIELDS.filter((field) => field !== "orientation"),
+            ...MORE_FIELDS,
+          ].map((field) => [
             field,
             slider(field, {
+              // (Scale X while Scale Y is apart from it)
+              ...(field === "scale" && !this.scaleLinked
+                ? { label: "materials.fields.scaleX" }
+                : {}),
               ...(NEED_TEXTURE.includes(field)
                 ? {
                     disabledWhen: (state) => state.material.texture === "none",
@@ -573,7 +632,9 @@ export default {
       const fields = this.isGlass
         ? ["opacity", "frost"]
         : MAIN_FIELDS.filter(
-            (field) => this.look !== "none" || !PATTERN_FIELDS.includes(field)
+            (field) =>
+              (this.look !== "none" || !PATTERN_FIELDS.includes(field)) &&
+              (field !== "orientation" || ORIENTED_SLOTS.includes(this.slot))
           );
       return fields.map((field) => this.allEntries[field]);
     },
@@ -958,9 +1019,13 @@ export default {
       this.emitSet(collapse(set));
     },
     setField(field, value) {
-      if (FIELDS.includes(field)) {
+      if (FIELDS.includes(field) || PATTERN_WAYS.includes(field)) {
         this.write({ [field]: value });
       }
+    },
+    // Scale both ways (Scale Y dropped), or apart: Scale Y from Scale's
+    linkScale(linked) {
+      this.write({ scaleY: linked ? null : this.material.scale });
     },
     // Glass writes the colour alone; another texture makes it opaque again
     // and the slot its own
@@ -1143,6 +1208,9 @@ export default {
   }
   .material-copy {
     gap: 8px;
+  }
+  .material-scale-link {
+    margin-right: 8px;
   }
 }
 

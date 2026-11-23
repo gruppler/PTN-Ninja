@@ -2198,3 +2198,137 @@ test("editing draws the board live", async ({ page }) => {
   ).toBe(1);
   await closeMaterials(page);
 });
+
+// (task 12) Orientation: the board's squares' own, for a patterned texture
+const ORIENTATION_LABELS = {
+  random: "Random",
+  aligned: "Aligned",
+  alternating: "Alternating",
+  diagonal: "Diagonal",
+  framedDiagonal: "Framed Diagonal",
+};
+const chooseOrientation = async (page, label) => {
+  await row(page, "orientation").locator(".q-select").click();
+  await page.getByRole("option", { name: label, exact: true }).click();
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+};
+
+test("Orientation shows on the board's squares for a patterned texture, and stores each value", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  for (const slot of ["board", "board1", "board2"]) {
+    await chooseSlot(page, slot);
+    await chooseTexture(page, "None");
+    expect(await fieldRows(page), `${slot} None`).not.toContain("orientation");
+    for (const texture of ["Stone", "Brushed Metal", "Wood"]) {
+      await chooseTexture(page, texture);
+      expect(await fieldRows(page), `${slot} ${texture}`).toContain(
+        "orientation"
+      );
+    }
+    // (beside the pattern's other fields, after Noise)
+    expect(await fieldRows(page)).toEqual([
+      "roughness",
+      "scale",
+      "pattern",
+      "orientation",
+    ]);
+    for (const [value, label] of Object.entries(ORIENTATION_LABELS)) {
+      await chooseOrientation(page, label);
+      await expect
+        .poll(async () => (await materials(page))[slot].orientation, label)
+        .toBe(value);
+      await expect(row(page, "orientation")).toContainText(label);
+    }
+  }
+  // Glass has no pattern to turn
+  await chooseSlot(page, "board1");
+  await chooseTexture(page, "Glass");
+  expect(await fieldRows(page)).not.toContain("orientation");
+  // Nor any part but the squares
+  for (const slot of ["all", "rings", "panel", "frame", "flat", "cap"]) {
+    await chooseSlot(page, slot);
+    await chooseTexture(page, "Wood");
+    expect(await fieldRows(page), slot).not.toContain("orientation");
+  }
+  await closeMaterials(page);
+});
+
+const scaleLink = (page) => editing(page).locator("[data-material-scale-link]");
+
+test("the link beside Scale shows Scale Y apart, and drops it linked again", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  for (const slot of ["flat", "all"]) {
+    await chooseSlot(page, slot);
+    await chooseTexture(page, "Wood");
+    // Linked (by default): Scale alone
+    await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "true");
+    expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
+    await expect(row(page, "scale")).toContainText("Scale");
+    await setSlider(page, "scale", 0.3);
+    const own = async () => {
+      const set = await materials(page);
+      return slot === "all" ? set.all : set.players[1][slot];
+    };
+    await expect.poll(async () => (await own()).scale).toBe(0.3);
+    // Apart: Scale X, and Scale Y under it, starting at Scale's
+    await scaleLink(page).click();
+    await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "false");
+    expect(await fieldRows(page)).toEqual([
+      "roughness",
+      "scale",
+      "scaleY",
+      "pattern",
+    ]);
+    await expect(row(page, "scale")).toContainText("Scale X");
+    await expect(row(page, "scaleY")).toContainText("Scale Y");
+    await expect.poll(async () => (await own()).scaleY).toBe(0.3);
+    expect(await sliderValue(page, "scaleY")).toBe(0.3);
+    await setSlider(page, "scaleY", 0.8);
+    await expect.poll(async () => (await own()).scaleY).toBe(0.8);
+    expect((await own()).scale).toBe(0.3);
+    // The arrow keys move it, as the other sliders
+    await slider(page, "scaleY").focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(async () => (await own()).scaleY).toBe(0.75);
+    // Linked again: Scale Y dropped
+    await scaleLink(page).click();
+    await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "true");
+    expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
+    if (slot === "all") {
+      await expect.poll(own).not.toHaveProperty("scaleY");
+    } else {
+      await expect.poll(async () => (await own()).scaleY).toBeNull();
+    }
+    expect((await own()).scale).toBe(0.3);
+  }
+  // No pattern, no Scale and no link
+  await chooseTexture(page, "None");
+  await expect(scaleLink(page)).toHaveCount(0);
+  await closeMaterials(page);
+});
+
+test("Reset puts back Orientation and Scale Y with the texture's numbers", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Wood");
+  const reset = dialog(page).locator("[data-material-reset-look]");
+  await expect(reset).toBeDisabled();
+  await chooseOrientation(page, "Framed Diagonal");
+  await expect(reset).toBeEnabled();
+  await scaleLink(page).click();
+  await reset.click();
+  await expect
+    .poll(async () => {
+      const { orientation, scaleY } = (await materials(page)).board;
+      return { orientation, scaleY };
+    })
+    .toEqual({ orientation: "random", scaleY: null });
+  await expect(reset).toBeDisabled();
+  await closeMaterials(page);
+});

@@ -142,6 +142,8 @@ export default {
   save_all: "mdi-content-save-all",
   save_edit: "mdi-content-save-edit",
   save_move: "mdi-content-save-move",
+  scale_linked: "mdi-link-variant",
+  scale_unlinked: "mdi-link-variant-off",
   search: "mdi-magnify",
   send: "mdi-send",
   settings: "mdi-cog",
