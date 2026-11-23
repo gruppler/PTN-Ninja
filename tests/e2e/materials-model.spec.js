@@ -542,13 +542,12 @@ test("Color Variation is wood's, stored as the other numbers", () => {
   });
   expect(set.all).toEqual({ texture: "wood", colorVariation: 0.8 });
   expect(resolveMaterials(set).board1.colorVariation).toBe(0.8);
-  // (all of another texture keeps none: as a slot of it, it draws none;
-  // all with no texture of its own keeps it, for its wood parts)
+  // (all of any texture but wood keeps none, "none" included: every part
+  // that reads all draws all's texture, so none of them draws it)
   expect(
     normalizeMaterialSet({ all: { texture: "stone", colorVariation: 0.8 } }).all
   ).toEqual({ texture: "stone" });
   expect(normalizeMaterialSet({ all: { colorVariation: 0.8 } }).all).toEqual({
     texture: "none",
-    colorVariation: 0.8,
   });
 });

@@ -214,10 +214,10 @@ const normalizeAll = (input) => {
       result[field] = clamp(input[field]);
     }
   });
-  // (all of a texture other than wood keeps no Color Variation, as a slot
-  // of it keeps none; all with no texture of its own keeps it, for the wood
-  // parts it reaches)
-  if (result.texture !== "wood" && result.texture !== "none") {
+  // (all of a texture other than wood, "none" included, keeps no Color
+  // Variation, as a slot of it keeps none: every part that reads all draws
+  // all's texture, so none of them would draw it)
+  if (result.texture !== "wood") {
     delete result.colorVariation;
   }
   return result;
