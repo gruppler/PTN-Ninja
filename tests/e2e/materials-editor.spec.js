@@ -1405,6 +1405,71 @@ test("This Theme's, on a theme of your own, is kept at once", async ({
   expect(await board1(page)).toBe("wood");
 });
 
+// (final m9) Drawn on every step of a drag, kept once as it ends: not the
+// whole list of themes written to storage on every step
+test("a drag on This Theme's keeps the theme once, as it ends", async ({
+  page,
+}) => {
+  const id = await saveCopy(page, "classic");
+  await openMaterials(page);
+  await chooseTarget(page, "theme");
+  await chooseSlot(page, "all");
+  // Each write of the stored themes counted
+  await page.evaluate(() => {
+    window.__themeWrites = 0;
+    const setItem = Storage.prototype.setItem;
+    window.__setItem = setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "themes") {
+        window.__themeWrites++;
+      }
+      return setItem.call(this, key, value);
+    };
+  });
+  const writes = () => page.evaluate(() => window.__themeWrites);
+  const drawn = () =>
+    store(
+      page,
+      "state.ui.theme.materials && state.ui.theme.materials.all.roughness"
+    );
+  try {
+    const thumb = slider(page, "roughness");
+    await thumb.scrollIntoViewIfNeeded();
+    const box = await thumb.boundingBox();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + 0.5, y);
+    await page.mouse.down();
+    // Each step drawn before the next
+    const steps = [];
+    for (let i = 1; i <= 10; i++) {
+      await page.mouse.move(box.x + (box.width - 0.5) * (i / 10), y);
+      const value = await sliderValue(page, "roughness");
+      await expect.poll(drawn).toBe(value);
+      steps.push(value);
+    }
+    expect(new Set(steps).size).toBeGreaterThan(5);
+    expect(await writes()).toBe(0);
+    expect((await savedTheme(page, id)).materials).toBeUndefined();
+    await page.mouse.up();
+    await expect
+      .poll(async () => {
+        const { materials } = await savedTheme(page, id);
+        return materials && materials.all.roughness;
+      })
+      .toBe(steps[steps.length - 1]);
+    expect(await writes()).toBe(1);
+  } finally {
+    await page.evaluate(() => {
+      Storage.prototype.setItem = window.__setItem;
+      delete window.__setItem;
+      delete window.__themeWrites;
+    });
+  }
+  const last = await sliderValue(page, "roughness");
+  await closeMaterials(page);
+  expect((await savedTheme(page, id)).materials.all.roughness).toBe(last);
+});
+
 test("This Theme's, on a built-in theme, is kept only on Save", async ({
   page,
 }) => {

@@ -18,6 +18,8 @@
 //   materials editor has since made it.
 // - The last editor closed puts back what was not kept, as it starts to
 //   close.
+// - A slider dragged: each step drawn, kept as the drag ends (or the
+//   editor closes), not on every step.
 import { cloneDeep, isEqual, isPlainObject, union } from "lodash";
 import { withSavedTheme } from "../utils/themeNames";
 
@@ -44,6 +46,15 @@ const setKey = (theme, key, value) => {
   }
   return theme;
 };
+// The stored theme an editor's change to `theme` is kept in at once: the
+// materials editor's, on a theme of your own chosen as the editors opened
+const storedFor = (state, rootState, editor, theme) =>
+  editor === "materials" &&
+  !theme.isBuiltIn &&
+  state.initialTheme &&
+  theme.id === state.initialTheme.id &&
+  rootState.ui.themes.find((other) => other.id === theme.id);
+
 // A theme's values kept whole, not by their own keys: its 3D materials,
 // one set
 const WHOLE = ["materials"];
@@ -96,6 +107,9 @@ export default {
     // The set the materials editor edits while it is open, "mine" or
     // "theme", and the board shows; null with it closed
     materialsTarget: null,
+    // Keys the materials editor changed in a stored theme during a drag,
+    // kept as it ends (KEEP_DEFERRED)
+    deferred: [],
   }),
   mutations: {
     ADD_EDITOR(state, { editor, theme }) {
@@ -145,6 +159,9 @@ export default {
       });
       state.sessions = sessions;
     },
+    SET_DEFERRED(state, keys) {
+      state.deferred = keys;
+    },
     SET_MATERIALS_TARGET(state, target) {
       state.materialsTarget = target || null;
     },
@@ -172,7 +189,8 @@ export default {
     // was not kept. The theme editor beside the materials editor: its own
     // changes, each key as it was when it opened, or as the materials
     // editor has made it since.
-    TAKE_BACK({ state, commit, rootState }, editor) {
+    TAKE_BACK({ state, commit, dispatch, rootState }, editor) {
+      dispatch("KEEP_DEFERRED");
       const session = state.sessions[editor];
       if (!session || session.keep || session.done) {
         return;
@@ -255,30 +273,51 @@ export default {
       }
       commit("TOUCH", { editor, keys, theme });
       commit("ui/SET_THEME", theme, { root: true });
-      const stored =
-        editor === "materials" &&
-        !theme.isBuiltIn &&
-        state.initialTheme &&
-        theme.id === state.initialTheme.id &&
-        rootState.ui.themes.find((other) => other.id === theme.id);
-      if (stored) {
-        const kept = withKeys(cloneDeep(stored), keys, theme);
-        dispatch(
-          "ui/SET_UI",
-          [
-            "themes",
-            rootState.ui.themes.map((other) =>
-              other.id === kept.id ? kept : other
-            ),
-          ],
-          { root: true }
-        );
-        commit("SET_INITIAL_KEYS", { keys, theme: rootState.ui.theme });
+      if (storedFor(state, rootState, editor, theme)) {
+        // (a slider held: kept as it is let go)
+        const deferred = union(state.deferred, keys);
+        if (rootState.ui.sliding) {
+          commit("SET_DEFERRED", deferred);
+        } else {
+          commit("SET_DEFERRED", []);
+          dispatch("STORE_KEYS", { editor, keys: deferred });
+        }
+      }
+    },
+    // The materials editor's changes to `keys` kept in the stored theme
+    STORE_KEYS({ state, commit, dispatch, rootState }, { editor, keys }) {
+      const theme = rootState.ui.theme;
+      const stored = storedFor(state, rootState, editor, theme);
+      if (!stored || !keys.length) {
+        return;
+      }
+      const kept = withKeys(cloneDeep(stored), keys, theme);
+      dispatch(
+        "ui/SET_UI",
+        [
+          "themes",
+          rootState.ui.themes.map((other) =>
+            other.id === kept.id ? kept : other
+          ),
+        ],
+        { root: true }
+      );
+      commit("SET_INITIAL_KEYS", { keys, theme });
+    },
+    // What a drag changed, kept as it ends (or as an editor closes, or
+    // another theme is chosen)
+    KEEP_DEFERRED({ state, commit, dispatch }) {
+      const keys = state.deferred;
+      if (keys.length) {
+        commit("SET_DEFERRED", []);
+        dispatch("STORE_KEYS", { editor: "materials", keys });
       }
     },
     // The theme as a theme of your own, under `theme.name`, and chosen:
     // nothing of either editor's left to take back
     async SAVE({ commit, dispatch, rootState }, theme) {
+      // (all of it kept here)
+      commit("SET_DEFERRED", []);
       commit("RESTART_SESSIONS", theme);
       const themes = withSavedTheme(rootState.ui.themes, theme);
       await dispatch("ui/SET_UI", ["themes", themes], { root: true });

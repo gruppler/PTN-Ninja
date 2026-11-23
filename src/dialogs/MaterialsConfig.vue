@@ -370,6 +370,14 @@ export default {
         }
       }
     },
+    // A slider let go: the drag's changes to a theme of your own kept
+    // (themeEditor/PREVIEW draws each step, and keeps them as it ends)
+    "$store.state.ui.sliding"(sliding) {
+      if (!sliding) {
+        this.sendTheme.flush();
+        this.$store.dispatch("themeEditor/KEEP_DEFERRED");
+      }
+    },
     // A change from elsewhere (not one this dialog sent)
     stored(stored) {
       if (
@@ -549,6 +557,7 @@ export default {
       this.restored = true;
       this.sendMaterials.flush();
       this.sendTheme.flush();
+      this.$store.dispatch("themeEditor/KEEP_DEFERRED");
     },
     // Closed as its Close closes it
     close() {
