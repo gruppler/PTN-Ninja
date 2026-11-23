@@ -45,7 +45,7 @@ const MATERIALS = (() => {
     "frame"
   );
   set.board2 = normalizeMaterial(
-    { texture: "wood", orientation: "devi", scaleY: 0.7 },
+    { texture: "wood", orientation: "framedDiagonal", scaleY: 0.7 },
     "board"
   );
   return set;

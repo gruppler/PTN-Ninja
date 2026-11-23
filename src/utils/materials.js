@@ -30,13 +30,13 @@ export const FIELDS = [
 // How the board's squares turn their pattern (a material's `orientation`;
 // scene3d/layout.js orientationAngle): each its own way by Uniqueness, as
 // before ("random", the default), all one way, a quarter turn apart like a
-// checkerboard, all at 45°, or as the Devi board has them
+// checkerboard, all at 45°, or a diagonal framed by the outer ring
 export const ORIENTATIONS = [
   "random",
   "aligned",
   "alternating",
   "diagonal",
-  "devi",
+  "framedDiagonal",
 ];
 // The slots that draw the board's squares: the only ones whose orientation
 // is kept (every other slot's is "random")

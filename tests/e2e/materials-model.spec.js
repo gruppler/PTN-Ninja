@@ -592,7 +592,7 @@ test("Orientation and Scale Y are stored as the other fields", () => {
     "aligned",
     "alternating",
     "diagonal",
-    "devi",
+    "framedDiagonal",
   ]);
   expect(ORIENTED_SLOTS).toEqual(["board", "board1", "board2"]);
   for (const texture of ["none", "stone", "wood", "metal"]) {
@@ -605,14 +605,15 @@ test("Orientation and Scale Y are stored as the other fields", () => {
       normalizeMaterial({ texture: "wood", orientation }).orientation
     ).toBe(orientation);
   }
-  for (const orientation of ["Devi", "", 3, null, undefined, {}]) {
+  for (const orientation of ["FramedDiagonal", "", 3, null, undefined, {}]) {
     expect(
       normalizeMaterial({ texture: "wood", orientation }).orientation
     ).toBe("random");
   }
   // (none has no pattern to turn)
   expect(
-    normalizeMaterial({ texture: "none", orientation: "devi" }).orientation
+    normalizeMaterial({ texture: "none", orientation: "framedDiagonal" })
+      .orientation
   ).toBe("random");
   // Scale Y: a number clamped, else null (as Scale)
   expect(normalizeMaterial({ texture: "wood", scaleY: 0.2 }).scaleY).toBe(0.2);
@@ -636,19 +637,23 @@ test("Orientation and Scale Y are stored as the other fields", () => {
   });
 
   // Orientation is the board's squares' alone: every other slot's is Random
-  const devi = { texture: "wood", orientation: "devi", scaleY: 0.25 };
+  const framed = {
+    texture: "wood",
+    orientation: "framedDiagonal",
+    scaleY: 0.25,
+  };
   const set = normalizeMaterialSet({
-    all: devi,
-    board: devi,
-    board1: devi,
-    board2: devi,
-    rings: devi,
-    panel: devi,
-    frame: devi,
-    players: { sync: false, 1: { flat: devi }, 2: { cap: devi } },
+    all: framed,
+    board: framed,
+    board1: framed,
+    board2: framed,
+    rings: framed,
+    panel: framed,
+    frame: framed,
+    players: { sync: false, 1: { flat: framed }, 2: { cap: framed } },
   });
   for (const slot of ORIENTED_SLOTS) {
-    expect(set[slot].orientation, slot).toBe("devi");
+    expect(set[slot].orientation, slot).toBe("framedDiagonal");
   }
   for (const slot of ["rings", "panel", "frame"]) {
     expect(set[slot].orientation, slot).toBe("random");
@@ -660,12 +665,12 @@ test("Orientation and Scale Y are stored as the other fields", () => {
   // all keeps Scale Y, as it keeps Scale, and no Orientation
   expect(set.all).toEqual({ texture: "wood", scaleY: 0.25 });
   for (const slot of [...BOARD_SLOTS, "flat", "cap"]) {
-    const edited = setSlot(emptyMaterialSet(), slot, 1, devi);
+    const edited = setSlot(emptyMaterialSet(), slot, 1, framed);
     const own = BOARD_SLOTS.includes(slot)
       ? edited[slot]
       : edited.players[1][slot];
     expect(own.orientation, slot).toBe(
-      ORIENTED_SLOTS.includes(slot) ? "devi" : "random"
+      ORIENTED_SLOTS.includes(slot) ? "framedDiagonal" : "random"
     );
     expect(own.scaleY, slot).toBe(0.25);
   }
@@ -691,13 +696,13 @@ test("Orientation and Scale Y are stored as the other fields", () => {
       name: "T",
       colors: { primary: "#fff" },
       materials: {
-        board2: { texture: "wood", orientation: "devi", scaleY: 0.7 },
-        frame: { texture: "wood", orientation: "devi" },
+        board2: { texture: "wood", orientation: "framedDiagonal", scaleY: 0.7 },
+        frame: { texture: "wood", orientation: "framedDiagonal" },
       },
     })
   );
   expect(theme.materials.board2).toMatchObject({
-    orientation: "devi",
+    orientation: "framedDiagonal",
     scaleY: 0.7,
   });
   expect(theme.materials.frame.orientation).toBe("random");
