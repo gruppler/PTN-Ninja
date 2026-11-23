@@ -191,9 +191,14 @@ test.describe("theme import", () => {
     await openApp(page);
     const materials = normalizeMaterialSet({
       players: { 1: { flat: { texture: "wood", frost: 0.6, scaleY: 0.2 } } },
-      board2: { texture: "wood", orientation: "framedDiagonal", scaleY: 0.8 },
+      board2: {
+        texture: "wood",
+        orientation: "seamless",
+        scaleY: 0.8,
+        scaleZ: 0.1,
+      },
     });
-    expect(materials.board2.orientation).toBe("framedDiagonal");
+    expect(materials.board2.orientation).toBe("seamless");
     const saved = await page.evaluate(async (materials) => {
       const store = window.app.$store;
       const theme = {

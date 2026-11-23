@@ -27,19 +27,23 @@ export const FIELDS = [
   "frost",
 ];
 
-// How the board's squares turn their pattern (a material's `orientation`;
-// scene3d/layout.js orientationAngle): each its own way by Uniqueness, as
-// before ("random", the default), all one way, a quarter turn apart like a
-// checkerboard, all at 45°, or a diagonal framed by the outer ring
+// How the board's squares lay their pattern (a material's `orientation`;
+// scene3d/layout.js orientationAngle): unbroken across them, as if cut from
+// one slab; all along the ranks, or all up the files; a quarter turn apart
+// like a checkerboard (the default); all at 45°; or a diagonal framed by the
+// outer ring
 export const ORIENTATIONS = [
-  "random",
-  "aligned",
+  "seamless",
+  "horizontal",
+  "vertical",
   "alternating",
   "diagonal",
   "framedDiagonal",
 ];
+export const DEFAULT_ORIENTATION = "alternating";
 // The slots that draw the board's squares: the only ones whose orientation
-// is kept (every other slot's is "random")
+// is kept (every other slot's is the default, and unread: a piece's pattern
+// is turned its own way by Uniqueness)
 export const ORIENTED_SLOTS = ["board", "board1", "board2"];
 
 export const PIECE_SLOTS = [
@@ -102,10 +106,11 @@ const material = (roughness) => ({
   clearcoat: 0,
   bump: 0.5,
   frost: 0,
-  // Scale across the pattern (its Y; Scale is along it, its X), or null for
-  // the same as Scale
+  // Scale along the part's height (Y) and its other way across (Z); Scale
+  // is along its x (X). Null for the same as Scale.
   scaleY: null,
-  orientation: "random",
+  scaleZ: null,
+  orientation: DEFAULT_ORIENTATION,
 });
 
 // Today's look: a part with no material, or whose material lacks a number
@@ -215,20 +220,22 @@ export function normalizeMaterial(input, group = "piece") {
     result.colorVariation = 0;
   }
   result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
-  // (none has no pattern to turn)
+  result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
+  // (none has no pattern to lay; Random and Aligned, no longer offered,
+  // are the default)
   result.orientation =
     result.texture !== "none" && ORIENTATIONS.includes(input.orientation)
       ? input.orientation
-      : "random";
+      : DEFAULT_ORIENTATION;
   return result;
 }
 
-// A slot's material as normalizeMaterial gives it, its orientation "random"
+// A slot's material as normalizeMaterial gives it, its orientation the default
 // unless the slot draws the board's squares
 const normalizeSlot = (input, slot) => {
   const material = normalizeMaterial(input, SLOT_GROUP[slot]);
   if (material && !ORIENTED_SLOTS.includes(slot)) {
-    material.orientation = "random";
+    material.orientation = DEFAULT_ORIENTATION;
   }
   return material;
 };
@@ -253,10 +260,13 @@ const normalizeAll = (input) => {
   if (result.texture !== "wood") {
     delete result.colorVariation;
   }
-  // (Scale Y as Scale is; no orientation: all is not the squares' own)
-  if (isNumber(input.scaleY)) {
-    result.scaleY = clamp(input.scaleY);
-  }
+  // (Scale Y and Z as Scale is; no orientation: all is not the squares'
+  // own)
+  ["scaleY", "scaleZ"].forEach((field) => {
+    if (isNumber(input[field])) {
+      result[field] = clamp(input[field]);
+    }
+  });
   return result;
 };
 
