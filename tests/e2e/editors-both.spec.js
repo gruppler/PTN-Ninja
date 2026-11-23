@@ -5,7 +5,10 @@
 // the one opened last.
 const { test, expect, loadPTN, installProbe } = require("./helpers");
 const { setUI } = require("./scene-helpers");
-const { emptyMaterialSet } = require("../../src/utils/materials.js");
+const {
+  emptyMaterialSet,
+  normalizeMaterialSet,
+} = require("../../src/utils/materials.js");
 
 const path = (page) => page.evaluate(() => window.app.$route.path);
 const store = (page, expression) =>
@@ -743,6 +746,43 @@ for (const save of [false, true]) {
     );
   });
 }
+
+test("Use My Materials and Remove Materials", async ({ page }) => {
+  const mine = normalizeMaterialSet({
+    players: { 1: { flat: { texture: "metal" } } },
+  });
+  await setUI(page, "board3DMaterials", mine);
+  await ownTheme(page);
+  await go(page, "/theme");
+  await expect(themeCard(page)).toBeVisible();
+  const use = themeCard(page).locator("[data-theme-use-materials]");
+  const remove = themeCard(page).locator("[data-theme-remove-materials]");
+  await expect(remove).toHaveClass(/disabled/);
+  await use.click();
+  await expect
+    .poll(() => store(page, "state.ui.theme.materials"))
+    .toEqual(mine);
+  await expect(remove).not.toHaveClass(/disabled/);
+  await remove.click();
+  await expect
+    .poll(() => store(page, "'materials' in state.ui.theme"))
+    .toBe(false);
+  await expect(remove).toHaveClass(/disabled/);
+  await use.click();
+  await expect
+    .poll(() => store(page, "state.ui.theme.materials"))
+    .toEqual(mine);
+  // Not kept till saved: Cancel puts the theme back as saved
+  expect(
+    await store(
+      page,
+      'state.ui.themes.find((theme) => theme.id === "both-editors").materials'
+    )
+  ).toBeUndefined();
+  await cancelTheme(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  expect(await store(page, "'materials' in state.ui.theme")).toBe(false);
+});
 
 test.describe("history", () => {
   for (const opening of Object.keys(OPENINGS)) {

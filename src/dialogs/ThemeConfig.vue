@@ -278,6 +278,37 @@
         :placeholder="$t('hint.pasteThemeCode')"
         :handler="importTheme"
       />
+
+      <!-- The theme's own 3D materials: a copy of mine, or none (edited
+           in the materials editor, "This Theme's") -->
+      <q-item
+        data-theme-use-materials
+        @click="useMyMaterials"
+        :disable="!hasMyMaterials"
+        v-ripple
+        clickable
+      >
+        <q-item-section avatar>
+          <q-icon name="materials" />
+        </q-item-section>
+        <q-item-section>
+          <q-item-label>{{ $t("Use My Materials") }}</q-item-label>
+        </q-item-section>
+      </q-item>
+      <q-item
+        data-theme-remove-materials
+        @click="removeMaterials"
+        :disable="!hasThemeMaterials"
+        v-ripple
+        clickable
+      >
+        <q-item-section avatar>
+          <q-icon name="delete" />
+        </q-item-section>
+        <q-item-section>
+          <q-item-label>{{ $t("Remove Materials") }}</q-item-label>
+        </q-item-section>
+      </q-item>
     </q-list>
 
     <template v-slot:footer>
@@ -325,7 +356,7 @@ import {
   computeFrom,
   themeForExport,
 } from "../themes";
-import { normalizeMaterialSet } from "../utils/materials";
+import { hasMaterials, normalizeMaterialSet } from "../utils/materials";
 import { changedKeys, withKeys } from "../store/themeEditor";
 import {
   isUniqueThemeName,
@@ -399,6 +430,12 @@ export default {
     },
     canShare() {
       return this.$store.state.nativeSharing;
+    },
+    hasMyMaterials() {
+      return hasMaterials(this.$store.state.ui.board3DMaterials);
+    },
+    hasThemeMaterials() {
+      return hasMaterials(this.theme.materials);
     },
   },
   methods: {
@@ -502,6 +539,20 @@ export default {
         delete theme.materials;
       }
       this.theme = theme;
+      this.preview();
+    },
+    // The theme's materials: a copy of mine
+    useMyMaterials() {
+      this.$set(
+        this.theme,
+        "materials",
+        normalizeMaterialSet(cloneDeep(this.$store.state.ui.board3DMaterials))
+      );
+      this.preview();
+    },
+    // The theme's materials gone: mine show
+    removeMaterials() {
+      this.$delete(this.theme, "materials");
       this.preview();
     },
     reset() {

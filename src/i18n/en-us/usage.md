@@ -778,5 +778,6 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 
 - Access the theme editor directly using <kbd>Shift</kbd><kbd>T</kbd>.
 - Themes can be exported as JSON text, enabling you to share your theme with others.
+- A theme of your own can carry 3D materials, which go with it in its code when you share it. Edit them in the materials editor under **This Theme's** (its button is in the theme editor's header); **Use My Materials** gives the theme a copy of yours, and **Remove Materials** takes them away. **Use My Materials Over the Theme's**, in Settings, decides which show. Glass is the theme's colours either way.
 
 :::
