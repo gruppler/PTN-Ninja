@@ -532,9 +532,11 @@ test("Color Variation is wood's, stored as the other numbers", () => {
   expect(
     normalizeMaterial({ texture: "wood", colorVariation: 2 }).colorVariation
   ).toBe(1);
+  // (another texture's slot keeps none: it draws none, and a Reset would
+  // seem to change something no one can see)
   expect(
     normalizeMaterial({ texture: "stone", colorVariation: 0.3 }).colorVariation
-  ).toBe(0.3);
+  ).toBe(0);
   const set = normalizeMaterialSet({
     all: { texture: "wood", colorVariation: 0.8 },
   });

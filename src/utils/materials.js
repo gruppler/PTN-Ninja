@@ -192,6 +192,11 @@ export function normalizeMaterial(input, group = "piece") {
         ? clamp(value)
         : defaults[field];
   });
+  // (Color Variation is wood's alone: another texture's slot keeps none, as
+  // it draws none, so that its Reset never seems to change what no one sees)
+  if (result.texture !== "wood") {
+    result.colorVariation = 0;
+  }
   return result;
 }
 
