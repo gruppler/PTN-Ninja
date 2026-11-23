@@ -189,20 +189,23 @@
                 </q-item-section>
               </q-item>
               <template v-for="entry in mainEntries">
-                <!-- Scale, and Scale Y under it while they are apart, with
-                     the link between them on Scale's label line (the
-                     sliders keep the card's width) -->
+                <!-- Scale, and Scale Y and Z under it while they are
+                     apart, with the link between them on Scale's label line
+                     (the sliders keep the card's width) -->
                 <div
                   v-if="entry.id === 'material:scale'"
                   :key="entry.id"
                   class="material-scale"
                 >
                   <setting-row :entry="entry" :dark="dark" />
-                  <setting-row
-                    v-if="!scaleLinked"
-                    :entry="allEntries.scaleY"
-                    :dark="dark"
-                  />
+                  <template v-if="!scaleLinked">
+                    <setting-row
+                      v-for="field in ['scaleY', 'scaleZ']"
+                      :key="field"
+                      :entry="allEntries[field]"
+                      :dark="dark"
+                    />
+                  </template>
                   <q-btn
                     data-material-scale-link
                     class="material-scale-link"
@@ -317,7 +320,9 @@ const WOOD_FIELDS = ["colorVariation"];
 // The pattern's own: not shown without a texture
 const PATTERN_FIELDS = ["scale", "pattern", "orientation"];
 // The fields an edit writes besides FIELDS
-const PATTERN_WAYS = ["scaleY", "orientation"];
+const PATTERN_WAYS = ["scaleY", "scaleZ", "orientation"];
+// Scale's other two ways, apart from it
+const SCALE_WAYS = ["scaleY", "scaleZ"];
 const NEED_TEXTURE = ["uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
 const BORDERS = ["flatBorder", "capBorder"];
@@ -517,9 +522,11 @@ export default {
     textures() {
       return TEXTURES.concat(this.slot === "rings" ? [] : ["glass"]);
     },
-    // Whether Scale is the pattern's both ways (no Scale Y of its own)
+    // Whether Scale is the pattern's every way (no Scale Y or Z of its own)
     scaleLinked() {
-      return typeof this.material.scaleY !== "number";
+      return SCALE_WAYS.every(
+        (field) => typeof this.material[field] !== "number"
+      );
     },
     // The other slots whose colour its Glass and Opacity change
     shared() {
@@ -551,6 +558,15 @@ export default {
       return {
         material: {
           ...this.material,
+          // (Scale Y and Z as Scale where they have none of their own)
+          ...Object.fromEntries(
+            SCALE_WAYS.map((field) => [
+              field,
+              typeof this.material[field] === "number"
+                ? this.material[field]
+                : this.material.scale,
+            ])
+          ),
           texture: this.look,
           opacity: round(this.alpha),
           sync: this.sync,
@@ -558,6 +574,10 @@ export default {
         editor: {
           lowQuality: this.lowQuality,
           border: BORDERS.includes(this.slot),
+          // (a Seamless board's squares are one pattern: Uniqueness unread)
+          seamless:
+            ORIENTED_SLOTS.includes(this.slot) &&
+            this.material.orientation === "seamless",
         },
       };
     },
@@ -594,6 +614,7 @@ export default {
           set: (dispatch, value) => this.setField("orientation", value),
         }),
         scaleY: slider("scaleY"),
+        scaleZ: slider("scaleZ"),
         ...Object.fromEntries(
           [
             ...MAIN_FIELDS.filter((field) => field !== "orientation"),
@@ -607,8 +628,13 @@ export default {
                 : {}),
               ...(NEED_TEXTURE.includes(field)
                 ? {
-                    disabledWhen: (state) => state.material.texture === "none",
-                    disabledHint: "hint.materialNeedsTexture",
+                    disabledWhen: (state) =>
+                      state.material.texture === "none" ||
+                      (field === "uniqueness" && state.editor.seamless),
+                    disabledHint: (state) =>
+                      state.material.texture === "none"
+                        ? "hint.materialNeedsTexture"
+                        : "hint.seamlessUniqueness",
                   }
                 : {}),
               ...(LAYERS.includes(field)
@@ -774,8 +800,20 @@ export default {
           : 1,
       };
     },
+    // (Orientation counts only between two of the board's squares' parts:
+    // any other part keeps the default, and draws none)
     sameAs(part) {
-      return isEqual(this.lookOf(part), this.lookOf(this.shown));
+      const look = this.lookOf(part);
+      const shown = this.lookOf(this.shown);
+      if (
+        ![part, this.shown].every((key) =>
+          ORIENTED_SLOTS.includes(key.split(":")[0])
+        )
+      ) {
+        delete look.orientation;
+        delete shown.orientation;
+      }
+      return isEqual(look, shown);
     },
     // The parts an edit goes to: this one and, with the toggle on, the
     // others with its material
@@ -1022,9 +1060,17 @@ export default {
         this.write({ [field]: value });
       }
     },
-    // Scale both ways (Scale Y dropped), or apart: Scale Y from Scale's
+    // Scale every way (Scale Y and Z dropped), or apart: Y and Z from
+    // Scale's
     linkScale(linked) {
-      this.write({ scaleY: linked ? null : this.material.scale });
+      this.write(
+        Object.fromEntries(
+          SCALE_WAYS.map((field) => [
+            field,
+            linked ? null : this.material.scale,
+          ])
+        )
+      );
     },
     // Glass writes the colour alone; another texture makes it opaque again
     // and the slot its own

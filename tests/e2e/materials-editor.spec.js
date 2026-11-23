@@ -2201,8 +2201,9 @@ test("editing draws the board live", async ({ page }) => {
 
 // (task 12) Orientation: the board's squares' own, for a patterned texture
 const ORIENTATION_LABELS = {
-  random: "Random",
-  aligned: "Aligned",
+  seamless: "Seamless",
+  horizontal: "Aligned Horizontal",
+  vertical: "Aligned Vertical",
   alternating: "Alternating",
   diagonal: "Diagonal",
   framedDiagonal: "Framed Diagonal",
@@ -2227,13 +2228,22 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
         "orientation"
       );
     }
-    // (beside the pattern's other fields, after Noise)
+    // (beside the pattern's other fields, after Noise; Alternating by
+    // default)
     expect(await fieldRows(page)).toEqual([
       "roughness",
       "scale",
       "pattern",
       "orientation",
     ]);
+    await expect(row(page, "orientation")).toContainText("Alternating");
+    // The six, in order
+    await row(page, "orientation").locator(".q-select").click();
+    await expect(page.getByRole("option")).toHaveText(
+      Object.values(ORIENTATION_LABELS)
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".q-menu")).toHaveCount(0);
     for (const [value, label] of Object.entries(ORIENTATION_LABELS)) {
       await chooseOrientation(page, label);
       await expect
@@ -2242,7 +2252,7 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
       await expect(row(page, "orientation")).toContainText(label);
     }
   }
-  // Glass has no pattern to turn
+  // Glass has no pattern to lay
   await chooseSlot(page, "board1");
   await chooseTexture(page, "Glass");
   expect(await fieldRows(page)).not.toContain("orientation");
@@ -2255,9 +2265,33 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
   await closeMaterials(page);
 });
 
+test("Uniqueness is off on Seamless squares, whose pattern is one", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Wood");
+  await openMore(page);
+  expect(await disabled(page, "uniqueness")).toBe(false);
+  await chooseOrientation(page, "Seamless");
+  await expect.poll(() => disabled(page, "uniqueness")).toBe(true);
+  await expect(row(page, "uniqueness")).toContainText(
+    "Seamless squares are one pattern"
+  );
+  await chooseOrientation(page, "Diagonal");
+  await expect.poll(() => disabled(page, "uniqueness")).toBe(false);
+  // (another part's Uniqueness is its own)
+  await chooseOrientation(page, "Seamless");
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "Wood");
+  await openMore(page);
+  expect(await disabled(page, "uniqueness")).toBe(false);
+  await closeMaterials(page);
+});
+
 const scaleLink = (page) => editing(page).locator("[data-material-scale-link]");
 
-test("the link beside Scale shows Scale Y apart, and drops it linked again", async ({
+test("the link beside Scale shows Scale Y and Z apart, and drops them linked again", async ({
   page,
 }) => {
   await openMaterials(page);
@@ -2274,44 +2308,72 @@ test("the link beside Scale shows Scale Y apart, and drops it linked again", asy
       return slot === "all" ? set.all : set.players[1][slot];
     };
     await expect.poll(async () => (await own()).scale).toBe(0.3);
-    // Apart: Scale X, and Scale Y under it, starting at Scale's
+    // Apart: Scale X, and Scale Y and Z under it, starting at Scale's
     await scaleLink(page).click();
     await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "false");
     expect(await fieldRows(page)).toEqual([
       "roughness",
       "scale",
       "scaleY",
+      "scaleZ",
       "pattern",
     ]);
     await expect(row(page, "scale")).toContainText("Scale X");
     await expect(row(page, "scaleY")).toContainText("Scale Y");
-    await expect.poll(async () => (await own()).scaleY).toBe(0.3);
+    await expect(row(page, "scaleZ")).toContainText("Scale Z");
+    await expect
+      .poll(async () => {
+        const { scaleY, scaleZ } = await own();
+        return [scaleY, scaleZ];
+      })
+      .toEqual([0.3, 0.3]);
     expect(await sliderValue(page, "scaleY")).toBe(0.3);
+    expect(await sliderValue(page, "scaleZ")).toBe(0.3);
     await setSlider(page, "scaleY", 0.8);
     await expect.poll(async () => (await own()).scaleY).toBe(0.8);
+    await setSlider(page, "scaleZ", 0.1);
+    await expect.poll(async () => (await own()).scaleZ).toBe(0.1);
     expect((await own()).scale).toBe(0.3);
-    // The arrow keys move it, as the other sliders
-    await slider(page, "scaleY").focus();
+    // The arrow keys move them, as the other sliders
+    const track = slider(page, "scaleY").locator(".q-slider__track-container");
+    await track.focus();
+    await expect(track).toBeFocused();
     await page.keyboard.press("ArrowLeft");
     await expect.poll(async () => (await own()).scaleY).toBe(0.75);
-    // Linked again: Scale Y dropped
+    // Linked again: Scale Y and Z dropped
     await scaleLink(page).click();
     await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "true");
     expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
     if (slot === "all") {
       await expect.poll(own).not.toHaveProperty("scaleY");
+      expect(await own()).not.toHaveProperty("scaleZ");
     } else {
-      await expect.poll(async () => (await own()).scaleY).toBeNull();
+      await expect
+        .poll(async () => {
+          const { scaleY, scaleZ } = await own();
+          return [scaleY, scaleZ];
+        })
+        .toEqual([null, null]);
     }
     expect((await own()).scale).toBe(0.3);
   }
+  // A Scale Y alone (stored by the first build of this): apart, its Z
+  // shown at Scale's
+  await setUI(page, "board3DMaterials", {
+    ...emptyMaterialSet(),
+    board: { texture: "wood", scale: 0.4, scaleY: 0.9 },
+  });
+  await chooseSlot(page, "board");
+  await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "false");
+  expect(await sliderValue(page, "scaleY")).toBe(0.9);
+  expect(await sliderValue(page, "scaleZ")).toBe(0.4);
   // No pattern, no Scale and no link
   await chooseTexture(page, "None");
   await expect(scaleLink(page)).toHaveCount(0);
   await closeMaterials(page);
 });
 
-test("Reset puts back Orientation and Scale Y with the texture's numbers", async ({
+test("Reset puts back Orientation and Scale Y and Z with the texture's numbers", async ({
   page,
 }) => {
   await openMaterials(page);
@@ -2325,10 +2387,46 @@ test("Reset puts back Orientation and Scale Y with the texture's numbers", async
   await reset.click();
   await expect
     .poll(async () => {
-      const { orientation, scaleY } = (await materials(page)).board;
-      return { orientation, scaleY };
+      const { orientation, scaleY, scaleZ } = (await materials(page)).board;
+      return { orientation, scaleY, scaleZ };
     })
-    .toEqual({ orientation: "random", scaleY: null });
+    .toEqual({ orientation: "alternating", scaleY: null, scaleZ: null });
   await expect(reset).toBeDisabled();
+  await closeMaterials(page);
+});
+
+// (task 12, the review's ruling) Two parts with one material stay linked
+// when one is a board square's part given an orientation the other cannot
+// hold; between two square parts, orientation counts
+test("Orientation keeps a square part linked to a part that has none", async ({
+  page,
+}) => {
+  const wood = textureDefaults("wood", "board");
+  await setUI(page, "board3DMaterials", {
+    ...emptyMaterialSet(),
+    board1: wood,
+    board2: wood,
+    panel: wood,
+  });
+  await openMaterials(page);
+  await chooseSlot(page, "board1");
+  const linkedRow = editing(page).locator("[data-material-linked]");
+  await expect(linkedRow).toContainText("Dark Squares, Unplayed Pieces");
+  await chooseOrientation(page, "Diagonal");
+  await closeMaterials(page);
+  await openMaterials(page);
+  await chooseSlot(page, "board1");
+  // The Dark Squares (Diagonal too, as linked) and the panel (which keeps
+  // none) both still linked
+  await expect(linkedRow).toContainText("Dark Squares, Unplayed Pieces");
+  // Dark Squares turned another way: no longer the Light Squares' alike
+  await chooseSlot(page, "board2");
+  await unlink(page);
+  await chooseOrientation(page, "Seamless");
+  await closeMaterials(page);
+  await openMaterials(page);
+  await chooseSlot(page, "board1");
+  await expect(linkedRow).toContainText("Unplayed Pieces");
+  await expect(linkedRow).not.toContainText("Dark Squares");
   await closeMaterials(page);
 });
