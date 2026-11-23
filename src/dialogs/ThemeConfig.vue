@@ -580,9 +580,34 @@ export default {
         return false;
       }
       this.preview.cancel();
+      // The other editor's changes on their way: drawn, and in this copy
+      this.$emit("flush");
+      this.follow(this.$store.state.ui.theme);
       this.saving = true;
       this.initialThemeID = this.id;
-      this.$store.dispatch("themeEditor/SAVE", this.theme);
+      this.$store
+        .dispatch("themeEditor/SAVE", this.theme)
+        // (closing: what the other edits from now on is its own)
+        .then(() => this.$store.dispatch("themeEditor/LEAVE", "theme"));
+    },
+    // The theme changed elsewhere (the materials editor, or saved): this
+    // editor's copy follows. The same theme: only what changed there, so
+    // what is typed here and not yet drawn (its name) stays
+    follow(theme) {
+      if (!isEqual(theme, this.sent) && !isEqual(theme, this.theme)) {
+        if (this.sent && theme.id === this.theme.id) {
+          this.theme = withKeys(
+            cloneDeep(this.theme),
+            changedKeys(this.sent, theme),
+            theme
+          );
+        } else {
+          this.theme = cloneDeep(theme);
+        }
+        this.sent = cloneDeep(theme);
+        this.initialThemeID = theme.id;
+        this.updatePalette();
+      }
     },
     // The change drawn, and seen by the materials editor
     preview: throttle(function () {
@@ -620,25 +645,8 @@ export default {
     },
   },
   watch: {
-    // The theme changed elsewhere (the materials editor, or saved): this
-    // editor's copy follows. The same theme: only what changed there, so
-    // what is typed here and not yet drawn (its name) stays
-    "$store.state.ui.theme"(theme) {
-      if (!isEqual(theme, this.sent) && !isEqual(theme, this.theme)) {
-        if (this.sent && theme.id === this.theme.id) {
-          this.theme = withKeys(
-            cloneDeep(this.theme),
-            changedKeys(this.sent, theme),
-            theme
-          );
-        } else {
-          this.theme = cloneDeep(theme);
-        }
-        this.sent = cloneDeep(theme);
-        this.initialThemeID = theme.id;
-        this.updatePalette();
-      }
-    },
+    // The theme changed elsewhere (follow)
+    "$store.state.ui.theme": "follow",
   },
   created() {
     this.$store.dispatch("themeEditor/OPEN", "theme");

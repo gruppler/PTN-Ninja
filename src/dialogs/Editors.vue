@@ -10,6 +10,7 @@
       :other-open="shown.length > 1"
       :part-pushed="partPushed"
       @other="showOther(otherOf(editor))"
+      @flush="flush(otherOf(editor))"
       @closing="closing(editor)"
       @hide="hidden(editor)"
     />
@@ -274,6 +275,13 @@ export default {
         this.$router.go(-steps);
       } else {
         this.$router.replace(route);
+      }
+    },
+    // The other editor's changes on their way sent now (one saving)
+    flush(editor) {
+      const vm = this.editorVm(editor);
+      if (vm && vm.flush) {
+        vm.flush();
       }
     },
     // An editor's dialog starts to close: what it takes back, unless the

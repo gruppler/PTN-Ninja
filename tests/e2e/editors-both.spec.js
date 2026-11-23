@@ -836,6 +836,91 @@ test("a theme chosen from the board's menu with the Theme editor open stays chos
   expect(await store(page, "state.ui.themeID")).toBe("zen");
 });
 
+// (Task 11 M1) Edits on This Theme's made about the Theme editor's Save or
+// Cancel: each counted by the editors as they were when it was made
+const savedMaterials = (page) =>
+  store(
+    page,
+    'state.ui.themes.find((theme) => theme.id === "both-editors").materials'
+  );
+const WOOD_SET = normalizeMaterialSet({ all: { texture: "wood" } });
+const STONE_SET = normalizeMaterialSet({ all: { texture: "stone" } });
+const METAL_SET = normalizeMaterialSet({ all: { texture: "metal" } });
+// A first edit, drawn and seen by the Theme editor (its Save enabled)
+const firstEdit = async (page) => {
+  await editThenPress(page, [STONE_SET]);
+  await expect(
+    themeCard(page).getByRole("button", { name: "Save" })
+  ).toBeEnabled();
+};
+// The Materials dialog's materials set to each of `sets` in turn, at once
+// (the last still waiting to be drawn), then, with `button`, the Theme
+// card's button of that name pressed, all in one task
+const editThenPress = (page, sets, button) =>
+  page.evaluate(
+    ({ sets, button }) => {
+      const walk = (vm) =>
+        vm.$options.name === "MaterialsConfig"
+          ? vm
+          : vm.$children.map(walk).find(Boolean);
+      const materials = walk(window.app);
+      sets.forEach((set) => materials.setMaterials(set));
+      if (button) {
+        [...document.querySelectorAll(".theme-config .dialog-content button")]
+          .find(
+            (node) =>
+              node.textContent.trim().toLowerCase() === button.toLowerCase()
+          )
+          .click();
+      }
+    },
+    { sets, button }
+  );
+
+test("an edit on This Theme's still on its way when the Theme editor saves is saved with it", async ({
+  page,
+}) => {
+  await ownTheme(page);
+  await openBoth(page);
+  await expect(targetButton(page, "theme")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await firstEdit(page);
+  await editThenPress(page, [METAL_SET, WOOD_SET], "Save");
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect.poll(() => savedMaterials(page)).toEqual(WOOD_SET);
+  expect(await store(page, "state.ui.theme.materials")).toEqual(WOOD_SET);
+  await closeMaterials(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  expect(await store(page, "state.ui.theme.materials")).toEqual(WOOD_SET);
+});
+
+for (const button of ["Save", "Cancel"]) {
+  test(`an edit on This Theme's while the Theme editor closes by ${button} is the Materials editor's`, async ({
+    page,
+  }) => {
+    await ownTheme(page);
+    await openBoth(page);
+    await expect(targetButton(page, "theme")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await firstEdit(page);
+    // Pressed, and the press handled, the card still closing
+    await editThenPress(page, [], button);
+    await expect(themeCard(page)).toHaveCount(1);
+    await editThenPress(page, [WOOD_SET]);
+    await expect(themeCard(page)).toHaveCount(0);
+    // A theme of your own: the Materials editor's own edit, kept at once
+    await expect.poll(() => savedMaterials(page)).toEqual(WOOD_SET);
+    await closeMaterials(page);
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+    expect(await store(page, "state.ui.theme.materials")).toEqual(WOOD_SET);
+    expect(await savedMaterials(page)).toEqual(WOOD_SET);
+  });
+}
+
 test.describe("history", () => {
   for (const opening of Object.keys(OPENINGS)) {
     for (const first of ["theme", "materials"]) {

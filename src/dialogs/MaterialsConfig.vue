@@ -468,7 +468,7 @@ export default {
         } else {
           this.$delete(this.theme, "materials");
         }
-        this.sendTheme();
+        this.queueTheme();
       } else {
         this.sendMaterials();
       }
@@ -479,18 +479,44 @@ export default {
         this.$set(this.theme.colors, key, value);
         computeFrom(this.theme, key, false, true);
       });
+      this.queueTheme();
+    },
+    // Whose change an edit of the theme is, as it is made: editing the
+    // theme's materials with the theme editor open (not closing, nor
+    // closed in this one's place), that editor's; else this one's
+    editorNow() {
+      const { editors, sessions } = this.$store.state.themeEditor;
+      const session = sessions.theme;
+      return this.target === "theme" &&
+        editors.includes("theme") &&
+        session &&
+        !session.done &&
+        (!session.keep || session.hidden)
+        ? "theme"
+        : "materials";
+    },
+    // An edit of the theme, on its way (throttled), counted as the editors
+    // were when it was made: one made another's sends what waits first
+    queueTheme() {
+      const editor = this.editorNow();
+      if (this.pendingEditor && this.pendingEditor !== editor) {
+        this.sendTheme.flush();
+      }
+      this.pendingEditor = editor;
       this.sendTheme();
+    },
+    // Everything on its way sent now (the theme editor saving)
+    flush() {
+      this.sendMaterials.flush();
+      this.sendTheme.flush();
     },
     // The working theme drawn; on a custom one, this editor's changes kept
     // at once, in its place (themeEditor/PREVIEW). Editing the theme's
     // materials with the theme editor open: that editor's changes, kept by
-    // its Save, taken back by its Cancel
+    // its Save, taken back by its Cancel (editorNow, as each was made)
     showTheme() {
-      const editor =
-        this.target === "theme" &&
-        this.$store.state.themeEditor.editors.includes("theme")
-          ? "theme"
-          : "materials";
+      const editor = this.pendingEditor || this.editorNow();
+      this.pendingEditor = null;
       this.$store.dispatch("themeEditor/PREVIEW", {
         editor,
         theme: this.theme,
