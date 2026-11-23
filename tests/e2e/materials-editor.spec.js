@@ -1668,6 +1668,16 @@ test("Reset on This Theme's: to the saved, to mine, or to none", async ({
 // (task 12, E2) Auto names the tier it chose on this device: the one the
 // board is drawn at, else the one remembered; plain Auto before either
 test("Quality's Auto names the tier it chose", async ({ page }) => {
+  // (a scene kept from a test before, out of view, still says what it
+  // draws at: let go, so that none is drawn till this test shows 3D)
+  await resetView3D(page);
+  await page.evaluate(() => {
+    const board = window.__vm && window.__vm.Board;
+    if (board && board.sceneKept) {
+      board.releaseScene();
+    }
+  });
+  await expect.poll(() => store(page, "state.ui.tierDrawn")).toBeNull();
   try {
     await setUI(page, "board3DQuality", "auto");
     await setUI(page, "board3DAutoQuality", null);
