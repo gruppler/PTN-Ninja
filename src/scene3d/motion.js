@@ -8,6 +8,7 @@
 // 2D board's does.
 import { DROP_GAP, PIECE_TRANSITION } from "../boot/sound";
 import {
+  FLAT_RADIUS,
   FLAT_SIZE,
   FLAT_THICKNESS,
   PIECE_HEIGHT,
@@ -767,10 +768,17 @@ const scaleOf = (piece) => (piece.scale === undefined ? 1 : piece.scale);
 
 // How high the top of a flat or wall is above its base, at full size, as it
 // stands `stand` of the way up (turned on its edge about its centre, resting
-// on its base, as scene.js draws it)
+// on its base, as scene.js draws it): the piece as drawn, its edges rounded
+// by FLAT_RADIUS, so that a part-stood one's lowest corner is on its base
+// and what lies on it is on its highest, neither a hair off (the corners of
+// a box as sharp stand up to 2 (√2 − 1) FLAT_RADIUS higher, half way)
 export const standingTop = (stand) => {
   const a = (stand * Math.PI) / 2;
-  return FLAT_THICKNESS * Math.cos(a) + FLAT_SIZE * Math.sin(a);
+  return (
+    (FLAT_THICKNESS - 2 * FLAT_RADIUS) * Math.cos(a) +
+    (FLAT_SIZE - 2 * FLAT_RADIUS) * Math.sin(a) +
+    2 * FLAT_RADIUS
+  );
 };
 // How tall a placement is drawn
 const heightOf = (piece) =>

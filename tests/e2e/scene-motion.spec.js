@@ -2029,7 +2029,8 @@ const collisions = (page, stages, times = []) =>
     async ([stages, times, metrics]) => {
       const { motion, dimensions, layout, lights } =
         await window.app.$scene3d();
-      const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } = dimensions;
+      const { FLAT_RADIUS, FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } =
+        dimensions;
       const STEP = 0.005;
       const DEPTH = 0.005;
       const scaleOf = (p) => (p.scale === undefined ? 1 : p.scale);
@@ -2039,7 +2040,10 @@ const collisions = (page, stages, times = []) =>
           p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
         const a = (stand * Math.PI) / 2;
         return (
-          (FLAT_THICKNESS * Math.cos(a) + FLAT_SIZE * Math.sin(a)) * scaleOf(p)
+          ((FLAT_THICKNESS - 2 * FLAT_RADIUS) * Math.cos(a) +
+            (FLAT_SIZE - 2 * FLAT_RADIUS) * Math.sin(a) +
+            2 * FLAT_RADIUS) *
+          scaleOf(p)
         );
       };
       // A capstone's disc, or a flat's footprint stood on its edge as far

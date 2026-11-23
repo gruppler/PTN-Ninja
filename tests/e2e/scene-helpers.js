@@ -709,7 +709,9 @@ const contactGap = (upper, lower, dims) => {
     lower.y +
     (lower.kind === "cap"
       ? dims.PIECE_HEIGHT.cap
-      : dims.FLAT_THICKNESS * Math.cos(a) + dims.FLAT_SIZE * Math.sin(a)) *
+      : (dims.FLAT_THICKNESS - 2 * dims.FLAT_RADIUS) * Math.cos(a) +
+        (dims.FLAT_SIZE - 2 * dims.FLAT_RADIUS) * Math.sin(a) +
+        2 * dims.FLAT_RADIUS) *
       (lower.scale === undefined ? 1 : lower.scale);
   return Math.max(
     0,

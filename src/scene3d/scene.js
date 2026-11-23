@@ -3252,6 +3252,30 @@ export function createScene(
     },
     fillShadowsMoving: () => fillShadowsMoving,
 
+    // Where the piece `id` is drawn now, from its own mesh's corners as its
+    // matrix places them: { bottom, top }, its lowest and highest points;
+    // null if no such piece is placed
+    drawnExtent(id) {
+      const piece = placed.find((p) => p.id === id);
+      if (!piece) {
+        return null;
+      }
+      const drawn = shown.get(id) || piece;
+      const corners = (drawn.kind === "cap" ? cap : flat).getAttribute(
+        "position"
+      );
+      const place = pieceMatrix(drawn);
+      const corner = new Vector3();
+      let bottom = Infinity;
+      let top = -Infinity;
+      for (let i = 0; i < corners.count; i++) {
+        corner.fromBufferAttribute(corners, i).applyMatrix4(place);
+        bottom = Math.min(bottom, corner.y);
+        top = Math.max(top, corner.y);
+      }
+      return { bottom, top };
+    },
+
     // The pieces as drawn now, sorted by id: every field each placement was
     // given, and its scale; the number of contact shades, and each shade; the stack counts on
     // the pieces, where each lies; the marks on the board, and the marks on

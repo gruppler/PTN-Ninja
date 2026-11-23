@@ -1037,7 +1037,13 @@ test.describe("mini buried pieces", () => {
     const dims = await page.evaluate(
       async () => (await window.app.$scene3d()).dimensions
     );
-    const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT, SELECTED_LIFT } = dims;
+    const {
+      FLAT_RADIUS,
+      FLAT_SIZE,
+      FLAT_THICKNESS,
+      PIECE_HEIGHT,
+      SELECTED_LIFT,
+    } = dims;
     const { cap, wall, ids } = await page.evaluate(() => {
       const pieces = Object.values(window.app.$store.state.game.board.pieces);
       const on = (square) => pieces.filter((p) => p.square === square);
@@ -1057,7 +1063,10 @@ test.describe("mini buried pieces", () => {
       const height =
         p.kind === "cap"
           ? PIECE_HEIGHT.cap * k
-          : (FLAT_THICKNESS * Math.cos(a) + FLAT_SIZE * Math.sin(a)) * k;
+          : ((FLAT_THICKNESS - 2 * FLAT_RADIUS) * Math.cos(a) +
+              (FLAT_SIZE - 2 * FLAT_RADIUS) * Math.sin(a) +
+              2 * FLAT_RADIUS) *
+            k;
       let hx = (FLAT_SIZE / 2) * k;
       let hz = hx;
       if (p.kind !== "cap") {
@@ -1138,6 +1147,182 @@ test.describe("mini buried pieces", () => {
     expect(faults(undone.frames)).toEqual({ overlaps: {}, off: [] });
   });
 });
+
+// A smash, every 2 ms of the scene's clock from the first of `acts` (store
+// actions, as playFrames's, each dispatched once the one before it is and
+// `when` holds of the drawn wall, `w`) until nothing moves: for each frame,
+// the capstone `cap` and the wall `wall` as placed, and where each is drawn
+// (drawnExtent's lowest and highest points of its mesh as posed)
+const smashFrames = (page, cap, wall, acts) =>
+  page.evaluate(
+    async ([cap, wall, acts]) => {
+      const scene = window.__vm.BoardScene.scene;
+      const steps = acts.map(([when, act]) => [
+        new Function("w", `return Boolean(${when})`),
+        new Function(`return window.app.$store.dispatch(${act})`),
+      ]);
+      const now = performance.now.bind(performance);
+      let t = now();
+      performance.now = () => t;
+      const frames = [];
+      let done = 0;
+      try {
+        for (let i = 0; i < 3000; i++) {
+          scene.drawNow();
+          const pieces = scene.snapshot().pieces;
+          const c = pieces.find((p) => p.id === cap);
+          const w = pieces.find((p) => p.id === wall);
+          frames.push({
+            t: i * 2,
+            c,
+            w,
+            cap: scene.drawnExtent(cap),
+            wall: scene.drawnExtent(wall),
+          });
+          if (done < steps.length && steps[done][0](w)) {
+            await steps[done][1]();
+            done++;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          } else if (done >= steps.length && !scene.stats().moving) {
+            break;
+          }
+          t += 2;
+        }
+      } finally {
+        performance.now = now;
+      }
+      return { frames, done };
+    },
+    [cap, wall, acts]
+  );
+
+// Whether, in a frame of smashFrames, the capstone is over the wall falling
+// under it: in its place, the wall standing part-way on its own (not in the
+// air, standing up on its way as it is played)
+const riding = ({ c, w }) =>
+  Math.hypot(c.x - w.x, c.z - w.z) < 1e-3 &&
+  !w.air &&
+  w.stand !== undefined &&
+  w.stand > 0 &&
+  w.stand < 1;
+// Where a capstone and a wall it flattens pass into each other or part, as
+// drawn, in smashFrames's frames: with `ride`, in each frame it rides the
+// wall down (riding), the capstone's base on the wall's top, give or take
+// HAIR (the most a corner of the drawn rounding is below the round it
+// follows), and the wall's lowest point on its own base; in every other
+// frame with the capstone over the wall, its base no lower than the wall's
+// top. (The wall's top edge runs straight across under the capstone's
+// middle as it turns over, so its highest point is under the capstone.)
+const HAIR = 0.002;
+const smashFaults = (frames, ride = true) =>
+  frames.flatMap((frame) => {
+    const { t, c, w, cap, wall } = frame;
+    const gap = cap.bottom - wall.top;
+    const faults = [];
+    if (ride && riding(frame)) {
+      const stand = `${t} ms, stand ${w.stand.toFixed(3)}`;
+      if (Math.abs(gap) > HAIR) {
+        faults.push(`${stand}: capstone ${gap.toFixed(4)} over the wall`);
+      }
+      if (Math.abs(wall.bottom - w.y) > HAIR) {
+        const off = (wall.bottom - w.y).toFixed(4);
+        faults.push(`${stand}: wall ${off} over its base`);
+      }
+    } else if (Math.hypot(c.x - w.x, c.z - w.z) < 0.45 && gap < -HAIR) {
+      faults.push(`${t} ms: capstone ${(-gap).toFixed(4)} into the wall`);
+    }
+    return faults;
+  });
+
+// The capstone flattening a wall rides it down on its top as drawn, never
+// in it nor over it, the wall's corner on its base: on a bare square, on a
+// stack that buries a piece as it comes, and for a wall flattened as it
+// lands; and undone, the wall stands up again under the capstone leaving
+// without passing into it. The fall takes FLATTEN_TIME.
+for (const [name, ptn, capAt, acts] of [
+  [
+    "on a bare square",
+    '[Size "5"]\n\n1. a1 e5 2. Cc3 Sd3',
+    "c3",
+    [["true", `"game/INSERT_PLY", "c3>"`]],
+  ],
+  [
+    "on a stack that buries a piece",
+    '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1121C,x2,121212S,x/x6 1 10"]',
+    "b2",
+    [["true", `"game/INSERT_PLY", "4b2>121*"`]],
+  ],
+  [
+    "flattened as it lands",
+    '[Size "5"]\n\n1. a1 e5 2. Cc3 Sd3 3. c3>',
+    "c3",
+    [
+      ["true", `"game/NEXT", { half: false, times: 1 }`],
+      ["w.air && w.y < 0.3", `"game/NEXT", { half: false, times: 1 }`],
+    ],
+  ],
+]) {
+  test(`a capstone rides the wall it flattens down ${name}`, async ({
+    page,
+  }) => {
+    test.setTimeout(480000);
+    await loadPTN(page, ptn);
+    const stood = name === "flattened as it lands";
+    try {
+      await setUI(page, "board3DBuried", "mini");
+      if (stood) {
+        await page.evaluate(() =>
+          window.app.$store.dispatch("game/GO_TO_PLY", {
+            plyID: 3,
+            isDone: true,
+          })
+        );
+      }
+      await enter3D(page);
+      const { cap, wall, FLATTEN_TIME } = await page.evaluate(async (capAt) => {
+        const pieces = Object.values(window.app.$store.state.game.board.pieces);
+        const { motion } = await window.app.$scene3d();
+        return {
+          cap: pieces.find((p) => p.square === capAt && p.type === "cap").id,
+          wall: pieces.find((p) => p.isStanding).id,
+          FLATTEN_TIME: motion.FLATTEN_TIME,
+        };
+      }, capAt);
+      if (stood) {
+        await page.evaluate(() =>
+          window.app.$store.dispatch("game/GO_TO_PLY", {
+            plyID: 3,
+            isDone: false,
+          })
+        );
+        await atRest(page);
+      }
+      const smash = await smashFrames(page, cap, wall, acts);
+      expect(smash.done).toBe(acts.length);
+      expect(smashFaults(smash.frames)).toEqual([]);
+      // It falls over FLATTEN_TIME, as the smash's slap is that long after
+      // its first knock (sound/clack.js)
+      const falling = smash.frames.filter(riding);
+      expect(falling.length).toBeGreaterThan(10);
+      // (from the last frame before it to the first after it)
+      const span = falling[falling.length - 1].t - falling[0].t + 2;
+      expect(Math.abs(span / 1000 - FLATTEN_TIME)).toBeLessThanOrEqual(0.0041);
+      expect(smash.frames[smash.frames.length - 1].w.kind).toBe("flat");
+      await atRest(page);
+      if (!stood) {
+        const undone = await smashFrames(page, cap, wall, [
+          ["true", `"game/PREV", { half: false, times: 1 }`],
+        ]);
+        expect(undone.done).toBe(1);
+        expect(smashFaults(undone.frames, false)).toEqual([]);
+        expect(undone.frames[undone.frames.length - 1].w.kind).toBe("wall");
+        await atRest(page);
+      }
+    } finally {
+      await setUI(page, "board3DBuried", "fade");
+    }
+  });
+}
 
 test("a touch forgets where the mouse was", async ({ browser, baseURL }) => {
   // A touchscreen with a mouse, from the start, as the pinch's
@@ -2647,7 +2832,8 @@ for (const [name, ptn, from] of [
       const overlaps = await page.evaluate(async () => {
         const GRAZE = 0.005;
         const { dimensions } = await window.app.$scene3d();
-        const { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } = dimensions;
+        const { FLAT_RADIUS, FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } =
+          dimensions;
         const scene = window.__vm.BoardScene.scene;
         const scaleOf = (p) => (p.scale === undefined ? 1 : p.scale);
         // A capstone's disc, or a flat's footprint stood on its edge as
@@ -2661,7 +2847,10 @@ for (const [name, ptn, from] of [
           const height =
             p.kind === "cap"
               ? PIECE_HEIGHT.cap * k
-              : (FLAT_THICKNESS * Math.cos(a) + FLAT_SIZE * Math.sin(a)) * k;
+              : ((FLAT_THICKNESS - 2 * FLAT_RADIUS) * Math.cos(a) +
+                  (FLAT_SIZE - 2 * FLAT_RADIUS) * Math.sin(a) +
+                  2 * FLAT_RADIUS) *
+                k;
           let hx = (FLAT_SIZE / 2) * k;
           let hz = hx;
           if (p.kind !== "cap") {
