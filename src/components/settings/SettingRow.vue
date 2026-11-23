@@ -321,12 +321,30 @@ export default {
       }
       return this.entry.hint ? this.$t(this.entry.hint) : "";
     },
+    // (an option's label from the state, where the entry gives one: its
+    // params are i18n keys too)
     options() {
-      return (this.entry.options || []).map((option) => ({
-        label: this.$t(option.label),
-        value: option.value,
-        icon: option.icon,
-      }));
+      const rootState = this.entry.optionLabel ? this.scope.rootState() : null;
+      return (this.entry.options || []).map((option) => {
+        const own =
+          this.entry.optionLabel &&
+          this.entry.optionLabel(option.value, rootState);
+        return {
+          label: own
+            ? this.$t(
+                own[0],
+                Object.fromEntries(
+                  Object.entries(own[1] || {}).map(([name, key]) => [
+                    name,
+                    this.$t(key),
+                  ])
+                )
+              )
+            : this.$t(option.label),
+          value: option.value,
+          icon: option.icon,
+        };
+      });
     },
     // A warning under the row: it works, but what it sets isn't seen now
     warningText() {

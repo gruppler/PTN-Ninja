@@ -888,6 +888,7 @@ export default {
 
   settings: {
     "All Settings": "All Settings",
+    autoTier: "Auto ({tier})",
     categories: {
       account: "Account and Sync",
       analysis: "Analysis",

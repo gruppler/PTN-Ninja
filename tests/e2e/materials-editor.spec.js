@@ -1665,6 +1665,60 @@ test("Reset on This Theme's: to the saved, to mine, or to none", async ({
   await closeMaterials(page);
 });
 
+// (task 12, E2) Auto names the tier it chose on this device: the one the
+// board is drawn at, else the one remembered; plain Auto before either
+test("Quality's Auto names the tier it chose", async ({ page }) => {
+  try {
+    await setUI(page, "board3DQuality", "auto");
+    await setUI(page, "board3DAutoQuality", null);
+    await page.evaluate(async () => {
+      await window.app.$router.push("/settings/board/scene3d").catch(() => {});
+    });
+    const quality = page.locator('[data-setting="ui:board3DQuality"]');
+    await expect(quality).toBeVisible();
+    const shown = () =>
+      quality
+        .locator(".q-field__native")
+        .innerText()
+        .then((text) => text.trim());
+    await expect.poll(shown).toBe("Auto");
+    await setUI(page, "board3DAutoQuality", "low");
+    await expect.poll(shown).toBe("Auto (Low)");
+    await setUI(page, "board3DAutoQuality", "high");
+    await expect.poll(shown).toBe("Auto (High)");
+    // With the board drawn in 3D, the tier it is drawn at (the tests pin
+    // Medium), in the open list too; the other tiers as they are
+    await page.evaluate(async () => {
+      await window.app.$router.push("/").catch(() => {});
+    });
+    await topView(page).enter3D();
+    await page.evaluate(async () => {
+      await window.app.$router.push("/settings/board/scene3d").catch(() => {});
+    });
+    await expect.poll(shown).toBe("Auto (Medium)");
+    await quality.locator(".q-select").click();
+    await expect(page.getByRole("option")).toHaveText([
+      "Auto (Medium)",
+      "Low",
+      "Medium",
+      "High",
+    ]);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".q-menu")).toHaveCount(0);
+    // A tier chosen by hand reads as it is
+    await setUI(page, "board3DQuality", "medium");
+    await expect.poll(shown).toBe("Medium");
+  } finally {
+    await page.evaluate(async () => {
+      const { state, dispatch } = window.app.$store;
+      for (const key of ["board3DQuality", "board3DAutoQuality"]) {
+        await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
+      }
+    });
+    await resetView3D(page);
+  }
+});
+
 test("the 3D section shows the rows", async ({ page }) => {
   await page.evaluate(async () => {
     await window.app.$router.push("/settings/board/scene3d").catch(() => {});

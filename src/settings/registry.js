@@ -32,6 +32,8 @@
  *                 isn't seen now; while true its warningHint shows under it
  *                 as a warning
  *   warningHint?  i18n key of that warning, or (rootState) => that key
+ *   optionLabel?  (value, rootState) => [i18n key, params] for an option
+ *                 whose label depends on the state, or null for its own
  *   hotkey?       key of HOTKEYS.UI
  *   get?, set?    (rootState) => value and (dispatch, value), for a row
  *                 that stands for several settings rather than one key
@@ -144,6 +146,9 @@ const ui = (key, fields) =>
   entry("ui:" + key, { control: "toggle", ...fields });
 const analysis = (key, fields) =>
   entry("analysis:" + key, { control: "toggle", ...fields });
+
+// The Quality tiers' labels, by tier
+const QUALITY_LABELS = { low: "Low", medium: "Medium", high: "High" };
 
 const EVAL_TYPES = ["advantage", "cp", "wdl"].map((value) => ({
   label: "analysis.evalTypes." + value,
@@ -459,10 +464,21 @@ export const SETTINGS = [
     control: "select",
     options: [
       { label: "Auto", value: "auto" },
-      { label: "Low", value: "low" },
-      { label: "Medium", value: "medium" },
-      { label: "High", value: "high" },
+      ...Object.entries(QUALITY_LABELS).map(([value, label]) => ({
+        label,
+        value,
+      })),
     ],
+    // Auto names the tier it chose on this device: the one the board is
+    // drawn at under Auto, else the one it remembers; none before either
+    optionLabel: (value, rootState) => {
+      const { ui } = rootState;
+      const tier =
+        (ui.board3DQuality === "auto" && ui.tierDrawn) || ui.board3DAutoQuality;
+      return value === "auto" && QUALITY_LABELS[tier]
+        ? ["settings.autoTier", { tier: QUALITY_LABELS[tier] }]
+        : null;
+    },
     category: "board",
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
