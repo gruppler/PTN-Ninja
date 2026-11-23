@@ -7,6 +7,7 @@
 const { test, expect, loadPTN } = require("./helpers");
 const {
   emptyMaterialSet,
+  normalizeMaterialSet,
   textureDefaults,
 } = require("../../src/utils/materials.js");
 const {
@@ -28,6 +29,7 @@ test.describe.configure({ timeout: 180000 });
 // through the dialog's Name bar
 const SAVED = "materials-editor";
 const GLASSY = "glassy";
+const WOODY = "woody";
 
 const store = (page, expression) =>
   page.evaluate(
@@ -232,7 +234,7 @@ test.afterEach(async ({ page }) => {
     }
   });
   await page.evaluate(
-    async ({ saved, glassy, empty }) => {
+    async ({ saved, glassy, woody, empty }) => {
       const { state, dispatch } = window.app.$store;
       await dispatch("ui/SET_UI", ["board3DMaterials", empty]);
       await dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", false]);
@@ -240,14 +242,15 @@ test.afterEach(async ({ page }) => {
       await dispatch("ui/SET_UI", [
         "themes",
         state.ui.themes.filter(
-          (theme) => !theme.id.startsWith(saved) && theme.id !== glassy
+          (theme) =>
+            !theme.id.startsWith(saved) && ![glassy, woody].includes(theme.id)
         ),
       ]);
       for (const key of ["board3DQuality", "themeManualMode"]) {
         await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
       }
     },
-    { saved: SAVED, glassy: GLASSY, empty: emptyMaterialSet() }
+    { saved: SAVED, glassy: GLASSY, woody: WOODY, empty: emptyMaterialSet() }
   );
   // (the live test's 3D, even when it fails part-way)
   await resetView3D(page);
@@ -1185,6 +1188,8 @@ test("Reset leaves glass the theme's own see-through colours", async ({
     ["Reset to Defaults", "None"],
   ]) {
     await openMaterials(page);
+    // (my materials: the theme's are where Reset may take them from)
+    await chooseTarget(page, "mine");
     // Flats are glass already (Player 2's colour): less see-through, then
     // Capstones made glass
     await chooseSlot(page, "flat");
@@ -1260,6 +1265,7 @@ test("Reset offers the theme's materials when it has them", async ({
     all: { texture: "metal" },
   });
   await openMaterials(page);
+  await chooseTarget(page, "mine");
   await reset().click();
   await menuItem("Reset to the Theme's Materials").click();
   await confirm();
@@ -1317,6 +1323,193 @@ test("the switch chooses whose materials show", async ({ page }) => {
     .toBe(true);
   expect(await board1()).toBe("metal");
   await expect(settings).not.toContainText("The theme's materials are shown");
+});
+
+// The dialog edits my materials or the theme's ("My Materials" / "This
+// Theme's"): it opens on the set that shows
+const targetButton = (page, target) =>
+  dialog(page).locator(`[data-material-target="${target}"]`);
+const targetShown = (page) =>
+  dialog(page)
+    .locator('[data-material-target][aria-pressed="true"]')
+    .getAttribute("data-material-target");
+const chooseTarget = async (page, target) => {
+  await targetButton(page, target).click();
+  await expect(targetButton(page, target)).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+};
+// The line saying the set edited is not the one that shows after
+const shownLine = (page) => dialog(page).locator("[data-material-shown]");
+const shownToggle = (page) => shownLine(page).locator('[role="switch"]');
+const board1 = (page) => store(page, 'getters["ui/materials"].board1.texture');
+const WOOD = { ...emptyMaterialSet(), all: { texture: "wood" } };
+const METAL = { ...emptyMaterialSet(), all: { texture: "metal" } };
+
+test("the dialog opens on the set that shows", async ({ page }) => {
+  // classic has none: mine
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("mine");
+  await expect(shownLine(page)).toHaveCount(0);
+  await closeMaterials(page);
+  // A theme with materials: the theme's
+  await saveCopy(page, "classic", {}, { materials: WOOD });
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("theme");
+  await expect(shownLine(page)).toHaveCount(0);
+  await closeMaterials(page);
+  // Mine over the theme's: mine
+  await setUI(page, "board3DMaterialsOverTheme", true);
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("mine");
+  await closeMaterials(page);
+});
+
+test("This Theme's, on a theme of your own, is kept at once", async ({
+  page,
+}) => {
+  const id = await saveCopy(page, "classic");
+  await setUI(page, "board3DMaterials", METAL);
+  expect(await board1(page)).toBe("metal");
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("mine");
+  await chooseTarget(page, "theme");
+  // The theme has none yet: the board shows none while it is edited, and a
+  // line says mine show after
+  await expect.poll(() => board1(page)).toBe("none");
+  await expect(shownLine(page)).toContainText(/no materials/i);
+  await expect(shownToggle(page)).toHaveCount(0);
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Wood");
+  await expect
+    .poll(async () => (await savedTheme(page, id)).materials)
+    .toEqual(normalizeMaterialSet(WOOD));
+  expect(await store(page, "state.ui.theme.materials")).toEqual(
+    normalizeMaterialSet(WOOD)
+  );
+  // Mine left as they were
+  expect(await materials(page)).toEqual(normalizeMaterialSet(METAL));
+  await expect.poll(() => board1(page)).toBe("wood");
+  await expect(shownLine(page)).toHaveCount(0);
+  // Back to mine: the board shows mine while they are edited
+  await chooseTarget(page, "mine");
+  await expect.poll(() => board1(page)).toBe("metal");
+  await expect(shownLine(page)).toContainText(/theme's materials show/i);
+  await chooseSlot(page, "all");
+  expect(await textureShown(page)).toBe("Brushed Metal");
+  await closeMaterials(page);
+  expect((await savedTheme(page, id)).materials).toEqual(
+    normalizeMaterialSet(WOOD)
+  );
+  expect(await board1(page)).toBe("wood");
+});
+
+test("This Theme's, on a built-in theme, is kept only on Save", async ({
+  page,
+}) => {
+  const themes = await store(page, "state.ui.themes");
+  await openMaterials(page);
+  await chooseTarget(page, "theme");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Wood");
+  await expect
+    .poll(() => store(page, "state.ui.theme.materials"))
+    .toEqual(normalizeMaterialSet(WOOD));
+  expect(await board1(page)).toBe("wood");
+  expect(await store(page, "state.ui.themes")).toEqual(themes);
+  const bar = dialog(page).locator("[data-material-save]");
+  await expect(bar).toContainText(/save them as a theme of your own/i);
+  // Closed without saving: classic as it was
+  await closeMaterials(page);
+  expect(await store(page, "state.ui.theme.materials")).toBeUndefined();
+  expect(await store(page, "state.ui.themeID")).toBe("classic");
+  expect(await store(page, "state.ui.themes")).toEqual(themes);
+  expect(await board1(page)).toBe("none");
+
+  // Named and saved: a theme of your own, with them
+  await openMaterials(page);
+  await chooseTarget(page, "theme");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Wood");
+  await bar.locator("input").fill("Woody");
+  await bar.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => store(page, "state.ui.themeID")).toBe(WOODY);
+  expect((await savedTheme(page, WOODY)).materials).toEqual(
+    normalizeMaterialSet(WOOD)
+  );
+  await closeMaterials(page);
+  expect(await board1(page)).toBe("wood");
+});
+
+test("the board shows the set edited, and the usual one after", async ({
+  page,
+}) => {
+  await saveCopy(page, "classic", {}, { materials: WOOD });
+  await setUI(page, "board3DMaterials", METAL);
+  await setUI(page, "board3DMaterialsOverTheme", true);
+  expect(await board1(page)).toBe("metal");
+  // Mine over the theme's: it opens on mine
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("mine");
+  await chooseTarget(page, "theme");
+  await expect.poll(() => board1(page)).toBe("wood");
+  await expect(shownLine(page)).toContainText(/your materials show/i);
+  await expect(shownToggle(page)).toHaveAttribute("aria-checked", "true");
+  await closeMaterials(page);
+  expect(await board1(page)).toBe("metal");
+  // The line's switch: the theme's shown from now on
+  await openMaterials(page);
+  await chooseTarget(page, "theme");
+  await shownToggle(page).click();
+  await expect
+    .poll(() => store(page, "state.ui.board3DMaterialsOverTheme"))
+    .toBe(false);
+  await expect(shownLine(page)).toHaveCount(0);
+  await closeMaterials(page);
+  expect(await board1(page)).toBe("wood");
+  // The theme's shown: it opens on them; mine chosen, mine shown till it
+  // closes
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("theme");
+  await chooseTarget(page, "mine");
+  await expect.poll(() => board1(page)).toBe("metal");
+  await expect(shownLine(page)).toContainText(/theme's materials show/i);
+  await expect(shownToggle(page)).toHaveAttribute("aria-checked", "false");
+  await closeMaterials(page);
+  expect(await board1(page)).toBe("wood");
+});
+
+test("Reset on This Theme's: to the saved, to mine, or to none", async ({
+  page,
+}) => {
+  const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+  await setUI(page, "board3DMaterials", METAL);
+  const kept = async () => (await savedTheme(page, id)).materials;
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("theme");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Stone");
+  await expect.poll(async () => (await kept()).all.texture).toBe("stone");
+  await resetDialog(page, "Reset to the Saved Materials");
+  await expect.poll(kept).toEqual(normalizeMaterialSet(WOOD));
+  await resetDialog(page, "Reset to My Materials");
+  await expect.poll(kept).toEqual(normalizeMaterialSet(METAL));
+  await resetDialog(page, "Reset to No Materials");
+  await expect.poll(kept).toBeUndefined();
+  // Mine untouched throughout
+  expect(await materials(page)).toEqual(normalizeMaterialSet(METAL));
+  // On mine, the menu is as it was
+  await chooseTarget(page, "mine");
+  await dialog(page)
+    .getByRole("button", { name: "Reset", exact: true })
+    .click();
+  await expect(page.locator(".q-menu .q-item")).toHaveCount(0);
+  await page
+    .locator(".q-dialog")
+    .getByRole("button", { name: "Cancel" })
+    .click();
+  await closeMaterials(page);
 });
 
 test("the 3D section shows the rows", async ({ page }) => {

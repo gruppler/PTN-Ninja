@@ -155,6 +155,8 @@ test("closing one leaves the other with its unsaved changes", async ({
 }) => {
   const classic = await color(page, "player1flat");
   await openBoth(page);
+  // (my materials: Glass there is the materials editor's own change)
+  await chooseTarget(page, "mine");
   const field = await colorField(page, "Player 1 Flat");
   await field.fill("#336699");
   await expect.poll(() => color(page, "player1flat")).toBe("#336699");
@@ -291,6 +293,7 @@ for (const custom of [false, true]) {
     await otherButton(themeCard(page)).click();
     await expect(materialsCard(page)).toBeVisible();
     await settledDialogs(page);
+    await chooseTarget(page, "mine");
     await chooseTexture(page, "cap", "glass");
     await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
     const glass = await color(page, "player1special");
@@ -339,6 +342,7 @@ test("a colour both editors changed goes back to the materials editor's", async 
   page,
 }) => {
   await openBoth(page);
+  await chooseTarget(page, "mine");
   const special = await colorField(page, "Player 1 Special");
   // Theme, then Materials' Glass on it: Materials' is the later
   await special.fill("#112233");
@@ -367,6 +371,7 @@ test("a theme of your own keeps the materials editor's changes, not the cancelle
   await ownTheme(page);
   const flat = await color(page, "player1flat");
   await openBoth(page);
+  await chooseTarget(page, "mine");
   const field = await colorField(page, "Player 1 Flat");
   await field.fill("#336699");
   await expect.poll(() => color(page, "player1flat")).toBe("#336699");
@@ -616,6 +621,128 @@ const WAYS = {
     await page.keyboard.press("Escape");
   },
 };
+
+// Materials opened from the Theme editor edits the theme's materials ("This
+// Theme's"), as part of the Theme editor's edit: its Save keeps them, its
+// Cancel takes them back
+const targetButton = (page, target) =>
+  materialsCard(page).locator(`[data-material-target="${target}"]`);
+const chooseTarget = async (page, target) => {
+  await targetButton(page, target).click();
+  await expect(targetButton(page, target)).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+};
+const board1 = (page) => store(page, 'getters["ui/materials"].board1.texture');
+
+test("Materials opened from the Theme editor edits the theme's", async ({
+  page,
+}) => {
+  await openBoth(page);
+  await expect(targetButton(page, "theme")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  // (from Materials the other way round: mine, as the theme has none)
+  await cancelTheme(page);
+  await expect(themeCard(page)).toHaveCount(0);
+  await closeMaterials(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  await go(page, "/materials");
+  await expect(targetButton(page, "mine")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await otherButton(materialsCard(page)).click();
+  await expect(themeCard(page)).toBeVisible();
+  await expect(targetButton(page, "mine")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+});
+
+test("a theme saved with materials keeps them", async ({ page }) => {
+  await go(page, "/theme");
+  await expect(themeCard(page)).toBeVisible();
+  await themeCard(page).getByLabel("Name").fill("Woody");
+  await otherButton(themeCard(page)).click();
+  await expect(materialsCard(page)).toBeVisible();
+  await settledDialogs(page);
+  await chooseTexture(page, "all", "wood");
+  await expect
+    .poll(() =>
+      store(page, "state.ui.theme.materials && state.ui.theme.materials.all")
+    )
+    .toEqual({ texture: "wood" });
+  // (Materials, grown by its part's page and name bar, may cover the Theme
+  // card: brought to the front by a press on its header)
+  await themeCard(page).locator("header .text-h6").click();
+  await themeCard(page).getByRole("button", { name: "Save" }).click();
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect.poll(() => store(page, "state.ui.themes[0].id")).toBe("woody");
+  expect(await store(page, "state.ui.themes[0].materials.all.texture")).toBe(
+    "wood"
+  );
+  expect(await store(page, "state.ui.themeID")).toBe("woody");
+  expect(await board1(page)).toBe("wood");
+  await closeMaterials(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  expect(await board1(page)).toBe("wood");
+});
+
+for (const save of [false, true]) {
+  test(`Glass and materials on This Theme's wait for the Theme editor's ${
+    save ? "Save" : "Cancel"
+  }`, async ({ page }) => {
+    await ownTheme(page);
+    const special = await color(page, "player1special");
+    await openBoth(page);
+    await chooseTexture(page, "flat", "wood");
+    await chooseTexture(page, "cap", "glass");
+    await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+    // The edited theme's colour, in the Theme editor too; nothing kept yet
+    const field = await colorField(page, "Player 1 Special");
+    await expect(field).toHaveValue(/80$/);
+    expect(
+      await store(page, "state.ui.theme.materials.players[1].flat")
+    ).toEqual(expect.objectContaining({ texture: "wood" }));
+    expect(await storedColor(page, "player1special")).toBe(special);
+    expect(
+      await store(
+        page,
+        'state.ui.themes.find((theme) => theme.id === "both-editors").materials'
+      )
+    ).toBeUndefined();
+    if (save) {
+      await themeCard(page).getByRole("button", { name: "Save" }).click();
+      await expect(themeCard(page)).toHaveCount(0);
+      await expect
+        .poll(() => storedColor(page, "player1special"))
+        .toMatch(/80$/);
+      expect(
+        await store(
+          page,
+          'state.ui.themes.find((theme) => theme.id === "both-editors").materials.players[1].flat.texture'
+        )
+      ).toBe("wood");
+    } else {
+      await cancelTheme(page);
+      await expect(themeCard(page)).toHaveCount(0);
+      await expect.poll(() => color(page, "player1special")).toBe(special);
+      expect(await store(page, "state.ui.theme.materials")).toBeUndefined();
+      // (the Materials dialog follows: Capstones solid again)
+      await expect(
+        materialsCard(page).locator('[data-texture="glass"]')
+      ).not.toHaveAttribute("tabindex", "0");
+    }
+    await closeMaterials(page);
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+    expect(await storedColor(page, "player1special")).toMatch(
+      save ? /80$/ : new RegExp(`^${special}$`)
+    );
+  });
+}
 
 test.describe("history", () => {
   for (const opening of Object.keys(OPENINGS)) {

@@ -64,6 +64,35 @@
     </template>
 
     <q-list class="materials-config-list">
+      <!-- Whose materials are edited: mine, or the theme's own -->
+      <div class="materials-target q-pa-sm">
+        <q-btn-toggle
+          :value="target"
+          @input="setTarget"
+          :options="targets"
+          class="full-width"
+          toggle-color="primary"
+          :toggle-text-color="theme.primaryDark ? 'textLight' : 'textDark'"
+          spread
+          no-caps
+          unelevated
+          dense
+        />
+      </div>
+      <!-- The set edited is not the one that shows once this closes -->
+      <smooth-reflow height-only>
+        <q-item v-if="shownHint" data-material-shown tag="label" dense>
+          <q-item-section>
+            <q-item-label caption>{{ shownHint }}</q-item-label>
+          </q-item-section>
+          <q-item-section v-if="offerSwitch" side>
+            <q-toggle v-model="overTheme" :aria-label="$t(overThemeLabel)">
+              <hint>{{ $t(overThemeLabel) }}</hint>
+            </q-toggle>
+          </q-item-section>
+        </q-item>
+      </smooth-reflow>
+      <q-separator />
       <MaterialEditor
         ref="editor"
         :part="part"
@@ -87,7 +116,11 @@
           <q-item dense>
             <q-item-section>
               <q-item-label caption>{{
-                $t("hint.builtInColors")
+                $t(
+                  target === "theme"
+                    ? "hint.builtInMaterials"
+                    : "hint.builtInColors"
+                )
               }}</q-item-label>
             </q-item-section>
           </q-item>
@@ -115,24 +148,25 @@
       </smooth-reflow>
       <q-separator />
       <q-card-actions align="right">
-        <!-- Back to no materials of your own; or, when the theme has
-             some, to a copy of the theme's, to start from -->
+        <!-- Mine: back to none of my own; or, when the theme has some, to
+             a copy of the theme's, to start from. The theme's: back to them
+             as they were, to a copy of mine, or to none -->
         <q-btn
-          v-if="!themeHasMaterials"
-          @click="reset(false)"
+          v-if="resets.length < 2"
+          @click="reset(resets[0].to)"
           :label="$t('Reset')"
           flat
         />
         <q-btn v-else :label="$t('Reset')" icon-right="arrow_drop_down" flat>
           <q-menu auto-close>
             <q-list>
-              <q-item @click="reset(true)" clickable>
-                <q-item-section>
-                  {{ $t("Reset to the Theme's Materials") }}
-                </q-item-section>
-              </q-item>
-              <q-item @click="reset(false)" clickable>
-                <q-item-section>{{ $t("Reset to Defaults") }}</q-item-section>
+              <q-item
+                v-for="item in resets"
+                :key="item.to"
+                @click="reset(item.to)"
+                clickable
+              >
+                <q-item-section>{{ $t(item.label) }}</q-item-section>
               </q-item>
             </q-list>
           </q-menu>
@@ -153,6 +187,7 @@ import {
   alphaChanges,
   emptyMaterialSet,
   hasMaterials,
+  normalMaterialTarget,
   normalizeMaterialSet,
 } from "../utils/materials";
 import { qualityTier } from "../utils/quality";
@@ -173,15 +208,29 @@ export default {
     partPushed: Boolean,
   },
   data() {
-    const theme = cloneDeep(this.$store.state.ui.theme);
+    const { ui, themeEditor } = this.$store.state;
+    const theme = cloneDeep(ui.theme);
+    // Opened from the theme editor, or with the theme's materials the ones
+    // that show: the theme's; else mine
+    const target =
+      themeEditor.editors.includes("theme") ||
+      normalMaterialTarget(ui) === "theme"
+        ? "theme"
+        : "mine";
     return {
       maxNameLength: MAX_THEME_NAME_LENGTH,
+      // Whose materials are edited: "mine" (ui.board3DMaterials) or
+      // "theme" (the theme's own, ui.theme.materials)
+      target,
       // The working copies: what the editor shows, ahead of the store
-      materials: normalizeMaterialSet(this.$store.state.ui.board3DMaterials),
+      materials: normalizeMaterialSet(
+        target === "theme" ? theme.materials : ui.board3DMaterials
+      ),
       theme,
-      // Its colours as the editor found them: what Reset puts back on a
-      // theme of your own
+      // Its colours and materials as the editor found them: what Reset
+      // puts back on a theme of your own
       openedColors: cloneDeep(theme.colors),
+      openedMaterials: cloneDeep(theme.materials),
       name: "",
       // The part whose page is shown alone, by name, or null
       page: null,
@@ -230,6 +279,76 @@ export default {
     themeHasMaterials() {
       return hasMaterials(this.theme.materials);
     },
+    targets() {
+      return [
+        {
+          label: this.$t("My Materials"),
+          value: "mine",
+          attrs: { "data-material-target": "mine" },
+        },
+        {
+          label: this.$t("This Theme's"),
+          value: "theme",
+          attrs: { "data-material-target": "theme" },
+        },
+      ];
+    },
+    // Whose materials show once this closes
+    normalTarget() {
+      return normalMaterialTarget(this.$store.state.ui);
+    },
+    // Why the set edited is not the one that shows once this closes
+    shownHint() {
+      if (this.target === this.normalTarget) {
+        return "";
+      }
+      if (this.target === "mine") {
+        return this.$t("hint.materialsThemeShown");
+      }
+      return this.$t(
+        this.themeHasMaterials
+          ? "hint.materialsMineShown"
+          : "hint.materialsNone"
+      );
+    },
+    // The switch that would show the set edited, when it would
+    offerSwitch() {
+      return this.target === "mine" || this.themeHasMaterials;
+    },
+    overThemeLabel() {
+      return "Use My Materials Over the Theme's";
+    },
+    overTheme: {
+      get() {
+        return this.$store.state.ui.board3DMaterialsOverTheme;
+      },
+      set(value) {
+        this.$store.dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", value]);
+      },
+    },
+    // Reset's choices for the set edited
+    resets() {
+      if (this.target === "theme") {
+        return [
+          hasMaterials(this.openedMaterials) && {
+            to: "saved",
+            label: "Reset to the Saved Materials",
+          },
+          hasMaterials(this.stored) && {
+            to: "mine",
+            label: "Reset to My Materials",
+          },
+          { to: "none", label: "Reset to No Materials" },
+        ].filter(Boolean);
+      }
+      return [
+        this.themeHasMaterials && {
+          to: "theme",
+          label: "Reset to the Theme's Materials",
+        },
+        { to: "none", label: "Reset to Defaults" },
+      ].filter(Boolean);
+    },
   },
   watch: {
     // The theme changed elsewhere (the theme editor, or saved): this
@@ -239,19 +358,32 @@ export default {
       if (!isEqual(theme, this.sentTheme) && !isEqual(theme, this.theme)) {
         if (theme.id !== this.theme.id) {
           this.openedColors = cloneDeep(theme.colors);
+          this.openedMaterials = cloneDeep(theme.materials);
         }
         this.theme = cloneDeep(theme);
+        // (the theme's materials, edited here: as the theme has them now)
+        if (this.target === "theme") {
+          const materials = normalizeMaterialSet(theme.materials);
+          if (!isEqual(materials, this.materials)) {
+            this.materials = materials;
+          }
+        }
       }
     },
     // A change from elsewhere (not one this dialog sent)
     stored(stored) {
-      if (!isEqual(stored, this.sent) && !isEqual(stored, this.materials)) {
+      if (
+        this.target === "mine" &&
+        !isEqual(stored, this.sent) &&
+        !isEqual(stored, this.materials)
+      ) {
         this.materials = normalizeMaterialSet(stored);
       }
     },
   },
   created() {
     this.$store.dispatch("themeEditor/OPEN", "materials");
+    this.$store.dispatch("themeEditor/TARGET", this.target);
     this.sent = this.stored;
     this.restored = false;
     this.sendMaterials = throttle(() => {
@@ -262,6 +394,7 @@ export default {
   },
   beforeDestroy() {
     this.restore();
+    this.$store.dispatch("themeEditor/TARGET", null);
     this.$store.dispatch("themeEditor/CLOSE", "materials");
   },
   methods: {
@@ -303,9 +436,34 @@ export default {
         this.disablePointerEvents = false;
       }
     },
+    // The other set edited: what is on its way sent first; the board shows
+    // the set edited
+    setTarget(target) {
+      if (target === this.target) {
+        return;
+      }
+      this.sendMaterials.flush();
+      this.sendTheme.flush();
+      this.target = target;
+      this.materials = normalizeMaterialSet(
+        target === "theme" ? this.theme.materials : this.stored
+      );
+      this.$store.dispatch("themeEditor/TARGET", target);
+    },
+    // Mine, to the store; the theme's, into the theme (none left: none at
+    // all), drawn and kept as its colours are
     setMaterials(materials) {
       this.materials = materials;
-      this.sendMaterials();
+      if (this.target === "theme") {
+        if (hasMaterials(materials)) {
+          this.$set(this.theme, "materials", cloneDeep(materials));
+        } else {
+          this.$delete(this.theme, "materials");
+        }
+        this.sendTheme();
+      } else {
+        this.sendMaterials();
+      }
     },
     // Colour writes (Glass and Opacity), as Manual Mode makes them
     setColors(changes) {
@@ -316,10 +474,17 @@ export default {
       this.sendTheme();
     },
     // The working theme drawn; on a custom one, this editor's changes kept
-    // at once, in its place (themeEditor/PREVIEW)
+    // at once, in its place (themeEditor/PREVIEW). Editing the theme's
+    // materials with the theme editor open: that editor's changes, kept by
+    // its Save, taken back by its Cancel
     showTheme() {
+      const editor =
+        this.target === "theme" &&
+        this.$store.state.themeEditor.editors.includes("theme")
+          ? "theme"
+          : "materials";
       this.$store.dispatch("themeEditor/PREVIEW", {
-        editor: "materials",
+        editor,
         theme: this.theme,
       });
       this.sentTheme = cloneDeep(this.$store.state.ui.theme);
@@ -335,11 +500,12 @@ export default {
         name: this.name,
       });
     },
-    // Your materials cleared, or (`fromTheme`) a copy of the theme's; and
-    // the see-through Glass and Opacity gave the colours put back (a
-    // built-in theme's as it is built, else as they were when the editor
+    // The set edited reset `to`: "none"; "theme", a copy of the theme's;
+    // "mine", a copy of mine; "saved", the theme's as the editor found
+    // them. And the see-through Glass and Opacity gave the colours put back
+    // (a built-in theme's as it is built, else as they were when the editor
     // opened), both drawn in one frame
-    reset(fromTheme) {
+    reset(to) {
       this.prompt({
         title: this.$t("Confirm"),
         message: this.$t("confirm.resetMaterials"),
@@ -347,10 +513,13 @@ export default {
           const builtIn =
             this.theme.isBuiltIn &&
             this.$store.getters["ui/theme"](this.theme.id);
+          const from = {
+            theme: this.theme.materials,
+            mine: this.stored,
+            saved: this.openedMaterials,
+          }[to];
           this.setMaterials(
-            fromTheme
-              ? normalizeMaterialSet(cloneDeep(this.theme.materials))
-              : emptyMaterialSet()
+            from ? normalizeMaterialSet(cloneDeep(from)) : emptyMaterialSet()
           );
           const colors = alphaChanges(
             this.theme.colors,

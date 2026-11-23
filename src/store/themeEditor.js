@@ -9,6 +9,9 @@
 // - The materials editor keeps its own changes to a custom theme at once,
 //   and only its own; the theme editor's wait for its Save, as with the
 //   theme editor alone.
+// - The materials editor's edits to the theme's own materials ("This
+//   Theme's") are the theme editor's while it is open: its Save keeps them,
+//   its Cancel takes them back (MaterialsConfig.vue showTheme).
 // - The theme editor's Cancel (any close but Save) takes back its own
 //   changes at once, whether or not the materials editor is open: each key
 //   it changed goes back to what it was when it opened, or to what the
@@ -41,11 +44,19 @@ const setKey = (theme, key, value) => {
   }
   return theme;
 };
+// A theme's values kept whole, not by their own keys: its 3D materials,
+// one set
+const WHOLE = ["materials"];
+
 // The keys whose values differ between two themes
 export const changedKeys = (a, b) => {
   const keys = [];
   union(Object.keys(a), Object.keys(b)).forEach((top) => {
-    if (isPlainObject(a[top]) && isPlainObject(b[top])) {
+    if (
+      !WHOLE.includes(top) &&
+      isPlainObject(a[top]) &&
+      isPlainObject(b[top])
+    ) {
       union(Object.keys(a[top]), Object.keys(b[top])).forEach((sub) => {
         if (!isEqual(a[top][sub], b[top][sub])) {
           keys.push(`${top}.${sub}`);
@@ -57,7 +68,7 @@ export const changedKeys = (a, b) => {
   });
   return keys;
 };
-const withKeys = (theme, keys, from) =>
+export const withKeys = (theme, keys, from) =>
   keys.reduce((theme, key) => setKey(theme, key, getKey(from, key)), theme);
 
 // What an editor changed since it opened: `snapshot`, the theme as it
@@ -82,6 +93,9 @@ export default {
     editors: [],
     initialTheme: null,
     sessions: {},
+    // The set the materials editor edits while it is open, "mine" or
+    // "theme", and the board shows; null with it closed
+    materialsTarget: null,
   }),
   mutations: {
     ADD_EDITOR(state, { editor, theme }) {
@@ -130,6 +144,9 @@ export default {
         sessions[name] = { ...session(theme), keep, hidden };
       });
       state.sessions = sessions;
+    },
+    SET_MATERIALS_TARGET(state, target) {
+      state.materialsTarget = target || null;
     },
     MARK_SESSION(state, { editor, ...marks }) {
       if (state.sessions[editor]) {
@@ -223,6 +240,11 @@ export default {
         commit("ui/SET_THEME", state.initialTheme, { root: true });
       }
       commit("SET_INITIAL_THEME", null);
+    },
+    // The set the materials editor edits, shown on the board while it is
+    // open ("mine" or "theme"); null, as it closes, the usual one again
+    TARGET({ commit }, target) {
+      commit("SET_MATERIALS_TARGET", target);
     },
     // A change drawn, by `editor`; on a custom theme, the materials
     // editor's kept at once in its place, its own changes only

@@ -198,6 +198,7 @@ export default {
   "Move Up": "Move Up",
   Moves: "Moves",
   "Multiple Files": "Multiple Files",
+  "My Materials": "My Materials",
   n_games: "No Games | 1 Game | {count} Games",
   n_notes: "0 notes | 1 note | {count} notes",
   n_queuedMoves: "No moves queued | 1 move queued | {count} moves queued",
@@ -288,6 +289,9 @@ export default {
   Reset: "Reset",
   "Reset Password": "Reset Password",
   "Reset to Defaults": "Reset to Defaults",
+  "Reset to My Materials": "Reset to My Materials",
+  "Reset to No Materials": "Reset to No Materials",
+  "Reset to the Saved Materials": "Reset to the Saved Materials",
   "Reset to the Theme's Materials": "Reset to the Theme's Materials",
   "Reset Transformation": "Reset Transformation",
   Result: "Result",
@@ -370,6 +374,7 @@ export default {
   Tak: "Tak",
   "Text Size": "Text Size",
   Theme: "Theme",
+  "This Theme's": "This Theme's",
   Tilt: "Tilt",
   "Tilt Board": "Tilt Board",
   Time: "Time",
@@ -676,6 +681,8 @@ export default {
     borderFrost: "A border takes the frost of the piece under it",
     builtInColors:
       "Glass changes this built-in theme's colours: save them as a theme of your own to keep them",
+    builtInMaterials:
+      "These are changes to a built-in theme: save them as a theme of your own to keep them",
     checkingForUpdates: "Checking for updates...",
     exportSettings: "Save your settings and themes to a file",
     glassEverything:
@@ -684,6 +691,10 @@ export default {
     materialNeedsTexture: "Needs a texture",
     materialsFromTheme: "The theme's materials are shown",
     materialsIn3D: "Materials show in the 3D view",
+    materialsMineShown: "Your materials show over these when this closes",
+    materialsNone:
+      "This theme has no materials yet: yours show when this closes, till it has some",
+    materialsThemeShown: "The theme's materials show when this closes",
     notAtLowQuality: "Not drawn at Low quality",
     pasteCode: "Paste the code here",
     pasteThemeCode: "Paste theme code here",

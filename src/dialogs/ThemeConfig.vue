@@ -326,6 +326,7 @@ import {
   themeForExport,
 } from "../themes";
 import { normalizeMaterialSet } from "../utils/materials";
+import { changedKeys, withKeys } from "../store/themeEditor";
 import {
   isUniqueThemeName,
   isValidThemeName,
@@ -430,6 +431,8 @@ export default {
     // to change, sent back by `preview`
     init() {
       this.theme = cloneDeep(this.$store.state.ui.theme);
+      // (the theme as this editor last saw it drawn)
+      this.sent = cloneDeep(this.theme);
       this.initialThemeID = this.theme.id;
       this.updatePalette();
     },
@@ -567,10 +570,20 @@ export default {
   },
   watch: {
     // The theme changed elsewhere (the materials editor, or saved): this
-    // editor's copy follows
+    // editor's copy follows. The same theme: only what changed there, so
+    // what is typed here and not yet drawn (its name) stays
     "$store.state.ui.theme"(theme) {
       if (!isEqual(theme, this.sent) && !isEqual(theme, this.theme)) {
-        this.theme = cloneDeep(theme);
+        if (this.sent && theme.id === this.theme.id) {
+          this.theme = withKeys(
+            cloneDeep(this.theme),
+            changedKeys(this.sent, theme),
+            theme
+          );
+        } else {
+          this.theme = cloneDeep(theme);
+        }
+        this.sent = cloneDeep(theme);
         this.initialThemeID = theme.id;
         this.updatePalette();
       }

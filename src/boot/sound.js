@@ -17,8 +17,8 @@ import { animationSpeedOf } from "../utils/animationSpeed";
 import { parseHexRgba } from "../themes";
 import { getBoardView } from "../utils/boardView";
 import {
-  effectiveMaterialSet,
   resolveMaterials,
+  shownMaterialSet,
   soundMaterial,
 } from "../utils/materials";
 
@@ -53,7 +53,12 @@ export const materialOf = (state, player, kind = "flat") => {
   }
   const colors = (ui.theme && ui.theme.colors) || {};
   return soundMaterial(
-    resolveMaterials(effectiveMaterialSet(ui)),
+    resolveMaterials(
+      shownMaterialSet(
+        ui,
+        state.themeEditor && state.themeEditor.materialsTarget
+      )
+    ),
     player,
     kind,
     {

@@ -332,15 +332,28 @@ export function slotLook(material, alpha) {
   return { ...material, texture: material.texture, alpha: 1, frost: 0 };
 }
 
-// The theme's set when it has materials and the switch is off, else the
-// global one
-export function effectiveMaterialSet(ui) {
+// The set that shows: the one the Materials dialog edits while it is open
+// (`editing`, "theme" or "mine"); else the theme's when it has materials
+// and the switch is off, else the global one
+export function shownMaterialSet(ui, editing = null) {
   ui = ui || {};
-  const themed = normalizeMaterialSet(ui.theme && ui.theme.materials);
-  if (hasMaterials(themed) && !ui.board3DMaterialsOverTheme) {
-    return themed;
-  }
-  return normalizeMaterialSet(ui.board3DMaterials);
+  return (editing || normalMaterialTarget(ui)) === "theme"
+    ? normalizeMaterialSet(ui.theme && ui.theme.materials)
+    : normalizeMaterialSet(ui.board3DMaterials);
+}
+
+// Whose materials show with the Materials dialog closed: "theme" or "mine"
+export function normalMaterialTarget(ui) {
+  ui = ui || {};
+  return hasMaterials(ui.theme && ui.theme.materials) &&
+    !ui.board3DMaterialsOverTheme
+    ? "theme"
+    : "mine";
+}
+
+// The set that shows with the Materials dialog closed
+export function effectiveMaterialSet(ui) {
+  return shownMaterialSet(ui);
 }
 
 // For the editor: "own", a parent slot id, "all", "default", or "square"

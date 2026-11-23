@@ -7,7 +7,7 @@ import { i18n } from "../../boot/i18n";
 import { GIF_URL, PNG_URL, SHORTENER_SERVICE } from "../../constants";
 import { getBoardView } from "../../utils/boardView";
 import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
-import { effectiveMaterialSet, resolveMaterials } from "../../utils/materials";
+import { resolveMaterials, shownMaterialSet } from "../../utils/materials";
 
 THEMES.forEach((theme) => {
   theme.name = i18n.t("theme." + theme.id);
@@ -18,9 +18,15 @@ export const themes = (state) => {
   return sortBy([...THEMES, ...state.themes], "name");
 };
 
-// The 3D view's materials, resolved for every part
-export const materials = (state) =>
-  resolveMaterials(effectiveMaterialSet(state));
+// The 3D view's materials, resolved for every part: the set the Materials
+// dialog edits while it is open, else the set that shows
+export const materials = (state, getters, rootState) =>
+  resolveMaterials(
+    shownMaterialSet(
+      state,
+      rootState.themeEditor && rootState.themeEditor.materialsTarget
+    )
+  );
 
 export const theme = (state, getters) => (id) => {
   if (!id) {
