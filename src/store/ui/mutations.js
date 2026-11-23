@@ -70,6 +70,11 @@ export const SET_SLIDING = (state, sliding) => {
   state.sliding = sliding;
 };
 
+// The Quality tier the 3D scene draws at, null without a scene
+export const SET_TIER_DRAWN = (state, tier) => {
+  state.tierDrawn = tier || null;
+};
+
 export const SET_TRANSFORM_HELD = (state, held) => {
   state.transformHeld = held;
 };

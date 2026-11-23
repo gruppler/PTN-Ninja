@@ -828,6 +828,32 @@ test("a field that needs a texture is off without one", async ({ page }) => {
   await closeMaterials(page);
 });
 
+// (final m1) The notes follow the tier the board is drawn at, not the one
+// stored: here a pinned Low under Auto, with High remembered
+test("Low quality notes follow the tier the board is drawn at", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await sceneQuality(page, { tier: "low" });
+  await resetView3D(page);
+  try {
+    await setUI(page, "board3DQuality", "auto");
+    await setUI(page, "board3DAutoQuality", "high");
+    await topView(page).enter3D();
+    await sceneAtRest(page);
+    await openMaterials(page);
+    await chooseSlot(page, "all");
+    await openMore(page);
+    await expect.poll(() => disabled(page, "sheen")).toBe(true);
+    await expect(row(page, "sheen")).toContainText("Not drawn at Low quality");
+    await closeMaterials(page);
+  } finally {
+    await resetView3D(page);
+    // (the usual scene for the tests after)
+    await sceneQuality(page);
+  }
+});
+
 // Each texture has its own look by kind of part: choosing it gives the part
 // exactly that look, whatever it had; Reset brings it back after an edit
 const LOOK_SLOTS = {

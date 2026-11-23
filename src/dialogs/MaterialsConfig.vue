@@ -251,8 +251,11 @@ export default {
     bottom() {
       return this.$q.screen.width < this.$q.screen.sizes.sm;
     },
+    // The tier the board is drawn at (Auto's may be ahead of the one
+    // stored); without a scene, the one stored
     lowQuality() {
-      return qualityTier(this.$store.state.ui) === "low";
+      const { ui } = this.$store.state;
+      return (ui.tierDrawn || qualityTier(ui)) === "low";
     },
     // A built-in theme's colours changed here and not yet saved
     unsaved() {

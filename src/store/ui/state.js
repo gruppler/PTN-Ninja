@@ -244,6 +244,9 @@ const state = {
   playing: false,
   // Whether a slider in Settings is held down (SettingRow)
   sliding: false,
+  // The Quality tier the 3D scene draws at, null without a scene
+  // (BoardScene); Auto's tier may be ahead of the one stored
+  tierDrawn: null,
   // Whether a hotkey that turns or flips the board is held down
   // (BoardToggles)
   transformHeld: false,

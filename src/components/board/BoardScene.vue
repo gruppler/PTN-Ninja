@@ -863,6 +863,13 @@ export default {
   },
   watch: {
     qualityInUse: "giveQuality",
+    // The tier drawn, for what the Materials editor says of Low
+    "qualityReadout.applied": {
+      handler(tier) {
+        this.$store.commit("ui/SET_TIER_DRAWN", tier);
+      },
+      immediate: true,
+    },
     // Auto chosen again after a tier chosen by hand starts afresh from the
     // stored tier
     "$store.state.ui.board3DQuality"(next, previous) {
@@ -1099,6 +1106,7 @@ export default {
     this.giveAll();
   },
   beforeDestroy() {
+    this.$store.commit("ui/SET_TIER_DRAWN", null);
     this.isDestroyed = true;
     this.tierChange.cancel();
     if (this.stopSlowMotion) {
