@@ -7,6 +7,7 @@
 // small as it is buried, or full size as it is freed, grows or shrinks as the
 // 2D board's does.
 import { DROP_GAP, PIECE_TRANSITION } from "../boot/sound";
+import { FLATTEN_TIME } from "../sound/clack";
 import {
   FLAT_RADIUS,
   FLAT_SIZE,
@@ -715,8 +716,9 @@ export function viewAt(from, to, t) {
   return view;
 }
 
-// A flattened wall's fall, in seconds, as the sound's
-export const FLATTEN_TIME = 0.055;
+// A flattened wall's fall, in seconds: the smash's, which times its slap
+// by it (sound/clack.js)
+export { FLATTEN_TIME };
 
 // How high an arc rises over the straight line between its ends, at the
 // least: ARC_FLOOR, and ARC_PER_SQUARE more for each square of its way; and
@@ -1093,6 +1095,31 @@ export function arcAt(from, to, h, t, way = null) {
 const liftShare = (t, duration) =>
   oldMotion ? ease(Math.max(t, 0)) : answer(t, duration);
 
+// How far a wall a capstone flattens has fallen by `t` in [0, 1] of
+// FLATTEN_TIME: from rest, as the capstone lands on it at rest, faster and
+// faster, t², as the capstone drives it down, into the board at twice its
+// average speed, where its slap sounds. A fall that eases out would read as
+// a wall laid down, not one pushed over. (Old motion: liftShare's.)
+// OLD MOTION (temporary, for comparison; remove with the tuning switch)
+const fallShare = (t) =>
+  oldMotion ? liftShare(t, FLATTEN_TIME) : clamp01(t) ** 2;
+
+// A wall a capstone flattens falling over in place, by `t` in [0, 1] of
+// FLATTEN_TIME (fallShare's), turning on its edge as tipAt's. At t ≥ 1 it is
+// `to`.
+const flattenAt = (from, to, t) => {
+  if (t >= 1) {
+    return to;
+  }
+  const e = fallShare(t);
+  const mix = (a, b) => a + (b - a) * e;
+  return between(from, to, e, {
+    x: mix(from.x, to.x),
+    y: mix(from.y, to.y),
+    z: mix(from.z, to.z),
+  });
+};
+
 // A straight move, by `t` in [0, 1] of its `duration` (PIECE_TRANSITION by
 // default), from `from` to `to` in the same square or reserve slot, by
 // liftShare: a piece lifted or set down, or a stack's pieces finding their
@@ -1372,7 +1399,7 @@ export function placementAt(motion, elapsed) {
     const stand = motion.perchStand === undefined ? 1 : motion.perchStand;
     return {
       ...to,
-      y: base + standingTop(stand * (1 - liftShare(fall, FLATTEN_TIME))),
+      y: base + standingTop(stand * (1 - fallShare(fall))),
       air: true,
     };
   }
@@ -1381,9 +1408,7 @@ export function placementAt(motion, elapsed) {
       return arcAt(from, motion.stood, motion.h, t, way);
     }
     const fall = (elapsed - motion.fallAt) / FLATTEN_TIME;
-    return fall <= 0
-      ? motion.stood
-      : tipAt(motion.stood, to, fall, FLATTEN_TIME);
+    return fall <= 0 ? motion.stood : flattenAt(motion.stood, to, fall);
   }
   if (t >= 1) {
     return to;
@@ -1394,7 +1419,9 @@ export function placementAt(motion, elapsed) {
   if (kind === "slide" || kind === "drop") {
     return slideAt(from, to, t, motion.drop, motion.h, motion.carry);
   }
-  return motion.tuck
+  return motion.flatten
+    ? flattenAt(from, to, t)
+    : motion.tuck
     ? tuckAt(from, to, t, duration)
     : liftAt(from, to, t, duration);
 }
@@ -2028,7 +2055,8 @@ const setOff = (motion, d, leaving) => {
 // The motions that take the pieces as drawn (`shown`, placements) to their
 // `targets` (pieceTransforms'), each from its drawn placement, so that a move
 // arriving mid-flight goes on from where the piece is: [{ id, kind, delay,
-// duration, h?, perch?, stood?, fallAt?, tuck?, sink? }], none for a piece
+// duration, h?, perch?, stood?, fallAt?, flatten?, tuck?, sink? }], none for
+// a piece
 // drawn where it belongs, nor for one that comes or goes, nor for one in `keep`
 // (by id, a motion still under way, with its `from`, `to` and `elapsed`
 // seconds, which goes on as it is). Empty when !animate.
@@ -2091,7 +2119,8 @@ const setOff = (motion, d, leaving) => {
 //          (`sink`), and changes stance on its own. A
 //          wall flattened by a capstone landing on its
 //          square falls as the capstone lands, after its delay and duration,
-//          over FLATTEN_TIME; the capstone lands on the standing wall's top
+//          over FLATTEN_TIME, faster and faster (`flatten`, fallShare's);
+//          the capstone lands on the standing wall's top
 //          (`perch`, how far above its own place; a wall drawn part-way
 //          stood up, at `perchStand`) and rides it down. A wall
 //          that is in the air as it is flattened lands standing (`stood`) by
@@ -2247,6 +2276,7 @@ export function motionsFor(
     if (motion.kind === "tip") {
       motion.delay = lands;
       motion.duration = FLATTEN_TIME;
+      motion.flatten = true;
     } else if (motion.kind === "arc") {
       // (at the yaw layout gives a wall there, its askew turn too)
       motion.stood = {

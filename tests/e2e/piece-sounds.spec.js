@@ -67,7 +67,9 @@ test("no two seeds sound the same", async ({ page }) => {
 });
 
 // Every sound in stone, wood and metal at seed 3, by stats, recorded at
-// b03b6c04 (before "none" and "glass"): these three keep their sound
+// b03b6c04 (before "none" and "glass"): these three keep their sound. The
+// smash's recorded again as its slap came 110 ms after its knock, not 55,
+// with the 3D wall's slower fall (FLATTEN_TIME)
 const BEFORE = [
   [
     "flat",
@@ -241,7 +243,7 @@ const BEFORE = [
     "smash",
     "stone",
     [
-      7419, 0.800000011920929, 0.08394040739722548, -0.1752205640077591,
+      9844, 0.800000011920929, 0.07296462223279805, -0.1752205640077591,
       0.02948092482984066,
     ],
   ],
@@ -249,7 +251,7 @@ const BEFORE = [
     "smash",
     "wood",
     [
-      7170, 0.800000011920929, 0.10246216015139366, 0.16764232516288757,
+      9595, 0.800000011920929, 0.08886621134147037, 0.16764232516288757,
       0.006598928011953831,
     ],
   ],
@@ -257,7 +259,7 @@ const BEFORE = [
     "smash",
     "metal",
     [
-      7916, 0.800000011920929, 0.06864512967229996, 0.020688433200120926,
+      10341, 0.800000011920929, 0.060103471846243366, 0.020688433200120926,
       0.010570419020950794,
     ],
   ],

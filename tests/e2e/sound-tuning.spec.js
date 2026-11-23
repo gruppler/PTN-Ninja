@@ -26,7 +26,8 @@ const BASE = {
   "flat none": "4925:52860ce0",
   "cap stone": "6016:8d519f5e",
   "wallStack wood": "3449:6793037c",
-  "smash metal": "7916:4586f00e",
+  // (its slap 110 ms after its knock since, not 55: FLATTEN_TIME)
+  "smash metal": "10341:b843b625",
   "flatStack glass": "4572:43cabd12",
 };
 

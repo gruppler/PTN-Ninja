@@ -228,11 +228,16 @@ export const SOUNDS = {
     gain: 0,
   },
 };
+// How long a wall a capstone flattens takes to fall flat, in seconds: the
+// smash's slap comes this long after its knock, as the 3D board's wall
+// lies flat this long after the capstone lands on it (scene3d/motion.js)
+export const FLATTEN_TIME = 0.11;
+
 // A capstone flattening a wall: the capstone lands on it, and it slaps flat
 SOUNDS.smash = {
   parts: [
     { sound: "capStack", at: 0, db: 0 },
-    { sound: "slap", at: 55, db: -1 },
+    { sound: "slap", at: FLATTEN_TIME * 1000, db: -1 },
   ],
   gain: 0,
 };

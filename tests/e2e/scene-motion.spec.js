@@ -1042,7 +1042,7 @@ test("a flattened wall falls as the capstone lands", async ({ page }) => {
     const { motion } = await window.app.$scene3d();
     return { FLATTEN_TIME: motion.FLATTEN_TIME };
   });
-  expect(FLATTEN_TIME).toBe(0.055);
+  expect(FLATTEN_TIME).toBe(0.11);
   expect(motions.map((m) => [m.square, m.kind])).toEqual([
     ["c4", "arc"],
     ["c4", "tip"],
@@ -1051,7 +1051,7 @@ test("a flattened wall falls as the capstone lands", async ({ page }) => {
   expect(cap.delay).toBe(0);
   expect(cap.duration).toBeCloseTo(0.3, 6);
   expect(wall.delay).toBeCloseTo(0.3, 6);
-  expect(wall.duration).toBeCloseTo(0.055, 6);
+  expect(wall.duration).toBeCloseTo(0.11, 6);
   // The capstone lands on the standing wall's top, and rides it down: on
   // its top all the way, never lower, though the top first rises a little
   const ride = await page.evaluate(async () => {
@@ -1090,11 +1090,21 @@ test("a flattened wall falls as the capstone lands", async ({ page }) => {
             ));
       gaps.push(motion.placementAt(c, e).y - top(motion.placementAt(w, e)));
     }
+    // How far the wall has lain down, every 1/20 of its fall
+    const lain = [];
+    for (let k = 0; k <= 20; k++) {
+      const e = cap.duration + (k * motion.FLATTEN_TIME) / 20;
+      const p = motion.placementAt(w, e);
+      lain.push(
+        p.stand === undefined ? (p.kind === "flat" ? 1 : 0) : 1 - p.stand
+      );
+    }
     return {
       perch: cap.perch,
       landed: motion.placementAt(c, cap.duration).y,
       end: motion.placementAt(c, motion.motionEnd(c) + 1e-9) === c.to,
       gaps,
+      lain,
       s,
       t,
     };
@@ -1103,6 +1113,11 @@ test("a flattened wall falls as the capstone lands", async ({ page }) => {
   expect(ride.landed).toBeCloseTo(ride.s, 9);
   expect(ride.end).toBe(true);
   ride.gaps.forEach((gap) => expect(Math.abs(gap)).toBeLessThan(1e-9));
+  // Driven down: from rest, faster and faster, into the board at its
+  // fastest (t², not easing out as a piece set down does)
+  expect(ride.lain[0]).toBe(0);
+  expect(ride.lain[20]).toBe(1);
+  ride.lain.forEach((x, k) => expect(x).toBeCloseTo((k / 20) ** 2, 9));
   // The wall turns over on its base: standing, half-way, lying
   const tip = await page.evaluate(async () => {
     const { motion } = await window.app.$scene3d();
@@ -1702,14 +1717,14 @@ const SMASH_FROM_REST = {
     '{"id":"1f4","delay":0,"kind":"arc","duration":0.3,"h":0.5}',
     '{"id":"1f5","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
     '{"id":"2f3","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
-    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.055}',
+    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.11,"flatten":true}',
   ],
   full: [
     '{"id":"1c1","delay":0,"kind":"arc","duration":0.48,"perch":0.3125,"lead":1.6,"h":0.7999999999999999}',
     '{"id":"1f4","delay":0,"kind":"arc","duration":0.3,"h":0.5}',
     '{"id":"1f5","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
     '{"id":"2f3","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
-    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.055}',
+    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.11,"flatten":true}',
   ],
   mini: [
     '{"id":"1c1","delay":0,"kind":"arc","duration":0.48,"perch":0.3125,"lead":1.6,"h":0.7999999999999999}',
@@ -1721,7 +1736,7 @@ const SMASH_FROM_REST = {
     '{"id":"2f3","delay":0,"kind":"arc","duration":0.39,"lead":1.3,"h":0.6499999999999999}',
     '{"id":"2f5","delay":0.15,"kind":"lift","duration":0.15}',
     '{"id":"2f6","delay":0.15,"kind":"lift","duration":0.15}',
-    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.055,"sink":{"delay":0.15,"duration":0.15}}',
+    '{"id":"2f7","delay":0.48,"kind":"tip","duration":0.11,"sink":{"delay":0.15,"duration":0.15},"flatten":true}',
   ],
 };
 test("a capstone flattening a standing wall from rest moves as it did", async ({
