@@ -107,6 +107,9 @@ export default {
     // The set the materials editor edits while it is open, "mine" or
     // "theme", and the board shows; null with it closed
     materialsTarget: null,
+    // The set it last edited, kept while it is hidden by a narrow screen or
+    // closed in the theme editor's place, and shown again on that set
+    materialsChoice: null,
     // Keys the materials editor changed in a stored theme during a drag,
     // kept as it ends (KEEP_DEFERRED)
     deferred: [],
@@ -164,6 +167,9 @@ export default {
     },
     SET_MATERIALS_TARGET(state, target) {
       state.materialsTarget = target || null;
+    },
+    SET_MATERIALS_CHOICE(state, target) {
+      state.materialsChoice = target || null;
     },
     MARK_SESSION(state, { editor, ...marks }) {
       if (state.sessions[editor]) {
@@ -250,7 +256,15 @@ export default {
       }
       await dispatch("TAKE_BACK", editor);
       commit("REMOVE_EDITOR", editor);
+      // (the materials editor closed, not in the other's place: its set
+      // chosen afresh when it opens again)
+      if (editor === "materials" && !(session && session.keep && !drop)) {
+        commit("SET_MATERIALS_CHOICE", null);
+      }
       await Promise.resolve();
+      if (!state.editors.length) {
+        commit("SET_MATERIALS_CHOICE", null);
+      }
       if (state.editors.length || !state.initialTheme) {
         return;
       }
@@ -263,6 +277,9 @@ export default {
     // open ("mine" or "theme"); null, as it closes, the usual one again
     TARGET({ commit }, target) {
       commit("SET_MATERIALS_TARGET", target);
+      if (target) {
+        commit("SET_MATERIALS_CHOICE", target);
+      }
     },
     // A change drawn, by `editor`; on a custom theme, the materials
     // editor's kept at once in its place, its own changes only

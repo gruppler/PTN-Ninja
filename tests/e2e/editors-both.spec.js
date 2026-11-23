@@ -921,6 +921,67 @@ for (const button of ["Save", "Cancel"]) {
   });
 }
 
+// (Task 11 M2) On a narrow screen, the Theme editor shown in Materials'
+// place and back: Materials as it was left, on the set it was editing
+test("on a narrow screen, Materials keeps its set across the Theme editor", async ({
+  page,
+}) => {
+  // Hidden by the Theme editor (both in the address)
+  await openBoth(page);
+  await chooseTarget(page, "mine");
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(themeCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  await otherButton(materialsCard(page)).click();
+  await expect(themeCard(page)).toBeVisible();
+  await expect(materialsCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  await otherButton(themeCard(page)).click();
+  await expect(materialsCard(page)).toBeVisible();
+  await expect(targetButton(page, "mine")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await settledDialogs(page);
+  await closeMaterials(page);
+  await expect(materialsCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  await cancelTheme(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+
+  // Closed in the Theme editor's place (Materials alone)
+  await go(page, "/materials");
+  await expect(materialsCard(page)).toBeVisible();
+  await chooseTarget(page, "theme");
+  await chooseTarget(page, "mine");
+  await otherButton(materialsCard(page)).click();
+  await expect(themeCard(page)).toBeVisible();
+  await expect(materialsCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  await otherButton(themeCard(page)).click();
+  await expect(materialsCard(page)).toBeVisible();
+  await expect(targetButton(page, "mine")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+});
+
+test("Materials closed beside the Theme editor opens again on the theme's", async ({
+  page,
+}) => {
+  await openBoth(page);
+  await chooseTarget(page, "mine");
+  await closeMaterials(page);
+  await expect(materialsCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  await otherButton(themeCard(page)).click();
+  await expect(materialsCard(page)).toBeVisible();
+  await expect(targetButton(page, "theme")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+});
+
 test.describe("history", () => {
   for (const opening of Object.keys(OPENINGS)) {
     for (const first of ["theme", "materials"]) {

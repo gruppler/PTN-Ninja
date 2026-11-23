@@ -210,13 +210,16 @@ export default {
   data() {
     const { ui, themeEditor } = this.$store.state;
     const theme = cloneDeep(ui.theme);
-    // Opened from the theme editor, or with the theme's materials the ones
-    // that show: the theme's; else mine
+    // Shown again after a narrow screen hid it, or closed it in the theme
+    // editor's place: the set it was editing. Else, opened from the theme
+    // editor, or with the theme's materials the ones that show: the
+    // theme's; else mine
     const target =
-      themeEditor.editors.includes("theme") ||
+      themeEditor.materialsChoice ||
+      (themeEditor.editors.includes("theme") ||
       normalMaterialTarget(ui) === "theme"
         ? "theme"
-        : "mine";
+        : "mine");
     return {
       maxNameLength: MAX_THEME_NAME_LENGTH,
       // Whose materials are edited: "mine" (ui.board3DMaterials) or
