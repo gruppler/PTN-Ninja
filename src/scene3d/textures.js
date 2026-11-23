@@ -194,13 +194,17 @@ export const RECIPES = {
     rings: Math.SQRT2,
     // A capstone is turned from its log's middle: its pith is its axis, its
     // rings centred on its top, `capRings` times as close as other parts'
-    // (no face of it crosses them at a slant, and so many show as end
-    // grain, not a target). Uniqueness spaces them up to `capSpacing`
+    // (no face of it crosses them at a slant). It was 3, so many showing as
+    // end grain, not a target, when wood's Scale drew its grain at its
+    // recipe's size; since task 9 fix 10 its default draws it 5.66 times
+    // finer, and rings 3 times as close again were finer than the default
+    // camera holds, the top drawn plain: 0.75 keeps a few of them showing
+    // there (task 9 fix 11). Uniqueness spaces them up to `capSpacing`
     // closer or further apart (and moves their phase and warp, as every
     // part's); their warp varies `capWarp` times as slowly across the grain
     // as the fBm's, a few waves round the rim, and fades in toward the
     // middle with the square of the radius, so that the rings stay centred.
-    capRings: 3,
+    capRings: 0.75,
     capSpacing: 0.4,
     capWarp: 0.4,
     // On a face across the grain the rings' relief keeps no finer detail
@@ -594,9 +598,12 @@ export const TEXTURE_HEAD = /* glsl */ `
     bool laid
   ) {
     // How much of p a pixel spans, and the way across the surface in p (its
-    // normal in the part), both taken before anything branches
+    // normal in p), all taken before anything branches; and a pixel's step
+    // in p each way on screen, for wood's own footprint
+    vec3 dpx = dFdx(p);
+    vec3 dpy = dFdy(p);
     float fw = length(fwidth(p));
-    vec3 across = cross(dFdx(p), dFdy(p));
+    vec3 across = cross(dpx, dpy);
     Surface s = Surface(0.0, 0.0, 0.0, 0.0);
     if (kind < 1 || kind > 3) {
       return s;
@@ -614,6 +621,8 @@ export const TEXTURE_HEAD = /* glsl */ `
     ) {
       p = p.zyx;
       across = across.zyx;
+      dpx = dpx.zyx;
+      dpy = dpy.zyx;
     }
     // (as it is in the part, before the texture's scale)
     vec3 o = p;
@@ -655,6 +664,8 @@ export const TEXTURE_HEAD = /* glsl */ `
       #ifdef MAT_GRAIN_UP
         o = o.yxz;
         across = across.yxz;
+        dpx = dpx.yxz;
+        dpy = dpy.yxz;
         // (the rings' spacing, its own by uniqueness; how far out from the
         // axis, and round it the way across the top, which does not wrap)
         float ringSpacing = ${glslFloat(
@@ -668,7 +679,21 @@ export const TEXTURE_HEAD = /* glsl */ `
         float ringOut = length(o.yz);
         vec3 w = vec3(o.x, ringOut * ringSpacing, o.z) * scale + offset;
         vec3 q = vec3(w.x / MAT_WOOD_STRETCH, w.y, w.z / MAT_WOOD_STRETCH);
-        float wfw = fw * ringSpacing;
+        // (a pixel's step in q, the larger of the screen's two ways: out
+        // across the rings, then along them, stretched)
+        vec2 outward = ringOut > 1e-6 ? o.yz / ringOut : vec2(0.0);
+        float wfw = scale * max(
+          length(vec3(
+            dpx.x / MAT_WOOD_STRETCH,
+            dot(outward, dpx.yz) * ringSpacing,
+            dpx.z / MAT_WOOD_STRETCH
+          )),
+          length(vec3(
+            dpy.x / MAT_WOOD_STRETCH,
+            dot(outward, dpy.yz) * ringSpacing,
+            dpy.z / MAT_WOOD_STRETCH
+          ))
+        );
         // The warp, of the point itself, slow round the rings, moves the
         // rings out or in by as much as the other parts' do at the rim
         // (RECIPES.wood.capWarp), less toward the middle, so that the rings
@@ -704,8 +729,25 @@ export const TEXTURE_HEAD = /* glsl */ `
         float ringSpacing = ${glslFloat(RECIPES.wood.rings)};
         vec3 w = vec3(o.x, ringOut * ringSpacing, ringRound) * scale + offset;
         vec3 q = vec3(w.x / MAT_WOOD_STRETCH, w.y, w.z / MAT_WOOD_STRETCH);
-        // (the rings lie closer than p, by up to RECIPES.wood.rings)
-        float wfw = fw * ringSpacing;
+        // A pixel's step in q, the larger of the screen's two ways: across
+        // the grain (out from the pith, the rings RECIPES.wood.rings as close
+        // as p) it is what fades the grain; along it, and round the rings,
+        // stretched, it is small. (Not the whole point's footprint: that
+        // would fade the grain by its long way, where it does not change.)
+        vec2 outward = ringOut > 1e-6 ? fromPith / ringOut : vec2(0.0);
+        vec2 roundWay = vec2(-outward.y, outward.x);
+        float wfw = scale * max(
+          length(vec3(
+            dpx.x / MAT_WOOD_STRETCH,
+            dot(outward, dpx.yz) * ringSpacing,
+            dot(roundWay, dpx.yz) / MAT_WOOD_STRETCH
+          )),
+          length(vec3(
+            dpy.x / MAT_WOOD_STRETCH,
+            dot(outward, dpy.yz) * ringSpacing,
+            dot(roundWay, dpy.yz) / MAT_WOOD_STRETCH
+          ))
+        );
         float warp = texFbm(q * 1.3 + 4.1, ${glslFloat(
           RECIPES.wood.gain
         )}, wfw * 1.3) - 0.5;

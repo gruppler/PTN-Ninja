@@ -1493,16 +1493,137 @@ const varianceOf = (list) => {
 const downOverAcross = (patch, plain) =>
   varianceOf(patch.rows.map((v, i) => v - plain.rows[i])) /
   varianceOf(patch.cols.map((v, i) => v - plain.cols[i]));
-// Wood's coarsest Scale, its grain half its recipe's size: what Scale 0.25
-// drew before round 10, the nearest to the default these tests were set at
-// (textures.js patternScale); its rings and relief as resolved at their views
-const WOOD_1 = {
-  texture: "wood",
-  pattern: 1,
-  uniqueness: 0,
-  bump: 0,
-  scale: 1,
+// (at wood's default Scale, DEFAULTS': its grain resolved where a pixel
+// can hold it, task 9 fix 11)
+const WOOD_1 = { texture: "wood", pattern: 1, uniqueness: 0, bump: 0 };
+
+// At the default camera (the default tilt, zoom 1, a 1280 × 800 window)
+// wood's own look draws its grain on a piece: on a flat's top and on a
+// capstone's (its end grain's rings), each pixel's luminance less the same
+// top drawn plain varies by some levels (its standard deviation)
+const grainContrast = (patch, plain) => {
+  const values = [];
+  patch.grid.forEach((row, j) =>
+    row.forEach((v, i) => {
+      const flat = plain.grid[j][i];
+      if (v !== null && flat !== null) values.push(v - flat);
+    })
+  );
+  return Math.sqrt(varianceOf(values));
 };
+test("wood's own look draws grain on a piece at the default camera", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await show(page, "classic", CAP_AND_FLAT, TILT);
+  const tops = async () => {
+    const spots = await page.evaluate(async () => {
+      const { dimensions: d } = await window.app.$scene3d();
+      return window.__vm.BoardScene.scene
+        .snapshot()
+        .pieces.filter((p) => p.square)
+        .map((p) => ({
+          kind: p.kind,
+          x: p.x,
+          y: p.y + (p.kind === "cap" ? d.CAP_HEIGHT : d.FLAT_THICKNESS),
+          z: p.z,
+          half: p.kind === "cap" ? 0.15 : 0.17,
+          grid: true,
+        }));
+    });
+    const patches = await patches3D(page, spots);
+    return Object.fromEntries(spots.map((s, i) => [s.kind, patches[i]]));
+  };
+  const wood = (group) => textureDefaults("wood", group);
+  const set = (look) => {
+    const s = emptyMaterialSet();
+    s.players[1].flat = look;
+    s.players[1].cap = look;
+    return s;
+  };
+  await setMaterials(page, set(null));
+  const plain = await tops();
+  await setMaterials(page, set(wood("piece")));
+  const grain = await tops();
+  const found = {
+    flat: grainContrast(grain.flat, plain.flat),
+    cap: grainContrast(grain.cap, plain.cap),
+  };
+  expect(found.flat, JSON.stringify(found)).toBeGreaterThan(2);
+  expect(found.cap, JSON.stringify(found)).toBeGreaterThan(2);
+});
+
+// At the finest Scale, a slow camera move does not make wood flicker: its
+// grain too fine for a pixel faded out, not aliased. From the default
+// camera (the default tilt, zoom 1, 1280 × 800), turned a little at a time,
+// the board's pixels change from frame to frame by no more with wood (all
+// parts, its own look at Scale 0) than plain, but for a level
+const FLICKER_STEPS = 6;
+test("wood at its finest Scale does not flicker as the camera moves", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await show(page, "classic", CAP_AND_FLAT, TILT);
+  // Mean change of the whole canvas's luminance from frame to frame, the
+  // view turned by a small step each frame
+  const flicker = () =>
+    page.evaluate(
+      async ([steps, tilt]) => {
+        const vm = window.__vm.BoardScene;
+        const gl = vm.$el.getContext("webgl2");
+        const w = gl.drawingBufferWidth;
+        const h = gl.drawingBufferHeight;
+        const read = () => {
+          vm.scene.drawNow();
+          const data = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+          return data;
+        };
+        const frames = [];
+        for (let i = 0; i < steps; i++) {
+          const rotation = [tilt[0] + 0.002 * i, tilt[1] + 0.001 * i];
+          window.__vm.Board.boardRotation = rotation;
+          await window.app.$store.dispatch("ui/SET_UI", [
+            "boardRotation",
+            rotation,
+          ]);
+          await new Promise((r) => requestAnimationFrame(() => r()));
+          await new Promise((r) => requestAnimationFrame(() => r()));
+          frames.push(read());
+        }
+        let sum = 0;
+        let count = 0;
+        for (let i = 1; i < frames.length; i++) {
+          const [a, b] = [frames[i - 1], frames[i]];
+          for (let k = 0; k < a.length; k += 4) {
+            sum += Math.abs(
+              0.2126 * (a[k] - b[k]) +
+                0.7152 * (a[k + 1] - b[k + 1]) +
+                0.0722 * (a[k + 2] - b[k + 2])
+            );
+            count++;
+          }
+        }
+        return sum / count;
+      },
+      [FLICKER_STEPS, TILT]
+    );
+  await setMaterials(page, allOf("none"));
+  const plain = await flicker();
+  const found = {};
+  for (const scale of [0, 0.5]) {
+    const set = emptyMaterialSet();
+    const look = (group) => ({ ...textureDefaults("wood", group), scale });
+    ["board", "panel", "frame"].forEach((slot) => (set[slot] = look(slot)));
+    ["flat", "cap"].forEach((slot) => (set.players[1][slot] = look("piece")));
+    await view(page, TILT);
+    await setMaterials(page, set);
+    found[scale] = await flicker();
+  }
+  await view(page, TILT);
+  const what = JSON.stringify({ plain, found });
+  expect(found[0], what).toBeLessThanOrEqual(plain + 1);
+});
 
 // Wood's Scale (textures.js patternScale): at 1 what 0.25 drew before (half
 // the recipe's size), at 0 a quarter of what 0 drew (a sixteenth), evenly by
@@ -1872,14 +1993,20 @@ test("uniqueness 0 repeats a capstone's end grain, 1 varies it", async ({
 });
 
 // The capstone's pith is its axis: its rings are centred on its top, at
-// any uniqueness, which varies their spacing, warp and phase
+// any uniqueness, which varies their spacing, warp and phase. At wood's
+// coarsest Scale (1), where its rim's warp, a few slow waves round it,
+// leaves the rings' centre plain: finer, the same warp is as many waves as
+// the rings are finer, and the top is no longer alike turned half round.
 test("a capstone's rings are centred on its top", async ({ page }) => {
   await capsClose(page);
   await setMaterials(page, allOf("none"));
   const plain = await capTops(page);
   const found = {};
   for (const uniqueness of [0, 1]) {
-    await setMaterials(page, allOf("wood", { ...WOOD_1, uniqueness }));
+    await setMaterials(
+      page,
+      allOf("wood", { ...WOOD_1, uniqueness, scale: 1 })
+    );
     found[uniqueness] = (await capTops(page)).map((top, i) => {
       // Where the rings' centre looks to be: the point, within 3 pixels of
       // the middle, the top is most alike to itself turned half round
@@ -1911,24 +2038,27 @@ test("a capstone's rings are centred on its top", async ({ page }) => {
   }
 });
 
-// A flat's end face as drawn since capstones' rings were centred (wood
-// pattern 1, uniqueness 0, bump 0), at wood's coarsest Scale since round 10
-// (WOOD_1: its rows recorded again then, the grain half as large as
-// before): its rows' luminance from the top, by renderer
+// A flat's end face as drawn since task 9 fix 11 (wood pattern 1,
+// uniqueness 0, bump 0, at the default Scale): its rows' luminance from the
+// top, by renderer. A fingerprint from then on: first recorded before
+// capstones' rings were centred, to show that centring left flats alone, it
+// was recorded again when wood's Scale range changed (fix 10, no Scale draws
+// the old size) and when its fade changed (fix 11), so it no longer reaches
+// back to that.
 const FLAT_END_ROWS = {
   gpu: [
-    115.65, 116.2, 116.35, 116.75, 117.53, 118.1, 118.27, 117.61, 117.66,
-    117.83, 117.7, 117.71, 117.99, 117.86, 117.35, 117.13, 117.08, 117.16,
-    117.24, 117.21, 117.18, 117.18, 117.1, 116.89, 116.56, 116.48, 116.34,
-    115.99, 115.89, 115.84, 115.74, 116.2, 117.03, 117.67, 118.25, 119.16,
-    119.99, 121.45, 122.82, 122.31, 120.82, 117.99, 115.86,
+    116.75, 115.77, 117.02, 117.17, 116.18, 116.31, 117.26, 116.96, 116.29,
+    115.81, 115.79, 116.13, 115.65, 115.62, 115.34, 115, 115.06, 115.56, 115.92,
+    116.19, 116.44, 116.73, 116.72, 116.78, 116.67, 116.28, 116.38, 116.53,
+    116.66, 116.56, 117.03, 117.61, 118.23, 118.64, 118.15, 117.72, 117.82,
+    118.49, 118.47, 116.81, 114.4, 112.77, 112.05,
   ],
   software: [
-    115.65, 116.49, 116.43, 116.75, 117.55, 118.16, 118.28, 117.6, 117.71,
-    117.85, 117.71, 117.74, 118.02, 117.88, 117.38, 117.15, 117.16, 117.17,
-    117.3, 117.25, 117.22, 117.22, 117.14, 116.92, 116.59, 116.54, 116.42,
-    116.04, 115.97, 115.94, 115.78, 116.26, 117.07, 117.71, 118.28, 119.16,
-    120.03, 121.52, 122.86, 122.33, 120.83, 118.02, 115.86,
+    116.75, 115.77, 117.1, 117.19, 116.18, 116.37, 117.34, 116.99, 116.32,
+    115.87, 115.81, 116.14, 115.68, 115.65, 115.39, 115.03, 115.1, 115.59,
+    115.96, 116.23, 116.47, 116.77, 116.74, 116.81, 116.71, 116.32, 116.45,
+    116.57, 116.66, 116.62, 117.07, 117.64, 118.25, 118.68, 118.18, 117.77,
+    117.88, 118.53, 118.47, 116.92, 114.49, 112.88, 112.05,
   ],
 };
 
@@ -2606,9 +2736,10 @@ test("faded, mini and two-toned pieces keep working with a texture", async ({
 }) => {
   await show(page, "classic", TALL);
   // Every piece in the same region of the pattern (uniqueness 0)
+  // (at wood's coarsest Scale, 1)
   await setMaterials(
     page,
-    allOf("wood", { pattern: 1, uniqueness: 0, scale: WOOD_1.scale })
+    allOf("wood", { pattern: 1, uniqueness: 0, scale: 1 })
   );
   expect((await stats(page)).faded).toBeGreaterThan(0);
   // A buried piece's side toward the camera, half way up it
@@ -2661,9 +2792,14 @@ test("faded, mini and two-toned pieces keep working with a texture", async ({
   const [mini] = await pieceTops(page, half, [pile.id]);
   const e5 = pieces.find((p) => p.square === "e5");
   const [full] = await pieceTops(page, half / pile.scale, [e5.id]);
-  expect(colorMatches(mini.mean, full.mean), `${mini.mean}, ${full.mean}`).toBe(
-    true
-  );
+  // (within the grain's own spread over that patch: the mini top, a few
+  // pixels across, holds less of its grain than the full piece does, its
+  // finer octaves faded where a pixel cannot hold them, task 9 fix 11)
+  const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  expect(
+    Math.abs(lum(mini.mean) - lum(full.mean)),
+    `${mini.mean}, ${full.mean}, sd ${full.sd}`
+  ).toBeLessThanOrEqual(full.sd + 3);
   // The walls' top edges, as drawn plain: a wall's edge is a narrow strip,
   // too little of its pattern to average out alone, so 16 walls of each
   // player, each in its own region of the pattern (and half of them, their
@@ -2747,12 +2883,14 @@ for (const texture of TEXTURES) {
         ])
       )[0];
     };
-    // (wood at its coarsest Scale, WOOD_1's: finer, its relief on this thin
-    // face is faded out at this view)
-    const scale = texture === "wood" ? { scale: WOOD_1.scale } : {};
-    await setMaterials(page, allOf(texture, { pattern: 0, bump: 0, ...scale }));
+    // (wood at its coarsest Scale, 1: this edge face is a dozen pixels
+    // high at this view, and the rings that cross it at their slant,
+    // closer still at the default Scale, are finer than a pixel can hold:
+    // its relief faded out there, as it must be)
+    const grain = texture === "wood" ? { scale: 1 } : {};
+    await setMaterials(page, allOf(texture, { pattern: 0, bump: 0, ...grain }));
     const smooth = await face();
-    await setMaterials(page, allOf(texture, { pattern: 0, bump: 1, ...scale }));
+    await setMaterials(page, allOf(texture, { pattern: 0, bump: 1, ...grain }));
     const bumped = await face();
     expect(
       bumped.sd - smooth.sd,
