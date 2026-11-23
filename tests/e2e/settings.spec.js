@@ -444,6 +444,14 @@ async function openSettings(page, path = "/settings") {
     await window.app.$router.push(path).catch(() => {});
   }, path);
   await expect(page.locator(".settings-dialog")).toBeVisible();
+  // (its opening transition over: a row measured while the dialog scales
+  // in is smaller, and higher or lower, than where it comes to rest. With
+  // the 3D view on, the scene's first compile under software rendering can
+  // hold the page, and the transition with it, for many seconds)
+  await expect(page.locator('.q-dialog [class*="-enter-active"]')).toHaveCount(
+    0,
+    { timeout: 60000 }
+  );
 }
 
 const row = (page, id) => page.locator(`[data-setting="${id}"]`).first();
