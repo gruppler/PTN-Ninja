@@ -71,6 +71,13 @@ const testHook = () => {
   return test && typeof test === "object" ? test : null;
 };
 
+// Disorder as drawn: within its range, 0 to 1, whatever was stored (old
+// storage, a backup, an embed's URL); 0 if it is not a number
+const disorderOf = (ui) => {
+  const value = Number(ui.board3DStacking);
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+};
+
 // Auto's state for the session (utils/quality.js autoQuality's): { tier,
 // streak, trial, refused }, from the stored tier (or Medium) when Auto is
 // first used, and again whenever Auto is chosen after a tier chosen by hand
@@ -209,7 +216,7 @@ export default {
         showUnplayed: state.ui.unplayedPieces,
         buried: state.ui.board3DBuried,
         vertical: this.vertical,
-        stacking: state.ui.board3DStacking,
+        stacking: disorderOf(state.ui),
       });
     },
     // The pieces the last move is shown on, outlined, with Highlight Last

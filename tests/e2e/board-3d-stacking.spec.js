@@ -397,3 +397,24 @@ test("stacking takes no draw calls or programs", async ({ page }) => {
     square.programs,
   ]);
 });
+
+// (final m6) Disorder from storage, a backup or an embed's URL is used
+// only within its range, 0 to 1: more puts pieces through their neighbours
+test("Disorder out of its range is drawn at the nearest end", async ({
+  page,
+}) => {
+  await loadPTN(page, SPREAD);
+  await fromAbove(page);
+  const placed = async (value) => {
+    await stackingOf(page, value);
+    return (await snapshot(page)).pieces
+      .filter((p) => p.square)
+      .map(({ id, x, z, yaw }) => ({ id, x, z, yaw }));
+  };
+  const most = await placed(1);
+  const none = await placed(0);
+  expect(most).not.toEqual(none);
+  expect(await placed(50)).toEqual(most);
+  expect(await placed(-3)).toEqual(none);
+  expect(await placed("a lot")).toEqual(none);
+});
