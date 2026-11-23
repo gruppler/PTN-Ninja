@@ -190,20 +190,19 @@
               </q-item>
               <template v-for="entry in mainEntries">
                 <!-- Scale, and Scale Y under it while they are apart, with
-                     the link between them beside -->
+                     the link between them on Scale's label line (the
+                     sliders keep the card's width) -->
                 <div
                   v-if="entry.id === 'material:scale'"
                   :key="entry.id"
-                  class="material-scale row no-wrap items-center"
+                  class="material-scale"
                 >
-                  <div class="col">
-                    <setting-row :entry="entry" :dark="dark" />
-                    <setting-row
-                      v-if="!scaleLinked"
-                      :entry="allEntries.scaleY"
-                      :dark="dark"
-                    />
-                  </div>
+                  <setting-row :entry="entry" :dark="dark" />
+                  <setting-row
+                    v-if="!scaleLinked"
+                    :entry="allEntries.scaleY"
+                    :dark="dark"
+                  />
                   <q-btn
                     data-material-scale-link
                     class="material-scale-link"
@@ -1209,8 +1208,17 @@ export default {
   .material-copy {
     gap: 8px;
   }
+  .material-scale {
+    position: relative;
+    // (Scale's value clear of the link)
+    > .setting-row:first-child .setting-slider-head {
+      padding-right: 36px;
+    }
+  }
   .material-scale-link {
-    margin-right: 8px;
+    position: absolute;
+    top: 4px;
+    right: 12px;
   }
 }
 
