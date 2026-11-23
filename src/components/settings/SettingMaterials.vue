@@ -31,7 +31,7 @@
 
 <script>
 import { getBoardView } from "../../utils/boardView";
-import { hasMaterials } from "../../utils/materials";
+import { normalMaterialTarget } from "../../utils/materials";
 
 // Settings › Board › 3D › Materials: the editor (whose Reset offers the
 // theme's materials, when it has some, to start from)
@@ -47,15 +47,9 @@ export default {
     ui() {
       return this.$store.state.ui;
     },
-    themeMaterials() {
-      return this.ui.theme && this.ui.theme.materials;
-    },
-    themeHasMaterials() {
-      return hasMaterials(this.themeMaterials);
-    },
     captions() {
       const captions = [];
-      if (this.themeHasMaterials && !this.ui.board3DMaterialsOverTheme) {
+      if (normalMaterialTarget(this.ui) === "theme") {
         captions.push(this.$t("hint.materialsFromTheme"));
       }
       if (getBoardView(this.ui) !== "3d") {

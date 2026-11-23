@@ -90,6 +90,7 @@ import {
 } from "./layout";
 import { applyLooks, squareSlot } from "./looks";
 import {
+  FADED,
   GLASS_REFLECTION,
   GLASS_SHADOW,
   createGlassLayer,
@@ -179,8 +180,7 @@ const TABLE_FADE = [40, TABLE_SIZE / 2 - 10];
 const TABLE_NEAR = 0.6;
 const TABLE_EDGE = 0.8;
 const KINDS = ["flat", "wall", "cap"];
-// The faded pieces' meshes' keys end in this
-const FADED = "faded";
+// (the faded pieces' meshes' keys end in FADED, glass.js's)
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
 // How many of the places a piece rested last, or was going to, its motion

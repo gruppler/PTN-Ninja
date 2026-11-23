@@ -6,7 +6,6 @@ const {
   DEFAULTS,
   PIECE_SLOTS,
   copyPlayer,
-  effectiveMaterialSet,
   emptyMaterialSet,
   hasMaterials,
   normalizeMaterial,
@@ -14,10 +13,12 @@ const {
   resolveMaterials,
   setSlot,
   setSync,
+  shownMaterialSet,
   slotAlpha,
   slotColorChanges,
   slotColors,
   slotLook,
+  slotMaterial,
   slotSource,
   soundMaterial,
   textureDefaults,
@@ -383,18 +384,18 @@ test("normalising repairs anything and never throws", () => {
   }
 });
 
-test("the effective set follows the theme and the switch", () => {
+test("the set shown follows the theme and the switch", () => {
   const global = withSlots([["all", 1, S]]);
   const themed = { materials: { all: { texture: "wood" } } };
   expect(
-    effectiveMaterialSet({
+    shownMaterialSet({
       theme: themed,
       board3DMaterials: global,
       board3DMaterialsOverTheme: false,
     }).all.texture
   ).toBe("wood");
   expect(
-    effectiveMaterialSet({
+    shownMaterialSet({
       theme: themed,
       board3DMaterials: global,
       board3DMaterialsOverTheme: true,
@@ -403,7 +404,7 @@ test("the effective set follows the theme and the switch", () => {
   for (const theme of [{}, { materials: emptyMaterialSet() }]) {
     for (const over of [false, true]) {
       expect(
-        effectiveMaterialSet({
+        shownMaterialSet({
           theme,
           board3DMaterials: global,
           board3DMaterialsOverTheme: over,
@@ -550,4 +551,28 @@ test("Color Variation is wood's, stored as the other numbers", () => {
   expect(normalizeMaterialSet({ all: { colorVariation: 0.8 } }).all).toEqual({
     texture: "none",
   });
+});
+
+// (final m12) The editor's rule for a part's material is the scene's
+test("slotMaterial is the material resolveMaterials draws", () => {
+  const set = normalizeMaterialSet({
+    all: { texture: "wood", roughness: 0.3 },
+    frame: { texture: "metal" },
+    players: {
+      sync: false,
+      1: { flat: { texture: "stone" } },
+      2: { cap: { texture: "metal", sheen: 0.5 } },
+    },
+  });
+  const resolved = resolveMaterials(set);
+  [1, 2].forEach((player) =>
+    PIECE_SLOTS.forEach((slot) =>
+      expect(slotMaterial(set, slot, player), `${slot}:${player}`).toEqual(
+        resolved.pieces[player][slot]
+      )
+    )
+  );
+  ["board1", "board2", "panel", "frame"].forEach((slot) =>
+    expect(slotMaterial(set, slot), slot).toEqual(resolved[slot])
+  );
 });

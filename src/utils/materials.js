@@ -9,8 +9,6 @@ import { cloneDeep, isEqual, isPlainObject } from "lodash";
 
 // The textures a material stores
 export const TEXTURES = ["none", "stone", "wood", "metal"];
-// What a part shows
-export const LOOKS = [...TEXTURES, "glass"];
 // A material's numbers, each 0..1; frost is glass's. "pattern" is how
 // strongly the texture's variation shows (the editor's Noise), "scale" the
 // size of its pattern (0.5 as drawn before it: scene3d/textures.js
@@ -302,6 +300,11 @@ const resolveSlot = (set, slot, player) => {
     : cloneDeep(DEFAULTS[SLOT_GROUP[slot]]);
 };
 
+// A slot's material as it is drawn (resolveSlot), from any set
+export function slotMaterial(set, slot, player = 1) {
+  return resolveSlot(normalizeMaterialSet(set), slot, player);
+}
+
 export function resolveMaterials(set) {
   set = normalizeMaterialSet(set);
   const pieces = {};
@@ -349,11 +352,6 @@ export function normalMaterialTarget(ui) {
     !ui.board3DMaterialsOverTheme
     ? "theme"
     : "mine";
-}
-
-// The set that shows with the Materials dialog closed
-export function effectiveMaterialSet(ui) {
-  return shownMaterialSet(ui);
 }
 
 // For the editor: "own", a parent slot id, "all", "default", or "square"

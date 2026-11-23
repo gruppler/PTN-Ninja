@@ -86,8 +86,11 @@
             <q-item-label caption>{{ shownHint }}</q-item-label>
           </q-item-section>
           <q-item-section v-if="offerSwitch" side>
-            <q-toggle v-model="overTheme" :aria-label="$t(overThemeLabel)">
-              <hint>{{ $t(overThemeLabel) }}</hint>
+            <q-toggle
+              v-model="overTheme"
+              :aria-label="$t('Use My Materials Over the Theme\'s')"
+            >
+              <hint>{{ $t("Use My Materials Over the Theme's") }}</hint>
             </q-toggle>
           </q-item-section>
         </q-item>
@@ -324,9 +327,6 @@ export default {
     // The switch that would show the set edited, when it would
     offerSwitch() {
       return this.target === "mine" || this.themeHasMaterials;
-    },
-    overThemeLabel() {
-      return "Use My Materials Over the Theme's";
     },
     overTheme: {
       get() {

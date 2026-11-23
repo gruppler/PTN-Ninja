@@ -204,6 +204,17 @@ export const MAX_THEME_NAME_LENGTH = 16;
 // Reads theme code (JSON) into a complete theme with a name and ID that
 // don't collide with `existing`. Throws an Error on anything that isn't a
 // theme.
+// Theme code's 3D materials repaired, or dropped if they are not a set
+// (every import); returns the theme
+export const normalizeThemeMaterials = (theme) => {
+  if (isPlainObject(theme.materials)) {
+    theme.materials = normalizeMaterialSet(theme.materials);
+  } else {
+    delete theme.materials;
+  }
+  return theme;
+};
+
 export const parseImportedTheme = (json, existing = []) => {
   let theme;
   try {
@@ -229,11 +240,7 @@ export const parseImportedTheme = (json, existing = []) => {
     name = base.slice(0, MAX_THEME_NAME_LENGTH - suffix.length) + suffix;
   }
   delete theme.isBuiltIn;
-  if (isPlainObject(theme.materials)) {
-    theme.materials = normalizeMaterialSet(theme.materials);
-  } else {
-    delete theme.materials;
-  }
+  normalizeThemeMaterials(theme);
   theme.name = name;
   theme.id = kebabCase(name);
   return computeMissing(theme);

@@ -70,8 +70,9 @@ let sheetReset = null;
 // raised last last: pressed, maximized, or opened last. One not maximized
 // is drawn above one maximized, so a stray press never buries a card under
 // a dialog the height of the window; but the other editor's header button
-// raises it in front of all (raise(true)), maximized or not. Below Quasar's own layer ($z-fullscreen)
-// but for the one in front, so menus and other dialogs stay above them.
+// raises it in front of all (raise(true)), maximized or not. Below
+// Quasar's own layer ($z-fullscreen) but for the one in front, so menus and
+// other dialogs stay above them.
 const Z_FRONT = 6000;
 // `top`: one raised in front of all (raise(true): the other editor's
 // header button), maximized or not, till another is raised
@@ -330,7 +331,6 @@ export default {
         );
       }
     },
-    // In front of the other seamless dialogs (stackStyle)
     // In front of the other seamless dialogs (stackStyle): `top`, in
     // front of all, even one not maximized while this one is (the other
     // editor's header button); else as it ranks (a press, maximized, or
@@ -407,7 +407,7 @@ export default {
         moveEvent.preventDefault();
         const height = Math.max(
           handle.offsetHeight,
-          Math.min(window.innerHeight, start - dy)
+          Math.min(this.$q.screen.height, start - dy)
         );
         sheet.height = height;
       };
@@ -437,7 +437,7 @@ export default {
         setTimeout(() => window.removeEventListener("click", swallow, true), 0);
         const height = content.offsetHeight;
         this.sheetDragging = false;
-        if (height >= window.innerHeight * (1 - SHEET_SNAP)) {
+        if (height >= this.$q.screen.height * (1 - SHEET_SNAP)) {
           // Maximized, eased there from here (the maximized watcher); its
           // Maximize then goes back to the height before this drag
           this.toggleMaximized();

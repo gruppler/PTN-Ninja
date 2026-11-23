@@ -20,32 +20,10 @@
 //   close.
 // - A slider dragged: each step drawn, kept as the drag ends (or the
 //   editor closes), not on every step.
-import { cloneDeep, isEqual, isPlainObject, union } from "lodash";
+import { cloneDeep, isEqual, union } from "lodash";
+import { changedKeys, getKey, setKey, withKeys } from "../utils/themeKeys";
 import { withSavedTheme } from "../utils/themeNames";
 
-// A theme's values by key: "boardStyle", "colors.player1flat", …
-const keyOf = (key) => {
-  const dot = key.indexOf(".");
-  return dot < 0 ? [key] : [key.slice(0, dot), key.slice(dot + 1)];
-};
-const getKey = (theme, key) => {
-  const [top, sub] = keyOf(key);
-  if (sub === undefined) {
-    return theme[top];
-  }
-  return theme[top] ? theme[top][sub] : undefined;
-};
-const setKey = (theme, key, value) => {
-  const [top, sub] = keyOf(key);
-  const target = sub === undefined ? theme : (theme[top] = theme[top] || {});
-  const name = sub === undefined ? top : sub;
-  if (value === undefined) {
-    delete target[name];
-  } else {
-    target[name] = cloneDeep(value);
-  }
-  return theme;
-};
 // The stored theme an editor's change to `theme` is kept in at once: the
 // materials editor's, on a theme of your own chosen as the editors opened
 const storedFor = (state, rootState, editor, theme) =>
@@ -54,33 +32,6 @@ const storedFor = (state, rootState, editor, theme) =>
   state.initialTheme &&
   theme.id === state.initialTheme.id &&
   rootState.ui.themes.find((other) => other.id === theme.id);
-
-// A theme's values kept whole, not by their own keys: its 3D materials,
-// one set
-const WHOLE = ["materials"];
-
-// The keys whose values differ between two themes
-export const changedKeys = (a, b) => {
-  const keys = [];
-  union(Object.keys(a), Object.keys(b)).forEach((top) => {
-    if (
-      !WHOLE.includes(top) &&
-      isPlainObject(a[top]) &&
-      isPlainObject(b[top])
-    ) {
-      union(Object.keys(a[top]), Object.keys(b[top])).forEach((sub) => {
-        if (!isEqual(a[top][sub], b[top][sub])) {
-          keys.push(`${top}.${sub}`);
-        }
-      });
-    } else if (!isEqual(a[top], b[top])) {
-      keys.push(top);
-    }
-  });
-  return keys;
-};
-export const withKeys = (theme, keys, from) =>
-  keys.reduce((theme, key) => setKey(theme, key, getKey(from, key)), theme);
 
 // What an editor changed since it opened: `snapshot`, the theme as it
 // opened (or as last saved); `touched`, the keys it changed since; and

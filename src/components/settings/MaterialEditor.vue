@@ -245,23 +245,23 @@
 </template>
 
 <script>
-import { cloneDeep, intersection, isEqual } from "lodash";
+import { intersection, isEqual } from "lodash";
 import {
   BOARD_SLOTS,
-  DEFAULTS,
   FIELDS,
   PIECE_SLOTS,
   SLOT_GROUP,
   collapse,
   copyPlayer,
-  normalizeMaterial,
   normalizeMaterialSet,
   setSlot,
   setSync,
   slotAlpha,
   slotColorChanges,
   slotColors,
+  slotMaterial,
   slotSource,
+  TEXTURES,
   textureDefaults,
 } from "../../utils/materials";
 import { configScope, localEntry } from "../../settings/scope";
@@ -478,9 +478,7 @@ export default {
       return this.isGlass ? "glass" : this.material.texture;
     },
     textures() {
-      return ["none", "stone", "wood", "metal"].concat(
-        this.slot === "rings" ? [] : ["glass"]
-      );
+      return TEXTURES.concat(this.slot === "rings" ? [] : ["glass"]);
     },
     // The other slots whose colour its Glass and Opacity change
     shared() {
@@ -933,30 +931,14 @@ export default {
           return this.$t("materials.uses", { name: this.sourceName(source) });
       }
     },
-    // A slot's material as it is drawn: its own, its nearest parent's, or
-    // its defaults; all's over its defaults. Rings without their own show
-    // the light squares'.
+    // A slot's material as it is drawn (utils/materials.js slotMaterial,
+    // the scene's and the sounds' rule). Rings without their own show the
+    // light squares'.
     materialOf(slot, player) {
-      const source = slotSource(this.set, slot, player);
-      const at = source === "own" ? slot : source;
-      const group = SLOT_GROUP[slot] || "piece";
-      const defaults = cloneDeep(DEFAULTS[group] || DEFAULTS.piece);
-      if (at === "all") {
-        return {
-          ...textureDefaults(this.set.all.texture, group),
-          ...cloneDeep(this.set.all),
-        };
-      }
-      if (at === "square") {
+      if (slotSource(this.set, slot, player) === "square") {
         return this.materialOf("board1", player);
       }
-      if (at === "default") {
-        return defaults;
-      }
-      const own = PIECE_SLOTS.includes(at)
-        ? this.set.players[this.sync ? 1 : player][at]
-        : this.set[at];
-      return normalizeMaterial(own, SLOT_GROUP[at]) || defaults;
+      return slotMaterial(this.set, slot, player);
     },
     // The slot made its own with `changes` (and the parts with its
     // material, with the toggle on); all's keeps only what is set. Every

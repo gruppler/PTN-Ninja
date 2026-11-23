@@ -607,8 +607,8 @@ export function createFrameCopy(renderer, uniforms = glassUniforms()) {
   };
 }
 
-// The faded pieces' meshes' keys end in this (scene.js's FADED)
-const FADED = "faded";
+// The faded pieces' meshes' keys end in this (scene.js uses it)
+export const FADED = "faded";
 
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
 // use. `materials` are the solid pieces' materials, keyed as their meshes are
