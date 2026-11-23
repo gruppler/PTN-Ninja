@@ -1742,36 +1742,44 @@ const huesOf = (patch, plain) => {
     lighter: share((p) => p.lum > p.baseLum + 3),
     darker: share((p) => p.lum < p.baseLum - 3),
     hue: Math.max(spread("red"), spread("blue")),
+    // (how far a darker pixel's light is redder: late wood warmer)
+    warmth: correlation(
+      pixels.map((p) => p.lum - p.baseLum),
+      pixels.map((p) => p.red)
+    ),
   };
 };
-// A patch's pixels as [r, g, b] (null outside it), as drawn now
-const pixelsAt = (page, spot) =>
-  page.evaluate(async (spot) => {
-    const { camera } = await window.app.$scene3d();
-    const vm = window.__vm.BoardScene;
-    const gl = vm.$el.getContext("webgl2");
-    vm.scene.readPixel(0, 0);
-    const w = gl.drawingBufferWidth;
-    const h = gl.drawingBufferHeight;
-    const data = new Uint8Array(w * h * 4);
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    const ratio = w / vm.$el.getBoundingClientRect().width;
-    const pixels = [];
-    const n = 48;
-    for (let j = 0; j < n; j++) {
-      for (let i = 0; i < n; i++) {
-        const [x, y] = camera.project(vm.camera, [
-          spot.x + spot.half * ((2 * i) / (n - 1) - 1),
-          spot.y,
-          spot.z + spot.half * ((2 * j) / (n - 1) - 1),
-        ]);
-        const k =
-          ((h - 1 - Math.floor(y * ratio)) * w + Math.floor(x * ratio)) * 4;
-        pixels.push([data[k], data[k + 1], data[k + 2]]);
+// A patch's pixels as [r, g, b] (null outside it), as drawn now, read on a
+// grid of n × n points
+const pixelsAt = (page, spot, n = 48) =>
+  page.evaluate(
+    async ([spot, n]) => {
+      const { camera } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const gl = vm.$el.getContext("webgl2");
+      vm.scene.readPixel(0, 0);
+      const w = gl.drawingBufferWidth;
+      const h = gl.drawingBufferHeight;
+      const data = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      const ratio = w / vm.$el.getBoundingClientRect().width;
+      const pixels = [];
+      for (let j = 0; j < n; j++) {
+        for (let i = 0; i < n; i++) {
+          const [x, y] = camera.project(vm.camera, [
+            spot.x + spot.half * ((2 * i) / (n - 1) - 1),
+            spot.y,
+            spot.z + spot.half * ((2 * j) / (n - 1) - 1),
+          ]);
+          const k =
+            ((h - 1 - Math.floor(y * ratio)) * w + Math.floor(x * ratio)) * 4;
+          pixels.push([data[k], data[k + 1], data[k + 2]]);
+        }
       }
-    }
-    return { pixels };
-  }, spot);
+      return { pixels };
+    },
+    [spot, n]
+  );
 test("wood's Color Variation moves the colour both ways, its mean the theme's", async ({
   page,
 }) => {
@@ -1813,6 +1821,8 @@ test("wood's Color Variation moves the colour both ways, its mean the theme's", 
   // own few levels over one square: within 3 of it, in each channel)
   expect(tan[0].hue, label).toBeLessThan(0.004);
   expect(tan[1].hue, label).toBeGreaterThan(0.01);
+  // late wood (darker) the warmer: its red share up as its light goes down
+  expect(tan[1].warmth, label).toBeLessThan(-0.2);
   expect(tan[1].lighter, label).toBeGreaterThan(0.1);
   expect(tan[1].darker, label).toBeGreaterThan(0.1);
   [0, 1, 2].forEach((c) => {
@@ -1850,6 +1860,90 @@ test("wood's Color Variation moves the colour both ways, its mean the theme's", 
       greyLabel
     ).toBeLessThanOrEqual(3)
   );
+});
+
+// On saturated colours too (a red, a green and a purple, the board's own),
+// Color Variation keeps the mean the theme colour's (within 3 levels of
+// wood's own at 0, in each channel), at its default and at 1, at the
+// board's own Noise and at 1; and the late wood (the darkest fifth of the
+// pixels) keeps the theme colour's hue, within 15° in Oklab: no channel
+// clipped, no hue turned into another family. Read from straight above over
+// the whole board's squares, each its own region of the pattern
+// (uniqueness 1), so that its bands, a few to a square, average out.
+const SATURATED = { red: "#c81414", green: "#28b43c", purple: "#9628aa" };
+const oklabOf = (rgb) => {
+  const [r, g, b] = rgb.map(toLinear);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+};
+const hueOf = (rgb) => {
+  const [, a, b] = oklabOf(rgb);
+  return (Math.atan2(b, a) * 180) / Math.PI;
+};
+const turnBetween = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+test("Color Variation keeps a saturated colour's mean and hue", async ({
+  page,
+}) => {
+  test.setTimeout(600000);
+  await show(page, "classic", ZEN_EMPTY, [0, 0]);
+  await orthographic(page);
+  const { x, z } = (await snapshot(page)).squares.find((q) => q.coord === "c3");
+  const spot = { x, y: 0, z, half: 2.4 };
+  const board = (fields) => {
+    const set = emptyMaterialSet();
+    ["board", "board1", "board2"].forEach(
+      (slot) =>
+        (set[slot] = {
+          ...textureDefaults("wood", "board"),
+          uniqueness: 1,
+          ...fields,
+        })
+    );
+    return set;
+  };
+  const found = [];
+  for (const [name, colour] of Object.entries(SATURATED)) {
+    await saveCopy(page, "classic", { board1: colour, board2: colour });
+    await setMaterials(page, emptyMaterialSet());
+    const plain = await pixelsAt(page, spot, 160);
+    const theme = meanOf(plain.pixels);
+    for (const pattern of [textureDefaults("wood", "board").pattern, 1]) {
+      await setMaterials(page, board({ pattern, colorVariation: 0 }));
+      const still = meanOf((await pixelsAt(page, spot, 160)).pixels);
+      for (const colorVariation of [
+        textureDefaults("wood").colorVariation,
+        1,
+      ]) {
+        await setMaterials(page, board({ pattern, colorVariation }));
+        const { pixels } = await pixelsAt(page, spot, 160);
+        const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const late = pixels
+          .slice()
+          .sort((a, b) => lum(a) - lum(b))
+          .slice(0, Math.floor(pixels.length / 5));
+        found.push({
+          name,
+          pattern,
+          colorVariation,
+          drift: Math.max(
+            ...[0, 1, 2].map((c) => Math.abs(meanOf(pixels)[c] - still[c]))
+          ),
+          turn: turnBetween(hueOf(meanOf(late)), hueOf(theme)),
+        });
+      }
+    }
+  }
+  const label = JSON.stringify(found);
+  for (const f of found) {
+    expect(f.drift, label).toBeLessThanOrEqual(3);
+    expect(f.turn, label).toBeLessThanOrEqual(15);
+  }
 });
 
 test("a capstone's top is end grain, a flat's top long grain", async ({

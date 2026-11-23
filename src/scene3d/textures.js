@@ -246,21 +246,23 @@ export const METAL_ACROSS = 14;
 export const METAL_SIDE = 0.9;
 export const METAL_FACE = 0.99;
 
-// Wood's Color Variation (TEXTURE_FRAGMENT's texVary): at 1, in Oklab, its
-// grain scales the colour's light by up to WOOD_VARY_L either way (late
-// wood darker, early lighter), and its bands (WOOD_BANDS times as slow
-// across the grain as it) by WOOD_BAND_L; late wood WOOD_VARY_C more saturated and
-// turned WOOD_VARY_HUE radians warmer, early wood the other way, each band
-// turned by up to WOOD_BAND_HUE. The light moves only as far as the colour
-// has room below white beside the pattern's own (the pattern's rule), and
-// hue and chroma as the colour has chroma (a grey stays grey): each a shift
-// about the colour, both ways, whose mean is the colour.
+// Wood's Color Variation (TEXTURE_FRAGMENT's texVary): at 1, its grain
+// scales the colour's light by up to WOOD_VARY_L either way (late wood
+// darker, early lighter), and its bands (WOOD_BANDS times as slow across
+// the grain as it) by WOOD_BAND_L; in Oklab, late wood is WOOD_VARY_C more
+// saturated and turned up to WOOD_VARY_HUE radians toward WOOD_WARM (wood's
+// orange-brown, about 55°), early wood the other way, each band by up to
+// WOOD_BAND_HUE: a few degrees, and only for hues near enough to it to stay
+// in their family (none for a green, a blue or a purple). Each is a shift
+// about the colour, both ways, whose mean is the colour, sized for the
+// material so that no channel leaves 0..1 (texVary).
 export const WOOD_BANDS = 0.3;
 export const WOOD_VARY_L = 0.25;
 export const WOOD_BAND_L = 0.15;
 export const WOOD_VARY_C = 0.3;
-export const WOOD_VARY_HUE = 0.15;
-export const WOOD_BAND_HUE = 0.12;
+export const WOOD_VARY_HUE = 0.08;
+export const WOOD_BAND_HUE = 0.06;
+export const WOOD_WARM = 0.96;
 
 // How much finer a group's pattern is than its recipe's scale: a board,
 // panel or frame part is far larger than a piece
@@ -507,30 +509,73 @@ export const TEXTURE_HEAD = /* glsl */ `
     ) * (lms * lms * lms);
   }
   // Wood's Color Variation (WOOD_VARY_L and the rest): the linear colour
-  // rgb (base, as it was before the pattern darkened or lightened it) moved
-  // about itself by the grain d and the band v, at amount, its light by no
-  // more than room (a share of base) either way. Every shift is odd in d
-  // and v, so that, as theirs, its mean is none: the light a factor on base
-  // added to the pattern's; hue and chroma the half difference of base
-  // moved in Oklab one way and the other (their curve's bend cancelling),
-  // the chroma scaled and the hue turned (as a shear) by base's own chroma,
-  // so that a grey stays grey.
-  vec3 texVary(vec3 rgb, vec3 base, float d, float v, float amount, float room) {
-    float light = min(
+  // rgb (base, as it was before the pattern, by amount, darkened or
+  // lightened it; that by up to pattern of base either way) moved about
+  // itself by the grain d and the band v, at amount. Every shift is odd in
+  // d and v, so that, as theirs, its mean is none: the light a factor on
+  // base added to the pattern's; hue and chroma the half difference of base
+  // moved in Oklab one way and the other (their curve's bend cancelling).
+  // Each is sized for the material, not the point, so that it stays odd:
+  // the light within half the room base leaves below white and above black
+  // beside the pattern's, the hue and chroma shrunk till their largest
+  // (d and v at their ends) keeps every channel at or above 0 at the
+  // darkest the light can reach: none is ever clipped there. (Above, a
+  // light colour's top channel may pass 1 by the hue's few levels, as the
+  // pattern leaves it no room: lit, it is as any light surface.) Late wood is more saturated, by base's
+  // own chroma (a grey stays grey), and turned toward wood's warm hue
+  // (WOOD_WARM), as far as its hue lies near enough that this keeps its
+  // family; a hue further round (a green, a blue, a purple) varies in
+  // lightness and chroma alone.
+  vec3 texVary(
+    vec3 rgb,
+    vec3 base,
+    float d,
+    float v,
+    float amount,
+    float pattern
+  ) {
+    float top = max(max(base.r, base.g), base.b);
+    // (the light takes no more than half the room, leaving the rest to the
+    // hue and chroma)
+    float reach = min(
       amount,
-      room / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))}
-    ) * (${glslFloat(WOOD_VARY_L)} * d + ${glslFloat(WOOD_BAND_L)} * v);
+      0.5 * min(
+        max(1.0 / max(top, 1e-4) - 1.0 - pattern, 0.0),
+        max(1.0 - pattern, 0.0)
+      ) / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))}
+    );
+    float light = reach
+      * (${glslFloat(WOOD_VARY_L)} * d + ${glslFloat(WOOD_BAND_L)} * v);
     vec3 lab0 = texOklab(base);
-    float turn = amount * (
-      ${glslFloat(WOOD_VARY_HUE)} * d + ${glslFloat(WOOD_BAND_HUE)} * v
+    float hue = atan(lab0.z, lab0.y);
+    float toWarm = clamp(
+      2.0 * sin(${glslFloat(WOOD_WARM)} - hue),
+      -1.0,
+      1.0
+    ) * max(cos(hue - ${glslFloat(WOOD_WARM)}), 0.0);
+    // (the shift in Oklab at d and v, before it is sized)
+    #define TEX_VARY_SHIFT(d, v) vec3(0.0, \
+      -amount * ${glslFloat(WOOD_VARY_C)} * (d) * lab0.yz \
+        + amount * toWarm * ( \
+          -${glslFloat(WOOD_VARY_HUE)} * (d) + ${glslFloat(
+  WOOD_BAND_HUE
+)} * (v) \
+        ) * vec2(-lab0.z, lab0.y))
+    #define TEX_VARY_HUE(s) \
+      (0.5 * (texFromOklab(lab0 + (s)) - texFromOklab(lab0 - (s))))
+    // (its largest, at the ends of d and v, either way round)
+    vec3 most = max(
+      abs(TEX_VARY_HUE(TEX_VARY_SHIFT(1.0, 1.0))),
+      abs(TEX_VARY_HUE(TEX_VARY_SHIFT(1.0, -1.0)))
     );
-    vec3 shift = vec3(
-      0.0,
-      -amount * ${glslFloat(WOOD_VARY_C)} * d * lab0.yz
-        + turn * vec2(-lab0.z, lab0.y)
-    );
-    vec3 hue = 0.5 * (texFromOklab(lab0 + shift) - texFromOklab(lab0 - shift));
-    return clamp(rgb + base * light + hue, 0.0, 1.0);
+    float span = pattern + reach
+      * ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))};
+    vec3 fits = base * (1.0 - span) / max(most, vec3(1e-6));
+    float size = clamp(min(min(fits.r, fits.g), fits.b), 0.0, 1.0);
+    vec3 shift = TEX_VARY_HUE(TEX_VARY_SHIFT(d, v)) * size;
+    #undef TEX_VARY_SHIFT
+    #undef TEX_VARY_HUE
+    return max(rgb + base * light + shift, 0.0);
   }
   // Wood's ramp of five stops, at -1, -0.5, 0, 0.5 and 1
   float texWoodRamp(float u) {
@@ -924,7 +969,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       tex.d,
       tex.v,
       matC.y,
-      max(1.0 / max(texTop, 1e-4) - 1.0 - texAmount, 0.0)
+      texAmount
     );
   }
   float texR = tex.r;
