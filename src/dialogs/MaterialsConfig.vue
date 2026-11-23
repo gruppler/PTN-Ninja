@@ -608,6 +608,10 @@ export default {
 .materials-config-list {
   width: 360px;
   max-width: 100%;
+  // (room for the parts beside the editor: MaterialEditor's two columns)
+  @media (min-width: 1400px) {
+    width: 660px;
+  }
   .q-dialog__inner--maximized & {
     width: 100%;
     flex: 1 1 auto;
@@ -615,6 +619,20 @@ export default {
   // (a sheet across the foot of a phone's screen: its whole width)
   .q-dialog__inner--bottom & {
     width: 100%;
+  }
+}
+// The save row is as wide as the card, and never widens it: its hint wraps
+.materials-save {
+  width: 0;
+  min-width: 100%;
+}
+// (over the cap on a dialog not maximized, app.scss: both columns fit)
+@media (min-width: 1400px) {
+  body
+    .q-dialog.materials-config
+    .q-dialog__inner--minimized
+    > .dialog-content {
+    max-width: 700px;
   }
 }
 // At the foot of a phone's screen: the board shows above it, and takes

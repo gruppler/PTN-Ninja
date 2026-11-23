@@ -1496,6 +1496,51 @@ test("a drag on This Theme's keeps the theme once, as it ends", async ({
   expect((await savedTheme(page, id)).materials.all.roughness).toBe(last);
 });
 
+// The save row's hint wraps in the card: it never widens it past the form
+test("the save row's hint wraps, and leaves the card its width", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  const width = () => dialog(page).evaluate((card) => card.offsetWidth);
+  const before = await width();
+  await chooseTarget(page, "theme");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Wood");
+  const bar = dialog(page).locator("[data-material-save]");
+  await expect(bar).toBeVisible();
+  expect(await width()).toBe(before);
+  // (two lines or more of the caption)
+  const lines = await bar.locator(".q-item__label").evaluate((label) => {
+    const style = getComputedStyle(label);
+    return label.offsetHeight / parseFloat(style.lineHeight);
+  });
+  expect(lines).toBeGreaterThan(1.5);
+});
+
+// Not maximized, on a screen wide enough: the parts beside the editor
+test("on a wide screen, the parts sit beside the editor", async ({ page }) => {
+  await openMaterials(page);
+  const layout = dialog(page).locator("[data-material-layout]");
+  await expect(layout).toHaveAttribute("data-material-layout", "narrow");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(layout).toHaveAttribute("data-material-layout", "wide");
+  await expect(
+    page.locator(".materials-config .q-dialog__inner--minimized")
+  ).toHaveCount(1);
+  // The save row no wider than the two columns
+  await chooseTarget(page, "theme");
+  await chooseTexture(page, "Wood");
+  const bar = dialog(page).locator("[data-material-save]");
+  await expect(bar).toBeVisible();
+  const [card, form] = await page.evaluate(() => [
+    document.querySelector(".materials-config .dialog-content").offsetWidth,
+    document.querySelector(".materials-config-list").offsetWidth,
+  ]);
+  expect(card - form).toBeLessThan(20);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(layout).toHaveAttribute("data-material-layout", "narrow");
+});
+
 test("This Theme's, on a built-in theme, is kept only on Save", async ({
   page,
 }) => {

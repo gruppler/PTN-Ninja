@@ -201,6 +201,9 @@ test("Back closes the editor opened last; reload opens what the address says", a
   await expect(themeCard(page)).toBeVisible();
   await expect.poll(() => path(page)).toBe("/theme");
   // A part's page with both open: Back returns to the parts, then closes
+  // (a page at a time: narrower than the screen that puts the parts beside
+  // the editor)
+  await page.setViewportSize({ width: 1360, height: 900 });
   await otherButton(themeCard(page)).click();
   await expect(materialsCard(page)).toBeVisible();
   await settledDialogs(page);
@@ -1446,6 +1449,9 @@ test.describe("stacking", () => {
   test("the button raises a maximized editor over the other, and back", async ({
     page,
   }) => {
+    // (the cards narrow enough that Materials, maximized, lies under the
+    // Theme card's middle)
+    await page.setViewportSize({ width: 1360, height: 900 });
     await openBoth(page);
     const field = await colorField(page, "Player 1 Flat");
     await field.fill("#336699");
