@@ -230,10 +230,9 @@ export default {
         target === "theme" ? theme.materials : ui.board3DMaterials
       ),
       theme,
-      // Its colours and materials as the editor found them: what Reset
-      // puts back on a theme of your own
+      // Its colours as the editor found them: what Reset puts back on a
+      // theme of your own
       openedColors: cloneDeep(theme.colors),
-      openedMaterials: cloneDeep(theme.materials),
       name: "",
       // The part whose page is shown alone, by name, or null
       page: null,
@@ -278,6 +277,11 @@ export default {
     // The part open, from the route ("flat", "flat:2", …), or null
     part() {
       return this.$route.params.part || null;
+    },
+    // The theme's materials as it is saved (or built), whatever is drawn
+    savedMaterials() {
+      const saved = this.$store.getters["ui/theme"](this.theme.id);
+      return saved ? saved.materials : undefined;
     },
     themeHasMaterials() {
       return hasMaterials(this.theme.materials);
@@ -333,7 +337,7 @@ export default {
     resets() {
       if (this.target === "theme") {
         return [
-          hasMaterials(this.openedMaterials) && {
+          hasMaterials(this.savedMaterials) && {
             to: "saved",
             label: "Reset to the Saved Materials",
           },
@@ -361,7 +365,6 @@ export default {
       if (!isEqual(theme, this.sentTheme) && !isEqual(theme, this.theme)) {
         if (theme.id !== this.theme.id) {
           this.openedColors = cloneDeep(theme.colors);
-          this.openedMaterials = cloneDeep(theme.materials);
         }
         this.theme = cloneDeep(theme);
         // (the theme's materials, edited here: as the theme has them now)
@@ -538,8 +541,7 @@ export default {
       });
     },
     // The set edited reset `to`: "none"; "theme", a copy of the theme's;
-    // "mine", a copy of mine; "saved", the theme's as the editor found
-    // them. And the see-through Glass and Opacity gave the colours put back
+    // "mine", a copy of mine; "saved", the theme's as it is saved. And the see-through Glass and Opacity gave the colours put back
     // (a built-in theme's as it is built, else as they were when the editor
     // opened), both drawn in one frame
     reset(to) {
@@ -553,7 +555,7 @@ export default {
           const from = {
             theme: this.theme.materials,
             mine: this.stored,
-            saved: this.openedMaterials,
+            saved: this.savedMaterials,
           }[to];
           this.setMaterials(
             from ? normalizeMaterialSet(cloneDeep(from)) : emptyMaterialSet()

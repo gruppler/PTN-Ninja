@@ -1556,8 +1556,13 @@ test("Reset on This Theme's: to the saved, to mine, or to none", async ({
   await chooseSlot(page, "all");
   await chooseTexture(page, "Stone");
   await expect.poll(async () => (await kept()).all.texture).toBe("stone");
+  // (kept at once, on a theme of your own: the saved materials are these;
+  // editors-both.spec.js has the Theme editor's unsaved change put back)
   await resetDialog(page, "Reset to the Saved Materials");
-  await expect.poll(kept).toEqual(normalizeMaterialSet(WOOD));
+  await expect
+    .poll(() => store(page, "state.ui.theme.materials.all.texture"))
+    .toBe("stone");
+  expect((await kept()).all.texture).toBe("stone");
   await resetDialog(page, "Reset to My Materials");
   await expect.poll(kept).toEqual(normalizeMaterialSet(METAL));
   await resetDialog(page, "Reset to No Materials");

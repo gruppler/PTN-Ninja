@@ -966,6 +966,72 @@ test("on a narrow screen, Materials keeps its set across the Theme editor", asyn
   );
 });
 
+// (Task 11 M3) "Reset to the Saved Materials": the theme's as it is saved,
+// not as Materials found it (the Theme editor's unsaved change)
+const resetMenu = async (page) => {
+  await materialsCard(page)
+    .getByRole("button", { name: "Reset", exact: true })
+    .click();
+  const items = page.locator(".q-menu .q-item");
+  await expect(items.first()).toBeVisible();
+  return items;
+};
+test("Reset to the Saved Materials puts back the theme's as saved", async ({
+  page,
+}) => {
+  await setUI(page, "board3DMaterials", METAL_SET);
+  await ownTheme(page);
+  // Saved with none; Use My Materials in the Theme editor: none to put back
+  await go(page, "/theme");
+  await themeCard(page).locator("[data-theme-use-materials]").click();
+  await expect
+    .poll(() => store(page, "state.ui.theme.materials"))
+    .toEqual(METAL_SET);
+  await otherButton(themeCard(page)).click();
+  await expect(materialsCard(page)).toBeVisible();
+  await settledDialogs(page);
+  await expect(targetButton(page, "theme")).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  let items = await resetMenu(page);
+  await expect(items.filter({ hasText: "Saved" })).toHaveCount(0);
+  await materialsCard(page)
+    .getByRole("button", { name: "Reset", exact: true })
+    .click();
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+  await closeMaterials(page);
+  await expect(materialsCard(page)).toHaveCount(0);
+  await cancelTheme(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+
+  // Saved with wood; Remove Materials in the Theme editor: wood put back
+  await page.evaluate(async (materials) => {
+    const { state, dispatch } = window.app.$store;
+    await dispatch("ui/SET_UI", [
+      "themes",
+      state.ui.themes.map((theme) =>
+        theme.id === "both-editors" ? { ...theme, materials } : theme
+      ),
+    ]);
+    await dispatch("ui/SET_UI", ["themeID", "both-editors"]);
+  }, WOOD_SET);
+  await go(page, "/theme");
+  await themeCard(page).locator("[data-theme-remove-materials]").click();
+  await expect
+    .poll(() => store(page, "'materials' in state.ui.theme"))
+    .toBe(false);
+  await otherButton(themeCard(page)).click();
+  await expect(materialsCard(page)).toBeVisible();
+  await settledDialogs(page);
+  items = await resetMenu(page);
+  await items.filter({ hasText: "Reset to the Saved Materials" }).click();
+  await page.locator(".q-dialog").getByRole("button", { name: "OK" }).click();
+  await expect
+    .poll(() => store(page, "state.ui.theme.materials"))
+    .toEqual(WOOD_SET);
+});
+
 test("Materials closed beside the Theme editor opens again on the theme's", async ({
   page,
 }) => {
