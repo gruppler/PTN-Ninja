@@ -308,7 +308,15 @@ import ImportButton from "../components/controls/ImportButton";
 import ThemeSelector from "../components/controls/ThemeSelector";
 import ColorPicker from "../components/controls/ColorPicker";
 
-import { cloneDeep, debounce, isEqual, omit, pick, throttle } from "lodash";
+import {
+  cloneDeep,
+  debounce,
+  isEqual,
+  isPlainObject,
+  omit,
+  pick,
+  throttle,
+} from "lodash";
 import {
   BOARD_STYLES,
   PRIMARY_COLOR_IDS,
@@ -317,6 +325,7 @@ import {
   computeFrom,
   themeForExport,
 } from "../themes";
+import { normalizeMaterialSet } from "../utils/materials";
 import {
   isUniqueThemeName,
   isValidThemeName,
@@ -482,6 +491,12 @@ export default {
       }
       if (!theme || typeof theme !== "object" || !theme.colors) {
         throw new Error("Invalid theme");
+      }
+      // (its 3D materials repaired, or dropped, as any import does)
+      if (isPlainObject(theme.materials)) {
+        theme.materials = normalizeMaterialSet(theme.materials);
+      } else {
+        delete theme.materials;
       }
       this.theme = theme;
       this.preview();
