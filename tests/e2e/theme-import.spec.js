@@ -190,8 +190,10 @@ test.describe("theme import", () => {
   }) => {
     await openApp(page);
     const materials = normalizeMaterialSet({
-      players: { 1: { flat: { texture: "wood", frost: 0.6 } } },
+      players: { 1: { flat: { texture: "wood", frost: 0.6, scaleY: 0.2 } } },
+      board2: { texture: "wood", orientation: "devi", scaleY: 0.8 },
     });
+    expect(materials.board2.orientation).toBe("devi");
     const saved = await page.evaluate(async (materials) => {
       const store = window.app.$store;
       const theme = {

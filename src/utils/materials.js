@@ -27,6 +27,21 @@ export const FIELDS = [
   "frost",
 ];
 
+// How the board's squares turn their pattern (a material's `orientation`;
+// scene3d/layout.js orientationAngle): each its own way by Uniqueness, as
+// before ("random", the default), all one way, a quarter turn apart like a
+// checkerboard, all at 45°, or as the Devi board has them
+export const ORIENTATIONS = [
+  "random",
+  "aligned",
+  "alternating",
+  "diagonal",
+  "devi",
+];
+// The slots that draw the board's squares: the only ones whose orientation
+// is kept (every other slot's is "random")
+export const ORIENTED_SLOTS = ["board", "board1", "board2"];
+
 export const PIECE_SLOTS = [
   "flat",
   "flatEdge",
@@ -87,6 +102,10 @@ const material = (roughness) => ({
   clearcoat: 0,
   bump: 0.5,
   frost: 0,
+  // Scale across the pattern (its Y; Scale is along it, its X), or null for
+  // the same as Scale
+  scaleY: null,
+  orientation: "random",
 });
 
 // Today's look: a part with no material, or whose material lacks a number
@@ -195,8 +214,24 @@ export function normalizeMaterial(input, group = "piece") {
   if (result.texture !== "wood") {
     result.colorVariation = 0;
   }
+  result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
+  // (none has no pattern to turn)
+  result.orientation =
+    result.texture !== "none" && ORIENTATIONS.includes(input.orientation)
+      ? input.orientation
+      : "random";
   return result;
 }
+
+// A slot's material as normalizeMaterial gives it, its orientation "random"
+// unless the slot draws the board's squares
+const normalizeSlot = (input, slot) => {
+  const material = normalizeMaterial(input, SLOT_GROUP[slot]);
+  if (material && !ORIENTED_SLOTS.includes(slot)) {
+    material.orientation = "random";
+  }
+  return material;
+};
 
 // all's material: only the numbers it sets (each clamped), and its texture
 // ("none" unless one is set)
@@ -218,6 +253,10 @@ const normalizeAll = (input) => {
   if (result.texture !== "wood") {
     delete result.colorVariation;
   }
+  // (Scale Y as Scale is; no orientation: all is not the squares' own)
+  if (isNumber(input.scaleY)) {
+    result.scaleY = clamp(input.scaleY);
+  }
   return result;
 };
 
@@ -228,7 +267,7 @@ export function normalizeMaterialSet(input) {
   }
   set.all = normalizeAll(input.all);
   BOARD_SLOTS.forEach((slot) => {
-    set[slot] = normalizeMaterial(input[slot], SLOT_GROUP[slot]);
+    set[slot] = normalizeSlot(input[slot], slot);
   });
   const players = input.players;
   if (isPlainObject(players)) {
@@ -239,10 +278,7 @@ export function normalizeMaterialSet(input) {
       const slots = players[player];
       if (isPlainObject(slots)) {
         PIECE_SLOTS.forEach((slot) => {
-          set.players[player][slot] = normalizeMaterial(
-            slots[slot],
-            SLOT_GROUP[slot]
-          );
+          set.players[player][slot] = normalizeSlot(slots[slot], slot);
         });
       }
     });
@@ -373,9 +409,7 @@ export function slotSource(set, slot, player = 1) {
 export function setSlot(set, slot, player, material) {
   set = normalizeMaterialSet(cloneDeep(set));
   material =
-    slot === "all"
-      ? normalizeAll(material)
-      : normalizeMaterial(material, SLOT_GROUP[slot]);
+    slot === "all" ? normalizeAll(material) : normalizeSlot(material, slot);
   if (PIECE_SLOTS.includes(slot)) {
     if (set.players.sync) {
       set.players[1][slot] = material;
