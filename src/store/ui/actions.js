@@ -119,7 +119,7 @@ function processThumbnailQueue() {
   });
 }
 
-export const SET_THEME = ({ state, getters, commit }, theme) => {
+export const SET_THEME = ({ state, getters, commit, rootState }, theme) => {
   if (isString(theme)) {
     theme = getters.theme(theme);
   }
@@ -144,6 +144,14 @@ export const SET_THEME = ({ state, getters, commit }, theme) => {
   // themeID setting, SET_UI theme, or an embed's &theme= URL param)
   if (theme.id && theme.id !== state.themeID) {
     commit("SET_UI", ["themeID", theme.id]);
+  }
+  // A theme chosen with the theme or materials editor open (the board's
+  // menu, Import Theme, the editors' own choice or Save): what closing them
+  // puts back from now on, and what they change from here. (Their previews
+  // commit the mutation, not this.)
+  if (rootState.themeEditor && rootState.themeEditor.editors.length) {
+    commit("themeEditor/SET_INITIAL_THEME", state.theme, { root: true });
+    commit("themeEditor/RESTART_SESSIONS", state.theme, { root: true });
   }
 };
 

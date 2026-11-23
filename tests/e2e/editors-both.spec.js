@@ -784,6 +784,58 @@ test("Use My Materials and Remove Materials", async ({ page }) => {
   expect(await store(page, "'materials' in state.ui.theme")).toBe(false);
 });
 
+// (final I1) Another theme chosen as the board's menu chooses it
+// (ui/SET_UI themeID) while an editor is open: closing the editor leaves it
+// chosen, and the editor's changes to it from then on are its own
+const chooseTheme = (page, id) =>
+  page.evaluate(async (id) => {
+    await window.app.$store.dispatch("ui/SET_UI", ["themeID", id]);
+  }, id);
+const addOwnTheme = (page) =>
+  page.evaluate(async () => {
+    const { state, getters, dispatch } = window.app.$store;
+    const theme = JSON.parse(JSON.stringify(getters["ui/theme"]("classic")));
+    delete theme.isBuiltIn;
+    Object.assign(theme, { id: "both-editors", name: "Both Editors" });
+    await dispatch("ui/SET_UI", ["themes", [...state.ui.themes, theme]]);
+  });
+
+test("a theme chosen from the board's menu with Materials open stays chosen, and keeps its Glass", async ({
+  page,
+}) => {
+  await addOwnTheme(page);
+  await go(page, "/materials");
+  await expect(materialsCard(page)).toBeVisible();
+  await chooseTheme(page, "both-editors");
+  await expect
+    .poll(() => store(page, "state.ui.theme.id"))
+    .toBe("both-editors");
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+  // Kept at once, as on any theme of your own
+  await expect.poll(() => storedColor(page, "player1special")).toMatch(/80$/);
+  await closeMaterials(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  expect(await store(page, "state.ui.theme.id")).toBe("both-editors");
+  expect(await store(page, "state.ui.themeID")).toBe("both-editors");
+  expect(await color(page, "player1special")).toMatch(/80$/);
+  expect(await storedColor(page, "player1special")).toMatch(/80$/);
+  expect(await store(page, "state.themeEditor.initialTheme")).toBe(null);
+});
+
+test("a theme chosen from the board's menu with the Theme editor open stays chosen", async ({
+  page,
+}) => {
+  await go(page, "/theme");
+  await expect(themeCard(page)).toBeVisible();
+  await chooseTheme(page, "zen");
+  await expect.poll(() => store(page, "state.ui.theme.id")).toBe("zen");
+  await cancelTheme(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  expect(await store(page, "state.ui.theme.id")).toBe("zen");
+  expect(await store(page, "state.ui.themeID")).toBe("zen");
+});
+
 test.describe("history", () => {
   for (const opening of Object.keys(OPENINGS)) {
     for (const first of ["theme", "materials"]) {
