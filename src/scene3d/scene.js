@@ -83,12 +83,14 @@ import {
   composeTurns,
   contactShades,
   onBoard,
+  orientationAngle,
+  patternTurn,
   pieceSeed,
   shownRing,
   turnLift,
   turnNeed,
 } from "./layout";
-import { applyLooks, squareSlot } from "./looks";
+import { applyLooks, squareOrientation, squareSlot } from "./looks";
 import {
   FADED,
   GLASS_REFLECTION,
@@ -98,7 +100,7 @@ import {
   glassUniforms,
 } from "./glass";
 import { emptyMaterialSet, resolveMaterials } from "../utils/materials";
-import { afterChunk, replaceChunk } from "./textures";
+import { TURN_RANDOM, afterChunk, replaceChunk } from "./textures";
 import {
   AMBIENT,
   FILL_LAMPS,
@@ -470,8 +472,10 @@ export function createScene(
   let sceneColors = null;
   let resolved = NO_MATERIALS;
   let looksShown = null;
-  // Each square's material's slot (looks.squareSlot's), by squareList's index
+  // Each square's material's slot (looks.squareSlot's), and the angle its
+  // pattern runs at (slotSquares'), by squareList's index
   let squareSlots = [];
+  let squareTurns = [];
   // Each square's ground and shape colors as drawn, by squareList's index;
   // during a turn, what each place showed before it ({ ground, inset }), and
   // how far the colors have come from that
@@ -1196,7 +1200,7 @@ export function createScene(
   const squaresGeometry = (geometry, count) => {
     geometry.setAttribute(
       "aSquare",
-      new InstancedBufferAttribute(new Float32Array(count * 3), 3)
+      new InstancedBufferAttribute(new Float32Array(count * 4), 4)
     );
     return geometry;
   };
@@ -1256,6 +1260,11 @@ export function createScene(
   // on the other side of the fade (the new one while the old is held, the
   // old one after), whose roughness, metalness, sheen and clearcoat its own
   // ease into and out of (colorSquares' uMatBlend), so that they never jump.
+  // Its fourth is the angle its pattern runs at in its own frame, by its
+  // material's orientation (layout.js orientationAngle, patternTurn), or
+  // TURN_RANDOM for each its own way: its own slot's, as its pattern is
+  // (through a flip the square drawn changes, and its angle with it, where
+  // the pattern is faded out).
   const slotSquares = () => {
     counts.squareSlotWrites++;
     const size = Math.round(Math.sqrt(squareList.length));
@@ -1263,7 +1272,19 @@ export function createScene(
       sceneColors && looksShown
         ? squareSlot(square, size, sceneColors, looksShown.surfaces)
         : "board1";
+    const turnOf = (square) => {
+      const orientation =
+        sceneColors && looksShown
+          ? squareOrientation(square, sceneColors, looksShown.surfaces)
+          : "random";
+      const turn = patternTurn(
+        orientationAngle(orientation, square.file, square.rank, size),
+        square
+      );
+      return turn === null ? TURN_RANDOM : turn;
+    };
     squareSlots = patternSquares().map(slotOf);
+    squareTurns = patternSquares().map(turnOf);
     const others = heldSquares
       ? squareList
       : fadeFrom
@@ -1276,11 +1297,12 @@ export function createScene(
         return;
       }
       patternSquares().forEach((square, i) =>
-        attribute.setXYZ(
+        attribute.setXYZW(
           i,
           seedOf(square.coord),
           SQUARE_SLOTS[squareSlots[i]] || 0,
-          SQUARE_SLOTS[blendSlots[i]] || 0
+          SQUARE_SLOTS[blendSlots[i]] || 0,
+          squareTurns[i]
         )
       );
       attribute.needsUpdate = true;
@@ -3303,9 +3325,10 @@ export function createScene(
             numbers: ["x", "y", "z", "w"].map(
               (c) => own[c] + (other[c] - own[c]) * blend
             ),
-            // Its pattern's strength (Noise) and how much finer it is
-            // drawn (Scale's), its slot's: never eased, changed with the
-            // slot where the pattern is faded out
+            // Its pattern's strength (Noise), how much finer it is drawn
+            // along it and across (Scale's and Scale Y's), its slot's, and
+            // the angle it runs at (aSquare's): never eased, changed with
+            // the slot where the pattern is faded out
             pattern: [
               boardMaterial.userData.uniforms.uMatA.value[
                 Math.round(aSquare.getY(i))
@@ -3313,9 +3336,17 @@ export function createScene(
               boardMaterial.userData.uniforms.uMatC.value[
                 Math.round(aSquare.getY(i))
               ].x,
+              boardMaterial.userData.uniforms.uMatC.value[
+                Math.round(aSquare.getY(i))
+              ].z,
+              aSquare.getW(i),
             ],
             patternSeed: seed,
             patternYaw: Math.atan2(e[8], e[0]),
+            // The angle its pattern runs at in its own frame (from x toward
+            // z), or null for each its own way (aSquare's fourth value)
+            patternTurn:
+              aSquare.getW(i) === TURN_RANDOM ? null : aSquare.getW(i),
           };
         }),
         // How strongly the squares' patterns show, from 0 to 1: less only

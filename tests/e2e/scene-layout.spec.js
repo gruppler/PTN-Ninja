@@ -153,6 +153,10 @@ test("squares follow the board transform", async ({ page }) => {
     dark: true,
     ring: 1,
     yaw: 0,
+    file: 0,
+    rank: 0,
+    fileAngle: 0,
+    rankWay: -1,
   });
   expect(await at([0, 0], "b1")).toEqual({
     coord: "b1",
@@ -161,6 +165,10 @@ test("squares follow the board transform", async ({ page }) => {
     dark: false,
     ring: 1,
     yaw: 0,
+    file: 1,
+    rank: 0,
+    fileAngle: 0,
+    rankWay: -1,
   });
   expect(await at([1, 0], "a1")).toMatchObject({
     coord: "a1",
@@ -176,6 +184,10 @@ test("squares follow the board transform", async ({ page }) => {
     dark: true,
     ring: 1,
     yaw: 0,
+    file: 0,
+    rank: 0,
+    fileAngle: Math.PI,
+    rankWay: 1,
   });
 });
 

@@ -196,9 +196,20 @@ export const shownRing = (
 
 // One entry per square, where the board draws it, with its ring (ringOf),
 // and its yaw: the board's turns (turnYaw), so that a square's texture turns
-// with it
+// with it. Its file and rank (from 0), and the board's file and rank axes in
+// the square's own frame (its matrix, turned by its yaw): the file axis's
+// angle in x-z (from x toward z), and the way the rank axis lies from it, 1
+// a quarter turn on from x toward z, −1 back (a flip mirrors them), for
+// patternTurn.
 export function squares({ size, transform }) {
   const yaw = turnYaw(transform);
+  const [[fx, rx], [fz, rz]] = axes(transform);
+  // (the axes in the square's frame: the world's turned back by its yaw,
+  // as three.js's makeRotationY(yaw) turns it out)
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const fileAngle = Math.atan2(sin * fx + cos * fz, cos * fx - sin * fz);
+  const rankWay = fx * rz - fz * rx > 0 ? 1 : -1;
   const list = [];
   for (let rank = 0; rank < size; rank++) {
     for (let file = 0; file < size; file++) {
@@ -210,10 +221,63 @@ export function squares({ size, transform }) {
         dark: file % 2 === rank % 2,
         ring: ringOf(file, rank, size),
         yaw,
+        file,
+        rank,
+        fileAngle,
+        rankWay,
       });
     }
   }
   return list;
+}
+
+// How a square's pattern runs on the board, by its material's orientation
+// (utils/materials.js ORIENTATIONS), at `file` and `rank` (from 0) of a
+// board of `size`: its angle from the file axis toward the rank axis (0
+// along the files, as an unturned square's runs; π/4 "/", looking down with
+// a1 at the bottom left), or null for "random" (each square its own way by
+// its seed, as before: textures.js surfaceAt). Framed Diagonal's: a frame
+// round a diagonal: the outer ring's sides along their edge, its corners across
+// the corner ("/" at the top left and the bottom right, "\" at the others),
+// every square inside "/".
+export function orientationAngle(orientation, file, rank, size) {
+  const DIAGONAL = Math.PI / 4;
+  switch (orientation) {
+    case "aligned":
+      return 0;
+    case "alternating":
+      return (file + rank) % 2 ? Math.PI / 2 : 0;
+    case "diagonal":
+      return DIAGONAL;
+    case "framedDiagonal": {
+      const last = size - 1;
+      const onFileEdge = file === 0 || file === last;
+      const onRankEdge = rank === 0 || rank === last;
+      if (onFileEdge && onRankEdge) {
+        return (file === 0) === (rank === 0) ? -DIAGONAL : DIAGONAL;
+      }
+      if (onRankEdge) {
+        return 0;
+      }
+      if (onFileEdge) {
+        return Math.PI / 2;
+      }
+      return DIAGONAL;
+    }
+    default:
+      return null;
+  }
+}
+
+// The angle, in a square's own frame (squares' entry), that its pattern's x
+// runs at for the board angle `angle` (orientationAngle's): from x toward z,
+// within [−π, π]; null for null
+export function patternTurn(angle, square) {
+  if (angle === null || angle === undefined) {
+    return null;
+  }
+  const turn = square.fileAngle + square.rankWay * angle;
+  return Math.atan2(Math.sin(turn), Math.cos(turn));
 }
 
 // Where a transform takes the board's file and rank axes, as the columns of

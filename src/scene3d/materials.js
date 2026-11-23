@@ -829,9 +829,10 @@ export function setPieceBorders(material, mode) {
 
 // The board, panel, frame and table, and the squares' highlights. One
 // `textured` takes its look from its slots (setSurfaceMaterials), `slots` of
-// them: with more than one, each instance's slot is its aSquare's (vec3: its
-// seed, its slot, and the slot whose roughness, metalness, sheen and
-// clearcoat it eases toward by uMatBlend, through a flip), as the board's
+// them: with more than one, each instance's slot is its aSquare's (vec4: its
+// seed, its slot, the slot whose roughness, metalness, sheen and clearcoat
+// it eases toward by uMatBlend, through a flip, and the angle its pattern
+// runs at, textures.js surfaceAt's turn), as the board's
 // squares have it. Its texture is at its
 // `group`'s scale (textures.js GROUP_SCALE). With `layers`, the sheen's and
 // clearcoat's layers are compiled in.
@@ -878,8 +879,9 @@ export function surfaceMaterial(
         varying vec3 vMatPos;
         varying vec3 vMatNormal;
         #ifdef MAT_SQUARES
-          attribute vec3 aSquare;
+          attribute vec4 aSquare;
           varying float vMatSlotBlend;
+          varying float vMatTurn;
         #endif`
       ),
       "begin_vertex",
@@ -889,6 +891,7 @@ export function surfaceMaterial(
         vMatSeed = aSquare.x;
         vMatSlot = aSquare.y;
         vMatSlotBlend = aSquare.z;
+        vMatTurn = aSquare.w;
       #else
         vMatSeed = 0.0;
         vMatSlot = 0.0;
@@ -905,6 +908,7 @@ export function surfaceMaterial(
         #define MAT_SLOT int(vMatSlot + 0.5)
         #ifdef MAT_SQUARES
           varying float vMatSlotBlend;
+          varying float vMatTurn;
           uniform float uMatBlend;
           #define MAT_SLOT_BLEND int(vMatSlotBlend + 0.5)
         #endif

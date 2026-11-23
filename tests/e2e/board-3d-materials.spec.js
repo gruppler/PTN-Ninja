@@ -3215,3 +3215,236 @@ test("textures take no programs or calls", async ({ page }) => {
     ]);
   }
 });
+
+// (task 12) How the board's squares orient their pattern (a square slot's
+// material's orientation): the angle each square's pattern runs at, as the
+// scene wrote it (snapshot squares' patternTurn, in the square's own frame,
+// which its matrix turns by patternYaw), read back on the board's files and
+// ranks: the same however the board is turned or flipped
+const DIAGONAL = Math.PI / 4;
+// The rule, by file and rank from 0: an angle from the file axis toward the
+// rank axis ("/" is π/4 looking down with a1 at the bottom left)
+const ORIENTED = {
+  aligned: () => 0,
+  alternating: (file, rank) => ((file + rank) % 2 ? Math.PI / 2 : 0),
+  diagonal: () => DIAGONAL,
+  framedDiagonal: (file, rank, size) => {
+    const last = size - 1;
+    const fileEdge = file === 0 || file === last;
+    const rankEdge = rank === 0 || rank === last;
+    if (fileEdge && rankEdge) {
+      // "/" at the top left and the bottom right, "\" at the others
+      return (file === 0) === (rank === 0) ? -DIAGONAL : DIAGONAL;
+    }
+    if (rankEdge) return 0;
+    if (fileEdge) return Math.PI / 2;
+    return DIAGONAL;
+  },
+};
+const fileRank = (coord) => [
+  coord.charCodeAt(0) - "a".charCodeAt(0),
+  Number(coord.slice(1)) - 1,
+];
+// Each square's pattern's angle on the board (from its file axis toward its
+// rank axis, as the squares lie in the room now), or null for each its own
+// way, by coord
+const boardAngles = (shot) => {
+  const at = {};
+  shot.squares.forEach((q) => (at[q.coord] = q));
+  const way = (from, to) => {
+    const x = at[to].x - at[from].x;
+    const z = at[to].z - at[from].z;
+    const length = Math.hypot(x, z);
+    return [x / length, z / length];
+  };
+  const F = way("a1", "b1");
+  const R = way("a1", "a2");
+  const angles = {};
+  shot.squares.forEach((q) => {
+    if (q.patternTurn === null) {
+      angles[q.coord] = null;
+      return;
+    }
+    // (its pattern's x in the room: three.js's makeRotationY(yaw))
+    const c = Math.cos(q.patternYaw);
+    const s = Math.sin(q.patternYaw);
+    const ox = Math.cos(q.patternTurn);
+    const oz = Math.sin(q.patternTurn);
+    const d = [c * ox + s * oz, -s * ox + c * oz];
+    angles[q.coord] = Math.atan2(
+      d[0] * R[0] + d[1] * R[1],
+      d[0] * F[0] + d[1] * F[1]
+    );
+  });
+  return angles;
+};
+// Whether two angles lie along one line (a pattern's way either way round)
+const alongOneLine = (a, b) => {
+  const d = a - b;
+  return Math.abs(d - Math.PI * Math.round(d / Math.PI)) < 1e-4;
+};
+const orientedSet = (board1, board2 = board1) => ({
+  ...emptyMaterialSet(),
+  board1: { texture: "wood", orientation: board1 },
+  board2: { texture: "wood", orientation: board2 },
+});
+
+test("each orientation turns the squares' patterns as its rule says, on the board's files and ranks", async ({
+  page,
+}) => {
+  test.setTimeout(600000);
+  await sceneQuality(page, { full: false });
+  for (const size of [5, 6]) {
+    await show(page, "classic", `[Size "${size}"]`);
+    for (const transform of [
+      [0, 0],
+      [1, 0],
+      [2, 0],
+      [0, 1],
+      [3, 1],
+    ]) {
+      await setUI(page, "boardTransform", transform);
+      await sceneAtRest(page);
+      // Random (and a material saved without one): each its own way
+      for (const set of [
+        orientedSet("random"),
+        { ...emptyMaterialSet(), board: { texture: "wood" } },
+      ]) {
+        await setMaterials(page, set);
+        const angles = boardAngles(await snapshot(page));
+        expect(Object.values(angles).every((a) => a === null)).toBe(true);
+      }
+      for (const [orientation, rule] of Object.entries(ORIENTED)) {
+        await setMaterials(page, orientedSet(orientation));
+        const angles = boardAngles(await snapshot(page));
+        expect(Object.keys(angles).length).toBe(size * size);
+        Object.entries(angles).forEach(([coord, angle]) => {
+          const [file, rank] = fileRank(coord);
+          const want = rule(file, rank, size);
+          expect(
+            angle !== null && alongOneLine(angle, want),
+            `${orientation} ${size}×${size} [${transform}] ${coord}: ${angle} for ${want}`
+          ).toBe(true);
+        });
+        if (orientation === "framedDiagonal") {
+          // Its corners across the corner, its sides along their edge, the
+          // rest "/"
+          const n = String(size);
+          const last = String.fromCharCode("a".charCodeAt(0) + size - 1);
+          const named = {
+            a1: -DIAGONAL,
+            [last + n]: -DIAGONAL,
+            ["a" + n]: DIAGONAL,
+            [last + "1"]: DIAGONAL,
+            c1: 0,
+            ["c" + n]: 0,
+            a3: Math.PI / 2,
+            [last + "3"]: Math.PI / 2,
+            b2: DIAGONAL,
+            c3: DIAGONAL,
+            [String.fromCharCode("a".charCodeAt(0) + size - 2) + (size - 1)]:
+              DIAGONAL,
+          };
+          Object.entries(named).forEach(([coord, want]) =>
+            expect(
+              alongOneLine(angles[coord], want),
+              `Framed Diagonal ${size}×${size} [${transform}] ${coord}`
+            ).toBe(true)
+          );
+        }
+      }
+    }
+    await setUI(page, "boardTransform", [0, 0]);
+    await sceneAtRest(page);
+  }
+});
+
+test("the light and dark squares each take their own slot's orientation", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: false });
+  await show(page, "classic", '[Size "6"]');
+  await setMaterials(page, orientedSet("alternating", "framedDiagonal"));
+  const shot = await snapshot(page);
+  const angles = boardAngles(shot);
+  const slots = new Set();
+  shot.squares.forEach((q) => {
+    slots.add(q.material);
+    const [file, rank] = fileRank(q.coord);
+    const rule =
+      ORIENTED[q.material === "board2" ? "framedDiagonal" : "alternating"];
+    expect(alongOneLine(angles[q.coord], rule(file, rank, 6)), q.coord).toBe(
+      true
+    );
+  });
+  expect([...slots].sort()).toEqual(["board1", "board2"]);
+  // A slot with no orientation of its own (Random) leaves its squares each
+  // their own way
+  await setMaterials(page, orientedSet("diagonal", "random"));
+  const mixed = await snapshot(page);
+  const mixedAngles = boardAngles(mixed);
+  mixed.squares.forEach((q) =>
+    q.material === "board2"
+      ? expect(mixedAngles[q.coord], q.coord).toBeNull()
+      : expect(alongOneLine(mixedAngles[q.coord], DIAGONAL), q.coord).toBe(true)
+  );
+});
+
+test("orientation and Scale Y are uniforms and attributes alone: one frame, nothing compiled", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: false });
+  await show(page, "classic");
+  await setMaterials(page, orientedSet("random"));
+  const change = async (set) => {
+    const before = await stats(page);
+    await setMaterials(page, set);
+    const after = await stats(page);
+    return {
+      frames: after.frames - before.frames,
+      shadowFrames: after.shadowFrames - before.shadowFrames,
+      programs: after.programs - before.programs,
+    };
+  };
+  for (const orientation of Object.keys(ORIENTED)) {
+    expect(await change(orientedSet(orientation)), orientation).toEqual({
+      frames: 1,
+      shadowFrames: 0,
+      programs: 0,
+    });
+  }
+  for (const scaleY of [0.1, 0.9]) {
+    expect(
+      await change({
+        ...emptyMaterialSet(),
+        all: { texture: "wood", scaleY },
+      }),
+      `Scale Y ${scaleY}`
+    ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
+  }
+});
+
+test("Scale Y reaches the shader across the pattern; without it, Scale does", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: false });
+  await show(page, "classic");
+  const across = async (material) => {
+    await setMaterials(page, { ...emptyMaterialSet(), board: material });
+    return (await snapshot(page)).squares[0].pattern;
+  };
+  // Saved without it: as Scale, along and across
+  const linked = await across({ texture: "wood", scale: 0.3 });
+  expect(linked[1]).toBeCloseTo(patternScale(0.3, "wood"), 5);
+  expect(linked[2]).toBeCloseTo(linked[1], 5);
+  const apart = await across({ texture: "wood", scale: 0.3, scaleY: 0.8 });
+  expect(apart[1]).toBeCloseTo(patternScale(0.3, "wood"), 5);
+  expect(apart[2]).toBeCloseTo(patternScale(0.8, "wood"), 5);
+  expect(packMaterial({ texture: "stone", scale: 0.2 }).c[2]).toBeCloseTo(
+    patternScale(0.2, "stone"),
+    6
+  );
+  expect(packMaterial({ texture: "metal", scale: 0.2, scaleY: 0.6 }).c).toEqual(
+    [patternScale(0.2, "metal"), 0, patternScale(0.6, "metal"), 0]
+  );
+});

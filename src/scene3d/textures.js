@@ -44,9 +44,16 @@ export const patternScale = (scale, texture) => {
     : PATTERN_SCALE_RANGE ** (1 - 2 * s);
 };
 
+// A square's pattern turned each its own way by its seed (its aSquare's
+// fourth value, scene.js slotSquares, for an orientation of "random"), as
+// every part's is that has no angle to keep: no angle is this far out
+export const TURN_RANDOM = -10;
+
 // A Look as three vec4s: a = [texture index, pattern, uniqueness, bump],
 // b = [roughness, metalness, sheen, clearcoat], c = [how much finer its
-// pattern is (patternScale), wood's Color Variation, 0, 0]. Glass is its gloss and frost
+// pattern is along it (patternScale of Scale: its X), wood's Color
+// Variation, how much finer across it (of Scale Y, Scale's where it has
+// none), 0]. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
 // in the default piece material. With `surface`, a glass surface (board,
 // panel, frame) drawn as today's composite: at the slot's own roughness,
@@ -57,7 +64,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
     return {
       a: [TEXTURE_INDEX.glass, 0, 0, 0],
       b: [unit(look.roughness, DEFAULTS.piece.roughness), 0, 0, 0],
-      c: [1, 0, 0, 0],
+      c: [1, 0, 1, 0],
     };
   }
   if (look.texture === "glass") {
@@ -65,12 +72,12 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
       ? {
           a: [0, 0, 0, 0],
           b: [DEFAULTS.piece.roughness, 0, 0, 0],
-          c: [1, 0, 0, 0],
+          c: [1, 0, 1, 0],
         }
       : {
           a: [TEXTURE_INDEX.glass, 0, 0, 0],
           b: [glassRoughness(unit(look.frost, 0)), 0, 0, 0],
-          c: [1, 0, 0, 0],
+          c: [1, 0, 1, 0],
         };
   }
   const piece = DEFAULTS.piece;
@@ -91,7 +98,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
     c: [
       patternScale(field("scale"), look.texture),
       field("colorVariation"),
-      0,
+      patternScale(unit(look.scaleY, field("scale")), look.texture),
       0,
     ],
   };
@@ -354,6 +361,7 @@ export const TEXTURE_HEAD = /* glsl */ `
   uniform float uMatFade;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
+  const float TEX_TURN_RANDOM = ${glslFloat(TURN_RANDOM)};
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
   const float TEX_ROUGH[5] = ${byKind("rough")};
   const float TEX_BUMP[5] = ${byKind("bump")};
@@ -638,7 +646,10 @@ export const TEXTURE_HEAD = /* glsl */ `
   #endif
   // (laid: its grain already laid along x, a rail's: not turned by
   // uniqueness; nrm: the surface's normal in the part, as p is, which only
-  // brushed metal reads)
+  // brushed metal reads; patternScale and patternScaleY: how much finer its
+  // pattern is along its x and across it, uMatC's x and z; turn: the angle
+  // in x-z, from x toward z, its pattern's x runs at, or TEX_TURN_RANDOM for
+  // turned by uniqueness)
   Surface surfaceAt(
     int kind,
     vec3 p,
@@ -646,6 +657,8 @@ export const TEXTURE_HEAD = /* glsl */ `
     float seed,
     vec4 a,
     float patternScale,
+    float patternScaleY,
+    float turn,
     float variation,
     bool laid
   ) {
@@ -661,14 +674,24 @@ export const TEXTURE_HEAD = /* glsl */ `
       return s;
     }
     // Uniqueness moves each piece (or square) to its own region of the
-    // pattern, and turns wood's grain one way or the other
+    // pattern, and turns wood's grain one way or the other; but a square
+    // given an angle (its material's orientation) is turned to it, about
+    // its middle, whatever its texture
     float uniqueness = a.z;
     vec3 offset = (vec3(
       texHash11(seed),
       texHash11(seed + 3.7),
       texHash11(seed + 9.1)
     ) - 0.5) * 37.0 * uniqueness;
-    if (
+    if (!laid && turn > TEX_TURN_RANDOM + 0.5) {
+      float c = cos(turn);
+      float sn = sin(turn);
+      mat3 toPattern = mat3(c, 0.0, -sn, 0.0, 1.0, 0.0, sn, 0.0, c);
+      p = toPattern * p;
+      across = toPattern * across;
+      dpx = toPattern * dpx;
+      dpy = toPattern * dpy;
+    } else if (
       kind == 2 && !laid && uniqueness > 0.001 && texHash11(seed + 5.3) > 0.5
     ) {
       p = p.zyx;
@@ -678,9 +701,17 @@ export const TEXTURE_HEAD = /* glsl */ `
     }
     // (as it is in the part, before the texture's scale)
     vec3 o = p;
+    // Its scale along the pattern's x (Scale X) and across it, both other
+    // ways (Scale Y)
     float scale = TEX_SCALE[kind] * patternScale;
-    p = p * scale + offset;
-    fw *= scale;
+    float scaleY = TEX_SCALE[kind] * patternScaleY;
+    vec3 scales = vec3(scale, scaleY, scaleY);
+    p = p * scales + offset;
+    // (a pixel's span of the pattern: with X and Y apart, its footprint
+    // each way at its own scale, its finer way ruling)
+    fw = scaleY == scale
+      ? fw * scale
+      : length((abs(dpx) + abs(dpy)) * scales);
     float rd;
     if (kind == 1) {
       // Stone: clouds, veins that follow them, and fine speckle
@@ -729,18 +760,18 @@ export const TEXTURE_HEAD = /* glsl */ `
           uniqueness
         );
         float ringOut = length(o.yz);
-        vec3 w = vec3(o.x, ringOut * ringSpacing, o.z) * scale + offset;
+        vec3 w = vec3(o.x, ringOut * ringSpacing, o.z) * scales + offset;
         vec3 q = vec3(w.x / MAT_WOOD_STRETCH, w.y, w.z / MAT_WOOD_STRETCH);
         // (a pixel's step in q, the larger of the screen's two ways: out
         // across the rings, then along them, stretched)
         vec2 outward = ringOut > 1e-6 ? o.yz / ringOut : vec2(0.0);
-        float wfw = scale * max(
-          length(vec3(
+        float wfw = max(
+          length(scales * vec3(
             dpx.x / MAT_WOOD_STRETCH,
             dot(outward, dpx.yz) * ringSpacing,
             dpx.z / MAT_WOOD_STRETCH
           )),
-          length(vec3(
+          length(scales * vec3(
             dpy.x / MAT_WOOD_STRETCH,
             dot(outward, dpy.yz) * ringSpacing,
             dpy.z / MAT_WOOD_STRETCH
@@ -752,7 +783,7 @@ export const TEXTURE_HEAD = /* glsl */ `
         // stay centred on it
         vec3 wq = vec3(
           o.x * scale / MAT_WOOD_STRETCH,
-          o.yz * scale * ${glslFloat(RECIPES.wood.capWarp)}
+          o.yz * scaleY * ${glslFloat(RECIPES.wood.capWarp)}
         ) + offset;
         float warp = texFbm(wq * 1.3 + 4.1, ${glslFloat(
           RECIPES.wood.gain
@@ -779,7 +810,8 @@ export const TEXTURE_HEAD = /* glsl */ `
           dot(inward, fromPith)
         ) * ringOut;
         float ringSpacing = ${glslFloat(RECIPES.wood.rings)};
-        vec3 w = vec3(o.x, ringOut * ringSpacing, ringRound) * scale + offset;
+        vec3 w = vec3(o.x, ringOut * ringSpacing, ringRound) * scales
+          + offset;
         vec3 q = vec3(w.x / MAT_WOOD_STRETCH, w.y, w.z / MAT_WOOD_STRETCH);
         // A pixel's step in q, the larger of the screen's two ways: across
         // the grain (out from the pith, the rings RECIPES.wood.rings as close
@@ -788,13 +820,13 @@ export const TEXTURE_HEAD = /* glsl */ `
         // would fade the grain by its long way, where it does not change.)
         vec2 outward = ringOut > 1e-6 ? fromPith / ringOut : vec2(0.0);
         vec2 roundWay = vec2(-outward.y, outward.x);
-        float wfw = scale * max(
-          length(vec3(
+        float wfw = max(
+          length(scales * vec3(
             dpx.x / MAT_WOOD_STRETCH,
             dot(outward, dpx.yz) * ringSpacing,
             dot(roundWay, dpx.yz) / MAT_WOOD_STRETCH
           )),
-          length(vec3(
+          length(scales * vec3(
             dpy.x / MAT_WOOD_STRETCH,
             dot(outward, dpy.yz) * ringSpacing,
             dot(roundWay, dpy.yz) / MAT_WOOD_STRETCH
@@ -844,10 +876,16 @@ export const TEXTURE_HEAD = /* glsl */ `
       // of each face, so that no face shows their ends (dots): the streaks
       // run along the first of a point's coordinates (stretched), and
       // across the other two (squeezed)
+      // (its blotches at the scale of its faces' streaks)
+      vec3 blotchAt = p;
       #ifdef MAT_GRAIN_UP
         // A capstone, turned on a lathe: rings round its axis, up its side
-        // and out across its top (how high it is and how far out)
-        vec3 brushed = vec3(0.0, o.y, length(o.xz)) * scale + offset;
+        // and out across its top (how high it is and how far out). Its
+        // streaks run round it, which no coordinate measures: Scale Y sizes
+        // them across, and its blotches, which Scale X would stretch one
+        // way across its round
+        vec3 brushed = vec3(0.0, o.y, length(o.xz)) * scaleY + offset;
+        blotchAt = o * scaleY + offset;
         float streak = texSigned(texFbm(
           brushed * ${METAL_STRETCH},
           ${glslFloat(RECIPES.metal.gain)},
@@ -867,11 +905,15 @@ export const TEXTURE_HEAD = /* glsl */ `
         );
         float face = 0.0;
         float side = 0.0;
+        // (a piece's faces brushed along z: Scale X along it)
+        #ifndef MAT_SURFACE
+          blotchAt = o * scales.yyx + offset;
+        #endif
         if (facingUp > 0.0) {
           #ifdef MAT_SURFACE
             vec3 straight = p;
           #else
-            vec3 straight = p.zxy;
+            vec3 straight = blotchAt.zxy;
           #endif
           face = texSigned(texFbm(
             straight * ${METAL_STRETCH},
@@ -880,8 +922,10 @@ export const TEXTURE_HEAD = /* glsl */ `
           ), PROC_SPAN_METAL);
         }
         if (facingUp < 1.0) {
+          // (round the sides, along them level both ways: Scale X; up them
+          // Scale Y)
           side = texSigned(texFbm(
-            p * ${METAL_ROUND},
+            (o * scales.xyx + offset) * ${METAL_ROUND},
             ${glslFloat(RECIPES.metal.gain)},
             fw * ${glslFloat(METAL_ACROSS)}
           ), PROC_SPAN_METAL);
@@ -889,7 +933,7 @@ export const TEXTURE_HEAD = /* glsl */ `
         float streak = mix(side, face, facingUp);
       #endif
       float blotch = texSigned(texFbm(
-        p * 1.2,
+        blotchAt * 1.2,
         ${glslFloat(RECIPES.metal.gain)},
         fw * 1.2
       ), PROC_SPAN_METAL);
@@ -948,6 +992,13 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       texNormal = texNormal.zyx;
     }
   #endif
+  // (a square's angle, by its material's orientation: scene.js
+  // slotSquares; every other part's turned by its seed)
+  #ifdef MAT_SQUARES
+    float texTurn = vMatTurn;
+  #else
+    float texTurn = TEX_TURN_RANDOM;
+  #endif
   Surface tex = surfaceAt(
     texKind,
     texRail.xyz * MAT_GROUP_SCALE,
@@ -955,6 +1006,8 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     vMatSeed + 7.31 * texRail.w,
     matA,
     matC.x,
+    matC.z,
+    texTurn,
     matC.y,
     texRail.w > 0.0
   );
@@ -989,9 +1042,12 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     * length(dFdx(vViewPosition)) / max(length(dFdx(MAT_POS)), 1e-6);
   // (wood's relief as deep as its pattern is large, so that a Bump tilts it
   // alike at every Scale: its range is finer than its recipe's size, where
-  // TEX_BUMP's tilt was set)
+  // TEX_BUMP's tilt was set. Its stripes lie across the grain, at Scale Y;
+  // along it the grain is stretched MAT_WOOD_STRETCH times, so Scale X
+  // steepens it only past that: as deep as the steeper way allows, so that
+  // neither way tilts more than at Scale Y alone)
   if (texKind == 2) {
-    texH /= max(matC.x, 1e-4);
+    texH /= max(max(matC.z, matC.x / MAT_WOOD_STRETCH), 1e-4);
   }
   // Whether the look changes between this pixel and a neighbour its
   // derivatives take (a piece's slots, whose looks may differ, meet within
@@ -1001,7 +1057,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // look the height goes on smoothly across them, and so does the bump.
   // So too where two rails meet, each its own plank.
   bool texSeam = fwidth(matA.x) + fwidth(matA.z) + fwidth(matA.w)
-    + fwidth(matC.x) + fwidth(texRail.w) > 0.0;
+    + fwidth(matC.x) + fwidth(matC.z) + fwidth(texRail.w) > 0.0;
 `;
 
 // After <normal_fragment_maps>: the bump, but on a seam (taken outside the
