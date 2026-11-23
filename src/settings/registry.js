@@ -28,6 +28,10 @@
  *   forcedValue?  the value shown while disabledWhen is true
  *   disabledHint? i18n key explaining why it is disabled, or
  *                 (rootState) => that key, where the reason varies
+ *   warningWhen?  (rootState) => boolean: the row works, but what it sets
+ *                 isn't seen now; while true its warningHint shows under it
+ *                 as a warning
+ *   warningHint?  i18n key of that warning, or (rootState) => that key
  *   hotkey?       key of HOTKEYS.UI
  *   get?, set?    (rootState) => value and (dispatch, value), for a row
  *                 that stands for several settings rather than one key
@@ -1017,6 +1021,13 @@ export const entryState = (
 };
 
 /** The i18n key of why a locked entry is disabled, if it gives one */
+export const warningHintOf = (rootState, entry) =>
+  entry.warningWhen && entry.warningWhen(rootState)
+    ? typeof entry.warningHint === "function"
+      ? entry.warningHint(rootState)
+      : entry.warningHint
+    : null;
+
 export const disabledHintOf = (rootState, entry) =>
   typeof entry.disabledHint === "function"
     ? entry.disabledHint(rootState)

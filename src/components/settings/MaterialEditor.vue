@@ -637,10 +637,11 @@ export default {
                         : "hint.seamlessUniqueness",
                   }
                 : {}),
+              // (still edited at Low, where they aren't drawn: a warning)
               ...(LAYERS.includes(field)
                 ? {
-                    disabledWhen: (state) => state.editor.lowQuality,
-                    disabledHint: "hint.notAtLowQuality",
+                    warningWhen: (state) => state.editor.lowQuality,
+                    warningHint: "hint.notAtLowQuality",
                   }
                 : {}),
             }),

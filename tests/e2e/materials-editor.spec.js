@@ -195,6 +195,9 @@ const setSlider = async (page, field, value) => {
   );
   await thumb.click({ position: { x: Math.max(0.5, x), y: box.height / 2 } });
 };
+// A row's warning line (a control that works, but whose effect isn't drawn)
+const warning = (page, field) =>
+  row(page, field).locator("[data-setting-warning]");
 const disabled = async (page, field) =>
   (await slider(page, field).getAttribute("aria-disabled")) === "true";
 const useButton = (page) => dialog(page).locator("[data-material-use]");
@@ -817,14 +820,23 @@ test("a field that needs a texture is off without one", async ({ page }) => {
   for (const field of ["scale", "pattern", "uniqueness", "bump"]) {
     expect(await disabled(page, field), field).toBe(false);
   }
-  // Sheen and clearcoat aren't drawn at Low
+  // Sheen and clearcoat aren't drawn at Low: still edited, with a warning
   await setUI(page, "board3DQuality", "low");
   for (const field of ["sheen", "clearcoat"]) {
-    await expect.poll(() => disabled(page, field), field).toBe(true);
+    await expect(warning(page, field), field).toHaveText(
+      "Not drawn at Low quality"
+    );
+    expect(await disabled(page, field), field).toBe(false);
   }
-  await expect(row(page, "sheen")).toContainText("Not drawn at Low quality");
-  await setUI(page, "board3DQuality", "high");
-  await expect.poll(() => disabled(page, "sheen")).toBe(false);
+  await setSlider(page, "sheen", 0.6);
+  await expect
+    .poll(async () => (await materials(page)).players[1].cap.sheen)
+    .toBe(0.6);
+  await setUI(page, "board3DQuality", "medium");
+  for (const field of ["sheen", "clearcoat"]) {
+    await expect(warning(page, field), field).toHaveCount(0);
+    expect(await disabled(page, field), field).toBe(false);
+  }
   await closeMaterials(page);
 });
 
@@ -844,8 +856,8 @@ test("Low quality notes follow the tier the board is drawn at", async ({
     await openMaterials(page);
     await chooseSlot(page, "all");
     await openMore(page);
-    await expect.poll(() => disabled(page, "sheen")).toBe(true);
-    await expect(row(page, "sheen")).toContainText("Not drawn at Low quality");
+    await expect(warning(page, "sheen")).toHaveText("Not drawn at Low quality");
+    expect(await disabled(page, "sheen")).toBe(false);
     await closeMaterials(page);
   } finally {
     await resetView3D(page);

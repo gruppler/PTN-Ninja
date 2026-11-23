@@ -14,6 +14,15 @@
         <q-item-label>{{ $t(entry.label) }}</q-item-label>
         <smooth-reflow>
           <q-item-label v-if="hintText" caption>{{ hintText }}</q-item-label>
+          <q-item-label
+            v-if="warningText"
+            class="setting-warning text-warning"
+            data-setting-warning
+            caption
+          >
+            <q-icon name="warning" class="setting-warning-icon" />
+            {{ warningText }}
+          </q-item-label>
         </smooth-reflow>
       </q-item-section>
       <q-item-section v-if="hotkey" class="setting-hotkey" side>
@@ -42,6 +51,15 @@
         <q-item-label>{{ $t(entry.label) }}</q-item-label>
         <smooth-reflow>
           <q-item-label v-if="hintText" caption>{{ hintText }}</q-item-label>
+          <q-item-label
+            v-if="warningText"
+            class="setting-warning text-warning"
+            data-setting-warning
+            caption
+          >
+            <q-icon name="warning" class="setting-warning-icon" />
+            {{ warningText }}
+          </q-item-label>
         </smooth-reflow>
       </q-item-section>
       <q-item-section v-if="hotkey" class="setting-hotkey" side>
@@ -112,6 +130,15 @@
         <q-item-label v-else>{{ $t(entry.label) }}</q-item-label>
         <smooth-reflow>
           <q-item-label v-if="hintText" caption>{{ hintText }}</q-item-label>
+          <q-item-label
+            v-if="warningText"
+            class="setting-warning text-warning"
+            data-setting-warning
+            caption
+          >
+            <q-icon name="warning" class="setting-warning-icon" />
+            {{ warningText }}
+          </q-item-label>
         </smooth-reflow>
         <q-slider
           :value="state.value"
@@ -215,7 +242,11 @@ import ThemeSelector from "../controls/ThemeSelector";
 import { pick } from "lodash";
 import { themeForExport } from "../../themes";
 import { HOTKEYS_FORMATTED } from "../../keymap";
-import { disabledHintOf, entryState } from "../../settings/registry";
+import {
+  disabledHintOf,
+  entryState,
+  warningHintOf,
+} from "../../settings/registry";
 import { storeScope } from "../../settings/scope";
 
 // Children's extra left padding, per level
@@ -296,6 +327,11 @@ export default {
         value: option.value,
         icon: option.icon,
       }));
+    },
+    // A warning under the row: it works, but what it sets isn't seen now
+    warningText() {
+      const key = warningHintOf(this.scope.rootState(), this.entry);
+      return key ? this.$t(key) : "";
     },
     // A select shows its options as a row of buttons when there are few
     asButtons() {
@@ -437,6 +473,16 @@ export default {
 // A track a finger can take: 44 px tall
 .setting-row .q-slider.setting-slider--touch {
   height: 44px;
+}
+
+// A warning under a row, its icon in the line's own height
+.setting-row .setting-warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  .setting-warning-icon {
+    font-size: 1.2em;
+  }
 }
 
 .setting-row .setting-hotkey {
