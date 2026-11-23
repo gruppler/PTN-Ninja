@@ -30,7 +30,10 @@ test.describe.configure({ timeout: 180000 });
 // measured (on entering 2.5D): those have the second recording's outcome as
 // their `alternative`, and either will do. 3D in the vertical layout (the
 // 560 x 800 window) is the scene's since the scene has that layout: those
-// eight cases were recorded anew then.
+// eight cases were recorded anew then. 3D with the coordinates on the frame
+// ("frame") was recorded anew once the frame's label bands were evened out
+// and trimmed (layout.js boardLayout, rankWidth): the frame is narrower
+// there, so the camera fits the board larger.
 const FIXTURE = path.join(__dirname, "fixtures", "board-resize.json");
 // What is compared of each case
 const PARTS = ["board", "container", "square", "stone", "unplayed", "view"];
