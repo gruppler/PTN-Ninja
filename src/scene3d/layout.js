@@ -200,7 +200,7 @@ export const shownRing = (
 // the square's own frame (its matrix, turned by its yaw): the file axis's
 // angle in x-z (from x toward z), and the way the rank axis lies from it, 1
 // a quarter turn on from x toward z, −1 back (a flip mirrors them), for
-// patternTurn.
+// patternFrame.
 export function squares({ size, transform }) {
   const yaw = turnYaw(transform);
   const [[fx, rx], [fz, rz]] = axes(transform);
@@ -233,20 +233,22 @@ export function squares({ size, transform }) {
 
 // How a square's pattern runs on the board, by its material's orientation
 // (utils/materials.js ORIENTATIONS), at `file` and `rank` (from 0) of a
-// board of `size`: its angle from the file axis toward the rank axis (0
-// along the files, as an unturned square's runs; π/4 "/", looking down with
-// a1 at the bottom left), or null for "random" (each square its own way by
-// its seed, as before: textures.js surfaceAt). Framed Diagonal's: a frame
-// round a diagonal: the outer ring's sides along their edge, its corners across
-// the corner ("/" at the top left and the bottom right, "\" at the others),
-// every square inside "/".
+// board of `size`: its angle from the file axis toward the rank axis,
+// looking down with a1 at the bottom left (0 along the ranks, left to
+// right, as an unturned square's runs; π/2 up the files; π/4 "/").
+// Seamless's is 0, its squares one pattern (patternFrame). Framed
+// Diagonal's: a frame round a diagonal: the outer ring's sides along their
+// edge, its corners across the corner ("/" at the top left and the bottom
+// right, "\" at the others), every square inside "/". Anything else is
+// Alternating's.
 export function orientationAngle(orientation, file, rank, size) {
   const DIAGONAL = Math.PI / 4;
   switch (orientation) {
-    case "aligned":
+    case "seamless":
+    case "horizontal":
       return 0;
-    case "alternating":
-      return (file + rank) % 2 ? Math.PI / 2 : 0;
+    case "vertical":
+      return Math.PI / 2;
     case "diagonal":
       return DIAGONAL;
     case "framedDiagonal": {
@@ -265,19 +267,30 @@ export function orientationAngle(orientation, file, rank, size) {
       return DIAGONAL;
     }
     default:
-      return null;
+      return (file + rank) % 2 ? Math.PI / 2 : 0;
   }
 }
 
-// The angle, in a square's own frame (squares' entry), that its pattern's x
-// runs at for the board angle `angle` (orientationAngle's): from x toward z,
-// within [−π, π]; null for null
-export function patternTurn(angle, square) {
-  if (angle === null || angle === undefined) {
-    return null;
-  }
-  const turn = square.fileAngle + square.rankWay * angle;
-  return Math.atan2(Math.sin(turn), Math.cos(turn));
+// How a square's own frame (squares' entry) is laid onto its pattern for
+// the board angle `angle` (orientationAngle's): its z mirrored (`mirror`
+// −1, where the board is flipped) and then turned by `turn` (in x-z, from
+// x toward z, within [−π, π]), so that its pattern is a function of the
+// board's files and ranks alone, its x running at `angle`, whichever way
+// the board is turned or flipped (textures.js surfaceAt). With `seamless`,
+// `place`: where the square's middle lies in that pattern, in squares (x
+// along the ranks from the board's middle, z down the files), every
+// square's pattern one with its neighbours'; else [0, 0].
+export function patternFrame(angle, square, size, seamless = false) {
+  const mirror = -square.rankWay;
+  const raw =
+    mirror === 1 ? square.fileAngle - angle : -(square.fileAngle + angle);
+  const turn = Math.atan2(Math.sin(raw), Math.cos(raw));
+  const middle = (size - 1) / 2;
+  return {
+    turn,
+    mirror,
+    place: seamless ? [square.file - middle, middle - square.rank] : [0, 0],
+  };
 }
 
 // Where a transform takes the board's file and rank axes, as the columns of

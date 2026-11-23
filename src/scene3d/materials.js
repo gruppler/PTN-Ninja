@@ -832,7 +832,8 @@ export function setPieceBorders(material, mode) {
 // them: with more than one, each instance's slot is its aSquare's (vec4: its
 // seed, its slot, the slot whose roughness, metalness, sheen and clearcoat
 // it eases toward by uMatBlend, through a flip, and the angle its pattern
-// runs at, textures.js surfaceAt's turn), as the board's
+// runs at, textures.js surfaceAt's turn) and its aSquareFrame (surfaceAt's
+// frame: its mirror, and its place on a Seamless board), as the board's
 // squares have it. Its texture is at its
 // `group`'s scale (textures.js GROUP_SCALE). With `layers`, the sheen's and
 // clearcoat's layers are compiled in.
@@ -880,8 +881,10 @@ export function surfaceMaterial(
         varying vec3 vMatNormal;
         #ifdef MAT_SQUARES
           attribute vec4 aSquare;
+          attribute vec4 aSquareFrame;
           varying float vMatSlotBlend;
           varying float vMatTurn;
+          varying vec4 vMatFrame;
         #endif`
       ),
       "begin_vertex",
@@ -892,6 +895,7 @@ export function surfaceMaterial(
         vMatSlot = aSquare.y;
         vMatSlotBlend = aSquare.z;
         vMatTurn = aSquare.w;
+        vMatFrame = aSquareFrame;
       #else
         vMatSeed = 0.0;
         vMatSlot = 0.0;
@@ -909,6 +913,7 @@ export function surfaceMaterial(
         #ifdef MAT_SQUARES
           varying float vMatSlotBlend;
           varying float vMatTurn;
+          varying vec4 vMatFrame;
           uniform float uMatBlend;
           #define MAT_SLOT_BLEND int(vMatSlotBlend + 0.5)
         #endif

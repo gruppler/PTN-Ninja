@@ -148,15 +148,15 @@ export function squareSlot(square, size, theme, looks) {
   return own;
 }
 
-// How a square turns its pattern: its own light or dark squares' material's
+// How a square lays its pattern: its own light or dark squares' material's
 // orientation (utils/materials.js ORIENTATIONS), a ring square's too, the
 // rings drawing its square's arrangement (the rings have none of their
-// own); "random" where that slot is glass. `square` is layout.squares's.
+// own), so that a Seamless or Framed Diagonal board goes on through them;
+// null (layout.orientationAngle's default) where it has none.
+// `square` is layout.squares's.
 export function squareOrientation(square, theme, looks) {
   const look = looks[theme.checker && square.dark ? "board2" : "board1"];
-  return look && look.texture !== "glass" && look.orientation
-    ? look.orientation
-    : "random";
+  return (look && look.orientation) || null;
 }
 
 // Each surface's Look: board1, board2, panel and frame at their own colour's
