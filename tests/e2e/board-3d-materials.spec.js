@@ -4,7 +4,7 @@
 // where nothing is set
 const { test, expect, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
-const { patternScale } = require("../../src/scene3d/textures.js");
+const { packMaterial, patternScale } = require("../../src/scene3d/textures.js");
 const {
   DEFAULTS,
   emptyMaterialSet,
@@ -1643,6 +1643,19 @@ test("wood's Scale spans fine to medium grain, evenly by ratio", () => {
     expect(size(0.5, texture)).toBeCloseTo(1, 6);
     expect(size(1, texture)).toBeCloseTo(4, 6);
   }
+  // and what a material packs for its shaders, each texture its own
+  for (const texture of ["wood", "stone", "metal"]) {
+    for (const scale of [0, 0.5, 1]) {
+      expect(packMaterial({ texture, scale }).c[0], `${texture} ${scale}`).toBe(
+        patternScale(scale, texture)
+      );
+    }
+  }
+  expect(packMaterial({ texture: "wood", scale: 1 }).c[0]).toBeCloseTo(2, 6);
+  expect(packMaterial({ texture: "stone", scale: 1 }).c[0]).toBeCloseTo(
+    0.25,
+    6
+  );
 });
 // The rows of a wood flat's top at the default Scale (0.5) as drawn before
 // round 10 (wood pattern 1, uniqueness 0, bump 0; straight above, zoom 3,
