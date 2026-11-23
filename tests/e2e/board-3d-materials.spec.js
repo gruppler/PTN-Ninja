@@ -1553,19 +1553,23 @@ test("wood's own look draws grain on a piece at the default camera", async ({
   expect(found.cap, JSON.stringify(found)).toBeGreaterThan(2);
 });
 
-// At the finest Scale, a slow camera move does not make wood flicker: its
-// grain too fine for a pixel faded out, not aliased. From the default
-// camera (the default tilt, zoom 1, 1280 × 800), turned a little at a time,
-// the board's pixels change from frame to frame by no more with wood (all
-// parts, its own look at Scale 0) than plain, but for a level
+// At the finest Scale and the default, a slow camera move does not make
+// wood flicker: its grain too fine for a pixel faded out, not aliased. From
+// the default camera (the default tilt, zoom 1, 1280 × 800), and from low
+// and zoomed out, turned a little at a time, the board's pixels change from
+// frame to frame by no more with wood (all parts, its own look at Scale 0
+// and 0.5) than plain, but for a level
 const FLICKER_STEPS = 6;
 test("wood at its finest Scale does not flicker as the camera moves", async ({
   page,
 }) => {
+  // (36 frames drawn and read whole: minutes under software rendering)
+  test.setTimeout(900000);
   await page.setViewportSize({ width: 1280, height: 800 });
   await show(page, "classic", CAP_AND_FLAT, TILT);
   // Mean change of the whole canvas's luminance from frame to frame, the
-  // view turned by a small step each frame
+  // view turned by a small step each frame from `tilt`
+  let tilt = TILT;
   const flicker = () =>
     page.evaluate(
       async ([steps, tilt]) => {
@@ -1582,6 +1586,8 @@ test("wood at its finest Scale does not flicker as the camera moves", async ({
         const frames = [];
         for (let i = 0; i < steps; i++) {
           const rotation = [tilt[0] + 0.002 * i, tilt[1] + 0.001 * i];
+          // (the board's own rotation set too, as view() does, so that the
+          // view is there at once rather than eased to)
           window.__vm.Board.boardRotation = rotation;
           await window.app.$store.dispatch("ui/SET_UI", [
             "boardRotation",
@@ -1606,23 +1612,42 @@ test("wood at its finest Scale does not flicker as the camera moves", async ({
         }
         return sum / count;
       },
-      [FLICKER_STEPS, TILT]
+      [FLICKER_STEPS, tilt]
     );
-  await setMaterials(page, allOf("none"));
-  const plain = await flicker();
-  const found = {};
-  for (const scale of [0, 0.5]) {
+  const wood = (scale) => {
     const set = emptyMaterialSet();
     const look = (group) => ({ ...textureDefaults("wood", group), scale });
     ["board", "panel", "frame"].forEach((slot) => (set[slot] = look(slot)));
     ["flat", "cap"].forEach((slot) => (set.players[1][slot] = look("piece")));
-    await view(page, TILT);
-    await setMaterials(page, set);
-    found[scale] = await flicker();
+    return set;
+  };
+  // At the default tilt and zoom, and low and zoomed out, where the board
+  // lies at a slant and its squares are small
+  const found = {};
+  for (const [name, rotation, zoom] of [
+    ["default", TILT, 1],
+    ["low", [0, 2.2], 0.5],
+  ]) {
+    tilt = rotation;
+    await setUI(page, "board3DZoom", zoom);
+    await view(page, rotation);
+    await setMaterials(page, allOf("none"));
+    found[`${name} plain`] = await flicker();
+    for (const scale of [0, 0.5]) {
+      await view(page, rotation);
+      await setMaterials(page, wood(scale));
+      found[`${name} ${scale}`] = await flicker();
+    }
   }
   await view(page, TILT);
-  const what = JSON.stringify({ plain, found });
-  expect(found[0], what).toBeLessThanOrEqual(plain + 1);
+  const what = JSON.stringify(found);
+  for (const name of ["default", "low"]) {
+    for (const scale of [0, 0.5]) {
+      expect(found[`${name} ${scale}`], what).toBeLessThanOrEqual(
+        found[`${name} plain`] + 1
+      );
+    }
+  }
 });
 
 // Wood's Scale (textures.js patternScale): at 1 what 0.25 drew before (half
@@ -2944,6 +2969,20 @@ test("faded, mini and two-toned pieces keep working with a texture", async ({
     Math.abs(lum(mini.mean) - lum(full.mean)),
     `${mini.mean}, ${full.mean}, sd ${full.sd}`
   ).toBeLessThanOrEqual(full.sd + 3);
+  // and its hue the same: each channel's share of its light within a
+  // hundredth of the full piece's (a tint, or the other slot's colour,
+  // would move them)
+  const shares = (rgb) => {
+    const lin = rgb.map(toLinear);
+    const sum = lin[0] + lin[1] + lin[2];
+    return lin.map((v) => v / sum);
+  };
+  shares(mini.mean).forEach((v, c) =>
+    expect(
+      Math.abs(v - shares(full.mean)[c]),
+      `${mini.mean}, ${full.mean}`
+    ).toBeLessThanOrEqual(0.01)
+  );
   // The walls' top edges, as drawn plain: a wall's edge is a narrow strip,
   // too little of its pattern to average out alone, so 16 walls of each
   // player, each in its own region of the pattern (and half of them, their

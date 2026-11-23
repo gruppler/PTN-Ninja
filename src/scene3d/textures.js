@@ -159,7 +159,12 @@ export const OCTAVES = 3;
 // default view at 0.02, as the old relief at 0.017 by the same measure
 // (the crests' spikes gone took off a sixth), and 16° close up with
 // nothing faded; close up on screen its speckle's relief is faded, which
-// was most of its relief there.
+// was most of its relief there. Wood's figures were measured at its pattern's
+// recipe size (patternScale 1, the old Scale 0.5); since task 9 fix 10 its
+// Scale draws it 2 to 16 times finer, its relief as much shallower (the
+// same slope, TEXTURE_FRAGMENT), and at the default Scale (5.66 times finer)
+// the default view holds only part of its base octave: its tilt there is
+// well under these, close up the same.
 export const RECIPES = {
   stone: {
     contrast: 0.25,
@@ -520,8 +525,10 @@ export const TEXTURE_HEAD = /* glsl */ `
   // beside the pattern's, the hue and chroma shrunk till their largest
   // (d and v at their ends) keeps every channel at or above 0 at the
   // darkest the light can reach: none is ever clipped there. (Above, a
-  // light colour's top channel may pass 1 by the hue's few levels, as the
-  // pattern leaves it no room: lit, it is as any light surface.) Late wood is more saturated, by base's
+  // light colour's top channel may pass 1, as the pattern leaves it no
+  // room: by up to about 7% for a cream or a pink at Color Variation 0.5,
+  // 14% at 1, where a lit top already at white clips and its mean falls a
+  // few levels; Zen's tan and near-whites stay under 1.) Late wood is more saturated, by base's
   // own chroma (a grey stays grey), and turned toward wood's warm hue
   // (WOOD_WARM), as far as its hue lies near enough that this keeps its
   // family; a hue further round (a green, a blue, a purple) varies in
