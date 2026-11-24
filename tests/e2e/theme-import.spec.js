@@ -190,7 +190,14 @@ test.describe("theme import", () => {
   }) => {
     await openApp(page);
     const materials = normalizeMaterialSet({
-      players: { 1: { flat: { texture: "wood", frost: 0.6, scaleY: 0.2 } } },
+      // (a piece's border, its material's)
+      all: { border: "edge" },
+      players: {
+        1: {
+          flat: { texture: "wood", frost: 0.6, scaleY: 0.2 },
+          cap: { border: "none" },
+        },
+      },
       board2: {
         texture: "wood",
         orientation: "seamlessVertical",
@@ -199,6 +206,8 @@ test.describe("theme import", () => {
       },
     });
     expect(materials.board2.orientation).toBe("seamlessVertical");
+    expect(materials.all.border).toBe("edge");
+    expect(materials.players[1].cap.border).toBe("none");
     const saved = await page.evaluate(async (materials) => {
       const store = window.app.$store;
       const theme = {
