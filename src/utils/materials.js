@@ -54,6 +54,25 @@ const ORIENTATIONS_RENAMED = { seamless: "seamlessHorizontal" };
 // is turned its own way by Uniqueness)
 export const ORIENTED_SLOTS = ["board", "board1", "board2"];
 
+// How a piece shows the theme's piece border (a material's `border`;
+// scene3d/materials.js uRimOn): round each of its broad faces, as the 2D
+// board draws it seen face on (the default); along every edge of the piece;
+// or not at all. A piece's own: Everything's, the flats' (and so the walls',
+// flats stood on edge) and the capstones' hold one, each player's while the
+// players differ; every other slot's is the default, and unread.
+export const BORDERS = ["ring", "edge", "none"];
+export const DEFAULT_BORDER = "ring";
+export const BORDERED_SLOTS = ["all", "flat", "cap"];
+// The borders a capstone draws: it has no Edge (a capstone whose material
+// says Edge draws Ring)
+export const CAP_BORDERS = ["ring", "none"];
+export const drawnBorder = (border, slot) => {
+  border = BORDERS.includes(border) ? border : DEFAULT_BORDER;
+  return slot === "cap" && !CAP_BORDERS.includes(border)
+    ? DEFAULT_BORDER
+    : border;
+};
+
 export const PIECE_SLOTS = [
   "flat",
   "flatEdge",
@@ -109,6 +128,7 @@ const material = (roughness) => ({
   scaleY: null,
   scaleZ: null,
   orientation: DEFAULT_ORIENTATION,
+  border: DEFAULT_BORDER,
 });
 
 // Today's look: a part with no material, or whose material lacks a number
@@ -231,15 +251,22 @@ export function normalizeMaterial(input, group = "piece") {
     result.texture !== "none" && ORIENTATIONS.includes(orientation)
       ? orientation
       : DEFAULT_ORIENTATION;
+  result.border = BORDERS.includes(input.border)
+    ? input.border
+    : DEFAULT_BORDER;
   return result;
 }
 
 // A slot's material as normalizeMaterial gives it, its orientation the default
-// unless the slot draws the board's squares
+// unless the slot draws the board's squares, and its border unless it is a
+// piece's
 const normalizeSlot = (input, slot) => {
   const material = normalizeMaterial(input, SLOT_GROUP[slot]);
   if (material && !ORIENTED_SLOTS.includes(slot)) {
     material.orientation = DEFAULT_ORIENTATION;
+  }
+  if (material && !BORDERED_SLOTS.includes(slot)) {
+    material.border = DEFAULT_BORDER;
   }
   return material;
 };
@@ -271,6 +298,10 @@ const normalizeAll = (input) => {
       result[field] = clamp(input[field]);
     }
   });
+  // (its border, when it sets one, reaches the pieces)
+  if (BORDERS.includes(input.border)) {
+    result.border = input.border;
+  }
   return result;
 };
 
@@ -336,18 +367,25 @@ const sourceSlot = (set, slot, player) => {
 };
 
 // A slot's material: its own or its nearest parent's; all's over the
-// slot's own defaults
+// slot's own defaults. A slot that holds no border takes none from its
+// parent (a Flat Border is drawn with its flat's material, not its border).
 const resolveSlot = (set, slot, player) => {
   const from = sourceSlot(set, slot, player);
+  let material;
   if (from === "all") {
-    return {
+    material = {
       ...textureDefaults(set.all.texture, SLOT_GROUP[slot]),
       ...cloneDeep(set.all),
     };
+  } else {
+    material = from
+      ? cloneDeep(own(set, from, player))
+      : cloneDeep(DEFAULTS[SLOT_GROUP[slot]]);
   }
-  return from
-    ? cloneDeep(own(set, from, player))
-    : cloneDeep(DEFAULTS[SLOT_GROUP[slot]]);
+  if (!BORDERED_SLOTS.includes(slot)) {
+    material.border = DEFAULT_BORDER;
+  }
+  return material;
 };
 
 // A slot's material as it is drawn (resolveSlot), from any set
@@ -432,11 +470,14 @@ export function setSlot(set, slot, player, material) {
 }
 
 // The set as Everything's alone when every part shows the same material
-// (glass aside: that is the theme's colours), else as it is
+// (glass aside: that is the theme's colours), and every piece the same
+// border, else as it is
 export function collapse(set) {
   set = normalizeMaterialSet(set);
   const resolved = resolveMaterials(set);
   const players = set.players.sync ? [1] : [1, 2];
+  // (the border compared among the pieces that hold one alone)
+  const unbordered = ({ border, ...material }) => material;
   const parts = [
     ...players.flatMap((player) =>
       PIECE_SLOTS.map((slot) => resolved.pieces[player][slot])
@@ -445,14 +486,23 @@ export function collapse(set) {
     resolved.board2,
     resolved.panel,
     resolved.frame,
-  ];
-  if (!parts.every((part) => isEqual(part, parts[0]))) {
+  ].map(unbordered);
+  const borders = players.flatMap((player) =>
+    ["flat", "cap"].map((slot) => resolved.pieces[player][slot].border)
+  );
+  if (
+    !parts.every((part) => isEqual(part, parts[0])) ||
+    !borders.every((border) => border === borders[0])
+  ) {
     return set;
   }
   const collapsed = emptyMaterialSet();
   collapsed.players.sync = set.players.sync;
   collapsed.all = cloneDeep(parts[0]);
-  return collapsed;
+  if (borders[0] !== DEFAULT_BORDER) {
+    collapsed.all.border = borders[0];
+  }
+  return normalizeMaterialSet(collapsed);
 }
 
 export function setSync(set, on) {

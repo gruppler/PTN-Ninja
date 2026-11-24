@@ -3,11 +3,15 @@
 const { test, expect } = require("@playwright/test");
 const {
   BOARD_SLOTS,
+  BORDERED_SLOTS,
+  BORDERS,
   DEFAULTS,
   ORIENTATIONS,
   ORIENTED_SLOTS,
   PIECE_SLOTS,
+  collapse,
   copyPlayer,
+  drawnBorder,
   emptyMaterialSet,
   hasMaterials,
   normalizeMaterial,
@@ -44,6 +48,7 @@ const PIECE = {
   scaleY: null,
   scaleZ: null,
   orientation: "alternating",
+  border: "ring",
 };
 const W = { ...PIECE, texture: "wood", roughness: 0.3 };
 const S = { ...PIECE, texture: "stone", roughness: 0.7 };
@@ -775,4 +780,151 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
   });
   expect(theme.materials.board1.orientation).toBe("alternating");
   expect(theme.materials.frame.orientation).toBe("alternating");
+});
+
+// (task 15) A piece's border is its material's: Ring, Edge or None (Ring by
+// default), held by Everything, Flats and Capstones, inherited as the other
+// fields, and dropped where it does not belong
+test("Border is the pieces' own field, inherited and dropped elsewhere", () => {
+  expect(BORDERS).toEqual(["ring", "edge", "none"]);
+  expect(BORDERED_SLOTS).toEqual(["all", "flat", "cap"]);
+  for (const texture of ["none", "stone", "wood", "metal"]) {
+    expect(textureDefaults(texture).border).toBe("ring");
+  }
+  for (const border of BORDERS) {
+    expect(normalizeMaterial({ texture: "wood", border }).border).toBe(border);
+    // (on any texture, None and Glass too: a border is drawn on any piece)
+    expect(normalizeMaterial({ border }).border).toBe(border);
+  }
+  for (const junk of ["Ring", "", 3, null, undefined, {}, true, false]) {
+    expect(normalizeMaterial({ border: junk }).border).toBe("ring");
+  }
+  // all keeps it only when it sets one
+  expect(normalizeMaterialSet({ all: { border: "edge" } }).all).toEqual({
+    texture: "none",
+    border: "edge",
+  });
+  expect(normalizeMaterialSet({ all: { border: "junk" } }).all).toEqual({
+    texture: "none",
+  });
+
+  // Everything reaches Flats and Capstones (and so walls) and no other part
+  let resolved = resolveMaterials({ all: { texture: "wood", border: "none" } });
+  for (const player of [1, 2]) {
+    expect(resolved.pieces[player].flat.border).toBe("none");
+    expect(resolved.pieces[player].cap.border).toBe("none");
+    for (const slot of ["flatEdge", "flatBorder", "capBorder"]) {
+      expect(resolved.pieces[player][slot].border, slot).toBe("ring");
+    }
+  }
+  for (const slot of ["board1", "board2", "panel", "frame"]) {
+    expect(resolved[slot].border, slot).toBe("ring");
+  }
+
+  // A slot with its own material carries its own; the players apart, each
+  // their own
+  const apart = normalizeMaterialSet({
+    all: { border: "edge" },
+    players: {
+      sync: false,
+      1: { flat: { texture: "stone", border: "none" } },
+      2: { cap: { texture: "metal" } },
+    },
+  });
+  resolved = resolveMaterials(apart);
+  expect(resolved.pieces[1].flat.border).toBe("none");
+  expect(resolved.pieces[1].cap.border).toBe("edge");
+  expect(resolved.pieces[2].flat.border).toBe("edge");
+  expect(resolved.pieces[2].cap.border).toBe("ring");
+  for (const player of [1, 2]) {
+    for (const slot of PIECE_SLOTS) {
+      expect(slotMaterial(apart, slot, player)).toEqual(
+        resolved.pieces[player][slot]
+      );
+    }
+  }
+  expect(slotMaterial(apart, "all").border).toBe("edge");
+
+  // Dropped where it does not belong: the border parts, the edges, the
+  // board's and the frame
+  const everywhere = normalizeMaterialSet({
+    board: { texture: "wood", border: "none" },
+    board1: { border: "edge" },
+    board2: { border: "none" },
+    panel: { border: "none" },
+    frame: { border: "edge" },
+    players: {
+      sync: true,
+      1: {
+        flat: { border: "edge" },
+        flatEdge: { border: "none" },
+        flatBorder: { border: "none" },
+        cap: { border: "none" },
+        capBorder: { border: "edge" },
+      },
+    },
+  });
+  for (const slot of BOARD_SLOTS) {
+    expect(everywhere[slot].border, slot).toBe("ring");
+  }
+  expect(everywhere.players[1].flat.border).toBe("edge");
+  expect(everywhere.players[1].cap.border).toBe("none");
+  for (const slot of ["flatEdge", "flatBorder", "capBorder"]) {
+    expect(everywhere.players[1][slot].border, slot).toBe("ring");
+    expect(
+      setSlot(emptyMaterialSet(), slot, 1, { border: "none" }).players[1][slot]
+        .border,
+      slot
+    ).toBe("ring");
+  }
+  // (a border part takes its piece's material, but not its border)
+  expect(resolveMaterials(everywhere).pieces[1].flatBorder.border).toBe("ring");
+
+  // Capstones have no Edge: a capstone that says Edge draws Ring
+  expect(drawnBorder("edge", "cap")).toBe("ring");
+  expect(drawnBorder("none", "cap")).toBe("none");
+  expect(drawnBorder("ring", "cap")).toBe("ring");
+  for (const border of BORDERS) {
+    expect(drawnBorder(border, "flat")).toBe(border);
+  }
+  expect(drawnBorder("junk", "flat")).toBe("ring");
+
+  // Copying a player, and sync off, copy it whole
+  expect(copyPlayer(apart, 1, 2).players[2].flat.border).toBe("none");
+  const synced = normalizeMaterialSet({
+    players: { sync: true, 1: { cap: { border: "none" } } },
+  });
+  expect(setSync(synced, false).players[2].cap.border).toBe("none");
+
+  // Everything alone again when every part is the same, its border kept
+  const same = { ...textureDefaults("wood"), border: "none" };
+  let set = setSlot(normalizeMaterialSet({ all: same }), "flat", 1, same);
+  expect(collapse(set)).toEqual(normalizeMaterialSet({ all: same }));
+  // but not when the pieces' borders differ
+  set = setSlot(set, "cap", 1, { ...same, border: "ring" });
+  expect(collapse(set)).toEqual(set);
+
+  // Through a theme's code, as the other fields
+  const theme = parseImportedTheme(
+    JSON.stringify({
+      name: "T",
+      colors: { primary: "#fff" },
+      materials: {
+        all: { border: "none" },
+        frame: { border: "none" },
+        players: {
+          sync: false,
+          1: { flat: { texture: "wood", border: "edge" } },
+          2: { cap: { border: "junk" } },
+        },
+      },
+    })
+  );
+  expect(theme.materials.all).toEqual({ texture: "none", border: "none" });
+  expect(theme.materials.frame.border).toBe("ring");
+  expect(theme.materials.players[1].flat.border).toBe("edge");
+  expect(theme.materials.players[2].cap.border).toBe("ring");
+  expect(
+    normalizeMaterialSet(JSON.parse(JSON.stringify(theme.materials)))
+  ).toEqual(theme.materials);
 });
