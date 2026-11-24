@@ -164,9 +164,10 @@ test("the panel sets the lamps' softness", async ({ page }) => {
   expect((await tuning(page)).lampSoftness).toBe(softness);
 });
 
-// How wide the border Piece Borders' Edge adds to a piece's narrow faces
-// is, as a share of the ring's (materials.js EDGE_BAND), is one of the
-// panel's values: a uniform, so a change compiles nothing
+// How wide the band a border of Edge (a flat's material's) adds to a
+// flat's narrow faces is, as a share of the ring's (materials.js
+// EDGE_BAND), is one of the panel's values: a uniform, so a change compiles
+// nothing
 test("the panel sets the width of Edge's border", async ({ page }) => {
   test.skip(!(await open(page, "/?tune3d")), "no WebGL");
   const panel = page.locator(".scene-tuning");

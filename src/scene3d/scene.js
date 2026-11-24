@@ -215,8 +215,8 @@ const SHADOW_ROOM = 0.05;
 // (three.js's shadow intensity: the share of a lamp's light a shadow takes
 // away) and blur, the contact shade on the board (contact.js) and the stack
 // contact (materials.js), each with its strength, its reach and the width of
-// the soft ramp at its edge; and how wide the band Piece Borders' Edge adds
-// to a piece's narrow faces is, as a share of the ring's (materials.js
+// the soft ramp at its edge; and how wide the band a border of Edge adds
+// to a flat's narrow faces is, as a share of the ring's (materials.js
 // EDGE_BAND); and how strongly glass pieces reflect the environment, at
 // Medium and High (glass.js GLASS_REFLECTION), and how much of their shine
 // (the lamps' highlights and that reflection) shows, as a share of what the

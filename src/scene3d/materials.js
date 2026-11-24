@@ -70,9 +70,9 @@ export const STACK_CONTACT_REACH = 0.03;
 // under it
 export const STACK_CONTACT_FEATHER = 0.05;
 
-// How wide the band Piece Borders' Edge adds to a piece's narrow faces (and
-// a capstone's side) is, as a share of the ring's width: the tuning panel's
-// edgeBand. pieceMaterial's `edgeBand` is the uniform holding it, which
+// How wide the band a border of Edge (a flat's material's: utils/
+// materials.js BORDERS) adds to a flat's narrow faces is, as a share of the
+// ring's width: the tuning panel's edgeBand. A capstone has no Edge. pieceMaterial's `edgeBand` is the uniform holding it, which
 // every piece material of a scene shares.
 export const EDGE_BAND = 0.35;
 

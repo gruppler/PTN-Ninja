@@ -662,8 +662,8 @@ test("a see-through border shows the fill at every tier", async ({ page }) => {
   }
 });
 
-// A glass flat's border at Medium (its material's): Ring draws the border round its
-// top, Edge a band on its narrow faces too, None neither. White's flat on d3,
+// A glass flat's border at Medium (its material's): Ring draws the border
+// round its top, Edge a band on its narrow faces too, None neither. White's flat on d3,
 // glass (GLASS) with an opaque pink border; its rim toward the camera, and
 // its narrow face there just under the top's rounding, in Edge's band (at
 // the widest edgeBand)
