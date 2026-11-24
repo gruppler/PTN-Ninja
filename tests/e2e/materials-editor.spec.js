@@ -1885,7 +1885,7 @@ test("on a phone, each part opens on a page of its own", async ({ page }) => {
   try {
     await openMaterials(page);
     const parts = await slotOptions(page);
-    expect(parts).toHaveLength(12);
+    expect(parts).toHaveLength(11);
     const list = await layoutOf(page);
     expect(list.layout).toBe("narrow");
     expect(list.sideways).toBe(false);
@@ -1957,7 +1957,7 @@ test("maximized, the parts stay beside the editor, which fills the rest", async 
     // (Everything's editor, until a part is chosen)
     await expect(editing(page)).toHaveAttribute("data-material-editing", "all");
     const parts = await slotOptions(page);
-    expect(parts).toHaveLength(12);
+    expect(parts).toHaveLength(11);
     for (const key of parts) {
       await partRow(page, key).click();
       await expect(editing(page)).toHaveAttribute("data-material-editing", key);

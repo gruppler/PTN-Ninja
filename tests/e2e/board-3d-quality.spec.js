@@ -292,7 +292,7 @@ for (const tier of TIERS) {
     for (const texture of ["stone", "wood", "metal", "none"]) {
       const set = emptyMaterialSet();
       set.all = { texture, pattern: 1 };
-      ["board", "board1", "board2", "panel", "frame", "rings"].forEach(
+      ["board", "board1", "board2", "panel", "frame"].forEach(
         (slot) => (set[slot] = { texture })
       );
       await setMaterials(page, set);
