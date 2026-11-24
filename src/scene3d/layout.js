@@ -236,7 +236,8 @@ export function squares({ size, transform }) {
 // board of `size`: its angle from the file axis toward the rank axis,
 // looking down with a1 at the bottom left (0 along the ranks, left to
 // right, as an unturned square's runs; π/2 up the files; π/4 "/").
-// Seamless's is 0, its squares one pattern (patternFrame). Framed
+// Seamless Horizontal's is 0 and Seamless Vertical's π/2, the squares of
+// each one pattern (patternFrame). Framed
 // Diagonal's: a frame round a diagonal: the outer ring's sides along their
 // edge, its corners across the corner ("/" at the top left and the bottom
 // right, "\" at the others), every square inside "/". Anything else is
@@ -244,9 +245,10 @@ export function squares({ size, transform }) {
 export function orientationAngle(orientation, file, rank, size) {
   const DIAGONAL = Math.PI / 4;
   switch (orientation) {
-    case "seamless":
+    case "seamlessHorizontal":
     case "horizontal":
       return 0;
+    case "seamlessVertical":
     case "vertical":
       return Math.PI / 2;
     case "diagonal":
@@ -277,20 +279,27 @@ export function orientationAngle(orientation, file, rank, size) {
 // x toward z, within [−π, π]), so that its pattern is a function of the
 // board's files and ranks alone, its x running at `angle`, whichever way
 // the board is turned or flipped (textures.js surfaceAt). With `seamless`,
-// `place`: where the square's middle lies in that pattern, in squares (x
-// along the ranks from the board's middle, z down the files), every
-// square's pattern one with its neighbours'; else [0, 0].
+// `place`: where the square's middle lies in that pattern, in squares, in
+// the pattern's own axes (its x at `angle`; at 0, x along the ranks from
+// the board's middle and z down the files), every square's pattern one with
+// its neighbours'; else [0, 0].
 export function patternFrame(angle, square, size, seamless = false) {
   const mirror = -square.rankWay;
   const raw =
     mirror === 1 ? square.fileAngle - angle : -(square.fileAngle + angle);
   const turn = Math.atan2(Math.sin(raw), Math.cos(raw));
   const middle = (size - 1) / 2;
-  return {
-    turn,
-    mirror,
-    place: seamless ? [square.file - middle, middle - square.rank] : [0, 0],
-  };
+  let place = [0, 0];
+  if (seamless) {
+    // (on the board: x along the ranks, z down the files; then in the
+    // pattern's axes, x at `angle` toward the rank axis, up)
+    const x = square.file - middle;
+    const z = middle - square.rank;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    place = [x * c - z * s, x * s + z * c];
+  }
+  return { turn, mirror, place };
 }
 
 // Where a transform takes the board's file and rank axes, as the columns of

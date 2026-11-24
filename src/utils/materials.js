@@ -29,11 +29,12 @@ export const FIELDS = [
 
 // How the board's squares lay their pattern (a material's `orientation`;
 // scene3d/layout.js orientationAngle): unbroken across them, as if cut from
-// one slab; all along the ranks, or all up the files; a quarter turn apart
-// like a checkerboard (the default); all at 45°; or a diagonal framed by the
-// outer ring
+// one slab, along the ranks or up the files; each square along the ranks,
+// or up the files; a quarter turn apart like a checkerboard (the default);
+// all at 45°; or a diagonal framed by the outer ring
 export const ORIENTATIONS = [
-  "seamless",
+  "seamlessHorizontal",
+  "seamlessVertical",
   "horizontal",
   "vertical",
   "alternating",
@@ -41,6 +42,13 @@ export const ORIENTATIONS = [
   "framedDiagonal",
 ];
 export const DEFAULT_ORIENTATION = "alternating";
+// The orientations whose squares are one pattern, unbroken across them
+export const SEAMLESS_ORIENTATIONS = ["seamlessHorizontal", "seamlessVertical"];
+export const isSeamless = (orientation) =>
+  SEAMLESS_ORIENTATIONS.includes(orientation);
+// Orientations once stored, by what they draw now: Seamless, before it was
+// two, ran along the ranks
+const ORIENTATIONS_RENAMED = { seamless: "seamlessHorizontal" };
 // The slots that draw the board's squares: the only ones whose orientation
 // is kept (every other slot's is the default, and unread: a piece's pattern
 // is turned its own way by Uniqueness)
@@ -212,10 +220,16 @@ export function normalizeMaterial(input, group = "piece") {
   result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
   result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
   // (none has no pattern to lay; Random and Aligned, no longer offered,
-  // are the default)
+  // are the default; Seamless is Seamless Horizontal)
+  const orientation = Object.prototype.hasOwnProperty.call(
+    ORIENTATIONS_RENAMED,
+    input.orientation
+  )
+    ? ORIENTATIONS_RENAMED[input.orientation]
+    : input.orientation;
   result.orientation =
-    result.texture !== "none" && ORIENTATIONS.includes(input.orientation)
-      ? input.orientation
+    result.texture !== "none" && ORIENTATIONS.includes(orientation)
+      ? orientation
       : DEFAULT_ORIENTATION;
   return result;
 }

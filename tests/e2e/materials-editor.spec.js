@@ -2318,7 +2318,8 @@ test("editing draws the board live", async ({ page }) => {
 
 // (task 12) Orientation: the board's squares' own, for a patterned texture
 const ORIENTATION_LABELS = {
-  seamless: "Seamless",
+  seamlessHorizontal: "Seamless Horizontal",
+  seamlessVertical: "Seamless Vertical",
   horizontal: "Aligned Horizontal",
   vertical: "Aligned Vertical",
   alternating: "Alternating",
@@ -2354,7 +2355,7 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
       "orientation",
     ]);
     await expect(row(page, "orientation")).toContainText("Alternating");
-    // The six, in order
+    // The seven, in order
     await row(page, "orientation").locator(".q-select").click();
     await expect(page.getByRole("option")).toHaveText(
       Object.values(ORIENTATION_LABELS)
@@ -2390,15 +2391,17 @@ test("Uniqueness is off on Seamless squares, whose pattern is one", async ({
   await chooseTexture(page, "Wood");
   await openMore(page);
   expect(await disabled(page, "uniqueness")).toBe(false);
-  await chooseOrientation(page, "Seamless");
-  await expect.poll(() => disabled(page, "uniqueness")).toBe(true);
-  await expect(row(page, "uniqueness")).toContainText(
-    "Seamless squares are one pattern"
-  );
-  await chooseOrientation(page, "Diagonal");
-  await expect.poll(() => disabled(page, "uniqueness")).toBe(false);
+  for (const seamless of ["Seamless Horizontal", "Seamless Vertical"]) {
+    await chooseOrientation(page, seamless);
+    await expect.poll(() => disabled(page, "uniqueness"), seamless).toBe(true);
+    await expect(row(page, "uniqueness")).toContainText(
+      "Seamless squares are one pattern"
+    );
+    await chooseOrientation(page, "Diagonal");
+    await expect.poll(() => disabled(page, "uniqueness")).toBe(false);
+  }
   // (another part's Uniqueness is its own)
-  await chooseOrientation(page, "Seamless");
+  await chooseOrientation(page, "Seamless Vertical");
   await chooseSlot(page, "frame");
   await chooseTexture(page, "Wood");
   await openMore(page);
@@ -2539,7 +2542,7 @@ test("Orientation keeps a square part linked to a part that has none", async ({
   // Dark Squares turned another way: no longer the Light Squares' alike
   await chooseSlot(page, "board2");
   await unlink(page);
-  await chooseOrientation(page, "Seamless");
+  await chooseOrientation(page, "Seamless Horizontal");
   await closeMaterials(page);
   await openMaterials(page);
   await chooseSlot(page, "board1");

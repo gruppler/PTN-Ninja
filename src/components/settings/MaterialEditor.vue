@@ -289,6 +289,7 @@ import {
   SLOT_GROUP,
   collapse,
   copyPlayer,
+  isSeamless,
   normalizeMaterialSet,
   setSlot,
   setSync,
@@ -584,7 +585,7 @@ export default {
           // (a Seamless board's squares are one pattern: Uniqueness unread)
           seamless:
             ORIENTED_SLOTS.includes(this.slot) &&
-            this.material.orientation === "seamless",
+            isSeamless(this.material.orientation),
         },
       };
     },

@@ -99,7 +99,11 @@ import {
   glassShine,
   glassUniforms,
 } from "./glass";
-import { emptyMaterialSet, resolveMaterials } from "../utils/materials";
+import {
+  emptyMaterialSet,
+  isSeamless,
+  resolveMaterials,
+} from "../utils/materials";
 import { afterChunk, replaceChunk } from "./textures";
 import {
   AMBIENT,
@@ -1278,7 +1282,7 @@ export function createScene(
       const orientation = given
         ? squareOrientation(square, sceneColors, looksShown.surfaces, layer)
         : null;
-      const seamless = orientation === "seamless";
+      const seamless = isSeamless(orientation);
       return {
         ...patternFrame(
           orientationAngle(orientation, square.file, square.rank, size),

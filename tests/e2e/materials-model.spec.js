@@ -609,7 +609,8 @@ test("slotMaterial is the material resolveMaterials draws", () => {
 // default), Scale Y and Z "as Scale" (null) unless set
 test("Orientation and Scale Y and Z are stored as the other fields", () => {
   expect(ORIENTATIONS).toEqual([
-    "seamless",
+    "seamlessHorizontal",
+    "seamlessVertical",
     "horizontal",
     "vertical",
     "alternating",
@@ -622,13 +623,16 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
     expect(textureDefaults(texture).scaleY).toBeNull();
     expect(textureDefaults(texture).scaleZ).toBeNull();
   }
-  // Each value kept; Random and Aligned (no longer offered) and anything
-  // else Alternating
+  // Each value kept; Seamless (now two) Seamless Horizontal, which it drew;
+  // Random and Aligned (no longer offered) and anything else Alternating
   for (const orientation of ORIENTATIONS) {
     expect(
       normalizeMaterial({ texture: "wood", orientation }).orientation
     ).toBe(orientation);
   }
+  expect(
+    normalizeMaterial({ texture: "wood", orientation: "seamless" }).orientation
+  ).toBe("seamlessHorizontal");
   for (const orientation of [
     "random",
     "aligned",
@@ -645,7 +649,8 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
   }
   // (none has no pattern to lay)
   expect(
-    normalizeMaterial({ texture: "none", orientation: "seamless" }).orientation
+    normalizeMaterial({ texture: "none", orientation: "seamlessVertical" })
+      .orientation
   ).toBe("alternating");
   // Scale Y and Z: a number clamped, else null (as Scale)
   for (const field of ["scaleY", "scaleZ"]) {
@@ -696,7 +701,7 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
   // default
   const seamless = {
     texture: "wood",
-    orientation: "seamless",
+    orientation: "seamlessVertical",
     scaleY: 0.25,
     scaleZ: 0.75,
   };
@@ -710,7 +715,7 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
     players: { sync: false, 1: { flat: seamless }, 2: { cap: seamless } },
   });
   for (const slot of ORIENTED_SLOTS) {
-    expect(set[slot].orientation, slot).toBe("seamless");
+    expect(set[slot].orientation, slot).toBe("seamlessVertical");
   }
   for (const slot of ["panel", "frame"]) {
     expect(set[slot].orientation, slot).toBe("alternating");
@@ -727,7 +732,7 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
       ? edited[slot]
       : edited.players[1][slot];
     expect(own.orientation, slot).toBe(
-      ORIENTED_SLOTS.includes(slot) ? "seamless" : "alternating"
+      ORIENTED_SLOTS.includes(slot) ? "seamlessVertical" : "alternating"
     );
     expect(own.scaleZ, slot).toBe(0.75);
   }
@@ -759,7 +764,7 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
           scaleZ: 0.2,
         },
         board1: { texture: "wood", orientation: "random" },
-        frame: { texture: "wood", orientation: "seamless" },
+        frame: { texture: "wood", orientation: "seamlessHorizontal" },
       },
     })
   );
