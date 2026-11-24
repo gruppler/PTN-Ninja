@@ -289,6 +289,7 @@ import {
   BORDERED_SLOTS,
   BORDERS,
   CAP_BORDERS,
+  DEFAULT_BORDER,
   FIELDS,
   ORIENTATIONS,
   ORIENTED_SLOTS,
@@ -518,16 +519,22 @@ export default {
       if (this.isGlass) {
         return round(this.alpha) === 0.5 && this.material.frost === 0;
       }
+      // (Everything's: its texture alone, its border Ring, as Reset leaves
+      // it)
       if (this.slot === "all") {
-        return !this.set.all || Object.keys(this.set.all).length === 1;
+        return Object.entries(this.set.all || {}).every(
+          ([field, value]) =>
+            field === "texture" ||
+            (field === "border" && value === DEFAULT_BORDER)
+        );
       }
       const look = textureDefaults(this.material.texture, this.group);
-      return [...FIELDS, ...PATTERN_WAYS].every(
+      return [...FIELDS, ...PATTERN_WAYS, ...PIECE_WAYS].every(
         (field) => field === "frost" || this.material[field] === look[field]
       );
     },
     // What its reset puts back: Glass's Opacity and Frost (it stays Glass),
-    // or its texture's numbers
+    // or its texture's numbers and a border of Ring
     resetLabel() {
       if (this.isGlass) {
         return this.$t("materials.resetGlass");
@@ -597,7 +604,7 @@ export default {
             ])
           ),
           texture: this.look,
-          // (a capstone that says Edge draws Ring, and shows it)
+          // (as it is drawn: a capstone holds no Edge)
           border: drawnBorder(this.material.border, this.slot),
           opacity: round(this.alpha),
           sync: this.sync,
@@ -1146,17 +1153,20 @@ export default {
     },
     // The texture with its own look, whatever the slot had: all's is the
     // texture alone, each part taking its own kind's look. Its border, the
-    // piece's, is kept.
-    setLook(texture) {
+    // piece's, is kept with `border` (a texture chosen), else Ring (Reset).
+    setLook(texture, { border = true } = {}) {
+      const kept = border && this.set.all ? this.set.all.border : undefined;
       if (this.slot === "all") {
         const all = { texture };
-        if (this.set.all && this.set.all.border) {
-          all.border = this.set.all.border;
+        if (kept) {
+          all.border = kept;
         }
         this.emitSet(setSlot(this.set, "all", this.player, all));
       } else {
-        // eslint-disable-next-line no-unused-vars
-        const { border, ...look } = textureDefaults(texture, this.group);
+        const look = textureDefaults(texture, this.group);
+        if (border) {
+          delete look.border;
+        }
         this.write(look);
       }
     },
@@ -1196,7 +1206,7 @@ export default {
         }
         return;
       }
-      this.setLook(this.material.texture);
+      this.setLook(this.material.texture, { border: false });
     },
     setOpacity(alpha) {
       this.emitColors(this.colorChanges(alpha));

@@ -2639,7 +2639,8 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
   await expect
     .poll(async () => (await materials(page)).players[1].cap)
     .toMatchObject({ texture: "stone" });
-  expect((await materials(page)).players[1].cap.border).toBe("edge");
+  // (a capstone holds no Edge: made its own, it holds Ring)
+  expect((await materials(page)).players[1].cap.border).toBe("ring");
   await expect(
     borderButtons(page).filter({ hasText: /^Ring$/ })
   ).toHaveAttribute("aria-pressed", "true");
@@ -2648,18 +2649,12 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
     .poll(async () => (await materials(page)).players[1].cap.border)
     .toBe("none");
 
-  // A texture chosen, or its Reset, keeps the border
+  // A texture chosen keeps the border (Reset puts it back to Ring: below)
   await chooseSlot(page, "flat");
   await chooseTexture(page, "Brushed Metal");
   await expect
     .poll(async () => (await materials(page)).players[1].flat.texture)
     .toBe("metal");
-  expect((await materials(page)).players[1].flat.border).toBe("none");
-  await setSlider(page, "roughness", 0.9);
-  await dialog(page).locator("[data-material-reset-look]").click();
-  await expect
-    .poll(async () => (await materials(page)).players[1].flat.roughness)
-    .toBe(textureDefaults("metal").roughness);
   expect((await materials(page)).players[1].flat.border).toBe("none");
   await chooseSlot(page, "all");
   await chooseTexture(page, "Stone");
@@ -2779,4 +2774,194 @@ test("linked parts and copies carry the border, compared only where both hold on
     .poll(async () => (await materials(page)).players[2].flat.border)
     .toBe("edge");
   await closeMaterials(page);
+});
+
+// (task 15 fix 1) Reset puts a part's border back to Ring with the rest of
+// its look, and is live exactly when that would change something:
+// Everything's (its texture alone) and a piece's
+test("Reset puts the border back to Ring, and is live only when it would change something", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  // Everything: a texture alone, or with Ring, is its default
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Stone");
+  await expect(resetLook(page)).toBeDisabled();
+  await chooseBorder(page, "Ring");
+  await expect(resetLook(page)).toBeDisabled();
+  // A border of Edge: Reset is live, and puts Ring back
+  await chooseBorder(page, "Edge");
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "stone", border: "edge" });
+  await expect(resetLook(page)).toBeEnabled();
+  await resetLook(page).click();
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "stone" });
+  await expect(
+    borderButtons(page).filter({ hasText: /^Ring$/ })
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(resetLook(page)).toBeDisabled();
+  // A number and a border both go back
+  await chooseBorder(page, "None");
+  await setSlider(page, "roughness", 0.9);
+  await expect
+    .poll(async () => (await materials(page)).all.roughness)
+    .toBe(0.9);
+  await resetLook(page).click();
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "stone" });
+  await expect(resetLook(page)).toBeDisabled();
+
+  // A piece's own: live with only its border off Ring; Reset gives Ring
+  for (const slot of ["flat", "cap"]) {
+    await chooseSlot(page, slot);
+    await unlink(page);
+    await chooseTexture(page, "Wood");
+    await expect(resetLook(page), slot).toBeDisabled();
+    await chooseBorder(page, "None");
+    await expect
+      .poll(async () => (await materials(page)).players[1][slot].border)
+      .toBe("none");
+    await expect(resetLook(page), slot).toBeEnabled();
+    await resetLook(page).click();
+    await expect
+      .poll(async () => (await materials(page)).players[1][slot].border)
+      .toBe("ring");
+    expect((await materials(page)).players[1][slot]).toEqual(
+      normalizeMaterialSet({
+        players: { sync: true, 1: { [slot]: textureDefaults("wood") } },
+      }).players[1][slot]
+    );
+    await expect(resetLook(page), slot).toBeDisabled();
+  }
+  await closeMaterials(page);
+});
+
+// (task 15 fix 1, the reviewer's case) A capstone holds no Edge, so two
+// pieces that draw the same compare the same: Everything Edge, Capstones
+// given their own; Everything back to Ring, Flats given the same: they are
+// linked, and the set folds back into Everything
+test("a capstone that took Edge from Everything links and folds as it draws", async ({
+  page,
+}) => {
+  const stone = textureDefaults("stone", "piece");
+  await setUI(page, "board3DMaterials", {
+    ...emptyMaterialSet(),
+    all: { ...stone, border: "edge" },
+  });
+  await openMaterials(page);
+  await chooseSlot(page, "cap");
+  await setSlider(page, "roughness", 0.9);
+  await expect
+    .poll(async () => (await materials(page)).players[1].cap)
+    .toMatchObject({ roughness: 0.9, border: "ring" });
+  await chooseSlot(page, "all");
+  await chooseBorder(page, "Ring");
+  await chooseSlot(page, "flat");
+  await setSlider(page, "roughness", 0.9);
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat)
+    .toMatchObject({ roughness: 0.9, border: "ring" });
+  // (the link is found as a part is opened)
+  await chooseSlot(page, "all");
+  await chooseSlot(page, "flat");
+  await expect(editing(page).locator("[data-material-linked]")).toContainText(
+    "Capstones"
+  );
+  // Both back to Everything's numbers: every part the same, Everything's
+  // alone again
+  await setSlider(page, "roughness", stone.roughness);
+  await expect
+    .poll(() => materials(page))
+    .toEqual({ ...emptyMaterialSet(), all: { ...stone, border: "ring" } });
+  await closeMaterials(page);
+});
+
+// (task 15 fix 1) The part shown hidden by its piece's border going None,
+// other than by the route: the editor shows the piece's part, and the route
+// follows. Beside the list (wide), with the players apart, by a copy
+// between them and by Same Materials; on a phone (a page each), by Reset to
+// the theme's materials
+test("a border part shown when its border goes None gives way to its piece's", async ({
+  page,
+}) => {
+  const route = () => page.evaluate(() => window.app.$router.currentRoute.path);
+  // The part shown, once one alone is (wide, a change fades one into the
+  // next)
+  const shownPart = async (part) => {
+    await expect(dialog(page).locator("[data-material-editing]")).toHaveCount(
+      1
+    );
+    await expect(editing(page)).toHaveAttribute("data-material-editing", part);
+  };
+  const viewport = page.viewportSize();
+  try {
+    // Wide, the players apart: a copy from player 1, whose Capstones are None
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await openMaterials(page);
+    await expect(dialog(page).locator(".material-editor")).toHaveAttribute(
+      "data-material-layout",
+      "wide"
+    );
+    await toggleRow(page, "material:sync").click();
+    await expect
+      .poll(async () => (await materials(page)).players.sync)
+      .toBe(false);
+    await chooseSlot(page, "cap", 1);
+    await chooseBorder(page, "None");
+    await chooseSlot(page, "capBorder", 2);
+    await dialog(page).locator('[data-material-copy="1-2"]').click();
+    await shownPart("cap:2");
+    await expect.poll(route).toBe("/materials/cap:2");
+    expect(await slotOptions(page)).not.toContain("capBorder:2");
+
+    // Wide, Same Materials on: player 1's None for both
+    await chooseSlot(page, "cap", 2);
+    await chooseBorder(page, "Ring");
+    await chooseSlot(page, "capBorder", 2);
+    await toggleRow(page, "material:sync").click();
+    await expect
+      .poll(async () => (await materials(page)).players.sync)
+      .toBe(true);
+    await shownPart("cap");
+    await expect.poll(route).toBe("/materials/cap");
+    await closeMaterials(page);
+
+    // On a phone: Flat Borders' page open, the theme's materials (its
+    // flats' border None) put in by Reset
+    await setUI(page, "board3DMaterials", emptyMaterialSet());
+    await saveCopy(
+      page,
+      "classic",
+      {},
+      { materials: { all: { border: "none" } } }
+    );
+    await page.setViewportSize({ width: 375, height: 812 });
+    await openMaterials(page);
+    await chooseTarget(page, "mine");
+    await chooseSlot(page, "flatBorder");
+    await expect(dialog(page).locator(".material-editor")).toHaveAttribute(
+      "data-material-layout",
+      "narrow"
+    );
+    await dialog(page)
+      .getByRole("button", { name: "Reset", exact: true })
+      .click();
+    await page
+      .locator(".q-menu .q-item")
+      .filter({ hasText: "Reset to the Theme's Materials" })
+      .click();
+    await page.locator(".q-dialog").getByRole("button", { name: "OK" }).click();
+    await expect
+      .poll(async () => (await materials(page)).all)
+      .toEqual({ texture: "none", border: "none" });
+    await shownPart("flat");
+    await expect.poll(route).toBe("/materials/flat");
+    await closeMaterials(page);
+  } finally {
+    await page.setViewportSize(viewport);
+  }
 });
