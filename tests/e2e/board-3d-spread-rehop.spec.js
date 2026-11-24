@@ -210,6 +210,120 @@ test("a piece sent on after its motion ended unseen sets off from where it lande
   });
 });
 
+// The pieces placed by the layout again, each a new object with a new
+// `askew` (as BoardScene's computed gives them afresh), alike in every value
+const GIVE_AGAIN = `(() => {
+  const { BoardScene } = window.__vm;
+  const pieces = BoardScene.pieces.map((p) =>
+    p.askew ? { ...p, askew: { ...p.askew } } : { ...p }
+  );
+  BoardScene.scene.setPieces(
+    pieces,
+    window.app.$store.state.game.config.pieceCounts,
+    { animate: true }
+  );
+})()`;
+
+for (const disorder of [0, 0.5]) {
+  test(`the same pieces given again leave a board turn turning (Disorder ${disorder})`, async ({
+    page,
+  }) => {
+    await open3D(page, PTN, disorder);
+    const result = await page.evaluate(async (GIVE_AGAIN) => {
+      const { scene } = window.__vm.BoardScene;
+      scene.setTimeScale(0.1);
+      await window.app.$store.dispatch("ui/ROTATE_180");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      scene.drawNow();
+      const turning = scene.stats().turning;
+      new Function(GIVE_AGAIN)();
+      scene.drawNow();
+      return { turning, still: scene.stats().turning };
+    }, `return ${GIVE_AGAIN}`);
+    expect(result).toEqual({ turning: true, still: true });
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => window.__vm.BoardScene.scene.stats().animating),
+        { timeout: 60000 }
+      )
+      .toBe(false);
+  });
+
+  // Mid-spread, on a held clock, the same pieces given again: each piece
+  // still on its way goes on with its motion, drawn just as one left alone
+  // is, and the landings to sound stay those the spread started
+  test(`the same pieces given again mid-spread change nothing (Disorder ${disorder})`, async ({
+    page,
+  }) => {
+    await open3D(page, PTN, disorder);
+    const run = (again) =>
+      page.evaluate(
+        async ({ SPREAD, again, GIVE_AGAIN }) => {
+          const store = window.app.$store;
+          const { BoardScene } = window.__vm;
+          const { scene } = BoardScene;
+          const ply = store.state.game.ptn.allPlies.find(
+            (p) => p && p.text === SPREAD
+          );
+          await store.dispatch("game/GO_TO_PLY", {
+            plyID: ply.id,
+            isDone: false,
+          });
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          const real = performance.now.bind(performance);
+          let t = real();
+          performance.now = () => t;
+          try {
+            await store.dispatch("game/NEXT", { half: false, times: 1 });
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const landings = scene.landings();
+            const frames = [];
+            for (let i = 0; i < 300; i++) {
+              if (again && i === 15) {
+                new Function(GIVE_AGAIN)();
+              }
+              scene.drawNow();
+              frames.push(
+                scene
+                  .snapshot()
+                  .pieces.map(({ id, x, y, z }) =>
+                    [id, ...[x, y, z].map((v) => v.toFixed(6))].join(" ")
+                  )
+                  .sort()
+                  .join("|")
+              );
+              if (!scene.stats().moving) break;
+              t += 10;
+            }
+            return { landings, after: scene.landings(), frames };
+          } finally {
+            performance.now = real;
+          }
+        },
+        { SPREAD, again, GIVE_AGAIN: `return ${GIVE_AGAIN}` }
+      );
+    const alone = await run(false);
+    const given = await run(true);
+    expect(alone.landings.length).toBeGreaterThan(0);
+    expect(given.landings).toEqual(alone.landings);
+    expect(given.after).toEqual(alone.after);
+    // (the clock's start differs a hair between the runs: the last landing
+    // may fall a frame either side)
+    const count = Math.min(given.frames.length, alone.frames.length);
+    expect(
+      Math.abs(given.frames.length - alone.frames.length)
+    ).toBeLessThanOrEqual(1);
+    for (let i = 0; i < count; i++) {
+      expect(given.frames[i], `frame ${i}`).toBe(alone.frames[i]);
+    }
+    expect(given.frames[given.frames.length - 1]).toBe(
+      alone.frames[alone.frames.length - 1]
+    );
+  });
+}
+
 // A game with three spreads, an arrow key held through it on the real
 // clock: once a piece has come down to where it goes, it never rises again
 // while it is to stay there

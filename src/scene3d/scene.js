@@ -1128,16 +1128,24 @@ export function createScene(
       api.setPieces(pieces, pieceCounts, { turn, animate: true });
     }
   };
+  // Whether two objects have the same fields, each the same thing
+  const sameFields = (a, b, same) => {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => same(a[key], b[key]))
+    );
+  };
+  const plain = (value) =>
+    Boolean(value) && Object.getPrototypeOf(value) === Object.prototype;
+  // Whether two fields are the same: the same thing, or plain objects with
+  // the same fields (a piece's `askew`, made anew each time it is placed)
+  const sameField = (a, b) =>
+    a === b || (plain(a) && plain(b) && sameFields(a, b, (x, y) => x === y));
   // Whether two lists hold the same things: objects with the same fields
   const sameList = (a, b) =>
     a.length === b.length &&
-    a.every((item, i) => {
-      const keys = Object.keys(item);
-      return (
-        keys.length === Object.keys(b[i]).length &&
-        keys.every((key) => item[key] === b[i][key])
-      );
-    });
+    a.every((item, i) => sameFields(item, b[i], sameField));
   const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
   // Context loss
