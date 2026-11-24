@@ -1096,13 +1096,22 @@ const liftShare = (t, duration) =>
   oldMotion ? ease(Math.max(t, 0)) : answer(t, duration);
 
 // How far a wall a capstone flattens has fallen by `t` in [0, 1] of
-// FLATTEN_TIME: from rest, as the capstone lands on it at rest, faster and
-// faster, t², as the capstone drives it down, into the board at twice its
-// average speed, where its slap sounds. A fall that eases out would read as
-// a wall laid down, not one pushed over. (Old motion: liftShare's.)
+// FLATTEN_TIME: (t + t²) / 2, turning at once, at half its average speed,
+// as if struck as the capstone lands, then faster and faster as the
+// capstone drives it down, into the board at 1.5 times its average speed,
+// where its slap sounds. A fall that eases out would read as a wall laid
+// down, not one pushed over; one from rest would hold the capstone where it
+// landed for its first frames. (The capstone lands at rest: as the wall
+// first turns, its top hardly moves, so its sudden start is not seen in
+// the capstone.) (Old motion: liftShare's.)
 // OLD MOTION (temporary, for comparison; remove with the tuning switch)
-const fallShare = (t) =>
-  oldMotion ? liftShare(t, FLATTEN_TIME) : clamp01(t) ** 2;
+const fallShare = (t) => {
+  if (oldMotion) {
+    return liftShare(t, FLATTEN_TIME);
+  }
+  const x = clamp01(t);
+  return (x + x * x) / 2;
+};
 
 // A wall a capstone flattens falling over in place, by `t` in [0, 1] of
 // FLATTEN_TIME (fallShare's), turning on its edge as tipAt's. At t ≥ 1 it is

@@ -1113,11 +1113,13 @@ test("a flattened wall falls as the capstone lands", async ({ page }) => {
   expect(ride.landed).toBeCloseTo(ride.s, 9);
   expect(ride.end).toBe(true);
   ride.gaps.forEach((gap) => expect(Math.abs(gap)).toBeLessThan(1e-9));
-  // Driven down: from rest, faster and faster, into the board at its
-  // fastest (t², not easing out as a piece set down does)
+  // Driven down: turning at once, then faster and faster, into the board
+  // at its fastest ((t + t²) / 2, not easing out as a piece set down does)
   expect(ride.lain[0]).toBe(0);
   expect(ride.lain[20]).toBe(1);
-  ride.lain.forEach((x, k) => expect(x).toBeCloseTo((k / 20) ** 2, 9));
+  ride.lain.forEach((x, k) =>
+    expect(x).toBeCloseTo((k / 20 + (k / 20) ** 2) / 2, 9)
+  );
   // The wall turns over on its base: standing, half-way, lying
   const tip = await page.evaluate(async () => {
     const { motion } = await window.app.$scene3d();
