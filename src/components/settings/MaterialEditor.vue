@@ -143,6 +143,10 @@
               </q-item-section>
             </q-item>
 
+            <!-- A piece's border: the piece's own, whatever its texture,
+                 so above the textures -->
+            <setting-row v-if="borderEntry" :entry="borderEntry" :dark="dark" />
+
             <!-- Its texture, from swatches -->
             <div
               class="material-textures"
@@ -282,6 +286,9 @@
 import { intersection, isEqual } from "lodash";
 import {
   BOARD_SLOTS,
+  BORDERED_SLOTS,
+  BORDERS,
+  CAP_BORDERS,
   FIELDS,
   ORIENTATIONS,
   ORIENTED_SLOTS,
@@ -289,6 +296,7 @@ import {
   SLOT_GROUP,
   collapse,
   copyPlayer,
+  drawnBorder,
   isSeamless,
   normalizeMaterialSet,
   setSlot,
@@ -322,11 +330,17 @@ const WOOD_FIELDS = ["colorVariation"];
 const PATTERN_FIELDS = ["scale", "pattern", "orientation"];
 // The fields an edit writes besides FIELDS
 const PATTERN_WAYS = ["scaleY", "scaleZ", "orientation"];
+// A piece's own, for any texture (Everything's, Flats' and Capstones')
+const PIECE_WAYS = ["border"];
+// Each border part, by the piece whose border it draws: not offered where
+// that piece's border is None
+const BORDER_OF = { flatBorder: "flat", capBorder: "cap" };
 // Scale's other two ways, apart from it
 const SCALE_WAYS = ["scaleY", "scaleZ"];
 const NEED_TEXTURE = ["uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
-const BORDERS = ["flatBorder", "capBorder"];
+// The border parts
+const BORDER_SLOTS = ["flatBorder", "capBorder"];
 // What may be glass: every part
 const GLASS_SLOTS = [...PIECE_SLOTS, ...BOARD_SLOTS];
 // The editor beside the parts, at least this wide (px): else one page at a
@@ -404,10 +418,15 @@ export default {
     },
     // The part asked for, if there is one: a piece's for both players
     // while they are the same, player 1's while they differ
+    // (a border's part where the piece's border is None: the piece's)
     chosen() {
-      const [slot, player] = (this.part || "").split(":");
+      let [slot, player] = (this.part || "").split(":");
       if (PIECE_SLOTS.includes(slot)) {
-        return this.sync ? slot : `${slot}:${player === "2" ? 2 : 1}`;
+        player = player === "2" ? 2 : 1;
+        if (!this.offered(slot, player)) {
+          slot = BORDER_OF[slot];
+        }
+        return this.sync ? slot : `${slot}:${player}`;
       }
       return slot === "all" || this.boardSlots.includes(slot) ? slot : null;
     },
@@ -439,8 +458,10 @@ export default {
     // Every part's key in the list but Everything
     partKeys() {
       const pieces = this.sync
-        ? PIECE_SLOTS
-        : [1, 2].flatMap((n) => PIECE_SLOTS.map((slot) => `${slot}:${n}`));
+        ? this.pieceSlots(1)
+        : [1, 2].flatMap((n) =>
+            this.pieceSlots(n).map((slot) => `${slot}:${n}`)
+          );
       return [...pieces, ...this.boardSlots];
     },
     // The list: headers, the players' rows and each part
@@ -452,7 +473,7 @@ export default {
         label,
       });
       const pieces = (player) =>
-        PIECE_SLOTS.map((slot) => this.partItem(slot, player));
+        this.pieceSlots(player || 1).map((slot) => this.partItem(slot, player));
       return [
         this.partItem("all"),
         header(this.$t("Pieces")),
@@ -576,12 +597,14 @@ export default {
             ])
           ),
           texture: this.look,
+          // (a capstone that says Edge draws Ring, and shows it)
+          border: drawnBorder(this.material.border, this.slot),
           opacity: round(this.alpha),
           sync: this.sync,
         },
         editor: {
           lowQuality: this.lowQuality,
-          border: BORDERS.includes(this.slot),
+          border: BORDER_SLOTS.includes(this.slot),
           // (a Seamless board's squares are one pattern: Uniqueness unread)
           seamless:
             ORIENTED_SLOTS.includes(this.slot) &&
@@ -611,6 +634,14 @@ export default {
         frost: slider("frost", {
           disabledWhen: (state) => state.editor.border,
           disabledHint: "hint.borderFrost",
+        }),
+        border: localEntry("material:border", {
+          label: "materials.fields.border",
+          control: "select",
+          options: (this.slot === "cap" ? CAP_BORDERS : BORDERS).map(
+            (value) => ({ label: "materials.borders." + value, value })
+          ),
+          set: (dispatch, value) => this.setField("border", value),
         }),
         orientation: localEntry("material:orientation", {
           label: "materials.fields.orientation",
@@ -678,6 +709,10 @@ export default {
         : MORE_FIELDS.filter(
             (field) => this.look === "wood" || !WOOD_FIELDS.includes(field)
           ).map((field) => this.allEntries[field]);
+    },
+    // Everything's, Flats' and Capstones', whatever the texture
+    borderEntry() {
+      return BORDERED_SLOTS.includes(this.slot) ? this.allEntries.border : null;
     },
     syncEntry() {
       return this.allEntries.sync;
@@ -775,6 +810,18 @@ export default {
         this.relink();
       }
     },
+    // Whether a piece slot is offered for `player`: a border's part only
+    // where its piece's border is not None (its material kept meanwhile)
+    offered(slot, player) {
+      const piece = BORDER_OF[slot];
+      return (
+        !piece ||
+        drawnBorder(this.materialOf(piece, player).border, piece) !== "none"
+      );
+    },
+    pieceSlots(player) {
+      return PIECE_SLOTS.filter((slot) => this.offered(slot, player));
+    },
     // Whether a part has a material of its own
     owns(part) {
       const [slot, p] = part.split(":");
@@ -815,6 +862,16 @@ export default {
       ) {
         delete look.orientation;
         delete shown.orientation;
+      }
+      // (and Border between two parts that hold one: Everything's, Flats'
+      // and Capstones')
+      if (
+        ![part, this.shown].every((key) =>
+          BORDERED_SLOTS.includes(key.split(":")[0])
+        )
+      ) {
+        delete look.border;
+        delete shown.border;
       }
       return isEqual(look, shown);
     },
@@ -1055,7 +1112,11 @@ export default {
       this.emitSet(collapse(set));
     },
     setField(field, value) {
-      if (FIELDS.includes(field) || PATTERN_WAYS.includes(field)) {
+      if (
+        FIELDS.includes(field) ||
+        PATTERN_WAYS.includes(field) ||
+        PIECE_WAYS.includes(field)
+      ) {
         this.write({ [field]: value });
       }
     },
@@ -1084,12 +1145,19 @@ export default {
       this.setLook(texture);
     },
     // The texture with its own look, whatever the slot had: all's is the
-    // texture alone, each part taking its own kind's look
+    // texture alone, each part taking its own kind's look. Its border, the
+    // piece's, is kept.
     setLook(texture) {
       if (this.slot === "all") {
-        this.emitSet(setSlot(this.set, "all", this.player, { texture }));
+        const all = { texture };
+        if (this.set.all && this.set.all.border) {
+          all.border = this.set.all.border;
+        }
+        this.emitSet(setSlot(this.set, "all", this.player, all));
       } else {
-        this.write(textureDefaults(texture, this.group));
+        // eslint-disable-next-line no-unused-vars
+        const { border, ...look } = textureDefaults(texture, this.group);
+        this.write(look);
       }
     },
     // The arrow keys on the tiles: the next texture, or the one before,

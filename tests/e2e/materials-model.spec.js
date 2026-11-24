@@ -899,7 +899,9 @@ test("Border is the pieces' own field, inherited and dropped elsewhere", () => {
   // Everything alone again when every part is the same, its border kept
   const same = { ...textureDefaults("wood"), border: "none" };
   let set = setSlot(normalizeMaterialSet({ all: same }), "flat", 1, same);
-  expect(collapse(set)).toEqual(normalizeMaterialSet({ all: same }));
+  expect(normalizeMaterialSet(collapse(set))).toEqual(
+    normalizeMaterialSet({ all: same })
+  );
   // but not when the pieces' borders differ
   set = setSlot(set, "cap", 1, { ...same, border: "ring" });
   expect(collapse(set)).toEqual(set);

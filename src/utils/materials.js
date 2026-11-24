@@ -498,11 +498,8 @@ export function collapse(set) {
   }
   const collapsed = emptyMaterialSet();
   collapsed.players.sync = set.players.sync;
-  collapsed.all = cloneDeep(parts[0]);
-  if (borders[0] !== DEFAULT_BORDER) {
-    collapsed.all.border = borders[0];
-  }
-  return normalizeMaterialSet(collapsed);
+  collapsed.all = { ...cloneDeep(parts[0]), border: borders[0] };
+  return collapsed;
 }
 
 export function setSync(set, on) {

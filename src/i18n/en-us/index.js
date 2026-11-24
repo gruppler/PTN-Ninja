@@ -500,11 +500,17 @@ export default {
     board: "Board",
     board1: "Light Squares",
     board2: "Dark Squares",
+    borders: {
+      edge: "Edge",
+      none: "None",
+      ring: "Ring",
+    },
     cap: "Capstones",
     capBorder: "Capstone Borders",
     default: "Default",
     everything: "Everything",
     fields: {
+      border: "Border",
       bump: "Bump",
       clearcoat: "Clearcoat",
       colorVariation: "Color Variation",
