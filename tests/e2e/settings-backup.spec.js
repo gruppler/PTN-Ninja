@@ -6,6 +6,8 @@ const { importSettings } = require("../../src/settings/backup.js");
 const {
   emptyMaterialSet,
   normalizeMaterial,
+  normalizeMaterialSet,
+  resolveMaterials,
 } = require("../../src/utils/materials.js");
 
 /**
@@ -340,6 +342,44 @@ test.describe("settings backup", () => {
         await page.evaluate(() => localStorage.getItem("orthographic"))
       ).toBeNull();
     }
+    await context.close();
+  });
+
+  // A backup from before the Rings material went imports without error, and
+  // its rings are not drawn or edited: every reader of the set drops them
+  // (normalizeMaterialSet), and nothing else in it changes
+  test("an older backup's Rings material is dropped", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL
+    );
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await importFile(page, {
+      format: "ptn-ninja-settings",
+      version: 1,
+      settings: {
+        "ui:board3DMaterials": {
+          ...MATERIALS,
+          rings: { texture: "metal", roughness: 0.4 },
+        },
+      },
+    });
+    const read = await page.evaluate(() => {
+      const { state, getters } = window.app.$store;
+      return {
+        resolved: JSON.parse(JSON.stringify(getters["ui/materials"])),
+        stored: JSON.parse(JSON.stringify(state.ui.board3DMaterials)),
+      };
+    });
+    expect(read.resolved).not.toHaveProperty("rings");
+    expect(read.resolved).toEqual(resolveMaterials(MATERIALS));
+    expect(normalizeMaterialSet(read.stored)).toEqual(
+      normalizeMaterialSet(MATERIALS)
+    );
+    expect(errors).toEqual([]);
     await context.close();
   });
 

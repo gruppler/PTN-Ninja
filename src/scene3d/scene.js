@@ -196,7 +196,7 @@ const PLACEHOLDER = "#808080";
 // The materials until setMaterials gives some: every slot unset, today's look
 const NO_MATERIALS = resolveMaterials(emptyMaterialSet());
 // The slots of the board's squares' material (aSquare's second value)
-const SQUARE_SLOTS = { board1: 0, board2: 1, rings: 2 };
+const SQUARE_SLOTS = { board1: 0, board2: 1 };
 // How much the environment lights the scene: its reflections, and as much
 // light from above as it gives a face looking up, by the hemisphere light
 // (lights.js)
@@ -331,8 +331,8 @@ export function createScene(
   });
   // The squares take their colors from instance colors: the ground from
   // `grounds`, and the board style's shape on it from `squares`; and their
-  // slots from aSquare: board1, board2 or rings
-  const squaresTextured = { ...textured, slots: 3 };
+  // slots from aSquare: board1 or board2
+  const squaresTextured = { ...textured, slots: 2 };
   const boardMaterial = surfaceMaterial("#ffffff", 0.8, squaresTextured);
   const insetMaterial = surfaceMaterial("#ffffff", 0.8, squaresTextured);
   // The sides and underside of the square part of the board, in the frame's

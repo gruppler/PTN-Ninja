@@ -157,8 +157,7 @@ export function squareOrientation(square, theme, looks, layer = "shape") {
 }
 
 // Each surface's Look: board1, board2, panel and frame at their own colour's
-// alpha (surfaceAlpha); rings (resolved.rings, or null) opaque, as a ring's
-// tint is never glass; and the scene theme's surface colours, glass ones
+// alpha (surfaceAlpha); and the scene theme's surface colours, glass ones
 // with lowFrost's colour (a glass surface is drawn opaque, as today's
 // composite, at its slot's own roughness: setSurfaceMaterials)
 export function surfaceLooks(theme, resolved) {
@@ -166,7 +165,6 @@ export function surfaceLooks(theme, resolved) {
   const looks = {
     board1: slotLook(resolved.board1, alpha.board1),
     board2: slotLook(resolved.board2, alpha.board2),
-    rings: resolved.rings ? slotLook(resolved.rings, 1) : null,
     panel: slotLook(resolved.panel, alpha.panel),
     frame: slotLook(resolved.frame, alpha.frame),
   };
@@ -262,9 +260,7 @@ export function applyLooks(
       }
       setSurfaceMaterials(
         material,
-        slot === "board"
-          ? [looks.board1, looks.board2, looks.rings || looks.board1]
-          : [looks[slot]]
+        slot === "board" ? [looks.board1, looks.board2] : [looks[slot]]
       );
       // A glass surface is drawn opaque: only an alpha it is drawn at counts
       const key = drawnKey(material.transparent ? material.opacity : 1, null);

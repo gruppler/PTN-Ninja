@@ -541,10 +541,8 @@ export default {
     player: "Player {n}",
     resetGlass: "Reset Opacity and Frost",
     resetLook: "Reset to {texture}'s Defaults",
-    rings: "Rings",
     sameScale: "Same Scale X, Y and Z",
     shared: "Also changes {slots}",
-    squares: "Uses each square's",
     textures: {
       glass: "Glass",
       metal: "Brushed Metal",
@@ -553,7 +551,6 @@ export default {
       wood: "Wood",
     },
     use: "Use {name}",
-    useSquares: "Use each square's",
     uses: "Uses {name}",
   },
 

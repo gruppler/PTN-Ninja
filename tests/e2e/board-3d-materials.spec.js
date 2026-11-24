@@ -232,7 +232,7 @@ const PIECE_SLOTS = ["flat", "flatEdge", "flatBorder", "cap", "capBorder"];
 const BOARD_SLOTS = ["board", "board1", "board2", "panel", "frame"];
 // A set with every slot its default (an empty material) but `slot`, which
 // has `material`: so that no slot takes it from another. `slot` is a board
-// slot, "all", "rings", or a piece slot for both players (sync on).
+// slot, "all", or a piece slot for both players (sync on).
 const only = (slot, material) => {
   const set = emptyMaterialSet();
   set.all = {};
@@ -1233,7 +1233,7 @@ test("materials take no draw calls", async ({ page }) => {
   const set = emptyMaterialSet();
   const wood = { texture: "wood" };
   set.all = wood;
-  [...BOARD_SLOTS, "rings"].forEach((slot) => (set[slot] = wood));
+  BOARD_SLOTS.forEach((slot) => (set[slot] = wood));
   set.players.sync = false;
   [1, 2].forEach((player) =>
     PIECE_SLOTS.forEach((slot) => (set.players[player][slot] = wood))
@@ -3343,7 +3343,7 @@ test("textures take no programs or calls", async ({ page }) => {
     const material = { texture };
     const set = emptyMaterialSet();
     set.all = material;
-    [...BOARD_SLOTS, "rings"].forEach((slot) => (set[slot] = material));
+    BOARD_SLOTS.forEach((slot) => (set[slot] = material));
     set.players.sync = false;
     [1, 2].forEach((player) =>
       PIECE_SLOTS.forEach((slot) => (set.players[player][slot] = material))

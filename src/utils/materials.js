@@ -53,17 +53,9 @@ export const PIECE_SLOTS = [
   "cap",
   "capBorder",
 ];
-export const BOARD_SLOTS = [
-  "board",
-  "board1",
-  "board2",
-  "rings",
-  "panel",
-  "frame",
-];
+export const BOARD_SLOTS = ["board", "board1", "board2", "panel", "frame"];
 
-// Where a slot without its own material takes one from. Rings: null means
-// each ring square keeps its own square's material.
+// Where a slot without its own material takes one from
 export const SLOT_PARENT = {
   flat: "all",
   flatEdge: "flat",
@@ -73,7 +65,6 @@ export const SLOT_PARENT = {
   board: "all",
   board1: "board",
   board2: "board",
-  rings: null,
   panel: "board",
   frame: "all",
 };
@@ -88,7 +79,6 @@ export const SLOT_GROUP = {
   board: "board",
   board1: "board",
   board2: "board",
-  rings: "board",
   panel: "panel",
   frame: "frame",
   all: "piece",
@@ -364,7 +354,6 @@ export function resolveMaterials(set) {
     pieces,
     board1: resolveSlot(set, "board1"),
     board2: resolveSlot(set, "board2"),
-    rings: set.rings ? cloneDeep(set.rings) : null,
     panel: resolveSlot(set, "panel"),
     frame: resolveSlot(set, "frame"),
   };
@@ -400,18 +389,14 @@ export function normalMaterialTarget(ui) {
     : "mine";
 }
 
-// For the editor: "own", a parent slot id, "all", "default", or "square"
-// (rings without their own)
+// For the editor: "own", a parent slot id, "all" or "default"
 export function slotSource(set, slot, player = 1) {
   set = normalizeMaterialSet(set);
   const from = sourceSlot(set, slot, player);
   if (from === slot) {
     return "own";
   }
-  if (from) {
-    return from;
-  }
-  return slot === "rings" ? "square" : "default";
+  return from || "default";
 }
 
 // Pure edits, each a new set. A player other than 1 or 2 changes nothing
@@ -446,7 +431,6 @@ export function collapse(set) {
     resolved.board2,
     resolved.panel,
     resolved.frame,
-    ...(resolved.rings ? [resolved.rings] : []),
   ];
   if (!parts.every((part) => isEqual(part, parts[0]))) {
     return set;
@@ -547,7 +531,7 @@ const alphaOf = (hex) => {
   return parsed ? parsed[1] : 1;
 };
 
-// The lowest alpha among a slot's colours (1 for rings): the part is glass
+// The lowest alpha among a slot's colours (1 for none): the part is glass
 // below 1
 export function slotAlpha(colors, slot, options) {
   colors = colors || {};

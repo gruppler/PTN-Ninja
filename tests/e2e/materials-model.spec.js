@@ -74,17 +74,10 @@ test("an empty set resolves to today's look", () => {
   expect(r.frame.roughness).toBe(0.6);
   expect(r.board1).toEqual({ ...PIECE, roughness: 0.8 });
   expect(r.frame).toEqual({ ...PIECE, roughness: 0.6 });
-  expect(r.rings).toBeNull();
+  expect(r).not.toHaveProperty("rings");
   expect(r).not.toHaveProperty("table");
   expect(DEFAULTS.piece).toEqual(PIECE);
-  expect(BOARD_SLOTS).toEqual([
-    "board",
-    "board1",
-    "board2",
-    "rings",
-    "panel",
-    "frame",
-  ]);
+  expect(BOARD_SLOTS).toEqual(["board", "board1", "board2", "panel", "frame"]);
 });
 
 test("all reaches every slot without its own", () => {
@@ -97,7 +90,7 @@ test("all reaches every slot without its own", () => {
   for (const key of ["board1", "board2", "panel", "frame"]) {
     expect(r[key]).toEqual(W);
   }
-  expect(r.rings).toBeNull();
+  expect(r).not.toHaveProperty("rings");
 });
 
 test("all gives only what it sets: the rest are each part's defaults", () => {
@@ -170,8 +163,36 @@ test("a slot's own beats its parent", () => {
   expect(r.board2).toEqual(D);
   expect(r.board1).toEqual(B);
 
-  set = setSlot(set, "rings", 1, R);
-  expect(resolveMaterials(set).rings).toEqual(R);
+  // There is no Rings slot: setting one changes nothing
+  expect(setSlot(set, "rings", 1, R)).toEqual(set);
+});
+
+// A set stored, coded in a theme or backed up before the Rings material
+// went: its rings are dropped without error, and nothing else changes
+test("a stored rings material is dropped, and nothing else", () => {
+  const stored = {
+    all: { texture: "wood" },
+    board2: { texture: "stone", roughness: 0.2 },
+    rings: { texture: "metal", roughness: 0.4 },
+    frame: { metalness: 1 },
+    players: { sync: true, 1: { flat: { texture: "metal" } } },
+  };
+  const { rings, ...rest } = stored;
+  expect(rings).toBeTruthy();
+  const set = normalizeMaterialSet(stored);
+  expect(set).not.toHaveProperty("rings");
+  expect(set).toEqual(normalizeMaterialSet(rest));
+  expect(resolveMaterials(stored)).toEqual(resolveMaterials(rest));
+  expect(hasMaterials({ rings: { texture: "metal" } })).toBe(false);
+  // and from a theme's code
+  const theme = parseImportedTheme(
+    JSON.stringify({
+      name: "Ringed",
+      colors: { primary: "#336699", secondary: "#996633" },
+      materials: stored,
+    })
+  );
+  expect(theme.materials).toEqual(normalizeMaterialSet(rest));
 });
 
 test("a part is glass exactly when its colour is see-through", () => {
@@ -257,7 +278,6 @@ test("glass writes the colour", () => {
       checker: true,
     })
   ).toBeCloseTo(0.502, 3);
-  expect(slotAlpha({}, "rings")).toBe(1);
 });
 
 test("a bad alpha or colour writes nothing garbled", () => {
@@ -424,7 +444,6 @@ test("hasMaterials", () => {
   expect(hasMaterials(emptyMaterialSet())).toBe(false);
   expect(hasMaterials(withSlots([["all", 1, W]]))).toBe(true);
   expect(hasMaterials(withSlots([["capBorder", 1, W]]))).toBe(true);
-  expect(hasMaterials(withSlots([["rings", 1, W]]))).toBe(true);
   expect(hasMaterials(withSlots([["frame", 1, W]]))).toBe(true);
   // With sync on, player 2's slots are hidden and do not count
   const hidden = emptyMaterialSet();
@@ -437,7 +456,7 @@ test("hasMaterials", () => {
 test("slotSource names where a slot's material comes from", () => {
   const empty = emptyMaterialSet();
   expect(slotSource(empty, "flat", 1)).toBe("default");
-  expect(slotSource(empty, "rings", 1)).toBe("square");
+  expect(slotSource(empty, "board2", 1)).toBe("default");
   const all = withSlots([["all", 1, W]]);
   expect(slotSource(all, "flat", 1)).toBe("all");
   expect(slotSource(all, "flatEdge", 1)).toBe("all");
@@ -684,7 +703,6 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
     board: seamless,
     board1: seamless,
     board2: seamless,
-    rings: seamless,
     panel: seamless,
     frame: seamless,
     players: { sync: false, 1: { flat: seamless }, 2: { cap: seamless } },
@@ -692,7 +710,7 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
   for (const slot of ORIENTED_SLOTS) {
     expect(set[slot].orientation, slot).toBe("seamless");
   }
-  for (const slot of ["rings", "panel", "frame"]) {
+  for (const slot of ["panel", "frame"]) {
     expect(set[slot].orientation, slot).toBe("alternating");
     expect(set[slot].scaleZ, slot).toBe(0.75);
   }

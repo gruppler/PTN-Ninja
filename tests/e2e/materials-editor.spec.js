@@ -297,7 +297,6 @@ test("Use … names the slot it would take from", async ({ page }) => {
     .toBeNull();
   expect(await captionOf(page, "flat")).toBe("Uses Everything");
   expect(await captionOf(page, "flatEdge")).toBe("Own material");
-  expect(await captionOf(page, "rings")).toBe("Uses each square's");
   await closeMaterials(page);
 });
 
@@ -657,7 +656,7 @@ test("Glass on Everything writes the six piece colours only", async ({
   await closeMaterials(page);
 });
 
-test("Glass is offered for the board and frame, not rings", async ({
+test("Glass is offered for every part of the board, and no Rings part", async ({
   page,
 }) => {
   const id = await saveCopy(page, "aer");
@@ -672,7 +671,6 @@ test("Glass is offered for the board and frame, not rings", async ({
     "board",
     "board1",
     "board2",
-    "rings",
     "panel",
     "frame",
   ]);
@@ -686,13 +684,6 @@ test("Glass is offered for the board and frame, not rings", async ({
       "Glass",
     ]);
   }
-  await chooseSlot(page, "rings");
-  expect(await textureOptions(page)).toEqual([
-    "None",
-    "Stone",
-    "Wood",
-    "Brushed Metal",
-  ]);
   await chooseSlot(page, "board");
   await chooseTexture(page, "Glass");
   await expect
@@ -764,7 +755,6 @@ test("the players can share, copy, or differ", async ({ page }) => {
     "board",
     "board1",
     "board2",
-    "rings",
     "panel",
     "frame",
   ]);
@@ -2333,7 +2323,7 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
   await chooseTexture(page, "Glass");
   expect(await fieldRows(page)).not.toContain("orientation");
   // Nor any part but the squares
-  for (const slot of ["all", "rings", "panel", "frame", "flat", "cap"]) {
+  for (const slot of ["all", "panel", "frame", "flat", "cap"]) {
     await chooseSlot(page, slot);
     await chooseTexture(page, "Wood");
     expect(await fieldRows(page), slot).not.toContain("orientation");

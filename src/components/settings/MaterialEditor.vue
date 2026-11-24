@@ -326,10 +326,8 @@ const SCALE_WAYS = ["scaleY", "scaleZ"];
 const NEED_TEXTURE = ["uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
 const BORDERS = ["flatBorder", "capBorder"];
-// What may be glass: all but the rings
-const GLASS_SLOTS = [...PIECE_SLOTS, ...BOARD_SLOTS].filter(
-  (slot) => slot !== "rings"
-);
+// What may be glass: every part
+const GLASS_SLOTS = [...PIECE_SLOTS, ...BOARD_SLOTS];
 // The editor beside the parts, at least this wide (px): else one page at a
 // time
 const WIDE = 600;
@@ -463,7 +461,7 @@ export default {
       ];
     },
     colorOptions() {
-      return { player: this.player, sync: this.sync, checker: this.checker };
+      return this.colorOptionsOf(this.player);
     },
     source() {
       return slotSource(this.set, this.slot, this.player);
@@ -472,9 +470,7 @@ export default {
     useLabel() {
       const cleared = setSlot(this.set, this.slot, this.player, null);
       const source = slotSource(cleared, this.slot, this.player);
-      return source === "square"
-        ? this.$t("materials.useSquares")
-        : this.$t("materials.use", { name: this.sourceName(source) });
+      return this.$t("materials.use", { name: this.sourceName(source) });
     },
     // The slot's material, as it is drawn: its own or what it takes
     material() {
@@ -520,7 +516,7 @@ export default {
       return this.isGlass ? "glass" : this.material.texture;
     },
     textures() {
-      return TEXTURES.concat(this.slot === "rings" ? [] : ["glass"]);
+      return TEXTURES.concat(["glass"]);
     },
     // Whether Scale is the pattern's every way (no Scale Y or Z of its own)
     scaleLinked() {
@@ -791,13 +787,7 @@ export default {
         frost: glass ? material.frost : 0,
         glass,
         alpha: glass
-          ? round(
-              slotAlpha(this.colors, slot, {
-                player,
-                sync: this.sync,
-                checker: this.checker,
-              })
-            )
+          ? round(slotAlpha(this.colors, slot, this.colorOptionsOf(player)))
           : 1,
       };
     },
@@ -986,11 +976,7 @@ export default {
     },
     // A slot's colour, as a swatch shows it: see-through only as glass
     colorOf(slot, player, glass = false) {
-      const keys = slotColors(slot === "rings" ? "board1" : slot, {
-        player,
-        sync: this.sync,
-        checker: this.checker,
-      });
+      const keys = slotColors(slot, this.colorOptionsOf(player));
       const color = (this.colors || {})[keys[0]] || "#888888";
       return glass ? color : color.slice(0, 7);
     },
@@ -1005,11 +991,7 @@ export default {
     glassAt(slot, player) {
       return (
         GLASS_SLOTS.concat("all").includes(slot) &&
-        slotAlpha(this.colors, slot, {
-          player,
-          sync: this.sync,
-          checker: this.checker,
-        }) < 1
+        slotAlpha(this.colors, slot, this.colorOptionsOf(player)) < 1
       );
     },
     // A source by name: a slot's label, or Default
@@ -1024,20 +1006,23 @@ export default {
           return this.$t("materials.own");
         case "default":
           return this.$t("materials.default");
-        case "square":
-          return this.$t("materials.squares");
         default:
           return this.$t("materials.uses", { name: this.sourceName(source) });
       }
     },
     // A slot's material as it is drawn (utils/materials.js slotMaterial,
-    // the scene's and the sounds' rule). Rings without their own show the
-    // light squares'.
+    // the scene's and the sounds' rule)
     materialOf(slot, player) {
-      if (slotSource(this.set, slot, player) === "square") {
-        return this.materialOf("board1", player);
-      }
       return slotMaterial(this.set, slot, player);
+    },
+    // What utils/materials.js slotColors needs to know of the theme and the
+    // players, for `player`'s part
+    colorOptionsOf(player) {
+      return {
+        player,
+        sync: this.sync,
+        checker: this.checker,
+      };
     },
     // The slot made its own with `changes` (and the parts with its
     // material, with the toggle on); all's keeps only what is set. Every

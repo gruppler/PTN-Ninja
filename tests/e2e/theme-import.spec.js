@@ -239,7 +239,7 @@ test.describe("theme import", () => {
   // Materials in theme code that the app can't use are repaired or dropped
   // as the theme comes in: a bad texture is no texture, numbers are
   // clamped, Everything's keeps only what it sets, unknown parts and fields
-  // go; materials that are no set at all go
+  // (and the Rings material, gone) go; materials that are no set at all go
   test("importing a theme repairs its materials", async ({ page }) => {
     await openApp(page);
     const imported = await page.evaluate(async () => {
@@ -255,6 +255,8 @@ test.describe("theme import", () => {
         code("Repaired", {
           all: { texture: "plastic", roughness: 3, opacity: 0.2 },
           table: {},
+          // (the Rings material, gone)
+          rings: { texture: "metal", roughness: 0.4 },
           extra: 1,
         })
       );
@@ -274,6 +276,7 @@ test.describe("theme import", () => {
     expect(materials.all).toEqual({ texture: "none", roughness: 1 });
     expect(materials).not.toHaveProperty("table");
     expect(materials).not.toHaveProperty("extra");
+    expect(materials).not.toHaveProperty("rings");
     expect(materials).toEqual(
       normalizeMaterialSet({ all: { texture: "none", roughness: 1 } })
     );
