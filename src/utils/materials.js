@@ -63,8 +63,9 @@ export const ORIENTED_SLOTS = ["board", "board1", "board2"];
 export const BORDERS = ["ring", "edge", "none"];
 export const DEFAULT_BORDER = "ring";
 export const BORDERED_SLOTS = ["all", "flat", "cap"];
-// The borders a capstone draws: it has no Edge (a capstone whose material
-// says Edge draws Ring)
+// The borders a capstone holds: it has no Edge (a capstone slot given Edge,
+// stored, inherited from Everything or copied in, holds Ring; Everything
+// itself may say Edge, for the flats)
 export const CAP_BORDERS = ["ring", "none"];
 export const drawnBorder = (border, slot) => {
   border = BORDERS.includes(border) ? border : DEFAULT_BORDER;
@@ -72,6 +73,10 @@ export const drawnBorder = (border, slot) => {
     ? DEFAULT_BORDER
     : border;
 };
+// The border a slot holds: a piece's as it draws it (a capstone's Edge is
+// Ring), the default on every slot that holds none
+const slotBorder = (border, slot) =>
+  BORDERED_SLOTS.includes(slot) ? drawnBorder(border, slot) : DEFAULT_BORDER;
 
 export const PIECE_SLOTS = [
   "flat",
@@ -265,8 +270,8 @@ const normalizeSlot = (input, slot) => {
   if (material && !ORIENTED_SLOTS.includes(slot)) {
     material.orientation = DEFAULT_ORIENTATION;
   }
-  if (material && !BORDERED_SLOTS.includes(slot)) {
-    material.border = DEFAULT_BORDER;
+  if (material) {
+    material.border = slotBorder(material.border, slot);
   }
   return material;
 };
@@ -382,9 +387,7 @@ const resolveSlot = (set, slot, player) => {
       ? cloneDeep(own(set, from, player))
       : cloneDeep(DEFAULTS[SLOT_GROUP[slot]]);
   }
-  if (!BORDERED_SLOTS.includes(slot)) {
-    material.border = DEFAULT_BORDER;
-  }
+  material.border = slotBorder(material.border, slot);
   return material;
 };
 
@@ -487,18 +490,22 @@ export function collapse(set) {
     resolved.panel,
     resolved.frame,
   ].map(unbordered);
-  const borders = players.flatMap((player) =>
-    ["flat", "cap"].map((slot) => resolved.pieces[player][slot].border)
-  );
+  // (Everything's border is the flats'; the capstones must hold what it
+  // gives them: the same, or Ring for Edge)
+  const border = resolved.pieces[players[0]].flat.border;
+  const pieces = players.flatMap((player) => [
+    resolved.pieces[player].flat.border === border,
+    resolved.pieces[player].cap.border === drawnBorder(border, "cap"),
+  ]);
   if (
     !parts.every((part) => isEqual(part, parts[0])) ||
-    !borders.every((border) => border === borders[0])
+    pieces.includes(false)
   ) {
     return set;
   }
   const collapsed = emptyMaterialSet();
   collapsed.players.sync = set.players.sync;
-  collapsed.all = { ...cloneDeep(parts[0]), border: borders[0] };
+  collapsed.all = { ...cloneDeep(parts[0]), border };
   return collapsed;
 }
 

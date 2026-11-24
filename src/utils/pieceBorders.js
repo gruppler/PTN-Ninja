@@ -7,7 +7,12 @@
 // embed could set it from, so an embed's URL or host that names it is
 // ignored, as any unknown option is.
 import { cloneDeep, isPlainObject } from "lodash";
-import { BORDERS, DEFAULT_BORDER, emptyMaterialSet } from "./materials";
+import {
+  BORDERS,
+  DEFAULT_BORDER,
+  drawnBorder,
+  emptyMaterialSet,
+} from "./materials";
 
 // The choice a stored value means, "ring" if it means none
 export const pieceBordersOf = (value) => {
@@ -17,8 +22,10 @@ export const pieceBordersOf = (value) => {
 };
 
 // `materials` (a stored material set, or none) with a stored Piece Borders
-// carried in: a choice other than Ring becomes Everything's border, unless
-// Everything has one already. Null when it changes nothing.
+// carried in, so that every piece draws as it did: a choice other than Ring
+// becomes Everything's border, and that of every Flats and Capstones
+// material of one's own (each player's), a capstone's Edge as Ring; where
+// one says a border already, it is kept. Null when it changes nothing.
 export function migratePieceBorders(stored, materials) {
   const border = pieceBordersOf(stored);
   if (border === DEFAULT_BORDER) {
@@ -27,10 +34,27 @@ export function migratePieceBorders(stored, materials) {
   const set = isPlainObject(materials)
     ? cloneDeep(materials)
     : emptyMaterialSet();
-  const all = isPlainObject(set.all) ? set.all : {};
-  if (BORDERS.includes(all.border)) {
-    return null;
-  }
-  set.all = { ...all, border };
-  return set;
+  let changed = false;
+  // (a material that says no border of its own, given `value`)
+  const carried = (material, value) => {
+    if (BORDERS.includes(material.border)) {
+      return material;
+    }
+    changed = true;
+    return { ...material, border: value };
+  };
+  set.all = carried(isPlainObject(set.all) ? set.all : {}, border);
+  const players = isPlainObject(set.players) ? set.players : {};
+  [1, 2].forEach((player) => {
+    const slots = players[player];
+    if (!isPlainObject(slots)) {
+      return;
+    }
+    ["flat", "cap"].forEach((slot) => {
+      if (isPlainObject(slots[slot])) {
+        slots[slot] = carried(slots[slot], drawnBorder(border, slot));
+      }
+    });
+  });
+  return changed ? set : null;
 }

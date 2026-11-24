@@ -521,6 +521,111 @@ test.describe("settings backup", () => {
     await context.close();
   });
 
+  // (task 15 fix 1) A set stored before a piece's material had a border,
+  // with Flats and Capstones of its own (synced, and with the players
+  // apart): after the migration, from storage or a backup, each player's
+  // flats, walls and capstones draw what Piece Borders said (a capstone
+  // Ring for Edge)
+  test("after the migration every piece draws what Piece Borders said", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL
+    );
+    const own = (material) => {
+      const out = { ...material };
+      delete out.border;
+      return out;
+    };
+    const SYNCED = {
+      ...emptyMaterialSet(),
+      all: { texture: "stone" },
+      players: {
+        sync: true,
+        1: {
+          ...emptyMaterialSet().players[1],
+          flat: own(normalizeMaterial({ texture: "wood" })),
+          cap: own(normalizeMaterial({ texture: "metal" })),
+        },
+        2: emptyMaterialSet().players[2],
+      },
+    };
+    const APART = {
+      ...emptyMaterialSet(),
+      players: {
+        sync: false,
+        1: {
+          ...emptyMaterialSet().players[1],
+          cap: own(normalizeMaterial({ texture: "wood" })),
+        },
+        2: {
+          ...emptyMaterialSet().players[2],
+          flat: own(normalizeMaterial({ texture: "stone" })),
+          cap: own(normalizeMaterial({ texture: "metal" })),
+        },
+      },
+    };
+    // What each player's flat, wall and capstone draw (the scene's looks)
+    const drawn = () =>
+      page.evaluate(async () => {
+        const { looks, theme } = await window.app.$scene3d();
+        const { state, getters } = window.app.$store;
+        const shown = looks.pieceLooks(
+          theme.sceneTheme(state.ui.theme),
+          getters["ui/materials"]
+        );
+        return [1, 2].map((p) =>
+          ["flat", "wall", "cap"].map((kind) => shown[p][kind].border)
+        );
+      });
+    const expected = (flat, cap) => [
+      [flat, flat, cap],
+      [flat, flat, cap],
+    ];
+    for (const [stored, flat, cap] of [
+      ["none", "none", "none"],
+      ["edge", "edge", "ring"],
+      [false, "none", "none"],
+    ]) {
+      for (const [name, set] of [
+        ["synced", SYNCED],
+        ["apart", APART],
+      ]) {
+        const title = `${JSON.stringify(stored)}, ${name}`;
+        // On this device
+        await page.evaluate(
+          ([stored, set]) => {
+            const storage = window.app.$q.localStorage;
+            storage.set("board3DPieceBorders", stored);
+            storage.set("board3DMaterials", set);
+          },
+          [stored, set]
+        );
+        await page.reload();
+        await ready(page);
+        expect(await drawn(), `stored ${title}`).toEqual(expected(flat, cap));
+        // From a backup
+        await importFile(page, {
+          format: "ptn-ninja-settings",
+          version: 1,
+          settings: {
+            "ui:board3DPieceBorders": stored,
+            "ui:board3DMaterials": set,
+          },
+        });
+        expect(await drawn(), `backup ${title}`).toEqual(expected(flat, cap));
+        expect(
+          await page.evaluate(() =>
+            window.app.$q.localStorage.has("board3DPieceBorders")
+          ),
+          title
+        ).toBe(false);
+      }
+    }
+    await context.close();
+  });
+
   // Piece Borders was never in a release an embed could set it from: an
   // embed's URL or host that sends it changes nothing
   test("an embed's old Piece Borders option changes nothing", async ({

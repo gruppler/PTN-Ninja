@@ -782,6 +782,10 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
   expect(theme.materials.frame.orientation).toBe("alternating");
 });
 
+// Every number of wood's own look, a piece's, written out: so that every
+// part, board and frame included, takes the same from Everything
+const same0 = () => ({ ...textureDefaults("wood") });
+
 // (task 15) A piece's border is its material's: Ring, Edge or None (Ring by
 // default), held by Everything, Flats and Capstones, inherited as the other
 // fields, and dropped where it does not belong
@@ -833,7 +837,8 @@ test("Border is the pieces' own field, inherited and dropped elsewhere", () => {
   });
   resolved = resolveMaterials(apart);
   expect(resolved.pieces[1].flat.border).toBe("none");
-  expect(resolved.pieces[1].cap.border).toBe("edge");
+  // (a capstone holds no Edge: Everything's Edge reaches it as Ring)
+  expect(resolved.pieces[1].cap.border).toBe("ring");
   expect(resolved.pieces[2].flat.border).toBe("edge");
   expect(resolved.pieces[2].cap.border).toBe("ring");
   for (const player of [1, 2]) {
@@ -880,8 +885,40 @@ test("Border is the pieces' own field, inherited and dropped elsewhere", () => {
   // (a border part takes its piece's material, but not its border)
   expect(resolveMaterials(everywhere).pieces[1].flatBorder.border).toBe("ring");
 
-  // Capstones have no Edge: a capstone that says Edge draws Ring
+  // Capstones have no Edge: a capstone slot never stores or resolves it,
+  // stored, set, inherited or copied; Everything may say it
   expect(drawnBorder("edge", "cap")).toBe("ring");
+  const capEdge = normalizeMaterialSet({
+    all: { border: "edge" },
+    players: { sync: false, 1: { cap: { border: "edge" } }, 2: {} },
+  });
+  expect(capEdge.all.border).toBe("edge");
+  expect(capEdge.players[1].cap.border).toBe("ring");
+  expect(
+    setSlot(emptyMaterialSet(), "cap", 1, { border: "edge" }).players[1].cap
+      .border
+  ).toBe("ring");
+  for (const player of [1, 2]) {
+    expect(resolveMaterials(capEdge).pieces[player].cap.border).toBe("ring");
+    expect(slotMaterial(capEdge, "cap", player).border).toBe("ring");
+    expect(resolveMaterials(capEdge).pieces[player].flat.border).toBe("edge");
+  }
+  expect(copyPlayer(capEdge, 1, 2).players[2].cap.border).toBe("ring");
+  // so a set whose flats draw Edge and capstones Ring folds into
+  // Everything Edge
+  const folding = setSlot(
+    setSlot(normalizeMaterialSet({ all: same0() }), "flat", 1, {
+      ...same0(),
+      border: "edge",
+    }),
+    "cap",
+    1,
+    { ...same0(), border: "edge" }
+  );
+  expect(folding.players[1].cap.border).toBe("ring");
+  expect(normalizeMaterialSet(collapse(folding))).toEqual(
+    normalizeMaterialSet({ all: { ...same0(), border: "edge" } })
+  );
   expect(drawnBorder("none", "cap")).toBe("none");
   expect(drawnBorder("ring", "cap")).toBe("ring");
   for (const border of BORDERS) {
@@ -929,4 +966,94 @@ test("Border is the pieces' own field, inherited and dropped elsewhere", () => {
   expect(
     normalizeMaterialSet(JSON.parse(JSON.stringify(theme.materials)))
   ).toEqual(theme.materials);
+});
+
+// (task 15 fix 1) A stored Piece Borders other than Ring is carried into
+// Everything and into every Flats and Capstones material of one's own (each
+// player's) that says no border, so that every piece draws as it did: sets
+// stored before the field, synced and with the players apart
+test("the old Piece Borders reaches every piece through the migration", () => {
+  const { migratePieceBorders } = require("../../src/utils/pieceBorders.js");
+  // As stored before the field: own Flats and Capstones, no border anywhere
+  const synced = {
+    ...emptyMaterialSet(),
+    all: { texture: "stone" },
+    players: {
+      sync: true,
+      1: {
+        ...emptyMaterialSet().players[1],
+        flat: { ...textureDefaults("wood"), border: undefined },
+        cap: { texture: "metal", roughness: 0.2 },
+      },
+      2: emptyMaterialSet().players[2],
+    },
+  };
+  delete synced.players[1].flat.border;
+  const apart = {
+    ...emptyMaterialSet(),
+    players: {
+      sync: false,
+      1: { ...emptyMaterialSet().players[1], cap: { texture: "wood" } },
+      2: { ...emptyMaterialSet().players[2], flat: { texture: "stone" } },
+    },
+  };
+  const drawn = (set) => {
+    const resolved = resolveMaterials(set);
+    return [1, 2].map((player) => [
+      drawnBorder(resolved.pieces[player].flat.border, "flat"),
+      drawnBorder(resolved.pieces[player].cap.border, "cap"),
+    ]);
+  };
+  // (before: Ring everywhere, whatever Piece Borders said)
+  expect(drawn(synced)).toEqual([
+    ["ring", "ring"],
+    ["ring", "ring"],
+  ]);
+  for (const [stored, flat, cap] of [
+    ["none", "none", "none"],
+    [false, "none", "none"],
+    ["edge", "edge", "ring"],
+  ]) {
+    for (const [name, set] of [
+      ["synced", synced],
+      ["apart", apart],
+    ]) {
+      const migrated = migratePieceBorders(stored, set);
+      const title = `${stored} ${name}`;
+      expect(drawn(migrated), title).toEqual([
+        [flat, cap],
+        [flat, cap],
+      ]);
+      // (flats and walls take the flats': the scene's looks read the flat)
+      // Everything says it too, and nothing else changed
+      expect(migrated.all.border, title).toBe(
+        stored === false ? "none" : stored
+      );
+      const strip = (s) =>
+        JSON.parse(
+          JSON.stringify(s, (key, value) =>
+            key === "border" ? undefined : value
+          )
+        );
+      expect(strip(migrated), title).toEqual(
+        strip({ ...set, all: set.all || {} })
+      );
+      // Once: a border already said is kept
+      expect(migratePieceBorders("none", migrated), title).toBeNull();
+    }
+  }
+  // Ring, or the switch on, changes nothing
+  expect(migratePieceBorders("ring", synced)).toBeNull();
+  expect(migratePieceBorders(true, apart)).toBeNull();
+  // A border one's own material says already is kept, the rest carried
+  const said = JSON.parse(JSON.stringify(synced));
+  said.players[1].cap.border = "ring";
+  const kept = migratePieceBorders("none", said);
+  expect(kept.players[1].cap.border).toBe("ring");
+  expect(kept.players[1].flat.border).toBe("none");
+  expect(kept.all.border).toBe("none");
+  // Nothing stored: Everything alone
+  expect(normalizeMaterialSet(migratePieceBorders("edge", null))).toEqual(
+    normalizeMaterialSet({ all: { border: "edge" } })
+  );
 });
