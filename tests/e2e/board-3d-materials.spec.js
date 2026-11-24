@@ -461,49 +461,138 @@ for (const [title, cases] of Object.entries(SLOT_CASES)) {
   });
 }
 
-test("each slot reaches its part: the rings", async ({ page }) => {
-  // A copy of aaron with two rings (counted from the centre), so that the
-  // outermost squares have none
-  await show(page, "aaron");
-  await saveCopy(page, "aaron", {}, { rings: 2 });
-  const ringed = () =>
-    page.evaluate(async () => {
-      const { layout, theme } = await window.app.$scene3d();
-      const { state } = window.app.$store;
-      const scene = theme.sceneTheme(state.ui.theme);
-      const size = state.game.config.size;
-      const out = {};
-      layout
-        .squares({ size, transform: state.ui.boardTransform })
-        .forEach((square) => {
-          const ring = layout.shownRing(square.ring, size, scene.rings);
-          out[square.coord] = ring > 0 && Boolean(scene.rings.squares[ring]);
-        });
-      return out;
-    });
-  const materialsOf = async () =>
-    Object.fromEntries(
-      (await snapshot(page)).squares.map(({ coord, material }) => [
-        coord,
-        material,
-      ])
-    );
-  const rings = await ringed();
-  expect(Object.values(rings)).toContain(true);
-  expect(Object.values(rings)).toContain(false);
-  // Without a rings material, every square is its own
-  expect(Object.values(await materialsOf())).not.toContain("rings");
-  const before = await read(page, ["light", "b5"]);
-  await setMaterials(page, only("rings", METAL));
-  const materials = await materialsOf();
-  Object.entries(rings).forEach(([coord, ring]) =>
-    expect(materials[coord] === "rings", coord).toBe(ring)
+// What the scene writes for a square's ground and its shape (snapshot's
+// squares: the ground's, and `shape`'s, null with no shape): its slot, its
+// numbers and its pattern
+const layersOf = async (page) =>
+  Object.fromEntries(
+    (await snapshot(page)).squares.map((q) => [
+      q.coord,
+      {
+        dark: q.dark,
+        ground: { material: q.material, look: [...q.numbers, ...q.pattern] },
+        shape: q.shape && {
+          material: q.shape.material,
+          look: [...q.shape.numbers, ...q.shape.pattern],
+        },
+      },
+    ])
   );
-  expect(rings.a6).toBe(false);
-  expect(rings.b5).toBe(true);
-  const after = await read(page, ["light", "b5"]);
-  expect(apart(after.b5, before.b5), "b5, ringed").toBeGreaterThanOrEqual(6);
-  expect(apart(after.light, before.light), "a6, not").toBeLessThan(2);
+const WOOD_GROUND = { texture: "wood", pattern: 0.9, roughness: 0.3 };
+
+// On a styled board each square's shape takes its square's slot and its
+// ground the slot whose colour it is drawn in: under a light square Dark
+// Squares', under a checkered theme's dark square Light Squares'. With no
+// style the whole square is its own slot's.
+test("a styled board's ground takes the slot its colour comes from", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: false });
+  // Essence: grid2, not checkered
+  await show(page, "essence");
+  const base = await layersOf(page);
+  Object.entries(base).forEach(([coord, q]) => {
+    expect(q.ground.material, `essence ${coord} ground`).toBe("board2");
+    expect(q.shape.material, `essence ${coord} shape`).toBe("board1");
+  });
+  for (const [slot, changed, kept] of [
+    ["board2", "ground", "shape"],
+    ["board1", "shape", "ground"],
+  ]) {
+    await setMaterials(page, only(slot, WOOD_GROUND));
+    const now = await layersOf(page);
+    Object.entries(now).forEach(([coord, q]) => {
+      expect(
+        q[changed].look,
+        `essence ${slot}: ${coord}'s ${changed} changes`
+      ).not.toEqual(base[coord][changed].look);
+      expect(q[kept].look, `essence ${slot}: ${coord}'s ${kept} stays`).toEqual(
+        base[coord][kept].look
+      );
+    });
+  }
+  // Aer: grid2, checkered
+  await setMaterials(page, emptyMaterialSet());
+  await selectTheme(page, "aer");
+  const aer = await layersOf(page);
+  expect(Object.values(aer).some((q) => q.dark)).toBe(true);
+  Object.entries(aer).forEach(([coord, q]) => {
+    expect(q.ground.material, `aer ${coord} ground`).toBe(
+      q.dark ? "board1" : "board2"
+    );
+    expect(q.shape.material, `aer ${coord} shape`).toBe(
+      q.dark ? "board2" : "board1"
+    );
+  });
+  await setMaterials(page, only("board1", WOOD_GROUND));
+  const aerWood = await layersOf(page);
+  Object.entries(aerWood).forEach(([coord, q]) => {
+    // Light Squares' wood: light squares' shapes and dark squares' grounds
+    const [changed, kept] = q.dark ? ["ground", "shape"] : ["shape", "ground"];
+    expect(q[changed].look, `aer ${coord}'s ${changed}`).not.toEqual(
+      aer[coord][changed].look
+    );
+    expect(q[kept].look, `aer ${coord}'s ${kept}`).toEqual(
+      aer[coord][kept].look
+    );
+  });
+  // Classic: no style, checkered; and a copy of it not checkered
+  await setMaterials(page, emptyMaterialSet());
+  await selectTheme(page, "classic");
+  Object.entries(await layersOf(page)).forEach(([coord, q]) => {
+    expect(q.shape, `classic ${coord}`).toBeNull();
+    expect(q.ground.material, `classic ${coord}`).toBe(
+      q.dark ? "board2" : "board1"
+    );
+  });
+  await saveCopy(page, "classic", {}, { boardChecker: false });
+  const plain = await layersOf(page);
+  Object.entries(plain).forEach(([coord, q]) => {
+    expect(q.shape, `plain ${coord}`).toBeNull();
+    expect(q.ground.material, `plain ${coord}`).toBe("board1");
+  });
+  await setMaterials(page, only("board2", WOOD_GROUND));
+  expect(await layersOf(page), "plain: Dark Squares draws nothing").toEqual(
+    plain
+  );
+});
+
+// What shows: on Essence from straight above, Dark Squares' stone at full
+// Noise and Light Squares' none, the strip of ground between two squares
+// shows the pattern and a square's middle does not
+test("the ground between a styled board's squares shows Dark Squares' pattern", async ({
+  page,
+}) => {
+  await show(page, "essence", '[Size "6"]', [0, 0]);
+  const spots = async () => {
+    const shot = await snapshot(page);
+    const at = (coord) => shot.squares.find((q) => q.coord === coord);
+    const [c3, d3] = [at("c3"), at("d3")];
+    return [
+      // (the ground between c3 and d3: grid2's gap, 0.06 of a square, but
+      // for the edges' antialiasing; along the middle half of the edge)
+      { x: (c3.x + d3.x) / 2, y: 0, z: c3.z, halves: [0.012, 0.25] },
+      { x: c3.x, y: 0, z: c3.z, half: 0.25 },
+    ];
+  };
+  const read = async () => {
+    const [strip, middle] = await patches3D(page, await spots());
+    return { strip: strip.sd, middle: middle.sd };
+  };
+  const plain = await read();
+  await setMaterials(page, {
+    ...only("board2", { texture: "stone", pattern: 1 }),
+    board1: { texture: "none" },
+  });
+  const stone = await read();
+  expect(
+    stone.strip,
+    `the strip's spread: ${stone.strip}, plain ${plain.strip}`
+  ).toBeGreaterThan(Math.max(1.5, 2 * plain.strip));
+  expect(
+    stone.middle,
+    `the middle's spread: ${stone.middle}, plain ${plain.middle}`
+  ).toBeLessThan(plain.middle + 0.5);
 });
 
 // Player 1's flat on d3, in a material of its own (its edges and border
@@ -926,9 +1015,16 @@ test("a flip eases each place's numbers from its old square's to its new one's",
             last = drawn;
             // (by place: the squares' order changes with the flip)
             const byPlace = {};
+            // (the ground's numbers, then the shape's)
             scene
               .snapshot()
-              .squares.forEach((q) => (byPlace[`${q.x},${q.z}`] = q.numbers));
+              .squares.forEach(
+                (q) =>
+                  (byPlace[`${q.x},${q.z}`] = [
+                    ...q.numbers,
+                    ...q.shape.numbers,
+                  ])
+              );
             frames.push(byPlace);
           }
           if (started && !animating) {
@@ -952,11 +1048,21 @@ test("a flip eases each place's numbers from its old square's to its new one's",
     return [m.roughness, m.metalness, m.sheen, m.clearcoat];
   };
   const place = (q) => `${q.x},${q.z}`;
+  // (the ground and the shape, each by its own slot)
+  const layers = (q) => [
+    ["ground", q],
+    ["shape", q.shape],
+  ];
   before.forEach((q) => {
     const now = after.find((a) => place(a) === place(q));
-    expect(numbers(q), `${q.coord} before`).toEqual(expected(q));
-    expect(now.material, `${place(q)} changes kind`).not.toBe(q.material);
-    expect(numbers(now), `${place(q)} after`).toEqual(expected(now));
+    layers(q).forEach(([layer, was], k) => {
+      const is = layers(now)[k][1];
+      expect(numbers(was), `${q.coord} ${layer} before`).toEqual(expected(was));
+      expect(is.material, `${place(q)} ${layer} changes kind`).not.toBe(
+        was.material
+      );
+      expect(numbers(is), `${place(q)} ${layer} after`).toEqual(expected(is));
+    });
   });
   // and no frame moves a number by more than a small step (a jump at the
   // middle would be half the way, 0.4 to 0.5)
@@ -1006,7 +1112,11 @@ test("a flip changes a place's Noise and Scale only where its pattern is faded o
             last = drawn;
             const shot = scene.snapshot();
             const byPlace = {};
-            shot.squares.forEach((q) => (byPlace[`${q.x},${q.z}`] = q.pattern));
+            // (the ground's pattern, then the shape's)
+            shot.squares.forEach(
+              (q) =>
+                (byPlace[`${q.x},${q.z}`] = [...q.pattern, ...q.shape.pattern])
+            );
             frames.push({ byPlace, fade: shot.squarePattern });
           }
           if (started && !animating) {
@@ -1083,6 +1193,37 @@ test("a material change draws one frame, no shadows, and compiles nothing", asyn
     shadowFrames: 1,
     programs: 0,
   });
+});
+
+// On a styled board the grounds and the shapes take different slots: a
+// change to either is uniforms alone too
+test("a change to a styled board's ground or shape compiles nothing", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: false });
+  await show(page, "essence");
+  // (every program the squares' looks can need, compiled first)
+  await setMaterials(page, only("board2", { texture: "stone" }));
+  for (const slot of ["board2", "board1"]) {
+    for (const material of [
+      { texture: "wood", roughness: 0.2 },
+      { texture: "stone", pattern: 1, metalness: 1 },
+      { texture: "metal", sheen: 1, clearcoat: 1, orientation: "seamless" },
+      { texture: "none" },
+    ]) {
+      const before = await stats(page);
+      await setMaterials(page, only(slot, material));
+      const after = await stats(page);
+      expect(
+        {
+          frames: after.frames - before.frames,
+          shadowFrames: after.shadowFrames - before.shadowFrames,
+          programs: after.programs - before.programs,
+        },
+        `${slot} ${JSON.stringify(material)}`
+      ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
+    }
+  }
 });
 
 test("materials take no draw calls", async ({ page }) => {

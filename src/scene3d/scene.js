@@ -472,10 +472,9 @@ export function createScene(
   let sceneColors = null;
   let resolved = NO_MATERIALS;
   let looksShown = null;
-  // Each square's material's slot (looks.squareSlot's), and its pattern's
-  // frame (slotSquares', layout.patternFrame's), by squareList's index
-  let squareSlots = [];
-  let squareFrames = [];
+  // Each square's layers' slots (looks.squareSlot's), by layer ("ground",
+  // "shape") and squareList's index
+  const squareSlots = { ground: [], shape: [] };
   // Each square's ground and shape colors as drawn, by squareList's index;
   // during a turn, what each place showed before it ({ ground, inset }), and
   // how far the colors have come from that
@@ -1256,29 +1255,29 @@ export function createScene(
       mesh.instanceColor.needsUpdate = true;
     }
   };
-  // Each square's slot and seed, in its aSquare on the ground and the shape:
+  // Each square's slot and seed, in its aSquare on the ground and the shape,
+  // each its own layer's slot (looks.js squareSlot: on a styled board the
+  // ground's is the slot its colour comes from, the shape's its square's):
   // on a new theme, new materials or new squares, never in a fade's frames.
-  // Through a flip's cross-fade, its third value is the slot of the square
-  // on the other side of the fade (the new one while the old is held, the
-  // old one after), whose roughness, metalness, sheen and clearcoat its own
-  // ease into and out of (colorSquares' uMatBlend), so that they never jump.
-  // Its fourth is the angle its pattern runs at in its own frame, and its
-  // aSquareFrame its mirror and its place on a Seamless board, by its
-  // material's orientation (layout.js orientationAngle, patternFrame): its
-  // own slot's, as its pattern is (through a flip the square drawn changes,
-  // and its frame with it, where the pattern is faded out).
+  // Through a flip's cross-fade, its third value is the layer's slot in the
+  // square on the other side of the fade (the new one while the old is
+  // held, the old one after), whose roughness, metalness, sheen and
+  // clearcoat its own ease into and out of (colorSquares' uMatBlend), so
+  // that they never jump. Its fourth is the angle its pattern runs at in its
+  // own frame, and its aSquareFrame its mirror and its place on a Seamless
+  // board, by its layer's slot's orientation (layout.js orientationAngle,
+  // patternFrame), as its pattern is (through a flip the square drawn
+  // changes, and its frame with it, where the pattern is faded out).
   const slotSquares = () => {
     counts.squareSlotWrites++;
     const size = Math.round(Math.sqrt(squareList.length));
-    const slotOf = (square) =>
-      sceneColors && looksShown
-        ? squareSlot(square, size, sceneColors, looksShown.surfaces)
-        : "board1";
-    const frameOf = (square) => {
-      const orientation =
-        sceneColors && looksShown
-          ? squareOrientation(square, sceneColors, looksShown.surfaces)
-          : null;
+    const given = Boolean(sceneColors && looksShown);
+    const slotOf = (layer) => (square) =>
+      given ? squareSlot(square, sceneColors, layer) : "board1";
+    const frameOf = (layer) => (square) => {
+      const orientation = given
+        ? squareOrientation(square, sceneColors, looksShown.surfaces, layer)
+        : null;
       const seamless = orientation === "seamless";
       return {
         ...patternFrame(
@@ -1290,33 +1289,37 @@ export function createScene(
         seamless,
       };
     };
-    squareSlots = patternSquares().map(slotOf);
-    squareFrames = patternSquares().map(frameOf);
     const others = heldSquares
       ? squareList
       : fadeFrom
       ? fadeFrom.map(({ square }) => square)
       : null;
-    const blendSlots = others ? others.map(slotOf) : squareSlots;
-    [board, insets].forEach((mesh) => {
+    [
+      ["ground", board],
+      ["shape", insets],
+    ].forEach(([layer, mesh]) => {
+      const slots = patternSquares().map(slotOf(layer));
+      const frames = patternSquares().map(frameOf(layer));
+      squareSlots[layer] = slots;
+      const blendSlots = others ? others.map(slotOf(layer)) : slots;
       const attribute = mesh && mesh.geometry.getAttribute("aSquare");
-      const frames = mesh && mesh.geometry.getAttribute("aSquareFrame");
-      if (!attribute || !frames) {
+      const frame = mesh && mesh.geometry.getAttribute("aSquareFrame");
+      if (!attribute || !frame) {
         return;
       }
       patternSquares().forEach((square, i) => {
-        const { turn, mirror, place, seamless } = squareFrames[i];
+        const { turn, mirror, place, seamless } = frames[i];
         attribute.setXYZW(
           i,
           seedOf(square.coord),
-          SQUARE_SLOTS[squareSlots[i]] || 0,
+          SQUARE_SLOTS[slots[i]] || 0,
           SQUARE_SLOTS[blendSlots[i]] || 0,
           turn
         );
-        frames.setXYZW(i, mirror, place[0], place[1], seamless ? 1 : 0);
+        frame.setXYZW(i, mirror, place[0], place[1], seamless ? 1 : 0);
       });
       attribute.needsUpdate = true;
-      frames.needsUpdate = true;
+      frame.needsUpdate = true;
     });
   };
   const colorSquares = () => {
@@ -2350,6 +2353,47 @@ export function createScene(
     });
   };
 
+  // One square's layer as the snapshot shows it, from `mesh` (the ground's
+  // or the shapes'), its `material` and its `slots` (squareSlots'): its slot;
+  // its roughness, metalness, sheen and clearcoat as the shader takes them
+  // (its slot's, eased toward its third slot's); its pattern's strength
+  // (Noise), how much finer it is drawn along it and across (Scale's, Scale
+  // Y's and Z's), its slot's, the angle it runs at and its frame (aSquare's
+  // and aSquareFrame's: never eased, changed with the slot where the
+  // pattern is faded out); its seed; and its frame apart: its own z mirrored
+  // (−1) or not, then turned by patternTurn (from x toward z), and on a
+  // Seamless board where its middle lies in the one pattern (patternPlace,
+  // in squares)
+  const layerShot = (mesh, material, slots, i) => {
+    const aSquare = mesh.geometry.getAttribute("aSquare");
+    const frame = mesh.geometry.getAttribute("aSquareFrame");
+    const { uMatA, uMatB, uMatC, uMatBlend } = material.userData.uniforms;
+    const slot = Math.round(aSquare.getY(i));
+    const own = uMatB.value[slot];
+    const other = uMatB.value[Math.round(aSquare.getZ(i))];
+    const blend = uMatBlend ? uMatBlend.value : 0;
+    return {
+      material: slots[i] || "board1",
+      numbers: ["x", "y", "z", "w"].map(
+        (c) => own[c] + (other[c] - own[c]) * blend
+      ),
+      pattern: [
+        uMatA.value[slot].y,
+        ...["x", "z", "w"].map((c) => uMatC.value[slot][c]),
+        aSquare.getW(i),
+        frame.getX(i),
+        frame.getY(i),
+        frame.getZ(i),
+        frame.getW(i),
+      ],
+      patternSeed: aSquare.getX(i),
+      patternTurn: aSquare.getW(i),
+      patternMirror: frame.getX(i),
+      patternPlace: [frame.getY(i), frame.getZ(i)],
+      seamless: frame.getW(i) > 0.5,
+    };
+  };
+
   const api = {
     // Sizes the drawing buffer for a canvas of this CSS size, but leaves the
     // canvas's style alone: its owner sizes it. readPixel takes CSS px, so it
@@ -3282,7 +3326,8 @@ export function createScene(
     // the squares (setSquareMarks's `list`) and the roads (setRoads's), as
     // given; the road segments shown, where each is drawn; the ids of the
     // pieces outlined (setOutlined), sorted; each square's
-    // ground as drawn (where it lies at rest); the pieces in motion; and,
+    // ground and shape as drawn (where it lies at rest); the pieces in
+    // motion; and,
     // only while the board turns, the `body`: { angle, lift }
     snapshot() {
       return {
@@ -3337,63 +3382,23 @@ export function createScene(
         outlined: placed
           .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)
           .map((piece) => piece.id),
-        squares: squareList.map(({ coord, x, z }, i) => {
-          // Its pattern as written: its seed (aSquare's), and the yaw its
-          // matrix turns it by
-          const aSquare = board.geometry.getAttribute("aSquare");
-          const seed = aSquare.getX(i);
-          // Its roughness, metalness, sheen and clearcoat as the shader
-          // takes them: its slot's, eased toward its third slot's
-          const { uMatB, uMatBlend } = boardMaterial.userData.uniforms;
-          const own = uMatB.value[Math.round(aSquare.getY(i))];
-          const other = uMatB.value[Math.round(aSquare.getZ(i))];
-          const blend = uMatBlend ? uMatBlend.value : 0;
+        // Each square: its place and colour, and its ground's material and
+        // pattern (layerShot's; with no style, the whole square's), and its
+        // shape's, or null with no style
+        squares: squareList.map(({ coord, x, z, dark }, i) => {
           board.getMatrixAt(i, matrix);
           const e = matrix.elements;
           return {
             coord,
             x,
             z,
+            dark: Boolean(dark),
             color: "#" + groundShown[i].getHexString(),
-            // Its material's slot
-            material: squareSlots[i] || "board1",
-            numbers: ["x", "y", "z", "w"].map(
-              (c) => own[c] + (other[c] - own[c]) * blend
-            ),
-            // Its pattern's strength (Noise), how much finer it is drawn
-            // along it and across (Scale's and Scale Y's), its slot's, and
-            // the angle it runs at (aSquare's): never eased, changed with
-            // the slot where the pattern is faded out
-            pattern: [
-              boardMaterial.userData.uniforms.uMatA.value[
-                Math.round(aSquare.getY(i))
-              ].y,
-              ...["x", "z", "w"].map(
-                (c) =>
-                  boardMaterial.userData.uniforms.uMatC.value[
-                    Math.round(aSquare.getY(i))
-                  ][c]
-              ),
-              aSquare.getW(i),
-              ...["x", "y", "z", "w"].map((c) =>
-                board.geometry
-                  .getAttribute("aSquareFrame")
-                  ["get" + c.toUpperCase()](i)
-              ),
-            ],
-            patternSeed: seed,
+            ...layerShot(board, boardMaterial, squareSlots.ground, i),
             patternYaw: Math.atan2(e[8], e[0]),
-            // Its pattern's frame as written (aSquare's fourth value and
-            // aSquareFrame): its own z mirrored (−1) or not, then turned by
-            // patternTurn (from x toward z); on a Seamless board, where its
-            // middle lies in the one pattern (patternPlace, in squares)
-            patternTurn: aSquare.getW(i),
-            patternMirror: board.geometry.getAttribute("aSquareFrame").getX(i),
-            patternPlace: [
-              board.geometry.getAttribute("aSquareFrame").getY(i),
-              board.geometry.getAttribute("aSquareFrame").getZ(i),
-            ],
-            seamless: board.geometry.getAttribute("aSquareFrame").getW(i) > 0.5,
+            shape: insets
+              ? layerShot(insets, insetMaterial, squareSlots.shape, i)
+              : null,
           };
         }),
         // How strongly the squares' patterns show, from 0 to 1: less only

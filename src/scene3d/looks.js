@@ -5,7 +5,6 @@
 // (slotLook), whatever its material.
 import { compositeColors } from "../themes";
 import { slotLook } from "../utils/materials";
-import { shownRing } from "./layout";
 import { GLASS_FROST_COVER, GLASS_FROST_WHITE } from "./textures";
 import {
   setPieceColors,
@@ -133,29 +132,27 @@ export function pieceLooks(theme, resolved) {
 
 const SURFACE_OPAQUE = { board1: 1, board2: 1, panel: 1, frame: 1 };
 
-// Which slot a square's ground and shape take: board2 on a checkered
-// theme's dark squares, board1 elsewhere, and rings instead where there is a
-// rings material and the square shows a ring, unless its own is glass (a
-// ring square is glass when its square is). `square` is layout.squares's.
-export function squareSlot(square, size, theme, looks) {
-  const own = theme.checker && square.dark ? "board2" : "board1";
-  if (looks.rings && looks[own].texture !== "glass" && theme.rings) {
-    const ring = shownRing(square.ring, size, theme.rings);
-    if (ring > 0 && theme.rings.squares[ring]) {
-      return "rings";
-    }
+// Which slot a square's layer takes, `layer` "shape" or "ground". Its shape
+// (with no board style, the whole square, drawn as its ground) takes its
+// square's: board2 on a checkered theme's dark squares, board1 elsewhere. On
+// a styled board its ground, the colour between the shapes, takes the slot
+// that colour comes from (theme.js sceneTheme's grounds): board2 under a
+// light square, board1 under a checkered theme's dark one. A ring square is
+// its square: its ring is a tint, colour alone. `square` is layout.squares's.
+export function squareSlot(square, theme, layer = "shape") {
+  const dark = Boolean(theme.checker && square.dark);
+  if (layer === "ground" && theme.squareShape) {
+    return dark ? "board1" : "board2";
   }
-  return own;
+  return dark ? "board2" : "board1";
 }
 
-// How a square lays its pattern: its own light or dark squares' material's
-// orientation (utils/materials.js ORIENTATIONS), a ring square's too, the
-// rings drawing its square's arrangement (the rings have none of their
-// own), so that a Seamless or Framed Diagonal board goes on through them;
-// null (layout.orientationAngle's default) where it has none.
-// `square` is layout.squares's.
-export function squareOrientation(square, theme, looks) {
-  const look = looks[theme.checker && square.dark ? "board2" : "board1"];
+// How a square's layer lays its pattern: its slot's (squareSlot's)
+// material's orientation (utils/materials.js ORIENTATIONS), so that a
+// Seamless ground runs on unbroken under the shapes; null
+// (layout.orientationAngle's default) where it has none.
+export function squareOrientation(square, theme, looks, layer = "shape") {
+  const look = looks[squareSlot(square, theme, layer)];
   return (look && look.orientation) || null;
 }
 
@@ -177,14 +174,15 @@ export function surfaceLooks(theme, resolved) {
     looks[slot].texture === "glass"
       ? lowFrost(color, alpha[slot], looks[slot].frost).color
       : color;
-  // The light squares' and the dark squares' slots
-  const bySquare = ["board1", theme.checker ? "board2" : "board1"];
-  const squares = (list) => list.map((c, k) => frosted(c, bySquare[k]));
+  // Each layer's colours, the light square's and the dark square's, each
+  // frosted by its own slot (squareSlot's)
+  const layerColors = (list, layer) =>
+    list.map((c, k) => frosted(c, squareSlot({ dark: k === 1 }, theme, layer)));
   const rings = theme.rings || null;
-  const ringColors = (layer) => {
+  const ringColors = (name, layer) => {
     const out = {};
-    Object.entries((rings && rings[layer]) || {}).forEach(
-      ([ring, list]) => (out[ring] = squares(list))
+    Object.entries((rings && rings[name]) || {}).forEach(
+      ([ring, list]) => (out[ring] = layerColors(list, layer))
     );
     return out;
   };
@@ -193,12 +191,12 @@ export function surfaceLooks(theme, resolved) {
     colors: {
       frame: frosted(theme.frame, "frame"),
       panel: frosted(theme.panel, "panel"),
-      squares: squares(theme.squares),
-      grounds: squares(theme.grounds),
+      squares: layerColors(theme.squares, "shape"),
+      grounds: layerColors(theme.grounds, "ground"),
       rings: rings && {
         ...rings,
-        squares: ringColors("squares"),
-        grounds: ringColors("grounds"),
+        squares: ringColors("squares", "shape"),
+        grounds: ringColors("grounds", "ground"),
       },
     },
   };
