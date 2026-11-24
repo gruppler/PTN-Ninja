@@ -2909,8 +2909,14 @@ export function createScene(
       // starts from there. A turn or flip first puts them where they land
       // (and fades what they bury), as a move during a turn first ends it:
       // nothing rides the board in the air. So does a new position.
+      // Otherwise they are first brought to where they are now, which may
+      // be past the last frame drawn (this change's own work comes between):
+      // a motion that has ended since is over, its piece where it landed,
+      // never sent off again from where that frame drew it on its way.
       if (turn || finish) {
         pieceMotion.finish();
+      } else if (motions.size) {
+        placeMoving(clock());
       }
       const running = stopMotions();
       const groups = {};
