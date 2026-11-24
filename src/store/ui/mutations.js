@@ -2,7 +2,6 @@ import { Dark } from "quasar";
 import { cloneDeep, forEach, isBoolean } from "lodash";
 import { computeMissing } from "../../themes";
 import { deepFreeze, postMessage } from "../../utilities";
-import { pieceBordersOf } from "../../utils/pieceBorders";
 
 export const SET_THEME = (state, theme) => {
   theme = cloneDeep(theme);
@@ -32,10 +31,6 @@ export const SET_UI = (state, [key, value]) => {
       state.perspective = 0;
     }
     return;
-  }
-  // From anywhere that may still know the old Piece Borders switch
-  if (key === "board3DPieceBorders") {
-    value = pieceBordersOf(value);
   }
   if (key in state.defaults) {
     state[key] = cloneDeep(value);

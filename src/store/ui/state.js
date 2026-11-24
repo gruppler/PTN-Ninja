@@ -2,7 +2,7 @@ import { LocalStorage, Platform } from "quasar";
 import { cloneDeep, defaultsDeep, pick } from "lodash";
 import { THEMES } from "../../themes";
 import { emptyMaterialSet } from "../../utils/materials";
-import { pieceBordersOf } from "../../utils/pieceBorders";
+import { migratePieceBorders } from "../../utils/pieceBorders";
 import { TIERS } from "../../utils/quality";
 
 const defaultState = {
@@ -30,7 +30,6 @@ const defaultState = {
   // over a theme's own
   board3DMaterials: emptyMaterialSet(),
   board3DMaterialsOverTheme: false,
-  board3DPieceBorders: "ring",
   // How finely the 3D view is drawn (utils/quality.js): "auto", or "low",
   // "medium" or "high"; and the tier Auto has settled on on this device
   // (null until it has)
@@ -289,6 +288,27 @@ if (!state.embed && LocalStorage.getItem("orthographic") === true) {
   }
 }
 
+// Piece Borders was a setting of its own, and is now each piece's
+// material's border: a stored choice other than Ring goes, once, into my
+// materials' Everything (unless it says one already)
+if (!state.embed && LocalStorage.has("board3DPieceBorders")) {
+  const migrated = migratePieceBorders(
+    LocalStorage.getItem("board3DPieceBorders"),
+    state.board3DMaterials
+  );
+  if (migrated) {
+    state.board3DMaterials = migrated;
+  }
+  try {
+    if (migrated) {
+      LocalStorage.set("board3DMaterials", migrated);
+    }
+    LocalStorage.remove("board3DPieceBorders");
+  } catch (error) {
+    // Kept for this visit; it's tried again on the next
+  }
+}
+
 // An embed is silent unless its URL asks for sound
 if (state.embed) state.sound = "off";
 
@@ -304,7 +324,5 @@ if (
 if (state.textTab === "analysis") {
   state.textTab = "notes";
 }
-// Piece Borders was a switch
-state.board3DPieceBorders = pieceBordersOf(state.board3DPieceBorders);
 
 export default state;

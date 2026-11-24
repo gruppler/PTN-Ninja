@@ -260,10 +260,6 @@ These are in **Settings** under Board, 3D, and in the 3D section of the **Board 
   - **Fade**, the default: see-through, as much as **Buried Piece Opacity** says.
   - **Mini**: small, beside their stack, as the 2D board draws them.
   - **Full Size**: like any other piece.
-- **Piece Borders** sets how the 3D pieces show your theme's piece borders:
-  - **Ring**, the default: round each piece's top and bottom, as the 2D board draws them.
-  - **Edge**: along every edge of each piece.
-  - **None**: no borders.
 - **Materials** opens the materials editor (see Materials).
 - **Use My Materials Over the Theme's** shows your materials even with a theme that has its own.
 - **Disorder** sets how far 3D pieces sit askew, on each other and on the board, as if placed by hand.
@@ -281,6 +277,8 @@ In the 3D view, each part of the board and pieces is made of a material. **Mater
 Each part says where its material comes from: its **Own material**, another part's ("Uses Flats"), or the **Default**. Changing anything gives a part its own material, starting from what it showed; **Use …** gives it up again, so it takes its material from where it did before.
 
 When the part you are editing has its own material and other parts have their own material exactly like it, a switch, **Also change the other parts using this material**, names them: on (as it is each time the editor opens), every change goes to them all, so a brushed-metal accent stays the same everywhere; off, only this part changes. Parts that take their material from elsewhere (Everything, another part, or the Default) are never among them, and while the players' materials differ, neither are the other player's pieces. When every part ends up the same, they all take Everything's again.
+
+**Border**, at the top of Everything, Flats and Capstones, sets how those pieces show your theme's piece borders, whatever their texture: **Ring**, the default, round each piece's top and bottom, as the 2D board draws them; **Edge**, along every edge of the piece (Flats and Everything only: a capstone offers Ring and None, and draws Ring where Everything says Edge); or **None**. Walls take the Flats'. With the players apart, each player's pieces have their own. Where a piece's border is None, its border's part (Flat Borders or Capstone Borders) leaves the list; its material is kept, and comes back with the border.
 
 Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Brushed Metal, which changes the surface but never its colour (the colours are your theme's). Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ); **Reset to … Defaults** puts them back after you change them. Its numbers, each from 0 to 1 (the most used first, the rest under **More**):
 

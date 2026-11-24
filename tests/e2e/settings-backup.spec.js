@@ -55,6 +55,8 @@ const MATERIALS = (() => {
     },
     "board"
   );
+  // (a capstone's border, its material's)
+  set.players[1].cap = normalizeMaterial({ texture: "stone", border: "none" });
   return set;
 })();
 
@@ -383,48 +385,160 @@ test.describe("settings backup", () => {
     await context.close();
   });
 
-  // Piece Borders was a switch: a backup or a device that stored it on is
-  // Ring, off None
-  test("an older Piece Borders switch restores as Ring or None", async ({
+  // Piece Borders was a setting of its own (stored "ring", "edge" or "none",
+  // or, before that, a switch); a piece's border is now its material's. On
+  // this device, a stored choice other than Ring is carried once into my
+  // materials' Everything, unless it says one already, and the old key goes.
+  test("a stored Piece Borders goes into my materials' Everything, once", async ({
     browser,
   }, testInfo) => {
     const { context, page } = await freshPage(
       browser,
-      testInfo.project.use.baseURL,
-      { board3DPieceBorders: "edge" }
+      testInfo.project.use.baseURL
     );
-    for (const [stored, expected] of [
-      [false, "none"],
-      [true, "ring"],
-    ]) {
-      await importFile(page, {
-        format: "ptn-ninja-settings",
-        version: 1,
-        settings: { "ui:board3DPieceBorders": stored },
-      });
-      expect(await ui(page, "board3DPieceBorders"), `file ${stored}`).toBe(
-        expected
-      );
-    }
-    // In this device's storage, as the old switch stored it (Quasar's
-    // LocalStorage writes a boolean so)
-    for (const [stored, expected] of [
-      [false, "none"],
-      [true, "ring"],
-    ]) {
+    const stored = (key) =>
+      page.evaluate((key) => {
+        const storage = window.app.$q.localStorage;
+        return storage.has(key) ? storage.getItem(key) : undefined;
+      }, key);
+    const start = async (borders, materials) => {
       await page.evaluate(
-        (stored) =>
-          localStorage.setItem(
-            "board3DPieceBorders",
-            stored ? "__q_bool|1" : "__q_bool|0"
-          ),
-        stored
+        ([borders, materials]) => {
+          const storage = window.app.$q.localStorage;
+          storage.set("board3DPieceBorders", borders);
+          if (materials) {
+            storage.set("board3DMaterials", materials);
+          } else {
+            storage.remove("board3DMaterials");
+          }
+        },
+        [borders, materials]
       );
       await page.reload();
       await ready(page);
-      expect(await ui(page, "board3DPieceBorders"), `stored ${stored}`).toBe(
-        expected
+    };
+    const said = { ...MATERIALS, all: { ...MATERIALS.all, border: "none" } };
+    const withAll = (all) => ({ ...emptyMaterialSet(), all });
+    for (const [borders, materials, expected] of [
+      ["edge", null, withAll({ border: "edge" })],
+      ["none", null, withAll({ border: "none" })],
+      // (the old switch, off)
+      [false, null, withAll({ border: "none" })],
+      [
+        "edge",
+        MATERIALS,
+        { ...MATERIALS, all: { ...MATERIALS.all, border: "edge" } },
+      ],
+      // A stored default, or the switch on, changes nothing
+      ["ring", MATERIALS, MATERIALS],
+      [true, null, emptyMaterialSet()],
+      // A border my materials say already is kept
+      ["edge", said, said],
+    ]) {
+      const title = `${JSON.stringify(borders)} over ${
+        materials ? "materials" : "none"
+      }`;
+      await start(borders, materials);
+      expect(
+        normalizeMaterialSet(await ui(page, "board3DMaterials")),
+        title
+      ).toEqual(normalizeMaterialSet(expected));
+      expect(await stored("board3DPieceBorders"), title).toBeUndefined();
+      expect(await ui(page, "board3DPieceBorders"), title).toBeUndefined();
+      // Kept, and done once
+      await page.reload();
+      await ready(page);
+      expect(
+        normalizeMaterialSet(await stored("board3DMaterials")),
+        title
+      ).toEqual(normalizeMaterialSet(expected));
+    }
+    await context.close();
+  });
+
+  // A backup that carries the old setting imports as storage would have it
+  test("a backup's Piece Borders goes into its materials' Everything", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL
+    );
+    const said = { ...MATERIALS, all: { ...MATERIALS.all, border: "none" } };
+    for (const [settings, expected] of [
+      [
+        { "ui:board3DPieceBorders": "edge", "ui:board3DMaterials": MATERIALS },
+        { ...MATERIALS, all: { ...MATERIALS.all, border: "edge" } },
+      ],
+      [
+        { "ui:board3DPieceBorders": false },
+        { ...emptyMaterialSet(), all: { border: "none" } },
+      ],
+      [
+        { "ui:board3DPieceBorders": "ring", "ui:board3DMaterials": MATERIALS },
+        MATERIALS,
+      ],
+      [{ "ui:board3DPieceBorders": "edge", "ui:board3DMaterials": said }, said],
+    ]) {
+      const title = JSON.stringify(settings["ui:board3DPieceBorders"]);
+      await importFile(page, {
+        format: "ptn-ninja-settings",
+        version: 1,
+        settings,
+      });
+      expect(
+        normalizeMaterialSet(await ui(page, "board3DMaterials")),
+        title
+      ).toEqual(normalizeMaterialSet(expected));
+      expect(
+        await page.evaluate(() =>
+          window.app.$q.localStorage.has("board3DPieceBorders")
+        ),
+        title
+      ).toBe(false);
+    }
+    // Neither written nor called a setting this version doesn't know
+    const storage = new Map();
+    const result = importSettings(
+      {
+        has: (key) => storage.has(key),
+        getItem: (key) => storage.get(key),
+        set: (key, value) => storage.set(key, value),
+        remove: (key) => storage.delete(key),
+      },
+      {
+        format: "ptn-ninja-settings",
+        version: 1,
+        settings: { "ui:board3DPieceBorders": "none" },
+      }
+    );
+    expect(result.skipped).toEqual([]);
+    expect(storage.has("board3DPieceBorders")).toBe(false);
+    expect(storage.get("board3DMaterials")).toEqual({
+      ...emptyMaterialSet(),
+      all: { border: "none" },
+    });
+    await context.close();
+  });
+
+  // Piece Borders was never in a release an embed could set it from: an
+  // embed's URL or host that sends it changes nothing
+  test("an embed's old Piece Borders option changes nothing", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL
+    );
+    const before = await ui(page, "board3DMaterials");
+    for (const value of ["none", "edge", false]) {
+      await page.evaluate(
+        (value) =>
+          window.app.$store.commit("ui/SET_UI", ["board3DPieceBorders", value]),
+        value
       );
+      expect(await ui(page, "board3DPieceBorders")).toBeUndefined();
+      expect(await ui(page, "board3DMaterials")).toEqual(before);
     }
     await context.close();
   });

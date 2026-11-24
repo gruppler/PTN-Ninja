@@ -14,6 +14,7 @@
  */
 
 import { SETTINGS, UNLISTED } from "./registry";
+import { migratePieceBorders } from "../utils/pieceBorders";
 
 export const FORMAT = "ptn-ninja-settings";
 export const VERSION = 1;
@@ -104,17 +105,28 @@ export function parseSettings(input) {
 /**
  * A file's settings as this version holds them, where an earlier one held
  * them otherwise: Orthographic was a switch of its own, and is now a
- * perspective of 0
+ * perspective of 0; Piece Borders was a setting of its own, and is now the
+ * pieces' materials' border (a choice other than Ring is Everything's, as
+ * stored settings are upgraded: utils/pieceBorders.js)
  */
 function upgradeSettings(data) {
-  if (!("ui:orthographic" in data.settings)) {
-    return data;
+  let settings = data.settings;
+  if ("ui:orthographic" in settings) {
+    const { "ui:orthographic": orthographic, ...rest } = settings;
+    if (orthographic === true) {
+      rest["ui:perspective"] = 0;
+    }
+    settings = rest;
   }
-  const { "ui:orthographic": orthographic, ...settings } = data.settings;
-  if (orthographic === true) {
-    settings["ui:perspective"] = 0;
+  if ("ui:board3DPieceBorders" in settings) {
+    const { "ui:board3DPieceBorders": borders, ...rest } = settings;
+    const migrated = migratePieceBorders(borders, rest["ui:board3DMaterials"]);
+    if (migrated) {
+      rest["ui:board3DMaterials"] = migrated;
+    }
+    settings = rest;
   }
-  return { ...data, settings };
+  return settings === data.settings ? data : { ...data, settings };
 }
 
 /**

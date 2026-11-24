@@ -359,21 +359,6 @@ export const SETTINGS = [
     sync: "always",
   }),
 
-  ui("board3DPieceBorders", {
-    label: "Piece Borders",
-    keywords: ["outline", "rim", "edge", "ring", "border"],
-    control: "select",
-    options: [
-      { label: "Ring", value: "ring" },
-      { label: "Edge", value: "edge" },
-      { label: "None", value: "none" },
-    ],
-    category: "board",
-    section: "scene3d",
-    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
-    disabledHint: "settings.requires3D",
-    sync: "always",
-  }),
   ui("board3DBuried", {
     label: "Buried Pieces",
     keywords: ["captives", "carry limit", "immovable", "transparent"],
@@ -426,6 +411,12 @@ export const SETTINGS = [
       "frost",
       "sheen",
       "clearcoat",
+      // (a piece's border is its material's)
+      "piece borders",
+      "border",
+      "edge",
+      "outline",
+      "rim",
     ],
     sync: "always",
   }),
