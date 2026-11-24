@@ -704,6 +704,57 @@ test("Glass is offered for every part of the board, and no Rings part", async ({
   await closeMaterials(page);
 });
 
+// Dark Squares is offered wherever its colour is drawn: on a checkered
+// theme's dark squares, and on a styled one (a shape on each square) as the
+// ground between them, where its swatch is the ground's colour and Board's
+// Glass changes it too. On a theme with neither it draws nothing, and is
+// not offered.
+test("Dark Squares is offered where it draws something", async ({ page }) => {
+  const swatchOf = (slot) =>
+    partRow(page, slot)
+      .locator(".material-swatch")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const rgb = (hex) =>
+    `rgb(${[1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16))
+      .join(", ")})`;
+  // Essence: grid2, not checkered
+  await saveCopy(page, "essence");
+  await openMaterials(page);
+  expect(await slotOptions(page)).toContain("board2");
+  const colors = await store(page, "state.ui.theme.colors");
+  expect(await swatchOf("board2")).toBe(rgb(colors.board2));
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Glass");
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
+    "Also changes Light Squares, Dark Squares"
+  );
+  await chooseSlot(page, "board2");
+  expect(await textureShown(page)).toBe("Glass");
+  await closeMaterials(page);
+  // Classic not checkered: no style, one colour
+  await saveCopy(page, "classic", {}, { boardChecker: false });
+  await openMaterials(page);
+  const parts = await slotOptions(page);
+  expect(parts).not.toContain("board2");
+  expect(parts).toContain("board1");
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Glass");
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
+    "Also changes Light Squares"
+  );
+  await closeMaterials(page);
+  // and the route to it shows the list instead
+  await page.evaluate(async () => {
+    await window.app.$router.push("/materials/board2").catch(() => {});
+  });
+  await expect(dialog(page).locator(".material-parts")).toBeVisible();
+  await expect(
+    dialog(page).locator('[data-material-editing="board2"]')
+  ).toHaveCount(0);
+  await closeMaterials(page);
+});
+
 test("a border's glass takes its piece's frost", async ({ page }) => {
   await saveCopy(page, "classic");
   await openMaterials(page);

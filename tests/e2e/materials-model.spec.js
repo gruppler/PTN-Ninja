@@ -242,6 +242,8 @@ test("each slot has its colours", () => {
   ]);
   expect(slotColors("board")).toEqual(["board1"]);
   expect(slotColors("board", { checker: true })).toEqual(["board1", "board2"]);
+  // On a styled board the ground between the squares is Dark Squares'
+  expect(slotColors("board", { shaped: true })).toEqual(["board1", "board2"]);
   expect(slotColors("board2")).toEqual(["board2"]);
   expect(slotColors("panel")).toEqual(["board3"]);
   expect(slotColors("frame")).toEqual(["secondary"]);

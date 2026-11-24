@@ -106,6 +106,7 @@
         :colors="theme.colors"
         @colors="setColors"
         :checker="Boolean(theme.boardChecker)"
+        :shaped="shaped"
         :low-quality="lowQuality"
       />
     </q-list>
@@ -185,7 +186,7 @@
 import MaterialEditor from "../components/settings/MaterialEditor";
 
 import { cloneDeep, isEqual, throttle } from "lodash";
-import { MAX_THEME_NAME_LENGTH, computeFrom } from "../themes";
+import { BOARD_STYLES, MAX_THEME_NAME_LENGTH, computeFrom } from "../themes";
 import {
   alphaChanges,
   emptyMaterialSet,
@@ -248,6 +249,13 @@ export default {
     // themeEditor.js)
     initialTheme() {
       return this.$store.state.themeEditor.initialTheme || this.theme;
+    },
+    // Whether the board style lays a shape on each square (every style but
+    // blank, as the scene draws them: scene3d/theme.js SQUARE_SHAPES), its
+    // ground in the dark squares' colour
+    shaped() {
+      const style = this.theme.boardStyle;
+      return style !== "blank" && BOARD_STYLES.includes(style);
     },
     // On a phone held upright, the editor at the foot of the screen, the
     // board above it

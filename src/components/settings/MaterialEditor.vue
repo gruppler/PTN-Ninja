@@ -362,6 +362,11 @@ export default {
     // The theme's colours
     colors: Object,
     checker: Boolean,
+    // Whether the theme's board style lays a shape on each square, on a
+    // ground drawn in the dark squares' colour (Dark Squares then draws the
+    // ground; with neither this nor `checker`, it draws nothing and is not
+    // offered)
+    shaped: Boolean,
     dark: { type: Boolean, default: null },
     lowQuality: Boolean,
     // The part open ("flat", "flat:2" while the players differ, …), or
@@ -403,7 +408,13 @@ export default {
       if (PIECE_SLOTS.includes(slot)) {
         return this.sync ? slot : `${slot}:${player === "2" ? 2 : 1}`;
       }
-      return slot === "all" || BOARD_SLOTS.includes(slot) ? slot : null;
+      return slot === "all" || this.boardSlots.includes(slot) ? slot : null;
+    },
+    // The board's parts offered: Dark Squares only where it draws something
+    boardSlots() {
+      return BOARD_SLOTS.filter(
+        (slot) => slot !== "board2" || this.checker || this.shaped
+      );
     },
     // The part whose editor shows: beside the list, Everything until one
     // is chosen
@@ -429,7 +440,7 @@ export default {
       const pieces = this.sync
         ? PIECE_SLOTS
         : [1, 2].flatMap((n) => PIECE_SLOTS.map((slot) => `${slot}:${n}`));
-      return [...pieces, ...BOARD_SLOTS];
+      return [...pieces, ...this.boardSlots];
     },
     // The list: headers, the players' rows and each part
     listItems() {
@@ -453,9 +464,9 @@ export default {
               ...pieces(n),
             ])),
         header(this.$t("materials.board")),
-        ...BOARD_SLOTS.filter((slot) => slot !== "frame").map((slot) =>
-          this.partItem(slot)
-        ),
+        ...this.boardSlots
+          .filter((slot) => slot !== "frame")
+          .map((slot) => this.partItem(slot)),
         header(this.$t("materials.frame")),
         this.partItem("frame"),
       ];
@@ -1022,6 +1033,7 @@ export default {
         player,
         sync: this.sync,
         checker: this.checker,
+        shaped: this.shaped,
       };
     },
     // The slot made its own with `changes` (and the parts with its

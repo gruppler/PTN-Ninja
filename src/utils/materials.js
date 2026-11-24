@@ -473,7 +473,7 @@ export function slotColors(slot, options = {}) {
   if (!isPlainObject(options)) {
     return [];
   }
-  const { player = 1, sync = true, checker = false } = options;
+  const { player = 1, sync = true, checker = false, shaped = false } = options;
   if (slot === "all") {
     const keys = [];
     [1, 2].forEach((p) =>
@@ -490,7 +490,9 @@ export function slotColors(slot, options = {}) {
   }
   switch (slot) {
     case "board":
-      return checker ? ["board1", "board2"] : ["board1"];
+      // (the dark squares' colour is drawn on a checkered board, and on a
+      // styled one as the ground between the squares)
+      return checker || shaped ? ["board1", "board2"] : ["board1"];
     case "board1":
       return ["board1"];
     case "board2":
