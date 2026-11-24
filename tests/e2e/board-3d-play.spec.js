@@ -1148,45 +1148,79 @@ test.describe("mini buried pieces", () => {
   });
 });
 
-// A smash, every 2 ms of the scene's clock from the first of `acts` (store
-// actions, as playFrames's, each dispatched once the one before it is and
-// `when` holds of the drawn wall, `w`) until nothing moves: for each frame,
-// the capstone `cap` and the wall `wall` as placed, and where each is drawn
-// (drawnExtent's lowest and highest points of its mesh as posed)
+// A smash, frame by frame on the scene's clock, from the first of `acts`
+// (store actions, as playFrames's, each dispatched once the one before it
+// is and `when` holds of the drawn wall, `w`) until nothing moves: every 2
+// ms, and every 0.25 ms while the wall falls part-way stood on its own
+// (`riding`). For each frame, its time in ms, the capstone `cap` and the
+// wall `wall` as placed, where each is drawn (drawnExtent's lowest and
+// highest points of its mesh as posed), whether the capstone rides the wall
+// (`riding`: the wall standing part-way, not in the air, and the two in one
+// place, give or take how far Stacking may set two pieces apart), whether
+// their footprints overlap (`near`: the capstone's disc and the wall's
+// footprint stood on its edge as far as it stands and turned by its yaw,
+// each as a box), and the index of the act dispatched at it, if one was
 const smashFrames = (page, cap, wall, acts) =>
   page.evaluate(
     async ([cap, wall, acts]) => {
+      const { dimensions, stacking } = await window.app.$scene3d();
+      const { FLAT_SIZE, FLAT_THICKNESS, CAP_DIAMETER } = dimensions;
       const scene = window.__vm.BoardScene.scene;
       const steps = acts.map(([when, act]) => [
         new Function("w", `return Boolean(${when})`),
         new Function(`return window.app.$store.dispatch(${act})`),
       ]);
+      const standOf = (p) =>
+        p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
+      const near = (c, w) => {
+        const a = (standOf(w) * Math.PI) / 2;
+        const across =
+          (FLAT_SIZE * Math.cos(a) + FLAT_THICKNESS * Math.sin(a)) / 2;
+        const cos = Math.abs(Math.cos(w.yaw || 0));
+        const sin = Math.abs(Math.sin(w.yaw || 0));
+        const k = w.scale === undefined ? 1 : w.scale;
+        const hx = (across * cos + (FLAT_SIZE / 2) * sin) * k;
+        const hz = (across * sin + (FLAT_SIZE / 2) * cos) * k;
+        const r = (CAP_DIAMETER / 2) * (c.scale === undefined ? 1 : c.scale);
+        return Math.abs(c.x - w.x) < hx + r && Math.abs(c.z - w.z) < hz + r;
+      };
+      const riding = (c, w) =>
+        !w.air &&
+        w.stand !== undefined &&
+        w.stand > 0 &&
+        w.stand < 1 &&
+        Math.hypot(c.x - w.x, c.z - w.z) <= 2 * stacking.JITTER_OFFSET + 1e-6;
       const now = performance.now.bind(performance);
-      let t = now();
+      const t0 = now();
+      let t = t0;
       performance.now = () => t;
       const frames = [];
       let done = 0;
       try {
-        for (let i = 0; i < 3000; i++) {
+        for (let i = 0; i < 6000; i++) {
           scene.drawNow();
           const pieces = scene.snapshot().pieces;
           const c = pieces.find((p) => p.id === cap);
           const w = pieces.find((p) => p.id === wall);
-          frames.push({
-            t: i * 2,
+          const frame = {
+            t: t - t0,
             c,
             w,
             cap: scene.drawnExtent(cap),
             wall: scene.drawnExtent(wall),
-          });
+            riding: riding(c, w),
+            near: near(c, w),
+          };
+          frames.push(frame);
           if (done < steps.length && steps[done][0](w)) {
+            frame.act = done;
             await steps[done][1]();
             done++;
             await new Promise((resolve) => setTimeout(resolve, 50));
           } else if (done >= steps.length && !scene.stats().moving) {
             break;
           }
-          t += 2;
+          t += frame.riding ? 0.25 : 2;
         }
       } finally {
         performance.now = now;
@@ -1196,132 +1230,212 @@ const smashFrames = (page, cap, wall, acts) =>
     [cap, wall, acts]
   );
 
-// Whether, in a frame of smashFrames, the capstone is over the wall falling
-// under it: in its place, the wall standing part-way on its own (not in the
-// air, standing up on its way as it is played)
-const riding = ({ c, w }) =>
-  Math.hypot(c.x - w.x, c.z - w.z) < 1e-3 &&
-  !w.air &&
-  w.stand !== undefined &&
-  w.stand > 0 &&
-  w.stand < 1;
 // Where a capstone and a wall it flattens pass into each other or part, as
-// drawn, in smashFrames's frames: with `ride`, in each frame it rides the
-// wall down (riding), the capstone's base on the wall's top, give or take
-// HAIR (the most a corner of the drawn rounding is below the round it
-// follows), and the wall's lowest point on its own base; in every other
-// frame with the capstone over the wall, its base no lower than the wall's
-// top. (The wall's top edge runs straight across under the capstone's
-// middle as it turns over, so its highest point is under the capstone.)
+// drawn, in smashFrames's frames. The capstone is never tilted, so nothing
+// of it is lower than its base: wherever their footprints overlap (`near`),
+// its base no lower than the wall's highest point (give or take HAIR, the
+// most a corner of the drawn rounding is below the round it follows) means
+// they do not meet. With `ride`, in each frame it rides the wall down, its
+// base also no more than HAIR above that highest point, and the wall's
+// lowest point on its own base: pressed onto it, not hovering. (That
+// highest point is the wall's top edge, at one height all along it; it
+// passes under the capstone's foot for most of the fall, and late in it,
+// and with the pieces set askew, its ends reach out past the capstone's
+// rim, at the height of its base.)
 const HAIR = 0.002;
 const smashFaults = (frames, ride = true) =>
-  frames.flatMap((frame) => {
-    const { t, c, w, cap, wall } = frame;
+  frames.flatMap(({ t, w, cap, wall, riding, near }) => {
     const gap = cap.bottom - wall.top;
+    const at = `${t.toFixed(2)} ms`;
     const faults = [];
-    if (ride && riding(frame)) {
-      const stand = `${t} ms, stand ${w.stand.toFixed(3)}`;
-      if (Math.abs(gap) > HAIR) {
+    if (near && gap < -HAIR) {
+      faults.push(`${at}: capstone ${(-gap).toFixed(4)} into the wall`);
+    }
+    if (ride && riding) {
+      const stand = `${at}, stand ${w.stand.toFixed(3)}`;
+      if (gap > HAIR) {
         faults.push(`${stand}: capstone ${gap.toFixed(4)} over the wall`);
       }
       if (Math.abs(wall.bottom - w.y) > HAIR) {
         const off = (wall.bottom - w.y).toFixed(4);
         faults.push(`${stand}: wall ${off} over its base`);
       }
-    } else if (Math.hypot(c.x - w.x, c.z - w.z) < 0.45 && gap < -HAIR) {
-      faults.push(`${t} ms: capstone ${(-gap).toFixed(4)} into the wall`);
     }
     return faults;
   });
 
+// A capstone on c3 and a wall on d3 (5×5), or b2's capstone on top of
+// four and e2's wall on six, seven being over the carry limit (6×6), the
+// capstone's player to move; each with the smash and a ply after it
+const SMASHES = {
+  bare: {
+    tps: '[Size "5"]\n[TPS "x5/x5/x2,1C,2S,x/x5/x5 1 3"]',
+    cap: "c3",
+    plies: ["c3>", "a1"],
+  },
+  stack: {
+    tps: '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1121C,x2,121212S,x/x6 1 10"]',
+    cap: "b2",
+    plies: ["4b2>121*", "a1"],
+  },
+};
+// Loads `smash` (SMASHES's) at the position before it, with Stacking at
+// `stacking` and Buried Pieces mini, in 3D: the ids of its capstone and
+// wall, and FLATTEN_TIME
+const loadSmash = async (page, { tps, cap, plies }, stacking = 0) => {
+  await loadPTN(page, tps);
+  await setUI(page, "board3DBuried", "mini");
+  await setUI(page, "board3DStacking", stacking);
+  const ids = await page.evaluate(async (capAt) => {
+    const pieces = Object.values(window.app.$store.state.game.board.pieces);
+    const { motion } = await window.app.$scene3d();
+    return {
+      cap: pieces.find((p) => p.square === capAt && p.type === "cap").id,
+      wall: pieces.find((p) => p.isStanding).id,
+      FLATTEN_TIME: motion.FLATTEN_TIME,
+    };
+  }, cap);
+  await page.evaluate(async (plies) => {
+    const { dispatch } = window.app.$store;
+    for (const ply of plies) {
+      await dispatch("game/INSERT_PLY", ply);
+    }
+    await dispatch("game/FIRST");
+  }, plies);
+  await enter3D(page);
+  return ids;
+};
+const unloadSmash = async (page) => {
+  await setUI(page, "board3DBuried", "fade");
+  await setUI(page, "board3DStacking", 0);
+};
+const NEXT = `"game/NEXT", { half: false, times: 1 }`;
+const PREV = `"game/PREV", { half: false, times: 1 }`;
+
 // The capstone flattening a wall rides it down on its top as drawn, never
 // in it nor over it, the wall's corner on its base: on a bare square, on a
 // stack that buries a piece as it comes, and for a wall flattened as it
-// lands; and undone, the wall stands up again under the capstone leaving
-// without passing into it. The fall takes FLATTEN_TIME.
-for (const [name, ptn, capAt, acts] of [
-  [
-    "on a bare square",
-    '[Size "5"]\n\n1. a1 e5 2. Cc3 Sd3',
-    "c3",
-    [["true", `"game/INSERT_PLY", "c3>"`]],
-  ],
-  [
-    "on a stack that buries a piece",
-    '[Size "6"]\n[TPS "x6/x6/x6/x6/x,1121C,x2,121212S,x/x6 1 10"]',
-    "b2",
-    [["true", `"game/INSERT_PLY", "4b2>121*"`]],
-  ],
-  [
-    "flattened as it lands",
-    '[Size "5"]\n\n1. a1 e5 2. Cc3 Sd3 3. c3>',
-    "c3",
-    [
-      ["true", `"game/NEXT", { half: false, times: 1 }`],
-      ["w.air && w.y < 0.3", `"game/NEXT", { half: false, times: 1 }`],
-    ],
-  ],
-]) {
-  test(`a capstone rides the wall it flattens down ${name}`, async ({
-    page,
-  }) => {
-    test.setTimeout(480000);
-    await loadPTN(page, ptn);
-    const stood = name === "flattened as it lands";
-    try {
-      await setUI(page, "board3DBuried", "mini");
-      if (stood) {
-        await page.evaluate(() =>
-          window.app.$store.dispatch("game/GO_TO_PLY", {
-            plyID: 3,
-            isDone: true,
-          })
-        );
-      }
-      await enter3D(page);
-      const { cap, wall, FLATTEN_TIME } = await page.evaluate(async (capAt) => {
-        const pieces = Object.values(window.app.$store.state.game.board.pieces);
-        const { motion } = await window.app.$scene3d();
-        return {
-          cap: pieces.find((p) => p.square === capAt && p.type === "cap").id,
-          wall: pieces.find((p) => p.isStanding).id,
-          FLATTEN_TIME: motion.FLATTEN_TIME,
-        };
-      }, capAt);
-      if (stood) {
-        await page.evaluate(() =>
-          window.app.$store.dispatch("game/GO_TO_PLY", {
-            plyID: 3,
-            isDone: false,
-          })
-        );
+// lands; squarely and set askew (Stacking 1); and undone, the wall stands
+// up again under the capstone leaving without passing into it. The fall
+// takes FLATTEN_TIME.
+for (const stacking of [0, 1]) {
+  for (const name of ["on a bare square", "on a stack", "as it lands"]) {
+    test(`a capstone rides the wall it flattens down ${name} at Stacking ${stacking}`, async ({
+      page,
+    }) => {
+      test.setTimeout(480000);
+      const stood = name === "as it lands";
+      try {
+        let ids, acts;
+        if (stood) {
+          // Its wall played, and the smash while the wall is coming down
+          // through the air to its square
+          await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. Cc3 Sd3 3. c3>');
+          await setUI(page, "board3DBuried", "mini");
+          await setUI(page, "board3DStacking", stacking);
+          await page.evaluate(() =>
+            window.app.$store.dispatch("game/GO_TO_PLY", {
+              plyID: 3,
+              isDone: true,
+            })
+          );
+          await enter3D(page);
+          ids = await page.evaluate(async () => {
+            const pieces = Object.values(
+              window.app.$store.state.game.board.pieces
+            );
+            const { motion } = await window.app.$scene3d();
+            return {
+              cap: pieces.find((p) => p.square === "c3").id,
+              wall: pieces.find((p) => p.isStanding).id,
+              FLATTEN_TIME: motion.FLATTEN_TIME,
+            };
+          });
+          await page.evaluate(() =>
+            window.app.$store.dispatch("game/GO_TO_PLY", {
+              plyID: 3,
+              isDone: false,
+            })
+          );
+          acts = [
+            ["true", NEXT],
+            ["w.air && w.y < 0.3", NEXT],
+          ];
+        } else {
+          ids = await loadSmash(
+            page,
+            SMASHES[name === "on a stack" ? "stack" : "bare"],
+            stacking
+          );
+          acts = [["true", NEXT]];
+        }
         await atRest(page);
-      }
-      const smash = await smashFrames(page, cap, wall, acts);
-      expect(smash.done).toBe(acts.length);
-      expect(smashFaults(smash.frames)).toEqual([]);
-      // It falls over FLATTEN_TIME, as the smash's slap is that long after
-      // its first knock (sound/clack.js)
-      const falling = smash.frames.filter(riding);
-      expect(falling.length).toBeGreaterThan(10);
-      // (from the last frame before it to the first after it)
-      const span = falling[falling.length - 1].t - falling[0].t + 2;
-      expect(Math.abs(span / 1000 - FLATTEN_TIME)).toBeLessThanOrEqual(0.0041);
-      expect(smash.frames[smash.frames.length - 1].w.kind).toBe("flat");
-      await atRest(page);
-      if (!stood) {
-        const undone = await smashFrames(page, cap, wall, [
-          ["true", `"game/PREV", { half: false, times: 1 }`],
-        ]);
-        expect(undone.done).toBe(1);
-        expect(smashFaults(undone.frames, false)).toEqual([]);
-        expect(undone.frames[undone.frames.length - 1].w.kind).toBe("wall");
+        const { cap, wall, FLATTEN_TIME } = ids;
+        const smash = await smashFrames(page, cap, wall, acts);
+        expect(smash.done).toBe(acts.length);
+        expect(smashFaults(smash.frames)).toEqual([]);
+        // It falls over FLATTEN_TIME, as the smash's slap is that long
+        // after its first knock (sound/clack.js)
+        const falling = smash.frames.filter((frame) => frame.riding);
+        expect(falling.length).toBeGreaterThan(100);
+        // (from the last frame before it to the first after it)
+        const last = smash.frames.indexOf(falling[falling.length - 1]);
+        const span = smash.frames[last + 1].t - falling[0].t;
+        expect(Math.abs(span / 1000 - FLATTEN_TIME)).toBeLessThanOrEqual(
+          0.0021
+        );
+        expect(smash.frames[smash.frames.length - 1].w.kind).toBe("flat");
         await atRest(page);
+        if (!stood) {
+          const undone = await smashFrames(page, cap, wall, [["true", PREV]]);
+          expect(undone.done).toBe(1);
+          expect(smashFaults(undone.frames, false)).toEqual([]);
+          expect(undone.frames[undone.frames.length - 1].w.kind).toBe("wall");
+          await atRest(page);
+        }
+      } finally {
+        await unloadSmash(page);
       }
-    } finally {
-      await setUI(page, "board3DBuried", "fade");
-    }
-  });
+    });
+  }
+}
+
+// A smash taken back, or stepped past, while its wall is still falling, at
+// several points of its fall down to its last ms (the last 20 ms are past
+// stand 0.25): played on, every frame from then on, the capstone never in
+// the wall, whatever speed it had when the move was called back or the
+// next one came
+for (const which of ["bare", "stack"]) {
+  for (const [step, act] of [
+    ["undone", PREV],
+    ["stepped past", NEXT],
+  ]) {
+    test(`a smash ${step} as its wall falls never takes the capstone into it (${which})`, async ({
+      page,
+    }) => {
+      test.setTimeout(480000);
+      try {
+        const { cap, wall } = await loadSmash(page, SMASHES[which]);
+        for (const stand of [0.8, 0.4, 0.15, 0.05, 0.01]) {
+          await atRest(page);
+          const run = await smashFrames(page, cap, wall, [
+            ["true", NEXT],
+            [`w.stand !== undefined && w.stand < ${stand}`, act],
+          ]);
+          expect(run.done, `at stand ${stand}`).toBe(2);
+          const at = run.frames.find((frame) => frame.act === 1);
+          expect(at.riding, `at stand ${stand}`).toBe(true);
+          expect(smashFaults(run.frames, false), `at stand ${stand}`).toEqual(
+            []
+          );
+          await atRest(page);
+          await page.evaluate(() => window.app.$store.dispatch("game/FIRST"));
+        }
+      } finally {
+        await unloadSmash(page);
+      }
+    });
+  }
 }
 
 test("a touch forgets where the mouse was", async ({ browser, baseURL }) => {
