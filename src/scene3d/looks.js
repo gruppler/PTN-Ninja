@@ -4,9 +4,10 @@
 // set from them. A part is glass exactly when its colour is see-through
 // (slotLook), whatever its material.
 import { compositeColors } from "../themes";
-import { slotLook } from "../utils/materials";
+import { drawnBorder, slotLook } from "../utils/materials";
 import { GLASS_FROST_COVER, GLASS_FROST_WHITE } from "./textures";
 import {
+  setPieceBorder,
   setPieceColors,
   setPieceMaterials,
   setSurfaceMaterials,
@@ -36,21 +37,29 @@ const KINDS = ["flat", "wall", "cap"];
 const OPAQUE = { flat: 1, special: 1, flatRim: 1, specialRim: 1 };
 
 // One kind of a player's pieces: its colours as setPieceColors takes them,
-// and each part's Look, whether it is glass and its frost. `fill` is the
+// and each part's Look, whether it is glass and its frost, and how its rim
+// is drawn (`border`, drawnBorder's). `fill` is the
 // part the border is laid over; a see-through border shows it, and so takes
 // its Look (at the rim's own alpha).
-const kindLook = ({ faceColor, faceAlpha, face }, edgeOf, rimOf, rimWidth) => {
+const kindLook = (
+  { faceColor, faceAlpha, face },
+  edgeOf,
+  rimOf,
+  rimWidth,
+  border
+) => {
   const [edgeColor, edgeAlpha, edge] = edgeOf;
-  const [rimColor, rimAlpha, border, borderAlpha, fill] = rimOf;
+  const [rimColor, rimAlpha, borderSlot, borderAlpha, fill] = rimOf;
   const rim =
     borderAlpha < 1
       ? { ...fill, alpha: rimAlpha, frost: rimAlpha < 1 ? fill.frost : 0 }
-      : slotLook(border, rimAlpha);
+      : slotLook(borderSlot, rimAlpha);
   const glass = (look) => look.texture === "glass";
   return {
     color: faceColor,
     rim: rimColor,
     rimWidth,
+    border,
     edge: edgeColor,
     alpha: { face: faceAlpha, edge: edgeAlpha, rim: rimAlpha },
     materials: { face, edge, border: rim },
@@ -61,7 +70,9 @@ const kindLook = ({ faceColor, faceAlpha, face }, edgeOf, rimOf, rimWidth) => {
 
 // Each player's flat, wall and cap: setPieceColors' argument as today's
 // colours give it ({ color, rim, rimWidth, edge, alpha: { face, edge, rim }
-// }), `materials: { face, edge, border }` (Looks from slotLook), `glass` and
+// }), `border` (how its rim is drawn: its flat's material's border for a
+// flat and a wall, its own for a capstone, as drawnBorder has it),
+// `materials: { face, edge, border }` (Looks from slotLook), `glass` and
 // `frost`, each { face, edge, rim }. A flat's and a wall's faces are the
 // flat slot at the flat colour's alpha, their edges flatEdge at the special
 // colour's, their rim flatBorder over the flat's fill (a flat's) or the
@@ -88,6 +99,8 @@ export function pieceLooks(theme, resolved) {
       slotLook(slots.flatEdge, alpha.special),
     ];
     const cap = slotLook(slots.cap, alpha.special);
+    const flatBorder = drawnBorder(slots.flat.border, "flat");
+    const capBorder = drawnBorder(slots.cap.border, "cap");
     out[player] = {
       flat: kindLook(
         flatFace,
@@ -99,7 +112,8 @@ export function pieceLooks(theme, resolved) {
           borderAlpha,
           flatFace.face,
         ],
-        theme.rimWidth
+        theme.rimWidth,
+        flatBorder
       ),
       wall: kindLook(
         flatFace,
@@ -111,7 +125,8 @@ export function pieceLooks(theme, resolved) {
           borderAlpha,
           flatEdge[2],
         ],
-        theme.rimWidth
+        theme.rimWidth,
+        flatBorder
       ),
       cap: kindLook(
         { faceColor: colors.special, faceAlpha: alpha.special, face: cap },
@@ -123,7 +138,8 @@ export function pieceLooks(theme, resolved) {
           borderAlpha,
           cap,
         ],
-        theme.rimWidth
+        theme.rimWidth,
+        capBorder
       ),
     };
   });
@@ -243,6 +259,7 @@ export function applyLooks(
       }
       setPieceColors(material, look);
       setPieceMaterials(material, look.materials, { lowGlass });
+      setPieceBorder(material, look.border);
       const key = drawnKey(look.alpha, look.glass);
       if (material.userData.drawn !== key) {
         glassChanged = glassChanged || material.userData.drawn !== undefined;

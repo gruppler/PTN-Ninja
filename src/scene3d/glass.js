@@ -300,7 +300,7 @@ const uniformsOf = (material) => ({
 // A material of `material` (pieceMaterial's) patched as glass, with
 // `settings` and `defines` (three.js's PHYSICAL defines kept): its colours,
 // slots and uniforms shared with it (setPieceColors, setPieceMaterials and
-// setPieceBorders on it set this too), its layers as it has them
+// setPieceBorder on it set this too), its layers as it has them
 // (setMaterialDetail sets this as a tier does)
 const glassOf = (material, settings, defines, more = (shader) => shader) => {
   const glass = new MeshPhysicalMaterial({

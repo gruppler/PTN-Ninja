@@ -138,7 +138,6 @@ import {
   noShadowMaterial,
   pieceMaterial,
   seeThroughShadowMaterial,
-  setPieceBorders,
   setStackContact,
   setSurfaceRails,
   stackContact,
@@ -2619,18 +2618,6 @@ export function createScene(
       invalidate();
     },
 
-    // How the pieces show the theme's borders, "ring", "edge" or "none" (or
-    // the old switch's true or false): a frame, no new shadows
-    setPieceBorders(mode) {
-      if (disposed) {
-        return;
-      }
-      Object.values(materials).forEach((material) =>
-        setPieceBorders(material, mode)
-      );
-      invalidate();
-    },
-
     // How much of a faded piece shows, 0 to 1: a frame, no new shadows, as
     // the faded pieces cast none
     setFadedOpacity(opacity) {
@@ -3412,6 +3399,15 @@ export function createScene(
         // { pieces: pieceLooks's, after lowFrost, surfaces: surfaceLooks's
         // looks }
         looks: looksShown ? JSON.parse(JSON.stringify(looksShown)) : null,
+        // How each solid piece material draws its rim, keyed player and kind
+        // ("1flat"): its uRimOn (materials.js setPieceBorder: 0 none, 1
+        // ring, 2 edge)
+        borders: Object.fromEntries(
+          Object.entries(materials).map(([key, material]) => [
+            key,
+            material.userData.uniforms.uRimOn.value,
+          ])
+        ),
         moving,
         // While the board turns, how far it has turned and how high it is
         ...(ride ? { body: { angle: ride.angle, lift: ride.lift } } : {}),

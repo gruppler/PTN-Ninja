@@ -126,8 +126,8 @@ const SLIDERS = [
     max: 0.2,
     step: 0.005,
   },
-  // How wide the band Piece Borders' Edge adds to a piece's narrow faces is,
-  // as a share of the ring's (materials.js EDGE_BAND)
+  // How wide the band a border of Edge adds to a flat's narrow faces is, as
+  // a share of the ring's (materials.js EDGE_BAND)
   {
     key: "edgeBand",
     label: "Edge border width",

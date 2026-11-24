@@ -3,6 +3,7 @@ const { compressToEncodedURIComponent: compress } = require("lz-string");
 const { devices } = require("@playwright/test");
 const { test, expect, openApp, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
+const { resolveMaterials } = require("../../src/utils/materials.js");
 const {
   setUI,
   sceneQuality,
@@ -278,7 +279,7 @@ test("a position is drawn in the theme's colors", async ({ page }) => {
   await dropScene(page);
 });
 
-test("piece borders can be turned off", async ({ page }) => {
+test("a piece whose material's border is None draws none", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   // White's flat on b1
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b1 e6');
@@ -335,8 +336,12 @@ test("piece borders can be turned off", async ({ page }) => {
       if (bare) vars["piece-border-width"] = 0;
       window.__scene.scene.setTheme(s.theme.sceneTheme({ ...classic, vars }));
     }, bare);
+  // Every piece's material's border Ring, or None
   const borders = (on) =>
-    page.evaluate((on) => window.__scene.scene.setPieceBorders(on), on);
+    page.evaluate(
+      (resolved) => window.__scene.scene.setMaterials(resolved),
+      resolveMaterials({ all: { border: on ? "ring" : "none" } })
+    );
   try {
     await theme(false);
     const on = await read();
@@ -610,7 +615,7 @@ test("a piece's border is where 2D draws it, and a wall's is a flat's", async ({
   }
 });
 
-test("Edge borders every edge of a piece, and from above is Ring", async ({
+test("Edge borders every edge of a flat, and from above is Ring; a capstone draws Ring", async ({
   page,
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
@@ -680,7 +685,9 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
           false,
         ],
         ["wall top's middle", null, wallTop, false],
-        ["capstone side's top", [0, 1], [1.5, 0.45 - e / 2, 2.75], true],
+        // (a capstone has no Edge: a material that says Edge draws Ring
+        // there, no band on its side)
+        ["capstone side's top", [0, 1], [1.5, 0.45 - e / 2, 2.75], false],
         [
           "capstone side under its top",
           [0, 1],
@@ -690,12 +697,13 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
         ["capstone side's middle", [0, 1], [1.5, 0.25, 2.75], false],
       ];
     };
+    // Every piece's material's border `mode`
     const view = (mode, probes, { edgeBand, above = false } = {}) =>
       page.evaluate(
-        async ([probes, mode, edgeBand, above]) => {
+        async ([probes, resolved, edgeBand, above]) => {
           const lib = await window.app.$scene3d();
           const { scene } = window.__scene;
-          scene.setPieceBorders(mode);
+          scene.setMaterials(resolved);
           scene.setTuning(edgeBand ? { edgeBand } : {});
           const metrics = {
             space: { width: 800, height: 500 },
@@ -765,7 +773,12 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
           scene.setTuning({});
           return { points, above: seen };
         },
-        [probes, mode, edgeBand || null, above]
+        [
+          probes,
+          resolveMaterials({ all: { border: mode } }),
+          edgeBand || null,
+          above,
+        ]
       );
     // A blue piece with a red border `width` wide (the theme's
     // piece-border-width): where the border is, and isn't
@@ -816,8 +829,8 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
       }
     }
     // The tuning's edgeBand scales it: at width 2, a point on the flat's
-    // narrow face and on the capstone's side between the band at 0.35 and
-    // at 0.6, and between 0.2 and 0.35
+    // narrow face between the band at 0.35 and at 0.6, and between 0.2 and
+    // 0.35 (and on the capstone's side, where there is none)
     await theme(2);
     const between = (a, b) => (band(2, a).e + band(2, b).e) / 2;
     const scaled = (d) => [
@@ -836,9 +849,10 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
         expect(blue(thin.points[name]), `${at}: ${thin.points[name]}`).toBe(
           true
         );
-        expect(red(wide.points[name]), `${at}: ${wide.points[name]}`).toBe(
-          true
-        );
+        expect(
+          (name === "flat side" ? red : blue)(wide.points[name]),
+          `${at}: ${wide.points[name]}`
+        ).toBe(true);
       }
     }
     // The pixels (each [x, y] from the middle) where two reads differ by
@@ -874,8 +888,6 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
       const ring = await view("ring", [], options);
       const edge = await view("edge", [], options);
       const none = await view("none", [], options);
-      const off = await view(false, [], options);
-      const on = await view(true, [], options);
       for (const name of ["flat", "capstone"]) {
         // Edge is Ring, but at the outline's last pixels, where the narrow
         // faces' rounding shows edge on (the border is 15.6 px wide)
@@ -884,13 +896,6 @@ test("Edge borders every edge of a piece, and from above is Ring", async ({
           edgeOnly.filter((p) => inset[name](p) > 3),
           `${name}, edgeBand ${edgeBand}: Edge unlike Ring inside the outline`
         ).toEqual([]);
-        // A stored true or false is Ring or None
-        expect(differing(on.above[name], ring.above[name], 0), name).toEqual(
-          []
-        );
-        expect(differing(off.above[name], none.above[name], 0), name).toEqual(
-          []
-        );
         // And Ring is a border there
         expect(
           differing(ring.above[name], none.above[name], 4).length,
@@ -5263,31 +5268,6 @@ test.describe("with WebGL", () => {
     // The view may ease into 3D's, frame by frame, but the shadows are
     // drawn once
     expect(after.shadowFrames - before.shadowFrames).toBe(1);
-  });
-
-  test("changing Piece Borders draws one frame and no shadows", async ({
-    page,
-  }) => {
-    const stats = () =>
-      page.evaluate(() => window.__vm.BoardScene.scene.stats());
-    await sceneAtRest(page);
-    try {
-      for (const mode of ["edge", "none", "ring"]) {
-        const before = await stats();
-        await setUI(page, "board3DPieceBorders", mode);
-        await expect
-          .poll(async () => (await stats()).frames, { timeout: 30000 })
-          .toBeGreaterThan(before.frames);
-        await sceneAtRest(page);
-        const after = await stats();
-        expect(after.frames, mode).toBe(before.frames + 1);
-        expect(after.shadowFrames, mode).toBe(before.shadowFrames);
-        // No new programs
-        expect(after.programs, mode).toBe(before.programs);
-      }
-    } finally {
-      await setUI(page, "board3DPieceBorders", "ring");
-    }
   });
 
   test("Buried Piece Opacity draws one frame and no shadows", async ({

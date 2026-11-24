@@ -236,7 +236,6 @@ test.afterEach(async ({ page }) => {
       "board3DQuality",
       "highlightPieces",
       "highlightSquares",
-      "board3DPieceBorders",
     ]) {
       await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
     }
@@ -663,12 +662,12 @@ test("a see-through border shows the fill at every tier", async ({ page }) => {
   }
 });
 
-// Piece Borders on a glass flat at Medium: Ring draws the border round its
+// A glass flat's border at Medium (its material's): Ring draws the border round its
 // top, Edge a band on its narrow faces too, None neither. White's flat on d3,
 // glass (GLASS) with an opaque pink border; its rim toward the camera, and
 // its narrow face there just under the top's rounding, in Edge's band (at
 // the widest edgeBand)
-test("Piece Borders draw on glass at Medium", async ({ page }) => {
+test("a glass piece's border draws at Medium", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   await show(page, "classic", LONE_FLAT);
   await atTier(page, "medium");
@@ -710,8 +709,10 @@ test("Piece Borders draw on glass at Medium", async ({ page }) => {
   try {
     const shown = {};
     for (const mode of ["ring", "edge", "none"]) {
-      await setUI(page, "board3DPieceBorders", mode);
-      await sceneAtRest(page);
+      await setMaterials(page, {
+        ...emptyMaterialSet(),
+        all: { border: mode },
+      });
       shown[mode] = await read();
     }
     const message = JSON.stringify(shown);

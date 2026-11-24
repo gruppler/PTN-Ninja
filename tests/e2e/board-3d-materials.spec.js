@@ -1195,6 +1195,99 @@ test("a material change draws one frame, no shadows, and compiles nothing", asyn
   });
 });
 
+// (task 15) A piece's border is its material's: each player's flats and
+// walls (flats stood on edge) draw their flat's, capstones their own, Edge on
+// a capstone drawn as Ring. Read from each piece material's uRimOn (0 none,
+// 1 ring, 2 edge); each change one frame, no shadows, nothing compiled.
+test("each piece draws its own material's border, a change compiling nothing", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: false });
+  await show(page, "classic");
+  const RIM = { none: 0, ring: 1, edge: 2 };
+  const expectBorders = async (title, expected) => {
+    const shot = await snapshot(page);
+    for (const player of [1, 2]) {
+      for (const kind of ["flat", "wall", "cap"]) {
+        const border = expected[player][kind === "wall" ? "flat" : kind];
+        expect(shot.borders[player + kind], `${title}: ${player}${kind}`).toBe(
+          RIM[border]
+        );
+        expect(
+          shot.looks.pieces[player][kind].border,
+          `${title}: ${player}${kind}'s look`
+        ).toBe(border);
+      }
+    }
+  };
+  const both = (flat, cap) => ({ 1: { flat, cap }, 2: { flat, cap } });
+  const change = async (set) => {
+    const before = await stats(page);
+    await setMaterials(page, set);
+    const after = await stats(page);
+    return {
+      frames: after.frames - before.frames,
+      shadowFrames: after.shadowFrames - before.shadowFrames,
+      programs: after.programs - before.programs,
+    };
+  };
+  const ONE = { frames: 1, shadowFrames: 0, programs: 0 };
+  await expectBorders("no materials", both("ring", "ring"));
+  const cases = [
+    [
+      "Flats Edge, Capstones Ring",
+      {
+        players: {
+          sync: true,
+          1: { flat: { border: "edge" }, cap: { border: "ring" } },
+        },
+      },
+      both("edge", "ring"),
+    ],
+    [
+      "player 1 None, player 2 Ring",
+      {
+        players: {
+          sync: false,
+          1: { flat: { border: "none" }, cap: { border: "none" } },
+          2: { flat: { border: "ring" }, cap: { border: "ring" } },
+        },
+      },
+      { 1: { flat: "none", cap: "none" }, 2: { flat: "ring", cap: "ring" } },
+    ],
+    // (a capstone that says Edge, from Everything or its own, draws Ring)
+    ["Everything Edge", { all: { border: "edge" } }, both("edge", "ring")],
+    [
+      "Capstones' own Edge",
+      { players: { sync: true, 1: { cap: { border: "edge" } } } },
+      both("ring", "ring"),
+    ],
+    ["Everything None", { all: { border: "none" } }, both("none", "none")],
+    [
+      "Everything None, Flats' own Edge on wood",
+      {
+        all: { border: "none" },
+        players: {
+          sync: true,
+          1: { flat: { texture: "wood", border: "edge" } },
+        },
+      },
+      both("edge", "none"),
+    ],
+  ];
+  for (const [title, set, expected] of cases) {
+    expect(await change({ ...emptyMaterialSet(), ...set }), title).toEqual(ONE);
+    await expectBorders(title, expected);
+  }
+  // Glass pieces draw it too (their material shares the uniforms)
+  await saveCopy(page, "classic", {
+    player1flat: "#cfd8dc80",
+    player1special: "#cfd8dc80",
+  });
+  await setMaterials(page, { ...emptyMaterialSet(), all: { border: "edge" } });
+  await expectBorders("glass, Everything Edge", both("edge", "ring"));
+});
+
 // On a styled board the grounds and the shapes take different slots: a
 // change to either is uniforms alone too
 test("a change to a styled board's ground or shape compiles nothing", async ({

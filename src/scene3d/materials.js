@@ -11,7 +11,6 @@ import {
   Vector4,
 } from "three";
 import { litShader } from "./lights";
-import { pieceBordersOf } from "../utils/pieceBorders";
 import { DEFAULTS } from "../utils/materials";
 import {
   GLASS_FROST_COVER,
@@ -92,8 +91,9 @@ export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
 // on the rim of its top seen from above, and one at its base (its base's
 // disc and the band of its side `uRimWidth` up from it).
 //
-// That is Piece Borders' "ring" (uRimOn 1). Its "edge" (uRimOn 2) draws a
-// band along every edge of the piece, on each face that meets there. On a
+// That is a border of "ring" (uRimOn 1: utils/materials.js BORDERS, the
+// piece's material's). "edge" (uRimOn 2) draws a band along every edge of a
+// flat or wall, on each face that meets there. On a
 // box, the ring as it is (which already lies on the rounding of the edges
 // round the broad faces, where seen from the side it shows as a band too),
 // and on the narrow faces, past the broad faces' rounding, a thinner band
@@ -104,9 +104,9 @@ export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };
 // part of the rounding and the thinner band): it lies across the rounding
 // to the next narrow face, from each face's side of it, so that it runs on
 // round the corner. From straight above a flat, the narrow faces are out of
-// sight: Edge is Ring. On a capstone, the thinner band runs down its side
-// below its top's rounding. Each lies in the piece's own frame, and is
-// drawn with the border's slot, as the ring is.
+// sight: Edge is Ring. A capstone has no Edge: it draws Ring. Each lies in
+// the piece's own frame, and is drawn with the border's slot, as the ring
+// is.
 //
 // A box-shaped piece is two-toned: its broad faces are `color`, its narrow
 // faces `edge`, blended across the outer half of the rounding between them,
@@ -154,25 +154,14 @@ const RIM_VERTEX = /* glsl */ `
 // one, is what lies on each piece (STACK_FRAGMENT), not a color, so
 // <color_fragment> is left out
 const RIM_FRAGMENT = /* glsl */ `
-  // 1 with Piece Borders' Edge, 0 with Ring or None
-  float rimEdge = step(1.5, uRimOn);
   float rimBand;
   #ifdef RIM_CYLINDER
     // uRimSize: radius, height, the top's rounding
     float rimTop = uRimSize.y - vRimPos.y;
     float rimInTop = rimUnder(rimTop, uRimSize.z);
-    // With Edge, the thinner band: no more than a third of the side
-    float rimEdgeWidth = min(
-      uEdgeBand * uRimWidth,
-      (uRimSize.y - uRimSize.z) / 3.0
-    );
-    // On the side, up from its base, and with Edge, down from where the
-    // top's rounding meets it
+    // On the side, up from its base (a capstone has no Edge: Ring alone)
     rimBand = mix(
-      max(
-        rimUnder(min(vRimPos.y, rimTop), uRimWidth),
-        rimEdge * rimThin(rimTop - uRimSize.z, rimEdgeWidth)
-      ),
+      rimUnder(min(vRimPos.y, rimTop), uRimWidth),
       rimUnder(uRimSize.x - length(vRimPos.xz), uRimWidth),
       rimInTop
     );
@@ -187,6 +176,8 @@ const RIM_FRAGMENT = /* glsl */ `
     float pieceAlpha = mix(uEdgeAlpha, uFaceAlpha, rimFace);
   #else
     // uRimSize: half the width, half the thickness, the corners' radius
+    // (1 with a border of Edge, 0 with Ring or None)
+    float rimEdge = step(1.5, uRimOn);
     float rimRadius = uRimSize.z;
     vec3 rimA = abs(vRimPos);
     // How far from the nearer broad face's plane, and inward from the
@@ -229,7 +220,7 @@ const RIM_FRAGMENT = /* glsl */ `
   #ifdef INNER_SIDE
     if (rimFace > 0.5) discard;
   #endif
-  // uRimOn is 0 with Piece Borders' None, and a width of 0 draws none
+  // uRimOn is 0 with a border of None, and a width of 0 draws none
   float rimAmount = step(0.5, uRimOn) * step(1e-6, uRimWidth) * rimBand;
   diffuseColor.rgb = mix(diffuseColor.rgb, rimColor, rimAmount);
   // How much of what is behind shows through: none, but for a see-through
@@ -599,7 +590,7 @@ export function innerSideMaterial(material) {
 // faded pieces are. It writes no depth (its near surface, drawn just before
 // it, does: nearSurfaceMaterial), and is drawn after the solid pieces, which
 // it depth-tests against. It shares the material's colors and uniforms, so that
-// setPieceColors and setPieceBorders on the material set it too.
+// setPieceColors and setPieceBorder on the material set it too.
 export function fadedPieceMaterial(material) {
   const faded = new MeshPhysicalMaterial({
     roughness: material.roughness,
@@ -819,12 +810,15 @@ export function setPieceMaterials(
   setSlots(material, [face, edge, border], { lowGlass });
 }
 
-// How a piece's material draws its rim (the theme's piece border): Piece
-// Borders' "ring", "edge" or "none" (pieceBordersOf: true is "ring", false
-// "none")
+// How a piece's material draws its rim (the theme's piece border): its
+// material's border as drawn (utils/materials.js drawnBorder), "ring",
+// "edge" or "none"; anything else is "ring". A uniform alone: no recompile.
 const RIM_ON = { none: 0, ring: 1, edge: 2 };
-export function setPieceBorders(material, mode) {
-  material.userData.uniforms.uRimOn.value = RIM_ON[pieceBordersOf(mode)];
+export function setPieceBorder(material, border) {
+  material.userData.uniforms.uRimOn.value =
+    Object.prototype.hasOwnProperty.call(RIM_ON, border)
+      ? RIM_ON[border]
+      : RIM_ON.ring;
 }
 
 // The board, panel, frame and table, and the squares' highlights. One
