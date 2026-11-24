@@ -2147,7 +2147,8 @@ export function createScene(
   // it had (`running`, by id), and the new ones clear it. A piece buried as
   // another lands on its stack fades as that one lands. Gives the end times
   // of the arcs onto the board started, and of the pieces dropped from the
-  // hand as it moves on (motion.motionsFor's "drop").
+  // hand as it moves on (motion.motionsFor's "drop"). `now` is the clock as
+  // setPieces read it, once: a motion it found under way is still under way.
   // Whether the piece of `old`, a motion under way that lands with its
   // sound, last placed at `last`, now placed at `to`, is only set down a
   // hair off where it was going: in the same square, of the same kind, at
@@ -2163,8 +2164,7 @@ export function createScene(
     Boolean(last.lifted) === Boolean(to.lifted) &&
     Boolean(last.faded) === Boolean(to.faded) &&
     Math.hypot(to.x - last.x, to.z - last.z) < 0.1;
-  const startMotions = (before, was, running, jump, together) => {
-    const now = clock();
+  const startMotions = (before, was, running, jump, together, now) => {
     const drawn = [];
     const keep = new Map();
     placed.forEach((to) => {
@@ -2921,10 +2921,13 @@ export function createScene(
       // be past the last frame drawn (this change's own work comes between):
       // a motion that has ended since is over, its piece where it landed,
       // never sent off again from where that frame drew it on its way.
+      // (The clock is read once for both: a motion that ended between two
+      // readings would be neither landed here nor under way there.)
+      const now = clock();
       if (turn || finish) {
         pieceMotion.finish();
       } else if (motions.size) {
-        placeMoving(clock());
+        placeMoving(now);
       }
       const running = stopMotions();
       const groups = {};
@@ -3073,7 +3076,14 @@ export function createScene(
         // Each piece goes from where it is drawn to its place: in an arc to
         // another square, timed to land with its sound; straight within its
         // square or reserve slot; turning on its edge to stand up or lie down
-        const landings = startMotions(before, was, running, jump, together);
+        const landings = startMotions(
+          before,
+          was,
+          running,
+          jump,
+          together,
+          now
+        );
         if (changed) {
           // In seconds as they pass, as the sounds are timed: the clock's
           // run slower or faster (setTimeScale)
