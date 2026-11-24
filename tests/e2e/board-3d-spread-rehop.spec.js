@@ -29,10 +29,6 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(async ({ page }) => {
   await page.evaluate(() => {
-    if (window.__realNow) {
-      performance.now = window.__realNow;
-      delete window.__realNow;
-    }
     const BoardScene = window.__vm && window.__vm.BoardScene;
     if (BoardScene && BoardScene.scene) BoardScene.scene.setTimeScale(1);
   });
@@ -66,6 +62,27 @@ const open3D = async (page, ptn, disorder) => {
   await sceneAtRest(page);
 };
 
+// Goes to the position before the spread (`done` false) or after it, and
+// waits for the scene to come to rest there
+const toSpread = async (page, done) => {
+  await page.evaluate(
+    async ({ SPREAD, done }) => {
+      const store = window.app.$store;
+      const ply = store.state.game.ptn.allPlies.find(
+        (p) => p && p.text === SPREAD
+      );
+      await store.dispatch("game/GO_TO_PLY", { plyID: ply.id, isDone: done });
+    },
+    { SPREAD, done }
+  );
+  await sceneAtRest(page);
+};
+
+// Vue's watchers give the scene the pieces in a microtask after the store
+// changes: awaited so, no frame can come between (as one would after a
+// macrotask, drawn on the held clock moved on)
+const FLUSH = "() => window.app.$nextTick()";
+
 // On a held clock (performance.now, as scene-helpers' shadeFrames holds
 // it): from the position before the spread (forward) or after it
 // (backward), steps over the spread, draws a frame every 10 ms until each
@@ -77,36 +94,32 @@ const open3D = async (page, ptn, disorder) => {
 // it was still on its way there; where it was going then; where it is
 // drawn in the first frame after the second step; and the highest it is
 // drawn after it.
-const stepOverSpread = (
+const stepOverSpread = async (
   page,
   { back, gap, drawFor = null, turnBack = false }
-) =>
-  page.evaluate(
-    async ({ SPREAD, SPREAD_SQUARES, back, gap, drawFor, turnBack }) => {
+) => {
+  await toSpread(page, back);
+  return page.evaluate(
+    async ({ SPREAD_SQUARES, back, gap, drawFor, turnBack, FLUSH }) => {
       const store = window.app.$store;
       const { BoardScene } = window.__vm;
       const { scene } = BoardScene;
-      const ply = store.state.game.ptn.allPlies.find(
-        (p) => p && p.text === SPREAD
-      );
-      await store.dispatch("game/GO_TO_PLY", {
-        plyID: ply.id,
-        isDone: back,
-      });
-      await new Promise((resolve) => setTimeout(resolve, 1500));
       const step = (backward) =>
         store.dispatch(backward ? "game/PREV" : "game/NEXT", {
           half: false,
           times: 1,
         });
-      // (Vue's watchers give the scene the pieces on the next tick)
-      const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+      const flush = new Function(`return ${FLUSH}`)();
+      // No frame is drawn but by drawNow while the clock is held
+      const frames = () => scene.stats().frames;
       const real = performance.now.bind(performance);
       let t = real();
       performance.now = () => t;
       try {
+        let drawn0 = frames();
         await step(back);
         await flush();
+        if (frames() !== drawn0) throw new Error("a frame came unasked");
         const pieces = store.state.game.board.pieces;
         const ids = Object.keys(pieces).filter((id) =>
           back
@@ -134,8 +147,10 @@ const stepOverSpread = (
         );
         const going = Object.fromEntries(ids.map((id) => [id, target(id)]));
         t += gap;
+        drawn0 = frames();
         await step(turnBack ? !back : back);
         await flush();
+        if (frames() !== drawn0) throw new Error("a frame came unasked");
         scene.drawNow();
         const first = Object.fromEntries(
           ids.map((id) => {
@@ -157,8 +172,9 @@ const stepOverSpread = (
         performance.now = real;
       }
     },
-    { SPREAD, SPREAD_SQUARES, back, gap, drawFor, turnBack }
+    { SPREAD_SQUARES, back, gap, drawFor, turnBack, FLUSH }
   );
+};
 
 for (const disorder of [0, 0.5]) {
   for (const back of [false, true]) {
@@ -258,26 +274,23 @@ for (const disorder of [0, 0.5]) {
     page,
   }) => {
     await open3D(page, PTN, disorder);
-    const run = (again) =>
-      page.evaluate(
-        async ({ SPREAD, again, GIVE_AGAIN }) => {
+    const run = async (again) => {
+      await toSpread(page, false);
+      return page.evaluate(
+        async ({ again, GIVE_AGAIN, FLUSH }) => {
           const store = window.app.$store;
           const { BoardScene } = window.__vm;
           const { scene } = BoardScene;
-          const ply = store.state.game.ptn.allPlies.find(
-            (p) => p && p.text === SPREAD
-          );
-          await store.dispatch("game/GO_TO_PLY", {
-            plyID: ply.id,
-            isDone: false,
-          });
-          await new Promise((resolve) => setTimeout(resolve, 1500));
           const real = performance.now.bind(performance);
           let t = real();
           performance.now = () => t;
           try {
+            const drawn0 = scene.stats().frames;
             await store.dispatch("game/NEXT", { half: false, times: 1 });
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            await new Function(`return ${FLUSH}`)()();
+            if (scene.stats().frames !== drawn0) {
+              throw new Error("a frame came unasked");
+            }
             const landings = scene.landings();
             const frames = [];
             for (let i = 0; i < 300; i++) {
@@ -302,8 +315,9 @@ for (const disorder of [0, 0.5]) {
             performance.now = real;
           }
         },
-        { SPREAD, again, GIVE_AGAIN: `return ${GIVE_AGAIN}` }
+        { again, GIVE_AGAIN: `return ${GIVE_AGAIN}`, FLUSH }
       );
+    };
     const alone = await run(false);
     const given = await run(true);
     expect(alone.landings.length).toBeGreaterThan(0);
@@ -410,7 +424,7 @@ for (const speed of [120, 180]) {
             requestAnimationFrame(loop);
           };
           requestAnimationFrame(loop);
-          window.app.$store.subscribeAction({
+          rec.unsubscribe = window.app.$store.subscribeAction({
             after: (action) => {
               if (action.type === "game/NEXT" || action.type === "game/PREV") {
                 rec.steps++;
@@ -418,14 +432,15 @@ for (const speed of [120, 180]) {
             },
           });
         });
+        // A real hold, on the real clock, not a wait for a state: the key
+        // held this long steps through the game at its own rate, as a
+        // person's does, and every frame between is recorded
         await page.keyboard.down(key);
         await page.waitForTimeout(7000);
         await page.keyboard.up(key);
         await sceneAtRest(page);
         const rec = await page.evaluate(() => {
-          window.__held.stop = true;
           const { frames, steps, rises } = window.__held;
-          delete window.__held;
           return { frames, steps, rises };
         });
         // (it stepped through the spreads, frame by frame)
@@ -433,7 +448,14 @@ for (const speed of [120, 180]) {
         expect(rec.frames).toBeGreaterThan(rec.steps * 5);
         expect(rec.rises).toEqual([]);
       } finally {
+        await page.keyboard.up(key);
         await page.evaluate(async (was) => {
+          const held = window.__held;
+          if (held) {
+            held.stop = true;
+            if (held.unsubscribe) held.unsubscribe();
+            delete window.__held;
+          }
           const store = window.app.$store;
           await store.dispatch("ui/SET_UI", ["sound", was.sound]);
           await store.dispatch("ui/SET_UI", ["playSpeed", was.playSpeed]);
