@@ -20,15 +20,47 @@ if (process.env.WEBGL_ARGS) {
 test.describe.configure({ timeout: 180000 });
 
 const OVERRIDE = { ambient: 0.55, keyLamp: 2, stackStrength: 0.25 };
+// The light and shade Craig tuned with this panel (2026-11-25), as its Copy
+// gives them: the scene's defaults
+const TUNED = {
+  ambient: 0.7,
+  environment: 0.3,
+  keyLamp: 8,
+  fillLamps: 1,
+  lampSoftness: 1,
+  shadowStrength: 1,
+  shadowRadius: 4,
+  contactStrength: 1,
+  contactSpread: 0.04,
+  contactFeather: 0.15,
+  stackStrength: 1,
+  stackReach: 0.03,
+  stackFeather: 0.04,
+  edgeBand: 0.05,
+  glassReflection: 2,
+  glassShine: 1,
+};
+// The scene's tuning is TUNED, key for key (environment is read back through
+// the lights' scale, so to 5 places)
+const expectTuned = (values) => {
+  expect(Object.keys(values).sort()).toEqual(Object.keys(TUNED).sort());
+  Object.keys(TUNED).forEach((key) =>
+    expect(values[key], key).toBeCloseTo(TUNED[key], 5)
+  );
+};
 
-// Opens the app at `path` with OVERRIDE saved as the panel's values, in 3D,
-// and finds the scene's component as window.__boardScene. False without
-// WebGL. With `auto`, the scene runs Auto (helpers.js pins Medium on every
-// page it opens).
-const open = async (page, path, { auto = false } = {}) => {
+// Opens the app at `path` with `values` (OVERRIDE unless given; null for
+// none) saved as the panel's values, in 3D, and finds the scene's component
+// as window.__boardScene. False without WebGL. With `auto`, the scene runs
+// Auto (helpers.js pins Medium on every page it opens).
+const open = async (page, path, { auto = false, values = OVERRIDE } = {}) => {
   await page.addInitScript((values) => {
-    localStorage.setItem("tune3d-values", JSON.stringify(values));
-  }, OVERRIDE);
+    if (values) {
+      localStorage.setItem("tune3d-values", JSON.stringify(values));
+    } else {
+      localStorage.removeItem("tune3d-values");
+    }
+  }, values);
   await page.goto(path, { timeout: 120000 });
   await page.waitForFunction(
     () => window.app && window.app.$store && window.app.$game,
@@ -132,9 +164,7 @@ test("with ?tune3d the saved values light the scene, and the panel sets them", a
   // Reset: the defaults, and nothing saved
   await panel.locator(".scene-tuning-toggle").click();
   await panel.locator(".scene-tuning-reset").click();
-  const reset = await tuning(page);
-  expect(reset.ambient).toBeCloseTo(0.7, 5);
-  expect(reset.contactStrength).toBeCloseTo(0.5, 5);
+  expectTuned(await tuning(page));
   expect(await page.evaluate(() => localStorage.getItem("tune3d-values"))).toBe(
     null
   );
@@ -177,7 +207,7 @@ test("the panel sets the width of Edge's border", async ({ page }) => {
   expect(
     await slider.evaluate((input) => [input.min, input.max, input.step])
   ).toEqual(["0.05", "1", "0.05"]);
-  const band = 0.35;
+  const band = TUNED.edgeBand;
   expect((await tuning(page)).edgeBand).toBe(band);
   const programs = () =>
     page.evaluate(() => window.__boardScene.scene.stats().programs);
@@ -305,14 +335,50 @@ test("without the flag the saved values are ignored and there is no panel", asyn
   page,
 }) => {
   test.skip(!(await open(page, "/")), "no WebGL");
-  const values = await tuning(page);
-  expect(values.ambient).toBeCloseTo(0.7, 5);
-  expect(values.keyLamp).toBeCloseTo(8, 5);
-  expect(values.stackStrength).toBeCloseTo(1, 5);
+  expectTuned(await tuning(page));
   await page.waitForTimeout(1000);
   await expect(page.locator(".scene-tuning")).toHaveCount(0);
   // Its code isn't fetched
   expect(await tuneChunk(page)).toBe(0);
+});
+
+// With nothing saved, the scene draws with the values Craig tuned, exactly as
+// the panel does with them imported: Import of them changes nothing and
+// saves nothing, and Reset comes back to them
+test("with nothing saved the scene is lit as the panel's tuned values", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: "http://localhost:8083",
+  });
+  test.skip(!(await open(page, "/?tune3d", { values: null })), "no WebGL");
+  const panel = page.locator(".scene-tuning");
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  const stored = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem("tune3d-values")));
+  expectTuned(await tuning(page));
+  expect(await stored()).toBe(null);
+
+  await page.evaluate(
+    (values) => navigator.clipboard.writeText(JSON.stringify(values)),
+    TUNED
+  );
+  await panel.locator(".scene-tuning-import").click();
+  await expect(panel.locator(".scene-tuning-message")).toContainText(
+    "Imported 16 values"
+  );
+  expectTuned(await tuning(page));
+  // Nothing differs from the defaults, so nothing is kept
+  expect(await stored()).toBe(null);
+
+  await panel.locator('input[name="contactStrength"]').evaluate((input) => {
+    input.value = "0.2";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(await stored()).toEqual({ contactStrength: 0.2 });
+  await panel.locator(".scene-tuning-reset").click();
+  expectTuned(await tuning(page));
+  expect(await stored()).toBe(null);
 });
 
 test("Import takes values from the clipboard, or from a pasted box", async ({

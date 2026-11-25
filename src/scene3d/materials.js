@@ -62,19 +62,19 @@ const SURFACE_SPECULAR = 0.1;
 // shade does round a piece on the board. The lamps' shadow maps can't
 // resolve a gap that thin. How much of the color is taken away at the
 // footprint, and how far from it (in squares) it fades to nothing. Craig's
-// tuning, on two 6-high stacks seen from low down.
+// tuning, on two 6-high stacks seen from low down (feather 2026-11-25).
 export const STACK_CONTACT_STRENGTH = 1;
 export const STACK_CONTACT_REACH = 0.03;
 // How wide the soft ramp at its outer boundary is, inward from it: 0 is a
 // hard edge; the reach, a ramp from the footprint; wider, one that starts
 // under it
-export const STACK_CONTACT_FEATHER = 0.05;
+export const STACK_CONTACT_FEATHER = 0.04;
 
 // How wide the band a border of Edge (a flat's material's: utils/
 // materials.js BORDERS) adds to a flat's narrow faces is, as a share of the
 // ring's width: the tuning panel's edgeBand. A capstone has no Edge. pieceMaterial's `edgeBand` is the uniform holding it, which
 // every piece material of a scene shares.
-export const EDGE_BAND = 0.35;
+export const EDGE_BAND = 0.05;
 
 // What can lie on a piece, as the stack contact knows it (STACK_FRAGMENT)
 export const STACK_KINDS = { flat: 1, wall: 2, cap: 3 };

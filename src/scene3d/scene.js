@@ -209,7 +209,8 @@ const ENVIRONMENT = 0.3;
 const SHADOW_ROOM = 0.05;
 
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
-// developer only) sets them with setTuning: today's values. The lamps'
+// developer only) sets them with setTuning: Craig's tuning of 2026-11-25,
+// each read from the one constant that holds it. The lamps'
 // brightness as fractions of their power (lights.js) and their softness
 // (lights.js LAMP_SOFTNESS, set on every lit material), the shadow's strength
 // (three.js's shadow intensity: the share of a lamp's light a shadow takes

@@ -27,15 +27,15 @@ import { flatPlane } from "./geometry";
 // How much darker the footprint's edge is drawn: the blend multiplies the
 // sRGB-encoded values in the framebuffer by one minus this, as far out as
 // its ramp lets it. Craig's tuning (in the tuning panel, with the lamps and
-// the stack contact): dark, but tight round the piece.
-export const CONTACT_STRENGTH = 0.5;
+// the stack contact, 2026-11-25): full strength, tight round the piece.
+export const CONTACT_STRENGTH = 1;
 // Squares from the edge to nothing
-export const CONTACT_SPREAD = 0.03;
+export const CONTACT_SPREAD = 0.04;
 // How wide the soft ramp at the shade's outer boundary is, inward from it, in
 // squares: 0 is a hard edge; the spread, a ramp from the footprint's edge;
 // wider than the spread, a ramp that starts under the piece, so that the
 // footprint's edge is already part-way out
-export const CONTACT_FEATHER = 0.1;
+export const CONTACT_FEATHER = 0.15;
 // How dark the shade under a see-through piece is over its footprint, as a
 // share of its opacity: none, so that the board seen through it from
 // straight above is the 2D board's colour, as the 2D board draws no shade

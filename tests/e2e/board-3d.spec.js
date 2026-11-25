@@ -624,13 +624,18 @@ test("Edge borders every edge of a flat, and from above is Ring; a capstone draw
   try {
     await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x6/x6/1,x,1S,x,1C,x 2 2"]');
     expect(await buildScene(page)).toBe(true);
+    // The tuning's edgeBand by default (materials.js EDGE_BAND), and the one
+    // the probes below are at: at the default, the band at width 1 is under
+    // a pixel even at 600 px a square, too thin to probe inside it
+    const DEFAULT_BAND = 0.05;
+    const PROBED = 0.35;
     // The band Edge adds at a theme's border width and the tuning's
-    // edgeBand (materials.js EDGE_BAND, 0.35 by default): `e` on a narrow
+    // edgeBand (`factor`, PROBED unless given): `e` on a narrow
     // face from where a rounding meets it, no more than a third of the
     // flat's narrow face (0.0875 between its roundings); and at a narrow
     // face's ends, as wide from the outline as the long edges' border shows
     // seen face on (`s`: the ring's part of the rounding, then `e`)
-    const band = (width, factor = 0.35) => {
+    const band = (width, factor = PROBED) => {
       const w = 0.013 * width;
       const e = Math.min(factor * w, 0.0875 / 3);
       const t = 1 - Math.min(w / 0.05, 1);
@@ -805,9 +810,9 @@ test("Edge borders every edge of a flat, and from above is Ring; a capstone draw
     for (const width of [1, 2, 3, 4]) {
       await theme(width);
       const probes = probesFor(band(width));
-      const edge = await view("edge", probes);
-      const ring = await view("ring", probes);
-      const none = await view("none", probes);
+      const edge = await view("edge", probes, { edgeBand: PROBED });
+      const ring = await view("ring", probes, { edgeBand: PROBED });
+      const none = await view("none", probes, { edgeBand: PROBED });
       for (const [name, , , inEdge] of probes) {
         const at = `width ${width}, ${name}`;
         expect(
@@ -829,8 +834,9 @@ test("Edge borders every edge of a flat, and from above is Ring; a capstone draw
       }
     }
     // The tuning's edgeBand scales it: at width 2, a point on the flat's
-    // narrow face between the band at 0.35 and at 0.6, and between 0.2 and
-    // 0.35 (and on the capstone's side, where there is none)
+    // narrow face between the band at 0.35 and at 0.6, between 0.2 and
+    // 0.35, and between the default's and 0.2 (and on the capstone's side,
+    // where there is none)
     await theme(2);
     const between = (a, b) => (band(2, a).e + band(2, b).e) / 2;
     const scaled = (d) => [
@@ -840,9 +846,13 @@ test("Edge borders every edge of a flat, and from above is Ring; a capstone draw
     for (const [low, high] of [
       [0.35, 0.6],
       [0.2, 0.35],
+      [DEFAULT_BAND, 0.2],
     ]) {
       const probes = scaled(between(low, high));
-      const thin = await view("edge", probes, { edgeBand: low });
+      // (the default's as the scene draws it with no tuning given)
+      const thin = await view("edge", probes, {
+        edgeBand: low === DEFAULT_BAND ? null : low,
+      });
       const wide = await view("edge", probes, { edgeBand: high });
       for (const [name] of probes) {
         const at = `${name} between ${low} and ${high}`;
