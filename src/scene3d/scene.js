@@ -2444,18 +2444,15 @@ export function createScene(
       if (layout.panel) {
         const { x0, z0, x1, z1 } = layout.panel;
         panel = new Mesh(flatPlane(x1 - x0, z1 - z0), panelMaterial);
-        // Rails, each side of its middle line, along its length
+        // Rails each side of its middle line along z, their grain up the
+        // screen in either layout: beside the board along the panel, under
+        // it (vertical) across it, as short planks. Its stone and Scale X,
+        // Y and Z keep the scene's axes in both alike.
         const w = (x1 - x0) / 2;
         const d = (z1 - z0) / 2;
-        const along = layout.vertical;
         setSurfaceRails(
           panelMaterial,
-          {
-            x0: along ? -w : 0,
-            z0: along ? 0 : -d,
-            x1: along ? w : 0,
-            z1: along ? 0 : d,
-          },
+          { x0: 0, z0: -d, x1: 0, z1: d },
           { x0: -w, z0: -d, x1: w, z1: d }
         );
         panel.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
@@ -3397,6 +3394,15 @@ export function createScene(
         outlined: placed
           .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)
           .map((piece) => piece.id),
+        // The panel's pattern frame (materials.js setSurfaceRails): its
+        // rails' inside and outside, in the panel's own position, or null
+        // with no panel
+        panelRails: panel
+          ? (([a, b]) => ({
+              inner: { x0: a.x, z0: a.y, x1: a.z, z1: a.w },
+              outer: { x0: b.x, z0: b.y, x1: b.z, z1: b.w },
+            }))(panelMaterial.userData.uniforms.uMatRails.value)
+          : null,
         // Each square: its place and colour, and its ground's material and
         // pattern (layerShot's; with no style, the whole square's), and its
         // shape's, or null with no style

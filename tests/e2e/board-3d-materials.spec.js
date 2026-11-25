@@ -2706,6 +2706,68 @@ test("each of the frame's rails has its grain along it", async ({ page }) => {
   expect(panel, label).toBeGreaterThan(2);
 });
 
+// The panel's grain runs up the screen (along the board's z) in either
+// layout: beside the board, along the panel; under it (vertical), across
+// it, as short planks. Its rails are laid each side of a line along z in
+// both, so that wood, brushed metal, stone and Scale X, Y and Z keep the
+// same way in the scene. From straight above, beside the panel's edge
+// nearest the board, clear of the piles.
+test("the panel's grain runs up the screen in either layout", async ({
+  page,
+}) => {
+  const layouts = [
+    ["horizontal", { width: 1600, height: 1200 }],
+    ["vertical", { width: 700, height: 1200 }],
+  ];
+  try {
+    await show(page, "classic", EMPTY_8, [0, 0]);
+    await orthographic(page);
+    for (const [name, size] of layouts) {
+      await page.setViewportSize(size);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => window.__vm.BoardScene.layout.vertical === true
+            ),
+          { timeout: 30000 }
+        )
+        .toBe(name === "vertical");
+      await sceneAtRest(page);
+      // What the scene writes for the panel's pattern: its rails' inside,
+      // a line along z through the panel's middle, and outside, the panel
+      const { rails, panel } = await page.evaluate(() => ({
+        rails: window.__vm.BoardScene.scene.snapshot().panelRails,
+        panel: window.__vm.BoardScene.layout.panel,
+      }));
+      const w = (panel.x1 - panel.x0) / 2;
+      const d = (panel.z1 - panel.z0) / 2;
+      const close = (a, b) =>
+        Object.keys(b).forEach((k) =>
+          expect(a[k], `${name} ${k}`).toBeCloseTo(b[k], 5)
+        );
+      close(rails.inner, { x0: 0, z0: -d, x1: 0, z1: d });
+      close(rails.outer, { x0: -w, z0: -d, x1: w, z1: d });
+      const spot = await page.evaluate(() => {
+        const { panel, vertical } = window.__vm.BoardScene.layout;
+        // (beside the reserve's first column, between two of its piles;
+        // under the board, along its edge nearest the board)
+        return vertical
+          ? { x: 0, y: 0, z: panel.z0 + 0.12, halves: [0.6, 0.08] }
+          : { x: panel.x0 + 0.12, y: 0, z: 0, halves: [0.08, 0.3] };
+      });
+      await setMaterials(page, allOf("none"));
+      const [plain] = await pixelsOf(page, [spot]);
+      await setMaterials(page, allOf("wood", WOOD_1));
+      const [wood] = await pixelsOf(page, [spot]);
+      const ratio = acrossOverDown(wood, plain);
+      expect(ratio, `${name}: across over down ${ratio}`).toBeGreaterThan(2);
+    }
+  } finally {
+    await page.setViewportSize({ width: 1600, height: 1200 });
+  }
+});
+
 // Brushed metal is brushed on every face: streaks, never their ends
 // (dots), wherever the face looks. Each face is read on a grid of its own
 // (u along it, v across it, a pixel or so apart), the pattern less the same
