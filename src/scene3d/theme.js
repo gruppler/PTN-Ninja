@@ -11,6 +11,7 @@ import {
   isDark,
   parseHexRgba,
 } from "../themes";
+import { pieceColor } from "../utils/pieceColors";
 
 // What `theme.boardStyle` insets on each square, in squares (see Square.vue)
 const SQUARE_SHAPES = Object.freeze({
@@ -95,31 +96,43 @@ const layered = (top, under) => {
   return { color: "#" + ["r", "g", "b"].map(mix).join(""), alpha };
 };
 
-// A player's pieces' colors: the faces of a flat (`flat`) and of a wall or a
-// capstone (`special`), and the border on each (`flatRim`, `specialRim`);
-// and how opaque each is, in `alpha`, keyed alike, 1 where opaque. A face is
-// its fill alone: a see-through one shows what is behind the piece, as a
-// pane of glass. The border is a band on the face, laid over its fill: a
+// A player's pieces' colors: the faces of a flat (`flat`), the narrow
+// edges of a flat and a wall (`wall`, the Wall colour: its own, else the
+// Capstone colour's) and a capstone (`special`, the Capstone colour), and
+// the border on each: a flat's over its face (`flatRim`), a wall's over its
+// edges (`wallRim`), both the Border; a capstone's over its face
+// (`specialRim`), the Capstone Border (its own, else the Border). And how
+// opaque each is, in `alpha`, keyed alike, 1 where opaque. A face is its
+// fill alone: a see-through one shows what is behind the piece, as a pane
+// of glass. The border is a band on the face, laid over its fill: a
 // see-through border shows the fill under it, an opaque one is the border.
 const piece = (c, n) => {
   const border = c[`player${n}border`];
+  const capBorder = pieceColor(c, `player${n}capborder`);
+  const wallFill = pieceColor(c, `player${n}wall`);
   const face = (fill) => ({
     color: opaque(fill),
     alpha: round(parseHexRgba(fill).a),
   });
   const flat = face(c[`player${n}flat`]);
+  const wall = face(wallFill);
   const special = face(c[`player${n}special`]);
   const flatRim = layered(border, c[`player${n}flat`]);
-  const specialRim = layered(border, c[`player${n}special`]);
+  const wallRim = layered(border, wallFill);
+  const specialRim = layered(capBorder, c[`player${n}special`]);
   return {
     flat: flat.color,
+    wall: wall.color,
     special: special.color,
     flatRim: flatRim.color,
+    wallRim: wallRim.color,
     specialRim: specialRim.color,
     alpha: {
       flat: flat.alpha,
+      wall: wall.alpha,
       special: special.alpha,
       flatRim: flatRim.alpha,
+      wallRim: wallRim.alpha,
       specialRim: specialRim.alpha,
     },
   };
@@ -204,9 +217,14 @@ export const sceneTheme = (input) => {
     textLight: opaque(c.textLight),
     textDark: opaque(c.textDark),
     pieces: { 1: piece(c, 1), 2: piece(c, 2) },
-    // How opaque each player's border colour is: a see-through one shows
-    // its fill under it, and takes its fill's material (looks.js)
+    // How opaque each player's border colour is, and their capstones':
+    // a see-through one shows its fill under it, and takes its fill's
+    // material (looks.js)
     borderAlpha: { 1: alphaOf(c.player1border), 2: alphaOf(c.player2border) },
+    capBorderAlpha: {
+      1: alphaOf(pieceColor(c, "player1capborder")),
+      2: alphaOf(pieceColor(c, "player2capborder")),
+    },
     // Whether the dark squares have their own colour (board2)
     checker,
     // How opaque the board's, panel's and frame's own colours are: board1,

@@ -21,22 +21,41 @@ const EXPECTED = {
     textDark: "#212121",
     rimWidth: 0.013,
     borderAlpha: { 1: 1, 2: 1 },
+    capBorderAlpha: { 1: 1, 2: 1 },
     checker: true,
     surfaceAlpha: { board1: 1, board2: 1, panel: 1, frame: 1 },
     pieces: {
       1: {
         flat: "#cfd8dc",
         special: "#eceff1",
+        wall: "#eceff1",
         flatRim: "#546e7a",
         specialRim: "#546e7a",
-        alpha: { flat: 1, special: 1, flatRim: 1, specialRim: 1 },
+        wallRim: "#546e7a",
+        alpha: {
+          flat: 1,
+          special: 1,
+          flatRim: 1,
+          specialRim: 1,
+          wall: 1,
+          wallRim: 1,
+        },
       },
       2: {
         flat: "#546e7a",
         special: "#455a64",
+        wall: "#455a64",
         flatRim: "#263238",
         specialRim: "#263238",
-        alpha: { flat: 1, special: 1, flatRim: 1, specialRim: 1 },
+        wallRim: "#263238",
+        alpha: {
+          flat: 1,
+          special: 1,
+          flatRim: 1,
+          specialRim: 1,
+          wall: 1,
+          wallRim: 1,
+        },
       },
     },
   },
@@ -54,6 +73,7 @@ const EXPECTED = {
     textDark: "#212121",
     rimWidth: 0.026,
     borderAlpha: { 1: 1, 2: 1 },
+    capBorderAlpha: { 1: 1, 2: 1 },
     checker: true,
     // board1 and board2 at aa, board3 at 88: see-through, glass
     surfaceAlpha: { board1: 0.6667, board2: 0.6667, panel: 0.5333, frame: 1 },
@@ -61,16 +81,34 @@ const EXPECTED = {
       1: {
         flat: "#f1ae4b",
         special: "#f6bd6f",
+        wall: "#f6bd6f",
         flatRim: "#14000c",
         specialRim: "#14000c",
-        alpha: { flat: 1, special: 1, flatRim: 1, specialRim: 1 },
+        wallRim: "#14000c",
+        alpha: {
+          flat: 1,
+          special: 1,
+          flatRim: 1,
+          specialRim: 1,
+          wall: 1,
+          wallRim: 1,
+        },
       },
       2: {
         flat: "#830f45",
         special: "#680132",
+        wall: "#680132",
         flatRim: "#14000c",
         specialRim: "#14000c",
-        alpha: { flat: 1, special: 1, flatRim: 1, specialRim: 1 },
+        wallRim: "#14000c",
+        alpha: {
+          flat: 1,
+          special: 1,
+          flatRim: 1,
+          specialRim: 1,
+          wall: 1,
+          wallRim: 1,
+        },
       },
     },
   },
@@ -88,6 +126,7 @@ const EXPECTED = {
     textDark: "#282033",
     rimWidth: 0.026,
     borderAlpha: { 1: 1, 2: 1 },
+    capBorderAlpha: { 1: 1, 2: 1 },
     checker: false,
     surfaceAlpha: { board1: 1, board2: 1, panel: 1, frame: 1 },
     // A face is its fill alone, see-through: both players' flats #202b59cc.
@@ -97,16 +136,34 @@ const EXPECTED = {
       1: {
         flat: "#202b59",
         special: "#e055c3",
+        wall: "#e055c3",
         flatRim: "#e055c3",
         specialRim: "#e055c3",
-        alpha: { flat: 0.8, special: 1, flatRim: 1, specialRim: 1 },
+        wallRim: "#e055c3",
+        alpha: {
+          flat: 0.8,
+          special: 1,
+          flatRim: 1,
+          specialRim: 1,
+          wall: 1,
+          wallRim: 1,
+        },
       },
       2: {
         flat: "#202b59",
         special: "#50ffe1",
+        wall: "#50ffe1",
         flatRim: "#50ffe1",
         specialRim: "#50ffe1",
-        alpha: { flat: 0.8, special: 1, flatRim: 1, specialRim: 1 },
+        wallRim: "#50ffe1",
+        alpha: {
+          flat: 0.8,
+          special: 1,
+          flatRim: 1,
+          specialRim: 1,
+          wall: 1,
+          wallRim: 1,
+        },
       },
     },
   },
@@ -161,7 +218,9 @@ test("every theme's colors come out #rrggbb, and a bare one still translates", a
     t.panel,
     t.text,
     ...[1, 2].flatMap((n) =>
-      ["flat", "special", "flatRim", "specialRim"].map((k) => t.pieces[n][k])
+      ["flat", "wall", "special", "flatRim", "wallRim", "specialRim"].map(
+        (k) => t.pieces[n][k]
+      )
     ),
   ];
   all.forEach((t) =>
@@ -218,17 +277,35 @@ test("a piece color's alpha is kept apart", async ({ page }) => {
   expect(result.glass[1]).toEqual({
     flat: "#ff0000",
     special: "#00ff00",
+    wall: "#00ff00",
     flatRim: "#5500aa",
     specialRim: "#0033cc",
-    alpha: { flat: 0.502, special: 0.251, flatRim: 0.752, specialRim: 0.627 },
+    wallRim: "#0033cc",
+    alpha: {
+      flat: 0.502,
+      special: 0.251,
+      flatRim: 0.752,
+      specialRim: 0.627,
+      wall: 0.251,
+      wallRim: 0.627,
+    },
   });
   // A border with no alpha at all leaves each face its own
   expect(result.glass[2]).toEqual({
     flat: "#000000",
     special: "#000000",
+    wall: "#000000",
     flatRim: "#000000",
     specialRim: "#000000",
-    alpha: { flat: 0.5333, special: 1, flatRim: 0.5333, specialRim: 1 },
+    wallRim: "#000000",
+    alpha: {
+      flat: 0.5333,
+      special: 1,
+      flatRim: 0.5333,
+      specialRim: 1,
+      wall: 1,
+      wallRim: 1,
+    },
   });
 });
 
@@ -352,9 +429,14 @@ test("an incomplete or odd theme still yields colors", async ({ page }) => {
             r.panel,
             r.text,
             ...[1, 2].flatMap((n) =>
-              ["flat", "special", "flatRim", "specialRim"].map(
-                (k) => r.pieces[n][k]
-              )
+              [
+                "flat",
+                "wall",
+                "special",
+                "flatRim",
+                "wallRim",
+                "specialRim",
+              ].map((k) => r.pieces[n][k])
             ),
           ],
           // Each piece alpha a number from 0 to 1
@@ -373,7 +455,8 @@ test("an incomplete or odd theme still yields colors", async ({ page }) => {
   for (const [name, r] of Object.entries(results)) {
     expect(r.error, name).toBeUndefined();
     r.colors.forEach((c) => expect(c, name).toMatch(/^#[0-9a-f]{6}$/));
-    expect(r.alphas, name).toHaveLength(8);
+    // (each player's flat, wall, special and their three rims)
+    expect(r.alphas, name).toHaveLength(12);
     r.alphas.forEach((a) => {
       expect(a, name).toBeGreaterThanOrEqual(0);
       expect(a, name).toBeLessThanOrEqual(1);
@@ -478,4 +561,42 @@ test("a theme's rings tint its squares as 2D tints them", async ({ page }) => {
   }
   expect(results.none.rings.count).toBe(0);
   expect(results.noCount.rings.count).toBe(0);
+});
+
+// A theme's own Wall colour paints a flat's and a wall's edges and is the
+// fill under a wall's border; its own Capstone Border is a capstone's,
+// laid over the Capstone colour (see-through, it shows it)
+test("a theme's own Wall and Capstone Border reach the pieces", async ({
+  page,
+}) => {
+  const pieces = await page.evaluate(async () => {
+    const { theme } = await window.app.$scene3d();
+    const classic = window.app.$store.getters["ui/theme"]("classic");
+    return theme.sceneTheme({
+      ...classic,
+      colors: {
+        ...classic.colors,
+        player1wall: "#ff0000",
+        player1capborder: "#00ff0080",
+      },
+    });
+  });
+  expect(pieces.pieces[1]).toEqual({
+    flat: "#cfd8dc",
+    wall: "#ff0000",
+    special: "#eceff1",
+    flatRim: "#546e7a",
+    wallRim: "#546e7a",
+    specialRim: "#76f778",
+    alpha: {
+      flat: 1,
+      wall: 1,
+      special: 1,
+      flatRim: 1,
+      wallRim: 1,
+      specialRim: 1,
+    },
+  });
+  expect(pieces.capBorderAlpha).toEqual({ 1: 0.502, 2: 1 });
+  expect(pieces.borderAlpha).toEqual({ 1: 1, 2: 1 });
 });

@@ -34,7 +34,14 @@ export function lowFrost(color, alpha, frost) {
 }
 
 const KINDS = ["flat", "wall", "cap"];
-const OPAQUE = { flat: 1, special: 1, flatRim: 1, specialRim: 1 };
+const OPAQUE = {
+  flat: 1,
+  wall: 1,
+  special: 1,
+  flatRim: 1,
+  wallRim: 1,
+  specialRim: 1,
+};
 
 // One kind of a player's pieces: its colours as setPieceColors takes them,
 // and each part's Look, whether it is glass and its frost, and how its rim
@@ -74,19 +81,20 @@ const kindLook = (
 // flat and a wall, its own for a capstone, as drawnBorder has it),
 // `materials: { face, edge, border }` (Looks from slotLook), `glass` and
 // `frost`, each { face, edge, rim }. A flat's and a wall's faces are the
-// flat slot at the flat colour's alpha, their edges flatEdge at the special
+// flat slot at the flat colour's alpha, their edges flatEdge at the Wall
 // colour's, their rim flatBorder over the flat's fill (a flat's) or the
-// special one (a wall's); a capstone's faces and edges the cap slot at the
-// special colour's alpha, its rim capBorder over the special fill.
+// wall's (a wall's); a capstone's faces and edges the cap slot at the
+// Capstone colour's alpha, its rim capBorder (the Capstone Border) over the
+// Capstone fill.
 export function pieceLooks(theme, resolved) {
   const out = {};
   [1, 2].forEach((player) => {
     const colors = theme.pieces[player];
-    const alpha = colors.alpha || OPAQUE;
-    const borderAlpha =
-      theme.borderAlpha && theme.borderAlpha[player] !== undefined
-        ? theme.borderAlpha[player]
-        : 1;
+    const alpha = { ...OPAQUE, ...(colors.alpha || {}) };
+    const alphaOf = (list) =>
+      list && list[player] !== undefined ? list[player] : 1;
+    const borderAlpha = alphaOf(theme.borderAlpha);
+    const capBorderAlpha = alphaOf(theme.capBorderAlpha || theme.borderAlpha);
     const slots = resolved.pieces[player];
     const flatFace = {
       faceColor: colors.flat,
@@ -94,9 +102,9 @@ export function pieceLooks(theme, resolved) {
       face: slotLook(slots.flat, alpha.flat),
     };
     const flatEdge = [
-      colors.special,
-      alpha.special,
-      slotLook(slots.flatEdge, alpha.special),
+      colors.wall,
+      alpha.wall,
+      slotLook(slots.flatEdge, alpha.wall),
     ];
     const cap = slotLook(slots.cap, alpha.special);
     const flatBorder = drawnBorder(slots.flat.border, "flat");
@@ -119,8 +127,8 @@ export function pieceLooks(theme, resolved) {
         flatFace,
         flatEdge,
         [
-          colors.specialRim,
-          alpha.specialRim,
+          colors.wallRim,
+          alpha.wallRim,
           slots.flatBorder,
           borderAlpha,
           flatEdge[2],
@@ -135,7 +143,7 @@ export function pieceLooks(theme, resolved) {
           colors.specialRim,
           alpha.specialRim,
           slots.capBorder,
-          borderAlpha,
+          capBorderAlpha,
           cap,
         ],
         theme.rimWidth,

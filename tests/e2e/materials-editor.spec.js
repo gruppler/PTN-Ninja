@@ -601,23 +601,20 @@ test("the theme editor's see-through colour makes the part Glass", async ({
 test("a shared colour is named", async ({ page }) => {
   await saveCopy(page, "classic");
   await openMaterials(page);
+  // Capstones and Flat Edges have colours of their own (the Capstone and
+  // the Wall colour), as Capstone Borders and Flat Borders do: Glass on one
+  // leaves the other
   await chooseSlot(page, "cap");
   await expect(dialog(page)).not.toContainText(/Also changes/);
   await chooseTexture(page, "Glass");
-  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
-    "Also changes Flat Edges"
-  );
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveCount(0);
   await chooseSlot(page, "flatEdge");
-  expect(await textureShown(page)).toBe("Glass");
-  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
-    "Also changes Capstones"
-  );
-  // The borders share theirs too
+  expect(await textureShown(page)).not.toBe("Glass");
   await chooseSlot(page, "flatBorder");
   await chooseTexture(page, "Glass");
-  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
-    "Also changes Capstone Borders"
-  );
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveCount(0);
+  await chooseSlot(page, "capBorder");
+  expect(await textureShown(page)).not.toBe("Glass");
   // and Board its light and dark squares'
   await chooseSlot(page, "board");
   await chooseTexture(page, "Glass");

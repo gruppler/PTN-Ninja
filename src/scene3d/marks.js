@@ -59,14 +59,17 @@ export function stackCounts({ ui, game, disabled }) {
       const pieceId = pieces[pieces.length - 1];
       if (useCenter) {
         const piece = board.pieces[pieceId];
-        const special = piece.isCapstone || piece.isStanding;
+        // (the colour under it: a capstone's, a wall's or a flat's)
+        const kind = piece.isCapstone
+          ? "Special"
+          : piece.isStanding
+          ? "Wall"
+          : "Flat";
         centered.push({
           coord,
           pieceId,
           text,
-          dark: theme[
-            `player${piece.color}${special ? "Special" : "Flat"}Dark`
-          ],
+          dark: theme[`player${piece.color}${kind}Dark`],
         });
       } else {
         corner.push({ coord, text });

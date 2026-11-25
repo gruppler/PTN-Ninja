@@ -310,6 +310,7 @@ import {
   TEXTURES,
   textureDefaults,
 } from "../../utils/materials";
+import { pieceColor } from "../../utils/pieceColors";
 import { configScope, localEntry } from "../../settings/scope";
 
 // The fields: the most used first, the rest under More. Pattern is shown as
@@ -1053,7 +1054,9 @@ export default {
     // A slot's colour, as a swatch shows it: see-through only as glass
     colorOf(slot, player, glass = false) {
       const keys = slotColors(slot, this.colorOptionsOf(player));
-      const color = (this.colors || {})[keys[0]] || "#888888";
+      // (a Wall or Capstone Border with none of its own: the colour it
+      // follows)
+      const color = pieceColor(this.colors, keys[0]) || "#888888";
       return glass ? color : color.slice(0, 7);
     },
     // The open part's colour, as `texture` would show it
