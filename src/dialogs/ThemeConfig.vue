@@ -139,12 +139,18 @@
           </q-item>
 
           <smooth-reflow>
+            <!-- A colour that follows another while it has none of its
+                 own (a Wall, a Capstone Border) shows that one's, with a
+                 link; once it has its own, the link button makes it
+                 follow again -->
             <q-input
               ref="colorInputs"
               v-for="(color, key) in colors"
               :key="key"
+              :data-theme-color="key"
+              :data-follows="follows(key) ? fallbackOf(key) : null"
               :label="$t('theme.' + key)"
-              :value="theme.colors[key]"
+              :value="color"
               :rules="['anyColor']"
               @input="setColor(key, $event)"
               hide-bottom-space
@@ -152,10 +158,25 @@
               filled
             >
               <template v-slot:prepend>
-                <q-icon name="color" />
+                <q-icon v-if="follows(key)" name="color_linked">
+                  <hint>{{ followsText(key) }}</hint>
+                </q-icon>
+                <q-icon v-else name="color" />
               </template>
 
               <template v-slot:append>
+                <q-btn
+                  v-if="fallbackOf(key) && !follows(key)"
+                  data-follow-color
+                  icon="color_linked"
+                  :aria-label="followText(key)"
+                  @click="followFallback(key)"
+                  dense
+                  flat
+                  round
+                >
+                  <hint>{{ followText(key) }}</hint>
+                </q-btn>
                 <ColorPicker
                   :label="$t('theme.' + key)"
                   :value="color"
@@ -350,6 +371,11 @@ import {
   themeForExport,
 } from "../themes";
 import { hasMaterials, normalizeMaterialSet } from "../utils/materials";
+import {
+  COLOR_FALLBACKS,
+  followsFallback,
+  pieceColor,
+} from "../utils/pieceColors";
 import { changedKeys, withKeys } from "../utils/themeKeys";
 import {
   isUniqueThemeName,
@@ -405,13 +431,42 @@ export default {
         ? this.theme.id
         : this.getID(this.theme.name || "");
     },
+    // The colours shown, in order; in Manual Mode each player's piece
+    // colours read Flat, Wall, Capstone, Border, Capstone Border, a Wall
+    // or Capstone Border with none of its own showing the colour it
+    // follows
     colors() {
-      return omit(
+      const colors = omit(
         this.advanced
           ? this.theme.colors
           : pick(this.theme.colors, PRIMARY_COLOR_IDS),
         HIDDEN_COLOR_IDS.concat(["ring1", "ring2", "ring3", "ring4"])
       );
+      if (!this.advanced) {
+        return colors;
+      }
+      const shown = {};
+      const followers = Object.keys(COLOR_FALLBACKS);
+      const add = (key) =>
+        (shown[key] = pieceColor(this.theme.colors, key) || "");
+      Object.keys(colors).forEach((key) => {
+        if (followers.includes(key)) {
+          return;
+        }
+        const follower = followers.find(
+          (other) => COLOR_FALLBACKS[other] === key
+        );
+        // (a Wall before its Capstone colour, a Capstone Border after its
+        // Border)
+        if (follower && /wall$/.test(follower)) {
+          add(follower);
+        }
+        shown[key] = colors[key];
+        if (follower && !/wall$/.test(follower)) {
+          add(follower);
+        }
+      });
+      return shown;
     },
     isValid() {
       return (
@@ -505,8 +560,35 @@ export default {
     isUniqueID(name) {
       return isUniqueThemeName(name, this.theme, this.themes, this.isSaved);
     },
+    // The colour a Wall or Capstone Border follows while it has none of
+    // its own (null for any other)
+    fallbackOf(key) {
+      return COLOR_FALLBACKS[key] || null;
+    },
+    follows(key) {
+      return followsFallback(this.theme.colors, key);
+    },
+    followsText(key) {
+      return this.$t("hint.followsColor", {
+        color: this.$t("theme." + this.fallbackOf(key)),
+      });
+    },
+    followText(key) {
+      return this.$t("hint.followColor", {
+        color: this.$t("theme." + this.fallbackOf(key)),
+      });
+    },
+    // A Wall or Capstone Border's own colour taken away: it follows its
+    // fallback again
+    followFallback(key) {
+      this.$delete(this.theme.colors, key);
+      computeFrom(this.theme, this.fallbackOf(key), false, true);
+      this.updatePalette();
+      this.preview();
+    },
     setColor: throttle(function (key, value) {
-      this.theme.colors[key] = value;
+      // (a Wall or Capstone Border given a colour of its own)
+      this.$set(this.theme.colors, key, value);
       computeFrom(this.theme, key, false, this.advanced);
       this.updatePalette();
       this.preview();

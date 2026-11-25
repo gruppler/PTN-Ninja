@@ -218,3 +218,151 @@ test.describe("2D", () => {
     }
   });
 });
+
+test.describe("Theme editor", () => {
+  const card = (page) => page.locator(".theme-config .dialog-content");
+  const go = async (page, route) => {
+    await page.evaluate(async (route) => {
+      await window.app.$router.push(route).catch(() => {});
+    }, route);
+    await expect(
+      page.locator('.q-dialog [class*="-enter-active"]')
+    ).toHaveCount(0);
+  };
+  // The Colors section open, in Manual Mode
+  const openColors = async (page) => {
+    await go(page, "/theme");
+    await expect(card(page)).toBeVisible();
+    const colors = card(page)
+      .locator(".q-expansion-item")
+      .filter({ hasText: "Manual Mode" });
+    if (!(await colors.locator(".q-expansion-item__content").isVisible())) {
+      await card(page).getByText("Colors", { exact: true }).click();
+    }
+    await expect(field(page, "player1flat")).toBeVisible();
+  };
+  const field = (page, key) =>
+    card(page).locator(`input[data-theme-color="${key}"]`);
+  const fieldBox = (page, key) =>
+    field(page, key).locator(
+      "xpath=ancestor::*[contains(concat(' ', @class, ' '), ' q-field ')][1]"
+    );
+  const stored = (page, key) =>
+    page.evaluate((key) => window.app.$store.state.ui.theme.colors[key], key);
+
+  let manual;
+  test.beforeEach(async ({ page }) => {
+    manual = await page.evaluate(
+      () => window.app.$store.state.ui.themeManualMode
+    );
+    await setUI(page, "themeManualMode", true);
+    await page.setViewportSize({ width: 1280, height: 900 });
+  });
+  test.afterEach(async ({ page }) => {
+    await page.evaluate(async () => {
+      if (!["local", "game"].includes(window.app.$route.name)) {
+        await window.app.$router.replace("/").catch(() => {});
+      }
+    });
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+    await setUI(page, "themeManualMode", manual);
+  });
+
+  test("each player's piece colours read Flat, Wall, Capstone, Border, Capstone Border", async ({
+    page,
+  }) => {
+    await openColors(page);
+    for (const n of [1, 2]) {
+      const keys = await card(page)
+        .locator("input[data-theme-color]")
+        .evaluateAll(
+          (inputs, n) =>
+            inputs
+              .map((input) => input.dataset.themeColor)
+              .filter((key) =>
+                new RegExp(
+                  `^player${n}(flat|wall|special|border|capborder)$`
+                ).test(key)
+              ),
+          n
+        );
+      expect(keys).toEqual([
+        `player${n}flat`,
+        `player${n}wall`,
+        `player${n}special`,
+        `player${n}border`,
+        `player${n}capborder`,
+      ]);
+      const labels = [];
+      for (const key of keys) {
+        labels.push(
+          (
+            await fieldBox(page, key).locator(".q-field__label").textContent()
+          ).trim()
+        );
+      }
+      expect(labels).toEqual([
+        `Player ${n} Flat`,
+        `Player ${n} Wall`,
+        `Player ${n} Capstone`,
+        `Player ${n} Border`,
+        `Player ${n} Capstone Border`,
+      ]);
+    }
+    // No field says Special
+    await expect(card(page).getByText(/Special/)).toHaveCount(0);
+  });
+
+  test("Wall and Capstone are set apart, and the Wall follows again", async ({
+    page,
+  }) => {
+    await openColors(page);
+    const special = await stored(page, "player1special");
+    const border = await stored(page, "player1border");
+    // Following: the Capstone colour and the Border shown, linked
+    await expect(field(page, "player1wall")).toHaveValue(special);
+    await expect(field(page, "player1capborder")).toHaveValue(border);
+    await expect(field(page, "player1wall")).toHaveAttribute(
+      "data-follows",
+      "player1special"
+    );
+    await expect(
+      fieldBox(page, "player1wall").locator("[data-follow-color]")
+    ).toHaveCount(0);
+    // A new Capstone colour: the following Wall shows it
+    await field(page, "player1special").fill("#445566");
+    await expect.poll(() => stored(page, "player1special")).toBe("#445566");
+    await expect(field(page, "player1wall")).toHaveValue("#445566");
+    expect(await stored(page, "player1wall")).toBeUndefined();
+    // Its own Wall: the Capstone colour stays
+    await field(page, "player1wall").fill("#112233");
+    await expect.poll(() => stored(page, "player1wall")).toBe("#112233");
+    expect(await stored(page, "player1special")).toBe("#445566");
+    await expect(field(page, "player1wall")).not.toHaveAttribute(
+      "data-follows",
+      /./
+    );
+    // And a new Capstone colour leaves the Wall
+    await field(page, "player1special").fill("#778899");
+    await expect.poll(() => stored(page, "player1special")).toBe("#778899");
+    expect(await stored(page, "player1wall")).toBe("#112233");
+    await expect(field(page, "player1wall")).toHaveValue("#112233");
+    // The link button: following the Capstone colour again
+    await fieldBox(page, "player1wall").locator("[data-follow-color]").click();
+    await expect.poll(() => stored(page, "player1wall")).toBeUndefined();
+    await expect(field(page, "player1wall")).toHaveValue("#778899");
+    await expect(field(page, "player1wall")).toHaveAttribute(
+      "data-follows",
+      "player1special"
+    );
+    // The Capstone Border likewise
+    await field(page, "player1capborder").fill("#00ff00");
+    await expect.poll(() => stored(page, "player1capborder")).toBe("#00ff00");
+    expect(await stored(page, "player1border")).toBe(border);
+    await fieldBox(page, "player1capborder")
+      .locator("[data-follow-color]")
+      .click();
+    await expect.poll(() => stored(page, "player1capborder")).toBeUndefined();
+    await expect(field(page, "player1capborder")).toHaveValue(border);
+  });
+});

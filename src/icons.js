@@ -39,6 +39,7 @@ export default {
   close: "mdi-close",
   close_multiple: "mdi-close-box-multiple",
   color: "mdi-palette",
+  color_linked: "mdi-link-variant",
   connect: "mdi-lan-connect",
   copy: "mdi-content-copy",
   date_arrow_left: "mdi-calendar-arrow-left",

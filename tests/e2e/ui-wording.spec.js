@@ -68,3 +68,24 @@ test("the renamed labels exist", () => {
   expect(messages["Disable Stone Cycling"]).toBeUndefined();
   expect(messages["Stone Border Width"]).toBeUndefined();
 });
+
+// The piece colours: a theme's Capstone colour (stored as player{n}special),
+// its Wall and Capstone Border; "Special" names none of them
+test("no text calls a piece colour special", () => {
+  const found = strings(messages).filter(([, text]) =>
+    /\bspecial\b/i.test(text)
+  );
+  expect(found).toEqual([]);
+  expect(usage.split("\n").filter((line) => /\bspecial\b/i.test(line))).toEqual(
+    []
+  );
+  [1, 2].forEach((n) => {
+    expect(messages.theme[`player${n}flat`]).toBe(`Player ${n} Flat`);
+    expect(messages.theme[`player${n}wall`]).toBe(`Player ${n} Wall`);
+    expect(messages.theme[`player${n}special`]).toBe(`Player ${n} Capstone`);
+    expect(messages.theme[`player${n}border`]).toBe(`Player ${n} Border`);
+    expect(messages.theme[`player${n}capborder`]).toBe(
+      `Player ${n} Capstone Border`
+    );
+  });
+});

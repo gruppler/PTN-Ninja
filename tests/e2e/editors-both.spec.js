@@ -53,7 +53,16 @@ const colorField = async (page, label) => {
   if (!(await colors.locator(".q-expansion-item__content").isVisible())) {
     await card.getByText("Colors", { exact: true }).click();
   }
-  return card.locator(".q-field").filter({ hasText: label }).locator("input");
+  // (its label exactly: "Player 1 Capstone" is not "Player 1 Capstone
+  // Border")
+  return card
+    .locator(".q-field")
+    .filter({
+      has: page.locator(".q-field__label", {
+        hasText: new RegExp(`^\\s*${label}\\s*$`),
+      }),
+    })
+    .locator("input");
 };
 // Opens a part in the materials editor and chooses a texture there
 const chooseTexture = async (page, part, texture) => {
@@ -149,7 +158,7 @@ test("a colour changed in either shows in the other", async ({ page }) => {
   // Materials → Theme: Glass on Capstones shows in its colour field
   await chooseTexture(page, "cap", "glass");
   await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
-  const special = await colorField(page, "Player 1 Special");
+  const special = await colorField(page, "Player 1 Capstone");
   await expect(special).toHaveValue(/80$/);
 });
 
@@ -349,7 +358,7 @@ test("a colour both editors changed goes back to the materials editor's", async 
 }) => {
   await openBoth(page);
   await chooseTarget(page, "mine");
-  const special = await colorField(page, "Player 1 Special");
+  const special = await colorField(page, "Player 1 Capstone");
   // Theme, then Materials' Glass on it: Materials' is the later
   await special.fill("#112233");
   await expect.poll(() => color(page, "player1special")).toBe("#112233");
@@ -363,7 +372,7 @@ test("a colour both editors changed goes back to the materials editor's", async 
   await otherButton(materialsCard(page)).click();
   await expect(themeCard(page)).toBeVisible();
   await settledDialogs(page);
-  const again = await colorField(page, "Player 1 Special");
+  const again = await colorField(page, "Player 1 Capstone");
   await again.fill("#445566");
   await expect.poll(() => color(page, "player1special")).toBe("#445566");
   await cancelTheme(page);
@@ -529,7 +538,7 @@ test("Materials' Reset puts the colours back in the Theme editor too", async ({
   );
   await openBoth(page);
   await chooseTexture(page, "cap", "glass");
-  const special = await colorField(page, "Player 1 Special");
+  const special = await colorField(page, "Player 1 Capstone");
   await expect(special).toHaveValue(/80$/);
   // (Materials, grown wider by its part's page, under the Theme card last
   // pressed: brought to the front by a press on its header)
@@ -708,7 +717,7 @@ for (const save of [false, true]) {
     await chooseTexture(page, "cap", "glass");
     await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
     // The edited theme's colour, in the Theme editor too; nothing kept yet
-    const field = await colorField(page, "Player 1 Special");
+    const field = await colorField(page, "Player 1 Capstone");
     await expect(field).toHaveValue(/80$/);
     expect(
       await store(page, "state.ui.theme.materials.players[1].flat")
