@@ -2445,15 +2445,18 @@ export function createScene(
       if (layout.panel) {
         const { x0, z0, x1, z1 } = layout.panel;
         panel = new Mesh(flatPlane(x1 - x0, z1 - z0), panelMaterial);
-        // Rails each side of its middle line along z, their grain up the
-        // screen in either layout: beside the board along the panel, under
-        // it (vertical) across it, as short planks. Its stone and Scale X,
-        // Y and Z keep the scene's axes in both alike.
+        // Rails, each side of its middle line, along its length
         const w = (x1 - x0) / 2;
         const d = (z1 - z0) / 2;
+        const along = layout.vertical;
         setSurfaceRails(
           panelMaterial,
-          { x0: 0, z0: -d, x1: 0, z1: d },
+          {
+            x0: along ? -w : 0,
+            z0: along ? 0 : -d,
+            x1: along ? w : 0,
+            z1: along ? 0 : d,
+          },
           { x0: -w, z0: -d, x1: w, z1: d }
         );
         panel.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
