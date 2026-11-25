@@ -422,6 +422,17 @@ test.describe("Theme editor", () => {
       .click();
     await expect.poll(() => stored(page, "player1capborder")).toBeUndefined();
     await expect(field(page, "player1capborder")).toHaveValue(border);
+    // A field cleared follows again too, no empty colour kept
+    await field(page, "player1wall").fill("#123456");
+    await expect.poll(() => stored(page, "player1wall")).toBe("#123456");
+    await field(page, "player1wall").fill("");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => "player1wall" in window.app.$store.state.ui.theme.colors
+        )
+      )
+      .toBe(false);
   });
 });
 
