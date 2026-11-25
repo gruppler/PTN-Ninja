@@ -2625,6 +2625,155 @@ test("a faded pile casts no shadow", async ({ page }) => {
   }
 });
 
+// A capstone's stack contact reaches as far past it as a wall's does past
+// its foot. Black's wall (b3) and black's capstone (d3), each on a white
+// flat, seen low and close from in front and a little to the left, as in
+// Craig's screenshot: down each column across the middle of each one's
+// base, the flat from where it shows below the piece is darkened as much
+// under the capstone as under the wall, at Disorder 0 and 1. And what each
+// flat is given: the footprint of what lies on it, its outline lying
+// FLAT_RADIUS past where the piece touches the flat for both (a wall's
+// rounded foot, a capstone's chamfered base).
+test("a capstone's stack contact reaches past it as a wall's does", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x,12S,x,12C,x2/x6/x6 1 3"]');
+  expect(await buildScene(page, { shadowSize: 1024 })).toBe(true);
+  try {
+    for (const stacking of [0, 1]) {
+      const result = await page.evaluate(async (stacking) => {
+        const s = await window.app.$scene3d();
+        const { scene } = window.__scene;
+        const { state } = window.app.$store;
+        scene.setPieces(
+          s.layout.pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform: [0, 0],
+            showUnplayed: false,
+            buried: "full",
+            stacking,
+          }),
+          state.game.config.pieceCounts
+        );
+        const shot = scene.snapshot();
+        const sub = (a, b) => a.map((v, i) => v - b[i]);
+        const unit = (a) => a.map((v) => v / Math.hypot(...a));
+        const cross = (a, b) => [
+          a[1] * b[2] - a[2] * b[1],
+          a[2] * b[0] - a[0] * b[2],
+          a[0] * b[1] - a[1] * b[0],
+        ];
+        const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        // Seen from `eye` toward `target`, at 30°, on the 800 x 500 canvas
+        const view = (eye, target) => {
+          const z = unit(sub(eye, target));
+          const x = unit(cross([0, 1, 0], z));
+          const y = cross(z, x);
+          const k = Math.sqrt(x[0] + y[1] + z[2] + 1) * 2;
+          const f = 1 / Math.tan(Math.PI / 12);
+          return {
+            camera: {
+              fov: 30,
+              aspect: 1.6,
+              near: 0.02,
+              far: 100,
+              position: eye,
+              quaternion: [
+                (y[2] - z[1]) / k,
+                (z[0] - x[2]) / k,
+                (x[1] - y[0]) / k,
+                0.25 * k,
+              ],
+            },
+            project: (p) => {
+              const r = sub(p, eye);
+              const depth = -dot(r, z);
+              return [
+                400 + (dot(r, x) / depth) * f * 250,
+                250 - (dot(r, y) / depth) * f * 250,
+              ];
+            },
+          };
+        };
+        const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const out = { footprints: shot.stackFootprints || [] };
+        for (const kind of ["wall", "cap"]) {
+          const upper = shot.pieces.find((p) => p.kind === kind);
+          const eye = [upper.x - 0.25, 0.42, upper.z + 0.9];
+          const { camera, project } = view(eye, [
+            upper.x - 0.05,
+            0.2,
+            upper.z + 0.1,
+          ]);
+          scene.setCamera(camera);
+          const read = () => scene.readPixels(0, 0, 800, 500).map(lum);
+          const on = read();
+          scene.setTuning({ stackStrength: 0 });
+          const off = read();
+          scene.setTuning({ stackStrength: undefined });
+          // Its base's middle, and a little way up it, on screen
+          const base = project([upper.x, upper.y + 0.03, upper.z]);
+          const [, up] = project([upper.x, upper.y + 0.15, upper.z]);
+          const [left] = project([upper.x - 0.12, upper.y, upper.z]);
+          const [right] = project([upper.x + 0.12, upper.y, upper.z]);
+          // How many pixels down the reach runs there
+          const [, reach] = project([upper.x, upper.y, upper.z + 0.03]);
+          const band = Math.max(4, Math.round(Math.abs(reach - base[1])));
+          const columns = [];
+          for (let x = Math.round(left); x <= Math.round(right); x += 4) {
+            // Down from the piece to the first pixel of the white flat
+            let y = Math.round(up);
+            while (y < 499 && off[y * 800 + x] < 100) y++;
+            let sum = 0;
+            for (let k = 1; k <= band; k++) {
+              const i = (y + k) * 800 + x;
+              sum += 1 - on[i] / off[i];
+            }
+            columns.push(sum / band);
+          }
+          out[kind] = {
+            columns: columns.length,
+            band,
+            dark: columns.reduce((a, b) => a + b, 0) / columns.length,
+          };
+        }
+        return out;
+      }, stacking);
+      const label = `Disorder ${stacking}: ${JSON.stringify(result)}`;
+      expect(result.wall.columns, label).toBeGreaterThan(10);
+      expect(result.cap.columns, label).toBeGreaterThan(10);
+      expect(result.wall.dark, label).toBeGreaterThan(0.2);
+      expect(
+        Math.abs(result.cap.dark - result.wall.dark) / result.wall.dark,
+        label
+      ).toBeLessThan(0.25);
+      // The footprint each flat is given: for both, its outline FLAT_RADIUS
+      // past where the piece touches the flat
+      const dims = await page.evaluate(
+        async () => (await window.app.$scene3d()).dimensions
+      );
+      const byKind = (kind) =>
+        result.footprints.find((f) => f.kind === kind) || {};
+      const wall = byKind("wall");
+      const cap = byKind("cap");
+      expect(wall.width / 2, label).toBeCloseTo(dims.FLAT_THICKNESS / 2, 5);
+      expect(wall.depth / 2, label).toBeCloseTo(dims.FLAT_SIZE / 2, 5);
+      expect(cap.radius, label).toBeCloseTo(
+        dims.CAP_DIAMETER / 2 - dims.CAP_FOOT + dims.FLAT_RADIUS,
+        5
+      );
+      expect(cap.width / 2, label).toBeCloseTo(cap.radius, 5);
+    }
+  } finally {
+    await page.evaluate(
+      () => window.__scene && window.__scene.scene.setTuning({})
+    );
+    await dropScene(page);
+  }
+});
+
 test("the stack contact spreads round a wall on a flat as round a flat", async ({
   page,
 }) => {

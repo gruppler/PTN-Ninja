@@ -35,6 +35,7 @@ import {
 } from "./textures";
 import {
   CAP_DIAMETER,
+  CAP_FOOT,
   CAP_HEIGHT,
   CAP_RADIUS,
   FLAT_RADIUS,
@@ -239,16 +240,46 @@ const RIM_FRAGMENT = /* glsl */ `
 // fading to nothing uStackReach away from it, over the last uStackFeather of
 // that, measured in the room: across
 // the top face beyond the footprint, and down the rounded edge below it.
-const glslShape = (width, depth, radius) =>
+// Each kind's footprint on what it lies on, as the stack contact measures
+// from it, before its yaw: its width, depth and corners' radius (a wall is
+// a flat stood on edge about z). Each is the outline lying FLAT_RADIUS past
+// where the piece touches: a flat's and a wall's own outline, whose edges
+// are rounded by FLAT_RADIUS; a capstone's base, which touches CAP_FOOT
+// inside its outline, grown to match, so that its contact reaches as far
+// past where it touches as a wall's does past its rounded foot (most of a
+// wall's dark lies under that rounding, seen from low down; a capstone's
+// chamfer hides next to none).
+const CAP_STACK_RADIUS = CAP_DIAMETER / 2 - CAP_FOOT + FLAT_RADIUS;
+export const STACK_FOOTPRINTS = {
+  flat: { width: FLAT_SIZE, depth: FLAT_SIZE, radius: FLAT_RADIUS },
+  wall: { width: FLAT_THICKNESS, depth: FLAT_SIZE, radius: FLAT_RADIUS },
+  cap: {
+    width: 2 * CAP_STACK_RADIUS,
+    depth: 2 * CAP_STACK_RADIUS,
+    radius: CAP_STACK_RADIUS,
+  },
+};
+const glslShape = ({ width, depth, radius }) =>
   `vec3(${[width / 2, depth / 2, radius].map((v) => v.toFixed(5)).join(", ")})`;
-// Each kind's footprint on what it lies on, before its yaw: half its width
-// and depth and its corners' radius (a wall is a flat stood on edge about z)
 const STACK_SHAPES = {
-  flat: glslShape(FLAT_SIZE, FLAT_SIZE, FLAT_RADIUS),
-  wall: glslShape(FLAT_THICKNESS, FLAT_SIZE, FLAT_RADIUS),
-  cap: glslShape(CAP_DIAMETER, CAP_DIAMETER, CAP_DIAMETER / 2),
+  flat: glslShape(STACK_FOOTPRINTS.flat),
+  wall: glslShape(STACK_FOOTPRINTS.wall),
+  cap: glslShape(STACK_FOOTPRINTS.cap),
 };
 export const STACK_SOLID = 0.45;
+// How wide the start of an overhang is eased over, in squares (a fifth of
+// a flat's rounding: small enough that the overhang a capstone makes,
+// FLAT_RADIUS - CAP_FOOT, still reaches well down a flat's rounded edge;
+// wide enough that no crease shows where an overhang begins)
+const STACK_OVER_SOFT = FLAT_RADIUS / 5;
+// How far an overhang reaches, from x, how far the footprint lies past the
+// piece's own outline: none where it doesn't (x at or below 0), and with no
+// crease where it begins: x²/(4 soft) up to 2 soft, then x less soft
+const STACK_HEAD = /* glsl */ `
+  float stackReachOver(float x, float soft) {
+    return x <= 0.0 ? 0.0 : x < 2.0 * soft ? x * x / (4.0 * soft) : x - soft;
+  }
+`;
 const STACK_FRAGMENT = /* glsl */ `
   #ifdef USE_COLOR
     float stackKind = floor(vColor.r + 0.5);
@@ -270,13 +301,28 @@ const STACK_FRAGMENT = /* glsl */ `
         stackRel.x * stackCos - stackRel.y * stackSin,
         stackRel.x * stackSin + stackRel.y * stackCos
       );
-      // How far outside the footprint in plan, and below it
-      float stackOut = max(
-        -rimInset(abs(stackP), stackShape.xy, stackShape.z),
-        0.0
-      );
+      // How far inside the footprint in plan (outside, negative), and
+      // below it
+      float stackIn = rimInset(abs(stackP), stackShape.xy, stackShape.z);
       float stackGap = max(-vStackRel.y, 0.0);
-      float stackDistance = length(vec2(stackOut, stackGap));
+      // How far the footprint reaches out past this piece's own outline,
+      // here: an overhang, where the piece on it sits off it or is wider
+      // (none for a flat squarely on a flat). Below an overhang the dark
+      // goes as much deeper, down the rounded edge and the side under it.
+      #ifdef RIM_CYLINDER
+        float stackOwn = uRimSize.x - length(vRimPos.xz);
+      #else
+        float stackOwn = rimInset(abs(vRimPos.xz), uRimSize.xx, uRimSize.z);
+      #endif
+      float stackSoft = ${STACK_OVER_SOFT.toFixed(4)} * stackScale;
+      float stackOver = stackReachOver(
+        stackIn - stackOwn * stackScale,
+        stackSoft
+      );
+      float stackDistance = length(vec2(
+        max(-stackIn, 0.0),
+        max(stackGap - stackOver, 0.0)
+      ));
       float stackReach = uStackReach * stackScale;
       float stackRamp = max(
         uStackFeather * stackScale,
@@ -517,6 +563,7 @@ export function pieceMaterial({
       uniform float uStackReach;
       uniform float uStackFeather;
       ${RIM_HEAD}
+      ${STACK_HEAD}
       ${TEXTURE_HEAD}
       // A piece's slots: 0 its faces, 1 its edges, 2 its border, as
       // RIM_FRAGMENT tells them apart (its colours blend between them); its

@@ -16,6 +16,9 @@ export const CAP_DIAMETER = 0.5;
 export const CAP_HEIGHT = 0.5;
 // The rounding of a capstone's top
 export const CAP_RADIUS = 0.05;
+// The small chamfer round a capstone's base: it touches what it stands on
+// this much inside its outline
+export const CAP_FOOT = 0.02;
 
 // How far a piece's top is above its base
 export const PIECE_HEIGHT = { flat: 0.1875, wall: 0.5, cap: 0.5 };

@@ -15,6 +15,7 @@ import {
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import {
   CAP_DIAMETER,
+  CAP_FOOT,
   CAP_HEIGHT,
   CAP_RADIUS,
   FLAT_RADIUS,
@@ -25,9 +26,6 @@ import {
   FRAME_DEPTH,
   LIP,
 } from "./dimensions";
-
-// The small chamfer around a capstone's base
-const CAP_FOOT = 0.02;
 
 // A flat, centered on its middle; a wall is the same piece stood on edge
 export function flatGeometry() {

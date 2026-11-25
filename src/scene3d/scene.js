@@ -145,6 +145,7 @@ import {
   STACK_SOLID,
   STACK_CONTACT_REACH,
   STACK_CONTACT_STRENGTH,
+  STACK_FOOTPRINTS,
   STACK_KINDS,
   surfaceMaterial,
 } from "./materials";
@@ -3374,6 +3375,28 @@ export function createScene(
               id,
               upper: upper.id,
               opacity: stackContactOf(id, upper),
+            };
+          }),
+        // What each piece a stack contact darkens is given of the piece on
+        // it: its kind, where its middle is, its yaw, and its footprint as
+        // the contact measures from it (materials.js STACK_FOOTPRINTS),
+        // scaled with a mini piece
+        stackFootprints: placed
+          .filter((piece) => stackedOn(piece.id))
+          .map(({ id }) => {
+            const upper = stackedOn(id);
+            const scale = upper.scale === undefined ? 1 : upper.scale;
+            const { width, depth, radius } = STACK_FOOTPRINTS[upper.kind];
+            return {
+              id,
+              upper: upper.id,
+              kind: upper.kind,
+              x: upper.x,
+              z: upper.z,
+              yaw: upper.yaw || 0,
+              width: width * scale,
+              depth: depth * scale,
+              radius: radius * scale,
             };
           }),
         // Each contact shade: its piece's id, its size and how dark it is
