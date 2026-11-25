@@ -269,3 +269,68 @@ test("Reset puts each part's alpha back through its fallback", () => {
     alphaChanges({ ...reference, player1wall: "#ff000080" }, reference)
   ).toEqual({ player1wall: "#ff0000" });
 });
+
+const { parseImportedTheme } = require("../../src/themes.js");
+const {
+  exportSettings,
+  importSettings,
+} = require("../../src/settings/backup.js");
+
+const distinct = () => {
+  const theme = computeMissing(classic());
+  delete theme.isBuiltIn;
+  theme.id = "distinct";
+  theme.name = "Distinct";
+  Object.assign(theme.colors, {
+    player1wall: "#ff0000",
+    player1capborder: "#00ff00",
+    player2wall: "#0000ff",
+    player2capborder: "#ffff00",
+  });
+  return theme;
+};
+const OWN = [
+  "player1wall",
+  "player1capborder",
+  "player2wall",
+  "player2capborder",
+];
+
+test("a theme code carries the Wall and Capstone Border, and only if set", () => {
+  const imported = parseImportedTheme(
+    JSON.stringify(themeForExport(distinct()))
+  );
+  OWN.forEach((key) =>
+    expect(imported.colors[key]).toBe(distinct().colors[key])
+  );
+  // An old code, without them: none added, its walls the capstone colour
+  const old = themeForExport(computeMissing(classic()));
+  delete old.isBuiltIn;
+  old.name = "Old";
+  const plain = parseImportedTheme(JSON.stringify(old));
+  OWN.forEach((key) => expect(key in plain.colors).toBe(false));
+  expect(pieceColor(plain.colors, "player1wall")).toBe(
+    plain.colors.player1special
+  );
+  // Written out again, unchanged
+  expect(JSON.stringify(themeForExport(plain).colors)).toBe(
+    JSON.stringify(old.colors)
+  );
+});
+
+test("a backup carries the Wall and Capstone Border", () => {
+  const storageOf = (map) => ({
+    has: (key) => map.has(key),
+    getItem: (key) => map.get(key),
+    set: (key, value) => map.set(key, value),
+    remove: (key) => map.delete(key),
+  });
+  const before = new Map([["themes", [distinct()]]]);
+  const file = JSON.parse(JSON.stringify(exportSettings(storageOf(before))));
+  const after = new Map();
+  importSettings(storageOf(after), file);
+  const [theme] = after.get("themes");
+  OWN.forEach((key) =>
+    expect(theme.colors[key], key).toBe(distinct().colors[key])
+  );
+});
