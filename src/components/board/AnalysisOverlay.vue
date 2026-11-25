@@ -616,7 +616,7 @@ export default {
           cx,
           cy,
           r,
-          classes: "special-p" + p,
+          classes: "cap-p" + p,
           opacity: move.strength,
           strokeWidth: sw,
         };
@@ -630,7 +630,7 @@ export default {
           w,
           h,
           rx: w * 0.15,
-          classes: "special-p" + p,
+          classes: "wall-p" + p,
           transform: `rotate(${p === 1 ? -45 : 45}, ${cx}, ${cy})`,
           opacity: move.strength,
           strokeWidth: sw,
@@ -901,13 +901,21 @@ export default {
     fill: var(--q-color-player2flatOpaque);
     stroke: var(--q-color-player2border);
   }
-  .special-p1 {
-    fill: var(--q-color-player1special);
+  .wall-p1 {
+    fill: var(--q-color-player1wall);
     stroke: var(--q-color-player1border);
   }
-  .special-p2 {
-    fill: var(--q-color-player2special);
+  .wall-p2 {
+    fill: var(--q-color-player2wall);
     stroke: var(--q-color-player2border);
+  }
+  .cap-p1 {
+    fill: var(--q-color-player1special);
+    stroke: var(--q-color-player1capborder);
+  }
+  .cap-p2 {
+    fill: var(--q-color-player2special);
+    stroke: var(--q-color-player2capborder);
   }
   .arrow-p1 {
     stroke: var(--q-color-player1flatOpaque);

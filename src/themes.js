@@ -207,6 +207,18 @@ export const computeMissing = (theme) => {
   Object.keys(COMPUTED).forEach((fromKey) => {
     computeFrom(theme, fromKey, true);
   });
+  // A wall's text always from the colour that paints it now, which may be
+  // another colour's (a copy of a theme carries the flag it had)
+  [1, 2].forEach((n) => {
+    const wall = pieceColor(theme.colors, `player${n}wall`);
+    try {
+      if (wall) {
+        theme[`player${n}WallDark`] = isDark(wall);
+      }
+    } catch (error) {
+      // (not a colour: the flag as it was)
+    }
+  });
   defaultsDeep(theme, {
     boardChecker: false,
     fromCenter: false,

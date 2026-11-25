@@ -248,9 +248,13 @@ export default {
     },
     stackCountTextColor() {
       const theme = this.$store.state.ui.theme || {};
-      const isSpecialPiece = this.piece.isCapstone || this.piece.isStanding;
+      // (the colour under it: a capstone's, a wall's or a flat's)
       const darknessKey = `player${this.piece.color}${
-        isSpecialPiece ? "Special" : "Flat"
+        this.piece.isCapstone
+          ? "Special"
+          : this.piece.isStanding
+          ? "Wall"
+          : "Flat"
       }Dark`;
       return theme[darknessKey]
         ? "var(--q-color-textLight)"
@@ -702,7 +706,7 @@ export default {
 
       --offset-factor: 0.78;
       &.p1 {
-        --stone-fill: var(--q-color-player1special);
+        --stone-fill: var(--q-color-player1wall);
         transform: rotate(-45deg);
         box-shadow: var(--stroke),
           calc(var(--shadow-y) * -1 * var(--offset-factor))
@@ -719,7 +723,7 @@ export default {
         }
       }
       &.p2 {
-        --stone-fill: var(--q-color-player2special);
+        --stone-fill: var(--q-color-player2wall);
         transform: rotate(45deg);
         box-shadow: var(--stroke),
           calc(var(--shadow-y) * var(--offset-factor))
@@ -740,9 +744,11 @@ export default {
       border-radius: 50%;
       &.p1 {
         --stone-fill: var(--q-color-player1special);
+        --stone-stroke: var(--q-color-player1capborder);
       }
       &.p2 {
         --stone-fill: var(--q-color-player2special);
+        --stone-stroke: var(--q-color-player2capborder);
       }
     }
 
