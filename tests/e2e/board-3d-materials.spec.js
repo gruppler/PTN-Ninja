@@ -2706,6 +2706,212 @@ test("each of the frame's rails has its grain along it", async ({ page }) => {
   expect(panel, label).toBeGreaterThan(2);
 });
 
+// Under the board (the vertical layout) the panel is the panel beside it
+// turned a quarter turn, material and all: its grain along its length, and
+// its Scale X, Y and Z, its stone, its planks and their seeds turned with
+// it. On a scene of its own, the panel as wide in both layouts, from
+// straight above: each point of a patch well inside the panel, in the
+// panel's own frame, is drawn in the vertical layout as in the horizontal
+// one (its pattern: the textured pixel over the plain one, which takes the
+// lamps' light out), for wood, stone and brushed metal at unequal scales.
+const PANEL_LAYOUTS = {
+  horizontal: {
+    space: { width: 900, height: 900 },
+    origin: { x: 450, y: 450 },
+    width: 465,
+    height: 395.2,
+    cols: [0, 360, 105],
+    rows: [0, 35.2, 360, 0, 0],
+    em: 15.75,
+  },
+  vertical: {
+    space: { width: 900, height: 900 },
+    origin: { x: 450, y: 450 },
+    width: 360,
+    height: 500.2,
+    cols: [0, 360, 0],
+    rows: [0, 35.2, 360, 105, 0],
+    em: 15.75,
+  },
+};
+// The patch, in the panel's own frame: x across it (from its middle line
+// toward the board), z along it
+const PANEL_PATCH = { x: [-0.7, -0.15], z: [-1.2, 1.2], step: 0.01 };
+const panelPattern = (page, look) =>
+  page.evaluate(
+    async ([layouts, patch, look]) => {
+      const s = await window.app.$scene3d();
+      const { state, getters } = window.app.$store;
+      const out = {};
+      for (const [name, metrics] of Object.entries(layouts)) {
+        const canvas = document.createElement("canvas");
+        canvas.style.cssText =
+          "position:fixed;left:0;top:0;width:900px;height:900px;z-index:9999";
+        document.body.appendChild(canvas);
+        const scene = s.createScene(canvas, { pixelRatio: 1, shadowSize: 256 });
+        try {
+          const layout = s.layout.boardLayout(metrics, { size: 6 });
+          scene.setSize(900, 900);
+          scene.setLayout(layout);
+          scene.setTheme(s.theme.sceneTheme(getters["ui/theme"]("classic")));
+          scene.setSquares(s.layout.squares({ size: 6, transform: [0, 0] }));
+          scene.setPieces([], state.game.config.pieceCounts);
+          const { x0, z0, x1, z1 } = layout.panel;
+          const centre = [(x0 + x1) / 2, 0, (z0 + z1) / 2];
+          const make = (x, y) =>
+            s.camera.cameraFor({
+              matrix: s.camera.cssMatrix({ rotation: [0, 0], scale: 2, x, y }),
+              metrics,
+              layout,
+              perspective: 0,
+            });
+          const at = s.camera.project(make(0, 0), centre);
+          const cam = make(450 - at[0], 450 - at[1]);
+          scene.setCamera(cam);
+          const shot = scene.snapshot();
+          const yaw = shot.panelYaw || 0;
+          // A point of the panel's own frame, in the room
+          const room = ([u, v]) => [
+            centre[0] + u * Math.cos(yaw) + v * Math.sin(yaw),
+            0,
+            centre[2] - u * Math.sin(yaw) + v * Math.cos(yaw),
+          ];
+          const points = [];
+          for (let u = patch.x[0]; u <= patch.x[1] + 1e-9; u += patch.step) {
+            for (let v = patch.z[0]; v <= patch.z[1] + 1e-9; v += patch.step) {
+              points.push(s.camera.project(cam, room([u, v])).map(Math.floor));
+            }
+          }
+          const read = (material) => {
+            const set = JSON.parse(JSON.stringify(getters["ui/materials"]));
+            set.panel = { ...set.panel, ...material };
+            scene.setMaterials(set);
+            const pixels = scene.readPixels(0, 0, 900, 900);
+            return points.map(([x, y]) => {
+              const [r, g, b] = pixels[y * 900 + x];
+              return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            });
+          };
+          const plain = read({ texture: "none" });
+          const textured = read(look);
+          out[name] = {
+            yaw: shot.panelYaw,
+            rails: shot.panelRails,
+            pattern: textured.map((v, i) => v / Math.max(plain[i], 1)),
+          };
+        } finally {
+          scene.dispose();
+          canvas.remove();
+        }
+      }
+      return out;
+    },
+    [PANEL_LAYOUTS, PANEL_PATCH, look]
+  );
+test("under the board the panel is the panel beside it turned, material and all", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "6"]');
+  const unequal = {
+    pattern: 1,
+    uniqueness: 0,
+    bump: 0,
+    scale: 0.15,
+    scaleY: 0.9,
+    scaleZ: 0.9,
+  };
+  for (const texture of ["wood", "stone", "metal"]) {
+    const { horizontal, vertical } = await panelPattern(page, {
+      texture,
+      ...unequal,
+    });
+    // The pattern: point for point the same, but for sampling
+    const r = correlation(horizontal.pattern, vertical.pattern);
+    expect(r, `${texture}: correlation ${r}`).toBeGreaterThan(0.9);
+    // Its pattern frame: the same rails in the panel's own frame, the
+    // panel turned a quarter turn (its edge beside the board, the board's)
+    expect(horizontal.yaw, texture).toBe(0);
+    expect(vertical.yaw, texture).toBeCloseTo(-Math.PI / 2, 6);
+    ["inner", "outer"].forEach((side) =>
+      Object.keys(horizontal.rails[side]).forEach((k) =>
+        expect(vertical.rails[side][k], `${texture} ${side} ${k}`).toBeCloseTo(
+          horizontal.rails[side][k],
+          5
+        )
+      )
+    );
+  }
+});
+
+// Resized across the layouts, both ways, the panel turns with the layout
+// (its rails the same in its own frame), and nothing is compiled
+test("resized across the layouts, the panel turns and compiles nothing", async ({
+  page,
+}) => {
+  await show(page, "classic", EMPTY_8, [0, 0]);
+  await setMaterials(
+    page,
+    only("panel", {
+      texture: "wood",
+      pattern: 1,
+      scale: 0.15,
+      scaleY: 0.9,
+      scaleZ: 0.9,
+    })
+  );
+  const frame = () =>
+    page.evaluate(() => {
+      const { scene, layout } = window.__vm.BoardScene;
+      const shot = scene.snapshot();
+      const { x0, z0, x1, z1 } = layout.panel;
+      return {
+        vertical: layout.vertical,
+        yaw: shot.panelYaw,
+        rails: shot.panelRails,
+        // The panel's length and width, along and across it
+        along: layout.vertical ? x1 - x0 : z1 - z0,
+        across: layout.vertical ? z1 - z0 : x1 - x0,
+        programs: scene.stats().programs,
+      };
+    });
+  try {
+    const start = await frame();
+    expect(start.vertical).toBe(false);
+    for (const [vertical, size] of [
+      [true, { width: 700, height: 1200 }],
+      [false, { width: 1600, height: 1200 }],
+      [true, { width: 700, height: 1200 }],
+    ]) {
+      await page.setViewportSize(size);
+      await expect
+        .poll(async () => (await frame()).vertical, { timeout: 30000 })
+        .toBe(vertical);
+      await sceneAtRest(page);
+      const now = await frame();
+      expect(now.yaw).toBeCloseTo(vertical ? -Math.PI / 2 : 0, 6);
+      const close = (a, b) =>
+        Object.keys(b).forEach((k) => expect(a[k], k).toBeCloseTo(b[k], 5));
+      close(now.rails.inner, {
+        x0: 0,
+        z0: -now.along / 2,
+        x1: 0,
+        z1: now.along / 2,
+      });
+      close(now.rails.outer, {
+        x0: -now.across / 2,
+        z0: -now.along / 2,
+        x1: now.across / 2,
+        z1: now.along / 2,
+      });
+      expect(now.programs, `programs, vertical ${vertical}`).toBe(
+        start.programs
+      );
+    }
+  } finally {
+    await page.setViewportSize({ width: 1600, height: 1200 });
+  }
+});
+
 // Brushed metal is brushed on every face: streaks, never their ends
 // (dots), wherever the face looks. Each face is read on a grid of its own
 // (u along it, v across it, a pixel or so apart), the pattern less the same

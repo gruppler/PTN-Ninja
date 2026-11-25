@@ -208,6 +208,12 @@ const ENVIRONMENT = 0.3;
 // keeps its top, in squares
 const SHADOW_ROOM = 0.05;
 
+// How the panel under the board (the vertical layout) is turned from the
+// one beside it: a quarter turn clockwise from above, which takes the side
+// beside the board (its own -x) to the side under it (the room's -z), and
+// its far side to the far side
+const PANEL_TURN = -Math.PI / 2;
+
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
 // developer only) sets them with setTuning: Craig's tuning of 2026-11-25,
 // each read from the one constant that holds it. The lamps'
@@ -2444,19 +2450,21 @@ export function createScene(
       panel = removeMesh(panel);
       if (layout.panel) {
         const { x0, z0, x1, z1 } = layout.panel;
-        panel = new Mesh(flatPlane(x1 - x0, z1 - z0), panelMaterial);
-        // Rails, each side of its middle line, along its length
-        const w = (x1 - x0) / 2;
-        const d = (z1 - z0) / 2;
-        const along = layout.vertical;
+        // Beside the board, its length along z; under it (vertical), the
+        // same panel turned a quarter turn (PANEL_TURN), material and all:
+        // in its own frame it is always across in x and along in z, so that
+        // its grain, its Scale X, Y and Z, its stone and its planks turn
+        // with it. Its rails lie each side of its middle line, along it.
+        const vertical = Boolean(layout.vertical);
+        const across = vertical ? z1 - z0 : x1 - x0;
+        const along = vertical ? x1 - x0 : z1 - z0;
+        panel = new Mesh(flatPlane(across, along), panelMaterial);
+        panel.rotation.y = vertical ? PANEL_TURN : 0;
+        const w = across / 2;
+        const d = along / 2;
         setSurfaceRails(
           panelMaterial,
-          {
-            x0: along ? -w : 0,
-            z0: along ? 0 : -d,
-            x1: along ? w : 0,
-            z1: along ? 0 : d,
-          },
+          { x0: 0, z0: -d, x1: 0, z1: d },
           { x0: -w, z0: -d, x1: w, z1: d }
         );
         panel.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
@@ -3398,9 +3406,11 @@ export function createScene(
         outlined: placed
           .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)
           .map((piece) => piece.id),
-        // The panel's pattern frame (materials.js setSurfaceRails): its
-        // rails' inside and outside, in the panel's own position, or null
-        // with no panel
+        // The panel's pattern frame: its turn about y (PANEL_TURN under
+        // the board, 0 beside it), and its rails' inside and outside
+        // (materials.js setSurfaceRails), in its own position; null with
+        // no panel
+        panelYaw: panel ? panel.rotation.y : null,
         panelRails: panel
           ? (([a, b]) => ({
               inner: { x0: a.x, z0: a.y, x1: a.z, z1: a.w },
