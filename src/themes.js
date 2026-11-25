@@ -10,6 +10,7 @@ import {
   pick,
 } from "lodash";
 import { normalizeMaterialSet } from "./utils/materials";
+import { COLOR_FALLBACKS, pieceColor } from "./utils/pieceColors";
 
 export const PRIMARY_COLOR_IDS = [
   "primary",
@@ -140,8 +141,14 @@ export const COMPUTED = {
       player1flatOpaque: (c) => colors.changeAlpha(c, 1),
     },
   },
+  // (a wall's text: its own colour's, else the capstone colour's)
   player1special: {
     player1SpecialDark: isDark,
+    player1WallDark: (c, theme) =>
+      isDark(pieceColor(theme.colors, "player1wall")),
+  },
+  player1wall: {
+    player1WallDark: isDark,
   },
   player2flat: {
     player2FlatDark: isDark,
@@ -149,8 +156,14 @@ export const COMPUTED = {
       player2flatOpaque: (c) => colors.changeAlpha(c, 1),
     },
   },
+  // (a wall's text: its own colour's, else the capstone colour's)
   player2special: {
     player2SpecialDark: isDark,
+    player2WallDark: (c, theme) =>
+      isDark(pieceColor(theme.colors, "player2wall")),
+  },
+  player2wall: {
+    player2WallDark: isDark,
   },
 };
 
@@ -176,6 +189,16 @@ export const computeFrom = (
           theme[toKey][toVar] = computeVar(theme.colors[fromKey], theme);
         }
       });
+      // Auto colours: a colour that follows one computed here (a Wall, a
+      // Capstone Border) follows it again, so equal to it, as computed the
+      // same way
+      if (!missingOnly && toKey === "colors") {
+        Object.entries(COLOR_FALLBACKS).forEach(([key, source]) => {
+          if (source in compute) {
+            delete theme.colors[key];
+          }
+        });
+      }
     }
   });
 };
@@ -268,13 +291,17 @@ export const boardOnly = (theme) => {
     "player1",
     "player1road",
     "player1flat",
+    "player1wall",
     "player1special",
     "player1border",
+    "player1capborder",
     "player2",
     "player2road",
     "player2flat",
+    "player2wall",
     "player2special",
     "player2border",
+    "player2capborder",
     "ring1",
     "ring2",
     "ring3",

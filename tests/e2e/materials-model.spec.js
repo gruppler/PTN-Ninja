@@ -234,7 +234,7 @@ test("each slot has its colours", () => {
     "player2flat",
   ]);
   expect(slotColors("flatEdge", { player: 2, sync: false })).toEqual([
-    "player2special",
+    "player2wall",
   ]);
   expect(slotColors("cap", { player: 2, sync: false })).toEqual([
     "player2special",
@@ -243,7 +243,7 @@ test("each slot has its colours", () => {
     "player2border",
   ]);
   expect(slotColors("capBorder", { player: 2, sync: false })).toEqual([
-    "player2border",
+    "player2capborder",
   ]);
   expect(slotColors("board")).toEqual(["board1"]);
   expect(slotColors("board", { checker: true })).toEqual(["board1", "board2"]);
@@ -256,11 +256,15 @@ test("each slot has its colours", () => {
   expect([...slotColors("all")].sort()).toEqual(
     [
       "player1flat",
+      "player1wall",
       "player1special",
       "player1border",
+      "player1capborder",
       "player2flat",
+      "player2wall",
       "player2special",
       "player2border",
+      "player2capborder",
     ].sort()
   );
 });

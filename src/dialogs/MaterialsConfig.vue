@@ -194,6 +194,7 @@ import {
   normalMaterialTarget,
   normalizeMaterialSet,
 } from "../utils/materials";
+import { COLOR_FALLBACKS } from "../utils/pieceColors";
 import { qualityTier } from "../utils/quality";
 import { isUniqueThemeName, isValidThemeName } from "../utils/themeNames";
 
@@ -490,11 +491,18 @@ export default {
         this.sendMaterials();
       }
     },
-    // Colour writes (Glass and Opacity), as Manual Mode makes them
+    // Colour writes (Glass and Opacity), as Manual Mode makes them; null
+    // takes a Wall or Capstone Border's own colour away, to follow its
+    // fallback again
     setColors(changes) {
       Object.entries(changes).forEach(([key, value]) => {
-        this.$set(this.theme.colors, key, value);
-        computeFrom(this.theme, key, false, true);
+        if (value === null) {
+          this.$delete(this.theme.colors, key);
+          computeFrom(this.theme, COLOR_FALLBACKS[key], false, true);
+        } else {
+          this.$set(this.theme.colors, key, value);
+          computeFrom(this.theme, key, false, true);
+        }
       });
       this.queueTheme();
     },
