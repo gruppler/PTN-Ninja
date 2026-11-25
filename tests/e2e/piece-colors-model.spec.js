@@ -218,19 +218,17 @@ test("Glass on Flat Edges with no Wall of its own leaves the capstones solid", (
   expect(
     slotColorChanges({ ...colors, player1wall: "#aabbcc" }, "cap", one, "glass")
   ).toEqual({ player1special: "#20304080" });
-  // Made solid again, a pinned colour that is its fallback's once more goes
-  // back to following it (null: removed)
+  // Made solid again, a pinned Wall stays the Wall's own: following is
+  // the theme's state, never read from the colours being equal
   const pinned = { player1special: "#20304080", player1wall: "#203040" };
   expect(slotColorChanges(pinned, "cap", one, 1)).toEqual({
     player1special: "#203040",
-    player1wall: null,
   });
   const ownGlass = { player1special: "#203040", player1wall: "#20304080" };
   expect(slotColorChanges(ownGlass, "flatEdge", one, 1)).toEqual({
-    player1wall: null,
+    player1wall: "#203040",
   });
-  // Both at once (Everything): the colours that follow follow still, as
-  // they come out the same
+  // Both at once (Everything): the colours that follow follow still
   expect(slotColorChanges(colors, "all", one, 0.5)).toEqual({
     player1special: "#20304080",
     player1border: "#10203080",
@@ -264,10 +262,19 @@ test("Reset puts each part's alpha back through its fallback", () => {
       { ...reference, player1wall: "#ff0000" }
     )
   ).toEqual({ player1wall: "#ff0000" });
-  // A Wall the user gave its own colour keeps it, its alpha put back
+  // A Wall of its own where the reference has it following: following
+  // again, as the reference has it
   expect(
     alphaChanges({ ...reference, player1wall: "#ff000080" }, reference)
-  ).toEqual({ player1wall: "#ff0000" });
+  ).toEqual({ player1wall: null });
+  // and following where the reference has its own: its own again, at the
+  // reference's alpha
+  expect(
+    alphaChanges(
+      { ...reference, player1special: "#20304080" },
+      { ...reference, player1wall: "#ff0000" }
+    )
+  ).toEqual({ player1special: "#203040", player1wall: "#203040" });
 });
 
 const { parseImportedTheme } = require("../../src/themes.js");
@@ -333,4 +340,73 @@ test("a backup carries the Wall and Capstone Border", () => {
   OWN.forEach((key) =>
     expect(theme.colors[key], key).toBe(distinct().colors[key])
   );
+});
+
+// `colors` with `changes` written as the editors write them: null takes a
+// colour away
+const applied = (colors, changes) => {
+  const out = { ...colors };
+  Object.entries(changes).forEach(([key, value]) => {
+    if (value === null) {
+      delete out[key];
+    } else {
+      out[key] = value;
+    }
+  });
+  return out;
+};
+
+test("Glass then Reset gives the theme's colours back key for key", () => {
+  const sync = { player: 1, sync: true };
+  const built = computeMissing(classic()).colors;
+  const references = {
+    "a built-in theme": built,
+    "a Wall that follows, a see-through Capstone": {
+      ...built,
+      player1special: "#eceff180",
+    },
+    "a Wall and Capstone Border of their own": {
+      ...built,
+      player1wall: "#ff0000",
+      player2capborder: "#00ff00",
+      player2wall: "#455a64",
+    },
+  };
+  for (const [name, reference] of Object.entries(references)) {
+    for (const slot of ["all", "cap", "flatEdge", "flatBorder", "capBorder"]) {
+      for (const alpha of ["glass", 0.25]) {
+        const glass = applied(
+          reference,
+          slotColorChanges(reference, slot, sync, alpha)
+        );
+        const reset = applied(glass, alphaChanges(glass, reference));
+        expect(reset, `${name}, ${slot} ${alpha}`).toEqual(reference);
+      }
+    }
+  }
+});
+
+test("Glass on one part leaves a Wall equal to its Capstone colour its own", () => {
+  // The Wall set to the Capstone colour in the theme editor: its own
+  const colors = {
+    player1flat: "#ffffff",
+    player1special: "#203040",
+    player1wall: "#203040",
+    player1border: "#102030",
+    player1capborder: "#102030",
+  };
+  for (const slot of ["flat", "cap", "flatBorder", "capBorder", "flatEdge"]) {
+    for (const alpha of ["glass", 0.25, 1]) {
+      const changes = slotColorChanges(colors, slot, one, alpha);
+      Object.values(changes).forEach((value) =>
+        expect(value, `${slot} ${alpha}`).not.toBeNull()
+      );
+      const after = applied(colors, changes);
+      expect("player1wall" in after, `${slot} ${alpha}`).toBe(true);
+      expect("player1capborder" in after, `${slot} ${alpha}`).toBe(true);
+    }
+  }
+  expect(slotColorChanges(colors, "flat", one, "glass")).toEqual({
+    player1flat: "#ffffff80",
+  });
 });

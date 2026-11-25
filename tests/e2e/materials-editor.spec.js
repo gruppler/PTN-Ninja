@@ -1247,6 +1247,41 @@ test("Reset puts back a built-in theme's colours", async ({ page }) => {
   await closeMaterials(page);
 });
 
+// Reset after Glass gives back the theme's colours exactly, key for key:
+// a Wall and Capstone Border that followed follow again (no key written),
+// and one of the theme's own keeps its own colour and alpha
+test("Reset after Glass puts back every piece colour, key for key", async ({
+  page,
+}) => {
+  const themes = {
+    "a built-in theme": null,
+    "a Wall that follows": {},
+    "a Wall and Capstone Border of their own": {
+      player1wall: "#ff0000",
+      player2capborder: "#00ff00",
+    },
+  };
+  const colorsNow = () =>
+    store(page, "JSON.parse(JSON.stringify(state.ui.theme.colors))");
+  for (const [name, colors] of Object.entries(themes)) {
+    if (colors) {
+      await saveCopy(page, "classic", colors);
+    } else {
+      await setUI(page, "themeID", "classic");
+    }
+    const before = await colorsNow();
+    for (const slot of ["all", "cap", "flatEdge", "capBorder"]) {
+      await openMaterials(page);
+      await chooseSlot(page, slot);
+      await chooseTexture(page, "Glass");
+      await expect.poll(colorsNow, `${name}, ${slot}`).not.toEqual(before);
+      await resetDialog(page);
+      await expect.poll(colorsNow, `${name}, ${slot}`).toEqual(before);
+      await closeMaterials(page);
+    }
+  }
+});
+
 // A colour the theme itself makes see-through stays so, through either of
 // Reset's choices: only the editor's changes are put back
 test("Reset leaves glass the theme's own see-through colours", async ({

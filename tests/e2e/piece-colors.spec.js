@@ -328,6 +328,49 @@ test.describe("Theme editor", () => {
     await expect(card(page).getByText(/Special/)).toHaveCount(0);
   });
 
+  test("a Wall set to the Capstone colour stays its own through Glass on Flats", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await openColors(page);
+    const special = await stored(page, "player1special");
+    // (the field shows the Capstone colour while it follows: another colour
+    // first, then the Capstone's typed in)
+    await field(page, "player1wall").fill("#000000");
+    await expect.poll(() => stored(page, "player1wall")).toBe("#000000");
+    await field(page, "player1wall").fill(special);
+    await expect.poll(() => stored(page, "player1wall")).toBe(special);
+    await expect(field(page, "player1wall")).not.toHaveAttribute(
+      "data-follows",
+      /./
+    );
+    // Materials beside it: Glass on Flats
+    await card(page).locator("[data-editor-other]").click();
+    const materials = page.locator(".materials-config .dialog-content");
+    await expect(materials).toBeVisible();
+    await materials.locator('[data-material-part="flat"]').click();
+    await expect(materials.locator("[data-material-editing]")).toHaveAttribute(
+      "data-material-editing",
+      "flat"
+    );
+    await materials.locator('[data-texture="glass"]').click();
+    await expect.poll(() => stored(page, "player1flat")).toMatch(/80$/);
+    // The Wall is still its own, and shown so
+    expect(await stored(page, "player1wall")).toBe(special);
+    await expect(field(page, "player1wall")).not.toHaveAttribute(
+      "data-follows",
+      /./
+    );
+    await expect(
+      fieldBox(page, "player1wall").locator("[data-follow-color]")
+    ).toHaveCount(1);
+    // A new Capstone colour leaves it
+    await field(page, "player1special").fill("#778899");
+    await expect.poll(() => stored(page, "player1special")).toBe("#778899");
+    expect(await stored(page, "player1wall")).toBe(special);
+    await expect(field(page, "player1wall")).toHaveValue(special);
+  });
+
   test("Wall and Capstone are set apart, and the Wall follows again", async ({
     page,
   }) => {
@@ -652,8 +695,13 @@ test.describe("3D", () => {
     await expect
       .poll(async () => (await themeColors(page)).player1special)
       .toBe(special + "80");
+    // (the Wall, its own now, as it was)
+    expect((await themeColors(page)).player1wall).toBe(special + "80");
     await sceneAtRest(page);
-    expect((await looks(page))["1cap"].glass.face).toBe(true);
+    const after = await looks(page);
+    expect(after["1cap"].glass.face).toBe(true);
+    expect(after["1flat"].glass.edge).toBe(true);
+    expect(after["1wall"].glass.edge).toBe(true);
   });
 });
 

@@ -6,7 +6,12 @@
 // all's gets what all sets and its own defaults for the rest, so that a
 // texture for everything leaves the board's and frame's roughness alone.
 import { cloneDeep, isEqual, isPlainObject } from "lodash";
-import { COLOR_FALLBACKS, hasOwnColor, pieceColor } from "./pieceColors";
+import {
+  COLOR_FALLBACKS,
+  followsFallback,
+  hasOwnColor,
+  pieceColor,
+} from "./pieceColors";
 
 // The textures a material stores
 export const TEXTURES = ["none", "stone", "wood", "metal"];
@@ -631,43 +636,24 @@ export function withAlpha(hex, alpha) {
   return "#" + parsed[0] + byte.toString(16).padStart(2, "0");
 }
 
-// The same colour, alpha and all, however each is written
-const sameColor = (a, b) => {
-  const pa = parseHex(a);
-  const pb = parseHex(b);
-  return (
-    Boolean(pa && pb) &&
-    pa[0] === pb[0] &&
-    Math.round(pa[1] * 255) === Math.round(pb[1] * 255)
-  );
-};
+// Whether a Wall or Capstone Border follows the colour it falls back to is
+// the theme's own state, never read from the colours being equal: its key
+// absent, it follows; present, it is a colour of its own, even one equal
+// to the colour it would follow. A Glass or Opacity write gives one its own
+// colour only to keep it as it is drawn (pinColors); only Reset (to a
+// reference theme in which it follows) or the theme editor's link takes
+// one away.
 
-// `changes` (colour writes to `colors`) with the colours that follow
-// another (a Wall, a Capstone Border) kept as they are drawn: one that
-// follows a colour these change, and is not changed itself, keeps the
-// colour it showed as its own (so Glass on one part leaves the other);
-// one of its own that comes out as the colour it follows goes back to
-// following it (null: removed). `reference`, if given, is what a reset
-// goes back to: a colour of its own there stays its own.
-const settleFollowers = (colors, changes, reference = null) => {
+// `changes` (a slot's, whose colours are `keys`) with each colour that
+// follows one these change, and isn't one of the slot's own, given its own
+// colour: the one it showed before (so Glass on Capstones leaves the edges
+// as they were)
+const pinColors = (colors, changes, keys) => {
   Object.entries(COLOR_FALLBACKS).forEach(([key, source]) => {
-    if (!hasOwnColor(colors, key) && !(key in changes) && source in changes) {
-      if (parseHex(colors[source])) {
-        const parsed = parseHex(colors[source]);
+    if (!hasOwnColor(colors, key) && !keys.includes(key) && source in changes) {
+      const parsed = parseHex(colors[source]);
+      if (parsed) {
         changes[key] = withAlpha(colors[source], parsed[1]);
-      }
-    }
-    const own = key in changes ? changes[key] : colors[key];
-    const followed = source in changes ? changes[source] : colors[source];
-    if (
-      own &&
-      sameColor(own, followed) &&
-      !(reference && hasOwnColor(reference, key))
-    ) {
-      if (hasOwnColor(colors, key)) {
-        changes[key] = null;
-      } else {
-        delete changes[key];
       }
     }
   });
@@ -678,16 +664,22 @@ const settleFollowers = (colors, changes, reference = null) => {
 // sets each of its colours to it; "glass" leaves see-through colours as they
 // are and gives opaque ones 0.5. Each colour is read as it paints the part
 // (a Wall or Capstone Border with none of its own, the colour it follows),
-// and written as its own; a colour that follows one written here is kept as
-// it was, and one that comes out as the colour it follows follows it again
-// (null) (settleFollowers).
+// and written as its own, unless it follows another colour this slot
+// writes too (Everything), which it goes on following; a colour that
+// follows one written here, and isn't written, is kept as it was
+// (pinColors).
 export function slotColorChanges(colors, slot, options, alpha) {
   colors = colors || {};
   const changes = {};
   if (alpha !== "glass" && !isNumber(alpha)) {
     return changes;
   }
-  slotColors(slot, options).forEach((key) => {
+  const keys = slotColors(slot, options);
+  keys.forEach((key) => {
+    // (one that follows a colour written here goes on following it)
+    if (followsFallback(colors, key) && keys.includes(COLOR_FALLBACKS[key])) {
+      return;
+    }
     const color = pieceColor(colors, key);
     const parsed = parseHex(color);
     if (!parsed) {
@@ -704,7 +696,7 @@ export function slotColorChanges(colors, slot, options, alpha) {
       changes[key] = next;
     }
   });
-  return settleFollowers(colors, changes);
+  return pinColors(colors, changes, keys);
 }
 
 // Every colour whose alpha Glass and Opacity write (slotColorChanges')
@@ -718,15 +710,21 @@ export const GLASS_COLORS = [
 
 // The colour writes that put back `reference`'s alpha on each of
 // GLASS_COLORS that differs from it, its colour kept, each read as it
-// paints its part (slotColorChanges'). A colour that follows another
-// follows it still; one of its own that comes out as the colour it follows
-// follows it again (null), unless `reference` has one of its own.
+// paints its part (slotColorChanges'); and each Wall and Capstone Border
+// following, or not, as in `reference`: one that follows there and has a
+// colour of its own here is taken away (null), one that has its own there
+// and follows here is given its own colour back, as drawn, at that alpha.
+// Applied, the theme's piece colours are `reference`'s alphas and its
+// state, key for key.
 export function alphaChanges(colors, reference) {
   colors = colors || {};
   reference = reference || {};
   const changes = {};
   GLASS_COLORS.forEach((key) => {
-    if (key in COLOR_FALLBACKS && !hasOwnColor(colors, key)) {
+    if (key in COLOR_FALLBACKS && !hasOwnColor(reference, key)) {
+      if (hasOwnColor(colors, key)) {
+        changes[key] = null;
+      }
       return;
     }
     const color = pieceColor(colors, key);
@@ -734,18 +732,21 @@ export function alphaChanges(colors, reference) {
     const wanted = pieceColor(reference, key);
     if (parsed && parseHex(wanted)) {
       const alpha = alphaOf(wanted);
-      if (Math.round(alpha * 255) !== Math.round(parsed[1] * 255)) {
+      if (
+        Math.round(alpha * 255) !== Math.round(parsed[1] * 255) ||
+        !hasOwnColor(colors, key)
+      ) {
         changes[key] = withAlpha(color, alpha);
       }
     }
   });
-  return settleFollowers(colors, changes, reference);
+  return changes;
 }
 
 // The look a landing piece sounds, as the scene draws it: a flat or a wall
 // (a flat stood on edge) its flat slot at the flat colour's alpha; a
-// capstone its cap slot at the Capstone colour's (`alphas.special`). A player other than 1 or 2
-// sounds the default material.
+// capstone its cap slot at the Capstone colour's (`alphas.special`). A
+// player other than 1 or 2 sounds the default material.
 export function soundMaterial(resolved, player, kind, alphas) {
   alphas = alphas || {};
   const pieces =
