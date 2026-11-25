@@ -587,6 +587,11 @@ export default {
       this.preview();
     },
     setColor: throttle(function (key, value) {
+      // (a Wall or Capstone Border cleared follows again)
+      if (this.fallbackOf(key) && !value) {
+        this.followFallback(key);
+        return;
+      }
       // (a Wall or Capstone Border given a colour of its own)
       this.$set(this.theme.colors, key, value);
       computeFrom(this.theme, key, false, this.advanced);

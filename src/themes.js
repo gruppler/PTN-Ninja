@@ -1,3 +1,4 @@
+import Vue from "vue";
 import { colors } from "quasar";
 import {
   defaultsDeep,
@@ -195,7 +196,7 @@ export const computeFrom = (
       if (!missingOnly && toKey === "colors") {
         Object.entries(COLOR_FALLBACKS).forEach(([key, source]) => {
           if (source in compute) {
-            delete theme.colors[key];
+            Vue.delete(theme.colors, key);
           }
         });
       }
