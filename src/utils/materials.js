@@ -26,7 +26,6 @@ export const FIELDS = [
   "scale",
   "uniqueness",
   "roughness",
-  "metalness",
   "sheen",
   "clearcoat",
   "bump",
@@ -128,7 +127,6 @@ const material = (roughness) => ({
   scale: 0.5,
   uniqueness: 0.5,
   roughness,
-  metalness: 0,
   sheen: 0,
   clearcoat: 0,
   bump: 0.5,
@@ -169,12 +167,18 @@ export const TEXTURE_LOOKS = {
     frame: { roughness: 0.65, pattern: 0.7 },
   },
   metal: {
-    piece: { roughness: 0.35, metalness: 1 },
-    board: { roughness: 0.5, metalness: 0.85, pattern: 0.4 },
-    panel: { roughness: 0.5, metalness: 0.85, pattern: 0.4 },
-    frame: { roughness: 0.4, metalness: 1 },
+    piece: { roughness: 0.35 },
+    board: { roughness: 0.5, pattern: 0.4 },
+    panel: { roughness: 0.5, pattern: 0.4 },
+    frame: { roughness: 0.4 },
   },
 };
+
+// How metal a texture is: Brushed Metal fully, every other not at all.
+// Decided by the texture alone (since task 20 no setting of a material's:
+// a stored metalness is dropped on read); scene3d/textures.js packMaterial
+// gives it to the shader.
+export const textureMetalness = (texture) => (texture === "metal" ? 1 : 0);
 
 // The look a part of `group` takes with `texture`: every number
 export function textureDefaults(texture, group = "piece") {

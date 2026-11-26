@@ -420,7 +420,9 @@ for (const theme of Object.keys(SURFACES_TODAY)) {
   });
 }
 
-const METAL = { metalness: 1 };
+// Brushed Metal with no pattern and no relief: its metalness (the
+// texture's, no setting of its own) alone apart from a plain part
+const METAL = { texture: "metal", pattern: 0, bump: 0 };
 // Each case's slot's metal changes the spots it names, and every other
 // spot stays
 const SLOT_CASES = {
@@ -596,15 +598,16 @@ test("the ground between a styled board's squares shows Dark Squares' pattern", 
 });
 
 // Player 1's flat on d3, in a material of its own (its edges and border
-// take it too), one field at a time from its default to its far end
+// take it too), one field at a time from its default to its far end (with
+// `more` beside it)
 const fieldChanges = async (page, fields) => {
   await show(page, "classic", LONE_FLAT);
   const names = ["top", "edge", "farEdge"];
   const base = await read(page, names);
   const out = [];
-  for (const [field, value] of fields) {
+  for (const [field, value, more = {}] of fields) {
     const set = emptyMaterialSet();
-    set.players[1].flat = { [field]: value };
+    set.players[1].flat = { [field]: value, ...more };
     await setMaterials(page, set);
     const shown = await read(page, names);
     // Sheen shows on the faces seen at a slant, not on the top
@@ -619,9 +622,12 @@ const fieldChanges = async (page, fields) => {
   return out;
 };
 
-test("metalness, sheen and clearcoat each change a piece", async ({ page }) => {
+// (Brushed Metal plain, at the default roughness: its metalness alone)
+test("Brushed Metal's metalness, sheen and clearcoat each change a piece", async ({
+  page,
+}) => {
   const changes = await fieldChanges(page, [
-    ["metalness", 1],
+    ["texture", "metal", { pattern: 0, bump: 0, roughness: 0.5 }],
     ["sheen", 1],
     ["clearcoat", 1],
   ]);
@@ -836,12 +842,12 @@ test("a see-through border shows the fill and takes its material", async ({
   expect((await snapshot(page)).looks.pieces[1].flat.alpha.rim).toBe(1);
 
   // The fill's material, not the border's
-  await setMaterials(page, only("flat", { metalness: 1 }));
+  await setMaterials(page, only("flat", METAL));
   const { rim: metalFill } = await read(page, ["rim"]);
   expect(apart(metalFill, rim), `${metalFill}, ${rim}`).toBeGreaterThanOrEqual(
     6
   );
-  await setMaterials(page, only("flatBorder", { metalness: 1 }));
+  await setMaterials(page, only("flatBorder", METAL));
   const { rim: metalBorder } = await read(page, ["rim"]);
   expect(apart(metalBorder, rim), `${metalBorder}, ${rim}`).toBeLessThan(2);
 });
@@ -990,8 +996,10 @@ test("a flip eases each place's numbers from its old square's to its new one's",
 }) => {
   await sceneQuality(page, { full: false });
   await show(page, "aer");
-  const light = { roughness: 1, metalness: 0, sheen: 0, clearcoat: 0 };
-  const dark = { roughness: 0.2, metalness: 1, sheen: 1, clearcoat: 1 };
+  // (metalness the texture's: Brushed Metal's 1, None's 0)
+  const light = { texture: "none", roughness: 1, sheen: 0, clearcoat: 0 };
+  const dark = { texture: "metal", roughness: 0.2, sheen: 1, clearcoat: 1 };
+  const metalness = (m) => (m.texture === "metal" ? 1 : 0);
   await setMaterials(page, {
     ...emptyMaterialSet(),
     board1: light,
@@ -1045,7 +1053,7 @@ test("a flip eases each place's numbers from its old square's to its new one's",
   const of = (slot) => (slot === "board2" ? dark : light);
   const expected = (q) => {
     const m = of(q.material);
-    return [m.roughness, m.metalness, m.sheen, m.clearcoat];
+    return [m.roughness, metalness(m), m.sheen, m.clearcoat];
   };
   const place = (q) => `${q.x},${q.z}`;
   // (the ground and the shape, each by its own slot)
@@ -1166,7 +1174,8 @@ test("a material change draws one frame, no shadows, and compiles nothing", asyn
       programs: after.programs - before.programs,
     };
   };
-  for (const field of ["roughness", "metalness", "sheen", "clearcoat"]) {
+  // (metalness is the texture's: a texture is below)
+  for (const field of ["roughness", "sheen", "clearcoat"]) {
     expect(
       await change({ ...emptyMaterialSet(), all: { [field]: 1 } }),
       field
@@ -1300,7 +1309,7 @@ test("a change to a styled board's ground or shape compiles nothing", async ({
   for (const slot of ["board2", "board1"]) {
     for (const material of [
       { texture: "wood", roughness: 0.2 },
-      { texture: "stone", pattern: 1, metalness: 1 },
+      { texture: "stone", pattern: 1, clearcoat: 1 },
       {
         texture: "metal",
         sheen: 1,
@@ -1368,26 +1377,26 @@ test("a material change mid-move keeps the move", async ({ page }) => {
       expect(held, "held with the piece moving").toBe(true);
       await setUI(page, "board3DMaterials", {
         ...emptyMaterialSet(),
-        all: { metalness: 1 },
+        all: { texture: "metal" },
       });
       // The material reached the scene while the piece was still moving
       let moving = 0;
       await expect
         .poll(
           async () => {
-            const [now, metalness] = await page.evaluate(() => {
+            const [now, texture] = await page.evaluate(() => {
               const scene = window.__vm.BoardScene.scene;
               return [
                 scene.stats().moving,
-                scene.snapshot().looks.pieces[1].flat.materials.face.metalness,
+                scene.snapshot().looks.pieces[1].flat.materials.face.texture,
               ];
             });
             moving = now;
-            return metalness;
+            return texture;
           },
           { timeout: 60000 }
         )
-        .toBe(1);
+        .toBe("metal");
       expect(moving, "moving when the material had reached it").toBeGreaterThan(
         0
       );

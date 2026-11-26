@@ -42,10 +42,7 @@ async function freshPage(browser, baseURL, storage = {}) {
 const MATERIALS = (() => {
   const set = emptyMaterialSet();
   set.all = { texture: "wood", roughness: 0.3, scale: 0.8, pattern: 0.15 };
-  set.frame = normalizeMaterial(
-    { texture: "metal", metalness: 1, scale: 0.2 },
-    "frame"
-  );
+  set.frame = normalizeMaterial({ texture: "metal", scale: 0.2 }, "frame");
   set.board2 = normalizeMaterial(
     {
       texture: "wood",

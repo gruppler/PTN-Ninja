@@ -29,6 +29,8 @@ const {
   slotSource,
   soundMaterial,
   textureDefaults,
+  textureMetalness,
+  TEXTURES,
   withAlpha,
 } = require("../../src/utils/materials.js");
 const {
@@ -44,7 +46,6 @@ const PIECE = {
   scale: 0.5,
   uniqueness: 0.5,
   roughness: 0.5,
-  metalness: 0,
   sheen: 0,
   clearcoat: 0,
   bump: 0.5,
@@ -56,7 +57,7 @@ const PIECE = {
 };
 const W = { ...PIECE, texture: "wood", roughness: 0.3 };
 const S = { ...PIECE, texture: "stone", roughness: 0.7 };
-const X = { ...PIECE, texture: "metal", metalness: 1 };
+const X = { ...PIECE, texture: "metal" };
 const B = { ...PIECE, texture: "wood", roughness: 0.9 };
 const D = { ...PIECE, texture: "stone", roughness: 0.2 };
 const R = { ...PIECE, texture: "metal", roughness: 0.4 };
@@ -137,11 +138,11 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
   let set = withSlots([["all", 1, { texture: "wood", roughness: 0.3 }]]);
   expect(resolveMaterials(set).board1.roughness).toBe(0.3);
   expect(resolveMaterials(set).frame.roughness).toBe(0.3);
-  set = setSlot(set, "frame", 1, { metalness: 1 });
+  set = setSlot(set, "frame", 1, { sheen: 1 });
   expect(resolveMaterials(set).frame).toEqual({
     ...PIECE,
     roughness: 0.6,
-    metalness: 1,
+    sheen: 1,
   });
   expect(hasMaterials(normalizeMaterialSet({ all: {} }))).toBe(true);
 });
@@ -180,7 +181,7 @@ test("a stored rings material is dropped, and nothing else", () => {
     all: { texture: "wood" },
     board2: { texture: "stone", roughness: 0.2 },
     rings: { texture: "metal", roughness: 0.4 },
-    frame: { metalness: 1 },
+    frame: { sheen: 1 },
     players: { sync: true, 1: { flat: { texture: "metal" } } },
   };
   const { rings, ...rest } = stored;
@@ -650,6 +651,78 @@ test("wood's Contrast packs its colour variation and its light and dark", () => 
   expect(
     packMaterial({ texture: "wood", pattern: 0.2, colorVariation: 1 }).c[1]
   ).toBeCloseTo(0.2, 6);
+});
+
+// Metalness is no setting: Brushed Metal is metal and every other texture
+// is not, decided by the texture alone (the shader's number, packMaterial's
+// b[1], from textureMetalness). A stored metalness, on any material, in a
+// slot or in all, is dropped on read without error, and never written.
+test("Metalness follows the texture: metal for Brushed Metal alone", () => {
+  expect(FIELDS).not.toContain("metalness");
+  for (const texture of TEXTURES) {
+    for (const group of ["piece", "board", "panel", "frame"]) {
+      expect(
+        textureDefaults(texture, group),
+        `${texture} ${group}`
+      ).not.toHaveProperty("metalness");
+    }
+    expect(textureMetalness(texture), texture).toBe(
+      texture === "metal" ? 1 : 0
+    );
+  }
+  expect(textureMetalness("glass")).toBe(0);
+  expect(textureMetalness(undefined)).toBe(0);
+  // Brushed Metal saved at 0.3 is fully metal; Wood saved at 1 is not
+  const metal = normalizeMaterial({ texture: "metal", metalness: 0.3 });
+  const wood = normalizeMaterial({ texture: "wood", metalness: 1 });
+  expect(metal).not.toHaveProperty("metalness");
+  expect(wood).not.toHaveProperty("metalness");
+  expect(metal).toEqual(normalizeMaterial({ texture: "metal" }));
+  expect(wood).toEqual(normalizeMaterial({ texture: "wood" }));
+  for (const [texture, metalness] of [
+    ["none", 0],
+    ["stone", 0],
+    ["wood", 0],
+    ["metal", 1],
+  ]) {
+    for (const stored of [0, 0.3, 1]) {
+      const look = slotLook(
+        normalizeMaterial({ texture, metalness: stored }),
+        1
+      );
+      expect(packMaterial(look).b[1], `${texture} at ${stored}`).toBe(
+        metalness
+      );
+    }
+    // (on the board's squares too)
+    const board = normalizeMaterial({ texture }, "board");
+    expect(packMaterial(slotLook(board, 1)).b[1], texture).toBe(metalness);
+  }
+  // Glass, as before: no metalness, whatever the texture under it
+  expect(packMaterial(slotLook(metal, 0.5)).b[1]).toBe(0);
+  expect(packMaterial(slotLook(metal, 0.5), { lowGlass: true }).b[1]).toBe(0);
+  expect(packMaterial(slotLook(metal, 0.5), { surface: true }).b[1]).toBe(0);
+  // In all, in a set, from a theme's code or a backup: dropped, and never
+  // written out
+  expect(
+    normalizeMaterialSet({ all: { texture: "stone", metalness: 1 } }).all
+  ).toEqual({ texture: "stone" });
+  const stored = {
+    all: { metalness: 1 },
+    frame: { texture: "metal", metalness: 0.2 },
+    players: { sync: true, 1: { cap: { texture: "wood", metalness: 1 } } },
+  };
+  expect(JSON.stringify(normalizeMaterialSet(stored))).not.toContain(
+    "metalness"
+  );
+  const theme = parseImportedTheme(
+    JSON.stringify({
+      name: "Metal",
+      colors: { primary: "#336699", secondary: "#996633" },
+      materials: stored,
+    })
+  );
+  expect(JSON.stringify(theme.materials)).not.toContain("metalness");
 });
 
 // (final m12) The editor's rule for a part's material is the scene's

@@ -4,7 +4,7 @@
 // defines) and applies the texture to the colour, the roughness and
 // metalness to three.js's, and sheen and clearcoat to its layers. Stone, wood
 // and brushed metal are drawn in the theme's colours (TEXTURE_HEAD).
-import { DEFAULTS } from "../utils/materials";
+import { DEFAULTS, textureMetalness } from "../utils/materials";
 import { CAP_DIAMETER } from "./dimensions";
 
 export const TEXTURE_INDEX = { none: 0, stone: 1, wood: 2, metal: 3, glass: 4 };
@@ -56,7 +56,8 @@ export const WOOD_SHADE = 1;
 
 // A Look as three vec4s: a = [texture index, its light and dark (Contrast;
 // wood's times WOOD_SHADE), uniqueness, bump], b = [roughness, metalness,
-// sheen, clearcoat], c = [how much finer its pattern is along the part's x
+// sheen, clearcoat] (metalness the texture's: textureMetalness), c = [how
+// much finer its pattern is along the part's x
 // (patternScale of Scale: its X), wood's colour variation (its Contrast; 0
 // for any other texture), along its y (of Scale Y), along its z (of Scale
 // Z)], Y and Z Scale's where it has none of its own. Glass is its gloss and frost
@@ -99,7 +100,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
     ],
     b: [
       field("roughness"),
-      field("metalness"),
+      textureMetalness(look.texture),
       field("sheen"),
       field("clearcoat"),
     ],

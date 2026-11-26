@@ -2829,7 +2829,7 @@ test("the contact shades take the shine with them", async ({ page }) => {
           const set = JSON.parse(JSON.stringify(getters["ui/materials"]));
           const look = gloss
             ? { texture: "none", roughness: 0.1, clearcoat: 1 }
-            : { texture: "none", roughness: 1, clearcoat: 0, metalness: 0 };
+            : { texture: "none", roughness: 1, clearcoat: 0 };
           set.pieces[1].flat = { ...set.pieces[1].flat, ...look };
           set.board1 = { ...set.board1, ...look };
           set.board2 = { ...set.board2, ...look };

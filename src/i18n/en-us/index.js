@@ -515,7 +515,6 @@ export default {
       bump: "Bump",
       clearcoat: "Clearcoat",
       frost: "Frost",
-      metalness: "Metalness",
       opacity: "Opacity",
       orientation: "Orientation",
       pattern: "Contrast",

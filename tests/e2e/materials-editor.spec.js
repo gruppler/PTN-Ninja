@@ -361,13 +361,13 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   // (the most used first, the rest under More)
   expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
   await openMore(page);
-  // (wood has one Contrast, no Color Variation of its own)
+  // (wood has one Contrast, no Color Variation of its own; and no
+  // Metalness: the texture decides it)
   expect(await fieldRows(page)).toEqual([
     "roughness",
     "scale",
     "pattern",
     "uniqueness",
-    "metalness",
     "sheen",
     "clearcoat",
     "bump",
@@ -378,11 +378,18 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
     await chooseTexture(page, texture);
     await openMore(page);
     expect(await fieldRows(page), texture).not.toContain("colorVariation");
+    expect(await fieldRows(page), texture).not.toContain("metalness");
     await expect(row(page, "pattern"), texture).toContainText("Contrast");
   }
-  // Neither Noise nor Color Variation is named anywhere in the editor
+  // (and no Metalness without a texture either)
+  await chooseTexture(page, "None");
+  await openMore(page);
+  expect(await fieldRows(page)).not.toContain("metalness");
+  // Neither Noise, Color Variation nor Metalness is named anywhere in the
+  // editor
   await expect(editing(page)).not.toContainText("Noise");
   await expect(editing(page)).not.toContainText("Color Variation");
+  await expect(editing(page)).not.toContainText("Metalness");
   await closeMaterials(page);
 });
 
@@ -855,7 +862,7 @@ test("a field that needs a texture is off without one", async ({ page }) => {
     expect(await disabled(page, field), field).toBe(true);
   }
   await expect(row(page, "uniqueness")).toContainText("Needs a texture");
-  for (const field of ["roughness", "metalness", "sheen", "clearcoat"]) {
+  for (const field of ["roughness", "sheen", "clearcoat"]) {
     expect(await disabled(page, field), field).toBe(false);
   }
   await chooseTexture(page, "Wood");
@@ -2401,8 +2408,8 @@ test("editing draws the board live", async ({ page }) => {
   await openMore(page);
   await sceneAtRest(page);
   const before = await stats();
-  // Metalness dragged to 1, through the steps between
-  const thumb = slider(page, "metalness");
+  // Sheen dragged to 1, through the steps between
+  const thumb = slider(page, "sheen");
   await thumb.scrollIntoViewIfNeeded();
   const box = await thumb.boundingBox();
   const y = box.y + box.height / 2;
@@ -2414,14 +2421,14 @@ test("editing draws the board live", async ({ page }) => {
   await page.mouse.up();
   await expect
     .poll(async () => (await materials(page)).all)
-    .toEqual({ texture: "none", metalness: 1 });
+    .toEqual({ texture: "none", sheen: 1 });
   await sceneAtRest(page);
   const after = await stats();
   expect(after.frames).toBeGreaterThan(before.frames);
   expect(after.shadowFrames).toBe(before.shadowFrames);
   expect(after.programs).toBe(before.programs);
   expect(
-    await store(page, 'getters["ui/materials"].pieces[1].flat.metalness')
+    await store(page, 'getters["ui/materials"].pieces[1].flat.sheen')
   ).toBe(1);
   await closeMaterials(page);
 });

@@ -319,7 +319,9 @@ import { configScope, localEntry } from "../../settings/scope";
 // squares' alone, is a select; the rest are sliders (Scale Y, apart from
 // Scale, shown with it: the template).
 const MAIN_FIELDS = ["roughness", "scale", "pattern", "orientation"];
-const MORE_FIELDS = ["uniqueness", "metalness", "sheen", "clearcoat", "bump"];
+// (no Metalness: the texture decides it, utils/materials.js
+// textureMetalness)
+const MORE_FIELDS = ["uniqueness", "sheen", "clearcoat", "bump"];
 // The pattern's own: not shown without a texture
 const PATTERN_FIELDS = ["scale", "pattern", "orientation"];
 // The fields an edit writes besides FIELDS
