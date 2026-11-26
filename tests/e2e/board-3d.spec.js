@@ -2631,9 +2631,9 @@ test("a faded pile casts no shadow", async ({ page }) => {
 // Craig's screenshot: down each column across the middle of each one's
 // base, the flat from where it shows below the piece is darkened as much
 // under the capstone as under the wall, at Disorder 0 and 1. And what each
-// flat is given: the footprint of what lies on it, its outline lying
-// FLAT_RADIUS past where the piece touches the flat for both (a wall's
-// rounded foot, a capstone's chamfered base).
+// flat is given of what lies on it: its own outline, and its reach over
+// the flat's rounded edge, lying FLAT_RADIUS past where the piece touches
+// the flat for both (a wall's rounded foot, a capstone's chamfered base).
 test("a capstone's stack contact reaches past it as a wall's does", async ({
   page,
 }) => {
@@ -2749,26 +2749,283 @@ test("a capstone's stack contact reaches past it as a wall's does", async ({
         Math.abs(result.cap.dark - result.wall.dark) / result.wall.dark,
         label
       ).toBeLessThan(0.25);
-      // The footprint each flat is given: for both, its outline FLAT_RADIUS
-      // past where the piece touches the flat
-      const dims = await page.evaluate(
-        async () => (await window.app.$scene3d()).dimensions
-      );
+      // What each flat is given: the outline its top's shade is measured
+      // from, the piece's own (a wall 0.1875 by 0.5, rounded 0.05; a
+      // capstone a circle of 0.25); and its reach over the flat's rounded
+      // edge, FLAT_RADIUS (0.05) past where it touches: the wall's own
+      // outline, the capstone's 0.25 - 0.02 + 0.05
       const byKind = (kind) =>
         result.footprints.find((f) => f.kind === kind) || {};
       const wall = byKind("wall");
       const cap = byKind("cap");
-      expect(wall.width / 2, label).toBeCloseTo(dims.FLAT_THICKNESS / 2, 5);
-      expect(wall.depth / 2, label).toBeCloseTo(dims.FLAT_SIZE / 2, 5);
-      expect(cap.radius, label).toBeCloseTo(
-        dims.CAP_DIAMETER / 2 - dims.CAP_FOOT + dims.FLAT_RADIUS,
-        5
+      const shape = (f) => f && [f.width, f.depth, f.radius];
+      expect(shape(wall.outline), label).toEqual([0.1875, 0.5, 0.05]);
+      expect(shape(wall.reach), label).toEqual([0.1875, 0.5, 0.05]);
+      expect(shape(cap.outline), label).toEqual([0.5, 0.5, 0.25]);
+      shape(cap.reach).forEach((v, i) =>
+        expect(v, label).toBeCloseTo([0.56, 0.56, 0.28][i], 9)
       );
-      expect(cap.width / 2, label).toBeCloseTo(cap.radius, 5);
     }
   } finally {
     await page.evaluate(
       () => window.__scene && window.__scene.scene.setTuning({})
+    );
+    await dropScene(page);
+  }
+});
+
+// The stack contact's overhang (materials.js STACK_FRAGMENT) acts only
+// under the outline of the piece on top, which hides it from above: from
+// straight above, every pixel is as it was before the overhang was drawn,
+// round a capstone, a wall and a flat each on a flat, at Disorder 0 and 1.
+// Compared with the same scene drawn with the overhang off
+// (setStackOverhang(false)), which is the contact as it was before it: the
+// only term the overhang adds is multiplied by that switch, and the
+// outline the top's shade is measured from is the same in both. The four
+// corners of the flat showing round the capstone are read on their own as
+// well. And a flat squarely on a flat, at Disorder 0, from the low view
+// and the default view, is as it was too: no overhang there at all.
+const overhangDiff = (page, views) =>
+  page.evaluate(async (views) => {
+    const { scene } = window.__scene;
+    const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const out = [];
+    for (const view of views) {
+      scene.setCamera(view.camera);
+      const read = () => scene.readPixels(0, 0, 800, 500).map(lum);
+      scene.setStackOverhang(true);
+      const on = read();
+      scene.setStackOverhang(false);
+      const off = read();
+      scene.setStackOverhang(true);
+      let max = 0;
+      let count = 0;
+      on.forEach((v, i) => {
+        const d = Math.abs(v - off[i]);
+        max = Math.max(max, d);
+        if (d > 0) count++;
+      });
+      out.push({
+        name: view.name,
+        max,
+        count,
+        spots: (view.spots || []).map(([x, y]) => [
+          Math.round(on[Math.floor(y) * 800 + Math.floor(x)]),
+          Math.round(off[Math.floor(y) * 800 + Math.floor(x)]),
+        ]),
+      });
+    }
+    return out;
+  }, views);
+test("from straight above the stack contact's overhang changes nothing", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // b3 black's wall, d3 black's capstone, f3 black's flat, each on white
+  await loadPTN(
+    page,
+    '[Size "6"]\n[TPS "x6/x6/x6/x,12S,x,12C,x,12/x6/x6 1 3"]'
+  );
+  expect(await buildScene(page, { shadowSize: 1024 })).toBe(true);
+  try {
+    for (const stacking of [0, 1]) {
+      const views = await page.evaluate(async (stacking) => {
+        const s = await window.app.$scene3d();
+        const { scene } = window.__scene;
+        const { state } = window.app.$store;
+        scene.setPieces(
+          s.layout.pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform: [0, 0],
+            showUnplayed: false,
+            buried: "full",
+            stacking,
+          }),
+          state.game.config.pieceCounts
+        );
+        const metrics = {
+          space: { width: 800, height: 500 },
+          origin: { x: 400, y: 250 },
+          width: 465,
+          height: 395.2,
+          cols: [0, 360, 105],
+          rows: [0, 35.2, 360, 0, 0],
+          em: 15.75,
+        };
+        const layout = s.layout.boardLayout(metrics, { size: 6 });
+        const shot = scene.snapshot().pieces;
+        return ["b3", "d3", "f3"].map((square) => {
+          const lower = shot.find((p) => p.square === square && p.y === 0);
+          const make = (x, y) =>
+            s.camera.cameraFor({
+              matrix: s.camera.cssMatrix({
+                rotation: [0, 0],
+                scale: 6,
+                x,
+                y,
+              }),
+              metrics,
+              layout,
+              perspective: 0,
+            });
+          const centre = [lower.x, 0.1875, lower.z];
+          const at = s.camera.project(make(0, 0), centre);
+          const camera = make(400 - at[0], 250 - at[1]);
+          // The flat's four corners, just inside its rounding
+          const c = Math.cos(lower.yaw || 0);
+          const n = Math.sin(lower.yaw || 0);
+          const spots = [
+            [1, 1],
+            [1, -1],
+            [-1, 1],
+            [-1, -1],
+          ].map(([u, v]) => {
+            const k = 0.21;
+            const x = u * k * c + v * k * n;
+            const z = -u * k * n + v * k * c;
+            return s.camera.project(camera, [lower.x + x, 0.1875, lower.z + z]);
+          });
+          return { name: `${square} from above`, camera, spots };
+        });
+      }, stacking);
+      const result = await overhangDiff(page, views);
+      result.forEach(({ name, max, count, spots }) => {
+        const label = `Disorder ${stacking}, ${name}: ${count} pixels differ, by up to ${max}; corners ${JSON.stringify(
+          spots
+        )}`;
+        expect(max, label).toBe(0);
+        spots.forEach(([on, off]) => expect(on, label).toBe(off));
+      });
+    }
+    // And the capstone's ring across the flat's top is measured from its
+    // own outline, 0.25, as a wall's is from its: from straight above, at
+    // Disorder 0, on the flat's diagonals, dark just past the outline and
+    // clear past it by more than the reach (against the same pixels with
+    // no stack contact)
+    const ring = await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      const { state } = window.app.$store;
+      scene.setPieces(
+        s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: false,
+          buried: "full",
+          stacking: 0,
+        }),
+        state.game.config.pieceCounts
+      );
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const cap = scene.snapshot().pieces.find((p) => p.kind === "cap");
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 0], scale: 10, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const at = s.camera.project(make(0, 0), [cap.x, 0.1875, cap.z]);
+      const camera = make(400 - at[0], 250 - at[1]);
+      scene.setCamera(camera);
+      const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const read = (r) =>
+        [1, 3, 5, 7].map((k) => {
+          const a = (k * Math.PI) / 4;
+          return lum(
+            scene.readPixel(
+              ...s.camera.project(camera, [
+                cap.x + r * Math.cos(a),
+                0.1875,
+                cap.z + r * Math.sin(a),
+              ])
+            )
+          );
+        });
+      const shaded = { near: read(0.255), past: read(0.29) };
+      scene.setTuning({ stackStrength: 0 });
+      const plain = { near: read(0.255), past: read(0.29) };
+      scene.setTuning({});
+      return { shaded, plain };
+    });
+    ring.plain.near.forEach((plain, i) =>
+      expect(plain - ring.shaded.near[i], JSON.stringify(ring)).toBeGreaterThan(
+        20
+      )
+    );
+    ring.plain.past.forEach((plain, i) =>
+      expect(
+        Math.abs(plain - ring.shaded.past[i]),
+        JSON.stringify(ring)
+      ).toBeLessThanOrEqual(1)
+    );
+    // A flat squarely on a flat, from low and close and from the default
+    // view: no overhang anywhere
+    const flatViews = await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene, camera } = window.__scene;
+      const { state } = window.app.$store;
+      scene.setPieces(
+        s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: false,
+          buried: "full",
+          stacking: 0,
+        }),
+        state.game.config.pieceCounts
+      );
+      const sub = (a, b) => a.map((v, i) => v - b[i]);
+      const unit = (a) => a.map((v) => v / Math.hypot(...a));
+      const cross = (a, b) => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+      ];
+      const eye = [2.25, 0.42, 1.4];
+      const z = unit(sub(eye, [2.45, 0.2, 0.6]));
+      const x = unit(cross([0, 1, 0], z));
+      const y = cross(z, x);
+      const k = Math.sqrt(x[0] + y[1] + z[2] + 1) * 2;
+      return [
+        {
+          name: "flat on flat, low",
+          camera: {
+            fov: 30,
+            aspect: 1.6,
+            near: 0.02,
+            far: 100,
+            position: eye,
+            quaternion: [
+              (y[2] - z[1]) / k,
+              (z[0] - x[2]) / k,
+              (x[1] - y[0]) / k,
+              0.25 * k,
+            ],
+          },
+        },
+        { name: "flat on flat, default view", camera: camera([0, 0.3]) },
+      ];
+    });
+    const flat = await overhangDiff(page, flatViews);
+    flat.forEach(({ name, max, count }) =>
+      expect(max, `${name}: ${count} pixels differ, by up to ${max}`).toBe(0)
+    );
+  } finally {
+    await page.evaluate(
+      () => window.__scene && window.__scene.scene.setStackOverhang(true)
     );
     await dropScene(page);
   }

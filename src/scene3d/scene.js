@@ -147,6 +147,7 @@ import {
   STACK_CONTACT_STRENGTH,
   STACK_FOOTPRINTS,
   STACK_KINDS,
+  STACK_OUTLINES,
   surfaceMaterial,
 } from "./materials";
 import {
@@ -2690,6 +2691,16 @@ export function createScene(
       invalidate();
     },
 
+    // For a test: draws the stack contact with its overhang (materials.js
+    // STACK_FRAGMENT) or, `on` false, as it was without it. Draws one frame.
+    setStackOverhang(on) {
+      if (disposed) {
+        return;
+      }
+      stack.uStackOverhang.value = on ? 1 : 0;
+      invalidate();
+    },
+
     // The light and shade in use, as setTuning takes them, read from the
     // scene's lights and materials
     tuning() {
@@ -3378,15 +3389,20 @@ export function createScene(
             };
           }),
         // What each piece a stack contact darkens is given of the piece on
-        // it: its kind, where its middle is, its yaw, and its footprint as
-        // the contact measures from it (materials.js STACK_FOOTPRINTS),
-        // scaled with a mini piece
+        // it: its kind, where its middle is, its yaw, and, scaled with a
+        // mini piece, its outline, which the contact is measured from
+        // across the top (materials.js STACK_OUTLINES), and its reach over
+        // the rounded edge, for an overhang (STACK_FOOTPRINTS)
         stackFootprints: placed
           .filter((piece) => stackedOn(piece.id))
           .map(({ id }) => {
             const upper = stackedOn(id);
             const scale = upper.scale === undefined ? 1 : upper.scale;
-            const { width, depth, radius } = STACK_FOOTPRINTS[upper.kind];
+            const sized = ({ width, depth, radius }) => ({
+              width: width * scale,
+              depth: depth * scale,
+              radius: radius * scale,
+            });
             return {
               id,
               upper: upper.id,
@@ -3394,9 +3410,8 @@ export function createScene(
               x: upper.x,
               z: upper.z,
               yaw: upper.yaw || 0,
-              width: width * scale,
-              depth: depth * scale,
-              radius: radius * scale,
+              outline: sized(STACK_OUTLINES[upper.kind]),
+              reach: sized(STACK_FOOTPRINTS[upper.kind]),
             };
           }),
         // Each contact shade: its piece's id, its size and how dark it is

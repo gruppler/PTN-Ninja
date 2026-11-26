@@ -240,28 +240,40 @@ const RIM_FRAGMENT = /* glsl */ `
 // fading to nothing uStackReach away from it, over the last uStackFeather of
 // that, measured in the room: across
 // the top face beyond the footprint, and down the rounded edge below it.
-// Each kind's footprint on what it lies on, as the stack contact measures
-// from it, before its yaw: its width, depth and corners' radius (a wall is
-// a flat stood on edge about z). Each is the outline lying FLAT_RADIUS past
-// where the piece touches: a flat's and a wall's own outline, whose edges
-// are rounded by FLAT_RADIUS; a capstone's base, which touches CAP_FOOT
-// inside its outline, grown to match, so that its contact reaches as far
-// past where it touches as a wall's does past its rounded foot (most of a
-// wall's dark lies under that rounding, seen from low down; a capstone's
-// chamfer hides next to none).
-const CAP_STACK_RADIUS = CAP_DIAMETER / 2 - CAP_FOOT + FLAT_RADIUS;
-export const STACK_FOOTPRINTS = {
+// Each kind's outline on what it lies on, before its yaw: its width, depth
+// and corners' radius (a wall is a flat stood on edge about z). Across the
+// lower piece's top the stack contact is measured from it.
+export const STACK_OUTLINES = {
   flat: { width: FLAT_SIZE, depth: FLAT_SIZE, radius: FLAT_RADIUS },
   wall: { width: FLAT_THICKNESS, depth: FLAT_SIZE, radius: FLAT_RADIUS },
+  cap: { width: CAP_DIAMETER, depth: CAP_DIAMETER, radius: CAP_DIAMETER / 2 },
+};
+// And how far each reaches out over the lower piece's rounded edge, for
+// the overhang (STACK_FRAGMENT): the outline lying FLAT_RADIUS past where
+// the piece touches. A flat's and a wall's is their own outline, whose
+// edges are rounded by FLAT_RADIUS; a capstone's base touches CAP_FOOT
+// inside its outline, so its reach is grown to match: under it the dark goes
+// as far down the lower piece's rounded edge as under a wall's rounded foot
+// (most of a wall's dark lies under that rounding, seen from low down; a
+// capstone's chamfer hides next to none). From above it changes nothing:
+// it acts only under the outline, which the piece itself hides.
+const CAP_STACK_REACH = CAP_DIAMETER / 2 - CAP_FOOT + FLAT_RADIUS;
+export const STACK_FOOTPRINTS = {
+  ...STACK_OUTLINES,
   cap: {
-    width: 2 * CAP_STACK_RADIUS,
-    depth: 2 * CAP_STACK_RADIUS,
-    radius: CAP_STACK_RADIUS,
+    width: 2 * CAP_STACK_REACH,
+    depth: 2 * CAP_STACK_REACH,
+    radius: CAP_STACK_REACH,
   },
 };
 const glslShape = ({ width, depth, radius }) =>
   `vec3(${[width / 2, depth / 2, radius].map((v) => v.toFixed(5)).join(", ")})`;
 const STACK_SHAPES = {
+  flat: glslShape(STACK_OUTLINES.flat),
+  wall: glslShape(STACK_OUTLINES.wall),
+  cap: glslShape(STACK_OUTLINES.cap),
+};
+const STACK_REACHES = {
   flat: glslShape(STACK_FOOTPRINTS.flat),
   wall: glslShape(STACK_FOOTPRINTS.wall),
   cap: glslShape(STACK_FOOTPRINTS.cap),
@@ -292,6 +304,9 @@ const STACK_FRAGMENT = /* glsl */ `
       vec3 stackShape = stackScale * (stackKind < 1.5
         ? ${STACK_SHAPES.flat}
         : stackKind < 2.5 ? ${STACK_SHAPES.wall} : ${STACK_SHAPES.cap});
+      vec3 stackReachShape = stackScale * (stackKind < 1.5
+        ? ${STACK_REACHES.flat}
+        : stackKind < 2.5 ? ${STACK_REACHES.wall} : ${STACK_REACHES.cap});
       // Into the frame of the piece above: moved to its middle (aPiece.yz,
       // where it lies off this one's), then turned by its yaw
       vec2 stackRel = vStackRel.xz - vStackOff;
@@ -301,24 +316,35 @@ const STACK_FRAGMENT = /* glsl */ `
         stackRel.x * stackCos - stackRel.y * stackSin,
         stackRel.x * stackSin + stackRel.y * stackCos
       );
-      // How far inside the footprint in plan (outside, negative), and
-      // below it
+      // How far inside its outline in plan (outside, negative), and below
+      // it
       float stackIn = rimInset(abs(stackP), stackShape.xy, stackShape.z);
       float stackGap = max(-vStackRel.y, 0.0);
-      // How far the footprint reaches out past this piece's own outline,
-      // here: an overhang, where the piece on it sits off it or is wider
-      // (none for a flat squarely on a flat). Below an overhang the dark
-      // goes as much deeper, down the rounded edge and the side under it.
+      // How far its reach (STACK_FOOTPRINTS) lies out past this piece's
+      // own outline, here: an overhang, where the piece on it sits off it
+      // or is wider (none for a flat squarely on a flat). Under its outline
+      // the dark goes as much deeper, down the rounded edge and the side;
+      // eased in under the outline, so that none of it shows beyond it.
+      // (This piece's own outline: a capstone's is a circle, where one
+      // stands on another in the reserve. A wall is read here as if it
+      // lay flat, wrongly while it stands, when nothing lies on it but a
+      // capstone flattening it, whose contact is then faint: standOf.)
       #ifdef RIM_CYLINDER
         float stackOwn = uRimSize.x - length(vRimPos.xz);
       #else
         float stackOwn = rimInset(abs(vRimPos.xz), uRimSize.xx, uRimSize.z);
       #endif
       float stackSoft = ${STACK_OVER_SOFT.toFixed(4)} * stackScale;
-      float stackOver = stackReachOver(
-        stackIn - stackOwn * stackScale,
-        stackSoft
-      );
+      // (from a pixel in, so that a pixel the outline crosses, shaded at
+      // its middle, takes none either)
+      float stackPixel = fwidth(stackIn);
+      float stackOver = uStackOverhang
+        * smoothstep(stackPixel, stackPixel + stackSoft, stackIn)
+        * stackReachOver(
+          rimInset(abs(stackP), stackReachShape.xy, stackReachShape.z)
+            - stackOwn * stackScale,
+          stackSoft
+        );
       float stackDistance = length(vec2(
         max(-stackIn, 0.0),
         max(stackGap - stackOver, 0.0)
@@ -470,6 +496,9 @@ export function stackContact() {
     uStackStrength: { value: STACK_CONTACT_STRENGTH },
     uStackReach: { value: STACK_CONTACT_REACH },
     uStackFeather: { value: STACK_CONTACT_FEATHER },
+    // Whether the overhang (STACK_FRAGMENT) is drawn: 1, but for a test
+    // comparing with the contact as it was without it
+    uStackOverhang: { value: 1 },
   };
 }
 
@@ -562,6 +591,7 @@ export function pieceMaterial({
       uniform float uStackStrength;
       uniform float uStackReach;
       uniform float uStackFeather;
+      uniform float uStackOverhang;
       ${RIM_HEAD}
       ${STACK_HEAD}
       ${TEXTURE_HEAD}
