@@ -164,6 +164,9 @@ const SLIDERS = [
     step: 1,
   },
   { key: "reliefAzimuth", label: "Relief light azimuth", max: 360, step: 5 },
+  // The cavity (textures.js CAVITY): the colour darker in the relief's low
+  // places and lighter on its high ones
+  { key: "cavity", label: "Cavity", max: 1, step: 0.01 },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would

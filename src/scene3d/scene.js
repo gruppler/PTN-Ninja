@@ -108,6 +108,7 @@ import {
   RELIEF_AZIMUTH,
   RELIEF_ELEVATION,
   RELIEF_LIGHT,
+  CAVITY,
   afterChunk,
   replaceChunk,
 } from "./textures";
@@ -239,7 +240,8 @@ const PANEL_TURN = -Math.PI / 2;
 // (the lamps' highlights and that reflection) shows, as a share of what the
 // camera's tilt shows (glass.js glassShine). And task 21's prototypes, for
 // Craig to judge, each off at its default: the relief light's strength and
-// its elevation and azimuth, in degrees (textures.js RELIEF_LIGHT).
+// its elevation and azimuth, in degrees (textures.js RELIEF_LIGHT); the
+// cavity's strength (CAVITY).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -260,6 +262,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   reliefLight: RELIEF_LIGHT,
   reliefElevation: RELIEF_ELEVATION,
   reliefAzimuth: RELIEF_AZIMUTH,
+  cavity: CAVITY,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -277,6 +280,7 @@ const lookOf = (look) => {
     reliefLight: strength,
     reliefElevation: degrees(Math.asin(Math.min(1, Math.max(-1, y)))),
     reliefAzimuth: (degrees(Math.atan2(-x, z)) + 360) % 360,
+    cavity: look.uCavity.value,
   };
 };
 

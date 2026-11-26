@@ -4442,3 +4442,32 @@ for (const tier of ["medium", "low"]) {
     expect(tuned.reliefAzimuth).toBeCloseTo(45, 4);
   });
 }
+
+// B. The cavity (textures.js CAVITY): off (0) by default, where the frame is
+// the frame with it set to 0, at Medium and Low; on, a plain stone top's
+// relief shows in its colour, its average colour near what it was
+for (const tier of ["medium", "low"]) {
+  test(`the cavity is off by default, and on darkens a top's low places${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    await show(page, "classic", LONE_FLAT);
+    await setMaterials(page, allOf("stone", { bump: 0.75, pattern: 0 }));
+    await atTier(page, tier);
+    const programs = await programsOf(page);
+    expect(await tuningDiff(page, {}, { cavity: 0 })).toEqual({
+      count: 0,
+      max: 0,
+    });
+    const off = await topAt(page, {});
+    const on = await topAt(page, { cavity: 0.25 });
+    const text = JSON.stringify({ off, on });
+    expect(on.detail, text).toBeGreaterThan(2 * off.detail);
+    // (the mean of the height over one top is not quite 0: on this top, at
+    // 0.5, 6 levels lighter)
+    expect(apart(on.mean, off.mean), text).toBeLessThanOrEqual(4);
+    expect(await programsOf(page)).toBe(programs);
+    expect(
+      (await page.evaluate(() => window.__vm.BoardScene.scene.tuning())).cavity
+    ).toBe(0);
+  });
+}

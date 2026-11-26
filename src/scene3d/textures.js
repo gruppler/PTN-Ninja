@@ -37,6 +37,12 @@ export const CLEARCOAT_ROUGHNESS = 0.15;
 export const RELIEF_LIGHT = 0;
 export const RELIEF_ELEVATION = 20;
 export const RELIEF_AZIMUTH = 45;
+// The cavity (a prototype, the tuning panel's only, task 21): the colour
+// darkened in the relief's low places and lifted on its high ones by the
+// height itself, times 1 + CAVITY × Bump × (h − its mean), h the height
+// surfaceAt gives (about −1 to 1), so that a face's average colour stays.
+// Off (0) by default.
+export const CAVITY = 0;
 // The relief light's direction in the room, toward the light, from its
 // elevation and azimuth in degrees
 export const reliefDirection = (elevation, azimuth) => {
@@ -393,6 +399,8 @@ export const TEXTURE_HEAD = /* glsl */ `
   uniform float uMatFade;
   // The relief light: its direction in the room, and its strength (w)
   uniform vec4 uReliefLight;
+  // The cavity's strength (CAVITY)
+  uniform float uCavity;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
@@ -1106,6 +1114,17 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       tex.v,
       matC.y,
       texAmount
+    );
+  }
+  // The cavity (CAVITY): on stone, wood and brushed metal, by the height
+  // less its mean (stone's veins' crests, −0.3 of PROC_VEINS on average;
+  // the others' 0), never past 1 nor below 0. At 0 it is never applied.
+  if (uCavity > 0.0 && texKind >= 1 && texKind <= 3) {
+    float texHMean = texKind == 1 ? -0.3 * PROC_VEINS : 0.0;
+    diffuseColor.rgb = clamp(
+      diffuseColor.rgb * (1.0 + uCavity * matA.w * (tex.h - texHMean)),
+      0.0,
+      1.0
     );
   }
   float texR = tex.r;

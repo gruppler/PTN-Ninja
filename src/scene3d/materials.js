@@ -31,6 +31,7 @@ import {
   RELIEF_AZIMUTH,
   RELIEF_ELEVATION,
   RELIEF_LIGHT,
+  CAVITY,
   afterChunk,
   packMaterial,
   noiseSpan,
@@ -419,7 +420,7 @@ const LOW_GLASS_FRAGMENT = /* glsl */ `
 // every textured material of a scene shares (pieceMaterial's and
 // surfaceMaterial's `look`), so that setLookTuning sets them all at once.
 // The relief light (textures.js RELIEF_LIGHT): its direction in the room
-// (toward it) and its strength.
+// (toward it) and its strength. The cavity's strength (CAVITY).
 export function lookTuning() {
   return {
     uReliefLight: {
@@ -428,6 +429,7 @@ export function lookTuning() {
         RELIEF_LIGHT
       ),
     },
+    uCavity: { value: CAVITY },
   };
 }
 export function setLookTuning(
@@ -436,12 +438,14 @@ export function setLookTuning(
     reliefLight = RELIEF_LIGHT,
     reliefElevation = RELIEF_ELEVATION,
     reliefAzimuth = RELIEF_AZIMUTH,
+    cavity = CAVITY,
   }
 ) {
   look.uReliefLight.value.set(
     ...reliefDirection(reliefElevation, reliefAzimuth),
     reliefLight
   );
+  look.uCavity.value = cavity;
 }
 
 // The uniforms of a material's three slots (TEXTURE_HEAD), each the default
