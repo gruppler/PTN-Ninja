@@ -40,6 +40,20 @@ export const CLEARCOAT_ROUGHNESS = 0.15;
 export const RELIEF_LIGHT = 0;
 export const RELIEF_ELEVATION = 20;
 export const RELIEF_AZIMUTH = 45;
+// The sky light (a prototype, the tuning panel's only, task 21): a soft,
+// broad light overhead that a surface reflects, so that a metal, which has
+// no diffuse light, reads its colour from straight above as a diffuse face
+// looking up does (the lights are set for those: lights.js lightNormal).
+// Added to the reflection, as the room's environment is, in the shader
+// (not the environment's map): its radiance SKY_LIGHT, in the level a
+// diffuse face looking up reads at, times max(r·up, 0)^SKY_FOCUS, r the
+// reflected view, times three.js's EnvironmentBRDF for the surface (so a
+// rougher surface reflects it as it does the room); and for a clearcoat,
+// on the clearcoat's own normal and F0. A uniform: no map to make again,
+// no recompile. Off (0) by default.
+export const SKY_LIGHT = 0;
+export const SKY_FOCUS = 2;
+
 // The cavity (a prototype, the tuning panel's only, task 21): the colour
 // darkened in the relief's low places and lifted on its high ones by the
 // height itself, times 1 + CAVITY × Bump × (h − its mean), h the height
@@ -430,6 +444,9 @@ export const TEXTURE_HEAD = /* glsl */ `
   uniform vec2 uWood;
   // The sheen layer's roughness (SHEEN_ROUGHNESS)
   uniform float uSheenRoughness;
+  // The sky light's radiance and how tight its lobe is (SKY_LIGHT,
+  // SKY_FOCUS)
+  uniform vec2 uSky;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
@@ -1219,6 +1236,38 @@ export const TEXTURE_RELIEF = /* glsl */ `
       relief,
       -(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse)
     );
+  }
+`;
+
+// After <lights_fragment_end>: the sky light (SKY_LIGHT), on every
+// textured surface, glass too; at radiance 0 it is never added
+export const TEXTURE_SKY = /* glsl */ `
+  if (uSky.x > 0.0) {
+    vec3 skyUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    float skyLobe = pow(
+      max(dot(reflect(-geometryViewDir, normal), skyUp), 0.0),
+      uSky.y
+    );
+    reflectedLight.indirectSpecular += uSky.x * skyLobe * EnvironmentBRDF(
+      normal,
+      geometryViewDir,
+      material.specularColorBlended,
+      material.specularF90,
+      material.roughness
+    );
+    #ifdef USE_CLEARCOAT
+      float skyCoatLobe = pow(
+        max(dot(reflect(-geometryViewDir, geometryClearcoatNormal), skyUp), 0.0),
+        uSky.y
+      );
+      clearcoatSpecularIndirect += uSky.x * skyCoatLobe * EnvironmentBRDF(
+        geometryClearcoatNormal,
+        geometryViewDir,
+        material.clearcoatF0,
+        material.clearcoatF90,
+        material.clearcoatRoughness
+      );
+    #endif
   }
 `;
 

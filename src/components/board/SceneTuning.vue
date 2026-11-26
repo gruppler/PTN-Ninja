@@ -195,6 +195,11 @@ const SLIDERS = [
     max: 3.3,
     step: 0.05,
   },
+  // A prototype, off by default: the sky light (textures.js SKY_LIGHT), a
+  // broad light overhead that surfaces reflect, so that a metal reads its
+  // colour from above; its radiance and how tight its lobe is
+  { key: "skyLight", label: "Sky light", max: 3, step: 0.05 },
+  { key: "skyFocus", label: "Sky light focus", min: 0.5, max: 16, step: 0.5 },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would

@@ -4652,3 +4652,51 @@ test("wood's Contrast follows the panel's woodShade and woodContrastMax", async 
     expect(f.now.turn, label).toBeLessThanOrEqual(15);
   }
 });
+
+// E. The sky light (textures.js SKY_LIGHT), a prototype: off (0) by
+// default, where the frame is the frame with it set to 0; on, a Brushed
+// Metal board seen from straight above reads lighter, toward its colour,
+// while a matte top of another material moves by a hair, compiling nothing
+test("the sky light is off by default, and on lifts a metal board toward its colour", async ({
+  page,
+}) => {
+  await show(page, "classic", LONE_FLAT, [0, 0]);
+  await orthographic(page);
+  const set = emptyMaterialSet();
+  set.all = { texture: "metal", pattern: 0 };
+  set.players.sync = false;
+  set.players[1].flat = { texture: "none" };
+  await setMaterials(page, set);
+  const programs = await programsOf(page);
+  expect(await tuningDiff(page, {}, { skyLight: 0 })).toEqual({
+    count: 0,
+    max: 0,
+  });
+  const tuned = await page.evaluate(() =>
+    window.__vm.BoardScene.scene.tuning()
+  );
+  expect([tuned.skyLight, tuned.skyFocus]).toEqual([0, 2]);
+  const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const at = async (values) => {
+    await page.evaluate(
+      (values) => window.__vm.BoardScene.scene.setTuning(values),
+      values
+    );
+    try {
+      const { x, z } = (await snapshot(page)).squares.find(
+        (q) => q.coord === "b5"
+      );
+      const [square] = await patches3D(page, [{ x, y: 0, z, half: 0.3 }]);
+      const [top] = await patches3D(page, [await flatTop(page, "d3", 0.2)]);
+      return { square: lum(square.mean), top: lum(top.mean) };
+    } finally {
+      await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+    }
+  };
+  const off = await at({});
+  const on = await at({ skyLight: 0.35 });
+  const text = JSON.stringify({ off, on });
+  expect(on.square - off.square, text).toBeGreaterThan(10);
+  expect(Math.abs(on.top - off.top), text).toBeLessThanOrEqual(3);
+  expect(await programsOf(page)).toBe(programs);
+});

@@ -28,12 +28,15 @@ import {
   TEXTURE_METALNESS,
   TEXTURE_NORMAL,
   TEXTURE_RELIEF,
+  TEXTURE_SKY,
   TEXTURE_ROUGHNESS,
   RELIEF_AZIMUTH,
   RELIEF_ELEVATION,
   RELIEF_LIGHT,
   CAVITY,
   SHEEN_ROUGHNESS,
+  SKY_FOCUS,
+  SKY_LIGHT,
   WOOD_CONTRAST_MAX,
   WOOD_SHADE,
   afterChunk,
@@ -428,6 +431,8 @@ const LOW_GLASS_FRAGMENT = /* glsl */ `
 // layer's roughness (SHEEN_ROUGHNESS). And, not a prototype but live,
 // wood's light and dark as a share of its colour variation and its colour
 // variation at Contrast 1 (textures.js WOOD_SHADE, WOOD_CONTRAST_MAX).
+// The sky light's radiance and how tight its lobe is (SKY_LIGHT,
+// SKY_FOCUS: a prototype again).
 export function lookTuning() {
   return {
     uReliefLight: {
@@ -439,6 +444,7 @@ export function lookTuning() {
     uCavity: { value: CAVITY },
     uSheenRoughness: { value: SHEEN_ROUGHNESS },
     uWood: { value: new Vector2(WOOD_SHADE, WOOD_CONTRAST_MAX) },
+    uSky: { value: new Vector2(SKY_LIGHT, SKY_FOCUS) },
   };
 }
 export function setLookTuning(
@@ -451,6 +457,8 @@ export function setLookTuning(
     sheenRoughness = SHEEN_ROUGHNESS,
     woodShade = WOOD_SHADE,
     woodContrastMax = WOOD_CONTRAST_MAX,
+    skyLight = SKY_LIGHT,
+    skyFocus = SKY_FOCUS,
   }
 ) {
   look.uReliefLight.value.set(
@@ -460,6 +468,7 @@ export function setLookTuning(
   look.uCavity.value = cavity;
   look.uSheenRoughness.value = sheenRoughness;
   look.uWood.value.set(woodShade, woodContrastMax);
+  look.uSky.value.set(skyLight, skyFocus);
 }
 
 // The uniforms of a material's three slots (TEXTURE_HEAD), each the default
@@ -510,6 +519,7 @@ const withLook = (fragment) => {
   fragment = afterChunk(fragment, "roughnessmap_fragment", TEXTURE_ROUGHNESS);
   fragment = afterChunk(fragment, "metalnessmap_fragment", TEXTURE_METALNESS);
   fragment = afterChunk(fragment, "normal_fragment_maps", TEXTURE_NORMAL);
+  fragment = afterChunk(fragment, "lights_fragment_end", TEXTURE_SKY);
   fragment = afterChunk(fragment, "lights_fragment_end", TEXTURE_RELIEF);
   return afterChunk(fragment, "lights_physical_fragment", TEXTURE_LAYERS);
 };

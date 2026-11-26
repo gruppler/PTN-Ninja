@@ -49,6 +49,9 @@ const TUNED = {
   // Wood's Contrast, live
   woodShade: 0.1,
   woodContrastMax: 2.5,
+  // Task 21's sky light, off
+  skyLight: 0,
+  skyFocus: 2,
 };
 // The scene's tuning is TUNED, key for key (environment is read back through
 // the lights' scale, so to 5 places)

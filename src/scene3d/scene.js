@@ -111,6 +111,8 @@ import {
   RELIEF_LIGHT,
   CAVITY,
   SHEEN_ROUGHNESS,
+  SKY_FOCUS,
+  SKY_LIGHT,
   WOOD_CONTRAST_MAX,
   WOOD_SHADE,
   afterChunk,
@@ -250,7 +252,9 @@ const PANEL_TURN = -Math.PI / 2;
 // board is measured as a flat's (contact.js CAP_SHADE). Then, live (the
 // scene draws with them), wood's light and dark as a share of its colour
 // variation and its colour variation at Contrast 1 (textures.js WOOD_SHADE
-// and WOOD_CONTRAST_MAX), for Craig to tune.
+// and WOOD_CONTRAST_MAX), for Craig to tune. And a prototype again, off:
+// the sky light's radiance and how tight its lobe is (SKY_LIGHT,
+// SKY_FOCUS).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -276,6 +280,8 @@ export const TUNING_DEFAULTS = Object.freeze({
   capBoardShade: CAP_SHADE,
   woodShade: WOOD_SHADE,
   woodContrastMax: WOOD_CONTRAST_MAX,
+  skyLight: SKY_LIGHT,
+  skyFocus: SKY_FOCUS,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -297,6 +303,8 @@ const lookOf = (look) => {
     sheenRoughness: look.uSheenRoughness.value,
     woodShade: look.uWood.value.x,
     woodContrastMax: look.uWood.value.y,
+    skyLight: look.uSky.value.x,
+    skyFocus: look.uSky.value.y,
   };
 };
 
