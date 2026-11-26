@@ -176,6 +176,14 @@ const SLIDERS = [
     max: 1,
     step: 0.05,
   },
+  // A capstone's shade on the board measured as a flat's (contact.js
+  // CAP_SHADE): 0 as it was, 1 the variant
+  {
+    key: "capBoardShade",
+    label: "Capstone board shade as a flat's",
+    max: 1,
+    step: 0.05,
+  },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would

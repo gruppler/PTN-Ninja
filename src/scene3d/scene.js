@@ -49,6 +49,7 @@ import {
 import { isEqual } from "lodash";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
+  CAP_SHADE,
   CONTACT_FEATHER,
   CONTACT_SPREAD,
   CONTACT_STRENGTH,
@@ -242,8 +243,9 @@ const PANEL_TURN = -Math.PI / 2;
 // camera's tilt shows (glass.js glassShine). And task 21's prototypes, for
 // Craig to judge, each off at its default: the relief light's strength and
 // its elevation and azimuth, in degrees (textures.js RELIEF_LIGHT); the
-// cavity's strength (CAVITY); and the sheen layer's roughness (at
-// SHEEN_ROUGHNESS, as it always was).
+// cavity's strength (CAVITY); the sheen layer's roughness (at
+// SHEEN_ROUGHNESS, as it always was); and how far a capstone's shade on the
+// board is measured as a flat's (contact.js CAP_SHADE).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -266,6 +268,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   reliefAzimuth: RELIEF_AZIMUTH,
   cavity: CAVITY,
   sheenRoughness: SHEEN_ROUGHNESS,
+  capBoardShade: CAP_SHADE,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -2719,6 +2722,7 @@ export function createScene(
         strength: tuning.contactStrength,
         spread: tuning.contactSpread,
         feather: tuning.contactFeather,
+        cap: tuning.capBoardShade,
       });
       setStackContact(stack, {
         strength: tuning.stackStrength,
@@ -2754,6 +2758,7 @@ export function createScene(
         contactStrength: shade.strength,
         contactSpread: shade.spread,
         contactFeather: shade.feather,
+        capBoardShade: shade.cap,
         stackStrength: stack.uStackStrength.value,
         stackReach: stack.uStackReach.value,
         stackFeather: stack.uStackFeather.value,

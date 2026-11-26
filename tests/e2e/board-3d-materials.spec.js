@@ -4527,3 +4527,40 @@ for (const tier of ["medium", "high"]) {
     expect(await programsOf(page)).toBe(programs);
   });
 }
+
+// A capstone's shade on the board measured as a flat's (contact.js
+// CAP_SHADE, the panel's capBoardShade): at its default the frame is the
+// frame with it set to 0; at 1, from straight above, the ring round the
+// capstone is as it was within a hair (the capstone hides everything it
+// changes, but for the chords of its outline's facets and the pixels its
+// outline crosses), and from low down, under the chamfer at its foot, the
+// board is darker
+const LONE_CAP = '[Size "5"]\n[TPS "x5/x5/x2,1C,x2/x5/x5 1 3"]';
+test("a capstone's board shade as a flat's is off by default, and from above changes only a hair", async ({
+  page,
+}) => {
+  await show(page, "classic", LONE_CAP);
+  const programs = await programsOf(page);
+  expect(await tuningDiff(page, {}, { capBoardShade: 0 })).toEqual({
+    count: 0,
+    max: 0,
+  });
+  expect(
+    (await page.evaluate(() => window.__vm.BoardScene.scene.tuning()))
+      .capBoardShade
+  ).toBe(0);
+  await view(page, [0, 0]);
+  await orthographic(page);
+  const above = await tuningDiff(page, {}, { capBoardShade: 1 });
+  // (measured: 157 pixels, by up to 2 levels, at 1600 x 1200: the chords
+  // and the pixels the outline crosses)
+  expect(above.max, JSON.stringify(above)).toBeLessThanOrEqual(3);
+  expect(above.count, JSON.stringify(above)).toBeLessThan(400);
+  await setUI(page, "perspective", 5);
+  await setUI(page, "board3DZoom", 2.5);
+  await view(page, [0, 1.45]);
+  const low = await tuningDiff(page, {}, { capBoardShade: 1 });
+  expect(low.count, JSON.stringify(low)).toBeGreaterThan(50);
+  expect(low.max, JSON.stringify(low)).toBeGreaterThan(10);
+  expect(await programsOf(page)).toBe(programs);
+});

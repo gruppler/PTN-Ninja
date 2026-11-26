@@ -21,7 +21,7 @@ import {
   Vector3,
   ZeroFactor,
 } from "three";
-import { FLAT_RADIUS } from "./dimensions";
+import { CAP_FOOT, FLAT_RADIUS } from "./dimensions";
 import { flatPlane } from "./geometry";
 
 // How much darker the footprint's edge is drawn: the blend multiplies the
@@ -53,6 +53,22 @@ export const CONTACT_UNDER_FROM = 0.9;
 // round it is, inward from the footprint's edge, in squares: the pieces'
 // edge rounding (dimensions.js FLAT_RADIUS and CAP_RADIUS)
 export const CONTACT_UNDER_RAMP = FLAT_RADIUS;
+
+// The capstone's shade measured as a flat's and a wall's are (a prototype,
+// the tuning panel's only, task 21): 0, as it always was, to 1. A flat or a
+// wall touches the board FLAT_RADIUS inside its footprint's edge, under its
+// rounded foot; a capstone CAP_FOOT inside, under its chamfer, so its
+// shade's darkest part lies hidden under the chamfer, where a flat's and a
+// wall's shows from low down under its foot. At 1, under a capstone's
+// footprint (and only there: from straight above, the capstone hides all
+// of it) the distance is stretched by FLAT_RADIUS / CAP_FOOT, so that its
+// shade is as dark where it touches, and over the band under its chamfer,
+// as a flat's is where it touches and under its foot; outside its
+// footprint it is as it was. Only an opaque piece's (a see-through one's
+// board shows through it from above).
+export const CAP_SHADE = 0;
+export const capStretch = (share) =>
+  1 + Math.min(Math.max(share, 0), 1) * (FLAT_RADIUS / CAP_FOOT - 1);
 
 // How dark a piece's shade under it is, as a share of its opacity, at the
 // alpha `alpha` of the surface it rests on: CONTACT_UNDER up to
@@ -101,6 +117,7 @@ const fragmentShader = /* glsl */ `
   uniform float strength;
   uniform float spread;
   uniform float feather;
+  uniform float capStretch;
   varying vec2 local;
   varying vec3 shape;
   varying float solid;
@@ -125,8 +142,14 @@ const fragmentShader = /* glsl */ `
           d
         )
       );
+    // (a round footprint, a capstone's, stretched under it: CAP_SHADE)
+    float dShade = d < 0.0
+      && solidUnder == solid
+      && shape.z >= min(shape.x, shape.y) - 0.0001
+      ? d * capStretch
+      : d;
     float shade =
-      1.0 - strength * dark * (1.0 - smoothstep(spread - ramp, spread, d));
+      1.0 - strength * dark * (1.0 - smoothstep(spread - ramp, spread, dShade));
     gl_FragColor = vec4(vec3(shade), 1.0);
   }
 `;
@@ -139,6 +162,7 @@ export function createContactShade(parent) {
       strength: { value: CONTACT_STRENGTH },
       spread: { value: CONTACT_SPREAD },
       feather: { value: CONTACT_FEATHER },
+      capStretch: { value: capStretch(CAP_SHADE) },
     },
     // dst = dst × srcColor; the alpha already drawn is left alone
     blending: CustomBlending,
@@ -158,6 +182,8 @@ export function createContactShade(parent) {
   // The shades as last set, and how far each spreads
   let last = [];
   let spread = CONTACT_SPREAD;
+  // CAP_SHADE's share, as last set
+  let capShare = CAP_SHADE;
   const matrix = new Matrix4();
   const position = new Vector3();
   const quaternion = new Quaternion();
@@ -240,15 +266,19 @@ export function createContactShade(parent) {
 
     // How dark the shades are, how far they spread and how soft their edge
     // is (CONTACT_STRENGTH, CONTACT_SPREAD and CONTACT_FEATHER by default),
-    // and what they are now
+    // and how far a capstone's is measured as a flat's (CAP_SHADE), and
+    // what they are now
     setLook({
       strength = CONTACT_STRENGTH,
       spread: next = CONTACT_SPREAD,
       feather = CONTACT_FEATHER,
+      cap = CAP_SHADE,
     }) {
       material.uniforms.strength.value = strength;
       material.uniforms.spread.value = next;
       material.uniforms.feather.value = feather;
+      material.uniforms.capStretch.value = capStretch(cap);
+      capShare = Math.min(Math.max(cap, 0), 1);
       if (next !== spread) {
         spread = next;
         this.set(last);
@@ -259,6 +289,7 @@ export function createContactShade(parent) {
         strength: material.uniforms.strength.value,
         spread: material.uniforms.spread.value,
         feather: material.uniforms.feather.value,
+        cap: capShare,
       };
     },
 
