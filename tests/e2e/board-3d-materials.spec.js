@@ -1430,6 +1430,13 @@ const allOf = (texture, fields = {}) => {
   ["flat", "cap"].forEach((slot) => (set.players[1][slot] = at("piece")));
   return set;
 };
+// Brushed Metal is metal (its texture's, since task 20: no Metalness of
+// its own), and a metal's colour is what it reflects: the tests that read
+// a pattern's colour read it at roughness 1, without the sharp reflections
+// that would move with the view and drown the pattern. (Before task 20
+// they read metal's pattern on a part of metalness 0, which no material
+// draws any more.)
+const matte = (texture) => (texture === "metal" ? { roughness: 1 } : {});
 // Colours' mean in linear light, as levels
 const meanOf = (colors) =>
   [0, 1, 2].map((c) =>
@@ -1568,7 +1575,10 @@ test("Contrast and Scale set the pattern's strength and size", async ({
   await show(page, "classic", EMPTY_8, [0, 0]);
   for (const texture of TEXTURES) {
     const at = async (fields) => {
-      await setMaterials(page, allOf(texture, { bump: 0, ...fields }));
+      await setMaterials(
+        page,
+        allOf(texture, { bump: 0, ...matte(texture), ...fields })
+      );
       return d4(page);
     };
     // Contrast 0 is the plain colour; the default shows the pattern
@@ -1586,9 +1596,11 @@ test("Contrast and Scale set the pattern's strength and size", async ({
     // twice as fine or as large: a pattern four times finer fades out its
     // finest detail where a pixel would hold it, by design). Wood's range is
     // finer (textures.js patternScale, √8 a half), so it is read close up
-    // (zoom 3), from 0.5 to 1.
+    // (zoom 3), from 0.5 to 1. Brushed Metal, metal, reflects its
+    // surroundings beside its pattern, which at the default view hides its
+    // finest scale's detail: it is read close up too, over the same range.
     const wood = texture === "wood";
-    await setUI(page, "board3DZoom", wood ? 3 : 1);
+    await setUI(page, "board3DZoom", wood || texture === "metal" ? 3 : 1);
     const [a, b, c] = wood ? [0.5, 0.75, 1] : [0.25, 0.5, 0.75];
     const fine = roughnessOf((await at({ pattern: 1, scale: a })).grid);
     const usual = roughnessOf((await at({ pattern: 1, scale: b })).grid);
@@ -1639,10 +1651,23 @@ for (const tier of TIERED)
         );
       };
       await setMaterials(page, allOf("none"));
-      const plain = await means();
+      const none = await means();
       for (const texture of TEXTURES) {
+        // (Brushed Metal against plain metal: its metalness, the texture's
+        // since task 20, changes the colour seen whatever its pattern)
+        let plain = none;
+        if (texture === "metal") {
+          await setMaterials(
+            page,
+            allOf(texture, { pattern: 0, uniqueness: 1, ...matte(texture) })
+          );
+          plain = await means();
+        }
         for (const pattern of [0.5, 1]) {
-          await setMaterials(page, allOf(texture, { pattern, uniqueness: 1 }));
+          await setMaterials(
+            page,
+            allOf(texture, { pattern, uniqueness: 1, ...matte(texture) })
+          );
           const mean = await means();
           [0, 1].forEach((kind) =>
             expect(
@@ -1663,14 +1688,28 @@ for (const tier of TIERED)
   )}`, async ({ page }) => {
     await show(page, "classic", SPREAD_8, [0, 0]);
     await atTier(page, tier);
-    const wanted = { 1: rgbOf("#cfd8dc"), 2: rgbOf("#546e7a") };
+    const colours = { 1: rgbOf("#cfd8dc"), 2: rgbOf("#546e7a") };
+    const meansOf = (tops) =>
+      Object.fromEntries(
+        [1, 2].map((player) => {
+          const mine = tops.filter((top) => top.color === player);
+          expect(mine.length).toBe(16);
+          return [player, meanOf(mine.map((top) => top.mean))];
+        })
+      );
     for (const texture of TEXTURES) {
+      // (Brushed Metal against its plain metal: its metalness, the
+      // texture's since task 20, changes the colour seen whatever its
+      // pattern)
+      let wanted = colours;
+      if (texture === "metal") {
+        await setMaterials(page, allOf(texture, { pattern: 0, uniqueness: 1 }));
+        wanted = meansOf(await pieceTops(page, 0.15));
+      }
       await setMaterials(page, allOf(texture, { pattern: 1, uniqueness: 1 }));
-      const tops = await pieceTops(page, 0.15);
+      const means = meansOf(await pieceTops(page, 0.15));
       [1, 2].forEach((player) => {
-        const mine = tops.filter((top) => top.color === player);
-        expect(mine.length).toBe(16);
-        const mean = meanOf(mine.map((top) => top.mean));
+        const mean = means[player];
         expect(
           colorMatches(mean, wanted[player]),
           `${texture} ${player}: ${mean}, ${wanted[player]}`
@@ -3639,9 +3678,23 @@ test("bump keeps the colour from straight above, close up", async ({
   await setUI(page, "board3DZoom", 3);
   await sceneAtRest(page);
   await setMaterials(page, allOf("none"));
-  const plain = await pieceTops(page, 0.13);
+  const none = await pieceTops(page, 0.13);
   for (const texture of TEXTURES) {
-    await setMaterials(page, allOf(texture, { pattern: 0, bump: 1 }));
+    // (Brushed Metal against its own plain metal, unbumped: its metalness,
+    // the texture's since task 20, changes the colour seen whatever its
+    // relief)
+    let plain = none;
+    if (texture === "metal") {
+      await setMaterials(
+        page,
+        allOf(texture, { pattern: 0, bump: 0, ...matte(texture) })
+      );
+      plain = await pieceTops(page, 0.13);
+    }
+    await setMaterials(
+      page,
+      allOf(texture, { pattern: 0, bump: 1, ...matte(texture) })
+    );
     const tops = await pieceTops(page, 0.13);
     tops.forEach((top, i) =>
       expect(
@@ -4220,7 +4273,13 @@ test("Scale X, Y and Z size the pattern along the part's own axes", async ({
     const steps = async (scales) => {
       await setMaterials(
         page,
-        allOf("metal", { pattern: 1, bump: 0, scale: 0.6, ...scales })
+        allOf("metal", {
+          pattern: 1,
+          bump: 0,
+          scale: 0.6,
+          ...matte("metal"),
+          ...scales,
+        })
       );
       const spots = await spotsOf(page);
       const { dimensions: d } = await page.evaluate(() =>
