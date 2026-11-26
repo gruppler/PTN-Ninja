@@ -20,6 +20,7 @@ const {
 const {
   GLASS_COLORS,
   alphaChanges,
+  partsColorChanges,
   slotAlpha,
   slotColorChanges,
   slotColors,
@@ -381,6 +382,101 @@ test("Glass then Reset gives the theme's colours back key for key", () => {
         );
         const reset = applied(glass, alphaChanges(glass, reference));
         expect(reset, `${name}, ${slot} ${alpha}`).toEqual(reference);
+      }
+    }
+  }
+});
+
+// An edit that goes to several parts at once (the open part and those
+// linked to it, MaterialEditor's targets) is one edit: a part it makes
+// glass is never pinned back by another part's change in it. With Flat
+// Edges and Capstones both its parts, the Wall is written with the
+// Capstone colour, neither pinned, in either order; so too the two
+// borders. A part alone pins as before, and Reset gives back the
+// reference key for key.
+test("an edit to linked parts pins no part it writes", () => {
+  const colors = { player1special: "#203040", player1border: "#102030" };
+  for (const order of [
+    ["flatEdge", "cap"],
+    ["cap", "flatEdge"],
+  ]) {
+    const parts = order.map((slot) => [slot, one]);
+    expect(partsColorChanges(colors, parts, "glass"), order.join()).toEqual({
+      player1special: "#20304080",
+      player1wall: "#20304080",
+    });
+    expect(partsColorChanges(colors, parts, 0.25), order.join()).toEqual({
+      player1special: "#20304040",
+      player1wall: "#20304040",
+    });
+  }
+  for (const order of [
+    ["capBorder", "flatBorder"],
+    ["flatBorder", "capBorder"],
+  ]) {
+    const parts = order.map((slot) => [slot, one]);
+    expect(partsColorChanges(colors, parts, "glass"), order.join()).toEqual({
+      player1border: "#10203080",
+      player1capborder: "#10203080",
+    });
+  }
+  // Alone, each as slotColorChanges gives it: the pin as before
+  for (const slot of ["flatEdge", "cap", "flatBorder", "capBorder"]) {
+    for (const alpha of ["glass", 0.25, 1]) {
+      expect(
+        partsColorChanges(colors, [[slot, one]], alpha),
+        `${slot} ${alpha}`
+      ).toEqual(slotColorChanges(colors, slot, one, alpha));
+    }
+  }
+  expect(partsColorChanges(colors, [["cap", one]], "glass")).toEqual({
+    player1special: "#20304080",
+    player1wall: "#203040",
+  });
+  // Linked with a part that does not write the follower, the pin stays:
+  // Capstones and Flats (whose colour is the Flat's)
+  expect(
+    partsColorChanges(
+      { ...colors, player1flat: "#405060" },
+      [
+        ["flat", one],
+        ["cap", one],
+      ],
+      "glass"
+    )
+  ).toEqual({
+    player1flat: "#40506080",
+    player1special: "#20304080",
+    player1wall: "#203040",
+  });
+  // (nothing, for a bad alpha or no parts)
+  expect(partsColorChanges(colors, [["cap", one]], "x")).toEqual({});
+  expect(partsColorChanges(colors, [], "glass")).toEqual({});
+  // Glass then Reset: the reference again, key for key, the players
+  // together and apart
+  const built = computeMissing(classic()).colors;
+  for (const options of [one, { player: 1, sync: true }]) {
+    for (const pair of [
+      ["flatEdge", "cap"],
+      ["cap", "flatEdge"],
+      ["capBorder", "flatBorder"],
+      ["flatBorder", "capBorder"],
+    ]) {
+      for (const alpha of ["glass", 0.25]) {
+        const glass = applied(
+          built,
+          partsColorChanges(
+            built,
+            pair.map((slot) => [slot, options]),
+            alpha
+          )
+        );
+        const label = `${pair.join()} ${alpha} ${JSON.stringify(options)}`;
+        expect(slotAlpha(glass, pair[0], options), label).toBeLessThan(1);
+        expect(slotAlpha(glass, pair[1], options), label).toBeLessThan(1);
+        expect(applied(glass, alphaChanges(glass, built)), label).toEqual(
+          built
+        );
       }
     }
   }

@@ -300,10 +300,10 @@ import {
   drawnBorder,
   isSeamless,
   normalizeMaterialSet,
+  partsColorChanges,
   setSlot,
   setSync,
   slotAlpha,
-  slotColorChanges,
   slotColors,
   slotMaterial,
   slotSource,
@@ -1215,20 +1215,17 @@ export default {
       this.emitColors(this.colorChanges(alpha));
     },
     // The colour writes for an alpha (or "glass"): the open part's, and
-    // those of the parts an edit goes to
+    // those of the parts an edit goes to, as one edit (a part it writes is
+    // never pinned back by another's change: partsColorChanges)
     colorChanges(alpha) {
       const parts = this.slot === "all" ? [this.shown] : this.targets();
-      return Object.assign(
-        {},
-        ...parts.map((part) => {
+      return partsColorChanges(
+        this.colors,
+        parts.map((part) => {
           const [slot, p] = part.split(":");
-          return slotColorChanges(
-            this.colors,
-            slot,
-            { ...this.colorOptions, player: Number(p) || 1 },
-            alpha
-          );
-        })
+          return [slot, { ...this.colorOptions, player: Number(p) || 1 }];
+        }),
+        alpha
       );
     },
     emitColors(changes) {

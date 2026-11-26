@@ -669,34 +669,48 @@ const pinColors = (colors, changes, keys) => {
 // follows one written here, and isn't written, is kept as it was
 // (pinColors).
 export function slotColorChanges(colors, slot, options, alpha) {
+  return partsColorChanges(colors, [[slot, options]], alpha);
+}
+
+// The colour writes for one edit to several parts at once (the editor's
+// open part and the parts linked to it), each `[slot, options]`: each
+// part's own writes as slotColorChanges gives them, then the pins for the
+// whole edit together, so that a colour one of its parts writes is never
+// pinned back by another's change (Flat Edges and Capstones together: the
+// Wall written with the Capstone colour, not pinned at its old one).
+export function partsColorChanges(colors, parts, alpha) {
   colors = colors || {};
   const changes = {};
   if (alpha !== "glass" && !isNumber(alpha)) {
     return changes;
   }
-  const keys = slotColors(slot, options);
-  keys.forEach((key) => {
-    // (one that follows a colour written here goes on following it)
-    if (followsFallback(colors, key) && keys.includes(COLOR_FALLBACKS[key])) {
-      return;
-    }
-    const color = pieceColor(colors, key);
-    const parsed = parseHex(color);
-    if (!parsed) {
-      return;
-    }
-    const current = withAlpha(color, parsed[1]);
-    let next;
-    if (alpha === "glass") {
-      next = parsed[1] < 1 ? current : withAlpha(color, 0.5);
-    } else {
-      next = withAlpha(color, alpha);
-    }
-    if (next !== current) {
-      changes[key] = next;
-    }
+  const written = [];
+  parts.forEach(([slot, options]) => {
+    const keys = slotColors(slot, options);
+    written.push(...keys);
+    keys.forEach((key) => {
+      // (one that follows a colour this part writes goes on following it)
+      if (followsFallback(colors, key) && keys.includes(COLOR_FALLBACKS[key])) {
+        return;
+      }
+      const color = pieceColor(colors, key);
+      const parsed = parseHex(color);
+      if (!parsed) {
+        return;
+      }
+      const current = withAlpha(color, parsed[1]);
+      let next;
+      if (alpha === "glass") {
+        next = parsed[1] < 1 ? current : withAlpha(color, 0.5);
+      } else {
+        next = withAlpha(color, alpha);
+      }
+      if (next !== current) {
+        changes[key] = next;
+      }
+    });
   });
-  return pinColors(colors, changes, keys);
+  return pinColors(colors, changes, written);
 }
 
 // Every colour whose alpha Glass and Opacity write (slotColorChanges')

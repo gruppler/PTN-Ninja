@@ -1282,6 +1282,77 @@ test("Reset after Glass puts back every piece colour, key for key", async ({
   }
 });
 
+// (task 20, task-17-fix1-review I-a) Glass on a part linked to the part
+// whose colour its own follows is one edit for both: each goes glass and
+// neither pins the other (Flat Edges' Wall, which follows the Capstone
+// colour, written glass with it; so the two borders), whichever is open.
+// Unlinked, Glass on Capstones pins the Wall as before. Reset gives the
+// theme's colours back key for key.
+test("Glass on parts linked to the colour they follow makes both glass", async ({
+  page,
+}) => {
+  const colorsNow = () =>
+    store(page, "JSON.parse(JSON.stringify(state.ui.theme.colors))");
+  const before = await colorsNow();
+  // (the built-in theme's Wall and Capstone Border follow)
+  for (const key of ["player1wall", "player1capborder"]) {
+    expect(before, key).not.toHaveProperty(key);
+  }
+  const stone = textureDefaults("stone", "piece");
+  const pairs = [
+    ["flatEdge", "cap", ["wall", "special"]],
+    ["cap", "flatEdge", ["wall", "special"]],
+    ["capBorder", "flatBorder", ["capborder", "border"]],
+    ["flatBorder", "capBorder", ["capborder", "border"]],
+  ];
+  for (const [open, other, colors] of pairs) {
+    const set = emptyMaterialSet();
+    set.players[1][open] = stone;
+    set.players[1][other] = stone;
+    await setUI(page, "board3DMaterials", set);
+    await openMaterials(page);
+    await chooseSlot(page, open);
+    await expect(editing(page).locator("[data-material-linked]")).toBeVisible();
+    await expect(linkedToggle(page)).toHaveAttribute("aria-checked", "true");
+    await chooseTexture(page, "Glass");
+    const keys = [1, 2].flatMap((n) => colors.map((c) => `player${n}${c}`));
+    await expect
+      .poll(async () => {
+        const now = await colorsNow();
+        return keys.map((key) => now[key]);
+      }, `${open} with ${other}`)
+      .toEqual(keys.map(() => expect.stringMatching(/80$/)));
+    // (the follower written as the colour it follows, at its alpha)
+    const now = await colorsNow();
+    [1, 2].forEach((n) =>
+      expect(now[`player${n}${colors[0]}`], `${open} with ${other}`).toBe(
+        now[`player${n}${colors[1]}`]
+      )
+    );
+    await resetDialog(page);
+    await expect.poll(colorsNow, `${open} with ${other}`).toEqual(before);
+    await closeMaterials(page);
+  }
+  // Unlinked, Capstones alone: the Wall pinned as it was drawn
+  const set = emptyMaterialSet();
+  set.players[1].flatEdge = stone;
+  set.players[1].cap = stone;
+  await setUI(page, "board3DMaterials", set);
+  await openMaterials(page);
+  await chooseSlot(page, "cap");
+  await unlink(page);
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(() => store(page, "state.ui.theme.colors.player1special"))
+    .toMatch(/80$/);
+  expect(await store(page, "state.ui.theme.colors.player1wall")).toBe(
+    before.player1special
+  );
+  await resetDialog(page);
+  await expect.poll(colorsNow).toEqual(before);
+  await closeMaterials(page);
+});
+
 // A colour the theme itself makes see-through stays so, through either of
 // Reset's choices: only the editor's changes are put back
 test("Reset leaves glass the theme's own see-through colours", async ({
