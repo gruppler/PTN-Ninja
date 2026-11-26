@@ -34,9 +34,12 @@ const {
   withAlpha,
 } = require("../../src/utils/materials.js");
 const {
+  WOOD_CONTRAST_MAX,
   WOOD_SHADE,
+  WOOD_VARY_C,
   packMaterial,
   patternScale,
+  woodAmounts,
 } = require("../../src/scene3d/textures.js");
 const { parseImportedTheme } = require("../../src/themes.js");
 
@@ -633,14 +636,34 @@ test("wood's Contrast takes in a stored Color Variation", () => {
   );
 });
 
-// What the shader gets for wood at Contrast v: its colour variation v and
-// its light and dark WOOD_SHADE times v; another texture's light and dark
-// is its Contrast, and it has no colour variation
+// What the shader gets for wood at Contrast v: v twice, which it takes
+// (by the scene's uWood, the tuning panel's woodShade and woodContrastMax)
+// to its colour variation, WOOD_CONTRAST_MAX times v, and its light and
+// dark, WOOD_SHADE times that (task 21: Craig's ratio, 0.1, and 1 bold);
+// another texture's light and dark is its Contrast, and it has no colour
+// variation
 test("wood's Contrast packs its colour variation and its light and dark", () => {
+  expect(WOOD_SHADE).toBe(0.1);
+  expect(WOOD_CONTRAST_MAX).toBe(2.5);
+  // (under where a band's chroma would turn through grey)
+  expect(WOOD_CONTRAST_MAX * WOOD_VARY_C).toBeLessThan(1);
+  [
+    [0, 0, 0],
+    [0.5, 1.25, 0.125],
+    [1, 2.5, 0.25],
+  ].forEach(([v, variation, shade]) => {
+    const got = woodAmounts(v);
+    expect(got.variation, `${v}`).toBeCloseTo(variation, 6);
+    expect(got.shade, `${v}`).toBeCloseTo(shade, 6);
+  });
+  expect(woodAmounts(1, { shade: 0.3, max: 1.5 })).toEqual({
+    variation: 1.5,
+    shade: expect.closeTo(0.45, 6),
+  });
   for (const v of [0, 0.25, 0.5, 0.75, 1]) {
     const wood = packMaterial({ texture: "wood", pattern: v });
     expect(wood.c[1], `wood ${v}`).toBeCloseTo(v, 6);
-    expect(wood.a[1], `wood ${v}`).toBeCloseTo(WOOD_SHADE * v, 6);
+    expect(wood.a[1], `wood ${v}`).toBeCloseTo(v, 6);
     for (const texture of ["none", "stone", "metal"]) {
       const packed = packMaterial({ texture, pattern: v });
       expect(packed.a[1], `${texture} ${v}`).toBe(v);

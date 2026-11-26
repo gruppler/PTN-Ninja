@@ -4564,3 +4564,91 @@ test("a capstone's board shade as a flat's is off by default, and from above cha
   expect(low.max, JSON.stringify(low)).toBeGreaterThan(10);
   expect(await programsOf(page)).toBe(programs);
 });
+
+// D. Wood's Contrast (live, task 21): the shader takes Contrast v to colour
+// variation woodContrastMax times v and light and dark woodShade times
+// that (textures.js woodAmounts), by uniforms the tuning panel sets: at
+// their defaults the frame is the frame with them given; 0 is flat
+// whatever they are; at 1 each moves the wood, compiling nothing. And at 1,
+// on a light, a dark and a saturated colour, the board's mean lies no
+// further from the colour than the old slider's top drew it (Noise 1 and
+// Color Variation 1, which woodShade 1 and woodContrastMax 1 draw), and
+// 3 levels, and its late wood keeps the colour's hue (no hue flip).
+const WOOD_COLOURS = { light: "#e8dcc0", dark: "#3b2c22", red: "#c0302a" };
+test("wood's Contrast follows the panel's woodShade and woodContrastMax", async ({
+  page,
+}) => {
+  test.setTimeout(600000);
+  await show(page, "classic", LONE_FLAT);
+  const tuned = await page.evaluate(() =>
+    window.__vm.BoardScene.scene.tuning()
+  );
+  expect([tuned.woodShade, tuned.woodContrastMax]).toEqual([0.1, 2.5]);
+  await setMaterials(page, allOf("wood", { pattern: 1 }));
+  const programs = await programsOf(page);
+  expect(
+    await tuningDiff(page, {}, { woodShade: 0.1, woodContrastMax: 2.5 })
+  ).toEqual({ count: 0, max: 0 });
+  for (const values of [{ woodShade: 0.5 }, { woodContrastMax: 1 }]) {
+    const moved = await tuningDiff(page, {}, values);
+    expect(moved.count, JSON.stringify(values)).toBeGreaterThan(1000);
+  }
+  await setMaterials(page, allOf("wood", { pattern: 0 }));
+  expect(
+    await tuningDiff(page, {}, { woodShade: 1, woodContrastMax: 3 })
+  ).toEqual({ count: 0, max: 0 });
+  expect(await programsOf(page)).toBe(programs);
+
+  await view(page, [0, 0]);
+  await orthographic(page);
+  const { x, z } = (await snapshot(page)).squares.find((q) => q.coord === "c4");
+  const spot = { x, y: 0, z, half: 1.4 };
+  const found = [];
+  for (const [name, colour] of Object.entries(WOOD_COLOURS)) {
+    await saveCopy(page, "classic", { board1: colour, board2: colour });
+    await setMaterials(page, emptyMaterialSet());
+    const theme = meanOf((await pixelsAt(page, spot, 120)).pixels);
+    const set = emptyMaterialSet();
+    ["board", "board1", "board2"].forEach(
+      (slot) =>
+        (set[slot] = {
+          ...textureDefaults("wood", "board"),
+          uniqueness: 1,
+          pattern: 1,
+        })
+    );
+    await setMaterials(page, set);
+    const drawn = async (values) => {
+      await page.evaluate(
+        (values) => window.__vm.BoardScene.scene.setTuning(values),
+        values
+      );
+      try {
+        const { pixels } = await pixelsAt(page, spot, 120);
+        const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const late = pixels
+          .slice()
+          .sort((a, b) => lum(a) - lum(b))
+          .slice(0, Math.floor(pixels.length / 5));
+        return {
+          drift: Math.max(
+            ...[0, 1, 2].map((c) => Math.abs(meanOf(pixels)[c] - theme[c]))
+          ),
+          turn: turnBetween(hueOf(meanOf(late)), hueOf(theme)),
+        };
+      } finally {
+        await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+      }
+    };
+    found.push({
+      name,
+      now: await drawn({}),
+      old: await drawn({ woodShade: 1, woodContrastMax: 1 }),
+    });
+  }
+  const label = JSON.stringify(found);
+  for (const f of found) {
+    expect(f.now.drift, label).toBeLessThanOrEqual(f.old.drift + 3);
+    expect(f.now.turn, label).toBeLessThanOrEqual(15);
+  }
+});

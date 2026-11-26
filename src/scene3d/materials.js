@@ -7,6 +7,7 @@ import {
   MeshDepthMaterial,
   MeshPhysicalMaterial,
   ShaderChunk,
+  Vector2,
   Vector3,
   Vector4,
 } from "three";
@@ -33,6 +34,8 @@ import {
   RELIEF_LIGHT,
   CAVITY,
   SHEEN_ROUGHNESS,
+  WOOD_CONTRAST_MAX,
+  WOOD_SHADE,
   afterChunk,
   packMaterial,
   noiseSpan,
@@ -422,7 +425,9 @@ const LOW_GLASS_FRAGMENT = /* glsl */ `
 // surfaceMaterial's `look`), so that setLookTuning sets them all at once.
 // The relief light (textures.js RELIEF_LIGHT): its direction in the room
 // (toward it) and its strength. The cavity's strength (CAVITY). The sheen
-// layer's roughness (SHEEN_ROUGHNESS).
+// layer's roughness (SHEEN_ROUGHNESS). And, not a prototype but live,
+// wood's light and dark as a share of its colour variation and its colour
+// variation at Contrast 1 (textures.js WOOD_SHADE, WOOD_CONTRAST_MAX).
 export function lookTuning() {
   return {
     uReliefLight: {
@@ -433,6 +438,7 @@ export function lookTuning() {
     },
     uCavity: { value: CAVITY },
     uSheenRoughness: { value: SHEEN_ROUGHNESS },
+    uWood: { value: new Vector2(WOOD_SHADE, WOOD_CONTRAST_MAX) },
   };
 }
 export function setLookTuning(
@@ -443,6 +449,8 @@ export function setLookTuning(
     reliefAzimuth = RELIEF_AZIMUTH,
     cavity = CAVITY,
     sheenRoughness = SHEEN_ROUGHNESS,
+    woodShade = WOOD_SHADE,
+    woodContrastMax = WOOD_CONTRAST_MAX,
   }
 ) {
   look.uReliefLight.value.set(
@@ -451,6 +459,7 @@ export function setLookTuning(
   );
   look.uCavity.value = cavity;
   look.uSheenRoughness.value = sheenRoughness;
+  look.uWood.value.set(woodShade, woodContrastMax);
 }
 
 // The uniforms of a material's three slots (TEXTURE_HEAD), each the default

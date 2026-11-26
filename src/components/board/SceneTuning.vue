@@ -184,6 +184,17 @@ const SLIDERS = [
     max: 1,
     step: 0.05,
   },
+  // Wood's Contrast (live, not a prototype): its light and dark as a share
+  // of its colour variation, and its colour variation at Contrast 1
+  // (textures.js WOOD_SHADE and WOOD_CONTRAST_MAX; under 1 / WOOD_VARY_C,
+  // where a band's hue would flip)
+  { key: "woodShade", label: "Wood light and dark", max: 1, step: 0.01 },
+  {
+    key: "woodContrastMax",
+    label: "Wood Contrast at 1",
+    max: 3.3,
+    step: 0.05,
+  },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would

@@ -111,6 +111,8 @@ import {
   RELIEF_LIGHT,
   CAVITY,
   SHEEN_ROUGHNESS,
+  WOOD_CONTRAST_MAX,
+  WOOD_SHADE,
   afterChunk,
   replaceChunk,
 } from "./textures";
@@ -245,7 +247,10 @@ const PANEL_TURN = -Math.PI / 2;
 // its elevation and azimuth, in degrees (textures.js RELIEF_LIGHT); the
 // cavity's strength (CAVITY); the sheen layer's roughness (at
 // SHEEN_ROUGHNESS, as it always was); and how far a capstone's shade on the
-// board is measured as a flat's (contact.js CAP_SHADE).
+// board is measured as a flat's (contact.js CAP_SHADE). Then, live (the
+// scene draws with them), wood's light and dark as a share of its colour
+// variation and its colour variation at Contrast 1 (textures.js WOOD_SHADE
+// and WOOD_CONTRAST_MAX), for Craig to tune.
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -269,6 +274,8 @@ export const TUNING_DEFAULTS = Object.freeze({
   cavity: CAVITY,
   sheenRoughness: SHEEN_ROUGHNESS,
   capBoardShade: CAP_SHADE,
+  woodShade: WOOD_SHADE,
+  woodContrastMax: WOOD_CONTRAST_MAX,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -288,6 +295,8 @@ const lookOf = (look) => {
     reliefAzimuth: (degrees(Math.atan2(-x, z)) + 360) % 360,
     cavity: look.uCavity.value,
     sheenRoughness: look.uSheenRoughness.value,
+    woodShade: look.uWood.value.x,
+    woodContrastMax: look.uWood.value.y,
   };
 };
 

@@ -46,6 +46,9 @@ const TUNED = {
   cavity: 0,
   sheenRoughness: 0.6,
   capBoardShade: 0,
+  // Wood's Contrast, live
+  woodShade: 0.1,
+  woodContrastMax: 2.5,
 };
 // The scene's tuning is TUNED, key for key (environment is read back through
 // the lights' scale, so to 5 places)

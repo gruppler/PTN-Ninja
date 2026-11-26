@@ -75,22 +75,37 @@ export const patternScale = (scale, texture) => {
     : PATTERN_SCALE_RANGE ** (1 - 2 * s);
 };
 
-// Wood's light and dark at Contrast v (the material's `pattern`), beside
-// its colour variation, v (texVary): WOOD_SHADE times v. Contrast has been
-// wood's one slider for both since task 20. Chosen on a contact sheet of
-// 0.1, 0.3, 0.6 and 1 on a light, a dark and a saturated colour: below 1,
-// Contrast 1 draws wood no bolder than (at 0.1, fainter than) its old
-// defaults did, so that its defaults could not draw as before and still
-// leave 1 bold; at 1 its default Contrast (its old Noise) draws much as its
-// old defaults did, 0 its plain colour and 1 a bold grain.
-export const WOOD_SHADE = 1;
+// Wood's Contrast v (the material's `pattern`, its one slider for both
+// since task 20) sets its colour variation (texVary) at WOOD_CONTRAST_MAX
+// times v, past 1 at the slider's top so that 1 is bold, and its light and
+// dark at WOOD_SHADE times that: Craig's ratio, the grain led by its colour
+// variation with a little light and dark (task 21). Both are uniforms
+// (uWood), which the tuning panel sets (woodShade, woodContrastMax), so that
+// Craig can tune them; these are what the scene draws with when nothing is
+// stored. WOOD_CONTRAST_MAX stays under 1 / WOOD_VARY_C, where a band's
+// chroma would turn through grey to the opposite hue. At 2.5 wood's default
+// Contrast (0.65 a piece's, 0.7 a board's) draws much as its defaults did
+// before task 20 (a dark wood's grain as strong, a saturated one's a little
+// fainter), and above about 0.7 texVary's room keeps it from growing much
+// bolder: the room, not this, sets how bold wood can be at this ratio.
+export const WOOD_SHADE = 0.1;
+export const WOOD_CONTRAST_MAX = 2.5;
+// What the shader makes of wood's Contrast v: { variation, shade }, its
+// colour variation and its light and dark (each as the shader's other
+// textures' Contrast is: 1 the old slider's top)
+export const woodAmounts = (
+  v,
+  { shade = WOOD_SHADE, max = WOOD_CONTRAST_MAX } = {}
+) => ({ variation: max * v, shade: shade * max * v });
 
 // A Look as three vec4s: a = [texture index, its light and dark (Contrast;
-// wood's times WOOD_SHADE), uniqueness, bump], b = [roughness, metalness,
+// wood's Contrast, which the shader takes to its light and dark by uWood:
+// woodAmounts), uniqueness, bump], b = [roughness, metalness,
 // sheen, clearcoat] (metalness the texture's: textureMetalness), c = [how
 // much finer its pattern is along the part's x
-// (patternScale of Scale: its X), wood's colour variation (its Contrast; 0
-// for any other texture), along its y (of Scale Y), along its z (of Scale
+// (patternScale of Scale: its X), wood's colour variation (its Contrast,
+// which the shader takes to its colour variation by uWood; 0 for any other
+// texture), along its y (of Scale Y), along its z (of Scale
 // Z)], Y and Z Scale's where it has none of its own. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
 // in the default piece material. With `surface`, a glass surface (board,
@@ -125,7 +140,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
   return {
     a: [
       TEXTURE_INDEX[look.texture] || 0,
-      wood ? WOOD_SHADE * contrast : contrast,
+      contrast,
       field("uniqueness"),
       field("bump"),
     ],
@@ -316,6 +331,12 @@ export const WOOD_VARY_C = 0.3;
 export const WOOD_VARY_HUE = 0.08;
 export const WOOD_BAND_HUE = 0.06;
 export const WOOD_WARM = 0.96;
+// How much of the room a colour leaves below white and above black (beside
+// the light and dark) wood's colour variation may take in light (texVary):
+// the rest is left to its hue and chroma. A half until task 21, where the
+// colour variation went past 1 to make Contrast 1 bold, and the half held it
+// back: at Contrast 0.5 and 1 a dark wood read alike.
+export const WOOD_LIGHT_SHARE = 0.8;
 
 // How much finer a group's pattern is than its recipe's scale: a board,
 // panel or frame part is far larger than a piece
@@ -404,6 +425,9 @@ export const TEXTURE_HEAD = /* glsl */ `
   uniform vec4 uReliefLight;
   // The cavity's strength (CAVITY)
   uniform float uCavity;
+  // Wood's light and dark as a share of its colour variation, and its
+  // colour variation at Contrast 1 (WOOD_SHADE, WOOD_CONTRAST_MAX)
+  uniform vec2 uWood;
   // The sheen layer's roughness (SHEEN_ROUGHNESS)
   uniform float uSheenRoughness;
   varying float vMatSeed;
@@ -577,15 +601,16 @@ export const TEXTURE_HEAD = /* glsl */ `
   // base added to the pattern's; hue and chroma the half difference of base
   // moved in Oklab one way and the other (their curve's bend cancelling).
   // Each is sized for the material, not the point, so that it stays odd:
-  // the light within half the room base leaves below white and above black
-  // beside the pattern's, the hue and chroma shrunk till their largest
-  // (d and v at their ends) keeps every channel at or above 0 at the
-  // darkest the light can reach: none is ever clipped there. (Above, a
+  // the light within WOOD_LIGHT_SHARE of the room base leaves below white
+  // and above black beside the pattern's, the hue and chroma shrunk till
+  // their largest (d and v at their ends) keeps every channel at or above 0
+  // at the darkest the light can reach: none is ever clipped there. (Above, a
   // light colour's top channel may pass 1, as the pattern leaves it no
   // room: by up to about 7% for a cream or a pink at colour variation 0.5,
-  // 14% at 1, where a lit top already at white clips and its mean falls a
-  // few levels; Zen's tan and near-whites stay under 1.) Late wood is more saturated, by base's
-  // own chroma (a grey stays grey), and turned toward wood's warm hue
+  // 14% at 1 (more past it, task 21), where a lit top already at white
+  // clips and its mean falls a few levels; Zen's tan and near-whites stay
+  // under 1.) Late wood is more saturated, by base's own chroma (a grey
+  // stays grey), and turned toward wood's warm hue
   // (WOOD_WARM), as far as its hue lies near enough that this keeps its
   // family; a hue further round (a green, a blue, a purple) varies in
   // lightness and chroma alone.
@@ -598,17 +623,20 @@ export const TEXTURE_HEAD = /* glsl */ `
     float pattern
   ) {
     float top = max(max(base.r, base.g), base.b);
-    // (the light takes no more than half the room, leaving the rest to the
-    // hue and chroma)
+    // (the light takes no more than WOOD_LIGHT_SHARE of the room, leaving
+    // the rest to the hue and chroma)
     float reach = min(
       amount,
-      0.5 * min(
+      ${glslFloat(WOOD_LIGHT_SHARE)} * min(
         max(1.0 / max(top, 1e-4) - 1.0 - pattern, 0.0),
         max(1.0 - pattern, 0.0)
       ) / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))}
     );
-    float light = reach
-      * (${glslFloat(WOOD_VARY_L)} * d + ${glslFloat(WOOD_BAND_L)} * v);
+    // (the bands' light no further than at colour variation 1: they are
+    // broad, a few to a board, so that over a board they need not average
+    // to none, and past 1 they moved its mean by several levels)
+    float light = reach * ${glslFloat(WOOD_VARY_L)} * d
+      + min(reach, 1.0) * ${glslFloat(WOOD_BAND_L)} * v;
     vec3 lab0 = texOklab(base);
     float hue = atan(lab0.z, lab0.y);
     float toWarm = clamp(
@@ -1052,6 +1080,12 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     matB = mix(matB, uMatB[MAT_SLOT_BLEND], uMatBlend);
   #endif
   int texKind = int(matA.x + 0.5);
+  // (wood's Contrast v to its colour variation and its light and dark:
+  // woodAmounts)
+  if (texKind == 2) {
+    matC.y *= uWood.y;
+    matA.y = uWood.x * matC.y;
+  }
   // (on a rail, as its rail has it, each rail its own plank)
   vec4 texRail = vec4(MAT_POS, 0.0);
   #ifdef MAT_SURFACE
