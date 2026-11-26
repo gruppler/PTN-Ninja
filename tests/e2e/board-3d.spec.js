@@ -2774,6 +2774,138 @@ test("a capstone's stack contact reaches past it as a wall's does", async ({
   }
 });
 
+// The contact shades take the shine with them: a surface a piece stands
+// on, hidden from the light, reflects neither the lamps nor the room. A
+// glossy white flat (Clearcoat 1, Roughness 0.1) under black's wall (b3)
+// and under black's capstone (d3), and a glossy board under a lone flat
+// (f3), each seen low and close, at Quality Low, Medium and High. For each
+// pixel, how much the contact leaves of its light is read from the same
+// scene drawn matte (no shine: the light left there with the contact over
+// the light there without it, in linear light); drawn glossy, no pixel in
+// the shade is brighter than that share of what it is without the
+// contact, as the diffuse light is.
+test("the contact shades take the shine with them", async ({ page }) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x,12S,x,12C,x,1/x6/x6 1 3"]');
+  for (const quality of ["low", "medium", "high"]) {
+    expect(await buildScene(page, { shadowSize: 1024, quality })).toBe(true);
+    try {
+      const result = await page.evaluate(async () => {
+        const { scene } = window.__scene;
+        const { getters } = window.app.$store;
+        const sub = (a, b) => a.map((v, i) => v - b[i]);
+        const unit = (a) => a.map((v) => v / Math.hypot(...a));
+        const cross = (a, b) => [
+          a[1] * b[2] - a[2] * b[1],
+          a[2] * b[0] - a[0] * b[2],
+          a[0] * b[1] - a[1] * b[0],
+        ];
+        const look = (eye, target) => {
+          const z = unit(sub(eye, target));
+          const x = unit(cross([0, 1, 0], z));
+          const y = cross(z, x);
+          const k = Math.sqrt(x[0] + y[1] + z[2] + 1) * 2;
+          return {
+            fov: 30,
+            aspect: 1.6,
+            near: 0.02,
+            far: 100,
+            position: eye,
+            quaternion: [
+              (y[2] - z[1]) / k,
+              (z[0] - x[2]) / k,
+              (x[1] - y[0]) / k,
+              0.25 * k,
+            ],
+          };
+        };
+        const linear = (c) => {
+          const v = c / 255;
+          return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        };
+        const lum = ([r, g, b]) =>
+          0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+        const materials = (gloss) => {
+          const set = JSON.parse(JSON.stringify(getters["ui/materials"]));
+          const look = gloss
+            ? { texture: "none", roughness: 0.1, clearcoat: 1 }
+            : { texture: "none", roughness: 1, clearcoat: 0, metalness: 0 };
+          set.pieces[1].flat = { ...set.pieces[1].flat, ...look };
+          set.board1 = { ...set.board1, ...look };
+          set.board2 = { ...set.board2, ...look };
+          return set;
+        };
+        const read = () => scene.readPixels(0, 0, 800, 500).map(lum);
+        const views = [
+          ["wall", look([-1.75, 0.42, 1.4], [-1.55, 0.2, 0.6])],
+          ["capstone", look([0.25, 0.42, 1.4], [0.45, 0.2, 0.6])],
+          ["board", look([2.3, 0.55, 1.55], [2.45, 0.0, 0.8])],
+        ];
+        const out = [];
+        for (const [name, camera] of views) {
+          scene.setCamera(camera);
+          const shots = {};
+          for (const gloss of [false, true]) {
+            scene.setMaterials(materials(gloss));
+            scene.setTuning({});
+            const on = read();
+            scene.setTuning({ stackStrength: 0, contactStrength: 0 });
+            const off = read();
+            shots[gloss ? "gloss" : "matte"] = { on, off };
+          }
+          scene.setTuning({});
+          // The pixels the contact shades (30% or more of their light
+          // taken, read from the matte scene), each with the same all round
+          // it, so that no edge between two surfaces is read; and none the
+          // glossy scene saturates without the contact
+          const { matte, gloss } = shots;
+          const left = matte.on.map((v, i) =>
+            matte.off[i] < 0.02 ? 2 : v / matte.off[i]
+          );
+          let band = 0;
+          let worst = 0;
+          for (let y = 2; y < 498; y++) {
+            for (let x = 2; x < 798; x++) {
+              const i = y * 800 + x;
+              if (left[i] >= 0.7 || gloss.off[i] >= 0.98) continue;
+              let inside = true;
+              for (let dy = -2; dy <= 2 && inside; dy++) {
+                for (let dx = -2; dx <= 2; dx++) {
+                  if (left[i + dy * 800 + dx] >= 0.7) {
+                    inside = false;
+                    break;
+                  }
+                }
+              }
+              if (!inside) continue;
+              band++;
+              // How far over the share the contact leaves it is, as a
+              // share of what it is without the contact
+              worst = Math.max(
+                worst,
+                (gloss.on[i] - left[i] * gloss.off[i]) / gloss.off[i]
+              );
+            }
+          }
+          out.push({ name, band, worst });
+        }
+        scene.setMaterials(null);
+        return out;
+      });
+      result.forEach(({ name, band, worst }) => {
+        const label = `${quality}, ${name}: ${band} shaded pixels, worst ${worst}`;
+        expect(band, label).toBeGreaterThan(100);
+        expect.soft(worst, label).toBeLessThan(0.05);
+      });
+    } finally {
+      await page.evaluate(
+        () => window.__scene && window.__scene.scene.setTuning({})
+      );
+      await dropScene(page);
+    }
+  }
+});
+
 // The stack contact's overhang (materials.js STACK_FRAGMENT) acts only
 // under the outline of the piece on top, which hides it from above: from
 // straight above, every pixel is as it was before the overhang was drawn,

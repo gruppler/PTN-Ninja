@@ -293,6 +293,9 @@ const STACK_HEAD = /* glsl */ `
   }
 `;
 const STACK_FRAGMENT = /* glsl */ `
+  // How much of the light it reflects the stack contact leaves this point:
+  // its colour here, its shine after the lights (STACK_SHINE)
+  float stackShade = 1.0;
   #ifdef USE_COLOR
     float stackKind = floor(vColor.r + 0.5);
     if (stackKind > 0.5) {
@@ -354,9 +357,29 @@ const STACK_FRAGMENT = /* glsl */ `
         uStackFeather * stackScale,
         fwidth(stackDistance) + 1e-5
       );
-      diffuseColor.rgb *= 1.0 - uStackStrength * stackSolid * (1.0
+      stackShade = 1.0 - uStackStrength * stackSolid * (1.0
         - smoothstep(stackReach - stackRamp, stackReach, stackDistance));
+      diffuseColor.rgb *= stackShade;
     }
+  #endif
+`;
+// After the lights: the stack contact takes the shine as it takes the
+// colour, by the same share (stackShade, STACK_FRAGMENT): a surface hidden
+// from the light by the piece on it reflects neither the lamps nor the
+// room. Every specular term three.js adds up is here, before it is
+// composed: the base layer's lamps and room, the clearcoat's and the
+// sheen's (glass composes from the same, glass.js). Where nothing lies
+// near, stackShade is 1 and nothing changes.
+const STACK_SHINE = /* glsl */ `
+  reflectedLight.directSpecular *= stackShade;
+  reflectedLight.indirectSpecular *= stackShade;
+  #ifdef USE_CLEARCOAT
+    clearcoatSpecularDirect *= stackShade;
+    clearcoatSpecularIndirect *= stackShade;
+  #endif
+  #ifdef USE_SHEEN
+    sheenSpecularDirect *= stackShade;
+    sheenSpecularIndirect *= stackShade;
   #endif
 `;
 
@@ -608,6 +631,7 @@ export function pieceMaterial({
       "color_fragment",
       RIM_FRAGMENT + STACK_FRAGMENT + TEXTURE_FRAGMENT + LOW_GLASS_FRAGMENT
     );
+    fragment = afterChunk(fragment, "lights_fragment_end", STACK_SHINE);
     shader.fragmentShader = withLook(fragment);
   };
   setPieceColors(material, { color, rim, rimWidth, edge });
