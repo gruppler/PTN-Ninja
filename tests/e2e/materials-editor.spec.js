@@ -361,22 +361,28 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   // (the most used first, the rest under More)
   expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
   await openMore(page);
-  // (wood's own Color Variation first under More)
+  // (wood has one Contrast, no Color Variation of its own)
   expect(await fieldRows(page)).toEqual([
     "roughness",
     "scale",
     "pattern",
-    "colorVariation",
     "uniqueness",
     "metalness",
     "sheen",
     "clearcoat",
     "bump",
   ]);
-  // (and no other texture's)
-  await chooseTexture(page, "Stone");
-  await openMore(page);
-  expect(await fieldRows(page)).not.toContain("colorVariation");
+  await expect(row(page, "pattern")).toContainText("Contrast");
+  // (the same Contrast on every patterned texture)
+  for (const texture of ["Stone", "Brushed Metal"]) {
+    await chooseTexture(page, texture);
+    await openMore(page);
+    expect(await fieldRows(page), texture).not.toContain("colorVariation");
+    await expect(row(page, "pattern"), texture).toContainText("Contrast");
+  }
+  // Neither Noise nor Color Variation is named anywhere in the editor
+  await expect(editing(page)).not.toContainText("Noise");
+  await expect(editing(page)).not.toContainText("Color Variation");
   await closeMaterials(page);
 });
 
@@ -841,7 +847,7 @@ test("a field that needs a texture is off without one", async ({ page }) => {
   await chooseSlot(page, "cap");
   expect(await textureShown(page)).toBe("None");
   await openMore(page);
-  // Scale and Noise are the pattern's: not shown without one
+  // Scale and Contrast are the pattern's: not shown without one
   for (const field of ["scale", "pattern"]) {
     await expect(row(page, field), field).toHaveCount(0);
   }
@@ -854,7 +860,7 @@ test("a field that needs a texture is off without one", async ({ page }) => {
   }
   await chooseTexture(page, "Wood");
   await expect(row(page, "scale")).toContainText("Scale");
-  await expect(row(page, "pattern")).toContainText("Noise");
+  await expect(row(page, "pattern")).toContainText("Contrast");
   for (const field of ["scale", "pattern", "uniqueness", "bump"]) {
     expect(await disabled(page, field), field).toBe(false);
   }
@@ -2337,9 +2343,9 @@ test("maximized at 1600 × 900, the editor is as wide as the theme editor", asyn
   await closeMaterials(page);
 });
 
-// Scale and Noise are uniforms: dragged, the board is drawn anew, nothing
+// Scale and Contrast are uniforms: dragged, the board is drawn anew, nothing
 // is compiled and no shadow is drawn again
-test("dragging Scale and Noise draws live and compiles nothing", async ({
+test("dragging Scale and Contrast draws live and compiles nothing", async ({
   page,
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
@@ -2450,7 +2456,7 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
         "orientation"
       );
     }
-    // (beside the pattern's other fields, after Noise; Alternating by
+    // (beside the pattern's other fields, after Contrast; Alternating by
     // default)
     expect(await fieldRows(page)).toEqual([
       "roughness",

@@ -16,14 +16,14 @@ import {
 // The textures a material stores
 export const TEXTURES = ["none", "stone", "wood", "metal"];
 // A material's numbers, each 0..1; frost is glass's. "pattern" is how
-// strongly the texture's variation shows (the editor's Noise), "scale" the
+// strongly the texture's pattern shows (the editor's Contrast: none at 0,
+// bold at 1; on wood both its light and dark and how far its grain moves
+// its colour about itself, scene3d/textures.js packMaterial), "scale" the
 // size of its pattern (0.5 as drawn before it: scene3d/textures.js
-// patternScale), "colorVariation" how far wood's grain moves its colour about
-// itself (the editor's Color Variation; 0 only darker or lighter, as before)
+// patternScale)
 export const FIELDS = [
   "pattern",
   "scale",
-  "colorVariation",
   "uniqueness",
   "roughness",
   "metalness",
@@ -126,7 +126,6 @@ const material = (roughness) => ({
   texture: "none",
   pattern: 0.5,
   scale: 0.5,
-  colorVariation: 0,
   uniqueness: 0.5,
   roughness,
   metalness: 0,
@@ -151,10 +150,6 @@ export const DEFAULTS = {
   frame: material(0.6),
 };
 
-// Wood's own Color Variation (scene3d/textures.js texVary), by eye (task 9
-// fix 10): subtle, its grain and bands clearly more than darker
-const WOOD_COLOR_VARIATION = 0.5;
-
 // Each texture's own look, by group: what a part given that texture starts
 // from (the editor's choice of a texture, and its Reset to the texture's
 // defaults), and what a stored material of that texture lacks. Only what
@@ -168,27 +163,10 @@ export const TEXTURE_LOOKS = {
     frame: { roughness: 0.55 },
   },
   wood: {
-    piece: {
-      roughness: 0.6,
-      sheen: 0.15,
-      pattern: 0.65,
-      colorVariation: WOOD_COLOR_VARIATION,
-    },
-    board: {
-      roughness: 0.7,
-      pattern: 0.7,
-      colorVariation: WOOD_COLOR_VARIATION,
-    },
-    panel: {
-      roughness: 0.7,
-      pattern: 0.7,
-      colorVariation: WOOD_COLOR_VARIATION,
-    },
-    frame: {
-      roughness: 0.65,
-      pattern: 0.7,
-      colorVariation: WOOD_COLOR_VARIATION,
-    },
+    piece: { roughness: 0.6, sheen: 0.15, pattern: 0.65 },
+    board: { roughness: 0.7, pattern: 0.7 },
+    panel: { roughness: 0.7, pattern: 0.7 },
+    frame: { roughness: 0.65, pattern: 0.7 },
   },
   metal: {
     piece: { roughness: 0.35, metalness: 1 },
@@ -226,6 +204,25 @@ export function emptyMaterialSet() {
 
 const clamp = (value) => Math.min(1, Math.max(0, value));
 const isNumber = (value) => typeof value === "number" && !Number.isNaN(value);
+
+// Wood's Contrast for a material stored while its Color Variation was a
+// slider of its own (folded into Contrast in task 20): the stronger of the
+// two, so that wood stored at its defaults (Noise 0.65, Color Variation
+// 0.5) reads at its default Contrast, and wood that showed its pattern
+// goes on showing it at least as strongly. `pattern` is its Contrast as
+// read, or undefined where all sets none: then a Color Variation stronger
+// than every part's own Contrast (a piece's, the least) becomes all's, and
+// a weaker one is dropped, each part keeping its own.
+const carriedContrast = (input, pattern) => {
+  if (input.texture !== "wood" || !isNumber(input.colorVariation)) {
+    return pattern;
+  }
+  const variation = clamp(input.colorVariation);
+  if (pattern === undefined) {
+    return variation > TEXTURE_LOOKS.wood.piece.pattern ? variation : undefined;
+  }
+  return Math.max(pattern, variation);
+};
 const isPlayer = (player) => player === 1 || player === 2;
 
 export function normalizeMaterial(input, group = "piece") {
@@ -243,11 +240,7 @@ export function normalizeMaterial(input, group = "piece") {
         ? clamp(value)
         : defaults[field];
   });
-  // (Color Variation is wood's alone: another texture's slot keeps none, as
-  // it draws none, so that its Reset never seems to change what no one sees)
-  if (result.texture !== "wood") {
-    result.colorVariation = 0;
-  }
+  result.pattern = carriedContrast(input, result.pattern);
   result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
   result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
   // (none has no pattern to lay; Random and Aligned, no longer offered,
@@ -296,11 +289,9 @@ const normalizeAll = (input) => {
       result[field] = clamp(input[field]);
     }
   });
-  // (all of a texture other than wood, "none" included, keeps no Color
-  // Variation, as a slot of it keeps none: every part that reads all draws
-  // all's texture, so none of them would draw it)
-  if (result.texture !== "wood") {
-    delete result.colorVariation;
+  const pattern = carriedContrast(input, result.pattern);
+  if (pattern !== undefined) {
+    result.pattern = pattern;
   }
   // (Scale Y and Z as Scale is; no orientation: all is not the squares'
   // own)

@@ -558,7 +558,7 @@ test("a styled board's ground takes the slot its colour comes from", async ({
 });
 
 // What shows: on Essence from straight above, Dark Squares' stone at full
-// Noise and Light Squares' none, the strip of ground between two squares
+// Contrast and Light Squares' none, the strip of ground between two squares
 // shows the pattern and a square's middle does not
 test("the ground between a styled board's squares shows Dark Squares' pattern", async ({
   page,
@@ -1081,11 +1081,11 @@ test("a flip eases each place's numbers from its old square's to its new one's",
   expect(middle[1], "metalness at the middle").toBeLessThan(0.9);
 });
 
-// Noise and Scale change only the pattern, which a flip fades out at its
+// Contrast and Scale change only the pattern, which a flip fades out at its
 // middle, where each place takes its new square's slot: each place's are
 // its old square's, then its new one's, changed only while its pattern is
 // (nearly) gone
-test("a flip changes a place's Noise and Scale only where its pattern is faded out", async ({
+test("a flip changes a place's Contrast and Scale only where its pattern is faded out", async ({
   page,
 }) => {
   await sceneQuality(page, { full: false });
@@ -1146,7 +1146,7 @@ test("a flip changes a place's Noise and Scale only where its pattern is faded o
   }
   // every place changed, once, its pattern faded to almost nothing then
   expect(changes, "places changed").toBe(Object.keys(frames[0].byPlace).length);
-  expect(most, "pattern shown where Noise and Scale changed").toBeLessThan(
+  expect(most, "pattern shown where Contrast and Scale changed").toBeLessThan(
     0.25
   );
 });
@@ -1524,9 +1524,11 @@ const atTier = async (page, tier) => {
   await sceneAtRest(page);
 };
 
-// Scale and Noise (the material's `scale` and `pattern`): the size of a
-// texture's pattern and how strongly its variation shows, from straight
-// above on d4, bump off so that only the pattern's colour is seen
+// Scale and Contrast (the material's `scale` and `pattern`): the size of a
+// texture's pattern and how strongly it shows, from straight above on d4,
+// bump off so that only the pattern's colour is seen. Contrast 0 is one
+// flat colour on every texture (wood's colour variation, Contrast's too,
+// gone with it); 1 is bold, clearly more than 0.5.
 const NOISE_SCALE_SQUARE = "d4";
 // How much neighbouring pixels differ, on average: a finer pattern more
 const roughnessOf = (grid) => {
@@ -1549,7 +1551,7 @@ const d4 = async (page, fields) => {
   );
   return (await patches3D(page, [{ x, y: 0, z, half: 0.4, grid: true }]))[0];
 };
-test("Noise and Scale set the pattern's strength and size", async ({
+test("Contrast and Scale set the pattern's strength and size", async ({
   page,
 }) => {
   // (18 boards drawn, wood's close up: minutes under software rendering)
@@ -1560,7 +1562,7 @@ test("Noise and Scale set the pattern's strength and size", async ({
       await setMaterials(page, allOf(texture, { bump: 0, ...fields }));
       return d4(page);
     };
-    // Noise 0 is the plain colour; the default shows the pattern
+    // Contrast 0 is the plain colour; the default shows the pattern
     const flat = await at({ pattern: 0 });
     const plain = await at({ pattern: 0.5 });
     const strong = await at({ pattern: 1 });
@@ -1568,6 +1570,8 @@ test("Noise and Scale set the pattern's strength and size", async ({
       .map((p) => p.sd.toFixed(2))
       .join(", ")}`;
     expect(flat.sd, what).toBeLessThan(plain.sd * 0.3);
+    // (one colour: under half a level from pixel to pixel)
+    expect(flat.sd, what).toBeLessThan(0.5);
     expect(strong.sd, what).toBeGreaterThan(plain.sd * 1.3);
     // Scale: finer toward 0, larger toward 1 (each a quarter of the way,
     // twice as fine or as large: a pattern four times finer fades out its
@@ -1985,9 +1989,10 @@ test("wood's default Scale draws a finer grain than before", async ({
   expect(apart, label).toBeGreaterThan(3);
 });
 
-// Wood's Color Variation (the material's colorVariation): the grain and
-// its bands move the theme colour both ways in lightness, and in hue and
-// chroma as much as the colour has of them, its mean the theme colour. Read
+// Wood's colour variation (its Contrast's, since it has no slider of its
+// own: textures.js packMaterial): the grain and its bands move the theme
+// colour both ways in lightness, and in hue and chroma as much as the
+// colour has of them, its mean the theme colour. Read
 // from straight above, close up (zoom 3), at wood's coarsest Scale (WOOD_1),
 // on the Zen theme: its board's tan (c3 of an empty 5x5) and its black
 // player's grey flat (c3). Each pixel in linear light, the share of its
@@ -2057,7 +2062,16 @@ const pixelsAt = (page, spot, n = 48) =>
     },
     [spot, n]
   );
-test("wood's Color Variation moves the colour both ways, its mean the theme's", async ({
+// How far, at most, in levels in any channel, the mean of wood's light and
+// dark alone (no colour variation) lies from the theme colour drawn plain,
+// at Contrast 1 on the patches below (and at the board's own Contrast on
+// the saturated boards): its pattern's own few levels over a patch, and a
+// roughness not plain's. Measured before task 20 on the GPU, with Noise at
+// those values and Color Variation 0, which no material draws any more;
+// the test before it held wood's colour variation to within 3 levels of
+// that, as these do.
+const SHADE_DRIFT = { tan: 2, grey: 5, red: 4, green: 4, purple: 4 };
+test("wood's colour variation moves the colour both ways, its mean the theme's", async ({
   page,
 }) => {
   const read = async (position, at) => {
@@ -2073,10 +2087,8 @@ test("wood's Color Variation moves the colour both ways, its mean the theme's", 
     };
     const plain = await draw(allOf("none"));
     const found = {};
-    for (const colorVariation of [0, 1]) {
-      found[colorVariation] = await draw(
-        allOf("wood", { ...WOOD_1, colorVariation })
-      );
+    for (const pattern of [0, 1]) {
+      found[pattern] = await draw(allOf("wood", { ...WOOD_1, pattern }));
     }
     return { plain, found };
   };
@@ -2092,10 +2104,10 @@ test("wood's Color Variation moves the colour both ways, its mean the theme's", 
     tan,
     means: [board.plain.mean, board.found[0].mean, board.found[1].mean],
   });
-  // Darken-only at 0: the shares as plain's; at 1 they move, and the
-  // surface goes lighter and darker than the theme colour, its mean moved
-  // no further from the theme colour than wood's own at 0 (the pattern's
-  // own few levels over one square: within 3 of it, in each channel)
+  // At Contrast 0 the shares are plain's; at 1 they move, and the surface
+  // goes lighter and darker than the theme colour, its mean no further
+  // from it than the light and dark's alone, and 3 levels (as it was
+  // within 3 levels of wood's own without colour variation)
   expect(tan[0].hue, label).toBeLessThan(0.004);
   expect(tan[1].hue, label).toBeGreaterThan(0.01);
   // late wood (darker) the warmer: its red share up as its light goes down
@@ -2104,18 +2116,17 @@ test("wood's Color Variation moves the colour both ways, its mean the theme's", 
   expect(tan[1].darker, label).toBeGreaterThan(0.1);
   [0, 1, 2].forEach((c) => {
     expect(
-      Math.abs(board.found[1].mean[c] - board.found[0].mean[c]),
+      Math.abs(board.found[0].mean[c] - board.plain.mean[c]),
       label
-    ).toBeLessThanOrEqual(3);
+    ).toBeLessThanOrEqual(1);
     expect(
       Math.abs(board.found[1].mean[c] - board.plain.mean[c]),
       label
-    ).toBeLessThanOrEqual(
-      Math.abs(board.found[0].mean[c] - board.plain.mean[c]) + 3
-    );
+    ).toBeLessThanOrEqual(SHADE_DRIFT.tan + 3);
   });
   // A grey stays grey: the black player's grey flat (#606060), its shares
-  // moving no more at 1 than at 0, its mean as near the theme colour
+  // moving at 1 no more than a pattern of light and dark alone moves the
+  // tan's (under 0.004), its mean as near the theme colour
   const grey = await read(ZEN_GREY_FLAT, () =>
     page.evaluate(async () => {
       const { dimensions: d } = await window.app.$scene3d();
@@ -2130,19 +2141,20 @@ test("wood's Color Variation moves the colour both ways, its mean the theme's", 
     greys,
     means: [grey.plain.mean, grey.found[0].mean, grey.found[1].mean],
   });
-  expect(greys[1].hue, greyLabel).toBeLessThanOrEqual(greys[0].hue + 0.001);
+  expect(greys[1].hue, greyLabel).toBeLessThan(0.004);
   [0, 1, 2].forEach((c) =>
     expect(
-      Math.abs(grey.found[1].mean[c] - grey.found[0].mean[c]),
+      Math.abs(grey.found[1].mean[c] - grey.plain.mean[c]),
       greyLabel
-    ).toBeLessThanOrEqual(3)
+    ).toBeLessThanOrEqual(SHADE_DRIFT.grey + 3)
   );
 });
 
 // On saturated colours too (a red, a green and a purple, the board's own),
-// Color Variation keeps the mean the theme colour's (within 3 levels of
-// wood's own at 0, in each channel), at its default and at 1, at the
-// board's own Noise and at 1; and the late wood (the darkest fifth of the
+// wood's colour variation keeps the mean the theme colour's (within 3
+// levels, in each channel, of the light and dark's alone: SHADE_DRIFT) at
+// the board's own Contrast and at 1; and the
+// late wood (the darkest fifth of the
 // pixels) keeps the theme colour's hue, within 15° in Oklab: no channel
 // clipped, no hue turned into another family. Read from straight above over
 // the whole board's squares, each its own region of the pattern
@@ -2164,7 +2176,7 @@ const hueOf = (rgb) => {
   return (Math.atan2(b, a) * 180) / Math.PI;
 };
 const turnBetween = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
-test("Color Variation keeps a saturated colour's mean and hue", async ({
+test("wood's colour variation keeps a saturated colour's mean and hue", async ({
   page,
 }) => {
   test.setTimeout(600000);
@@ -2191,34 +2203,26 @@ test("Color Variation keeps a saturated colour's mean and hue", async ({
     const plain = await pixelsAt(page, spot, 160);
     const theme = meanOf(plain.pixels);
     for (const pattern of [textureDefaults("wood", "board").pattern, 1]) {
-      await setMaterials(page, board({ pattern, colorVariation: 0 }));
-      const still = meanOf((await pixelsAt(page, spot, 160)).pixels);
-      for (const colorVariation of [
-        textureDefaults("wood").colorVariation,
-        1,
-      ]) {
-        await setMaterials(page, board({ pattern, colorVariation }));
-        const { pixels } = await pixelsAt(page, spot, 160);
-        const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        const late = pixels
-          .slice()
-          .sort((a, b) => lum(a) - lum(b))
-          .slice(0, Math.floor(pixels.length / 5));
-        found.push({
-          name,
-          pattern,
-          colorVariation,
-          drift: Math.max(
-            ...[0, 1, 2].map((c) => Math.abs(meanOf(pixels)[c] - still[c]))
-          ),
-          turn: turnBetween(hueOf(meanOf(late)), hueOf(theme)),
-        });
-      }
+      await setMaterials(page, board({ pattern }));
+      const { pixels } = await pixelsAt(page, spot, 160);
+      const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const late = pixels
+        .slice()
+        .sort((a, b) => lum(a) - lum(b))
+        .slice(0, Math.floor(pixels.length / 5));
+      found.push({
+        name,
+        pattern,
+        drift: Math.max(
+          ...[0, 1, 2].map((c) => Math.abs(meanOf(pixels)[c] - theme[c]))
+        ),
+        turn: turnBetween(hueOf(meanOf(late)), hueOf(theme)),
+      });
     }
   }
   const label = JSON.stringify(found);
   for (const f of found) {
-    expect(f.drift, label).toBeLessThanOrEqual(3);
+    expect(f.drift, label).toBeLessThanOrEqual(SHADE_DRIFT[f.name] + 3);
     expect(f.turn, label).toBeLessThanOrEqual(15);
   }
 });
@@ -2478,7 +2482,7 @@ const flatFace = async (page, rotation, axis) => {
 // grain: close up, a capstone's top (MIDDLE_CAPS, at the default tilt) and
 // a flat's end face
 // (LONE_FLAT, its x face, grain along x) vary more with Bump 1 than 0 (the
-// standard deviation of their luminance, Noise 0)
+// standard deviation of their luminance, Contrast 0)
 test("bump tilts wood's end grain at its default Scale", async ({ page }) => {
   const wood = (bump) => allOf("wood", { pattern: 0, uniqueness: 0, bump });
   const found = {};
@@ -3950,9 +3954,9 @@ const grainOf = async (page, coord) => {
     coherence: Math.hypot(xx - yy, 2 * xy) / (xx + yy),
   };
 };
-// Wood at its coarsest Scale and full Noise, plain (no Color Variation,
-// no relief): long straight grain
-const GRAIN = { pattern: 1, scale: 1, colorVariation: 0, bump: 0 };
+// Wood at its coarsest Scale and full Contrast, no relief: long straight
+// grain
+const GRAIN = { pattern: 1, scale: 1, bump: 0 };
 
 test("the grain runs on screen as each orientation names it", async ({
   page,

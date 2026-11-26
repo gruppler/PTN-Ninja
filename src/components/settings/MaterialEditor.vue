@@ -314,20 +314,12 @@ import { pieceColor } from "../../utils/pieceColors";
 import { configScope, localEntry } from "../../settings/scope";
 
 // The fields: the most used first, the rest under More. Pattern is shown as
-// Noise: how strongly the texture's variation shows. Orientation, the board
+// Contrast: how strongly the texture's pattern shows (on wood, its colour
+// variation too: utils/materials.js FIELDS). Orientation, the board
 // squares' alone, is a select; the rest are sliders (Scale Y, apart from
 // Scale, shown with it: the template).
 const MAIN_FIELDS = ["roughness", "scale", "pattern", "orientation"];
-const MORE_FIELDS = [
-  "colorVariation",
-  "uniqueness",
-  "metalness",
-  "sheen",
-  "clearcoat",
-  "bump",
-];
-// Wood's own: not shown for any other texture
-const WOOD_FIELDS = ["colorVariation"];
+const MORE_FIELDS = ["uniqueness", "metalness", "sheen", "clearcoat", "bump"];
 // The pattern's own: not shown without a texture
 const PATTERN_FIELDS = ["scale", "pattern", "orientation"];
 // The fields an edit writes besides FIELDS
@@ -714,9 +706,7 @@ export default {
     moreEntries() {
       return this.isGlass
         ? []
-        : MORE_FIELDS.filter(
-            (field) => this.look === "wood" || !WOOD_FIELDS.includes(field)
-          ).map((field) => this.allEntries[field]);
+        : MORE_FIELDS.map((field) => this.allEntries[field]);
     },
     // Everything's, Flats' and Capstones', whatever the texture
     borderEntry() {

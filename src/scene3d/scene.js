@@ -2377,7 +2377,7 @@ export function createScene(
   // or the shapes'), its `material` and its `slots` (squareSlots'): its slot;
   // its roughness, metalness, sheen and clearcoat as the shader takes them
   // (its slot's, eased toward its third slot's); its pattern's strength
-  // (Noise), how much finer it is drawn along it and across (Scale's, Scale
+  // (Contrast), how much finer it is drawn along it and across (Scale's, Scale
   // Y's and Z's), its slot's, the angle it runs at and its frame (aSquare's
   // and aSquareFrame's: never eased, changed with the slot where the
   // pattern is faded out); its seed; and its frame apart: its own z mirrored

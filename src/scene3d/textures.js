@@ -44,11 +44,22 @@ export const patternScale = (scale, texture) => {
     : PATTERN_SCALE_RANGE ** (1 - 2 * s);
 };
 
-// A Look as three vec4s: a = [texture index, pattern, uniqueness, bump],
-// b = [roughness, metalness, sheen, clearcoat], c = [how much finer its
-// pattern is along the part's x (patternScale of Scale: its X), wood's
-// Color Variation, along its y (of Scale Y), along its z (of Scale Z)], Y
-// and Z Scale's where it has none of its own. Glass is its gloss and frost
+// Wood's light and dark at Contrast v (the material's `pattern`), beside
+// its colour variation, v (texVary): WOOD_SHADE times v. Contrast has been
+// wood's one slider for both since task 20. Chosen on a contact sheet of
+// 0.1, 0.3, 0.6 and 1 on a light, a dark and a saturated colour: below 1,
+// Contrast 1 draws wood no bolder than (at 0.1, fainter than) its old
+// defaults did, so that its defaults could not draw as before and still
+// leave 1 bold; at 1 its default Contrast (its old Noise) draws much as its
+// old defaults did, 0 its plain colour and 1 a bold grain.
+export const WOOD_SHADE = 1;
+
+// A Look as three vec4s: a = [texture index, its light and dark (Contrast;
+// wood's times WOOD_SHADE), uniqueness, bump], b = [roughness, metalness,
+// sheen, clearcoat], c = [how much finer its pattern is along the part's x
+// (patternScale of Scale: its X), wood's colour variation (its Contrast; 0
+// for any other texture), along its y (of Scale Y), along its z (of Scale
+// Z)], Y and Z Scale's where it has none of its own. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
 // in the default piece material. With `surface`, a glass surface (board,
 // panel, frame) drawn as today's composite: at the slot's own roughness,
@@ -77,10 +88,12 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
   }
   const piece = DEFAULTS.piece;
   const field = (name) => unit(look[name], piece[name]);
+  const wood = look.texture === "wood";
+  const contrast = field("pattern");
   return {
     a: [
       TEXTURE_INDEX[look.texture] || 0,
-      field("pattern"),
+      wood ? WOOD_SHADE * contrast : contrast,
       field("uniqueness"),
       field("bump"),
     ],
@@ -92,7 +105,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
     ],
     c: [
       patternScale(field("scale"), look.texture),
-      field("colorVariation"),
+      wood ? contrast : 0,
       patternScale(unit(look.scaleY, field("scale")), look.texture),
       patternScale(unit(look.scaleZ, field("scale")), look.texture),
     ],
@@ -253,7 +266,8 @@ export const METAL_ACROSS = 14;
 export const METAL_SIDE = 0.9;
 export const METAL_FACE = 0.99;
 
-// Wood's Color Variation (TEXTURE_FRAGMENT's texVary): at 1, its grain
+// Wood's colour variation (TEXTURE_FRAGMENT's texVary; its Contrast's): at
+// 1, its grain
 // scales the colour's light by up to WOOD_VARY_L either way (late wood
 // darker, early lighter), and its bands (WOOD_BANDS times as slow across
 // the grain as it) by WOOD_BAND_L; in Oklab, late wood is WOOD_VARY_C more
@@ -517,7 +531,7 @@ export const TEXTURE_HEAD = /* glsl */ `
       0.2309699292, -0.3413193965, 1.7076147010
     ) * (lms * lms * lms);
   }
-  // Wood's Color Variation (WOOD_VARY_L and the rest): the linear colour
+  // Wood's colour variation (WOOD_VARY_L and the rest): the linear colour
   // rgb (base, as it was before the pattern, by amount, darkened or
   // lightened it; that by up to pattern of base either way) moved about
   // itself by the grain d and the band v, at amount. Every shift is odd in
@@ -530,7 +544,7 @@ export const TEXTURE_HEAD = /* glsl */ `
   // (d and v at their ends) keeps every channel at or above 0 at the
   // darkest the light can reach: none is ever clipped there. (Above, a
   // light colour's top channel may pass 1, as the pattern leaves it no
-  // room: by up to about 7% for a cream or a pink at Color Variation 0.5,
+  // room: by up to about 7% for a cream or a pink at colour variation 0.5,
   // 14% at 1, where a lit top already at white clips and its mean falls a
   // few levels; Zen's tan and near-whites stay under 1.) Late wood is more saturated, by base's
   // own chroma (a grey stays grey), and turned toward wood's warm hue
@@ -889,7 +903,7 @@ export const TEXTURE_HEAD = /* glsl */ `
       // that one
       s.relief = max(max(g.y, g.z), g.x / MAT_WOOD_STRETCH);
       rd = s.d;
-      // With Color Variation, its bands' tones: slow across the grain
+      // With colour variation, its bands' tones: slow across the grain
       // (its rings' and round them, unwarped), even along it, each band
       // (board) of the wood its own, from -1 to 1
       if (variation > 0.0) {
@@ -1057,8 +1071,8 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   ), 0.0, 1.0);
   vec3 texBase = diffuseColor.rgb;
   diffuseColor.rgb *= 1.0 + texAmount * tex.d;
-  // Wood's Color Variation (matC.y): the colour moved about itself as well
-  // (texVary); at 0, as it was
+  // Wood's colour variation (matC.y, its Contrast): the colour moved about
+  // itself as well (texVary); at 0, as it was
   if (texKind == 2 && matC.y > 0.0) {
     diffuseColor.rgb = texVary(
       diffuseColor.rgb,
