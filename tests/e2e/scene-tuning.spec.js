@@ -44,6 +44,7 @@ const TUNED = {
   reliefElevation: 20,
   reliefAzimuth: 45,
   cavity: 0,
+  sheenRoughness: 0.6,
 };
 // The scene's tuning is TUNED, key for key (environment is read back through
 // the lights' scale, so to 5 places)

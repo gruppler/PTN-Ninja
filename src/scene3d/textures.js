@@ -19,7 +19,10 @@ export const glassRoughness = (frost) =>
 export const GLASS_FROST_WHITE = 0.2;
 export const GLASS_FROST_COVER = 0.5;
 
-// The roughness of the sheen's and the clearcoat's layers
+// The roughness of the sheen's and the clearcoat's layers. The sheen's is
+// a uniform (uSheenRoughness), which the tuning panel sets (task 21's
+// prototype: a lower one keeps the sheen to the rims, where a broad lobe
+// lifts whole faces), at this by default.
 export const SHEEN_ROUGHNESS = 0.6;
 export const CLEARCOAT_ROUGHNESS = 0.15;
 
@@ -401,6 +404,8 @@ export const TEXTURE_HEAD = /* glsl */ `
   uniform vec4 uReliefLight;
   // The cavity's strength (CAVITY)
   uniform float uCavity;
+  // The sheen layer's roughness (SHEEN_ROUGHNESS)
+  uniform float uSheenRoughness;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
@@ -1197,7 +1202,7 @@ export const TEXTURE_METALNESS = /* glsl */ `
 export const TEXTURE_LAYERS = /* glsl */ `
   #ifdef USE_SHEEN
     material.sheenColor = vec3(matB.z);
-    material.sheenRoughness = ${SHEEN_ROUGHNESS.toFixed(4)};
+    material.sheenRoughness = uSheenRoughness;
   #endif
   #ifdef USE_CLEARCOAT
     material.clearcoat = matB.w;

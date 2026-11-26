@@ -167,6 +167,15 @@ const SLIDERS = [
   // The cavity (textures.js CAVITY): the colour darker in the relief's low
   // places and lighter on its high ones
   { key: "cavity", label: "Cavity", max: 1, step: 0.01 },
+  // The sheen layer's roughness (textures.js SHEEN_ROUGHNESS): lower keeps
+  // the sheen to the rims
+  {
+    key: "sheenRoughness",
+    label: "Sheen layer roughness",
+    min: 0.05,
+    max: 1,
+    step: 0.05,
+  },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would

@@ -4471,3 +4471,59 @@ for (const tier of ["medium", "low"]) {
     ).toBe(0);
   });
 }
+
+// The sheen layer's roughness (textures.js SHEEN_ROUGHNESS, the panel's
+// sheenRoughness): at its default the frame is the frame with it set to
+// SHEEN_ROUGHNESS, at Medium and High (Low has no sheen); lower, a flat's
+// sheen leaves its top, seen square-on, nearer as it is without sheen,
+// and still shows at its edge
+for (const tier of ["medium", "high"]) {
+  test(`the sheen layer's roughness is as it was by default, and lower keeps the sheen to the rims${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    await show(page, "classic", LONE_FLAT);
+    // (on a dark flat, where the sheen's white shows)
+    await saveCopy(page, "classic", {
+      player1flat: "#303438",
+      player1special: "#303438",
+    });
+    await atTier(page, tier);
+    const sheenRoughness = await page.evaluate(
+      async () => (await window.app.$scene3d()).textures.SHEEN_ROUGHNESS
+    );
+    expect(sheenRoughness).toBe(0.6);
+    const sheen = (value) => {
+      const set = only("flat", { sheen: value });
+      set.players[1].flatEdge = { sheen: value };
+      return set;
+    };
+    await setMaterials(page, sheen(0.5));
+    const programs = await programsOf(page);
+    expect(await tuningDiff(page, {}, { sheenRoughness })).toEqual({
+      count: 0,
+      max: 0,
+    });
+    const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const at = async (values) => {
+      await page.evaluate(
+        (values) => window.__vm.BoardScene.scene.setTuning(values),
+        values
+      );
+      try {
+        return await read(page, ["top", "edge"]);
+      } finally {
+        await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+      }
+    };
+    const broad = await at({});
+    const narrow = await at({ sheenRoughness: 0.2 });
+    await setMaterials(page, sheen(0));
+    const none = await at({});
+    const lift = (shown, name) => lum(shown[name]) - lum(none[name]);
+    const text = JSON.stringify({ broad, narrow, none });
+    expect(lift(broad, "top"), text).toBeGreaterThan(2);
+    expect(lift(narrow, "top"), text).toBeLessThan(0.5 * lift(broad, "top"));
+    expect(lift(narrow, "edge"), text).toBeGreaterThan(2);
+    expect(await programsOf(page)).toBe(programs);
+  });
+}
