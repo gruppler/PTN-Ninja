@@ -4106,10 +4106,15 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
   await sceneQuality(page, { full: true });
   await show(page, "classic", '[Size "5"]', [0, 0]);
   // The luminance a little either side of the edge between two squares
-  // along it: how far apart, in levels, on average, against the patch's
-  // own spread. (Two squares side by side, a column either side; one above
-  // the other, a row either side: straight down, the room's x is across the
-  // screen and its z down it.)
+  // along it: how far apart, in levels, on average, less as far apart as
+  // the two squares' own colours are drawn plain (two squares side by side
+  // are the two board colours: that step is no seam in the pattern), against
+  // the patch's own spread. (Two squares side by side, a column either side;
+  // one above the other, a row either side: straight down, the room's x is
+  // across the screen and its z down it.) Since task 21 wood's light and
+  // dark is a tenth of its colour variation, so on a grey-blue board, where
+  // the colour variation turns no hue, the spread is smaller and the
+  // colours' own step counted for more.
   const seam = async (a, b) => {
     const squares = (await snapshot(page)).squares;
     const [qa, qb] = [a, b].map((c) => squares.find((q) => q.coord === c));
@@ -4134,7 +4139,11 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
       sum += Math.abs(l - rt);
       n++;
     }
-    return sum / n / patch.sd;
+    return { step: sum / n, sd: patch.sd };
+  };
+  const patternSeam = async (a, b, plain) => {
+    const { step, sd } = await seam(a, b);
+    return Math.max(step - plain, 0) / sd;
   };
   const wood = { ...GRAIN, scale: 0.5, uniqueness: 0.5 };
   // Each Seamless against its Aligned way, across the edge its grain
@@ -4143,10 +4152,12 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
     ["seamlessHorizontal", "horizontal", ["b3", "c3"]],
     ["seamlessVertical", "vertical", ["b3", "b4"]],
   ]) {
+    await setMaterials(page, emptyMaterialSet());
+    const plain = (await seam(a, b)).step;
     await setMaterials(page, orientedSet(seamlessWay, seamlessWay, wood));
-    const seamless = await seam(a, b);
+    const seamless = await patternSeam(a, b, plain);
     await setMaterials(page, orientedSet(alignedWay, alignedWay, wood));
-    const apart = await seam(a, b);
+    const apart = await patternSeam(a, b, plain);
     expect(
       seamless,
       `${seamlessWay} ${a}|${b} ${seamless}, ${alignedWay} ${apart}`
