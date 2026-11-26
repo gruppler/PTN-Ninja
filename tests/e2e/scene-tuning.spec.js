@@ -39,6 +39,10 @@ const TUNED = {
   edgeBand: 0.05,
   glassReflection: 2,
   glassShine: 1,
+  // Task 21's prototypes, each off
+  reliefLight: 0,
+  reliefElevation: 20,
+  reliefAzimuth: 45,
 };
 // The scene's tuning is TUNED, key for key (environment is read back through
 // the lights' scale, so to 5 places)
@@ -365,11 +369,17 @@ test("with nothing saved the scene is lit as the panel's tuned values", async ({
   );
   await panel.locator(".scene-tuning-import").click();
   await expect(panel.locator(".scene-tuning-message")).toContainText(
-    "Imported 16 values"
+    `Imported ${Object.keys(TUNED).length} values`
   );
   expectTuned(await tuning(page));
   // Nothing differs from the defaults, so nothing is kept
   expect(await stored()).toBe(null);
+  // Copy gives every value, the prototypes' among them
+  await panel.locator(".scene-tuning-copy").click();
+  await expect(panel.locator(".scene-tuning-copy")).toHaveText("Copied");
+  expectTuned(
+    JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  );
 
   await panel.locator('input[name="contactStrength"]').evaluate((input) => {
     input.value = "0.2";

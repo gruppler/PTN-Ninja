@@ -26,10 +26,15 @@ import {
   TEXTURE_LAYERS,
   TEXTURE_METALNESS,
   TEXTURE_NORMAL,
+  TEXTURE_RELIEF,
   TEXTURE_ROUGHNESS,
+  RELIEF_AZIMUTH,
+  RELIEF_ELEVATION,
+  RELIEF_LIGHT,
   afterChunk,
   packMaterial,
   noiseSpan,
+  reliefDirection,
   replaceChunk,
   veinsMean,
 } from "./textures";
@@ -409,9 +414,40 @@ const LOW_GLASS_FRAGMENT = /* glsl */ `
   #endif
 `;
 
+// The tuning panel's prototypes of how a textured material draws its
+// relief (task 21), at their defaults, which change nothing: one set, which
+// every textured material of a scene shares (pieceMaterial's and
+// surfaceMaterial's `look`), so that setLookTuning sets them all at once.
+// The relief light (textures.js RELIEF_LIGHT): its direction in the room
+// (toward it) and its strength.
+export function lookTuning() {
+  return {
+    uReliefLight: {
+      value: new Vector4(
+        ...reliefDirection(RELIEF_ELEVATION, RELIEF_AZIMUTH),
+        RELIEF_LIGHT
+      ),
+    },
+  };
+}
+export function setLookTuning(
+  look,
+  {
+    reliefLight = RELIEF_LIGHT,
+    reliefElevation = RELIEF_ELEVATION,
+    reliefAzimuth = RELIEF_AZIMUTH,
+  }
+) {
+  look.uReliefLight.value.set(
+    ...reliefDirection(reliefElevation, reliefAzimuth),
+    reliefLight
+  );
+}
+
 // The uniforms of a material's three slots (TEXTURE_HEAD), each the default
-// piece material until set (setPieceMaterials, setSurfaceMaterials)
-const materialUniforms = (roughness) => {
+// piece material until set (setPieceMaterials, setSurfaceMaterials), and
+// the scene's `look` (lookTuning)
+const materialUniforms = (roughness, look) => {
   const { a, b, c } = packMaterial(
     roughness === undefined ? {} : { roughness }
   );
@@ -424,6 +460,7 @@ const materialUniforms = (roughness) => {
     // How strongly its pattern shows (TEXTURE_FRAGMENT): 1, but for the
     // squares' through a flip (scene.js colorSquares)
     uMatFade: { value: 1 },
+    ...look,
   };
 };
 
@@ -455,6 +492,7 @@ const withLook = (fragment) => {
   fragment = afterChunk(fragment, "roughnessmap_fragment", TEXTURE_ROUGHNESS);
   fragment = afterChunk(fragment, "metalnessmap_fragment", TEXTURE_METALNESS);
   fragment = afterChunk(fragment, "normal_fragment_maps", TEXTURE_NORMAL);
+  fragment = afterChunk(fragment, "lights_fragment_end", TEXTURE_RELIEF);
   return afterChunk(fragment, "lights_physical_fragment", TEXTURE_LAYERS);
 };
 
@@ -534,6 +572,7 @@ export function pieceMaterial({
   stack = stackContact(),
   edgeBand = { value: EDGE_BAND },
   glass = {},
+  look = lookTuning(),
   layers = true,
 }) {
   const material = new MeshPhysicalMaterial({ roughness: 0.5, metalness: 0 });
@@ -557,7 +596,7 @@ export function pieceMaterial({
     uRimWidth: { value: 0 },
     uRimOn: { value: 1 },
     uEdgeBand: edgeBand,
-    ...materialUniforms(),
+    ...materialUniforms(undefined, look),
     ...stack,
     // The glass's uniforms (glass.js glassUniforms), shared by every piece
     // material of a scene
@@ -935,7 +974,13 @@ export function setPieceBorder(material, border) {
 export function surfaceMaterial(
   color,
   roughness,
-  { textured = false, layers = false, slots = 1, group = "board" } = {}
+  {
+    textured = false,
+    layers = false,
+    slots = 1,
+    group = "board",
+    look = lookTuning(),
+  } = {}
 ) {
   const material = new MeshPhysicalMaterial({ color, roughness, metalness: 0 });
   material.specularIntensity = SURFACE_SPECULAR;
@@ -947,7 +992,7 @@ export function surfaceMaterial(
   // (its layers follow the Quality tier from here: setMaterialDetail)
   material.userData.layered = true;
   const uniforms = {
-    ...materialUniforms(roughness),
+    ...materialUniforms(roughness, look),
     // Its rails (setSurfaceRails): none until set
     uMatRails: { value: [new Vector4(1, 0, -1, 0), new Vector4()] },
   };

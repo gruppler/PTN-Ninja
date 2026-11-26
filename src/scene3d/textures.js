@@ -23,6 +23,28 @@ export const GLASS_FROST_COVER = 0.5;
 export const SHEEN_ROUGHNESS = 0.6;
 export const CLEARCOAT_ROUGHNESS = 0.15;
 
+// The relief light (a prototype, the tuning panel's only, task 21): a
+// fixed raking light that lights only the difference the bump makes, so
+// that a face lit from straight above, where the lamps' light changes as
+// the cosine of the bump's small tilt, shows its relief too. It adds
+// RELIEF_LIGHT × (n·R − n₀·R) × the surface's colour to the diffuse light,
+// n the bumped normal and n₀ the surface's own, R the light's direction:
+// nothing where there is no bump, and about nothing on average over a
+// patch, so a face's average colour stays. R lies RELIEF_ELEVATION degrees
+// over the board, RELIEF_AZIMUTH degrees round from the front (the default
+// view's side, +z) toward the left (−x): the left front, where the room's
+// brightest reflection comes from. Off (0) by default.
+export const RELIEF_LIGHT = 0;
+export const RELIEF_ELEVATION = 20;
+export const RELIEF_AZIMUTH = 45;
+// The relief light's direction in the room, toward the light, from its
+// elevation and azimuth in degrees
+export const reliefDirection = (elevation, azimuth) => {
+  const e = (elevation * Math.PI) / 180;
+  const a = (azimuth * Math.PI) / 180;
+  return [-Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)];
+};
+
 const unit = (value, otherwise) =>
   typeof value === "number" && Number.isFinite(value)
     ? Math.min(1, Math.max(0, value))
@@ -369,6 +391,8 @@ export const TEXTURE_HEAD = /* glsl */ `
   uniform vec4 uMatB[3];
   uniform vec4 uMatC[3];
   uniform float uMatFade;
+  // The relief light: its direction in the room, and its strength (w)
+  uniform vec4 uReliefLight;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
@@ -1112,8 +1136,32 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
 // After <normal_fragment_maps>: the bump, but on a seam (taken outside the
 // branch, as derivatives must be)
 export const TEXTURE_NORMAL = /* glsl */ `
+  vec3 texPlainNormal = normal;
   vec3 texBumped = texBump(-vViewPosition, normal, texH);
   normal = texSeam ? normal : texBumped;
+`;
+
+// After <lights_fragment_end>: the relief light (RELIEF_LIGHT), on stone,
+// wood and brushed metal only (glass and plain have no relief), by the
+// colour before metalness takes the diffuse away, so that metal shows it
+// too. It is weighted by how far the surface faces up (n₀·up, none on a
+// side or underneath): a side, lit by the lamps at a slant, already shows
+// its relief, and lit twice it streaks where the relief is steep (a
+// stone's veins). It never takes the diffuse light, direct and indirect
+// together, below none. At strength 0 it is never added.
+export const TEXTURE_RELIEF = /* glsl */ `
+  if (uReliefLight.w > 0.0 && texKind >= 1 && texKind <= 3) {
+    vec3 reliefTo = normalize((viewMatrix * vec4(uReliefLight.xyz, 0.0)).xyz);
+    vec3 reliefUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    vec3 relief = uReliefLight.w
+      * max(dot(texPlainNormal, reliefUp), 0.0)
+      * (dot(normal, reliefTo) - dot(texPlainNormal, reliefTo))
+      * diffuseColor.rgb;
+    reflectedLight.directDiffuse += max(
+      relief,
+      -(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse)
+    );
+  }
 `;
 
 // After <roughnessmap_fragment> and <metalnessmap_fragment>

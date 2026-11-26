@@ -4328,3 +4328,117 @@ test("Scale X, Y and Z size the pattern along the part's own axes", async ({
     await setUI(page, "board3DZoom", 1);
   }
 });
+
+// Task 21's prototypes of how relief shows on a face lit from straight
+// above, each the tuning panel's only and off by default (scene.js
+// TUNING_DEFAULTS): at its default each draws the scene exactly as it is
+// drawn with it set off, and a change is a uniform's, compiling nothing.
+// How the whole frame differs between the scene's tuning at `a` and at `b`:
+// { count, max } of the pixels, read straight after each is drawn. Leaves
+// the tuning at its defaults.
+const tuningDiff = (page, a, b) =>
+  page.evaluate(
+    ([a, b]) => {
+      const { scene, $el } = window.__vm.BoardScene;
+      const gl = $el.getContext("webgl2");
+      const read = (values) => {
+        scene.setTuning(values);
+        scene.readPixel(0, 0);
+        const data = new Uint8Array(
+          gl.drawingBufferWidth * gl.drawingBufferHeight * 4
+        );
+        gl.readPixels(
+          0,
+          0,
+          gl.drawingBufferWidth,
+          gl.drawingBufferHeight,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data
+        );
+        return data;
+      };
+      const one = read(a);
+      const two = read(b);
+      scene.setTuning({});
+      let count = 0;
+      let max = 0;
+      for (let i = 0; i < one.length; i += 4) {
+        const d = Math.max(
+          Math.abs(one[i] - two[i]),
+          Math.abs(one[i + 1] - two[i + 1]),
+          Math.abs(one[i + 2] - two[i + 2])
+        );
+        if (d) {
+          count++;
+          max = Math.max(max, d);
+        }
+      }
+      return { count, max };
+    },
+    [a, b]
+  );
+// The top of white's flat on d3 (LONE_FLAT) clear of its rounded edge, with
+// the scene's tuning at `values`: its mean colour, and how much its
+// neighbouring pixels differ in luminance, on average (roughnessOf: the
+// relief's fine detail, not the light's slow change across the top).
+// Leaves the tuning at its defaults.
+const topAt = async (page, values) => {
+  await page.evaluate(
+    (values) => window.__vm.BoardScene.scene.setTuning(values),
+    values
+  );
+  try {
+    const [patch] = await patches3D(page, [
+      { ...(await flatTop(page, "d3", 0.2)), grid: true },
+    ]);
+    return { mean: patch.mean, detail: roughnessOf(patch.grid) };
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+  }
+};
+const programsOf = (page) =>
+  page.evaluate(() => window.__vm.BoardScene.scene.stats().programs);
+
+// A. The relief light (textures.js RELIEF_LIGHT): off (0) by default, where
+// the frame is the frame with it set to 0, at Medium and Low; on, a plain
+// stone top's relief shows (its pixels differ from each other more) while
+// its average colour stays, and its direction moves it
+for (const tier of ["medium", "low"]) {
+  test(`the relief light is off by default, and on lights a top's relief${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    await show(page, "classic", LONE_FLAT);
+    await setMaterials(page, allOf("stone", { bump: 0.75, pattern: 0 }));
+    await atTier(page, tier);
+    const programs = await programsOf(page);
+    expect(await tuningDiff(page, {}, { reliefLight: 0 })).toEqual({
+      count: 0,
+      max: 0,
+    });
+    const off = await topAt(page, {});
+    const on = await topAt(page, { reliefLight: 1 });
+    const text = JSON.stringify({ off, on });
+    expect(on.detail, text).toBeGreaterThan(2 * off.detail);
+    expect(apart(on.mean, off.mean), text).toBeLessThanOrEqual(2);
+    const turned = await tuningDiff(
+      page,
+      { reliefLight: 1 },
+      { reliefLight: 1, reliefAzimuth: 225 }
+    );
+    expect(turned.count, JSON.stringify(turned)).toBeGreaterThan(1000);
+    const lowered = await tuningDiff(
+      page,
+      { reliefLight: 1 },
+      { reliefLight: 1, reliefElevation: 60 }
+    );
+    expect(lowered.count, JSON.stringify(lowered)).toBeGreaterThan(1000);
+    expect(await programsOf(page)).toBe(programs);
+    const tuned = await page.evaluate(() =>
+      window.__vm.BoardScene.scene.tuning()
+    );
+    expect(tuned.reliefLight).toBe(0);
+    expect(tuned.reliefElevation).toBeCloseTo(20, 4);
+    expect(tuned.reliefAzimuth).toBeCloseTo(45, 4);
+  });
+}

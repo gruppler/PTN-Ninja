@@ -104,7 +104,13 @@ import {
   isSeamless,
   resolveMaterials,
 } from "../utils/materials";
-import { afterChunk, replaceChunk } from "./textures";
+import {
+  RELIEF_AZIMUTH,
+  RELIEF_ELEVATION,
+  RELIEF_LIGHT,
+  afterChunk,
+  replaceChunk,
+} from "./textures";
 import {
   AMBIENT,
   FILL_LAMPS,
@@ -134,10 +140,12 @@ import {
   freeInstancedGeometry,
   innerSideMaterial,
   instancedGeometry,
+  lookTuning,
   nearSurfaceMaterial,
   noShadowMaterial,
   pieceMaterial,
   seeThroughShadowMaterial,
+  setLookTuning,
   setStackContact,
   setSurfaceRails,
   stackContact,
@@ -229,7 +237,9 @@ const PANEL_TURN = -Math.PI / 2;
 // EDGE_BAND); and how strongly glass pieces reflect the environment, at
 // Medium and High (glass.js GLASS_REFLECTION), and how much of their shine
 // (the lamps' highlights and that reflection) shows, as a share of what the
-// camera's tilt shows (glass.js glassShine).
+// camera's tilt shows (glass.js glassShine). And task 21's prototypes, for
+// Craig to judge, each off at its default: the relief light's strength and
+// its elevation and azimuth, in degrees (textures.js RELIEF_LIGHT).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -247,6 +257,9 @@ export const TUNING_DEFAULTS = Object.freeze({
   edgeBand: EDGE_BAND,
   glassReflection: GLASS_REFLECTION,
   glassShine: 1,
+  reliefLight: RELIEF_LIGHT,
+  reliefElevation: RELIEF_ELEVATION,
+  reliefAzimuth: RELIEF_AZIMUTH,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -254,6 +267,18 @@ export const TUNING_DEFAULTS = Object.freeze({
 // color, as the 2D board draws them). Each has its own border color, as in
 // 2D: a flat's the flat border, a wall's the wall border, in the same place.
 // A capstone is the wall color all over.
+
+// The tuning of how relief is drawn (task 21's prototypes) as setTuning
+// takes it, read from the scene's `look` (materials.js lookTuning)
+const lookOf = (look) => {
+  const [x, y, z, strength] = look.uReliefLight.value.toArray();
+  const degrees = (radians) => (radians * 180) / Math.PI;
+  return {
+    reliefLight: strength,
+    reliefElevation: degrees(Math.asin(Math.min(1, Math.max(-1, y)))),
+    reliefAzimuth: (degrees(Math.atan2(-x, z)) + 360) % 360,
+  };
+};
 
 // One scene per page: the lamps' uniforms (lights.js LAMP_UNIFORMS: their
 // softness and height) are shared by every scene on it, so a second scene
@@ -328,10 +353,14 @@ export function createScene(
   const orthographicCamera = new OrthographicCamera(-1, 1, 1, -1, 1, 400);
   let camera = perspectiveCamera;
 
+  // The tuning panel's prototypes of how relief is drawn (materials.js
+  // lookTuning), which every textured material shares
+  const look = lookTuning();
+
   // Surfaces
   // The table has no material; the others take theirs from their slots
   // (looks.js applyLooks)
-  const textured = { textured: true, layers: true };
+  const textured = { textured: true, layers: true, look };
   const tableMaterial = surfaceMaterial(PLACEHOLDER, 0.9);
   const frameMaterial = surfaceMaterial(PLACEHOLDER, 0.6, {
     ...textured,
@@ -638,6 +667,7 @@ export function createScene(
         stack,
         edgeBand,
         glass: glassShared,
+        look,
       });
       materials[color + kind] = material;
       fadedMaterials[color + kind] = fadedPieceMaterial(material);
@@ -661,6 +691,7 @@ export function createScene(
     stack,
     edgeBand,
     glass: glassShared,
+    look,
     noShadow,
   });
   // Glass pieces at Medium and High (glass.js): their materials and far
@@ -2688,6 +2719,7 @@ export function createScene(
       });
       edgeBand.value = tuning.edgeBand;
       glassShared.uGlassReflection.value = tuning.glassReflection;
+      setLookTuning(look, tuning);
       invalidate();
     },
 
@@ -2719,6 +2751,7 @@ export function createScene(
         stackFeather: stack.uStackFeather.value,
         edgeBand: edgeBand.value,
         glassReflection: glassShared.uGlassReflection.value,
+        ...lookOf(look),
       };
     },
 

@@ -524,8 +524,8 @@ export function createTierChange({
 // whose shaders and settings are alike, so the stand-ins' programs are the
 // scene's pieces'; they are kept as long as the scene, so that those
 // programs are never let go of while it lasts. `flat`, `cap` and
-// `flatSides` are the pieces' geometries; `stack`, `edgeBand` and `glass`
-// the uniforms every piece material shares; `noShadow` what a piece that
+// `flatSides` are the pieces' geometries; `stack`, `edgeBand`, `glass` and
+// `look` the uniforms every piece material shares; `noShadow` what a piece that
 // casts no shadow draws into the shadow maps. And for each glass mode
 // (QUALITY's `glass`, glass.js), what else it draws: at "fake", a glass
 // piece's material and its far faces; at "screen", those, its patch and the
@@ -540,6 +540,7 @@ export function pieceVariants({
   stack,
   edgeBand,
   glass = {},
+  look,
   noShadow,
 }) {
   const materials = [];
@@ -571,6 +572,7 @@ export function pieceVariants({
           stack,
           edgeBand,
           glass,
+          look,
         })
       );
     const opaque = make();
