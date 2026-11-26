@@ -1222,8 +1222,10 @@ export const TEXTURE_NORMAL = /* glsl */ `
 // too. It is weighted by how far the surface faces up (n₀·up, none on a
 // side or underneath): a side, lit by the lamps at a slant, already shows
 // its relief, and lit twice it streaks where the relief is steep (a
-// stone's veins). It never takes the diffuse light, direct and indirect
-// together, below none. At strength 0 it is never added.
+// stone's veins). It never takes the light, diffuse and specular, direct
+// and indirect together, below none (a metal has no diffuse light: floored
+// there, its darker half was lost, and a metal top lightened). At strength
+// 0 it is never added.
 export const TEXTURE_RELIEF = /* glsl */ `
   if (uReliefLight.w > 0.0 && texKind >= 1 && texKind <= 3) {
     vec3 reliefTo = normalize((viewMatrix * vec4(uReliefLight.xyz, 0.0)).xyz);
@@ -1234,7 +1236,8 @@ export const TEXTURE_RELIEF = /* glsl */ `
       * diffuseColor.rgb;
     reflectedLight.directDiffuse += max(
       relief,
-      -(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse)
+      -(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse
+        + reflectedLight.directSpecular + reflectedLight.indirectSpecular)
     );
   }
 `;
