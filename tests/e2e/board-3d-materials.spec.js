@@ -4106,16 +4106,16 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
   await sceneQuality(page, { full: true });
   await show(page, "classic", '[Size "5"]', [0, 0]);
   // The luminance a little either side of the edge between two squares
-  // along it: how far apart, in levels, on average, less as far apart as
-  // the two squares' own colours are drawn plain (two squares side by side
-  // are the two board colours: that step is no seam in the pattern), against
-  // the patch's own spread. (Two squares side by side, a column either side;
-  // one above the other, a row either side: straight down, the room's x is
-  // across the screen and its z down it.) Since task 21 wood's light and
-  // dark is a tenth of its colour variation, so on a grey-blue board, where
-  // the colour variation turns no hue, the spread is smaller and the
-  // colours' own step counted for more.
-  const seam = async (a, b) => {
+  // along it, pixel pair by pixel pair: how far apart, in levels, less how
+  // far apart the same pair is on the board drawn plain (two squares side
+  // by side are the two board colours: that step is no seam in the
+  // pattern), on average, against the patch's own spread. The plain step
+  // is taken off each pair's signed difference before its absolute value,
+  // so that only the pattern's own step is counted, at full strength.
+  // (Two squares side by side, a column either side; one above the other,
+  // a row either side: straight down, the room's x is across the screen
+  // and its z down it.)
+  const pairs = async (a, b) => {
     const squares = (await snapshot(page)).squares;
     const [qa, qb] = [a, b].map((c) => squares.find((q) => q.coord === c));
     const x = (qa.x + qb.x) / 2;
@@ -4126,24 +4126,31 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
     const g = patch.grid;
     const across = Math.abs(qa.x - qb.x) > Math.abs(qa.z - qb.z);
     const at = Math.round(patch.at[across ? 0 : 1]);
-    let sum = 0;
-    let n = 0;
     const length = across ? g.length : g[0].length;
+    const steps = [];
     for (let k = 0; k < length; k++) {
       const [l, rt] = across
         ? [g[k][at - 3], g[k][at + 3]]
         : [(g[at - 3] || [])[k], (g[at + 3] || [])[k]];
-      if (l === null || rt === null || l === undefined || rt === undefined) {
-        continue;
-      }
-      sum += Math.abs(l - rt);
-      n++;
+      steps.push(
+        l === null || rt === null || l === undefined || rt === undefined
+          ? null
+          : l - rt
+      );
     }
-    return { step: sum / n, sd: patch.sd };
+    return { steps, sd: patch.sd };
   };
-  const patternSeam = async (a, b, plain) => {
-    const { step, sd } = await seam(a, b);
-    return Math.max(step - plain, 0) / sd;
+  const seam = async (a, b, plain) => {
+    const { steps, sd } = await pairs(a, b);
+    let sum = 0;
+    let n = 0;
+    steps.forEach((step, k) => {
+      if (step !== null && plain[k] !== null && plain[k] !== undefined) {
+        sum += Math.abs(step - plain[k]);
+        n++;
+      }
+    });
+    return sum / n / sd;
   };
   const wood = { ...GRAIN, scale: 0.5, uniqueness: 0.5 };
   // Each Seamless against its Aligned way, across the edge its grain
@@ -4153,11 +4160,11 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
     ["seamlessVertical", "vertical", ["b3", "b4"]],
   ]) {
     await setMaterials(page, emptyMaterialSet());
-    const plain = (await seam(a, b)).step;
+    const plain = (await pairs(a, b)).steps;
     await setMaterials(page, orientedSet(seamlessWay, seamlessWay, wood));
-    const seamless = await patternSeam(a, b, plain);
+    const seamless = await seam(a, b, plain);
     await setMaterials(page, orientedSet(alignedWay, alignedWay, wood));
-    const apart = await patternSeam(a, b, plain);
+    const apart = await seam(a, b, plain);
     expect(
       seamless,
       `${seamlessWay} ${a}|${b} ${seamless}, ${alignedWay} ${apart}`
