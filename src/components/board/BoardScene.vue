@@ -814,7 +814,10 @@ export default {
       this.giveAll();
     },
     // The developer's tuning panel (SceneTuning.vue), in a chunk of its own,
-    // laid over the board space's corner
+    // laid over the board space's corner. It hangs on the page, not on the
+    // board space: that is a stacking context of its own (isolation), so
+    // nothing in it can lie above the buttons that float on the page, and on
+    // a narrow screen the panel's heading is where those are
     openTuning(values) {
       import(/* webpackChunkName: "tune3d" */ "./SceneTuning.vue").then(
         ({ default: SceneTuning }) => {
@@ -849,7 +852,9 @@ export default {
               }),
           }).$mount();
           this.tuning.$el.style.display = this.showing ? "" : "none";
-          this.$el.parentNode.appendChild(this.tuning.$el);
+          (this.$el.closest(".q-page") || this.$el.parentNode).appendChild(
+            this.tuning.$el
+          );
         }
       );
     },

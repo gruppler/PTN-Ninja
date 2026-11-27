@@ -488,3 +488,76 @@ test("presses, wheels and keys in the panel don't reach the board", async ({
   });
   expect(reached).toEqual(["mousedown"]);
 });
+
+test("on a phone the panel's heading is above the board's buttons, and folds it", async ({
+  page,
+}) => {
+  const size = page.viewportSize();
+  let drawers = null;
+  await page.setViewportSize({ width: 412, height: 839 });
+  try {
+    test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+    const panel = page.locator(".scene-tuning");
+    await expect(panel).toBeVisible({ timeout: 30000 });
+    // (the side panels lie over the whole page at this width)
+    drawers = await page.evaluate(async () => {
+      const { state, dispatch } = window.app.$store;
+      const was = { showPTN: state.ui.showPTN, showText: state.ui.showText };
+      await dispatch("ui/SET_UI", ["showPTN", false]);
+      await dispatch("ui/SET_UI", ["showText", false]);
+      return was;
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const box = document
+            .querySelector(".scene-tuning-toggle")
+            .getBoundingClientRect();
+          const found = document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + box.height / 2
+          );
+          return Boolean(found && found.closest(".q-drawer-container"));
+        })
+      )
+      .toBe(false);
+    const toggle = panel.locator(".scene-tuning-toggle");
+    const body = panel.locator(".scene-tuning-body");
+    await expect(body).toBeVisible();
+    // The panel is as wide as the screen here, so its heading lies where the
+    // board's own buttons float: nothing of theirs is over it
+    const over = await page.evaluate(() => {
+      const button = document.querySelector(".scene-tuning-toggle");
+      const box = button.getBoundingClientRect();
+      const buttons = document.querySelector(".board-toggles");
+      const theirs = buttons && buttons.getBoundingClientRect();
+      const found = [0.1, 0.5, 0.9].map((share) =>
+        document.elementFromPoint(
+          box.left + box.width * share,
+          box.top + box.height / 2
+        )
+      );
+      return {
+        overlap: Boolean(
+          theirs && theirs.right > box.left && theirs.bottom > box.top
+        ),
+        own: found.every((element) => element === button),
+      };
+    });
+    expect(over.overlap).toBe(true);
+    expect(over.own).toBe(true);
+    await toggle.click({ timeout: 5000 });
+    await expect(body).toBeHidden();
+    await toggle.click({ timeout: 5000 });
+    await expect(body).toBeVisible();
+  } finally {
+    if (drawers) {
+      await page.evaluate(async (was) => {
+        const { dispatch } = window.app.$store;
+        await dispatch("ui/SET_UI", ["showPTN", was.showPTN]);
+        await dispatch("ui/SET_UI", ["showText", was.showText]);
+      }, drawers);
+    }
+    await page.setViewportSize(size);
+  }
+});
