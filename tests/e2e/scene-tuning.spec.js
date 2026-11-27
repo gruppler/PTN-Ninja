@@ -44,6 +44,9 @@ const TUNED = {
   reliefElevation: 20,
   reliefAzimuth: 45,
   cavity: 0,
+  // (a uniform at the old literal's value: within 1 level on at most 4
+  // pixels a frame of the literal, not bit-identical; baked back in as a
+  // literal once Craig picks a value)
   sheenRoughness: 0.6,
   capBoardShade: 0,
   // Wood's Contrast, live

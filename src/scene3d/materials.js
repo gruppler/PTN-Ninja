@@ -519,8 +519,10 @@ const withLook = (fragment) => {
   fragment = afterChunk(fragment, "roughnessmap_fragment", TEXTURE_ROUGHNESS);
   fragment = afterChunk(fragment, "metalnessmap_fragment", TEXTURE_METALNESS);
   fragment = afterChunk(fragment, "normal_fragment_maps", TEXTURE_NORMAL);
-  fragment = afterChunk(fragment, "lights_fragment_end", TEXTURE_SKY);
+  // (each goes right after the include, so the sky, put in last, runs
+  // first, and the relief's floor at "no light" counts the sky's)
   fragment = afterChunk(fragment, "lights_fragment_end", TEXTURE_RELIEF);
+  fragment = afterChunk(fragment, "lights_fragment_end", TEXTURE_SKY);
   return afterChunk(fragment, "lights_physical_fragment", TEXTURE_LAYERS);
 };
 
