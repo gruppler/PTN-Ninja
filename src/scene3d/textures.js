@@ -357,14 +357,20 @@ export const WOOD_LIGHT_SHARE = 0.8;
 // What wood's colour variation does past that room (task 21, fix 1): where
 // its colour variation g times passes the room its light may take
 // (texVary's reach, at most WOOD_LIGHT_SHARE of it), its grain d is
-// sharpened, to tanh(s·d) / tanh(s) with s = WOOD_SHARPEN · ln g: an odd
-// curve, so that its mean is kept, and within ±1, as d is, so that texVary's
-// guards (sized for d at ±1) still hold; it moves more of the grain toward
-// the light and dark ends the room allows. Below the room (g ≤ 1) d is as
-// it was. So Contrast keeps rising to 1 on every colour, a light one's
-// (little room) by its grain's sharpness, and woodContrastMax sets how
-// bold 1 is. At none Contrast stopped where the room ran out.
-export const WOOD_SHARPEN = 3;
+// sharpened, to tanh(s·d) / tanh(s), s = WOOD_SHARPEN · p / (p +
+// WOOD_SHARPEN_KNEE), p = g − 1: an odd curve, so that its mean is kept
+// (as far as the grain is even about its mean), and within ±1, as d is, so
+// that texVary's guards (sized for d at ±1) still hold; it moves more of
+// the grain toward the light and dark ends the room allows. Below the room
+// (g ≤ 1) d is as it was. s grows quickly past the room (a dark or a
+// saturated colour, with much room, passes it only near the slider's top)
+// and levels at WOOD_SHARPEN (a light colour, with little room, passes it
+// early): there, sharper, a light warm colour's mean moved past the colour
+// match's tolerance. So Contrast keeps rising to 1 on every colour, and
+// woodContrastMax sets how bold 1 is. Without it Contrast stopped where
+// the room ran out.
+export const WOOD_SHARPEN = 2;
+export const WOOD_SHARPEN_KNEE = 0.4;
 
 // How much finer a group's pattern is than its recipe's scale: a board,
 // panel or frame part is far larger than a piece
@@ -1179,8 +1185,9 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       max(1.0 / max(texTop, 1e-4) - 1.0 - texAmount, 0.0),
       max(1.0 - texAmount, 0.0)
     ) / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))};
-    float woodSharp = ${glslFloat(WOOD_SHARPEN)}
-      * log(max(matC.y / max(woodRoom, 1e-3), 1.0));
+    float woodPast = max(matC.y / max(woodRoom, 1e-3), 1.0) - 1.0;
+    float woodSharp = ${glslFloat(WOOD_SHARPEN)} * woodPast
+      / (woodPast + ${glslFloat(WOOD_SHARPEN_KNEE)});
     if (woodSharp > 1e-3) {
       tex.d = tanh(woodSharp * tex.d) / tanh(woodSharp);
     }

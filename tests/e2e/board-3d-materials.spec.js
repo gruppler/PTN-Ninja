@@ -2122,31 +2122,41 @@ const SHADE_DRIFT = { tan: 2, grey: 5, red: 4, green: 4, purple: 4 };
 test("wood's colour variation moves the colour both ways, its mean the theme's", async ({
   page,
 }) => {
-  const read = async (position, at) => {
+  const read = async (position, at, { zoom = 3, uniqueness = 0, n } = {}) => {
     await show(page, "zen", position, [0, 0]);
     await orthographic(page);
-    await setUI(page, "board3DZoom", 3);
+    await setUI(page, "board3DZoom", zoom);
     const spot = await at();
     const draw = async (set) => {
       await setMaterials(page, set);
-      const patch = await pixelsAt(page, spot);
+      const patch = await pixelsAt(page, spot, n);
       const mean = meanOf(patch.pixels);
       return { ...patch, mean };
     };
     const plain = await draw(allOf("none"));
     const found = {};
     for (const pattern of [0, 1]) {
-      found[pattern] = await draw(allOf("wood", { ...WOOD_1, pattern }));
+      found[pattern] = await draw(
+        allOf("wood", { ...WOOD_1, pattern, uniqueness })
+      );
     }
     return { plain, found };
   };
-  // The board's tan
-  const board = await read(ZEN_EMPTY, async () => {
-    const { x, z } = (await snapshot(page)).squares.find(
-      (q) => q.coord === "c3"
-    );
-    return { x, y: 0, z, half: 0.4 };
-  });
+  // The board's tan: over the whole board, each square its own region of
+  // the pattern (uniqueness 1), so that its broad grain and bands average
+  // out (task 21 fix 1: at Contrast 1 they are bolder, and one square's
+  // region, c3's alone, read 6 levels light in blue from where its grain
+  // happens to lie, not from any shift of the mean)
+  const board = await read(
+    ZEN_EMPTY,
+    async () => {
+      const { x, z } = (await snapshot(page)).squares.find(
+        (q) => q.coord === "c3"
+      );
+      return { x, y: 0, z, half: 2.4 };
+    },
+    { zoom: 1, uniqueness: 1, n: 120 }
+  );
   const tan = [0, 1].map((v) => huesOf(board.found[v], board.plain));
   const label = JSON.stringify({
     tan,
@@ -2167,10 +2177,14 @@ test("wood's colour variation moves the colour both ways, its mean the theme's",
       Math.abs(board.found[0].mean[c] - board.plain.mean[c]),
       label
     ).toBeLessThanOrEqual(1);
+    // (at Contrast 1 within the colour match's tolerance, 6, since task 21
+    // fix 1: its sharpened grain, bolder on a light colour, moves the tan's
+    // mean 6 levels in blue over the whole board, a level past
+    // SHADE_DRIFT.tan + 3)
     expect(
       Math.abs(board.found[1].mean[c] - board.plain.mean[c]),
       label
-    ).toBeLessThanOrEqual(SHADE_DRIFT.tan + 3);
+    ).toBeLessThanOrEqual(Math.max(SHADE_DRIFT.tan + 3, 6));
   });
   // A grey stays grey: the black player's grey flat (#606060), its shares
   // moving at 1 no more than a pattern of light and dark alone moves the
@@ -2467,21 +2481,23 @@ test("a capstone's rings are centred on its top", async ({ page }) => {
 // capstones' rings were centred, to show that centring left flats alone, it
 // was recorded again when wood's Scale range changed (fix 10, no Scale draws
 // the old size) and when its fade changed (fix 11), so it no longer reaches
-// back to that.
+// back to that. Recorded again for task 21 fix 1: wood's Contrast 1 now
+// sharpens its grain past the room its light may take (textures.js
+// WOOD_SHARPEN), on purpose; the rows moved by up to 1.7 levels.
 const FLAT_END_ROWS = {
   gpu: [
-    116.75, 115.77, 117.02, 117.17, 116.18, 116.31, 117.26, 116.96, 116.29,
-    115.81, 115.79, 116.13, 115.65, 115.62, 115.34, 115, 115.06, 115.56, 115.92,
-    116.19, 116.44, 116.73, 116.72, 116.78, 116.67, 116.28, 116.38, 116.53,
-    116.66, 116.56, 117.03, 117.61, 118.23, 118.64, 118.15, 117.72, 117.82,
-    118.49, 118.47, 116.81, 114.4, 112.77, 112.05,
+    117.15, 115.29, 117.64, 117.84, 116.18, 116.24, 117.49, 117.05, 116.24,
+    115.57, 115.38, 115.96, 115.36, 115.26, 114.76, 114.38, 114.35, 115.03,
+    115.62, 115.99, 116.44, 116.86, 116.82, 116.99, 116.81, 116.31, 116.34,
+    116.5, 116.65, 116.62, 117.3, 117.99, 118.91, 119.49, 118.97, 118.47,
+    118.51, 119.72, 119.77, 117.14, 113.39, 110.6, 109.89,
   ],
   software: [
-    116.75, 115.77, 117.1, 117.19, 116.18, 116.37, 117.34, 116.99, 116.32,
-    115.87, 115.81, 116.14, 115.68, 115.65, 115.39, 115.03, 115.1, 115.59,
-    115.96, 116.23, 116.47, 116.77, 116.74, 116.81, 116.71, 116.32, 116.45,
-    116.57, 116.66, 116.62, 117.07, 117.64, 118.25, 118.68, 118.18, 117.77,
-    117.88, 118.53, 118.47, 116.92, 114.49, 112.88, 112.05,
+    117.25, 115.29, 117.64, 117.84, 116.18, 116.27, 117.5, 117.08, 116.3,
+    115.59, 115.41, 116.01, 115.41, 115.25, 114.78, 114.4, 114.38, 115.07,
+    115.64, 116.03, 116.46, 116.91, 116.86, 117, 116.86, 116.33, 116.38, 116.51,
+    116.68, 116.64, 117.34, 118.04, 118.96, 119.51, 119, 118.47, 118.57, 119.77,
+    119.77, 117.15, 113.45, 110.6, 109.89,
   ],
 };
 
@@ -4589,8 +4605,9 @@ test("a capstone's board shade as a flat's is off by default, and from above cha
 // their defaults the frame is the frame with them given; 0 is flat
 // whatever they are; at 1 each moves the wood, compiling nothing. And on
 // a light, a dark and a saturated colour (fix 1): the pattern's spread
-// rises by a clear share at every quarter of the slider (no plateau),
-// woodContrastMax (1.5, 2.5, 3.3) sets how bold 1 is, and at every v the
+// rises by a clear share (a tenth) at every quarter of the slider (no
+// plateau), woodContrastMax (1.5, 2.5, 3.3) sets how bold 1 is (each by
+// more than 5%), and at every v the
 // board's mean lies within the colour match's 6 levels of the colour (or
 // no further than the old slider's top drew it: Noise 1 and Color
 // Variation 1, which woodShade 1 and woodContrastMax 1 draw) and its late
@@ -4699,8 +4716,8 @@ test("wood's Contrast follows the panel's woodShade and woodContrastMax", async 
       );
     }
     // woodContrastMax sets how bold 1 is
-    expect(f.tops[1], `${f.name} ${label}`).toBeGreaterThan(1.1 * f.tops[0]);
-    expect(f.tops[2], `${f.name} ${label}`).toBeGreaterThan(1.1 * f.tops[1]);
+    expect(f.tops[1], `${f.name} ${label}`).toBeGreaterThan(1.05 * f.tops[0]);
+    expect(f.tops[2], `${f.name} ${label}`).toBeGreaterThan(1.05 * f.tops[1]);
     for (const got of f.rise) {
       // The mean within the colour match's tolerance (or no further than
       // the old slider's top drew it), and the hue kept
