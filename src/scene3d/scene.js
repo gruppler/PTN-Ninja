@@ -113,6 +113,7 @@ import {
   SHEEN_ROUGHNESS,
   SKY_FOCUS,
   SKY_LIGHT,
+  SQUARE_SCALES_FOLLOW_BOARD,
   WOOD_CONTRAST_MAX,
   WOOD_SHADE,
   afterChunk,
@@ -254,7 +255,9 @@ const PANEL_TURN = -Math.PI / 2;
 // variation and its colour variation at Contrast 1 (textures.js WOOD_SHADE
 // and WOOD_CONTRAST_MAX), for Craig to tune. And a prototype again, off:
 // the sky light's radiance and how tight its lobe is (SKY_LIGHT,
-// SKY_FOCUS).
+// SKY_FOCUS). And whether the board's squares' Scale X, Y and Z follow the
+// board or their pattern, where Orientation turns it (textures.js
+// SQUARE_SCALES_FOLLOW_BOARD, 0 or 1), off.
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -282,6 +285,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   woodContrastMax: WOOD_CONTRAST_MAX,
   skyLight: SKY_LIGHT,
   skyFocus: SKY_FOCUS,
+  squareScalesFollowBoard: SQUARE_SCALES_FOLLOW_BOARD,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -305,6 +309,7 @@ const lookOf = (look) => {
     woodContrastMax: look.uWood.value.y,
     skyLight: look.uSky.value.x,
     skyFocus: look.uSky.value.y,
+    squareScalesFollowBoard: look.uSquareBoardScales.value,
   };
 };
 
@@ -1273,13 +1278,17 @@ export function createScene(
     }
     return seeds.get(id);
   };
-  // A geometry of the board's squares with their aSquare and aSquareFrame
-  // (its own: they are freed with the geometry)
+  // A geometry of the board's squares with their aSquare, aSquareFrame and
+  // aSquareAngle (its own: they are freed with the geometry)
   const squaresGeometry = (geometry, count) => {
-    ["aSquare", "aSquareFrame"].forEach((name) =>
+    [
+      ["aSquare", 4],
+      ["aSquareFrame", 4],
+      ["aSquareAngle", 1],
+    ].forEach(([name, size]) =>
       geometry.setAttribute(
         name,
-        new InstancedBufferAttribute(new Float32Array(count * 4), 4)
+        new InstancedBufferAttribute(new Float32Array(count * size), size)
       )
     );
     return geometry;
@@ -1346,7 +1355,10 @@ export function createScene(
   // own frame, and its aSquareFrame its mirror and its place on a Seamless
   // board, by its layer's slot's orientation (layout.js orientationAngle,
   // patternFrame), as its pattern is (through a flip the square drawn
-  // changes, and its frame with it, where the pattern is faded out).
+  // changes, and its frame with it, where the pattern is faded out); and
+  // its aSquareAngle that angle on the board (orientationAngle's), with
+  // which its scales may follow the board's axes (textures.js
+  // SQUARE_SCALES_FOLLOW_BOARD).
   const slotSquares = () => {
     counts.squareSlotWrites++;
     const size = Math.round(Math.sqrt(squareList.length));
@@ -1358,14 +1370,16 @@ export function createScene(
         ? squareOrientation(square, sceneColors, looksShown.surfaces, layer)
         : null;
       const seamless = isSeamless(orientation);
+      const angle = orientationAngle(
+        orientation,
+        square.file,
+        square.rank,
+        size
+      );
       return {
-        ...patternFrame(
-          orientationAngle(orientation, square.file, square.rank, size),
-          square,
-          size,
-          seamless
-        ),
+        ...patternFrame(angle, square, size, seamless),
         seamless,
+        angle,
       };
     };
     const others = heldSquares
@@ -1383,11 +1397,12 @@ export function createScene(
       const blendSlots = others ? others.map(slotOf(layer)) : slots;
       const attribute = mesh && mesh.geometry.getAttribute("aSquare");
       const frame = mesh && mesh.geometry.getAttribute("aSquareFrame");
-      if (!attribute || !frame) {
+      const angles = mesh && mesh.geometry.getAttribute("aSquareAngle");
+      if (!attribute || !frame || !angles) {
         return;
       }
       patternSquares().forEach((square, i) => {
-        const { turn, mirror, place, seamless } = frames[i];
+        const { turn, mirror, place, seamless, angle } = frames[i];
         attribute.setXYZW(
           i,
           seedOf(square.coord),
@@ -1396,9 +1411,11 @@ export function createScene(
           turn
         );
         frame.setXYZW(i, mirror, place[0], place[1], seamless ? 1 : 0);
+        angles.setX(i, angle);
       });
       attribute.needsUpdate = true;
       frame.needsUpdate = true;
+      angles.needsUpdate = true;
     });
   };
   const colorSquares = () => {

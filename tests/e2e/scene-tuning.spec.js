@@ -55,6 +55,8 @@ const TUNED = {
   // Task 21's sky light, off
   skyLight: 0,
   skyFocus: 2,
+  // Task 23's squares' scales on their pattern's axes, not the board's
+  squareScalesFollowBoard: 0,
 };
 // The scene's tuning is TUNED, key for key (environment is read back through
 // the lights' scale, so to 5 places)
@@ -246,6 +248,38 @@ test("the panel sets the width of Edge's border", async ({ page }) => {
   expect((await tuning(page)).edgeBand).toBe(band);
 });
 
+// Square scales follow the board (task 23): off at first; checked, the
+// scene's switch is on and saved with the panel's values, compiling
+// nothing; Reset turns it off
+test("the panel switches the squares' scales to the board's axes", async ({
+  page,
+}) => {
+  test.skip(!(await open(page, "/?tune3d")), "no WebGL");
+  const panel = page.locator(".scene-tuning");
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  await expect(panel).toContainText("Square scales follow the board");
+  const box = panel.locator('input[name="squareScalesFollowBoard"]');
+  await expect(box).not.toBeChecked();
+  expect((await tuning(page)).squareScalesFollowBoard).toBe(0);
+  const programs = () =>
+    page.evaluate(() => window.__boardScene.scene.stats().programs);
+  const before = await programs();
+  try {
+    await box.check();
+    expect((await tuning(page)).squareScalesFollowBoard).toBe(1);
+    expect(await programs()).toBe(before);
+    expect(
+      await page.evaluate(() =>
+        JSON.parse(localStorage.getItem("tune3d-values"))
+      )
+    ).toEqual({ ...OVERRIDE, squareScalesFollowBoard: 1 });
+  } finally {
+    await panel.locator(".scene-tuning-reset").click();
+  }
+  await expect(box).not.toBeChecked();
+  expect((await tuning(page)).squareScalesFollowBoard).toBe(0);
+});
+
 // Slow motion (2x): off at first; on, every 3D animation takes twice as
 // long (board-3d-play's "slow motion doubles ..."), and nothing is saved
 test("the panel's Slow motion doubles the animations for the page only", async ({
@@ -310,7 +344,12 @@ test("the panel reads out the quality, and switches the fill shadows", async ({
   const checks = panel.locator('input[type="checkbox"]');
   expect(
     await checks.evaluateAll((inputs) => inputs.map((input) => input.name))
-  ).toEqual(["slowMotion", "oldMotion", "fillShadowsMoving"]);
+  ).toEqual([
+    "slowMotion",
+    "oldMotion",
+    "fillShadowsMoving",
+    "squareScalesFollowBoard",
+  ]);
   const box = panel.locator('input[name="fillShadowsMoving"]');
   await expect(panel).toContainText("Fill shadows while moving");
   await expect(box).toBeChecked();

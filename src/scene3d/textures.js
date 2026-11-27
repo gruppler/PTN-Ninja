@@ -57,6 +57,16 @@ export const RELIEF_AZIMUTH = 45;
 export const SKY_LIGHT = 0;
 export const SKY_FOCUS = 2;
 
+// Whether a board square's Scale X, Y and Z follow the board (1) or its
+// pattern (0, the default), where its Orientation turns the pattern
+// (task 23, the tuning panel's only, for Craig to compare): at 0 they lie
+// on the pattern's own axes after Orientation's turn, X along the way
+// Orientation names; at 1 on the board's columns, stack height and rows,
+// the point scaled there before the turn. Where the pattern is not turned
+// (Aligned Horizontal, Seamless Horizontal) the two are one. A uniform:
+// no recompile.
+export const SQUARE_SCALES_FOLLOW_BOARD = 0;
+
 // The cavity (a prototype, the tuning panel's only, task 21): the colour
 // darkened in the relief's low places and lifted on its high ones by the
 // height itself, times 1 + CAVITY × Bump × (h − its mean), h the height
@@ -468,6 +478,9 @@ export const TEXTURE_HEAD = /* glsl */ `
   // The sky light's radiance and how tight its lobe is (SKY_LIGHT,
   // SKY_FOCUS)
   uniform vec2 uSky;
+  // A square's scales on the board's axes, or its pattern's
+  // (SQUARE_SCALES_FOLLOW_BOARD)
+  uniform float uSquareBoardScales;
   varying float vMatSeed;
   const float TEX_SCALE[5] = ${byKind("scale")};
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
@@ -770,7 +783,9 @@ export const TEXTURE_HEAD = /* glsl */ `
   // x, w and z; a square's
   // turn, in x-z from x toward z, and its frame: [z mirrored (−1) or not
   // (1), where its middle lies on a Seamless board, Seamless (1) or not],
-  // scene.js slotSquares; turn and frame unread but on the board's squares)
+  // scene.js slotSquares, and the angle its pattern runs at on the board
+  // (layout.js orientationAngle); turn, frame and angle unread but on the
+  // board's squares)
   Surface surfaceAt(
     int kind,
     vec3 p,
@@ -781,6 +796,7 @@ export const TEXTURE_HEAD = /* glsl */ `
     bool isSquare,
     float turn,
     vec4 frame,
+    float angle,
     float variation,
     bool laid
   ) {
@@ -803,6 +819,9 @@ export const TEXTURE_HEAD = /* glsl */ `
     // pattern, Uniqueness unread
     float uniqueness = a.z;
     vec3 g = patternScales;
+    // (what wood's relief is made as deep as, where the scales are not
+    // its point's own: none)
+    float reliefScale = 0.0;
     if (isSquare) {
       p.z *= frame.x;
       dpx.z *= frame.x;
@@ -817,6 +836,25 @@ export const TEXTURE_HEAD = /* glsl */ `
       if (frame.w > 0.5) {
         p += vec3(frame.y, 0.0, frame.z) * MAT_GROUP_SCALE;
         uniqueness = 0.0;
+      }
+      // With its scales on the board's axes (uSquareBoardScales), where its
+      // pattern is turned: the point turned back onto the board's columns
+      // and rows (by the angle the pattern runs at), scaled there, turned
+      // again, and its scales then one, X's; its relief as deep as the
+      // steepest of the three draws it. A pattern not turned is scaled on
+      // the board's axes already, and left as it is.
+      if (uSquareBoardScales > 0.5 && angle != 0.0) {
+        float ca = cos(angle);
+        float sa = sin(angle);
+        mat3 toBoard = mat3(ca, 0.0, -sa, 0.0, 1.0, 0.0, sa, 0.0, ca);
+        mat3 fromBoard = transpose(toBoard);
+        vec3 k = g / g.x;
+        p = fromBoard * (k * (toBoard * p));
+        dpx = fromBoard * (k * (toBoard * dpx));
+        dpy = fromBoard * (k * (toBoard * dpy));
+        across = cross(dpx, dpy);
+        reliefScale = max(max(g.x, g.y), g.z);
+        g = vec3(g.x);
       }
     } else if (
       kind == 2 && !laid && uniqueness > 0.001 && texHash11(seed + 5.3) > 0.5
@@ -1011,7 +1049,9 @@ export const TEXTURE_HEAD = /* glsl */ `
       // the steepest way its scales draw it, across the grain (the part's
       // two ways there) or along it, stretched; where the three are one,
       // that one
-      s.relief = max(max(g.y, g.z), g.x / MAT_WOOD_STRETCH);
+      s.relief = reliefScale > 0.0
+        ? reliefScale
+        : max(max(g.y, g.z), g.x / MAT_WOOD_STRETCH);
       rd = s.d;
       // With colour variation, its bands' tones: slow across the grain
       // (its rings' and round them, unwarped), even along it, each band
@@ -1159,10 +1199,12 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     bool texSquare = true;
     float texTurn = vMatTurn;
     vec4 texFrame = vMatFrame;
+    float texAngle = vMatAngle;
   #else
     bool texSquare = false;
     float texTurn = 0.0;
     vec4 texFrame = vec4(1.0, 0.0, 0.0, 0.0);
+    float texAngle = 0.0;
   #endif
   Surface tex = surfaceAt(
     texKind,
@@ -1174,6 +1216,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     texSquare,
     texTurn,
     texFrame,
+    texAngle,
     matC.y,
     texRail.w > 0.0
   );
