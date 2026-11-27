@@ -1173,8 +1173,8 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     matC.y,
     texRail.w > 0.0
   );
-  // (faded out by uMatFade, to plain at 0)
-  tex.d *= uMatFade;
+  // (faded out by uMatFade, to plain at 0; the grain d after wood's
+  // sharpening, below, so that it fades in step with the bands)
   tex.h *= uMatFade;
   tex.r *= uMatFade;
   tex.v *= uMatFade;
@@ -1194,6 +1194,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       tex.d = tanh(woodSharp * tex.d) / tanh(woodSharp);
     }
   }
+  tex.d *= uMatFade;
   diffuseColor.rgb *= 1.0 + texAmount * tex.d;
   // Wood's colour variation (matC.y, its Contrast): the colour moved about
   // itself as well (texVary); at 0, as it was
