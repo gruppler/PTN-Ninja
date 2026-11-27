@@ -161,10 +161,10 @@ export const TEXTURE_LOOKS = {
     frame: { roughness: 0.55 },
   },
   wood: {
-    piece: { roughness: 0.6, sheen: 0.15, pattern: 0.65 },
-    board: { roughness: 0.7, pattern: 0.7 },
-    panel: { roughness: 0.7, pattern: 0.7 },
-    frame: { roughness: 0.65, pattern: 0.7 },
+    piece: { roughness: 0.6, sheen: 0.15, pattern: 0.6 },
+    board: { roughness: 0.7, pattern: 0.6 },
+    panel: { roughness: 0.7, pattern: 0.6 },
+    frame: { roughness: 0.65, pattern: 0.6 },
   },
   metal: {
     piece: { roughness: 0.35 },
@@ -210,22 +210,33 @@ const clamp = (value) => Math.min(1, Math.max(0, value));
 const isNumber = (value) => typeof value === "number" && !Number.isNaN(value);
 
 // Wood's Contrast for a material stored while its Color Variation was a
-// slider of its own (folded into Contrast in task 20): the stronger of the
-// two, so that wood stored at its defaults (Noise 0.65, Color Variation
-// 0.5) reads at its default Contrast, and wood that showed its pattern
-// goes on showing it at least as strongly. `pattern` is its Contrast as
-// read, or undefined where all sets none: then a Color Variation stronger
-// than every part's own Contrast (a piece's, the least) becomes all's, and
-// a weaker one is dropped, each part keeping its own.
-const carriedContrast = (input, pattern) => {
+// slider of its own (folded into Contrast in task 20), its Noise (stored as
+// `pattern`) beside it: the mean of the two, each as a share of what it was
+// by default (OLD_WOOD_NOISE, OLD_WOOD_VARIATION), times the part's
+// Contrast by default (task 21, fix 1). Wood stored at its old defaults
+// reads at its default Contrast, whose look is nearest its old one; at
+// both its old tops (1 and 1) it reads at 1; a wood of light and dark
+// alone (Noise 1, Color Variation 0), now led by its colour variation,
+// keeps about half its Contrast; one of colour variation alone, more.
+// `pattern` is its Contrast as read; for all (no `group`), a Noise all
+// does not set counts as its default, and a Contrast that comes out at the
+// default is dropped, each part keeping its own.
+const OLD_WOOD_NOISE = { piece: 0.65, board: 0.7, panel: 0.7, frame: 0.7 };
+const OLD_WOOD_VARIATION = 0.5;
+const carriedContrast = (input, pattern, group = null) => {
   if (input.texture !== "wood" || !isNumber(input.colorVariation)) {
     return pattern;
   }
-  const variation = clamp(input.colorVariation);
-  if (pattern === undefined) {
-    return variation > TEXTURE_LOOKS.wood.piece.pattern ? variation : undefined;
-  }
-  return Math.max(pattern, variation);
+  const part = group && OLD_WOOD_NOISE[group] ? group : "piece";
+  const noise = isNumber(input.pattern)
+    ? clamp(input.pattern) / OLD_WOOD_NOISE[part]
+    : 1;
+  const variation = clamp(input.colorVariation) / OLD_WOOD_VARIATION;
+  const fallback = TEXTURE_LOOKS.wood[part].pattern;
+  const carried = clamp((fallback * (noise + variation)) / 2);
+  return !group && !isNumber(input.pattern) && carried === fallback
+    ? undefined
+    : carried;
 };
 const isPlayer = (player) => player === 1 || player === 2;
 
@@ -244,7 +255,7 @@ export function normalizeMaterial(input, group = "piece") {
         ? clamp(value)
         : defaults[field];
   });
-  result.pattern = carriedContrast(input, result.pattern);
+  result.pattern = carriedContrast(input, result.pattern, group);
   result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
   result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
   // (none has no pattern to lay; Random and Aligned, no longer offered,

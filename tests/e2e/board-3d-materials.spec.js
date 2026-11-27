@@ -4587,11 +4587,14 @@ test("a capstone's board shade as a flat's is off by default, and from above cha
 // variation woodContrastMax times v and light and dark woodShade times
 // that (textures.js woodAmounts), by uniforms the tuning panel sets: at
 // their defaults the frame is the frame with them given; 0 is flat
-// whatever they are; at 1 each moves the wood, compiling nothing. And at 1,
-// on a light, a dark and a saturated colour, the board's mean lies no
-// further from the colour than the old slider's top drew it (Noise 1 and
-// Color Variation 1, which woodShade 1 and woodContrastMax 1 draw), and
-// 3 levels, and its late wood keeps the colour's hue (no hue flip).
+// whatever they are; at 1 each moves the wood, compiling nothing. And on
+// a light, a dark and a saturated colour (fix 1): the pattern's spread
+// rises by a clear share at every quarter of the slider (no plateau),
+// woodContrastMax (1.5, 2.5, 3.3) sets how bold 1 is, and at every v the
+// board's mean lies within the colour match's 6 levels of the colour (or
+// no further than the old slider's top drew it: Noise 1 and Color
+// Variation 1, which woodShade 1 and woodContrastMax 1 draw) and its late
+// wood keeps the colour's hue (no hue flip).
 const WOOD_COLOURS = { light: "#e8dcc0", dark: "#3b2c22", red: "#c0302a" };
 test("wood's Contrast follows the panel's woodShade and woodContrastMax", async ({
   page,
@@ -4619,31 +4622,37 @@ test("wood's Contrast follows the panel's woodShade and woodContrastMax", async 
 
   await view(page, [0, 0]);
   await orthographic(page);
-  const { x, z } = (await snapshot(page)).squares.find((q) => q.coord === "c4");
-  const spot = { x, y: 0, z, half: 1.4 };
+  // (b5's three squares round it, clear of the flat on d3)
+  const { x, z } = (await snapshot(page)).squares.find((q) => q.coord === "b5");
+  const spot = { x, y: 0, z, half: 0.9 };
   const found = [];
   for (const [name, colour] of Object.entries(WOOD_COLOURS)) {
     await saveCopy(page, "classic", { board1: colour, board2: colour });
     await setMaterials(page, emptyMaterialSet());
     const theme = meanOf((await pixelsAt(page, spot, 120)).pixels);
-    const set = emptyMaterialSet();
-    ["board", "board1", "board2"].forEach(
-      (slot) =>
-        (set[slot] = {
-          ...textureDefaults("wood", "board"),
-          uniqueness: 1,
-          pattern: 1,
-        })
-    );
-    await setMaterials(page, set);
-    const drawn = async (values) => {
+    const board = (pattern) => {
+      const set = emptyMaterialSet();
+      ["board", "board1", "board2"].forEach(
+        (slot) =>
+          (set[slot] = {
+            ...textureDefaults("wood", "board"),
+            uniqueness: 1,
+            pattern,
+          })
+      );
+      return set;
+    };
+    const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const drawn = async (pattern, values = {}) => {
+      await setMaterials(page, board(pattern));
       await page.evaluate(
         (values) => window.__vm.BoardScene.scene.setTuning(values),
         values
       );
       try {
         const { pixels } = await pixelsAt(page, spot, 120);
-        const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const lums = pixels.map(lum);
+        const mean = lums.reduce((a, b) => a + b, 0) / lums.length;
         const late = pixels
           .slice()
           .sort((a, b) => lum(a) - lum(b))
@@ -4653,21 +4662,53 @@ test("wood's Contrast follows the panel's woodShade and woodContrastMax", async 
             ...[0, 1, 2].map((c) => Math.abs(meanOf(pixels)[c] - theme[c]))
           ),
           turn: turnBetween(hueOf(meanOf(late)), hueOf(theme)),
+          sd: Math.sqrt(
+            lums.reduce((a, b) => a + (b - mean) ** 2, 0) / lums.length
+          ),
         };
       } finally {
         await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
       }
     };
+    // (the pattern's own spread: less what the flat board's light gives
+    // the patch, in quadrature)
+    const flat = await drawn(0);
+    const spread = (got) => Math.sqrt(Math.max(got.sd ** 2 - flat.sd ** 2, 0));
+    const rise = [];
+    for (const v of [0.25, 0.5, 0.75, 1]) {
+      const got = await drawn(v);
+      rise.push({ v, ...got, spread: spread(got) });
+    }
+    const tops = [];
+    for (const woodContrastMax of [1.5, 3.3]) {
+      tops.push(spread(await drawn(1, { woodContrastMax })));
+    }
     found.push({
       name,
-      now: await drawn({}),
-      old: await drawn({ woodShade: 1, woodContrastMax: 1 }),
+      rise,
+      tops: [tops[0], rise[3].spread, tops[1]],
+      old: await drawn(1, { woodShade: 1, woodContrastMax: 1 }),
     });
   }
   const label = JSON.stringify(found);
   for (const f of found) {
-    expect(f.now.drift, label).toBeLessThanOrEqual(f.old.drift + 3);
-    expect(f.now.turn, label).toBeLessThanOrEqual(15);
+    // Every step of the slider bolder than the last, by a clear share
+    for (let i = 1; i < f.rise.length; i++) {
+      expect(f.rise[i].spread, `${f.name} ${label}`).toBeGreaterThan(
+        1.1 * f.rise[i - 1].spread
+      );
+    }
+    // woodContrastMax sets how bold 1 is
+    expect(f.tops[1], `${f.name} ${label}`).toBeGreaterThan(1.1 * f.tops[0]);
+    expect(f.tops[2], `${f.name} ${label}`).toBeGreaterThan(1.1 * f.tops[1]);
+    for (const got of f.rise) {
+      // The mean within the colour match's tolerance (or no further than
+      // the old slider's top drew it), and the hue kept
+      expect(got.drift, `${f.name} ${label}`).toBeLessThanOrEqual(
+        Math.max(f.old.drift, 6)
+      );
+      expect(got.turn, `${f.name} ${label}`).toBeLessThanOrEqual(15);
+    }
   }
 });
 

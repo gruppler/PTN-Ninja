@@ -97,11 +97,11 @@ export const patternScale = (scale, texture) => {
 // (uWood), which the tuning panel sets (woodShade, woodContrastMax), so that
 // Craig can tune them; these are what the scene draws with when nothing is
 // stored. WOOD_CONTRAST_MAX stays under 1 / WOOD_VARY_C, where a band's
-// chroma would turn through grey to the opposite hue. At 2.5 wood's default
-// Contrast (0.65 a piece's, 0.7 a board's) draws much as its defaults did
-// before task 20 (a dark wood's grain as strong, a saturated one's a little
-// fainter), and above about 0.7 texVary's room keeps it from growing much
-// bolder: the room, not this, sets how bold wood can be at this ratio.
+// chroma would turn through grey to the opposite hue. It sets how bold
+// Contrast 1 is: past the room texVary's light may take, the rest sharpens
+// the grain (WOOD_SHARPEN). At 2.5, Contrast 1 is clearly bolder than wood
+// was before task 20 on a light, a dark and a saturated colour, and its
+// default (0.6, utils/materials.js) draws nearest that old look.
 export const WOOD_SHADE = 0.1;
 export const WOOD_CONTRAST_MAX = 2.5;
 // What the shader makes of wood's Contrast v: { variation, shade }, its
@@ -351,6 +351,17 @@ export const WOOD_WARM = 0.96;
 // colour variation went past 1 to make Contrast 1 bold, and the half held it
 // back: at Contrast 0.5 and 1 a dark wood read alike.
 export const WOOD_LIGHT_SHARE = 0.8;
+// What wood's colour variation does past that room (task 21, fix 1): where
+// its colour variation g times passes the room its light may take
+// (texVary's reach, at most WOOD_LIGHT_SHARE of it), its grain d is
+// sharpened, to tanh(s·d) / tanh(s) with s = WOOD_SHARPEN · ln g: an odd
+// curve, so that its mean is kept, and within ±1, as d is, so that texVary's
+// guards (sized for d at ±1) still hold; it moves more of the grain toward
+// the light and dark ends the room allows. Below the room (g ≤ 1) d is as
+// it was. So Contrast keeps rising to 1 on every colour, a light one's
+// (little room) by its grain's sharpness, and woodContrastMax sets how
+// bold 1 is. At none Contrast stopped where the room ran out.
+export const WOOD_SHARPEN = 3;
 
 // How much finer a group's pattern is than its recipe's scale: a board,
 // panel or frame part is far larger than a piece
@@ -1159,6 +1170,18 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     1.0 / max(texTop, 1e-4) - 1.0
   ), 0.0, 1.0);
   vec3 texBase = diffuseColor.rgb;
+  // (wood's grain sharpened past the room its light may take: WOOD_SHARPEN)
+  if (texKind == 2 && matC.y > 0.0) {
+    float woodRoom = ${glslFloat(WOOD_LIGHT_SHARE)} * min(
+      max(1.0 / max(texTop, 1e-4) - 1.0 - texAmount, 0.0),
+      max(1.0 - texAmount, 0.0)
+    ) / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))};
+    float woodSharp = ${glslFloat(WOOD_SHARPEN)}
+      * log(max(matC.y / max(woodRoom, 1e-3), 1.0));
+    if (woodSharp > 1e-3) {
+      tex.d = tanh(woodSharp * tex.d) / tanh(woodSharp);
+    }
+  }
   diffuseColor.rgb *= 1.0 + texAmount * tex.d;
   // Wood's colour variation (matC.y, its Contrast): the colour moved about
   // itself as well (texVary); at 0, as it was
