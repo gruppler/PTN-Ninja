@@ -181,10 +181,13 @@ import ToolbarAnalysis from "../components/board/ToolbarAnalysis";
 
 import Game from "../Game";
 import { HOTKEYS } from "../keymap";
+import { embedUIOptions } from "../store/ui/state";
+import { APP_VERSION } from "../utils/changelog";
+import { postMessage, withoutEcho } from "../utilities";
 import { isModalRoute } from "../utils/seamlessDialogs";
 
 import { Platform } from "quasar";
-import { forEach, isEqual } from "lodash";
+import { forEach, isEqual, pick } from "lodash";
 
 export default {
   name: "EmbedLayout",
@@ -296,11 +299,10 @@ export default {
   methods: {
     getGame() {
       if (!this.ptn) {
-        this.$store.dispatch(
+        return this.$store.dispatch(
           "game/SET_GAME",
           new Game({ tags: { size: this.$store.state.ui.size } })
         );
-        return;
       }
       let game;
       try {
@@ -316,9 +318,14 @@ export default {
         }
         console.error(error);
         this.errors.push(this.$t(`error["${error.message}"]`));
+        // The host hears nothing else: there is no game, so no GAME_STATE
+        // and no READY
+        postMessage("ERROR", { message: error.message });
       }
-      this.$store.dispatch("game/SET_GAME", game);
-      this.$router.replace("/");
+      // The address keeps the game and settings it came with: an embed
+      // reloads itself when a release replaces its files, and has nowhere
+      // else to get them back from
+      return this.$store.dispatch("game/SET_GAME", game);
     },
     clickNotification(event) {
       if (
@@ -405,14 +412,36 @@ export default {
   },
   created() {
     this.$store.commit("ui/SET_EMBED_GAME", Object.keys(this.state));
-    forEach(this.state, (value, key) => {
-      if (!isEqual(value, this.$store.state[key])) {
-        this.$store.commit("ui/SET_UI", [key, value]);
-      }
-    });
-    this.$store.dispatch("ui/SET_THEME", this.$store.state.ui.theme);
-    this.getGame();
+    const load = () => {
+      forEach(this.state, (value, key) => {
+        if (!isEqual(value, this.$store.state[key])) {
+          this.$store.commit("ui/SET_UI", [key, value]);
+        }
+      });
+      this.$store.dispatch("ui/SET_THEME", this.$store.state.ui.theme);
+      return this.getGame();
+    };
+    // The URL is the host's too: its settings and game load without a message
+    // each, unless it asks for them. The store doesn't have the option yet.
+    if (this.state && this.state.echoHostCommands === true) {
+      load();
+    } else {
+      withoutEcho(load);
+    }
     this.title = this.name || this.$game.generateName();
+
+    // After the first GAME_STATE
+    this.$nextTick(() => {
+      postMessage("READY", {
+        version: APP_VERSION,
+        ui: pick(this.$store.state.ui, [
+          ...embedUIOptions,
+          "board3D",
+          "boardTransform",
+          "perspective",
+        ]),
+      });
+    });
   },
   mounted() {
     const lists = document.querySelectorAll(

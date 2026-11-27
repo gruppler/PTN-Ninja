@@ -275,6 +275,7 @@ For example:
   - `nodes` (`<Number>`): Optional number of nodes searched so far.
   - `time` (`<Number>`): Optional milliseconds since the search began.
   - `visits` (`<Number>`): Optional number of visits for the pv.
+- To clear the analysis of the current position, send `null` or `{}`. For another position, send only its `tps`. An empty `pv` or `suggestions` is treated as missing.
 
 #### `SET_GAME_TIME` (value: `<Object>: { time1, time2, timerTurn, lastTimeUpdateWall, lastTimeUpdate }`)
 
@@ -341,10 +342,23 @@ These messages are sent from PTN Ninja to its parent or opening window via `post
 - **`GAME_STATE`** (value: `<Object>`) — Sent whenever the game position changes. Includes `move`, `ply`, `prevPly`, `nextPly`, `flats`, and other position data.
 - **`INSERT_PLY`** (value: `<String>`) — Sent when a ply is inserted via user interaction on the board.
 - **`SET_UI`** (value: `<Object>`) — Sent when a UI setting changes.
+- **`READY`** (value: `<Object>: { version, ui }`) — Sent once by an embed, after it has applied the settings in its URL and loaded its game. `version` is the PTN Ninja version, and `ui` has the embed's UI settings, plus `board3D`, `boardTransform` and `perspective`.
+- **`ERROR`** (value: `<Object>: { message }`) — Sent by an embed in place of `READY` when the game in its URL can't be loaded. `message` says why (e.g. `"Invalid ply"`).
+
+#### `SELECTION` (value: `<Object>`)
+
+- Sent by an embed when the pieces in hand change: on picking up a stack or a reserve piece, on each drop, and on finishing or canceling the move. The value contains:
+  - `holding` (`<Number>`): Number of pieces held (`0` when nothing is selected)
+  - `squares` (`<Array>`): Coordinates (e.g. `"d3"`) of the square the move started from and of each square dropped on so far
+  - `moveset` (`<Array>`): The number of pieces picked up, followed by the number dropped on each later square in `squares` (e.g. `[5, 1, 2]`)
+  - `dropped` (`<Array>`): The drop counts (`moveset` without its first number)
+  - `piece` (`<String>|<Null>`): `"flat"`, `"wall"`, or `"cap"` while a piece from the reserve is held, otherwise `null`
+
+An action that changes the game or a setting is sent as a message of the same name when the person at the board causes it: `INSERT_PLY`, `UNDO`, `GO_TO_PLY`, `SET_UI` and so on. The host's own actions and URL parameters are not sent back to it unless [`echoHostCommands`](#echohostcommands-default-false) is `true`. `GAME_STATE`, `GAME_END`, `READY`, `ERROR`, `SELECTION`, `UNHANDLED_KEY` and the answers to `GET_THEME`, `GET_THEMES` and `GET_URL` are sent either way, as are the settings the app works out for itself (`SET_UI` with `boardSize` or `offline`).
 
 #### `UNHANDLED_KEY` (value: `<Object>`)
 
-- Sent when a keyboard event occurs in embed mode that PTN Ninja does not handle. A key is considered unhandled when its corresponding feature is disabled via embed configuration (e.g. arrow keys when `disableNavigation` is `true`, since the navigation shortcut bindings are not active). The value contains the following key event properties:
+- Sent when a keyboard event occurs in embed mode that PTN Ninja does not handle. A key is considered unhandled when its corresponding feature is disabled via embed configuration (e.g. arrow keys when `disableNavigation` is `true`, since the navigation shortcut bindings are not active). Esc is also sent when no pieces are held, and Enter when no pieces are held and no square is hovered. The value contains the following key event properties:
   - `key` (`<String>`): The key value (e.g. `"ArrowUp"`)
   - `code` (`<String>`): The physical key code (e.g. `"ArrowUp"`)
   - `keyCode` (`<Number>`): The numeric key code
@@ -408,6 +422,10 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 #### `disableUndo` (default: `false`)
 
 - Disable undo/redo
+
+#### `echoHostCommands` (default: `false`)
+
+- Send the host's own commands back to it as [outgoing messages](#outgoing-messages). By default an embed stays quiet about what its URL parameters and the host's actions did, so that messages such as `INSERT_PLY`, `UNDO`, `GO_TO_PLY` and `SET_UI` only ever report what the person at the board did. Earlier versions echoed every command; set this to `true` for a host that relies on that
 
 #### `evalText` (default: `true`)
 
@@ -509,6 +527,10 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 #### `showToolbarAnalysis` (default: `true`)
 
 - Show the toolbar analysis section below the board, displaying saved analysis suggestions
+
+#### `showToolbarAnalysisBtn` (default: `true`)
+
+- Show the button that shows and hides the toolbar analysis section. With this and `showToolbarAnalysis` both `false`, analysis sent with `SET_ANALYSIS` is drawn on the board and nothing else
 
 #### `sound` (default: `off`)
 
