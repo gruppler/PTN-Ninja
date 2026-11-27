@@ -2491,7 +2491,8 @@ test("a capstone's rings are centred on its top", async ({ page }) => {
 // the old size) and when its fade changed (fix 11), so it no longer reaches
 // back to that. Recorded again for task 21 fix 1: wood's Contrast 1 now
 // sharpens its grain past the room its light may take (textures.js
-// WOOD_SHARPEN), on purpose; the rows moved by up to 1.7 levels.
+// WOOD_SHARPEN), on purpose; the rows moved by up to 2.2 levels on the GPU
+// and 2.3 in software.
 const FLAT_END_ROWS = {
   gpu: [
     117.15, 115.29, 117.64, 117.84, 116.18, 116.24, 117.49, 117.05, 116.24,
