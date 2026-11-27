@@ -630,6 +630,17 @@ export const TEXTURE_HEAD = /* glsl */ `
       0.2309699292, -0.3413193965, 1.7076147010
     ) * (lms * lms * lms);
   }
+  // The most of wood's colour variation its light may take on a colour whose
+  // top channel is top, the pattern taking pattern of it either way: within
+  // WOOD_LIGHT_SHARE of the room the pattern leaves below white and above
+  // black. texVary's reach is capped by it, and wood's grain is sharpened
+  // past it (WOOD_SHARPEN), both by this one expression.
+  float woodRoomOf(float top, float pattern) {
+    return ${glslFloat(WOOD_LIGHT_SHARE)} * min(
+      max(1.0 / max(top, 1e-4) - 1.0 - pattern, 0.0),
+      max(1.0 - pattern, 0.0)
+    ) / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))};
+  }
   // Wood's colour variation (WOOD_VARY_L and the rest): the linear colour
   // rgb (base, as it was before the pattern, by amount, darkened or
   // lightened it; that by up to pattern of base either way) moved about
@@ -662,13 +673,7 @@ export const TEXTURE_HEAD = /* glsl */ `
     float top = max(max(base.r, base.g), base.b);
     // (the light takes no more than WOOD_LIGHT_SHARE of the room, leaving
     // the rest to the hue and chroma)
-    float reach = min(
-      amount,
-      ${glslFloat(WOOD_LIGHT_SHARE)} * min(
-        max(1.0 / max(top, 1e-4) - 1.0 - pattern, 0.0),
-        max(1.0 - pattern, 0.0)
-      ) / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))}
-    );
+    float reach = min(amount, woodRoomOf(top, pattern));
     // (the bands' light no further than at colour variation 1: they are
     // broad, a few to a board, so that over a board they need not average
     // to none, and past 1 they moved its mean by several levels)
@@ -1181,10 +1186,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   vec3 texBase = diffuseColor.rgb;
   // (wood's grain sharpened past the room its light may take: WOOD_SHARPEN)
   if (texKind == 2 && matC.y > 0.0) {
-    float woodRoom = ${glslFloat(WOOD_LIGHT_SHARE)} * min(
-      max(1.0 / max(texTop, 1e-4) - 1.0 - texAmount, 0.0),
-      max(1.0 - texAmount, 0.0)
-    ) / ${glslFloat(Number((WOOD_VARY_L + WOOD_BAND_L).toFixed(4)))};
+    float woodRoom = woodRoomOf(texTop, texAmount);
     float woodPast = max(matC.y / max(woodRoom, 1e-3), 1.0) - 1.0;
     float woodSharp = ${glslFloat(WOOD_SHARPEN)} * woodPast
       / (woodPast + ${glslFloat(WOOD_SHARPEN_KNEE)});
