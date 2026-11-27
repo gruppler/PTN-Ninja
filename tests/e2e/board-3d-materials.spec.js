@@ -2122,7 +2122,11 @@ const SHADE_DRIFT = { tan: 2, grey: 5, red: 4, green: 4, purple: 4 };
 test("wood's colour variation moves the colour both ways, its mean the theme's", async ({
   page,
 }) => {
-  const read = async (position, at, { zoom = 3, uniqueness = 0, n } = {}) => {
+  const read = async (
+    position,
+    at,
+    { zoom = 3, uniqueness = 0, n, patterns = [0, 1] } = {}
+  ) => {
     await show(page, "zen", position, [0, 0]);
     await orthographic(page);
     await setUI(page, "board3DZoom", zoom);
@@ -2135,7 +2139,7 @@ test("wood's colour variation moves the colour both ways, its mean the theme's",
     };
     const plain = await draw(allOf("none"));
     const found = {};
-    for (const pattern of [0, 1]) {
+    for (const pattern of patterns) {
       found[pattern] = await draw(
         allOf("wood", { ...WOOD_1, pattern, uniqueness })
       );
@@ -2144,9 +2148,8 @@ test("wood's colour variation moves the colour both ways, its mean the theme's",
   };
   // The board's tan: over the whole board, each square its own region of
   // the pattern (uniqueness 1), so that its broad grain and bands average
-  // out (task 21 fix 1: at Contrast 1 they are bolder, and one square's
-  // region, c3's alone, read 6 levels light in blue from where its grain
-  // happens to lie, not from any shift of the mean)
+  // out; at Contrast 0, at wood's default 0.6, where the top view matching
+  // the 2D board matters most, and at 1
   const board = await read(
     ZEN_EMPTY,
     async () => {
@@ -2155,12 +2158,12 @@ test("wood's colour variation moves the colour both ways, its mean the theme's",
       );
       return { x, y: 0, z, half: 2.4 };
     },
-    { zoom: 1, uniqueness: 1, n: 120 }
+    { zoom: 1, uniqueness: 1, n: 120, patterns: [0, 0.6, 1] }
   );
   const tan = [0, 1].map((v) => huesOf(board.found[v], board.plain));
   const label = JSON.stringify({
     tan,
-    means: [board.plain.mean, board.found[0].mean, board.found[1].mean],
+    means: [board.plain.mean, ...[0, 0.6, 1].map((v) => board.found[v].mean)],
   });
   // At Contrast 0 the shares are plain's; at 1 they move, and the surface
   // goes lighter and darker than the theme colour, its mean no further
@@ -2177,14 +2180,19 @@ test("wood's colour variation moves the colour both ways, its mean the theme's",
       Math.abs(board.found[0].mean[c] - board.plain.mean[c]),
       label
     ).toBeLessThanOrEqual(1);
-    // (at Contrast 1 within the colour match's tolerance, 6, since task 21
-    // fix 1: its sharpened grain, bolder on a light colour, moves the tan's
-    // mean 6 levels in blue over the whole board, a level past
-    // SHADE_DRIFT.tan + 3)
-    expect(
-      Math.abs(board.found[1].mean[c] - board.plain.mean[c]),
-      label
-    ).toBeLessThanOrEqual(Math.max(SHADE_DRIFT.tan + 3, 6));
+    // (at the default 0.6 and at 1 within the colour match's tolerance, 6,
+    // since task 21 fix 1. The drift is systematic, not where the grain
+    // happens to lie: over the whole board, in linear light (meanOf), the
+    // tan's mean goes up at both, by 4 to 9% of each channel: 5 levels in
+    // red and blue at 0.6, and 6 in blue at 1, on the bound. Its display
+    // levels move less, 4 at most. A dark and a saturated wood hold within
+    // a level in linear light (task 21 fix 2's report).)
+    for (const v of [0.6, 1]) {
+      expect(
+        Math.abs(board.found[v].mean[c] - board.plain.mean[c]),
+        label
+      ).toBeLessThanOrEqual(Math.max(SHADE_DRIFT.tan + 3, 6));
+    }
   });
   // A grey stays grey: the black player's grey flat (#606060), its shares
   // moving at 1 no more than a pattern of light and dark alone moves the
