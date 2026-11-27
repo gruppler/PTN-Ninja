@@ -119,11 +119,12 @@ export const woodAmounts = (
 // wood's Contrast, which the shader takes to its light and dark by uWood:
 // woodAmounts), uniqueness, bump], b = [roughness, metalness,
 // sheen, clearcoat] (metalness the texture's: textureMetalness), c = [how
-// much finer its pattern is along the part's x
-// (patternScale of Scale: its X), wood's colour variation (its Contrast,
-// which the shader takes to its colour variation by uWood; 0 for any other
-// texture), along its y (of Scale Y), along its z (of Scale
-// Z)], Y and Z Scale's where it has none of its own. Glass is its gloss and frost
+// much finer its pattern is along the board's columns (patternScale of
+// Scale: its X), wood's colour variation (its Contrast, which the shader
+// takes to its colour variation by uWood; 0 for any other texture), along
+// the board's rows (of Scale Y), up the stack's height (of Scale Z)], Y
+// and Z Scale's where it has none of its own: TEXTURE_FRAGMENT lays them on
+// the part's x, z and y. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
 // in the default piece material. With `surface`, a glass surface (board,
 // panel, frame) drawn as today's composite: at the slot's own roughness,
@@ -765,7 +766,8 @@ export const TEXTURE_HEAD = /* glsl */ `
   // (laid: its grain already laid along x, a rail's: not turned by
   // uniqueness; nrm: the surface's normal in the part, as p is, which only
   // brushed metal reads; patternScales: how much finer its pattern is along
-  // the part's own x, y (its height) and z, uMatC's x, z and w; a square's
+  // the part's own x, y (its height) and z: Scale X's, Z's and Y's, uMatC's
+  // x, w and z; a square's
   // turn, in x-z from x toward z, and its frame: [z mirrored (−1) or not
   // (1), where its middle lies on a Seamless board, Seamless (1) or not],
   // scene.js slotSquares; turn and frame unread but on the board's squares)
@@ -1031,8 +1033,8 @@ export const TEXTURE_HEAD = /* glsl */ `
       vec3 blotchAt = p;
       #ifdef MAT_GRAIN_UP
         // A capstone, turned on a lathe: rings round its axis, up its side
-        // and out across its top (how high it is, at Scale Y, and how far
-        // out, at X and Z)
+        // and out across its top (how high it is, at Scale Z, and how far
+        // out, at X and Y)
         vec2 radial = o.xz * (sv.xz / sv.x);
         vec3 brushed = vec3(0.0, o.y * sv.y, length(radial) * sv.x) + offset;
         float streak = texSigned(texFbm(
@@ -1141,9 +1143,11 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       texNormal = texNormal.zyx;
     }
   #endif
-  // (its scales on the part's x, y and z: on a rail along z, turned as
-  // texRailOf turns the point)
-  vec3 texScales = matC.xzw;
+  // (its scales on the part's x, y (its height) and z, as the board's
+  // columns, stack height and rows run on a part at rest: Scale X along x,
+  // Scale Z up y, Scale Y along z (uMatC's x, w and z); on a rail along z,
+  // turned as texRailOf turns the point, so that they stay on the board's)
+  vec3 texScales = matC.xwz;
   #ifdef MAT_SURFACE
     if (texRail.w > 0.0 && mod(texRail.w - 1.0, 4.0) >= 2.0) {
       texScales = texScales.zyx;

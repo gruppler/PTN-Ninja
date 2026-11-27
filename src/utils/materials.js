@@ -131,8 +131,8 @@ const material = (roughness) => ({
   clearcoat: 0,
   bump: 0.5,
   frost: 0,
-  // Scale along the part's height (Y) and its other way across (Z); Scale
-  // is along its x (X). Null for the same as Scale.
+  // Scale along the board's rows (Y) and up the stack's height (Z); Scale
+  // is along the board's columns (X). Null for the same as Scale.
   scaleY: null,
   scaleZ: null,
   orientation: DEFAULT_ORIENTATION,

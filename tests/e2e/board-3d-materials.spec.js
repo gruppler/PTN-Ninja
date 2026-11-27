@@ -3161,7 +3161,10 @@ const faceGrids = (page, faces) =>
         }
         grid.push(row);
       }
-      return { name: face.name, facing, slope, grid };
+      // (u and v as the room has them)
+      const uRoom = turn(u);
+      const vRoom = turn(v);
+      return { name: face.name, facing, slope, grid, uRoom, vRoom };
     });
   }, faces);
 // A face's pattern (grid less plain): its coherence and its streaks' way
@@ -4294,79 +4297,442 @@ test("Scale Y and Z reach the shader; without them, Scale does", async ({
   ]);
 });
 
-// Scale X, Y and Z scale the pattern along the part's own axes: on a
-// brushed-metal flat's edge face toward the camera (it runs along x; up it
-// is y), Scale Y sizes its pattern up the face and Scale X along it, and
-// Scale Z (the flat's other way across, which this face does not run
-// along) neither. Measured as the luminance's mean step from pixel to
-// pixel each way over the face (clear of its rounded edges), seen nearly
-// side on, close up and without perspective (23 rows of it), each Scale
-// moved coarser than the others (a finer one would widen the footprint the
-// texture fades its detail by, every way). Along it the brushing barely
-// varies (a twentieth of a level a pixel): what is compared is its halving.
-test("Scale X, Y and Z size the pattern along the part's own axes", async ({
+// How fast a face's pattern (its grid less the same face drawn plain)
+// changes along u and along v: its luminance's mean squared step from pixel
+// to pixel each way (the structure tensor's two diagonal terms)
+const stepsOf = (grid, plain) => {
+  const at = (i, j) => grid[j][i] - plain[j][i];
+  let [u, v, n] = [0, 0, 0];
+  for (let j = 0; j < grid.length - 1; j++) {
+    for (let i = 0; i < grid[0].length - 1; i++) {
+      const here = at(i, j);
+      u += (at(i + 1, j) - here) ** 2;
+      v += (at(i, j + 1) - here) ** 2;
+      n++;
+    }
+  }
+  return { u: u / n, v: v / n };
+};
+// Each of Scale X, Y and Z moved alone from fine to its coarsest (several
+// times larger: wood's 5, the others' 9), the other two left fine: the
+// pattern is stretched that way
+const SCALE_EVEN = { scale: 0.2, scaleY: 0.2, scaleZ: 0.2 };
+const SCALE_ALONE = {
+  X: { ...SCALE_EVEN, scale: 1 },
+  Y: { ...SCALE_EVEN, scaleY: 1 },
+  Z: { ...SCALE_EVEN, scaleZ: 1 },
+};
+// Which way a stretch runs on a face, from stepsOf's steps with one scale
+// stretched (`s`) and with the three even (`e`): how many times fewer its
+// steps are along u than along v than they were, as a power of ten. Well
+// below 0, the pattern is stretched along u; well above, along v; near 0,
+// in neither (that scale runs through the face, or changes nothing)
+const stretchOf = (s, e) => Math.log10(s.u / s.v / (e.u / e.v));
+// Of `faces` (faceGrids's) as drawn now, every part in `texture` with
+// `fields`: each face's u and v in the room, how squarely it faces the
+// camera, and which way each scale alone (SCALE_ALONE) stretches its
+// pattern (stretchOf)
+const scaleSteps = async (page, faces, texture, fields = {}) => {
+  const look = (scales) =>
+    allOf(texture, {
+      pattern: 1,
+      bump: 0,
+      uniqueness: 0,
+      ...matte(texture),
+      ...fields,
+      ...scales,
+    });
+  await setMaterials(page, allOf("none"));
+  const plain = await faceGrids(page, faces);
+  const read = async (scales) => {
+    await setMaterials(page, look(scales));
+    return (await faceGrids(page, faces)).map((face, i) =>
+      stepsOf(face.grid, plain[i].grid)
+    );
+  };
+  const even = await read(SCALE_EVEN);
+  const out = plain.map(({ name, facing, uRoom, vRoom }, i) => ({
+    name,
+    facing,
+    uRoom,
+    vRoom,
+    even: even[i],
+  }));
+  for (const [axis, scales] of Object.entries(SCALE_ALONE)) {
+    (await read(scales)).forEach(
+      (s, i) => (out[i][axis] = stretchOf(s, even[i]))
+    );
+  }
+  return out;
+};
+// The board's faces to read, in the room (faceGrids's `room`), from
+// straight above: the middles of `squares` (by coord), the tops of the
+// frame's left rail (along the ranks) and near rail (along the files), and
+// the panel beside (or under) the reserve's first column, between two of
+// its piles; with `sides`, the frame's near and left outer sides instead
+const boardFaces = (page, squares, sides = false) =>
+  page.evaluate(
+    async ([squares, sides]) => {
+      const { dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const { frame, hole, panel, vertical } = vm.layout;
+      const shot = vm.scene.snapshot();
+      const level = (name, center, halves) => ({
+        name,
+        room: true,
+        center,
+        u: [1, 0, 0],
+        v: [0, 0, 1],
+        normal: [0, 1, 0],
+        halves,
+      });
+      if (sides) {
+        const up = d.FRAME_DEPTH / 2 - 0.06;
+        const y = d.LIP - d.FRAME_DEPTH / 2;
+        return [
+          {
+            name: "frame near side",
+            room: true,
+            center: [(hole.x0 + hole.x1) / 2, y, frame.z1],
+            u: [1, 0, 0],
+            v: [0, 1, 0],
+            normal: [0, 0, 1],
+            halves: [0.8, up],
+          },
+          {
+            name: "frame left side",
+            room: true,
+            center: [frame.x0, y, (hole.z0 + hole.z1) / 2],
+            u: [0, 0, 1],
+            v: [0, 1, 0],
+            normal: [-1, 0, 0],
+            halves: [0.8, up],
+          },
+        ];
+      }
+      const across =
+        Math.min(hole.x0 - frame.x0, frame.z1 - hole.z1) / 2 - 0.05;
+      const c = Math.SQRT1_2;
+      const faces = squares.flatMap((coord) => {
+        const { x, z } = shot.squares.find((q) => q.coord === coord);
+        // (and on its diagonals: u "/" up to the right, v "\\" down to it)
+        return [
+          level(`square ${coord}`, [x, 0, z], [0.35, 0.35]),
+          {
+            ...level(`square ${coord} diagonal`, [x, 0, z], [0.3, 0.3]),
+            u: [c, 0, -c],
+            v: [c, 0, c],
+          },
+        ];
+      });
+      faces.push(
+        level(
+          "frame left rail top",
+          [(frame.x0 + hole.x0) / 2, d.LIP, (hole.z0 + hole.z1) / 2],
+          [across, 1]
+        ),
+        level(
+          "frame near rail top",
+          [(hole.x0 + hole.x1) / 2, d.LIP, (hole.z1 + frame.z1) / 2],
+          [1, across]
+        )
+      );
+      if (panel) {
+        faces.push(
+          vertical
+            ? level("panel top", [0, 0, panel.z0 + 0.12], [0.3, 0.08])
+            : level("panel top", [panel.x0 + 0.12, 0, 0], [0.08, 0.3])
+        );
+      }
+      return faces;
+    },
+    [squares, sides]
+  );
+
+// Scale X, Y and Z follow the board (task 23): on a part at rest on the
+// board, a1 at the bottom left, Scale X stretches its pattern along the
+// board's columns, Scale Y along its rows and Scale Z up the stack's height.
+// Each moved alone from fine to its coarsest (SCALE_ALONE), the way it
+// stretches each face (stretchOf) on a brushed-metal flat close up and
+// without perspective: from the side, on its face along the columns (u along
+// them, v up) and on its face along the rows (the board turned a quarter, so
+// that it faces the camera), Scale Z stretches the pattern up and neither
+// level way, X along the columns and Y along the rows; from straight above,
+// X along the columns and Y along the rows; and so too, from above, on a
+// square laid Aligned Horizontal and on the tops of the frame's rails, one
+// along the rows and one along the columns. (A scale running through a face
+// moves its slice through the noise, which changes the mix of its pattern
+// on brushed metal's tops; that is not a stretch, and it is not asserted.)
+const STRETCHED = 0.4;
+test("Scale X, Y and Z follow the board's columns, rows and stack height", async ({
   page,
 }) => {
-  await sceneQuality(page, { full: true });
-  await show(page, "classic", LONE_FLAT, [0, 1.2]);
+  const d = await page.evaluate(async () =>
+    Object.fromEntries(
+      Object.entries((await window.app.$scene3d()).dimensions).filter(
+        ([, value]) => typeof value === "number"
+      )
+    )
+  );
+  const faces = (names) =>
+    pieceFaces("flat", d).filter((face) => names.includes(face.name));
+  const found = [];
+  // The face read, squarely enough, its scale `scale` stretching it along
+  // `way` (u or v)
+  const expectAlong = (row, scale, way) => {
+    const label = `${row.what} ${
+      row.name
+    }, ${scale} along ${way}: ${JSON.stringify(found)}`;
+    expect(row.facing, label).toBeGreaterThan(SQUARELY);
+    if (way === "u") {
+      expect(row[scale], label).toBeLessThan(-STRETCHED);
+    } else {
+      expect(row[scale], label).toBeGreaterThan(STRETCHED);
+    }
+  };
+  const read = async (what, list, texture, fields) => {
+    const rows = (await scaleSteps(page, list, texture, fields)).map((row) => ({
+      what,
+      ...row,
+    }));
+    rows.forEach(({ what, name, facing, X, Y, Z }) =>
+      found.push(
+        [what, name, facing, X, Y, Z].map((v) =>
+          typeof v === "number" ? Math.round(v * 100) / 100 : v
+        )
+      )
+    );
+    return rows;
+  };
+  await show(page, "classic", MIDDLE_FLAT, [0, 2.5]);
   await orthographic(page);
   await setUI(page, "board3DZoom", 3);
+  const [alongColumns] = await read("side", faces(["z face"]), "metal");
+  expectAlong(alongColumns, "X", "u");
+  expectAlong(alongColumns, "Z", "v");
+  await setUI(page, "boardTransform", [1, 0]);
   await sceneAtRest(page);
+  const [alongRows] = await read("side, turned", faces(["x face"]), "metal");
+  expectAlong(alongRows, "Y", "u");
+  expectAlong(alongRows, "Z", "v");
+  await setUI(page, "boardTransform", [0, 0]);
+  await view(page, [0, 0]);
+  const [top] = await read("above", faces(["y face"]), "metal");
+  expectAlong(top, "X", "u");
+  expectAlong(top, "Y", "v");
+  // The board from above: u along the columns, v along the rows
+  await setUI(page, "board3DZoom", 1);
+  await sceneAtRest(page);
+  const board = await read(
+    "board",
+    (
+      await boardFaces(page, ["b2"])
+    ).filter(({ name }) => name === "square b2" || name.startsWith("frame")),
+    "metal",
+    { orientation: "horizontal" }
+  );
+  expect(board.map(({ name }) => name)).toEqual([
+    "square b2",
+    "frame left rail top",
+    "frame near rail top",
+  ]);
+  board.forEach((row) => {
+    expectAlong(row, "X", "u");
+    expectAlong(row, "Y", "v");
+  });
+});
+
+// A wall smashed flat keeps its pattern on its faces through the fall,
+// with the three scales apart (task 23): its pattern is fixed to the piece
+// in its own frame, so nothing swims through it as it turns. Black's
+// capstone on b3 flattens white's wall on c3 (the middle, where the view
+// zooms about); frame by frame on a held
+// clock, one of the wall's narrow faces that stays upright as it falls (the
+// flat's +z side, which turns in its own plane, and which the capstone
+// riding its top never covers) is read on a grid of points in the piece's
+// own frame, the piece placed as each frame draws it (scene.js
+// pieceMatrix), seen from the side that face looks to. Each frame's grid is
+// the one before's, and the last fallen frame's the first's, but for the
+// light on the turning face.
+test("a wall smashed flat keeps its pattern through the fall, its scales apart", async ({
+  page,
+}) => {
+  test.setTimeout(400000);
+  const SMASH = '[Size "5"]\n[TPS "x5/x5/x,2C,1S,x2/x5/x5 2 3"]';
+  await show(page, "classic", SMASH, [0, 0]);
+  await orthographic(page);
+  await setUI(page, "board3DZoom", 2.5);
   try {
-    const steps = async (scales) => {
-      await setMaterials(
-        page,
-        allOf("metal", {
-          pattern: 1,
-          bump: 0,
-          scale: 0.6,
-          ...matte("metal"),
-          ...scales,
-        })
-      );
-      const spots = await spotsOf(page);
-      const { dimensions: d } = await page.evaluate(() =>
-        window.app.$scene3d()
-      );
-      const [patch] = await patches3D(page, [
-        {
-          ...spots.edge,
-          plane: "z",
-          halves: [d.FLAT_SIZE / 2 - 0.07, d.FLAT_THICKNESS / 2 - 0.05],
-          grid: true,
-        },
-      ]);
-      const g = patch.grid;
-      let along = 0;
-      let up = 0;
-      let n = 0;
-      for (let r = 0; r < g.length - 1; r++) {
-        for (let c = 0; c < g[r].length - 1; c++) {
-          const [here, right, below] = [g[r][c], g[r][c + 1], g[r + 1][c]];
-          if ([here, right, below].some((v) => v === null)) continue;
-          along += Math.abs(right - here);
-          up += Math.abs(below - here);
-          n++;
+    // The view from which the wall's +z face shows best
+    const wallYaw = await page.evaluate(
+      () =>
+        window.__vm.BoardScene.scene
+          .snapshot()
+          .pieces.find((p) => p.kind === "wall").yaw
+    );
+    let best = null;
+    for (const rotation of [
+      [-1, 1.5],
+      [1, 1.5],
+      [-1, 2.5],
+      [1, 2.5],
+      [-1.5, 1],
+      [1.5, 1],
+    ]) {
+      await view(page, rotation);
+      const eye = await page.evaluate(() => {
+        const vm = window.__vm.BoardScene;
+        const p = vm.scene.snapshot().pieces.find((q) => q.kind === "wall");
+        const e = vm.camera.position;
+        const d = [e[0] - p.x, e[1] - p.y, e[2] - p.z];
+        const n = Math.hypot(...d);
+        return d.map((v) => v / n);
+      });
+      // (its +z, the flat's z yawed, the same standing or lying)
+      const score = Math.sin(wallYaw) * eye[0] + Math.cos(wallYaw) * eye[2];
+      if (!best || score > best.score) best = { rotation, score };
+    }
+    expect(best.score, JSON.stringify(best)).toBeGreaterThan(0.3);
+    const fall = () =>
+      page.evaluate(async () => {
+        const s = await window.app.$scene3d();
+        const { FLAT_SIZE, FLAT_THICKNESS } = s.dimensions;
+        const vm = window.__vm.BoardScene;
+        const scene = vm.scene;
+        const gl = vm.$el.getContext("webgl2");
+        const ratio =
+          gl.drawingBufferWidth / vm.$el.getBoundingClientRect().width;
+        const wallId = scene
+          .snapshot()
+          .pieces.find((p) => p.kind === "wall").id;
+        // The grid, in the piece's own frame: on its +z face, clear of the
+        // rounded edges
+        const points = [];
+        for (let j = 0; j < 6; j++) {
+          for (let i = 0; i < 24; i++) {
+            points.push([
+              -0.2 + (0.25 * i) / 23,
+              -0.035 + (0.07 * j) / 5,
+              FLAT_SIZE / 2,
+            ]);
+          }
         }
-      }
-      return { along: along / n, up: up / n, rows: g.length };
+        // A local point of the placement p in the room (scene.js pieceMatrix)
+        const place = (p, [x, y, z]) => {
+          const k = p.scale === undefined ? 1 : p.scale;
+          const stand =
+            p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
+          const lift =
+            p.stand !== undefined
+              ? s.motion.standingTop(p.stand) / 2
+              : p.kind === "wall"
+              ? FLAT_SIZE / 2
+              : FLAT_THICKNESS / 2;
+          const a = (stand * Math.PI) / 2;
+          const [x1, y1] = [
+            (x * Math.cos(a) - y * Math.sin(a)) * k,
+            (x * Math.sin(a) + y * Math.cos(a)) * k,
+          ];
+          const z1 = z * k;
+          const c = Math.cos(p.yaw || 0);
+          const sn = Math.sin(p.yaw || 0);
+          return [
+            p.x + x1 * c + z1 * sn,
+            p.y + lift * k + y1,
+            p.z - x1 * sn + z1 * c,
+          ];
+        };
+        const w = gl.drawingBufferWidth;
+        const h = gl.drawingBufferHeight;
+        const data = new Uint8Array(w * h * 4);
+        const read = (p) => {
+          scene.drawNow();
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+          return points.map((point) => {
+            const [px, py] = s.camera
+              .project(vm.camera, place(p, point))
+              .map((v) => v * ratio);
+            const i = ((h - 1 - Math.floor(py)) * w + Math.floor(px)) * 4;
+            return (
+              0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+            );
+          });
+        };
+        const now = performance.now.bind(performance);
+        let t = now();
+        performance.now = () => t;
+        const out = [];
+        try {
+          await window.app.$store.dispatch("game/INSERT_PLY", "b3>");
+          for (let n = 0; n < 4000; n++) {
+            const p = scene.snapshot().pieces.find((q) => q.id === wallId);
+            if (p && p.stand !== undefined && p.stand > 0 && p.stand < 1) {
+              out.push({ stand: p.stand, grid: read(p) });
+            } else {
+              scene.drawNow();
+            }
+            if (out.length && !scene.stats().moving) break;
+            t += 2;
+          }
+        } finally {
+          performance.now = now;
+        }
+        return out;
+      });
+    // The fall drawn plain, then in wood with its scales apart, on the
+    // same held clock: the same frames, and in each the pattern (the wood
+    // over the plain, which takes out the light and the capstone's shade)
+    const fallIn = async (set) => {
+      await show(page, "classic", SMASH, best.rotation);
+      await setMaterials(page, set);
+      return fall();
     };
-    const linked = await steps({});
-    const coarseY = await steps({ scaleY: 1, scaleZ: 0.6 });
-    const coarseX = await steps({ scaleY: 0.6, scaleZ: 0.6, scale: 1 });
-    const coarseZ = await steps({ scaleY: 0.6, scaleZ: 1 });
-    const text = JSON.stringify({ linked, coarseY, coarseX, coarseZ });
-    expect(linked.rows, text).toBeGreaterThan(12);
-    const near = (a, b) => Math.abs(a / b - 1) < 0.25;
-    // Y: coarser up the face, the same along it
-    expect(coarseY.up, text).toBeLessThan(0.7 * linked.up);
-    expect(near(coarseY.along, linked.along), text).toBe(true);
-    // X: coarser along it, the same up it
-    expect(coarseX.along, text).toBeLessThan(0.7 * linked.along);
-    expect(near(coarseX.up, linked.up), text).toBe(true);
-    // Z: this face does not run along z
-    expect(near(coarseZ.up, linked.up), text).toBe(true);
-    expect(near(coarseZ.along, linked.along), text).toBe(true);
+    const plain = await fallIn(allOf("none"));
+    const wood = await fallIn(
+      allOf("wood", {
+        pattern: 1,
+        uniqueness: 0,
+        bump: 0,
+        scale: 0.7,
+        scaleY: 0.3,
+        scaleZ: 1,
+      })
+    );
+    // (each frame of the wood's with the plain one at its stand: the two
+    // clocks start a hair apart, so a stand may be off in its last bits,
+    // and a run may have one more frame at an end)
+    const frames = wood
+      .filter((f) => f.stand > 0.001 && f.stand < 0.999)
+      .map((f) => {
+        const twin = plain.reduce((a, b) =>
+          Math.abs(b.stand - f.stand) < Math.abs(a.stand - f.stand) ? b : a
+        );
+        expect(Math.abs(twin.stand - f.stand), `stand ${f.stand}`).toBeLessThan(
+          1e-6
+        );
+        return {
+          stand: f.stand,
+          grid: f.grid.map((v, j) => v / Math.max(twin.grid[j], 1)),
+        };
+      });
+    const label = `${frames.length} frames, stands ${frames
+      .map((f) => f.stand.toFixed(2))
+      .join(" ")}`;
+    // The whole fall, from near standing to near lying
+    expect(frames.length, label).toBeGreaterThan(5);
+    expect(frames[0].stand, label).toBeGreaterThan(0.8);
+    expect(frames[frames.length - 1].stand, label).toBeLessThan(0.2);
+    const steps = frames
+      .slice(1)
+      .map((f, i) => correlation(f.grid, frames[i].grid));
+    const whole = correlation(frames[frames.length - 1].grid, frames[0].grid);
+    const text = `${label}; frame to frame ${steps
+      .map((r) => r.toFixed(3))
+      .join(" ")}; first to last ${whole.toFixed(3)}`;
+    steps.forEach((r) => expect(r, text).toBeGreaterThan(0.95));
+    // (the face turns a quarter on screen as it falls, and is read a
+    // pixel a point: on the GPU 0.7 first to last, 0.99 frame to frame)
+    expect(whole, text).toBeGreaterThan(0.5);
   } finally {
     await setUI(page, "board3DZoom", 1);
   }
