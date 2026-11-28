@@ -4540,6 +4540,17 @@ test("Scale X, Y and Z follow the board's columns, rows and stack height", async
     expectAlong(row, "X", "u");
     expectAlong(row, "Y", "v");
   });
+  // A square whose Orientation turns its pattern is scaled first and turned
+  // after, so the three scales turn with it: Aligned Vertical is Aligned
+  // Horizontal turned a quarter, its Scale X along the rows
+  const [turned] = await read(
+    "board, vertical",
+    (await boardFaces(page, ["b2"])).filter(({ name }) => name === "square b2"),
+    "metal",
+    { orientation: "vertical" }
+  );
+  expectAlong(turned, "X", "v");
+  expectAlong(turned, "Y", "u");
 });
 
 // A wall smashed flat keeps its pattern on its faces through the fall,
@@ -4735,77 +4746,6 @@ test("a wall smashed flat keeps its pattern through the fall, its scales apart",
     expect(whole, text).toBeGreaterThan(0.5);
   } finally {
     await setUI(page, "board3DZoom", 1);
-  }
-});
-
-// The tuning panel's "Square scales follow the board" (task 23; scene.js
-// TUNING_DEFAULTS.squareScalesFollowBoard, a uniform): off by default, where
-// it draws exactly what the scene draws with it never set; on, a square
-// whose Orientation turns its pattern takes its Scale X along the board's
-// columns and Y along its rows, whatever way its pattern runs (straight
-// above, on Diagonal's squares, read as stretchOf reads them), while a
-// pattern not turned (Aligned Horizontal, Seamless Horizontal) is drawn
-// exactly as with it off; and nothing is compiled either way.
-test("a square's scales follow the board with the tuning switch, its pattern without", async ({
-  page,
-}) => {
-  await show(page, "classic", MIDDLE_FLAT, [0, 0]);
-  await orthographic(page);
-  const stretched = (orientation) =>
-    allOf("wood", { pattern: 1, bump: 0, ...SCALE_ALONE.X, orientation });
-  const programs = await programsOf(page);
-  try {
-    for (const orientation of [
-      "horizontal",
-      "seamlessHorizontal",
-      "diagonal",
-      "framedDiagonal",
-    ]) {
-      await setMaterials(page, stretched(orientation));
-      const off = await tuningDiff(page, {}, { squareScalesFollowBoard: 0 });
-      expect(off, `${orientation}: off`).toEqual({ count: 0, max: 0 });
-      const on = await tuningDiff(page, {}, { squareScalesFollowBoard: 1 });
-      if (orientation.endsWith("orizontal")) {
-        expect(on, `${orientation}: on`).toEqual({ count: 0, max: 0 });
-      } else {
-        expect(on.count, `${orientation}: on`).toBeGreaterThan(10000);
-      }
-    }
-    expect(await programsOf(page)).toBe(programs);
-    // On, Diagonal's squares (and Framed Diagonal's corner, turned the
-    // other way) are stretched along the board's columns by X and its rows
-    // by Y; off, along their own "/" and "\" (task 23's table)
-    await page.evaluate(() =>
-      window.__vm.BoardScene.scene.setTuning({ squareScalesFollowBoard: 1 })
-    );
-    const read = async (orientation, coords) =>
-      scaleSteps(
-        page,
-        (await boardFaces(page, coords)).filter(({ name }) =>
-          coords.some((coord) => name === `square ${coord}`)
-        ),
-        "metal",
-        { orientation }
-      );
-    const rows = [
-      ...(await read("diagonal", ["b2", "c2"])),
-      ...(await read("framedDiagonal", ["a1"])),
-    ];
-    const label = JSON.stringify(
-      rows.map(({ name, X, Y, Z }) =>
-        [name, X, Y, Z].map((v) =>
-          typeof v === "number" ? Math.round(v * 100) / 100 : v
-        )
-      )
-    );
-    expect(rows.length, label).toBe(3);
-    rows.forEach((row) => {
-      expect(row.X, label).toBeLessThan(-STRETCHED);
-      expect(row.Y, label).toBeGreaterThan(STRETCHED);
-    });
-    expect(await programsOf(page)).toBe(programs);
-  } finally {
-    await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
   }
 });
 

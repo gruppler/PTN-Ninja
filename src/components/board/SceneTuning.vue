@@ -55,17 +55,6 @@
         />
         Fill shadows while moving
       </label>
-      <label class="scene-tuning-check">
-        <input
-          type="checkbox"
-          name="squareScalesFollowBoard"
-          :checked="values.squareScalesFollowBoard > 0.5"
-          @change="
-            set('squareScalesFollowBoard', $event.target.checked ? 1 : 0)
-          "
-        />
-        Square scales follow the board
-      </label>
       <div v-if="quality" class="scene-tuning-quality">{{ qualityText }}</div>
       <div class="scene-tuning-actions">
         <button type="button" class="scene-tuning-reset" @click="reset">
@@ -212,11 +201,6 @@ const SLIDERS = [
   { key: "skyLight", label: "Sky light", max: 3, step: 0.05 },
   { key: "skyFocus", label: "Sky light focus", min: 0.5, max: 16, step: 0.5 },
 ].map((slider) => ({ min: 0, ...slider }));
-
-// The scene's switches among its values: 0 off, 1 on (task 23's square
-// scales on the board's axes, scene.js TUNING_DEFAULTS), saved, copied and
-// imported as the sliders' values are
-const SWITCHES = [{ key: "squareScalesFollowBoard", min: 0, max: 1, step: 1 }];
 
 // What the panel keeps from the board: everything the board or the app would
 // take from a press, a wheel or a key inside it. Stopped at the window, before
@@ -371,9 +355,8 @@ export default {
         this.pasted = "";
       }
     },
-    // Takes the sliders' and switches' values from JSON text: numbers
-    // only, each brought within its slider (a switch's to 0 or 1), anything
-    // else left out. Bad JSON changes nothing.
+    // Takes the sliders' values from JSON text: numbers only, each brought
+    // within its slider, anything else left out. Bad JSON changes nothing.
     take(text) {
       let parsed;
       try {
@@ -387,11 +370,10 @@ export default {
       }
       const next = { ...this.values };
       let count = 0;
-      [...this.sliders, ...SWITCHES].forEach(({ key, min, max, step }) => {
+      this.sliders.forEach(({ key, min, max }) => {
         const value = parsed[key];
         if (typeof value === "number" && Number.isFinite(value)) {
-          const within = Math.min(max, Math.max(min, value));
-          next[key] = step === 1 ? Math.round(within) : within;
+          next[key] = Math.min(max, Math.max(min, value));
           count++;
         }
       });

@@ -37,7 +37,6 @@ import {
   SHEEN_ROUGHNESS,
   SKY_FOCUS,
   SKY_LIGHT,
-  SQUARE_SCALES_FOLLOW_BOARD,
   WOOD_CONTRAST_MAX,
   WOOD_SHADE,
   afterChunk,
@@ -433,8 +432,7 @@ const LOW_GLASS_FRAGMENT = /* glsl */ `
 // wood's light and dark as a share of its colour variation and its colour
 // variation at Contrast 1 (textures.js WOOD_SHADE, WOOD_CONTRAST_MAX).
 // The sky light's radiance and how tight its lobe is (SKY_LIGHT,
-// SKY_FOCUS: a prototype again). Whether the board's squares' scales follow
-// the board or their pattern (SQUARE_SCALES_FOLLOW_BOARD: 1 or 0).
+// SKY_FOCUS: a prototype again).
 export function lookTuning() {
   return {
     uReliefLight: {
@@ -447,7 +445,6 @@ export function lookTuning() {
     uSheenRoughness: { value: SHEEN_ROUGHNESS },
     uWood: { value: new Vector2(WOOD_SHADE, WOOD_CONTRAST_MAX) },
     uSky: { value: new Vector2(SKY_LIGHT, SKY_FOCUS) },
-    uSquareBoardScales: { value: SQUARE_SCALES_FOLLOW_BOARD },
   };
 }
 export function setLookTuning(
@@ -462,7 +459,6 @@ export function setLookTuning(
     woodContrastMax = WOOD_CONTRAST_MAX,
     skyLight = SKY_LIGHT,
     skyFocus = SKY_FOCUS,
-    squareScalesFollowBoard = SQUARE_SCALES_FOLLOW_BOARD,
   }
 ) {
   look.uReliefLight.value.set(
@@ -473,7 +469,6 @@ export function setLookTuning(
   look.uSheenRoughness.value = sheenRoughness;
   look.uWood.value.set(woodShade, woodContrastMax);
   look.uSky.value.set(skyLight, skyFocus);
-  look.uSquareBoardScales.value = squareScalesFollowBoard > 0.5 ? 1 : 0;
 }
 
 // The uniforms of a material's three slots (TEXTURE_HEAD), each the default
@@ -1001,10 +996,9 @@ export function setPieceBorder(material, border) {
 // them: with more than one, each instance's slot is its aSquare's (vec4: its
 // seed, its slot, the slot whose roughness, metalness, sheen and clearcoat
 // it eases toward by uMatBlend, through a flip, and the angle its pattern
-// runs at, textures.js surfaceAt's turn), its aSquareFrame (surfaceAt's
-// frame: its mirror, and its place on a Seamless board) and its
-// aSquareAngle (surfaceAt's angle: the way its pattern runs on the board),
-// as the board's squares have it. Its texture is at its
+// runs at, textures.js surfaceAt's turn) and its aSquareFrame (surfaceAt's
+// frame: its mirror, and its place on a Seamless board), as the board's
+// squares have it. Its texture is at its
 // `group`'s scale (textures.js GROUP_SCALE). With `layers`, the sheen's and
 // clearcoat's layers are compiled in.
 export function surfaceMaterial(
@@ -1058,11 +1052,9 @@ export function surfaceMaterial(
         #ifdef MAT_SQUARES
           attribute vec4 aSquare;
           attribute vec4 aSquareFrame;
-          attribute float aSquareAngle;
           varying float vMatSlotBlend;
           varying float vMatTurn;
           varying vec4 vMatFrame;
-          varying float vMatAngle;
         #endif`
       ),
       "begin_vertex",
@@ -1074,7 +1066,6 @@ export function surfaceMaterial(
         vMatSlotBlend = aSquare.z;
         vMatTurn = aSquare.w;
         vMatFrame = aSquareFrame;
-        vMatAngle = aSquareAngle;
       #else
         vMatSeed = 0.0;
         vMatSlot = 0.0;
@@ -1093,7 +1084,6 @@ export function surfaceMaterial(
           varying float vMatSlotBlend;
           varying float vMatTurn;
           varying vec4 vMatFrame;
-          varying float vMatAngle;
           uniform float uMatBlend;
           #define MAT_SLOT_BLEND int(vMatSlotBlend + 0.5)
         #endif
