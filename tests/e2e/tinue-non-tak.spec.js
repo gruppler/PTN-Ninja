@@ -123,4 +123,40 @@ test.describe("Tinue solver: Find Non-Tak Tinuës", () => {
     expect(verdict.lineLengths[0]).toBeLessThanOrEqual(bound * 2 - 1);
     expect(verdict.lineLengths[0] % 2).toBe(1);
   });
+
+  // A Nodes limit this small stops the tak-chain search before it completes
+  const cutShort = (page, interactive) =>
+    page.evaluate((interactive) => {
+      const bot = window.app.$store.getters["analysis/bot"];
+      bot.settings.nodes = 1;
+      if (interactive) {
+        bot.isInteractiveSearch = () => true;
+      }
+    }, interactive);
+
+  test("on, Analyze Position stops where the Nodes limit cuts the tak-chain search short", async ({
+    page,
+  }) => {
+    await open(page, true);
+    await cutShort(page, false);
+    const verdict = await analyze(page);
+    expect(verdict.aborted).toBe(true);
+    expect(verdict.asked).not.toContain("prove");
+  });
+
+  test("on, interactive mode searches every move even after the Nodes limit cuts the tak-chain search short", async ({
+    page,
+  }) => {
+    await open(page, true);
+    await cutShort(page, true);
+    const verdict = await analyze(page);
+    expect(verdict.asked.slice(0, 3)).toEqual([
+      "stream:tak-chain",
+      "defenses:tak-chain",
+      "prove",
+    ]);
+    expect(verdict.tinue).toBe(true);
+    expect(verdict.scope).toBe("full");
+    expect(verdict.firstMoves).toContain("3b3+");
+  });
 });

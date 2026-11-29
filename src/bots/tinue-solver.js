@@ -810,7 +810,7 @@ export default class TinueSolverBot extends Bot {
       // player's turn that one is the whole point.
       const empty = result && !result.tinue && !result.aborted;
       // A sweep asks only where the previous position was a tinue, which it
-      // has searched anyway. A single position is asked every time, even
+      // has searched anyway, or where there is no previous position. A single position is asked every time, even
       // after a search the node limit cut short: it is the position the user
       // is looking at, and the opponent's forced win is as much its answer
       // as the mover's.
@@ -847,17 +847,21 @@ export default class TinueSolverBot extends Bot {
         );
       }
 
-      // Only after a *completed* tak-chain search that found nothing. A
-      // tak-chain tinue is already the whole answer: across 46 corpus
-      // positions where both scopes proved one, full scope never
-      // returned a shorter mate. And an aborted tak-chain search means
-      // non-tak has no hope on that position either.
+      // Only after a tak-chain search that found nothing. A tak-chain tinue
+      // is already the whole answer: across 46 corpus positions where both
+      // scopes proved one, full scope never returned a shorter mate.
+      //
+      // In a sweep that search must also have completed: one the node limit
+      // cut short means the non-tak search, held to the same limit, has no
+      // hope there either. Interactive mode's non-tak search has no limit,
+      // so it goes ahead regardless.
       //
       // A position proven lost skips it too, and not just to save time:
       // the opponent's forced win refutes every line the side to move has,
       // non-tak ones included, so there is nothing left for a wider move set
       // to find.
-      if (findQuiet && empty && !lostIn) {
+      const nothingFound = isInteractive ? result && !result.tinue : empty;
+      if (findQuiet && nothingFound && !lostIn) {
         // Interactive mode's non-tak search has no budget. The others keep to
         // the node limit; the first pass has no depth to limit.
         const quietNodes = isInteractive ? 0 : maxNodes;
@@ -1117,8 +1121,11 @@ export default class TinueSolverBot extends Bot {
     cachedOnly = false,
     anyPosition = false
   ) {
+    // A position nothing was played into (a game set up from a TPS, say) has
+    // no previous position to ask, so it is checked like a single one.
+    const gated = !anyPosition && (cachedOnly || this.approachTo(tps, plyID));
     if (
-      !anyPosition &&
+      gated &&
       !(await this.cameFromTinue(tps, size, plyID, options, cachedOnly))
     ) {
       return null;

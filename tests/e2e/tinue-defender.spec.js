@@ -84,6 +84,44 @@ test("a lost position opened cold lists its three longest defenses", async ({
   expect(new Set(found.scores)).toEqual(new Set(["R1"]));
 });
 
+test("Analyze Game checks a starting position for a loss too", async ({
+  page,
+}) => {
+  await ready(page);
+  const found = await page.evaluate(async (before) => {
+    const store = window.app.$store;
+    await store.dispatch("game/ADD_GAME", {
+      ptn: `[Size "5"]\n[TPS "${before}"]\n\n56. c3<`,
+      name: "Tinue Winners",
+    });
+    const lost = window.app.$game.plies.find((ply) => ply).tpsAfter;
+    await store.dispatch("game/ADD_GAME", {
+      ptn: `[Size "5"]\n[TPS "${lost}"]\n\n56. -- a2`,
+      name: "Lost Cold",
+    });
+    store.commit("analysis/SET", ["botID", "tinue-solver"]);
+    const bot = store.getters["analysis/bot"];
+
+    const asked = [];
+    const onSend = bot.onSend.bind(bot);
+    bot.onSend = (request) => {
+      if (request.tps === lost) {
+        asked.push(request.kind);
+      }
+      return onSend(request);
+    };
+    await bot.analyzeGame();
+    const listed =
+      (store.state.analysis.botPositions[bot.id] || {})[lost] || [];
+    return { asked, scores: listed.map((s) => s.scoreText) };
+  }, BEFORE);
+
+  // No position came before it to be proven a tinuë, so it is asked outright
+  expect(found.asked).toEqual(["sweep", "defenses"]);
+  expect(found.scores.length).toBeGreaterThan(0);
+  expect(new Set(found.scores)).toEqual(new Set(["R1"]));
+});
+
 test("the Tinuë Solver has no Edit Engine dialog to open", async ({ page }) => {
   await ready(page);
   await page.evaluate(async () => {
