@@ -28,6 +28,7 @@ import {
   getVisits,
   getPV,
   getPVAfter,
+  getScoreText,
   getEvalMark,
   sanitizeBotName,
 } from "../Game/PTN/Comment";
@@ -38,6 +39,34 @@ import {
   shouldAdvanceLiveLock,
 } from "./liveFollow";
 import { normalizeWDL } from "./wdl";
+
+// A score that states how the game ends and in how many moves: W3, L2, R4,
+// F5, or R≤4 for a win known only to take at most that many.
+const MATE_SCORE = /^([WLRF])≤?(\d+)$/;
+
+// Whether a result scored `candidate` should replace one scored `current`
+// whatever their depth and node counts: true or false where the scores
+// settle it, null where the usual comparison should decide.
+//
+// A forced win or loss is a proof, not an estimate, so more searching adds
+// nothing to it. It replaces any estimate, and another proof of the same
+// outcome only if it is shorter.
+export function mateScoreReplaces(candidate, current) {
+  const next = MATE_SCORE.exec(String(candidate || ""));
+  if (!next) {
+    return null;
+  }
+  const prev = MATE_SCORE.exec(String(current || ""));
+  if (!prev) {
+    return true;
+  }
+  // A win against a loss is a contradiction for the usual rules to settle
+  if ((next[1] === "L") !== (prev[1] === "L")) {
+    return null;
+  }
+  const diff = Number(next[2]) - Number(prev[2]);
+  return diff ? diff < 0 : null;
+}
 
 export function formatEvaluation(value) {
   return value === null ? null : `${i18n.n(Math.abs(value), "n0")}%`;
@@ -2288,6 +2317,11 @@ export default class Bot {
         r && r.ply ? (r.ply.text || r.ply.ptn || "").replace(/\*$/, "") : "";
       const metric = (value) => (isNumber(value) ? value : -1);
       const isResultSuperior = (candidate, current) => {
+        const byMate = mateScoreReplaces(
+          candidate.scoreText,
+          current.scoreText
+        );
+        if (byMate !== null) return byMate;
         const depthDiff = metric(candidate.depth) - metric(current.depth);
         if (depthDiff) return depthDiff > 0;
         const nodesDiff = metric(candidate.nodes) - metric(current.nodes);
@@ -2383,7 +2417,10 @@ export default class Bot {
         isForcedReplace ||
         !existing ||
         existing[0].hash !== hash ||
-        (firstResult && existing[0].nodes < firstResult.nodes)
+        (firstResult &&
+          (existing[0].nodes < firstResult.nodes ||
+            mateScoreReplaces(firstResult.scoreText, existing[0].scoreText) ===
+              true))
       ) {
         // Don't overwrite deeper searches for this position unless settings
         // have changed or re-analysis was forced. Once the first forced
@@ -3202,6 +3239,17 @@ export default class Bot {
     const existingStats = this.parseNoteStats(
       typeof existingNote === "string" ? existingNote : existingNote.message
     );
+
+    // A forced win or loss needs no more nodes or depth than what it has
+    const byMate = mateScoreReplaces(
+      getScoreText(newNote),
+      getScoreText(
+        typeof existingNote === "string" ? existingNote : existingNote.message
+      )
+    );
+    if (byMate !== null) {
+      return byMate;
+    }
 
     // Compare by nodes first, then depth, then time
     if (existingStats.nodes !== null && newStats.nodes !== null) {
