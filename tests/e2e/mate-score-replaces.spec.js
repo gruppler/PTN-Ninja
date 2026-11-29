@@ -3,7 +3,7 @@ const { test, expect } = require("@playwright/test");
 
 /**
  * A forced win or loss replaces older analysis whatever its depth and node
- * count, and gives way only to a shorter one.
+ * count, and gives way only to a shorter one, never to an estimate.
  */
 const note = (score, nodes, depth = 10) =>
   `name:"Tiltak" ${score}/${depth} ${nodes} nodes 1000ms pv> a1 b1`;
@@ -54,6 +54,8 @@ test("saved notes: a mate score needs no more nodes, only to be shorter", async 
   );
   // A win against a loss is left to the usual rules
   expect(await superior(page, loss4, mate5)).toBe(false);
+  // An estimate never replaces a proof, however large its search
+  expect(await superior(page, note("+0.9", 9000000, 30), mate5)).toBe(false);
   // Estimates compare as before
   expect(await superior(page, note("+0.4", 1000), estimate)).toBe(false);
 });
@@ -89,7 +91,11 @@ test("results: a mate found with fewer nodes replaces an earlier estimate", asyn
       result({ depth: 4, nodes: 900, evaluation: 100, scoreText: "W5" })
     );
     read();
+    // Nor does a bigger search that finds no mate at all
+    bot.onSearchStart && bot.onSearchStart();
+    bot.storeResults(result({ depth: 20, nodes: 9000000 }));
+    read();
     return { scores };
   });
-  expect(shown.scores).toEqual(["cp", "W3", "W3"]);
+  expect(shown.scores).toEqual(["cp", "W3", "W3", "W3"]);
 });

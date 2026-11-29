@@ -49,14 +49,14 @@ const MATE_SCORE = /^([WLRF])≤?(\d+)$/;
 // settle it, null where the usual comparison should decide.
 //
 // A forced win or loss is a proof, not an estimate, so more searching adds
-// nothing to it. It replaces any estimate, and another proof of the same
-// outcome only if it is shorter.
+// nothing to it. It replaces any estimate, is never replaced by one, and
+// gives way to another proof of the same outcome only if that is shorter.
 export function mateScoreReplaces(candidate, current) {
   const next = MATE_SCORE.exec(String(candidate || ""));
-  if (!next) {
-    return null;
-  }
   const prev = MATE_SCORE.exec(String(current || ""));
+  if (!next) {
+    return prev ? false : null;
+  }
   if (!prev) {
     return true;
   }
@@ -2409,6 +2409,11 @@ export default class Bot {
     } else {
       const firstResult = results.find((r) => r !== null);
       const existing = this.positions[tps];
+      // A proof replaces whatever is there, and only a proof replaces one
+      const byMate =
+        firstResult && existing
+          ? mateScoreReplaces(firstResult.scoreText, existing[0].scoreText)
+          : null;
       const isForcedReplace =
         !!firstResult &&
         !!this._forceReplaceTPS &&
@@ -2418,9 +2423,8 @@ export default class Bot {
         !existing ||
         existing[0].hash !== hash ||
         (firstResult &&
-          (existing[0].nodes < firstResult.nodes ||
-            mateScoreReplaces(firstResult.scoreText, existing[0].scoreText) ===
-              true))
+          (byMate === true ||
+            (byMate !== false && existing[0].nodes < firstResult.nodes)))
       ) {
         // Don't overwrite deeper searches for this position unless settings
         // have changed or re-analysis was forced. Once the first forced
