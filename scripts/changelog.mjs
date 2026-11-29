@@ -477,6 +477,14 @@ export function entriesTouched(base, cwd = ROOT) {
     .filter(isEntryPath);
 }
 
+// Whether this branch changes anything at all relative to `base`.
+export function changesSince(base, cwd = ROOT) {
+  return !!execFileSync("git", ["diff", "--name-only", `${base}...HEAD`], {
+    cwd,
+    encoding: "utf8",
+  }).trim();
+}
+
 // Which of the changes since `base` brought an entry. A PR merge ("Merge pull
 // request #N") counts when the PR added or edited an entry file; a commit that
 // reached dev outside any PR (pushed straight to dev) counts when the commit
@@ -923,6 +931,13 @@ async function main() {
         throw new Error("--require-entry needs the branch to compare with.");
       }
       const touched = entriesTouched(base);
+      // A branch already merged into the base has nothing left to compare,
+      // so it would always look as if it brought no entry. That happens to
+      // the check a final push starts when the merge lands at the same time.
+      if (!touched.length && !changesSince(base)) {
+        console.log(`✅ Nothing here that ${base} does not already have.`);
+        return;
+      }
       if (!touched.length) {
         throw new Error(
           `No changelog entry: add a file to ${ENTRIES_PATH}/ (its README ` +
