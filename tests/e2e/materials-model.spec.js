@@ -1176,8 +1176,11 @@ const same0 = () => ({ ...textureDefaults("wood") });
 test("Border is the pieces' own field, inherited and dropped elsewhere", () => {
   expect(BORDERS).toEqual(["ring", "edge", "none"]);
   expect(BORDERED_SLOTS).toEqual(["all", "flat", "cap"]);
+  // (Ring by default; stone's pieces' own look has none: task 24)
   for (const texture of ["none", "stone", "wood", "metal"]) {
-    expect(textureDefaults(texture).border).toBe("ring");
+    expect(textureDefaults(texture).border).toBe(
+      texture === "stone" ? "none" : "ring"
+    );
   }
   for (const border of BORDERS) {
     expect(normalizeMaterial({ texture: "wood", border }).border).toBe(border);

@@ -1026,7 +1026,8 @@ test("an edit changes every part with the same material, or this one alone", asy
       const m = await materials(page);
       return [m.players[1].flatBorder, m.players[1].capBorder, m.frame];
     })
-    .toEqual([wood, wood, wood]);
+    // (the frame along its rails, its own way of laying a pattern: task 24)
+    .toEqual([wood, wood, { ...wood, orientation: "rails" }]);
   await chooseTexture(page, "Metal");
   await setSlider(page, "roughness", 0.8);
   // Off: this one alone
@@ -1116,7 +1117,7 @@ test("a part that goes back to inheriting is linked to none", async ({
     .toMatchObject({ roughness: 0.8 });
   const after = await materials(page);
   expect(after.players[1].capBorder).toEqual(accent);
-  expect(after.frame).toEqual(accent);
+  expect(after.frame).toEqual({ ...accent, orientation: "rails" });
   await closeMaterials(page);
 });
 
