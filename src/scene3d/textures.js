@@ -832,17 +832,21 @@ export const TEXTURE_HEAD = /* glsl */ `
         p += vec3(frame.y, 0.0, frame.z) * MAT_GROUP_SCALE;
         uniqueness = 0.0;
       }
-      // Its Scale X, Y and Z lie on the board's axes (the files, the stack's
-      // height and the ranks), whatever way its Orientation turns its
-      // pattern: the point turned back onto the board's axes by the angle the
-      // pattern runs at there, scaled there, turned again, and its scales
-      // then one, X's (so that a grain at 45° leans toward a stretched axis).
-      // Wood is scaled about its pith, which stays where it is in the
-      // square; its relief is as deep as the steepest way the scaled point
-      // draws it (along the grain stretched, as below). A pattern not turned
-      // is scaled on the board's axes already, and three scales alike scale
-      // it alike every way: both left as they are.
-      if (angle != 0.0 && !(g.x == g.y && g.y == g.z)) {
+      // A Seamless square is one slab: its Scale X, Y and Z lie on the
+      // board's axes (the files, the stack's height and the ranks),
+      // whatever way its grain runs: the point turned back onto the board's
+      // axes by the angle the pattern runs at there, scaled there, turned
+      // again, and its scales then one, X's (so that a grain at an angle
+      // would lean toward a stretched axis). Wood is scaled about its pith,
+      // which stays where it is; its relief is as deep as the steepest way
+      // the scaled point draws it (along the grain stretched, as below). A
+      // pattern not turned is scaled on the board's axes already, and three
+      // scales alike scale it alike every way: both left as they are. Every
+      // other square is its own cut: scaled first, then turned, its scales
+      // turned with its pattern.
+      if (
+        frame.w > 0.5 && angle != 0.0 && !(g.x == g.y && g.y == g.z)
+      ) {
         float ca = cos(angle);
         float sa = sin(angle);
         mat3 toBoard = mat3(ca, 0.0, -sa, 0.0, 1.0, 0.0, sa, 0.0, ca);

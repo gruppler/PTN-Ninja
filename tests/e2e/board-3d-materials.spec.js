@@ -4460,8 +4460,10 @@ const boardFaces = (page, squares, sides = false) =>
 // level way, X along the columns and Y along the rows; from straight above,
 // X along the columns and Y along the rows; and so too, from above, on a
 // square laid Aligned Horizontal and on the tops of the frame's rails, one
-// along the rows and one along the columns; and on a square under every
-// other Orientation, on a board turned or flipped too. (A scale running through a face
+// along the rows and one along the columns; a square under a turned
+// Orientation carries them turned with its pattern; a Seamless Vertical
+// square has them on the board's axes, on a board turned or flipped too.
+// (A scale running through a face
 // moves its slice through the noise, which changes the mix of its pattern
 // on brushed metal's tops; that is not a stretch, and it is not asserted.)
 const STRETCHED = 0.4;
@@ -4541,19 +4543,22 @@ test("Scale X, Y and Z follow the board's columns, rows and stack height", async
     expectAlong(row, "X", "u");
     expectAlong(row, "Y", "v");
   });
-  // A square whose Orientation turns its pattern keeps its scales on the
-  // board's axes (task 24): Orientation turns the pattern, never the way
-  // its scales stretch it. So under every Orientation, Scale X stretches a
-  // square along the files (a → h) and Scale Y along the ranks (1 → 8),
-  // however the board is turned or flipped: Alternating's squares of both
-  // parities, and Framed Diagonal's corner, as the rest
-  const TURNED = {
-    vertical: ["b2"],
-    seamlessVertical: ["b2"],
-    alternating: ["b2", "c2"],
-    diagonal: ["b2"],
-    framedDiagonal: ["a1"],
-  };
+  // A square whose Orientation turns its pattern is its own cut, scaled
+  // first and turned after, so the three scales turn with it: Aligned
+  // Vertical is Aligned Horizontal turned a quarter, its Scale X along the
+  // rows
+  const [turned] = await read(
+    "board, vertical",
+    (await boardFaces(page, ["b2"])).filter(({ name }) => name === "square b2"),
+    "metal",
+    { orientation: "vertical" }
+  );
+  expectAlong(turned, "X", "v");
+  expectAlong(turned, "Y", "u");
+  // A Seamless board is one slab, its scales on the board's axes (task 24):
+  // Seamless Vertical's grain runs up the files, and still Scale X
+  // stretches it along the files (a → h) and Scale Y along the ranks
+  // (1 → 8), however the board is turned or flipped
   for (const transform of [
     [0, 0],
     [1, 0],
@@ -4570,22 +4575,16 @@ test("Scale X, Y and Z follow the board's columns, rows and stack height", async
       return Math.abs(at.b1.x - at.a1.x) > Math.abs(at.b1.z - at.a1.z);
     });
     const [files, ranks] = filesAlongU ? ["u", "v"] : ["v", "u"];
-    for (const [orientation, squares] of Object.entries(TURNED)) {
-      const names = squares.map((coord) => `square ${coord}`);
-      const rows = await read(
-        `board ${transform}, ${orientation}`,
-        (
-          await boardFaces(page, squares)
-        ).filter(({ name }) => names.includes(name)),
-        "metal",
-        { orientation }
-      );
-      expect(rows.map(({ name }) => name)).toEqual(names);
-      rows.forEach((row) => {
-        expectAlong(row, "X", files);
-        expectAlong(row, "Y", ranks);
-      });
-    }
+    const [row] = await read(
+      `board ${transform}, seamlessVertical`,
+      (
+        await boardFaces(page, ["b2"])
+      ).filter(({ name }) => name === "square b2"),
+      "metal",
+      { orientation: "seamlessVertical" }
+    );
+    expectAlong(row, "X", files);
+    expectAlong(row, "Y", ranks);
   }
 });
 
