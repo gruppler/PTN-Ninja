@@ -286,6 +286,7 @@ test.afterEach(async ({ page }) => {
       "board3DBuried",
       "board3DZoom",
       "unplayedPieces",
+      "board3DMaterialsOverTheme",
     ]) {
       await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
     }
@@ -2132,6 +2133,8 @@ test("wood's colour variation moves the colour both ways, its mean the theme's",
     at,
     { zoom = 3, uniqueness = 0, n, patterns = [0, 1] } = {}
   ) => {
+    // (Zen's colours, the materials the test sets over the theme's own)
+    await setUI(page, "board3DMaterialsOverTheme", true);
     await show(page, "zen", position, [0, 0]);
     await orthographic(page);
     await setUI(page, "board3DZoom", zoom);
@@ -2787,6 +2790,105 @@ test("each of the frame's rails has its grain along it", async ({ page }) => {
   expect(near, label).toBeLessThan(0.5);
   expect(panel, label).toBeGreaterThan(2);
 });
+
+// The built-in Discord and Zen carry Craig's materials (task 24): chosen,
+// with 3D on and nothing of mine over them, the 3D board resolves and
+// draws them; mine show over them with the switch on
+const BUILT_IN_MATERIALS = {
+  discord: {
+    board1: {
+      texture: "metal",
+      scale: 0.1,
+      scaleY: 0.95,
+      scaleZ: 1,
+      orientation: "seamlessVertical",
+      pattern: 0.05,
+      roughness: 0.35,
+      clearcoat: 0.4,
+    },
+    panel: { texture: "none", roughness: 0.8 },
+    frame: { texture: "none", orientation: "rails", pattern: 0.95 },
+    white: {
+      flat: { texture: "stone", border: "none" },
+      flatEdge: { texture: "stone" },
+      cap: { texture: "stone", border: "none" },
+    },
+    black: {
+      flatEdge: { texture: "metal", roughness: 0.1, sheen: 0.3 },
+      flatBorder: { texture: "metal", roughness: 0, clearcoat: 0.2 },
+    },
+  },
+  zen: {
+    board1: {
+      texture: "wood",
+      scale: 0.1,
+      scaleY: 1,
+      scaleZ: 1,
+      orientation: "seamlessVertical",
+      roughness: 0.75,
+    },
+    panel: { texture: "wood", scale: 0, scaleY: 1, scaleZ: 1 },
+    frame: {
+      texture: "metal",
+      orientation: "rails",
+      scale: 0,
+      scaleY: 0,
+      scaleZ: 1,
+      clearcoat: 1,
+    },
+    white: {
+      flat: { texture: "stone", border: "none", uniqueness: 0.75 },
+      cap: { texture: "stone", border: "none" },
+    },
+    black: {
+      flatEdge: { texture: "metal", roughness: 0.1 },
+      flatBorder: { texture: "metal", roughness: 0 },
+    },
+  },
+};
+for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
+  test(`the built-in ${id} theme carries its materials to the 3D board`, async ({
+    page,
+  }) => {
+    await show(page, id, POSITION, [0, 0]);
+    const resolved = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.app.$store.getters["ui/materials"]))
+    );
+    const label = JSON.stringify(resolved);
+    expect(resolved.board1, label).toMatchObject(wanted.board1);
+    expect(resolved.board2, label).toMatchObject(wanted.board1);
+    expect(resolved.panel, label).toMatchObject(wanted.panel);
+    expect(resolved.frame, label).toMatchObject(wanted.frame);
+    for (const [slot, material] of Object.entries(wanted.white)) {
+      expect(resolved.pieces[1][slot], slot).toMatchObject(material);
+    }
+    // Black's flat edges and borders are metal in the theme's set; but its
+    // players are together (sync, as Craig's theme has it), so both draw
+    // White's (utils/materials.js own): Black's are kept, unread, for when
+    // they are apart
+    const stored = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.app.$store.state.ui.theme.materials))
+    );
+    expect(stored.players.sync).toBe(true);
+    expect(resolved.pieces[2]).toEqual(resolved.pieces[1]);
+    for (const [slot, material] of Object.entries(wanted.black)) {
+      expect(stored.players[2][slot], slot).toMatchObject(material);
+    }
+    // (drawn: the scene's looks are these)
+    const { looks } = await snapshot(page);
+    expect(looks.surfaces.board1.texture).toBe(wanted.board1.texture);
+    expect(looks.surfaces.board1.orientation).toBe("seamlessVertical");
+    expect(looks.surfaces.frame.texture).toBe(wanted.frame.texture);
+    // Mine over the theme's, with the switch on
+    await setMaterials(page, allOf("wood"));
+    await setUI(page, "board3DMaterialsOverTheme", true);
+    await sceneAtRest(page);
+    const mine = await page.evaluate(
+      () => window.app.$store.getters["ui/materials"].board1.texture
+    );
+    expect(mine).toBe("wood");
+  });
+}
 
 // The luminance drawn at each of `points` (in the room), as drawn now
 const roomLum = (page, points) =>
