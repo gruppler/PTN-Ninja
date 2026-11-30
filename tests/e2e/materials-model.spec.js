@@ -1239,11 +1239,15 @@ test("metal's and stone's own looks", () => {
     clearcoat: 0.25,
     bump: 0.05,
   });
+  // (Craig's default stone pieces, 2026-11-30: no border of their own)
   expect(textureDefaults("stone", "piece")).toEqual({
     ...PIECE,
     texture: "stone",
-    roughness: 0.45,
-    clearcoat: 0.15,
+    uniqueness: 1,
+    roughness: 0.3,
+    sheen: 0.1,
+    clearcoat: 0,
+    bump: 0.5,
   });
   // (no look holds a border or a way of laying its pattern)
   for (const [texture, looks] of Object.entries(TEXTURE_LOOKS)) {
