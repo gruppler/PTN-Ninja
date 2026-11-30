@@ -291,6 +291,7 @@ import {
   CAP_BORDERS,
   DEFAULT_BORDER,
   FIELDS,
+  FRAME_ORIENTATIONS,
   ORIENTATIONS,
   ORIENTED_SLOTS,
   PIECE_SLOTS,
@@ -331,6 +332,15 @@ const PIECE_WAYS = ["border"];
 // Each border part, by the piece whose border it draws: not offered where
 // that piece's border is None
 const BORDER_OF = { flatBorder: "flat", capBorder: "cap" };
+// Which orientations a slot lays its pattern by: the board's squares'
+// parts' (ORIENTATIONS) or the frame's own (FRAME_ORIENTATIONS); none for
+// any other part
+const orientationsOf = (slot) =>
+  ORIENTED_SLOTS.includes(slot)
+    ? ORIENTATIONS
+    : slot === "frame"
+    ? FRAME_ORIENTATIONS
+    : null;
 // Scale's other two ways, apart from it
 const SCALE_WAYS = ["scaleY", "scaleZ"];
 const NEED_TEXTURE = ["uniqueness", "bump"];
@@ -607,9 +617,10 @@ export default {
         editor: {
           lowQuality: this.lowQuality,
           border: BORDER_SLOTS.includes(this.slot),
-          // (a Seamless board's squares are one pattern: Uniqueness unread)
+          // (a Seamless board's squares, or frame, are one pattern:
+          // Uniqueness unread)
           seamless:
-            ORIENTED_SLOTS.includes(this.slot) &&
+            Boolean(orientationsOf(this.slot)) &&
             isSeamless(this.material.orientation),
         },
       };
@@ -648,7 +659,10 @@ export default {
         orientation: localEntry("material:orientation", {
           label: "materials.fields.orientation",
           control: "select",
-          options: ORIENTATIONS.map((value) => ({
+          // (a menu for the frame's three too: their labels are too long to
+          // share a line)
+          dropdown: true,
+          options: (orientationsOf(this.slot) || ORIENTATIONS).map((value) => ({
             label: "materials.orientations." + value,
             value,
           })),
@@ -701,7 +715,7 @@ export default {
         : MAIN_FIELDS.filter(
             (field) =>
               (this.look !== "none" || !PATTERN_FIELDS.includes(field)) &&
-              (field !== "orientation" || ORIENTED_SLOTS.includes(this.slot))
+              (field !== "orientation" || orientationsOf(this.slot))
           );
       return fields.map((field) => this.allEntries[field]);
     },
@@ -850,16 +864,16 @@ export default {
           : 1,
       };
     },
-    // (Orientation counts only between two of the board's squares' parts:
-    // any other part keeps the default, and draws none)
+    // (Orientation counts only between two parts that lay their pattern
+    // the same ways, two of the board's squares' parts: any other part
+    // keeps its own, or the default, and draws none)
     sameAs(part) {
       const look = this.lookOf(part);
       const shown = this.lookOf(this.shown);
-      if (
-        ![part, this.shown].every((key) =>
-          ORIENTED_SLOTS.includes(key.split(":")[0])
-        )
-      ) {
+      const ways = [part, this.shown].map((key) =>
+        orientationsOf(key.split(":")[0])
+      );
+      if (!ways[0] || ways[0] !== ways[1]) {
         delete look.orientation;
         delete shown.orientation;
       }
@@ -1109,7 +1123,21 @@ export default {
       let set = this.set;
       this.targets().forEach((part) => {
         const [slot, p] = part.split(":");
-        set = setSlot(set, slot, Number(p) || 1, material);
+        const player = Number(p) || 1;
+        // (a part that lays its pattern other ways than this one keeps its
+        // own orientation)
+        const ways = orientationsOf(slot);
+        set = setSlot(
+          set,
+          slot,
+          player,
+          ways && ways !== orientationsOf(this.slot)
+            ? {
+                ...material,
+                orientation: this.materialOf(slot, player).orientation,
+              }
+            : material
+        );
       });
       this.emitSet(collapse(set));
     },

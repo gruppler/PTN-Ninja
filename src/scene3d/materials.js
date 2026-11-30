@@ -1002,7 +1002,9 @@ export function setPieceBorder(material, border) {
 // by which its scales are laid on the board's axes), as the board's
 // squares have it. Its texture is at its
 // `group`'s scale (textures.js GROUP_SCALE). With `layers`, the sheen's and
-// clearcoat's layers are compiled in.
+// clearcoat's layers are compiled in. With `railScales`, each of its rails
+// carries its own Scale X along it and Y across it (the frame's), else
+// they keep the board's (setSurfaceRails).
 export function surfaceMaterial(
   color,
   roughness,
@@ -1012,6 +1014,7 @@ export function surfaceMaterial(
     slots = 1,
     group = "board",
     look = lookTuning(),
+    railScales = false,
   } = {}
 ) {
   const material = new MeshPhysicalMaterial({ color, roughness, metalness: 0 });
@@ -1027,6 +1030,11 @@ export function surfaceMaterial(
     ...materialUniforms(roughness, look),
     // Its rails (setSurfaceRails): none until set
     uMatRails: { value: [new Vector4(1, 0, -1, 0), new Vector4()] },
+    // Laid Seamless (setSurfaceSeamless): not until set
+    uMatSeamless: { value: new Vector4() },
+    // Its rails' scales: each its own (the frame's, `railScales`) or the
+    // board's (textures.js TEXTURE_FRAGMENT)
+    uMatRailScales: { value: railScales ? 1 : 0 },
   };
   material.userData.uniforms = uniforms;
   material.defines = {
@@ -1119,6 +1127,22 @@ export function setSurfaceRails(material, inner, outer = inner) {
   }
   a.set(inner.x0, inner.z0, inner.x1, inner.z1);
   b.set(outer.x0, outer.z0, outer.x1, outer.z1);
+}
+
+// Lays a textured surface's pattern (the frame's, the board's sides')
+// Seamless: one block, in the board's squares' own frame, as a Seamless
+// square's (textures.js surfaceAt), from `seamless` ({ yaw, mirror, turn,
+// angle }: the board's yaw, and the squares' mirror and turn for the
+// angle the pattern runs at, layout.js turnYaw and patternFrame); null for
+// its rails (setSurfaceRails). A uniform: nothing compiles.
+export function setSurfaceSeamless(material, seamless) {
+  const { uMatSeamless } = material.userData.uniforms;
+  if (!seamless) {
+    uMatSeamless.value.set(0, 0, 0, 0);
+    return;
+  }
+  const { yaw, mirror, turn, angle } = seamless;
+  uMatSeamless.value.set(yaw, mirror, turn, angle);
 }
 
 // A textured surface's slots, from up to three Looks: a glass one is

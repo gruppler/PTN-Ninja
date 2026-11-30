@@ -281,7 +281,12 @@ test.afterEach(async ({ page }) => {
   await setUI(page, "boardTransform", [0, 0]);
   await page.evaluate(async () => {
     const { state, dispatch } = window.app.$store;
-    for (const key of ["perspective", "board3DBuried", "board3DZoom"]) {
+    for (const key of [
+      "perspective",
+      "board3DBuried",
+      "board3DZoom",
+      "unplayedPieces",
+    ]) {
       await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
     }
   });
@@ -2783,6 +2788,285 @@ test("each of the frame's rails has its grain along it", async ({ page }) => {
   expect(panel, label).toBeGreaterThan(2);
 });
 
+// The luminance drawn at each of `points` (in the room), as drawn now
+const roomLum = (page, points) =>
+  page.evaluate(async (points) => {
+    const { camera } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const gl = vm.$el.getContext("webgl2");
+    vm.scene.readPixel(0, 0);
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    const data = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const ratio = w / vm.$el.getBoundingClientRect().width;
+    return points.map((point) => {
+      const [x, y] = camera.project(vm.camera, point).map((v) => v * ratio);
+      const i = ((h - 1 - Math.floor(y)) * w + Math.floor(x)) * 4;
+      return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    });
+  }, points);
+// The whole frame drawn with the material set `a`, then with `b`: how many
+// pixels differ, and by how many levels at most (the first frame kept in
+// the page meanwhile, and let go)
+const materialsDiff = async (page, a, b) => {
+  const read = async (set, compare) => {
+    await setMaterials(page, set);
+    return page.evaluate((compare) => {
+      const vm = window.__vm.BoardScene;
+      const gl = vm.$el.getContext("webgl2");
+      vm.scene.readPixel(0, 0);
+      const data = new Uint8Array(
+        gl.drawingBufferWidth * gl.drawingBufferHeight * 4
+      );
+      gl.readPixels(
+        0,
+        0,
+        gl.drawingBufferWidth,
+        gl.drawingBufferHeight,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        data
+      );
+      if (!compare) {
+        window.__materialsDiff = data;
+        return null;
+      }
+      const one = window.__materialsDiff;
+      delete window.__materialsDiff;
+      let count = 0;
+      let max = 0;
+      for (let i = 0; i < one.length; i += 4) {
+        const d = Math.max(
+          Math.abs(one[i] - data[i]),
+          Math.abs(one[i + 1] - data[i + 1]),
+          Math.abs(one[i + 2] - data[i + 2])
+        );
+        if (d) {
+          count++;
+          max = Math.max(max, d);
+        }
+      }
+      return { count, max };
+    }, compare);
+  };
+  await read(a, false);
+  return read(b, true);
+};
+// The frame alone in `texture`, laid `orientation` (task 24)
+const frameOf = (texture, orientation, fields = {}) => ({
+  ...emptyMaterialSet(),
+  frame: { ...DEFAULTS.frame, texture, orientation, ...fields },
+});
+
+// A frame laid Seamless is one pattern over the whole frame, as if cut from
+// one slab: nothing meets at its corners, where Along the Rails (each rail
+// its own, its grain along it) has two patterns meet at the mitre. From
+// straight above, on a line along the near left mitre (from the hole's
+// corner to the frame's), the pattern (the textured frame less the plain
+// one) a pixel or so either side of it: its mean step from one side to the
+// other, against the step between two points as far apart within one
+// rail. One pattern steps no more there than anywhere (measured 1 to 1.7);
+// two step several times more (6 on wood, 23 on metal).
+// Along the Rails draws as a frame that stores no orientation, or the
+// Alternating every frame stored before (unread), pixel for pixel, and
+// switching between them compiles nothing.
+test("a Seamless frame runs on across its corners, Along the Rails meets at them", async ({
+  page,
+}) => {
+  await show(page, "classic", EMPTY_8, [0, 0]);
+  await orthographic(page);
+  const sides = await page.evaluate(async () => {
+    const { dimensions: d } = await window.app.$scene3d();
+    const { frame, hole } = window.__vm.BoardScene.layout;
+    const from = [hole.x0, hole.z1];
+    const to = [frame.x0, frame.z1];
+    const way = [to[0] - from[0], to[1] - from[1]];
+    const length = Math.hypot(...way);
+    // (across the mitre, a few pixels each way)
+    const n = [-way[1] / length, way[0] / length];
+    // (a pair either side of the mitre; and, to measure against, a pair as
+    // far apart within one rail)
+    const off = 0.012;
+    const side = (shift) => {
+      const points = [];
+      for (let i = 0; i <= 80; i++) {
+        const t = 0.2 + (0.6 * i) / 80;
+        points.push([
+          from[0] + way[0] * t + n[0] * shift,
+          d.LIP,
+          from[1] + way[1] * t + n[1] * shift,
+        ]);
+      }
+      return points;
+    };
+    return [side(off), side(-off), side(0.06 + off), side(0.06 - off)];
+  });
+  const across = async (set) => {
+    await setMaterials(page, set);
+    return Promise.all(sides.map((points) => roomLum(page, points)));
+  };
+  const plain = await across(frameOf("none", "rails"));
+  // (the step from one side of the mitre to the other, as a share of the
+  // step between two points as far apart within one rail)
+  const alike = {};
+  for (const texture of ["wood", "metal"]) {
+    const fields = { pattern: 1, bump: 0, scale: 1, ...matte(texture) };
+    for (const orientation of [
+      "rails",
+      "seamlessHorizontal",
+      "seamlessVertical",
+    ]) {
+      const [a, b, c, e] = (
+        await across(frameOf(texture, orientation, fields))
+      ).map((line, k) => line.map((v, i) => v - plain[k][i]));
+      const step = (x, y) =>
+        x.reduce((sum, v, i) => sum + Math.abs(v - y[i]), 0) / x.length;
+      alike[`${texture} ${orientation}`] =
+        Math.round((step(a, b) / step(c, e)) * 100) / 100;
+    }
+  }
+  const label = JSON.stringify(alike);
+  for (const texture of ["wood", "metal"]) {
+    expect(alike[`${texture} rails`], label).toBeGreaterThan(4);
+    for (const seamless of ["seamlessHorizontal", "seamlessVertical"]) {
+      expect(alike[`${texture} ${seamless}`], label).toBeLessThan(2);
+    }
+  }
+  // Along the Rails as before
+  const programs = await programsOf(page);
+  const wood = { pattern: 1, scaleY: 0.2 };
+  for (const old of [undefined, "alternating", "diagonal"]) {
+    expect(
+      await materialsDiff(
+        page,
+        frameOf("wood", "rails", wood),
+        frameOf("wood", old, wood)
+      ),
+      String(old)
+    ).toEqual({ count: 0, max: 0 });
+  }
+  // Seamless is another picture, compiled by none
+  expect(
+    (
+      await materialsDiff(
+        page,
+        frameOf("wood", "rails", wood),
+        frameOf("wood", "seamlessVertical", wood)
+      )
+    ).count
+  ).toBeGreaterThan(1000);
+  expect(await programsOf(page)).toBe(programs);
+});
+
+// A Seamless frame's pattern is fixed to the board, as a Seamless square's
+// is: turned or flipped, the board's frame shows the same pattern at the
+// same place on the board (by its files and ranks). From straight above, at
+// points on the frame's top all round it, taken on the board's own axes
+// (each turned and flipped with it), the pattern (less the plain frame)
+// before and after: the same. Along the Rails is fixed to the room: its
+// pattern is not taken round with the board.
+test("a Seamless frame's pattern turns and flips with the board", async ({
+  page,
+}) => {
+  // (without the unplayed pieces' panel, the frame round the board alone)
+  await setUI(page, "unplayedPieces", false);
+  await show(page, "classic", EMPTY_8, [0, 0]);
+  await orthographic(page);
+  // Points on the frame's top all round it, on the board's axes (from its
+  // middle, in squares: along the files, along the ranks)
+  const onBoard = await page.evaluate(async () => {
+    const { frame, hole } = window.__vm.BoardScene.layout;
+    const mid = (a, b) => (a + b) / 2;
+    const half = (hole.x1 - hole.x0) / 2;
+    const out = [];
+    // (each rail's middle, as far from the board's as the nearest rail's:
+    // on every rail however the board is turned)
+    const rail = Math.min(
+      mid(hole.x1, frame.x1),
+      -mid(hole.x0, frame.x0),
+      mid(hole.z1, frame.z1),
+      -mid(hole.z0, frame.z0)
+    );
+    for (let i = 0; i <= 40; i++) {
+      const t = -half + (2 * half * i) / 40;
+      out.push([t, rail], [t, -rail], [rail, t], [-rail, t]);
+    }
+    return out;
+  });
+  const roomPoints = async () =>
+    page.evaluate(
+      async ([points]) => {
+        const { dimensions: d } = await window.app.$scene3d();
+        const at = {};
+        window.__vm.BoardScene.scene
+          .snapshot()
+          .squares.forEach((q) => (at[q.coord] = q));
+        const way = (from, to) => [
+          at[to].x - at[from].x,
+          at[to].z - at[from].z,
+        ];
+        const F = way("a1", "b1");
+        const R = way("a1", "a2");
+        // (the board's middle, from its squares')
+        const squares = Object.values(at);
+        const cx = squares.reduce((s, q) => s + q.x, 0) / squares.length;
+        const cz = squares.reduce((s, q) => s + q.z, 0) / squares.length;
+        return points.map(([f, r]) => [
+          cx + F[0] * f + R[0] * r,
+          d.LIP,
+          cz + F[1] * f + R[1] * r,
+        ]);
+      },
+      [onBoard]
+    );
+  const pattern = async (set) => {
+    const points = await roomPoints();
+    await setMaterials(page, frameOf("none", "rails"));
+    const plain = await roomLum(page, points);
+    await setMaterials(page, set);
+    return (await roomLum(page, points)).map((v, i) => v - plain[i]);
+  };
+  const fields = { pattern: 1, bump: 0, scaleY: 0.2 };
+  const found = {};
+  for (const orientation of ["seamlessHorizontal", "seamlessVertical"]) {
+    const set = frameOf("wood", orientation, fields);
+    await setUI(page, "boardTransform", [0, 0]);
+    await sceneAtRest(page);
+    const before = await pattern(set);
+    for (const transform of [
+      [1, 0],
+      [0, 1],
+      [3, 1],
+    ]) {
+      await setUI(page, "boardTransform", transform);
+      await sceneAtRest(page);
+      found[`${orientation} ${transform}`] = correlation(
+        before,
+        await pattern(set)
+      );
+    }
+  }
+  // (the rails stay with the room: on the board's axes, a quarter turn
+  // gives another pattern)
+  const rails = frameOf("wood", "rails", fields);
+  await setUI(page, "boardTransform", [0, 0]);
+  await sceneAtRest(page);
+  const railsBefore = await pattern(rails);
+  await setUI(page, "boardTransform", [1, 0]);
+  await sceneAtRest(page);
+  found.rails = correlation(railsBefore, await pattern(rails));
+  await setUI(page, "unplayedPieces", true);
+  const label = JSON.stringify(found);
+  Object.entries(found).forEach(([name, value]) => {
+    if (name === "rails") {
+      expect(value, label).toBeLessThan(0.5);
+    } else {
+      expect(value, label).toBeGreaterThan(0.8);
+    }
+  });
+});
+
 // Under the board (the vertical layout) the panel is the panel beside it
 // turned a quarter turn, material and all: its grain along its length, and
 // its Scale X, Y and Z, its stone, its planks and their seeds turned with
@@ -4459,8 +4743,9 @@ const boardFaces = (page, squares, sides = false) =>
 // that it faces the camera), Scale Z stretches the pattern up and neither
 // level way, X along the columns and Y along the rows; from straight above,
 // X along the columns and Y along the rows; and so too, from above, on a
-// square laid Aligned Horizontal and on the tops of the frame's rails, one
-// along the rows and one along the columns; a square under a turned
+// square laid Aligned Horizontal and on the top of the frame's near rail,
+// along the columns, while the left rail, along the rows, has X along it
+// and Y across it; a square under a turned
 // Orientation carries them turned with its pattern; a Seamless Vertical
 // square has them on the board's axes, on a board turned or flipped too.
 // (A scale running through a face
@@ -4539,9 +4824,12 @@ test("Scale X, Y and Z follow the board's columns, rows and stack height", async
     "frame left rail top",
     "frame near rail top",
   ]);
+  // (each of the frame's rails its own cut, task 24: Scale X along it, Y
+  // across it; the left rail runs along the rows)
   board.forEach((row) => {
-    expectAlong(row, "X", "u");
-    expectAlong(row, "Y", "v");
+    const alongRows = row.name === "frame left rail top";
+    expectAlong(row, "X", alongRows ? "v" : "u");
+    expectAlong(row, "Y", alongRows ? "u" : "v");
   });
   // A square whose Orientation turns its pattern is its own cut, scaled
   // first and turned after, so the three scales turn with it: Aligned

@@ -51,12 +51,25 @@ export const DEFAULT_ORIENTATION = "alternating";
 export const SEAMLESS_ORIENTATIONS = ["seamlessHorizontal", "seamlessVertical"];
 export const isSeamless = (orientation) =>
   SEAMLESS_ORIENTATIONS.includes(orientation);
+// How the frame lays its pattern (its material's `orientation`;
+// scene3d/textures.js): each rail its own, along it (the default); or one
+// pattern over the whole frame, as if cut from one slab, its grain or its
+// streaks along the ranks or up the files, fixed to the board as a Seamless
+// board's squares are. Any other value a frame holds (every frame stored
+// before had Alternating, unread) reads as Along the Rails.
+export const FRAME_ORIENTATIONS = [
+  "rails",
+  "seamlessHorizontal",
+  "seamlessVertical",
+];
+export const DEFAULT_FRAME_ORIENTATION = "rails";
 // Orientations once stored, by what they draw now: Seamless, before it was
 // two, ran along the ranks
 const ORIENTATIONS_RENAMED = { seamless: "seamlessHorizontal" };
-// The slots that draw the board's squares: the only ones whose orientation
-// is kept (every other slot's is the default, and unread: a piece's pattern
-// is turned its own way by Uniqueness)
+// The slots that draw the board's squares, whose orientation is one of
+// ORIENTATIONS (the frame's is one of FRAME_ORIENTATIONS; every other
+// slot's is the default, and unread: a piece's pattern is turned its own
+// way by Uniqueness)
 export const ORIENTED_SLOTS = ["board", "board1", "board2"];
 
 // How a piece shows the theme's piece border (a material's `border`;
@@ -145,7 +158,7 @@ export const DEFAULTS = {
   piece: material(0.5),
   board: material(0.8),
   panel: material(0.8),
-  frame: material(0.6),
+  frame: { ...material(0.6), orientation: DEFAULT_FRAME_ORIENTATION },
 };
 
 // Each texture's own look, by group: what a part given that texture starts
@@ -259,7 +272,8 @@ export function normalizeMaterial(input, group = "piece") {
   result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
   result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
   // (none has no pattern to lay; Random and Aligned, no longer offered,
-  // are the default; Seamless is Seamless Horizontal)
+  // are the default; Seamless is Seamless Horizontal. The frame's own are
+  // kept too: normalizeSlot keeps each slot's.)
   const orientation = Object.prototype.hasOwnProperty.call(
     ORIENTATIONS_RENAMED,
     input.orientation
@@ -267,22 +281,42 @@ export function normalizeMaterial(input, group = "piece") {
     ? ORIENTATIONS_RENAMED[input.orientation]
     : input.orientation;
   result.orientation =
-    result.texture !== "none" && ORIENTATIONS.includes(orientation)
+    result.texture !== "none" &&
+    (ORIENTATIONS.includes(orientation) ||
+      FRAME_ORIENTATIONS.includes(orientation))
       ? orientation
-      : DEFAULT_ORIENTATION;
+      : (DEFAULTS[group] || DEFAULTS.piece).orientation;
   result.border = BORDERS.includes(input.border)
     ? input.border
     : DEFAULT_BORDER;
   return result;
 }
 
-// A slot's material as normalizeMaterial gives it, its orientation the default
-// unless the slot draws the board's squares, and its border unless it is a
-// piece's
+// A slot's material as normalizeMaterial gives it: its orientation one the
+// slot holds (the board's squares' one of ORIENTATIONS, the frame's one of
+// FRAME_ORIENTATIONS), else the slot's default; and its border unless it is
+// a piece's
+const slotOrientation = (orientation, slot) => {
+  if (slot === "frame") {
+    return FRAME_ORIENTATIONS.includes(orientation)
+      ? orientation
+      : DEFAULT_FRAME_ORIENTATION;
+  }
+  return ORIENTED_SLOTS.includes(slot) && ORIENTATIONS.includes(orientation)
+    ? orientation
+    : DEFAULT_ORIENTATION;
+};
 const normalizeSlot = (input, slot) => {
   const material = normalizeMaterial(input, SLOT_GROUP[slot]);
-  if (material && !ORIENTED_SLOTS.includes(slot)) {
-    material.orientation = DEFAULT_ORIENTATION;
+  if (material) {
+    // (the frame's as stored: Seamless, once the squares' only, is not one
+    // a frame ever held)
+    material.orientation = slotOrientation(
+      slot === "frame" && material.texture !== "none"
+        ? input.orientation
+        : material.orientation,
+      slot
+    );
   }
   if (material) {
     material.border = slotBorder(material.border, slot);
@@ -491,8 +525,13 @@ export function collapse(set) {
   set = normalizeMaterialSet(set);
   const resolved = resolveMaterials(set);
   const players = set.players.sync ? [1] : [1, 2];
-  // (the border compared among the pieces that hold one alone)
-  const unbordered = ({ border, ...material }) => material;
+  // (the border compared among the pieces that hold one alone; the frame
+  // along its rails as every other part laid its default way: all holds
+  // neither)
+  const unbordered = ({ border, ...material }) =>
+    material.orientation === DEFAULT_FRAME_ORIENTATION
+      ? { ...material, orientation: DEFAULT_ORIENTATION }
+      : material;
   const parts = [
     ...players.flatMap((player) =>
       PIECE_SLOTS.map((slot) => resolved.pieces[player][slot])

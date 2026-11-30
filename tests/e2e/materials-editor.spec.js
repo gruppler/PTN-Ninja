@@ -2491,12 +2491,72 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
   await chooseSlot(page, "board1");
   await chooseTexture(page, "Glass");
   expect(await fieldRows(page)).not.toContain("orientation");
-  // Nor any part but the squares
-  for (const slot of ["all", "panel", "frame", "flat", "cap"]) {
+  // Nor any part but the squares (and the frame, its own: below)
+  for (const slot of ["all", "panel", "flat", "cap"]) {
     await chooseSlot(page, slot);
     await chooseTexture(page, "Wood");
     expect(await fieldRows(page), slot).not.toContain("orientation");
   }
+  await closeMaterials(page);
+});
+
+// (task 24) The frame's own Orientation: Along the Rails (by default), or
+// one pattern over the whole frame; a menu, its labels too long for a row
+// of buttons
+const FRAME_ORIENTATION_LABELS = {
+  rails: "Along the Rails",
+  seamlessHorizontal: "Seamless Horizontal",
+  seamlessVertical: "Seamless Vertical",
+};
+test("the frame shows its own Orientation for a patterned texture, and stores each value", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "None");
+  expect(await fieldRows(page)).not.toContain("orientation");
+  for (const texture of ["Stone", "Brushed Metal", "Wood"]) {
+    await chooseTexture(page, texture);
+    expect(await fieldRows(page), texture).toContain("orientation");
+  }
+  expect(await fieldRows(page)).toEqual([
+    "roughness",
+    "scale",
+    "pattern",
+    "orientation",
+  ]);
+  await expect(row(page, "orientation")).toContainText("Along the Rails");
+  // The three, in order
+  await row(page, "orientation").locator(".q-select").click();
+  await expect(page.getByRole("option")).toHaveText(
+    Object.values(FRAME_ORIENTATION_LABELS)
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+  for (const value of ["seamlessHorizontal", "seamlessVertical", "rails"]) {
+    const label = FRAME_ORIENTATION_LABELS[value];
+    await chooseOrientation(page, label);
+    await expect
+      .poll(async () => (await materials(page)).frame.orientation, value)
+      .toBe(value);
+    await expect(row(page, "orientation")).toContainText(label);
+  }
+  // (Seamless: one pattern, its Uniqueness unread, as a Seamless board's)
+  await chooseOrientation(page, "Seamless Vertical");
+  await openMore(page);
+  await expect.poll(() => disabled(page, "uniqueness")).toBe(true);
+  // A board square's part linked to the frame keeps its own orientation
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Wood");
+  await chooseOrientation(page, "Diagonal");
+  await chooseSlot(page, "frame");
+  await chooseOrientation(page, "Along the Rails");
+  await expect
+    .poll(async () => (await materials(page)).board.orientation)
+    .toBe("diagonal");
+  // Glass has no pattern to lay
+  await chooseTexture(page, "Glass");
+  expect(await fieldRows(page)).not.toContain("orientation");
   await closeMaterials(page);
 });
 
@@ -2519,7 +2579,7 @@ test("Uniqueness is off on Seamless squares, whose pattern is one", async ({
   }
   // (another part's Uniqueness is its own)
   await chooseOrientation(page, "Seamless Vertical");
-  await chooseSlot(page, "frame");
+  await chooseSlot(page, "panel");
   await chooseTexture(page, "Wood");
   await openMore(page);
   expect(await disabled(page, "uniqueness")).toBe(false);

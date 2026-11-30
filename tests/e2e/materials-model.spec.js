@@ -7,6 +7,7 @@ const {
   BORDERS,
   DEFAULTS,
   FIELDS,
+  FRAME_ORIENTATIONS,
   ORIENTATIONS,
   ORIENTED_SLOTS,
   PIECE_SLOTS,
@@ -86,7 +87,7 @@ test("an empty set resolves to today's look", () => {
   expect(r.panel.roughness).toBe(0.8);
   expect(r.frame.roughness).toBe(0.6);
   expect(r.board1).toEqual({ ...PIECE, roughness: 0.8 });
-  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6 });
+  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, orientation: "rails" });
   expect(r).not.toHaveProperty("rings");
   expect(r).not.toHaveProperty("table");
   expect(DEFAULTS.piece).toEqual(PIECE);
@@ -100,9 +101,11 @@ test("all reaches every slot without its own", () => {
       expect(r.pieces[player][slot]).toEqual(W);
     }
   }
-  for (const key of ["board1", "board2", "panel", "frame"]) {
+  for (const key of ["board1", "board2", "panel"]) {
     expect(r[key]).toEqual(W);
   }
+  // (the frame laid along its rails, as everything taking all's)
+  expect(r.frame).toEqual({ ...W, orientation: "rails" });
   expect(r).not.toHaveProperty("rings");
 });
 
@@ -135,6 +138,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       texture: "wood",
       roughness: 0.65,
       pattern: 0.6,
+      orientation: "rails",
     });
   }
   // What all sets reaches every part; a part's own still beats it
@@ -146,6 +150,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
     ...PIECE,
     roughness: 0.6,
     sheen: 1,
+    orientation: "rails",
   });
   expect(hasMaterials(normalizeMaterialSet({ all: {} }))).toBe(true);
 });
@@ -166,7 +171,7 @@ test("a slot's own beats its parent", () => {
   expect(r.board1).toEqual(B);
   expect(r.board2).toEqual(B);
   expect(r.panel).toEqual(B);
-  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6 });
+  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, orientation: "rails" });
 
   set = setSlot(set, "board2", 1, D);
   r = resolveMaterials(set);
@@ -413,6 +418,7 @@ test("normalising repairs anything and never throws", () => {
   expect(normalizeMaterialSet({ frame: { roughness: -1 } }).frame).toEqual({
     ...PIECE,
     roughness: 0,
+    orientation: "rails",
   });
   expect(normalizeMaterialSet({ board: { roughness: "x" } }).board).toEqual({
     ...PIECE,
@@ -918,8 +924,10 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
   for (const slot of ORIENTED_SLOTS) {
     expect(set[slot].orientation, slot).toBe("seamlessVertical");
   }
+  expect(set.panel.orientation).toBe("alternating");
+  // (the frame keeps a Seamless of its own: task 24)
+  expect(set.frame.orientation).toBe("seamlessVertical");
   for (const slot of ["panel", "frame"]) {
-    expect(set[slot].orientation, slot).toBe("alternating");
     expect(set[slot].scaleZ, slot).toBe(0.75);
   }
   expect(set.players[1].flat.orientation).toBe("alternating");
@@ -933,7 +941,9 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
       ? edited[slot]
       : edited.players[1][slot];
     expect(own.orientation, slot).toBe(
-      ORIENTED_SLOTS.includes(slot) ? "seamlessVertical" : "alternating"
+      ORIENTED_SLOTS.includes(slot) || slot === "frame"
+        ? "seamlessVertical"
+        : "alternating"
     );
     expect(own.scaleZ, slot).toBe(0.75);
   }
@@ -975,7 +985,103 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
     scaleZ: 0.2,
   });
   expect(theme.materials.board1.orientation).toBe("alternating");
-  expect(theme.materials.frame.orientation).toBe("alternating");
+  expect(theme.materials.frame.orientation).toBe("seamlessHorizontal");
+});
+
+// (task 24) The frame's own orientation: Along the Rails (each rail its own
+// pattern, along it: the default, and what any other stored value reads
+// as), or one pattern over the whole frame, Seamless Horizontal or
+// Seamless Vertical
+test("the frame lays its pattern along its rails, or Seamless", () => {
+  expect(FRAME_ORIENTATIONS).toEqual([
+    "rails",
+    "seamlessHorizontal",
+    "seamlessVertical",
+  ]);
+  expect(DEFAULTS.frame.orientation).toBe("rails");
+  for (const texture of ["none", "stone", "wood", "metal"]) {
+    expect(textureDefaults(texture, "frame").orientation, texture).toBe(
+      "rails"
+    );
+  }
+  const frameOf = (input) =>
+    normalizeMaterialSet({ frame: input }).frame.orientation;
+  for (const orientation of FRAME_ORIENTATIONS) {
+    expect(frameOf({ texture: "wood", orientation }), orientation).toBe(
+      orientation
+    );
+  }
+  // Every frame stored before (Alternating, unread) and anything else: Along
+  // the Rails, as it drew
+  for (const orientation of [
+    "alternating",
+    "horizontal",
+    "vertical",
+    "diagonal",
+    "framedDiagonal",
+    "seamless",
+    "random",
+    "",
+    null,
+    undefined,
+    3,
+  ]) {
+    expect(frameOf({ texture: "wood", orientation }), String(orientation)).toBe(
+      "rails"
+    );
+  }
+  // (none has no pattern to lay)
+  expect(frameOf({ texture: "none", orientation: "seamlessVertical" })).toBe(
+    "rails"
+  );
+  // Only the frame's: no other slot holds Along the Rails
+  const rails = { texture: "wood", orientation: "rails" };
+  const set = normalizeMaterialSet({
+    board: rails,
+    board1: rails,
+    panel: rails,
+    players: { 1: { flat: rails } },
+  });
+  expect(set.board.orientation).toBe("alternating");
+  expect(set.board1.orientation).toBe("alternating");
+  expect(set.panel.orientation).toBe("alternating");
+  expect(set.players[1].flat.orientation).toBe("alternating");
+  // Resolved: its own, or Along the Rails from all
+  expect(resolveMaterials({ all: { texture: "wood" } }).frame.orientation).toBe(
+    "rails"
+  );
+  expect(
+    resolveMaterials({
+      frame: { texture: "metal", orientation: "seamlessHorizontal" },
+    }).frame.orientation
+  ).toBe("seamlessHorizontal");
+  // As it is drawn
+  expect(
+    slotLook({ texture: "wood", orientation: "seamlessVertical" }, 1)
+      .orientation
+  ).toBe("seamlessVertical");
+  expect(
+    slotLook({ texture: "wood", orientation: "rails" }, 1).orientation
+  ).toBe("rails");
+  // One material everywhere, the frame along its rails, is Everything's
+  // alone; a Seamless frame is not all's to hold
+  const wood = textureDefaults("wood");
+  const pieces = {};
+  PIECE_SLOTS.forEach((slot) => (pieces[slot] = wood));
+  const everywhere = {
+    board: wood,
+    panel: wood,
+    frame: wood,
+    players: { 1: pieces },
+  };
+  expect(collapse(everywhere).all).toMatchObject({ texture: "wood" });
+  expect(collapse(everywhere).frame).toBeNull();
+  expect(
+    collapse({
+      ...everywhere,
+      frame: { ...wood, orientation: "seamlessVertical" },
+    }).frame
+  ).toMatchObject({ orientation: "seamlessVertical" });
 });
 
 // Every number of wood's own look, a piece's, written out: so that every

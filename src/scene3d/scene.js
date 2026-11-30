@@ -155,6 +155,7 @@ import {
   setLookTuning,
   setStackContact,
   setSurfaceRails,
+  setSurfaceSeamless,
   stackContact,
   STACK_CONTACT_FEATHER,
   STACK_SOLID,
@@ -393,6 +394,7 @@ export function createScene(
   const frameMaterial = surfaceMaterial(PLACEHOLDER, 0.6, {
     ...textured,
     group: "frame",
+    railScales: true,
   });
   const panelMaterial = surfaceMaterial(PLACEHOLDER, 0.8, {
     ...textured,
@@ -409,6 +411,7 @@ export function createScene(
   const slabMaterial = surfaceMaterial(PLACEHOLDER, 0.6, {
     ...textured,
     group: "frame",
+    railScales: true,
   });
   // The surfaces' materials by the slot they take
   const surfaceSlots = {
@@ -1412,6 +1415,37 @@ export function createScene(
       frame.needsUpdate = true;
       angles.needsUpdate = true;
     });
+    writeSeamless();
+  };
+  // The frame laid Seamless (its material's orientation): one pattern over
+  // it and the board's sides, fixed to the board as a Seamless board's
+  // squares' (materials.js setSurfaceSeamless), from `squares`' first's
+  // frame; null along its rails
+  const seamlessOf = (squares) => {
+    const look = looksShown && looksShown.surfaces.frame;
+    const orientation = look ? look.orientation : null;
+    if (!isSeamless(orientation) || !squares.length) {
+      return null;
+    }
+    const size = Math.round(Math.sqrt(squares.length));
+    const angle = orientationAngle(orientation, 0, 0, size);
+    const { turn, mirror } = patternFrame(angle, squares[0], size, true);
+    return { yaw: squares[0].yaw, mirror, turn, angle };
+  };
+  // The board's sides (the body's, which turns with the squares) take the
+  // squares' as they are drawn. The frame, which a turn leaves where it is,
+  // keeps what it showed (`seamlessHeld`) through a turn's first half, its
+  // pattern fading out, and takes the board's at the middle, its pattern
+  // fading in again (pose, in startTurn); through a flip, it changes with the
+  // squares' patterns, where they are faded out (colorSquares)
+  let seamlessShown = null;
+  let seamlessHeld;
+  let seamlessFlipped = false;
+  const writeSeamless = () => {
+    const now = seamlessOf(patternSquares());
+    setSurfaceSeamless(slabMaterial, now);
+    seamlessShown = seamlessHeld === undefined ? now : seamlessHeld;
+    setSurfaceSeamless(frameMaterial, seamlessShown);
   };
   const colorSquares = () => {
     colorLayer(board, groundColors, rings.grounds, "ground", groundShown);
@@ -1439,6 +1473,15 @@ export function createScene(
         uniforms.uMatBlend.value = blend;
       }
     });
+    // (a Seamless frame's and the board's sides' with them, through a
+    // flip, and back after it)
+    if (fadeFrom || seamlessFlipped) {
+      seamlessFlipped = Boolean(fadeFrom);
+      const seamless = seamlessShown && fadeFrom ? strength : 1;
+      [frameMaterial, slabMaterial].forEach(
+        (material) => (material.userData.uniforms.uMatFade.value = seamless)
+      );
+    }
   };
 
   const removeInsets = () => {
@@ -2364,6 +2407,16 @@ export function createScene(
     } else {
       plan = planTurn(turn.angle, lift, need);
     }
+    // (a Seamless frame keeps its pattern through the first half, from how
+    // strongly it shows it now: held, or from the turn this takes over)
+    const seamlessFrom = frameMaterial.userData.uniforms.uMatFade.value;
+    if (seamlessHeld === undefined) {
+      const now = seamlessOf(patternSquares());
+      if (!isEqual(now, seamlessShown)) {
+        seamlessHeld = seamlessShown;
+      }
+    }
+    const seamlessFades = seamlessHeld !== undefined;
     const animation = {
       turn,
       plan,
@@ -2399,6 +2452,19 @@ export function createScene(
       }
       slab.visible = !done;
       well.visible = !done;
+      // (a Seamless frame's pattern faded out by the middle, where it takes
+      // the board's, and in again)
+      if (seamlessHeld !== undefined && (done || t >= 0.5)) {
+        seamlessHeld = undefined;
+        writeSeamless();
+      }
+      if (seamlessFades) {
+        frameMaterial.userData.uniforms.uMatFade.value = done
+          ? 1
+          : t < 0.5
+          ? seamlessFrom * (1 - 2 * t)
+          : 2 * t - 1;
+      }
       animation.riders.forEach(({ from, to }) =>
         shown.set(to.id, turnAt(from, to, plan, t))
       );

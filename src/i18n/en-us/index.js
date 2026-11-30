@@ -540,6 +540,7 @@ export default {
       diagonal: "Diagonal",
       framedDiagonal: "Framed Diagonal",
       horizontal: "Aligned Horizontal",
+      rails: "Along the Rails",
       seamlessHorizontal: "Seamless Horizontal",
       seamlessVertical: "Seamless Vertical",
       vertical: "Aligned Vertical",
