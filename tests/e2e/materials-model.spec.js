@@ -715,11 +715,11 @@ test("wood's Contrast packs its colour variation and its light and dark", () => 
   ).toBeCloseTo(0.2, 6);
 });
 
-// Metalness is no setting: Brushed Metal is metal and every other texture
+// Metalness is no setting: Metal is metal and every other texture
 // is not, decided by the texture alone (the shader's number, packMaterial's
 // b[1], from textureMetalness). A stored metalness, on any material, in a
 // slot or in all, is dropped on read without error, and never written.
-test("Metalness follows the texture: metal for Brushed Metal alone", () => {
+test("Metalness follows the texture: metal for Metal alone", () => {
   expect(FIELDS).not.toContain("metalness");
   for (const texture of TEXTURES) {
     for (const group of ["piece", "board", "panel", "frame"]) {
@@ -734,7 +734,7 @@ test("Metalness follows the texture: metal for Brushed Metal alone", () => {
   }
   expect(textureMetalness("glass")).toBe(0);
   expect(textureMetalness(undefined)).toBe(0);
-  // Brushed Metal saved at 0.3 is fully metal; Wood saved at 1 is not
+  // Metal saved at 0.3 is fully metal; Wood saved at 1 is not
   const metal = normalizeMaterial({ texture: "metal", metalness: 0.3 });
   const wood = normalizeMaterial({ texture: "wood", metalness: 1 });
   expect(metal).not.toHaveProperty("metalness");

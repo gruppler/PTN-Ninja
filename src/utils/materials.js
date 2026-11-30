@@ -187,7 +187,7 @@ export const TEXTURE_LOOKS = {
   },
 };
 
-// How metal a texture is: Brushed Metal fully, every other not at all.
+// How metal a texture is: Metal fully, every other not at all.
 // Decided by the texture alone (since task 20 no setting of a material's:
 // a stored metalness is dropped on read); scene3d/textures.js packMaterial
 // gives it to the shader.

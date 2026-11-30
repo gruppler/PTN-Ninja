@@ -425,7 +425,7 @@ for (const theme of Object.keys(SURFACES_TODAY)) {
   });
 }
 
-// Brushed Metal with no pattern and no relief: its metalness (the
+// Metal with no pattern and no relief: its metalness (the
 // texture's, no setting of its own) alone apart from a plain part
 const METAL = { texture: "metal", pattern: 0, bump: 0 };
 // Each case's slot's metal changes the spots it names, and every other
@@ -627,8 +627,8 @@ const fieldChanges = async (page, fields) => {
   return out;
 };
 
-// (Brushed Metal plain, at the default roughness: its metalness alone)
-test("Brushed Metal's metalness, sheen and clearcoat each change a piece", async ({
+// (Metal plain, at the default roughness: its metalness alone)
+test("Metal's metalness, sheen and clearcoat each change a piece", async ({
   page,
 }) => {
   const changes = await fieldChanges(page, [
@@ -1001,7 +1001,7 @@ test("a flip eases each place's numbers from its old square's to its new one's",
 }) => {
   await sceneQuality(page, { full: false });
   await show(page, "aer");
-  // (metalness the texture's: Brushed Metal's 1, None's 0)
+  // (metalness the texture's: Metal's 1, None's 0)
   const light = { texture: "none", roughness: 1, sheen: 0, clearcoat: 0 };
   const dark = { texture: "metal", roughness: 0.2, sheen: 1, clearcoat: 1 };
   const metalness = (m) => (m.texture === "metal" ? 1 : 0);
@@ -1435,7 +1435,7 @@ const allOf = (texture, fields = {}) => {
   ["flat", "cap"].forEach((slot) => (set.players[1][slot] = at("piece")));
   return set;
 };
-// Brushed Metal is metal (its texture's, since task 20: no Metalness of
+// Metal is metal (its texture's, since task 20: no Metalness of
 // its own), and a metal's colour is what it reflects: the tests that read
 // a pattern's colour read it at roughness 1, without the sharp reflections
 // that would move with the view and drown the pattern. (Before task 20
@@ -1601,7 +1601,7 @@ test("Contrast and Scale set the pattern's strength and size", async ({
     // twice as fine or as large: a pattern four times finer fades out its
     // finest detail where a pixel would hold it, by design). Wood's range is
     // finer (textures.js patternScale, √8 a half), so it is read close up
-    // (zoom 3), from 0.5 to 1. Brushed Metal, metal, reflects its
+    // (zoom 3), from 0.5 to 1. Metal, metal, reflects its
     // surroundings beside its pattern, which at the default view hides its
     // finest scale's detail: it is read close up too, over the same range.
     const wood = texture === "wood";
@@ -1658,7 +1658,7 @@ for (const tier of TIERED)
       await setMaterials(page, allOf("none"));
       const none = await means();
       for (const texture of TEXTURES) {
-        // (Brushed Metal against plain metal: its metalness, the texture's
+        // (Metal against plain metal: its metalness, the texture's
         // since task 20, changes the colour seen whatever its pattern)
         let plain = none;
         if (texture === "metal") {
@@ -1703,7 +1703,7 @@ for (const tier of TIERED)
         })
       );
     for (const texture of TEXTURES) {
-      // (Brushed Metal against its plain metal: its metalness, the
+      // (Metal against its plain metal: its metalness, the
       // texture's since task 20, changes the colour seen whatever its
       // pattern)
       let wanted = colours;
@@ -3992,7 +3992,7 @@ test("bump keeps the colour from straight above, close up", async ({
   await setMaterials(page, allOf("none"));
   const none = await pieceTops(page, 0.13);
   for (const texture of TEXTURES) {
-    // (Brushed Metal against its own plain metal, unbumped: its metalness,
+    // (Metal against its own plain metal, unbumped: its metalness,
     // the texture's since task 20, changes the colour seen whatever its
     // relief)
     let plain = none;

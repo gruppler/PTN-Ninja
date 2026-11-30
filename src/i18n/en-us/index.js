@@ -554,7 +554,7 @@ export default {
     shared: "Also changes {slots}",
     textures: {
       glass: "Glass",
-      metal: "Brushed Metal",
+      metal: "Metal",
       none: "None",
       stone: "Stone",
       wood: "Wood",

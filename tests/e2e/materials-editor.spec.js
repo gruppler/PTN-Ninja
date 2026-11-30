@@ -374,7 +374,7 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   ]);
   await expect(row(page, "pattern")).toContainText("Contrast");
   // (the same Contrast on every patterned texture)
-  for (const texture of ["Stone", "Brushed Metal"]) {
+  for (const texture of ["Stone", "Metal"]) {
     await chooseTexture(page, texture);
     await openMore(page);
     expect(await fieldRows(page), texture).not.toContain("colorVariation");
@@ -690,7 +690,7 @@ test("Glass is offered for every part of the board, and no Rings part", async ({
       "None",
       "Stone",
       "Wood",
-      "Brushed Metal",
+      "Metal",
       "Glass",
     ]);
   }
@@ -820,7 +820,7 @@ test("the players can share, copy, or differ", async ({ page }) => {
     "frame",
   ]);
   await chooseSlot(page, "flat", 2);
-  await chooseTexture(page, "Brushed Metal");
+  await chooseTexture(page, "Metal");
   await expect
     .poll(async () => (await materials(page)).players[2].flat.texture)
     .toBe("metal");
@@ -929,7 +929,7 @@ const TEXTURE_LABELS = {
   none: "None",
   stone: "Stone",
   wood: "Wood",
-  metal: "Brushed Metal",
+  metal: "Metal",
 };
 const own = (set, slot) =>
   PIECE_SLOT_NAMES.includes(slot) ? set.players[1][slot] : set[slot];
@@ -1026,7 +1026,7 @@ test("an edit changes every part with the same material, or this one alone", asy
       return [m.players[1].flatBorder, m.players[1].capBorder, m.frame];
     })
     .toEqual([wood, wood, wood]);
-  await chooseTexture(page, "Brushed Metal");
+  await chooseTexture(page, "Metal");
   await setSlider(page, "roughness", 0.8);
   // Off: this one alone
   await unlink(page);
@@ -1592,7 +1592,7 @@ test("This Theme's, on a theme of your own, is kept at once", async ({
   await expect.poll(() => board1(page)).toBe("metal");
   await expect(shownLine(page)).toContainText(/theme's materials show/i);
   await chooseSlot(page, "all");
-  expect(await textureShown(page)).toBe("Brushed Metal");
+  expect(await textureShown(page)).toBe("Metal");
   await closeMaterials(page);
   expect((await savedTheme(page, id)).materials).toEqual(
     normalizeMaterialSet(WOOD)
@@ -2457,7 +2457,7 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
     await chooseSlot(page, slot);
     await chooseTexture(page, "None");
     expect(await fieldRows(page), `${slot} None`).not.toContain("orientation");
-    for (const texture of ["Stone", "Brushed Metal", "Wood"]) {
+    for (const texture of ["Stone", "Metal", "Wood"]) {
       await chooseTexture(page, texture);
       expect(await fieldRows(page), `${slot} ${texture}`).toContain(
         "orientation"
@@ -2515,7 +2515,7 @@ test("the frame shows its own Orientation for a patterned texture, and stores ea
   await chooseSlot(page, "frame");
   await chooseTexture(page, "None");
   expect(await fieldRows(page)).not.toContain("orientation");
-  for (const texture of ["Stone", "Brushed Metal", "Wood"]) {
+  for (const texture of ["Stone", "Metal", "Wood"]) {
     await chooseTexture(page, texture);
     expect(await fieldRows(page), texture).toContain("orientation");
   }
@@ -2751,7 +2751,7 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
     ["cap", ["Ring", "None"]],
   ]) {
     await chooseSlot(page, slot);
-    for (const texture of ["None", "Stone", "Wood", "Brushed Metal", "Glass"]) {
+    for (const texture of ["None", "Stone", "Wood", "Metal", "Glass"]) {
       await chooseTexture(page, texture);
       await expect(borderButtons(page), `${slot} ${texture}`).toHaveText(
         labels
@@ -2827,7 +2827,7 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
 
   // A texture chosen keeps the border (Reset puts it back to Ring: below)
   await chooseSlot(page, "flat");
-  await chooseTexture(page, "Brushed Metal");
+  await chooseTexture(page, "Metal");
   await expect
     .poll(async () => (await materials(page)).players[1].flat.texture)
     .toBe("metal");
