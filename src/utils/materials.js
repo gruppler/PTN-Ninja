@@ -286,13 +286,12 @@ function defaultLaying(frame = false) {
 // and Ring Angle, when its Layout is one (`layouts`); else an old
 // Orientation's, read through ORIENTATION_LAYINGS (or, for the frame,
 // FRAME_ORIENTATION_LAYINGS); else the default (the frame's with
-// `frameDefault`). Texture None has no pattern to lay: the default.
-const readLaying = (input, texture, frame = false, frameDefault = frame) => {
+// `frameDefault`). Kept whatever the texture, as a piece's Border is:
+// texture None has no pattern to lay, and draws them as the default
+// (drawnLaying), but a texture chosen again lays it as before.
+const readLaying = (input, frame = false, frameDefault = frame) => {
   const layouts = frame ? FRAME_LAYOUTS : [...LAYOUTS, ...FRAME_LAYOUTS];
   const fallback = defaultLaying(frameDefault);
-  if (texture === "none") {
-    return fallback;
-  }
   if (layouts.includes(input.layout)) {
     return laying(
       input.layout,
@@ -364,15 +363,21 @@ export function normalizeMaterial(input, group = "piece") {
   result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
   // (how it lays its pattern, any slot's: normalizeSlot keeps each slot's
   // own; an old Orientation read as its fields, and never kept)
-  Object.assign(
-    result,
-    readLaying(input, result.texture, false, group === "frame")
-  );
+  Object.assign(result, readLaying(input, false, group === "frame"));
   result.border = BORDERS.includes(input.border)
     ? input.border
     : DEFAULT_BORDER;
   return result;
 }
+
+// How a part's material lays its pattern as it is drawn: its own Layout,
+// Angle, Rings and Ring Angle, or, with texture None (no pattern to lay,
+// its fields kept for when a texture is chosen again), the default (the
+// frame's with `frame`)
+export const drawnLaying = (material, frame = false) =>
+  material && material.texture !== "none"
+    ? pick(material, LAYING_FIELDS)
+    : defaultLaying(frame);
 
 // A slot's material as normalizeMaterial gives it, laid as the slot lays
 // its pattern: the board's squares' as stored, the frame's by its own
@@ -384,7 +389,7 @@ const normalizeSlot = (input, slot) => {
     let laid = defaultLaying();
     if (slot === "frame") {
       laid = {
-        ...readLaying(input, material.texture, true),
+        ...readLaying(input, true),
         rings: 0,
         ringAngle: 0,
       };

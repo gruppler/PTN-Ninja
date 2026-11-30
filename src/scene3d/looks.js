@@ -4,7 +4,7 @@
 // set from them. A part is glass exactly when its colour is see-through
 // (slotLook), whatever its material.
 import { compositeColors } from "../themes";
-import { drawnBorder, slotLook } from "../utils/materials";
+import { drawnBorder, drawnLaying, slotLook } from "../utils/materials";
 import { GLASS_FROST_COVER, GLASS_FROST_WHITE } from "./textures";
 import {
   setPieceBorder,
@@ -190,11 +190,17 @@ export function squareLaying(square, theme, looks, layer = "shape") {
 // composite, at its slot's own roughness: setSurfaceMaterials)
 export function surfaceLooks(theme, resolved) {
   const alpha = { ...SURFACE_OPAQUE, ...(theme.surfaceAlpha || {}) };
+  // (each laid as it is drawn: a part of texture None keeps its way of
+  // laying a pattern, unread, for a texture chosen again)
+  const look = (slot) => ({
+    ...slotLook(resolved[slot], alpha[slot]),
+    ...drawnLaying(resolved[slot], slot === "frame"),
+  });
   const looks = {
-    board1: slotLook(resolved.board1, alpha.board1),
-    board2: slotLook(resolved.board2, alpha.board2),
-    panel: slotLook(resolved.panel, alpha.panel),
-    frame: slotLook(resolved.frame, alpha.frame),
+    board1: look("board1"),
+    board2: look("board2"),
+    panel: look("panel"),
+    frame: look("frame"),
   };
   const frosted = (color, slot) =>
     looks[slot].texture === "glass"

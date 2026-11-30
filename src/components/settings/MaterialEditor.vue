@@ -621,9 +621,12 @@ export default {
           lowQuality: this.lowQuality,
           border: BORDER_SLOTS.includes(this.slot),
           // (a One Piece board's squares, or frame, are one pattern:
-          // Uniqueness unread)
+          // Uniqueness unread; but with rings, whose corners are each their
+          // own cut and read it)
           seamless:
-            Boolean(layoutsOf(this.slot)) && isSeamless(this.material.layout),
+            Boolean(layoutsOf(this.slot)) &&
+            isSeamless(this.material.layout) &&
+            !(ORIENTED_SLOTS.includes(this.slot) && this.material.rings > 0),
         },
       };
     },

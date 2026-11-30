@@ -4812,14 +4812,18 @@ test("the grain runs on screen as Angle, Rings and Ring Angle lay it", async ({
   }
 });
 
-// (task 25) A material stored with one of the old Orientations reads as
-// Layout, Angle, Rings and Ring Angle (utils/materials.js
-// ORIENTATION_LAYINGS) and draws as they do, pixel for pixel: whole frames,
-// wood, metal and stone with Scale Y apart, from straight above and
-// tilted, the board unturned and flipped. (That each draws as it did
-// before task 25 was shown against frames taken then: task-25-report.md.)
-// Each Square at 30° is another picture.
-test("each old Orientation draws as the Layout, Angle and Rings it reads as", async ({
+// (task 25) What this proves, and what it does not: a material stored with
+// one of the old Orientations draws exactly as the same material stored
+// with the Layout, Angle, Rings and Ring Angle that utils/materials.js
+// ORIENTATION_LAYINGS gives it: whole frames, wood, metal and stone with
+// Scale Y apart, from straight above and tilted, the board unturned and
+// flipped. Both go through the same reader, so this pins that the reader's
+// result is all that reaches the scene (nothing reads `orientation`
+// itself); the table's content is pinned in materials-model.spec.js
+// against a literal table. That each old value draws as it did before task
+// 25 is not shown here: that was shown once against frames taken at
+// 61d2cfe9 (task-25-report.md). Each Square at 30° is another picture.
+test("an old Orientation stored draws as the fields the reader gives it (not against the old code)", async ({
   page,
 }) => {
   await sceneQuality(page, { full: true });
@@ -4870,6 +4874,31 @@ test("each old Orientation draws as the Layout, Angle and Rings it reads as", as
   }
   expect(differ).toEqual({});
   expect(sentinel).toBeGreaterThan(1000);
+});
+
+// (fix round 1) Texture None keeps its way of laying a pattern, unread: a
+// None board and a None frame draw the same, pixel for pixel, with their
+// laying fields at the defaults or not
+test("texture None draws the same whatever way of laying it keeps", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: true });
+  await show(page, "classic", '[Size "6"]', TILT);
+  const none = (board, frame) => ({
+    ...emptyMaterialSet(),
+    board: { texture: "none", ...board },
+    frame: { texture: "none", ...frame },
+  });
+  expect(
+    await materialsDiff(
+      page,
+      none({}, {}),
+      none(
+        { layout: "seamless", angle: 30, rings: 2, ringAngle: 45 },
+        { layout: "seamless", angle: 135 }
+      )
+    )
+  ).toEqual({ count: 0, max: 0 });
 });
 
 test("a Seamless board's pattern runs on across the squares, and Uniqueness changes nothing", async ({

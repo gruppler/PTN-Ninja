@@ -15,6 +15,7 @@ const {
   collapse,
   copyPlayer,
   drawnBorder,
+  drawnLaying,
   emptyMaterialSet,
   hasMaterials,
   isSeamless,
@@ -961,16 +962,30 @@ test("Layout, Angle, Rings and Ring Angle lay the squares, and old Orientations 
   expect(pick(board({ texture: "wood" }), LAYING_FIELDS)).toEqual(
     laid(["alternating", 0, 0, 0])
   );
-  // (none has no pattern to lay)
+  // None has no pattern to lay, but keeps its way of laying one, as a
+  // piece's Border is kept: a texture chosen again lays it as before (fix
+  // round 1). It draws as the default (drawnLaying).
+  const none = board({
+    texture: "none",
+    layout: "seamless",
+    angle: 30,
+    rings: 2,
+  });
+  expect(pick(none, LAYING_FIELDS)).toEqual(laid(["seamless", 30, 2, 0]));
   expect(
     pick(board({ texture: "none", orientation: "diagonal" }), LAYING_FIELDS)
-  ).toEqual(laid(["alternating", 0, 0, 0]));
+  ).toEqual(laid(READ.diagonal));
+  expect(drawnLaying(none)).toEqual(laid(["alternating", 0, 0, 0]));
+  expect(drawnLaying({ ...none, texture: "wood" })).toEqual(
+    laid(["seamless", 30, 2, 0])
+  );
   expect(
     pick(
-      board({ texture: "none", layout: "seamless", angle: 30, rings: 2 }),
+      setSlot(emptyMaterialSet(), "board", 1, { ...none, texture: "wood" })
+        .board,
       LAYING_FIELDS
     )
-  ).toEqual(laid(["alternating", 0, 0, 0]));
+  ).toEqual(laid(["seamless", 30, 2, 0]));
   // The new fields win over an old Orientation stored beside them
   expect(
     pick(
@@ -1366,11 +1381,20 @@ test("the frame lays its pattern along its rails, or One Piece at an angle", () 
     expect(frameOf({ texture: "wood", layout }).layout, layout).toBe("rails");
   }
   frameOf({ texture: "wood", layout: "seamless", rings: 3, ringAngle: 30 });
-  // (none has no pattern to lay)
+  // (None has no pattern to lay: it keeps its layout and angle, and draws
+  // along the rails)
   expect(frameOf({ texture: "none", layout: "seamless", angle: 30 })).toEqual({
-    layout: "rails",
-    angle: 0,
+    layout: "seamless",
+    angle: 30,
   });
+  expect(
+    drawnLaying(
+      normalizeMaterialSet({
+        frame: { texture: "none", layout: "seamless", angle: 30 },
+      }).frame,
+      true
+    )
+  ).toEqual({ layout: "rails", angle: 0, rings: 0, ringAngle: 0 });
   // Only the frame's: no other slot holds Along the Rails
   const rails = { texture: "wood", layout: "rails" };
   const set = normalizeMaterialSet({

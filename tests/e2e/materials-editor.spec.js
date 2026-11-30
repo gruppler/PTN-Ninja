@@ -2579,6 +2579,71 @@ test("every field shows at once, laid out from the texture to the surface", asyn
   await closeMaterials(page);
 });
 
+// (fix round 1) A texture never changes how a part lays its pattern, None
+// included: the board's Layout, Angle, Rings and Ring Angle and the
+// frame's Layout and Angle come back as they were after None; and with
+// None, Reset is live while any of them is not the default
+test("the laying fields survive texture None, and Reset puts them back", async ({
+  page,
+}) => {
+  const reset = () => dialog(page).locator("[data-material-reset-look]");
+  await openMaterials(page);
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Wood");
+  await chooseLayout(page, "Each Square");
+  await setSlider(page, "angle", 45);
+  await setSlider(page, "rings", 2);
+  await setSlider(page, "ringAngle", 90);
+  const laid = { layout: "each", angle: 45, rings: 2, ringAngle: 90 };
+  await expect
+    .poll(async () => pick((await materials(page)).board, LAYING))
+    .toEqual(laid);
+  await chooseTexture(page, "None");
+  await expect
+    .poll(async () => (await materials(page)).board.texture)
+    .toBe("none");
+  expect(pick((await materials(page)).board, LAYING)).toEqual(laid);
+  await expect(reset()).toBeEnabled();
+  await chooseTexture(page, "Wood");
+  await expect
+    .poll(async () => (await materials(page)).board.texture)
+    .toBe("wood");
+  expect(pick((await materials(page)).board, LAYING)).toEqual(laid);
+  await expect(
+    layoutButtons(page).filter({ hasText: /^\s*Each Square\s*$/ })
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(await shownValue(page, "angle")).toBe("45°");
+  expect(await shownValue(page, "rings")).toBe("2");
+  // (Reset with None: the default laying)
+  await chooseTexture(page, "None");
+  await reset().click();
+  await expect
+    .poll(async () => pick((await materials(page)).board, LAYING))
+    .toEqual({ layout: "alternating", angle: 0, rings: 0, ringAngle: 0 });
+  await expect(reset()).toBeDisabled();
+  // The frame's One Piece and Angle
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "Wood");
+  await chooseLayout(page, "One Piece");
+  await setSlider(page, "angle", 135);
+  const frame = async () =>
+    pick((await materials(page)).frame, ["texture", "layout", "angle"]);
+  await expect
+    .poll(frame)
+    .toEqual({ texture: "wood", layout: "seamless", angle: 135 });
+  await chooseTexture(page, "None");
+  await expect
+    .poll(frame)
+    .toEqual({ texture: "none", layout: "seamless", angle: 135 });
+  await expect(reset()).toBeEnabled();
+  await chooseTexture(page, "Wood");
+  await expect
+    .poll(frame)
+    .toEqual({ texture: "wood", layout: "seamless", angle: 135 });
+  expect(await shownValue(page, "angle")).toBe("135°");
+  await closeMaterials(page);
+});
+
 test("the frame shows its own Layout, and its Angle for One Piece", async ({
   page,
 }) => {
@@ -2729,8 +2794,14 @@ test("Uniqueness is off on One Piece squares, whose pattern is one", async ({
     await chooseLayout(page, "Each Square");
     await expect.poll(() => disabled(page, "uniqueness")).toBe(false);
   }
-  // (another part's Uniqueness is its own)
+  // (with rings, whose corners are each their own cut and read it, it is
+  // on: fix round 1)
   await chooseLayout(page, "One Piece");
+  await setSlider(page, "rings", 1);
+  await expect.poll(() => disabled(page, "uniqueness")).toBe(false);
+  await setSlider(page, "rings", 0);
+  await expect.poll(() => disabled(page, "uniqueness")).toBe(true);
+  // (another part's Uniqueness is its own)
   await chooseSlot(page, "panel");
   await chooseTexture(page, "Wood");
   expect(await disabled(page, "uniqueness")).toBe(false);
