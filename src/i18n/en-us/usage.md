@@ -282,13 +282,13 @@ When the part you are editing has its own material and other parts have their ow
 
 Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Metal, which changes the surface but never its colour (the colours are your theme's). Metal reflects like metal; the others do not. Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ), and keeps the part's Border and how its pattern is laid; **Reset to … Defaults** puts the numbers back after you change them, with a Border of Ring and the part's own way of laying its pattern. Every one that applies shows at once: first how the pattern is laid (below), then the pattern, then the surface. Its numbers, each from 0 to 1:
 
-- **Contrast**: how strongly the texture's pattern (its grain, veins or streaks) shows: at 0 the surface is its plain colour (its relief, Bump's, aside), at 1 the pattern is bold. On wood it also sets how much the grain varies the colour itself, as real wood's does.
-- **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
 - **Uniqueness**: how much each piece and square differs from the next.
-- **Roughness**: matte at 1, glossy toward 0.
-- **Sheen**: a soft, cloth-like glow at grazing angles.
-- **Clearcoat**: a glossy varnish over the surface.
+- **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
+- **Contrast**: how strongly the texture's pattern (its grain, veins or streaks) shows: at 0 the surface is its plain colour (its relief, Bump's, aside), at 1 the pattern is bold. On wood it also sets how much the grain varies the colour itself, as real wood's does.
 - **Bump**: how deep the texture's relief is.
+- **Roughness**: matte at 1, glossy toward 0.
+- **Clearcoat**: a glossy varnish over the surface.
+- **Sheen**: a soft, cloth-like glow at grazing angles.
 
 Scale and Contrast show only with a texture, and Uniqueness and Bump need one. Sheen and Clearcoat are not drawn at Low quality.
 

@@ -264,6 +264,7 @@ import {
   CAP_BORDERS,
   DEFAULT_BORDER,
   FIELDS,
+  FIELD_ORDER,
   FRAME_LAYOUTS,
   LAYING_FIELDS,
   LAYOUTS,
@@ -289,25 +290,14 @@ import {
 import { pieceColor } from "../../utils/pieceColors";
 import { configScope, localEntry } from "../../settings/scope";
 
-// The fields, every one that applies shown at once, in the order they read
-// best (under the texture and a piece's border): how the pattern is laid
-// (LAYING_FIELDS: the board squares' and the frame's alone; a row of
-// buttons for Layout, and sliders), the pattern itself, then the surface.
-// Pattern is shown as Contrast: how strongly the texture's pattern shows
-// (on wood, its colour variation too: utils/materials.js FIELDS). The rest
-// are sliders (Scale Y and Z, apart from Scale, shown with it: the
-// template; Frost is glass's, under its Opacity). No Metalness: the texture
-// decides it, utils/materials.js textureMetalness.
-const FIELD_ORDER = [
-  ...LAYING_FIELDS,
-  "pattern",
-  "scale",
-  "uniqueness",
-  "roughness",
-  "sheen",
-  "clearcoat",
-  "bump",
-];
+// The fields, every one that applies shown at once, in FIELD_ORDER
+// (utils/materials.js). Pattern is shown as Contrast: how strongly the
+// texture's pattern shows (on wood, its colour variation too:
+// utils/materials.js FIELDS). How the pattern is laid (LAYING_FIELDS: the
+// board squares' and the frame's alone) is a row of buttons for Layout,
+// and sliders; the rest are sliders (Scale Y and Z, apart from Scale,
+// shown with it: the template; Frost is glass's, under its Opacity). No
+// Metalness: the texture decides it, utils/materials.js textureMetalness.
 // The pattern's own: not shown without a texture
 const PATTERN_FIELDS = ["scale", "pattern", ...LAYING_FIELDS];
 // The fields an edit writes besides FIELDS

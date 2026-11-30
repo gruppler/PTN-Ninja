@@ -65,6 +65,22 @@ export const isSeamless = (layout) => layout === "seamless";
 // Uniqueness)
 export const ORIENTED_SLOTS = ["board", "board1", "board2"];
 
+// The order the material editor shows a part's fields in, under its
+// texture and a piece's border (every one that applies, at once): how the
+// pattern is laid, the pattern itself, then the surface (Scale Y and Z
+// with Scale; Glass shows Opacity and Frost alone). Craig's, 2026-11-30:
+// one list, which the editor and its tests both read.
+export const FIELD_ORDER = [
+  ...LAYING_FIELDS,
+  "uniqueness",
+  "scale",
+  "pattern",
+  "bump",
+  "roughness",
+  "clearcoat",
+  "sheen",
+];
+
 // How a piece shows the theme's piece border (a material's `border`;
 // scene3d/materials.js uRimOn): round each of its broad faces, as the 2D
 // board draws it seen face on (the default); along every edge of the piece;

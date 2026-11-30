@@ -7,6 +7,8 @@
 const { test, expect, loadPTN } = require("./helpers");
 const { pick } = require("lodash");
 const {
+  FIELD_ORDER,
+  LAYING_FIELDS,
   emptyMaterialSet,
   normalizeMaterialSet,
   textureDefaults,
@@ -140,17 +142,14 @@ const captionOf = async (page, slot, player) => {
   return text.trim();
 };
 
-// A piece's field rows with a texture, in order (task 25, D1): the
-// pattern, then the surface
-const WOOD_PIECE_ROWS = [
-  "pattern",
-  "scale",
-  "uniqueness",
-  "roughness",
-  "sheen",
-  "clearcoat",
-  "bump",
-];
+// The field rows in the editor's order (utils/materials.js FIELD_ORDER,
+// which the editor reads too), but those `leaving` out: a piece's with a
+// texture (no laying), and with its scales apart, Scale Y and Z after Scale
+const rowsOf = (leaving = [], apart = false) =>
+  FIELD_ORDER.filter((field) => !leaving.includes(field)).flatMap((field) =>
+    field === "scale" && apart ? ["scale", "scaleY", "scaleZ"] : [field]
+  );
+const WOOD_PIECE_ROWS = rowsOf(LAYING_FIELDS);
 const row = (page, field) =>
   dialog(page).locator(`[data-setting="material:${field}"]`).first();
 // The field rows shown under the textures, in order, by their field
@@ -2546,30 +2545,15 @@ test("every field shows at once, laid out from the texture to the surface", asyn
   await expect(dialog(page).locator("[data-material-more]")).toHaveCount(0);
   await chooseSlot(page, "board");
   await chooseTexture(page, "Wood");
-  expect(await fieldRows(page)).toEqual([
-    "layout",
-    "angle",
-    "rings",
-    "pattern",
-    "scale",
-    "uniqueness",
-    "roughness",
-    "sheen",
-    "clearcoat",
-    "bump",
-  ]);
+  expect(await fieldRows(page)).toEqual(rowsOf(["ringAngle"]));
   await chooseSlot(page, "frame");
   await chooseTexture(page, "Metal");
   expect(await fieldRows(page)).toEqual(["layout", ...WOOD_PIECE_ROWS]);
   // (no texture: what needs none, Uniqueness and Bump shown off)
   await chooseTexture(page, "None");
-  expect(await fieldRows(page)).toEqual([
-    "uniqueness",
-    "roughness",
-    "sheen",
-    "clearcoat",
-    "bump",
-  ]);
+  expect(await fieldRows(page)).toEqual(
+    rowsOf([...LAYING_FIELDS, "scale", "pattern"])
+  );
   await chooseSlot(page, "flat");
   await chooseTexture(page, "Stone");
   expect(await fieldRows(page)).toEqual(WOOD_PIECE_ROWS);
@@ -2830,17 +2814,7 @@ test("the link beside Scale shows Scale Y and Z apart, and drops them linked aga
     // Apart: Scale X, and Scale Y and Z under it, starting at Scale's
     await scaleLink(page).click();
     await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "false");
-    expect(await fieldRows(page)).toEqual([
-      "pattern",
-      "scale",
-      "scaleY",
-      "scaleZ",
-      "uniqueness",
-      "roughness",
-      "sheen",
-      "clearcoat",
-      "bump",
-    ]);
+    expect(await fieldRows(page)).toEqual(rowsOf(LAYING_FIELDS, true));
     await expect(row(page, "scale")).toContainText("Scale X");
     await expect(row(page, "scaleY")).toContainText("Scale Y");
     await expect(row(page, "scaleZ")).toContainText("Scale Z");
