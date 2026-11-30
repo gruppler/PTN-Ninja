@@ -329,6 +329,9 @@ const PATTERN_FIELDS = ["scale", "pattern", "orientation"];
 const PATTERN_WAYS = ["scaleY", "scaleZ", "orientation"];
 // A piece's own, for any texture (Everything's, Flats' and Capstones')
 const PIECE_WAYS = ["border"];
+// What choosing a texture keeps of the part's (Reset alone puts them
+// back): its border and how it lays its pattern
+const KEPT_WAYS = ["border", "orientation"];
 // Each border part, by the piece whose border it draws: not offered where
 // that piece's border is None
 const BORDER_OF = { flatBorder: "flat", capBorder: "cap" };
@@ -524,14 +527,13 @@ export default {
       if (this.isGlass) {
         return round(this.alpha) === 0.5 && this.material.frost === 0;
       }
-      // (Everything's: its texture alone, its border its texture's look's,
-      // as Reset leaves it)
+      // (Everything's: its texture alone, its border Ring, as Reset leaves
+      // it)
       if (this.slot === "all") {
-        const all = this.set.all || {};
-        const border = textureDefaults(all.texture, "piece").border;
-        return Object.entries(all).every(
+        return Object.entries(this.set.all || {}).every(
           ([field, value]) =>
-            field === "texture" || (field === "border" && value === border)
+            field === "texture" ||
+            (field === "border" && value === DEFAULT_BORDER)
         );
       }
       const look = textureDefaults(this.material.texture, this.group);
@@ -1176,28 +1178,22 @@ export default {
       this.setLook(texture);
     },
     // The texture with its own look, whatever the slot had: all's is the
-    // texture alone, each part taking its own kind's look. Its border, the
-    // piece's: with `border` (a texture chosen), one the part was given of
-    // its own (not its texture's look's) is kept; else (Reset, or a border
-    // that was the look's) the new texture's look's, Ring but for stone's
-    // pieces' None.
-    setLook(texture, { border = true } = {}) {
+    // texture alone, each part taking its own kind's look. Chosen (`keep`),
+    // a texture never changes the part's border (the piece's) or how it
+    // lays its pattern: both are kept. Reset puts them back too: Ring, and
+    // the slot's own way of laying it.
+    setLook(texture, { keep = true } = {}) {
+      const kept = keep && this.set.all ? this.set.all.border : undefined;
       if (this.slot === "all") {
         const all = { texture };
-        const was = this.set.all || {};
-        const lookBorder = textureDefaults(was.texture, "piece").border;
-        if (border && was.border && was.border !== lookBorder) {
-          all.border = was.border;
+        if (kept) {
+          all.border = kept;
         }
         this.emitSet(setSlot(this.set, "all", this.player, all));
       } else {
         const look = textureDefaults(texture, this.group);
-        const lookBorder = textureDefaults(
-          this.material.texture,
-          this.group
-        ).border;
-        if (border && this.material.border !== lookBorder) {
-          delete look.border;
+        if (keep) {
+          KEPT_WAYS.forEach((field) => delete look[field]);
         }
         this.write(look);
       }
@@ -1238,7 +1234,7 @@ export default {
         }
         return;
       }
-      this.setLook(this.material.texture, { border: false });
+      this.setLook(this.material.texture, { keep: false });
     },
     setOpacity(alpha) {
       this.emitColors(this.colorChanges(alpha));

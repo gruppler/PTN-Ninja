@@ -31,6 +31,7 @@ const {
   soundMaterial,
   textureDefaults,
   textureMetalness,
+  TEXTURE_LOOKS,
   TEXTURES,
   withAlpha,
 } = require("../../src/utils/materials.js");
@@ -988,25 +989,26 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
   expect(theme.materials.frame.orientation).toBe("seamlessHorizontal");
 });
 
-// (task 24) Metal's and stone's own looks, Craig's: a metal board one slab
-// brushed up the files (Seamless Vertical), coarse across them (Scale X
-// 0.1) and fine along them (Y 0.95); polished metal pieces; stone pieces
-// without a border. What a part given the texture starts from, and what a
-// stored material of it lacks of its numbers
+// (task 24) Metal's and stone's own looks, Craig's: a metal board brushed
+// along each square's pattern (Scale X 0.95), coarse across it (Scale Y
+// 0.1); polished metal pieces. A texture's look gives numbers alone (Craig,
+// 2026-11-29: "no material should change settings like those"): never a
+// piece's Border, never how the board lays its pattern. What a part given
+// the texture starts from, and what a stored material of it lacks of its
+// numbers
 test("metal's and stone's own looks", () => {
   expect(textureDefaults("metal", "board")).toEqual({
     ...PIECE,
     texture: "metal",
     pattern: 0.05,
-    scale: 0.1,
-    scaleY: 0.95,
+    scale: 0.95,
+    scaleY: 0.1,
     scaleZ: 1,
     uniqueness: 0.3,
     roughness: 0.35,
     sheen: 0,
     clearcoat: 0.4,
     bump: 0.1,
-    orientation: "seamlessVertical",
   });
   expect(textureDefaults("metal", "piece")).toEqual({
     ...PIECE,
@@ -1021,8 +1023,14 @@ test("metal's and stone's own looks", () => {
     texture: "stone",
     roughness: 0.45,
     clearcoat: 0.15,
-    border: "none",
   });
+  // (no look holds a border or a way of laying its pattern)
+  for (const [texture, looks] of Object.entries(TEXTURE_LOOKS)) {
+    for (const [group, look] of Object.entries(looks)) {
+      expect(look, `${texture} ${group}`).not.toHaveProperty("border");
+      expect(look, `${texture} ${group}`).not.toHaveProperty("orientation");
+    }
+  }
   // (the panel's and frame's metal, and stone's board, panel and frame, as
   // they were)
   expect(textureDefaults("metal", "panel")).toEqual({
@@ -1051,22 +1059,22 @@ test("metal's and stone's own looks", () => {
   });
   expect(stored.board).toMatchObject({
     pattern: 0.05,
-    scale: 0.1,
+    scale: 0.95,
     scaleY: null,
     scaleZ: null,
     roughness: 0.35,
     orientation: "diagonal",
   });
-  // (and a stone flat stored without a border keeps Ring, as stored)
+  // (and a stone flat stored without a border keeps Ring)
   expect(stored.players[1].flat.border).toBe("ring");
   // Everything in metal: each part its own kind's look
   const all = resolveMaterials({ all: { texture: "metal" } });
   expect(all.board1).toEqual(textureDefaults("metal", "board"));
   expect(all.pieces[1].flat).toEqual(textureDefaults("metal", "piece"));
-  // Everything in stone: no border on the pieces that hold one
+  // Everything in stone: the pieces keep Ring
   const stone = resolveMaterials({ all: { texture: "stone" } });
-  expect(stone.pieces[1].flat.border).toBe("none");
-  expect(stone.pieces[2].cap.border).toBe("none");
+  expect(stone.pieces[1].flat.border).toBe("ring");
+  expect(stone.pieces[2].cap.border).toBe("ring");
   expect(stone.board1.border).toBe("ring");
 });
 
@@ -1176,11 +1184,8 @@ const same0 = () => ({ ...textureDefaults("wood") });
 test("Border is the pieces' own field, inherited and dropped elsewhere", () => {
   expect(BORDERS).toEqual(["ring", "edge", "none"]);
   expect(BORDERED_SLOTS).toEqual(["all", "flat", "cap"]);
-  // (Ring by default; stone's pieces' own look has none: task 24)
   for (const texture of ["none", "stone", "wood", "metal"]) {
-    expect(textureDefaults(texture).border).toBe(
-      texture === "stone" ? "none" : "ring"
-    );
+    expect(textureDefaults(texture).border).toBe("ring");
   }
   for (const border of BORDERS) {
     expect(normalizeMaterial({ texture: "wood", border }).border).toBe(border);

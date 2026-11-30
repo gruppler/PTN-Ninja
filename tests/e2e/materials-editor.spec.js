@@ -2502,35 +2502,60 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
   await closeMaterials(page);
 });
 
-// (task 24) Metal's board look is a Seamless Vertical slab with its scales
-// apart: choosing Metal gives the board all of it, and Reset to Metal's
-// Defaults puts all of it back
-test("choosing Metal for the board gives its Orientation and Scale Y and Z too", async ({
+// (task 24, and Craig's correction of 2026-11-29) Metal's board look is
+// its numbers and its three scales: choosing Metal gives the board those,
+// and leaves how the board lays its pattern as it was; Reset to Metal's
+// Defaults puts the numbers back. A texture never changes a piece's Border
+// either.
+test("choosing Metal for the board gives its numbers and three scales, and leaves its laying and a piece's Border as they were", async ({
   page,
 }) => {
   const look = textureDefaults("metal", "board");
+  const numbers = Object.keys(look).filter((key) => key !== "orientation");
   const shown = async () => {
     const { board } = await materials(page);
-    return board && pick(board, Object.keys(look));
+    return board && pick(board, numbers);
   };
   await openMaterials(page);
   await chooseSlot(page, "board");
-  await chooseTexture(page, "Metal");
-  await expect.poll(shown).toEqual(look);
-  expect(look).toMatchObject({
-    scale: 0.1,
-    scaleY: 0.95,
-    scaleZ: 1,
-    orientation: "seamlessVertical",
-  });
-  await expect(row(page, "orientation")).toContainText("Seamless Vertical");
-  const reset = dialog(page).locator("[data-material-reset-look]");
-  await expect(reset).toBeDisabled();
+  await chooseTexture(page, "Wood");
   await chooseOrientation(page, "Diagonal");
-  await scaleLink(page).click();
+  await chooseTexture(page, "Metal");
+  await expect.poll(shown).toEqual(pick(look, numbers));
+  expect(look).toMatchObject({ scale: 0.95, scaleY: 0.1, scaleZ: 1 });
+  // (laid diagonally still)
+  expect((await materials(page)).board.orientation).toBe("diagonal");
+  await expect(row(page, "orientation")).toContainText("Diagonal");
+  const reset = dialog(page).locator("[data-material-reset-look]");
   await expect(reset).toBeEnabled();
+  await scaleLink(page).click();
   await reset.click();
-  await expect.poll(shown).toEqual(look);
+  await expect.poll(shown).toEqual(pick(look, numbers));
+  expect((await materials(page)).board.orientation).toBe("alternating");
+  await expect(reset).toBeDisabled();
+
+  // A flat's Border: None stays None through Stone and Wood; Ring stays
+  // Ring through Stone
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Wood");
+  await chooseBorder(page, "None");
+  for (const [texture, value] of [
+    ["Stone", "stone"],
+    ["Wood", "wood"],
+  ]) {
+    await chooseTexture(page, texture);
+    await expect
+      .poll(async () => (await materials(page)).players[1].flat)
+      .toMatchObject({ texture: value, border: "none" });
+  }
+  await chooseBorder(page, "Ring");
+  await chooseTexture(page, "Stone");
+  await expect
+    .poll(async () => (await materials(page)).players[1].flat)
+    .toMatchObject({ texture: "stone", border: "ring" });
+  await expect(
+    borderButtons(page).filter({ hasText: /^Ring$/ })
+  ).toHaveAttribute("aria-pressed", "true");
   await closeMaterials(page);
 });
 
@@ -2845,11 +2870,10 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
   await expect(
     borderButtons(page).filter({ hasText: /^Ring$/ })
   ).toHaveAttribute("aria-pressed", "true");
-  // (Metal: a texture whose look has no border of its own, task 24)
-  await chooseTexture(page, "Metal");
+  await chooseTexture(page, "Stone");
   await expect
     .poll(async () => (await materials(page)).players[1].cap)
-    .toMatchObject({ texture: "metal" });
+    .toMatchObject({ texture: "stone" });
   // (a capstone holds no Edge: made its own, it holds Ring)
   expect((await materials(page)).players[1].cap.border).toBe("ring");
   await expect(
@@ -2996,7 +3020,7 @@ test("Reset puts the border back to Ring, and is live only when it would change 
   await openMaterials(page);
   // Everything: a texture alone, or with Ring, is its default
   await chooseSlot(page, "all");
-  await chooseTexture(page, "Wood");
+  await chooseTexture(page, "Stone");
   await expect(resetLook(page)).toBeDisabled();
   await chooseBorder(page, "Ring");
   await expect(resetLook(page)).toBeDisabled();
@@ -3004,12 +3028,12 @@ test("Reset puts the border back to Ring, and is live only when it would change 
   await chooseBorder(page, "Edge");
   await expect
     .poll(async () => (await materials(page)).all)
-    .toEqual({ texture: "wood", border: "edge" });
+    .toEqual({ texture: "stone", border: "edge" });
   await expect(resetLook(page)).toBeEnabled();
   await resetLook(page).click();
   await expect
     .poll(async () => (await materials(page)).all)
-    .toEqual({ texture: "wood" });
+    .toEqual({ texture: "stone" });
   await expect(
     borderButtons(page).filter({ hasText: /^Ring$/ })
   ).toHaveAttribute("aria-pressed", "true");
@@ -3023,21 +3047,8 @@ test("Reset puts the border back to Ring, and is live only when it would change 
   await resetLook(page).click();
   await expect
     .poll(async () => (await materials(page)).all)
-    .toEqual({ texture: "wood" });
-  await expect(resetLook(page)).toBeDisabled();
-  // (task 24) Stone's pieces have no border of their own look: chosen, its
-  // border is None, and Ring is no longer the default
-  await chooseTexture(page, "Stone");
-  await expect(
-    borderButtons(page).filter({ hasText: /^None$/ })
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect(resetLook(page)).toBeDisabled();
-  await chooseBorder(page, "Ring");
-  await expect(resetLook(page)).toBeEnabled();
-  await resetLook(page).click();
-  await expect
-    .poll(async () => (await materials(page)).all)
     .toEqual({ texture: "stone" });
+  await expect(resetLook(page)).toBeDisabled();
 
   // A piece's own: live with only its border off Ring; Reset gives Ring
   for (const slot of ["flat", "cap"]) {

@@ -164,15 +164,16 @@ export const DEFAULTS = {
 // Each texture's own look, by group: what a part given that texture starts
 // from (the editor's choice of a texture, and its Reset to the texture's
 // defaults), and what a stored material of that texture lacks of its
-// numbers. Only what differs from DEFAULTS is listed: any of a material's
-// fields, Scale Y and Z, the orientation and a piece's border among them.
-// Tuned by eye at High (task-10-fix2); metal's board and pieces, and
-// stone's pieces' border, Craig's (task 24): a metal board one slab
-// brushed up the files, coarse across them.
+// numbers. Only what differs from DEFAULTS is listed, and only numbers (a
+// material's fields, Scale Y and Z among them): a look never holds a
+// piece's border or how the board lays its pattern (Craig, 2026-11-29: "no
+// material should change settings like those"). Tuned by eye at High
+// (task-10-fix2); metal's board and pieces Craig's (task 24): a metal board
+// brushed along each square's pattern, fine along it and coarse across it.
 export const TEXTURE_LOOKS = {
   none: {},
   stone: {
-    piece: { roughness: 0.45, clearcoat: 0.15, border: "none" },
+    piece: { roughness: 0.45, clearcoat: 0.15 },
     board: { roughness: 0.6, bump: 0.4 },
     panel: { roughness: 0.6, bump: 0.4 },
     frame: { roughness: 0.55 },
@@ -187,14 +188,13 @@ export const TEXTURE_LOOKS = {
     piece: { roughness: 0.1, sheen: 0.3, clearcoat: 0.25, bump: 0.05 },
     board: {
       pattern: 0.05,
-      scale: 0.1,
-      scaleY: 0.95,
+      scale: 0.95,
+      scaleY: 0.1,
       scaleZ: 1,
       uniqueness: 0.3,
       roughness: 0.35,
       clearcoat: 0.4,
       bump: 0.1,
-      orientation: "seamlessVertical",
     },
     panel: { roughness: 0.5, pattern: 0.4 },
     frame: { roughness: 0.4 },
