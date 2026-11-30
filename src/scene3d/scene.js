@@ -84,15 +84,15 @@ import {
   composeTurns,
   contactShades,
   onBoard,
-  orientationAngle,
   patternFrame,
   pieceSeed,
   shownRing,
+  squarePattern,
   squares as boardSquares,
   turnLift,
   turnNeed,
 } from "./layout";
-import { applyLooks, squareOrientation, squareSlot } from "./looks";
+import { applyLooks, squareLaying, squareSlot } from "./looks";
 import {
   FADED,
   GLASS_REFLECTION,
@@ -1351,13 +1351,14 @@ export function createScene(
   // held, the old one after), whose roughness, metalness, sheen and
   // clearcoat its own ease into and out of (colorSquares' uMatBlend), so
   // that they never jump. Its fourth is the angle its pattern runs at in its
-  // own frame, and its aSquareFrame its mirror and its place on a Seamless
-  // board, by its layer's slot's orientation (layout.js orientationAngle,
-  // patternFrame), as its pattern is (through a flip the square drawn
-  // changes, and its frame with it, where the pattern is faded out); and
-  // its aSquareAngle that angle on the board (orientationAngle's), by which
-  // its Scale X, Y and Z are laid on the board's axes (textures.js
-  // surfaceAt).
+  // own frame, and its aSquareFrame its mirror and its place in a One
+  // Piece pattern, by its layer's slot's Layout, Angle, Rings and Ring
+  // Angle (layout.js squarePattern, patternFrame), as its pattern is
+  // (through a flip the square drawn changes, and its frame with it, where
+  // the pattern is faded out); and its aSquareAngle the angle by which its
+  // Scale X, Y and Z are laid on the board's axes (squarePattern's
+  // boardAngle: a One Piece inside's angle on the board, else 0, its scales
+  // turned with its pattern: textures.js surfaceAt).
   const slotSquares = () => {
     counts.squareSlotWrites++;
     const size = Math.round(Math.sqrt(squareList.length));
@@ -1365,12 +1366,11 @@ export function createScene(
     const slotOf = (layer) => (square) =>
       given ? squareSlot(square, sceneColors, layer) : "board1";
     const frameOf = (layer) => (square) => {
-      const orientation = given
-        ? squareOrientation(square, sceneColors, looksShown.surfaces, layer)
+      const laying = given
+        ? squareLaying(square, sceneColors, looksShown.surfaces, layer)
         : null;
-      const seamless = isSeamless(orientation);
-      const angle = orientationAngle(
-        orientation,
+      const { angle, seamless, boardAngle } = squarePattern(
+        laying,
         square.file,
         square.rank,
         size
@@ -1378,7 +1378,7 @@ export function createScene(
       return {
         ...patternFrame(angle, square, size, seamless),
         seamless,
-        angle,
+        angle: boardAngle,
       };
     };
     const others = heldSquares
@@ -1418,7 +1418,7 @@ export function createScene(
     });
     writeSeamless();
   };
-  // The frame laid Seamless (its material's orientation): one pattern over
+  // The frame laid One Piece (its material's layout): one pattern over
   // it, fixed to the frame itself, as the board lies unturned (Craig,
   // 2026-11-29: "Frame shouldn't change when board is transformed"): at 0
   // along the room's x, left to right from White's seat, its scales on the
@@ -1429,11 +1429,17 @@ export function createScene(
   const UNTURNED = boardSquares({ size: 1, transform: [0, 0] })[0];
   const seamlessOf = () => {
     const look = looksShown && looksShown.surfaces.frame;
-    const orientation = look ? look.orientation : null;
-    if (!isSeamless(orientation)) {
+    if (!look || !isSeamless(look.layout)) {
       return null;
     }
-    const angle = orientationAngle(orientation, 0, 0, 1);
+    // (at its angle in the room, as an unturned board's One Piece square
+    // at that angle: within (−90°, 90°])
+    const { angle } = squarePattern(
+      { layout: "each", angle: look.angle },
+      0,
+      0,
+      1
+    );
     const { turn, mirror } = patternFrame(angle, UNTURNED, 1, true);
     return { yaw: 0, mirror, turn, angle };
   };

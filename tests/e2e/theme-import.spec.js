@@ -205,7 +205,9 @@ test.describe("theme import", () => {
         scaleZ: 0.1,
       },
     });
-    expect(materials.board2.orientation).toBe("seamlessVertical");
+    // (an old Orientation, read as the fields it lays: task 25)
+    expect(materials.board2).toMatchObject({ layout: "seamless", angle: 90 });
+    expect(materials.board2).not.toHaveProperty("orientation");
     expect(materials.all.border).toBe("edge");
     expect(materials.players[1].cap.border).toBe("none");
     const saved = await page.evaluate(async (materials) => {

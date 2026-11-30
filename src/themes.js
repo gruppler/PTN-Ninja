@@ -699,7 +699,8 @@ export const THEMES = [
         clearcoat: 0.4,
         bump: 0.1,
         frost: 0,
-        orientation: "seamlessVertical",
+        layout: "seamless",
+        angle: 90,
       },
       panel: {
         texture: "none",
@@ -1085,7 +1086,8 @@ export const THEMES = [
         clearcoat: 0,
         bump: 0.15,
         frost: 0,
-        orientation: "seamlessVertical",
+        layout: "seamless",
+        angle: 90,
       },
       panel: {
         texture: "wood",

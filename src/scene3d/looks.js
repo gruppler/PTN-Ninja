@@ -172,12 +172,16 @@ export function squareSlot(square, theme, layer = "shape") {
 }
 
 // How a square's layer lays its pattern: its slot's (squareSlot's)
-// material's orientation (utils/materials.js ORIENTATIONS), so that a
-// Seamless ground runs on unbroken under the shapes; null
-// (layout.orientationAngle's default) where it has none.
-export function squareOrientation(square, theme, looks, layer = "shape") {
+// material's Layout, Angle, Rings and Ring Angle (utils/materials.js
+// LAYING_FIELDS), so that a One Piece ground runs on unbroken under the
+// shapes; null (layout.squarePattern's default) where it has none.
+export function squareLaying(square, theme, looks, layer = "shape") {
   const look = looks[squareSlot(square, theme, layer)];
-  return (look && look.orientation) || null;
+  if (!look || !look.layout) {
+    return null;
+  }
+  const { layout, angle, rings, ringAngle } = look;
+  return { layout, angle, rings, ringAngle };
 }
 
 // Each surface's Look: board1, board2, panel and frame at their own colour's

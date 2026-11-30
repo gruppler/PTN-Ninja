@@ -86,6 +86,16 @@ export default {
   keyboard: "mdi-keyboard-variant",
   komi: "mdi-scale-balance",
   last: "mdi-page-last",
+  // The board's squares' and the frame's layouts (MaterialEditor): two by
+  // two squares with their grain, the squares' own or one piece; the
+  // frame's rails
+  layout_alternating:
+    "M3 3h18v18H3zm2 2v6h6V5zm8 0v6h6V5zm-8 8v6h6v-6zm8 0v6h6v-6zM6 7.5h4v1H6zm9.5-1.5h1v4h-1zm-8 8h1v4h-1zm6.5 1.5h4v1h-4z",
+  layout_each:
+    "M3 3h18v18H3zm2 2v6h6V5zm8 0v6h6V5zm-8 8v6h6v-6zm8 0v6h6v-6zM6 7.5h4v1H6zm8 0h4v1h-4zm-8 8h4v1H6zm8 0h4v1h-4z",
+  layout_rails: "mdi-border-outside",
+  layout_seamless:
+    "M3 3h18v18H3zm2 2v14h14V5zM6 7.5h12v1H6zm0 4h12v1H6zm0 4h12v1H6z",
   less: "mdi-unfold-less-horizontal",
   local: "mdi-monitor-cellphone",
   lock: "mdi-lock",

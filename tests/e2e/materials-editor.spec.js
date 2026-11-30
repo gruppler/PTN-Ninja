@@ -1027,7 +1027,7 @@ test("an edit changes every part with the same material, or this one alone", asy
       return [m.players[1].flatBorder, m.players[1].capBorder, m.frame];
     })
     // (the frame along its rails, its own way of laying a pattern: task 24)
-    .toEqual([wood, wood, { ...wood, orientation: "rails" }]);
+    .toEqual([wood, wood, { ...wood, layout: "rails" }]);
   await chooseTexture(page, "Metal");
   await setSlider(page, "roughness", 0.8);
   // Off: this one alone
@@ -1117,7 +1117,7 @@ test("a part that goes back to inheriting is linked to none", async ({
     .toMatchObject({ roughness: 0.8 });
   const after = await materials(page);
   expect(after.players[1].capBorder).toEqual(accent);
-  expect(after.frame).toEqual({ ...accent, orientation: "rails" });
+  expect(after.frame).toEqual({ ...accent, layout: "rails" });
   await closeMaterials(page);
 });
 
@@ -2435,70 +2435,179 @@ test("editing draws the board live", async ({ page }) => {
   await closeMaterials(page);
 });
 
-// (task 12) Orientation: the board's squares' own, for a patterned texture
-const ORIENTATION_LABELS = {
-  seamlessHorizontal: "Seamless Horizontal",
-  seamlessVertical: "Seamless Vertical",
-  horizontal: "Aligned Horizontal",
-  vertical: "Aligned Vertical",
+// (task 25) How the board's squares lay their pattern: Layout (three
+// buttons, each with a picture), Angle, Rings and Ring Angle, for a
+// patterned texture; the frame's Layout (two buttons) and, for One Piece,
+// its Angle
+const LAYOUT_LABELS = {
+  seamless: "One Piece",
+  each: "Each Square",
   alternating: "Alternating",
-  diagonal: "Diagonal",
-  framedDiagonal: "Framed Diagonal",
 };
-const chooseOrientation = async (page, label) => {
-  await row(page, "orientation").locator(".q-select").click();
-  await page.getByRole("option", { name: label, exact: true }).click();
-  await expect(page.locator(".q-menu")).toHaveCount(0);
+const FRAME_LAYOUT_LABELS = { rails: "Along the Rails", seamless: "One Piece" };
+const LAYING = ["layout", "angle", "rings", "ringAngle"];
+const layoutButtons = (page) => row(page, "layout").locator("[data-value]");
+const chooseLayout = async (page, label) => {
+  const button = layoutButtons(page).filter({
+    hasText: new RegExp(`^\\s*${label}\\s*$`),
+  });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
 };
+// The value a slider shows beside its label
+const shownValue = (page, field) =>
+  row(page, field)
+    .locator(".setting-slider-value")
+    .innerText()
+    .then((text) => text.trim());
+const lays = (fields) => fields.filter((field) => LAYING.includes(field));
 
-test("Orientation shows on the board's squares for a patterned texture, and stores each value", async ({
+test("Layout, Angle, Rings and Ring Angle show on the board's squares for a patterned texture, and store what they are set to", async ({
   page,
 }) => {
   await openMaterials(page);
   for (const slot of ["board", "board1", "board2"]) {
     await chooseSlot(page, slot);
     await chooseTexture(page, "None");
-    expect(await fieldRows(page), `${slot} None`).not.toContain("orientation");
+    expect(lays(await fieldRows(page)), `${slot} None`).toEqual([]);
     for (const texture of ["Stone", "Metal", "Wood"]) {
       await chooseTexture(page, texture);
-      expect(await fieldRows(page), `${slot} ${texture}`).toContain(
-        "orientation"
-      );
+      // (Ring Angle only once there are rings)
+      expect(lays(await fieldRows(page)), `${slot} ${texture}`).toEqual([
+        "layout",
+        "angle",
+        "rings",
+      ]);
     }
-    // (beside the pattern's other fields, after Contrast; Alternating by
-    // default)
-    expect(await fieldRows(page)).toEqual([
-      "roughness",
-      "scale",
-      "pattern",
-      "orientation",
-    ]);
-    await expect(row(page, "orientation")).toContainText("Alternating");
-    // The seven, in order
-    await row(page, "orientation").locator(".q-select").click();
-    await expect(page.getByRole("option")).toHaveText(
-      Object.values(ORIENTATION_LABELS)
-    );
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".q-menu")).toHaveCount(0);
-    for (const [value, label] of Object.entries(ORIENTATION_LABELS)) {
-      await chooseOrientation(page, label);
+    // Layout: three buttons, each with its picture, Alternating by default
+    await expect(layoutButtons(page)).toHaveText(Object.values(LAYOUT_LABELS));
+    await expect(layoutButtons(page).locator(".q-icon")).toHaveCount(3);
+    await expect(
+      layoutButtons(page).filter({ hasText: /^\s*Alternating\s*$/ })
+    ).toHaveAttribute("aria-pressed", "true");
+    for (const [value, label] of Object.entries(LAYOUT_LABELS)) {
+      await chooseLayout(page, label);
       await expect
-        .poll(async () => (await materials(page))[slot].orientation, label)
+        .poll(async () => (await materials(page))[slot].layout, label)
         .toBe(value);
-      await expect(row(page, "orientation")).toContainText(label);
     }
+    // Angle: 0 to 165 in 15s, shown in degrees
+    expect(await shownValue(page, "angle")).toBe("0°");
+    await setSlider(page, "angle", 45);
+    await expect.poll(async () => (await materials(page))[slot].angle).toBe(45);
+    expect(await shownValue(page, "angle")).toBe("45°");
+    await setSlider(page, "angle", 165);
+    await expect
+      .poll(async () => (await materials(page))[slot].angle)
+      .toBe(165);
+    // Rings: Off, 1, 2, 3, All; Ring Angle shows above Off
+    expect(await shownValue(page, "rings")).toBe("Off");
+    for (const [value, shown] of [
+      [1, "1"],
+      [2, "2"],
+      [3, "3"],
+      [4, "All"],
+    ]) {
+      await setSlider(page, "rings", value);
+      await expect
+        .poll(async () => (await materials(page))[slot].rings)
+        .toBe(value);
+      expect(await shownValue(page, "rings")).toBe(shown);
+      expect(lays(await fieldRows(page))).toEqual([
+        "layout",
+        "angle",
+        "rings",
+        "ringAngle",
+      ]);
+    }
+    await setSlider(page, "ringAngle", 90);
+    await expect
+      .poll(async () => (await materials(page))[slot].ringAngle)
+      .toBe(90);
+    expect(await shownValue(page, "ringAngle")).toBe("90°");
+    // Off again: Ring Angle hides (and keeps what it was)
+    await setSlider(page, "rings", 0);
+    await expect
+      .poll(async () => lays(await fieldRows(page)))
+      .toEqual(["layout", "angle", "rings"]);
+    expect((await materials(page))[slot]).toMatchObject({
+      layout: "alternating",
+      angle: 165,
+      rings: 0,
+      ringAngle: 90,
+    });
+    expect((await materials(page))[slot]).not.toHaveProperty("orientation");
   }
   // Glass has no pattern to lay
   await chooseSlot(page, "board1");
   await chooseTexture(page, "Glass");
-  expect(await fieldRows(page)).not.toContain("orientation");
+  expect(lays(await fieldRows(page))).toEqual([]);
   // Nor any part but the squares (and the frame, its own: below)
   for (const slot of ["all", "panel", "flat", "cap"]) {
     await chooseSlot(page, slot);
     await chooseTexture(page, "Wood");
-    expect(await fieldRows(page), slot).not.toContain("orientation");
+    expect(lays(await fieldRows(page)), slot).toEqual([]);
   }
+  await closeMaterials(page);
+});
+
+test("the frame shows its own Layout, and its Angle for One Piece", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "None");
+  expect(lays(await fieldRows(page))).toEqual([]);
+  for (const texture of ["Stone", "Metal", "Wood"]) {
+    await chooseTexture(page, texture);
+    expect(lays(await fieldRows(page)), texture).toEqual(["layout"]);
+  }
+  // Two buttons, Along the Rails by default
+  await expect(layoutButtons(page)).toHaveText(
+    Object.values(FRAME_LAYOUT_LABELS)
+  );
+  await expect(
+    layoutButtons(page).filter({ hasText: /^\s*Along the Rails\s*$/ })
+  ).toHaveAttribute("aria-pressed", "true");
+  await chooseLayout(page, "One Piece");
+  await expect
+    .poll(async () => (await materials(page)).frame.layout)
+    .toBe("seamless");
+  expect(lays(await fieldRows(page))).toEqual(["layout", "angle"]);
+  await setSlider(page, "angle", 90);
+  await expect.poll(async () => (await materials(page)).frame.angle).toBe(90);
+  expect(await shownValue(page, "angle")).toBe("90°");
+  // (One Piece: one pattern, its Uniqueness unread, as a One Piece board's)
+  await openMore(page);
+  await expect.poll(() => disabled(page, "uniqueness")).toBe(true);
+  await chooseLayout(page, "Along the Rails");
+  await expect
+    .poll(async () => (await materials(page)).frame.layout)
+    .toBe("rails");
+  expect(lays(await fieldRows(page))).toEqual(["layout"]);
+  // (no rings: never offered, and never more than none)
+  expect((await materials(page)).frame).toMatchObject({
+    rings: 0,
+    ringAngle: 0,
+  });
+  // A board square's part linked to the frame keeps its own laying
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Wood");
+  await chooseLayout(page, "Each Square");
+  await setSlider(page, "rings", 2);
+  await expect.poll(async () => (await materials(page)).board.rings).toBe(2);
+  await chooseSlot(page, "frame");
+  await chooseLayout(page, "One Piece");
+  await expect
+    .poll(async () => (await materials(page)).frame.layout)
+    .toBe("seamless");
+  expect((await materials(page)).board).toMatchObject({
+    layout: "each",
+    rings: 2,
+  });
+  // Glass has no pattern to lay
+  await chooseTexture(page, "Glass");
+  expect(lays(await fieldRows(page))).toEqual([]);
   await closeMaterials(page);
 });
 
@@ -2511,7 +2620,7 @@ test("choosing Metal for the board gives its numbers and three scales, and leave
   page,
 }) => {
   const look = textureDefaults("metal", "board");
-  const numbers = Object.keys(look).filter((key) => key !== "orientation");
+  const numbers = Object.keys(look).filter((key) => !LAYING.includes(key));
   const shown = async () => {
     const { board } = await materials(page);
     return board && pick(board, numbers);
@@ -2519,19 +2628,34 @@ test("choosing Metal for the board gives its numbers and three scales, and leave
   await openMaterials(page);
   await chooseSlot(page, "board");
   await chooseTexture(page, "Wood");
-  await chooseOrientation(page, "Diagonal");
+  await chooseLayout(page, "Each Square");
+  await setSlider(page, "angle", 45);
+  await expect.poll(async () => (await materials(page)).board.angle).toBe(45);
   await chooseTexture(page, "Metal");
   await expect.poll(shown).toEqual(pick(look, numbers));
   expect(look).toMatchObject({ scale: 0.95, scaleY: 0.1, scaleZ: 1 });
   // (laid diagonally still)
-  expect((await materials(page)).board.orientation).toBe("diagonal");
-  await expect(row(page, "orientation")).toContainText("Diagonal");
+  expect(pick((await materials(page)).board, LAYING)).toEqual({
+    layout: "each",
+    angle: 45,
+    rings: 0,
+    ringAngle: 0,
+  });
+  await expect(
+    layoutButtons(page).filter({ hasText: /^\s*Each Square\s*$/ })
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(await shownValue(page, "angle")).toBe("45°");
   const reset = dialog(page).locator("[data-material-reset-look]");
   await expect(reset).toBeEnabled();
   await scaleLink(page).click();
   await reset.click();
   await expect.poll(shown).toEqual(pick(look, numbers));
-  expect((await materials(page)).board.orientation).toBe("alternating");
+  expect(pick((await materials(page)).board, LAYING)).toEqual({
+    layout: "alternating",
+    angle: 0,
+    rings: 0,
+    ringAngle: 0,
+  });
   await expect(reset).toBeDisabled();
 
   // A flat's Border: None stays None through Stone and Wood; Ring stays
@@ -2559,67 +2683,7 @@ test("choosing Metal for the board gives its numbers and three scales, and leave
   await closeMaterials(page);
 });
 
-// (task 24) The frame's own Orientation: Along the Rails (by default), or
-// one pattern over the whole frame; a menu, its labels too long for a row
-// of buttons
-const FRAME_ORIENTATION_LABELS = {
-  rails: "Along the Rails",
-  seamlessHorizontal: "Seamless Horizontal",
-  seamlessVertical: "Seamless Vertical",
-};
-test("the frame shows its own Orientation for a patterned texture, and stores each value", async ({
-  page,
-}) => {
-  await openMaterials(page);
-  await chooseSlot(page, "frame");
-  await chooseTexture(page, "None");
-  expect(await fieldRows(page)).not.toContain("orientation");
-  for (const texture of ["Stone", "Metal", "Wood"]) {
-    await chooseTexture(page, texture);
-    expect(await fieldRows(page), texture).toContain("orientation");
-  }
-  expect(await fieldRows(page)).toEqual([
-    "roughness",
-    "scale",
-    "pattern",
-    "orientation",
-  ]);
-  await expect(row(page, "orientation")).toContainText("Along the Rails");
-  // The three, in order
-  await row(page, "orientation").locator(".q-select").click();
-  await expect(page.getByRole("option")).toHaveText(
-    Object.values(FRAME_ORIENTATION_LABELS)
-  );
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".q-menu")).toHaveCount(0);
-  for (const value of ["seamlessHorizontal", "seamlessVertical", "rails"]) {
-    const label = FRAME_ORIENTATION_LABELS[value];
-    await chooseOrientation(page, label);
-    await expect
-      .poll(async () => (await materials(page)).frame.orientation, value)
-      .toBe(value);
-    await expect(row(page, "orientation")).toContainText(label);
-  }
-  // (Seamless: one pattern, its Uniqueness unread, as a Seamless board's)
-  await chooseOrientation(page, "Seamless Vertical");
-  await openMore(page);
-  await expect.poll(() => disabled(page, "uniqueness")).toBe(true);
-  // A board square's part linked to the frame keeps its own orientation
-  await chooseSlot(page, "board");
-  await chooseTexture(page, "Wood");
-  await chooseOrientation(page, "Diagonal");
-  await chooseSlot(page, "frame");
-  await chooseOrientation(page, "Along the Rails");
-  await expect
-    .poll(async () => (await materials(page)).board.orientation)
-    .toBe("diagonal");
-  // Glass has no pattern to lay
-  await chooseTexture(page, "Glass");
-  expect(await fieldRows(page)).not.toContain("orientation");
-  await closeMaterials(page);
-});
-
-test("Uniqueness is off on Seamless squares, whose pattern is one", async ({
+test("Uniqueness is off on One Piece squares, whose pattern is one", async ({
   page,
 }) => {
   await openMaterials(page);
@@ -2627,17 +2691,20 @@ test("Uniqueness is off on Seamless squares, whose pattern is one", async ({
   await chooseTexture(page, "Wood");
   await openMore(page);
   expect(await disabled(page, "uniqueness")).toBe(false);
-  for (const seamless of ["Seamless Horizontal", "Seamless Vertical"]) {
-    await chooseOrientation(page, seamless);
-    await expect.poll(() => disabled(page, "uniqueness"), seamless).toBe(true);
+  for (const angle of [0, 90, 45]) {
+    await chooseLayout(page, "One Piece");
+    await setSlider(page, "angle", angle);
+    await expect
+      .poll(() => disabled(page, "uniqueness"), `${angle}`)
+      .toBe(true);
     await expect(row(page, "uniqueness")).toContainText(
-      "Seamless squares are one pattern"
+      "One Piece is one pattern"
     );
-    await chooseOrientation(page, "Diagonal");
+    await chooseLayout(page, "Each Square");
     await expect.poll(() => disabled(page, "uniqueness")).toBe(false);
   }
   // (another part's Uniqueness is its own)
-  await chooseOrientation(page, "Seamless Vertical");
+  await chooseLayout(page, "One Piece");
   await chooseSlot(page, "panel");
   await chooseTexture(page, "Wood");
   await openMore(page);
@@ -2729,7 +2796,7 @@ test("the link beside Scale shows Scale Y and Z apart, and drops them linked aga
   await closeMaterials(page);
 });
 
-test("Reset puts back Orientation and Scale Y and Z with the texture's numbers", async ({
+test("Reset puts back the squares' laying and Scale Y and Z with the texture's numbers", async ({
   page,
 }) => {
   await openMaterials(page);
@@ -2737,24 +2804,36 @@ test("Reset puts back Orientation and Scale Y and Z with the texture's numbers",
   await chooseTexture(page, "Wood");
   const reset = dialog(page).locator("[data-material-reset-look]");
   await expect(reset).toBeDisabled();
-  await chooseOrientation(page, "Framed Diagonal");
+  await chooseLayout(page, "Each Square");
   await expect(reset).toBeEnabled();
+  await setSlider(page, "angle", 45);
+  await setSlider(page, "rings", 1);
+  await setSlider(page, "ringAngle", 90);
   await scaleLink(page).click();
+  await expect
+    .poll(async () => (await materials(page)).board.ringAngle)
+    .toBe(90);
   await reset.click();
   await expect
-    .poll(async () => {
-      const { orientation, scaleY, scaleZ } = (await materials(page)).board;
-      return { orientation, scaleY, scaleZ };
-    })
-    .toEqual({ orientation: "alternating", scaleY: null, scaleZ: null });
+    .poll(async () =>
+      pick((await materials(page)).board, [...LAYING, "scaleY", "scaleZ"])
+    )
+    .toEqual({
+      layout: "alternating",
+      angle: 0,
+      rings: 0,
+      ringAngle: 0,
+      scaleY: null,
+      scaleZ: null,
+    });
   await expect(reset).toBeDisabled();
   await closeMaterials(page);
 });
 
 // (task 12, the review's ruling) Two parts with one material stay linked
-// when one is a board square's part given an orientation the other cannot
-// hold; between two square parts, orientation counts
-test("Orientation keeps a square part linked to a part that has none", async ({
+// when one is a board square's part given a way of laying its pattern the
+// other cannot hold; between two square parts, it counts
+test("Layout keeps a square part linked to a part that has none", async ({
   page,
 }) => {
   const wood = textureDefaults("wood", "board");
@@ -2768,17 +2847,17 @@ test("Orientation keeps a square part linked to a part that has none", async ({
   await chooseSlot(page, "board1");
   const linkedRow = editing(page).locator("[data-material-linked]");
   await expect(linkedRow).toContainText("Dark Squares, Unplayed Pieces");
-  await chooseOrientation(page, "Diagonal");
+  await chooseLayout(page, "Each Square");
   await closeMaterials(page);
   await openMaterials(page);
   await chooseSlot(page, "board1");
-  // The Dark Squares (Diagonal too, as linked) and the panel (which keeps
-  // none) both still linked
+  // The Dark Squares (Each Square too, as linked) and the panel (which
+  // keeps none) both still linked
   await expect(linkedRow).toContainText("Dark Squares, Unplayed Pieces");
   // Dark Squares turned another way: no longer the Light Squares' alike
   await chooseSlot(page, "board2");
   await unlink(page);
-  await chooseOrientation(page, "Seamless Horizontal");
+  await chooseLayout(page, "One Piece");
   await closeMaterials(page);
   await openMaterials(page);
   await chooseSlot(page, "board1");

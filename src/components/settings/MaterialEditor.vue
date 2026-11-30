@@ -283,7 +283,7 @@
 </template>
 
 <script>
-import { intersection, isEqual } from "lodash";
+import { intersection, isEqual, pick } from "lodash";
 import {
   BOARD_SLOTS,
   BORDERED_SLOTS,
@@ -291,8 +291,10 @@ import {
   CAP_BORDERS,
   DEFAULT_BORDER,
   FIELDS,
-  FRAME_ORIENTATIONS,
-  ORIENTATIONS,
+  FRAME_LAYOUTS,
+  LAYING_FIELDS,
+  LAYOUTS,
+  MAX_RINGS,
   ORIENTED_SLOTS,
   PIECE_SLOTS,
   SLOT_GROUP,
@@ -316,34 +318,51 @@ import { configScope, localEntry } from "../../settings/scope";
 
 // The fields: the most used first, the rest under More. Pattern is shown as
 // Contrast: how strongly the texture's pattern shows (on wood, its colour
-// variation too: utils/materials.js FIELDS). Orientation, the board
-// squares' alone, is a select; the rest are sliders (Scale Y, apart from
-// Scale, shown with it: the template).
-const MAIN_FIELDS = ["roughness", "scale", "pattern", "orientation"];
+// variation too: utils/materials.js FIELDS). How the pattern is laid
+// (LAYING_FIELDS: the board squares' and the frame's alone) is a row of
+// buttons for Layout, and sliders; the rest are sliders (Scale Y, apart
+// from Scale, shown with it: the template).
+const MAIN_FIELDS = ["roughness", "scale", "pattern", ...LAYING_FIELDS];
 // (no Metalness: the texture decides it, utils/materials.js
 // textureMetalness)
 const MORE_FIELDS = ["uniqueness", "sheen", "clearcoat", "bump"];
 // The pattern's own: not shown without a texture
-const PATTERN_FIELDS = ["scale", "pattern", "orientation"];
+const PATTERN_FIELDS = ["scale", "pattern", ...LAYING_FIELDS];
 // The fields an edit writes besides FIELDS
-const PATTERN_WAYS = ["scaleY", "scaleZ", "orientation"];
+const PATTERN_WAYS = ["scaleY", "scaleZ", ...LAYING_FIELDS];
 // A piece's own, for any texture (Everything's, Flats' and Capstones')
 const PIECE_WAYS = ["border"];
 // What choosing a texture keeps of the part's (Reset alone puts them
 // back): its border and how it lays its pattern
-const KEPT_WAYS = ["border", "orientation"];
+const KEPT_WAYS = ["border", ...LAYING_FIELDS];
 // Each border part, by the piece whose border it draws: not offered where
 // that piece's border is None
 const BORDER_OF = { flatBorder: "flat", capBorder: "cap" };
-// Which orientations a slot lays its pattern by: the board's squares'
-// parts' (ORIENTATIONS) or the frame's own (FRAME_ORIENTATIONS); none for
-// any other part
-const orientationsOf = (slot) =>
+// Which layouts a slot lays its pattern by: the board's squares' parts'
+// (LAYOUTS, with an angle and rings) or the frame's own (FRAME_LAYOUTS,
+// with an angle for One Piece); none for any other part
+const layoutsOf = (slot) =>
   ORIENTED_SLOTS.includes(slot)
-    ? ORIENTATIONS
+    ? LAYOUTS
     : slot === "frame"
-    ? FRAME_ORIENTATIONS
+    ? FRAME_LAYOUTS
     : null;
+// Which of LAYING_FIELDS a slot shows for its material: every one on the
+// squares, Ring Angle only once there are rings; the frame's Layout, and
+// its Angle for One Piece
+const layingShown = (slot, material) => {
+  if (ORIENTED_SLOTS.includes(slot)) {
+    return LAYING_FIELDS.filter(
+      (field) => field !== "ringAngle" || material.rings > 0
+    );
+  }
+  if (slot === "frame") {
+    return isSeamless(material.layout) ? ["layout", "angle"] : ["layout"];
+  }
+  return [];
+};
+// An angle as shown: in degrees
+const degrees = (value) => `${Math.round(value)}°`;
 // Scale's other two ways, apart from it
 const SCALE_WAYS = ["scaleY", "scaleZ"];
 const NEED_TEXTURE = ["uniqueness", "bump"];
@@ -620,11 +639,10 @@ export default {
         editor: {
           lowQuality: this.lowQuality,
           border: BORDER_SLOTS.includes(this.slot),
-          // (a Seamless board's squares, or frame, are one pattern:
+          // (a One Piece board's squares, or frame, are one pattern:
           // Uniqueness unread)
           seamless:
-            Boolean(orientationsOf(this.slot)) &&
-            isSeamless(this.material.orientation),
+            Boolean(layoutsOf(this.slot)) && isSeamless(this.material.layout),
         },
       };
     },
@@ -659,23 +677,46 @@ export default {
           ),
           set: (dispatch, value) => this.setField("border", value),
         }),
-        orientation: localEntry("material:orientation", {
-          label: "materials.fields.orientation",
+        // (a row of buttons, each with its picture: three for the squares,
+        // two for the frame)
+        layout: localEntry("material:layout", {
+          label: "materials.fields.layout",
           control: "select",
-          // (a menu for the frame's three too: their labels are too long to
-          // share a line)
-          dropdown: true,
-          options: (orientationsOf(this.slot) || ORIENTATIONS).map((value) => ({
-            label: "materials.orientations." + value,
+          options: (layoutsOf(this.slot) || LAYOUTS).map((value) => ({
+            label: "materials.layouts." + value,
             value,
+            icon: "layout_" + value,
           })),
-          set: (dispatch, value) => this.setField("orientation", value),
+          set: (dispatch, value) => this.setField("layout", value),
+        }),
+        angle: slider("angle", {
+          min: 0,
+          max: 165,
+          step: 15,
+          format: degrees,
+        }),
+        rings: slider("rings", {
+          min: 0,
+          max: MAX_RINGS,
+          step: 1,
+          format: (value) =>
+            value === 0
+              ? this.$t("Off")
+              : value >= MAX_RINGS
+              ? this.$t("materials.allRings")
+              : String(value),
+        }),
+        ringAngle: slider("ringAngle", {
+          min: 0,
+          max: 165,
+          step: 15,
+          format: degrees,
         }),
         scaleY: slider("scaleY"),
         scaleZ: slider("scaleZ"),
         ...Object.fromEntries(
           [
-            ...MAIN_FIELDS.filter((field) => field !== "orientation"),
+            ...MAIN_FIELDS.filter((field) => !LAYING_FIELDS.includes(field)),
             ...MORE_FIELDS,
           ].map((field) => [
             field,
@@ -718,7 +759,8 @@ export default {
         : MAIN_FIELDS.filter(
             (field) =>
               (this.look !== "none" || !PATTERN_FIELDS.includes(field)) &&
-              (field !== "orientation" || orientationsOf(this.slot))
+              (!LAYING_FIELDS.includes(field) ||
+                layingShown(this.slot, this.material).includes(field))
           );
       return fields.map((field) => this.allEntries[field]);
     },
@@ -867,18 +909,20 @@ export default {
           : 1,
       };
     },
-    // (Orientation counts only between two parts that lay their pattern
+    // (How the pattern is laid counts only between two parts that lay it
     // the same ways, two of the board's squares' parts: any other part
     // keeps its own, or the default, and draws none)
     sameAs(part) {
       const look = this.lookOf(part);
       const shown = this.lookOf(this.shown);
       const ways = [part, this.shown].map((key) =>
-        orientationsOf(key.split(":")[0])
+        layoutsOf(key.split(":")[0])
       );
       if (!ways[0] || ways[0] !== ways[1]) {
-        delete look.orientation;
-        delete shown.orientation;
+        LAYING_FIELDS.forEach((field) => {
+          delete look[field];
+          delete shown[field];
+        });
       }
       // (and Border between two parts that hold one: Everything's, Flats'
       // and Capstones')
@@ -1128,16 +1172,16 @@ export default {
         const [slot, p] = part.split(":");
         const player = Number(p) || 1;
         // (a part that lays its pattern other ways than this one keeps its
-        // own orientation)
-        const ways = orientationsOf(slot);
+        // own way of laying it)
+        const ways = layoutsOf(slot);
         set = setSlot(
           set,
           slot,
           player,
-          ways && ways !== orientationsOf(this.slot)
+          ways && ways !== layoutsOf(this.slot)
             ? {
                 ...material,
-                orientation: this.materialOf(slot, player).orientation,
+                ...pick(this.materialOf(slot, player), LAYING_FIELDS),
               }
             : material
         );

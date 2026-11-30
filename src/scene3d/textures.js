@@ -787,10 +787,12 @@ export const TEXTURE_HEAD = /* glsl */ `
   // the part's own x, y (its height) and z: Scale X's, Z's and Y's, uMatC's
   // x, w and z; a square's
   // turn, in x-z from x toward z, and its frame: [z mirrored (−1) or not
-  // (1), where its middle lies on a Seamless board, Seamless (1) or not],
-  // scene.js slotSquares, and the angle its pattern runs at on the board
-  // (layout.js orientationAngle); turn, frame and angle unread but on the
-  // board's squares)
+  // (1), where its middle lies in a One Piece pattern, One Piece (1) or
+  // not], scene.js slotSquares, and the angle by which its scales are laid
+  // on the board's axes (layout.js squarePattern's boardAngle: a One Piece
+  // inside's angle, else 0, its scales turned with its pattern); turn,
+  // frame and angle read on the board's squares, and on the frame and the
+  // board's sides laid One Piece (uMatSeamless), unread elsewhere)
   Surface surfaceAt(
     int kind,
     vec3 p,
@@ -818,10 +820,10 @@ export const TEXTURE_HEAD = /* glsl */ `
     }
     // Uniqueness moves each piece (or square) to its own region of the
     // pattern, and turns a piece's wood grain one way or the other; a
-    // square is turned by its orientation instead (and mirrored as the board
-    // is, so that its pattern is fixed to the board's files and ranks), and
-    // a Seamless square moved to its place on the board, all its squares one
-    // pattern, Uniqueness unread
+    // square is turned by its layout's angle instead (and mirrored as the
+    // board is, so that its pattern is fixed to the board's files and
+    // ranks), and a One Piece square moved to its place in the one pattern,
+    // Uniqueness unread
     float uniqueness = a.z;
     vec3 g = patternScales;
     // (what wood's relief is made as deep as, where a square's scales are
@@ -852,8 +854,9 @@ export const TEXTURE_HEAD = /* glsl */ `
       // the scaled point draws it (along the grain stretched, as below). A
       // pattern not turned is scaled on the board's axes already, and three
       // scales alike scale it alike every way: both left as they are. Every
-      // other square is its own cut: scaled first, then turned, its scales
-      // turned with its pattern.
+      // other square, and each square of a One Piece ring's strip (given
+      // angle 0: layout.js squarePattern), is its own cut: scaled first,
+      // then turned, its scales turned with its pattern.
       if (
         frame.w > 0.5 && angle != 0.0 && !(g.x == g.y && g.y == g.z)
       ) {
@@ -1239,7 +1242,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       texScales = texScales.zyx;
     }
   #endif
-  // (a square's turn, frame and angle, by its material's orientation:
+  // (a square's turn, frame and angle, by its material's layout:
   // scene.js slotSquares; the frame laid Seamless as a Seamless square,
   // the whole frame one block; every other part's turned by its seed)
   #ifdef MAT_SQUARES

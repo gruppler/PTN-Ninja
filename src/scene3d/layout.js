@@ -231,50 +231,70 @@ export function squares({ size, transform }) {
   return list;
 }
 
-// How a square's pattern runs on the board, by its material's orientation
-// (utils/materials.js ORIENTATIONS), at `file` and `rank` (from 0) of a
-// board of `size`: its angle from the file axis toward the rank axis,
-// looking down with a1 at the bottom left (0 along the ranks, left to
-// right, as an unturned square's runs; π/2 up the files; π/4 "/").
-// Seamless Horizontal's is 0 and Seamless Vertical's π/2, the squares of
-// each one pattern (patternFrame). Framed
-// Diagonal's: a frame round a diagonal: the outer ring's sides along their
-// edge, its corners across the corner ("/" at the top left and the bottom
-// right, "\" at the others), every square inside "/". Anything else is
-// Alternating's.
-export function orientationAngle(orientation, file, rank, size) {
-  const DIAGONAL = Math.PI / 4;
-  switch (orientation) {
-    case "seamlessHorizontal":
-    case "horizontal":
-      return 0;
-    case "seamlessVertical":
-    case "vertical":
-      return Math.PI / 2;
-    case "diagonal":
-      return DIAGONAL;
-    case "framedDiagonal": {
-      const last = size - 1;
-      const onFileEdge = file === 0 || file === last;
-      const onRankEdge = rank === 0 || rank === last;
-      if (onFileEdge && onRankEdge) {
-        return (file === 0) === (rank === 0) ? -DIAGONAL : DIAGONAL;
-      }
-      if (onRankEdge) {
-        return 0;
-      }
-      if (onFileEdge) {
-        return Math.PI / 2;
-      }
-      return DIAGONAL;
+// How a square lays its pattern on the board, by its material's laying
+// (utils/materials.js: `layout`, `angle`, `rings`, `ringAngle`; null for
+// the default, Alternating at 0°), at `file` and `rank` (from 0) of a board
+// of `size`: `angle`, the angle its pattern runs at, from the file axis
+// toward the rank axis, looking down with a1 at the bottom left (0 along
+// the ranks, left to right, as an unturned square's runs; π/2 up the
+// files; π/4 "/"), in radians within (−π/2, π/2]; `seamless`, whether its
+// pattern runs on unbroken into its neighbours' at that angle
+// (patternFrame); and `boardAngle`, the angle its scales are laid on the
+// board's axes by (textures.js surfaceAt): its angle where it is one slab
+// over the board (the inside laid One Piece), else 0, its scales turned
+// with its pattern.
+//
+// The rings: a square k squares in from the board's edge (k = min(file,
+// rank, last − file, last − rank)) is a ring square while k is under the
+// rings drawn (min(rings, ⌈size / 2⌉)), but the single centre square of an
+// odd board. On a side of its ring it runs `ringAngle` from that side
+// (along the bottom and top, on from 0; along the left and right, on from
+// 90°); on a corner, 135° on at the bottom left and top right, 45° on at
+// the others. Ring squares never alternate; laid One Piece, each side of a
+// ring is one strip, its corners each their own cut.
+export function squarePattern(laying, file, rank, size) {
+  const {
+    layout = "alternating",
+    angle = 0,
+    rings = 0,
+    ringAngle = 0,
+  } = laying || {};
+  const last = size - 1;
+  const k = Math.min(file, rank, last - file, last - rank);
+  const centre = size % 2 === 1 && file === last / 2 && rank === last / 2;
+  let degrees;
+  let seamless = layout === "seamless";
+  let ring = false;
+  if (k < Math.min(rings, Math.ceil(size / 2)) && !centre) {
+    ring = true;
+    const bottom = rank === k;
+    const top = rank === last - k;
+    const left = file === k;
+    const right = file === last - k;
+    if ((bottom || top) && (left || right)) {
+      degrees = ((bottom && left) || (top && right) ? 135 : 45) + ringAngle;
+      seamless = false;
+    } else {
+      degrees = (bottom || top ? 0 : 90) + ringAngle;
     }
-    default:
-      return (file + rank) % 2 ? Math.PI / 2 : 0;
+  } else {
+    degrees = angle + (layout === "alternating" && (file + rank) % 2 ? 90 : 0);
   }
+  // (within (−90, 90]: as the orientations before drew theirs, "\" −45°)
+  degrees = ((degrees % 180) + 180) % 180;
+  if (degrees > 90) {
+    degrees -= 180;
+  }
+  const radians = (degrees / 180) * Math.PI;
+  return {
+    angle: radians,
+    seamless,
+    boardAngle: seamless && !ring ? radians : 0,
+  };
 }
 
 // How a square's own frame (squares' entry) is laid onto its pattern for
-// the board angle `angle` (orientationAngle's): its z mirrored (`mirror`
+// the board angle `angle` (squarePattern's): its z mirrored (`mirror`
 // −1, where the board is flipped) and then turned by `turn` (in x-z, from
 // x toward z, within [−π, π]), so that its pattern is a function of the
 // board's files and ranks alone, its x running at `angle`, whichever way

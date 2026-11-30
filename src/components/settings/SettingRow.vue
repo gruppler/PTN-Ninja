@@ -72,6 +72,7 @@
           :options="buttonOptions"
           :disable="state.disabled"
           :class="{ 'setting-buttons--dark': isDark }"
+          :stack="stacked"
           class="full-width"
           toggle-color="primary"
           unelevated
@@ -362,6 +363,11 @@ export default {
         icon,
         attrs: { "data-value": value },
       }));
+    },
+    // Buttons with pictures show each over its label, so that more fit a
+    // row
+    stacked() {
+      return this.options.some(({ icon }) => Boolean(icon));
     },
     // As the dark prop of Quasar's own components falls back
     isDark() {

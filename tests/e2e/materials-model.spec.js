@@ -7,8 +7,9 @@ const {
   BORDERS,
   DEFAULTS,
   FIELDS,
-  FRAME_ORIENTATIONS,
-  ORIENTATIONS,
+  FRAME_LAYOUTS,
+  LAYING_FIELDS,
+  LAYOUTS,
   ORIENTED_SLOTS,
   PIECE_SLOTS,
   collapse,
@@ -16,6 +17,7 @@ const {
   drawnBorder,
   emptyMaterialSet,
   hasMaterials,
+  isSeamless,
   normalizeMaterial,
   normalizeMaterialSet,
   resolveMaterials,
@@ -44,6 +46,8 @@ const {
   woodAmounts,
 } = require("../../src/scene3d/textures.js");
 const { parseImportedTheme } = require("../../src/themes.js");
+const { squarePattern } = require("../../src/scene3d/layout.js");
+const { pick } = require("lodash");
 
 const PIECE = {
   texture: "none",
@@ -57,7 +61,10 @@ const PIECE = {
   frost: 0,
   scaleY: null,
   scaleZ: null,
-  orientation: "alternating",
+  layout: "alternating",
+  angle: 0,
+  rings: 0,
+  ringAngle: 0,
   border: "ring",
 };
 const W = { ...PIECE, texture: "wood", roughness: 0.3 };
@@ -88,7 +95,7 @@ test("an empty set resolves to today's look", () => {
   expect(r.panel.roughness).toBe(0.8);
   expect(r.frame.roughness).toBe(0.6);
   expect(r.board1).toEqual({ ...PIECE, roughness: 0.8 });
-  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, orientation: "rails" });
+  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, layout: "rails" });
   expect(r).not.toHaveProperty("rings");
   expect(r).not.toHaveProperty("table");
   expect(DEFAULTS.piece).toEqual(PIECE);
@@ -106,7 +113,7 @@ test("all reaches every slot without its own", () => {
     expect(r[key]).toEqual(W);
   }
   // (the frame laid along its rails, as everything taking all's)
-  expect(r.frame).toEqual({ ...W, orientation: "rails" });
+  expect(r.frame).toEqual({ ...W, layout: "rails" });
   expect(r).not.toHaveProperty("rings");
 });
 
@@ -139,7 +146,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       texture: "wood",
       roughness: 0.65,
       pattern: 0.6,
-      orientation: "rails",
+      layout: "rails",
     });
   }
   // What all sets reaches every part; a part's own still beats it
@@ -151,7 +158,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
     ...PIECE,
     roughness: 0.6,
     sheen: 1,
-    orientation: "rails",
+    layout: "rails",
   });
   expect(hasMaterials(normalizeMaterialSet({ all: {} }))).toBe(true);
 });
@@ -172,7 +179,7 @@ test("a slot's own beats its parent", () => {
   expect(r.board1).toEqual(B);
   expect(r.board2).toEqual(B);
   expect(r.panel).toEqual(B);
-  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, orientation: "rails" });
+  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, layout: "rails" });
 
   set = setSlot(set, "board2", 1, D);
   r = resolveMaterials(set);
@@ -419,7 +426,7 @@ test("normalising repairs anything and never throws", () => {
   expect(normalizeMaterialSet({ frame: { roughness: -1 } }).frame).toEqual({
     ...PIECE,
     roughness: 0,
-    orientation: "rails",
+    layout: "rails",
   });
   expect(normalizeMaterialSet({ board: { roughness: "x" } }).board).toEqual({
     ...PIECE,
@@ -812,54 +819,22 @@ test("slotMaterial is the material resolveMaterials draws", () => {
   );
 });
 
-// (task 12) How the board's squares lay their pattern, and Scale Y and Z:
-// whole in a slot, Orientation the board's squares' alone (Alternating by
-// default), Scale Y and Z "as Scale" (null) unless set
-test("Orientation and Scale Y and Z are stored as the other fields", () => {
-  expect(ORIENTATIONS).toEqual([
-    "seamlessHorizontal",
-    "seamlessVertical",
-    "horizontal",
-    "vertical",
-    "alternating",
-    "diagonal",
-    "framedDiagonal",
-  ]);
-  expect(ORIENTED_SLOTS).toEqual(["board", "board1", "board2"]);
-  for (const texture of ["none", "stone", "wood", "metal"]) {
-    expect(textureDefaults(texture).orientation).toBe("alternating");
+// (task 12) Scale Y and Z: whole in a slot, "as Scale" (null) unless set
+const theme = () =>
+  parseImportedTheme(
+    JSON.stringify({
+      name: "T",
+      colors: { primary: "#fff" },
+      materials: {
+        board2: { texture: "wood", scaleY: 0.7, scaleZ: 0.2 },
+      },
+    })
+  ).materials;
+test("Scale Y and Z are stored as the other fields", () => {
+  for (const texture of ["none", "stone", "wood"]) {
     expect(textureDefaults(texture).scaleY).toBeNull();
     expect(textureDefaults(texture).scaleZ).toBeNull();
   }
-  // Each value kept; Seamless (now two) Seamless Horizontal, which it drew;
-  // Random and Aligned (no longer offered) and anything else Alternating
-  for (const orientation of ORIENTATIONS) {
-    expect(
-      normalizeMaterial({ texture: "wood", orientation }).orientation
-    ).toBe(orientation);
-  }
-  expect(
-    normalizeMaterial({ texture: "wood", orientation: "seamless" }).orientation
-  ).toBe("seamlessHorizontal");
-  for (const orientation of [
-    "random",
-    "aligned",
-    "Seamless",
-    "",
-    3,
-    null,
-    undefined,
-    {},
-  ]) {
-    expect(
-      normalizeMaterial({ texture: "wood", orientation }).orientation
-    ).toBe("alternating");
-  }
-  // (none has no pattern to lay)
-  expect(
-    normalizeMaterial({ texture: "none", orientation: "seamlessVertical" })
-      .orientation
-  ).toBe("alternating");
   // Scale Y and Z: a number clamped, else null (as Scale)
   for (const field of ["scaleY", "scaleZ"]) {
     expect(normalizeMaterial({ texture: "wood", [field]: 0.2 })[field]).toBe(
@@ -902,91 +877,337 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
     scale: 0.3,
     scaleY: null,
     scaleZ: null,
-    orientation: "alternating",
+    layout: "alternating",
   });
 
-  // Orientation is the board's squares' alone: every other slot keeps the
-  // default
-  const seamless = {
-    texture: "wood",
-    orientation: "seamlessVertical",
-    scaleY: 0.25,
-    scaleZ: 0.75,
-  };
+  // Scale Y and Z are every slot's, as Scale is; all keeps them
+  const apart = { texture: "wood", scaleY: 0.25, scaleZ: 0.75 };
   const set = normalizeMaterialSet({
-    all: seamless,
-    board: seamless,
-    board1: seamless,
-    board2: seamless,
-    panel: seamless,
-    frame: seamless,
-    players: { sync: false, 1: { flat: seamless }, 2: { cap: seamless } },
+    all: apart,
+    panel: apart,
+    frame: apart,
+    players: { sync: false, 1: { flat: apart } },
   });
-  for (const slot of ORIENTED_SLOTS) {
-    expect(set[slot].orientation, slot).toBe("seamlessVertical");
-  }
-  expect(set.panel.orientation).toBe("alternating");
-  // (the frame keeps a Seamless of its own: task 24)
-  expect(set.frame.orientation).toBe("seamlessVertical");
   for (const slot of ["panel", "frame"]) {
     expect(set[slot].scaleZ, slot).toBe(0.75);
   }
-  expect(set.players[1].flat.orientation).toBe("alternating");
-  expect(set.players[2].cap.orientation).toBe("alternating");
   expect(set.players[1].flat.scaleY).toBe(0.25);
-  // all keeps Scale Y and Z, as it keeps Scale, and no Orientation
-  expect(set.all).toEqual({ texture: "wood", scaleY: 0.25, scaleZ: 0.75 });
+  expect(set.all).toEqual(apart);
   for (const slot of [...BOARD_SLOTS, "flat", "cap"]) {
-    const edited = setSlot(emptyMaterialSet(), slot, 1, seamless);
+    const edited = setSlot(emptyMaterialSet(), slot, 1, apart);
     const own = BOARD_SLOTS.includes(slot)
       ? edited[slot]
       : edited.players[1][slot];
-    expect(own.orientation, slot).toBe(
-      ORIENTED_SLOTS.includes(slot) || slot === "frame"
-        ? "seamlessVertical"
-        : "alternating"
-    );
     expect(own.scaleZ, slot).toBe(0.75);
   }
-  // The squares draw their slot's
   const resolved = resolveMaterials(
-    withSlots([
-      ["all", 1, { texture: "wood", scaleZ: 0.1 }],
-      ["board1", 1, { texture: "wood", orientation: "vertical" }],
-      ["board2", 1, { texture: "stone", orientation: "horizontal" }],
-    ])
+    withSlots([["all", 1, { texture: "wood", scaleZ: 0.1 }]])
   );
-  expect(resolved.board1.orientation).toBe("vertical");
-  expect(resolved.board2.orientation).toBe("horizontal");
-  expect(resolved.panel.orientation).toBe("alternating");
   expect(resolved.frame.scaleZ).toBe(0.1);
   expect(resolved.pieces[1].flat.scaleZ).toBe(0.1);
-  expect(slotLook(resolved.board2, 1).orientation).toBe("horizontal");
+  expect(theme().board2).toMatchObject({ scaleY: 0.7, scaleZ: 0.2 });
+});
 
-  // Through theme code, as the other fields
+// (task 25) How the board's squares lay their pattern: Layout, Angle,
+// Rings and Ring Angle, each a field of its own, in place of the seven
+// Orientations, which read through this table (and are never written
+// again)
+const READ = {
+  seamlessHorizontal: ["seamless", 0, 0, 0],
+  seamless: ["seamless", 0, 0, 0],
+  seamlessVertical: ["seamless", 90, 0, 0],
+  horizontal: ["each", 0, 0, 0],
+  vertical: ["each", 90, 0, 0],
+  alternating: ["alternating", 0, 0, 0],
+  diagonal: ["each", 45, 0, 0],
+  framedDiagonal: ["each", 45, 1, 0],
+};
+const laid = ([layout, angle, rings, ringAngle]) => ({
+  layout,
+  angle,
+  rings,
+  ringAngle,
+});
+test("Layout, Angle, Rings and Ring Angle lay the squares, and old Orientations read as them", () => {
+  expect(LAYOUTS).toEqual(["seamless", "each", "alternating"]);
+  expect(LAYING_FIELDS).toEqual(["layout", "angle", "rings", "ringAngle"]);
+  expect(ORIENTED_SLOTS).toEqual(["board", "board1", "board2"]);
+  for (const texture of ["none", "stone", "wood", "metal"]) {
+    for (const group of ["piece", "board", "panel"]) {
+      expect(
+        pick(textureDefaults(texture, group), LAYING_FIELDS),
+        `${texture} ${group}`
+      ).toEqual(laid(["alternating", 0, 0, 0]));
+    }
+  }
+  const board = (input) => normalizeMaterialSet({ board: input }).board;
+  // The table, through a slot and through normalizeMaterial; missing:
+  // Alternating
+  for (const [orientation, want] of Object.entries(READ)) {
+    for (const read of [
+      board({ texture: "wood", orientation }),
+      normalizeMaterial({ texture: "wood", orientation }),
+    ]) {
+      expect(pick(read, LAYING_FIELDS), orientation).toEqual(laid(want));
+      expect(read, orientation).not.toHaveProperty("orientation");
+    }
+  }
+  for (const orientation of ["random", "aligned", "rails", "", 3, null, {}]) {
+    expect(
+      pick(board({ texture: "wood", orientation }), LAYING_FIELDS),
+      String(orientation)
+    ).toEqual(laid(["alternating", 0, 0, 0]));
+  }
+  expect(pick(board({ texture: "wood" }), LAYING_FIELDS)).toEqual(
+    laid(["alternating", 0, 0, 0])
+  );
+  // (none has no pattern to lay)
+  expect(
+    pick(board({ texture: "none", orientation: "diagonal" }), LAYING_FIELDS)
+  ).toEqual(laid(["alternating", 0, 0, 0]));
+  expect(
+    pick(
+      board({ texture: "none", layout: "seamless", angle: 30, rings: 2 }),
+      LAYING_FIELDS
+    )
+  ).toEqual(laid(["alternating", 0, 0, 0]));
+  // The new fields win over an old Orientation stored beside them
+  expect(
+    pick(
+      board({
+        texture: "wood",
+        orientation: "framedDiagonal",
+        layout: "each",
+        angle: 30,
+      }),
+      LAYING_FIELDS
+    )
+  ).toEqual(laid(["each", 30, 0, 0]));
+  // Each layout kept; any other Alternating
+  for (const layout of LAYOUTS) {
+    expect(board({ texture: "wood", layout }).layout).toBe(layout);
+  }
+  for (const layout of ["rails", "Seamless", "", 1, null]) {
+    expect(board({ texture: "wood", layout }).layout, String(layout)).toBe(
+      "alternating"
+    );
+  }
+  // Angles: 0 to 165 in steps of 15, a number outside snapped to the
+  // nearest 15 and taken modulo 180; anything else 0
+  for (const field of ["angle", "ringAngle"]) {
+    for (const [value, want] of [
+      [0, 0],
+      [15, 15],
+      [165, 165],
+      [20, 15],
+      [23, 30],
+      [172, 165],
+      [176, 0],
+      [180, 0],
+      [195, 15],
+      [-15, 165],
+      [-100, 75],
+      [405, 45],
+      ["45", 0],
+      [NaN, 0],
+      [null, 0],
+    ]) {
+      expect(
+        board({ texture: "wood", layout: "each", [field]: value })[field],
+        `${field} ${value}`
+      ).toBe(want);
+    }
+  }
+  // Rings: an integer, 0 to 4
+  for (const [value, want] of [
+    [0, 0],
+    [1, 1],
+    [4, 4],
+    [2.4, 2],
+    [2.6, 3],
+    [9, 4],
+    [-1, 0],
+    ["2", 0],
+    [null, 0],
+  ]) {
+    expect(
+      board({ texture: "wood", layout: "each", rings: value }).rings,
+      String(value)
+    ).toBe(want);
+  }
+  // A material written holds the four and no Orientation: an edit, a set,
+  // a theme's code
+  const edited = setSlot(emptyMaterialSet(), "board1", 1, {
+    texture: "wood",
+    orientation: "vertical",
+  });
+  expect(edited.board1).not.toHaveProperty("orientation");
+  expect(pick(edited.board1, LAYING_FIELDS)).toEqual(laid(READ.vertical));
   const theme = parseImportedTheme(
     JSON.stringify({
       name: "T",
       colors: { primary: "#fff" },
       materials: {
-        board2: {
-          texture: "wood",
-          orientation: "framedDiagonal",
-          scaleY: 0.7,
-          scaleZ: 0.2,
-        },
-        board1: { texture: "wood", orientation: "random" },
-        frame: { texture: "wood", orientation: "seamlessHorizontal" },
+        board2: { texture: "wood", orientation: "framedDiagonal" },
+        board1: { texture: "wood", layout: "seamless", angle: 135, rings: 2 },
+        frame: { texture: "wood", orientation: "seamlessVertical" },
       },
     })
   );
-  expect(theme.materials.board2).toMatchObject({
-    orientation: "framedDiagonal",
-    scaleY: 0.7,
-    scaleZ: 0.2,
+  expect(theme.materials.board2).not.toHaveProperty("orientation");
+  expect(pick(theme.materials.board2, LAYING_FIELDS)).toEqual(
+    laid(READ.framedDiagonal)
+  );
+  expect(pick(theme.materials.board1, LAYING_FIELDS)).toEqual(
+    laid(["seamless", 135, 2, 0])
+  );
+  expect(theme.materials.frame).toMatchObject({
+    layout: "seamless",
+    angle: 90,
   });
-  expect(theme.materials.board1.orientation).toBe("alternating");
-  expect(theme.materials.frame.orientation).toBe("seamlessHorizontal");
+  expect(theme.materials.frame).not.toHaveProperty("orientation");
+  // Only the squares' slots lay their pattern so: every other slot (but
+  // the frame: below) keeps the defaults; all holds none
+  const ringed = { texture: "wood", layout: "each", angle: 45, rings: 2 };
+  const set = normalizeMaterialSet({
+    all: ringed,
+    board: ringed,
+    board1: ringed,
+    board2: ringed,
+    panel: ringed,
+    players: { sync: false, 1: { flat: ringed }, 2: { cap: ringed } },
+  });
+  for (const slot of ORIENTED_SLOTS) {
+    expect(pick(set[slot], LAYING_FIELDS), slot).toEqual(
+      laid(["each", 45, 2, 0])
+    );
+  }
+  for (const material of [set.panel, set.players[1].flat, set.players[2].cap]) {
+    expect(pick(material, LAYING_FIELDS)).toEqual(
+      laid(["alternating", 0, 0, 0])
+    );
+  }
+  expect(set.all).toEqual({ texture: "wood" });
+  // The squares draw their slot's, as looked
+  const resolved = resolveMaterials({ board2: ringed });
+  expect(resolved.board2).toMatchObject({ layout: "each", rings: 2 });
+  expect(slotLook(resolved.board2, 1)).toMatchObject({
+    layout: "each",
+    angle: 45,
+    rings: 2,
+  });
+  expect(isSeamless("seamless")).toBe(true);
+  expect(isSeamless("each")).toBe(false);
+});
+
+// (task 25) Where each square's pattern runs, by the ring rule: degrees
+// modulo 180, from the files' way toward the ranks', of squarePattern's
+// angle
+const degreesOf = ({ angle }) =>
+  Math.round((((angle * 180) / Math.PI) % 180) + 180) % 180;
+const patternAt = (laying, size) => {
+  const out = {};
+  for (let rank = 0; rank < size; rank++) {
+    for (let file = 0; file < size; file++) {
+      out[`${file},${rank}`] = squarePattern(laying, file, rank, size);
+    }
+  }
+  return out;
+};
+test("the ring rule lays each square's pattern", () => {
+  for (const size of [3, 5, 6, 8]) {
+    const last = size - 1;
+    for (const rings of [0, 1, 2, 4]) {
+      for (const ringAngle of [0, 45, 90]) {
+        for (const layout of ["each", "alternating", "seamless"]) {
+          const angle = 30;
+          const laying = { layout, angle, rings, ringAngle };
+          const drawn = Math.min(rings, Math.ceil(size / 2));
+          Object.entries(patternAt(laying, size)).forEach(([at, got]) => {
+            const [file, rank] = at.split(",").map(Number);
+            const what = `${size}×${size} ${JSON.stringify(laying)} ${at}`;
+            const k = Math.min(file, rank, last - file, last - rank);
+            const centre = size % 2 === 1 && k === last / 2;
+            let want;
+            let seamless = layout === "seamless";
+            if (k < drawn && !centre) {
+              const across = rank === k || rank === last - k;
+              const along = file === k || file === last - k;
+              if (across && along) {
+                // (corners across the corner: "\" bottom left and top
+                // right, "/" the others)
+                const backslash =
+                  (rank === k && file === k) ||
+                  (rank === last - k && file === last - k);
+                want = (backslash ? 135 : 45) + ringAngle;
+                seamless = false;
+              } else {
+                want = (across ? 0 : 90) + ringAngle;
+              }
+              // (a ring square's scales go with its pattern: none on the
+              // board's axes)
+              expect(got.boardAngle, what).toBe(0);
+            } else {
+              want =
+                angle +
+                (layout === "alternating" && (file + rank) % 2 ? 90 : 0);
+              expect(got.boardAngle, what).toBe(seamless ? got.angle : 0);
+            }
+            expect(degreesOf(got), what).toBe(want % 180);
+            expect(got.seamless, what).toBe(seamless);
+            // (within (−90°, 90°], as the old orientations drew theirs)
+            expect(got.angle, what).toBeGreaterThan(-Math.PI / 2);
+            expect(got.angle, what).toBeLessThanOrEqual(Math.PI / 2);
+          });
+        }
+      }
+    }
+  }
+  // By name: on a 6×6 at Rings 2, Ring Angle 0, each square at 45°: the
+  // second ring's bottom side along the files, its left up the ranks, its
+  // corners across them; the inside's 2×2 at 45°
+  const six = patternAt({ layout: "each", angle: 45, rings: 2 }, 6);
+  const at = (file, rank) => degreesOf(six[`${file},${rank}`]);
+  expect([at(2, 1), at(3, 1), at(1, 2), at(4, 3)]).toEqual([0, 0, 90, 90]);
+  expect([at(1, 1), at(4, 4), at(4, 1), at(1, 4)]).toEqual([135, 135, 45, 45]);
+  expect([at(2, 2), at(3, 3), at(2, 3)]).toEqual([45, 45, 45]);
+  // The innermost ring of an even board is its 2×2, all corners: on a 6×6
+  // at All, c3 and d4 "\", d3 and c4 "/"
+  const all = patternAt({ layout: "each", rings: 4 }, 6);
+  expect(
+    ["2,2", "3,3", "3,2", "2,3"].map((key) => degreesOf(all[key]))
+  ).toEqual([135, 135, 45, 45]);
+  // The centre of an odd board follows the inside at any Rings
+  for (const size of [3, 5]) {
+    const middle = (size - 1) / 2;
+    const got = patternAt({ layout: "each", angle: 60, rings: 4 }, size)[
+      `${middle},${middle}`
+    ];
+    expect(degreesOf(got), String(size)).toBe(60);
+  }
+  // Ring Angle 90: a bottom side's square up the ranks; 45 on a left side
+  const turned = patternAt({ layout: "each", rings: 1, ringAngle: 90 }, 6);
+  expect(degreesOf(turned["2,0"])).toBe(90);
+  expect(degreesOf(turned["0,2"])).toBe(0);
+  // Alternating at 45: 45 and 135 by parity
+  const alternating = patternAt({ layout: "alternating", angle: 45 }, 6);
+  expect(degreesOf(alternating["0,0"])).toBe(45);
+  expect(degreesOf(alternating["1,0"])).toBe(135);
+  expect(degreesOf(alternating["1,1"])).toBe(45);
+  // The old orientations' angles, exactly (the binding: as BASE drew
+  // them): a corner "\" is −π/4, not 3π/4
+  const framed = patternAt({ layout: "each", angle: 45, rings: 1 }, 6);
+  expect(framed["0,0"].angle).toBe(-Math.PI / 4);
+  expect(framed["5,0"].angle).toBe(Math.PI / 4);
+  expect(framed["2,0"].angle).toBe(0);
+  expect(framed["0,2"].angle).toBe(Math.PI / 2);
+  expect(framed["2,2"].angle).toBe(Math.PI / 4);
+  // and none given: Alternating at 0
+  expect(squarePattern(null, 1, 0, 6)).toEqual({
+    angle: Math.PI / 2,
+    seamless: false,
+    boardAngle: 0,
+  });
 });
 
 // (task 24) Metal's and stone's own looks, Craig's: a metal board brushed
@@ -1029,6 +1250,9 @@ test("metal's and stone's own looks", () => {
     for (const [group, look] of Object.entries(looks)) {
       expect(look, `${texture} ${group}`).not.toHaveProperty("border");
       expect(look, `${texture} ${group}`).not.toHaveProperty("orientation");
+      LAYING_FIELDS.forEach((field) =>
+        expect(look, `${texture} ${group}`).not.toHaveProperty(field)
+      );
     }
   }
   // (the panel's and frame's metal, and stone's board, panel and frame, as
@@ -1043,7 +1267,7 @@ test("metal's and stone's own looks", () => {
     ...PIECE,
     texture: "metal",
     roughness: 0.4,
-    orientation: "rails",
+    layout: "rails",
   });
   expect(textureDefaults("stone", "board")).toEqual({
     ...PIECE,
@@ -1052,9 +1276,10 @@ test("metal's and stone's own looks", () => {
     bump: 0.4,
   });
   // A stored metal board lacking numbers takes them from the look; its
-  // Scale Y and Z, stored as null (as Scale), and its orientation, stay
+  // Scale Y and Z, stored as null (as Scale), and how it lays its
+  // pattern, stay
   const stored = normalizeMaterialSet({
-    board: { texture: "metal", scaleY: null, orientation: "diagonal" },
+    board: { texture: "metal", scaleY: null, layout: "each", angle: 45 },
     players: { 1: { flat: { texture: "stone" } } },
   });
   expect(stored.board).toMatchObject({
@@ -1063,7 +1288,8 @@ test("metal's and stone's own looks", () => {
     scaleY: null,
     scaleZ: null,
     roughness: 0.35,
-    orientation: "diagonal",
+    layout: "each",
+    angle: 45,
   });
   // (and a stone flat stored without a border keeps Ring)
   expect(stored.players[1].flat.border).toBe("ring");
@@ -1078,31 +1304,36 @@ test("metal's and stone's own looks", () => {
   expect(stone.board1.border).toBe("ring");
 });
 
-// (task 24) The frame's own orientation: Along the Rails (each rail its own
-// pattern, along it: the default, and what any other stored value reads
-// as), or one pattern over the whole frame, Seamless Horizontal or
-// Seamless Vertical
-test("the frame lays its pattern along its rails, or Seamless", () => {
-  expect(FRAME_ORIENTATIONS).toEqual([
-    "rails",
-    "seamlessHorizontal",
-    "seamlessVertical",
-  ]);
-  expect(DEFAULTS.frame.orientation).toBe("rails");
+// (task 24, task 25) The frame's own Layout: Along the Rails (each rail
+// its own pattern, along it: the default, and what any other stored value
+// reads as), or One Piece over the whole frame at its Angle; the old
+// Seamless Horizontal and Seamless Vertical read as One Piece at 0 and 90.
+// It holds no rings.
+test("the frame lays its pattern along its rails, or One Piece at an angle", () => {
+  expect(FRAME_LAYOUTS).toEqual(["rails", "seamless"]);
+  expect(DEFAULTS.frame).toMatchObject({ layout: "rails", angle: 0 });
   for (const texture of ["none", "stone", "wood", "metal"]) {
-    expect(textureDefaults(texture, "frame").orientation, texture).toBe(
-      "rails"
-    );
+    expect(textureDefaults(texture, "frame").layout, texture).toBe("rails");
   }
-  const frameOf = (input) =>
-    normalizeMaterialSet({ frame: input }).frame.orientation;
-  for (const orientation of FRAME_ORIENTATIONS) {
-    expect(frameOf({ texture: "wood", orientation }), orientation).toBe(
-      orientation
+  const frameOf = (input) => {
+    const frame = normalizeMaterialSet({ frame: input }).frame;
+    expect(frame).not.toHaveProperty("orientation");
+    expect(frame).toMatchObject({ rings: 0, ringAngle: 0 });
+    return pick(frame, ["layout", "angle"]);
+  };
+  // The old values
+  for (const [orientation, want] of [
+    ["rails", { layout: "rails", angle: 0 }],
+    ["seamlessHorizontal", { layout: "seamless", angle: 0 }],
+    ["seamlessVertical", { layout: "seamless", angle: 90 }],
+  ]) {
+    expect(frameOf({ texture: "wood", orientation }), orientation).toEqual(
+      want
     );
   }
   // Every frame stored before (Alternating, unread) and anything else: Along
-  // the Rails, as it drew
+  // the Rails, as it drew (Seamless, before it was two, was the squares'
+  // alone: a frame never held it)
   for (const orientation of [
     "alternating",
     "horizontal",
@@ -1116,45 +1347,56 @@ test("the frame lays its pattern along its rails, or Seamless", () => {
     undefined,
     3,
   ]) {
-    expect(frameOf({ texture: "wood", orientation }), String(orientation)).toBe(
-      "rails"
-    );
+    expect(
+      frameOf({ texture: "wood", orientation }),
+      String(orientation)
+    ).toEqual({ layout: "rails", angle: 0 });
   }
+  // The new fields: its two layouts, an angle as the squares' (snapped);
+  // the squares' own layouts and rings are not the frame's
+  expect(frameOf({ texture: "wood", layout: "seamless", angle: 50 })).toEqual({
+    layout: "seamless",
+    angle: 45,
+  });
+  for (const layout of ["each", "alternating", "x"]) {
+    expect(frameOf({ texture: "wood", layout }).layout, layout).toBe("rails");
+  }
+  frameOf({ texture: "wood", layout: "seamless", rings: 3, ringAngle: 30 });
   // (none has no pattern to lay)
-  expect(frameOf({ texture: "none", orientation: "seamlessVertical" })).toBe(
-    "rails"
-  );
+  expect(frameOf({ texture: "none", layout: "seamless", angle: 30 })).toEqual({
+    layout: "rails",
+    angle: 0,
+  });
   // Only the frame's: no other slot holds Along the Rails
-  const rails = { texture: "wood", orientation: "rails" };
+  const rails = { texture: "wood", layout: "rails" };
   const set = normalizeMaterialSet({
     board: rails,
     board1: rails,
     panel: rails,
     players: { 1: { flat: rails } },
   });
-  expect(set.board.orientation).toBe("alternating");
-  expect(set.board1.orientation).toBe("alternating");
-  expect(set.panel.orientation).toBe("alternating");
-  expect(set.players[1].flat.orientation).toBe("alternating");
+  expect(set.board.layout).toBe("alternating");
+  expect(set.board1.layout).toBe("alternating");
+  expect(set.panel.layout).toBe("alternating");
+  expect(set.players[1].flat.layout).toBe("alternating");
   // Resolved: its own, or Along the Rails from all
-  expect(resolveMaterials({ all: { texture: "wood" } }).frame.orientation).toBe(
+  expect(resolveMaterials({ all: { texture: "wood" } }).frame.layout).toBe(
     "rails"
   );
   expect(
     resolveMaterials({
-      frame: { texture: "metal", orientation: "seamlessHorizontal" },
-    }).frame.orientation
-  ).toBe("seamlessHorizontal");
+      frame: { texture: "metal", layout: "seamless", angle: 135 },
+    }).frame
+  ).toMatchObject({ layout: "seamless", angle: 135 });
   // As it is drawn
   expect(
-    slotLook({ texture: "wood", orientation: "seamlessVertical" }, 1)
-      .orientation
-  ).toBe("seamlessVertical");
-  expect(
-    slotLook({ texture: "wood", orientation: "rails" }, 1).orientation
-  ).toBe("rails");
+    slotLook({ texture: "wood", layout: "seamless", angle: 90 }, 1)
+  ).toMatchObject({ layout: "seamless", angle: 90 });
+  expect(slotLook({ texture: "wood", layout: "rails" }, 1).layout).toBe(
+    "rails"
+  );
   // One material everywhere, the frame along its rails, is Everything's
-  // alone; a Seamless frame is not all's to hold
+  // alone; a One Piece frame is not all's to hold
   const wood = textureDefaults("wood");
   const pieces = {};
   PIECE_SLOTS.forEach((slot) => (pieces[slot] = wood));
@@ -1169,9 +1411,9 @@ test("the frame lays its pattern along its rails, or Seamless", () => {
   expect(
     collapse({
       ...everywhere,
-      frame: { ...wood, orientation: "seamlessVertical" },
+      frame: { ...wood, layout: "seamless", angle: 90 },
     }).frame
-  ).toMatchObject({ orientation: "seamlessVertical" });
+  ).toMatchObject({ layout: "seamless", angle: 90 });
 });
 
 // Every number of wood's own look, a piece's, written out: so that every

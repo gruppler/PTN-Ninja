@@ -5,7 +5,7 @@
 // it lacks), except `all`'s, which keeps only what it sets: a part taking
 // all's gets what all sets and its own defaults for the rest, so that a
 // texture for everything leaves the board's and frame's roughness alone.
-import { cloneDeep, isEqual, isPlainObject } from "lodash";
+import { cloneDeep, isEqual, isPlainObject, pick } from "lodash";
 import {
   COLOR_FALLBACKS,
   followsFallback,
@@ -32,44 +32,37 @@ export const FIELDS = [
   "frost",
 ];
 
-// How the board's squares lay their pattern (a material's `orientation`;
-// scene3d/layout.js orientationAngle): unbroken across them, as if cut from
-// one slab, along the ranks or up the files; each square along the ranks,
-// or up the files; a quarter turn apart like a checkerboard (the default);
-// all at 45°; or a diagonal framed by the outer ring
-export const ORIENTATIONS = [
-  "seamlessHorizontal",
-  "seamlessVertical",
-  "horizontal",
-  "vertical",
-  "alternating",
-  "diagonal",
-  "framedDiagonal",
-];
-export const DEFAULT_ORIENTATION = "alternating";
-// The orientations whose squares are one pattern, unbroken across them
-export const SEAMLESS_ORIENTATIONS = ["seamlessHorizontal", "seamlessVertical"];
-export const isSeamless = (orientation) =>
-  SEAMLESS_ORIENTATIONS.includes(orientation);
-// How the frame lays its pattern (its material's `orientation`;
-// scene3d/textures.js): each rail its own, along it (the default); or one
-// pattern over the whole frame, as if cut from one slab, its grain or its
-// streaks left to right or front to back, fixed to the room: the frame
-// never changes as the board turns or flips. Any other value a frame holds (every frame stored
-// before had Alternating, unread) reads as Along the Rails.
-export const FRAME_ORIENTATIONS = [
-  "rails",
-  "seamlessHorizontal",
-  "seamlessVertical",
-];
-export const DEFAULT_FRAME_ORIENTATION = "rails";
-// Orientations once stored, by what they draw now: Seamless, before it was
-// two, ran along the ranks
-const ORIENTATIONS_RENAMED = { seamless: "seamlessHorizontal" };
-// The slots that draw the board's squares, whose orientation is one of
-// ORIENTATIONS (the frame's is one of FRAME_ORIENTATIONS; every other
-// slot's is the default, and unread: a piece's pattern is turned its own
-// way by Uniqueness)
+// How the board's squares lay their pattern, four fields of a material
+// (scene3d/layout.js squarePattern):
+// - `layout`: one unbroken pattern across the squares, as if cut from one
+//   slab ("seamless"); every square its own cut, all at `angle` ("each");
+//   or every square its own cut, those of odd file + rank a quarter turn on
+//   ("alternating", the default)
+// - `angle`: the pattern's direction on the squares inside the rings, in
+//   degrees, counter-clockwise from the files' way (a to h) seen from
+//   above: 0 to 165 in steps of 15
+// - `rings`: how many rings of squares, counted in from the board's edge,
+//   follow the edge instead: 0 to 4 (4, all, on every size)
+// - `ringAngle`: a ring square's direction from its own edge: 0 along it,
+//   90 toward the centre; as `angle`
+export const LAYOUTS = ["seamless", "each", "alternating"];
+export const DEFAULT_LAYOUT = "alternating";
+export const ANGLE_STEP = 15;
+export const MAX_RINGS = 4;
+export const LAYING_FIELDS = ["layout", "angle", "rings", "ringAngle"];
+// How the frame lays its pattern: each rail its own, along it (the
+// default); or one pattern over the whole frame, fixed to the room, at its
+// `angle` (0 left to right from White's seat, 90 front to back). It holds
+// no rings.
+export const FRAME_LAYOUTS = ["rails", "seamless"];
+export const DEFAULT_FRAME_LAYOUT = "rails";
+// Whether a layout is one pattern, unbroken across the squares (or the
+// frame)
+export const isSeamless = (layout) => layout === "seamless";
+// The slots that draw the board's squares, which hold every way of
+// laying (the frame's are FRAME_LAYOUTS and its angle; every other slot's
+// are the default, and unread: a piece's pattern is turned its own way by
+// Uniqueness)
 export const ORIENTED_SLOTS = ["board", "board1", "board2"];
 
 // How a piece shows the theme's piece border (a material's `border`;
@@ -148,7 +141,7 @@ const material = (roughness) => ({
   // is along the board's columns (X). Null for the same as Scale.
   scaleY: null,
   scaleZ: null,
-  orientation: DEFAULT_ORIENTATION,
+  ...defaultLaying(),
   border: DEFAULT_BORDER,
 });
 
@@ -158,7 +151,7 @@ export const DEFAULTS = {
   piece: material(0.5),
   board: material(0.8),
   panel: material(0.8),
-  frame: { ...material(0.6), orientation: DEFAULT_FRAME_ORIENTATION },
+  frame: { ...material(0.6), layout: DEFAULT_FRAME_LAYOUT },
 };
 
 // Each texture's own look, by group: what a part given that texture starts
@@ -236,6 +229,88 @@ export function emptyMaterialSet() {
 const clamp = (value) => Math.min(1, Math.max(0, value));
 const isNumber = (value) => typeof value === "number" && !Number.isNaN(value);
 
+// An angle as stored: a number snapped to the nearest ANGLE_STEP and taken
+// modulo 180 (0 to 165); anything else 0
+export const snapAngle = (value) => {
+  if (!isNumber(value)) {
+    return 0;
+  }
+  const snapped = Math.round(value / ANGLE_STEP) * ANGLE_STEP;
+  return ((snapped % 180) + 180) % 180;
+};
+// Rings as stored: an integer from 0 to MAX_RINGS; anything else 0
+const ringsOf = (value) =>
+  isNumber(value) ? Math.min(MAX_RINGS, Math.max(0, Math.round(value))) : 0;
+const laying = (layout, angle = 0, rings = 0, ringAngle = 0) => ({
+  layout,
+  angle,
+  rings,
+  ringAngle,
+});
+// What the seven Orientations once stored (task 12, task 24) read as: each
+// draws as it did. They are never written again.
+export const ORIENTATION_LAYINGS = {
+  seamlessHorizontal: laying("seamless", 0),
+  // (Seamless, before it was two, ran along the ranks)
+  seamless: laying("seamless", 0),
+  seamlessVertical: laying("seamless", 90),
+  horizontal: laying("each", 0),
+  vertical: laying("each", 90),
+  alternating: laying("alternating", 0),
+  diagonal: laying("each", 45),
+  framedDiagonal: laying("each", 45, 1),
+  // (the frame's own)
+  rails: laying("rails", 0),
+};
+// The frame's: its two Seamless, and anything else (every frame stored
+// before task 24 held Alternating, unread) along its rails. Seamless,
+// before it was two, was the squares' alone: a frame never held it.
+const FRAME_ORIENTATION_LAYINGS = {
+  seamlessHorizontal: laying("seamless", 0),
+  seamlessVertical: laying("seamless", 90),
+};
+const has = (object, key) =>
+  typeof key === "string" && Object.prototype.hasOwnProperty.call(object, key);
+// (a function, as DEFAULTS reads it before the rest is defined)
+function defaultLaying(frame = false) {
+  return {
+    layout: frame ? DEFAULT_FRAME_LAYOUT : DEFAULT_LAYOUT,
+    angle: 0,
+    rings: 0,
+    ringAngle: 0,
+  };
+}
+// How a material lays its pattern, as stored: its own Layout, Angle, Rings
+// and Ring Angle, when its Layout is one (`layouts`); else an old
+// Orientation's, read through ORIENTATION_LAYINGS (or, for the frame,
+// FRAME_ORIENTATION_LAYINGS); else the default (the frame's with
+// `frameDefault`). Texture None has no pattern to lay: the default.
+const readLaying = (input, texture, frame = false, frameDefault = frame) => {
+  const layouts = frame ? FRAME_LAYOUTS : [...LAYOUTS, ...FRAME_LAYOUTS];
+  const fallback = defaultLaying(frameDefault);
+  if (texture === "none") {
+    return fallback;
+  }
+  if (layouts.includes(input.layout)) {
+    return laying(
+      input.layout,
+      snapAngle(input.angle),
+      ringsOf(input.rings),
+      snapAngle(input.ringAngle)
+    );
+  }
+  const old = frame ? FRAME_ORIENTATION_LAYINGS : ORIENTATION_LAYINGS;
+  if (has(old, input.orientation)) {
+    return { ...old[input.orientation] };
+  }
+  return {
+    ...fallback,
+    angle: snapAngle(input.angle),
+    rings: ringsOf(input.rings),
+    ringAngle: snapAngle(input.ringAngle),
+  };
+};
+
 // Wood's Contrast for a material stored while its Color Variation was a
 // slider of its own (folded into Contrast in task 20), its Noise (stored as
 // `pattern`) beside it: the mean of the two, each as a share of what it was
@@ -285,54 +360,39 @@ export function normalizeMaterial(input, group = "piece") {
   result.pattern = carriedContrast(input, result.pattern, group);
   result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
   result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
-  // (none has no pattern to lay; Random and Aligned, no longer offered,
-  // are the default; Seamless is Seamless Horizontal. The frame's own are
-  // kept too: normalizeSlot keeps each slot's.)
-  const orientation = Object.prototype.hasOwnProperty.call(
-    ORIENTATIONS_RENAMED,
-    input.orientation
-  )
-    ? ORIENTATIONS_RENAMED[input.orientation]
-    : input.orientation;
-  result.orientation =
-    result.texture !== "none" &&
-    (ORIENTATIONS.includes(orientation) ||
-      FRAME_ORIENTATIONS.includes(orientation))
-      ? orientation
-      : (DEFAULTS[group] || DEFAULTS.piece).orientation;
+  // (how it lays its pattern, any slot's: normalizeSlot keeps each slot's
+  // own; an old Orientation read as its fields, and never kept)
+  Object.assign(
+    result,
+    readLaying(input, result.texture, false, group === "frame")
+  );
   result.border = BORDERS.includes(input.border)
     ? input.border
     : DEFAULT_BORDER;
   return result;
 }
 
-// A slot's material as normalizeMaterial gives it: its orientation one the
-// slot holds (the board's squares' one of ORIENTATIONS, the frame's one of
-// FRAME_ORIENTATIONS), else the slot's default; and its border unless it is
-// a piece's
-const slotOrientation = (orientation, slot) => {
-  if (slot === "frame") {
-    return FRAME_ORIENTATIONS.includes(orientation)
-      ? orientation
-      : DEFAULT_FRAME_ORIENTATION;
-  }
-  return ORIENTED_SLOTS.includes(slot) && ORIENTATIONS.includes(orientation)
-    ? orientation
-    : DEFAULT_ORIENTATION;
-};
+// A slot's material as normalizeMaterial gives it, laid as the slot lays
+// its pattern: the board's squares' as stored, the frame's by its own
+// (FRAME_LAYOUTS, no rings), every other slot's the default; and its
+// border unless it is a piece's
 const normalizeSlot = (input, slot) => {
   const material = normalizeMaterial(input, SLOT_GROUP[slot]);
   if (material) {
-    // (the frame's as stored: Seamless, once the squares' only, is not one
-    // a frame ever held)
-    material.orientation = slotOrientation(
-      slot === "frame" && material.texture !== "none"
-        ? input.orientation
-        : material.orientation,
-      slot
-    );
-  }
-  if (material) {
+    let laid = defaultLaying();
+    if (slot === "frame") {
+      laid = {
+        ...readLaying(input, material.texture, true),
+        rings: 0,
+        ringAngle: 0,
+      };
+    } else if (
+      ORIENTED_SLOTS.includes(slot) &&
+      LAYOUTS.includes(material.layout)
+    ) {
+      laid = pick(material, LAYING_FIELDS);
+    }
+    Object.assign(material, laid);
     material.border = slotBorder(material.border, slot);
   }
   return material;
@@ -356,8 +416,8 @@ const normalizeAll = (input) => {
   if (pattern !== undefined) {
     result.pattern = pattern;
   }
-  // (Scale Y and Z as Scale is; no orientation: all is not the squares'
-  // own)
+  // (Scale Y and Z as Scale is; no way of laying the pattern: all is not
+  // the squares' own)
   ["scaleY", "scaleZ"].forEach((field) => {
     if (isNumber(input[field])) {
       result[field] = clamp(input[field]);
@@ -543,8 +603,8 @@ export function collapse(set) {
   // along its rails as every other part laid its default way: all holds
   // neither)
   const unbordered = ({ border, ...material }) =>
-    material.orientation === DEFAULT_FRAME_ORIENTATION
-      ? { ...material, orientation: DEFAULT_ORIENTATION }
+    material.layout === DEFAULT_FRAME_LAYOUT
+      ? { ...material, layout: DEFAULT_LAYOUT }
       : material;
   const parts = [
     ...players.flatMap((player) =>

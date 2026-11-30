@@ -5,8 +5,11 @@
 const { test, expect, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
 const { packMaterial, patternScale } = require("../../src/scene3d/textures.js");
+const { squarePattern } = require("../../src/scene3d/layout.js");
 const {
   DEFAULTS,
+  LAYING_FIELDS,
+  ORIENTATION_LAYINGS,
   emptyMaterialSet,
   textureDefaults,
 } = require("../../src/utils/materials.js");
@@ -1320,7 +1323,8 @@ test("a change to a styled board's ground or shape compiles nothing", async ({
         texture: "metal",
         sheen: 1,
         clearcoat: 1,
-        orientation: "seamlessVertical",
+        layout: "seamless",
+        angle: 90,
       },
       { texture: "none" },
     ]) {
@@ -1426,12 +1430,21 @@ test("a material change mid-move keeps the move", async ({ page }) => {
 // Stone, wood and brushed metal (textures.js): patterns in the theme's
 // colours that average to them, move with their pieces and draw no more
 const TEXTURES = ["stone", "wood", "metal"];
+// An old Orientation's name as the fields it reads as (task 25)
+const laidAs = (orientation) =>
+  orientation ? { ...ORIENTATION_LAYINGS[orientation] } : {};
 // Every part in `texture`, with `fields`
 // (as its own material, at today's numbers for its kind of part
-// (DEFAULTS), not the texture's own look: these tests measure the pattern)
-const allOf = (texture, fields = {}) => {
+// (DEFAULTS), not the texture's own look: these tests measure the pattern);
+// an `orientation` among them, as the fields it reads as
+const allOf = (texture, { orientation, ...fields } = {}) => {
   const set = emptyMaterialSet();
-  const at = (group) => ({ ...DEFAULTS[group], texture, ...fields });
+  const at = (group) => ({
+    ...DEFAULTS[group],
+    texture,
+    ...laidAs(orientation),
+    ...fields,
+  });
   ["board", "panel", "frame"].forEach((slot) => (set[slot] = at(slot)));
   ["flat", "cap"].forEach((slot) => (set.players[1][slot] = at("piece")));
   return set;
@@ -2801,13 +2814,14 @@ const BUILT_IN_MATERIALS = {
       scale: 0.1,
       scaleY: 0.95,
       scaleZ: 1,
-      orientation: "seamlessVertical",
+      layout: "seamless",
+      angle: 90,
       pattern: 0.05,
       roughness: 0.35,
       clearcoat: 0.4,
     },
     panel: { texture: "none", roughness: 0.8 },
-    frame: { texture: "none", orientation: "rails", pattern: 0.95 },
+    frame: { texture: "none", layout: "rails", pattern: 0.95 },
     white: {
       flat: { texture: "stone", border: "none" },
       flatEdge: { texture: "stone" },
@@ -2820,13 +2834,14 @@ const BUILT_IN_MATERIALS = {
       scale: 0.1,
       scaleY: 1,
       scaleZ: 1,
-      orientation: "seamlessVertical",
+      layout: "seamless",
+      angle: 90,
       roughness: 0.75,
     },
     panel: { texture: "wood", scale: 0, scaleY: 1, scaleZ: 1 },
     frame: {
       texture: "metal",
-      orientation: "rails",
+      layout: "rails",
       scale: 0,
       scaleY: 0,
       scaleZ: 1,
@@ -2866,7 +2881,10 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     // (drawn: the scene's looks are these)
     const { looks } = await snapshot(page);
     expect(looks.surfaces.board1.texture).toBe(wanted.board1.texture);
-    expect(looks.surfaces.board1.orientation).toBe("seamlessVertical");
+    expect(looks.surfaces.board1).toMatchObject({
+      layout: "seamless",
+      angle: 90,
+    });
     expect(looks.surfaces.frame.texture).toBe(wanted.frame.texture);
     // Mine over the theme's, with the switch on
     await setMaterials(page, allOf("wood"));
@@ -2944,10 +2962,11 @@ const materialsDiff = async (page, a, b) => {
   await read(a, false);
   return read(b, true);
 };
-// The frame alone in `texture`, laid `orientation` (task 24)
-const frameOf = (texture, orientation, fields = {}) => ({
+// The frame alone in `texture`, laid `way` (task 24): "rails", or an old
+// Seamless Orientation's name, as its new fields (task 25)
+const frameOf = (texture, way, fields = {}) => ({
   ...emptyMaterialSet(),
-  frame: { ...DEFAULTS.frame, texture, orientation, ...fields },
+  frame: { ...DEFAULTS.frame, texture, ...laidAs(way), ...fields },
 });
 
 // A frame laid Seamless is one pattern over the whole frame, as if cut from
@@ -2959,9 +2978,11 @@ const frameOf = (texture, orientation, fields = {}) => ({
 // other, against the step between two points as far apart within one
 // rail. One pattern steps no more there than anywhere (measured 1 to 1.7);
 // two step several times more (6 on wood, 23 on metal).
-// Along the Rails draws as a frame that stores no orientation, or the
-// Alternating every frame stored before (unread), pixel for pixel, and
-// switching between them compiles nothing.
+// Along the Rails draws as a frame that stores no way of laying its
+// pattern, or any old Orientation a frame stored before but its two
+// Seamless (Alternating, unread, before task 24; or a squares' one), pixel
+// for pixel: those old values read as Along the Rails. Switching between
+// them compiles nothing.
 test("a Seamless frame runs on across its corners, Along the Rails meets at them", async ({
   page,
 }) => {
@@ -3024,16 +3045,24 @@ test("a Seamless frame runs on across its corners, Along the Rails meets at them
       expect(alike[`${texture} ${seamless}`], label).toBeLessThan(2);
     }
   }
-  // Along the Rails as before
+  // Old stored values draw as Along the Rails (a frame stored with no way
+  // of laying its pattern, or with an Orientation but the two Seamless)
   const programs = await programsOf(page);
   const wood = { pattern: 1, scaleY: 0.2 };
-  for (const old of [undefined, "alternating", "diagonal"]) {
+  const stored = (orientation) => {
+    const frame = { ...DEFAULTS.frame, texture: "wood", ...wood, orientation };
+    LAYING_FIELDS.forEach((field) => delete frame[field]);
+    return { ...emptyMaterialSet(), frame };
+  };
+  for (const old of [
+    undefined,
+    "rails",
+    "alternating",
+    "diagonal",
+    "seamless",
+  ]) {
     expect(
-      await materialsDiff(
-        page,
-        frameOf("wood", "rails", wood),
-        frameOf("wood", old, wood)
-      ),
+      await materialsDiff(page, frameOf("wood", "rails", wood), stored(old)),
       String(old)
     ).toEqual({ count: 0, max: 0 });
   }
@@ -4261,11 +4290,24 @@ const alongOneLine = (a, b, within = 1e-4) => {
   const d = a - b;
   return Math.abs(d - Math.PI * Math.round(d / Math.PI)) < within;
 };
-const orientedSet = (board1, board2 = board1, more = {}) => ({
-  ...emptyMaterialSet(),
-  board1: { texture: "wood", orientation: board1, ...more },
-  board2: { texture: "wood", orientation: board2, ...more },
-});
+// Ways of laying the squares the old Orientations had no name for
+const LAYINGS = [
+  { layout: "each", angle: 30, rings: 2, ringAngle: 45 },
+  { layout: "seamless", angle: 135, rings: 1, ringAngle: 0 },
+  { layout: "alternating", angle: 45, rings: 4, ringAngle: 90 },
+  { layout: "seamless", angle: 60, rings: 0, ringAngle: 0 },
+];
+// Both squares' slots in wood, each laid by an old Orientation's name (as
+// stored before task 25: read through utils/materials.js
+// ORIENTATION_LAYINGS) or by Layout, Angle, Rings and Ring Angle
+const orientedSet = (board1, board2 = board1, more = {}) => {
+  const lay = (way) => (typeof way === "string" ? { orientation: way } : way);
+  return {
+    ...emptyMaterialSet(),
+    board1: { texture: "wood", ...lay(board1), ...more },
+    board2: { texture: "wood", ...lay(board2), ...more },
+  };
+};
 
 for (const size of [5, 6]) {
   test(`each orientation lays the squares' patterns as its rule says, on a ${size}×${size} board's files and ranks`, async ({
@@ -4331,6 +4373,24 @@ for (const size of [5, 6]) {
             ).toBe(true)
           );
         }
+      }
+      // (task 25) Layout, Angle, Rings and Ring Angle: each square as the
+      // ring rule lays it (layout.js squarePattern, its own test in
+      // materials-model.spec.js), fixed to the files and ranks
+      for (const laying of LAYINGS) {
+        await setMaterials(page, orientedSet(laying));
+        const shot = await snapshot(page);
+        const angles = boardAngles(shot);
+        const what = `${JSON.stringify(laying)} ${size}×${size} [${transform}]`;
+        shot.squares.forEach((q) => {
+          const [file, rank] = fileRank(q.coord);
+          const want = squarePattern(laying, file, rank, size);
+          expect(
+            alongOneLine(angles[q.coord], want.angle),
+            `${what} ${q.coord}: ${angles[q.coord]} for ${want.angle}`
+          ).toBe(true);
+          expect(q.seamless, `${what} ${q.coord}`).toBe(want.seamless);
+        });
       }
     }
   });
@@ -4427,6 +4487,49 @@ test("each Seamless gives each square its place on the board, the same through t
         expect(
           Math.hypot(pa[0] - pb[0], pa[1] - pb[1]),
           `${way} [${transform}] ${a}|${b}`
+        ).toBeLessThan(1e-5);
+      }
+    }
+    // (task 25) One Piece at any Angle, and a One Piece ring's sides: the
+    // same point of the pattern from either square, at a shared edge (on
+    // the inside, and along the outer ring's bottom and left sides)
+    for (const laying of [
+      { layout: "seamless", angle: 45 },
+      { layout: "seamless", angle: 135, rings: 1 },
+      { layout: "seamless", angle: 30, rings: 1, ringAngle: 45 },
+    ]) {
+      await setMaterials(page, orientedSet(laying));
+      const at = {};
+      (await snapshot(page)).squares.forEach((q) => (at[q.coord] = q));
+      const patternOf = (q, room) => {
+        const c = Math.cos(q.patternYaw);
+        const s = Math.sin(q.patternYaw);
+        const dx = room[0] - q.x;
+        const dz = room[1] - q.z;
+        const local = [c * dx - s * dz, s * dx + c * dz];
+        const z = local[1] * q.patternMirror;
+        const t = q.patternTurn;
+        return [
+          Math.cos(t) * local[0] + Math.sin(t) * z + q.patternPlace[0],
+          -Math.sin(t) * local[0] + Math.cos(t) * z + q.patternPlace[1],
+        ];
+      };
+      const edges = [
+        ["b2", "c2"],
+        ["c3", "c4"],
+        ...(laying.rings
+          ? [
+              ["b1", "c1"],
+              ["a2", "a3"],
+            ]
+          : []),
+      ];
+      for (const [a, b] of edges) {
+        const edge = [(at[a].x + at[b].x) / 2, (at[a].z + at[b].z) / 2];
+        const [pa, pb] = [at[a], at[b]].map((q) => patternOf(q, edge));
+        expect(
+          Math.hypot(pa[0] - pb[0], pa[1] - pb[1]),
+          `${JSON.stringify(laying)} [${transform}] ${a}|${b}`
         ).toBeLessThan(1e-5);
       }
     }
@@ -4557,6 +4660,154 @@ test("the grain runs on screen as each orientation names it", async ({
   }
 });
 
+// (task 25) The grain from straight above as Layout, Angle, Rings and Ring
+// Angle lay it: Angle 135 is Angle 45 mirrored left to right, on squares
+// each their own cut and in one piece; Alternating at 45 gives 45 and 135
+// by parity; with Rings 2 on a 6×6 the second ring's bottom side runs along
+// the files' way (x) and its left side up the ranks while the inside runs
+// at Angle, its corners across the corner; Ring Angle 90 turns a bottom
+// side's square up the ranks and a left side's along the files
+test("the grain runs on screen as Angle, Rings and Ring Angle lay it", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: true });
+  await show(page, "classic", '[Size "6"]', [0, 0]);
+  const expectGrain = async (coord, want, what) => {
+    const { angle, coherence } = await grainOf(page, coord);
+    expect(coherence, `${what} ${coord}: one clear way`).toBeGreaterThan(0.3);
+    expect(
+      alongOneLine(angle, want, (15 * Math.PI) / 180),
+      `${what} ${coord}: ${((angle * 180) / Math.PI).toFixed(1)}° for ${(
+        (want * 180) /
+        Math.PI
+      ).toFixed(0)}°`
+    ).toBe(true);
+  };
+  const cases = [
+    [
+      { layout: "each", angle: 45 },
+      [
+        ["c3", DIAGONAL],
+        ["d4", DIAGONAL],
+      ],
+    ],
+    [
+      { layout: "each", angle: 135 },
+      [
+        ["c3", -DIAGONAL],
+        ["d4", -DIAGONAL],
+      ],
+    ],
+    [
+      { layout: "seamless", angle: 45 },
+      [
+        ["c3", DIAGONAL],
+        ["d4", DIAGONAL],
+      ],
+    ],
+    [
+      { layout: "seamless", angle: 135 },
+      [
+        ["c3", -DIAGONAL],
+        ["d4", -DIAGONAL],
+      ],
+    ],
+    [
+      { layout: "alternating", angle: 45 },
+      [
+        ["c3", DIAGONAL],
+        ["c4", -DIAGONAL],
+      ],
+    ],
+    [
+      { layout: "each", angle: 60, rings: 2 },
+      [
+        ["c2", 0],
+        ["d2", 0],
+        ["b3", Math.PI / 2],
+        ["c3", Math.PI / 3],
+        ["d4", Math.PI / 3],
+        ["b2", -DIAGONAL],
+        ["e2", DIAGONAL],
+      ],
+    ],
+    [
+      { layout: "each", angle: 0, rings: 1, ringAngle: 90 },
+      [
+        ["c1", Math.PI / 2],
+        ["a3", 0],
+        ["c3", 0],
+      ],
+    ],
+  ];
+  for (const [laying, squares] of cases) {
+    await setMaterials(page, orientedSet(laying, laying, GRAIN));
+    for (const [coord, want] of squares) {
+      await expectGrain(coord, want, JSON.stringify(laying));
+    }
+  }
+});
+
+// (task 25) A material stored with one of the old Orientations reads as
+// Layout, Angle, Rings and Ring Angle (utils/materials.js
+// ORIENTATION_LAYINGS) and draws as they do, pixel for pixel: whole frames,
+// wood, metal and stone with Scale Y apart, from straight above and
+// tilted, the board unturned and flipped. (That each draws as it did
+// before task 25 was shown against frames taken then: task-25-report.md.)
+// Each Square at 30° is another picture.
+test("each old Orientation draws as the Layout, Angle and Rings it reads as", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: true });
+  await show(page, "classic", '[Size "6"]', [0, 0]);
+  const differ = {};
+  let sentinel = Infinity;
+  // (from straight above, unturned; tilted, flipped)
+  for (const [rotation, transform] of [
+    [
+      [0, 0],
+      [0, 0],
+    ],
+    [TILT, [0, 1]],
+  ]) {
+    await view(page, rotation);
+    await setUI(page, "boardTransform", transform);
+    await sceneAtRest(page);
+    for (const texture of ["wood", "metal", "stone"]) {
+      const at = (way) => ({
+        ...emptyMaterialSet(),
+        board: { texture, pattern: 1, scaleY: 0.2, ...way },
+      });
+      for (const [orientation, laying] of Object.entries(ORIENTATION_LAYINGS)) {
+        if (orientation === "rails") {
+          continue;
+        }
+        const { count } = await materialsDiff(
+          page,
+          at({ orientation }),
+          at(laying)
+        );
+        if (count) {
+          differ[`${rotation} [${transform}] ${texture} ${orientation}`] =
+            count;
+        }
+      }
+      sentinel = Math.min(
+        sentinel,
+        (
+          await materialsDiff(
+            page,
+            at({ orientation: "diagonal" }),
+            at({ layout: "each", angle: 30 })
+          )
+        ).count
+      );
+    }
+  }
+  expect(differ).toEqual({});
+  expect(sentinel).toBeGreaterThan(1000);
+});
+
 test("a Seamless board's pattern runs on across the squares, and Uniqueness changes nothing", async ({
   page,
 }) => {
@@ -4572,11 +4823,12 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
   // (Two squares side by side, a column either side; one above the other,
   // a row either side: straight down, the room's x is across the screen
   // and its z down it.)
-  const pairs = async (a, b) => {
+  // (`shift`: the line as far into a, in squares, instead of the edge)
+  const pairs = async (a, b, shift = 0) => {
     const squares = (await snapshot(page)).squares;
     const [qa, qb] = [a, b].map((c) => squares.find((q) => q.coord === c));
-    const x = (qa.x + qb.x) / 2;
-    const z = (qa.z + qb.z) / 2;
+    const x = (qa.x + qb.x) / 2 + (qa.x - qb.x) * shift;
+    const z = (qa.z + qb.z) / 2 + (qa.z - qb.z) * shift;
     const [patch] = await patches3D(page, [
       { x, y: 0, z, half: 0.25, grid: true },
     ]);
@@ -4597,8 +4849,8 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
     }
     return { steps, sd: patch.sd };
   };
-  const seam = async (a, b, plain) => {
-    const { steps, sd } = await pairs(a, b);
+  const seam = async (a, b, plain, shift = 0) => {
+    const { steps, sd } = await pairs(a, b, shift);
     let sum = 0;
     let n = 0;
     steps.forEach((step, k) => {
@@ -4627,6 +4879,49 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
       `${seamlessWay} ${a}|${b} ${seamless}, ${alignedWay} ${apart}`
     ).toBeLessThan(apart / 2);
   }
+  // (task 25) One Piece at 45° against Each Square at 45°, across the edge
+  // between b3 and c3; and the squares of one side of a One Piece ring
+  // against Each Square's, two neighbours on the bottom side of the outer
+  // ring. A pattern across the edge at a slant steps between the two lines
+  // anyway: each step taken against the same across a line a quarter of a
+  // square inside the first square. One pattern steps there about as much
+  // as inside; squares each their own cut step more.
+  const each45 = { layout: "each", angle: 45 };
+  const ring = { layout: "each", angle: 0, rings: 1 };
+  const stepped = {};
+  for (const [name, laying, [a, b]] of [
+    ["One Piece 45°", { ...each45, layout: "seamless" }, ["b3", "c3"]],
+    ["Each Square 45°", each45, ["b3", "c3"]],
+    ["One Piece ring", { ...ring, layout: "seamless" }, ["b1", "c1"]],
+    ["Each Square ring", ring, ["b1", "c1"]],
+  ]) {
+    await setMaterials(page, emptyMaterialSet());
+    const plainEdge = (await pairs(a, b)).steps;
+    const plainInside = (await pairs(a, b, 0.25)).steps;
+    // (at its coarsest Scale, a pixel's step inside the pattern small:
+    // wood along the ring, its grain across the edge; stone at 45°, whose
+    // blotches, unlike wood's stripes at a slant, do not look alike
+    // wherever they are cut)
+    await setMaterials(
+      page,
+      orientedSet(laying, laying, {
+        ...GRAIN,
+        uniqueness: 0.5,
+        texture: laying.angle ? "stone" : "wood",
+      })
+    );
+    stepped[name] =
+      (await seam(a, b, plainEdge)) / (await seam(a, b, plainInside, 0.25));
+  }
+  const label = JSON.stringify(stepped);
+  expect(stepped["One Piece 45°"], label).toBeLessThan(1.5);
+  expect(stepped["One Piece ring"], label).toBeLessThan(1.5);
+  expect(stepped["Each Square 45°"], label).toBeGreaterThan(
+    1.5 * stepped["One Piece 45°"]
+  );
+  expect(stepped["Each Square ring"], label).toBeGreaterThan(
+    1.5 * stepped["One Piece ring"]
+  );
   // Uniqueness: nothing drawn changes
   const drawn = async () => {
     const { x, z } = (await snapshot(page)).squares.find(
@@ -4667,6 +4962,32 @@ test("orientation and Scale Y and Z are uniforms and attributes alone: one frame
       shadowFrames: 0,
       programs: 0,
     });
+  }
+  // (task 25) every edit of Layout, Angle, Rings and Ring Angle, and of
+  // the frame's Layout and Angle
+  for (const laying of [
+    ...LAYINGS,
+    { layout: "each", angle: 15 },
+    { layout: "each", angle: 15, rings: 3 },
+    { layout: "each", angle: 15, rings: 3, ringAngle: 150 },
+    { layout: "alternating", angle: 15, rings: 3, ringAngle: 150 },
+  ]) {
+    expect(await change(orientedSet(laying)), JSON.stringify(laying)).toEqual({
+      frames: 1,
+      shadowFrames: 0,
+      programs: 0,
+    });
+  }
+  for (const frame of [
+    { layout: "seamless", angle: 0 },
+    { layout: "seamless", angle: 45 },
+    { layout: "seamless", angle: 150 },
+    { layout: "rails", angle: 0 },
+  ]) {
+    expect(
+      await change(frameOf("wood", "rails", frame)),
+      JSON.stringify(frame)
+    ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
   }
   for (const texture of ["wood", "metal", "stone"]) {
     for (const scales of [

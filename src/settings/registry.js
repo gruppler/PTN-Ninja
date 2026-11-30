@@ -411,6 +411,11 @@ export const SETTINGS = [
       "frost",
       "sheen",
       "clearcoat",
+      // (how the board's squares and frame lay their pattern)
+      "layout",
+      "angle",
+      "grain",
+      "seamless",
       // (a piece's border is its material's)
       "piece borders",
       "border",
