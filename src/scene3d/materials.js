@@ -997,10 +997,11 @@ export function setPieceBorder(material, border) {
 // seed, its slot, the slot whose roughness, metalness, sheen and clearcoat
 // it eases toward by uMatBlend, through a flip, and the angle its pattern
 // runs at, textures.js surfaceAt's turn), its aSquareFrame (surfaceAt's
-// frame: its mirror, and its place on a Seamless board) and its
-// aSquareAngle (surfaceAt's angle: the way its pattern runs on the board,
-// by which its scales are laid on the board's axes), as the board's
-// squares have it. Its texture is at its
+// frame: its mirror, and its place in a One Piece pattern) and its
+// aSquareAngle (surfaceAt's angle: on a One Piece inside, the way its
+// pattern runs on the board, by which its scales are laid on the board's
+// axes; 0 on every other square, whose scales turn with its pattern), as
+// the board's squares have it. Its texture is at its
 // `group`'s scale (textures.js GROUP_SCALE). With `layers`, the sheen's and
 // clearcoat's layers are compiled in. With `railScales`, each of its rails
 // carries its own Scale X along it and Y across it (the frame's), else

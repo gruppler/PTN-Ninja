@@ -5434,6 +5434,19 @@ test("Scale X, Y and Z follow the board's columns, rows and stack height", async
     );
     expectAlong(row, "X", files);
     expectAlong(row, "Y", ranks);
+    // (task 24 review, Minor 10) and at a slant, where the angle's sign
+    // shows (at a quarter turn it cannot): One Piece at 45°, Scale X still
+    // along the files and Y along the ranks
+    const [slant] = await read(
+      `board ${transform}, One Piece 45°`,
+      (
+        await boardFaces(page, ["b2"])
+      ).filter(({ name }) => name === "square b2"),
+      "metal",
+      { layout: "seamless", angle: 45 }
+    );
+    expectAlong(slant, "X", files);
+    expectAlong(slant, "Y", ranks);
   }
 });
 

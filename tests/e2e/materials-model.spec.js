@@ -1420,6 +1420,40 @@ test("the frame lays its pattern along its rails, or One Piece at an angle", () 
   ).toMatchObject({ layout: "seamless", angle: 90 });
 });
 
+// (task 24 review, Minor 3) Everything holds no way of laying a pattern
+// and drops a Scale Y or Z left as Scale, while a texture's look may give
+// them (metal's board): a set collapses into Everything's alone only when
+// that draws every part as before. All metal, alike in every number, the
+// board Alternating with Scale Y and Z as Scale: metal's board look gives
+// its own Scale Y and Z, so it stays as it is
+test("parts collapse into Everything's only when that draws them the same", () => {
+  const metal = { ...textureDefaults("metal", "piece") };
+  const pieces = {};
+  PIECE_SLOTS.forEach((slot) => (pieces[slot] = metal));
+  const set = {
+    board: { ...metal, layout: "alternating" },
+    panel: metal,
+    frame: metal,
+    players: { 1: pieces },
+  };
+  expect(set.board.scaleY).toBeNull();
+  const collapsed = collapse(set);
+  expect(collapsed.all).toBeNull();
+  expect(resolveMaterials(collapsed)).toEqual(resolveMaterials(set));
+  // (wood, whose looks give no scales: Everything's)
+  const wood = { ...textureDefaults("wood") };
+  const woods = {};
+  PIECE_SLOTS.forEach((slot) => (woods[slot] = wood));
+  const both = collapse({
+    board: wood,
+    panel: wood,
+    frame: wood,
+    players: { 1: woods },
+  });
+  expect(both.all).toMatchObject({ texture: "wood" });
+  expect(both.board).toBeNull();
+});
+
 // Every number of wood's own look, a piece's, written out: so that every
 // part, board and frame included, takes the same from Everything
 const same0 = () => ({ ...textureDefaults("wood") });

@@ -595,8 +595,8 @@ export function setSlot(set, slot, player, material) {
 }
 
 // The set as Everything's alone when every part shows the same material
-// (glass aside: that is the theme's colours), and every piece the same
-// border, else as it is
+// (glass aside: that is the theme's colours), every piece the same border,
+// and Everything's alone draws them all as they were; else as it is
 export function collapse(set) {
   set = normalizeMaterialSet(set);
   const resolved = resolveMaterials(set);
@@ -633,7 +633,10 @@ export function collapse(set) {
   const collapsed = emptyMaterialSet();
   collapsed.players.sync = set.players.sync;
   collapsed.all = { ...cloneDeep(parts[0]), border };
-  return collapsed;
+  // (only when Everything's alone draws every part as before: it holds no
+  // way of laying a pattern and drops a Scale Y or Z left as Scale, which a
+  // texture's look may give a part, as metal's board look does)
+  return isEqual(resolveMaterials(collapsed), resolved) ? collapsed : set;
 }
 
 export function setSync(set, on) {
