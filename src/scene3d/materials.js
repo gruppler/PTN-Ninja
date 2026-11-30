@@ -1130,11 +1130,13 @@ export function setSurfaceRails(material, inner, outer = inner) {
 }
 
 // Lays a textured surface's pattern (the frame's, the board's sides')
-// Seamless: one block, in the board's squares' own frame, as a Seamless
-// square's (textures.js surfaceAt), from `seamless` ({ yaw, mirror, turn,
-// angle }: the board's yaw, and the squares' mirror and turn for the
-// angle the pattern runs at, layout.js turnYaw and patternFrame); null for
-// its rails (setSurfaceRails). A uniform: nothing compiles.
+// Seamless: one block, in the part's own frame turned by `yaw`, laid as a
+// Seamless square's (textures.js surfaceAt), from `seamless` ({ yaw,
+// mirror, turn, angle }: the mirror and turn of an unturned board's square
+// for the angle the pattern runs at, layout.js patternFrame; scene.js
+// gives yaw 0, so that the frame's pattern is fixed to the room and the
+// sides' to the board's body); null for its rails (setSurfaceRails). A
+// uniform: nothing compiles.
 export function setSurfaceSeamless(material, seamless) {
   const { uMatSeamless } = material.userData.uniforms;
   if (!seamless) {

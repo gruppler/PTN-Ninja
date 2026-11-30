@@ -3050,81 +3050,128 @@ test("a Seamless frame runs on across its corners, Along the Rails meets at them
   expect(await programsOf(page)).toBe(programs);
 });
 
-// A Seamless frame's pattern is fixed to the board, as a Seamless square's
-// is: turned or flipped, the board's frame shows the same pattern at the
-// same place on the board (by its files and ranks). From straight above, at
-// points on the frame's top all round it, taken on the board's own axes
-// (each turned and flipped with it), the pattern (less the plain frame)
-// before and after: the same. Along the Rails is fixed to the room: its
-// pattern is not taken round with the board.
-test("a Seamless frame's pattern turns and flips with the board", async ({
+// The frame belongs to the room (Craig, 2026-11-29: "Frame shouldn't change
+// when board is transformed"): laid Seamless as along its rails, its
+// pattern is fixed to the frame itself, and a turn or a flip of the board
+// changes nothing of it. From straight above, with the board's labels off
+// (they are drawn on the frame and change with the board), at points on
+// the frame's top all round it, in the room: the same pixels before and
+// after each turn and flip. And through a turn, round each of the frame's
+// four corners (where the turning board never passes over it), the
+// pattern's contrast (the luminance's spread over its mean) in every frame
+// is what it is at rest: never faded.
+test("a Seamless frame's pattern stays as it is when the board turns or flips", async ({
   page,
 }) => {
   // (without the unplayed pieces' panel, the frame round the board alone)
   await setUI(page, "unplayedPieces", false);
+  await setUI(page, "axisLabels", false);
   await show(page, "classic", EMPTY_8, [0, 0]);
   await orthographic(page);
-  // Points on the frame's top all round it, on the board's axes (from its
-  // middle, in squares: along the files, along the ranks)
-  const onBoard = await page.evaluate(async () => {
+  // Points on the frame's top all round it, in the room; and a patch round
+  // each of its corners, as points
+  const { all, corners } = await page.evaluate(async () => {
+    const { dimensions: d } = await window.app.$scene3d();
     const { frame, hole } = window.__vm.BoardScene.layout;
-    const mid = (a, b) => (a + b) / 2;
-    const half = (hole.x1 - hole.x0) / 2;
-    const out = [];
-    // (each rail's middle, as far from the board's as the nearest rail's:
-    // on every rail however the board is turned)
-    const rail = Math.min(
-      mid(hole.x1, frame.x1),
-      -mid(hole.x0, frame.x0),
-      mid(hole.z1, frame.z1),
-      -mid(hole.z0, frame.z0)
-    );
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const all = [];
     for (let i = 0; i <= 40; i++) {
-      const t = -half + (2 * half * i) / 40;
-      out.push([t, rail], [t, -rail], [rail, t], [-rail, t]);
+      const t = i / 40;
+      for (const k of [0.25, 0.5, 0.75]) {
+        all.push(
+          [lerp(frame.x0, frame.x1, t), d.LIP, lerp(frame.z0, hole.z0, k)],
+          [lerp(frame.x0, frame.x1, t), d.LIP, lerp(hole.z1, frame.z1, k)],
+          [lerp(frame.x0, hole.x0, k), d.LIP, lerp(frame.z0, frame.z1, t)],
+          [lerp(hole.x1, frame.x1, k), d.LIP, lerp(frame.z0, frame.z1, t)]
+        );
+      }
     }
-    return out;
+    const corners = [];
+    for (const [x0, x1] of [
+      [frame.x0, hole.x0],
+      [hole.x1, frame.x1],
+    ]) {
+      for (const [z0, z1] of [
+        [frame.z0, hole.z0],
+        [hole.z1, frame.z1],
+      ]) {
+        for (let i = 1; i < 12; i++) {
+          for (let j = 1; j < 12; j++) {
+            corners.push([lerp(x0, x1, i / 12), d.LIP, lerp(z0, z1, j / 12)]);
+          }
+        }
+      }
+    }
+    return { all, corners };
   });
-  const roomPoints = async () =>
+  // Through a turn to `transform`, the scene's clock held and stepped a
+  // 30th of a second a frame: the corners' contrast in each frame, and
+  // whether the board was turning in it
+  const contrastThrough = (transform) =>
     page.evaluate(
-      async ([points]) => {
-        const { dimensions: d } = await window.app.$scene3d();
-        const at = {};
-        window.__vm.BoardScene.scene
-          .snapshot()
-          .squares.forEach((q) => (at[q.coord] = q));
-        const way = (from, to) => [
-          at[to].x - at[from].x,
-          at[to].z - at[from].z,
-        ];
-        const F = way("a1", "b1");
-        const R = way("a1", "a2");
-        // (the board's middle, from its squares')
-        const squares = Object.values(at);
-        const cx = squares.reduce((s, q) => s + q.x, 0) / squares.length;
-        const cz = squares.reduce((s, q) => s + q.z, 0) / squares.length;
-        return points.map(([f, r]) => [
-          cx + F[0] * f + R[0] * r,
-          d.LIP,
-          cz + F[1] * f + R[1] * r,
-        ]);
+      async ([points, transform]) => {
+        const { camera } = await window.app.$scene3d();
+        const vm = window.__vm.BoardScene;
+        const scene = vm.scene;
+        const gl = vm.$el.getContext("webgl2");
+        const w = gl.drawingBufferWidth;
+        const h = gl.drawingBufferHeight;
+        const ratio = w / vm.$el.getBoundingClientRect().width;
+        const frames = [];
+        const frame = () => {
+          scene.drawNow();
+          const data = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+          const lums = points.map((point) => {
+            const [x, y] = camera
+              .project(vm.camera, point)
+              .map((v) => v * ratio);
+            const i = ((h - 1 - Math.floor(y)) * w + Math.floor(x)) * 4;
+            return (
+              0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+            );
+          });
+          const mean = lums.reduce((s, v) => s + v, 0) / lums.length;
+          const sd = Math.sqrt(
+            lums.reduce((s, v) => s + (v - mean) ** 2, 0) / lums.length
+          );
+          frames.push({ contrast: sd / mean, turning: scene.stats().turning });
+        };
+        if (!window.__realNow) {
+          window.__realNow = performance.now.bind(performance);
+        }
+        let t = window.__realNow();
+        performance.now = () => t;
+        try {
+          scene.setTimeScale(1);
+          frame();
+          await window.app.$store.dispatch("ui/SET_UI", [
+            "boardTransform",
+            transform,
+          ]);
+          for (let i = 0; i < 100 && !scene.stats().animating; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          for (let i = 0; i < 1000 && scene.stats().animating; i++) {
+            frame();
+            t += (1 / 30 - 1e-7) * 1000;
+          }
+          frame();
+        } finally {
+          performance.now = window.__realNow;
+          delete window.__realNow;
+        }
+        return frames;
       },
-      [onBoard]
+      [corners, transform]
     );
-  const pattern = async (set) => {
-    const points = await roomPoints();
-    await setMaterials(page, frameOf("none", "rails"));
-    const plain = await roomLum(page, points);
-    await setMaterials(page, set);
-    return (await roomLum(page, points)).map((v, i) => v - plain[i]);
-  };
   const fields = { pattern: 1, bump: 0, scaleY: 0.2 };
   const found = {};
-  for (const orientation of ["seamlessHorizontal", "seamlessVertical"]) {
+  for (const orientation of ["rails", "seamlessVertical"]) {
     const set = frameOf("wood", orientation, fields);
     await setUI(page, "boardTransform", [0, 0]);
-    await sceneAtRest(page);
-    const before = await pattern(set);
+    await setMaterials(page, set);
+    const before = await roomLum(page, all);
     for (const transform of [
       [1, 0],
       [0, 1],
@@ -3132,30 +3179,37 @@ test("a Seamless frame's pattern turns and flips with the board", async ({
     ]) {
       await setUI(page, "boardTransform", transform);
       await sceneAtRest(page);
-      found[`${orientation} ${transform}`] = correlation(
-        before,
-        await pattern(set)
-      );
+      const after = await roomLum(page, all);
+      found[`${orientation} ${transform}`] = after.filter(
+        (v, i) => v !== before[i]
+      ).length;
     }
+    await setUI(page, "boardTransform", [0, 0]);
+    await sceneAtRest(page);
+    const frames = await contrastThrough([1, 0]);
+    await sceneAtRest(page);
+    const rest = frames[0].contrast;
+    const turning = frames.filter((f) => f.turning);
+    found[`${orientation} turning frames`] = turning.length;
+    found[`${orientation} contrast`] = [rest, ...turning.map((f) => f.contrast)]
+      .map((c) => c.toFixed(3))
+      .join(" ");
+    found[`${orientation} faded`] = turning.filter(
+      (f) => Math.abs(f.contrast / rest - 1) > 0.1
+    ).length;
   }
-  // (the rails stay with the room: on the board's axes, a quarter turn
-  // gives another pattern)
-  const rails = frameOf("wood", "rails", fields);
   await setUI(page, "boardTransform", [0, 0]);
-  await sceneAtRest(page);
-  const railsBefore = await pattern(rails);
-  await setUI(page, "boardTransform", [1, 0]);
-  await sceneAtRest(page);
-  found.rails = correlation(railsBefore, await pattern(rails));
   await setUI(page, "unplayedPieces", true);
-  const label = JSON.stringify(found);
-  Object.entries(found).forEach(([name, value]) => {
-    if (name === "rails") {
-      expect(value, label).toBeLessThan(0.5);
-    } else {
-      expect(value, label).toBeGreaterThan(0.8);
+  await setUI(page, "axisLabels", true);
+  await sceneAtRest(page);
+  const label = JSON.stringify(found, null, 1);
+  for (const orientation of ["rails", "seamlessVertical"]) {
+    for (const transform of ["1,0", "0,1", "3,1"]) {
+      expect(found[`${orientation} ${transform}`], label).toBe(0);
     }
-  });
+    expect(found[`${orientation} turning frames`], label).toBeGreaterThan(3);
+    expect(found[`${orientation} faded`], label).toBe(0);
+  }
 });
 
 // Under the board (the vertical layout) the panel is the panel beside it
@@ -4838,7 +4892,8 @@ const boardFaces = (page, squares, sides = false) =>
 // along the columns, while the left rail, along the rows, has X along it
 // and Y across it; a square under a turned
 // Orientation carries them turned with its pattern; a Seamless Vertical
-// square has them on the board's axes, on a board turned or flipped too.
+// square has them on the board's axes, on a board turned or flipped too;
+// and a Seamless frame's top on the room's, however the board is turned.
 // (A scale running through a face
 // moves its slice through the noise, which changes the mix of its pattern
 // on brushed metal's tops; that is not a stretch, and it is not asserted.)
@@ -4922,6 +4977,36 @@ test("Scale X, Y and Z follow the board's columns, rows and stack height", async
     expectAlong(row, "X", alongRows ? "v" : "u");
     expectAlong(row, "Y", alongRows ? "u" : "v");
   });
+  // A Seamless frame is one slab fixed to the room (Craig, 2026-11-29:
+  // "Frame shouldn't change when board is transformed"): on its top, on
+  // the left rail as on the near one, Scale X stretches it left to right
+  // and Y front to back, however the board is turned or flipped
+  for (const transform of [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+  ]) {
+    await setUI(page, "boardTransform", transform);
+    await sceneAtRest(page);
+    const rails = await read(
+      `frame ${transform}, seamless`,
+      (
+        await boardFaces(page, ["b2"])
+      ).filter(({ name }) => name.startsWith("frame")),
+      "metal",
+      { orientation: "seamlessHorizontal" }
+    );
+    expect(rails.map(({ name }) => name)).toEqual([
+      "frame left rail top",
+      "frame near rail top",
+    ]);
+    rails.forEach((row) => {
+      expectAlong(row, "X", "u");
+      expectAlong(row, "Y", "v");
+    });
+  }
+  await setUI(page, "boardTransform", [0, 0]);
+  await sceneAtRest(page);
   // A square whose Orientation turns its pattern is its own cut, scaled
   // first and turned after, so the three scales turn with it: Aligned
   // Vertical is Aligned Horizontal turned a quarter, its Scale X along the

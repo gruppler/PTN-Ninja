@@ -54,8 +54,8 @@ export const isSeamless = (orientation) =>
 // How the frame lays its pattern (its material's `orientation`;
 // scene3d/textures.js): each rail its own, along it (the default); or one
 // pattern over the whole frame, as if cut from one slab, its grain or its
-// streaks along the ranks or up the files, fixed to the board as a Seamless
-// board's squares are. Any other value a frame holds (every frame stored
+// streaks left to right or front to back, fixed to the room: the frame
+// never changes as the board turns or flips. Any other value a frame holds (every frame stored
 // before had Alternating, unread) reads as Along the Rails.
 export const FRAME_ORIENTATIONS = [
   "rails",

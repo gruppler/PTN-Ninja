@@ -723,9 +723,10 @@ export const TEXTURE_HEAD = /* glsl */ `
     // round it, in the part's own position, or none (the inside's x0 past
     // its x1)
     uniform vec4 uMatRails[2];
-    // The frame laid Seamless (materials.js setSurfaceSeamless): [the
-    // board's yaw (layout.js turnYaw), its mirror (−1 or 1; 0 along the
-    // rails), its turn and the angle its pattern runs at on the board, as a
+    // The frame laid Seamless (materials.js setSurfaceSeamless): [a yaw
+    // its point is turned by (0: the frame's pattern fixed to the room, the
+    // board's sides' to the body), its mirror (−1 or 1; 0 along the rails),
+    // its turn and the angle its pattern runs at, as an unturned board's
     // Seamless square's (layout.js patternFrame)]
     uniform vec4 uMatSeamless;
     // Whether each rail carries its own scales (1: Scale X along its
@@ -1197,8 +1198,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     matA.y = uWood.x * matC.y;
   }
   // (on a rail, as its rail has it, each rail its own plank; the frame laid
-  // Seamless one block, in the board's squares' own frame, turned back
-  // from the room by the board's yaw as their matrices turn them)
+  // Seamless one block, turned by uMatSeamless's yaw)
   vec4 texRail = vec4(MAT_POS, 0.0);
   #if defined(MAT_SURFACE) && !defined(MAT_SQUARES)
     bool texSeamless = uMatSeamless.y != 0.0;
@@ -1241,7 +1241,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   #endif
   // (a square's turn, frame and angle, by its material's orientation:
   // scene.js slotSquares; the frame laid Seamless as a Seamless square,
-  // the whole board its place; every other part's turned by its seed)
+  // the whole frame one block; every other part's turned by its seed)
   #ifdef MAT_SQUARES
     bool texSquare = true;
     float texTurn = vMatTurn;
