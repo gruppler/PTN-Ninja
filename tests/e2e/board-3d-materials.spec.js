@@ -4879,6 +4879,72 @@ test("an old Orientation stored draws as the fields the reader gives it (not aga
 // (fix round 1) Texture None keeps its way of laying a pattern, unread: a
 // None board and a None frame draw the same, pixel for pixel, with their
 // laying fields at the defaults or not
+// (fix round 1; Craig, 2026-11-30: "Stone should have same align options
+// as wood and metal") Stone is laid as wood and metal are: with its scales
+// apart, on the board's squares Layout and Angle each change the picture;
+// on the frame, along its rails (each rail its own cut, as wood's, no
+// longer one block), One Piece, and One Piece's Angle each change it; the
+// panel is left as it was. Nothing compiles.
+test("stone follows Layout and Angle on the board and the frame", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: true });
+  await show(page, "classic", '[Size "6"]', [0, 0]);
+  await orthographic(page);
+  const stone = {
+    texture: "stone",
+    pattern: 1,
+    bump: 0,
+    scale: 1,
+    scaleY: 0.1,
+  };
+  const board = (laying) => ({
+    ...emptyMaterialSet(),
+    board: { ...stone, ...laying },
+  });
+  const frame = (laying) => ({
+    ...emptyMaterialSet(),
+    frame: { ...stone, ...laying },
+  });
+  const programs = await programsOf(page);
+  const found = {};
+  for (const [name, a, b] of [
+    ["board Alternating / Each Square", board({}), board({ layout: "each" })],
+    [
+      "board Each 0° / 45°",
+      board({ layout: "each" }),
+      board({ layout: "each", angle: 45 }),
+    ],
+    [
+      "board One Piece / Each",
+      board({ layout: "seamless" }),
+      board({ layout: "each" }),
+    ],
+    [
+      "board One Piece 0° / 90°",
+      board({ layout: "seamless" }),
+      board({ layout: "seamless", angle: 90 }),
+    ],
+    [
+      "frame rails / One Piece",
+      frame({ layout: "rails" }),
+      frame({ layout: "seamless" }),
+    ],
+    [
+      "frame One Piece 0° / 90°",
+      frame({ layout: "seamless" }),
+      frame({ layout: "seamless", angle: 90 }),
+    ],
+  ]) {
+    found[name] = (await materialsDiff(page, a, b)).count;
+  }
+  const label = JSON.stringify(found);
+  Object.values(found).forEach((count) =>
+    expect(count, label).toBeGreaterThan(1000)
+  );
+  expect(await programsOf(page)).toBe(programs);
+});
+
 test("texture None draws the same whatever way of laying it keeps", async ({
   page,
 }) => {

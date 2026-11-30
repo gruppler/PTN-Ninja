@@ -739,12 +739,16 @@ export const TEXTURE_HEAD = /* glsl */ `
     // plank of which rail it is in w (rails 1 and 2 along x, the nearer and
     // farther; 3 and 4 along z, the left and right; plus 4 for each plank
     // further out), the corners mitred; or the point as it is and 0, with
-    // no rails or for stone, which is cut as one block. A rail without width
-    // (a box's sides round its top) is one plank, its middle at its edge.
+    // no rails, or for stone on a part whose rails keep the board's scales
+    // (the panel's), cut as one block. Stone on the frame and the board's
+    // sides is laid along its rails as wood and metal are (Craig,
+    // 2026-11-30: "Stone should have same align options as wood and
+    // metal"). A rail without width (a box's sides round its top) is one
+    // plank, its middle at its edge.
     vec4 texRailOf(vec3 p, int kind) {
       vec4 inner = uMatRails[0];
       vec4 outer = uMatRails[1];
-      if (kind == 1 || inner.x > inner.z) {
+      if ((kind == 1 && uMatRailScales < 0.5) || inner.x > inner.z) {
         return vec4(p, 0.0);
       }
       float dx = max(inner.x - p.x, p.x - inner.z);

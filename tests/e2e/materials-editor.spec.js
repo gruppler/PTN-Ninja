@@ -2588,11 +2588,23 @@ test("the laying fields survive texture None, and Reset puts them back", async (
     .toBe("none");
   expect(pick((await materials(page)).board, LAYING)).toEqual(laid);
   await expect(reset()).toBeEnabled();
-  await chooseTexture(page, "Wood");
-  await expect
-    .poll(async () => (await materials(page)).board.texture)
-    .toBe("wood");
-  expect(pick((await materials(page)).board, LAYING)).toEqual(laid);
+  // (and through every other texture: stone has them as wood and metal)
+  for (const [label, texture] of [
+    ["Stone", "stone"],
+    ["Metal", "metal"],
+    ["None", "none"],
+    ["Stone", "stone"],
+    ["Wood", "wood"],
+  ]) {
+    await chooseTexture(page, label);
+    await expect
+      .poll(async () => (await materials(page)).board.texture)
+      .toBe(texture);
+    expect(pick((await materials(page)).board, LAYING), label).toEqual(laid);
+    if (texture !== "none") {
+      expect(lays(await fieldRows(page)), label).toEqual(LAYING);
+    }
+  }
   await expect(
     layoutButtons(page).filter({ hasText: /^\s*Each Square\s*$/ })
   ).toHaveAttribute("aria-pressed", "true");
@@ -2620,10 +2632,11 @@ test("the laying fields survive texture None, and Reset puts them back", async (
     .poll(frame)
     .toEqual({ texture: "none", layout: "seamless", angle: 135 });
   await expect(reset()).toBeEnabled();
-  await chooseTexture(page, "Wood");
+  await chooseTexture(page, "Stone");
   await expect
     .poll(frame)
-    .toEqual({ texture: "wood", layout: "seamless", angle: 135 });
+    .toEqual({ texture: "stone", layout: "seamless", angle: 135 });
+  expect(lays(await fieldRows(page))).toEqual(["layout", "angle"]);
   expect(await shownValue(page, "angle")).toBe("135°");
   await closeMaterials(page);
 });
