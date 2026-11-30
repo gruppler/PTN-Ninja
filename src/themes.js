@@ -1040,40 +1040,21 @@ export const THEMES = [
     fromCenter: false,
     rings: 0,
     vars: { "piece-border-width": 1, "rings-opacity": 0.25 },
-    // Its 3D materials (utils/materials.js), Craig's "Zen 2": both players'
-    // flats and capstones stone without a border, a wood board one slab with
-    // its grain up the files, a wood panel and a metal frame
+    // Its 3D materials (utils/materials.js), Craig's of 2026-11-30: stone
+    // pieces without a border for both players, a wood board in one piece
+    // with its grain up the files, a wood panel, and a polished metal frame
+    // in one piece left to right
     materials: {
-      all: { texture: "none", border: "none" },
-      players: {
-        sync: true,
-        1: {
-          flat: {
-            texture: "stone",
-            pattern: 0.5,
-            scale: 0.5,
-            uniqueness: 0.75,
-            roughness: 0.45,
-            sheen: 0,
-            clearcoat: 0.15,
-            bump: 0.5,
-            frost: 0,
-            border: "none",
-          },
-          cap: {
-            texture: "stone",
-            pattern: 0.5,
-            scale: 0.5,
-            uniqueness: 0.75,
-            roughness: 0.45,
-            sheen: 0,
-            clearcoat: 0.15,
-            bump: 0.5,
-            frost: 0,
-            border: "none",
-          },
-        },
+      all: {
+        texture: "stone",
+        uniqueness: 1,
+        roughness: 0.3,
+        sheen: 0.1,
+        clearcoat: 0,
+        bump: 0.5,
+        border: "none",
       },
+      players: { sync: true },
       board: {
         texture: "wood",
         pattern: 0.1,
@@ -1104,16 +1085,18 @@ export const THEMES = [
       },
       frame: {
         texture: "metal",
-        pattern: 0.15,
+        pattern: 0.05,
         scale: 0,
         scaleY: 0,
         scaleZ: 1,
         uniqueness: 0,
         roughness: 0.25,
-        sheen: 0.2,
-        clearcoat: 1,
+        sheen: 1,
+        clearcoat: 0,
         bump: 0,
         frost: 0,
+        layout: "seamless",
+        angle: 0,
       },
     },
     colors: {

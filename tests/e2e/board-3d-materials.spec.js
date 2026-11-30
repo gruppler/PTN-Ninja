@@ -2828,28 +2828,67 @@ const BUILT_IN_MATERIALS = {
       cap: { texture: "stone", border: "none" },
     },
   },
+  // (Craig's Zen of 2026-11-30, task 25: stone pieces for both players,
+  // a wood board in one piece up the files, a polished metal frame in one
+  // piece left to right)
   zen: {
+    all: {
+      texture: "stone",
+      uniqueness: 1,
+      roughness: 0.3,
+      sheen: 0.1,
+      clearcoat: 0,
+      bump: 0.5,
+      border: "none",
+    },
     board1: {
       texture: "wood",
+      pattern: 0.1,
       scale: 0.1,
       scaleY: 1,
       scaleZ: 1,
+      uniqueness: 0.5,
+      roughness: 0.75,
+      sheen: 0,
+      clearcoat: 0,
+      bump: 0.15,
       layout: "seamless",
       angle: 90,
+    },
+    panel: {
+      texture: "wood",
+      pattern: 0.1,
+      scale: 0,
+      scaleY: 1,
+      scaleZ: 1,
       roughness: 0.75,
     },
-    panel: { texture: "wood", scale: 0, scaleY: 1, scaleZ: 1 },
     frame: {
       texture: "metal",
-      layout: "rails",
+      pattern: 0.05,
       scale: 0,
       scaleY: 0,
       scaleZ: 1,
-      clearcoat: 1,
+      uniqueness: 0,
+      roughness: 0.25,
+      sheen: 1,
+      clearcoat: 0,
+      bump: 0,
+      layout: "seamless",
+      angle: 0,
     },
     white: {
-      flat: { texture: "stone", border: "none", uniqueness: 0.75 },
-      cap: { texture: "stone", border: "none" },
+      flat: {
+        texture: "stone",
+        border: "none",
+        uniqueness: 1,
+        roughness: 0.3,
+        sheen: 0.1,
+        clearcoat: 0,
+        bump: 0.5,
+      },
+      flatEdge: { texture: "stone", uniqueness: 1, roughness: 0.3 },
+      cap: { texture: "stone", border: "none", sheen: 0.1 },
     },
   },
 };
@@ -2868,6 +2907,13 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     expect(resolved.frame, label).toMatchObject(wanted.frame);
     for (const [slot, material] of Object.entries(wanted.white)) {
       expect(resolved.pieces[1][slot], slot).toMatchObject(material);
+    }
+    // Everything's, as the theme states it (task 25)
+    const theme = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.app.$store.state.ui.theme.materials))
+    );
+    if (wanted.all) {
+      expect(theme.all).toEqual(wanted.all);
     }
     // The theme's players are together (sync), so both draw player 1's
     // slots (utils/materials.js own), and the theme stores none of player
