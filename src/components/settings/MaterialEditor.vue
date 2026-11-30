@@ -524,13 +524,14 @@ export default {
       if (this.isGlass) {
         return round(this.alpha) === 0.5 && this.material.frost === 0;
       }
-      // (Everything's: its texture alone, its border Ring, as Reset leaves
-      // it)
+      // (Everything's: its texture alone, its border its texture's look's,
+      // as Reset leaves it)
       if (this.slot === "all") {
-        return Object.entries(this.set.all || {}).every(
+        const all = this.set.all || {};
+        const border = textureDefaults(all.texture, "piece").border;
+        return Object.entries(all).every(
           ([field, value]) =>
-            field === "texture" ||
-            (field === "border" && value === DEFAULT_BORDER)
+            field === "texture" || (field === "border" && value === border)
         );
       }
       const look = textureDefaults(this.material.texture, this.group);
@@ -1176,18 +1177,26 @@ export default {
     },
     // The texture with its own look, whatever the slot had: all's is the
     // texture alone, each part taking its own kind's look. Its border, the
-    // piece's, is kept with `border` (a texture chosen), else Ring (Reset).
+    // piece's: with `border` (a texture chosen), one the part was given of
+    // its own (not its texture's look's) is kept; else (Reset, or a border
+    // that was the look's) the new texture's look's, Ring but for stone's
+    // pieces' None.
     setLook(texture, { border = true } = {}) {
-      const kept = border && this.set.all ? this.set.all.border : undefined;
       if (this.slot === "all") {
         const all = { texture };
-        if (kept) {
-          all.border = kept;
+        const was = this.set.all || {};
+        const lookBorder = textureDefaults(was.texture, "piece").border;
+        if (border && was.border && was.border !== lookBorder) {
+          all.border = was.border;
         }
         this.emitSet(setSlot(this.set, "all", this.player, all));
       } else {
         const look = textureDefaults(texture, this.group);
-        if (border) {
+        const lookBorder = textureDefaults(
+          this.material.texture,
+          this.group
+        ).border;
+        if (border && this.material.border !== lookBorder) {
           delete look.border;
         }
         this.write(look);

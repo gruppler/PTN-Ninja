@@ -988,6 +988,88 @@ test("Orientation and Scale Y and Z are stored as the other fields", () => {
   expect(theme.materials.frame.orientation).toBe("seamlessHorizontal");
 });
 
+// (task 24) Metal's and stone's own looks, Craig's: a metal board one slab
+// brushed up the files (Seamless Vertical), coarse across them (Scale X
+// 0.1) and fine along them (Y 0.95); polished metal pieces; stone pieces
+// without a border. What a part given the texture starts from, and what a
+// stored material of it lacks of its numbers
+test("metal's and stone's own looks", () => {
+  expect(textureDefaults("metal", "board")).toEqual({
+    ...PIECE,
+    texture: "metal",
+    pattern: 0.05,
+    scale: 0.1,
+    scaleY: 0.95,
+    scaleZ: 1,
+    uniqueness: 0.3,
+    roughness: 0.35,
+    sheen: 0,
+    clearcoat: 0.4,
+    bump: 0.1,
+    orientation: "seamlessVertical",
+  });
+  expect(textureDefaults("metal", "piece")).toEqual({
+    ...PIECE,
+    texture: "metal",
+    roughness: 0.1,
+    sheen: 0.3,
+    clearcoat: 0.25,
+    bump: 0.05,
+  });
+  expect(textureDefaults("stone", "piece")).toEqual({
+    ...PIECE,
+    texture: "stone",
+    roughness: 0.45,
+    clearcoat: 0.15,
+    border: "none",
+  });
+  // (the panel's and frame's metal, and stone's board, panel and frame, as
+  // they were)
+  expect(textureDefaults("metal", "panel")).toEqual({
+    ...PIECE,
+    texture: "metal",
+    roughness: 0.5,
+    pattern: 0.4,
+  });
+  expect(textureDefaults("metal", "frame")).toEqual({
+    ...PIECE,
+    texture: "metal",
+    roughness: 0.4,
+    orientation: "rails",
+  });
+  expect(textureDefaults("stone", "board")).toEqual({
+    ...PIECE,
+    texture: "stone",
+    roughness: 0.6,
+    bump: 0.4,
+  });
+  // A stored metal board lacking numbers takes them from the look; its
+  // Scale Y and Z, stored as null (as Scale), and its orientation, stay
+  const stored = normalizeMaterialSet({
+    board: { texture: "metal", scaleY: null, orientation: "diagonal" },
+    players: { 1: { flat: { texture: "stone" } } },
+  });
+  expect(stored.board).toMatchObject({
+    pattern: 0.05,
+    scale: 0.1,
+    scaleY: null,
+    scaleZ: null,
+    roughness: 0.35,
+    orientation: "diagonal",
+  });
+  // (and a stone flat stored without a border keeps Ring, as stored)
+  expect(stored.players[1].flat.border).toBe("ring");
+  // Everything in metal: each part its own kind's look
+  const all = resolveMaterials({ all: { texture: "metal" } });
+  expect(all.board1).toEqual(textureDefaults("metal", "board"));
+  expect(all.pieces[1].flat).toEqual(textureDefaults("metal", "piece"));
+  // Everything in stone: no border on the pieces that hold one
+  const stone = resolveMaterials({ all: { texture: "stone" } });
+  expect(stone.pieces[1].flat.border).toBe("none");
+  expect(stone.pieces[2].cap.border).toBe("none");
+  expect(stone.board1.border).toBe("ring");
+});
+
 // (task 24) The frame's own orientation: Along the Rails (each rail its own
 // pattern, along it: the default, and what any other stored value reads
 // as), or one pattern over the whole frame, Seamless Horizontal or

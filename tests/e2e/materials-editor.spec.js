@@ -5,6 +5,7 @@
 // None of it needs WebGL but the last test, which watches the board drawn
 // live behind the dialog.
 const { test, expect, loadPTN } = require("./helpers");
+const { pick } = require("lodash");
 const {
   emptyMaterialSet,
   normalizeMaterialSet,
@@ -2500,6 +2501,38 @@ test("Orientation shows on the board's squares for a patterned texture, and stor
   await closeMaterials(page);
 });
 
+// (task 24) Metal's board look is a Seamless Vertical slab with its scales
+// apart: choosing Metal gives the board all of it, and Reset to Metal's
+// Defaults puts all of it back
+test("choosing Metal for the board gives its Orientation and Scale Y and Z too", async ({
+  page,
+}) => {
+  const look = textureDefaults("metal", "board");
+  const shown = async () => {
+    const { board } = await materials(page);
+    return board && pick(board, Object.keys(look));
+  };
+  await openMaterials(page);
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Metal");
+  await expect.poll(shown).toEqual(look);
+  expect(look).toMatchObject({
+    scale: 0.1,
+    scaleY: 0.95,
+    scaleZ: 1,
+    orientation: "seamlessVertical",
+  });
+  await expect(row(page, "orientation")).toContainText("Seamless Vertical");
+  const reset = dialog(page).locator("[data-material-reset-look]");
+  await expect(reset).toBeDisabled();
+  await chooseOrientation(page, "Diagonal");
+  await scaleLink(page).click();
+  await expect(reset).toBeEnabled();
+  await reset.click();
+  await expect.poll(shown).toEqual(look);
+  await closeMaterials(page);
+});
+
 // (task 24) The frame's own Orientation: Along the Rails (by default), or
 // one pattern over the whole frame; a menu, its labels too long for a row
 // of buttons
@@ -2811,10 +2844,11 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
   await expect(
     borderButtons(page).filter({ hasText: /^Ring$/ })
   ).toHaveAttribute("aria-pressed", "true");
-  await chooseTexture(page, "Stone");
+  // (Metal: a texture whose look has no border of its own, task 24)
+  await chooseTexture(page, "Metal");
   await expect
     .poll(async () => (await materials(page)).players[1].cap)
-    .toMatchObject({ texture: "stone" });
+    .toMatchObject({ texture: "metal" });
   // (a capstone holds no Edge: made its own, it holds Ring)
   expect((await materials(page)).players[1].cap.border).toBe("ring");
   await expect(
@@ -2961,7 +2995,7 @@ test("Reset puts the border back to Ring, and is live only when it would change 
   await openMaterials(page);
   // Everything: a texture alone, or with Ring, is its default
   await chooseSlot(page, "all");
-  await chooseTexture(page, "Stone");
+  await chooseTexture(page, "Wood");
   await expect(resetLook(page)).toBeDisabled();
   await chooseBorder(page, "Ring");
   await expect(resetLook(page)).toBeDisabled();
@@ -2969,12 +3003,12 @@ test("Reset puts the border back to Ring, and is live only when it would change 
   await chooseBorder(page, "Edge");
   await expect
     .poll(async () => (await materials(page)).all)
-    .toEqual({ texture: "stone", border: "edge" });
+    .toEqual({ texture: "wood", border: "edge" });
   await expect(resetLook(page)).toBeEnabled();
   await resetLook(page).click();
   await expect
     .poll(async () => (await materials(page)).all)
-    .toEqual({ texture: "stone" });
+    .toEqual({ texture: "wood" });
   await expect(
     borderButtons(page).filter({ hasText: /^Ring$/ })
   ).toHaveAttribute("aria-pressed", "true");
@@ -2988,8 +3022,21 @@ test("Reset puts the border back to Ring, and is live only when it would change 
   await resetLook(page).click();
   await expect
     .poll(async () => (await materials(page)).all)
-    .toEqual({ texture: "stone" });
+    .toEqual({ texture: "wood" });
   await expect(resetLook(page)).toBeDisabled();
+  // (task 24) Stone's pieces have no border of their own look: chosen, its
+  // border is None, and Ring is no longer the default
+  await chooseTexture(page, "Stone");
+  await expect(
+    borderButtons(page).filter({ hasText: /^None$/ })
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(resetLook(page)).toBeDisabled();
+  await chooseBorder(page, "Ring");
+  await expect(resetLook(page)).toBeEnabled();
+  await resetLook(page).click();
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "stone" });
 
   // A piece's own: live with only its border off Ring; Reset gives Ring
   for (const slot of ["flat", "cap"]) {
