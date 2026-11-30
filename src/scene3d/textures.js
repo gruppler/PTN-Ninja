@@ -763,6 +763,14 @@ export const TEXTURE_HEAD = /* glsl */ `
         : vec4(p.x, p.y, across, rail);
     }
   #endif
+  // Where wood's pith lies from a part's middle, across its grain (in its
+  // height and its z), turned its own way by uniqueness
+  vec2 texToPith(float seed, float uniqueness) {
+    float pithTurn = ${glslFloat(RECIPES.wood.pithTurn)}
+      * mix(1.0, 2.0 * texHash11(seed + 7.7) - 1.0, uniqueness);
+    return ${glslFloat(RECIPES.wood.pith)}
+      * vec2(-cos(pithTurn), sin(pithTurn));
+  }
   // (laid: its grain already laid along x, a rail's: not turned by
   // uniqueness; nrm: the surface's normal in the part, as p is, which only
   // brushed metal reads; patternScales: how much finer its pattern is along
@@ -770,7 +778,9 @@ export const TEXTURE_HEAD = /* glsl */ `
   // x, w and z; a square's
   // turn, in x-z from x toward z, and its frame: [z mirrored (−1) or not
   // (1), where its middle lies on a Seamless board, Seamless (1) or not],
-  // scene.js slotSquares; turn and frame unread but on the board's squares)
+  // scene.js slotSquares, and the angle its pattern runs at on the board
+  // (layout.js orientationAngle); turn, frame and angle unread but on the
+  // board's squares)
   Surface surfaceAt(
     int kind,
     vec3 p,
@@ -781,6 +791,7 @@ export const TEXTURE_HEAD = /* glsl */ `
     bool isSquare,
     float turn,
     vec4 frame,
+    float angle,
     float variation,
     bool laid
   ) {
@@ -803,6 +814,9 @@ export const TEXTURE_HEAD = /* glsl */ `
     // pattern, Uniqueness unread
     float uniqueness = a.z;
     vec3 g = patternScales;
+    // (what wood's relief is made as deep as, where a square's scales are
+    // laid on the board's axes: none elsewhere)
+    float reliefScale = 0.0;
     if (isSquare) {
       p.z *= frame.x;
       dpx.z *= frame.x;
@@ -817,6 +831,44 @@ export const TEXTURE_HEAD = /* glsl */ `
       if (frame.w > 0.5) {
         p += vec3(frame.y, 0.0, frame.z) * MAT_GROUP_SCALE;
         uniqueness = 0.0;
+      }
+      // Its Scale X, Y and Z lie on the board's axes (the files, the stack's
+      // height and the ranks), whatever way its Orientation turns its
+      // pattern: the point turned back onto the board's axes by the angle the
+      // pattern runs at there, scaled there, turned again, and its scales
+      // then one, X's (so that a grain at 45° leans toward a stretched axis).
+      // Wood is scaled about its pith, which stays where it is in the
+      // square; its relief is as deep as the steepest way the scaled point
+      // draws it (along the grain stretched, as below). A pattern not turned
+      // is scaled on the board's axes already, and three scales alike scale
+      // it alike every way: both left as they are.
+      if (angle != 0.0 && !(g.x == g.y && g.y == g.z)) {
+        float ca = cos(angle);
+        float sa = sin(angle);
+        mat3 toBoard = mat3(ca, 0.0, -sa, 0.0, 1.0, 0.0, sa, 0.0, ca);
+        mat3 fromBoard = transpose(toBoard);
+        vec3 k = g / g.x;
+        vec3 pith = kind == 2
+          ? vec3(0.0, texToPith(seed, uniqueness))
+          : vec3(0.0);
+        p = fromBoard * (k * (toBoard * (p - pith))) + pith;
+        dpx = fromBoard * (k * (toBoard * dpx));
+        dpy = fromBoard * (k * (toBoard * dpy));
+        across = cross(dpx, dpy);
+        // (the scaled point's steps in x-z for a step along x and along z,
+        // in g.x's units, x's along the grain stretched; its largest
+        // singular value)
+        float m11 = (g.x * ca * ca + g.z * sa * sa) / MAT_WOOD_STRETCH;
+        float m13 = (g.x - g.z) * ca * sa / MAT_WOOD_STRETCH;
+        float m31 = (g.x - g.z) * ca * sa;
+        float m33 = g.x * sa * sa + g.z * ca * ca;
+        float sum = m11 * m11 + m13 * m13 + m31 * m31 + m33 * m33;
+        float det = m11 * m33 - m13 * m31;
+        float steepest = sqrt(
+          0.5 * (sum + sqrt(max(sum * sum - 4.0 * det * det, 0.0)))
+        );
+        reliefScale = max(g.y, steepest);
+        g = vec3(g.x);
       }
     } else if (
       kind == 2 && !laid && uniqueness > 0.001 && texHash11(seed + 5.3) > 0.5
@@ -935,8 +987,6 @@ export const TEXTURE_HEAD = /* glsl */ `
           0.0
         );
       #else
-        float pithTurn = ${glslFloat(RECIPES.wood.pithTurn)}
-          * mix(1.0, 2.0 * texHash11(seed + 7.7) - 1.0, uniqueness);
         float pithReach = ${glslFloat(RECIPES.wood.pith)};
         // (where it is across the grain, from the pith; and the way from
         // the pith to the part's middle, round from which the angle is
@@ -944,7 +994,7 @@ export const TEXTURE_HEAD = /* glsl */ `
         // (the pith where it is in the part, whatever the scales: what is
         // scaled is the way from it, each way across the grain as a share
         // of the part's height's, 1 where they are one)
-        vec2 toPith = pithReach * vec2(-cos(pithTurn), sin(pithTurn));
+        vec2 toPith = texToPith(seed, uniqueness);
         vec2 ratio = sv.yz / sv.y;
         vec2 fromPith = (o.yz - toPith) * ratio;
         vec2 inward = -toPith / pithReach * ratio;
@@ -1010,8 +1060,11 @@ export const TEXTURE_HEAD = /* glsl */ `
       // Its relief as deep as its pattern is large (TEXTURE_FRAGMENT): by
       // the steepest way its scales draw it, across the grain (the part's
       // two ways there) or along it, stretched; where the three are one,
-      // that one
-      s.relief = max(max(g.y, g.z), g.x / MAT_WOOD_STRETCH);
+      // that one (a square's scales on the board's axes: surfaceAt's
+      // reliefScale)
+      s.relief = reliefScale > 0.0
+        ? reliefScale
+        : max(max(g.y, g.z), g.x / MAT_WOOD_STRETCH);
       rd = s.d;
       // With colour variation, its bands' tones: slow across the grain
       // (its rings' and round them, unwarped), even along it, each band
@@ -1153,16 +1206,18 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       texScales = texScales.zyx;
     }
   #endif
-  // (a square's turn and frame, by its material's orientation: scene.js
-  // slotSquares; every other part's turned by its seed)
+  // (a square's turn, frame and angle, by its material's orientation:
+  // scene.js slotSquares; every other part's turned by its seed)
   #ifdef MAT_SQUARES
     bool texSquare = true;
     float texTurn = vMatTurn;
     vec4 texFrame = vMatFrame;
+    float texAngle = vMatAngle;
   #else
     bool texSquare = false;
     float texTurn = 0.0;
     vec4 texFrame = vec4(1.0, 0.0, 0.0, 0.0);
+    float texAngle = 0.0;
   #endif
   Surface tex = surfaceAt(
     texKind,
@@ -1174,6 +1229,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     texSquare,
     texTurn,
     texFrame,
+    texAngle,
     matC.y,
     texRail.w > 0.0
   );
