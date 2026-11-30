@@ -140,18 +140,19 @@ const captionOf = async (page, slot, player) => {
   return text.trim();
 };
 
+// A piece's field rows with a texture, in order (task 25, D1): the
+// pattern, then the surface
+const WOOD_PIECE_ROWS = [
+  "pattern",
+  "scale",
+  "uniqueness",
+  "roughness",
+  "sheen",
+  "clearcoat",
+  "bump",
+];
 const row = (page, field) =>
   dialog(page).locator(`[data-setting="material:${field}"]`).first();
-// The rows under More, shown
-const openMore = async (page) => {
-  const more = dialog(page).locator("[data-material-more]");
-  if ((await more.getAttribute("aria-expanded")) !== "true") {
-    await more.click();
-  }
-  await expect(
-    dialog(page).locator("[data-material-more-fields]")
-  ).toBeVisible();
-};
 // The field rows shown under the textures, in order, by their field
 const fieldRows = (page) =>
   editing(page)
@@ -359,32 +360,20 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   await expect
     .poll(async () => (await materials(page)).players[1].flat.texture)
     .toBe("wood");
-  // (the most used first, the rest under More)
-  expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
-  await openMore(page);
-  // (wood has one Contrast, no Color Variation of its own; and no
-  // Metalness: the texture decides it)
-  expect(await fieldRows(page)).toEqual([
-    "roughness",
-    "scale",
-    "pattern",
-    "uniqueness",
-    "sheen",
-    "clearcoat",
-    "bump",
-  ]);
+  // (every field at once, none under a More (Craig, 2026-11-30): the
+  // pattern, then the surface; wood has one Contrast, no Color Variation
+  // of its own; and no Metalness: the texture decides it)
+  expect(await fieldRows(page)).toEqual(WOOD_PIECE_ROWS);
   await expect(row(page, "pattern")).toContainText("Contrast");
   // (the same Contrast on every patterned texture)
   for (const texture of ["Stone", "Metal"]) {
     await chooseTexture(page, texture);
-    await openMore(page);
     expect(await fieldRows(page), texture).not.toContain("colorVariation");
     expect(await fieldRows(page), texture).not.toContain("metalness");
     await expect(row(page, "pattern"), texture).toContainText("Contrast");
   }
   // (and no Metalness without a texture either)
   await chooseTexture(page, "None");
-  await openMore(page);
   expect(await fieldRows(page)).not.toContain("metalness");
   // Neither Noise, Color Variation nor Metalness is named anywhere in the
   // editor
@@ -854,7 +843,6 @@ test("a field that needs a texture is off without one", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "cap");
   expect(await textureShown(page)).toBe("None");
-  await openMore(page);
   // Scale and Contrast are the pattern's: not shown without one
   for (const field of ["scale", "pattern"]) {
     await expect(row(page, field), field).toHaveCount(0);
@@ -907,7 +895,6 @@ test("Low quality notes follow the tier the board is drawn at", async ({
     await sceneAtRest(page);
     await openMaterials(page);
     await chooseSlot(page, "all");
-    await openMore(page);
     await expect(warning(page, "sheen")).toHaveText("Not drawn at Low quality");
     expect(await disabled(page, "sheen")).toBe(false);
     await closeMaterials(page);
@@ -2209,7 +2196,6 @@ for (const [width, height] of MAXIMIZED_SIZES) {
       for (const key of ["flat", "board"]) {
         await chooseSlot(page, key);
         await chooseTexture(page, "Wood");
-        await openMore(page);
         const shape = await rightEdges(page);
         expect(shape.sliders.length).toBeGreaterThan(0);
         expect(shape.tiles.length).toBe(1);
@@ -2302,9 +2288,8 @@ test("maximized at 1600 × 900, the editor is as wide as the theme editor", asyn
     await openMaterials(page);
     await chooseSlot(page, "flat");
     await chooseTexture(page, "Wood");
-    await openMore(page);
-    // (More's own reflow over first: the card still for ten frames, so
-    // what is watched next is the maximize alone)
+    // (the fields' own reflow over first: the card still for ten frames,
+    // so what is watched next is the maximize alone)
     await (
       await watchCard(page)
     )();
@@ -2407,7 +2392,6 @@ test("editing draws the board live", async ({ page }) => {
   const stats = () => page.evaluate(() => window.__vm.BoardScene.scene.stats());
   await openMaterials(page);
   await chooseSlot(page, "all");
-  await openMore(page);
   await sceneAtRest(page);
   const before = await stats();
   // Sheen dragged to 1, through the steps between
@@ -2551,6 +2535,50 @@ test("Layout, Angle, Rings and Ring Angle show on the board's squares for a patt
   await closeMaterials(page);
 });
 
+// (task 25, D1; Craig, 2026-11-30: "Let's not hide the other sliders
+// behind a 'more' expansion section") Every field that applies shows at
+// once, in an order that reads from the top: the texture, a piece's
+// border, how the pattern is laid, the pattern itself, then the surface
+test("every field shows at once, laid out from the texture to the surface", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  await expect(dialog(page).locator("[data-material-more]")).toHaveCount(0);
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Wood");
+  expect(await fieldRows(page)).toEqual([
+    "layout",
+    "angle",
+    "rings",
+    "pattern",
+    "scale",
+    "uniqueness",
+    "roughness",
+    "sheen",
+    "clearcoat",
+    "bump",
+  ]);
+  await chooseSlot(page, "frame");
+  await chooseTexture(page, "Metal");
+  expect(await fieldRows(page)).toEqual(["layout", ...WOOD_PIECE_ROWS]);
+  // (no texture: what needs none, Uniqueness and Bump shown off)
+  await chooseTexture(page, "None");
+  expect(await fieldRows(page)).toEqual([
+    "uniqueness",
+    "roughness",
+    "sheen",
+    "clearcoat",
+    "bump",
+  ]);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Stone");
+  expect(await fieldRows(page)).toEqual(WOOD_PIECE_ROWS);
+  await chooseTexture(page, "Glass");
+  expect(await fieldRows(page)).toEqual(["opacity", "frost"]);
+  await chooseTexture(page, "Wood");
+  await closeMaterials(page);
+});
+
 test("the frame shows its own Layout, and its Angle for One Piece", async ({
   page,
 }) => {
@@ -2578,7 +2606,6 @@ test("the frame shows its own Layout, and its Angle for One Piece", async ({
   await expect.poll(async () => (await materials(page)).frame.angle).toBe(90);
   expect(await shownValue(page, "angle")).toBe("90°");
   // (One Piece: one pattern, its Uniqueness unread, as a One Piece board's)
-  await openMore(page);
   await expect.poll(() => disabled(page, "uniqueness")).toBe(true);
   await chooseLayout(page, "Along the Rails");
   await expect
@@ -2689,7 +2716,6 @@ test("Uniqueness is off on One Piece squares, whose pattern is one", async ({
   await openMaterials(page);
   await chooseSlot(page, "board");
   await chooseTexture(page, "Wood");
-  await openMore(page);
   expect(await disabled(page, "uniqueness")).toBe(false);
   for (const angle of [0, 90, 45]) {
     await chooseLayout(page, "One Piece");
@@ -2707,7 +2733,6 @@ test("Uniqueness is off on One Piece squares, whose pattern is one", async ({
   await chooseLayout(page, "One Piece");
   await chooseSlot(page, "panel");
   await chooseTexture(page, "Wood");
-  await openMore(page);
   expect(await disabled(page, "uniqueness")).toBe(false);
   await closeMaterials(page);
 });
@@ -2723,7 +2748,7 @@ test("the link beside Scale shows Scale Y and Z apart, and drops them linked aga
     await chooseTexture(page, "Wood");
     // Linked (by default): Scale alone
     await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "true");
-    expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
+    expect(await fieldRows(page)).toEqual(WOOD_PIECE_ROWS);
     await expect(row(page, "scale")).toContainText("Scale");
     await setSlider(page, "scale", 0.3);
     const own = async () => {
@@ -2735,11 +2760,15 @@ test("the link beside Scale shows Scale Y and Z apart, and drops them linked aga
     await scaleLink(page).click();
     await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "false");
     expect(await fieldRows(page)).toEqual([
-      "roughness",
+      "pattern",
       "scale",
       "scaleY",
       "scaleZ",
-      "pattern",
+      "uniqueness",
+      "roughness",
+      "sheen",
+      "clearcoat",
+      "bump",
     ]);
     await expect(row(page, "scale")).toContainText("Scale X");
     await expect(row(page, "scaleY")).toContainText("Scale Y");
@@ -2766,7 +2795,7 @@ test("the link beside Scale shows Scale Y and Z apart, and drops them linked aga
     // Linked again: Scale Y and Z dropped
     await scaleLink(page).click();
     await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "true");
-    expect(await fieldRows(page)).toEqual(["roughness", "scale", "pattern"]);
+    expect(await fieldRows(page)).toEqual(WOOD_PIECE_ROWS);
     if (slot === "all") {
       await expect.poll(own).not.toHaveProperty("scaleY");
       expect(await own()).not.toHaveProperty("scaleZ");
@@ -2894,20 +2923,23 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
       await expect(borderButtons(page), `${slot} ${texture}`).toHaveText(
         labels
       );
-      // (above the textures: about the piece, not its pattern)
+      // (under the textures, above the fields: Texture, then Border,
+      // then the rest, task 25)
       expect(
-        await borderRow(page).evaluate(
-          (row) =>
+        await borderRow(page).evaluate((row) => {
+          const part = row.closest("[data-material-editing]");
+          const after = (other) =>
             !!(
-              row.compareDocumentPosition(
-                row
-                  .closest("[data-material-editing]")
-                  .querySelector(".material-textures")
-              ) & Node.DOCUMENT_POSITION_FOLLOWING
-            )
-        ),
+              row.compareDocumentPosition(other) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+            );
+          return [
+            after(part.querySelector(".material-textures")),
+            after(part.querySelector(".material-fields")),
+          ];
+        }),
         `${slot} ${texture}`
-      ).toBe(true);
+      ).toEqual([false, true]);
       expect(await fieldRows(page)).not.toContain("border");
     }
     await chooseTexture(page, "Wood");

@@ -5,8 +5,8 @@
     :data-material-layout="wide ? 'wide' : 'narrow'"
   >
     <q-resize-observer @resize="resize" />
-    <!-- One reflow for every change of height: the page's, the fields'
-         and More's (nested, two would fight) -->
+    <!-- One reflow for every change of height: the page's and the
+         fields' (nested, two would fight) -->
     <smooth-reflow class="material-pages" height-only>
       <div class="material-columns">
         <!-- The parts, each with its material: tapped, its editor -->
@@ -143,10 +143,6 @@
               </q-item-section>
             </q-item>
 
-            <!-- A piece's border: the piece's own, whatever its texture,
-                 so above the textures -->
-            <setting-row v-if="borderEntry" :entry="borderEntry" :dark="dark" />
-
             <!-- Its texture, from swatches -->
             <div
               class="material-textures"
@@ -180,6 +176,9 @@
               </q-btn>
             </div>
 
+            <!-- A piece's border: the piece's own, whatever its texture -->
+            <setting-row v-if="borderEntry" :entry="borderEntry" :dark="dark" />
+
             <div class="material-fields">
               <q-item
                 v-if="sharedText"
@@ -192,7 +191,7 @@
                   <q-item-label caption>{{ sharedText }}</q-item-label>
                 </q-item-section>
               </q-item>
-              <template v-for="entry in mainEntries">
+              <template v-for="entry in fieldEntries">
                 <!-- Scale, and Scale Y and Z under it while they are
                      apart, with the link between them on Scale's label line
                      (the sliders keep the card's width) -->
@@ -231,32 +230,6 @@
                   :entry="entry"
                   :dark="dark"
                 />
-              </template>
-              <template v-if="moreEntries.length">
-                <q-item
-                  data-material-more
-                  :dark="dark"
-                  @click="more = !more"
-                  :aria-expanded="String(more)"
-                  clickable
-                >
-                  <q-item-section>
-                    <q-item-label>{{ $t("More") }}</q-item-label>
-                  </q-item-section>
-                  <q-item-section side>
-                    <q-icon :name="more ? 'up' : 'down'" />
-                  </q-item-section>
-                </q-item>
-                <div>
-                  <div v-if="more" data-material-more-fields>
-                    <setting-row
-                      v-for="entry in moreEntries"
-                      :key="entry.id"
-                      :entry="entry"
-                      :dark="dark"
-                    />
-                  </div>
-                </div>
               </template>
               <!-- Back to its look's own numbers -->
               <q-item class="material-reset-look" :dark="dark" dense>
@@ -316,16 +289,25 @@ import {
 import { pieceColor } from "../../utils/pieceColors";
 import { configScope, localEntry } from "../../settings/scope";
 
-// The fields: the most used first, the rest under More. Pattern is shown as
-// Contrast: how strongly the texture's pattern shows (on wood, its colour
-// variation too: utils/materials.js FIELDS). How the pattern is laid
-// (LAYING_FIELDS: the board squares' and the frame's alone) is a row of
-// buttons for Layout, and sliders; the rest are sliders (Scale Y, apart
-// from Scale, shown with it: the template).
-const MAIN_FIELDS = ["roughness", "scale", "pattern", ...LAYING_FIELDS];
-// (no Metalness: the texture decides it, utils/materials.js
-// textureMetalness)
-const MORE_FIELDS = ["uniqueness", "sheen", "clearcoat", "bump"];
+// The fields, every one that applies shown at once, in the order they read
+// best (under the texture and a piece's border): how the pattern is laid
+// (LAYING_FIELDS: the board squares' and the frame's alone; a row of
+// buttons for Layout, and sliders), the pattern itself, then the surface.
+// Pattern is shown as Contrast: how strongly the texture's pattern shows
+// (on wood, its colour variation too: utils/materials.js FIELDS). The rest
+// are sliders (Scale Y and Z, apart from Scale, shown with it: the
+// template; Frost is glass's, under its Opacity). No Metalness: the texture
+// decides it, utils/materials.js textureMetalness.
+const FIELD_ORDER = [
+  ...LAYING_FIELDS,
+  "pattern",
+  "scale",
+  "uniqueness",
+  "roughness",
+  "sheen",
+  "clearcoat",
+  "bump",
+];
 // The pattern's own: not shown without a texture
 const PATTERN_FIELDS = ["scale", "pattern", ...LAYING_FIELDS];
 // The fields an edit writes besides FIELDS
@@ -421,7 +403,6 @@ export default {
   data() {
     return {
       width: 0,
-      more: false,
       transition: "material-forward",
       // Whether an edit changes the other parts with the same material
       // too (on each time the dialog opens), and which they are: decided
@@ -715,36 +696,35 @@ export default {
         scaleY: slider("scaleY"),
         scaleZ: slider("scaleZ"),
         ...Object.fromEntries(
-          [
-            ...MAIN_FIELDS.filter((field) => !LAYING_FIELDS.includes(field)),
-            ...MORE_FIELDS,
-          ].map((field) => [
-            field,
-            slider(field, {
-              // (Scale X while Scale Y is apart from it)
-              ...(field === "scale" && !this.scaleLinked
-                ? { label: "materials.fields.scaleX" }
-                : {}),
-              ...(NEED_TEXTURE.includes(field)
-                ? {
-                    disabledWhen: (state) =>
-                      state.material.texture === "none" ||
-                      (field === "uniqueness" && state.editor.seamless),
-                    disabledHint: (state) =>
-                      state.material.texture === "none"
-                        ? "hint.materialNeedsTexture"
-                        : "hint.seamlessUniqueness",
-                  }
-                : {}),
-              // (still edited at Low, where they aren't drawn: a warning)
-              ...(LAYERS.includes(field)
-                ? {
-                    warningWhen: (state) => state.editor.lowQuality,
-                    warningHint: "hint.notAtLowQuality",
-                  }
-                : {}),
-            }),
-          ])
+          FIELD_ORDER.filter((field) => !LAYING_FIELDS.includes(field)).map(
+            (field) => [
+              field,
+              slider(field, {
+                // (Scale X while Scale Y is apart from it)
+                ...(field === "scale" && !this.scaleLinked
+                  ? { label: "materials.fields.scaleX" }
+                  : {}),
+                ...(NEED_TEXTURE.includes(field)
+                  ? {
+                      disabledWhen: (state) =>
+                        state.material.texture === "none" ||
+                        (field === "uniqueness" && state.editor.seamless),
+                      disabledHint: (state) =>
+                        state.material.texture === "none"
+                          ? "hint.materialNeedsTexture"
+                          : "hint.seamlessUniqueness",
+                    }
+                  : {}),
+                // (still edited at Low, where they aren't drawn: a warning)
+                ...(LAYERS.includes(field)
+                  ? {
+                      warningWhen: (state) => state.editor.lowQuality,
+                      warningHint: "hint.notAtLowQuality",
+                    }
+                  : {}),
+              }),
+            ]
+          )
         ),
         sync: localEntry("material:sync", {
           label: "Same Materials for Both Players",
@@ -752,22 +732,18 @@ export default {
         }),
       };
     },
-    // Under Glass, its opacity and frost alone
-    mainEntries() {
+    // Every field that applies, in FIELD_ORDER; under Glass, its opacity
+    // and frost alone
+    fieldEntries() {
       const fields = this.isGlass
         ? ["opacity", "frost"]
-        : MAIN_FIELDS.filter(
+        : FIELD_ORDER.filter(
             (field) =>
               (this.look !== "none" || !PATTERN_FIELDS.includes(field)) &&
               (!LAYING_FIELDS.includes(field) ||
                 layingShown(this.slot, this.material).includes(field))
           );
       return fields.map((field) => this.allEntries[field]);
-    },
-    moreEntries() {
-      return this.isGlass
-        ? []
-        : MORE_FIELDS.map((field) => this.allEntries[field]);
     },
     // Everything's, Flats' and Capstones', whatever the texture
     borderEntry() {
