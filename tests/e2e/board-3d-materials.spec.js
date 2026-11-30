@@ -2813,10 +2813,6 @@ const BUILT_IN_MATERIALS = {
       flatEdge: { texture: "stone" },
       cap: { texture: "stone", border: "none" },
     },
-    black: {
-      flatEdge: { texture: "metal", roughness: 0.1, sheen: 0.3 },
-      flatBorder: { texture: "metal", roughness: 0, clearcoat: 0.2 },
-    },
   },
   zen: {
     board1: {
@@ -2840,10 +2836,6 @@ const BUILT_IN_MATERIALS = {
       flat: { texture: "stone", border: "none", uniqueness: 0.75 },
       cap: { texture: "stone", border: "none" },
     },
-    black: {
-      flatEdge: { texture: "metal", roughness: 0.1 },
-      flatBorder: { texture: "metal", roughness: 0 },
-    },
   },
 };
 for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
@@ -2862,18 +2854,15 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     for (const [slot, material] of Object.entries(wanted.white)) {
       expect(resolved.pieces[1][slot], slot).toMatchObject(material);
     }
-    // Black's flat edges and borders are metal in the theme's set; but its
-    // players are together (sync, as Craig's theme has it), so both draw
-    // White's (utils/materials.js own): Black's are kept, unread, for when
-    // they are apart
+    // The theme's players are together (sync), so both draw player 1's
+    // slots (utils/materials.js own), and the theme stores none of player
+    // 2's, which nothing would read
     const stored = await page.evaluate(() =>
       JSON.parse(JSON.stringify(window.app.$store.state.ui.theme.materials))
     );
     expect(stored.players.sync).toBe(true);
     expect(resolved.pieces[2]).toEqual(resolved.pieces[1]);
-    for (const [slot, material] of Object.entries(wanted.black)) {
-      expect(stored.players[2][slot], slot).toMatchObject(material);
-    }
+    expect(stored.players[2]).toBeUndefined();
     // (drawn: the scene's looks are these)
     const { looks } = await snapshot(page);
     expect(looks.surfaces.board1.texture).toBe(wanted.board1.texture);

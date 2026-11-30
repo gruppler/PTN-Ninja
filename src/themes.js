@@ -682,37 +682,11 @@ export const THEMES = [
     rings: 0,
     vars: { "piece-border-width": 2, "rings-opacity": 0.25 },
     // Its 3D materials (utils/materials.js), Craig's "Discord 2": stone
-    // pieces without a border, Black's flat edges and borders polished
-    // metal, a metal board brushed up the files, the panel and frame plain
+    // pieces without a border for both players, a metal board brushed up
+    // the files, the panel and frame plain
     materials: {
       all: { texture: "stone", border: "none" },
-      players: {
-        sync: true,
-        2: {
-          flatEdge: {
-            texture: "metal",
-            pattern: 0.5,
-            scale: 0.5,
-            uniqueness: 0.5,
-            roughness: 0.1,
-            sheen: 0.3,
-            clearcoat: 0.25,
-            bump: 0.05,
-            frost: 0,
-          },
-          flatBorder: {
-            texture: "metal",
-            pattern: 0,
-            scale: 0.5,
-            uniqueness: 0,
-            roughness: 0,
-            sheen: 0.3,
-            clearcoat: 0.2,
-            bump: 0,
-            frost: 0,
-          },
-        },
-      },
+      players: { sync: true },
       board: {
         texture: "metal",
         pattern: 0.05,
@@ -1065,10 +1039,9 @@ export const THEMES = [
     fromCenter: false,
     rings: 0,
     vars: { "piece-border-width": 1, "rings-opacity": 0.25 },
-    // Its 3D materials (utils/materials.js), Craig's "Zen 2": White's flats
-    // and capstones stone without a border, Black's flat edges and borders
-    // polished metal, a wood board one slab with its grain up the files, a
-    // wood panel and a metal frame
+    // Its 3D materials (utils/materials.js), Craig's "Zen 2": both players'
+    // flats and capstones stone without a border, a wood board one slab with
+    // its grain up the files, a wood panel and a metal frame
     materials: {
       all: { texture: "none", border: "none" },
       players: {
@@ -1097,30 +1070,6 @@ export const THEMES = [
             bump: 0.5,
             frost: 0,
             border: "none",
-          },
-        },
-        2: {
-          flatEdge: {
-            texture: "metal",
-            pattern: 0.5,
-            scale: 0.5,
-            uniqueness: 0.5,
-            roughness: 0.1,
-            sheen: 0.3,
-            clearcoat: 0.25,
-            bump: 0.05,
-            frost: 0,
-          },
-          flatBorder: {
-            texture: "metal",
-            pattern: 0,
-            scale: 0.5,
-            uniqueness: 0,
-            roughness: 0,
-            sheen: 0.3,
-            clearcoat: 0.2,
-            bump: 0,
-            frost: 0,
           },
         },
       },
