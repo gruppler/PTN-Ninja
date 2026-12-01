@@ -625,9 +625,11 @@ The **Tinuë Solver (wasm)** is dedicated to finding Tinuë. It runs alongside o
 
 Every search starts with only the moves that make a road threat. This "**tak-chain**" search is fast enough to be useful, and most Tinuës fit this profile (unbroken chains of road threats).
 
-With **Find Non-Tak Tinuës** on, a tak-chain search that completes without finding anything is followed by a search of every legal move. That search first proves whether a Tinuë exists at all, within the Nodes limit, and shows a winning line with a score such as **R≤4** (a road in at most 4 moves). It then looks for the shortest line, up to the Depth limit, and replaces that result with the exact one, usually within a moment.
+A Tinuë deeper than the Depth limit can still be found. Where "Analyze Position" finds nothing within the limits, or the Nodes limit cuts a search short during "Analyze Game" or "Analyze Branch", a second search follows the forcing lines to whatever depth they run, within the Nodes limit. It proves that a Tinuë exists without finding the shortest one, and shows a winning line with a score such as **R≤8** (a road in at most 8 moves).
 
-**Interactive mode** ignores the limits: it searches the tak chains of the side to move until none are left, then checks the same way whether that side is lost, for as long as you stay on the position. With Find Non-Tak Tinuës on, its tak-chain search stops at the limits so that the search of every move can begin, even where the Nodes limit cut it short, and that search then runs without them.
+With **Find Non-Tak Tinuës** on, a tak-chain search that completes without finding anything is followed by a search of every legal move. That search first proves whether a Tinuë exists at all, within the Nodes limit, and shows its line the same way. It then looks for the shortest line, up to the Depth limit, and replaces that result with the exact one, usually within a moment.
+
+**Interactive mode** ignores the limits: it proves or rules out a tak-chain Tinuë for the side to move at any depth, finds its shortest line, then checks whether that side is lost, for as long as you stay on the position. With Find Non-Tak Tinuës on, its tak-chain search stops at the limits so that the search of every move can begin, even where the Nodes limit cut it short, and that search then runs without them.
 
 :::
 

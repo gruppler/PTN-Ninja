@@ -226,10 +226,11 @@ self.onmessage = ({ data }) => {
         break;
       }
       case "prove": {
-        // df-pn over every legal move: shows that a forced win exists, and
-        // bounds its length, far sooner than "stream" in full scope does,
-        // but does not find the shortest line. Follow a proof with "stream"
-        // or "sweep" in full scope, limited to the bound, for that.
+        // df-pn, over every legal move or over tak chains only: shows that
+        // a forced win exists, and bounds its length, far sooner than
+        // "stream" does on a deep or wide one, but does not find the
+        // shortest line. Follow a proof with "stream" or "sweep" in the same
+        // scope, limited to the bound, for that.
         //
         // The search keeps its progress in the solver, so it is run a slice
         // of nodes at a time to report progress between slices.
@@ -240,7 +241,7 @@ self.onmessage = ({ data }) => {
         for (;;) {
           const slice =
             budget > 0 ? Math.min(PROVE_SLICE, budget - nodes) : PROVE_SLICE;
-          r = solver.prove(data.tps, size, slice);
+          r = solver.prove(data.tps, size, slice, data.scope);
           nodes += Number(r && r.nodes) || 0;
           const outcome = r && r.outcome;
           const spent =

@@ -69,7 +69,7 @@ test("a lost position opened cold lists its three longest defenses", async ({
 
   expect(found.isLostPosition).toBe(true);
   // Nothing came before this position, so nothing else was searched
-  expect(found.asked).toEqual(["stream", "defenses"]);
+  expect(found.asked).toEqual(["stream", "prove", "defenses"]);
   expect(found.verdict.tinue).toBe(false);
   expect(found.verdict.lostIn).toBe(1);
   expect(found.lines.length).toBeGreaterThan(0);
@@ -122,7 +122,7 @@ test("Analyze Game checks a starting position for a loss too", async ({
   expect(new Set(found.scores)).toEqual(new Set(["R1"]));
 });
 
-test("interactive mode searches attacker then defender, both without limits", async ({
+test("interactive mode proves or rules out the attacker's tak chains, then the defender's, both without limits", async ({
   page,
 }) => {
   await ready(page);
@@ -157,7 +157,7 @@ test("interactive mode searches attacker then defender, both without limits", as
   }, BEFORE);
 
   expect(found.asked).toEqual([
-    ["stream", 99, 0],
+    ["prove", undefined, 0],
     ["defenses", 99, 0],
   ]);
   expect(found.verdict.lostIn).toBe(1);

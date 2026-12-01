@@ -92,12 +92,14 @@ test.describe("Tinue solver: Find Non-Tak Tinuës", () => {
     const verdict = await analyze(page);
     expect(verdict.tinue).toBe(true);
     expect(verdict.scope).toBe("full");
-    // Tak chains first, then whether the opponent has one, then a proof that
-    // a win exists, then the shortest line, then the other winning first moves
+    // Tak chains first, to the limits and then by proof; then whether the
+    // opponent has one; then a proof that a win exists over every move, its
+    // shortest line, and the other winning first moves
     expect(verdict.asked).toEqual([
       "stream:tak-chain",
+      "prove:tak-chain",
       "defenses:tak-chain",
-      "prove",
+      "prove:full",
       "stream:full",
       "winners:full",
     ]);
@@ -141,7 +143,7 @@ test.describe("Tinue solver: Find Non-Tak Tinuës", () => {
     await cutShort(page, false);
     const verdict = await analyze(page);
     expect(verdict.aborted).toBe(true);
-    expect(verdict.asked).not.toContain("prove");
+    expect(verdict.asked).not.toContain("prove:full");
   });
 
   test("on, interactive mode searches every move even after the Nodes limit cuts the tak-chain search short", async ({
@@ -150,10 +152,11 @@ test.describe("Tinue solver: Find Non-Tak Tinuës", () => {
     await open(page, true);
     await cutShort(page, true);
     const verdict = await analyze(page);
-    expect(verdict.asked.slice(0, 3)).toEqual([
+    expect(verdict.asked.slice(0, 4)).toEqual([
       "stream:tak-chain",
+      "prove:tak-chain",
       "defenses:tak-chain",
-      "prove",
+      "prove:full",
     ]);
     expect(verdict.tinue).toBe(true);
     expect(verdict.scope).toBe("full");

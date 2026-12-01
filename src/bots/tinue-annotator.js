@@ -510,18 +510,20 @@ export async function listWinners(tps, size, options = {}, onWinner) {
   };
 }
 
-// Prove or disprove a forced road win over every legal move, by df-pn.
+// Prove or disprove a forced road win by df-pn, over every legal move or,
+// with `scope` tak-chain, over tak chains only.
 //
-// Much sooner than a full-scope stream at showing that a win exists, but it
+// Much sooner than a stream at showing that a deep or wide win exists, but it
 // bounds the win's length rather than finding the shortest line. A proof
 // comes back as a tinue with `bounded` set: `plies` is the bound and the pv
-// is the one winning first move. Search full scope up to `plies` afterward
-// for the shortest line; the solver's table already holds the proof.
+// is the proof's own line. Search the same scope up to `plies` afterward for
+// the shortest line; the solver's table already holds the proof.
 //
 // `maxNodes` of 0 searches until it settles the position or is cancelled.
-export async function proveQuiet(tps, size, options = {}, onProgress) {
+export async function proveTinue(tps, size, options = {}, onProgress) {
+  const scope = normScope(options.scope);
   const reply = await postRequest(
-    { kind: "prove", tps, size, max_nodes: options.maxNodes || 0 },
+    { kind: "prove", tps, size, max_nodes: options.maxNodes || 0, scope },
     {
       onProgress(event) {
         if (onProgress) onProgress({ nodes: Number(event.nodes) || 0 });
@@ -546,7 +548,7 @@ export async function proveQuiet(tps, size, options = {}, onProgress) {
       winningFirstMoves: [outcome.first_move],
       depthSearched: outcome.plies,
       nodes,
-      scope: SCOPE_FULL,
+      scope,
     };
   }
   return {
@@ -554,7 +556,7 @@ export async function proveQuiet(tps, size, options = {}, onProgress) {
     aborted: outcome.kind !== "disproven",
     depthSearched: null,
     nodes,
-    scope: SCOPE_FULL,
+    scope,
   };
 }
 
