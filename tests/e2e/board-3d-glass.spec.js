@@ -261,17 +261,23 @@ test("glass draws by tier", async ({ page }) => {
   // Every kind of both players' pieces shows, and is glass
   expect(medium.glass.meshes).toBe(6);
   expect(medium.glass.copyBytes).toBe(0);
-  // No more calls: a glass piece is drawn in its own place
-  expect(medium.calls).toBe(low.calls);
+  // No more calls but the glass behind other glass, a twin of its mesh
+  // for each layer behind (glass.js GLASS_LAYERS)
+  expect(medium.calls).toBe(low.calls + medium.glass.twins);
 
   await atTier(page, "high");
   const high = await frameCalls(page);
   expect(high.glass.mode).toBe("screen");
   expect(high.glass.meshes).toBe(6);
-  // Its patch, each glass mesh, and the frame copy's hook, in each pass
-  // (the front pass's patches cover the pieces it draws behind the glass
-  // with their bent copy): 41
-  expect(high.calls).toBe(low.calls + 2 * (high.glass.meshes + 1));
+  // and the patches, in each pass (the front pass's cover the pieces it
+  // draws behind the glass with their bent copy), at least one each glass
+  // mesh, and a hook for each frame copy (the main pass's, and the front
+  // pass's for each layer of glass)
+  expect(high.glass.patches).toBeGreaterThanOrEqual(high.glass.meshes);
+  expect(high.glass.copies).toBeGreaterThanOrEqual(2);
+  expect(high.calls).toBe(
+    low.calls + high.glass.twins + 2 * high.glass.patches + high.glass.copies
+  );
   const pixels = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
     return gl.drawingBufferWidth * gl.drawingBufferHeight;
@@ -2615,8 +2621,200 @@ test("a piece behind a glass capstone is seen once, bent", async ({ page }) => {
   ).toEqual([]);
   expect(
     edges.filter((x) => Math.abs(x - lies) > 2).length,
-    `${what}: an edge where the glass bends it`
-  ).toBeGreaterThanOrEqual(1);
+    `${what}: one edge, where the glass bends it`
+  ).toBe(1);
+});
+
+// Classic with black's pieces glass and white's black
+const BLACK_AND_GLASS = {
+  player1flat: "#000000",
+  player1special: "#000000",
+  player1border: "#000000",
+  player2flat: "#546e7a80",
+  player2special: "#546e7a80",
+};
+// The pixels of both canvases inside `box` ([x0, y0, x1, y1] in the front
+// canvas's pixels): { front (RGBA, not premultiplied), main (RGB), w }
+const canvases = (page, box) =>
+  page.evaluate((box) => {
+    const vm = window.__vm.BoardScene;
+    vm.scene.readPixel(0, 0);
+    const front = vm.front();
+    const [x0, y0, x1, y1] = box.map(Math.round);
+    const w = x1 - x0;
+    const h = y1 - y0;
+    const shown = front.getContext("2d").getImageData(x0, y0, w, h).data;
+    const gl = vm.$el.getContext("webgl2");
+    const main = new Uint8Array(w * h * 4);
+    gl.readPixels(
+      x0,
+      gl.drawingBufferHeight - y1,
+      w,
+      h,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      main
+    );
+    // (the main canvas's rows bottom up, as the front's top down)
+    const rows = [...Array(h)].map((_, j) =>
+      [...Array(w)].map((_, i) => {
+        const f = (j * w + i) * 4;
+        const m = ((h - 1 - j) * w + i) * 4;
+        return {
+          front: [shown[f], shown[f + 1], shown[f + 2], shown[f + 3]],
+          main: [main[m], main[m + 1], main[m + 2]],
+        };
+      })
+    );
+    return rows.flat();
+  }, box);
+// The box round the pieces on `coords`, in the front canvas's pixels
+const boxAround = (page, coords) =>
+  page.evaluate(async (coords) => {
+    const { camera, dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const front = vm.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
+    const points = vm.scene
+      .snapshot()
+      .pieces.filter((p) => coords.includes(p.square))
+      .flatMap((p) =>
+        [-0.3, 0.3].flatMap((u) =>
+          [-0.3, 0.3].flatMap((v) =>
+            [0, d.CAP_HEIGHT].map((y) =>
+              camera
+                .project(vm.camera, [p.x + u, p.y + y, p.z + v])
+                .map((c) => c * ratio)
+            )
+          )
+        )
+      );
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    return [
+      Math.max(0, Math.min(...xs)),
+      Math.max(0, Math.min(...ys)),
+      Math.min(front.width, Math.max(...xs)),
+      Math.min(front.height, Math.max(...ys)),
+    ];
+  }, coords);
+// Where glass pieces overlap on the screen, each pass shows through them
+// what the nearest of them bends, so that the page (the front canvas over
+// the main one) shows each thing behind once. Every frame copy filled with
+// a pattern of its texels' places (red and green: stripes 4 texels wide
+// across x and y), the glass all but clear: where the main canvas shows a patch (blue 0), the
+// front canvas shows the same place of the pattern, from the same piece's
+// patch. Two glass stacks on c2 and c3, one in front of the other from
+// either side (so that the nearer is drawn first in its mesh from one of
+// them), at High.
+test("both passes bend what is behind glass by the nearest glass piece", async ({
+  page,
+}) => {
+  await show(page, "classic", '[Size "6"]');
+  await saveCopy(page, "classic", {
+    ...BLACK_AND_GLASS,
+    player2flat: "#546e7a08",
+    player2special: "#546e7a08",
+    player2border: "#546e7a08",
+  });
+  await atTier(page, "high");
+  await loadPTN(
+    page,
+    '[Size "6"]\n[TPS "x6/x6/x6/x2,222,x3/x2,222,x3/x6 1 10"]'
+  );
+  for (const [azimuth, elevation] of [
+    [0, 60],
+    [0, 70],
+    [180, 70],
+  ]) {
+    await turntable(page, [azimuth, elevation], 2.6);
+    const box = await boxAround(page, ["c2", "c3"]);
+    await page.evaluate(() => {
+      const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+      const copy = gl.copyTexSubImage2D;
+      gl.copyTexSubImage2D = function (...args) {
+        copy.apply(this, args);
+        const [target, level, xo, yo, , , w, h] = args;
+        const fill = new Uint8Array(w * h * 4);
+        for (let j = 0; j < h; j++) {
+          for (let i = 0; i < w; i++) {
+            const k = (j * w + i) * 4;
+            fill[k] = (xo + i) & 4 ? 255 : 0;
+            fill[k + 1] = (yo + j) & 4 ? 255 : 0;
+            fill[k + 3] = 255;
+          }
+        }
+        gl.texSubImage2D(
+          target,
+          level,
+          xo,
+          yo,
+          w,
+          h,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          fill
+        );
+      };
+    });
+    let pixels;
+    try {
+      pixels = await canvases(page, box);
+    } finally {
+      await page.evaluate(() => {
+        const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+        delete gl.copyTexSubImage2D;
+      });
+    }
+    // (a patch's pixel, not between the pattern's stripes)
+    const clear = (v) => v < 64 || v > 192;
+    const patch = pixels.filter(
+      ({ main }) => main[2] === 0 && clear(main[0]) && clear(main[1])
+    );
+    // (a front channel read over the glass's own shine, as grey as its
+    // blue, which the pattern has none of)
+    const on = (c, b) => (c - b) * 2 > 255 - b;
+    const odd = patch.filter(
+      ({ front, main }) =>
+        on(front[0], front[2]) !== main[0] > 128 ||
+        on(front[1], front[2]) !== main[1] > 128
+    ).length;
+    const what = `at ${azimuth}°, ${elevation}°: ${odd} of ${patch.length} patch pixels differ`;
+    expect(patch.length, what).toBeGreaterThan(1000);
+    expect(odd, what).toBeLessThanOrEqual(0.02 * patch.length);
+  }
+});
+
+// A glass piece behind another on the screen is seen through it: over the
+// pixels of a glass capstone on c2 (as it shows alone), the front canvas
+// hides more of what is behind it with a glass stack behind it (c3) than
+// without; at High bent, at Medium unbent.
+test("glass behind glass is seen through it", async ({ page }) => {
+  await show(page, "classic", '[Size "6"]');
+  await saveCopy(page, "classic", BLACK_AND_GLASS);
+  // The front canvas's alphas round the capstone, with `tps`
+  const alphas = async (tps) => {
+    await loadPTN(page, `[Size "6"]\n[TPS "${tps}"]`);
+    await turntable(page, [0, 66], 2.6);
+    const box = await boxAround(page, ["c2"]);
+    return (await canvases(page, box)).map(({ front }) => front[3]);
+  };
+  for (const tier of ["medium", "high"]) {
+    await atTier(page, tier);
+    const alone = await alphas("x6/x6/x6/x6/x2,2C,x3/x6 1 10");
+    const behind = await alphas("x6/x6/x6/x2,22,x3/x2,2C,x3/x6 1 10");
+    // (the capstone's own pixels: glass, not over its edge)
+    const cap = alone
+      .map((alpha, i) => (alpha > 0 && alpha < 250 ? i : -1))
+      .filter((i) => i >= 0);
+    const sum = (list) => cap.reduce((total, i) => total + list[i], 0) / 255;
+    const what = `${tier}: over ${
+      cap.length
+    } pixels of the capstone, cover ${sum(alone).toFixed(0)} alone, ${sum(
+      behind
+    ).toFixed(0)} with a stack behind`;
+    expect(sum(behind) - sum(alone), what).toBeGreaterThan(0.05 * sum(alone));
+  }
 });
 
 test("the outline is the same round glass", async ({ page }) => {
