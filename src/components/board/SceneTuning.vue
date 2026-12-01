@@ -126,13 +126,19 @@ const SLIDERS = [
     max: 0.2,
     step: 0.005,
   },
-  // How much softer the stack contact's edge grows below the piece on it
-  // (materials.js STACK_CONTACT_SOFTEN)
+  // How much softer and fainter the stack contact grows below the piece on
+  // it (materials.js STACK_CONTACT_SOFTEN and STACK_CONTACT_FADE)
   {
     key: "stackSoften",
     label: "Stack contact softening",
-    max: 6,
-    step: 0.1,
+    max: 20,
+    step: 0.5,
+  },
+  {
+    key: "stackFade",
+    label: "Stack contact fading",
+    max: 1,
+    step: 0.01,
   },
   // How wide the band a border of Edge adds to a flat's narrow faces is, as
   // a share of the ring's (materials.js EDGE_BAND)

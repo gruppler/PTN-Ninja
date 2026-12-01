@@ -83,21 +83,36 @@ export const STACK_CONTACT_REACH = 0.03;
 // hard edge; the reach, a ramp from the footprint; wider, one that starts
 // under it
 export const STACK_CONTACT_FEATHER = 0.04;
-// How much its edge softens the farther below the piece on it the darkened
-// point lies (Craig, 2026-11-30: "Stack contact shadows should get more
-// blurry the farther they get from the obstruction"): the ramp grows by
-// this many times its width as the point goes down from where the piece
-// rests (on the lower piece's top, none: tight and dark, as before) to
-// well below it, where the contact wraps over the lower piece's rounded
-// edge and down its side; centred where it was, so that the shade reaches
-// further down, fainter, with no edge. The depth is measured in reaches,
-// eased in (x² / (1 + x²) of x = depth / reach), so that its growth is
-// smooth and has a ceiling: the shade ends at most STACK_CONTACT_REACH +
-// this × STACK_CONTACT_FEATHER / 2 below the piece on it. At 0, the edge
-// is the same width everywhere, as before task 27. (A test pins it: the
-// edge's 10-90% width down a flat's rounded edge under a capstone against
-// on its top.)
-export const STACK_CONTACT_SOFTEN = 3;
+// How the stack contact changes the farther below the piece on it the
+// darkened point lies (Craig, 2026-11-30: "Stack contact shadows should get
+// more blurry the farther they get from the obstruction"; fix round 1:
+// "something like 10"). On the lower piece's top, where the piece rests,
+// nothing changes: tight and dark, as before. Below it, where the contact
+// runs into the groove, or wraps over the lower piece's rounded edge and
+// down its side under an overhang, by the depth's share g = d² / (d² + reach²), which
+// starts at 0 with no slope and nears 1 well below:
+// - Softening: its ramp grows by this many times its width, g of it, half
+//   inward and half outward; and the overhang's ease under the upper piece's
+//   outline (STACK_OVER_SOFT) widens by the same factor, 1 + this × g, so
+//   that the whole outline of the dark softens, its sides as well as its
+//   lower edge. At 0, everything is as before task 27.
+// - Fading: its strength falls by STACK_CONTACT_FADE of itself, g of it.
+// - Bounded: the ramp's outward half is eased under a ceiling, how far past
+//   the reach the shade may go: STACK_CONTACT_SPILL, plus STACK_SPILL_OVER
+//   times how far the piece on it overhangs here (before the overhang's
+//   ease under its outline, so that the shade spreads on round the lower
+//   piece's edge past where the overhang's own dark ends; on the lower
+//   piece's top, where the depth is 0, the spill is not reached). So a
+//   flat squarely on a flat (no overhang) keeps its dark within about
+//   today's reach, lighter and softer, and grows no stripe down each
+//   piece's side; under a capstone's overhang it spreads further down,
+//   faint.
+// (A test pins it: the edge's 10-90% width down a flat's rounded edge under
+// a capstone against on its top, and how far each joint's dark reaches.)
+export const STACK_CONTACT_SOFTEN = 10;
+export const STACK_CONTACT_FADE = 0.5;
+const STACK_CONTACT_SPILL = 0.01;
+const STACK_SPILL_OVER = 3;
 
 // How wide the band a border of Edge (a flat's material's: utils/
 // materials.js BORDERS) adds to a flat's narrow faces is, as a share of the
@@ -266,7 +281,8 @@ const RIM_FRAGMENT = /* glsl */ `
 // and the contact's reach alike). The color
 // is darkened by uStackStrength at that piece's footprint, where it rests,
 // fading to nothing uStackReach away from it, over the last uStackFeather of
-// that (wider below it: uStackSoften), measured in the room: across
+// that (softer and fainter below it: uStackSoften, uStackFade), measured
+// in the room: across
 // the top face beyond the footprint, and down the rounded edge below it.
 // Each kind's outline on what it lies on, before its yaw: its width, depth
 // and corners' radius (a wall is a flat stood on edge about z). Across the
@@ -366,34 +382,47 @@ const STACK_FRAGMENT = /* glsl */ `
         float stackOwn = rimInset(abs(vRimPos.xz), uRimSize.xx, uRimSize.z);
       #endif
       float stackSoft = ${STACK_OVER_SOFT.toFixed(4)} * stackScale;
+      float stackReach = uStackReach * stackScale;
+      // How deep below the piece on it this point lies, as a share
+      // (STACK_CONTACT_SOFTEN): 0 on the lower piece's top, nearing 1 well
+      // below it (and 0, not NaN, at a reach of 0 on the top)
+      float stackDeep = min(
+        stackGap * stackGap
+          / max(stackGap * stackGap + stackReach * stackReach, 1e-4),
+        1.0
+      );
+      float stackWiden = 1.0 + uStackSoften * stackDeep;
+      // How far the piece on it overhangs here, before its ease
+      float stackOverRaw = stackReachOver(
+        rimInset(abs(stackP), stackReachShape.xy, stackReachShape.z)
+          - stackOwn * stackScale,
+        stackSoft
+      );
       // (from a pixel in, so that a pixel the outline crosses, shaded at
-      // its middle, takes none either)
+      // its middle, takes none either; wider the deeper it lies)
       float stackPixel = fwidth(stackIn);
       float stackOver = uStackOverhang
-        * smoothstep(stackPixel, stackPixel + stackSoft, stackIn)
-        * stackReachOver(
-          rimInset(abs(stackP), stackReachShape.xy, stackReachShape.z)
-            - stackOwn * stackScale,
-          stackSoft
-        );
+        * smoothstep(stackPixel, stackPixel + stackSoft * stackWiden, stackIn)
+        * stackOverRaw;
       float stackDistance = length(vec2(
         max(-stackIn, 0.0),
         max(stackGap - stackOver, 0.0)
       ));
-      float stackReach = uStackReach * stackScale;
       float stackRamp = max(
         uStackFeather * stackScale,
         fwidth(stackDistance) + 1e-5
       );
-      // The ramp wider the deeper below the piece on it this point lies
-      // (STACK_CONTACT_SOFTEN), about the middle it has at the top
-      float stackDeep = stackGap / max(stackReach, 1e-5);
-      float stackGrow = stackRamp * uStackSoften
-        * stackDeep * stackDeep / (1.0 + stackDeep * stackDeep);
-      stackShade = 1.0 - uStackStrength * stackSolid * (1.0
-        - smoothstep(
-          stackReach - stackRamp - 0.5 * stackGrow,
-          stackReach + 0.5 * stackGrow,
+      // The ramp wider the deeper this point lies, about the middle it has
+      // at the top; its outward half eased under a ceiling, the spill
+      // (STACK_CONTACT_SOFTEN)
+      float stackGrow = 0.5 * stackRamp * (stackWiden - 1.0);
+      float stackSpill = stackScale * ${STACK_CONTACT_SPILL.toFixed(4)}
+        + ${STACK_SPILL_OVER.toFixed(4)} * stackOverRaw;
+      stackShade = 1.0 - uStackStrength * stackSolid
+        * (1.0 - uStackFade * stackDeep)
+        * (1.0 - smoothstep(
+          stackReach - stackRamp - stackGrow,
+          stackReach + stackSpill * (1.0 - exp(-stackGrow / stackSpill)),
           stackDistance
         ));
       diffuseColor.rgb *= stackShade;
@@ -612,6 +641,7 @@ export function stackContact() {
     uStackReach: { value: STACK_CONTACT_REACH },
     uStackFeather: { value: STACK_CONTACT_FEATHER },
     uStackSoften: { value: STACK_CONTACT_SOFTEN },
+    uStackFade: { value: STACK_CONTACT_FADE },
     // Whether the overhang (STACK_FRAGMENT) is drawn: 1, but for a test
     // comparing with the contact as it was without it
     uStackOverhang: { value: 1 },
@@ -709,6 +739,7 @@ export function pieceMaterial({
       uniform float uStackReach;
       uniform float uStackFeather;
       uniform float uStackSoften;
+      uniform float uStackFade;
       uniform float uStackOverhang;
       ${RIM_HEAD}
       ${STACK_HEAD}
@@ -979,10 +1010,11 @@ export function setPieceColors(
   material.depthWrite = !seeThrough;
 }
 
-// How dark the stack contact is, how far it reaches, how soft its edge is
-// and how much softer it grows below the piece on it
-// (STACK_CONTACT_STRENGTH, STACK_CONTACT_REACH, STACK_CONTACT_FEATHER and
-// STACK_CONTACT_SOFTEN by default), in `stack`, stackContact's uniforms
+// How dark the stack contact is, how far it reaches, how soft its edge is,
+// and how much softer and fainter it grows below the piece on it
+// (STACK_CONTACT_STRENGTH, STACK_CONTACT_REACH, STACK_CONTACT_FEATHER,
+// STACK_CONTACT_SOFTEN and STACK_CONTACT_FADE by default), in `stack`,
+// stackContact's uniforms
 export function setStackContact(
   stack,
   {
@@ -990,12 +1022,14 @@ export function setStackContact(
     reach = STACK_CONTACT_REACH,
     feather = STACK_CONTACT_FEATHER,
     soften = STACK_CONTACT_SOFTEN,
+    fade = STACK_CONTACT_FADE,
   }
 ) {
   stack.uStackStrength.value = strength;
   stack.uStackReach.value = reach;
   stack.uStackFeather.value = feather;
   stack.uStackSoften.value = soften;
+  stack.uStackFade.value = Math.min(fade, 1);
 }
 
 // A piece's material's slots (TEXTURE_HEAD): its faces', its edges' and its

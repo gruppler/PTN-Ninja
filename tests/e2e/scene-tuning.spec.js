@@ -36,8 +36,9 @@ const TUNED = {
   stackStrength: 1,
   stackReach: 0.03,
   stackFeather: 0.04,
-  // How much softer its edge grows below the piece on it (task 27)
-  stackSoften: 3,
+  // How much softer and fainter it grows below the piece on it (task 27)
+  stackSoften: 10,
+  stackFade: 0.5,
   edgeBand: 0.05,
   glassReflection: 2,
   glassShine: 1,

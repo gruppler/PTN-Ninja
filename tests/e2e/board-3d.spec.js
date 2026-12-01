@@ -2634,6 +2634,14 @@ test("a faded pile casts no shadow", async ({ page }) => {
 // flat is given of what lies on it: its own outline, and its reach over
 // the flat's rounded edge, lying FLAT_RADIUS past where the piece touches
 // the flat for both (a wall's rounded foot, a capstone's chamfered base).
+// That is the overhang's rule, measured without task 27's softening and
+// fading (stackSoften 0, stackFade 0). With them, as drawn: the capstone's
+// dark, which lies farther below it than a wall's under its foot, is
+// fainter than that, but still clearly dark, and the wall's, in its
+// groove, much as without. (Measured under software rendering, as the
+// share of the light taken: the capstone's 0.28 against 0.42 without at
+// Disorder 0, 0.28 against 0.53 at Disorder 1; the wall's 0.46 against
+// 0.47.)
 test("a capstone's stack contact reaches past it as a wall's does", async ({
   page,
 }) => {
@@ -2710,9 +2718,11 @@ test("a capstone's stack contact reaches past it as a wall's does", async ({
           scene.setCamera(camera);
           const read = () => scene.readPixels(0, 0, 800, 500).map(lum);
           const on = read();
+          scene.setTuning({ stackSoften: 0, stackFade: 0 });
+          const plain = read();
           scene.setTuning({ stackStrength: 0 });
           const off = read();
-          scene.setTuning({ stackStrength: undefined });
+          scene.setTuning({});
           // Its base's middle, and a little way up it, on screen
           const base = project([upper.x, upper.y + 0.03, upper.z]);
           const [, up] = project([upper.x, upper.y + 0.15, upper.z]);
@@ -2727,16 +2737,21 @@ test("a capstone's stack contact reaches past it as a wall's does", async ({
             let y = Math.round(up);
             while (y < 499 && off[y * 800 + x] < 100) y++;
             let sum = 0;
+            let plainSum = 0;
             for (let k = 1; k <= band; k++) {
               const i = (y + k) * 800 + x;
               sum += 1 - on[i] / off[i];
+              plainSum += 1 - plain[i] / off[i];
             }
-            columns.push(sum / band);
+            columns.push([sum / band, plainSum / band]);
           }
+          const mean = (j) =>
+            columns.reduce((a, c) => a + c[j], 0) / columns.length;
           out[kind] = {
             columns: columns.length,
             band,
-            dark: columns.reduce((a, b) => a + b, 0) / columns.length,
+            dark: mean(0),
+            plain: mean(1),
           };
         }
         return out;
@@ -2744,11 +2759,16 @@ test("a capstone's stack contact reaches past it as a wall's does", async ({
       const label = `Disorder ${stacking}: ${JSON.stringify(result)}`;
       expect(result.wall.columns, label).toBeGreaterThan(10);
       expect(result.cap.columns, label).toBeGreaterThan(10);
-      expect(result.wall.dark, label).toBeGreaterThan(0.2);
+      expect(result.wall.plain, label).toBeGreaterThan(0.2);
       expect(
-        Math.abs(result.cap.dark - result.wall.dark) / result.wall.dark,
+        Math.abs(result.cap.plain - result.wall.plain) / result.wall.plain,
         label
       ).toBeLessThan(0.25);
+      // As drawn: the capstone's fainter, still clearly dark; the wall's
+      // much as without
+      expect(result.cap.dark, label).toBeLessThan(0.8 * result.cap.plain);
+      expect(result.cap.dark, label).toBeGreaterThan(0.4 * result.cap.plain);
+      expect(result.wall.dark, label).toBeGreaterThan(0.8 * result.wall.plain);
       // What each flat is given: the outline its top's shade is measured
       // from, the piece's own (a wall 0.1875 by 0.5, rounded 0.05; a
       // capstone a circle of 0.25); and its reach over the flat's rounded
@@ -2774,25 +2794,31 @@ test("a capstone's stack contact reaches past it as a wall's does", async ({
   }
 });
 
-// The stack contact softens the farther below the piece on it it lies
-// (task 27, Craig's screenshot: a capstone on a flat, its shade on the flat
-// as crisp where it wraps over the flat's rounded edge as on its top).
-// White's flat under black's capstone (c3), each path seen close: how much
-// the contact leaves of the light (drawn with it over drawn without it,
-// the board's and the stack's contact both off), point by point along the
+// The stack contact softens and fades the farther below the piece on it it
+// lies (task 27, Craig's screenshot: a capstone on a flat, its shade on the
+// flat as crisp where it wraps over the flat's rounded edge as on its top),
+// within a bounded reach. White's flat under black's capstone (c3), and
+// white's flat under black's flat (d3), each path seen close: how much the
+// contact leaves of the light (drawn with it over drawn without it, the
+// board's and the stack's contact both off), point by point along the
 // flat's surface. Near: on the flat's top, out from under the capstone
 // toward the flat's corner. Far: from the flat's top straight out over its
 // rounded edge and down its side, at the middle of a side and 10° off it,
-// where the capstone's round base overhangs the edge. How wide each edge
-// is: how far along the surface the shade rises from 10% to 90% of the way
-// from its darkest to none. Measured (Medium, software and GPU alike, in
-// squares): near 0.018 before and after; far 0.009-0.010 before (the
-// overhang's ease cut it short: crisper than near), 0.043-0.045 after.
+// where the capstone's round base overhangs the edge. Joint: the same down
+// the flat under the flat. How wide each edge is: how far along the
+// surface the shade rises from 10% to 90% of the way from its darkest to
+// none; and how deep below the upper piece's base it reaches (still 2%
+// dark). Measured under software rendering (SwiftShader, Medium; Low and
+// High alike for the near and far widths; not yet on a GPU), in squares:
+// near 0.018 before and after; far 0.009-0.010 before (the overhang's ease
+// cut it short: crisper than near), 0.037-0.040 after; the capstone's
+// reach 0.028-0.030 before, 0.051 after; the joint's reach 0.025 before,
+// 0.024 after, nowhere darker than before.
 test("the stack contact softens down a flat's edge, and stays tight on its top", async ({
   page,
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
-  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,12C,x3/x6/x6 1 3"]');
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,12C,12,x2/x6/x6 1 3"]');
   expect(await buildScene(page, { shadowSize: 1024 })).toBe(true);
   try {
     const profiles = await page.evaluate(async () => {
@@ -2810,7 +2836,12 @@ test("the stack contact softens down a flat's edge, and stays tight on its top",
         }),
         state.game.config.pieceCounts
       );
-      const cap = scene.snapshot().pieces.find((p) => p.kind === "cap");
+      const { pieces } = scene.snapshot();
+      const cap = pieces.find((p) => p.kind === "cap");
+      // (the upper flat on d3)
+      const flat = pieces
+        .filter((p) => p.kind === "flat" && Math.abs(p.x - cap.x) > 0.5)
+        .sort((a, b) => b.y - a.y)[0];
       const sub = (a, b) => a.map((v, i) => v - b[i]);
       const unit = (a) => a.map((v) => v / Math.hypot(...a));
       const cross = (a, b) => [
@@ -2851,7 +2882,7 @@ test("the stack contact softens down a flat's edge, and stays tight on its top",
         };
       };
       const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      const { x: cx, y: top, z: cz } = cap;
+      let { x: cx, y: top, z: cz } = cap;
       // The point `along` the flat's surface from its middle, in the
       // direction `angle` from +z: across its top, round its rounding
       // (0.05, from 0.2 out at a side's middle), then down its side
@@ -2892,12 +2923,21 @@ test("the stack contact softens down a flat's edge, and stays tight on its top",
           target: [cx + 0.04, top - 0.05, cz + 0.25],
         },
       };
+      paths.joint = { angle: 0, from: 0.2, length: 0.16, under: flat };
       const out = {};
       for (const [name, path] of Object.entries(paths)) {
+        if (path.under) {
+          ({ x: cx, y: top, z: cz } = path.under);
+          path.eye = [cx + 0.15, top + 0.1, cz + 0.95];
+          path.target = [cx, top - 0.06, cz + 0.25];
+        }
         const { camera, project } = view(path.eye, path.target);
         scene.setCamera(camera);
         scene.setTuning({});
         const on = scene.readPixels(0, 0, 800, 500).map(lum);
+        // (as before task 27: no softening, no fading)
+        scene.setTuning({ stackSoften: 0, stackFade: 0 });
+        const before = scene.readPixels(0, 0, 800, 500).map(lum);
         scene.setTuning({ stackStrength: 0, contactStrength: 0 });
         const off = scene.readPixels(0, 0, 800, 500).map(lum);
         scene.setTuning({});
@@ -2906,9 +2946,9 @@ test("the stack contact softens down a flat's edge, and stays tight on its top",
           const along = k / 1000;
           const [x, y] = project(surface(path.angle, path.from + along));
           const i = Math.round(y) * 800 + Math.round(x);
-          // (the white flat, not the black capstone in front of it)
+          // (the white flat, not the black piece in front of it)
           if (off[i] > 40) {
-            rows.push([along, on[i] / off[i]]);
+            rows.push([along, on[i] / off[i], before[i] / off[i]]);
           }
         }
         out[name] = rows;
@@ -2927,19 +2967,40 @@ test("the stack contact softens down a flat's edge, and stays tight on its top",
         rows.slice(darkest).find(([, v]) => v >= low + share * (1 - low));
       const [from] = at(0.1) || [NaN];
       const [to] = at(0.9) || [NaN];
-      return { low, width: to - from };
+      // How deep below the upper piece's base the last point 2% dark lies
+      // (`along` from the side's top, round the 0.05 rounding, then down)
+      const dark = rows.filter(([, v]) => v < 0.98);
+      const last = dark.length ? dark[dark.length - 1][0] : 0;
+      const quarter = (0.05 * Math.PI) / 2;
+      const reach =
+        0.05 * (1 - Math.cos(Math.min(last, quarter) / 0.05)) +
+        Math.max(0, last - quarter);
+      // How much darker than before task 27 it is anywhere
+      const darker = Math.max(...rows.map(([, v, was]) => was - v));
+      return { low, width: to - from, reach, darker };
     };
     const near = edge(profiles.near);
     const far = edge(profiles.far);
     const far10 = edge(profiles.far10);
-    const label = JSON.stringify({ near, far, far10 });
+    const joint = edge(profiles.joint);
+    const label = JSON.stringify({ near, far, far10, joint });
     // Tight and dark where the capstone stands on the flat, as before
     expect(near.low, label).toBeLessThan(0.45);
     expect(near.width, label).toBeGreaterThan(0.01);
     expect(near.width, label).toBeLessThanOrEqual(0.022);
-    // Softer where it wraps over the edge: at least twice as wide
-    expect(far.width, label).toBeGreaterThanOrEqual(2 * near.width);
-    expect(far10.width, label).toBeGreaterThanOrEqual(2 * near.width);
+    expect(near.darker, label).toBeLessThan(0.01);
+    // Softer where it wraps over the edge: 1.8 times as wide at least (2.0
+    // to 2.2 measured), and lighter at its darkest
+    expect(far.width, label).toBeGreaterThanOrEqual(1.8 * near.width);
+    expect(far10.width, label).toBeGreaterThanOrEqual(1.8 * near.width);
+    expect(far.low, label).toBeGreaterThan(near.low + 0.02);
+    // Its reach bounded: under the capstone's overhang to 0.06 at most, and
+    // at a flat on a flat no deeper than before (0.03), and nowhere more
+    // than a trace darker (0.014 of the light measured, at the end of its
+    // ramp, which now eases out over STACK_CONTACT_SPILL)
+    expect(far.reach, label).toBeLessThanOrEqual(0.06);
+    expect(joint.reach, label).toBeLessThanOrEqual(0.03);
+    expect(joint.darker, label).toBeLessThan(0.02);
   } finally {
     await page.evaluate(
       () => window.__scene && window.__scene.scene.setTuning({})

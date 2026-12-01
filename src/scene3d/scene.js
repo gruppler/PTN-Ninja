@@ -158,6 +158,7 @@ import {
   setSurfaceRails,
   setSurfaceSeamless,
   stackContact,
+  STACK_CONTACT_FADE,
   STACK_CONTACT_FEATHER,
   STACK_CONTACT_SOFTEN,
   STACK_SOLID,
@@ -273,6 +274,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   stackReach: STACK_CONTACT_REACH,
   stackFeather: STACK_CONTACT_FEATHER,
   stackSoften: STACK_CONTACT_SOFTEN,
+  stackFade: STACK_CONTACT_FADE,
   edgeBand: EDGE_BAND,
   glassReflection: GLASS_REFLECTION,
   glassShine: 1,
@@ -2781,6 +2783,7 @@ export function createScene(
         reach: tuning.stackReach,
         feather: tuning.stackFeather,
         soften: tuning.stackSoften,
+        fade: tuning.stackFade,
       });
       edgeBand.value = tuning.edgeBand;
       glassShared.uGlassReflection.value = tuning.glassReflection;
@@ -2816,6 +2819,7 @@ export function createScene(
         stackReach: stack.uStackReach.value,
         stackFeather: stack.uStackFeather.value,
         stackSoften: stack.uStackSoften.value,
+        stackFade: stack.uStackFade.value,
         edgeBand: edgeBand.value,
         glassReflection: glassShared.uGlassReflection.value,
         ...lookOf(look),
