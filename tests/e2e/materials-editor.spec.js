@@ -4,7 +4,13 @@
 // and Opacity, which write the theme's colours; and the rows in Settings.
 // None of it needs WebGL but the last test, which watches the board drawn
 // live behind the dialog.
-const { test, expect, loadPTN, classicMaterials } = require("./helpers");
+const {
+  test,
+  expect,
+  loadPTN,
+  PLAIN_THEMES,
+  themeMaterials,
+} = require("./helpers");
 const { pick } = require("lodash");
 const {
   FIELD_ORDER,
@@ -1533,11 +1539,11 @@ const METAL = { ...emptyMaterialSet(), all: { texture: "metal" } };
 // (task 25 fix round 2) Classic, the default theme, carries Craig's
 // materials: a fresh user, with none of their own, sees them on the 3D
 // board, and the editor opens on This Theme's for them. (The other tests
-// take them away: helpers.js plainClassic.)
+// take them away: helpers.js plainThemes.)
 test("a fresh user on Classic sees its materials, and the editor opens on This Theme's", async ({
   page,
 }) => {
-  await classicMaterials(page, true);
+  await themeMaterials(page, "classic", true);
   try {
     await setUI(page, "themeID", "classic");
     await setUI(page, "board3DMaterials", emptyMaterialSet());
@@ -1552,7 +1558,7 @@ test("a fresh user on Classic sees its materials, and the editor opens on This T
     expect(await textureShown(page)).toBe("Metal");
     await closeMaterials(page);
   } finally {
-    await classicMaterials(page, false);
+    await themeMaterials(page, "classic", false);
   }
 });
 
