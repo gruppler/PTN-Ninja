@@ -2859,8 +2859,8 @@ const BUILT_IN_MATERIALS = {
     },
   },
   // (Craig's Zen of 2026-11-30, task 25: stone pieces for both players,
-  // a wood board in one piece up the files, a polished metal frame in one
-  // piece left to right)
+  // a wood board in one piece up the files; task 27: a smooth stone frame
+  // in one piece, its Scale Y and Z linked to its Scale)
   zen: {
     all: {
       texture: "stone",
@@ -2894,18 +2894,20 @@ const BUILT_IN_MATERIALS = {
       roughness: 0.75,
     },
     frame: {
-      texture: "metal",
-      pattern: 0.05,
-      scale: 0,
-      scaleY: 0,
-      scaleZ: 1,
-      uniqueness: 0,
-      roughness: 0.25,
-      sheen: 1,
+      texture: "stone",
+      pattern: 0.5,
+      scale: 0.75,
+      scaleY: null,
+      scaleZ: null,
+      uniqueness: 1,
+      roughness: 0.65,
+      sheen: 0.1,
       clearcoat: 0,
       bump: 0,
+      frost: 0,
       layout: "seamless",
       angle: 0,
+      border: "ring",
     },
     white: {
       flat: {
