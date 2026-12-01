@@ -1,9 +1,9 @@
 // @ts-check
 // Glass pieces (scene3d/glass.js): a piece whose theme colour is
 // see-through is glass. Low draws it as see-through pieces always were;
-// Medium and High as "fake" glass (Fresnel, the path through it, its far
-// faces). At every tier it is drawn in the front pass, over the interface,
-// as an opaque piece is. High besides draws, in the main pass under the
+// Medium and High as "fake" glass (Fresnel, the path through it). At every
+// tier it is drawn in the front pass, over the interface, as an opaque piece
+// is. High besides draws, in the main pass under the
 // interface, an opaque patch over each glass piece: the frame copy,
 // refracted and blurred by frost, which the front's glass lies over.
 const { test, expect, loadPTN } = require("./helpers");
@@ -261,15 +261,15 @@ test("glass draws by tier", async ({ page }) => {
   // Every kind of both players' pieces shows, and is glass
   expect(medium.glass.meshes).toBe(6);
   expect(medium.glass.copyBytes).toBe(0);
-  // Its far faces, each glass mesh: 33
-  expect(medium.calls).toBe(low.calls + medium.glass.meshes);
+  // No more calls: a glass piece is drawn in its own place
+  expect(medium.calls).toBe(low.calls);
 
   await atTier(page, "high");
   const high = await frameCalls(page);
   expect(high.glass.mode).toBe("screen");
   expect(high.glass.meshes).toBe(6);
-  // and its patch, each glass mesh, and the frame copy's hook: 40
-  expect(high.calls).toBe(low.calls + 2 * high.glass.meshes + 1);
+  // Its patch, each glass mesh, and the frame copy's hook: 34
+  expect(high.calls).toBe(low.calls + high.glass.meshes + 1);
   const pixels = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
     return gl.drawingBufferWidth * gl.drawingBufferHeight;
@@ -2333,6 +2333,131 @@ test("an opaque piece behind glass shows through it at every tier", async ({
       lum(found[1].mean) - lum(found[0].mean),
       `${tier}: on black ${found[0].mean}, on white ${found[1].mean}`
     ).toBeGreaterThan(60);
+  }
+});
+
+// The turntable's view at `turn` ([azimuth, elevation]), at `zoom`
+const turntable = async (page, turn, zoom) => {
+  await page.evaluate(
+    async ([turn, zoom]) => {
+      const { dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", ["board3DRotation", "turntable"]);
+      window.__vm.Board.turntable = turn;
+      await dispatch("ui/SET_UI", ["board3DTurntable", turn]);
+      await dispatch("ui/SET_UI", ["board3DZoom", zoom]);
+    },
+    [turn, zoom]
+  );
+  await sceneAtRest(page);
+};
+// The front canvas's pixels (premultiplied, as the page composites them)
+// at the points of the base of the piece on `coord` (its bottom face,
+// `share` of the way to its sides), seen through the piece: each the pixel
+// and its 8 neighbours
+const basePixels = (page, coord, share) =>
+  page.evaluate(
+    async ([coord, share]) => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const piece = vm.scene
+        .snapshot()
+        .pieces.filter((p) => p.square === coord)
+        .sort((a, b) => b.y - a.y)[0];
+      const half =
+        piece.kind === "cap"
+          ? d.CAP_DIAMETER / 2 - d.CAP_FOOT
+          : d.FLAT_SIZE / 2 - d.FLAT_RADIUS;
+      vm.scene.readPixel(0, 0);
+      const front = vm.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const context = front.getContext("2d");
+      const pixels = [];
+      for (let i = -4; i <= 4; i++) {
+        for (let j = -4; j <= 4; j++) {
+          const u = (i / 4) * share * half;
+          const v = (j / 4) * share * half;
+          if (piece.kind === "cap" && Math.hypot(u, v) > share * half) {
+            continue;
+          }
+          const [x, y] = camera.project(vm.camera, [
+            piece.x + u,
+            piece.y,
+            piece.z + v,
+          ]);
+          // (and its 8 neighbours after it)
+          const data = context.getImageData(
+            Math.floor(x * ratio) - 1,
+            Math.floor(y * ratio) - 1,
+            3,
+            3
+          ).data;
+          const at = (k) => {
+            const [r, g, b, a] = data.slice(k * 4, k * 4 + 4);
+            return [r, g, b].map((c) => (c * a) / 255).concat(a);
+          };
+          pixels.push([4, 0, 1, 2, 3, 5, 6, 7, 8].map(at));
+        }
+      }
+      return pixels;
+    },
+    [coord, share]
+  );
+
+// A glass piece standing on the board, or on a flat, draws nothing that
+// lies in the plane it stands on, where depth can't tell which is nearer
+// (on a GPU they fight, striping the piece's base as the view moves): the
+// points of its base, seen through it, keep their colour as the view turns
+// by a hair (but as their neighbours differ: the move shifts them by a
+// fraction of a pixel). A glass capstone on the board (c3), one on an
+// opaque flat (d3), and a glass flat on the board (e3), at every tier,
+// close up and from low down.
+test("a glass piece's base does not flicker as the view moves", async ({
+  page,
+}) => {
+  await show(
+    page,
+    "classic",
+    '[Size "6"]\n[TPS "x6/x6/x6/x2,1C,12C,2,x/x6/x6 1 4"]'
+  );
+  await saveCopy(page, "classic", {
+    ...GLASS_COLORS,
+    player1flat: "#cfd8dc",
+    player2flat: "#546e7a80",
+  });
+  for (const tier of TIERS) {
+    await atTier(page, tier);
+    for (const [azimuth, elevation] of [
+      [0, 45],
+      [0, 70],
+    ]) {
+      const seen = [];
+      for (const turn of [
+        [azimuth, elevation],
+        [azimuth + 0.05, elevation + 0.05],
+      ]) {
+        await turntable(page, turn, 2.6);
+        seen.push({
+          c3: await basePixels(page, "c3", 0.6),
+          d3: await basePixels(page, "d3", 0.6),
+          e3: await basePixels(page, "e3", 0.6),
+        });
+      }
+      for (const coord of ["c3", "d3", "e3"]) {
+        // How much each pixel changed beyond what the view's move (a
+        // fraction of a pixel) explains: more than it differs from its
+        // neighbours
+        const apart4 = (a, b) =>
+          Math.max(...a.map((c, k) => Math.abs(c - b[k])));
+        const moved = seen[0][coord].map(([pixel, ...around], i) =>
+          Math.round(
+            apart4(pixel, seen[1][coord][i][0]) -
+              Math.max(...around.map((other) => apart4(pixel, other)))
+          )
+        );
+        const what = `${tier} at ${elevation}°, ${coord}: ${moved.join(",")}`;
+        expect(Math.max(...moved), what).toBeLessThanOrEqual(8);
+      }
+    }
   }
 });
 

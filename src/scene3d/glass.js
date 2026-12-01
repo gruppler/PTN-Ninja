@@ -6,11 +6,13 @@
 // ("fake") each is drawn with glassMaterial: Schlick's Fresnel at GLASS_IOR,
 // its colour as deep as the path through the piece is long (traced in the
 // piece's own frame: a box for flats and walls, a cylinder for capstones),
-// its highlights and reflections not dimmed by its alpha, and its far inner
-// faces (glassBackMaterial) drawn before it; no refraction. At every tier
-// glass is drawn in the front pass, over the interface (the DOM between the
-// two canvases), where see-through pieces always were, as an opaque piece
-// is: its premultiplied colour and alpha (valid: no channel over its alpha)
+// its highlights and reflections not dimmed by its alpha; no refraction.
+// Its far inner faces are not drawn: one would lie in the plane the piece
+// stands on, where depth can't tell it from what is under it (they fought,
+// striping its base), and they showed the solid as a thin shell. At every
+// tier glass is drawn in the front pass, over the interface (the DOM
+// between the two canvases), where see-through pieces always were, as an
+// opaque piece is: its premultiplied colour and alpha (valid: no channel over its alpha)
 // composited over the main canvas and the DOM by the page, as Low's
 // see-through pieces are. At High ("screen") the front pass draws glass as
 // Medium does, and the main pass, under the DOM, draws over each glass
@@ -28,7 +30,6 @@
 // tier. Ported from the spike (712d470b), without its URL options,
 // bench, transmission or debug paths.
 import {
-  BackSide,
   BufferGeometry,
   Float32BufferAttribute,
   FramebufferTexture,
@@ -41,7 +42,6 @@ import {
   Vector2,
   Vector3,
 } from "three";
-import { innerLights } from "./materials";
 import {
   GLASS_FROST_COVER,
   GLASS_FROST_ROUGHNESS,
@@ -231,15 +231,6 @@ const COMPOSE = /* glsl */ `
   // shine as much as the camera's tilt shows it (uGlassShine)
   vec3 glassSpecular = (reflectedLight.directSpecular
     + reflectedLight.indirectSpecular * uGlassReflection) * uGlassShine;
-  #ifdef GLASS_BACK
-    // The far inner faces: a faint tinted sheet and a reflection
-    float glassCover = glassAlpha * 0.3;
-    vec3 glassRgb = totalDiffuse * glassCover + glassSpecular * 0.15;
-    float glassOut = 1.0 - (1.0 - glassCover) * (1.0 - 0.5 * glassF);
-    gl_FragColor = glassAlpha >= 1.0
-      ? vec4(0.0)
-      : vec4(glassRgb / max(glassOut, 1e-4), glassOut);
-  #else
     if (glassAlpha >= 1.0) {
       // An opaque surface of a glass piece, as an opaque piece's
       gl_FragColor = vec4(outgoingLight, 1.0);
@@ -257,7 +248,6 @@ const COMPOSE = /* glsl */ `
       float glassOut = 1.0 - glassThrough;
       gl_FragColor = vec4(glassRgb / max(glassOut, 1e-4), glassOut);
     }
-  #endif
   #endif
 `;
 
@@ -302,7 +292,7 @@ const uniformsOf = (material) => ({
 // slots and uniforms shared with it (setPieceColors, setPieceMaterials and
 // setPieceBorder on it set this too), its layers as it has them
 // (setMaterialDetail sets this as a tier does)
-const glassOf = (material, settings, defines, more = (shader) => shader) => {
+const glassOf = (material, settings, defines) => {
   const glass = new MeshPhysicalMaterial({
     roughness: material.roughness,
     metalness: material.metalness,
@@ -320,7 +310,6 @@ const glassOf = (material, settings, defines, more = (shader) => shader) => {
   glass.onBeforeCompile = (shader) => {
     material.onBeforeCompile(shader);
     patch(shader, uniforms);
-    more(shader);
   };
   return glass;
 };
@@ -332,30 +321,6 @@ export function glassMaterial(material) {
     material,
     { transparent: true, premultipliedAlpha: true, depthWrite: false },
     { GLASS_FAKE: "" }
-  );
-}
-
-// A glass piece's far inner faces (BackSide), drawn before it (render order
-// 0.85): a faint tinted sheet with a soft reflection, where the piece is
-// see-through. No lamp's shadow falls inside (the piece's own would streak
-// them).
-export function glassBackMaterial(material) {
-  return glassOf(
-    material,
-    {
-      side: BackSide,
-      transparent: true,
-      premultipliedAlpha: true,
-      depthWrite: false,
-    },
-    { GLASS_FAKE: "", GLASS_BACK: "" },
-    (shader) => {
-      shader.fragmentShader = replaceChunk(
-        shader.fragmentShader,
-        "lights_fragment_begin",
-        innerLights()
-      );
-    }
   );
 }
 
@@ -612,37 +577,31 @@ export const FADED = "faded";
 
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
 // use. `materials` are the solid pieces' materials, keyed as their meshes are
-// ("1flat"), `uniforms` glassUniforms' (shared with them), `noShadow` what a
-// mesh that casts no shadow draws into the shadow maps. At "today" nothing
-// changes: see-through meshes are drawn as they always were. At "fake" and
-// "screen" a glass mesh takes its glass material and its far faces are
-// drawn before it. Either way a see-through mesh is drawn in the front
-// pass, with its near surface (its depth, nearest first) and its opaque
-// sides, and casts its shadow there (the shadow maps are drawn in the front
-// pass); the main pass leaves it and its far faces out (frontOnly). At
-// "screen" the main pass draws each glass mesh's patch, after the frame
-// copy's hook; the front pass leaves those out (mainOnly).
+// ("1flat"), `uniforms` glassUniforms' (shared with them). At "today"
+// nothing changes: see-through meshes are drawn as they always were. At
+// "fake" and "screen" a glass mesh takes its glass material. Either way a
+// see-through mesh is drawn in the front pass, with its near surface (its
+// depth, nearest first) and its opaque sides, and casts its shadow there
+// (the shadow maps are drawn in the front pass); the main pass leaves it
+// out. At "screen" the main pass draws each glass mesh's patch, after the
+// frame copy's hook; the front pass leaves those out (mainOnly).
 // Returns { setMode (mode), mode (), update ({ meshes, nearMeshes,
 // innerMeshes }, looks) (after the meshes, the theme or the mode change:
 // looks is pieceLooks'), sync () (in each frame, before it is drawn),
-// isGlass (key), frontOnly () (the far faces shown, which the main pass
-// leaves out), mainOnly () (the patches and the hook shown, which the front
-// pass leaves out), inFront (on, opaque) (the patches and the hook drawn in
-// the pass that draws the glass), materials () (for applyTier), stats (),
-// restore ()
-// (after a context restored), dispose () }.
+// isGlass (key), mainOnly () (the patches and the hook shown, which the
+// front pass leaves out), inFront (on, opaque) (the patches and the hook
+// drawn in the pass that draws the glass), materials () (for applyTier),
+// stats (), restore () (after a context restored), dispose () }.
 export function createGlassLayer(
   scene,
   renderer,
-  { materials, uniforms = glassUniforms(), noShadow = null } = {}
+  { materials, uniforms = glassUniforms() } = {}
 ) {
   let mode = "today";
   const front = {};
-  const back = {};
   const patches = {};
   Object.entries(materials).forEach(([key, material]) => {
     front[key] = glassMaterial(material);
-    back[key] = glassBackMaterial(material);
     patches[key] = glassPatchMaterial(material);
   });
   const copy = createFrameCopy(renderer, uniforms);
@@ -689,7 +648,7 @@ export function createGlassLayer(
     });
   };
   scene.add(redraw);
-  // By key: the mesh its far faces and patch were made for, and them
+  // By key: the mesh its patch was made for, and it
   const made = {};
   // The keys drawn as glass now
   let glassy = new Set();
@@ -698,8 +657,7 @@ export function createGlassLayer(
   const drop = (key) => {
     const set = made[key];
     if (set) {
-      scene.remove(set.back, set.patch);
-      set.back.dispose();
+      scene.remove(set.patch);
       set.patch.dispose();
       delete made[key];
     }
@@ -717,24 +675,18 @@ export function createGlassLayer(
     made.visible = false;
     return made;
   };
-  // Its far faces and patch, for the mesh it has now
+  // Its patch, for the mesh it has now
   const ensure = (key, mesh) => {
     if (made[key] && made[key].mesh === mesh) {
       return made[key];
     }
     drop(key);
-    const far = twin(mesh, back[key]);
-    far.receiveShadow = true;
-    if (noShadow) {
-      far.customDepthMaterial = noShadow;
-    }
-    far.renderOrder = 0.85;
     const patch = twin(mesh, patches[key]);
     patch.castShadow = false;
     patch.receiveShadow = false;
     patch.renderOrder = 0.95;
-    scene.add(far, patch);
-    made[key] = { mesh, back: far, patch };
+    scene.add(patch);
+    made[key] = { mesh, patch };
     return made[key];
   };
 
@@ -767,12 +719,11 @@ export function createGlassLayer(
         } else {
           mesh.material = materials[key];
           if (made[key]) {
-            made[key].back.visible = false;
             made[key].patch.visible = false;
           }
         }
       });
-      // Its far faces and patch gone with a mesh no longer there
+      // Its patch gone with a mesh no longer there
       Object.keys(made).forEach((key) => {
         if (parts.meshes[key] !== made[key].mesh) drop(key);
       });
@@ -782,10 +733,8 @@ export function createGlassLayer(
     sync() {
       let shown = false;
       Object.keys(made).forEach((key) => {
-        const { mesh, back: far, patch } = made[key];
+        const { mesh, patch } = made[key];
         const on = glassy.has(key) && mesh.visible;
-        far.count = mesh.count;
-        far.visible = on;
         patch.count = mesh.count;
         patch.visible = on && mode === "screen";
         shown = shown || patch.visible;
@@ -796,10 +745,6 @@ export function createGlassLayer(
       }
     },
     isGlass: (key) => glassy.has(key),
-    frontOnly: () =>
-      Object.values(made)
-        .map((set) => set.back)
-        .filter((far) => far.visible),
     mainOnly: () =>
       Object.values(made)
         .map((set) => set.patch)
@@ -811,9 +756,9 @@ export function createGlassLayer(
     // (0.82), and `opaque` (meshes the pass draws among the opaque things
     // which the main pass's composite has over its patches: opaque pieces
     // and see-through pieces' opaque sides) drawn once more over them
-    // (0.83), all before the far faces (0.85); the patches writing no
-    // depth, so that the far faces, the near surfaces and the glass draw
-    // over them as they would over the main pass's
+    // (0.83), all before the near surfaces (0.9); the patches writing no
+    // depth, so that the near surfaces and the glass draw over them as they
+    // would over the main pass's
     inFront(on, opaque = []) {
       copy.hook.renderOrder = on ? 0.8 : 0.92;
       Object.values(made).forEach(
@@ -825,11 +770,7 @@ export function createGlassLayer(
       again = on ? opaque : [];
       redraw.visible = copy.hook.visible && again.length > 0;
     },
-    materials: () => [
-      ...Object.values(front),
-      ...Object.values(back),
-      ...Object.values(patches),
-    ],
+    materials: () => [...Object.values(front), ...Object.values(patches)],
     stats() {
       return {
         mode,

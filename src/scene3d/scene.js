@@ -726,12 +726,11 @@ export function createScene(
     look,
     noShadow,
   });
-  // Glass pieces at Medium and High (glass.js): their materials and far
-  // faces, and High's patches and frame copy
+  // Glass pieces at Medium and High (glass.js): their materials, and High's
+  // patches and frame copy
   const glass = createGlassLayer(scene, renderer, {
     materials,
     uniforms: glassShared,
-    noShadow,
   });
   glass.setMode(QUALITY[tier].glass);
   // Every piece material, the stand-ins' and the glass's too, and every
@@ -1007,8 +1006,8 @@ export function createScene(
     // The faded pieces, and those of a see-through theme color, are
     // see-through: drawn twice, in front and here, they would show twice as
     // strong. With a front canvas they are drawn there only, over the
-    // interface and the whole frame under it, glass at every tier too, its
-    // far faces with it (glass.js).
+    // interface and the whole frame under it, glass at every tier too
+    // (glass.js).
     const hidden = frontContext
       ? Object.keys(meshes)
           .filter(
@@ -1024,7 +1023,7 @@ export function createScene(
           // (and the last move's outline, which goes with its pieces: where
           // they are see-through, only their depth there keeps it a line
           // round them)
-          .concat(outlines.visible(), glass.frontOnly())
+          .concat(outlines.visible())
       : [];
     hidden.forEach((mesh) => (mesh.visible = false));
     // (the stack counts stay at their own order, 2, after High's frame copy
@@ -1711,7 +1710,7 @@ export function createScene(
         counts.innerSides += inner.visible ? 1 : 0;
       }
     });
-    // and the glass's far faces with them
+    // and the glass's patches with them
     glass.sync();
   };
 

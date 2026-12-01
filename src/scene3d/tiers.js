@@ -14,7 +14,6 @@ import {
 } from "three";
 import { QUALITY } from "../utils/quality";
 import {
-  glassBackMaterial,
   glassMaterial,
   glassPatchMaterial,
   hookGeometry,
@@ -528,8 +527,7 @@ export function createTierChange({
 // `look` the uniforms every piece material shares; `noShadow` what a piece that
 // casts no shadow draws into the shadow maps. And for each glass mode
 // (QUALITY's `glass`, glass.js), what else it draws: at "fake", a glass
-// piece's material and its far faces; at "screen", those, its patch and the
-// frame copy's hook. Returns { variants (precompile's, every tier's), glass
+// piece's material; at "screen", that, its patch and the frame copy's hook. Returns { variants (precompile's, every tier's), glass
 // ({ fake, screen }: the variants a tier at that mode adds),
 // variantsAt (tier): those a tier needs, materials (for applyTier),
 // dispose }.
@@ -604,22 +602,13 @@ export function pieceVariants({
       },
       { geometry, material: keep(nearSurfaceMaterial(faded)) }
     );
-    glassVariants.fake.push(
-      {
-        ...piece,
-        material: keep(glassMaterial(seeThrough)),
-        receiveShadow: true,
-        depth: seeThroughDepth,
-      },
-      {
-        geometry,
-        color: true,
-        material: keep(glassBackMaterial(seeThrough)),
-        receiveShadow: true,
-        depth: noShadow,
-      }
-    );
-    glassVariants.screen.push(...glassVariants.fake.slice(-2), {
+    glassVariants.fake.push({
+      ...piece,
+      material: keep(glassMaterial(seeThrough)),
+      receiveShadow: true,
+      depth: seeThroughDepth,
+    });
+    glassVariants.screen.push(...glassVariants.fake.slice(-1), {
       geometry,
       color: true,
       material: keep(glassPatchMaterial(seeThrough)),
