@@ -2461,6 +2461,57 @@ test("a glass piece's base does not flicker as the view moves", async ({
   }
 });
 
+// Solid glass hides what is behind it as deep as the glass the eye looks
+// through: a glass capstone (c3, alone) hides more through its middle,
+// where the eye looks through its whole width, than near its sides, where
+// it looks through a sliver (a thin shell would hide more there). Read from
+// the front canvas's alpha (how much of what is behind it the glass hides)
+// along the row through the middle of its side, at Medium and High, close
+// up and from low down: at its middle, and a fifth of its width in from
+// each side.
+test("a glass capstone hides more through its middle than near its sides", async ({
+  page,
+}) => {
+  await show(page, "classic", LONE_CAP);
+  await saveCopy(page, "classic", GLASS_COLORS);
+  const row = () =>
+    page.evaluate(async () => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const cap = vm.scene.snapshot().pieces.find((p) => p.square === "c3");
+      vm.scene.readPixel(0, 0);
+      const front = vm.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const [x, y] = camera
+        .project(vm.camera, [cap.x, cap.y + d.CAP_HEIGHT / 2, cap.z])
+        .map((v) => Math.floor(v * ratio));
+      return Array.from(
+        front.getContext("2d").getImageData(0, y, front.width, 1).data
+      )
+        .filter((v, i) => i % 4 === 3)
+        .map((alpha, i) => ({ alpha, i }))
+        .filter(({ i }) => Math.abs(i - x) < front.width / 8);
+    });
+  for (const tier of ["medium", "high"]) {
+    await atTier(page, tier);
+    for (const elevation of [45, 70]) {
+      await turntable(page, [0, elevation], 2.6);
+      const shown = (await row()).filter(({ alpha }) => alpha > 0);
+      const left = shown[0].i;
+      const right = shown[shown.length - 1].i;
+      const at = (share) =>
+        shown.find(({ i }) => i === Math.round(left + share * (right - left)))
+          .alpha;
+      const middle = at(0.5);
+      const sides = [at(0.2), at(0.8)];
+      const what = `${tier} at ${elevation}°: middle ${middle}, sides ${sides}`;
+      sides.forEach((side) =>
+        expect(middle - side, what).toBeGreaterThanOrEqual(8)
+      );
+    }
+  }
+});
+
 test("the outline is the same round glass", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   await setUI(page, "highlightPieces", true);
