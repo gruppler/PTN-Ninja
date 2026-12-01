@@ -652,16 +652,23 @@ test("wood's Contrast takes in a stored Color Variation", () => {
     expect(read).not.toHaveProperty("colorVariation");
   }
   // All keeps only what it sets: a Color Variation becomes its Contrast
-  // as above (a Noise it does not set counting as its default), but where
-  // that is wood's Contrast by default, which each part has already
+  // as above (a Noise it does not set counting as its default)
   const all = (stored) => normalizeMaterialSet({ all: stored }).all;
   expect(all({ texture: "wood", colorVariation: 0.8 }).pattern).toBeCloseTo(
     carried(0.65, 0.8),
     6
   );
+  // (at its old defaults it reads at the 0.6 wood's Contrast was then,
+  // kept on Everything as on a part: fix round 2; a wood Everything with
+  // no Color Variation and no Contrast follows today's default, 0.5)
   expect(all({ texture: "wood", colorVariation: 0.5 })).toEqual({
     texture: "wood",
+    pattern: 0.6,
   });
+  expect(all({ texture: "wood" })).toEqual({ texture: "wood" });
+  expect(resolveMaterials({ all: { texture: "wood" } }).board1.pattern).toBe(
+    0.5
+  );
   expect(
     all({ texture: "wood", pattern: 0.2, colorVariation: 0.6 }).pattern
   ).toBeCloseTo(carried(0.2, 0.6), 6);

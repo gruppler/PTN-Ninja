@@ -341,8 +341,8 @@ const readLaying = (input, frame = false, frameDefault = frame) => {
 // alone (Noise 1, Color Variation 0), now led by its colour variation,
 // keeps about half its Contrast; one of colour variation alone, more.
 // `pattern` is its Contrast as read; for all (no `group`), a Noise all
-// does not set counts as its default, and a Contrast that comes out at the
-// default is dropped, each part keeping its own.
+// does not set counts as its default, and the Contrast is kept, even one
+// at 0.6 (fix round 2: wood's default is 0.5 now).
 const OLD_WOOD_NOISE = { piece: 0.65, board: 0.7, panel: 0.7, frame: 0.7 };
 const OLD_WOOD_VARIATION = 0.5;
 const OLD_WOOD_CONTRAST = 0.6;
@@ -356,10 +356,9 @@ const carriedContrast = (input, pattern, group = null) => {
     : 1;
   const variation = clamp(input.colorVariation) / OLD_WOOD_VARIATION;
   const fallback = OLD_WOOD_CONTRAST;
-  const carried = clamp((fallback * (noise + variation)) / 2);
-  return !group && !isNumber(input.pattern) && carried === fallback
-    ? undefined
-    : carried;
+  // (kept on Everything too, as on a part: wood's Contrast by default is
+  // no longer the 0.6 it was read at)
+  return clamp((fallback * (noise + variation)) / 2);
 };
 const isPlayer = (player) => player === 1 || player === 2;
 

@@ -2633,6 +2633,21 @@ test("Layout, Angle, Rings and Ring Angle show on the board's squares for a patt
 test("every field shows at once, laid out from the texture to the surface", async ({
   page,
 }) => {
+  // (the order itself, written out once: Craig's of 2026-11-30, fix round
+  // 1; every other test reads it from FIELD_ORDER, as the editor does)
+  expect(FIELD_ORDER).toEqual([
+    "layout",
+    "angle",
+    "rings",
+    "ringAngle",
+    "uniqueness",
+    "scale",
+    "pattern",
+    "bump",
+    "roughness",
+    "clearcoat",
+    "sheen",
+  ]);
   await openMaterials(page);
   await expect(dialog(page).locator("[data-material-more]")).toHaveCount(0);
   await chooseSlot(page, "board");
