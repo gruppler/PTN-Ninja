@@ -272,7 +272,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  // (the specs' baseline back: Classic, Essence and Aaron without their
+  // (the specs' baseline back: Stealth, Essence and Aaron without their
   // materials)
   for (const id of PLAIN_THEMES) {
     await themeMaterials(page, id, false);
@@ -2959,10 +2959,11 @@ const BUILT_IN_MATERIALS = {
       },
     ])
   ),
-  // (Craig's Classic of 2026-11-30, fix round 1: plain matte pieces with a
-  // thin clearcoat; a polished metal board in one piece, its light squares
-  // rougher, the panel the board's, the frame Everything's)
-  classic: {
+  // (Craig's of 2026-11-30, made for Classic in fix round 1 and moved to
+  // Stealth in fix round 3: plain matte pieces with a thin clearcoat; a
+  // polished metal board in one piece, its light squares rougher, the panel
+  // the board's, the frame Everything's)
+  stealth: {
     all: {
       texture: "none",
       roughness: 1,
@@ -2998,7 +2999,7 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     page,
   }) => {
     // (the theme's own, as a fresh user has them: the specs' baseline
-    // takes Classic's, Essence's and Aaron's away, helpers.js plainThemes)
+    // takes Stealth's, Essence's and Aaron's away, helpers.js plainThemes)
     if (PLAIN_THEMES.includes(id)) {
       await themeMaterials(page, id, true);
     }

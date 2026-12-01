@@ -32,20 +32,21 @@ async function pinQuality(page) {
 
 /**
  * Every load of a page opened here starts with the built-in themes that
- * gained 3D materials in task 25 (src/themes.js), Classic (the app's
- * default), Essence and Aaron, without them: the materials-free baseline
- * that the specs written before then measure against (colours, glass,
- * styled boards and the Materials dialog's "My Materials" alike). Each
- * keeps its id, name, colours and built-in state. The init script takes
- * their `materials` out of the built-in themes as the store freezes their
- * list (src/store/ui/getters.js), before any theme is shown, on every load,
- * reloads included; they are kept on window.__plainMaterials. A test about
- * one of those themes' own materials (a fresh user's default) puts them
- * back with themeMaterials(page, id, true), and takes them away again
- * after with themeMaterials(page, id, false). (Discord and Zen carried
- * materials before; the specs expect them.)
+ * gained 3D materials in task 25 and that specs use as plain boards
+ * (src/themes.js): Stealth, Essence and Aaron, without them: the
+ * materials-free baseline the specs written before then measure against
+ * (colours, rings, styled boards and the Materials dialog's "My Materials"
+ * alike). Each keeps its id, name, colours and built-in state. The init
+ * script takes their `materials` out of the built-in themes as the store
+ * freezes their list (src/store/ui/getters.js), before any theme is shown,
+ * on every load, reloads included; they are kept on
+ * window.__plainMaterials. A test about one of those themes' own materials
+ * puts them back with themeMaterials(page, id, true), and takes them away
+ * again after with themeMaterials(page, id, false). (Classic, the default
+ * theme, has none. Discord and Zen carried materials before; the specs
+ * expect them.)
  */
-const PLAIN_THEMES = ["classic", "essence", "aaron"];
+const PLAIN_THEMES = ["stealth", "essence", "aaron"];
 const PLAIN = new WeakSet();
 async function plainThemes(page) {
   if (PLAIN.has(page)) return;

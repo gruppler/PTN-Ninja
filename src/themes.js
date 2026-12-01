@@ -731,46 +731,6 @@ export const THEMES = [
     vars: {
       "piece-border-width": 1,
     },
-    // Its 3D materials (utils/materials.js), Craig's of 2026-11-30: plain,
-    // matte pieces with a thin clearcoat, and a polished metal board in one
-    // piece (its Contrast 0: no streaks), its light squares a little
-    // rougher; the panel the board's metal, the frame Everything's
-    materials: {
-      all: {
-        texture: "none",
-        roughness: 1,
-        sheen: 0,
-        clearcoat: 0.1,
-        border: "ring",
-      },
-      players: { sync: true },
-      board: {
-        texture: "metal",
-        pattern: 0,
-        scale: 0,
-        uniqueness: 0.3,
-        roughness: 0.35,
-        sheen: 0,
-        clearcoat: 0,
-        bump: 0,
-        frost: 0,
-        layout: "seamless",
-        angle: 90,
-      },
-      board1: {
-        texture: "metal",
-        pattern: 0,
-        scale: 0,
-        uniqueness: 0.3,
-        roughness: 0.45,
-        sheen: 0,
-        clearcoat: 0,
-        bump: 0,
-        frost: 0,
-        layout: "seamless",
-        angle: 90,
-      },
-    },
     colors: {
       primary: "#8bc34a",
       secondary: "#607d8b",
@@ -1178,6 +1138,46 @@ export const THEMES = [
     vars: {
       "piece-border-width": 1,
       "rings-opacity": 0.25,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-11-30: plain,
+    // matte pieces with a thin clearcoat, and a polished metal board in one
+    // piece (its Contrast 0: no streaks), its light squares a little
+    // rougher; the panel the board's metal, the frame Everything's
+    materials: {
+      all: {
+        texture: "none",
+        roughness: 1,
+        sheen: 0,
+        clearcoat: 0.1,
+        border: "ring",
+      },
+      players: { sync: true },
+      board: {
+        texture: "metal",
+        pattern: 0,
+        scale: 0,
+        uniqueness: 0.3,
+        roughness: 0.35,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        layout: "seamless",
+        angle: 90,
+      },
+      board1: {
+        texture: "metal",
+        pattern: 0,
+        scale: 0,
+        uniqueness: 0.3,
+        roughness: 0.45,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0,
+        frost: 0,
+        layout: "seamless",
+        angle: 90,
+      },
     },
     colors: {
       primary: "#800000",

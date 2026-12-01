@@ -1536,17 +1536,36 @@ const board1 = (page) => store(page, 'getters["ui/materials"].board1.texture');
 const WOOD = { ...emptyMaterialSet(), all: { texture: "wood" } };
 const METAL = { ...emptyMaterialSet(), all: { texture: "metal" } };
 
-// (task 25 fix round 2) Classic, the default theme, carries Craig's
-// materials: a fresh user, with none of their own, sees them on the 3D
-// board, and the editor opens on This Theme's for them. (The other tests
-// take them away: helpers.js plainThemes.)
-test("a fresh user on Classic sees its materials, and the editor opens on This Theme's", async ({
+// (task 25 fix round 3) Classic, the default theme, carries no materials:
+// a fresh user, with none of their own, sees none on the 3D board, and the
+// editor opens on My Materials, with no line about another set
+test("a fresh user on Classic sees no theme materials, and the editor opens on My Materials", async ({
   page,
 }) => {
-  await themeMaterials(page, "classic", true);
+  await setUI(page, "board3DMaterials", emptyMaterialSet());
+  await setUI(page, "themeID", "classic");
+  expect(
+    await page.evaluate(() => window.app.$store.state.ui.theme.materials)
+  ).toBeUndefined();
+  expect(
+    await page.evaluate(() => window.app.$store.getters["ui/materials"].board1)
+  ).toMatchObject({ texture: "none" });
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("mine");
+  await expect(shownLine(page)).toHaveCount(0);
+  await closeMaterials(page);
+});
+
+// Stealth carries Craig's materials (fix round 3): a user on it with none
+// of their own sees its metal board, and the editor opens on This Theme's.
+// (The other tests take them away: helpers.js plainThemes.)
+test("a user on Stealth sees its metal board, and the editor opens on This Theme's", async ({
+  page,
+}) => {
+  await themeMaterials(page, "stealth", true);
   try {
-    await setUI(page, "themeID", "classic");
     await setUI(page, "board3DMaterials", emptyMaterialSet());
+    await setUI(page, "themeID", "stealth");
     expect(
       await page.evaluate(
         () => window.app.$store.getters["ui/materials"].board1
@@ -1558,12 +1577,13 @@ test("a fresh user on Classic sees its materials, and the editor opens on This T
     expect(await textureShown(page)).toBe("Metal");
     await closeMaterials(page);
   } finally {
-    await themeMaterials(page, "classic", false);
+    await setUI(page, "themeID", "classic");
+    await themeMaterials(page, "stealth", false);
   }
 });
 
 test("the dialog opens on the set that shows", async ({ page }) => {
-  // classic (the specs' baseline, without its materials) has none: mine
+  // classic has none: mine
   await openMaterials(page);
   expect(await targetShown(page)).toBe("mine");
   await expect(shownLine(page)).toHaveCount(0);
