@@ -2612,6 +2612,12 @@ test("Layout, Angle, Rings and Ring Angle show on the board's squares for a patt
       ringAngle: 90,
     });
     expect((await materials(page))[slot]).not.toHaveProperty("orientation");
+    // (Reset: the default laying again, for the next part, which takes
+    // this one's: a texture, None included, keeps it, fix round 1)
+    await dialog(page).locator("[data-material-reset-look]").click();
+    await expect
+      .poll(async () => pick((await materials(page))[slot], LAYING))
+      .toEqual({ layout: "alternating", angle: 0, rings: 0, ringAngle: 0 });
   }
   // Glass has no pattern to lay
   await chooseSlot(page, "board1");
