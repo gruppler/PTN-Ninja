@@ -520,10 +520,21 @@ export async function listWinners(tps, size, options = {}, onWinner) {
 // the shortest line; the solver's table already holds the proof.
 //
 // `maxNodes` of 0 searches until it settles the position or is cancelled.
+//
+// `within` looks only for a win of at most that many plies. Asked again two
+// below each proof, it shortens a win; a completed "no tinue" then means only
+// that there is none that short.
 export async function proveTinue(tps, size, options = {}, onProgress) {
   const scope = normScope(options.scope);
   const reply = await postRequest(
-    { kind: "prove", tps, size, max_nodes: options.maxNodes || 0, scope },
+    {
+      kind: "prove",
+      tps,
+      size,
+      max_nodes: options.maxNodes || 0,
+      scope,
+      ...(options.within ? { within: options.within } : {}),
+    },
     {
       onProgress(event) {
         if (onProgress) onProgress({ nodes: Number(event.nodes) || 0 });

@@ -80,18 +80,23 @@ let wasm_bindgen = (function(exports) {
          * and call it in a loop to report progress and to be able to stop.
          *
          * Returns `{ outcome: { kind, ... }, nodes }`.
+         *
+         * `within`, where given, looks only for a win of at most that many
+         * plies: ask again two below each proof to shorten a win. "Disproven"
+         * then means only that there is none that short.
          * @param {string} tps
          * @param {number} size
          * @param {number} max_nodes
          * @param {string | null} [scope]
+         * @param {number | null} [within]
          * @returns {any}
          */
-        prove(tps, size, max_nodes, scope) {
+        prove(tps, size, max_nodes, scope, within) {
             const ptr0 = passStringToWasm0(tps, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             var ptr1 = isLikeNone(scope) ? 0 : passStringToWasm0(scope, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             var len1 = WASM_VECTOR_LEN;
-            const ret = wasm.tinuesolver_prove(this.__wbg_ptr, ptr0, len0, size, max_nodes, ptr1, len1);
+            const ret = wasm.tinuesolver_prove(this.__wbg_ptr, ptr0, len0, size, max_nodes, ptr1, len1, isLikeNone(within) ? Number.MAX_SAFE_INTEGER : (within) >>> 0);
             return ret;
         }
         /**
