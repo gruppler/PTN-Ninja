@@ -268,8 +268,10 @@ test("glass draws by tier", async ({ page }) => {
   const high = await frameCalls(page);
   expect(high.glass.mode).toBe("screen");
   expect(high.glass.meshes).toBe(6);
-  // Its patch, each glass mesh, and the frame copy's hook: 34
-  expect(high.calls).toBe(low.calls + high.glass.meshes + 1);
+  // Its patch, each glass mesh, and the frame copy's hook, in each pass
+  // (the front pass's patches cover the pieces it draws behind the glass
+  // with their bent copy): 41
+  expect(high.calls).toBe(low.calls + 2 * (high.glass.meshes + 1));
   const pixels = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
     return gl.drawingBufferWidth * gl.drawingBufferHeight;
@@ -1520,9 +1522,10 @@ test("High's frame copy's margin holds this frame's edge", async ({ page }) => {
   }, paddedSize(w, h));
   const what = JSON.stringify(copy);
   expect(copy.error, what).toBe(0);
-  // One frame copy at rest (the main pass's), its mipmaps made once
-  expect(copy.calls.frameCopies, what).toBe(1);
-  expect(copy.calls.read, what).toBe(1);
+  // Two frame copies at rest (the front pass's, then the main pass's, which
+  // is read last), each with its mipmaps made once
+  expect(copy.calls.frameCopies, what).toBe(2);
+  expect(copy.calls.read, what).toBe(2);
   expect([copy.W > copy.w, copy.H > copy.h], what).toEqual([true, true]);
   expect(copy.rangeRight, what).toBeGreaterThan(100);
   expect(copy.rangeTop, what).toBeGreaterThan(100);
@@ -2510,6 +2513,110 @@ test("a glass capstone hides more through its middle than near its sides", async
       );
     }
   }
+});
+
+// What is behind glass is seen once, bent: a black stack of three flats
+// (c4) behind a glass capstone (c3), from low down, at High. Along the row
+// through the stack's lowest flat, inside the capstone, the page's pixels
+// (the front canvas over the main one) show the stack's left side as one
+// edge, moved by the glass from where it lies, and no edge where it lies
+// (the stack drawn straight over its bent copy, the doubling).
+test("a piece behind a glass capstone is seen once, bent", async ({ page }) => {
+  await show(
+    page,
+    "classic",
+    '[Size "6"]\n[TPS "x6/x6/x2,222,x3/x2,1C,x3/x6/x6 1 10"]'
+  );
+  await saveCopy(page, "classic", {
+    player1special: "#cfd8dc80",
+    player2flat: "#000000",
+    player2special: "#000000",
+    player2border: "#000000",
+  });
+  await atTier(page, "high");
+  await turntable(page, [0, 70], 2.6);
+  const { profile, left, from } = await page.evaluate(async () => {
+    const { camera, dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const pieces = vm.scene.snapshot().pieces;
+    const cap = pieces.find((p) => p.square === "c3");
+    const stack = pieces
+      .filter((p) => p.square === "c4")
+      .sort((a, b) => a.y - b.y)[0];
+    const front = vm.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
+    const at = (point) =>
+      camera.project(vm.camera, point).map((v) => v * ratio);
+    // The stack's left side where it lies, at its lowest flat's middle
+    const y = stack.y + d.FLAT_THICKNESS / 2;
+    const h = d.FLAT_SIZE / 2;
+    const corners = [
+      [-h, -h],
+      [-h, h],
+      [h, -h],
+      [h, h],
+    ].map(([u, v]) => at([stack.x + u, y, stack.z + v]));
+    const left = Math.min(...corners.map(([x]) => x));
+    const row = Math.round(
+      corners.reduce((sum, [, cy]) => sum + cy, 0) / corners.length
+    );
+    // The capstone across that row, a little inside its sides
+    const r = d.CAP_DIAMETER / 2;
+    const middle = at([cap.x, d.CAP_HEIGHT / 2, cap.z])[0];
+    const half = Math.abs(at([cap.x + r, d.CAP_HEIGHT / 2, cap.z])[0] - middle);
+    const from = Math.ceil(middle - 0.8 * half);
+    const to = Math.floor(middle + 0.8 * half);
+    vm.scene.readPixel(0, 0);
+    const shown = front
+      .getContext("2d")
+      .getImageData(from, row, to - from, 1).data;
+    const gl = vm.$el.getContext("webgl2");
+    const main = new Uint8Array((to - from) * 4);
+    gl.readPixels(
+      from,
+      gl.drawingBufferHeight - row - 1,
+      to - from,
+      1,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      main
+    );
+    // Each pixel as the page shows it, its luminance
+    const profile = Array.from({ length: to - from }, (_, i) => {
+      const a = shown[i * 4 + 3] / 255;
+      const rgb = [0, 1, 2].map(
+        (c) => shown[i * 4 + c] * a + main[i * 4 + c] * (1 - a)
+      );
+      return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    });
+    return { profile, left, from };
+  });
+  // The steps across 4 pixels, and where they are steep: edges
+  const step = (i) => Math.abs(profile[i + 2] - profile[i - 2]);
+  const edges = [];
+  for (let i = 2; i < profile.length - 2; i++) {
+    if (step(i) >= 24 && step(i) >= step(i - 1) && step(i) >= step(i + 1)) {
+      edges.push(from + i);
+    }
+  }
+  const lies = Math.round(left);
+  const what = `the stack's side lies at ${lies}, edges at ${edges}; ${profile
+    .map((v) => v.toFixed(0))
+    .join(",")}`;
+  expect(lies, `${what}: its side behind the capstone`).toBeGreaterThan(
+    from + 4
+  );
+  expect(lies, `${what}: its side behind the capstone`).toBeLessThan(
+    from + profile.length - 4
+  );
+  expect(
+    edges.filter((x) => Math.abs(x - lies) <= 2),
+    `${what}: no edge where it lies`
+  ).toEqual([]);
+  expect(
+    edges.filter((x) => Math.abs(x - lies) > 2).length,
+    `${what}: an edge where the glass bends it`
+  ).toBeGreaterThanOrEqual(1);
 });
 
 test("the outline is the same round glass", async ({ page }) => {

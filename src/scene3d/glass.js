@@ -12,23 +12,24 @@
 // striping its base), and they showed the solid as a thin shell. At every
 // tier glass is drawn in the front pass, over the interface (the DOM
 // between the two canvases), where see-through pieces always were, as an
-// opaque piece is: its premultiplied colour and alpha (valid: no channel over its alpha)
-// composited over the main canvas and the DOM by the page, as Low's
-// see-through pieces are. At High ("screen") the front pass draws glass as
-// Medium does, and the main pass, under the DOM, draws over each glass
-// piece's footprint its patch (glassPatchMaterial): opaque, the copy of the
-// frame (createFrameCopy, taken before any patch) sampled where the
-// refracted ray leaves the piece, blurred by frost. Over the board the page
-// composites the front's glass over the patch, glassRgb + through ·
-// refracted; over the interface the DOM covers the patch, and the glass
-// shows the DOM through it as at Medium, with no seam. While the board turns
-// and lies in the front pass, opaque under the glass, the front pass draws
-// the patches too (inFront), from a copy of its own taken before them,
-// each carrying the copy's alpha (none over the interface), so that glass
-// looks the same before, during and after a turn. Opaque surfaces of a
-// glass piece draw opaque; faded pieces are drawn as they are at every
-// tier. Ported from the spike (712d470b), without its URL options,
-// bench, transmission or debug paths.
+// opaque piece is: its premultiplied colour and alpha (valid: no channel
+// over its alpha) composited over the main canvas and the DOM by the page,
+// as Low's see-through pieces are. At High ("screen") each pass draws, over each
+// glass piece's footprint, its patch (glassPatchMaterial): the copy of
+// the pass's frame (createFrameCopy, taken before any patch) sampled where
+// the refracted ray leaves the piece, blurred by frost. The main pass's,
+// under the DOM, is opaque: the board (and the pieces) refracted. The front
+// pass's (inFront) carries its copy's alpha: the pieces that pass draws
+// (and the board while it turns, when it is in front) refracted, and
+// nothing where it drew nothing. So what is behind glass is seen once,
+// bent: the front pass's straight pieces are covered by its patch, not
+// composited over the main pass's bent ones. Over the board the page
+// composites the front's glass and patch over the main pass's patch; over
+// the interface the DOM covers the main pass's patch, and the glass shows
+// the DOM through it as at Medium, and the pieces behind it bent, with no
+// seam. Opaque surfaces of a glass piece draw opaque; faded pieces are
+// drawn as they are at every tier. Ported from the spike (712d470b),
+// without its URL options, bench, transmission or debug paths.
 import {
   BufferGeometry,
   Float32BufferAttribute,
@@ -324,11 +325,11 @@ export function glassMaterial(material) {
   );
 }
 
-// High's patch of a glass piece (GLASS_SCREEN): drawn in the main pass with
+// High's patch of a glass piece (GLASS_SCREEN): drawn in each pass with
 // the piece's own geometry, instances and vertex shader (so exactly over the
 // glass as the front pass draws it), with no blending, its depth written,
-// after the frame copy (render order 0.95, among the transparent things,
-// after the copy's hook): the copy sampled where the refracted ray leaves
+// after the frame copy (render order 0.95 in the main pass, 0.82 in front,
+// among the transparent things, after the copy's hook): the copy sampled where the refracted ray leaves
 // the piece, premultiplied by the copy's alpha (opaque in the main pass,
 // whose copy is; see-through where the front pass's is, inFront)
 export function glassPatchMaterial(material) {
@@ -583,14 +584,14 @@ export const FADED = "faded";
 // see-through mesh is drawn in the front pass, with its near surface (its
 // depth, nearest first) and its opaque sides, and casts its shadow there
 // (the shadow maps are drawn in the front pass); the main pass leaves it
-// out. At "screen" the main pass draws each glass mesh's patch, after the
-// frame copy's hook; the front pass leaves those out (mainOnly).
+// out. At "screen" each pass draws each glass mesh's patch, after the
+// frame copy's hook (inFront: the front pass's).
 // Returns { setMode (mode), mode (), update ({ meshes, nearMeshes,
 // innerMeshes }, looks) (after the meshes, the theme or the mode change:
 // looks is pieceLooks'), sync () (in each frame, before it is drawn),
-// isGlass (key), mainOnly () (the patches and the hook shown, which the
-// front pass leaves out), inFront (on, opaque) (the patches and the hook
-// drawn in the pass that draws the glass), materials () (for applyTier),
+// isGlass (key), patchesShown () (the patches and the hook shown),
+// inFront (on, opaque) (the patches and the hook drawn in the pass that
+// draws the glass), materials () (for applyTier),
 // stats (), restore () (after a context restored), dispose () }.
 export function createGlassLayer(
   scene,
@@ -606,10 +607,10 @@ export function createGlassLayer(
   });
   const copy = createFrameCopy(renderer, uniforms);
   scene.add(copy.hook);
-  // In a pass with the glass (inFront), the hook that draws `again` once
-  // more over the patches: drawn among the opaque things, before the copy,
-  // they would be in it and under the patches, where the main pass's
-  // composite has them straight, over its patches
+  // In a pass with the glass (inFront), the hook that draws `again` (a
+  // glass piece's own opaque sides) once more over the patches: drawn among
+  // the opaque things, before the copy, they would be in it, and under the
+  // patches, refracted through the piece they belong to
   const redraw = new InstancedMesh(hookGeometry(), hookMaterial(), 1);
   redraw.frustumCulled = false;
   redraw.renderOrder = 0.83;
@@ -745,7 +746,7 @@ export function createGlassLayer(
       }
     },
     isGlass: (key) => glassy.has(key),
-    mainOnly: () =>
+    patchesShown: () =>
       Object.values(made)
         .map((set) => set.patch)
         .concat(copy.hook)
@@ -753,9 +754,8 @@ export function createGlassLayer(
     // The patches and the hook drawn in a pass with the glass (`on`), or
     // back as the main pass draws them: the copy taken after the opaque
     // things and the contact shades (0.8), the patches drawn over it
-    // (0.82), and `opaque` (meshes the pass draws among the opaque things
-    // which the main pass's composite has over its patches: opaque pieces
-    // and see-through pieces' opaque sides) drawn once more over them
+    // (0.82), and `opaque` (see-through pieces' opaque sides, which the
+    // pass draws among the opaque things writing nothing) drawn over them
     // (0.83), all before the near surfaces (0.9); the patches writing no
     // depth, so that the near surfaces and the glass draw over them as they
     // would over the main pass's
