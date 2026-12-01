@@ -2169,8 +2169,9 @@ test("wood's colour variation moves the colour both ways, its mean the theme's",
   };
   // The board's tan: over the whole board, each square its own region of
   // the pattern (uniqueness 1), so that its broad grain and bands average
-  // out; at Contrast 0, at wood's default 0.6, where the top view matching
-  // the 2D board matters most, and at 1
+  // out; at Contrast 0, at 0.6 (wood's default until 2026-11-30, when it
+  // became 0.5), where the top view matching the 2D board mattered most,
+  // and at 1
   const board = await read(
     ZEN_EMPTY,
     async () => {

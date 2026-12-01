@@ -173,7 +173,8 @@ export const DEFAULTS = {
 // Each texture's own look, by group: what a part given that texture starts
 // from (the editor's choice of a texture, and its Reset to the texture's
 // defaults), and what a stored material of that texture lacks of its
-// numbers. Only what differs from DEFAULTS is listed, and only numbers (a
+// numbers. Only what differs from DEFAULTS is listed (but wood's Contrast,
+// Craig's 0.5 of 2026-11-30, written out), and only numbers (a
 // material's fields, Scale Y and Z among them): a look never holds a
 // piece's border or how the board lays its pattern (Craig, 2026-11-29: "no
 // material should change settings like those"). Tuned by eye at High
@@ -190,10 +191,10 @@ export const TEXTURE_LOOKS = {
     frame: { roughness: 0.55 },
   },
   wood: {
-    piece: { roughness: 0.6, sheen: 0.15, pattern: 0.6 },
-    board: { roughness: 0.7, pattern: 0.6 },
-    panel: { roughness: 0.7, pattern: 0.6 },
-    frame: { roughness: 0.65, pattern: 0.6 },
+    piece: { roughness: 0.6, sheen: 0.15, pattern: 0.5 },
+    board: { roughness: 0.7, pattern: 0.5 },
+    panel: { roughness: 0.7, pattern: 0.5 },
+    frame: { roughness: 0.65, pattern: 0.5 },
   },
   metal: {
     piece: { roughness: 0.1, sheen: 0.3, clearcoat: 0.25, bump: 0.05 },
@@ -331,9 +332,11 @@ const readLaying = (input, frame = false, frameDefault = frame) => {
 // Wood's Contrast for a material stored while its Color Variation was a
 // slider of its own (folded into Contrast in task 20), its Noise (stored as
 // `pattern`) beside it: the mean of the two, each as a share of what it was
-// by default (OLD_WOOD_NOISE, OLD_WOOD_VARIATION), times the part's
-// Contrast by default (task 21, fix 1). Wood stored at its old defaults
-// reads at its default Contrast, whose look is nearest its old one; at
+// by default (OLD_WOOD_NOISE, OLD_WOOD_VARIATION), times wood's Contrast
+// by default as it was then (OLD_WOOD_CONTRAST: task 21, fix 1; wood's look
+// is 0.5 since 2026-11-30, and a material stored before keeps the Contrast
+// it was read at). Wood stored at its old defaults reads at that Contrast,
+// whose look is nearest its old one; at
 // both its old tops (1 and 1) it reads at 1; a wood of light and dark
 // alone (Noise 1, Color Variation 0), now led by its colour variation,
 // keeps about half its Contrast; one of colour variation alone, more.
@@ -342,6 +345,7 @@ const readLaying = (input, frame = false, frameDefault = frame) => {
 // default is dropped, each part keeping its own.
 const OLD_WOOD_NOISE = { piece: 0.65, board: 0.7, panel: 0.7, frame: 0.7 };
 const OLD_WOOD_VARIATION = 0.5;
+const OLD_WOOD_CONTRAST = 0.6;
 const carriedContrast = (input, pattern, group = null) => {
   if (input.texture !== "wood" || !isNumber(input.colorVariation)) {
     return pattern;
@@ -351,7 +355,7 @@ const carriedContrast = (input, pattern, group = null) => {
     ? clamp(input.pattern) / OLD_WOOD_NOISE[part]
     : 1;
   const variation = clamp(input.colorVariation) / OLD_WOOD_VARIATION;
-  const fallback = TEXTURE_LOOKS.wood[part].pattern;
+  const fallback = OLD_WOOD_CONTRAST;
   const carried = clamp((fallback * (noise + variation)) / 2);
   return !group && !isNumber(input.pattern) && carried === fallback
     ? undefined

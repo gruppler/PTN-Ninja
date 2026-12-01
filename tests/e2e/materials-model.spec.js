@@ -132,13 +132,13 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       texture: "wood",
       roughness: 0.6,
       sheen: 0.15,
-      pattern: 0.6,
+      pattern: 0.5,
     });
     expect(r.board1).toEqual({
       ...PIECE,
       texture: "wood",
       roughness: 0.7,
-      pattern: 0.6,
+      pattern: 0.5,
     });
     expect(r.board2.roughness).toBe(0.7);
     expect(r.panel.roughness).toBe(0.7);
@@ -146,7 +146,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       ...PIECE,
       texture: "wood",
       roughness: 0.65,
-      pattern: 0.6,
+      pattern: 0.5,
       layout: "rails",
     });
   }
@@ -590,10 +590,13 @@ test("wood's Contrast takes in a stored Color Variation", () => {
   for (const texture of ["none", "stone", "wood", "metal"]) {
     expect(textureDefaults(texture)).not.toHaveProperty("colorVariation");
   }
-  // (wood's own Contrast, the same for every group)
+  // (wood's own Contrast, the same for every group: Craig's 0.5 of
+  // 2026-11-30)
   for (const group of ["piece", "board", "panel", "frame"]) {
-    expect(textureDefaults("wood", group).pattern).toBe(0.6);
+    expect(textureDefaults("wood", group).pattern).toBe(0.5);
   }
+  // A material stored with a Color Variation is read at the Contrast wood
+  // had by default then, 0.6, so that it draws as it did
   const carried = (noise, variation, old = 0.65) =>
     Math.min(1, (0.6 * (noise / old + variation / 0.5)) / 2);
   const wood = (stored) => normalizeMaterial({ texture: "wood", ...stored });
