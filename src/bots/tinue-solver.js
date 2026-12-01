@@ -224,15 +224,13 @@ export default class TinueSolverBot extends Bot {
   // board; navigating there is the caller's choice.
   //
   // Works for wins that were *missed* in game, which is much of the point:
-  // the walk solves each position and never asks what was played, so a
-  // forced win the attacker overlooked is found exactly like one they took.
+  // the walk solves each position, so a forced win the attacker overlooked
+  // is found exactly like one they took.
   //
-  // Note what the result does and does not claim. It says a forced win
-  // existed at every attacker turn from the origin onward — not that one
-  // continuous line ran through them. If the attacker had a win, threw it
-  // away, and the opponent later handed back a different one, both turns
-  // are still genuinely forced, so the span is honest but the wins need
-  // not be the same win.
+  // The result is one continuous win: from the origin onward the attacker
+  // had a forced win at every turn and the defender was lost after every
+  // move the attacker played, whether or not it was the quickest one. A win
+  // thrown away and handed back later starts over at the later blunder.
   async findOrigin(plyID) {
     if (plyID == null || !this.game) {
       return null;
