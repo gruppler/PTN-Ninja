@@ -622,6 +622,10 @@ export default {
 
 <style lang="scss">
 .materials-config-list {
+  // (a column: the editor, beside the list of parts, fills what is left,
+  // MaterialEditor)
+  display: flex;
+  flex-direction: column;
   width: 360px;
   max-width: 100%;
   // (room for the parts beside the editor: MaterialEditor's two columns)

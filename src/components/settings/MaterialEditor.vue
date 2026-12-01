@@ -1300,9 +1300,25 @@ export default {
     font-size: 1.1rem;
     padding-top: 4px;
   }
-  &.material-editor--wide .material-columns {
+  // Beside each other, the two columns are the row's height, and the row
+  // fills the space the dialog gives the editor (MaterialsConfig's list, a
+  // column), so that the separator, the parts' right border, runs to the
+  // bottom of the dialog's content however short either column is. (It
+  // followed the parts' own height before, the row's items aligned to its
+  // start, and the row its content's height.)
+  &.material-editor--wide {
+    flex: 1 0 auto;
     display: flex;
-    align-items: flex-start;
+    flex-direction: column;
+    .material-pages {
+      flex: 1 0 auto;
+      display: flex;
+      flex-direction: column;
+    }
+    .material-columns {
+      flex: 1 0 auto;
+      display: flex;
+    }
   }
   .material-parts {
     min-width: 0;

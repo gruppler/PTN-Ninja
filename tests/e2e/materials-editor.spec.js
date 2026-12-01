@@ -1698,6 +1698,72 @@ test("on a wide screen, the parts sit beside the editor", async ({ page }) => {
   await expect(layout).toHaveAttribute("data-material-layout", "narrow");
 });
 
+// (fix round 1; Craig, 2026-11-30) Beside each other, the separator
+// between the parts and the editor (the parts' right border) runs to the
+// bottom of the dialog's content (its list, between the header and the
+// footer), whichever column is the shorter: on a short part (the frame,
+// with no texture) and a long one (the board, wood), at 1440 × 900 and
+// maximized at 1600 × 900, where the content is taller than either
+test("beside each other, the separator runs to the bottom of the content", async ({
+  page,
+}) => {
+  const viewport = page.viewportSize();
+  const gap = () =>
+    page.evaluate(() => {
+      const list = document.querySelector(".materials-config-list");
+      const parts = list.querySelector(".material-parts");
+      const style = getComputedStyle(parts);
+      return {
+        border: style.borderRightWidth,
+        gap: Math.round(
+          list.getBoundingClientRect().bottom -
+            parts.getBoundingClientRect().bottom
+        ),
+      };
+    });
+  const maximize = () => dialog(page).locator(".dialog-maximize");
+  let maximized = false;
+  try {
+    for (const [width, height, max] of [
+      [1440, 900, false],
+      [1600, 900, true],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await openMaterials(page);
+      await expect(
+        dialog(page).locator("[data-material-layout]")
+      ).toHaveAttribute("data-material-layout", "wide");
+      if (max) {
+        await maximize().click();
+        maximized = true;
+        await expect
+          .poll(async () => (await dialog(page).boundingBox()).height)
+          .toBeGreaterThan(height - 2);
+      }
+      for (const [slot, texture] of [
+        ["frame", "None"],
+        ["board", "Wood"],
+      ]) {
+        await chooseSlot(page, slot);
+        await chooseTexture(page, texture);
+        await expect
+          .poll(gap, `${width} × ${height}${max ? " maximized" : ""} ${slot}`)
+          .toEqual({ border: "1px", gap: 0 });
+      }
+      if (max) {
+        await maximize().click();
+        maximized = false;
+      }
+      await closeMaterials(page);
+    }
+  } finally {
+    if (maximized) {
+      await maximize().click();
+    }
+    await page.setViewportSize(viewport);
+  }
+});
+
 test("This Theme's, on a built-in theme, is kept only on Save", async ({
   page,
 }) => {
