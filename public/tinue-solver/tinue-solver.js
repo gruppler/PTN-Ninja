@@ -68,10 +68,11 @@ let wasm_bindgen = (function(exports) {
             return this;
         }
         /**
-         * Prove or disprove a forced road win at `tps` over every legal move,
-         * by df-pn. Much faster than `solve` in full scope at showing that a
-         * win exists, but it bounds the win's length rather than finding the
-         * shortest: see [`ProveOutcome::Proven`].
+         * Prove or disprove a forced road win at `tps` by df-pn, over every
+         * legal move or, with `scope` "tak-chain", over tak chains only. Much
+         * faster than `solve` at showing that a win exists, most of all a deep
+         * one, but it bounds the win's length rather than finding the shortest:
+         * see [`ProveOutcome::Proven`].
          *
          * `max_nodes` is the budget for this call (0 / NaN / negative = none).
          * The search has no depth limit and keeps its progress in this solver,
@@ -82,12 +83,15 @@ let wasm_bindgen = (function(exports) {
          * @param {string} tps
          * @param {number} size
          * @param {number} max_nodes
+         * @param {string | null} [scope]
          * @returns {any}
          */
-        prove(tps, size, max_nodes) {
+        prove(tps, size, max_nodes, scope) {
             const ptr0 = passStringToWasm0(tps, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.tinuesolver_prove(this.__wbg_ptr, ptr0, len0, size, max_nodes);
+            var ptr1 = isLikeNone(scope) ? 0 : passStringToWasm0(scope, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len1 = WASM_VECTOR_LEN;
+            const ret = wasm.tinuesolver_prove(this.__wbg_ptr, ptr0, len0, size, max_nodes, ptr1, len1);
             return ret;
         }
         /**

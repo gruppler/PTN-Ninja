@@ -1,0 +1,9 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "The Tinuë Solver now finds tak-chain tinuës deeper than the Depth limit, shown with a bound such as R≤8."
+    }
+  ]
+}

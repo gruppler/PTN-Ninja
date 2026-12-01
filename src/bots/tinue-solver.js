@@ -5,7 +5,7 @@ import Ply, { pliesEqual } from "../Game/PTN/Ply";
 import {
   sweepPosition,
   streamSearchPosition,
-  proveQuiet,
+  proveTinue,
   listWinners,
   scorePosition,
   analyzeDefenses,
@@ -729,7 +729,9 @@ export default class TinueSolverBot extends Bot {
       scope,
       ...(tryFirst.length ? { try_first: tryFirst.join(" ") } : {}),
     };
-    this.onSend(request);
+    if (!unbounded) {
+      this.onSend(request);
+    }
 
     const t0 = performance.now();
 
@@ -785,21 +787,132 @@ export default class TinueSolverBot extends Bot {
     let resultScope = scope;
     let lostBundle = null;
     let lostIn = 0;
+    // Prove a win exists in `phaseScope` by df-pn, show it, then look for
+    // the shortest line up to `exactPlies` (or the proof's bound, where that
+    // is less). Returns the exact result where one was found, the proof where
+    // not, a completed "no tinue at any depth", or null when the budget ran
+    // out first.
+    const prove = async (phaseScope, nodes, exactPlies) => {
+      this.onSend({
+        kind: "prove",
+        tps,
+        size,
+        max_nodes: nodes,
+        scope: phaseScope,
+      });
+      const proof = await proveTinue(
+        tps,
+        size,
+        { maxNodes: nodes, scope: phaseScope },
+        ({ nodes }) => {
+          const t = Math.round(performance.now() - t0);
+          this.setState({
+            time: t,
+            nodes,
+            nps: t > 0 ? nodes / (t / 1000) : null,
+          });
+        }
+      );
+      if (!proof.tinue) {
+        return proof.aborted ? null : proof;
+      }
+
+      // Show it now: the exact length can take far longer to find.
+      const provenAt = Math.round(performance.now() - t0);
+      this.onReceive({
+        tps,
+        time: provenAt,
+        scope: phaseScope,
+        tinue: true,
+        bounded: true,
+        plies: proof.plies,
+        nodes: proof.nodes,
+      });
+      // A copy of the line: storing a result takes its pv apart
+      const provisional = this.buildResultBundle(
+        tps,
+        { ...proof, pv: proof.pv.slice() },
+        provenAt,
+        initialPlayer
+      );
+      if (provisional) {
+        this.storeResults(provisional);
+      }
+      if (exactPlies === 0) {
+        return proof;
+      }
+
+      // Then the shortest line, by the ordinary search up to that bound.
+      // Cut short, the proof stands as the answer.
+      const exactOptions = {
+        maxPlies: exactPlies ? Math.min(proof.plies, exactPlies) : proof.plies,
+        maxNodes: nodes,
+        scope: phaseScope,
+      };
+      this.onSend({
+        kind: isSweep ? "sweep" : "stream",
+        tps,
+        size,
+        max_plies: exactOptions.maxPlies,
+        max_nodes: exactOptions.maxNodes,
+        scope: phaseScope,
+      });
+      const exact = isSweep
+        ? await sweepPosition(tps, size, { ...exactOptions, tryFirst })
+        : await streamSearchPosition(
+            tps,
+            size,
+            exactOptions,
+            onDepth(phaseScope)
+          );
+      return exact && exact.tinue ? exact : proof;
+    };
+
     try {
-      if (isSweep) {
-        result = await sweepPosition(tps, size, {
-          maxPlies,
-          maxNodes,
-          scope,
-          tryFirst,
-        });
+      if (unbounded) {
+        // No limits: a proof search over tak chains follows the forcing
+        // lines to whatever depth they run, where deepening a ply at a time
+        // would spend minutes short of a win 15 plies away. It ends with a
+        // win or with no tak chain left to try.
+        result = (await prove(scope, 0, null)) || {
+          tinue: false,
+          aborted: true,
+          depthSearched: null,
+          nodes: 0,
+        };
       } else {
-        result = await streamSearchPosition(
-          tps,
-          size,
-          searchOptions,
-          onDepth(scope)
-        );
+        result = isSweep
+          ? await sweepPosition(tps, size, {
+              maxPlies,
+              maxNodes,
+              scope,
+              tryFirst,
+            })
+          : await streamSearchPosition(
+              tps,
+              size,
+              searchOptions,
+              onDepth(scope)
+            );
+
+        // Nothing within the limits: the same proof search, for the deep
+        // wins the limits put out of reach. A sweep asks it only where the
+        // node limit cut the search short, which is where such wins hide;
+        // asking it of every quiet position would cost far more than the
+        // sweep itself.
+        //
+        // A search that completed has already ruled out everything up to
+        // the Depth limit, so there is no shorter line left to look for.
+        if (!result.tinue && (!isSweep || result.aborted)) {
+          const proven = await prove(
+            scope,
+            maxNodes,
+            result.aborted ? maxPlies : 0
+          );
+          if (proven && proven.tinue) {
+            result = proven;
+          }
+        }
       }
 
       // The search answers only "does the side to move have a forced win?".
@@ -855,79 +968,17 @@ export default class TinueSolverBot extends Bot {
         // the node limit; the first pass has no depth to limit.
         const quietNodes = isInteractive ? 0 : maxNodes;
 
-        // First, whether a win exists at all, by df-pn. It answers far
-        // sooner than deepening over every move, with a winning first move
-        // and a bound on the win's length.
-        this.onSend({ kind: "prove", tps, size, max_nodes: quietNodes });
-        const proof = await proveQuiet(
-          tps,
-          size,
-          { maxNodes: quietNodes },
-          ({ nodes }) => {
-            const t = Math.round(performance.now() - t0);
-            this.setState({
-              time: t,
-              nodes,
-              nps: t > 0 ? nodes / (t / 1000) : null,
-            });
-          }
+        // First whether a win exists at all, by df-pn: it answers far
+        // sooner than deepening over every move. Then the shortest line, up
+        // to the Depth limit outside interactive mode.
+        const found = await prove(
+          SCOPE_FULL,
+          quietNodes,
+          isInteractive ? null : maxPlies
         );
-
-        if (proof.tinue) {
-          // Show it now: the exact length can take as long to find as the
-          // whole search used to.
-          const provenAt = Math.round(performance.now() - t0);
-          this.onReceive({
-            tps,
-            time: provenAt,
-            scope: SCOPE_FULL,
-            tinue: true,
-            bounded: true,
-            plies: proof.plies,
-            nodes: proof.nodes,
-          });
-          // A copy of the line: storing a result takes its pv apart
-          const provisional = this.buildResultBundle(
-            tps,
-            { ...proof, pv: proof.pv.slice() },
-            provenAt,
-            initialPlayer
-          );
-          if (provisional) {
-            this.storeResults(provisional);
-          }
-
-          // Then the shortest line, by the ordinary search over every move
-          // up to that bound. The Depth limit caps it outside interactive
-          // mode; cut short, the proof stands as the answer.
-          const exactOptions = {
-            maxPlies: isInteractive
-              ? proof.plies
-              : Math.min(proof.plies, maxPlies),
-            maxNodes: quietNodes,
-            scope: SCOPE_FULL,
-          };
-          this.onSend({
-            kind: isSweep ? "sweep" : "stream",
-            tps,
-            size,
-            max_plies: exactOptions.maxPlies,
-            max_nodes: exactOptions.maxNodes,
-            scope: SCOPE_FULL,
-          });
-          const exact = isSweep
-            ? await sweepPosition(tps, size, { ...exactOptions, tryFirst })
-            : await streamSearchPosition(
-                tps,
-                size,
-                exactOptions,
-                onDepth(SCOPE_FULL)
-              );
-          result = exact && exact.tinue ? exact : proof;
-          resultScope = SCOPE_FULL;
-        } else if (!proof.aborted) {
-          // Every move was searched to the end: no tinue at any depth.
-          result = proof;
+        if (found) {
+          // A win, or every move searched to the end: no tinue at any depth.
+          result = found;
           resultScope = SCOPE_FULL;
         }
         // A non-tak search that ran out of budget proved nothing, and the
