@@ -122,6 +122,47 @@ test("Analyze Game checks a starting position for a loss too", async ({
   expect(new Set(found.scores)).toEqual(new Set(["R1"]));
 });
 
+test("interactive mode searches attacker then defender, both without limits", async ({
+  page,
+}) => {
+  await ready(page);
+  const found = await page.evaluate(async (before) => {
+    const store = window.app.$store;
+    await store.dispatch("game/ADD_GAME", {
+      ptn: `[Size "5"]\n[TPS "${before}"]\n\n56. c3<`,
+      name: "Tinue Winners",
+    });
+    const lost = window.app.$game.plies.find((ply) => ply).tpsAfter;
+    await store.dispatch("game/ADD_GAME", {
+      ptn: `[Size "5"]\n[TPS "${lost}"]\n\n56. -- a2`,
+      name: "Lost Cold",
+    });
+    store.commit("analysis/SET", ["botID", "tinue-solver"]);
+    const bot = store.getters["analysis/bot"];
+    const first = window.app.$game.plies.find((ply) => ply);
+    await store.dispatch("game/GO_TO_PLY", { plyID: first.id, isDone: false });
+    // Limits that would stop either search at once, were they applied
+    bot.settings.depth = 1;
+    bot.settings.nodes = 1;
+    bot.isInteractiveSearch = () => true;
+
+    const asked = [];
+    const onSend = bot.onSend.bind(bot);
+    bot.onSend = (request) => {
+      asked.push([request.kind, request.max_plies, request.max_nodes]);
+      return onSend(request);
+    };
+    await bot.analyzeCurrentPosition();
+    return { asked, verdict: bot.state.tinueVerdict };
+  }, BEFORE);
+
+  expect(found.asked).toEqual([
+    ["stream", 99, 0],
+    ["defenses", 99, 0],
+  ]);
+  expect(found.verdict.lostIn).toBe(1);
+});
+
 test("the Tinuë Solver has no Edit Engine dialog to open", async ({ page }) => {
   await ready(page);
   await page.evaluate(async () => {

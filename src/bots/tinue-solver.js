@@ -680,14 +680,13 @@ export default class TinueSolverBot extends Bot {
     // depth 13 alone) and the non-tak search would never start. Nothing is
     // lost by capping it there, because the non-tak phase searches every
     // legal move at unbounded depth and so subsumes a deeper tak-chain search.
-    //
-    // Its first pass keeps to them all the same, so that the question of
-    // whether the side to move is lost gets asked before the open-ended
-    // search begins rather than after a search that may never end.
     const unbounded = isInteractive && !findQuiet;
     const maxPlies = Number(this.settings.depth) || 9;
     const maxNodes = Number(this.settings.nodes) || 0;
-    const searchOptions = { maxPlies, maxNodes, scope };
+    // What the tak-chain phase runs to, as attacker and then as defender
+    const searchOptions = unbounded
+      ? { maxPlies: 99, maxNodes: 0, scope }
+      : { maxPlies, maxNodes, scope };
 
     // Fast path: rebuild the panel out of the TT when it already holds the
     // answer, so navigating inside a proven tinue subtree costs nothing.
@@ -727,8 +726,8 @@ export default class TinueSolverBot extends Bot {
       kind: isSweep ? "sweep" : "stream",
       tps,
       size,
-      max_plies: maxPlies,
-      max_nodes: maxNodes,
+      max_plies: searchOptions.maxPlies,
+      max_nodes: searchOptions.maxNodes,
       scope,
       ...(tryFirst.length ? { try_first: tryFirst.join(" ") } : {}),
     };
@@ -800,7 +799,7 @@ export default class TinueSolverBot extends Bot {
         result = await streamSearchPosition(
           tps,
           size,
-          { maxPlies, maxNodes, scope },
+          searchOptions,
           onDepth(scope)
         );
       }
@@ -810,10 +809,14 @@ export default class TinueSolverBot extends Bot {
       // player's turn that one is the whole point.
       const empty = result && !result.tinue && !result.aborted;
       // A sweep asks only where the previous position was a tinue, which it
-      // has searched anyway, or where there is no previous position. A single position is asked every time, even
-      // after a search the node limit cut short: it is the position the user
-      // is looking at, and the opponent's forced win is as much its answer
-      // as the mover's.
+      // has searched anyway, or where there is no previous position. A single
+      // position is asked every time, even after a search the node limit cut
+      // short: it is the position the user is looking at, and the opponent's
+      // forced win is as much its answer as the mover's.
+      //
+      // Interactive mode with no non-tak search to follow has no limits in
+      // either direction: the attacker's tak chains are searched until there
+      // are none left, then the defender's.
       if (isSweep ? empty : result && !result.tinue) {
         const lost = await this.lostReport(
           tps,
@@ -833,18 +836,6 @@ export default class TinueSolverBot extends Bot {
             Math.round(performance.now() - t0)
           );
         }
-      }
-
-      // Interactive mode now drops the limits and carries on, unless the
-      // position is lost or a non-tak search is to follow.
-      if (unbounded && !result.tinue && !lostIn) {
-        this.onSend({ ...request, max_plies: 99, max_nodes: 0 });
-        result = await streamSearchPosition(
-          tps,
-          size,
-          { maxPlies: 99, maxNodes: 0, scope },
-          onDepth(scope)
-        );
       }
 
       // Only after a tak-chain search that found nothing. A tak-chain tinue

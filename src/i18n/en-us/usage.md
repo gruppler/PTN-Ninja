@@ -627,7 +627,7 @@ Every search starts with only the moves that make a road threat. This "**tak-cha
 
 With **Find Non-Tak Tinuës** on, a tak-chain search that completes without finding anything is followed by a search of every legal move. That search first proves whether a Tinuë exists at all, within the Nodes limit, and shows a winning line with a score such as **R≤4** (a road in at most 4 moves). It then looks for the shortest line, up to the Depth limit, and replaces that result with the exact one, usually within a moment.
 
-**Interactive mode** searches within the limits first, checks whether the side to move is lost, then drops the limits and keeps searching for as long as you stay on the position. With Find Non-Tak Tinuës on, its tak-chain search stops at the limits so that the search of every move can begin, even where the Nodes limit cut it short, and that search then runs without them.
+**Interactive mode** ignores the limits: it searches the tak chains of the side to move until none are left, then checks the same way whether that side is lost, for as long as you stay on the position. With Find Non-Tak Tinuës on, its tak-chain search stops at the limits so that the search of every move can begin, even where the Nodes limit cut it short, and that search then runs without them.
 
 :::
 
