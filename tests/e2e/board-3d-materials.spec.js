@@ -2909,6 +2909,44 @@ const BUILT_IN_MATERIALS = {
       cap: { texture: "stone", border: "none", sheen: 0.1 },
     },
   },
+  // (Craig's of 2026-11-30, fix round 1: wood pieces, capstones from
+  // Everything written out with wood's piece look as it was then; a wood
+  // board, its dark squares plain)
+  ...Object.fromEntries(
+    ["essence", "aaron"].map((id) => [
+      id,
+      {
+        all: {
+          texture: "wood",
+          pattern: 0.6,
+          scale: 0.5,
+          uniqueness: 0.5,
+          roughness: 0.6,
+          sheen: 0.15,
+          clearcoat: 0,
+          bump: 0.5,
+          frost: 0,
+        },
+        board1: {
+          texture: "wood",
+          pattern: 0.4,
+          scale: 0.75,
+          scaleY: 0.25,
+          scaleZ: 0.5,
+          roughness: 0.5,
+          layout: "alternating",
+        },
+        board2: { texture: "none", roughness: 0.8 },
+        panel: { texture: "none", roughness: 0.8 },
+        frame: { texture: "none", layout: "rails", roughness: 0.6 },
+        white: {
+          flat: { texture: "wood", pattern: 0.5, clearcoat: 0.2 },
+          flatEdge: { texture: "wood", clearcoat: 0.2 },
+          cap: { texture: "wood", pattern: 0.6, sheen: 0.15, clearcoat: 0 },
+        },
+      },
+    ])
+  ),
 };
 for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
   test(`the built-in ${id} theme carries its materials to the 3D board`, async ({
@@ -2920,7 +2958,9 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     );
     const label = JSON.stringify(resolved);
     expect(resolved.board1, label).toMatchObject(wanted.board1);
-    expect(resolved.board2, label).toMatchObject(wanted.board1);
+    expect(resolved.board2, label).toMatchObject(
+      wanted.board2 || wanted.board1
+    );
     expect(resolved.panel, label).toMatchObject(wanted.panel);
     expect(resolved.frame, label).toMatchObject(wanted.frame);
     for (const [slot, material] of Object.entries(wanted.white)) {
@@ -2946,8 +2986,8 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     const { looks } = await snapshot(page);
     expect(looks.surfaces.board1.texture).toBe(wanted.board1.texture);
     expect(looks.surfaces.board1).toMatchObject({
-      layout: "seamless",
-      angle: 90,
+      layout: wanted.board1.layout || "alternating",
+      angle: wanted.board1.angle || 0,
     });
     expect(looks.surfaces.frame.texture).toBe(wanted.frame.texture);
     // Mine over the theme's, with the switch on
