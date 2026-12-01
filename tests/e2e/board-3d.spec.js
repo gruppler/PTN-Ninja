@@ -2774,6 +2774,180 @@ test("a capstone's stack contact reaches past it as a wall's does", async ({
   }
 });
 
+// The stack contact softens the farther below the piece on it it lies
+// (task 27, Craig's screenshot: a capstone on a flat, its shade on the flat
+// as crisp where it wraps over the flat's rounded edge as on its top).
+// White's flat under black's capstone (c3), each path seen close: how much
+// the contact leaves of the light (drawn with it over drawn without it,
+// the board's and the stack's contact both off), point by point along the
+// flat's surface. Near: on the flat's top, out from under the capstone
+// toward the flat's corner. Far: from the flat's top straight out over its
+// rounded edge and down its side, at the middle of a side and 10° off it,
+// where the capstone's round base overhangs the edge. How wide each edge
+// is: how far along the surface the shade rises from 10% to 90% of the way
+// from its darkest to none. Measured (Medium, software and GPU alike, in
+// squares): near 0.018 before and after; far 0.009-0.010 before (the
+// overhang's ease cut it short: crisper than near), 0.043-0.045 after.
+test("the stack contact softens down a flat's edge, and stays tight on its top", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,12C,x3/x6/x6 1 3"]');
+  expect(await buildScene(page, { shadowSize: 1024 })).toBe(true);
+  try {
+    const profiles = await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      const { state } = window.app.$store;
+      scene.setPieces(
+        s.layout.pieceTransforms({
+          pieces: state.game.board.pieces,
+          config: state.game.config,
+          transform: [0, 0],
+          showUnplayed: false,
+          buried: "full",
+          stacking: 0,
+        }),
+        state.game.config.pieceCounts
+      );
+      const cap = scene.snapshot().pieces.find((p) => p.kind === "cap");
+      const sub = (a, b) => a.map((v, i) => v - b[i]);
+      const unit = (a) => a.map((v) => v / Math.hypot(...a));
+      const cross = (a, b) => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+      ];
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      // Seen from `eye` toward `target`, at 30°, on the 800 x 500 canvas
+      const view = (eye, target) => {
+        const z = unit(sub(eye, target));
+        const x = unit(cross([0, 1, 0], z));
+        const y = cross(z, x);
+        const k = Math.sqrt(x[0] + y[1] + z[2] + 1) * 2;
+        const f = 1 / Math.tan(Math.PI / 12);
+        return {
+          camera: {
+            fov: 30,
+            aspect: 1.6,
+            near: 0.02,
+            far: 100,
+            position: eye,
+            quaternion: [
+              (y[2] - z[1]) / k,
+              (z[0] - x[2]) / k,
+              (x[1] - y[0]) / k,
+              0.25 * k,
+            ],
+          },
+          project: (p) => {
+            const r = sub(p, eye);
+            const depth = -dot(r, z);
+            return [
+              400 + (dot(r, x) / depth) * f * 250,
+              250 - (dot(r, y) / depth) * f * 250,
+            ];
+          },
+        };
+      };
+      const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const { x: cx, y: top, z: cz } = cap;
+      // The point `along` the flat's surface from its middle, in the
+      // direction `angle` from +z: across its top, round its rounding
+      // (0.05, from 0.2 out at a side's middle), then down its side
+      const surface = (angle, along) => {
+        const ux = Math.sin(angle);
+        const uz = Math.cos(angle);
+        const flatTop = 0.2 / Math.max(Math.abs(ux), Math.abs(uz));
+        if (along <= flatTop) {
+          return [cx + ux * along, top, cz + uz * along];
+        }
+        const a = along - flatTop;
+        const quarter = (0.05 * Math.PI) / 2;
+        const phi = Math.min(a, quarter) / 0.05;
+        const r = flatTop + 0.05 * Math.sin(phi);
+        const y = top - 0.05 + 0.05 * Math.cos(phi) - Math.max(0, a - quarter);
+        return [cx + ux * r, y, cz + uz * r];
+      };
+      const paths = {
+        near: {
+          angle: Math.PI / 4,
+          from: 0.235,
+          length: 0.07,
+          eye: [cx + 0.7, top + 0.7, cz + 0.7],
+          target: [cx + 0.2, top, cz + 0.2],
+        },
+        far: {
+          angle: 0,
+          from: 0.2,
+          length: 0.12,
+          eye: [cx + 0.15, top + 0.15, cz + 0.95],
+          target: [cx, top - 0.05, cz + 0.25],
+        },
+        far10: {
+          angle: 0.17,
+          from: 0.2,
+          length: 0.12,
+          eye: [cx + 0.3, top + 0.15, cz + 0.95],
+          target: [cx + 0.04, top - 0.05, cz + 0.25],
+        },
+      };
+      const out = {};
+      for (const [name, path] of Object.entries(paths)) {
+        const { camera, project } = view(path.eye, path.target);
+        scene.setCamera(camera);
+        scene.setTuning({});
+        const on = scene.readPixels(0, 0, 800, 500).map(lum);
+        scene.setTuning({ stackStrength: 0, contactStrength: 0 });
+        const off = scene.readPixels(0, 0, 800, 500).map(lum);
+        scene.setTuning({});
+        const rows = [];
+        for (let k = 0; k <= Math.round(path.length * 1000); k++) {
+          const along = k / 1000;
+          const [x, y] = project(surface(path.angle, path.from + along));
+          const i = Math.round(y) * 800 + Math.round(x);
+          // (the white flat, not the black capstone in front of it)
+          if (off[i] > 40) {
+            rows.push([along, on[i] / off[i]]);
+          }
+        }
+        out[name] = rows;
+      }
+      return out;
+    });
+    // From its darkest, how far along it rises 10% and 90% of the way to
+    // none; and how dark that is
+    const edge = (rows) => {
+      let darkest = 0;
+      rows.forEach(([, v], i) => {
+        if (v < rows[darkest][1]) darkest = i;
+      });
+      const low = rows[darkest][1];
+      const at = (share) =>
+        rows.slice(darkest).find(([, v]) => v >= low + share * (1 - low));
+      const [from] = at(0.1) || [NaN];
+      const [to] = at(0.9) || [NaN];
+      return { low, width: to - from };
+    };
+    const near = edge(profiles.near);
+    const far = edge(profiles.far);
+    const far10 = edge(profiles.far10);
+    const label = JSON.stringify({ near, far, far10 });
+    // Tight and dark where the capstone stands on the flat, as before
+    expect(near.low, label).toBeLessThan(0.45);
+    expect(near.width, label).toBeGreaterThan(0.01);
+    expect(near.width, label).toBeLessThanOrEqual(0.022);
+    // Softer where it wraps over the edge: at least twice as wide
+    expect(far.width, label).toBeGreaterThanOrEqual(2 * near.width);
+    expect(far10.width, label).toBeGreaterThanOrEqual(2 * near.width);
+  } finally {
+    await page.evaluate(
+      () => window.__scene && window.__scene.scene.setTuning({})
+    );
+    await dropScene(page);
+  }
+});
+
 // The contact shades take the shine with them: a surface a piece stands
 // on, hidden from the light, reflects neither the lamps nor the room. A
 // glossy white flat (Clearcoat 1, Roughness 0.1) under black's wall (b3)

@@ -83,6 +83,21 @@ export const STACK_CONTACT_REACH = 0.03;
 // hard edge; the reach, a ramp from the footprint; wider, one that starts
 // under it
 export const STACK_CONTACT_FEATHER = 0.04;
+// How much its edge softens the farther below the piece on it the darkened
+// point lies (Craig, 2026-11-30: "Stack contact shadows should get more
+// blurry the farther they get from the obstruction"): the ramp grows by
+// this many times its width as the point goes down from where the piece
+// rests (on the lower piece's top, none: tight and dark, as before) to
+// well below it, where the contact wraps over the lower piece's rounded
+// edge and down its side; centred where it was, so that the shade reaches
+// further down, fainter, with no edge. The depth is measured in reaches,
+// eased in (x² / (1 + x²) of x = depth / reach), so that its growth is
+// smooth and has a ceiling: the shade ends at most STACK_CONTACT_REACH +
+// this × STACK_CONTACT_FEATHER / 2 below the piece on it. At 0, the edge
+// is the same width everywhere, as before task 27. (A test pins it: the
+// edge's 10-90% width down a flat's rounded edge under a capstone against
+// on its top.)
+export const STACK_CONTACT_SOFTEN = 3;
 
 // How wide the band a border of Edge (a flat's material's: utils/
 // materials.js BORDERS) adds to a flat's narrow faces is, as a share of the
@@ -251,7 +266,7 @@ const RIM_FRAGMENT = /* glsl */ `
 // and the contact's reach alike). The color
 // is darkened by uStackStrength at that piece's footprint, where it rests,
 // fading to nothing uStackReach away from it, over the last uStackFeather of
-// that, measured in the room: across
+// that (wider below it: uStackSoften), measured in the room: across
 // the top face beyond the footprint, and down the rounded edge below it.
 // Each kind's outline on what it lies on, before its yaw: its width, depth
 // and corners' radius (a wall is a flat stood on edge about z). Across the
@@ -370,8 +385,17 @@ const STACK_FRAGMENT = /* glsl */ `
         uStackFeather * stackScale,
         fwidth(stackDistance) + 1e-5
       );
+      // The ramp wider the deeper below the piece on it this point lies
+      // (STACK_CONTACT_SOFTEN), about the middle it has at the top
+      float stackDeep = stackGap / max(stackReach, 1e-5);
+      float stackGrow = stackRamp * uStackSoften
+        * stackDeep * stackDeep / (1.0 + stackDeep * stackDeep);
       stackShade = 1.0 - uStackStrength * stackSolid * (1.0
-        - smoothstep(stackReach - stackRamp, stackReach, stackDistance));
+        - smoothstep(
+          stackReach - stackRamp - 0.5 * stackGrow,
+          stackReach + 0.5 * stackGrow,
+          stackDistance
+        ));
       diffuseColor.rgb *= stackShade;
     }
   #endif
@@ -587,6 +611,7 @@ export function stackContact() {
     uStackStrength: { value: STACK_CONTACT_STRENGTH },
     uStackReach: { value: STACK_CONTACT_REACH },
     uStackFeather: { value: STACK_CONTACT_FEATHER },
+    uStackSoften: { value: STACK_CONTACT_SOFTEN },
     // Whether the overhang (STACK_FRAGMENT) is drawn: 1, but for a test
     // comparing with the contact as it was without it
     uStackOverhang: { value: 1 },
@@ -683,6 +708,7 @@ export function pieceMaterial({
       uniform float uStackStrength;
       uniform float uStackReach;
       uniform float uStackFeather;
+      uniform float uStackSoften;
       uniform float uStackOverhang;
       ${RIM_HEAD}
       ${STACK_HEAD}
@@ -953,20 +979,23 @@ export function setPieceColors(
   material.depthWrite = !seeThrough;
 }
 
-// How dark the stack contact is, how far it reaches and how soft its edge is
-// (STACK_CONTACT_STRENGTH, STACK_CONTACT_REACH and STACK_CONTACT_FEATHER by
-// default), in `stack`, stackContact's uniforms
+// How dark the stack contact is, how far it reaches, how soft its edge is
+// and how much softer it grows below the piece on it
+// (STACK_CONTACT_STRENGTH, STACK_CONTACT_REACH, STACK_CONTACT_FEATHER and
+// STACK_CONTACT_SOFTEN by default), in `stack`, stackContact's uniforms
 export function setStackContact(
   stack,
   {
     strength = STACK_CONTACT_STRENGTH,
     reach = STACK_CONTACT_REACH,
     feather = STACK_CONTACT_FEATHER,
+    soften = STACK_CONTACT_SOFTEN,
   }
 ) {
   stack.uStackStrength.value = strength;
   stack.uStackReach.value = reach;
   stack.uStackFeather.value = feather;
+  stack.uStackSoften.value = soften;
 }
 
 // A piece's material's slots (TEXTURE_HEAD): its faces', its edges' and its
