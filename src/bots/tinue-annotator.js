@@ -15,7 +15,6 @@
  */
 
 import store from "../store";
-import { pliesEqual } from "../Game/PTN/Ply";
 
 const workerUrl = new URL(
   "/tinue-solver/tinue-solver.worker.js",
@@ -559,28 +558,6 @@ export async function proveQuiet(tps, size, options = {}, onProgress) {
   };
 }
 
-// Did the attacker take the win that was available to them? Names the origin:
-// a move that won is the start of the forced sequence, and anything else
-// leaves the defender's previous blunder as the event worth pointing at.
-//
-// Not a test of whether the position after the move is lost — see
-// reachedLostPosition, which answers that and often answers yes where this
-// says no.
-function reachedByWinningMove(ply, result) {
-  if (!ply || !ply.tpsAfter || !result || !result.tinue) {
-    return null;
-  }
-  const winners =
-    Array.isArray(result.winningFirstMoves) && result.winningFirstMoves.length
-      ? result.winningFirstMoves
-      : result.pv && result.pv.length
-      ? [result.pv[0]]
-      : [];
-  return winners.some((winner) => pliesEqual(ply, winner))
-    ? ply.tpsAfter
-    : null;
-}
-
 // The position a played move reaches, when the defender is lost there. That
 // is what puts it in the same span as the position the move came from, and it
 // is a weaker condition than the move having been a winning one: a win the
@@ -588,8 +565,16 @@ function reachedByWinningMove(ply, result) {
 // leaving the position after it lost all the same. Answering it needs the
 // replies searched, which `analyzeDefenses` does.
 async function reachedLostPosition(ply, size, searchOptions) {
+  const verdict = await verdictAfter(ply, size, searchOptions);
+  return verdict === "lost" ? ply.tpsAfter : null;
+}
+
+// Whether the defender is lost in the position a played move reaches:
+// "lost", "holds" when some reply survives, or "unknown" when the search of
+// the replies was cut short before it could say.
+async function verdictAfter(ply, size, searchOptions) {
   if (!ply || !ply.tpsAfter) {
-    return null;
+    return "unknown";
   }
   const attackerP1 = Number(String(ply.tpsAfter).split(" ")[1]) !== 1;
   try {
@@ -599,9 +584,14 @@ async function reachedLostPosition(ply, size, searchOptions) {
       attackerP1,
       searchOptions
     );
-    return report.lost ? ply.tpsAfter : null;
+    if (report.lost) {
+      return "lost";
+    }
+    return (report.defenses || []).some((d) => d.kind === "holds")
+      ? "holds"
+      : "unknown";
   } catch (e) {
-    return null;
+    return "unknown";
   }
 }
 
@@ -638,7 +628,8 @@ async function extendSpanForward(startPly, size, searchOptions, span) {
  *
  * Steps back one full turn at a time — `prevPly.prevPly`, since the
  * attacker moves every other ply — solving each position until one is not
- * a tinue. The win began at the position after that one. Following
+ * a tinue, or the move played from it let the defender off. The win began at
+ * the position after that one. Following
  * `prevPly` (the parent) rather than ply index keeps the walk on the
  * actual line when the position sits inside a branch.
  *
@@ -707,14 +698,16 @@ export async function findTinueOrigin(
   // walk. Each confirmed step appends, so `span` ends at the origin.
   const span = [startPly.tpsBefore];
 
-  // Names the origin when the walk stops right here; the search that
-  // established the premise left it in the cache.
-  let forcedFromResult = getCached(startPly.tpsBefore, scope);
-
   // The span runs both ways from where the walk was started. Backward is the
   // loop below; forward is every position the line stays inside the win for,
   // so entering the run in the middle covers the rest of it too.
   await extendSpanForward(startPly, size, searchOptions, span);
+
+  // Whether the move played from `forcedFrom` kept the defender lost. Asked
+  // of the position it reached, not of the search's list of winning moves,
+  // which holds only the quickest ones it happened to collect.
+  let forcedFromKept =
+    (await verdictAfter(startPly, size, searchOptions)) === "lost";
 
   // Which ply names the origin. Two plies touch that position, and they are
   // different events:
@@ -733,7 +726,7 @@ export async function findTinueOrigin(
   // origin itself: after the blunder played into it, or before the winning
   // move played out of it.
   const originOf = (status) => {
-    const tookIt = !!reachedByWinningMove(forcedFrom, forcedFromResult);
+    const tookIt = forcedFromKept;
     const blunder = tookIt ? null : forcedFrom.prevPly;
     return {
       originPly: blunder || forcedFrom,
@@ -770,14 +763,18 @@ export async function findTinueOrigin(
       return originOf("found");
     }
 
-    forcedFrom = prev;
-    forcedFromResult = result;
-    ply = prev;
-    span.push(prev.tpsBefore);
-    const reached = await reachedLostPosition(prev, size, searchOptions);
-    if (reached) {
-      span.push(reached);
+    // A win there is the same win only if the move played from it kept the
+    // defender lost. Where the attacker threw it away and was handed another
+    // later, the one that ended the game began with that later blunder.
+    const after = await verdictAfter(prev, size, searchOptions);
+    if (after !== "lost") {
+      return originOf(after === "holds" ? "found" : "unknown");
     }
+
+    forcedFrom = prev;
+    forcedFromKept = true;
+    ply = prev;
+    span.push(prev.tpsBefore, prev.tpsAfter);
   }
 }
 
