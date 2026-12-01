@@ -2948,6 +2948,39 @@ const BUILT_IN_MATERIALS = {
       },
     ])
   ),
+  // (Craig's Classic of 2026-11-30, fix round 1: plain matte pieces with a
+  // thin clearcoat; a polished metal board in one piece, its light squares
+  // rougher, the panel the board's, the frame Everything's)
+  classic: {
+    all: {
+      texture: "none",
+      roughness: 1,
+      sheen: 0,
+      clearcoat: 0.1,
+      border: "ring",
+    },
+    board1: {
+      texture: "metal",
+      pattern: 0,
+      scale: 0,
+      uniqueness: 0.3,
+      roughness: 0.45,
+      layout: "seamless",
+      angle: 90,
+    },
+    board2: {
+      texture: "metal",
+      roughness: 0.35,
+      layout: "seamless",
+      angle: 90,
+    },
+    panel: { texture: "metal", roughness: 0.35 },
+    frame: { texture: "none", layout: "rails", roughness: 1, clearcoat: 0.1 },
+    white: {
+      flat: { texture: "none", roughness: 1, clearcoat: 0.1, border: "ring" },
+      cap: { texture: "none", roughness: 1, clearcoat: 0.1 },
+    },
+  },
 };
 for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
   test(`the built-in ${id} theme carries its materials to the 3D board`, async ({
