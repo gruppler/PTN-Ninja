@@ -409,11 +409,12 @@ export const THEMES = [
     // flats for both players, their capstones Everything's wood (written
     // out with wood's piece look as it was then, so that a later look
     // leaves them as they are), a wood board whose dark squares are plain,
-    // and the panel and frame plain
+    // and the panel and frame plain; every wood at Contrast 0.3 (Craig,
+    // 2026-11-30)
     materials: {
       all: {
         texture: "wood",
-        pattern: 0.6,
+        pattern: 0.3,
         scale: 0.5,
         uniqueness: 0.5,
         roughness: 0.6,
@@ -427,7 +428,7 @@ export const THEMES = [
         1: {
           flat: {
             texture: "wood",
-            pattern: 0.5,
+            pattern: 0.3,
             scale: 0.5,
             uniqueness: 0.5,
             roughness: 0.6,
@@ -440,7 +441,7 @@ export const THEMES = [
       },
       board: {
         texture: "wood",
-        pattern: 0.4,
+        pattern: 0.3,
         scale: 0.75,
         scaleY: 0.25,
         scaleZ: 0.5,
@@ -857,11 +858,12 @@ export const THEMES = [
     // flats for both players, their capstones Everything's wood (written
     // out with wood's piece look as it was then, so that a later look
     // leaves them as they are), a wood board whose dark squares are plain,
-    // and the panel and frame plain
+    // and the panel and frame plain; every wood at Contrast 0.3 (Craig,
+    // 2026-11-30)
     materials: {
       all: {
         texture: "wood",
-        pattern: 0.6,
+        pattern: 0.3,
         scale: 0.5,
         uniqueness: 0.5,
         roughness: 0.6,
@@ -875,7 +877,7 @@ export const THEMES = [
         1: {
           flat: {
             texture: "wood",
-            pattern: 0.5,
+            pattern: 0.3,
             scale: 0.5,
             uniqueness: 0.5,
             roughness: 0.6,
@@ -888,7 +890,7 @@ export const THEMES = [
       },
       board: {
         texture: "wood",
-        pattern: 0.4,
+        pattern: 0.3,
         scale: 0.75,
         scaleY: 0.25,
         scaleZ: 0.5,

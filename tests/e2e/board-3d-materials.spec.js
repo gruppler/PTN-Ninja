@@ -2925,14 +2925,14 @@ const BUILT_IN_MATERIALS = {
   },
   // (Craig's of 2026-11-30, fix round 1: wood pieces, capstones from
   // Everything written out with wood's piece look as it was then; a wood
-  // board, its dark squares plain)
+  // board, its dark squares plain; task 27: every wood at Contrast 0.3)
   ...Object.fromEntries(
     ["essence", "aaron"].map((id) => [
       id,
       {
         all: {
           texture: "wood",
-          pattern: 0.6,
+          pattern: 0.3,
           scale: 0.5,
           uniqueness: 0.5,
           roughness: 0.6,
@@ -2943,7 +2943,7 @@ const BUILT_IN_MATERIALS = {
         },
         board1: {
           texture: "wood",
-          pattern: 0.4,
+          pattern: 0.3,
           scale: 0.75,
           scaleY: 0.25,
           scaleZ: 0.5,
@@ -2954,9 +2954,9 @@ const BUILT_IN_MATERIALS = {
         panel: { texture: "none", roughness: 0.8 },
         frame: { texture: "none", layout: "rails", roughness: 0.6 },
         white: {
-          flat: { texture: "wood", pattern: 0.5, clearcoat: 0.2 },
+          flat: { texture: "wood", pattern: 0.3, clearcoat: 0.2 },
           flatEdge: { texture: "wood", clearcoat: 0.2 },
-          cap: { texture: "wood", pattern: 0.6, sheen: 0.15, clearcoat: 0 },
+          cap: { texture: "wood", pattern: 0.3, sheen: 0.15, clearcoat: 0 },
         },
       },
     ])
