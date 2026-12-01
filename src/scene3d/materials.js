@@ -99,19 +99,26 @@ export const STACK_CONTACT_FEATHER = 0.04;
 // - Fading: its strength falls by STACK_CONTACT_FADE of itself, g of it.
 // - Bounded: the ramp's outward half is eased under a ceiling, how far past
 //   the reach the shade may go: STACK_CONTACT_SPILL, plus STACK_SPILL_OVER
-//   times how far the piece on it overhangs here (before the overhang's
-//   ease under its outline, so that the shade spreads on round the lower
-//   piece's edge past where the overhang's own dark ends; on the lower
-//   piece's top, where the depth is 0, the spill is not reached). So a
-//   flat squarely on a flat (no overhang) keeps its dark within about
-//   today's reach, lighter and softer, and grows no stripe down each
-//   piece's side; under a capstone's overhang it spreads further down,
-//   faint.
+//   times the lip of the piece on it here: how far its reach
+//   (STACK_FOOTPRINTS) lies past its own outline (STACK_OUTLINES), where
+//   that overhangs the lower piece (before the overhang's ease under its
+//   outline, so that the shade spreads on round the lower piece's edge
+//   past where the overhang's own dark ends). Only a capstone has a lip,
+//   its chamfered base's; a flat's or a wall's reach is its outline, so a
+//   flat or a wall set off its stack sideways (Stacking) overhangs with no
+//   lip, and its dark goes down the side as far as the overhang carries it
+//   (as before task 27), and no further. On the lower piece's top, where
+//   the depth is 0, the spill is not reached. So the flats of a stack,
+//   squarely stacked or askew, keep their dark within today's reach,
+//   lighter and softer, and grow no stripe down each piece's side; under a
+//   capstone's overhang it spreads further down, faint.
 // (A test pins it: the edge's 10-90% width down a flat's rounded edge under
 // a capstone against on its top, and how far each joint's dark reaches.)
 export const STACK_CONTACT_SOFTEN = 10;
 export const STACK_CONTACT_FADE = 0.5;
-const STACK_CONTACT_SPILL = 0.01;
+// (0.005 and 3: at Stacking 1 a joint of flats reaches 0.036 at most, 0.058
+// before task 27; a capstone's overhang on a flat 0.05)
+const STACK_CONTACT_SPILL = 0.005;
 const STACK_SPILL_OVER = 3;
 
 // How wide the band a border of Edge (a flat's material's: utils/
@@ -393,9 +400,10 @@ const STACK_FRAGMENT = /* glsl */ `
       );
       float stackWiden = 1.0 + uStackSoften * stackDeep;
       // How far the piece on it overhangs here, before its ease
+      float stackReachIn =
+        rimInset(abs(stackP), stackReachShape.xy, stackReachShape.z);
       float stackOverRaw = stackReachOver(
-        rimInset(abs(stackP), stackReachShape.xy, stackReachShape.z)
-          - stackOwn * stackScale,
+        stackReachIn - stackOwn * stackScale,
         stackSoft
       );
       // (from a pixel in, so that a pixel the outline crosses, shaded at
@@ -416,8 +424,13 @@ const STACK_FRAGMENT = /* glsl */ `
       // at the top; its outward half eased under a ceiling, the spill
       // (STACK_CONTACT_SOFTEN)
       float stackGrow = 0.5 * stackRamp * (stackWiden - 1.0);
+      // (only the overhang its reach makes past its own outline, the lip of
+      // its base past where it touches: a capstone's chamfer; none for a
+      // flat or a wall, whose reach is their outline, set off sideways or
+      // not: STACK_SPILL_OVER)
+      float stackLip = max(stackReachIn - stackIn, 0.0);
       float stackSpill = stackScale * ${STACK_CONTACT_SPILL.toFixed(4)}
-        + ${STACK_SPILL_OVER.toFixed(4)} * stackOverRaw;
+        + ${STACK_SPILL_OVER.toFixed(4)} * min(stackOverRaw, stackLip);
       stackShade = 1.0 - uStackStrength * stackSolid
         * (1.0 - uStackFade * stackDeep)
         * (1.0 - smoothstep(

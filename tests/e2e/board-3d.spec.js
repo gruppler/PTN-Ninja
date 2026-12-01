@@ -2765,10 +2765,12 @@ test("a capstone's stack contact reaches past it as a wall's does", async ({
         label
       ).toBeLessThan(0.25);
       // As drawn: the capstone's fainter, still clearly dark; the wall's
-      // much as without
-      expect(result.cap.dark, label).toBeLessThan(0.8 * result.cap.plain);
-      expect(result.cap.dark, label).toBeGreaterThan(0.4 * result.cap.plain);
-      expect(result.wall.dark, label).toBeGreaterThan(0.8 * result.wall.plain);
+      // much as without. (Measured: the capstone's 0.67 of its plain at
+      // Disorder 0, 0.53 at Disorder 1; the wall's 0.98. Each bound about
+      // 0.08 outside the nearest measurement; soften 0 and fade 0 give 1.)
+      expect(result.cap.dark, label).toBeLessThan(0.75 * result.cap.plain);
+      expect(result.cap.dark, label).toBeGreaterThan(0.45 * result.cap.plain);
+      expect(result.wall.dark, label).toBeGreaterThan(0.9 * result.wall.plain);
       // What each flat is given: the outline its top's shade is measured
       // from, the piece's own (a wall 0.1875 by 0.5, rounded 0.05; a
       // capstone a circle of 0.25); and its reach over the flat's rounded
@@ -2994,13 +2996,196 @@ test("the stack contact softens down a flat's edge, and stays tight on its top",
     expect(far.width, label).toBeGreaterThanOrEqual(1.8 * near.width);
     expect(far10.width, label).toBeGreaterThanOrEqual(1.8 * near.width);
     expect(far.low, label).toBeGreaterThan(near.low + 0.02);
-    // Its reach bounded: under the capstone's overhang to 0.06 at most, and
-    // at a flat on a flat no deeper than before (0.03), and nowhere more
-    // than a trace darker (0.014 of the light measured, at the end of its
-    // ramp, which now eases out over STACK_CONTACT_SPILL)
+    // Its reach bounded: under the capstone's overhang to 0.06 at most
+    // (0.049-0.051 measured: the bound guards against the unbounded growth
+    // of fix round 1's first version, 0.09, not against a few thousandths;
+    // the 2% point moves by a sample, 0.001-0.003, between renderers), and
+    // at a flat on a flat no deeper than before (0.03; 0.020 measured, 0.025
+    // before) and nowhere more than a trace darker (0.02; about 0.01
+    // measured, at the end of its ramp, which eases out over
+    // STACK_CONTACT_SPILL, 0.005)
     expect(far.reach, label).toBeLessThanOrEqual(0.06);
     expect(joint.reach, label).toBeLessThanOrEqual(0.03);
     expect(joint.darker, label).toBeLessThan(0.02);
+  } finally {
+    await page.evaluate(
+      () => window.__scene && window.__scene.scene.setTuning({})
+    );
+    await dropScene(page);
+  }
+});
+
+// A stack of flats set askew (Stacking 1) keeps the stack contact at each
+// joint bounded (task 27, fix round 2): the upper flat sits off by up to
+// 0.06 and overhangs on some sides, where its dark goes as far down as the
+// overhang carries it, as before task 27, and no further: softening widens
+// it only below a capstone's lip (materials.js STACK_SPILL_OVER).
+// Measured (software rendering, Medium, each side seen from the stack's
+// corners): reach at most 0.035 (0.057 before task 27; squarely stacked
+// 0.022, 0.025 before), mean 0.021, never more than 0.001 deeper than
+// before at any side, at most 0.010 darker.
+test("a stack of flats set askew keeps each joint's stack contact bounded", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // Nine two-flat stacks, a white flat under a black one: each of the lower
+  // flat's four sides, two at a time from its corners, down from its top
+  // at the side's middle
+  await loadPTN(
+    page,
+    '[Size "6"]\n[TPS "x6/12,x,12,x,12,x/x6/12,x,12,x,12,x/x6/12,x,12,x,12,x 1 3"]'
+  );
+  expect(await buildScene(page, { shadowSize: 1024 })).toBe(true);
+  try {
+    const askew = await page.evaluate(async () => {
+      const s = await window.app.$scene3d();
+      const { scene } = window.__scene;
+      const { state } = window.app.$store;
+      const sub = (a, b) => a.map((v, i) => v - b[i]);
+      const unit = (a) => a.map((v) => v / Math.hypot(...a));
+      const cross = (a, b) => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+      ];
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const view = (eye, target) => {
+        const z = unit(sub(eye, target));
+        const x = unit(cross([0, 1, 0], z));
+        const y = cross(z, x);
+        const k = Math.sqrt(x[0] + y[1] + z[2] + 1) * 2;
+        const f = 1 / Math.tan(Math.PI / 12);
+        return {
+          camera: {
+            fov: 30,
+            aspect: 1.6,
+            near: 0.02,
+            far: 100,
+            position: eye,
+            quaternion: [
+              (y[2] - z[1]) / k,
+              (z[0] - x[2]) / k,
+              (x[1] - y[0]) / k,
+              0.25 * k,
+            ],
+          },
+          project: (p) => {
+            const r = sub(p, eye);
+            const depth = -dot(r, z);
+            return [
+              400 + (dot(r, x) / depth) * f * 250,
+              250 - (dot(r, y) / depth) * f * 250,
+            ];
+          },
+        };
+      };
+      const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const quarter = (0.05 * Math.PI) / 2;
+      const out = {};
+      for (const stacking of [1]) {
+        scene.setPieces(
+          s.layout.pieceTransforms({
+            pieces: state.game.board.pieces,
+            config: state.game.config,
+            transform: [0, 0],
+            showUnplayed: false,
+            buried: "full",
+            stacking,
+          }),
+          state.game.config.pieceCounts
+        );
+        const flats = scene.snapshot().pieces.filter((p) => p.kind === "flat");
+        const sides = [];
+        for (const lower of flats.filter((p) => p.y < 0.01)) {
+          const upper = flats.find(
+            (p) =>
+              p.y > 0.1 &&
+              Math.abs(p.x - lower.x) < 0.2 &&
+              Math.abs(p.z - lower.z) < 0.2
+          );
+          for (const corner of [0, 2]) {
+            const c = (lower.yaw || 0) + ((corner + 0.5) * Math.PI) / 2;
+            const centre = [lower.x, upper.y - 0.06, lower.z];
+            const { camera, project } = view(
+              [
+                centre[0] + Math.sin(c) * 1.1,
+                centre[1] + 0.25,
+                centre[2] + Math.cos(c) * 1.1,
+              ],
+              centre
+            );
+            scene.setCamera(camera);
+            scene.setTuning({});
+            const on = scene.readPixels(0, 0, 800, 500).map(lum);
+            scene.setTuning({ stackSoften: 0, stackFade: 0 });
+            const before = scene.readPixels(0, 0, 800, 500).map(lum);
+            scene.setTuning({ stackStrength: 0, contactStrength: 0 });
+            const off = scene.readPixels(0, 0, 800, 500).map(lum);
+            scene.setTuning({});
+            for (const side of [corner, corner + 1]) {
+              const a = (lower.yaw || 0) + (side * Math.PI) / 2;
+              const n = [Math.sin(a), 0, Math.cos(a)];
+              // `along` the lower flat's surface from where its top's flat
+              // part ends: round its rounding, then down its side
+              const at = (along) => {
+                const phi = Math.min(along, quarter) / 0.05;
+                const r = 0.2 + 0.05 * Math.sin(phi);
+                const y =
+                  upper.y -
+                  0.05 +
+                  0.05 * Math.cos(phi) -
+                  Math.max(0, along - quarter);
+                return [lower.x + n[0] * r, y, lower.z + n[2] * r];
+              };
+              const rows = [];
+              for (let k = 0; k <= 180; k++) {
+                const along = k / 1000;
+                const [x, y] = project(at(along)).map(Math.round);
+                const i = y * 800 + x;
+                if (off[i] > 40) {
+                  const depth =
+                    0.05 * (1 - Math.cos(Math.min(along, quarter) / 0.05)) +
+                    Math.max(0, along - quarter);
+                  rows.push([depth, on[i] / off[i], before[i] / off[i]]);
+                }
+              }
+              // How deep the last point 2% dark lies, now and before
+              const reachOf = (j) => {
+                const dark = rows.filter((r) => r[j] < 0.98);
+                return dark.length ? dark[dark.length - 1][0] : 0;
+              };
+              sides.push({
+                rows: rows.length,
+                reach: reachOf(1),
+                before: reachOf(2),
+                darker: Math.max(0, ...rows.map((r) => r[2] - r[1])),
+              });
+            }
+          }
+        }
+        out[stacking] = sides;
+      }
+      return out;
+    });
+    const summary = (sides) => ({
+      sides: sides.length,
+      rows: Math.min(...sides.map((x) => x.rows)),
+      reach: Math.max(...sides.map((x) => x.reach)),
+      mean: sides.reduce((a, x) => a + x.reach, 0) / sides.length,
+      before: Math.max(...sides.map((x) => x.before)),
+      deeper: Math.max(...sides.map((x) => x.reach - x.before)),
+      darker: Math.max(...sides.map((x) => x.darker)),
+    });
+    const disordered = summary(askew[1]);
+    const label = JSON.stringify(disordered);
+    expect(disordered.sides, label).toBe(36);
+    expect(disordered.rows, label).toBeGreaterThan(60);
+    // About 1.5 times as deep as squarely stacked at most (0.036 measured,
+    // 1.44 times 0.025; bounded at 0.042), and never deeper than before
+    // task 27 by more than a few samples (0.001 measured)
+    expect(disordered.reach, label).toBeLessThanOrEqual(0.042);
+    expect(disordered.deeper, label).toBeLessThanOrEqual(0.004);
+    expect(disordered.darker, label).toBeLessThan(0.02);
   } finally {
     await page.evaluate(
       () => window.__scene && window.__scene.scene.setTuning({})
