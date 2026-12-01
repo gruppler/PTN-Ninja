@@ -2,7 +2,7 @@
 // The 3D board's materials (ui.board3DMaterials, the store's ui/materials):
 // each slot reaching its part of the scene, glass, and today's look kept
 // where nothing is set
-const { test, expect, loadPTN } = require("./helpers");
+const { test, expect, loadPTN, classicMaterials } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
 const { packMaterial, patternScale } = require("../../src/scene3d/textures.js");
 const { squarePattern } = require("../../src/scene3d/layout.js");
@@ -266,6 +266,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
+  // (Classic back to the specs' baseline, without its materials)
+  await classicMaterials(page, false);
   // (a clock a failed test left held let go too)
   await letClockGo(
     page,
@@ -2986,6 +2988,11 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
   test(`the built-in ${id} theme carries its materials to the 3D board`, async ({
     page,
   }) => {
+    // (Classic's own, as a fresh user has them: the specs' baseline takes
+    // them away, helpers.js plainClassic)
+    if (id === "classic") {
+      await classicMaterials(page, true);
+    }
     await show(page, id, POSITION, [0, 0]);
     const resolved = await page.evaluate(() =>
       JSON.parse(JSON.stringify(window.app.$store.getters["ui/materials"]))

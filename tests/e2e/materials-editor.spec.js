@@ -4,7 +4,7 @@
 // and Opacity, which write the theme's colours; and the rows in Settings.
 // None of it needs WebGL but the last test, which watches the board drawn
 // live behind the dialog.
-const { test, expect, loadPTN } = require("./helpers");
+const { test, expect, loadPTN, classicMaterials } = require("./helpers");
 const { pick } = require("lodash");
 const {
   FIELD_ORDER,
@@ -1530,8 +1530,34 @@ const board1 = (page) => store(page, 'getters["ui/materials"].board1.texture');
 const WOOD = { ...emptyMaterialSet(), all: { texture: "wood" } };
 const METAL = { ...emptyMaterialSet(), all: { texture: "metal" } };
 
+// (task 25 fix round 2) Classic, the default theme, carries Craig's
+// materials: a fresh user, with none of their own, sees them on the 3D
+// board, and the editor opens on This Theme's for them. (The other tests
+// take them away: helpers.js plainClassic.)
+test("a fresh user on Classic sees its materials, and the editor opens on This Theme's", async ({
+  page,
+}) => {
+  await classicMaterials(page, true);
+  try {
+    await setUI(page, "themeID", "classic");
+    await setUI(page, "board3DMaterials", emptyMaterialSet());
+    expect(
+      await page.evaluate(
+        () => window.app.$store.getters["ui/materials"].board1
+      )
+    ).toMatchObject({ texture: "metal", layout: "seamless", angle: 90 });
+    await openMaterials(page);
+    expect(await targetShown(page)).toBe("theme");
+    await chooseSlot(page, "board1");
+    expect(await textureShown(page)).toBe("Metal");
+    await closeMaterials(page);
+  } finally {
+    await classicMaterials(page, false);
+  }
+});
+
 test("the dialog opens on the set that shows", async ({ page }) => {
-  // classic has none: mine
+  // classic (the specs' baseline, without its materials) has none: mine
   await openMaterials(page);
   expect(await targetShown(page)).toBe("mine");
   await expect(shownLine(page)).toHaveCount(0);

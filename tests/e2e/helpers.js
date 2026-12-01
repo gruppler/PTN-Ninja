@@ -31,11 +31,67 @@ async function pinQuality(page) {
 }
 
 /**
+ * Every load of a page opened here starts with the built-in Classic theme
+ * (the app's default) without the 3D materials it carries since task 25
+ * (src/themes.js): the materials-free baseline that the specs written
+ * before it measure against, colours, glass and the Materials dialog's
+ * "My Materials" alike. Classic keeps its id, name, colours and built-in
+ * state. The init script takes Classic's `materials` out of the built-in
+ * themes as the store freezes their list (src/store/ui/getters.js), before
+ * any theme is shown, on every load, reloads included; they are kept on
+ * window.__classicMaterials. A test about Classic's own materials (a fresh
+ * user's default) puts them back with classicMaterials(page, true), and
+ * takes them away again after with classicMaterials(page, false).
+ */
+const PLAIN = new WeakSet();
+async function plainClassic(page) {
+  if (PLAIN.has(page)) return;
+  PLAIN.add(page);
+  await page.addInitScript(() => {
+    const freeze = Object.freeze;
+    Object.freeze = function (object) {
+      if (Array.isArray(object)) {
+        const classic = object.find(
+          (theme) => theme && theme.id === "classic" && theme.isBuiltIn
+        );
+        if (classic && classic.materials) {
+          window.__classicMaterials = classic.materials;
+          delete classic.materials;
+          Object.freeze = freeze;
+        }
+      }
+      return freeze.call(this, object);
+    };
+  });
+}
+
+/**
+ * Classic's own 3D materials on (as a fresh user has them) or off (the
+ * specs' baseline, plainClassic), the theme shown again if it is Classic
+ */
+const classicMaterials = (page, on) =>
+  page.evaluate(async (on) => {
+    const app = window.app;
+    const classic = app.$store.getters["ui/theme"]("classic");
+    if (on && !classic.materials && window.__classicMaterials) {
+      app.$set(classic, "materials", window.__classicMaterials);
+    } else if (!on && classic.materials) {
+      window.__classicMaterials = classic.materials;
+      app.$delete(classic, "materials");
+    }
+    if (app.$store.state.ui.themeID === "classic") {
+      await app.$store.dispatch("ui/SET_THEME", "classic");
+    }
+    await new Promise((resolve) => app.$nextTick(resolve));
+  }, on);
+
+/**
  * Open the app and wait until the store and a game exist. `timeout` is for
  * pages that boot slowly, such as under software WebGL with tests in parallel.
  */
 async function openApp(page, { timeout = 30000 } = {}) {
   await pinQuality(page);
+  await plainClassic(page);
   await page.goto("/", { timeout });
   await page.waitForFunction(
     () => window.app && window.app.$store && window.app.$game,
@@ -694,6 +750,8 @@ const SEP = " | ";
 
 module.exports = {
   SEP,
+  classicMaterials,
+  plainClassic,
   test,
   expect,
   openApp,
