@@ -6102,8 +6102,11 @@ for (const tier of ["medium", "low"]) {
       count: 0,
       max: 0,
     });
-    const off = await topAt(page, {});
-    const on = await topAt(page, { cavity: 0.25 });
+    // (with the relief light off: on by default since task 35, it shows
+    // the relief in the light as the cavity does in the colour, and the
+    // top's detail is then the light's)
+    const off = await topAt(page, { reliefLight: 0 });
+    const on = await topAt(page, { reliefLight: 0, cavity: 0.25 });
     const text = JSON.stringify({ off, on });
     expect(on.detail, text).toBeGreaterThan(2 * off.detail);
     // (the mean of the height over one top is not quite 0: on this top, at
