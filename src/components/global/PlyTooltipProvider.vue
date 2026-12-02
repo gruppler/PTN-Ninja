@@ -67,7 +67,10 @@
 import GameThumbnail from "../controls/GameThumbnail";
 import Ply from "../PTN/Ply";
 import PlyModel from "../../Game/PTN/Ply";
-import { heights as thumbnailHeights } from "../controls/PlyPreview";
+import {
+  heights as thumbnailHeights,
+  highlight as thumbnailHighlight,
+} from "../controls/PlyPreview";
 import { warmThumbnailWorker } from "../../workers/thumbnail";
 import { isObject, pickBy } from "lodash";
 import { wheelDeltaY } from "../../utilities";
@@ -174,6 +177,7 @@ export default {
         flatCounts: this.$store.state.ui.flatCounts,
         centerStackCounts: this.$store.state.ui.centerStackCounts,
         unplayedPieces: true,
+        ...thumbnailHighlight,
         ...pickBy(
           this.$store.state.game.config,
           (v) => v !== null && v !== undefined
