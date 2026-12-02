@@ -637,10 +637,29 @@ export default class TinueSolverBot extends Bot {
       }
       return bundle;
     }
-    const lost = await this.lostReport(tps, size, plyID, options, true);
-    return lost
-      ? this.buildDefenseBundle(tps, lost, Math.round(performance.now() - t0))
-      : null;
+    // Asked in the scope the previous position was proven in, and with no
+    // depth limit of its own: a proof search's win can run past the Depth
+    // limit, and every reply to it is already in the table.
+    const scopes = this.settings.findNonTakTinue
+      ? [SCOPE_TAK_CHAIN, SCOPE_FULL]
+      : [SCOPE_TAK_CHAIN];
+    for (const scope of scopes) {
+      const lost = await this.lostReport(
+        tps,
+        size,
+        plyID,
+        { ...options, maxPlies: 99, scope },
+        true
+      );
+      if (lost) {
+        return this.buildDefenseBundle(
+          tps,
+          lost,
+          Math.round(performance.now() - t0)
+        );
+      }
+    }
+    return null;
   }
 
   async searchPosition(size, halfKomi, tps, plyID) {
@@ -845,36 +864,34 @@ export default class TinueSolverBot extends Bot {
       return proof;
     };
 
-    const prove = async (phaseScope, nodes, exactPlies) => {
-      const proof = await ask(phaseScope, nodes);
-      if (!proof || !proof.tinue || exactPlies === 0) {
-        return proof;
+    // Shorten a win by asking for one two plies shorter until there is
+    // none, at which point it is the shortest and no longer just a bound.
+    // Where the budget runs out first, the last one found stands as it is.
+    //
+    // By the proof search rather than by deepening up to the bound: on a
+    // win ten plies or more away that deepening runs for minutes, and over
+    // every move it also fills the solver's table with its own work, pushing
+    // out the proof that the positions further along the line are read from.
+    const shorten = async (win, phaseScope, nodes) => {
+      let best = win;
+      while (best.plies > 1) {
+        const shorter = await ask(phaseScope, nodes, best.plies - 2);
+        if (!shorter) {
+          return best;
+        }
+        if (!shorter.tinue) {
+          break;
+        }
+        best = shorter;
       }
+      return { ...best, bounded: false };
+    };
 
-      // Then the shortest line, by the ordinary search up to that bound.
-      // Cut short, the proof stands as the answer.
-      const exactOptions = {
-        maxPlies: exactPlies ? Math.min(proof.plies, exactPlies) : proof.plies,
-        maxNodes: nodes,
-        scope: phaseScope,
-      };
-      this.onSend({
-        kind: isSweep ? "sweep" : "stream",
-        tps,
-        size,
-        max_plies: exactOptions.maxPlies,
-        max_nodes: exactOptions.maxNodes,
-        scope: phaseScope,
-      });
-      const exact = isSweep
-        ? await sweepPosition(tps, size, { ...exactOptions, tryFirst })
-        : await streamSearchPosition(
-            tps,
-            size,
-            exactOptions,
-            onDepth(phaseScope)
-          );
-      return exact && exact.tinue ? exact : proof;
+    const prove = async (phaseScope, nodes, andShorten) => {
+      const proof = await ask(phaseScope, nodes);
+      return proof && proof.tinue && andShorten
+        ? shorten(proof, phaseScope, nodes)
+        : proof;
     };
 
     try {
@@ -883,7 +900,7 @@ export default class TinueSolverBot extends Bot {
         // lines to whatever depth they run, where deepening a ply at a time
         // would spend minutes short of a win 15 plies away. It ends with a
         // win or with no tak chain left to try.
-        result = (await prove(scope, 0, null)) || {
+        result = (await prove(scope, 0, true)) || {
           tinue: false,
           aborted: true,
           depthSearched: null,
@@ -913,11 +930,7 @@ export default class TinueSolverBot extends Bot {
         // A search that completed has already ruled out everything up to
         // the Depth limit, so there is no shorter line left to look for.
         if (!result.tinue && (!isSweep || result.aborted)) {
-          const proven = await prove(
-            scope,
-            maxNodes,
-            result.aborted ? maxPlies : 0
-          );
+          const proven = await prove(scope, maxNodes, !!result.aborted);
           if (proven && proven.tinue) {
             result = proven;
           }
@@ -977,13 +990,8 @@ export default class TinueSolverBot extends Bot {
         const quietNodes = isInteractive ? 0 : maxNodes;
 
         // First whether a win exists at all, by df-pn: it answers far
-        // sooner than deepening over every move. Then the shortest line, up
-        // to the Depth limit outside interactive mode.
-        const found = await prove(
-          SCOPE_FULL,
-          quietNodes,
-          isInteractive ? null : maxPlies
-        );
+        // sooner than deepening over every move. Then the shortest line.
+        const found = await prove(SCOPE_FULL, quietNodes, true);
         if (found) {
           // A win, or every move searched to the end: no tinue at any depth.
           result = found;
@@ -998,19 +1006,19 @@ export default class TinueSolverBot extends Bot {
         // one is found, until there is none shorter or the budget runs out.
         // Not in a sweep, where this would be asked of every tinue in the
         // game.
-        const quietNodes = isInteractive ? 0 : maxNodes;
-        while (result.plies > 3) {
-          const shorter = await ask(SCOPE_FULL, quietNodes, result.plies - 2);
-          if (!shorter) {
-            break;
+        if (result.plies > 3) {
+          const shortest = await shorten(
+            result,
+            SCOPE_FULL,
+            isInteractive ? 0 : maxNodes
+          );
+          if (shortest.plies < result.plies) {
+            resultScope = SCOPE_FULL;
           }
-          if (!shorter.tinue) {
-            // None shorter over any move: the win in hand is the shortest.
-            result = { ...result, bounded: false };
-            break;
+          // A bound that nothing over any move beats is the exact length
+          if (shortest.plies < result.plies || !shortest.bounded) {
+            result = shortest;
           }
-          result = shorter;
-          resultScope = SCOPE_FULL;
         }
       }
     } catch (error) {

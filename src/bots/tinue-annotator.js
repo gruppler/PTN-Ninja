@@ -161,8 +161,15 @@ function normalize(rawResult, nodes) {
 function cacheUpgrades(prev, next) {
   // Anything beats nothing.
   if (!prev) return true;
-  // Proven tinue is final.
-  if (prev.tinue) return false;
+  // A proven tinue is final, unless it was only a bound on the win's length
+  // and this one is exact or shorter.
+  if (prev.tinue) {
+    return (
+      !!prev.bounded &&
+      !!next.tinue &&
+      (!next.bounded || next.plies < prev.plies)
+    );
+  }
   // A new tinue proof always upgrades a non-tinue cache entry.
   if (next.tinue) return true;
   // Among non-tinue results: prefer more depth searched, prefer proven over
@@ -547,6 +554,25 @@ export async function proveTinue(tps, size, options = {}, onProgress) {
     throw new Error(outcome.message || "tinue-solver error");
   }
   if (outcome.kind === "proven") {
+    // Remembered like any other proof, so that the position after the winning
+    // move is known to have come from a tinue.
+    rememberResult(
+      tps,
+      {
+        tinue: true,
+        bounded: true,
+        plies: outcome.plies,
+        pv:
+          Array.isArray(outcome.pv) && outcome.pv.length
+            ? outcome.pv.slice()
+            : [outcome.first_move],
+        winningFirstMoves: [outcome.first_move],
+        depthSearched: outcome.plies,
+        nodes,
+        scope,
+      },
+      scope
+    );
     return {
       tinue: true,
       bounded: true,

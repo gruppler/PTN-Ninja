@@ -52,6 +52,21 @@ test("saved notes: a mate score needs no more nodes, only to be shorter", async 
   expect(await superior(page, note("+100 score:W3", 500, 5), mate3)).toBe(
     false
   );
+  // A bound on a road's length is read with its ≤, and compares by it
+  expect(
+    await superior(
+      page,
+      note("+100 score:R≤4", 100, 7),
+      note("+100 score:R≤6", 90000, 11)
+    )
+  ).toBe(true);
+  expect(
+    await superior(
+      page,
+      note("+100 score:R≤6", 90000, 11),
+      note("+100 score:R≤4", 100, 7)
+    )
+  ).toBe(false);
   // A win against a loss is left to the usual rules
   expect(await superior(page, loss4, mate5)).toBe(false);
   // An estimate never replaces a proof, however large its search

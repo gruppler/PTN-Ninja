@@ -149,7 +149,37 @@ test.beforeEach(async ({ page }) => {
     .toBe("5c3+113 done");
 });
 
-test("ply previews highlight the last move as the board does", async ({
+test("ply previews always highlight their move's squares", async ({ page }) => {
+  // Whatever the board's own setting: pieces, or nothing at all
+  const config = () =>
+    page.evaluate(() => {
+      const walk = (vm, out = []) => {
+        if (vm.$options.name === "PlyTooltipProvider") out.push(vm);
+        vm.$children.forEach((c) => walk(c, out));
+        return out;
+      };
+      const { hlSquares, hlPieces } = walk(window.app.$root)[0].thumbnailConfig;
+      return { hlSquares, hlPieces };
+    });
+  await setUI(page, "highlightSquares", false);
+  await setUI(page, "highlightPieces", true);
+  expect(await config()).toEqual({ hlSquares: true, hlPieces: false });
+  await setUI(page, "highlightPieces", false);
+  expect(await config()).toEqual({ hlSquares: true, hlPieces: false });
+  await setUI(page, "highlightSquares", true);
+});
+
+test("Shift+X toggles small axis labels", async ({ page }) => {
+  const small = () =>
+    page.evaluate(() => window.app.$store.state.ui.axisLabelsSmall);
+  const before = await small();
+  await page.keyboard.press("Shift+X");
+  await expect.poll(small).toBe(!before);
+  await page.keyboard.press("Shift+X");
+  await expect.poll(small).toBe(before);
+});
+
+test("game thumbnails highlight the last move as the board does", async ({
   page,
 }) => {
   // The same preview, rendered under each choice of Highlight Last Move

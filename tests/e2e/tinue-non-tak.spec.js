@@ -93,37 +93,36 @@ test.describe("Tinue solver: Find Non-Tak Tinuës", () => {
     expect(verdict.tinue).toBe(true);
     expect(verdict.scope).toBe("full");
     // Tak chains first, to the limits and then by proof; then whether the
-    // opponent has one; then a proof that a win exists over every move, its
-    // shortest line, and the other winning first moves
-    expect(verdict.asked).toEqual([
+    // opponent has one; then a proof that a win exists over every move,
+    // proofs of shorter ones until there is none, and the other winning
+    // first moves
+    expect(verdict.asked.slice(0, 4)).toEqual([
       "stream:tak-chain",
       "prove:tak-chain",
       "defenses:tak-chain",
       "prove:full",
-      "stream:full",
-      "winners:full",
     ]);
+    expect(new Set(verdict.asked.slice(4, -1))).toEqual(
+      new Set(["prove:full"])
+    );
+    expect(verdict.asked.slice(-1)).toEqual(["winners:full"]);
     // Three moves: the five plies it is known to take
     expect(verdict.scores).toContain("R3");
     expect(verdict.firstMoves).toContain("3b3+");
   });
 
-  test("on, with too little Depth for the shortest line, the proof is the answer", async ({
+  test("on, the shortest line is found whatever the Depth limit", async ({
     page,
   }) => {
     await open(page, true);
-    // The shortest line is five plies; the search for it may only go to three
+    // The shortest line is five plies, past a Depth of three. That limit is
+    // for the search that deepens a ply at a time, not for the proof search.
     const verdict = await analyze(page, 3);
     expect(verdict.tinue).toBe(true);
     expect(verdict.scope).toBe("full");
-    expect(verdict.scores.length).toBe(1);
-    expect(verdict.scores[0]).toMatch(/^R≤\d+$/);
-    expect(verdict.firstMoves).toEqual(["3b3+"]);
-    // The proof comes with its line, played out to the road
-    const bound = Number(verdict.scores[0].slice(2));
-    expect(verdict.lineLengths[0]).toBeGreaterThanOrEqual(5);
-    expect(verdict.lineLengths[0]).toBeLessThanOrEqual(bound * 2 - 1);
-    expect(verdict.lineLengths[0] % 2).toBe(1);
+    expect(verdict.scores).toContain("R3");
+    expect(verdict.firstMoves).toContain("3b3+");
+    expect(verdict.lineLengths[verdict.firstMoves.indexOf("3b3+")]).toBe(5);
   });
 
   // A Nodes limit this small stops the tak-chain search before it completes

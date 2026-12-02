@@ -15,6 +15,11 @@
 import GameThumbnail from "./GameThumbnail";
 import { pickBy } from "lodash";
 
+// A preview is there to show what its move does, so the move is always
+// marked, and by its squares, whatever the board's own setting: an outline on
+// the pieces is hard to make out at this size.
+export const highlight = Object.freeze({ hlSquares: true, hlPieces: false });
+
 const width = 270;
 export const heights = {
   3: width * 0.7105263157894737,
@@ -42,6 +47,7 @@ export default {
         flatCounts: this.$store.state.ui.flatCounts,
         centerStackCounts: this.$store.state.ui.centerStackCounts,
         unplayedPieces: true,
+        ...highlight,
         ...pickBy(this.options, (v) => v !== null && v !== undefined),
       };
     },
