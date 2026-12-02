@@ -224,6 +224,15 @@ test.describe("Help dialog", () => {
       // the button
       await contentsButton(page).click();
       await expect.poll(() => drawerOpen(page)).toBe(true);
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            document
+              .querySelector("#help-contents")
+              .contains(document.activeElement)
+          )
+        )
+        .toBe(true);
       await page.keyboard.press("Escape");
       await expect.poll(() => drawerOpen(page)).toBe(false);
       await expect(dialog(page)).toBeVisible();
@@ -250,20 +259,23 @@ test.describe("Help dialog", () => {
       await expect(maximized(page)).toHaveCount(1);
       await contentsButton(page).click();
       await expect.poll(() => drawerOpen(page)).toBe(true);
-      const fit = await page.evaluate(() => {
-        const element = document.querySelector("#help-contents .q-drawer");
-        const content = element.querySelector(".q-drawer__content");
-        const box = element.getBoundingClientRect();
-        return {
-          inside:
-            box.left >= 0 &&
-            box.top >= 0 &&
-            box.bottom <= window.innerHeight + 1,
-          scrimShows: box.right < window.innerWidth - 40,
-          scrolls: content.scrollHeight > content.clientHeight,
-        };
-      });
-      expect(fit).toEqual({ inside: true, scrimShows: true, scrolls: true });
+      const fit = () =>
+        page.evaluate(() => {
+          const element = document.querySelector("#help-contents .q-drawer");
+          const content = element.querySelector(".q-drawer__content");
+          const box = element.getBoundingClientRect();
+          return {
+            inside:
+              box.left >= 0 &&
+              box.top >= 0 &&
+              box.bottom <= window.innerHeight + 1,
+            scrimShows: box.right < window.innerWidth - 40,
+            scrolls: content.scrollHeight > content.clientHeight,
+          };
+        });
+      await expect
+        .poll(fit)
+        .toEqual({ inside: true, scrimShows: true, scrolls: true });
       const last = entries(page).last();
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport();
@@ -472,5 +484,109 @@ test.describe("Help dialog", () => {
 
     await header(page).locator(".q-tab", { hasText: "Usage" }).click();
     await expect(contentsButton(page)).toBeVisible();
+  });
+
+  test.describe("searching Usage", () => {
+    const search = (page) => header(page).locator(".help-search input");
+    const shownHeadings = (page) =>
+      page.evaluate(() =>
+        [
+          ...document.querySelectorAll(
+            "#help-dialog .q-tab-panel .q-markdown :is(h1, h2, h3, h4)"
+          ),
+        ]
+          .filter((heading) => heading.offsetParent !== null)
+          .map((heading) => heading.textContent.trim())
+      );
+
+    test("shows only the matching sections, with their parents, highlighted", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await expect(search(page)).toHaveAttribute("aria-label", "Search");
+      await search(page).fill("trim");
+
+      // Trimming, under its parent PTN; Themes, unrelated, is hidden
+      await expect.poll(() => shownHeadings(page)).toEqual(["PTN", "Trimming"]);
+      await expect(page.locator("#themes")).toBeHidden();
+      const marks = page.locator("#help-dialog mark.search-match");
+      await expect(marks.first()).toBeVisible();
+      expect((await marks.first().textContent()).toLowerCase()).toBe("trim");
+
+      // The contents list only those, and the current one is marked
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await expect(entries(page)).toHaveText(["PTN", "Trimming"]);
+      await entries(page)
+        .filter({ hasText: /^Trimming$/ })
+        .click();
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+      await expect(current(page)).toHaveText("Trimming");
+
+      // Cleared, everything is back, with the reader still at Trimming
+      await search(page).fill("");
+      await expect(marks).toHaveCount(0);
+      await expect(page.locator("#themes")).toBeAttached();
+      await expect
+        .poll(async () => (await shownHeadings(page)).length)
+        .toBeGreaterThan(20);
+      await expect
+        .poll(() => headingOffset(page, "trimming"))
+        .toBeGreaterThanOrEqual(-2);
+      expect(await headingOffset(page, "trimming")).toBeLessThan(10);
+    });
+
+    test("docked, the drawer lists only the sections shown", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1920, height: 1000 });
+      await openHelp(page);
+      await header(page).locator(".dialog-maximize").click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await search(page).fill("trim");
+      await expect(entries(page)).toHaveText(["PTN", "Trimming"]);
+      await search(page).fill("");
+      await expect.poll(() => entries(page).count()).toBeGreaterThan(20);
+    });
+
+    test("with no match, says so", async ({ page }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await search(page).fill("zzqxj");
+      await expect(page.locator(".help-no-results")).toHaveText(
+        'Nothing matches "zzqxj"'
+      );
+      await expect.poll(() => shownHeadings(page)).toEqual([]);
+      await expect(contentsButton(page)).toHaveCount(0);
+      await search(page).fill("");
+      await expect(page.locator(".help-no-results")).toHaveCount(0);
+      await expect(contentsButton(page)).toBeVisible();
+    });
+
+    test("Usage and Hotkeys each keep their own query", async ({ page }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await search(page).fill("trim");
+      await expect.poll(() => shownHeadings(page)).toEqual(["PTN", "Trimming"]);
+
+      await header(page).locator(".q-tab", { hasText: "Hotkeys" }).click();
+      await expect(search(page)).toHaveValue("");
+      const rows = page.locator("#help-dialog .hotkeys tr");
+      const all = await rows.count();
+      await search(page).fill("undo");
+      await expect.poll(() => rows.count()).toBeLessThan(all);
+      await expect(rows.first()).toContainText(/undo/i);
+      await search(page).fill("zzqxj");
+      await expect(page.locator("#help-dialog .hotkeys")).toContainText(
+        'Nothing matches "zzqxj"'
+      );
+      await search(page).fill("undo");
+
+      await header(page).locator(".q-tab", { hasText: "Usage" }).click();
+      await expect(search(page)).toHaveValue("trim");
+      await header(page).locator(".q-tab", { hasText: "Hotkeys" }).click();
+      await expect(search(page)).toHaveValue("undo");
+    });
   });
 });

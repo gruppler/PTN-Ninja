@@ -10,7 +10,13 @@
       <dialog-header icon="help" :title="$t('Help')">
         <template v-slot:buttons>
           <q-btn
-            v-if="section === 'usage' && toc && layoutWidth && !docked"
+            v-if="
+              section === 'usage' &&
+              toc &&
+              tocEntries.length &&
+              layoutWidth &&
+              !docked
+            "
             ref="contentsBtn"
             class="help-contents-btn"
             :class="{ 'help-contents-btn--open': drawer }"
@@ -38,9 +44,11 @@
       </q-tabs>
       <smooth-reflow>
         <q-input
-          v-show="section === 'hotkeys'"
-          v-model="filter"
-          class="col-grow"
+          v-show="searchable"
+          v-model="query"
+          class="col-grow help-search"
+          :aria-label="$t('Search')"
+          :placeholder="$t('Search')"
           clearable
           filled
           square
@@ -107,6 +115,11 @@
         </q-tab-panel>
 
         <q-tab-panel name="usage">
+          <q-item v-if="shownIds && !shownIds.size" class="help-no-results">
+            <q-item-section class="text-grey">
+              {{ $t("Nothing matches", { query: usageQuery }) }}
+            </q-item-section>
+          </q-item>
           <q-markdown
             ref="markdown"
             :src="usage"
@@ -122,7 +135,7 @@
           <q-markdown ref="markdown" no-heading-anchor-links>{{
             $t("Hotkeys") + "\n==="
           }}</q-markdown>
-          <Hotkeys ref="hotkeys" v-model="filter" />
+          <Hotkeys ref="hotkeys" v-model="queries.hotkeys" />
         </q-tab-panel>
       </q-tab-panels>
     </div>
@@ -131,11 +144,13 @@
 
 <script>
 import { scroll } from "quasar";
+import { debounce } from "lodash";
 // The stack Quasar's dialogs and menus share, so Escape closes the drawer
 // before the dialog under it
 import EscapeKey from "quasar/src/utils/private/escape-key.js";
 import Hotkeys from "../components/general/Hotkeys.vue";
 import { APP_VERSION } from "../utils/changelog";
+import { searchSections } from "../utils/sectionSearch";
 
 // The contents' width docked beside the text, and the narrowest the text
 // may then be (with the page's padding)
@@ -146,6 +161,8 @@ const MIN_DOCKED_TEXT_WIDTH = 640;
 const MAXIMIZED_WIDTH = 800 + DOCKED_WIDTH;
 // How far below the header a heading may be and still be the one being read
 const CURRENT_OFFSET = 16;
+// How long typing pauses before Usage is searched
+const SEARCH_DELAY = 200;
 
 // An element's top in the page layout, ignoring scrolling and transforms
 const layoutTop = (element) => {
@@ -163,7 +180,12 @@ export default {
     return {
       about: "",
       usage: "",
-      filter: "",
+      // Each searchable tab's own query
+      queries: { usage: "", hotkeys: "" },
+      // The query Usage shows the results of, once typing pauses
+      usageQuery: "",
+      // The ids of the headings Usage shows, or null with no query
+      shownIds: null,
       toc: null,
       // The dialog's width
       layoutWidth: 0,
@@ -185,6 +207,34 @@ export default {
         this.$router.replace({ params: { section } });
       },
     },
+    searchable() {
+      return this.section in this.queries;
+    },
+    query: {
+      get() {
+        return this.searchable ? this.queries[this.section] : "";
+      },
+      set(query) {
+        if (this.searchable) {
+          this.queries[this.section] = query || "";
+        }
+      },
+    },
+    // The contents, of only the sections shown
+    shownToc() {
+      const shownIds = this.shownIds;
+      if (!this.toc) {
+        return [];
+      }
+      if (!shownIds) {
+        return this.toc;
+      }
+      const filter = (items) =>
+        (items || [])
+          .filter((item) => shownIds.has(item.id))
+          .map((item) => ({ ...item, children: filter(item.children) }));
+      return filter(this.toc);
+    },
     // Each heading in the contents, in order, with how deep it is
     tocEntries() {
       const entries = [];
@@ -194,7 +244,7 @@ export default {
           add(item.children, depth + 1);
         });
       };
-      add(this.toc, 0);
+      add(this.shownToc, 0);
       return entries;
     },
     // Whether the contents fit beside the text: then they're docked there,
@@ -224,7 +274,13 @@ export default {
     onTOC(toc) {
       if (this.$refs.markdown) {
         this.toc = this.$refs.markdown.makeTree(toc);
-        this.$nextTick(this.measure);
+        // Rendered anew, the document has no search applied
+        this.usageQuery = "";
+        this.shownIds = null;
+        this.$nextTick(() => {
+          this.measure();
+          this.searchUsage();
+        });
       }
     },
     measure() {
@@ -327,6 +383,30 @@ export default {
         list.scrollTop = top - (list.clientHeight - entry.offsetHeight) / 2;
       }
     },
+    // Show only the sections of Usage that match its query
+    searchUsage() {
+      const query = this.queries.usage.trim();
+      const markdown = this.$refs.markdown && this.$refs.markdown.$el;
+      if (query === this.usageQuery || !markdown || !this.toc) {
+        return;
+      }
+      // Cleared, the reader stays at the section they were reading
+      const current = query ? null : this.currentId;
+      this.usageQuery = query;
+      this.shownIds = searchSections(markdown, query);
+      this.chosen = null;
+      this.$nextTick(() => {
+        this.measure();
+        if (current) {
+          this.tocScroll(current);
+        } else {
+          const target = this.getScroller();
+          if (target) {
+            scroll.setScrollPosition(target, 0);
+          }
+        }
+      });
+    },
     // The drawer's own scroll area
     drawerScroller() {
       return this.$refs.drawer
@@ -354,7 +434,8 @@ export default {
     },
     // Opened over the text, focus moves to its current entry
     focusDrawer() {
-      if (this.docked) {
+      // Docked, or closed again before it finished opening
+      if (this.docked || !this.drawer) {
         return;
       }
       const scroller = this.drawerScroller();
@@ -405,7 +486,7 @@ export default {
       if (!target || !element) {
         return;
       }
-      if (this.toc && this.toc.length && id === this.toc[0].id) {
+      if (this.shownToc.length && id === this.shownToc[0].id) {
         // The first heading is the top of the page
         scroll.setScrollPosition(target, 0);
       } else {
@@ -427,6 +508,15 @@ export default {
     },
   },
   watch: {
+    // Searched once typing pauses, and at once when cleared
+    "queries.usage"(query) {
+      if (query.trim()) {
+        this.debouncedSearchUsage();
+      } else {
+        this.debouncedSearchUsage.cancel();
+        this.searchUsage();
+      }
+    },
     // Another tab: no drawer
     section() {
       this.drawer = false;
@@ -452,8 +542,10 @@ export default {
   beforeDestroy() {
     EscapeKey.pop(this);
     this.unwatchScroll();
+    this.debouncedSearchUsage.cancel();
   },
   created() {
+    this.debouncedSearchUsage = debounce(this.searchUsage, SEARCH_DELAY);
     import(`../i18n/${this.$i18n.locale}/about.md`)
       .then((about) => {
         this.about = about.default.replace(/\{\{VERSION\}\}/g, APP_VERSION);
@@ -527,6 +619,19 @@ export default {
 }
 
 .help {
+  .search-hidden {
+    display: none !important;
+  }
+
+  mark.search-match {
+    background-color: var(--q-color-primary);
+    color: var(--q-color-textDark);
+    body.primaryDark & {
+      color: var(--q-color-textLight);
+    }
+    border-radius: 2px;
+  }
+
   h6 {
     margin-top: 0;
     margin-bottom: 1em;

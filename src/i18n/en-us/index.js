@@ -202,6 +202,7 @@ export default {
   Note: "Note",
   "Note Notifications": "Note Notifications",
   Notes: "Notes",
+  "Nothing matches": 'Nothing matches "{query}"',
   Off: "Off",
   "Offline Game": "Offline Game",
   OK: "OK",
