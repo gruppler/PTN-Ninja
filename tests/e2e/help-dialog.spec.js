@@ -176,4 +176,101 @@ test.describe("Help dialog", () => {
     await header(page).locator(".q-tab", { hasText: "Usage" }).click();
     await expect(contentsButton(page)).toBeVisible();
   });
+
+  test("maximized on a wide screen, it remembers that, can't be dragged, and never flashes the Contents button", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await openHelp(page);
+    await header(page).locator(".dialog-maximize").click();
+    await expect(page.locator(".large-dialog.maximized")).toHaveCount(1);
+
+    // Closed and opened again, it's still maximized, and the Contents button
+    // never shows on the way to the contents beside the text
+    await page.evaluate(async () => {
+      await window.app.$router.push("/").catch(() => {});
+    });
+    await expect(dialog(page)).toHaveCount(0);
+    await page.evaluate(async () => {
+      window.__sawContents = false;
+      window.__contentsObserver = new MutationObserver(() => {
+        if (document.querySelector(".help-contents-btn")) {
+          window.__sawContents = true;
+        }
+      });
+      window.__contentsObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+      });
+      await window.app.$router.push("/help/usage").catch(() => {});
+    });
+    await expect(page.locator(".large-dialog.maximized")).toHaveCount(1);
+    await expect(page.locator("#help-dialog .toc--sticky")).toBeVisible();
+    const saw = await page.evaluate(() => {
+      window.__contentsObserver.disconnect();
+      return window.__sawContents;
+    });
+    expect(saw).toBe(false);
+
+    // As wide as the screen, it has nowhere to move, so its header isn't a
+    // handle
+    await expect(header(page)).not.toHaveClass(/dialog-handle/);
+  });
+
+  test("restored, dragging its header moves it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await openHelp(page);
+    await expect(header(page)).toHaveClass(/dialog-handle/);
+    const layout = page.locator("#help-dialog .q-layout-container").first();
+    // Until the opening transition has finished
+    let last = null;
+    await expect
+      .poll(async () => {
+        const b = await layout.boundingBox();
+        const same = !!b && !!last && Math.abs(b.x - last.x) < 0.5;
+        last = b;
+        return same;
+      })
+      .toBe(true);
+    const start = await layout.boundingBox();
+    // The title, away from the header's buttons
+    const title = await header(page).locator(".text-h6").boundingBox();
+    const x = title.x + 10;
+    const y = title.y + title.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 60, y + 40, { steps: 5 });
+    await page.mouse.up();
+    const end = await layout.boundingBox();
+    expect(end.x - start.x).toBeCloseTo(-60, 0);
+    expect(end.y - start.y).toBeCloseTo(40, 0);
+  });
+
+  test("on a phone, the Contents menu fits the screen and scrolls", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await openHelp(page);
+    await contentsButton(page).click();
+    await expect(contentsMenu(page)).toBeVisible();
+    const fit = await page.evaluate(() => {
+      const menu = document.querySelector(".help-contents-menu");
+      const box = menu.getBoundingClientRect();
+      return {
+        inside:
+          box.left >= 0 &&
+          box.top >= 0 &&
+          box.right <= window.innerWidth &&
+          box.bottom <= window.innerHeight,
+        scrolls: menu.scrollHeight > menu.clientHeight,
+      };
+    });
+    expect(fit).toEqual({ inside: true, scrolls: true });
+    // And scrolls to its last entry
+    const last = contentsMenu(page).locator(".q-item").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(contentsMenu(page)).toHaveCount(0);
+  });
 });

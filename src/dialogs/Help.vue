@@ -3,14 +3,14 @@
     id="help-dialog"
     ref="dialog"
     :value="true"
-    content-class="help-dialog"
+    maximized-full-width
     v-bind="$attrs"
   >
     <template v-slot:header>
       <dialog-header icon="help" :title="$t('Help')">
         <template v-slot:buttons>
           <q-btn
-            v-if="section === 'usage' && toc && !stickyToc"
+            v-if="section === 'usage' && measured && !stickyToc"
             class="help-contents-btn"
             icon="toc"
             :aria-label="$t('Contents')"
@@ -207,6 +207,11 @@ export default {
       add(this.toc, 0);
       return entries;
     },
+    // Until the page and its contents have been measured, whether the
+    // contents fit beside the text isn't known
+    measured() {
+      return this.width > 0 && this.tocWidth > 0;
+    },
     // Whether the contents fit beside the text, on either side of it, so
     // the text stays centered. Otherwise they sit at the top of the text,
     // and the header's Contents button reaches them from anywhere.
@@ -239,11 +244,12 @@ export default {
     },
     measure() {
       const toc = this.$refs.toc;
-      // Measured at the top of the text, where it's as wide as its widest
-      // line, plus the room its bullets take (its margin there, its padding
-      // beside the text)
-      if (toc && !this.stickyToc) {
-        this.tocWidth = toc.scrollWidth + TOC_INDENT;
+      // Its widest line, plus the room its bullets take. The same either
+      // way it's laid out (its margin at the top of the text, its padding
+      // beside it), so where it goes doesn't change what it needs.
+      if (toc) {
+        const padding = parseFloat(getComputedStyle(toc).paddingLeft) || 0;
+        this.tocWidth = toc.scrollWidth - padding + TOC_INDENT;
       }
       const target = this.getScroller();
       if (target) {
@@ -318,11 +324,6 @@ export default {
 </script>
 
 <style lang="scss">
-// Maximized, Help fills the screen, so the contents can stand beside the text
-.large-dialog.maximized.help-dialog .q-layout-container {
-  max-width: none !important;
-}
-
 .help-contents-menu .q-item {
   min-height: 32px;
 }
