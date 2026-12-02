@@ -1046,6 +1046,63 @@ export const THEMES = [
       "piece-border-width": 1,
       "rings-opacity": 0.28,
     },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-01: stone
+    // pieces without a border for both players (his default stone as it was
+    // then), a smooth stone board, each square its own cut, its dark squares
+    // plain, and a plain frame in one piece with a little sheen; the panel
+    // the board's
+    materials: {
+      all: {
+        texture: "stone",
+        uniqueness: 1,
+        roughness: 0.3,
+        sheen: 0.1,
+        clearcoat: 0,
+        bump: 0.5,
+        border: "none",
+      },
+      players: { sync: true },
+      board: {
+        texture: "stone",
+        pattern: 0.25,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.3,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        layout: "each",
+        angle: 0,
+        rings: 0,
+      },
+      board2: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.5,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        layout: "each",
+        angle: 0,
+      },
+      frame: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.5,
+        sheen: 0.2,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        layout: "seamless",
+        angle: 0,
+      },
+    },
     colors: {
       primary: "#dbbd60",
       secondary: "#24292f",

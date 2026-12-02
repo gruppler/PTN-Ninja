@@ -2923,6 +2923,51 @@ const BUILT_IN_MATERIALS = {
       cap: { texture: "stone", border: "none", sheen: 0.1 },
     },
   },
+  // (Craig's of 2026-12-01, task 31: stone pieces for both players, a
+  // smooth stone board, each square its own cut, its dark squares plain;
+  // the panel the board's; a plain frame in one piece)
+  luna: {
+    all: {
+      texture: "stone",
+      uniqueness: 1,
+      roughness: 0.3,
+      sheen: 0.1,
+      clearcoat: 0,
+      bump: 0.5,
+      border: "none",
+    },
+    board1: {
+      texture: "stone",
+      pattern: 0.25,
+      scale: 0.5,
+      uniqueness: 0.5,
+      roughness: 0.3,
+      sheen: 0,
+      bump: 0.5,
+      layout: "each",
+      angle: 0,
+    },
+    board2: { texture: "none", roughness: 0.5, layout: "each" },
+    panel: { texture: "stone", pattern: 0.25, roughness: 0.3 },
+    frame: {
+      texture: "none",
+      roughness: 0.5,
+      sheen: 0.2,
+      layout: "seamless",
+      angle: 0,
+    },
+    white: {
+      flat: {
+        texture: "stone",
+        border: "none",
+        uniqueness: 1,
+        roughness: 0.3,
+        sheen: 0.1,
+      },
+      flatEdge: { texture: "stone", uniqueness: 1, roughness: 0.3 },
+      cap: { texture: "stone", border: "none", sheen: 0.1 },
+    },
+  },
   // (Craig's of 2026-11-30, fix round 1: wood pieces, capstones from
   // Everything written out with wood's piece look as it was then; a wood
   // board, its dark squares plain; task 27: every wood at Contrast 0.3)

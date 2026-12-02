@@ -44,7 +44,8 @@ async function pinQuality(page) {
  * puts them back with themeMaterials(page, id, true), and takes them away
  * again after with themeMaterials(page, id, false). (Classic, the default
  * theme, has none. Discord and Zen carried materials before; the specs
- * expect them.)
+ * expect them. Luna gained its own in task 31, and no spec uses it as a
+ * plain board, so it keeps them.)
  */
 const PLAIN_THEMES = ["stealth", "essence", "aaron"];
 const PLAIN = new WeakSet();

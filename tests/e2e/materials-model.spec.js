@@ -1777,3 +1777,119 @@ test("no UI string names Noise or Color Variation", () => {
     expect(text, file).not.toMatch(/\bNoise\b|Color Variation/);
   }
 });
+
+// (task 31) Built-in Luna's materials: Craig's export of 2026-12-01,
+// verbatim, as the theme stores them (compact: no empty slots, the players
+// together), normalising to it and drawing as it
+const LUNA_EXPORT = {
+  all: {
+    texture: "stone",
+    uniqueness: 1,
+    roughness: 0.3,
+    sheen: 0.1,
+    clearcoat: 0,
+    bump: 0.5,
+    border: "none",
+  },
+  players: {
+    1: {
+      flat: null,
+      flatEdge: null,
+      flatBorder: null,
+      cap: null,
+      capBorder: null,
+    },
+    2: {
+      flat: null,
+      flatEdge: null,
+      flatBorder: null,
+      cap: null,
+      capBorder: null,
+    },
+    sync: true,
+  },
+  board: {
+    texture: "stone",
+    pattern: 0.25,
+    scale: 0.5,
+    uniqueness: 0.5,
+    roughness: 0.3,
+    sheen: 0,
+    clearcoat: 0,
+    bump: 0.5,
+    frost: 0,
+    scaleY: null,
+    scaleZ: null,
+    layout: "each",
+    angle: 0,
+    rings: 0,
+    ringAngle: 0,
+    border: "ring",
+  },
+  board1: null,
+  board2: {
+    texture: "none",
+    pattern: 0.5,
+    scale: 0.5,
+    uniqueness: 0.5,
+    roughness: 0.5,
+    sheen: 0,
+    clearcoat: 0,
+    bump: 0.5,
+    frost: 0,
+    scaleY: null,
+    scaleZ: null,
+    layout: "each",
+    angle: 0,
+    rings: 0,
+    ringAngle: 0,
+    border: "ring",
+  },
+  panel: null,
+  frame: {
+    texture: "none",
+    pattern: 0.5,
+    scale: 0.5,
+    uniqueness: 0.5,
+    roughness: 0.5,
+    sheen: 0.2,
+    clearcoat: 0,
+    bump: 0.5,
+    frost: 0,
+    scaleY: null,
+    scaleZ: null,
+    layout: "seamless",
+    angle: 0,
+    rings: 0,
+    ringAngle: 0,
+    border: "ring",
+  },
+};
+test("built-in Luna's materials are Craig's", () => {
+  const { THEMES } = require("../../src/themes.js");
+  const luna = THEMES.find((theme) => theme.id === "luna");
+  expect(luna.materials).toBeTruthy();
+  expect(normalizeMaterialSet(luna.materials)).toEqual(
+    normalizeMaterialSet(LUNA_EXPORT)
+  );
+  expect(resolveMaterials(luna.materials)).toEqual(
+    resolveMaterials(LUNA_EXPORT)
+  );
+  // Stored compact, as the other built-ins: no empty slots, the players
+  // together and storing none of their own
+  expect(luna.materials.players).toEqual({ sync: true });
+  Object.values(luna.materials).forEach((slot) => expect(slot).not.toBeNull());
+  // Every number that draws it written out, so a later look or default
+  // leaves it as it is: each stored slot holds every field of the export
+  // that is not null, its border aside on the board's parts
+  for (const slot of ["board", "board2", "frame"]) {
+    const wanted = Object.entries(LUNA_EXPORT[slot]).filter(
+      ([key, value]) =>
+        value !== null && !["border", "rings", "ringAngle"].includes(key)
+    );
+    for (const [key, value] of wanted) {
+      expect(luna.materials[slot][key], `${slot} ${key}`).toBe(value);
+    }
+  }
+  expect(luna.materials.all).toEqual(LUNA_EXPORT.all);
+});
