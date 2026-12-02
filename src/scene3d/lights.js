@@ -392,9 +392,8 @@ function patchShadows(ShaderLib, ShaderChunk) {
   // of it raised the mean past the top's own height, so that VSM's test
   // took the top as lit there, a hard, stepped edge to a shadow that is
   // soft on the board (task 35). Taking the depths round it as of three
-  // heights, the top's own, the board's (known: shadowWarp(0); or the
-  // table's, 1, for what lies no higher than the frame, which the table
-  // lies beside) and whatever covers it
+  // heights, the top's own, the board's (known: shadowWarp(0), or the
+  // table's, 1, for the board and what lies lower) and whatever covers it
   // (taken as far above, 0, which reads as little of it as can be), the
   // mean and spread give how much of the blur is lit: where VSM's bound is
   // lighter than that, that. With no board in the blur it is never darker
@@ -406,7 +405,7 @@ function patchShadows(ShaderLib, ShaderChunk) {
         float farW = mix(
           1.0,
           shadowWarp(0.0),
-          smoothstep(0.08, 0.15, vShadowHeight)
+          smoothstep(0.02, 0.06, vShadowHeight)
         );
         float farSecond = variance + mean * mean;
         float farShare = max(
