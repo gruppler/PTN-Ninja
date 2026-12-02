@@ -507,8 +507,15 @@ const COMPOSE = /* glsl */ `
       );
       // (both faded out where the far side is seen edge on, at the
       // piece's outline: there they are lines thinner than a pixel, which
-      // shimmer as the view moves)
-      float glassFace = smoothstep(0.15, 0.4, glassNdotV);
+      // shimmer as the view moves; and where it turns to face down, round
+      // to its base, which is left out (FAR): cut off there at once, a
+      // border's band on that rounding ends in a hard edge, which moves a
+      // row of pixels at a time, and a thin one's is a dotted line)
+      float glassFace = smoothstep(0.15, 0.4, glassNdotV) * smoothstep(
+        -0.5,
+        -0.5 + max(0.25, 2.0 * fwidth(vGlassUp)),
+        vGlassUp
+      );
       glassBand *= glassFace;
       vec3 glassRgb = (totalDiffuse + totalEmissiveRadiance) * glassBand
         + glassSpecular * glassIn * glassFace * ${glsl(GLASS_FAR_SHINE)};

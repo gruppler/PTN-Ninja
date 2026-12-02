@@ -2900,11 +2900,11 @@ test("glass behind glass is seen through it", async ({ page }) => {
 // differ at Low, which draws no far side: its near border, a pixel
 // round), are its far side's border seen through it. At High, bent: the
 // rays through a capstone's top go down through its base, and its far rim
-// shows only along its outline's far edge, so fewer pixels. (Measured on
-// the GPU, Medium and High at 45°, then at 72°: a capstone 418, 239, 905,
-// 161; a flat 1199, 779, 1619, 778; a wall 921, 534, 1509, 595.)
+// shows only along its outline's far edge, so far fewer pixels of a
+// capstone's (its base's band, 0.013 squares high, all but lies under
+// where the far side starts).
 const LONE_WALL = '[Size "6"]\n[TPS "x6/x6/x6/x2,1S,x3/x6/x6 1 3"]';
-const FAR_SIDE_SHOWS = 100;
+const FAR_SIDE_SHOWS = { medium: 100, high: 20 };
 test("a glass piece shows its far side through itself", async ({ page }) => {
   test.setTimeout(900000);
   await show(page, "classic", LONE_CAP);
@@ -2961,7 +2961,9 @@ test("a glass piece shows its far side through itself", async ({ page }) => {
         `${kind} ${tier} at ${elevation}°: ${far}`
     )
     .join(", ");
-  found.forEach(({ far }) => expect(far, what).toBeGreaterThan(FAR_SIDE_SHOWS));
+  found.forEach(({ tier, far }) =>
+    expect(far, what).toBeGreaterThan(FAR_SIDE_SHOWS[tier])
+  );
 });
 
 // The page's pixels (the front canvas over the main one) inside `box`, as
