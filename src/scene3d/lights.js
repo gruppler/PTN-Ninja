@@ -302,6 +302,7 @@ const VSM_START = "#elif defined( SHADOWMAP_TYPE_VSM )";
 const VSM_END = "return mix( 1.0, shadow, shadowIntensity );";
 const VSM_FRUSTUM = "bool frustumTest = inFrustum && shadowCoord.z <= 1.0;";
 const VSM_FLOOR = "variance = max( variance, 0.0000001 );";
+const VSM_VARIANCE = "float variance = distribution.y * distribution.y;";
 const VSM_DEPTHS = [
   "step( mean, shadowCoord.z )",
   "step( shadowCoord.z, mean )",
@@ -371,11 +372,13 @@ function patchShadows(ShaderLib, ShaderChunk) {
   once(vsm, VSM_FRUSTUM, "VSM shadow test");
   VSM_DEPTHS.forEach((part) => once(vsm, part, "VSM shadow test"));
   once(vsm, VSM_FLOOR, "VSM shadow test");
+  once(vsm, VSM_VARIANCE, "VSM shadow test");
   // (where the lamps have no coordinates, which this scene never draws, the
   // test is three's)
   vsm = vsm.replace(
     VSM_FRUSTUM,
     `${VSM_FRUSTUM}
+      float shadowFar = 1.0;
       #if NUM_SPOT_LIGHT_COORDS > 0
         float shadowDepth = shadowWarp(vShadowHeight + ${SHADOW_LIFT.toFixed(
           4
@@ -384,6 +387,37 @@ function patchShadows(ShaderLib, ShaderChunk) {
         float shadowDepth = shadowCoord.z;
       #endif`
   );
+  // A piece's top over the board, with the board within the blur round
+  // its edge: the warp puts the board far below a raised top, and a little
+  // of it raised the mean past the top's own height, so that VSM's test
+  // took the top as lit there, a hard, stepped edge to a shadow that is
+  // soft on the board (task 35). Taking the depths round it as of three
+  // heights, the top's own, the board's (known: shadowWarp(0), or the
+  // table's, 1, for the board and what lies lower) and whatever covers it
+  // (taken as far above, 0, which reads as little of it as can be), the
+  // mean and spread give how much of the blur is lit: where VSM's bound is
+  // lighter than that, that. With no board in the blur it is never darker
+  // than VSM's (whose bound is then exact); with no cover, it is lit.
+  vsm = vsm.replace(
+    VSM_VARIANCE,
+    `${VSM_VARIANCE}
+      #if NUM_SPOT_LIGHT_COORDS > 0
+        float farW = mix(
+          1.0,
+          shadowWarp(0.0),
+          smoothstep(0.02, 0.06, vShadowHeight)
+        );
+        float farSecond = variance + mean * mean;
+        float farShare = max(
+          (farSecond - shadowDepth * mean)
+            / (farW * max(farW - shadowDepth, 0.0001)),
+          0.0
+        );
+        float nearShare = (mean - farShare * farW) / shadowDepth;
+        shadowFar = clamp(nearShare + farShare, 0.0, 1.0);
+      #endif`
+  );
+  vsm += "shadow = min( shadow, shadowFar );\n";
   VSM_DEPTHS.forEach((part) => {
     vsm = vsm.replace(part, part.replace("shadowCoord.z", "shadowDepth"));
   });
