@@ -241,7 +241,13 @@ self.onmessage = ({ data }) => {
         for (;;) {
           const slice =
             budget > 0 ? Math.min(PROVE_SLICE, budget - nodes) : PROVE_SLICE;
-          r = solver.prove(data.tps, size, slice, data.scope);
+          r = solver.prove(
+            data.tps,
+            size,
+            slice,
+            data.scope,
+            data.within || undefined
+          );
           nodes += Number(r && r.nodes) || 0;
           const outcome = r && r.outcome;
           const spent =

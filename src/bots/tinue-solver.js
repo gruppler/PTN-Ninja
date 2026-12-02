@@ -792,18 +792,22 @@ export default class TinueSolverBot extends Bot {
     // is less). Returns the exact result where one was found, the proof where
     // not, a completed "no tinue at any depth", or null when the budget ran
     // out first.
-    const prove = async (phaseScope, nodes, exactPlies) => {
+    //
+    // `ask` is the proof alone, shown when found, and can be held to a win
+    // of at most `within` plies.
+    const ask = async (phaseScope, nodes, within) => {
       this.onSend({
         kind: "prove",
         tps,
         size,
         max_nodes: nodes,
         scope: phaseScope,
+        ...(within ? { within } : {}),
       });
       const proof = await proveTinue(
         tps,
         size,
-        { maxNodes: nodes, scope: phaseScope },
+        { maxNodes: nodes, scope: phaseScope, within },
         ({ nodes }) => {
           const t = Math.round(performance.now() - t0);
           this.setState({
@@ -838,7 +842,12 @@ export default class TinueSolverBot extends Bot {
       if (provisional) {
         this.storeResults(provisional);
       }
-      if (exactPlies === 0) {
+      return proof;
+    };
+
+    const prove = async (phaseScope, nodes, exactPlies) => {
+      const proof = await ask(phaseScope, nodes);
+      if (!proof || !proof.tinue || exactPlies === 0) {
         return proof;
       }
 
@@ -949,9 +958,8 @@ export default class TinueSolverBot extends Bot {
         }
       }
 
-      // Only after a tak-chain search that found nothing. A tak-chain tinue
-      // is already the whole answer: across 46 corpus positions where both
-      // scopes proved one, full scope never returned a shorter mate.
+      // After a tak-chain search that found nothing. A tak-chain tinue is
+      // handled below: it is usually the shortest win, but not always.
       //
       // In a sweep that search must also have completed: one the node limit
       // cut short means the non-tak search, held to the same limit, has no
@@ -983,6 +991,27 @@ export default class TinueSolverBot extends Bot {
         }
         // A non-tak search that ran out of budget proved nothing, and the
         // tak-chain search's completed "no tak-chain tinue" is the better answer.
+      } else if (findQuiet && !isSweep && result.tinue) {
+        // A tak-chain tinue is not always the shortest win: a quiet move in
+        // the middle of a line can save plies a chain of threats cannot. So
+        // a win is asked for over every move, two plies shorter each time
+        // one is found, until there is none shorter or the budget runs out.
+        // Not in a sweep, where this would be asked of every tinue in the
+        // game.
+        const quietNodes = isInteractive ? 0 : maxNodes;
+        while (result.plies > 3) {
+          const shorter = await ask(SCOPE_FULL, quietNodes, result.plies - 2);
+          if (!shorter) {
+            break;
+          }
+          if (!shorter.tinue) {
+            // None shorter over any move: the win in hand is the shortest.
+            result = { ...result, bounded: false };
+            break;
+          }
+          result = shorter;
+          resultScope = SCOPE_FULL;
+        }
       }
     } catch (error) {
       // Cancellation propagates as "tinue-solver: cancelled" — suppress the
