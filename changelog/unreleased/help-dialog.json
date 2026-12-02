@@ -1,0 +1,21 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Search the Usage page of Help, like Hotkeys: it shows only the matching sections, with the matches highlighted. Opening Usage or Hotkeys with its hotkey puts you straight in the search field."
+    },
+    {
+      "type": "added",
+      "description": "On the Usage page of Help, a Contents button in the title bar opens the table of contents in a drawer, marking the section you're reading."
+    },
+    {
+      "type": "changed",
+      "description": "Help has a title bar with Maximize and Close like the other dialogs, and shorter tabs. Maximized on a wide screen, it is wider than other dialogs and shows the contents beside the text."
+    },
+    {
+      "type": "removed",
+      "description": "Help's Close button at the bottom, the table of contents at the top of the Usage page, and Usage's own fullscreen and scroll-to-top buttons."
+    }
+  ]
+}
