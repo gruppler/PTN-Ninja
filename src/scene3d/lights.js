@@ -273,6 +273,11 @@ const SHADOW_FLOOR = -0.5;
 // a shadow visibly off the piece casting it (the map's depths once took a
 // bias of 0.0015 of a lamp's range, about 0.015 of a square at the board).
 const SHADOW_LIFT = 0.01;
+// The lamps' shadow bias where three.js's shaders could not be warped
+// (warpShadows), as before task 32: three steps of the maps' half floats
+// at the far end of a lamp's range, which kept a bare board from being
+// shadowed by its own rounding
+const SHADOW_BIAS = -0.0015;
 // What the warp divides by, so that the table's height (SHADOW_FLOOR) is 1:
 // the warped height at the board is its inverse
 const SHADOW_WARP_BOARD = 1 - SHADOW_WARP * SHADOW_FLOOR;
@@ -309,19 +314,41 @@ const once = (text, part, where) => {
     );
   }
 };
+// Whether three.js's shaders (`lib`, ShaderLib; `chunks`, ShaderChunk) are
+// already warped (warpShadows): read from their text, so that a second
+// evaluation of this module (a hot reload) finds them as they are
+const WARPED_MARK = "float shadowWarp(";
+export const shadowsWarped = ({ lib = ShaderLib, chunks = ShaderChunk } = {}) =>
+  lib.depth.fragmentShader.includes(WARPED_MARK) &&
+  chunks.shadowmap_pars_fragment.includes(WARPED_MARK);
 // Makes three.js's shadow maps hold the warped height (SHADOW_WARP) and its
 // spot lamps' VSM shadow test compare each surface's warped height, lifted
 // by SHADOW_LIFT, in place of their depths: in the depth material every
 // shadow map is drawn with (three's own, or a piece's customDepthMaterial,
 // all MeshDepthMaterials), and in the shadow chunks every material that
 // takes shadows includes. Once, before any of them is compiled (createScene
-// calls it); then nothing. Throws if three.js no longer has the code it
-// changes, which would leave the maps and the tests unwarped and apart.
-let warped = false;
-export function warpShadows() {
-  if (warped) {
-    return;
+// calls it); then, finding them warped, nothing. True if they are warped.
+// If three.js no longer has the code it changes, it changes nothing, warns,
+// and gives false: the lamps then take the depth bias they took before
+// (createLights, SHADOW_BIAS), and shadows are drawn as before task 32,
+// rather than the maps and the tests left apart or the 3D board lost.
+export function warpShadows({ lib = ShaderLib, chunks = ShaderChunk } = {}) {
+  if (shadowsWarped({ lib, chunks })) {
+    return true;
   }
+  try {
+    patchShadows(lib, chunks);
+    return true;
+  } catch (error) {
+    console.warn(
+      `${error.message}: shadows drawn unwarped, as before (lights.js)`
+    );
+    return false;
+  }
+}
+// warpShadows' changes, each needle checked before any is made: throws,
+// changing nothing, if one is missing
+function patchShadows(ShaderLib, ShaderChunk) {
   const depth = ShaderLib.depth;
   once(depth.vertexShader, DEPTH_VARYING, "depth vertex shader");
   once(depth.vertexShader, DEPTH_VERTEX_END, "depth vertex shader");
@@ -410,7 +437,6 @@ export function warpShadows() {
       ) +
     vsm.replace(VSM_START, `${VSM_START}\n${SHADOW_WARP_GLSL}`) +
     parsFragment.slice(end);
-  warped = true;
 }
 
 // How many samples the VSM blur takes across its width: a texel apart or
@@ -526,6 +552,8 @@ export function createLights(
     // No decay: see updateLights
     const light = new SpotLight(WHITE, 0, 0, LAMP_ANGLE, 1, 0);
     light.castShadow = true;
+    // (none where the maps hold warped heights: the lift replaces it)
+    light.shadow.bias = shadowsWarped() ? 0 : SHADOW_BIAS;
     light.userData.lamp = lamp;
     group.add(light, light.target);
   });

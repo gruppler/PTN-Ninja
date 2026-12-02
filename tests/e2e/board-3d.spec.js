@@ -12056,3 +12056,74 @@ test("a shadow on a piece high over the board is as dark as at the board", async
     }
   }
 });
+
+// (task 35, F2) The shadow warp (lights.js warpShadows) patches three.js's
+// shader text. Again, as a hot reload that evaluates lights.js again does,
+// it finds that text warped and changes nothing (a scene made after draws
+// the same frame); on a three.js without the code it changes, it changes
+// nothing, warns, and gives false (the lamps then take the old depth bias)
+// rather than throwing, which lost the 3D board
+test("the shadow warp is made once, and a three.js it cannot warp is left as it is", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1212C,1,x2/x6/x6 1 6"]');
+  // (the frame kept in the page; then the most any channel of the next
+  // differs from it)
+  const frame = () =>
+    page.evaluate(() => {
+      const now = window.__scene.scene.readPixels(0, 0, 800, 500).flat();
+      const kept = window.__warpFrame;
+      window.__warpFrame = now;
+      return kept
+        ? now.reduce((most, v, i) => Math.max(most, Math.abs(v - kept[i])), 0)
+        : null;
+    });
+  const warnings = [];
+  const listen = (message) => {
+    if (message.type() === "warning") warnings.push(message.text());
+  };
+  page.on("console", listen);
+  try {
+    expect(await buildScene(page)).toBe(true);
+    await frame();
+    await dropScene(page);
+    const result = await page.evaluate(async () => {
+      const { lights } = await window.app.$scene3d();
+      const warped = lights.shadowsWarped();
+      const again = [lights.warpShadows(), lights.warpShadows()];
+      // (a three.js whose shaders lack what it changes)
+      const made = () => ({
+        lib: { depth: { vertexShader: "a", fragmentShader: "b" } },
+        chunks: {
+          shadowmap_pars_vertex: "c",
+          shadowmap_vertex: "d",
+          shadowmap_pars_fragment: "e",
+        },
+      });
+      const other = made();
+      const warpedOther = lights.warpShadows(other);
+      return {
+        warped,
+        again,
+        other: warpedOther,
+        untouched: JSON.stringify(other) === JSON.stringify(made()),
+      };
+    });
+    expect(result).toEqual({
+      warped: true,
+      again: [true, true],
+      other: false,
+      untouched: true,
+    });
+    await expect
+      .poll(() => warnings.some((text) => text.includes("shadow warp")))
+      .toBe(true);
+    expect(await buildScene(page)).toBe(true);
+    expect(await frame()).toBe(0);
+  } finally {
+    page.off("console", listen);
+    await page.evaluate(() => delete window.__warpFrame);
+    await dropScene(page);
+  }
+});
