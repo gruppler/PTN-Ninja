@@ -1,5 +1,10 @@
 <template>
   <div class="hotkeys">
+    <q-item v-if="value && !Object.keys(filtered.names).length">
+      <q-item-section class="text-grey">
+        {{ $t("Nothing matches", { query: value }) }}
+      </q-item-section>
+    </q-item>
     <template v-for="(names, group) in filtered.names">
       <h6 v-text="$t('hotkeys.' + group)" :key="group + 'title'" />
       <q-markup-table :key="group" class="bg-accent" flat>
