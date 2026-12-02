@@ -440,12 +440,6 @@ export const SETTINGS = [
     section: "saving",
     sync: "always",
   }),
-  analysis("autoSaveOnSearchComplete", {
-    label: "analysis.autoSaveOnSearchComplete",
-    category: "analysis",
-    section: "saving",
-    sync: "always",
-  }),
 
   // Analysis / Opening database
   analysis("dbSettings", {

@@ -1416,12 +1416,10 @@ export default class Bot {
       return;
     }
 
-    const isEachPositionSave = trigger === "position";
+    // One setting covers both moments a position's results are ready: when
+    // the board leaves it mid-search, and when its search completes.
     const isCompletionSave = trigger === "completion";
-    if (
-      (isEachPositionSave && !analysis.autoSaveEachPosition) ||
-      (isCompletionSave && !analysis.autoSaveOnSearchComplete)
-    ) {
+    if (!analysis.autoSaveEachPosition) {
       return;
     }
 
