@@ -787,8 +787,11 @@ export function glassPatchMaterial(material) // High: GLASS_SCREEN, the copy sam
                                     // refracted, opaque, each pass, the piece's own
                                     // geometry, instances and vertex shader
 export function glassIdsMaterial()  // the places of the nearest glass
-export function createGlassIds(renderer, uniforms) // → { material, draw(scene,
-                                    //   camera, layer), bytes(), free(), dispose() }
+export function createGlassIds(renderer, uniforms) // → { material, add(mesh),
+                                    //   remove(mesh), draw(camera), compile(camera),
+                                    //   bytes(), free(), dispose() }: from a scene of
+                                    //   its own (fix round 3)
+export const GLASS_KEEP_MS = 2000   // textures kept once no glass is in view
 export function createFrameCopy(renderer, uniforms, name) // High: → { hook,
                                     //   bytes(), setMips(), taken(), newFrame(),
                                     //   free(), dispose() }
@@ -799,13 +802,18 @@ export function createFrameCopy(renderer, uniforms, name) // High: → { hook,
 // (drawIds); at "screen" the main pass draws each glass mesh's patch after
 // its one copy's hook, the front pass after its two (before and after the
 // far glass) (amended by Task 28 fix round 2; Task 26 removed the far faces,
-// fix round 2 drew the far side again, its base left out)
+// fix round 2 drew the far side again, its base left out; fix round 3 draws
+// none of it while no glass piece is in view)
 export function createGlassLayer(scene, renderer) // → { setMode(mode), mode(),
-  //   update(meshes, looks), sync(), drawIds(camera), isGlass(key),
+  //   update(meshes, looks), sync(camera), drawIds(camera),
+  //   precompile(camera), isGlass(key),
   //   frontOnly(), patchesShown(), inFront(on, opaque), materials(), stats(),
   //   restore(), dispose() }
-// scene.js: stats() gains glass: { mode, meshes (glass meshes shown), copyBytes,
-//   idBytes, twins, patches, copies, idCalls, shine }
+// scene.js: stats() gains glass: { mode, meshes (glass meshes in view),
+//   copyBytes, idBytes, twins, patches, copies, idCalls, shine }, and
+//   lightsState (three.js's state of the lamps the pieces were set up for)
+// scene.js: each piece mesh's geometry gains aGlassStack (vec2: the air
+//   under the piece, and how near what lies on it is to lying on it)
 ```
 
 Glass pieces, decided (glass surfaces stay as Task 3 draws them, at every tier):
