@@ -148,6 +148,17 @@ test.describe("Help dialog", () => {
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await openHelp(page);
+    // The bar grows to its height as the dialog opens: measure it at rest
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            document
+              .querySelector("#help-dialog .q-tabs")
+              .getBoundingClientRect().height
+        )
+      )
+      .toBeGreaterThanOrEqual(40);
     const tabs = await page.evaluate(() => {
       const bar = document.querySelector("#help-dialog .q-tabs");
       const search = document.querySelector("#help-dialog .help-search");
