@@ -24,6 +24,7 @@
               self="top right"
               max-height="70vh"
               max-width="90vw"
+              @show="showCurrentInMenu"
             >
               <q-list dense>
                 <q-item
@@ -31,6 +32,9 @@
                   :key="entry.id"
                   :class="{ 'text-weight-bold': entry.depth === 0 }"
                   :inset-level="entry.depth * 0.5"
+                  :active="entry.id === currentId"
+                  :aria-current="entry.id === currentId ? 'true' : null"
+                  :data-toc-id="entry.id"
                   @click="tocScroll(entry.id)"
                   clickable
                   v-close-popup
@@ -100,6 +104,9 @@
               <li v-for="parent in toc" :key="parent.id">
                 <a
                   :href="$route.path + '#' + parent.id"
+                  :class="{ highlight: parent.id === currentId }"
+                  :aria-current="parent.id === currentId ? 'true' : null"
+                  :data-toc-id="parent.id"
                   @click.prevent="tocScroll(parent.id)"
                   >{{ parent.label }}</a
                 >
@@ -107,6 +114,9 @@
                   <li v-for="child in parent.children" :key="child.id">
                     <a
                       :href="$route.path + '#' + child.id"
+                      :class="{ highlight: child.id === currentId }"
+                      :aria-current="child.id === currentId ? 'true' : null"
+                      :data-toc-id="child.id"
                       @click.prevent="tocScroll(child.id)"
                       >{{ child.label }}</a
                     >
@@ -117,6 +127,11 @@
                       >
                         <a
                           :href="$route.path + '#' + grandchild.id"
+                          :class="{ highlight: grandchild.id === currentId }"
+                          :aria-current="
+                            grandchild.id === currentId ? 'true' : null
+                          "
+                          :data-toc-id="grandchild.id"
                           @click.prevent="tocScroll(grandchild.id)"
                           >{{ grandchild.label }}</a
                         >
@@ -160,6 +175,8 @@ const TEXT_WIDTH = 900;
 const TOC_GAP = 32;
 // Room for the contents' bullets
 const TOC_INDENT = 16;
+// How far below the header a heading may be and still be the one being read
+const CURRENT_OFFSET = 16;
 
 // An element's top in the page layout, ignoring scrolling and transforms
 const layoutTop = (element) => {
@@ -184,6 +201,9 @@ export default {
       tocWidth: 0,
       // The height of the scroll area below the header
       viewHeight: 0,
+      // The heading being read: the last one at or above the top of the
+      // scroll area
+      currentId: null,
     };
   },
   computed: {
@@ -258,7 +278,102 @@ export default {
           .querySelector(".q-header");
         this.viewHeight =
           target.clientHeight - (header ? header.offsetHeight : 0);
+        this.headerHeight = header ? header.offsetHeight : 0;
+        // Where each heading is in the scroll area, kept for updateCurrent
+        // so scrolling doesn't measure them
+        const top = layoutTop(target);
+        this.headingTops = this.tocEntries
+          .map(({ id }) => {
+            const element = document.getElementById(id);
+            return element ? { id, top: layoutTop(element) - top } : null;
+          })
+          .filter(Boolean);
+        this.watchScroll(target);
+        this.updateCurrent();
       }
+    },
+    watchScroll(target) {
+      if (this.scrollTarget === target) {
+        return;
+      }
+      this.unwatchScroll();
+      this.scrollTarget = target;
+      this.onScroll = () => {
+        if (!this.scrollFrame) {
+          this.scrollFrame = requestAnimationFrame(() => {
+            this.scrollFrame = null;
+            this.updateCurrent();
+          });
+        }
+      };
+      target.addEventListener("scroll", this.onScroll, { passive: true });
+    },
+    unwatchScroll() {
+      if (this.scrollTarget) {
+        this.scrollTarget.removeEventListener("scroll", this.onScroll);
+        this.scrollTarget = null;
+      }
+      if (this.scrollFrame) {
+        cancelAnimationFrame(this.scrollFrame);
+        this.scrollFrame = null;
+      }
+    },
+    // The heading being read, from the cached heading positions
+    updateCurrent() {
+      const target = this.scrollTarget;
+      const headings = this.headingTops;
+      if (!target || !headings || !headings.length) {
+        return;
+      }
+      const scrollTop = target.scrollTop;
+      // Just chosen from the contents, and not scrolled since: that one,
+      // even where the page can't scroll it all the way up
+      if (this.chosen && Math.abs(scrollTop - this.chosen.scrollTop) < 2) {
+        this.currentId = this.chosen.id;
+        return;
+      }
+      this.chosen = null;
+      let line = scrollTop + (this.headerHeight || 0) + CURRENT_OFFSET;
+      // At the end, the last sections can't reach the top: the last heading
+      // in view is the one being read
+      if (
+        scrollTop > 0 &&
+        scrollTop + target.clientHeight >= target.scrollHeight - 2
+      ) {
+        line = scrollTop + target.clientHeight - CURRENT_OFFSET;
+      }
+      // Above the first heading, the first one
+      let current = headings[0];
+      for (const heading of headings) {
+        if (heading.top > line) {
+          break;
+        }
+        current = heading;
+      }
+      this.currentId = current.id;
+    },
+    // Scroll a list so its current entry is in view, without scrolling the
+    // page: centered, or only if it's out of view
+    showCurrentIn(list, center = true) {
+      const entry =
+        list && this.currentId
+          ? list.querySelector(`[data-toc-id="${this.currentId}"]`)
+          : null;
+      if (!entry || list.scrollHeight <= list.clientHeight) {
+        return;
+      }
+      const top = layoutTop(entry) - layoutTop(list);
+      const bottom = top + entry.offsetHeight;
+      if (
+        center ||
+        top < list.scrollTop ||
+        bottom > list.scrollTop + list.clientHeight
+      ) {
+        list.scrollTop = top - (list.clientHeight - entry.offsetHeight) / 2;
+      }
+    },
+    showCurrentInMenu() {
+      this.showCurrentIn(document.querySelector(".help-contents-menu"));
     },
     // The dialog's scroll area. Not scroll.getScrollTarget, which finds the
     // tab panel (also a .scroll) instead.
@@ -271,28 +386,40 @@ export default {
       if (!target || !element) {
         return;
       }
-      // The first heading is the top of the page
       if (this.toc && this.toc.length && id === this.toc[0].id) {
+        // The first heading is the top of the page
         scroll.setScrollPosition(target, 0);
-        return;
+      } else {
+        // The header overlaps the scroll area, so stop below it. Layout
+        // offsets, unlike client rects, ignore the dialog's show transition.
+        const header = target
+          .closest(".q-layout-container")
+          .querySelector(".q-header");
+        scroll.setScrollPosition(
+          target,
+          layoutTop(element) -
+            layoutTop(target) -
+            (header ? header.offsetHeight : 0)
+        );
       }
-      // The header overlaps the scroll area, so stop below it. Layout
-      // offsets, unlike client rects, ignore the dialog's show transition.
-      const header = target
-        .closest(".q-layout-container")
-        .querySelector(".q-header");
-      scroll.setScrollPosition(
-        target,
-        layoutTop(element) -
-          layoutTop(target) -
-          (header ? header.offsetHeight : 0)
-      );
+      // The chosen heading is the one being read, wherever the page stopped
+      this.chosen = { id, scrollTop: target.scrollTop };
+      this.currentId = id;
     },
   },
   watch: {
     "$q.screen.height"() {
       this.$nextTick(this.measure);
     },
+    // Beside the text, the contents keep the current heading in view
+    currentId() {
+      if (this.stickyToc) {
+        this.$nextTick(() => this.showCurrentIn(this.$refs.toc, false));
+      }
+    },
+  },
+  beforeDestroy() {
+    this.unwatchScroll();
   },
   created() {
     import(`../i18n/${this.$i18n.locale}/about.md`)
@@ -324,8 +451,18 @@ export default {
 </script>
 
 <style lang="scss">
-.help-contents-menu .q-item {
+.help-contents-menu.q-menu .q-item {
   min-height: 32px;
+  // The heading being read: tinted, with a bar in the primary colour, and
+  // in the menu's own text colour, which reads on it in every theme
+  &.q-item--active {
+    color: inherit !important;
+    background-color: rgba(0, 0, 0, 0.1);
+    box-shadow: inset 3px 0 0 var(--q-color-primary);
+    body.accentDark & {
+      background-color: rgba(255, 255, 255, 0.12);
+    }
+  }
 }
 
 .help {
@@ -361,6 +498,13 @@ export default {
 
     ul {
       font-weight: normal;
+    }
+
+    // The heading being read
+    a.highlight {
+      padding: 0 4px;
+      margin: 0 -4px;
+      box-shadow: inset 3px 0 0 var(--q-color-primary);
     }
   }
 
