@@ -88,7 +88,7 @@ async function init(page) {
   // Spawn both workers once and reuse across the test.
   await page.evaluate(() => {
     return new Promise((resolve) => {
-      const tiltak = new Worker("/tiltak-wasm/tak-annotator.worker.js");
+      const tiltak = new Worker("/tak-checker/tak-checker.worker.js");
       const syntaks = new Worker("/tinue-solver/tinue-solver.worker.js");
       let tiltakReady = false;
       let syntaksReady = false;

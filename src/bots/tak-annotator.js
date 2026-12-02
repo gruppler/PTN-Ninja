@@ -1,25 +1,37 @@
 /**
- * Lightweight wrapper around the tak-annotator Web Worker.
+ * Lightweight wrapper around the tak-checker Web Worker.
  *
- * Every size goes through this worker's tiltak `is_tak`, never the Tinuë
- * Solver. The solver answers the same question at a comparable speed, but
- * it is one worker thread serving the engine drawer as well, and a deep
- * search there holds it for the whole search — its wasm loop is fully
- * synchronous, so a queued 1-ply query cannot be serviced until the search
- * ends. Annotation is on the critical path of every insert, including live
- * PlayTak moves, so it gets a thread that nothing else can occupy.
+ * Every size goes through this worker's `is_tak`, never the Tinuë Solver.
+ * The solver answers the same question, but it is one worker thread serving
+ * the engine drawer as well, and a deep search there holds it for the whole
+ * search — its wasm loop is fully synchronous, so a queued 1-ply query
+ * cannot be serviced until the search ends. Annotation is on the critical
+ * path of every insert, including live PlayTak moves, so it gets a thread
+ * that nothing else can occupy.
  *
- * `is_tak` is also the cheaper resident: a single wasm call with no
- * transposition table, against the solver's 64 MB.
+ * The checker is the solver's road-in-one scan built to stand alone: a few
+ * tens of kilobytes with no tables, for boards of 3 to 8. Its source is the
+ * `tak-checker` crate in the syntaks fork the solver is built from.
  */
 
 import store from "../store";
 import Ply, { pliesEqual } from "../Game/PTN/Ply";
 
 const workerUrl = new URL(
-  "/tiltak-wasm/tak-annotator.worker.js",
+  "/tak-checker/tak-checker.worker.js",
   import.meta.url
 );
+
+// The board sizes the checker covers: all of them
+export const TAK_SIZES = Object.freeze([3, 4, 5, 6, 7, 8]);
+
+// Each player's starting flats and capstones, for a game that sets its own
+function pieceCounts() {
+  const config = store.state.game && store.state.game.config;
+  const counts = config && config.pieceCounts;
+  if (!counts || !counts[1] || !counts[2]) return undefined;
+  return [counts[1].flat, counts[1].cap, counts[2].flat, counts[2].cap];
+}
 
 let worker = null;
 let isReady = false;
@@ -74,13 +86,17 @@ function dispatchNext() {
  * Query whether a single position is in tak (immediate road-win threat).
  *
  * @param {string} tps - TPS string of the position *after* the move being annotated
- * @param {number} size - Board size (4, 5, 6, or 7)
+ * @param {number} size - Board size (3 to 8)
  * @returns {Promise<{ tak: boolean }>}
  */
 export function checkPosition(tps, size) {
   ensureWorker();
   return new Promise((resolve, reject) => {
-    queue.push({ request: { tps, size }, resolve, reject });
+    queue.push({
+      request: { tps, size, counts: pieceCounts() },
+      resolve,
+      reject,
+    });
     if (queue.length === 1) dispatchNext();
   });
 }
@@ -211,7 +227,7 @@ export async function annotateGame(game, onProgress) {
 export async function annotatePlies(game, plies) {
   if (!game || !plies || !plies.length) return;
   const size = game.config && game.config.size;
-  if (![4, 5, 6, 7].includes(size)) return;
+  if (!TAK_SIZES.includes(size)) return;
 
   ensureWorker();
 
@@ -371,7 +387,7 @@ export async function checkPliesForTak(game, plies) {
   const result = new Array(plies.length).fill(false);
   if (!game || !plies.length) return result;
   const size = game.config && game.config.size;
-  if (![4, 5, 6, 7].includes(size)) return result;
+  if (!TAK_SIZES.includes(size)) return result;
 
   const captured = simulateInMutation(plies);
   if (!captured || !captured.length) return result;
@@ -513,7 +529,7 @@ const autoMark = (isTinue, isTak) => (isTinue ? "tinue" : !!isTak);
 export async function checkPlyForTak(game, plyInput, options = {}) {
   if (!game || !plyInput) return false;
   const size = game.config && game.config.size;
-  if (![4, 5, 6, 7].includes(size)) return false;
+  if (!TAK_SIZES.includes(size)) return false;
 
   let plyText;
   if (typeof plyInput === "string") {
@@ -597,7 +613,7 @@ export async function checkPlyForTak(game, plyInput, options = {}) {
 export async function checkAppendPlyForTak(game, plyInput, liveSync = null) {
   if (!game || !plyInput) return false;
   const size = game.config && game.config.size;
-  if (![4, 5, 6, 7].includes(size)) return false;
+  if (!TAK_SIZES.includes(size)) return false;
 
   let plyText;
   if (typeof plyInput === "string") {

@@ -50,7 +50,7 @@ async function stubAnnotator(page, body) {
 
     // @ts-ignore - deliberately shadowing the constructor
     window.Worker = function (url, options) {
-      if (String(url).includes("tak-annotator")) {
+      if (String(url).includes("tak-checker")) {
         const blob = new Blob([stub], { type: "text/javascript" });
         const worker = new RealWorker(URL.createObjectURL(blob), options);
         const post = worker.postMessage.bind(worker);
