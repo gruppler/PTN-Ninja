@@ -38,6 +38,7 @@ import {
   Float32BufferAttribute,
   FramebufferTexture,
   Frustum,
+  InstancedBufferAttribute,
   InstancedMesh,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -353,6 +354,9 @@ const FRAGMENT_HEAD = /* glsl */ `
       } else {
         far *= glassBehind(uv);
       }
+      // (one read where one copy is all of it: the main pass's, always)
+      if (far <= 0.0) return textureLod(uGlassCopy, uv * uGlassUv, lod);
+      if (far >= 1.0) return textureLod(uGlassFarCopy, uv * uGlassUv, lod);
       return mix(
         textureLod(uGlassCopy, uv * uGlassUv, lod),
         textureLod(uGlassFarCopy, uv * uGlassUv, lod),
@@ -1265,18 +1269,22 @@ export function createGlassLayer(
       twinsOf(set).forEach((mesh) => {
         scene.remove(mesh);
         ids.remove(mesh);
+        // (its instances' buffers are the mesh's: three deletes those of
+        // an instanced mesh disposed, so it lets go of them first)
+        mesh.instanceMatrix = new InstancedBufferAttribute(
+          new Float32Array(16),
+          16
+        );
+        mesh.instanceColor = null;
         mesh.dispose();
       });
       delete made[key];
     }
   };
   // A mesh drawn over `mesh`'s pieces, as it has them, with `material`
+  // (made with none: its instances are the mesh's)
   const twin = (mesh, material) => {
-    const made = new InstancedMesh(
-      mesh.geometry,
-      material,
-      mesh.instanceMatrix.count
-    );
+    const made = new InstancedMesh(mesh.geometry, material, 0);
     made.instanceMatrix = mesh.instanceMatrix;
     made.instanceColor = mesh.instanceColor;
     made.frustumCulled = false;
