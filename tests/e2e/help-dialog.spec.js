@@ -13,7 +13,8 @@ const header = (page) => page.locator("#help-dialog .q-header");
 const contentsButton = (page) => page.locator(".help-contents-btn");
 const drawer = (page) => page.locator("#help-contents .q-drawer");
 const entries = (page) => drawer(page).locator(".q-item");
-const current = (page) => drawer(page).locator('.q-item[aria-current="true"]');
+const current = (page) =>
+  drawer(page).locator('.q-item[aria-current="location"]');
 const scrim = (page) => page.locator("#help-contents .q-drawer__backdrop");
 const maximized = (page) => page.locator(".large-dialog.maximized");
 
@@ -102,7 +103,7 @@ const currentInView = (page) =>
   page.evaluate(() => {
     const content = document.querySelector("#help-contents .q-drawer__content");
     const item = content
-      .querySelector('[aria-current="true"]')
+      .querySelector('[aria-current="location"]')
       .getBoundingClientRect();
     const box = content.getBoundingClientRect();
     return item.top >= box.top - 1 && item.bottom <= box.bottom + 1;
@@ -245,7 +246,7 @@ test.describe("Help dialog", () => {
       // The button again
       await contentsButton(page).click();
       await expect.poll(() => drawerOpen(page)).toBe(true);
-      await contentsButton(page).click({ force: true });
+      await contentsButton(page).click();
       await expect.poll(() => drawerOpen(page)).toBe(false);
 
       // Escape closes the drawer, not the dialog, and focus goes back to
@@ -271,7 +272,10 @@ test.describe("Help dialog", () => {
       await expect.poll(() => drawerOpen(page)).toBe(true);
       await header(page).locator(".q-tab", { hasText: "About" }).click();
       await expect(drawer(page)).toHaveCount(0);
-      await header(page).locator(".q-tab", { hasText: "Usage" }).click();
+      // Escape there closes Help, the drawer's gone with its Escape
+      await page.keyboard.press("Escape");
+      await expect(dialog(page)).toHaveCount(0);
+      await openHelp(page);
       await expect(contentsButton(page)).toBeVisible();
       await expect(contentsButton(page)).toHaveAttribute(
         "aria-expanded",
@@ -353,6 +357,19 @@ test.describe("Help dialog", () => {
       await scrollToHeading(page, "managing-results");
       await expect(current(page)).toHaveText("Managing Results");
       await expect(drawer(page)).toBeInViewport();
+      // Painted there, over the scrolled text
+      expect(
+        await page.evaluate(() => {
+          const element = document.querySelector("#help-contents .q-drawer");
+          const box = element.getBoundingClientRect();
+          return element.contains(
+            document.elementFromPoint(
+              box.left + box.width / 2,
+              box.top + box.height / 2
+            )
+          );
+        })
+      ).toBe(true);
       await expect.poll(() => currentInView(page)).toBe(true);
       await entries(page)
         .filter({ hasText: /^Trimming$/ })
@@ -378,7 +395,7 @@ test.describe("Help dialog", () => {
       await openHelp(page);
       await contentsButton(page).click();
       await expect.poll(() => drawerOpen(page)).toBe(true);
-      await header(page).locator(".dialog-maximize").click({ force: true });
+      await header(page).locator(".dialog-maximize").click();
       await expect(contentsButton(page)).toHaveCount(0);
       await expect(scrim(page)).toHaveCount(0);
       await expect.poll(() => drawerOpen(page)).toBe(true);
@@ -622,6 +639,58 @@ test.describe("Help dialog", () => {
           localStorage.removeItem("dialogMaximized:Help")
         );
       }
+    });
+
+    test("back on Usage from About, the search still applies", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await search(page).fill("trim");
+      await expect.poll(() => shownHeadings(page)).toEqual(["PTN", "Trimming"]);
+      await header(page).locator(".q-tab", { hasText: "About" }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.app.$route.path))
+        .toBe("/help/about");
+      await header(page).locator(".q-tab", { hasText: "Usage" }).click();
+      await expect(search(page)).toHaveValue("trim");
+      await expect.poll(() => shownHeadings(page)).toEqual(["PTN", "Trimming"]);
+      await expect(
+        page.locator("#help-dialog mark.search-match").first()
+      ).toBeVisible();
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await expect(entries(page)).toHaveText(["PTN", "Trimming"]);
+      await page.keyboard.press("Escape");
+
+      // Typed, then straight to Hotkeys: Usage's search doesn't touch it
+      await search(page).fill("tak");
+      await header(page).locator(".q-tab", { hasText: "Hotkeys" }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.app.$route.path))
+        .toBe("/help/hotkeys");
+      await expect(
+        page.locator("#help-dialog .hotkeys h6").first()
+      ).toBeVisible();
+      await expect(page.locator("#help-dialog mark.search-match")).toHaveCount(
+        0
+      );
+      await expect(page.locator("#help-dialog .search-hidden")).toHaveCount(0);
+    });
+
+    test("a one-letter query filters without marking", async ({ page }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await search(page).fill("zzqx");
+      await expect(page.locator(".help-no-results")).toBeVisible();
+      await search(page).fill("q");
+      await expect(page.locator(".help-no-results")).toHaveCount(0);
+      await expect
+        .poll(async () => (await shownHeadings(page)).length)
+        .toBeGreaterThan(0);
+      await expect(page.locator("#help-dialog mark.search-match")).toHaveCount(
+        0
+      );
     });
 
     test("with no match, says so", async ({ page }) => {
