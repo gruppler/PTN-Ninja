@@ -2896,17 +2896,22 @@ test("glass behind glass is seen through it", async ({ page }) => {
 // the far side of its border, as a solid block of glass would. A lone
 // glass capstone (LONE_CAP) whose border is black, then as its fill (no
 // border to see), close up, from 45° and from low down: the page's pixels
-// round it that differ between the two at Medium (outside those that
-// differ at Low, which draws no far side: its near border, a pixel round),
-// are its far side's border seen through it. (High draws the far side's
-// shine, bent, but not its border: glass.js uGlassFarBorder.)
+// round it that differ between the two at Medium and at High (outside
+// those that differ at Low, which draws no far side: its near border, a
+// pixel round), are its far side's border seen through it. At High, bent:
+// the rays through its top go down through its base, and its far rim
+// shows only along its outline's far edge, so fewer pixels (at 45° and
+// 72°, 32 and 57 where Medium shows 320 and 835). (A flat's and a wall's
+// far side are not drawn: glass.js createGlassLayer's sync.)
+const FAR_SIDE_SHOWS = { medium: 100, high: 20 };
 test("a glass capstone shows its far side through itself", async ({ page }) => {
+  test.setTimeout(600000);
   await show(page, "classic", LONE_CAP);
   const found = [];
   for (const elevation of [45, 72]) {
     // The page's luminance round the capstone, by tier and border
     const seen = {};
-    for (const tier of ["low", "medium"]) {
+    for (const tier of TIERS) {
       for (const border of ["#000000", "#cfd8dc80"]) {
         await saveCopy(page, "classic", {
           ...GLASS_COLORS,
@@ -2937,7 +2942,7 @@ test("a glass capstone shows its far side through itself", async ({ page }) => {
     const near = low.map((on, i) =>
       [-w - 1, -w, -w + 1, -1, 0, 1, w - 1, w, w + 1].some((k) => low[i + k])
     );
-    for (const tier of ["medium"]) {
+    for (const tier of ["medium", "high"]) {
       const far = differ(tier).filter((on, i) => on && !near[i]).length;
       found.push({ tier, elevation, far });
     }
@@ -2945,7 +2950,9 @@ test("a glass capstone shows its far side through itself", async ({ page }) => {
   const what = found
     .map(({ tier, elevation, far }) => `${tier} at ${elevation}°: ${far}`)
     .join(", ");
-  found.forEach(({ far }) => expect(far, what).toBeGreaterThan(100));
+  found.forEach(({ tier, far }) =>
+    expect(far, what).toBeGreaterThan(FAR_SIDE_SHOWS[tier])
+  );
 });
 
 // The page's pixels (the front canvas over the main one) inside `box`, as

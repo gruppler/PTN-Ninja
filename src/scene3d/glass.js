@@ -161,7 +161,6 @@ export function glassUniforms() {
     uGlassCopy: { value: null },
     uGlassFarCopy: { value: null },
     uGlassFarOn: { value: 0 },
-    uGlassFarBorder: { value: 1 },
     uGlassRes: { value: new Vector2(1, 1) },
     uGlassUv: { value: new Vector2(1, 1) },
     uGlassIds: { value: null },
@@ -309,8 +308,6 @@ const FRAGMENT_HEAD = /* glsl */ `
   // the nearest glass (createGlassIds)
   uniform float uGlassPass;
   uniform sampler2D uGlassIds;
-  // Whether the far side shows its border (GLASS_FAR_SIDE)
-  uniform float uGlassFarBorder;
   varying vec3 vGlassDir;
   varying vec2 vGlassAt;
   varying vec2 vGlassStack;
@@ -486,13 +483,12 @@ const COMPOSE = /* glsl */ `
       // solid than its fill as it is, and what it reflects back in (glass
       // to air: Fresnel's, whole past the critical angle), GLASS_FAR_SHINE
       // of it. Its opaque parts are the opaque sides' (innerSideMaterial).
-      // Its border not at High (uGlassFarBorder)
       if (glassAlpha >= 1.0) discard;
       float glassSin2 = ior * ior * (1.0 - glassNdotV * glassNdotV);
       float glassIn = glassSin2 >= 1.0
         ? 1.0
         : glassF0 + (1.0 - glassF0) * pow(1.0 - sqrt(1.0 - glassSin2), 5.0);
-      float glassBand = uGlassFarBorder * rimAmount * clamp(
+      float glassBand = rimAmount * clamp(
         (uRimAlpha - pieceAlpha) / max(1.0 - pieceAlpha, 1e-3),
         0.0,
         1.0
@@ -1336,9 +1332,6 @@ export function createGlassLayer(
   const layer = {
     setMode(next) {
       mode = GLASS_MODES.includes(next) ? next : "today";
-      // (not at High: seen bent through the piece near its base, it
-      // flickers there as the view moves)
-      uniforms.uGlassFarBorder.value = mode === "screen" ? 0 : 1;
     },
     mode: () => mode,
     update(next, looks) {
@@ -1384,8 +1377,10 @@ export function createGlassLayer(
         if (on) shown.push(key);
         twinsOf(set).forEach((mesh) => (mesh.count = set.mesh.count));
         set.far.visible = on;
-        // (a capstone's: a flat's or a wall's far side, its broad faces
-        // seen through each other, shimmers as the view moves)
+        // (a capstone's: a flat's or a wall's far side shimmers as the view
+        // moves, its border's bands on the rounding of the broad faces seen
+        // all but edge on through the piece; nor do the lamps' shadows on
+        // it, nor its bands' width, cause it)
         set.farSide.visible = on && key.endsWith("cap");
         set.ids.visible = on;
         set.patch.visible = on && mode === "screen";
