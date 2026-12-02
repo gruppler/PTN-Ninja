@@ -2645,7 +2645,7 @@ test("Layout, Angle, Rings and Ring Angle show on the board's squares for a patt
     });
     expect((await materials(page))[slot]).not.toHaveProperty("orientation");
     // (Reset: the default laying again, for the next part, which takes
-    // this one's: a texture, None included, keeps it, fix round 1)
+    // this one's: a texture, Painted included, keeps it, fix round 1)
     await dialog(page).locator("[data-material-reset-look]").click();
     await expect
       .poll(async () => pick((await materials(page))[slot], LAYING))
@@ -2708,11 +2708,11 @@ test("every field shows at once, laid out from the texture to the surface", asyn
   await closeMaterials(page);
 });
 
-// (fix round 1) A texture never changes how a part lays its pattern, None
-// included: the board's Layout, Angle, Rings and Ring Angle and the
-// frame's Layout and Angle come back as they were after None; and with
-// None, Reset is live while any of them is not the default
-test("the laying fields survive texture None, and Reset puts them back", async ({
+// (fix round 1) A texture never changes how a part lays its pattern,
+// Painted included: the board's Layout, Angle, Rings and Ring Angle and the
+// frame's Layout and Angle come back as they were after Painted; and with
+// Painted, Reset is live while any of them is not the default
+test("the laying fields survive texture Painted, and Reset puts them back", async ({
   page,
 }) => {
   const reset = () => dialog(page).locator("[data-material-reset-look]");
@@ -2755,7 +2755,7 @@ test("the laying fields survive texture None, and Reset puts them back", async (
   ).toHaveAttribute("aria-pressed", "true");
   expect(await shownValue(page, "angle")).toBe("45°");
   expect(await shownValue(page, "rings")).toBe("2");
-  // (Reset with None: the default laying)
+  // (Reset with Painted: the default laying)
   await chooseTexture(page, "Painted");
   await reset().click();
   await expect
@@ -3100,7 +3100,7 @@ test("Layout keeps a square part linked to a part that has none", async ({
 
 // (task 15) A piece's border is its material's: a row of Ring, Edge and
 // None on Everything, Flats and Capstones (Ring and None on Capstones), for
-// every texture, None and Glass among them; on no other part
+// every texture, Painted and Glass among them; on no other part
 const borderRow = (page) => row(page, "border");
 const borderButtons = (page) => borderRow(page).locator("[data-value]");
 const chooseBorder = async (page, label) => {

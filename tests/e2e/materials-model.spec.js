@@ -1882,11 +1882,11 @@ test("built-in Luna's materials are Craig's", () => {
   Object.values(luna.materials).forEach((slot) => expect(slot).not.toBeNull());
   // Every number that draws it written out, so a later look or default
   // leaves it as it is: each stored slot holds every field of the export
-  // that is not null, its border aside on the board's parts
+  // that is not null, its border aside on the board's parts (rings and
+  // ring angles included: task 32)
   for (const slot of ["board", "board2", "frame"]) {
     const wanted = Object.entries(LUNA_EXPORT[slot]).filter(
-      ([key, value]) =>
-        value !== null && !["border", "rings", "ringAngle"].includes(key)
+      ([key, value]) => value !== null && key !== "border"
     );
     for (const [key, value] of wanted) {
       expect(luna.materials[slot][key], `${slot} ${key}`).toBe(value);

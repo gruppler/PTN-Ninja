@@ -5092,9 +5092,9 @@ test("an old Orientation stored draws as the fields the reader gives it (not aga
   expect(sentinel).toBeGreaterThan(1000);
 });
 
-// (fix round 1) Texture None keeps its way of laying a pattern, unread: a
-// None board and a None frame draw the same, pixel for pixel, with their
-// laying fields at the defaults or not
+// (fix round 1) Texture Painted keeps its way of laying a pattern, unread:
+// a Painted board and a Painted frame draw the same, pixel for pixel, with
+// their laying fields at the defaults or not
 // (fix round 1; Craig, 2026-11-30: "Stone should have same align options
 // as wood and metal") Stone is laid as wood and metal are: with its scales
 // apart, on the board's squares Layout and Angle each change the picture;
@@ -5161,7 +5161,7 @@ test("stone follows Layout and Angle on the board and the frame", async ({
   expect(await programsOf(page)).toBe(programs);
 });
 
-test("texture None draws the same whatever way of laying it keeps", async ({
+test("texture Painted draws the same whatever way of laying it keeps", async ({
   page,
 }) => {
   await sceneQuality(page, { full: true });

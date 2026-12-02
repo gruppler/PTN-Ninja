@@ -1051,7 +1051,8 @@ export const THEMES = [
     // pieces without a border for both players (his default stone as it was
     // then), a smooth stone board, each square its own cut, its dark squares
     // plain, and a plain frame in one piece with a little sheen; the panel
-    // the board's
+    // the board's. Every field that draws it written out, rings and ring
+    // angles too, so that a later default leaves it as it is
     materials: {
       all: {
         texture: "stone",
@@ -1076,6 +1077,7 @@ export const THEMES = [
         layout: "each",
         angle: 0,
         rings: 0,
+        ringAngle: 0,
       },
       board2: {
         texture: "none",
@@ -1089,6 +1091,8 @@ export const THEMES = [
         frost: 0,
         layout: "each",
         angle: 0,
+        rings: 0,
+        ringAngle: 0,
       },
       frame: {
         texture: "none",
@@ -1102,6 +1106,8 @@ export const THEMES = [
         frost: 0,
         layout: "seamless",
         angle: 0,
+        rings: 0,
+        ringAngle: 0,
       },
     },
     colors: {
