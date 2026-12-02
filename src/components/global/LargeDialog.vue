@@ -11,7 +11,7 @@
   >
     <q-layout
       ref="content"
-      view="hHh lpr fFf"
+      :view="view"
       class="bg-ui"
       :class="{ 'dialog-moving': isMoving }"
       :style="[layoutStyle, moveStyle]"
@@ -56,8 +56,15 @@ export default {
     width: [Number, String],
     noMaximize: Boolean,
     // Maximized, as wide as this (px) rather than the usual cap, without
-    // changing its width restored
+    // changing its width restored. With a `width` in px too, the wider of
+    // the two.
     maximizedMaxWidth: Number,
+    // Its q-layout's view: "L" fixes a left drawer in place as the page
+    // scrolls
+    view: {
+      type: String,
+      default: "hHh lpr fFf",
+    },
     contentClass: [String, Array, Object],
     // As tall as its header, content and footer, instead of a fixed height,
     // up to the screen's height
@@ -92,12 +99,9 @@ export default {
     // As wide as it is when maximized: the usual cap, or its own width or
     // maximizedMaxWidth if that's wider (layoutStyle)
     maximizedWidth() {
-      if (this.maximizedMaxWidth) {
-        return Math.max(800, this.maximizedMaxWidth);
-      }
       const width = this.resolvedWidth;
       const px = width && /^\d+(\.\d+)?px$/.test(width) ? parseFloat(width) : 0;
-      return Math.max(800, px);
+      return Math.max(800, this.maximizedMaxWidth || 0, px);
     },
     autoMaximized() {
       if (this.fullscreen) {

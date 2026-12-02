@@ -13,7 +13,7 @@
  *   - one of its sub-sections shows: its heading shows, for context
  * Everything else is hidden. Matching is on what the reader sees (text, not
  * link targets or markup), ignoring case, like the Hotkeys filter. Matches
- * are wrapped in <mark>.
+ * are wrapped in <mark>, for queries of two letters or more.
  *
  * Working on the rendered document, rather than filtering the markdown and
  * rendering it again, keeps the markdown's own rendering (keys, links,
@@ -24,6 +24,8 @@ export const HIDDEN_CLASS = "search-hidden";
 export const MATCH_CLASS = "search-match";
 
 const HEADING = /^H([1-6])$/;
+// The shortest query whose matches are marked
+const MIN_HIGHLIGHT_LENGTH = 2;
 
 // The document's sections, as a tree
 function parse(root) {
@@ -159,7 +161,11 @@ export function searchSections(root, query) {
 
   for (const element of root.children) {
     if (shownElements.has(element)) {
-      highlight(element, q);
+      // One letter matches nearly everywhere, and marking it all would take
+      // a slow phone most of a second: filtered, but not marked
+      if (q.length >= MIN_HIGHLIGHT_LENGTH) {
+        highlight(element, q);
+      }
     } else {
       element.classList.add(HIDDEN_CLASS);
     }

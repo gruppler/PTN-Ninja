@@ -4,6 +4,7 @@
     ref="dialog"
     :value="true"
     :maximized-max-width="maximizedMaxWidth"
+    view="hHh Lpr fFf"
     v-bind="$attrs"
     @show="onShow"
   >
@@ -95,7 +96,7 @@
           :class="{ 'text-weight-bold': entry.depth === 0 }"
           :inset-level="entry.depth * 0.5"
           :active="entry.id === currentId"
-          :aria-current="entry.id === currentId ? 'true' : null"
+          :aria-current="entry.id === currentId ? 'location' : null"
           :data-toc-id="entry.id"
           @click="chooseFromDrawer(entry.id)"
           clickable
@@ -125,7 +126,7 @@
             </q-item-section>
           </q-item>
           <q-markdown
-            ref="markdown"
+            ref="usageMarkdown"
             :src="usage"
             class="text-selectable"
             no-heading-anchor-links
@@ -136,7 +137,7 @@
         </q-tab-panel>
 
         <q-tab-panel name="hotkeys">
-          <q-markdown ref="markdown" no-heading-anchor-links>{{
+          <q-markdown no-heading-anchor-links>{{
             $t("Hotkeys") + "\n==="
           }}</q-markdown>
           <Hotkeys ref="hotkeys" v-model="queries.hotkeys" />
@@ -150,7 +151,10 @@
 import { scroll } from "quasar";
 import { debounce } from "lodash";
 // The stack Quasar's dialogs and menus share, so Escape closes the drawer
-// before the dialog under it
+// before the dialog under it. It must be the very module QDialog uses: it
+// is, with quasar.conf.js's importStrategy "auto", which builds Quasar from
+// quasar/src. With "all" (quasar/dist), there'd be two stacks, and Escape
+// would close the drawer and the dialog together.
 import EscapeKey from "quasar/src/utils/private/escape-key.js";
 import Hotkeys from "../components/general/Hotkeys.vue";
 import { APP_VERSION } from "../utils/changelog";
@@ -277,17 +281,23 @@ export default {
     onResize() {
       this.measure();
     },
+    // Usage's document rendered, anew on each visit to the tab. Its ref is
+    // registered only after this first emit, so read it on the next tick.
     onTOC(toc) {
-      if (this.$refs.markdown) {
-        this.toc = this.$refs.markdown.makeTree(toc);
-        // Rendered anew, the document has no search applied
-        this.usageQuery = "";
-        this.shownIds = null;
+      // Rendered anew, the document has no search applied
+      this.usageQuery = "";
+      this.shownIds = null;
+      this.$nextTick(() => {
+        const markdown = this.$refs.usageMarkdown;
+        if (!markdown) {
+          return;
+        }
+        this.toc = markdown.makeTree(toc);
         this.$nextTick(() => {
           this.measure();
           this.searchUsage();
         });
-      }
+      });
     },
     measure() {
       const target = this.getScroller();
@@ -392,7 +402,7 @@ export default {
     // Show only the sections of Usage that match its query
     searchUsage() {
       const query = this.queries.usage.trim();
-      const markdown = this.$refs.markdown && this.$refs.markdown.$el;
+      const markdown = this.$refs.usageMarkdown && this.$refs.usageMarkdown.$el;
       if (query === this.usageQuery || !markdown || !this.toc) {
         return;
       }
@@ -447,7 +457,7 @@ export default {
       const scroller = this.drawerScroller();
       const entry =
         scroller &&
-        (scroller.querySelector('[aria-current="true"]') ||
+        (scroller.querySelector("[aria-current]") ||
           scroller.querySelector(".q-item"));
       if (entry) {
         entry.focus({ preventScroll: true });
@@ -564,9 +574,18 @@ export default {
         this.searchUsage();
       }
     },
-    // Another tab: no drawer
+    // Another tab: no drawer, which goes without a hide event, so its
+    // Escape handler goes here; and no search of Usage still to come
     section() {
       this.drawer = false;
+      EscapeKey.pop(this);
+      this.debouncedSearchUsage.cancel();
+    },
+    // Nothing left to list: no drawer over the text
+    "tocEntries.length"(length) {
+      if (!length) {
+        this.drawer = false;
+      }
     },
     // Docked, it's open for good and Escape is the dialog's again; undocked,
     // it closes
@@ -627,15 +646,6 @@ export default {
   body.accentDark & {
     background-color: rgba(255, 255, 255, 0.15);
   }
-}
-
-// Docked, it stays put as the text scrolls. The dialog's layout doesn't fix
-// its drawers in place (its view is "lpr", not "LpR"); fixed here means
-// fixed to the dialog, which its layout's transform makes their frame.
-.help-contents .q-drawer--standard {
-  position: fixed;
-  // Over the scrolling text, under the header
-  z-index: 1999;
 }
 
 // Under the header and tabs, over the text
