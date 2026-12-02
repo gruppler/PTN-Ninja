@@ -9,7 +9,7 @@
 const { test, expect, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
-const { copyMultiple } = require("../../src/scene3d/glass.js");
+const { copyMultiple, GLASS_BLUR } = require("../../src/scene3d/glass.js");
 // How much of what shows through glass frost 1 hides (textures.js)
 const GLASS_FROST_COVER = 0.5;
 const {
@@ -3094,6 +3094,149 @@ test("glass in a row stays seen through glass from the lowest view", async ({
       expect(seen, what).toBeGreaterThanOrEqual(0.7 * overlap);
     });
   }
+});
+
+// High's frost blurs smoothly, and moves as smoothly as what it blurs: the
+// frame copies filled with an edge from black to white, upright, through
+// the middle of a frosted, all but clear glass flat (LONE_C3) seen from
+// straight above (where the glass bends nothing), moved across the copy a
+// quarter of a pixel at a time. Along the row through the flat's middle,
+// its blurred edge (the front canvas, whose patch shows the copy) has no
+// kinks, as a coarse mipmap level's texels magnified show (its second
+// differences small for its height and width); and where it crosses
+// halfway moves as far as the edge does, by much the same at each quarter
+// pixel, not lagging and catching up (a coarse level, built afresh as what
+// it holds moves, changes in steps). At frost 0.25, 0.5 and 0.75.
+test("High's frost blurs smoothly and moves with what it blurs", async ({
+  page,
+}) => {
+  await show(page, "classic", LONE_C3);
+  await saveCopy(page, "classic", {
+    player1flat: "#cfd8dc08",
+    player1border: "#cfd8dc08",
+  });
+  await atTier(page, "high");
+  await turntable(page, [0, 0], 2.6);
+  const { middle, row, half } = await page.evaluate(async () => {
+    const { camera, dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const flat = vm.scene.snapshot().pieces.find((p) => p.square === "c3");
+    const front = vm.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
+    const at = (point) =>
+      camera.project(vm.camera, point).map((v) => v * ratio);
+    const top = flat.y + d.FLAT_THICKNESS;
+    const [x, y] = at([flat.x, top, flat.z]);
+    const [x1] = at([flat.x + d.FLAT_SIZE / 2, top, flat.z]);
+    return { middle: x, row: Math.round(y), half: Math.abs(x1 - x) };
+  });
+  const height = await page.evaluate(
+    () => window.__vm.BoardScene.$el.getContext("webgl2").drawingBufferHeight
+  );
+  const found = [];
+  for (const frost of [0.25, 0.5, 0.75]) {
+    await setMaterials(page, only("flat", { frost }));
+    const crossings = [];
+    let worst = 0;
+    for (let step = 0; step <= 8; step++) {
+      const edge = middle + step / 4;
+      await page.evaluate((edge) => {
+        const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+        const copy = gl.copyTexSubImage2D;
+        gl.copyTexSubImage2D = function (...args) {
+          copy.apply(this, args);
+          const [target, level, xo, yo, , , w, h] = args;
+          const fill = new Uint8Array(w * h * 4);
+          for (let j = 0; j < h; j++) {
+            for (let i = 0; i < w; i++) {
+              const k = (j * w + i) * 4;
+              // (each texel as much white as lies right of the edge)
+              const v = Math.round(
+                255 * Math.min(1, Math.max(0, xo + i + 1 - edge))
+              );
+              fill[k] = fill[k + 1] = fill[k + 2] = v;
+              fill[k + 3] = 255;
+            }
+          }
+          gl.texSubImage2D(
+            target,
+            level,
+            xo,
+            yo,
+            w,
+            h,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            fill
+          );
+        };
+      }, edge);
+      let profile;
+      try {
+        profile = await page.evaluate(
+          ([from, to, row]) => {
+            const vm = window.__vm.BoardScene;
+            vm.scene.readPixel(0, 0);
+            const data = vm
+              .front()
+              .getContext("2d")
+              .getImageData(from, row, to - from, 1).data;
+            return Array.from(
+              { length: to - from },
+              (_, i) =>
+                0.2126 * data[i * 4] +
+                0.7152 * data[i * 4 + 1] +
+                0.0722 * data[i * 4 + 2]
+            );
+          },
+          [
+            Math.round(middle - 0.6 * half),
+            Math.round(middle + 0.6 * half),
+            row,
+          ]
+        );
+      } finally {
+        await page.evaluate(() => {
+          const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+          delete gl.copyTexSubImage2D;
+        });
+      }
+      const low = Math.min(...profile);
+      const high = Math.max(...profile);
+      const halfway = (low + high) / 2;
+      const i = profile.findIndex((v) => v >= halfway);
+      crossings.push(
+        i - 1 + (halfway - profile[i - 1]) / (profile[i] - profile[i - 1])
+      );
+      for (let k = 1; k < profile.length - 1; k++) {
+        worst = Math.max(
+          worst,
+          Math.abs(profile[k + 1] - 2 * profile[k] + profile[k - 1]) /
+            (high - low)
+        );
+      }
+    }
+    const moves = crossings.slice(1).map((x, k) => x - crossings[k]);
+    const mean = moves.reduce((a, b) => a + b, 0) / moves.length;
+    // (the kinks for the blur's width: its radius, in pixels)
+    const radius = frost * GLASS_BLUR * height;
+    found.push({
+      what: `frost ${frost}: crossings ${crossings
+        .map((x) => x.toFixed(2))
+        .join(",")}; kinks ${(worst * radius * radius).toFixed(2)}`,
+      moved: crossings[crossings.length - 1] - crossings[0],
+      fastest: Math.max(...moves) / mean,
+      slowest: Math.min(...moves) / mean,
+      kinks: worst * radius * radius,
+    });
+  }
+  found.forEach(({ what, moved, fastest, slowest, kinks }) => {
+    // (as far as the edge moved, 2 px, and at much the same pace)
+    expect(Math.abs(moved - 2), what).toBeLessThan(0.2);
+    expect(fastest, what).toBeLessThan(1.5);
+    expect(slowest, what).toBeGreaterThan(0.6);
+    expect(kinks, what).toBeLessThan(2.5);
+  });
 });
 
 test("the outline is the same round glass", async ({ page }) => {

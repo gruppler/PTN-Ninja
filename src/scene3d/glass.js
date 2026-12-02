@@ -77,6 +77,15 @@ export const GLASS_SHADOW = 0.6;
 // High: frost 1 blurs what is behind over this share of the drawing
 // buffer's height
 export const GLASS_BLUR = 0.02;
+// High: how many taps frost's blur takes (glassSample), how far apart
+// they lie on average as a share of its radius (√(π / taps): the mipmap
+// level each reads), and the angle between one tap and the next
+const FROST_TAPS = 16;
+// how far its taps reach, as a share of the blur's radius (a Gaussian's
+// as broad as one mipmap level's texels magnified, to GLASS_BLUR)
+const FROST_REACH = 1.5;
+const FROST_SPACING = Math.sqrt(Math.PI / FROST_TAPS);
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 // Which glass a glass material draws (uGlassPass): the far glass, all but
 // the nearest glass on each pixel (createGlassLayer); 0, the nearest
@@ -282,38 +291,68 @@ const FRAGMENT_HEAD = /* glsl */ `
         || length(glassIdAt(id) - vGlassAt) < ${glsl(SAME_STACK)};
     }
     // The frame copy at uv (on the frame), clamped to the screen's edges,
-    // its copy after the far glass where that holds what lies behind this
-    // piece (in the pass with the glass: glassBehind), as much as far
-    // has it (1: the ray leaves through the piece's side or top, behind
-    // which the far glass and its own far side lie), else its copy
-    // before; blurred over frost × GLASS_BLUR of its height: its colour in
-    // linear
-    // light, not premultiplied, and its alpha (1 in the main pass; in the
-    // front pass, 0 where nothing was drawn: over the board and the
-    // interface). The frame lies in the copy's corner, uGlassUv of it
-    // (createFrameCopy).
-    vec4 glassSample(vec2 uv, float frost, float far) {
-      uv = clamp(uv, vec2(0.0), vec2(1.0)) * uGlassUv;
-      float lod = log2(max(1.0, frost * ${glsl(GLASS_BLUR)} * uGlassRes.y));
-      // (eased over a pixel either side of where the copies change, so
-      // that the place seen moving by a hair changes it by no more)
+    // at level lod of its mipmaps, premultiplied: its copy after the far
+    // glass where that holds what lies behind this piece (in the pass with
+    // the glass: glassBehind), as much as far has it (1: the ray leaves
+    // through the piece's side or top, behind which the far glass and its
+    // own far side lie), else its copy before; the change eased over a
+    // pixel either side (\`ease\`, 4 reads of the places), so that the place
+    // seen moving by a hair changes it by no more. The frame lies in the
+    // copy's corner, uGlassUv of it (createFrameCopy).
+    vec4 glassTap(vec2 uv, float lod, float far, bool ease) {
+      uv = clamp(uv, vec2(0.0), vec2(1.0));
       if (uGlassFarOn < 0.5) {
         far = 0.0;
-      } else {
-        vec2 at = uv / uGlassUv;
+      } else if (ease) {
         vec2 px = 0.75 / uGlassRes;
         far *= 0.25 * (
-          float(glassBehind(at + vec2(-px.x, -px.y)))
-          + float(glassBehind(at + vec2(px.x, -px.y)))
-          + float(glassBehind(at + vec2(-px.x, px.y)))
-          + float(glassBehind(at + vec2(px.x, px.y)))
+          float(glassBehind(uv + vec2(-px.x, -px.y)))
+          + float(glassBehind(uv + vec2(px.x, -px.y)))
+          + float(glassBehind(uv + vec2(-px.x, px.y)))
+          + float(glassBehind(uv + vec2(px.x, px.y)))
         );
+      } else {
+        far *= float(glassBehind(uv));
       }
-      vec4 seen = mix(
-        textureLod(uGlassCopy, uv, lod),
-        textureLod(uGlassFarCopy, uv, lod),
+      return mix(
+        textureLod(uGlassCopy, uv * uGlassUv, lod),
+        textureLod(uGlassFarCopy, uv * uGlassUv, lod),
         far
       );
+    }
+    // What the frame copy shows at uv (glassTap), blurred over frost ×
+    // GLASS_BLUR of its height: its colour in linear light, not
+    // premultiplied, and its alpha (1 in the main pass; in the front pass,
+    // 0 where nothing was drawn: over the board and the interface).
+    // Blurred by FROST_TAPS taps over a disc (Vogel's spiral, the same at
+    // every pixel), weighted as a Gaussian, each from the mipmap level as
+    // coarse as the taps lie apart: smooth at every frost, where one
+    // coarse level's texels magnified show as blocks, and moving smoothly
+    // with what it blurs, where a coarse level, made afresh from what
+    // moves under it, changes in steps.
+    vec4 glassSample(vec2 uv, float frost, float far) {
+      float radius = frost * ${glsl(FROST_REACH * GLASS_BLUR)} * uGlassRes.y;
+      vec4 seen;
+      if (radius < 0.5) {
+        seen = glassTap(uv, 0.0, far, true);
+      } else {
+        float lod = log2(max(1.0, radius * ${glsl(FROST_SPACING)}));
+        seen = vec4(0.0);
+        float total = 0.0;
+        for (int i = 0; i < ${FROST_TAPS}; i++) {
+          float r = sqrt((float(i) + 0.5) / ${glsl(FROST_TAPS)});
+          float a = float(i) * ${glsl(GOLDEN_ANGLE)};
+          float w = exp(-2.0 * r * r);
+          seen += w * glassTap(
+            uv + vec2(cos(a), sin(a)) * r * radius / uGlassRes,
+            lod,
+            far,
+            false
+          );
+          total += w;
+        }
+        seen /= total;
+      }
       vec3 rgb = seen.a > 0.0 ? seen.rgb / seen.a : vec3(0.0);
       return vec4(sRGBTransferEOTF(vec4(rgb, 1.0)).rgb, seen.a);
     }
@@ -595,9 +634,10 @@ export function hookGeometry() {
 
 // The multiple of which High's frame copy is made, for a frame `height` px
 // high, with mipmaps (createFrameCopy). Frost samples the copy's levels to
-// lod log2(GLASS_BLUR · height) at frost 1 (glassSample), trilinearly: so
-// down to level D = floor of that, plus one. Each level from 1 to D is made
-// from the one above it, and how a level made from an odd-sized one is
+// lod log2(FROST_REACH · FROST_SPACING · GLASS_BLUR · height) at frost 1
+// (glassSample), trilinearly, less than log2(GLASS_BLUR · height): so down
+// to level D, the floor of that, plus one at most. Each level from 1 to D
+// is made from the one above it, and how a level made from an odd-sized one is
 // filtered is the implementation's choice (OpenGL ES 3.0 §3.8.10: a plain
 // box on some, which drops the odd row and under-blurs; weighted on
 // others), so that frost would blur differently from one GPU to the next.
