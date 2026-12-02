@@ -37,6 +37,7 @@
         active-color="primary"
         indicator-color="primary"
         align="justify"
+        inline-label
       >
         <q-tab name="about" icon="info" :label="$t('About')" />
         <q-tab name="usage" icon="help" :label="$t('Usage')" />

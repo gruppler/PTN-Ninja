@@ -142,6 +142,34 @@ test.describe("Help dialog", () => {
     await expect(dialog(page)).toHaveCount(0);
   });
 
+  test("on a phone, the tabs fit three across on one line, with the search right under them", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await openHelp(page);
+    const tabs = await page.evaluate(() => {
+      const bar = document.querySelector("#help-dialog .q-tabs");
+      const search = document.querySelector("#help-dialog .help-search");
+      return {
+        height: bar.getBoundingClientRect().height,
+        gap:
+          search.getBoundingClientRect().top -
+          bar.getBoundingClientRect().bottom,
+        truncated: [...bar.querySelectorAll(".q-tab__label")].some(
+          (label) => label.scrollWidth > label.clientWidth + 0.5
+        ),
+        inline: [...bar.querySelectorAll(".q-tab")].every((tab) =>
+          tab.querySelector(".q-tab__content--inline")
+        ),
+      };
+    });
+    expect(tabs.height).toBeGreaterThanOrEqual(40);
+    expect(tabs.height).toBeLessThanOrEqual(48);
+    expect(tabs.gap).toBeCloseTo(0, 0);
+    expect(tabs.truncated).toBe(false);
+    expect(tabs.inline).toBe(true);
+  });
+
   test.describe("the Contents drawer over the text", () => {
     test("opens from the button, lists the contents, and closes on choosing an entry", async ({
       page,
