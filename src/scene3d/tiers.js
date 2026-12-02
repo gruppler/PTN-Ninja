@@ -15,6 +15,7 @@ import {
 import { QUALITY } from "../utils/quality";
 import {
   glassMaterial,
+  glassIdsMaterial,
   glassPatchMaterial,
   hookGeometry,
   hookMaterial,
@@ -527,7 +528,9 @@ export function createTierChange({
 // `look` the uniforms every piece material shares; `noShadow` what a piece that
 // casts no shadow draws into the shadow maps. And for each glass mode
 // (QUALITY's `glass`, glass.js), what else it draws: at "fake", a glass
-// piece's material; at "screen", that, its patch and the frame copy's hook. Returns { variants (precompile's, every tier's), glass
+// piece's material and the places of the nearest glass (createGlassIds);
+// at "screen", those, its patch and the frame copy's hook. Returns {
+// variants (precompile's, every tier's), glass
 // ({ fake, screen }: the variants a tier at that mode adds),
 // variantsAt (tier): those a tier needs, materials (for applyTier),
 // dispose }.
@@ -602,13 +605,16 @@ export function pieceVariants({
       },
       { geometry, material: keep(nearSurfaceMaterial(faded)) }
     );
-    glassVariants.fake.push({
-      ...piece,
-      material: keep(glassMaterial(seeThrough)),
-      receiveShadow: true,
-      depth: seeThroughDepth,
-    });
-    glassVariants.screen.push(...glassVariants.fake.slice(-1), {
+    const fake = [
+      {
+        ...piece,
+        material: keep(glassMaterial(seeThrough)),
+        receiveShadow: true,
+        depth: seeThroughDepth,
+      },
+    ];
+    glassVariants.fake.push(...fake);
+    glassVariants.screen.push(...fake, {
       geometry,
       color: true,
       material: keep(glassPatchMaterial(seeThrough)),
@@ -623,9 +629,18 @@ export function pieceVariants({
       });
     }
   });
+  // (and the places of the nearest glass, glass.js createGlassIds)
+  const places = {
+    geometry: geometryOf(flat),
+    material: keep(glassIdsMaterial()),
+  };
+  glassVariants.fake.push(places);
   const hook = hookGeometry();
   geometries.push(hook);
-  glassVariants.screen.push({ geometry: hook, material: keep(hookMaterial()) });
+  glassVariants.screen.push(places, {
+    geometry: hook,
+    material: keep(hookMaterial()),
+  });
   return {
     variants,
     glass: glassVariants,

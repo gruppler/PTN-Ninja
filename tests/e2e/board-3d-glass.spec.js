@@ -236,6 +236,7 @@ test.afterEach(async ({ page }) => {
       "board3DQuality",
       "highlightPieces",
       "highlightSquares",
+      "unplayedPieces",
     ]) {
       await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
     }
@@ -261,28 +262,32 @@ test("glass draws by tier", async ({ page }) => {
   // Every kind of both players' pieces shows, and is glass
   expect(medium.glass.meshes).toBe(6);
   expect(medium.glass.copyBytes).toBe(0);
-  // No more calls but the glass behind other glass, a twin of its mesh
-  // for each layer behind (glass.js GLASS_LAYERS)
-  expect(medium.calls).toBe(low.calls + medium.glass.twins);
+  // No more calls but the glass behind glass (glass.js GLASS_FAR), a twin
+  // of each glass mesh; and before the front pass, the places of the
+  // nearest glass, one call each glass mesh (createGlassIds)
+  expect(medium.glass.twins).toBe(6);
+  expect(medium.calls).toBe(low.calls + 6);
+  expect(medium.glass.idCalls).toBe(6);
+  const pixels = await page.evaluate(() => {
+    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+    return gl.drawingBufferWidth * gl.drawingBufferHeight;
+  });
+  expect(medium.glass.idBytes).toBe(4 * pixels);
 
   await atTier(page, "high");
   const high = await frameCalls(page);
   expect(high.glass.mode).toBe("screen");
   expect(high.glass.meshes).toBe(6);
-  // and the patches, in each pass (the front pass's cover the pieces it
-  // draws behind the glass with their bent copy), at least one each glass
-  // mesh, and a hook for each frame copy (the main pass's, and the front
-  // pass's for each layer of glass)
-  expect(high.glass.patches).toBeGreaterThanOrEqual(high.glass.meshes);
-  expect(high.glass.copies).toBeGreaterThanOrEqual(2);
-  expect(high.calls).toBe(
-    low.calls + high.glass.twins + 2 * high.glass.patches + high.glass.copies
-  );
-  const pixels = await page.evaluate(() => {
-    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
-    return gl.drawingBufferWidth * gl.drawingBufferHeight;
-  });
-  expect(high.glass.copyBytes).toBe(4 * pixels);
+  // and the patches, one each glass mesh in each pass (the front pass's
+  // cover what it draws behind the glass with their bent copy), and a hook
+  // for each frame copy: the main pass's, and the front pass's before and
+  // after the glass behind glass, each a texture of its own
+  expect(high.glass.twins).toBe(6);
+  expect(high.glass.patches).toBe(6);
+  expect(high.glass.copies).toBe(3);
+  expect(high.glass.idCalls).toBe(6);
+  expect(high.calls).toBe(low.calls + 6 + 2 * 6 + 3);
+  expect(high.glass.copyBytes).toBe(2 * 4 * pixels);
   // With frost, mipmaps, the copy rounded up to copyMultiple's each way
   // (16: 980 × 582 at 1280 × 800, a copy of 992 × 592)
   await setMaterials(page, only("flat", { frost: 0.5 }));
@@ -291,7 +296,7 @@ test("glass draws by tier", async ({ page }) => {
     return [gl.drawingBufferWidth, gl.drawingBufferHeight];
   });
   expect((await frameCalls(page)).glass.copyBytes).toBe(
-    Math.round((4 * paddedSize(W, H).reduce((a, b) => a * b) * 4) / 3)
+    2 * Math.round((4 * paddedSize(W, H).reduce((a, b) => a * b) * 4) / 3)
   );
   // Nothing kept without glass
   await setUI(page, "themeID", "classic");
@@ -300,6 +305,7 @@ test("glass draws by tier", async ({ page }) => {
     mode: "screen",
     meshes: 0,
     copyBytes: 0,
+    idBytes: 0,
   });
 });
 
@@ -1528,10 +1534,11 @@ test("High's frame copy's margin holds this frame's edge", async ({ page }) => {
   }, paddedSize(w, h));
   const what = JSON.stringify(copy);
   expect(copy.error, what).toBe(0);
-  // Two frame copies at rest (the front pass's, then the main pass's, which
-  // is read last), each with its mipmaps made once
-  expect(copy.calls.frameCopies, what).toBe(2);
-  expect(copy.calls.read, what).toBe(2);
+  // Three frame copies at rest (the front pass's before and after the
+  // glass behind glass, then the main pass's, which is read last), each
+  // with its mipmaps made once
+  expect(copy.calls.frameCopies, what).toBe(3);
+  expect(copy.calls.read, what).toBe(3);
   expect([copy.W > copy.w, copy.H > copy.h], what).toEqual([true, true]);
   expect(copy.rangeRight, what).toBeGreaterThan(100);
   expect(copy.rangeTop, what).toBeGreaterThan(100);
@@ -1638,11 +1645,12 @@ test("High's unfrosted glass is unchanged while the frame copy is padded", async
   const plain = await capped(0);
   const padded = await capped(1);
   const { w, h } = plain;
-  // Unpadded without frost, padded with it (to copyMultiple's 16)
-  expect(plain.bytes).toBe(4 * w * h);
+  // Unpadded without frost, padded with it (to copyMultiple's 16): each of
+  // the two copies' textures
+  expect(plain.bytes).toBe(2 * 4 * w * h);
   const [W, H] = paddedSize(w, h);
   expect([W > w, H > h]).toEqual([true, true]);
-  expect(padded.bytes).toBe(Math.round((4 * W * H * 4) / 3));
+  expect(padded.bytes).toBe(2 * Math.round((4 * W * H * 4) / 3));
   // Under the flats' glass, 4 px or more from the capstone's box
   const box = padded.cap.map((v, i) => v + (i < 2 ? -4 : 4));
   const { under, differ, most } = await page.evaluate(
@@ -2814,6 +2822,126 @@ test("glass behind glass is seen through it", async ({ page }) => {
       behind
     ).toFixed(0)} with a stack behind`;
     expect(sum(behind) - sum(alone), what).toBeGreaterThan(0.05 * sum(alone));
+  }
+});
+
+// The page's pixels (the front canvas over the main one) inside `box`, as
+// luminance, row by row from the top: { w, h, lum }
+const compositeLum = (page, box) =>
+  page.evaluate((box) => {
+    const vm = window.__vm.BoardScene;
+    vm.scene.readPixel(0, 0);
+    const front = vm.front();
+    const [x0, y0, x1, y1] = box.map(Math.round);
+    const w = x1 - x0;
+    const h = y1 - y0;
+    const shown = front.getContext("2d").getImageData(x0, y0, w, h).data;
+    const gl = vm.$el.getContext("webgl2");
+    const main = new Uint8Array(w * h * 4);
+    gl.readPixels(
+      x0,
+      gl.drawingBufferHeight - y1,
+      w,
+      h,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      main
+    );
+    const lum = new Array(w * h);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const f = (j * w + i) * 4;
+        const m = ((h - 1 - j) * w + i) * 4;
+        const a = shown[f + 3] / 255;
+        const [r, g, b] = [0, 1, 2].map(
+          (c) => shown[f + c] * a + main[m + c] * (1 - a)
+        );
+        lum[j * w + i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+    }
+    return { w, h, lum };
+  }, box);
+// How many pixels of `next` changed from `last` by more than `by` beyond
+// what a move of a pixel explains: more than the pixel differs from its 8
+// neighbours in `last`
+const jumps = (last, next, by) => {
+  const { w, h } = last;
+  let count = 0;
+  for (let j = 1; j < h - 1; j++) {
+    for (let i = 1; i < w - 1; i++) {
+      const k = j * w + i;
+      let near = 0;
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          near = Math.max(
+            near,
+            Math.abs(last.lum[k] - last.lum[k + dj * w + di])
+          );
+        }
+      }
+      if (Math.abs(next.lum[k] - last.lum[k]) - near > by) count++;
+    }
+  }
+  return count;
+};
+// Glass changes nothing at once as the view turns: no glass piece's look
+// switches as another starts or stops covering it on the screen. The view
+// turned in steps of a tenth of a degree (a pixel's move or less) across
+// views where glass pieces begin and end covering each other: five glass
+// pieces in a row down a file, a glass stack behind a glass capstone, a
+// glass wall beside glass flats. Between each step and the next, few
+// pixels of the page round the pieces change by more than their
+// neighbours differ, as with the same pieces opaque (the control): a
+// switch changes a whole region at once.
+const SWEEPS = [
+  [
+    "x6/x2,1C,x3/x2,2S,x3/x2,12,x3/x2,1,x3/x2,2C,x3 1 10",
+    ["c1", "c2", "c3", "c4", "c5"],
+    60,
+    -24,
+    -22.5,
+  ],
+  ["x6/x6/x2,2121,x3/x2,1C,x3/x6/x6 1 10", ["c3", "c4"], 60, -45, -43.5],
+  [
+    "x6/x6/x3,2,x2/x2,1,2S,1,x/x3,1,x2/x6 1 10",
+    ["c3", "d3", "e3", "d2", "d4"],
+    72,
+    -4.5,
+    -3,
+  ],
+];
+test("glass changes nothing at once as the view turns", async ({ page }) => {
+  test.setTimeout(900000);
+  await show(page, "classic", '[Size "6"]');
+  // (no pieces in reserve, which the views would take in)
+  await setUI(page, "unplayedPieces", false);
+  for (const tier of ["medium", "high"]) {
+    for (const [tps, coords, elevation, from, to] of SWEEPS) {
+      const most = {};
+      for (const look of ["opaque", "glass"]) {
+        if (look === "glass") {
+          await saveCopy(page, "classic", GLASS_COLORS);
+        } else {
+          await setUI(page, "themeID", "classic");
+        }
+        await atTier(page, tier);
+        await loadPTN(page, `[Size "6"]\n[TPS "${tps}"]`);
+        await turntable(page, [(from + 360) % 360, elevation], 2.6);
+        const box = await boxAround(page, coords);
+        let last = await compositeLum(page, box);
+        most[look] = [];
+        for (let azimuth = from + 0.1; azimuth <= to + 1e-6; azimuth += 0.1) {
+          await turntable(page, [(azimuth + 360) % 360, elevation], 2.6);
+          const next = await compositeLum(page, box);
+          most[look].push(jumps(last, next, 24));
+          last = next;
+        }
+      }
+      const what = `${tier}, ${tps} at ${elevation}°: opaque ${most.opaque}, glass ${most.glass}`;
+      expect(Math.max(...most.glass), what).toBeLessThanOrEqual(
+        2 * Math.max(...most.opaque) + 20
+      );
+    }
   }
 });
 

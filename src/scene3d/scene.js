@@ -890,12 +890,12 @@ export function createScene(
     // The marks on the squares belong to the board too: in front only while
     // it turns, with it
     highlightGroup.visible = Boolean(ride);
-    // High's glass hooks and patches (glass.js) as this pass draws them:
-    // each layer of glass from a copy of this pass, under its glass, so that
-    // what this pass draws behind a glass piece (the opaque pieces, the
-    // farther glass; while the board turns, the board too) is seen through
-    // it bent, as the main pass's patches show the board, and not also
-    // straight
+    // The glass behind glass (glass.js), and High's hook and patches as
+    // this pass draws them: from a copy of this pass, under the nearest
+    // glass, so that what this pass draws behind a glass piece (the opaque
+    // pieces, the farther glass; while the board turns, the board too) is
+    // seen through it bent, as the main pass's patches show the board, and
+    // not also straight
     // (but see-through pieces' opaque sides, which no copy holds, are drawn
     // only over the patches: among the opaque things they write nothing,
     // but are still drawn there, so that three uploads their buffers before
@@ -907,6 +907,7 @@ export function createScene(
       material.colorWrite = false;
       material.depthWrite = false;
     });
+    glass.drawIds(camera);
     glass.inFront(true, again);
     try {
       renderer.render(scene, camera);
@@ -1002,8 +1003,8 @@ export function createScene(
     // The faded pieces, and those of a see-through theme color, are
     // see-through: drawn twice, in front and here, they would show twice as
     // strong. With a front canvas they are drawn there only, over the
-    // interface and the whole frame under it, glass at every tier too, its
-    // farther layers with it (glass.js).
+    // interface and the whole frame under it, glass at every tier too, the
+    // glass behind glass with it (glass.js).
     const hidden = frontContext
       ? Object.keys(meshes)
           .filter(
@@ -1027,8 +1028,9 @@ export function createScene(
     // through glass is not drawn there at High; it would otherwise show as
     // a refracted ghost under a glass stack's own count, and change at a
     // turn's ends, whose front pass copies no counts)
-    // (without a front canvas, this pass draws the glass: its layers as the
-    // pass with the glass draws them)
+    // (without a front canvas, this pass draws the glass, as the pass with
+    // the glass does)
+    if (!frontContext) glass.drawIds(camera);
     glass.inFront(!frontContext);
     try {
       renderer.render(scene, camera);
@@ -1710,8 +1712,8 @@ export function createScene(
         counts.innerSides += inner.visible ? 1 : 0;
       }
     });
-    // and the glass's layers and patches with them
-    glass.sync(camera);
+    // and the glass's twins and patches with them
+    glass.sync();
   };
 
   // Where each outlined piece's hull was brought up to as last written, by
@@ -3097,23 +3099,13 @@ export function createScene(
               freeInstancedGeometry(innerMeshes[name].geometry, []);
             }
           }
-          // Its own geometry, sharing the piece's, with each piece's seed,
-          // and (a solid piece's) its glass layer (glass.js GLASS_LAYERS)
+          // Its own geometry, sharing the piece's, with each piece's seed
           const aPiece = new InstancedBufferAttribute(
             new Float32Array(capacity * 3),
             3
           );
-          const own = faded
-            ? { aPiece }
-            : {
-                aPiece,
-                aGlassLayer: new InstancedBufferAttribute(
-                  new Float32Array(capacity),
-                  1
-                ),
-              };
           mesh = new InstancedMesh(
-            instancedGeometry(kind === "cap" ? cap : flat, own),
+            instancedGeometry(kind === "cap" ? cap : flat, { aPiece }),
             (faded ? fadedMaterials : materials)[key],
             capacity
           );
