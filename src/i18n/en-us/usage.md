@@ -397,7 +397,7 @@ PTN Ninja offers three built-in engines: **Tiltak (wasm)** and **syntaks (wasm)*
   - multi-threaded; set "Threads" in its settings to use more of your device
   - supports the Double Black Stack opening
   - a large download (about 13 MB, 7 MB compressed), so it isn't loaded until you add it
-  - not available in browsers that can't isolate the page for threads, such as Safari
+  - needs threads, so it isn't offered where the page can't be isolated for them, such as in an embedded board or an old browser
 - [Tinuë Solver (wasm)](https://github.com/gruppler/syntaks/tree/tinue-solver)
   - runs on this device
   - built into PTN Ninja
