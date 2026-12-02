@@ -37,9 +37,11 @@ import {
   BufferGeometry,
   Float32BufferAttribute,
   FramebufferTexture,
+  Frustum,
   InstancedMesh,
   LinearFilter,
   LinearMipmapLinearFilter,
+  Matrix4,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   AlwaysStencilFunc,
@@ -53,6 +55,7 @@ import {
   ReplaceStencilOp,
   Scene,
   ShaderMaterial,
+  Sphere,
   Vector2,
   Vector3,
   WebGLRenderTarget,
@@ -1047,6 +1050,39 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
 // The faded pieces' meshes' keys end in this (scene.js uses it)
 export const FADED = "faded";
 
+// How long (ms) the textures glass draws with are kept once no glass is in
+// view (createGlassLayer): long enough that glass coming in and out of
+// view at the view's edge does not make them again and again
+export const GLASS_KEEP_MS = 2000;
+
+// Whether any piece of `mesh` (an instanced mesh) may show from `camera`:
+// its bounding sphere, as each piece has it, inside the camera's frustum
+const frustum = new Frustum();
+const viewProjection = new Matrix4();
+const pieceMatrix = new Matrix4();
+const sphere = new Sphere();
+const inView = (mesh, camera) => {
+  const { geometry } = mesh;
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  mesh.updateWorldMatrix(true, false);
+  camera.updateWorldMatrix(true, false);
+  frustum.setFromProjectionMatrix(
+    viewProjection.multiplyMatrices(
+      camera.projectionMatrix,
+      camera.matrixWorldInverse
+    )
+  );
+  for (let i = 0; i < mesh.count; i++) {
+    mesh.getMatrixAt(i, pieceMatrix);
+    sphere
+      .copy(geometry.boundingSphere)
+      .applyMatrix4(pieceMatrix)
+      .applyMatrix4(mesh.matrixWorld);
+    if (frustum.intersectsSphere(sphere)) return true;
+  }
+  return false;
+};
+
 // Glass behind glass (at Medium and High), per pixel: in the pass with the
 // glass, before it, each pixel takes the place on the board of the nearest
 // glass piece drawn there (its stack's: createGlassIds). Then
@@ -1100,13 +1136,16 @@ const DRAW_SIDES = 0.87;
 // are drawn in the front pass); the main pass leaves it out. At "screen"
 // the main pass takes one copy of its frame, the pass with the glass two
 // (before the far glass and after it, each a texture of its own), and
-// each draws the patches from them. Nothing is copied while no glass is
-// in view.
+// each draws the patches from them. While no glass piece is in view,
+// none of that is drawn or copied (no pass, target or copy is paid for),
+// and the textures are let go of GLASS_KEEP_MS after (at once if the theme
+// has no glass); a glass mesh none of whose pieces is in view draws no
+// twins.
 //
 // Returns { setMode (mode), mode (), update ({ meshes, nearMeshes,
 // innerMeshes }, looks) (after the meshes, the theme or the mode change:
-// looks is pieceLooks'), sync () (in each frame, before it is
-// drawn), drawIds (camera) (before the pass with the glass), precompile
+// looks is pieceLooks'), sync (camera) (in each frame, before it is
+// drawn from `camera`), drawIds (camera) (before the pass with the glass), precompile
 // (camera) (with the scene's: the places' program), isGlass (key),
 // patchesShown () (the patches shown), frontOnly () (what the main pass
 // leaves out: the far glass), inFront (on, opaque) (`on`: the hook and
@@ -1280,8 +1319,19 @@ export function createGlassLayer(
   };
 
   const solidKey = (key) => !key.endsWith(FADED) && Boolean(materials[key]);
-  const shownGlass = () =>
-    [...glassy].filter((key) => made[key] && made[key].mesh.visible);
+  // The keys of the glass meshes in view, as the last sync found them
+  let shown = [];
+  const shownGlass = () => shown;
+  // The textures' timer, while no glass is in view (GLASS_KEEP_MS)
+  let keep = null;
+  const freeAll = () => {
+    copies.forEach((made) => made.free());
+    ids.free();
+  };
+  const stopKeep = () => {
+    if (keep !== null) clearTimeout(keep);
+    keep = null;
+  };
 
   const layer = {
     setMode(next) {
@@ -1324,11 +1374,14 @@ export function createGlassLayer(
       copies.forEach((made) => made.setMips(frosted));
       uniforms.uGlassShadow.value = mode === "today" ? 1 : GLASS_SHADOW;
     },
-    sync() {
+    sync(camera) {
       copies.forEach((made) => made.newFrame());
+      shown = [];
       Object.keys(made).forEach((key) => {
         const set = made[key];
-        const on = glassy.has(key) && set.mesh.visible;
+        const on =
+          glassy.has(key) && set.mesh.visible && inView(set.mesh, camera);
+        if (on) shown.push(key);
         twinsOf(set).forEach((mesh) => (mesh.count = set.mesh.count));
         set.far.visible = on;
         // (a capstone's: a flat's or a wall's far side, its broad faces
@@ -1338,10 +1391,18 @@ export function createGlassLayer(
         set.patch.visible = on && mode === "screen";
       });
       layer.inFront(withGlass, sides);
-      // (the textures kept while glass is shown)
-      if (!shownGlass().length) {
-        copies.forEach((made) => made.free());
-        ids.free();
+      // The textures kept while glass is in view, and GLASS_KEEP_MS after;
+      // none while the theme has none
+      if (shown.length) {
+        stopKeep();
+      } else if (!glassy.size) {
+        stopKeep();
+        freeAll();
+      } else if (keep === null) {
+        keep = setTimeout(() => {
+          keep = null;
+          if (!shown.length) freeAll();
+        }, GLASS_KEEP_MS);
       }
     },
     // The places of the nearest glass on each pixel, from `camera`
@@ -1405,10 +1466,10 @@ export function createGlassLayer(
       };
     },
     restore() {
-      copies.forEach((made) => made.free());
-      ids.free();
+      freeAll();
     },
     dispose() {
+      stopKeep();
       Object.keys(made).forEach(drop);
       scene.remove(...hooks, markSides, drawSides);
       [markSides, drawSides].forEach((hook) => {

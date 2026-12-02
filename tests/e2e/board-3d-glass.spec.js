@@ -3344,6 +3344,89 @@ test("the places of the nearest glass compile with the rest and leave the lamps 
   }
 });
 
+// Glass costs nothing while none is in view: no places of the nearest
+// glass, no far glass, no frame copy, no patch on a frame where no glass
+// piece lies inside the view (here, only white's pieces in reserve are
+// glass, and the view is zoomed in on the board from above), and the
+// textures are let
+// go of soon after; and where glass comes into view (zoomed out a little
+// at a time till it does), the frames on the way change as little from one
+// to the next as with every piece opaque. At Medium and High.
+test("glass costs nothing while none is in view", async ({ page }) => {
+  test.setTimeout(600000);
+  await show(page, "classic", '[Size "6"]');
+  const position = '[Size "6"]\n[TPS "x6/x6/x2,2,2,x2/x6/x6/x6 1 3"]';
+  const whiteGlass = {
+    player1flat: GLASS_COLORS.player1flat,
+    player1special: GLASS_COLORS.player1special,
+  };
+  const zoomed = async (zoom) => {
+    await turntable(page, [0, 0], zoom);
+    return (await frameCalls(page)).glass;
+  };
+  const whole = () =>
+    page.evaluate(() => {
+      const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+      return [0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight];
+    });
+  for (const tier of ["medium", "high"]) {
+    await saveCopy(page, "classic", whiteGlass);
+    await atTier(page, tier);
+    await loadPTN(page, position);
+    const none = await zoomed(3);
+    expect(none, `${tier}: none in view`).toMatchObject({
+      idCalls: 0,
+      copies: 0,
+      twins: 0,
+      patches: 0,
+    });
+    await expect
+      .poll(async () => {
+        const { idBytes, copyBytes } = (await frameCalls(page)).glass;
+        return idBytes + copyBytes;
+      })
+      .toBe(0);
+    // The zoom at which glass comes into view (between `out` and `into`,
+    // to a fiftieth), and steps of 0.005 across it
+    let out = 3;
+    let into = 1;
+    expect((await zoomed(into)).idCalls, `${tier}: in view`).toBeGreaterThan(0);
+    while (out - into > 0.02) {
+      const half = (out + into) / 2;
+      if ((await zoomed(half)).idCalls) {
+        into = half;
+      } else {
+        out = half;
+      }
+    }
+    const steps = [...Array(9)].map((_, i) => out + 0.01 - 0.005 * i);
+    const most = {};
+    for (const look of ["glass", "opaque"]) {
+      if (look === "opaque") {
+        await setUI(page, "themeID", "classic");
+        await atTier(page, tier);
+      }
+      most[look] = [];
+      let last = null;
+      for (const step of steps) {
+        const paid = (await zoomed(step)).idCalls > 0;
+        const next = await compositeLum(page, await whole());
+        if (last) most[look].push(jumps(last, next, 24));
+        last = next;
+        if (look === "glass") most.paid = [...(most.paid || []), paid];
+      }
+    }
+    const what = `${tier}, from zoom ${steps[0].toFixed(3)}: paid ${
+      most.paid
+    }; jumps opaque ${most.opaque}, glass ${most.glass}`;
+    expect(most.paid[0], what).toBe(false);
+    expect(most.paid[steps.length - 1], what).toBe(true);
+    expect(Math.max(...most.glass), what).toBeLessThanOrEqual(
+      2 * Math.max(...most.opaque) + 20
+    );
+  }
+});
+
 // The page's luminance and the front canvas's alpha, the whole drawing
 // buffer, kept in the page as `name` (for seenOf)
 const keepFrame = (page, name) =>

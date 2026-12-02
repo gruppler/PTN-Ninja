@@ -1746,7 +1746,7 @@ export function createScene(
       }
     });
     // and the glass's twins and patches with them
-    glass.sync();
+    glass.sync(camera);
   };
 
   // Where each outlined piece's hull was brought up to as last written, by
