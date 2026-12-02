@@ -11902,3 +11902,157 @@ test("a piece setting off late is shaded as near as it is all the way", async ({
     )
   ).toBe(true);
 });
+
+// (task 35, F1) The shadow a flat floating a little over another casts on
+// that one's top, `height` squares over the board (each of `heights`): from
+// in front and low (orthographic), over the part of the lower flat's top
+// that the upper one's shadow covers and the camera sees past it, the mean
+// luminance with the lower flat alone (`alone`) and how much darker the
+// upper one makes it (`shade`). With `turning`, each drawn with a half
+// turn of the board just begun and its clock held there (the pieces still
+// where they were, the lamps' shadow cameras reaching as much higher as the
+// turn will lift the board: lights.raiseKeyShadow), the reserve's other
+// pieces beside the board, which it lifts the board over; else the two
+// flats alone, at rest. The two are buildScene's reserve flats.
+const shadeOnHighTop = (page, heights, turning = false) =>
+  page.evaluate(
+    async ([heights, turning]) => {
+      const s = await window.app.$scene3d();
+      const { scene, pieces } = window.__scene;
+      const all = pieces();
+      const [low, high] = all.filter((p) => !p.square && p.kind === "flat");
+      const rest = turning
+        ? all.filter((p) => p.id !== low.id && p.id !== high.id)
+        : [];
+      const counts = window.app.$store.state.game.config.pieceCounts;
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 1], scale: 4, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const flatSquares = s.layout.squares({ size: 6, transform: [0, 0] });
+      const turn = s.layout.boardTurn([0, 0], [2, 0]);
+      const turned = s.layout.squares({ size: 6, transform: [2, 0] });
+      // The upper flat 0.35 over the lower one's foot and 0.35 behind it:
+      // its shadow on the lower one's back half, which a camera from in
+      // front and low sees under it
+      const X = 0.5;
+      const Z = 0.5;
+      const out = [];
+      for (const h of heights) {
+        const lower = { ...low, x: X, y: h, z: Z };
+        const upper = { ...high, x: X, y: h + 0.35, z: Z - 0.35 };
+        const top = h + 0.1875;
+        const at = s.camera.project(make(0, 0), [X, top, Z]);
+        const cam = make(400 - at[0], 250 - at[1]);
+        const points = [];
+        for (let x = X - 0.15; x <= X + 0.151; x += 0.01) {
+          for (let z = Z - 0.22; z <= Z - 0.119; z += 0.01) {
+            points.push(s.camera.project(cam, [x, top, z]).map(Math.floor));
+          }
+        }
+        let raise = 0;
+        const shown = (list) => {
+          list = [...list, ...rest];
+          scene.setSquares(flatSquares);
+          scene.setPieces(list, counts);
+          scene.setCamera(cam);
+          if (turning) {
+            // (the half turn's end places, as the turn's start shows them
+            // where they are now)
+            scene.setTimeScale(0);
+            scene.setSquares(turned, { turn, animate: true });
+            scene.setPieces(
+              list.map((p) => ({
+                ...p,
+                x: -p.x,
+                z: -p.z,
+                yaw: (p.yaw || 0) + Math.PI,
+              })),
+              counts,
+              { turn, animate: true }
+            );
+            scene.drawNow();
+            raise = scene.stats().shadowRaise;
+          }
+          const box = scene.readPixels(0, 0, 800, 500);
+          if (turning) {
+            scene.setTimeScale(1);
+            scene.setSquares(flatSquares);
+            scene.setPieces(list, counts);
+          }
+          const levels = points.map(([u, v]) => {
+            const [r, g, b] = box[v * 800 + u];
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          });
+          return levels.reduce((a, b) => a + b, 0) / levels.length;
+        };
+        const alone = shown([lower]);
+        const both = shown([lower, upper]);
+        out.push({
+          height: h,
+          raise: +raise.toFixed(2),
+          alone: +alone.toFixed(1),
+          shade: +(alone - both).toFixed(1),
+        });
+      }
+      return out;
+    },
+    [heights, turning]
+  );
+
+// (task 35, F1) The shadow maps hold a warped height (task 32), which
+// falls fast with height: three's VSM test floored the variance at a fixed
+// 1e-7, which up there is more than the whole spread of heights, and read
+// a covered surface from 2 squares up as lit; and the half floats the maps
+// keep run out of precision there. So a tall stack's top under a taller
+// neighbour's shadow, or a stack on the board as a turn lifts it, lost its
+// shadow. A flat's shadow on one just under it is as dark at every height
+// a piece's top can reach, at rest (the 2D board's tallest stacks, to the
+// lamps' shadow ceiling) and as a turn lifts the board (to 4.8 squares),
+// at every tier, and the lower flat alone is lit as at the board (no acne)
+test("a shadow on a piece high over the board is as dark as at the board", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  for (const [quality, shadowSize] of [
+    ["low", 512],
+    ["medium", 1024],
+    ["high", 2048],
+  ]) {
+    expect(await buildScene(page, { quality, shadowSize })).toBe(true);
+    try {
+      const still = await shadeOnHighTop(page, [0, 1, 2, 2.5, 3, 3.2]);
+      const turning = await shadeOnHighTop(page, [0, 3.5, 4, 4.5, 4.8], true);
+      const text = `${quality}: ${JSON.stringify({ still, turning })}`;
+      for (const list of [still, turning]) {
+        const [board] = list;
+        expect(board.shade, text).toBeGreaterThan(40);
+        for (const { height, alone, shade } of list.slice(1)) {
+          expect
+            .soft(shade, `${height}, ${text}`)
+            .toBeGreaterThan(0.85 * board.shade);
+          expect
+            .soft(alone, `${height}, ${text}`)
+            .toBeGreaterThan(board.alone - 6);
+        }
+      }
+      expect(turning[0].raise, text).toBeGreaterThan(1.5);
+    } finally {
+      await dropScene(page);
+    }
+  }
+});

@@ -236,41 +236,54 @@ export const SHADOW_RADIUS = 4;
 // The most it may be blurred: the tuning panel's limit
 export const SHADOW_RADIUS_MAX = 12;
 // What the lamps' shadow maps hold, in place of each surface's depth from
-// the lamp: its height, as exp(−SHADOW_WARP × height) (shadowWarp). A VSM
-// map keeps only the mean and spread of the depths its blur gathers round a
-// point, and a shadow from them (Chebyshev's bound) is exact where they are
-// of two depths, a piece over what it stands on, but too light where they
-// are of three: under a short pile's shadow, within a tall one's soft edge,
-// the tall pile's far nearer depths spread the depths so much that the
-// short pile's shadow read 6 to 10 levels lighter than alone (task 32, a
-// reserve flat beside a full pile). Warped so, the depths a little above a
-// surface lie nearly as far from it as those much higher, and shadows of
-// two piles only darken each other; a shadow of two depths is as it was.
-// The lamps hang over everything, so along each of their rays the height
-// falls as the depth grows, and the map's depth test still finds what is
-// nearest. Per height, exp(−3) a square: the half floats the map keeps hold
-// that to 1 part in 2000 up to 3 squares over the board, and 1 in 250 at
-// the top of the tallest pile shown (8 + 10 flats, 3.4 squares); below the
-// board (to the table) it runs on straight, so that the map's 0 to 1 holds
-// every height.
+// the lamp: its height, warped (shadowWarp), falling as the height grows. A
+// VSM map keeps only the mean and spread of the depths its blur gathers
+// round a point, and a shadow from them (Chebyshev's bound) is exact where
+// they are of two depths, a piece over what it stands on, but too light
+// where they are of three: under a short pile's shadow, within a tall
+// one's soft edge, the tall pile's far nearer depths spread the depths so
+// much that the short pile's shadow read 6 to 10 levels lighter than alone
+// (task 32, a reserve flat beside a full pile). Warped so, the depths a
+// little above a surface lie nearly as far from it as those much higher,
+// and shadows of two piles only darken each other; a shadow of two depths
+// is as it was. The lamps hang over everything, so along each of their
+// rays the height falls as the depth grows, and the map's depth test still
+// finds what is nearest.
+// The warp is (1 + SHADOW_WARP × height / SHADOW_WARP_POWER) to the power
+// −SHADOW_WARP_POWER: near the board as exp(−SHADOW_WARP × height) (task
+// 32's), falling 3 times as fast as the height grows, but higher up more
+// slowly (task 35): exp(−3 · height) fell below what the maps' half floats
+// hold as normal numbers (6.1e−5) at 2.9 squares, and their spread under
+// a shadow below three's fixed floor on it well before (the receiver's
+// warped height sets that floor now: warpShadows). This one is 1.5e−4 at
+// 5.4 squares, the highest a lamp's shadow camera reaches (a turn's lift
+// over the tallest pile shown); the half floats hold it to 1 part in 2000
+// all the way, and over the lift (SHADOW_LIFT) it falls 16 times that up
+// there, 60 times at the board. Below the board (to the table) it runs on straight, so that the
+// map's 0 to 1 holds every height.
 const SHADOW_WARP = 3;
+const SHADOW_WARP_POWER = 6;
 // The lowest height the warp holds apart, under the board: the table's
 // (LIP − FRAME_DEPTH, −0.25) and some room. Anything lower is as far as the
 // map's clear value.
 const SHADOW_FLOOR = -0.5;
 // How far a surface is taken up toward the lamps before its shadow test, in
 // squares: more than the half floats' rounding of its warped height (some
-// 0.0002 of a square up to 3 squares, 0.002 at 3.5), and too little to lift
+// 0.0002 of a square at the board, 0.0006 at 5.4), and too little to lift
 // a shadow visibly off the piece casting it (the map's depths once took a
 // bias of 0.0015 of a lamp's range, about 0.015 of a square at the board).
 const SHADOW_LIFT = 0.01;
+// What the warp divides by, so that the table's height (SHADOW_FLOOR) is 1:
+// the warped height at the board is its inverse
+const SHADOW_WARP_BOARD = 1 - SHADOW_WARP * SHADOW_FLOOR;
 // The warp, in GLSL: a height to the map's depth, 0 to 1, falling as the
 // height grows
 const SHADOW_WARP_GLSL = /* glsl */ `
   float shadowWarp(float height) {
     float k = ${SHADOW_WARP.toFixed(4)};
-    float d = height >= 0.0 ? exp(-k * height) : 1.0 - k * height;
-    return clamp(d / (1.0 - k * ${SHADOW_FLOOR.toFixed(4)}), 0.0, 1.0);
+    float n = ${SHADOW_WARP_POWER.toFixed(4)};
+    float d = height >= 0.0 ? pow(1.0 + k * height / n, -n) : 1.0 - k * height;
+    return clamp(d / ${SHADOW_WARP_BOARD.toFixed(4)}, 0.0, 1.0);
   }
 `;
 // three.js's code that this changes, in the chunks it changes, each found
@@ -283,6 +296,7 @@ const VSM_START = "#elif defined( SHADOWMAP_TYPE_VSM )";
 // (the VSM test's last line, before the next kind's)
 const VSM_END = "return mix( 1.0, shadow, shadowIntensity );";
 const VSM_FRUSTUM = "bool frustumTest = inFrustum && shadowCoord.z <= 1.0;";
+const VSM_FLOOR = "variance = max( variance, 0.0000001 );";
 const VSM_DEPTHS = [
   "step( mean, shadowCoord.z )",
   "step( shadowCoord.z, mean )",
@@ -329,6 +343,7 @@ export function warpShadows() {
   let vsm = parsFragment.slice(start, end);
   once(vsm, VSM_FRUSTUM, "VSM shadow test");
   VSM_DEPTHS.forEach((part) => once(vsm, part, "VSM shadow test"));
+  once(vsm, VSM_FLOOR, "VSM shadow test");
   // (where the lamps have no coordinates, which this scene never draws, the
   // test is three's)
   vsm = vsm.replace(
@@ -345,6 +360,15 @@ export function warpShadows() {
   VSM_DEPTHS.forEach((part) => {
     vsm = vsm.replace(part, part.replace("shadowCoord.z", "shadowDepth"));
   });
+  // (three's floor on the spread, 1e−7, is for depths: here it is that at
+  // the board and falls with the square of the surface's own warped
+  // height, so that higher up, where the heights are all small numbers, a
+  // covered surface still reads as covered)
+  vsm = vsm.replace(
+    VSM_FLOOR,
+    `float shadowScale = shadowDepth * ${SHADOW_WARP_BOARD.toFixed(4)};
+      variance = max( variance, 0.0000001 * shadowScale * shadowScale );`
+  );
 
   depth.vertexShader = depth.vertexShader
     .replace(DEPTH_VARYING, `${DEPTH_VARYING}\nvarying float vShadowHeight;`)
