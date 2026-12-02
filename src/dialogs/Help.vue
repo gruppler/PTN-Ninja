@@ -597,13 +597,18 @@ export default {
   top: var(--help-contents-top, 0) !important;
 }
 
-// Like the app's own drawers: on `panel`
+// On the dialog's own `ui` colour, all the way down, not just behind its
+// entries: the app's drawers use `panel`, which themes make see-through
 .help-contents .q-drawer {
-  background: var(--q-color-panel);
-  @include surface-tint(panelDark);
+  background: var(--q-color-ui);
+  @include surface-tint(isDark);
   color: var(--q-color-textDark);
-  body.panelDark & {
+  body.isDark & {
     color: var(--q-color-textLight);
+  }
+
+  .q-list {
+    background: transparent;
   }
 
   .q-item {

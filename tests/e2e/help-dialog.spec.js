@@ -550,6 +550,52 @@ test.describe("Help dialog", () => {
       await expect.poll(() => entries(page).count()).toBeGreaterThan(20);
     });
 
+    test("a short contents list leaves the drawer's own background below it", async ({
+      page,
+    }) => {
+      // The colour painted at a point in the drawer: the first background
+      // that isn't see-through, from the element there outwards
+      const backgroundAt = (page, where) =>
+        page.evaluate((where) => {
+          const drawer = document.querySelector("#help-contents .q-drawer");
+          const box = drawer.getBoundingClientRect();
+          const first = drawer.querySelector(".q-item:not(.q-item--active)");
+          const y =
+            where === "bottom"
+              ? box.bottom - 10
+              : first.getBoundingClientRect().top + 4;
+          let element = document.elementFromPoint(box.left + box.width / 2, y);
+          for (; element; element = element.parentElement) {
+            const color = getComputedStyle(element).backgroundColor;
+            if (!/rgba\(.*, 0\)$/.test(color) && color !== "transparent") {
+              return { color, inDrawer: drawer.contains(element) };
+            }
+          }
+          return null;
+        }, where);
+
+      for (const maximize of [false, true]) {
+        await page.setViewportSize({ width: 1600, height: 1000 });
+        await openHelp(page);
+        if (maximize) {
+          await header(page).locator(".dialog-maximize").click();
+        }
+        await search(page).fill("opening");
+        await expect.poll(() => entries(page).count()).toBeLessThan(8);
+        if (!maximize) {
+          await contentsButton(page).click();
+        }
+        await expect.poll(() => drawerOpen(page)).toBe(true);
+        const top = await backgroundAt(page, "entry");
+        const bottom = await backgroundAt(page, "bottom");
+        expect(bottom).toEqual(top);
+        expect(bottom.inDrawer).toBe(true);
+        await page.evaluate(() =>
+          localStorage.removeItem("dialogMaximized:Help")
+        );
+      }
+    });
+
     test("with no match, says so", async ({ page }) => {
       await page.setViewportSize({ width: 1000, height: 800 });
       await openHelp(page);
