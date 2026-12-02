@@ -18,6 +18,8 @@ test("the tiers", () => {
     shadowSize: 1024,
     layers: true,
     glass: "fake",
+    // (the bump shaded pixel by pixel: task 32)
+    fineBump: true,
   });
   expect(AUTO.minIntervals).toBe(30);
 });
