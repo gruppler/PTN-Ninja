@@ -616,6 +616,30 @@ export default class TeiBot extends Bot {
           return true;
         }
 
+        // The board can move on while the engine is getting ready: the
+        // `stop` that navigation sends reaches an engine that has not been
+        // told to go yet, and does nothing. Search where the board is now,
+        // or the engine is left running on the position it was first sent
+        // to with nothing to stop it.
+        if (
+          this.isInteractiveEnabled &&
+          !this.state.isAnalyzingGame &&
+          !this.state.isAnalyzingBranch &&
+          !this.interactiveIsGameEnd
+        ) {
+          const target = this.interactiveTPS;
+          if (target && target !== tps) {
+            tps = target;
+            plyID = this.interactivePlyID;
+            this._interactiveSearchTPS = tps;
+            this.setState({
+              tps,
+              nextTPS: tps,
+              analyzingPly: this.interactivePly,
+            });
+          }
+        }
+
         // Set position
         this._lastSearchTPS = tps;
         this._lastSearchHalfKomi = halfKomi;
