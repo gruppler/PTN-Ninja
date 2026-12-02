@@ -2926,7 +2926,8 @@ const BUILT_IN_MATERIALS = {
   },
   // (Craig's of 2026-12-01, task 31: stone pieces for both players, a
   // smooth stone board, each square its own cut, its dark squares plain;
-  // the panel the board's; a plain frame in one piece)
+  // the panel the board's; a plain frame in one piece; task 35: the board
+  // at Bump 0.2 and Contrast 0.5, the pieces as they were)
   luna: {
     all: {
       texture: "stone",
@@ -2939,17 +2940,17 @@ const BUILT_IN_MATERIALS = {
     },
     board1: {
       texture: "stone",
-      pattern: 0.25,
+      pattern: 0.5,
       scale: 0.5,
       uniqueness: 0.5,
       roughness: 0.3,
       sheen: 0,
-      bump: 0.5,
+      bump: 0.2,
       layout: "each",
       angle: 0,
     },
     board2: { texture: "none", roughness: 0.5, layout: "each" },
-    panel: { texture: "stone", pattern: 0.25, roughness: 0.3 },
+    panel: { texture: "stone", pattern: 0.5, roughness: 0.3, bump: 0.2 },
     frame: {
       texture: "none",
       roughness: 0.5,

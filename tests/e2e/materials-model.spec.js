@@ -1780,8 +1780,10 @@ test("no UI string names Noise or Color Variation", () => {
 });
 
 // (task 31) Built-in Luna's materials: Craig's export of 2026-12-01,
-// verbatim, as the theme stores them (compact: no empty slots, the players
-// together), normalising to it and drawing as it
+// verbatim but for the board's Bump and Contrast (task 35, Craig's of
+// 2026-12-02: the board, not the pieces, Bump 0.2 and Contrast 0.5), as the
+// theme stores them (compact: no empty slots, the players together),
+// normalising to it and drawing as it
 const LUNA_EXPORT = {
   all: {
     texture: "stone",
@@ -1811,13 +1813,13 @@ const LUNA_EXPORT = {
   },
   board: {
     texture: "stone",
-    pattern: 0.25,
+    pattern: 0.5,
     scale: 0.5,
     uniqueness: 0.5,
     roughness: 0.3,
     sheen: 0,
     clearcoat: 0,
-    bump: 0.5,
+    bump: 0.2,
     frost: 0,
     scaleY: null,
     scaleZ: null,
