@@ -533,15 +533,18 @@ export const TEXTURE_HEAD = /* glsl */ `
   const float TEX_RELIEF_FADE = 2.0;
   const float TEX_VEIN_ROUND = 0.08;
   // Stone's veins' relief (−0.3 × their crest's height), its crest rounded
-  // TEX_VEIN_ROUND across and twice as much more as a pixel spans of it
-  // (span, of 2v − 1): where a vein is finer than a pixel (a tight bend, a
-  // small loop where the clouds turn it), its crest, steep across so
-  // little, gave one pixel a steep tilt, which the lamps and the relief
-  // light lit as a lone dot (task 35); rounded so, its tilt there stays
-  // gentle. A vein several pixels wide is near as it was. Not on other
-  // textures (their vein is 1, past every crest).
+  // TEX_VEIN_ROUND across, and where a pixel spans more of the vein (span,
+  // of 2v − 1) than TEX_VEIN_PIXEL, as much more as twice the excess: a
+  // vein finer than a pixel (a tight bend, a small loop where the clouds
+  // turn it) had a crest as steep as a wide one's within a fraction of a
+  // pixel, which tilted that one pixel steeply, and the lamps and the
+  // relief light lit it as a lone dot (task 35). A vein a pixel wide or
+  // more is as it was (the whole frame within a level at the default
+  // view). Not on other textures (their vein is 1, past every crest).
+  const float TEX_VEIN_PIXEL = 0.1;
   float texVeinRelief(float vein, float span) {
-    float rounding = sqrt(TEX_VEIN_ROUND * TEX_VEIN_ROUND + 4.0 * span * span);
+    float past = 2.0 * max(span - TEX_VEIN_PIXEL, 0.0);
+    float rounding = sqrt(TEX_VEIN_ROUND * TEX_VEIN_ROUND + past * past);
     return -0.3
       * pow(max(1.0 - sqrt(vein * vein + rounding * rounding), 0.0), 7.0);
   }
