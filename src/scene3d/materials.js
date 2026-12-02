@@ -19,6 +19,7 @@ import {
   GLASS_FROST_WHITE,
   GLASS_ROUGHNESS,
   GROUP_SCALE,
+  FINE_BUMP,
   OCTAVES,
   RECIPES,
   TEXTURE_FRAGMENT,
@@ -610,22 +611,29 @@ const octaveDefines = (octaves) => ({
 // (the board, panel and frame, alike in both, share theirs).
 const textureDefines = (group) => ({
   ...octaveDefines(OCTAVES),
+  TEX_FINE_BUMP: FINE_BUMP ? 1 : 0,
   MAT_GROUP_SCALE: GROUP_SCALE[group].toFixed(4),
   MAT_WOOD_STRETCH: RECIPES.wood.stretch[group].toFixed(4),
 });
 
 // Sets how finely a material draws its texture, for a Quality tier
-// (tiers.js): `octaves` of noise, where it has a texture (and so its
+// (tiers.js): `octaves` of noise and its bump `fineBump` or not
+// (textures.js TEX_FINE_BUMP), where it has a texture (and so its
 // defines: its near surface's, faded twin's, inner sides' and shadow's too,
 // which copy them), and with `layers` the sheen's and clearcoat's layers
 // compiled in, where it has them at all (made with `layers`, or a twin of
 // one). Recompiles it if anything changed; returns whether it did.
-export function setMaterialDetail(material, { octaves, layers }) {
+export function setMaterialDetail(material, { octaves, layers, fineBump }) {
   let changed = false;
   if (material.defines && "PROC_OCTAVES" in material.defines) {
     const next = octaveDefines(octaves);
     if (material.defines.PROC_OCTAVES !== next.PROC_OCTAVES) {
       Object.assign(material.defines, next);
+      changed = true;
+    }
+    const fine = fineBump ? 1 : 0;
+    if (material.defines.TEX_FINE_BUMP !== fine) {
+      material.defines.TEX_FINE_BUMP = fine;
       changed = true;
     }
   }

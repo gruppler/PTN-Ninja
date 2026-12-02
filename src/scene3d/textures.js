@@ -201,6 +201,10 @@ export function replaceChunk(source, chunk, text) {
 // (materials.js), Medium's; each Quality tier sets its own
 // (utils/quality.js QUALITY's octaves, tiers.js)
 export const OCTAVES = 3;
+// Whether a texture's bump is shaded from its height taken again in each
+// pixel (TEX_FINE_BUMP), Medium's; each Quality tier sets its own
+// (utils/quality.js QUALITY's fineBump)
+export const FINE_BUMP = true;
 
 // Each texture's recipe: its colour's contrast at pattern 0.5 (at pattern p
 // the colour is multiplied by 1 + 2·p·contrast·d), its roughness's
@@ -523,6 +527,13 @@ export const TEXTURE_HEAD = /* glsl */ `
   // wide, stepped as the pixels are.
   const float TEX_RELIEF_FADE = 2.0;
   const float TEX_VEIN_ROUND = 0.08;
+  // Whether the bump is shaded from the height taken again in each pixel
+  // (1), or from its screen derivatives (0), and how far on it is taken,
+  // in pixels (TEXTURE_FRAGMENT)
+  #ifndef TEX_FINE_BUMP
+    #define TEX_FINE_BUMP 0
+  #endif
+  const float TEX_BUMP_STEP = 0.5;
   // Stone's noise: as texNoise, of the point turned (STONE_TURN), eased
   // by a quintic, whose slope is smooth across the lattice's cells. Value
   // noise eased by a cubic has creases in its slope on each cell's faces,
@@ -796,10 +807,15 @@ export const TEXTURE_HEAD = /* glsl */ `
   // on the board's axes (layout.js squarePattern's boardAngle: a One Piece
   // inside's angle, else 0, its scales turned with its pattern); turn,
   // frame and angle read on the board's squares, and on the frame and the
-  // board's sides laid One Piece (uMatSeamless), unread elsewhere)
+  // board's sides laid One Piece (uMatSeamless), unread elsewhere; dpx and
+  // dpy: a pixel's step in p across the screen and down it, its screen
+  // derivatives, which the caller takes, so that it may take the surface
+  // where a branch has chosen to)
   Surface surfaceAt(
     int kind,
     vec3 p,
+    vec3 dpx,
+    vec3 dpy,
     vec3 nrm,
     float seed,
     vec4 a,
@@ -811,12 +827,10 @@ export const TEXTURE_HEAD = /* glsl */ `
     float variation,
     bool laid
   ) {
-    // How much of p a pixel spans, and the way across the surface in p (its
-    // normal in p), all taken before anything branches; and a pixel's step
-    // in p each way on screen, for wood's own footprint
-    vec3 dpx = dFdx(p);
-    vec3 dpy = dFdy(p);
-    float fw = length(fwidth(p));
+    // How much of p a pixel spans (as fwidth(p)), and the way across the
+    // surface in p (its normal in p); and a pixel's step in p each way on
+    // screen, for wood's own footprint
+    float fw = length(abs(dpx) + abs(dpy));
     vec3 across = cross(dpx, dpy);
     Surface s = Surface(0.0, 0.0, 0.0, 0.0, 1.0);
     if (kind < 1 || kind > 3) {
@@ -1165,16 +1179,17 @@ export const TEXTURE_HEAD = /* glsl */ `
     s.r = 2.0 * a.y * TEX_ROUGH[kind] * rd;
     return s;
   }
-  // The normal tilted by a height h (in squares) over the surface at pos
-  // (the view), by its screen derivatives; on a back face (a DoubleSide
-  // material's), the other way, as three.js's own bump map does
-  vec3 texBump(vec3 pos, vec3 nrm, float h) {
+  // The normal tilted by a height (in squares) over the surface at pos (the
+  // view), by how much the height changes a pixel across the screen and a
+  // pixel down it (dh); on a back face (a DoubleSide material's), the other
+  // way, as three.js's own bump map does
+  vec3 texBump(vec3 pos, vec3 nrm, vec2 dh) {
     vec3 sx = dFdx(pos);
     vec3 sy = dFdy(pos);
     vec3 r1 = cross(sy, nrm);
     vec3 r2 = cross(nrm, sx);
     float det = dot(sx, r1) * (gl_FrontFacing ? 1.0 : -1.0);
-    vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
+    vec3 grad = sign(det) * (dh.x * r1 + dh.y * r2);
     vec3 bumped = abs(det) * nrm - grad;
     return dot(bumped, bumped) > 0.0 ? normalize(bumped) : nrm;
   }
@@ -1268,23 +1283,48 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
       }
     #endif
   #endif
-  Surface tex = surfaceAt(
-    texKind,
-    texRail.xyz * MAT_GROUP_SCALE,
-    texNormal,
-    vMatSeed + 7.31 * texRail.w,
-    matA,
-    texScales,
-    texSquare,
-    texTurn,
-    texFrame,
-    texAngle,
-    matC.y,
-    texRail.w > 0.0
-  );
+  // (its point, and a pixel's step in it across the screen and down it,
+  // taken before anything branches)
+  vec3 texP = texRail.xyz * MAT_GROUP_SCALE;
+  vec3 texDpx = dFdx(texP);
+  vec3 texDpy = dFdy(texP);
+  #define TEX_SURFACE(p) surfaceAt( \
+    texKind, \
+    p, \
+    texDpx, \
+    texDpy, \
+    texNormal, \
+    vMatSeed + 7.31 * texRail.w, \
+    matA, \
+    texScales, \
+    texSquare, \
+    texTurn, \
+    texFrame, \
+    texAngle, \
+    matC.y, \
+    texRail.w > 0.0 \
+  )
+  Surface tex = TEX_SURFACE(texP);
+  // The height's change a pixel across the screen and a pixel down it, for
+  // the bump. From the height's own screen derivatives, which the GPU takes
+  // once for each 2 x 2 pixels, the bump was shaded in blocks of 2 x 2
+  // pixels, plain close up where the relief is fine (task 32): with
+  // TEX_FINE_BUMP, from the height taken again TEX_BUMP_STEP of a pixel on
+  // each way, in each pixel, where the part has a bump
+  vec2 texDh = vec2(0.0);
+  #if TEX_FINE_BUMP
+    if (matA.w > 0.0 && texKind >= 1 && texKind <= 3) {
+      texDh = (vec2(
+        TEX_SURFACE(texP + TEX_BUMP_STEP * texDpx).h,
+        TEX_SURFACE(texP + TEX_BUMP_STEP * texDpy).h
+      ) - tex.h) / TEX_BUMP_STEP;
+    }
+  #endif
+  #undef TEX_SURFACE
   // (faded out by uMatFade, to plain at 0; the grain d after wood's
   // sharpening, below, so that it fades in step with the bands)
   tex.h *= uMatFade;
+  texDh *= uMatFade;
   tex.r *= uMatFade;
   tex.v *= uMatFade;
   float texTop = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
@@ -1331,7 +1371,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   float texR = tex.r;
   // The height, in the view's units: times the part's own scale (a mini
   // piece's), as the view's derivatives are
-  float texH = tex.h * matA.w * TEX_BUMP[texKind]
+  float texHScale = matA.w * TEX_BUMP[texKind]
     * length(dFdx(vViewPosition)) / max(length(dFdx(MAT_POS)), 1e-6);
   // (wood's relief as deep as its pattern is large, so that a Bump tilts it
   // alike at every Scale: its range is finer than its recipe's size, where
@@ -1339,8 +1379,14 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // draw it, surfaceAt's relief, so that no way tilts more than one Scale
   // would)
   if (texKind == 2) {
-    texH /= max(tex.relief, 1e-4);
+    texHScale /= max(tex.relief, 1e-4);
   }
+  float texH = tex.h * texHScale;
+  #if TEX_FINE_BUMP
+    texDh *= texHScale;
+  #else
+    texDh = vec2(dFdx(texH), dFdy(texH));
+  #endif
   // Whether the look changes between this pixel and a neighbour its
   // derivatives take (a piece's slots, whose looks may differ, meet within
   // its triangles): there the height can step from one look's relief to the
@@ -1357,7 +1403,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
 // branch, as derivatives must be)
 export const TEXTURE_NORMAL = /* glsl */ `
   vec3 texPlainNormal = normal;
-  vec3 texBumped = texBump(-vViewPosition, normal, texH);
+  vec3 texBumped = texBump(-vViewPosition, normal, texDh);
   normal = texSeam ? normal : texBumped;
 `;
 

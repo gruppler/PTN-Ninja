@@ -149,6 +149,7 @@ test("each tier sets resolution, detail, shadows and glass", async ({
       shadowSize: wanted.shadowSize,
       layers: wanted.layers,
       glass: wanted.glass,
+      fineBump: wanted.fineBump,
     });
     expect(lamps[0].mapSize, tier).toBe(wanted.shadowSize);
     expect(lamps.slice(1).map((lamp) => lamp.mapSize)).toEqual(

@@ -4268,6 +4268,83 @@ for (const texture of TEXTURES) {
   });
 }
 
+// How blocky the shading is in the middle of the scene, 600 by 400 of the
+// drawing buffer's pixels, as drawn now: the mean step in luminance (levels)
+// between neighbours within the GPU's 2 x 2 pixel quads (those whose
+// derivatives are taken together) over the mean step between neighbours in
+// quads side by side, across rows and columns alike. Shading smooth from
+// pixel to pixel steps alike within quads and across them (1); shading
+// drawn from derivatives a quad shares steps only across them (toward 0).
+const quadSteps = (page) =>
+  page.evaluate(() => {
+    const vm = window.__vm.BoardScene;
+    vm.scene.readPixel(0, 0);
+    const gl = vm.$el.getContext("webgl2");
+    const w = 600;
+    const h = 400;
+    // (quads start at even pixels of the drawing buffer)
+    const x0 = 2 * Math.floor((gl.drawingBufferWidth - w) / 4);
+    const y0 = 2 * Math.floor((gl.drawingBufferHeight - h) / 4);
+    const data = new Uint8Array(w * h * 4);
+    gl.readPixels(x0, y0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const lum = (x, y) => {
+      const i = (y * w + x) * 4;
+      return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    };
+    const within = [0, 0];
+    const across = [0, 0];
+    for (let y = 0; y < h - 1; y++) {
+      for (let x = 0; x < w - 1; x++) {
+        [
+          [x, Math.abs(lum(x + 1, y) - lum(x, y))],
+          [y, Math.abs(lum(x, y + 1) - lum(x, y))],
+        ].forEach(([at, step]) => {
+          const sum = at % 2 ? across : within;
+          sum[0] += step;
+          sum[1] += 1;
+        });
+      }
+    }
+    return {
+      within: within[0] / within[1],
+      across: across[0] / across[1],
+    };
+  });
+
+// Bump high and Roughness low on every part, close up (the most zoom, tilted
+// a little), at Medium and High: the relief's shading changes pixel by
+// pixel, not in blocks of the 2 x 2 pixels whose derivatives the GPU takes
+// together. Measured by quadSteps: the bump from the height's screen
+// derivatives drew steps within quads a tenth to a third of those across
+// them, at every tier (Craig, 2026-12-01: "the bump map makes the texture
+// appear pixelated"). Low keeps that bump (utils/quality.js fineBump).
+for (const tier of ["medium", "high"]) {
+  test(`bumps are shaded smoothly close up${tierTitle(tier)}`, async ({
+    page,
+  }) => {
+    await loadPTN(page, LONE_FLAT);
+    await topView(page).enter3D();
+    await atTier(page, tier);
+    await setUI(page, "board3DZoom", 3);
+    await view(page, [0, 0.35]);
+    const found = {};
+    for (const texture of TEXTURES) {
+      await setMaterials(
+        page,
+        allOf(texture, { pattern: 0, uniqueness: 0, bump: 1, roughness: 0.05 })
+      );
+      const { within, across } = await quadSteps(page);
+      found[texture] = +(within / across).toFixed(3);
+      // (the relief is seen, its steps across quads a third of a level or
+      // more on average)
+      expect(across, `${texture}: ${across}`).toBeGreaterThan(0.3);
+    }
+    for (const texture of TEXTURES) {
+      expect(found[texture], JSON.stringify(found)).toBeGreaterThan(0.7);
+    }
+  });
+}
+
 // How many pixels round the flat on d3, as drawn now, stand out from all
 // eight of their neighbours by more than `levels` (luminance, in levels),
 // the same way: one-pixel dots. The relief, its fine detail faded out before

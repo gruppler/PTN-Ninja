@@ -45,7 +45,7 @@ export const SOFTNESS_SIZE = 1024;
 // change with the tier (lights.js SHADOW_RADIUS 4 is Medium's); blurSamples
 // from the scaled radius. With it, the renderer's pixel ratio (the tier's
 // cap on the device's, or `pixelRatio` where given), and every material of
-// `pieces` and `surfaces` (lists) at the tier's octaves and layers:
+// `pieces` and `surfaces` (lists) at the tier's octaves, layers and bump:
 // recompiled, if they change, as they are next drawn (or precompiled).
 // `shadowSize`, where given, is the key lamp's map in place of the tier's
 // (tests' cheap scenes): the blur is still the tier's. `lights` may be
@@ -78,7 +78,11 @@ export function applyTier(
       softness
     );
   }
-  const detail = { octaves: quality.octaves, layers: quality.layers };
+  const detail = {
+    octaves: quality.octaves,
+    layers: quality.layers,
+    fineBump: quality.fineBump,
+  };
   [...pieces, ...surfaces].forEach((material) =>
     setMaterialDetail(material, detail)
   );
@@ -158,7 +162,11 @@ export function compileTier(
   { tier, variants = [], surfaces = [] }
 ) {
   const quality = QUALITY[tier] || QUALITY.medium;
-  const detail = { octaves: quality.octaves, layers: quality.layers };
+  const detail = {
+    octaves: quality.octaves,
+    layers: quality.layers,
+    fineBump: quality.fineBump,
+  };
   const copies = new Map();
   const others = [];
   const copy = (material) => {

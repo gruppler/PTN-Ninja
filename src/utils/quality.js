@@ -6,7 +6,10 @@
 // pixelRatio caps min(devicePixelRatio, pixelRatio); shadowSize is the key
 // lamp's map, the fill lamps' half (never under 256); layers: sheen and
 // clearcoat compiled; glass: how glass pieces are drawn ("today", "fake",
-// "screen": scene3d/glass.js).
+// "screen": scene3d/glass.js); fineBump: a texture's bump shaded from its
+// height taken again in each pixel (scene3d/textures.js TEX_FINE_BUMP),
+// smooth close up, for two more takes of the texture where it has a bump;
+// else from the height's screen derivatives, in blocks of 2 x 2 pixels.
 // Shadows are redrawn in every moving frame at every tier.
 export const QUALITY = {
   low: {
@@ -15,6 +18,7 @@ export const QUALITY = {
     shadowSize: 512,
     layers: false,
     glass: "today",
+    fineBump: false,
   },
   medium: {
     pixelRatio: 1.5,
@@ -22,6 +26,7 @@ export const QUALITY = {
     shadowSize: 1024,
     layers: true,
     glass: "fake",
+    fineBump: true,
   },
   high: {
     pixelRatio: 2,
@@ -29,6 +34,7 @@ export const QUALITY = {
     shadowSize: 2048,
     layers: true,
     glass: "screen",
+    fineBump: true,
   },
 };
 
