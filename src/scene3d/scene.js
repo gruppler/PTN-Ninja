@@ -873,6 +873,11 @@ export function createScene(
     }
   };
 
+  // Whether the drawing buffer has the stencil buffer asked for (High's
+  // glass marks where opaque sides lie in it, glass.js)
+  const stencilled = Boolean(
+    (renderer.getContext().getContextAttributes() || {}).stencil
+  );
   // The opaque sides of see-through pieces shown (glass.inFront)
   const drawnInnerSides = () =>
     Object.values(innerMeshes).filter((mesh) => mesh.visible);
@@ -900,8 +905,11 @@ export function createScene(
     // only over the patches: among the opaque things they write nothing,
     // but are still drawn there, so that three uploads their buffers before
     // the glass's hooks (glass.js) draw them directly)
+    // (and only with a stencil buffer, which marks where they lie: without
+    // one, they are drawn among the opaque things as ever, and the patches
+    // over them bend them)
     const glassInFront = glass.patchesShown().length > 0;
-    const again = glassInFront ? drawnInnerSides() : [];
+    const again = glassInFront && stencilled ? drawnInnerSides() : [];
     const muted = [...new Set(again.map((mesh) => mesh.material))];
     muted.forEach((material) => {
       material.colorWrite = false;

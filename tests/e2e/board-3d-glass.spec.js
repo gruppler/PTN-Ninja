@@ -2794,10 +2794,49 @@ test("both passes bend what is behind glass by the nearest glass piece", async (
   }
 });
 
+// Every frame copy filled, as it is taken, with a pattern of its texels'
+// places (red and green: stripes 4 texels wide across x and y), till
+// plainCopies
+const patternCopies = (page) =>
+  page.evaluate(() => {
+    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+    const copy = gl.copyTexSubImage2D;
+    gl.copyTexSubImage2D = function (...args) {
+      copy.apply(this, args);
+      const [target, level, xo, yo, , , w, h] = args;
+      const fill = new Uint8Array(w * h * 4);
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) {
+          const k = (j * w + i) * 4;
+          fill[k] = (xo + i) & 4 ? 255 : 0;
+          fill[k + 1] = (yo + j) & 4 ? 255 : 0;
+          fill[k + 3] = 255;
+        }
+      }
+      gl.texSubImage2D(
+        target,
+        level,
+        xo,
+        yo,
+        w,
+        h,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        fill
+      );
+    };
+  });
+const plainCopies = (page) =>
+  page.evaluate(() => {
+    const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+    delete gl.copyTexSubImage2D;
+  });
 // A glass piece behind another on the screen is seen through it: over the
 // pixels of a glass capstone on c2 (as it shows alone), the front canvas
 // hides more of what is behind it with a glass stack behind it (c3) than
-// without; at High bent, at Medium unbent.
+// without; at Medium unbent, at High bent: with every frame copy a
+// pattern, where the stack shows through the capstone the pattern shows
+// there, not the stack drawn straight.
 test("glass behind glass is seen through it", async ({ page }) => {
   await show(page, "classic", '[Size "6"]');
   await saveCopy(page, "classic", BLACK_AND_GLASS);
@@ -2823,6 +2862,28 @@ test("glass behind glass is seen through it", async ({ page }) => {
       behind
     ).toFixed(0)} with a stack behind`;
     expect(sum(behind) - sum(alone), what).toBeGreaterThan(0.05 * sum(alone));
+    if (tier === "high") {
+      // (the capstone's pixels the stack shows through)
+      const through = cap.filter((i) => Math.abs(behind[i] - alone[i]) > 8);
+      const box = await boxAround(page, ["c2"]);
+      await patternCopies(page);
+      let pixels;
+      try {
+        pixels = await canvases(page, box);
+      } finally {
+        await plainCopies(page);
+      }
+      // (the pattern's red, green, yellow or black, under the capstone's
+      // grey; the stack's own colour is bluer)
+      const bent = through.filter((i) => {
+        const [r, g, b] = pixels[i].front;
+        return Math.max(r, g) > b + 30 || r + g + b < 120;
+      }).length;
+      expect(
+        bent,
+        `${what}; the pattern on ${bent} of the ${through.length} the stack shows through`
+      ).toBeGreaterThanOrEqual(0.8 * through.length);
+    }
   }
 });
 

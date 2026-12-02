@@ -775,26 +775,37 @@ export const GLASS_SHADOW = 0.6;    // shadow and contact shade under glass, × 
 export const GLASS_BLUR = 0.02;     // High: frost 1 blurs over 2% of the buffer's height
 export const GLASS_REFLECTION;      // the environment's reflection on glass, × three's;
                                     // settled in Step 4 (tuning value glassReflection)
-export function glassMaterial(material) // three's PHYSICAL defines kept,
-                                    // GLASS_FAKE defined, the piece material's uniforms
-                                    // shared, premultiplied output (no channel over its
-                                    // alpha), front pass, at Medium and High
-export function glassBackMaterial(material) // far inner faces (BackSide, 0.85)
+export const GLASS_FAR, GLASS_FAR_SIDE; // a glass material's pass (uGlassPass):
+                                    // all but the nearest glass on each pixel; the far
+                                    // side (BackSide, not facing down); 0 the nearest
+export function glassMaterial(material, pass = 0) // three's PHYSICAL defines
+                                    // kept, GLASS_FAKE defined, the piece material's
+                                    // uniforms shared, premultiplied output (no channel
+                                    // over its alpha), front pass, at Medium and High;
+                                    // one program for every pass
 export function glassPatchMaterial(material) // High: GLASS_SCREEN, the copy sampled
-                                    // refracted, opaque, main pass (0.95), the piece's
-                                    // own geometry, instances and vertex shader
-export function createFrameCopy(renderer) // High: → { hook, bytes(), setMips(),
+                                    // refracted, opaque, each pass, the piece's own
+                                    // geometry, instances and vertex shader
+export function glassIdsMaterial()  // the places of the nearest glass
+export function createGlassIds(renderer, uniforms) // → { material, draw(scene,
+                                    //   camera, layer), bytes(), free(), dispose() }
+export function createFrameCopy(renderer, uniforms, name) // High: → { hook,
+                                    //   bytes(), setMips(), taken(), newFrame(),
                                     //   free(), dispose() }
 // Which pass draws each piece mesh at a mode: at every mode a see-through
 // mesh (glass or not), its near and inner meshes are drawn in the front
-// pass only, over the interface, and the farther glass layers' twins too
-// (frontOnly); at "screen" each pass draws each glass mesh's patches after
-// a copy's hook: the front pass one copy per glass layer in view, the main
-// pass one (amended by Task 28; Task 26 removed the far faces)
+// pass only, over the interface, and at Medium and High the far glass and
+// far sides too (frontOnly), after the places of the nearest glass are drawn
+// (drawIds); at "screen" the main pass draws each glass mesh's patch after
+// its one copy's hook, the front pass after its two (before and after the
+// far glass) (amended by Task 28 fix round 2; Task 26 removed the far faces,
+// fix round 2 drew the far side again, its base left out)
 export function createGlassLayer(scene, renderer) // → { setMode(mode), mode(),
-  //   update(meshes, looks), sync(camera), isGlass(key), frontOnly(),
-  //   patchesShown(), inFront(on), materials(), stats(), restore(), dispose() }
-// scene.js: stats() gains glass: { mode, meshes (glass meshes shown), copyBytes }
+  //   update(meshes, looks), sync(), drawIds(camera), isGlass(key),
+  //   frontOnly(), patchesShown(), inFront(on, opaque), materials(), stats(),
+  //   restore(), dispose() }
+// scene.js: stats() gains glass: { mode, meshes (glass meshes shown), copyBytes,
+//   idBytes, twins, patches, copies, idCalls, shine }
 ```
 
 Glass pieces, decided (glass surfaces stay as Task 3 draws them, at every tier):
@@ -802,7 +813,7 @@ Glass pieces, decided (glass surfaces stay as Task 3 draws them, at every tier):
 - **Which meshes:** a piece mesh is glass when any of its surfaces is (`pieceLooks(…).glass`). Opaque surfaces of a glass mesh draw opaque. Faded pieces are drawn as today's faded pieces at every tier (front pass, 1.4/1.5); mini pieces are glass like any piece.
 - **Low (`today`):** the branch head's see-through drawing plus `lowFrost`, as Task 3 left it (`lowGlass` true). No new programs, passes or memory.
 - **Medium (`fake`):** the spike's fake glass: Schlick Fresnel at `GLASS_IOR`; the path through the piece traced in its own frame (box for flats and walls, cylinder for capstones, the orthographic camera at Perspective 0 handled); `T = (1 − alpha)^(L / L0)`, L0 the thickness the alpha means (a flat face-on, a capstone's height), L/L0 clamped to 0.6..6; highlights and reflections not dimmed by alpha; far inner faces; roughness `glassRoughness(frost)`; frost raises the cover and whitens with `GLASS_FROST_COVER` and `GLASS_FROST_WHITE` in the shader (`lowFrost` not applied). No refraction.
-- **High (`screen`):** the front pass draws Medium's glass. The main pass, after its opaque things, copies the frame (the hook, 0.92) and draws over each glass mesh an opaque patch (`glassPatchMaterial`, 0.95, depth-tested and written): the refracted ray (1/ior) walked the traced path, the exit point projected and the copy sampled there (sRGB-decoded, clamped at the screen's edges); frost samples the copy at lod `log2(max(1, frost × GLASS_BLUR × height px))`. No glass colour or highlights in the patch. Over the board the page composites the front's glass over it, `glassRgb + through · refracted`; over the interface the DOM covers the patch and the glass is Medium's there, with no seam. (Amended by Task 28: the front pass draws patches too, from copies of its own, so an opaque piece behind glass is seen once, bent; glass behind glass is drawn in layers, farthest first, each layer's patches from a copy holding the layers behind it, up to `GLASS_LAYERS`; the board seen through two glass pieces is bent by the nearer only.)
+- **High (`screen`):** the front pass draws Medium's glass. The main pass, after its opaque things, copies the frame (the hook, 0.92) and draws over each glass mesh an opaque patch (`glassPatchMaterial`, 0.95, depth-tested and written): the refracted ray (1/ior) walked the traced path, the exit point projected and the copy sampled there (sRGB-decoded, clamped at the screen's edges); frost samples the copy at lod `log2(max(1, frost × GLASS_BLUR × height px))`. No glass colour or highlights in the patch. Over the board the page composites the front's glass over it, `glassRgb + through · refracted`; over the interface the DOM covers the patch and the glass is Medium's there, with no seam. (Amended by Task 28: the front pass draws patches too, from copies of its own, so an opaque piece behind glass is seen once, bent. Fix round 2: glass behind glass is drawn per pixel, all but the nearest glass on each pixel (by the places of the nearest, `createGlassIds`), unbent, before the front pass's second copy, so every glass piece behind glass is seen through it, bent by the nearest, and nothing changes at once as the view or a piece moves; the board seen through two glass pieces is bent by the nearer only. Frost blurs by 16 taps over a disc, each from a mipmap level as coarse as the taps lie apart.)
 - **Where (every tier, fix round 2):** glass is drawn in the front pass, over the DOM between the canvases (header, player bars, move number, coordinates), as see-through pieces are at Low; its output is valid premultiplied colour. The outline stays in the front pass at 1.2.
 - **Shadows:** under glass the dithered see-through shadow and the contact shade are `GLASS_SHADOW` × today's, untinted. Low keeps today's.
 - **Readable colour:** glass's environment reflection is scaled by `GLASS_REFLECTION` so that the nearest glass flat keeps its colour and the top-view parity holds.
