@@ -4405,24 +4405,43 @@ const dotsRound = (page, levels) =>
 // of light or dark along the line. Seen from the side, close up, round a
 // flat: as few dots with bump 1 as with bump 0 (none, as measured; the
 // ticks a step of the height drew were 107 there), and as few again with
-// the border's bump 0
+// the border's bump 0. (Task 35: the relief light, on by default since,
+// lights the bump's relief everywhere, in dots this count takes for ticks:
+// 37 round the flat at bump 1, 38 with the border's bump 0. Those counts
+// are made with it off, as the lamps alone light it; with it on, a border
+// of another look adds no dots to the relief's own.)
 test("bump draws no ticks where a piece's slots meet", async ({ page }) => {
   await show(page, "classic", LONE_FLAT, [-1, 2]);
   await orthographic(page);
   await setUI(page, "board3DZoom", 3);
   await sceneAtRest(page);
   const dots = {};
-  await setMaterials(page, allOf("wood", { pattern: 0, bump: 0 }));
-  dots.flat = await dotsRound(page, 12);
-  await setMaterials(page, allOf("wood", { pattern: 0, bump: 1 }));
-  dots.bumped = await dotsRound(page, 12);
   const border = allOf("wood", { pattern: 0, bump: 1 });
   border.players[1].flatBorder = { texture: "wood", pattern: 0, bump: 0 };
-  await setMaterials(page, border);
-  dots.borderFlat = await dotsRound(page, 12);
+  const count = async () => {
+    await setMaterials(page, allOf("wood", { pattern: 0, bump: 0 }));
+    const flat = await dotsRound(page, 12);
+    await setMaterials(page, allOf("wood", { pattern: 0, bump: 1 }));
+    const bumped = await dotsRound(page, 12);
+    await setMaterials(page, border);
+    const borderFlat = await dotsRound(page, 12);
+    return { flat, bumped, borderFlat };
+  };
+  try {
+    await page.evaluate(() =>
+      window.__vm.BoardScene.scene.setTuning({ reliefLight: 0 })
+    );
+    dots.lamps = await count();
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+  }
+  dots.relief = await count();
   const label = JSON.stringify(dots);
-  expect(dots.bumped, label).toBeLessThanOrEqual(dots.flat + 2);
-  expect(dots.borderFlat, label).toBeLessThanOrEqual(dots.flat + 2);
+  expect(dots.lamps.bumped, label).toBeLessThanOrEqual(dots.lamps.flat + 2);
+  expect(dots.lamps.borderFlat, label).toBeLessThanOrEqual(dots.lamps.flat + 2);
+  expect(dots.relief.borderFlat, label).toBeLessThanOrEqual(
+    dots.relief.bumped + 2
+  );
 });
 
 test("bump keeps the colour from straight above", async ({ page }) => {
