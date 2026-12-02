@@ -262,11 +262,12 @@ test("glass draws by tier", async ({ page }) => {
   // Every kind of both players' pieces shows, and is glass
   expect(medium.glass.meshes).toBe(6);
   expect(medium.glass.copyBytes).toBe(0);
-  // No more calls but the glass behind glass (glass.js GLASS_FAR), a twin
-  // of each glass mesh; and before the front pass, the places of the
-  // nearest glass, one call each glass mesh (createGlassIds)
-  expect(medium.glass.twins).toBe(6);
-  expect(medium.calls).toBe(low.calls + 6);
+  // No more calls but the glass behind glass and the far side of each
+  // glass piece (glass.js GLASS_FAR, GLASS_FAR_SIDE), two twins of each
+  // glass mesh; and before the front pass, the places of the nearest
+  // glass, one call each glass mesh (createGlassIds)
+  expect(medium.glass.twins).toBe(12);
+  expect(medium.calls).toBe(low.calls + 12);
   expect(medium.glass.idCalls).toBe(6);
   const pixels = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
@@ -282,11 +283,11 @@ test("glass draws by tier", async ({ page }) => {
   // cover what it draws behind the glass with their bent copy), and a hook
   // for each frame copy: the main pass's, and the front pass's before and
   // after the glass behind glass, each a texture of its own
-  expect(high.glass.twins).toBe(6);
+  expect(high.glass.twins).toBe(12);
   expect(high.glass.patches).toBe(6);
   expect(high.glass.copies).toBe(3);
   expect(high.glass.idCalls).toBe(6);
-  expect(high.calls).toBe(low.calls + 6 + 2 * 6 + 3);
+  expect(high.calls).toBe(low.calls + 12 + 2 * 6 + 3);
   expect(high.glass.copyBytes).toBe(2 * 4 * pixels);
   // With frost, mipmaps, the copy rounded up to copyMultiple's each way
   // (16: 980 × 582 at 1280 × 800, a copy of 992 × 592)
@@ -2823,6 +2824,62 @@ test("glass behind glass is seen through it", async ({ page }) => {
     ).toFixed(0)} with a stack behind`;
     expect(sum(behind) - sum(alone), what).toBeGreaterThan(0.05 * sum(alone));
   }
+});
+
+// A glass capstone shows its own far side through itself: its far rim and
+// the far side of its border, as a solid block of glass would. A lone
+// glass capstone (LONE_CAP) whose border is black, then as its fill (no
+// border to see), close up, from 45° and from low down: the page's pixels
+// round it that differ between the two at Medium (outside those that
+// differ at Low, which draws no far side: its near border, a pixel round),
+// are its far side's border seen through it. (High draws the far side's
+// shine, bent, but not its border: glass.js uGlassFarBorder.)
+test("a glass capstone shows its far side through itself", async ({ page }) => {
+  await show(page, "classic", LONE_CAP);
+  const found = [];
+  for (const elevation of [45, 72]) {
+    // The page's luminance round the capstone, by tier and border
+    const seen = {};
+    for (const tier of ["low", "medium"]) {
+      for (const border of ["#000000", "#cfd8dc80"]) {
+        await saveCopy(page, "classic", {
+          ...GLASS_COLORS,
+          player1border: border,
+        });
+        await atTier(page, tier);
+        await turntable(page, [0, elevation], 3);
+        const box = await boxAround(page, ["c3"]);
+        seen[tier + border] = (await canvases(page, box)).map(
+          ({ front, main }) => {
+            const a = front[3] / 255;
+            const [r, g, b] = [0, 1, 2].map(
+              (c) => front[c] * a + main[c] * (1 - a)
+            );
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          }
+        );
+        seen.w = Math.round(box[2]) - Math.round(box[0]);
+      }
+    }
+    const { w } = seen;
+    const differ = (tier) =>
+      seen[tier + "#000000"].map(
+        (v, i) => Math.abs(v - seen[tier + "#cfd8dc80"][i]) > 8
+      );
+    // (the near border at Low, and a pixel round it)
+    const low = differ("low");
+    const near = low.map((on, i) =>
+      [-w - 1, -w, -w + 1, -1, 0, 1, w - 1, w, w + 1].some((k) => low[i + k])
+    );
+    for (const tier of ["medium"]) {
+      const far = differ(tier).filter((on, i) => on && !near[i]).length;
+      found.push({ tier, elevation, far });
+    }
+  }
+  const what = found
+    .map(({ tier, elevation, far }) => `${tier} at ${elevation}°: ${far}`)
+    .join(", ");
+  found.forEach(({ far }) => expect(far, what).toBeGreaterThan(100));
 });
 
 // The page's pixels (the front canvas over the main one) inside `box`, as

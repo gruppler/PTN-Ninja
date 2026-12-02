@@ -14,6 +14,7 @@ import {
 } from "three";
 import { QUALITY } from "../utils/quality";
 import {
+  GLASS_FAR_SIDE,
   glassMaterial,
   glassIdsMaterial,
   glassPatchMaterial,
@@ -611,6 +612,14 @@ export function pieceVariants({
         material: keep(glassMaterial(seeThrough)),
         receiveShadow: true,
         depth: seeThroughDepth,
+      },
+      // (its far side, glass.js GLASS_FAR_SIDE)
+      {
+        geometry,
+        color: true,
+        material: keep(glassMaterial(seeThrough, GLASS_FAR_SIDE)),
+        receiveShadow: true,
+        depth: noShadow,
       },
     ];
     glassVariants.fake.push(...fake);
