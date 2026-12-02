@@ -250,7 +250,8 @@ const PANEL_TURN = -Math.PI / 2;
 // Medium and High (glass.js GLASS_REFLECTION), and how much of their shine
 // (the lamps' highlights and that reflection) shows, as a share of what the
 // camera's tilt shows (glass.js glassShine). And task 21's prototypes, for
-// Craig to judge, each off at its default: the relief light's strength and
+// Craig to judge, each off at its default but the relief light (on since
+// task 35): the relief light's strength and
 // its elevation and azimuth, in degrees (textures.js RELIEF_LIGHT); the
 // cavity's strength (CAVITY); the sheen layer's roughness (at
 // SHEEN_ROUGHNESS, as it always was); and how far a capstone's shade on the

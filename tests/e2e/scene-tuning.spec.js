@@ -42,8 +42,8 @@ const TUNED = {
   edgeBand: 0.05,
   glassReflection: 2,
   glassShine: 1,
-  // Task 21's prototypes, each off
-  reliefLight: 0,
+  // Task 21's prototypes, each off but the relief light (on since task 35)
+  reliefLight: 1,
   reliefElevation: 20,
   reliefAzimuth: 45,
   cavity: 0,

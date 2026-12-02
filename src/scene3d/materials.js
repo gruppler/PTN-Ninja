@@ -490,7 +490,8 @@ const LOW_GLASS_FRAGMENT = /* glsl */ `
 `;
 
 // The tuning panel's prototypes of how a textured material draws its
-// relief (task 21), at their defaults, which change nothing: one set, which
+// relief (task 21), at their defaults, which change nothing but the relief
+// light's (on since task 35): one set, which
 // every textured material of a scene shares (pieceMaterial's and
 // surfaceMaterial's `look`), so that setLookTuning sets them all at once.
 // The relief light (textures.js RELIEF_LIGHT): its direction in the room

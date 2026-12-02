@@ -29,7 +29,7 @@ export const GLASS_FROST_COVER = 0.5;
 export const SHEEN_ROUGHNESS = 0.6;
 export const CLEARCOAT_ROUGHNESS = 0.15;
 
-// The relief light (a prototype, the tuning panel's only, task 21): a
+// The relief light (task 21's prototype, tuned in the tuning panel only): a
 // fixed raking light that lights only the difference the bump makes, so
 // that a face lit from straight above, where the lamps' light changes as
 // the cosine of the bump's small tilt, shows its relief too. It adds
@@ -39,8 +39,9 @@ export const CLEARCOAT_ROUGHNESS = 0.15;
 // patch, so a face's average colour stays. R lies RELIEF_ELEVATION degrees
 // over the board, RELIEF_AZIMUTH degrees round from the front (the default
 // view's side, +z) toward the left (−x): the left front, where the room's
-// brightest reflection comes from. Off (0) by default.
-export const RELIEF_LIGHT = 0;
+// brightest reflection comes from. On (1) by default (task 35, Craig's of
+// 2026-12-02); a uniform, the same program at any strength.
+export const RELIEF_LIGHT = 1;
 export const RELIEF_ELEVATION = 20;
 export const RELIEF_AZIMUTH = 45;
 // The sky light (a prototype, the tuning panel's only, task 21): a soft,

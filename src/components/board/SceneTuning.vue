@@ -166,8 +166,8 @@ const SLIDERS = [
     max: 2,
     step: 0.05,
   },
-  // Task 21's prototypes, off by default. The relief light (textures.js
-  // RELIEF_LIGHT): a raking light that lights only what the bump changes,
+  // Task 21's prototypes, off by default but the relief light (on since
+  // task 35). The relief light (textures.js RELIEF_LIGHT): a raking light that lights only what the bump changes,
   // its strength and its direction, in degrees over the board and round
   // from the front toward the left
   { key: "reliefLight", label: "Relief light", max: 3, step: 0.05 },
