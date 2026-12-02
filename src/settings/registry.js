@@ -242,6 +242,7 @@ export const SETTINGS = [
     category: "board",
     section: "aroundBoard",
     dependsOn: "ui:axisLabels",
+    hotkey: "axisLabelsSmall",
     sync: "always",
   }),
 
