@@ -455,8 +455,13 @@ const COMPOSE = /* glsl */ `
         0.0,
         1.0
       );
+      // (both faded out where the far side is seen edge on, at the
+      // piece's outline: there they are lines thinner than a pixel, which
+      // shimmer as the view moves)
+      float glassFace = smoothstep(0.15, 0.4, glassNdotV);
+      glassBand *= glassFace;
       vec3 glassRgb = (totalDiffuse + totalEmissiveRadiance) * glassBand
-        + glassSpecular * glassIn * ${glsl(GLASS_FAR_SHINE)};
+        + glassSpecular * glassIn * glassFace * ${glsl(GLASS_FAR_SHINE)};
       float glassOut = clamp(
         max(glassBand, max(glassRgb.r, max(glassRgb.g, glassRgb.b))),
         1e-4,
@@ -1246,7 +1251,9 @@ export function createGlassLayer(
         const on = glassy.has(key) && set.mesh.visible;
         twinsOf(set).forEach((mesh) => (mesh.count = set.mesh.count));
         set.far.visible = on;
-        set.farSide.visible = on;
+        // (a capstone's: a flat's or a wall's far side, its broad faces
+        // seen through each other, shimmers as the view moves)
+        set.farSide.visible = on && key.endsWith("cap");
         set.ids.visible = on;
         set.patch.visible = on && mode === "screen";
       });

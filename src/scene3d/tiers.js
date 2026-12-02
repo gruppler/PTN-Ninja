@@ -613,14 +613,18 @@ export function pieceVariants({
         receiveShadow: true,
         depth: seeThroughDepth,
       },
-      // (its far side, glass.js GLASS_FAR_SIDE)
-      {
-        geometry,
-        color: true,
-        material: keep(glassMaterial(seeThrough, GLASS_FAR_SIDE)),
-        receiveShadow: true,
-        depth: noShadow,
-      },
+      // (a capstone's far side, glass.js GLASS_FAR_SIDE)
+      ...(shape === "cylinder"
+        ? [
+            {
+              geometry,
+              color: true,
+              material: keep(glassMaterial(seeThrough, GLASS_FAR_SIDE)),
+              receiveShadow: true,
+              depth: noShadow,
+            },
+          ]
+        : []),
     ];
     glassVariants.fake.push(...fake);
     glassVariants.screen.push(...fake, {

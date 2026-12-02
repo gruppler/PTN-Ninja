@@ -263,11 +263,12 @@ test("glass draws by tier", async ({ page }) => {
   expect(medium.glass.meshes).toBe(6);
   expect(medium.glass.copyBytes).toBe(0);
   // No more calls but the glass behind glass and the far side of each
-  // glass piece (glass.js GLASS_FAR, GLASS_FAR_SIDE), two twins of each
-  // glass mesh; and before the front pass, the places of the nearest
-  // glass, one call each glass mesh (createGlassIds)
-  expect(medium.glass.twins).toBe(12);
-  expect(medium.calls).toBe(low.calls + 12);
+  // glass capstone (glass.js GLASS_FAR, GLASS_FAR_SIDE), a twin of each
+  // glass mesh and one more of each capstones' mesh; and before the front
+  // pass, the places of the nearest glass, one call each glass mesh
+  // (createGlassIds)
+  expect(medium.glass.twins).toBe(8);
+  expect(medium.calls).toBe(low.calls + 8);
   expect(medium.glass.idCalls).toBe(6);
   const pixels = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
@@ -283,11 +284,11 @@ test("glass draws by tier", async ({ page }) => {
   // cover what it draws behind the glass with their bent copy), and a hook
   // for each frame copy: the main pass's, and the front pass's before and
   // after the glass behind glass, each a texture of its own
-  expect(high.glass.twins).toBe(12);
+  expect(high.glass.twins).toBe(8);
   expect(high.glass.patches).toBe(6);
   expect(high.glass.copies).toBe(3);
   expect(high.glass.idCalls).toBe(6);
-  expect(high.calls).toBe(low.calls + 12 + 2 * 6 + 3);
+  expect(high.calls).toBe(low.calls + 8 + 2 * 6 + 3);
   expect(high.glass.copyBytes).toBe(2 * 4 * pixels);
   // With frost, mipmaps, the copy rounded up to copyMultiple's each way
   // (16: 980 × 582 at 1280 × 800, a copy of 992 × 592)
