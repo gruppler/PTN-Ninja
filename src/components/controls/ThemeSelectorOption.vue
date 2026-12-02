@@ -1,5 +1,9 @@
 <template>
-  <q-item class="non-selectable" v-bind="$attrs" v-on="$listeners">
+  <q-item
+    class="theme-selector-option non-selectable"
+    v-bind="$attrs"
+    v-on="$listeners"
+  >
     <q-item-section thumbnail>
       <GameThumbnail
         :width="size.width"
@@ -12,7 +16,15 @@
       />
     </q-item-section>
     <q-item-section>
-      <q-item-label>{{ theme.name }}</q-item-label>
+      <q-item-label class="theme-selector-name">{{ theme.name }}</q-item-label>
+      <q-item-label
+        v-if="materials"
+        class="theme-selector-materials"
+        caption
+        lines="2"
+      >
+        {{ materials }}
+      </q-item-label>
     </q-item-section>
     <q-item-section class="fg-inherit" side>
       <q-btn
@@ -28,6 +40,9 @@
 
 <script>
 import GameThumbnail from "./GameThumbnail";
+
+import { BOARD_STYLES } from "../../themes";
+import { themeTextures } from "../../utils/materials";
 
 const width = 85;
 export const heights = {
@@ -63,6 +78,20 @@ export default {
     },
     game() {
       return this.$store.state.game;
+    },
+    // The textures the theme's 3D materials draw, each once, the board's
+    // first, then the pieces' (utils/materials.js themeTextures); none for
+    // a theme without materials
+    materials() {
+      const style = this.theme.boardStyle;
+      return themeTextures(this.theme, {
+        checker: Boolean(this.theme.boardChecker),
+        // (a styled board draws its dark squares' colour as the ground,
+        // as the Materials dialog's `shaped`)
+        shaped: style !== "blank" && BOARD_STYLES.includes(style),
+      })
+        .map((texture) => this.$t("materials.textures." + texture))
+        .join(", ");
     },
     config() {
       return { ...this.game.config, ...thumbnailConfig, theme: this.theme };

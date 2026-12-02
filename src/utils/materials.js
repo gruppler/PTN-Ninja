@@ -905,6 +905,54 @@ export function alphaChanges(colors, reference) {
   return changes;
 }
 
+// The textures a theme's materials draw, each once, in the order the theme
+// list names them (task 31): the board's squares, the frame, the panel,
+// then the pieces (flats, then capstones; each player's while the players
+// differ). Each part as drawn (resolveMaterials: Everything's, inheritance,
+// sync), "glass" where its theme colour is see-through (slotAlpha, as
+// slotLook decides). Dark Squares count only where they draw something (a
+// checkered board's, or the ground of a styled one: `checker`, `shaped`),
+// a border's part only where its piece shows a border. None for a theme
+// without materials.
+export function themeTextures(theme, { checker = false, shaped = false } = {}) {
+  if (!theme || !hasMaterials(theme.materials)) {
+    return [];
+  }
+  const set = normalizeMaterialSet(theme.materials);
+  const resolved = resolveMaterials(set);
+  const sync = set.players.sync;
+  const players = sync ? [1] : [1, 2];
+  const parts = [
+    ["board1", 1, resolved.board1],
+    ...(checker || shaped ? [["board2", 1, resolved.board2]] : []),
+    ["frame", 1, resolved.frame],
+    ["panel", 1, resolved.panel],
+  ];
+  const shows = (piece, player) =>
+    drawnBorder(resolved.pieces[player][piece].border, piece) !== "none";
+  [
+    ["flat", "flatEdge", "flatBorder"],
+    ["cap", "capBorder"],
+  ].forEach((slots) =>
+    players.forEach((player) =>
+      slots
+        .filter((slot) => slot !== "flatBorder" || shows("flat", player))
+        .filter((slot) => slot !== "capBorder" || shows("cap", player))
+        .forEach((slot) =>
+          parts.push([slot, player, resolved.pieces[player][slot]])
+        )
+    )
+  );
+  const textures = parts.map(
+    ([slot, player, material]) =>
+      slotLook(
+        material,
+        slotAlpha(theme.colors, slot, { player, sync, checker, shaped })
+      ).texture
+  );
+  return textures.filter((texture, at) => textures.indexOf(texture) === at);
+}
+
 // The look a landing piece sounds, as the scene draws it: a flat or a wall
 // (a flat stood on edge) its flat slot at the flat colour's alpha; a
 // capstone its cap slot at the Capstone colour's (`alphas.special`). A

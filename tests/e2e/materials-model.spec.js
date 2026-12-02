@@ -1893,3 +1893,102 @@ test("built-in Luna's materials are Craig's", () => {
   }
   expect(luna.materials.all).toEqual(LUNA_EXPORT.all);
 });
+
+// (task 31) The textures a theme's materials draw, each once, for the theme
+// list's subtitle: the board's squares, the frame, the panel, then the
+// pieces (flats, then capstones), each as drawn (all, inheritance, sync),
+// Glass where its colour is see-through; none for a theme without
+test("themeTextures names what a theme's materials draw, each once", () => {
+  const { THEMES } = require("../../src/themes.js");
+  const { themeTextures } = require("../../src/utils/materials.js");
+  const of = (id, options) =>
+    themeTextures(
+      THEMES.find((theme) => theme.id === id),
+      options
+    );
+  // Zen: a wood board and panel, a stone frame, stone pieces
+  expect(of("zen", { shaped: true })).toEqual(["wood", "stone"]);
+  // Classic has none
+  expect(of("classic", { shaped: true })).toEqual([]);
+  // Luna: a stone board, its dark squares (the ground of its styled board)
+  // and its frame plain
+  expect(of("luna", { shaped: true })).toEqual(["stone", "none"]);
+  const colors = THEMES.find((theme) => theme.id === "classic").colors;
+  const theme = (materials, more = {}) => ({
+    colors: { ...colors, ...more },
+    materials,
+  });
+  // Everything's reaches every part without its own; a part's own first
+  // where it comes first
+  expect(
+    themeTextures(
+      theme({ all: { texture: "metal" }, board: { texture: "wood" } })
+    )
+  ).toEqual(["wood", "metal"]);
+  // The pieces after the board, flats before capstones
+  expect(
+    themeTextures(
+      theme({
+        board: { texture: "stone" },
+        frame: { texture: "stone" },
+        players: {
+          1: { cap: { texture: "metal" }, flat: { texture: "wood" } },
+        },
+      })
+    )
+  ).toEqual(["stone", "wood", "metal"]);
+  // Glass where a part's colour is see-through, whatever its texture
+  expect(
+    themeTextures(
+      theme({ all: { texture: "metal" } }, { player1flat: "#ff000080" })
+    )
+  ).toEqual(["metal", "glass"]);
+  // Dark Squares count only where they draw something
+  const dark = { board: { texture: "wood" }, board2: { texture: "stone" } };
+  expect(themeTextures(theme(dark))).toEqual(["wood", "none"]);
+  expect(themeTextures(theme(dark), { checker: true })).toEqual([
+    "wood",
+    "stone",
+    "none",
+  ]);
+  // A border's part counts only where its piece shows a border
+  const border = (flatBorder) =>
+    themeTextures(
+      theme({
+        all: { texture: "wood" },
+        players: {
+          1: {
+            flat: { texture: "wood", border: flatBorder },
+            flatBorder: { texture: "metal" },
+          },
+          sync: true,
+        },
+        board: { texture: "wood" },
+        frame: { texture: "wood" },
+      })
+    );
+  expect(border("ring")).toEqual(["wood", "metal"]);
+  expect(border("none")).toEqual(["wood"]);
+  // Players apart: each player's pieces count
+  expect(
+    themeTextures(
+      theme({
+        all: { texture: "wood" },
+        players: { sync: false, 2: { cap: { texture: "metal" } } },
+      })
+    )
+  ).toEqual(["wood", "metal"]);
+  // Set apart, player 2's are read only while the players differ
+  expect(
+    themeTextures(
+      theme({
+        all: { texture: "wood" },
+        players: { sync: true, 2: { cap: { texture: "metal" } } },
+      })
+    )
+  ).toEqual(["wood"]);
+  // No materials, or an empty set: none
+  expect(themeTextures(theme(undefined))).toEqual([]);
+  expect(themeTextures(theme({}))).toEqual([]);
+  expect(themeTextures(null)).toEqual([]);
+});
