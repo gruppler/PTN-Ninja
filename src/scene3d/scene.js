@@ -815,6 +815,15 @@ export function createScene(
   let lost = false;
   let disposed = false;
   let shadowsDirty = true;
+  const lightsState = () => {
+    const shown = Object.values(meshes).find(
+      (mesh) => mesh.visible && mesh.material.isMeshStandardMaterial
+    );
+    const state = shown && renderer.properties.get(shown.material);
+    return state && state.lightsStateVersion !== undefined
+      ? state.lightsStateVersion
+      : null;
+  };
   const programCount = () =>
     renderer.info.programs ? renderer.info.programs.length : 0;
   const counts = {
@@ -3488,6 +3497,8 @@ export function createScene(
         return;
       }
       precompileTier(renderer, scene, camera, standIns.variantsAt(tier));
+      // (and the places of the nearest glass, from a scene of their own)
+      glass.precompile(camera);
       shadowsDirty = true;
     },
 
@@ -3682,6 +3693,10 @@ export function createScene(
         ...counts,
         // The shader programs made so far
         programs: renderer.info.programs ? renderer.info.programs.length : 0,
+        // The state of the lamps the pieces' first lit material shown was
+        // last set up for, as three.js numbers it (it sets up every lit
+        // program again where this changes), or null
+        lightsState: lightsState(),
         // The tier in use and what it sets (pixelRatio as drawn)
         quality: {
           tier,

@@ -3228,6 +3228,122 @@ test("glass changes nothing at once as pieces move over it", async ({
   }
 });
 
+// A scene of its own, at `quality`, on a canvas of its own (so with a
+// renderer of its own: no program a test before it made), with a front
+// canvas as the board has, showing classic on POSITION from a tilt:
+// window.__glassScene ({ scene, theme (colors): shows classic with them },
+// dropped by dropGlassScene)
+const glassScene = (page, quality) =>
+  page.evaluate(
+    async ([quality, position]) => {
+      const s = await window.app.$scene3d();
+      const { getters } = window.app.$store;
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText =
+        "position:fixed;left:0;top:0;width:800px;height:500px;z-index:9999";
+      document.body.appendChild(canvas);
+      const front = document.createElement("canvas");
+      const scene = s.createScene(canvas, { pixelRatio: 1, quality });
+      scene.setFront(front);
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const parsed = window.app.$store.state.game;
+      scene.setSize(800, 500);
+      scene.setLayout(layout);
+      const theme = (colors = {}) => {
+        const classic = JSON.parse(
+          JSON.stringify(getters["ui/theme"]("classic"))
+        );
+        classic.colors = { ...classic.colors, ...colors };
+        scene.setTheme(s.theme.sceneTheme(classic));
+      };
+      theme();
+      scene.setSquares(s.layout.squares({ size: 6, transform: [0, 0] }));
+      scene.setPieces(
+        s.layout.pieceTransforms({
+          pieces: parsed.board.pieces,
+          config: parsed.config,
+          transform: [0, 0],
+          showUnplayed: true,
+          buried: "fade",
+        }),
+        parsed.config.pieceCounts
+      );
+      scene.setCamera(
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 0.65] }),
+          metrics,
+          layout,
+          perspective: 1200,
+        })
+      );
+      window.__glassScene = { scene, canvas, theme };
+      return true;
+    },
+    [quality, POSITION]
+  );
+const dropGlassScene = (page) =>
+  page.evaluate(() => {
+    if (!window.__glassScene) return;
+    window.__glassScene.scene.dispose();
+    window.__glassScene.canvas.remove();
+    window.__glassScene = null;
+  });
+// The places of the nearest glass (glass.js createGlassIds) are drawn from
+// a scene of their own: their program is the one the scene's precompile
+// makes, so that the first frame with glass, at Medium and High, makes no
+// program; and the lamps' state the scene's materials were last set up
+// for is the same from one frame to the next (three.js sets up every lit
+// material's program again where it changes: drawn through the scene
+// with no lamps, the places changed it twice a frame). On a scene of its
+// own (glassScene), on POSITION, classic, then GLASS_COLORS.
+test("the places of the nearest glass compile with the rest and leave the lamps alone", async ({
+  page,
+}) => {
+  await loadPTN(page, POSITION);
+  try {
+    for (const tier of ["medium", "high"]) {
+      await glassScene(page, tier);
+      const found = await page.evaluate((colors) => {
+        const { scene, theme } = window.__glassScene;
+        scene.precompile();
+        scene.drawNow();
+        scene.drawNow();
+        const before = scene.stats().programs;
+        theme(colors);
+        scene.drawNow();
+        const first = scene.stats();
+        const states = [];
+        for (let i = 0; i < 3; i++) {
+          scene.drawNow();
+          states.push(scene.stats().lightsState);
+        }
+        return {
+          made: first.programs - before,
+          idCalls: first.glass.idCalls,
+          states,
+        };
+      }, GLASS_COLORS);
+      await dropGlassScene(page);
+      const what = `${tier}: ${JSON.stringify(found)}`;
+      expect(found.idCalls, what).toBeGreaterThan(0);
+      expect(found.made, what).toBe(0);
+      expect(typeof found.states[0], what).toBe("number");
+      expect(new Set(found.states).size, what).toBe(1);
+    }
+  } finally {
+    await dropGlassScene(page);
+  }
+});
+
 // The page's luminance and the front canvas's alpha, the whole drawing
 // buffer, kept in the page as `name` (for seenOf)
 const keepFrame = (page, name) =>

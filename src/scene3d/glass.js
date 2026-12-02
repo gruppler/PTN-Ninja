@@ -51,6 +51,7 @@ import {
   NoBlending,
   NotEqualStencilFunc,
   ReplaceStencilOp,
+  Scene,
   ShaderMaterial,
   Vector2,
   Vector3,
@@ -905,13 +906,17 @@ export function createFrameCopy(
 // The places of the nearest glass on each pixel, at Medium and High: a
 // render target of the drawing buffer's size (RGBA8, 4 bytes a pixel, and
 // a depth buffer), into which, before the pass with the glass, the glass
-// meshes' twins on `layer` (with `material`, which these make) draw where
+// meshes' twins (`add`ed, with `material`, which these make) draw where
 // each piece stands in the room (x and z, GLASS_IDS_RANGE) and the air
 // under it, the nearest winning, over nothing (0: a place far off the
-// board). The far glass
-// (GLASS_FAR) reads it, shared through `uniforms` (glassUniforms'). The
-// shadow maps are left to the pass after. Returns { material, draw (scene,
-// camera, layer) (its draw calls), bytes (), free (), dispose () }.
+// board). The far glass (GLASS_FAR) reads it, shared through `uniforms`
+// (glassUniforms'). The twins are drawn from a scene of their own, with no
+// lamps: so their program is the one `compile` makes, and three.js's state
+// of the lamps, which it keeps for each scene, is the scene's own (drawn
+// through the scene with no lamps, it changed twice a frame, and every lit
+// material's program was set up again with it). Returns { material, add
+// (mesh), remove (mesh), draw (camera) (its draw calls), compile (camera),
+// bytes (), free (), dispose () }.
 const IDS_VERTEX = /* glsl */ `
   attribute vec2 aGlassStack;
   varying vec2 vGlassAt;
@@ -957,6 +962,7 @@ export function glassIdsMaterial() {
 }
 export function createGlassIds(renderer, uniforms = glassUniforms()) {
   const material = glassIdsMaterial();
+  const places = new Scene();
   let target = null;
   const clear = new Color();
   const free = () => {
@@ -966,9 +972,31 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
       uniforms.uGlassIds.value = null;
     }
   };
+  // `render` into `made`, the clear colour none, the shadow maps left
+  // alone
+  const into = (made, render) => {
+    const saved = {
+      target: renderer.getRenderTarget(),
+      alpha: renderer.getClearAlpha(),
+      shadows: renderer.shadowMap.needsUpdate,
+    };
+    renderer.getClearColor(clear);
+    renderer.shadowMap.needsUpdate = false;
+    renderer.setRenderTarget(made);
+    renderer.setClearColor(0x000000, 0);
+    try {
+      return render();
+    } finally {
+      renderer.setClearColor(clear, saved.alpha);
+      renderer.setRenderTarget(saved.target);
+      renderer.shadowMap.needsUpdate = saved.shadows;
+    }
+  };
   return {
     material,
-    draw(scene, camera, layer) {
+    add: (mesh) => places.add(mesh),
+    remove: (mesh) => places.remove(mesh),
+    draw(camera) {
       const gl = renderer.getContext();
       const w = gl.drawingBufferWidth;
       const h = gl.drawingBufferHeight;
@@ -983,26 +1011,28 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
         });
         uniforms.uGlassIds.value = target.texture;
       }
-      const saved = {
-        target: renderer.getRenderTarget(),
-        mask: camera.layers.mask,
-        alpha: renderer.getClearAlpha(),
-        shadows: renderer.shadowMap.needsUpdate,
-      };
-      renderer.getClearColor(clear);
-      renderer.shadowMap.needsUpdate = false;
-      camera.layers.set(layer);
-      renderer.setRenderTarget(target);
-      renderer.setClearColor(0x000000, 0);
-      try {
+      return into(target, () => {
         renderer.clear();
-        renderer.render(scene, camera);
+        renderer.render(places, camera);
         return renderer.info.render.calls;
+      });
+    },
+    // Its program, made now as `draw` draws with it: a mesh of one
+    // degenerate triangle drawn from the places' scene into a target of
+    // its own (a pixel: any render target keys a program alike)
+    compile(camera) {
+      const geometry = hookGeometry();
+      const mesh = new InstancedMesh(geometry, material, 1);
+      mesh.frustumCulled = false;
+      const pixel = new WebGLRenderTarget(1, 1);
+      places.add(mesh);
+      try {
+        into(pixel, () => renderer.render(places, camera));
       } finally {
-        renderer.setClearColor(clear, saved.alpha);
-        renderer.setRenderTarget(saved.target);
-        camera.layers.mask = saved.mask;
-        renderer.shadowMap.needsUpdate = saved.shadows;
+        places.remove(mesh);
+        mesh.dispose();
+        geometry.dispose();
+        pixel.dispose();
       }
     },
     bytes: () => (target ? target.width * target.height * 4 : 0),
@@ -1057,9 +1087,6 @@ const MAIN_PATCH = 0.95;
 const MARK_SIDES = 0.79;
 const DRAW_SIDES = 0.87;
 
-// The three.js layer the glass's places are drawn on (createGlassIds)
-const IDS_LAYER = 31;
-
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
 // use. `materials` are the solid pieces' materials, keyed as their meshes are
 // ("1flat"), `uniforms` glassUniforms' (shared with them), `noShadow` what a
@@ -1079,7 +1106,8 @@ const IDS_LAYER = 31;
 // Returns { setMode (mode), mode (), update ({ meshes, nearMeshes,
 // innerMeshes }, looks) (after the meshes, the theme or the mode change:
 // looks is pieceLooks'), sync () (in each frame, before it is
-// drawn), drawIds (camera) (before the pass with the glass), isGlass (key),
+// drawn), drawIds (camera) (before the pass with the glass), precompile
+// (camera) (with the scene's: the places' program), isGlass (key),
 // patchesShown () (the patches shown), frontOnly () (what the main pass
 // leaves out: the far glass), inFront (on, opaque) (`on`: the hook and
 // patches as the pass with the glass draws them, `opaque` marked and drawn
@@ -1201,6 +1229,7 @@ export function createGlassLayer(
     if (set) {
       twinsOf(set).forEach((mesh) => {
         scene.remove(mesh);
+        ids.remove(mesh);
         mesh.dispose();
       });
       delete made[key];
@@ -1244,8 +1273,8 @@ export function createGlassLayer(
     places.instanceColor = null;
     places.castShadow = false;
     places.receiveShadow = false;
-    places.layers.set(IDS_LAYER);
-    scene.add(patch, farSide, far, places);
+    scene.add(patch, farSide, far);
+    ids.add(places);
     made[key] = { mesh, patch, farSide, far, ids: places };
     return made[key];
   };
@@ -1318,7 +1347,12 @@ export function createGlassLayer(
     // The places of the nearest glass on each pixel, from `camera`
     // (createGlassIds), before the pass with the glass is drawn
     drawIds(camera) {
-      idCalls = shownGlass().length ? ids.draw(scene, camera, IDS_LAYER) : 0;
+      idCalls = shownGlass().length ? ids.draw(camera) : 0;
+    },
+    // The places' program, made now (createGlassIds compile), at Medium and
+    // High, so that the first frame with glass makes none
+    precompile(camera) {
+      if (mode !== "today") ids.compile(camera);
     },
     isGlass: (key) => glassy.has(key),
     patchesShown: () =>

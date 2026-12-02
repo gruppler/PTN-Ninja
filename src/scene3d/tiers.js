@@ -14,9 +14,9 @@ import {
 } from "three";
 import { QUALITY } from "../utils/quality";
 import {
+  GLASS_FAR,
   GLASS_FAR_SIDE,
   glassMaterial,
-  glassIdsMaterial,
   glassPatchMaterial,
   hookGeometry,
   hookMaterial,
@@ -529,8 +529,11 @@ export function createTierChange({
 // `look` the uniforms every piece material shares; `noShadow` what a piece that
 // casts no shadow draws into the shadow maps. And for each glass mode
 // (QUALITY's `glass`, glass.js), what else it draws: at "fake", a glass
-// piece's material and the places of the nearest glass (createGlassIds);
-// at "screen", those, its patch and the frame copy's hook. Returns {
+// piece's material, its far glass and a capstone's far side (as the
+// shadow maps draw them too: under VSM, all that takes shadows); at
+// "screen", those, its patch and the frame copy's hook. (Not the places of
+// the nearest glass, drawn from a scene of their own: glass.js
+// createGlassIds compile.) Returns {
 // variants (precompile's, every tier's), glass
 // ({ fake, screen }: the variants a tier at that mode adds),
 // variantsAt (tier): those a tier needs, materials (for applyTier),
@@ -614,6 +617,15 @@ export function pieceVariants({
         receiveShadow: true,
         depth: seeThroughDepth,
       },
+      // (its far glass, glass.js GLASS_FAR: its program the glass's, but
+      // its depth that of a piece that casts no shadow)
+      {
+        geometry,
+        color: true,
+        material: keep(glassMaterial(seeThrough, GLASS_FAR)),
+        receiveShadow: true,
+        depth: noShadow,
+      },
       // (a capstone's far side, glass.js GLASS_FAR_SIDE)
       ...(shape === "cylinder"
         ? [
@@ -643,15 +655,9 @@ export function pieceVariants({
       });
     }
   });
-  // (and the places of the nearest glass, glass.js createGlassIds)
-  const places = {
-    geometry: geometryOf(flat),
-    material: keep(glassIdsMaterial()),
-  };
-  glassVariants.fake.push(places);
   const hook = hookGeometry();
   geometries.push(hook);
-  glassVariants.screen.push(places, {
+  glassVariants.screen.push({
     geometry: hook,
     material: keep(hookMaterial()),
   });
