@@ -60,6 +60,7 @@ export default {
   "Image Export": "Image Export",
   Confirm: "Confirm",
   "Connection Settings": "Connection Settings",
+  Contents: "Contents",
   Copy: "Copy",
   "Copy Error": "Copy Error",
   "Copy Theme": "Copy Theme",
