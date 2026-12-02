@@ -489,10 +489,13 @@ const COMPOSE = /* glsl */ `
       // The far side (GLASS_FAR_SIDE), seen from inside the piece: no
       // colour of its own where it is plain glass (the near surface's
       // absorption is the whole path's), but its border, as much more
-      // solid than its fill as it is, and what it reflects back in (glass
-      // to air: Fresnel's, whole past the critical angle), GLASS_FAR_SHINE
-      // of it. Its opaque parts are the opaque sides' (innerSideMaterial).
-      if (glassAlpha >= 1.0) discard;
+      // solid than its fill as it is (whole where it is opaque: cut out
+      // there, only its soft edges would be drawn, hairlines that shimmer
+      // as the view moves), and what it reflects back in (glass to air:
+      // Fresnel's, whole past the critical angle), GLASS_FAR_SHINE of it.
+      // Its opaque faces and edges are the opaque sides'
+      // (innerSideMaterial).
+      if (pieceAlpha >= 1.0) discard;
       float glassSin2 = ior * ior * (1.0 - glassNdotV * glassNdotV);
       float glassIn = glassSin2 >= 1.0
         ? 1.0
@@ -1390,27 +1393,23 @@ export function createGlassLayer(
         if (on) shown.push(key);
         twinsOf(set).forEach((mesh) => (mesh.count = set.mesh.count));
         set.far.visible = on;
-        // (a capstone's: a flat's or a wall's far side shimmers as the view
-        // moves, its border's bands on the rounding of the broad faces seen
-        // all but edge on through the piece; nor do the lamps' shadows on
-        // it, nor its bands' width, cause it)
-        set.farSide.visible = on && key.endsWith("cap");
+        set.farSide.visible = on;
         set.ids.visible = on;
         set.patch.visible = on && mode === "screen";
       });
       layer.inFront(withGlass, sides);
       // The textures kept while glass is in view, and GLASS_KEEP_MS after;
       // none while the theme has none
+      const now = clock();
       if (shown.length) {
+        seen = now;
         stopKeep();
-      } else if (!glassy.size) {
+      } else if (!glassy.size || now - seen >= GLASS_KEEP_MS / 1000) {
         stopKeep();
         freeAll();
-      } else if (keep === null) {
-        keep = setTimeout(() => {
-          keep = null;
-          if (!shown.length) freeAll();
-        }, GLASS_KEEP_MS);
+      } else if (!keeping) {
+        keeping = true;
+        later(seen + GLASS_KEEP_MS / 1000, expire);
       }
     },
     // The places of the nearest glass on each pixel, from `camera`

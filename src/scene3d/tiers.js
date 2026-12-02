@@ -537,7 +537,7 @@ export function createTierChange({
 // `look` the uniforms every piece material shares; `noShadow` what a piece that
 // casts no shadow draws into the shadow maps. And for each glass mode
 // (QUALITY's `glass`, glass.js), what else it draws: at "fake", a glass
-// piece's material, its far glass and a capstone's far side (as the
+// piece's material, its far glass and its far side (as the
 // shadow maps draw them too: under VSM, all that takes shadows); at
 // "screen", those, its patch and the frame copy's hook. (Not the places of
 // the nearest glass, drawn from a scene of their own: glass.js
@@ -634,18 +634,21 @@ export function pieceVariants({
         receiveShadow: true,
         depth: noShadow,
       },
-      // (a capstone's far side, glass.js GLASS_FAR_SIDE)
-      ...(shape === "cylinder"
-        ? [
-            {
-              geometry,
-              color: true,
-              material: keep(glassMaterial(seeThrough, GLASS_FAR_SIDE)),
-              receiveShadow: true,
-              depth: noShadow,
-            },
-          ]
-        : []),
+      // (its far side, glass.js GLASS_FAR_SIDE: back faces. The shadow
+      // maps draw it with `noShadow` turned to its side, and three.js
+      // makes that material's program anew only as the next mesh it draws
+      // has instance colours where the last had none, or the reverse,
+      // with the side it has then. So a faded piece is drawn once more
+      // before it, without them: the far side is then drawn as in a scene
+      // where a faded mesh comes before a glass mesh's far side.)
+      { geometry, material: faded, receiveShadow: true, depth: noShadow },
+      {
+        geometry,
+        color: true,
+        material: keep(glassMaterial(seeThrough, GLASS_FAR_SIDE)),
+        receiveShadow: true,
+        depth: noShadow,
+      },
     ];
     glassVariants.fake.push(...fake);
     glassVariants.screen.push(...fake, {
