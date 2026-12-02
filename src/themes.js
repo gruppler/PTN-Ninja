@@ -766,13 +766,14 @@ export const THEMES = [
     // Its 3D materials (utils/materials.js), Craig's "Discord 2", its
     // stone Craig's default of 2026-11-30: stone pieces without a border
     // for both players, a metal board brushed up the files, the panel and
-    // frame plain
+    // frame plain; Everything's and the frame's sheen 0.05 (Craig,
+    // 2026-12-02)
     materials: {
       all: {
         texture: "stone",
         uniqueness: 1,
         roughness: 0.3,
-        sheen: 0.1,
+        sheen: 0.05,
         clearcoat: 0,
         bump: 0.5,
         border: "none",
@@ -810,7 +811,7 @@ export const THEMES = [
         scale: 0.5,
         uniqueness: 0.15,
         roughness: 0.3,
-        sheen: 0.2,
+        sheen: 0.05,
         clearcoat: 0,
         bump: 0.5,
         frost: 0,

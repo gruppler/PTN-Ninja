@@ -2833,13 +2833,14 @@ const BUILT_IN_MATERIALS = {
       clearcoat: 0.4,
     },
     panel: { texture: "none", roughness: 0.8 },
-    frame: { texture: "none", layout: "rails", pattern: 0.95 },
-    // (its stone Craig's default stone, task 25)
+    frame: { texture: "none", layout: "rails", pattern: 0.95, sheen: 0.05 },
+    // (its stone Craig's default stone, task 25; Everything's and the
+    // frame's sheen 0.05, task 31)
     all: {
       texture: "stone",
       uniqueness: 1,
       roughness: 0.3,
-      sheen: 0.1,
+      sheen: 0.05,
       clearcoat: 0,
       bump: 0.5,
       border: "none",
@@ -2850,7 +2851,7 @@ const BUILT_IN_MATERIALS = {
         border: "none",
         uniqueness: 1,
         roughness: 0.3,
-        sheen: 0.1,
+        sheen: 0.05,
         clearcoat: 0,
         bump: 0.5,
       },

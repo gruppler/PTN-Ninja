@@ -184,8 +184,8 @@ export const TEXTURE_LOOKS = {
   none: {},
   stone: {
     // (Craig's default stone, 2026-11-30: clearcoat 0 and bump 0.5, the
-    // defaults)
-    piece: { uniqueness: 1, roughness: 0.3, sheen: 0.1 },
+    // defaults; its sheen 0.05, Craig's of 2026-12-02)
+    piece: { uniqueness: 1, roughness: 0.3, sheen: 0.05 },
     board: { roughness: 0.6, bump: 0.4 },
     panel: { roughness: 0.6, bump: 0.4 },
     frame: { roughness: 0.55 },

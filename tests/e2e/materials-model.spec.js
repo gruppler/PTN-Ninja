@@ -1264,13 +1264,14 @@ test("metal's and stone's own looks", () => {
     clearcoat: 0.25,
     bump: 0.05,
   });
-  // (Craig's default stone pieces, 2026-11-30: no border of their own)
+  // (Craig's default stone pieces, 2026-11-30: no border of their own;
+  // their sheen 0.05 since 2026-12-02, task 31)
   expect(textureDefaults("stone", "piece")).toEqual({
     ...PIECE,
     texture: "stone",
     uniqueness: 1,
     roughness: 0.3,
-    sheen: 0.1,
+    sheen: 0.05,
     clearcoat: 0,
     bump: 0.5,
   });
