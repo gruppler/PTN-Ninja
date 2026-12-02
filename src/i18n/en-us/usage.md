@@ -10,6 +10,8 @@ The app is built to work well out of the box on mobile devices and touch screens
 
 - Press <kbd>P</kbd> or <kbd>Ctrl</kbd><kbd>,</kbd> to open **Settings** from the main menu.
 - Press <kbd>Ctrl</kbd><kbd>/</kbd> to see a searchable list of hotkeys.
+- Press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>?</kbd> to open this page. Type in its search field to show only the sections that match, with the matches highlighted.
+- **Click** the **Contents** button in Help's header to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead.
 - Turn UI hints on or off in **Settings** under General.
 - Move a dialog out of the way by **dragging** its header. It opens in the center again next time.
 - **Click** the maximize button in a dialog's header to fill the screen's height with it, or to restore it. Each dialog remembers your choice.
@@ -107,6 +109,16 @@ While a followed game is in progress, the Game Selector shows the PlayTak icon, 
 
 :::
 
+While a game is live, moves of your own are kept apart from the moves played:
+
+:::
+
+- Your own moves are shown faded, in every branch.
+- Changing the stone just played starts a branch of your own instead of rewriting the played move.
+- The **Parent Main Branch** button lights up whenever you're off the main line, and takes you back to the latest move played.
+
+:::
+
 ::: info Note
 
 A followed game is an ordinary game in every other respect; you can annotate it, run engine analysis on it, and branch from it while it is still being played. The moves PlayTak has sent are protected from editing, so your branches never conflict with what arrives next.
@@ -138,6 +150,8 @@ To **right-click** on a touchscreen device, try **long-pressing**.
   - **Click** another un-played stone to drop the selected stone.
 
 :::
+
+The last move is highlighted on the board. Choose how in **Highlight Last Move**, in the **Board Preferences** menu or in **Settings** under Board, On the Board: by its **Squares**, by outlining its **Pieces**, or **None**.
 
 ## Move Stones
 
@@ -376,7 +390,6 @@ PTN Ninja offers three built-in engines: **Tiltak (wasm)** and **syntaks (wasm)*
   - by [Morten Lohne](https://github.com/MortenLohne)
   - runs on this device
   - built into PTN Ninja
-  - used to check positions for road threats
 - [syntaks (wasm)](https://github.com/Ciekce/syntaks)
   - by [Ciekce](https://github.com/Ciekce) and chef
   - runs on this device
@@ -469,6 +482,7 @@ You can add multiple engines to analyze positions in parallel. Each engine runs 
 - **Click** the "Add Engine" button in the Analysis panel to add another engine.
 - Use the engine selector dropdown to choose which engine to add.
 - Engines can be reordered from each engine's menu, either one step at a time with "Move Up"/"Move Down" or straight to either end with "Move to Top"/"Move to Bottom."
+- Or reorder, show, and hide engines by **dragging** them in **Settings** under Analysis, Engines.
 - To remove an engine, **click** the menu icon and select "Remove."
 - Press <kbd>V</kbd> to toggle analysis visualizations.
 - Press <kbd>Shift</kbd><kbd>V</kbd> to toggle all analysis visuals together: the board visualizations, evaluation bars, and evaluation marks.
@@ -515,6 +529,7 @@ Engine analysis results can be saved to the game's PTN as notes, or cleared when
 - Saved results appear in the "Saved" panel and can be deleted individually or in bulk.
   - **Click** the delete icon in the Saved Results header to delete all saved results or just the current position's results.
   - **Click** the menu icon on an individual saved result to delete it.
+- Saving an engine's results for a position it already has saved results for puts the better result first. A forced win or loss replaces other analysis of the same move, however deep that was searched, and only a shorter one replaces it.
 
 The Saved Results settings include options for managing results:
 
@@ -689,10 +704,14 @@ If no new moves have been played since you last analyzed, you can also go to the
 
 The **opening explorer** enables you to see the outcomes of [PlayTak games](https://www.playtak.com/games) according to their opening moves. The database is updated daily and accommodates all transpositions of the position. The Top Games section lists the games with highest-rated players that included the current position.
 
+Games that begin with the **Double Black Stack** opening have statistics of their own, on 5x5 and 6x6 boards. The explorer follows the opening of the game you have open, so there is nothing to select.
+
 :::
 
 - To change the **opening explorer**'s database preferences, **click** the 'cog' icon in the Common Openings section.
+  - "Include Bot Games" counts games against PlayTak's bots, which are left out otherwise. The list of bots is kept up to date with PlayTak's.
 - **Click** a game in the Top Games section to open that game and navigate to the current position.
+- If the opening database can't be reached, the panel says so. **Click** Retry to try again.
 - To stop looking up positions in the opening database, hide the Analysis panel, or collapse both the Common Openings and Top Games sections.
 
 :::
@@ -705,5 +724,6 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 
 - Access the theme editor directly using <kbd>Shift</kbd><kbd>T</kbd>.
 - Themes can be exported as JSON text, enabling you to share your theme with others.
+- **Import Theme**, in **Settings** under Board, Theme, loads a theme from JSON text on your clipboard without opening the theme editor. If the clipboard can't be read, a box opens to paste the text into. For a custom theme, **Copy Theme** beside it copies the current theme's text.
 
 :::
