@@ -663,4 +663,100 @@ test.describe("Help dialog", () => {
       await expect(search(page)).toHaveValue("undo");
     });
   });
+
+  test.describe("opened by its hotkey", () => {
+    const search = (page) => header(page).locator(".help-search input");
+    const closeAll = async (page) => {
+      await page.evaluate(async () => {
+        localStorage.removeItem("dialogMaximized:Help");
+        await window.app.$router.push("/").catch(() => {});
+        document.activeElement && document.activeElement.blur();
+      });
+      await expect(dialog(page)).toHaveCount(0);
+    };
+
+    test("Ctrl+/ opens Hotkeys with its search focused, and typing filters", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await closeAll(page);
+      await page.keyboard.press("Control+/");
+      await expect(dialog(page)).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => window.app.$route.path))
+        .toBe("/help/hotkeys");
+      await expect(search(page)).toBeFocused();
+      const rows = page.locator("#help-dialog .hotkeys tr");
+      const all = await rows.count();
+      await page.keyboard.type("undo");
+      await expect(search(page)).toHaveValue("undo");
+      await expect.poll(() => rows.count()).toBeLessThan(all);
+
+      // Escape clears the field first, then closes the dialog
+      await page.keyboard.press("Escape");
+      await expect(search(page)).toHaveValue("");
+      await expect(dialog(page)).toBeVisible();
+
+      // Pressed again on Hotkeys, back to the field, with its text selected
+      await search(page).fill("redo");
+      await page.locator("#help-dialog .hotkeys").click();
+      await expect(search(page)).not.toBeFocused();
+      await page.keyboard.press("Control+/");
+      await expect(search(page)).toBeFocused();
+      await page.keyboard.type("flip");
+      await expect(search(page)).toHaveValue("flip");
+    });
+
+    test("Ctrl+Shift+? opens Usage with its search focused, and typing searches", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await closeAll(page);
+      await page.keyboard.press("Control+Shift+?");
+      await expect(dialog(page)).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => window.app.$route.path))
+        .toBe("/help/usage");
+      await expect(search(page)).toBeFocused();
+      await page.keyboard.type("trim");
+      await expect
+        .poll(() => page.locator("#help-dialog mark.search-match").count())
+        .toBeGreaterThan(0);
+
+      // Switched to Hotkeys by its hotkey, that tab's search is focused.
+      // (Hotkeys don't work while typing in a field, as everywhere.)
+      await page
+        .locator("#help-dialog .q-tab-panel .q-markdown")
+        .first()
+        .click();
+      await expect(search(page)).not.toBeFocused();
+      await page.keyboard.press("Control+/");
+      await expect
+        .poll(() => page.evaluate(() => window.app.$route.path))
+        .toBe("/help/hotkeys");
+      await expect(search(page)).toBeFocused();
+      await expect(search(page)).toHaveValue("");
+    });
+
+    test("opened from the menu or a tab clicked, the search isn't focused", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await closeAll(page);
+      // As the main menu's Help item does
+      await page.evaluate(() => {
+        window.app.$router.push({ name: "help", params: { section: "usage" } });
+      });
+      await expect(dialog(page)).toBeVisible();
+      await expect(
+        page.locator("#help-dialog .q-markdown h1").first()
+      ).toBeVisible();
+      await expect(search(page)).not.toBeFocused();
+      await header(page).locator(".q-tab", { hasText: "Hotkeys" }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.app.$route.path))
+        .toBe("/help/hotkeys");
+      await expect(search(page)).not.toBeFocused();
+    });
+  });
 });

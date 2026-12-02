@@ -865,31 +865,43 @@ export default {
           }
           break;
         case "help":
+          // focusSearch, not in the path: Help focuses its search field when
+          // opened this way, but not from a link or a click
           if (this.$route.name !== "help") {
             this.$router.push({
               name: "help",
-              params: { section: "usage" },
+              params: { section: "usage", focusSearch: true },
             });
           } else if (this.$route.params.section !== "usage") {
             this.$router.replace({
               name: "help",
-              params: { section: "usage" },
+              params: { section: "usage", focusSearch: true },
             });
+          } else if (!this.$refs.dialog.isSearchFocused()) {
+            // Open on that tab already: back to its search field, and
+            // closed if that's where the reader already is
+            this.$refs.dialog.focusSearch();
           } else {
             this.$refs.dialog.$children[0].hide();
           }
           break;
         case "hotkeys":
+          // focusSearch, not in the path: Help focuses its search field when
+          // opened this way, but not from a link or a click
           if (this.$route.name !== "help") {
             this.$router.push({
               name: "help",
-              params: { section: "hotkeys" },
+              params: { section: "hotkeys", focusSearch: true },
             });
           } else if (this.$route.params.section !== "hotkeys") {
             this.$router.replace({
               name: "help",
-              params: { section: "hotkeys" },
+              params: { section: "hotkeys", focusSearch: true },
             });
+          } else if (!this.$refs.dialog.isSearchFocused()) {
+            // Open on that tab already: back to its search field, and
+            // closed if that's where the reader already is
+            this.$refs.dialog.focusSearch();
           } else {
             this.$refs.dialog.$children[0].hide();
           }

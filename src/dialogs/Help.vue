@@ -5,6 +5,7 @@
     :value="true"
     :maximized-max-width="maximizedMaxWidth"
     v-bind="$attrs"
+    @show="onShow"
   >
     <template v-slot:header>
       <dialog-header icon="help" :title="$t('Help')">
@@ -45,6 +46,7 @@
       </q-tabs>
       <smooth-reflow>
         <q-input
+          ref="search"
           v-show="searchable"
           v-model="query"
           class="col-grow help-search"
@@ -55,6 +57,7 @@
           square
           dense
           :dark="$store.state.ui.theme.accentDark"
+          @keydown.esc="onSearchEscape"
         >
           <template v-slot:prepend>
             <q-icon name="search" />
@@ -204,8 +207,10 @@ export default {
       get() {
         return this.$route.params.section || "about";
       },
+      // Switched by a click: not focusing the search, whatever the hotkey
+      // that opened Help asked for
       set(section) {
-        this.$router.replace({ params: { section } });
+        this.$router.replace({ params: { section, focusSearch: undefined } });
       },
     },
     searchable() {
@@ -462,6 +467,41 @@ export default {
         button.$el.focus();
       }
     },
+    onShow() {
+      this.shown = true;
+      if (this.$route.params.focusSearch) {
+        this.focusSearch();
+      }
+    },
+    // Opened by its hotkey onto a searchable tab: the search field takes
+    // focus, with its text selected so typing replaces it
+    focusSearch() {
+      this.$nextTick(() => {
+        const field = this.$refs.search;
+        if (!this.searchable || !field) {
+          return;
+        }
+        const input = field.$el.querySelector("input");
+        if (input) {
+          input.focus({ preventScroll: true });
+          input.select();
+        }
+      });
+    },
+    // Whether the search field has focus
+    isSearchFocused() {
+      const field = this.$refs.search;
+      return Boolean(field && field.$el.contains(document.activeElement));
+    },
+    // Escape in the search field clears it first, before it closes the
+    // drawer or the dialog: kept from Quasar's Escape handling, which
+    // listens for it on the window
+    onSearchEscape(event) {
+      if (this.query) {
+        event.stopPropagation();
+        this.query = "";
+      }
+    },
     toggleDrawer() {
       if (!this.drawer) {
         const header = document.querySelector("#help-dialog .q-header");
@@ -509,6 +549,12 @@ export default {
     },
   },
   watch: {
+    // Switched to another tab by its hotkey, once open
+    $route(route) {
+      if (this.shown && route.params.focusSearch) {
+        this.focusSearch();
+      }
+    },
     // Searched once typing pauses, and at once when cleared
     "queries.usage"(query) {
       if (query.trim()) {
