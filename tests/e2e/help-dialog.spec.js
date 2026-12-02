@@ -273,4 +273,116 @@ test.describe("Help dialog", () => {
     await page.keyboard.press("Escape");
     await expect(contentsMenu(page)).toHaveCount(0);
   });
+
+  test.describe("the current section", () => {
+    // Scroll the page so a heading sits a little below the header. Layout
+    // offsets, which the dialog's opening transition doesn't scale.
+    const scrollToHeading = (page, id, below = 40) =>
+      page.evaluate(
+        ({ id, below }) => {
+          const layoutTop = (element) => {
+            let top = 0;
+            for (; element; element = element.offsetParent) {
+              top += element.offsetTop;
+            }
+            return top;
+          };
+          const target = document
+            .querySelector("#help-dialog .help")
+            .closest(".scroll");
+          const header = document.querySelector("#help-dialog .q-header");
+          const heading = document.getElementById(id);
+          target.scrollTop =
+            layoutTop(heading) +
+            heading.offsetHeight -
+            layoutTop(target) -
+            header.offsetHeight +
+            below;
+        },
+        { id, below }
+      );
+    const current = (page) =>
+      contentsMenu(page).locator('.q-item[aria-current="true"]');
+
+    test("is marked in the Contents menu, which opens scrolled to it", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await scrollToHeading(page, "managing-results");
+      await expect(
+        page.locator('#help-dialog .toc a[aria-current="true"]')
+      ).toHaveText("Managing Results");
+
+      await contentsButton(page).click();
+      await expect(current(page)).toHaveText("Managing Results");
+      await expect(current(page)).toHaveClass(/q-item--active/);
+      // Within the menu's visible area
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const menu = document.querySelector(".help-contents-menu");
+            const item = menu
+              .querySelector('[aria-current="true"]')
+              .getBoundingClientRect();
+            const box = menu.getBoundingClientRect();
+            return item.top >= box.top && item.bottom <= box.bottom;
+          })
+        )
+        .toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(contentsMenu(page)).toHaveCount(0);
+
+      // At the top, the first entry
+      await page.evaluate(() => {
+        document
+          .querySelector("#help-dialog .help")
+          .closest(".scroll").scrollTop = 0;
+      });
+      await contentsButton(page).click();
+      await expect(current(page)).toHaveText("This App");
+
+      // Chosen, an entry is the current one
+      await contentsMenu(page)
+        .locator(".q-item", { hasText: /^Playback$/ })
+        .click();
+      await expect(contentsMenu(page)).toHaveCount(0);
+      await contentsButton(page).click();
+      await expect(current(page)).toHaveText("Playback");
+      await page.keyboard.press("Escape");
+    });
+
+    test("at the end of the page, the last heading in view is current", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await page.evaluate(() => {
+        const target = document
+          .querySelector("#help-dialog .help")
+          .closest(".scroll");
+        target.scrollTop = target.scrollHeight;
+      });
+      const last = await page
+        .locator("#help-dialog .toc a")
+        .last()
+        .textContent();
+      await expect(
+        page.locator('#help-dialog .toc a[aria-current="true"]')
+      ).toHaveText(last.trim());
+    });
+
+    test("is marked beside the text too", async ({ page }) => {
+      await page.setViewportSize({ width: 1600, height: 1000 });
+      await openHelp(page);
+      await header(page).locator(".dialog-maximize").click();
+      await expect(page.locator("#help-dialog .toc--sticky")).toBeVisible();
+      await scrollToHeading(page, "trimming");
+      const link = page.locator(
+        '#help-dialog .toc--sticky a[aria-current="true"]'
+      );
+      await expect(link).toHaveText("Trimming");
+      await expect(link).toHaveClass(/highlight/);
+    });
+  });
 });
