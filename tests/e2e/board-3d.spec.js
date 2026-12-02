@@ -3946,6 +3946,143 @@ test("a soft cast shadow fades out with no edge", async ({ page }) => {
   }
 });
 
+// From straight above, how much lighter `both` piles' shadows make the
+// surface round them than the darker of `first`'s and `second`'s alone (ids
+// of the scene's pieces, each list drawn alone), over the points within
+// `reach` squares of the piles' middle and outside both footprints: the
+// most, in levels of luminance, and where (relative to `second`'s middle)
+const shadowsCombined = (page, first, second, reach = 0.7) =>
+  page.evaluate(
+    async ([first, second, reach]) => {
+      const s = await window.app.$scene3d();
+      const { scene, pieces } = window.__scene;
+      const all = pieces();
+      const pick = (ids) => all.filter((piece) => ids.includes(piece.id));
+      const middle = (list) => [list[0].x, list[0].z];
+      const [x1, z1] = middle(pick(first));
+      const [x2, z2] = middle(pick(second));
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const make = (x, y) =>
+        s.camera.cameraFor({
+          matrix: s.camera.cssMatrix({ rotation: [0, 0], scale: 5, x, y }),
+          metrics,
+          layout,
+          perspective: 0,
+        });
+      const centre = [(x1 + x2) / 2, 0, (z1 + z2) / 2];
+      const at = s.camera.project(make(0, 0), centre);
+      const cam = make(400 - at[0], 250 - at[1]);
+      // A flat's footprint is 0.5 wide: a little more is left out
+      const outside = (x, z, [cx, cz]) =>
+        Math.abs(x - cx) > 0.27 || Math.abs(z - cz) > 0.27;
+      const points = [];
+      for (let x = centre[0] - reach; x <= centre[0] + reach; x += 0.01) {
+        for (let z = centre[2] - reach; z <= centre[2] + reach; z += 0.01) {
+          if (outside(x, z, [x1, z1]) && outside(x, z, [x2, z2])) {
+            points.push([
+              x,
+              z,
+              s.camera.project(cam, [x, 0, z]).map(Math.floor),
+            ]);
+          }
+        }
+      }
+      const shown = (list) => {
+        scene.setPieces(list, window.app.$store.state.game.config.pieceCounts);
+        scene.setCamera(cam);
+        const box = scene.readPixels(0, 0, 800, 500);
+        return points.map(([, , [u, v]]) => {
+          const [r, g, b] = box[v * 800 + u];
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        });
+      };
+      const both = shown(pick([...first, ...second]));
+      const one = shown(pick(first));
+      const two = shown(pick(second));
+      let most = 0;
+      let where = null;
+      points.forEach(([x, z], i) => {
+        const lighter = both[i] - Math.min(one[i], two[i]);
+        if (lighter > most) {
+          most = lighter;
+          where = [x - x2, z - z2].map((v) => +v.toFixed(2));
+        }
+      });
+      return { most: +most.toFixed(2), where };
+    },
+    [first, second, reach]
+  );
+
+test("shadows of a tall pile and a short one beside it only darken each other", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  // Six white flats on e3 and a black flat on f3; in the reserves, white's
+  // first pile of six with black's beside it down to its last flat (the
+  // panel as Craig saw it, 2026-12-01)
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x4,111111,2/x6/x6 1 2"]');
+  const ids = await page.evaluate(() => {
+    const { pieces } = window.app.$store.state.game.board;
+    const list = Object.keys(pieces).map((id) => ({ id, ...pieces[id] }));
+    const on = (square) =>
+      list.filter((piece) => piece.square === square).map((piece) => piece.id);
+    return { tall: on("e3"), short: on("f3") };
+  });
+  for (const [quality, shadowSize] of [
+    ["low", 512],
+    ["medium", 1024],
+    ["high", 2048],
+  ]) {
+    expect(await buildScene(page, { quality, shadowSize })).toBe(true);
+    try {
+      const reserve = await page.evaluate(() => {
+        const all = window.__scene.pieces();
+        const flats = (color) =>
+          all.filter(
+            (piece) =>
+              !piece.square && piece.color === color && piece.kind === "flat"
+          );
+        // White's pile nearest the board's bottom, and black's flat at the
+        // bottom of the pile beside it
+        const z = Math.max(...flats(1).map((piece) => piece.z));
+        return {
+          tall: flats(1)
+            .filter((piece) => piece.z === z)
+            .map((piece) => piece.id),
+          short: flats(2)
+            .filter((piece) => piece.z === z && piece.y === 0)
+            .map((piece) => piece.id),
+        };
+      });
+      expect(reserve.tall.length).toBe(6);
+      expect(reserve.short.length).toBe(1);
+      // Never lighter than either alone, but for a level or so of rounding.
+      // Under VSM's two moments the tall pile's soft edge, far nearer the
+      // lamps, read as light through the flat's shadow: 6 to 10 levels.
+      for (const [where, { tall, short }] of [
+        ["on the panel", reserve],
+        ["on the board", ids],
+      ]) {
+        const { most, where: at } = await shadowsCombined(page, tall, short);
+        expect
+          .soft(most, `${quality}, ${where}, at ${at}`)
+          .toBeLessThanOrEqual(1.5);
+      }
+    } finally {
+      await dropScene(page);
+    }
+  }
+});
+
 test("from straight above, the shade darkens the board style's shapes too", async ({
   page,
 }) => {

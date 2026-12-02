@@ -138,6 +138,7 @@ import {
   raiseKeyShadow,
   shadowCeilings,
   updateLights,
+  warpShadows,
   LAMP_SOFTNESS,
   litShader,
 } from "./lights";
@@ -340,6 +341,8 @@ export function createScene(
 ) {
   // With alpha, for the front pass's transparent clear; the whole frame clears
   // opaque and stays so
+  // (the lamps' shadow maps hold heights: before anything is compiled)
+  warpShadows();
   const context = canvas.getContext("webgl2", {
     antialias,
     alpha: true,
