@@ -11,6 +11,7 @@ import {
   annotateGame as annotateGameTak,
   checkPlyForTak,
   simulateTpsAfterSequence,
+  TAK_SIZES,
 } from "../../bots/tak-annotator";
 import { isPlaytakGameMainlineEnded } from "./playtak";
 import { isResultInferredNote } from "../../Game/PTN/Comment";
@@ -382,7 +383,7 @@ export const SET_GAME = function (state, game) {
     let takMark = false;
     if (this.state.ui && this.state.ui.autoAnnotateTak) {
       const size = game.config && game.config.size;
-      if ([4, 5, 6, 7].includes(size)) {
+      if (TAK_SIZES.includes(size)) {
         try {
           takMark = await checkPlyForTak(game, ply, { isAlreadyDone });
         } catch (e) {
@@ -460,7 +461,7 @@ export const SET_GAME = function (state, game) {
   // are already part of the PTN/history and re-sweeping would undo undo.
   if (previousGame !== game && this.state.ui && this.state.ui.autoAnnotateTak) {
     const size = game.config && game.config.size;
-    if ([4, 5, 6, 7].includes(size)) {
+    if (TAK_SIZES.includes(size)) {
       annotateGameTak(game).catch(() => {});
     }
   }

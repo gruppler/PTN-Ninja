@@ -38,6 +38,7 @@ import {
   checkPliesForTak,
   checkPlyForTak,
   checkAppendPlyForTak,
+  TAK_SIZES,
 } from "../../bots/tak-annotator";
 
 let gamesDB;
@@ -1722,7 +1723,7 @@ export const ANNOTATE_CURRENT_GAME_TAK = function ({ rootState }) {
   const game = Vue.prototype.$game;
   if (!game) return;
   const size = game.config && game.config.size;
-  if (![4, 5, 6, 7].includes(size)) return;
+  if (!TAK_SIZES.includes(size)) return;
   annotateGameTak(game).catch(() => {});
 };
 
