@@ -488,6 +488,10 @@ export const TEXTURE_HEAD = /* glsl */ `
     float v;
     // (what its relief's depth is divided by: wood's, TEXTURE_FRAGMENT)
     float relief;
+    // (stone's: where across its veins, 2v − 1, 0 on a vein's crest; its
+    // veins' relief is added to h after (texVeinRelief), once the pixel's
+    // span of it is known)
+    float vein;
   };
   float texHash11(float p) {
     p = fract(p * 0.1031);
@@ -528,6 +532,19 @@ export const TEXTURE_HEAD = /* glsl */ `
   // wide, stepped as the pixels are.
   const float TEX_RELIEF_FADE = 2.0;
   const float TEX_VEIN_ROUND = 0.08;
+  // Stone's veins' relief (−0.3 × their crest's height), its crest rounded
+  // TEX_VEIN_ROUND across and twice as much more as a pixel spans of it
+  // (span, of 2v − 1): where a vein is finer than a pixel (a tight bend, a
+  // small loop where the clouds turn it), its crest, steep across so
+  // little, gave one pixel a steep tilt, which the lamps and the relief
+  // light lit as a lone dot (task 35); rounded so, its tilt there stays
+  // gentle. A vein several pixels wide is near as it was. Not on other
+  // textures (their vein is 1, past every crest).
+  float texVeinRelief(float vein, float span) {
+    float rounding = sqrt(TEX_VEIN_ROUND * TEX_VEIN_ROUND + 4.0 * span * span);
+    return -0.3
+      * pow(max(1.0 - sqrt(vein * vein + rounding * rounding), 0.0), 7.0);
+  }
   // Whether the bump is shaded from the height taken again in each pixel
   // (1), or from its screen derivatives (0), and how far on it is taken,
   // in pixels (TEXTURE_FRAGMENT)
@@ -833,7 +850,7 @@ export const TEXTURE_HEAD = /* glsl */ `
     // screen, for wood's own footprint
     float fw = length(abs(dpx) + abs(dpy));
     vec3 across = cross(dpx, dpy);
-    Surface s = Surface(0.0, 0.0, 0.0, 0.0, 1.0);
+    Surface s = Surface(0.0, 0.0, 0.0, 0.0, 1.0, 1.0);
     if (kind < 1 || kind > 3) {
       return s;
     }
@@ -951,13 +968,8 @@ export const TEXTURE_HEAD = /* glsl */ `
       float speck = (texStoneNoise(p * 8.0) - 0.5) * 2.0 * texKeep(fw, 8.0);
       float clouds = texSigned(n, PROC_SPAN_STONE);
       s.d = 0.55 * clouds - 0.35 * veins + 0.1 * speck;
-      float veinX = 2.0 * v - 1.0;
-      float veinsH = pow(
-        max(1.0 - sqrt(veinX * veinX + TEX_VEIN_ROUND * TEX_VEIN_ROUND), 0.0),
-        7.0
-      );
-      s.h = 0.3 * clouds - 0.3 * veinsH
-        + 0.4 * speck * texKeep(fw * TEX_RELIEF_FADE, 8.0);
+      s.vein = 2.0 * v - 1.0;
+      s.h = 0.3 * clouds + 0.4 * speck * texKeep(fw * TEX_RELIEF_FADE, 8.0);
       rd = 0.5 * clouds - 0.5 * veins;
     } else if (kind == 2) {
       // Wood: a log whose grain runs along x (a capstone's up its height),
@@ -1306,6 +1318,9 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     texRail.w > 0.0 \
   )
   Surface tex = TEX_SURFACE(texP);
+  // (how much of stone's veins a pixel spans: from the screen's
+  // derivatives, or, with the fine bump, from the heights taken again)
+  float texVeinSpan = fwidth(tex.vein);
   // The height's change a pixel across the screen and a pixel down it, for
   // the bump. From the height's own screen derivatives, which the GPU takes
   // once for each 2 x 2 pixels, the bump was shaded in blocks of 2 x 2
@@ -1315,12 +1330,17 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   vec2 texDh = vec2(0.0);
   #if TEX_FINE_BUMP
     if (matA.w > 0.0 && texKind >= 1 && texKind <= 3) {
+      Surface texX = TEX_SURFACE(texP + TEX_BUMP_STEP * texDpx);
+      Surface texY = TEX_SURFACE(texP + TEX_BUMP_STEP * texDpy);
+      texVeinSpan = (abs(texX.vein - tex.vein) + abs(texY.vein - tex.vein))
+        / TEX_BUMP_STEP;
       texDh = (vec2(
-        TEX_SURFACE(texP + TEX_BUMP_STEP * texDpx).h,
-        TEX_SURFACE(texP + TEX_BUMP_STEP * texDpy).h
-      ) - tex.h) / TEX_BUMP_STEP;
+        texX.h + texVeinRelief(texX.vein, texVeinSpan),
+        texY.h + texVeinRelief(texY.vein, texVeinSpan)
+      ) - tex.h - texVeinRelief(tex.vein, texVeinSpan)) / TEX_BUMP_STEP;
     }
   #endif
+  tex.h += texVeinRelief(tex.vein, texVeinSpan);
   #undef TEX_SURFACE
   // (faded out by uMatFade, to plain at 0; the grain d after wood's
   // sharpening, below, so that it fades in step with the bands)

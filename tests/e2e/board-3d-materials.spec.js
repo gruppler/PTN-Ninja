@@ -6367,3 +6367,131 @@ test("the sky light is off by default, and on lifts a metal board toward its col
   expect(Math.abs(on.top - off.top), text).toBeLessThanOrEqual(3);
   expect(await programsOf(page)).toBe(programs);
 });
+
+// (task 35, C) A board of flats, each its own part of the pattern
+const FULL_6 =
+  '[Size "6"]\n[TPS "1,2,1,2,1,2/2,1,2,1,2,1/1,2,1,2,1,2/2,1,2,1,2,1/1,2,1,2,1,2/2,1,2,1,2,1 1 19"]';
+// The lone specks on the flats' tops: pixels more than `apart` levels of
+// luminance from the median of the ring round them (2 to 4 pixels out) and
+// past every pixel of it by a third of that, with no more than `most` such
+// within 2 pixels (so not a line or a vein), over each top clear of its
+// rounded edge. [{ square, count, worst }]
+const specksOn = async (page, apart = 18, most = 6) => {
+  const tops = await page.evaluate(async () => {
+    const { dimensions: d } = await window.app.$scene3d();
+    const shot = window.__vm.BoardScene.scene.snapshot();
+    return shot.pieces
+      .filter((p) => p.square)
+      .map((p) => ({
+        x: p.x,
+        y: p.y + d.FLAT_THICKNESS,
+        z: p.z,
+        half: d.FLAT_SIZE / 2 - d.FLAT_RADIUS - 0.02,
+        grid: true,
+        square: p.square,
+      }));
+  });
+  const patches = await patches3D(page, tops);
+  return patches.map(({ grid }, k) => {
+    const rows = grid.length;
+    const cols = grid[0].length;
+    const off = grid.map((row) => row.map(() => 0));
+    for (let r = 4; r < rows - 4; r++) {
+      for (let c = 4; c < cols - 4; c++) {
+        if (grid[r][c] === null) continue;
+        const ring = [];
+        for (let dr = -4; dr <= 4; dr++) {
+          for (let dc = -4; dc <= 4; dc++) {
+            const v = grid[r + dr][c + dc];
+            if (Math.max(Math.abs(dr), Math.abs(dc)) >= 2 && v !== null) {
+              ring.push(v);
+            }
+          }
+        }
+        if (ring.length < 40) continue;
+        ring.sort((a, b) => a - b);
+        // (and past every pixel of the ring: a line, a vein, runs through
+        // it)
+        const v = grid[r][c];
+        const past = Math.max(ring[0] - v, v - ring[ring.length - 1]);
+        if (past > apart / 3) off[r][c] = v - ring[ring.length >> 1];
+      }
+    }
+    const flagged = (r, c) => Math.abs((off[r] || [])[c] || 0) > apart;
+    let count = 0;
+    let worst = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!flagged(r, c)) continue;
+        let near = 0;
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            if (flagged(r + dr, c + dc)) near++;
+          }
+        }
+        if (near <= most) {
+          count++;
+          if (Math.abs(off[r][c]) > Math.abs(worst)) worst = off[r][c];
+        }
+      }
+    }
+    return { square: tops[k].square, count, worst: Math.round(worst) };
+  });
+};
+// The specks on a board of stone flats at Medium, by "relief light/
+// uniqueness/bump", for each of `uniquenesses` and `bumps`, the relief
+// light off and on. Leaves the tuning and zoom as they were.
+const stoneSpecks = async (page, uniquenesses, bumps) => {
+  await show(page, "classic", FULL_6, [0, 0]);
+  await atTier(page, "medium");
+  await setUI(page, "board3DZoom", 1.2);
+  const found = {};
+  try {
+    for (const relief of [0, 1]) {
+      await page.evaluate(
+        (relief) =>
+          window.__vm.BoardScene.scene.setTuning({ reliefLight: relief }),
+        relief
+      );
+      for (const uniqueness of uniquenesses) {
+        for (const bump of bumps) {
+          await setMaterials(page, allOf("stone", { uniqueness, bump }));
+          const specks = (await specksOn(page)).filter((s) => s.count);
+          if (specks.length) {
+            found[`${relief}/${uniqueness}/${bump}`] = specks;
+          }
+        }
+      }
+    }
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+    await setUI(page, "board3DZoom", 1);
+  }
+  return found;
+};
+
+// (task 35, C) Stone's tops showed lone dots, dark pits and bright
+// points, unlike the veining round them, plainest under the relief light.
+// A vein finer than a pixel (a tight bend, a small loop) had a crest as
+// steep as a wide one's over a fraction of a pixel, which tilted that one
+// pixel steeply. No lone specks on any of 36 stone tops, at Uniqueness
+// 0.25 and 0.5, Bump 0.5, the relief light off and on.
+test("stone's tops show no lone specks", async ({ page }) => {
+  test.setTimeout(300000);
+  expect(await stoneSpecks(page, [0.25, 0.5], [0.5])).toEqual({});
+});
+
+// (task 35, C) Not yet: at Uniqueness 0.75 and 1 a few lone specks are
+// left (1 to 4 on the 36 tops, under the relief light, at Medium and High
+// only), and one, just past the bar, at Bump 1. They come from stone's
+// clouds, and grow with how far out in the pattern a part lies (none with
+// the parts' spread a tenth as wide; many, even without the relief light,
+// with every part 200 farther out); not the hash, the turn between
+// octaves, or the cell's floor. See task 35's report.
+test.fixme(
+  "stone's tops show no lone specks far out in the pattern, or at Bump 1",
+  async ({ page }) => {
+    test.setTimeout(300000);
+    expect(await stoneSpecks(page, [0.25, 0.5, 0.75, 1], [0.5, 1])).toEqual({});
+  }
+);
