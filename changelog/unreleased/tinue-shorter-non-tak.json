@@ -1,0 +1,13 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "With Find Non-Tak Tinuës on, the Tinuë Solver now checks a tak-chain tinuë for a shorter win over every move."
+    },
+    {
+      "type": "changed",
+      "description": "The Tinuë Solver's proof search is up to four times faster."
+    }
+  ]
+}
