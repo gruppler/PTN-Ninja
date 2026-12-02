@@ -1579,6 +1579,10 @@ export function createScene(
   const nearlyOn = new Map();
   const contactOf = new Map();
   const shadePlaces = new Map();
+  // How much air lies under each piece as drawn, by id: between it and what
+  // it is over, and under that, down to the board (airUnder); for glass,
+  // which tells a stack from a piece in the air over it by this
+  const airOf = new Map();
   // What lies on the piece `id` as last written, touching it or coming down
   // to it (or going up from it); and how dark its stack contact is: as the
   // piece on it is solid, and as near as that is to lying on it
@@ -1612,6 +1616,18 @@ export function createScene(
       );
     }
     aPiece.needsUpdate = true;
+    // And for glass (glass.js): the air under it, and how near what lies on
+    // it is to lying on it (1 at rest, fading to none SELECTED_LIFT over)
+    const aGlassStack = mesh.geometry.getAttribute("aGlassStack");
+    for (let i = 0; i < count; i++) {
+      const id = list[i].id;
+      aGlassStack.setXY(
+        i,
+        airOf.get(id) || 0,
+        above.has(id) ? 1 : contactOf.get(id) || 0
+      );
+    }
+    aGlassStack.needsUpdate = true;
     if (mesh.instanceColor) {
       for (let i = 0; i < count; i++) {
         const piece = list[i];
@@ -1997,6 +2013,40 @@ export function createScene(
     }
   };
 
+  // The air under each piece as drawn (but faded ones): the gap between it
+  // and the highest piece under it it lies over (overlaps), plus that one's
+  // air; over none, its height. So the pieces of a stack at rest have none,
+  // a piece lifted, carried or coming down over a stack (and those on it)
+  // the gap between them, smoothly as it moves. (It changes at once only
+  // as a piece starts or stops lying over another, at the edge of their
+  // footprints, where glass.js's SAME_STACK has no piece of a stack with
+  // another.) Fills airOf.
+  const airUnder = (drawn, faded) => {
+    airOf.clear();
+    const order = drawn
+      .map((piece, i) => i)
+      .filter((i) => !faded[i])
+      .sort((a, b) => drawn[a].y - drawn[b].y);
+    order.forEach((i, n) => {
+      const piece = drawn[i];
+      let air = Math.max(0, piece.y);
+      let floor = -Infinity;
+      for (let m = 0; m < n; m++) {
+        const lower = drawn[order[m]];
+        const top = topOf(lower);
+        if (
+          top > floor &&
+          top <= piece.y + STACK_TOLERANCE &&
+          overlaps(piece, lower)
+        ) {
+          floor = top;
+          air = Math.max(0, piece.y - top) + (airOf.get(lower.id) || 0);
+        }
+      }
+      airOf.set(piece.id, air);
+    });
+  };
+
   // The contact shades as last set
   let shadesShown = [];
   // Writes every piece as drawn now into its mesh, with the contact shades of
@@ -2046,6 +2096,7 @@ export function createScene(
       })
     );
     gradeNear(drawn, faded);
+    airUnder(drawn, faded);
     Object.keys(meshes).forEach(writeMesh);
     writeOutlines(drawn, faded);
     // On the board, the pieces at rest: where they belong, or waiting to
@@ -3103,7 +3154,7 @@ export function createScene(
             if (innerMeshes[name]) {
               scene.remove(innerMeshes[name]);
               innerMeshes[name].dispose();
-              // (its aPiece is the mesh's, freed with it)
+              // (its aPiece and aGlassStack are the mesh's, freed with it)
               freeInstancedGeometry(innerMeshes[name].geometry, []);
             }
           }
@@ -3112,8 +3163,16 @@ export function createScene(
             new Float32Array(capacity * 3),
             3
           );
+          // and what glass tells a stack by (glass.js)
+          const aGlassStack = new InstancedBufferAttribute(
+            new Float32Array(capacity * 2),
+            2
+          );
           mesh = new InstancedMesh(
-            instancedGeometry(kind === "cap" ? cap : flat, { aPiece }),
+            instancedGeometry(kind === "cap" ? cap : flat, {
+              aPiece,
+              aGlassStack,
+            }),
             (faded ? fadedMaterials : materials)[key],
             capacity
           );
@@ -3151,7 +3210,7 @@ export function createScene(
             // and casting none: the mesh casts them (under VSM, a receiver
             // is drawn into the shadow maps, as nothing here)
             const inner = new InstancedMesh(
-              instancedGeometry(flatSides, { aPiece }),
+              instancedGeometry(flatSides, { aPiece, aGlassStack }),
               innerMaterials[name],
               capacity
             );

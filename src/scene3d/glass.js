@@ -56,6 +56,7 @@ import {
   Vector3,
   WebGLRenderTarget,
 } from "three";
+import { SELECTED_LIFT } from "./dimensions";
 import { STACK_OUTLINES } from "./materials";
 import {
   GLASS_FROST_COVER,
@@ -164,6 +165,10 @@ export function glassUniforms() {
 }
 
 const VERTEX_HEAD = /* glsl */ `
+  // The air under the piece, and how near what lies on it is to lying on
+  // it (scene.js airUnder; 1 at rest)
+  attribute vec2 aGlassStack;
+  varying vec2 vGlassStack;
   varying vec3 vGlassDir;
   // Where the piece stands, in the room (createGlassIds), and how far up the
   // surface here faces
@@ -182,6 +187,7 @@ const VERTEX = /* glsl */ `
     vGlassDir = position - (glassInv * vec4(cameraPosition, 1.0)).xyz;
   }
   vGlassAt = rimModel[3].xz;
+  vGlassStack = aGlassStack;
   vGlassUp = normalize(mat3(rimModel) * objectNormal).y;
   // How high this point is above the piece's lowest (a capstone's base, a
   // box's lowest corner), in the room
@@ -197,36 +203,67 @@ const VERTEX = /* glsl */ `
 `;
 
 // The places of the nearest glass (createGlassIds): x and z in the room,
-// each in two bytes over GLASS_IDS_RANGE (from − half of it to + half),
-// and how near another piece's must be to be of its stack, in squares
-const GLASS_IDS_RANGE = 64;
+// each in 12 bits over GLASS_IDS_RANGE (from − half of it to + half), and
+// the air under it (scene.js airUnder) in 8 over SELECTED_LIFT; how near
+// another piece's place must be to be of its stack, in squares, eased over
+// SAME_STACK_SOFT either side; and the air between them at which it is of
+// it no longer, SELECTED_LIFT (as the stack contact fades)
+const GLASS_IDS_RANGE = 32;
 const SAME_STACK = 0.3;
+const SAME_STACK_SOFT = 0.05;
 const IDS_DECODE = /* glsl */ `
-  vec2 glassIdAt(vec4 id) {
+  vec3 glassIdAt(vec4 id) {
     id = floor(id * 255.0 + 0.5);
-    return (vec2(id.r * 256.0 + id.g, id.b * 256.0 + id.a) / 65535.0 - 0.5)
-      * ${glsl(GLASS_IDS_RANGE)};
+    vec2 at = vec2(
+      id.r * 16.0 + floor(id.g / 16.0),
+      mod(id.g, 16.0) * 256.0 + id.b
+    );
+    return vec3(
+      (at / 4095.0 - 0.5) * ${glsl(GLASS_IDS_RANGE)},
+      id.a / 255.0 * ${glsl(SELECTED_LIFT)}
+    );
+  }
+  // How much the nearest glass on a pixel (its place, \`id\`) is of this
+  // piece's stack: as near in place (SAME_STACK, eased), and as near in the
+  // air under it (none SELECTED_LIFT apart). So a piece carried, lifted or
+  // coming down over a stack is of it only as it comes to lie on it.
+  float glassMate(vec4 id) {
+    vec3 at = glassIdAt(id);
+    float near = 1.0 - smoothstep(
+      ${glsl(SAME_STACK - SAME_STACK_SOFT)},
+      ${glsl(SAME_STACK + SAME_STACK_SOFT)},
+      length(at.xy - vGlassAt)
+    );
+    // (this piece's air as the places hold it: clamped, in 8 bits)
+    float air = floor(
+      clamp(vGlassStack.x / ${glsl(SELECTED_LIFT)}, 0.0, 1.0) * 255.0 + 0.5
+    ) / 255.0 * ${glsl(SELECTED_LIFT)};
+    return near * (1.0 - abs(at.z - air) / ${glsl(SELECTED_LIFT)});
   }
 `;
 // The far glass (GLASS_FAR), first in the fragment's main: nothing where
-// the piece is the nearest glass on the pixel (or of its stack), or where
-// its top lies under the piece on it (inside a stack, which reads as one
-// block of glass); and of the far side (GLASS_FAR_SIDE), nothing facing
-// down or within GLASS_FAR_LIFT of the base
+// the piece is the nearest glass on the pixel (none is at the pixel's
+// middle: the piece's own outline crosses the pixel), as much less as the
+// nearest is of its stack (glassMate), and, where its top lies under the
+// piece on it (inside a stack, which reads as one block of glass), as much
+// less as that is near to lying on it (glassKeep, which the colour is
+// multiplied by: VALID); and of the far side (GLASS_FAR_SIDE), nothing
+// facing down or within GLASS_FAR_LIFT of the base
 const glslShape = ({ width, depth, radius }) =>
   `vec3(${[width / 2, depth / 2, radius].map(glsl).join(", ")})`;
 const FAR = /* glsl */ `
   #ifndef GLASS_SCREEN
+    float glassKeep = 1.0;
     if (
       uGlassPass > 1.5
       && (vGlassUp < -0.5 || vGlassAbove < ${glsl(GLASS_FAR_LIFT)})
     ) discard;
     if (uGlassPass > 0.5 && uGlassPass < 1.5) {
-      vec2 glassNearest = glassIdAt(
-        texelFetch(uGlassIds, ivec2(gl_FragCoord.xy), 0)
-      );
-      if (length(glassNearest - vGlassAt) < ${glsl(SAME_STACK)}) discard;
+      vec4 glassNearest = texelFetch(uGlassIds, ivec2(gl_FragCoord.xy), 0);
+      if (glassNearest == vec4(0.0)) discard;
+      glassKeep = 1.0 - glassMate(glassNearest);
       #ifdef USE_COLOR
+        // (the kind of what lies on it, its outline's shape)
         float glassOn = floor(vColor.r + 0.5);
         if (glassOn > 0.5 && vGlassUp > 0.5 && vStackRel.y > -1e-3) {
           float glassScale = vColor.b > 0.0 ? vColor.b : 1.0;
@@ -243,10 +280,11 @@ const FAR = /* glsl */ `
             glassRel.x * glassSin + glassRel.y * glassCos
           );
           if (rimInset(abs(glassP), glassShape.xy, glassShape.z) > 0.0) {
-            discard;
+            glassKeep *= 1.0 - vGlassStack.y;
           }
         }
       #endif
+      if (glassKeep < 0.002) discard;
     }
   #endif
 `;
@@ -269,26 +307,26 @@ const FRAGMENT_HEAD = /* glsl */ `
   uniform sampler2D uGlassIds;
   // Whether the far side shows its border (GLASS_FAR_SIDE)
   uniform float uGlassFarBorder;
-  ${IDS_DECODE}
   varying vec3 vGlassDir;
   varying vec2 vGlassAt;
+  varying vec2 vGlassStack;
   varying float vGlassUp;
   varying float vGlassAbove;
+  ${IDS_DECODE}
   #ifdef GLASS_SCREEN
-    // Whether the copy after the far glass holds, at uv (on the frame),
+    // How much the copy after the far glass holds, at uv (on the frame),
     // what lies behind this piece: where it is the nearest glass (or its
-    // stack is), or no glass is (createGlassIds). Elsewhere another piece
-    // is the nearest glass: that copy has it left out, and has this one
-    // there among the far glass, if it lies behind that one.
-    bool glassBehind(vec2 uv) {
+    // stack is: glassMate), or no glass is (createGlassIds). Elsewhere
+    // another piece is the nearest glass: that copy has it left out, and
+    // has this one there among the far glass, if it lies behind that one.
+    float glassBehind(vec2 uv) {
       ivec2 at = clamp(
         ivec2(uv * uGlassRes),
         ivec2(0),
         ivec2(uGlassRes) - 1
       );
       vec4 id = texelFetch(uGlassIds, at, 0);
-      return id == vec4(0.0)
-        || length(glassIdAt(id) - vGlassAt) < ${glsl(SAME_STACK)};
+      return id == vec4(0.0) ? 1.0 : glassMate(id);
     }
     // The frame copy at uv (on the frame), clamped to the screen's edges,
     // at level lod of its mipmaps, premultiplied: its copy after the far
@@ -306,13 +344,13 @@ const FRAGMENT_HEAD = /* glsl */ `
       } else if (ease) {
         vec2 px = 0.75 / uGlassRes;
         far *= 0.25 * (
-          float(glassBehind(uv + vec2(-px.x, -px.y)))
-          + float(glassBehind(uv + vec2(px.x, -px.y)))
-          + float(glassBehind(uv + vec2(-px.x, px.y)))
-          + float(glassBehind(uv + vec2(px.x, px.y)))
+          glassBehind(uv + vec2(-px.x, -px.y))
+          + glassBehind(uv + vec2(px.x, -px.y))
+          + glassBehind(uv + vec2(-px.x, px.y))
+          + glassBehind(uv + vec2(px.x, px.y))
         );
       } else {
-        far *= float(glassBehind(uv));
+        far *= glassBehind(uv);
       }
       return mix(
         textureLod(uGlassCopy, uv * uGlassUv, lod),
@@ -491,11 +529,13 @@ const COMPOSE = /* glsl */ `
 // At the shader's end, past three.js's premultiplying: no channel over the
 // alpha (a highlight brighter than the glass is solid), so that the colour
 // is valid premultiplied colour, which the page composites over the DOM
-// (rgb over alpha is undefined there: some browsers clamp it to grey)
+// (rgb over alpha is undefined there: some browsers clamp it to grey); and
+// the far glass as much as it is kept (FAR's glassKeep)
 const VALID = /* glsl */ `
   #ifndef GLASS_SCREEN
     gl_FragColor.a = min(1.0, max(gl_FragColor.a,
       max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b))));
+    gl_FragColor *= glassKeep;
   #endif
 `;
 
@@ -866,42 +906,53 @@ export function createFrameCopy(
 // render target of the drawing buffer's size (RGBA8, 4 bytes a pixel, and
 // a depth buffer), into which, before the pass with the glass, the glass
 // meshes' twins on `layer` (with `material`, which these make) draw where
-// each piece stands in the room (x and z, GLASS_IDS_RANGE), the nearest
-// winning, over nothing (0: a place far off the board). The far glass
+// each piece stands in the room (x and z, GLASS_IDS_RANGE) and the air
+// under it, the nearest winning, over nothing (0: a place far off the
+// board). The far glass
 // (GLASS_FAR) reads it, shared through `uniforms` (glassUniforms'). The
 // shadow maps are left to the pass after. Returns { material, draw (scene,
 // camera, layer) (its draw calls), bytes (), free (), dispose () }.
 const IDS_VERTEX = /* glsl */ `
+  attribute vec2 aGlassStack;
   varying vec2 vGlassAt;
+  varying float vGlassAir;
   void main() {
     mat4 glassModel = modelMatrix;
     #ifdef USE_INSTANCING
       glassModel = glassModel * instanceMatrix;
     #endif
     vGlassAt = glassModel[3].xz;
+    vGlassAir = aGlassStack.x;
     gl_Position = projectionMatrix * viewMatrix * glassModel
       * vec4(position, 1.0);
   }
 `;
 const IDS_FRAGMENT = /* glsl */ `
   varying vec2 vGlassAt;
+  varying float vGlassAir;
   void main() {
     vec2 at = floor(
-      clamp(vGlassAt / ${glsl(GLASS_IDS_RANGE)} + 0.5, 0.0, 1.0) * 65535.0
+      clamp(vGlassAt / ${glsl(GLASS_IDS_RANGE)} + 0.5, 0.0, 1.0) * 4095.0
         + 0.5
     );
+    float air = floor(
+      clamp(vGlassAir / ${glsl(SELECTED_LIFT)}, 0.0, 1.0) * 255.0 + 0.5
+    );
     gl_FragColor = vec4(
-      floor(at.x / 256.0),
-      mod(at.x, 256.0),
-      floor(at.y / 256.0),
-      mod(at.y, 256.0)
+      floor(at.x / 16.0),
+      mod(at.x, 16.0) * 16.0 + floor(at.y / 256.0),
+      mod(at.y, 256.0),
+      air
     ) / 255.0;
   }
 `;
+// (in high precision: a place's 12 bits are more than a medium float
+// holds exactly)
 export function glassIdsMaterial() {
   return new ShaderMaterial({
     vertexShader: IDS_VERTEX,
     fragmentShader: IDS_FRAGMENT,
+    precision: "highp",
   });
 }
 export function createGlassIds(renderer, uniforms = glassUniforms()) {

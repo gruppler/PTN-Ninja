@@ -2678,36 +2678,40 @@ const canvases = (page, box) =>
     );
     return rows.flat();
   }, box);
-// The box round the pieces on `coords`, in the front canvas's pixels
-const boxAround = (page, coords) =>
-  page.evaluate(async (coords) => {
-    const { camera, dimensions: d } = await window.app.$scene3d();
-    const vm = window.__vm.BoardScene;
-    const front = vm.front();
-    const ratio = front.width / front.getBoundingClientRect().width;
-    const points = vm.scene
-      .snapshot()
-      .pieces.filter((p) => coords.includes(p.square))
-      .flatMap((p) =>
-        [-0.3, 0.3].flatMap((u) =>
-          [-0.3, 0.3].flatMap((v) =>
-            [0, d.CAP_HEIGHT].map((y) =>
-              camera
-                .project(vm.camera, [p.x + u, p.y + y, p.z + v])
-                .map((c) => c * ratio)
+// The box round the pieces on `coords`, in the front canvas's pixels, up
+// to `top` squares above each (a capstone's height unless given)
+const boxAround = (page, coords, top = null) =>
+  page.evaluate(
+    async ([coords, top]) => {
+      const { camera, dimensions: d } = await window.app.$scene3d();
+      const vm = window.__vm.BoardScene;
+      const front = vm.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const points = vm.scene
+        .snapshot()
+        .pieces.filter((p) => coords.includes(p.square))
+        .flatMap((p) =>
+          [-0.3, 0.3].flatMap((u) =>
+            [-0.3, 0.3].flatMap((v) =>
+              [0, top === null ? d.CAP_HEIGHT : top].map((y) =>
+                camera
+                  .project(vm.camera, [p.x + u, p.y + y, p.z + v])
+                  .map((c) => c * ratio)
+              )
             )
           )
-        )
-      );
-    const xs = points.map(([x]) => x);
-    const ys = points.map(([, y]) => y);
-    return [
-      Math.max(0, Math.min(...xs)),
-      Math.max(0, Math.min(...ys)),
-      Math.min(front.width, Math.max(...xs)),
-      Math.min(front.height, Math.max(...ys)),
-    ];
-  }, coords);
+        );
+      const xs = points.map(([x]) => x);
+      const ys = points.map(([, y]) => y);
+      return [
+        Math.max(0, Math.min(...xs)),
+        Math.max(0, Math.min(...ys)),
+        Math.min(front.width, Math.max(...xs)),
+        Math.min(front.height, Math.max(...ys)),
+      ];
+    },
+    [coords, top]
+  );
 // Where glass pieces overlap on the screen, each pass shows through them
 // what the nearest of them bends, so that the page (the front canvas over
 // the main one) shows each thing behind once. Every frame copy filled with
@@ -3060,6 +3064,166 @@ test("glass changes nothing at once as the view turns", async ({ page }) => {
       expect(Math.max(...most.glass), what).toBeLessThanOrEqual(
         2 * Math.max(...most.opaque) + 20
       );
+    }
+  }
+});
+
+// The jumps (as `jumps` counts them, by 24) between each frame and the next
+// inside `box`, while the store's `action` plays out: the clock held, and
+// moved on `step` seconds before each frame, which is drawn at once (as
+// shadeFrames does), from the frame before the action till nothing moves
+const motionJumps = (page, action, box, step = 0.002) =>
+  page.evaluate(
+    async ([action, box, step]) => {
+      const scene = window.__vm.BoardScene.scene;
+      const vm = window.__vm.BoardScene;
+      const [x0, y0, x1, y1] = box.map(Math.round);
+      const w = x1 - x0;
+      const h = y1 - y0;
+      const gl = vm.$el.getContext("webgl2");
+      const main = new Uint8Array(w * h * 4);
+      const lum = () => {
+        const shown = vm
+          .front()
+          .getContext("2d")
+          .getImageData(x0, y0, w, h).data;
+        gl.readPixels(
+          x0,
+          gl.drawingBufferHeight - y1,
+          w,
+          h,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          main
+        );
+        const out = new Float32Array(w * h);
+        for (let j = 0; j < h; j++) {
+          for (let i = 0; i < w; i++) {
+            const f = (j * w + i) * 4;
+            const m = ((h - 1 - j) * w + i) * 4;
+            const a = shown[f + 3] / 255;
+            let l = 0;
+            [0.2126, 0.7152, 0.0722].forEach(
+              (k, c) => (l += k * (shown[f + c] * a + main[m + c] * (1 - a)))
+            );
+            out[j * w + i] = l;
+          }
+        }
+        return out;
+      };
+      const jumps = (last, next) => {
+        let count = 0;
+        for (let j = 1; j < h - 1; j++) {
+          for (let i = 1; i < w - 1; i++) {
+            const k = j * w + i;
+            let near = 0;
+            for (let dj = -1; dj <= 1; dj++) {
+              for (let di = -1; di <= 1; di++) {
+                near = Math.max(
+                  near,
+                  Math.abs(last[k] - last[k + dj * w + di])
+                );
+              }
+            }
+            if (Math.abs(next[k] - last[k]) - near > 24) count++;
+          }
+        }
+        return count;
+      };
+      const real = performance.now.bind(performance);
+      let t = real();
+      performance.now = () => t;
+      const found = [];
+      try {
+        scene.drawNow();
+        let last = lum();
+        await window.app.$store.dispatch(...action);
+        // (till the scene has the move)
+        for (let i = 0; i < 100 && !scene.stats().moving; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        for (let i = 0; i < 3000; i++) {
+          t += step * 1000;
+          scene.drawNow();
+          const next = lum();
+          found.push(jumps(last, next));
+          last = next;
+          if (!scene.stats().moving && !scene.stats().animating) break;
+        }
+      } finally {
+        performance.now = real;
+      }
+      return found;
+    },
+    [action, box, step]
+  );
+// Glass changes nothing at once as pieces move over it or beside it: a
+// clear glass flat lifted from c3, carried over the dark glass stack on d3
+// and set down on it; a dark flat placed on d4, behind it; the stack
+// lifted, and its bottom piece set back down under the others. Between
+// each frame and the next (the clock moved on half a millisecond a frame,
+// a pixel's move or less), few pixels of the page round them change by
+// more than their neighbours differ, as with the same pieces opaque: what
+// lies under or behind a piece in flight never vanishes or shows in one
+// frame. At Medium and High, from high up (25°), where a piece carried
+// over a stack covers it on the screen.
+const CLEAR_AND_DARK = {
+  player1flat: "#ffffff30",
+  player1special: "#ffffff30",
+  player1border: "#ffffff30",
+  player2flat: "#000000c0",
+  player2special: "#000000c0",
+  player2border: "#000000c0",
+};
+test("glass changes nothing at once as pieces move over it", async ({
+  page,
+}) => {
+  test.setTimeout(900000);
+  await show(page, "classic", '[Size "6"]');
+  await setUI(page, "unplayedPieces", false);
+  const select = (square) => ["game/SELECT_SQUARE", { square }];
+  const STEPS = [
+    ["lift c3", select("c3")],
+    ["onto d3", select("d3")],
+    ["place d4", ["game/INSERT_PLY", "d4"]],
+    ["lift d3", select("d3")],
+    ["set down d3", select("d3")],
+  ];
+  // (the same colours, opaque)
+  const solid = Object.fromEntries(
+    Object.entries(CLEAR_AND_DARK).map(([key, value]) => [
+      key,
+      value.slice(0, 7),
+    ])
+  );
+  for (const tier of ["medium", "high"]) {
+    const most = {};
+    for (const look of ["opaque", "glass"]) {
+      await saveCopy(
+        page,
+        "classic",
+        look === "glass" ? CLEAR_AND_DARK : solid
+      );
+      await atTier(page, tier);
+      await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1,22,x2/x6/x6 1 5"]');
+      await turntable(page, [270, 25], 2.6);
+      const box = await boxAround(page, ["c3", "d3", "d4"], 1.4);
+      for (const [name, action] of STEPS) {
+        most[look + name] = await motionJumps(page, action, box, 0.0005);
+      }
+      await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+    }
+    for (const [name] of STEPS) {
+      const glass = most["glass" + name];
+      const opaque = most["opaque" + name];
+      const worst = Math.max(...glass);
+      const what = `${tier}, ${name}: ${
+        opaque.length
+      } frames; most jumps opaque ${Math.max(
+        ...opaque
+      )}, glass ${worst} (frame ${glass.indexOf(worst)})`;
+      expect(opaque.length, what).toBeGreaterThan(20);
+      expect(worst, what).toBeLessThanOrEqual(2 * Math.max(...opaque) + 20);
     }
   }
 });

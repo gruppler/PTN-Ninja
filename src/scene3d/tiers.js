@@ -556,6 +556,7 @@ export function pieceVariants({
   const geometryOf = (base) => {
     const geometry = instancedGeometry(base, {
       aPiece: new InstancedBufferAttribute(new Float32Array(3), 3),
+      aGlassStack: new InstancedBufferAttribute(new Float32Array(2), 2),
     });
     geometries.push(geometry);
     return geometry;
