@@ -304,7 +304,7 @@ function defaultLaying(frame = false) {
 // Orientation's, read through ORIENTATION_LAYINGS (or, for the frame,
 // FRAME_ORIENTATION_LAYINGS); else the default (the frame's with
 // `frameDefault`). Kept whatever the texture, as a piece's Border is:
-// texture None has no pattern to lay, and draws them as the default
+// texture Painted has no pattern to lay, and draws them as the default
 // (drawnLaying), but a texture chosen again lays it as before.
 const readLaying = (input, frame = false, frameDefault = frame) => {
   const layouts = frame ? FRAME_LAYOUTS : [...LAYOUTS, ...FRAME_LAYOUTS];
@@ -390,7 +390,7 @@ export function normalizeMaterial(input, group = "piece") {
 }
 
 // How a part's material lays its pattern as it is drawn: its own Layout,
-// Angle, Rings and Ring Angle, or, with texture None (no pattern to lay,
+// Angle, Rings and Ring Angle, or, with texture Painted (no pattern to lay,
 // its fields kept for when a texture is chosen again), the default (the
 // frame's with `frame`)
 export const drawnLaying = (material, frame = false) =>

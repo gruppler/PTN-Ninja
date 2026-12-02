@@ -190,7 +190,7 @@ export function squareLaying(square, theme, looks, layer = "shape") {
 // composite, at its slot's own roughness: setSurfaceMaterials)
 export function surfaceLooks(theme, resolved) {
   const alpha = { ...SURFACE_OPAQUE, ...(theme.surfaceAlpha || {}) };
-  // (each laid as it is drawn: a part of texture None keeps its way of
+  // (each laid as it is drawn: a part of texture Painted keeps its way of
   // laying a pattern, unread, for a texture chosen again)
   const look = (slot) => ({
     ...slotLook(resolved[slot], alpha[slot]),

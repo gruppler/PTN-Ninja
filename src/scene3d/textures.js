@@ -1329,7 +1329,10 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // each way, in each pixel, where the part has a bump
   vec2 texDh = vec2(0.0);
   #if TEX_FINE_BUMP
-    if (matA.w > 0.0 && texKind >= 1 && texKind <= 3) {
+    // (not where the part is faded to plain)
+    if (
+      matA.w > 0.0 && texKind >= 1 && texKind <= 3 && uMatFade > 0.0
+    ) {
       Surface texX = TEX_SURFACE(texP + TEX_BUMP_STEP * texDpx);
       Surface texY = TEX_SURFACE(texP + TEX_BUMP_STEP * texDpy);
       texVeinSpan = (abs(texX.vein - tex.vein) + abs(texY.vein - tex.vein))
