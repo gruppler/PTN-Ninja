@@ -2026,9 +2026,10 @@ export function createScene(
     }
   };
 
-  // The air under each piece as drawn (but faded ones): the gap between it
-  // and the highest piece under it it lies over (overlaps), plus that one's
-  // air; over none, its height. So the pieces of a stack at rest have none,
+  // The air under each piece as drawn: the gap between it and the highest
+  // piece under it it lies over (overlaps), plus that one's air; over none,
+  // its height. (A faded piece is a floor as any other: a stack's buried
+  // pieces hold up the rest of it.) So the pieces of a stack at rest have none,
   // a piece lifted, carried or coming down over a stack (and those on it)
   // the gap between them, smoothly as it moves. (It changes at once only
   // as a piece starts or stops lying over another, at the edge of their
@@ -2038,7 +2039,6 @@ export function createScene(
     airOf.clear();
     const order = drawn
       .map((piece, i) => i)
-      .filter((i) => !faded[i])
       .sort((a, b) => drawn[a].y - drawn[b].y);
     order.forEach((i, n) => {
       const piece = drawn[i];

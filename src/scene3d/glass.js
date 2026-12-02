@@ -463,13 +463,18 @@ const COMPOSE = /* glsl */ `
     vec2 glassUv = glassClip.xy / glassClip.w * 0.5 + 0.5;
     // How high above the piece's base the ray leaves it: through its base
     // (none), it sees what lies under the piece, not the glass behind it
-    // nor its own far side (the copy before them)
+    // nor its own far side (the copy before them); but as much as there
+    // is air under the piece (lifted, carried, coming down), where the
+    // glass under it is behind it as any other
     float glassExit = vGlassAbove
       + (vec4(glassRay, 0.0) * viewMatrix).y * glassL;
     gl_FragColor = glassSample(
       glassUv,
       glassFrost,
-      smoothstep(0.0, ${glsl(2 * GLASS_FAR_LIFT)}, glassExit)
+      max(
+        smoothstep(0.0, ${glsl(2 * GLASS_FAR_LIFT)}, glassExit),
+        clamp(vGlassStack.x / ${glsl(SELECTED_LIFT)}, 0.0, 1.0)
+      )
     );
   #else
   float glassNdotV = clamp(abs(dot(normal, glassToEye)), 0.0, 1.0);

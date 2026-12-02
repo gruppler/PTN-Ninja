@@ -3164,6 +3164,47 @@ const motionJumps = (page, action, box, step = 0.002) =>
     },
     [action, box, step]
   );
+// The page's luminance at the middle of the top of the highest piece on
+// `coord` that is not in hand (and 8 points round it), seen through the
+// piece in hand over it: their mean
+const seenUnderHeld = (page, coord) =>
+  page.evaluate(async (coord) => {
+    const { camera, dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const top = vm.scene
+      .snapshot()
+      .pieces.filter((p) => p.square === coord && !p.lifted)
+      .sort((a, b) => b.y - a.y)[0];
+    vm.scene.readPixel(0, 0);
+    const front = vm.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
+    const context = front.getContext("2d");
+    const gl = vm.$el.getContext("webgl2");
+    const main = new Uint8Array(4);
+    let sum = 0;
+    for (const u of [-0.08, 0, 0.08]) {
+      for (const v of [-0.08, 0, 0.08]) {
+        const [x, y] = camera
+          .project(vm.camera, [top.x + u, top.y + d.FLAT_THICKNESS, top.z + v])
+          .map((c) => Math.floor(c * ratio));
+        const shown = context.getImageData(x, y, 1, 1).data;
+        gl.readPixels(
+          x,
+          gl.drawingBufferHeight - 1 - y,
+          1,
+          1,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          main
+        );
+        const a = shown[3] / 255;
+        [0.2126, 0.7152, 0.0722].forEach(
+          (k, c) => (sum += (k * (shown[c] * a + main[c] * (1 - a))) / 9)
+        );
+      }
+    }
+    return sum;
+  }, coord);
 // Glass changes nothing at once as pieces move over it or beside it: a
 // clear glass flat lifted from c3, carried over the dark glass stack on d3
 // and set down on it; a dark flat placed on d4, behind it; the stack
@@ -3174,6 +3215,21 @@ const motionJumps = (page, action, box, step = 0.002) =>
 // lies under or behind a piece in flight never vanishes or shows in one
 // frame. At Medium and High, from high up (25°), where a piece carried
 // over a stack covers it on the screen.
+// And the top of a stack stays seen through the piece held over it,
+// however tall the stack: a clear glass flat in hand over dark glass flats
+// on d3, 5 of them and then 6, 7 and 8, whose lowest 1, 2 and 3 are buried
+// (faded, as Buried Pieces has them by default), from above without
+// perspective, so that the piece in hand covers the stack's top. Seen
+// through it, the top is as dark with buried pieces under the stack as
+// with none (over them the air under every piece of the stack was counted
+// from the board, and the piece in hand taken for one lying on the
+// stack); and with none, within TALL_SEEN of the same flats opaque seen
+// through it (measured on the GPU: opaque 69; glass, which is lighter, 117
+// at Medium and 123 at High; hidden, the board and the faded pieces
+// through it, 172, and 159 at High while the rays that leave the piece in
+// hand through its base saw no glass under it).
+const TALL_SAME = 6;
+const TALL_SEEN = 70;
 const CLEAR_AND_DARK = {
   player1flat: "#ffffff30",
   player1special: "#ffffff30",
@@ -3219,6 +3275,69 @@ test("glass changes nothing at once as pieces move over it", async ({
         most[look + name] = await motionJumps(page, action, box, 0.0005);
       }
       await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+    }
+    // The tall stacks: the dark flats opaque under none buried, then glass
+    const under = {};
+    await setUI(page, "perspective", 0);
+    for (const look of ["opaque", "glass"]) {
+      await saveCopy(
+        page,
+        "classic",
+        look === "glass"
+          ? CLEAR_AND_DARK
+          : {
+              ...CLEAR_AND_DARK,
+              player2flat: solid.player2flat,
+              player2special: solid.player2special,
+              player2border: solid.player2border,
+            }
+      );
+      await atTier(page, tier);
+      for (const buried of look === "glass" ? [0, 1, 2, 3] : [0]) {
+        await loadPTN(
+          page,
+          `[Size "6"]\n[TPS "x6/x6/x6/x3,${"2".repeat(
+            5 + buried
+          )}1,x2/x6/x6 1 20"]`
+        );
+        await turntable(page, [270, 10], 2.6);
+        // (the top six in hand, then all but the top one set back down)
+        for (let i = 0; i < 6; i++) {
+          await page.evaluate(
+            (action) => window.app.$store.dispatch(...action),
+            select("d3")
+          );
+          await sceneAtRest(page);
+        }
+        const held = (await snapshot(page)).pieces.filter(
+          (piece) => piece.square === "d3" && piece.lifted
+        );
+        expect(held.length, `${tier}, ${buried} buried: in hand`).toBe(1);
+        under[look + buried] = await seenUnderHeld(page, "d3");
+        await page.evaluate(() =>
+          window.app.$store.dispatch("game/CANCEL_MOVE")
+        );
+        await sceneAtRest(page);
+      }
+    }
+    await page.evaluate(() => {
+      const { state, dispatch } = window.app.$store;
+      return dispatch("ui/SET_UI", [
+        "perspective",
+        state.ui.defaults.perspective,
+      ]);
+    });
+    const tall = `${tier}, a stack's top seen through the piece in hand: ${Object.entries(
+      under
+    )
+      .map(([name, value]) => `${name} ${value.toFixed(1)}`)
+      .join(", ")}`;
+    expect(under.glass0, tall).toBeLessThanOrEqual(under.opaque0 + TALL_SEEN);
+    for (const buried of [1, 2, 3]) {
+      expect(
+        Math.abs(under["glass" + buried] - under.glass0),
+        tall
+      ).toBeLessThanOrEqual(TALL_SAME);
     }
     for (const [name] of STEPS) {
       const glass = most["glass" + name];
