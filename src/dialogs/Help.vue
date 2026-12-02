@@ -163,10 +163,10 @@ import { searchSections } from "../utils/sectionSearch";
 // The contents' width docked beside the text, and the narrowest the text
 // may then be (with the page's padding)
 const DOCKED_WIDTH = 300;
-const MIN_DOCKED_TEXT_WIDTH = 640;
-// Maximized, Help is as wide as other dialogs (800px) plus the docked
-// contents, so its text keeps their line length
-const MAXIMIZED_WIDTH = 800 + DOCKED_WIDTH;
+const MIN_DOCKED_TEXT_WIDTH = 540;
+// Maximized, Help is as wide as its text's line length (a little under
+// other dialogs' 800px) plus the docked contents
+const MAXIMIZED_WIDTH = 720 + DOCKED_WIDTH;
 // How far below the header a heading may be and still be the one being read
 const CURRENT_OFFSET = 16;
 // How long typing pauses before Usage is searched

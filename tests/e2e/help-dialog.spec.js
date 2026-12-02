@@ -344,11 +344,11 @@ test.describe("Help dialog", () => {
       await expect(contentsButton(page)).toHaveCount(0);
       await expect(scrim(page)).toHaveCount(0);
 
-      // 800px, as other dialogs are, plus the drawer
+      // The text's 720px plus the drawer
       const layout = page.locator("#help-dialog .q-layout-container").first();
       await expect
         .poll(async () => Math.round((await layout.boundingBox()).width))
-        .toBe(1100);
+        .toBe(1020);
       const layoutBox = await layout.boundingBox();
       const drawerBox = await drawer(page).boundingBox();
       const textBox = await page
