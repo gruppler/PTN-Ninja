@@ -962,13 +962,16 @@ const IDS_FRAGMENT = /* glsl */ `
     ) / 255.0;
   }
 `;
-// (in high precision: a place's 12 bits are more than a medium float
-// holds exactly)
+// (A place's 12 bits are more than a medium float holds exactly: they need
+// high precision where they are written, here, and where they are read,
+// in the glass's fragment shaders. Every program has it: three.js draws
+// with WebGL 2 alone, whose fragment shaders (GLSL ES 3.00) must support
+// highp floats, and the renderer asks for it by default; a material's own
+// `precision` could only lower it.)
 export function glassIdsMaterial() {
   return new ShaderMaterial({
     vertexShader: IDS_VERTEX,
     fragmentShader: IDS_FRAGMENT,
-    precision: "highp",
   });
 }
 export function createGlassIds(renderer, uniforms = glassUniforms()) {
@@ -1058,9 +1061,10 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
 // The faded pieces' meshes' keys end in this (scene.js uses it)
 export const FADED = "faded";
 
-// How long (ms) the textures glass draws with are kept once no glass is in
-// view (createGlassLayer): long enough that glass coming in and out of
-// view at the view's edge does not make them again and again
+// How long (ms, of the scene's clock) the textures glass draws with are
+// kept once no glass is in view (createGlassLayer): long enough that glass
+// coming in and out of view at the view's edge does not make them again
+// and again
 export const GLASS_KEEP_MS = 2000;
 
 // Whether any piece of `mesh` (an instanced mesh) may show from `camera`:
@@ -1147,14 +1151,17 @@ const DRAW_SIDES = 0.87;
 // each draws the patches from them. While no glass piece is in view,
 // none of that is drawn or copied (no pass, target or copy is paid for),
 // and the textures are let go of GLASS_KEEP_MS after (at once if the theme
-// has no glass); a glass mesh none of whose pieces is in view draws no
-// twins.
+// has no glass), by the scene's clock: `clock` () is its time in seconds,
+// and `later` (at, then) calls `then` once it has reached `at` (one at a
+// time; none with null), so that a scene drawing no frame lets go of them
+// too. A glass mesh none of whose pieces is in view draws no twins.
 //
 // Returns { setMode (mode), mode (), update ({ meshes, nearMeshes,
 // innerMeshes }, looks) (after the meshes, the theme or the mode change:
-// looks is pieceLooks'), sync (camera) (in each frame, before it is
-// drawn from `camera`), drawIds (camera) (before the pass with the glass), precompile
-// (camera) (with the scene's: the places' program), isGlass (key),
+// looks is pieceLooks'; → whether which meshes are glass changed), sync
+// (camera) (in each frame, before it is drawn from `camera`), drawIds
+// (camera) (before the pass with the glass), precompile (camera) (with
+// the scene's: the places' program), isGlass (key), hasGlass (),
 // patchesShown () (the patches shown), frontOnly () (what the main pass
 // leaves out: the far glass), inFront (on, opaque) (`on`: the hook and
 // patches as the pass with the glass draws them, `opaque` marked and drawn
@@ -1163,7 +1170,13 @@ const DRAW_SIDES = 0.87;
 export function createGlassLayer(
   scene,
   renderer,
-  { materials, uniforms = glassUniforms(), noShadow = null } = {}
+  {
+    materials,
+    uniforms = glassUniforms(),
+    noShadow = null,
+    clock = () => performance.now() / 1000,
+    later = () => {},
+  } = {}
 ) {
   let mode = "today";
   // By key: the nearest glass (the piece mesh's own), the far glass, and
@@ -1334,15 +1347,21 @@ export function createGlassLayer(
   // The keys of the glass meshes in view, as the last sync found them
   let shown = [];
   const shownGlass = () => shown;
-  // The textures' timer, while no glass is in view (GLASS_KEEP_MS)
-  let keep = null;
+  // When glass was last in view, by the clock; and whether the textures
+  // wait to be let go of (GLASS_KEEP_MS after)
+  let seen = -Infinity;
+  let keeping = false;
   const freeAll = () => {
     copies.forEach((made) => made.free());
     ids.free();
   };
   const stopKeep = () => {
-    if (keep !== null) clearTimeout(keep);
-    keep = null;
+    if (keeping) later(null);
+    keeping = false;
+  };
+  const expire = () => {
+    keeping = false;
+    if (!shown.length) freeAll();
   };
 
   const layer = {
@@ -1352,6 +1371,7 @@ export function createGlassLayer(
     mode: () => mode,
     update(next, looks) {
       parts = next;
+      const last = glassy;
       glassy = new Set();
       let frosted = false;
       Object.keys(parts.meshes).forEach((key) => {
@@ -1382,6 +1402,9 @@ export function createGlassLayer(
       });
       copies.forEach((made) => made.setMips(frosted));
       uniforms.uGlassShadow.value = mode === "today" ? 1 : GLASS_SHADOW;
+      return (
+        glassy.size !== last.size || [...glassy].some((key) => !last.has(key))
+      );
     },
     sync(camera) {
       copies.forEach((made) => made.newFrame());
@@ -1423,6 +1446,7 @@ export function createGlassLayer(
       if (mode !== "today") ids.compile(camera);
     },
     isGlass: (key) => glassy.has(key),
+    hasGlass: () => glassy.size > 0,
     patchesShown: () =>
       Object.values(made)
         .map((set) => set.patch)

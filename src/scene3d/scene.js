@@ -743,6 +743,8 @@ export function createScene(
     materials,
     uniforms: glassShared,
     noShadow,
+    clock: () => clock(),
+    later: (at, then) => later(at, then),
   });
   glass.setMode(QUALITY[tier].glass);
   // Every piece material, the stand-ins' and the glass's too, and every
@@ -815,6 +817,30 @@ export function createScene(
   let clockStart = performance.now();
   const clock = () =>
     clockBase + ((performance.now() - clockStart) / 1000) * timeScale;
+  // Calls `then` once the clock has reached `at` (in seconds), timed in
+  // real time as the clock runs now, and timed again if it has not by
+  // then; one at a time: the next takes its place, and null calls none.
+  // (For what must end though no frame is drawn: glass.js's textures,
+  // let go of a while after no glass is in view.) None while the clock
+  // stands still: the next frame asks again.
+  let laterTimer = null;
+  const later = (at, then) => {
+    if (laterTimer !== null) {
+      clearTimeout(laterTimer);
+      laterTimer = null;
+    }
+    if (at === null || !(timeScale > 0)) {
+      return;
+    }
+    laterTimer = setTimeout(() => {
+      laterTimer = null;
+      if (clock() >= at) {
+        then();
+      } else {
+        later(at, then);
+      }
+    }, Math.max(0, ((at - clock()) * 1000) / timeScale));
+  };
   let paused = false;
   let lost = false;
   let disposed = false;
@@ -1629,18 +1655,21 @@ export function createScene(
       );
     }
     aPiece.needsUpdate = true;
-    // And for glass (glass.js): the air under it, and how near what lies on
-    // it is to lying on it (1 at rest, fading to none SELECTED_LIFT over)
-    const aGlassStack = mesh.geometry.getAttribute("aGlassStack");
-    for (let i = 0; i < count; i++) {
-      const id = list[i].id;
-      aGlassStack.setXY(
-        i,
-        airOf.get(id) || 0,
-        above.has(id) ? 1 : contactOf.get(id) || 0
-      );
+    // And for glass (glass.js), a glass mesh's alone (none at Low): the air
+    // under it, and how near what lies on it is to lying on it (1 at rest,
+    // fading to none SELECTED_LIFT over)
+    if (glass.isGlass(key)) {
+      const aGlassStack = mesh.geometry.getAttribute("aGlassStack");
+      for (let i = 0; i < count; i++) {
+        const id = list[i].id;
+        aGlassStack.setXY(
+          i,
+          airOf.get(id) || 0,
+          above.has(id) ? 1 : contactOf.get(id) || 0
+        );
+      }
+      aGlassStack.needsUpdate = true;
     }
-    aGlassStack.needsUpdate = true;
     if (mesh.instanceColor) {
       for (let i = 0; i < count; i++) {
         const piece = list[i];
@@ -1678,11 +1707,17 @@ export function createScene(
   // would be.
   // Opaque meshes keep three.js's own order.
   const orderSeeThrough = () => {
-    // Which meshes are glass, and their materials (glass.js)
-    glass.update(
-      { meshes, nearMeshes, innerMeshes },
-      looksShown ? looksShown.pieces : null
-    );
+    // Which meshes are glass, and their materials (glass.js); the pieces
+    // written again when that changes (a glass mesh's hold what its glass
+    // tells a stack by, writeMesh)
+    if (
+      glass.update(
+        { meshes, nearMeshes, innerMeshes },
+        looksShown ? looksShown.pieces : null
+      )
+    ) {
+      piecesMoved = true;
+    }
     Object.keys(meshes).forEach((key) => {
       const mesh = meshes[key];
       const faded = key.endsWith(FADED);
@@ -2034,9 +2069,13 @@ export function createScene(
   // the gap between them, smoothly as it moves. (It changes at once only
   // as a piece starts or stops lying over another, at the edge of their
   // footprints, where glass.js's SAME_STACK has no piece of a stack with
-  // another.) Fills airOf.
-  const airUnder = (drawn, faded) => {
+  // another; but mini pieces, whose footprints are smaller than that.)
+  // Fills airOf; nothing while no mesh is glass (none is at Low).
+  const airUnder = (drawn) => {
     airOf.clear();
+    if (!glass.hasGlass()) {
+      return;
+    }
     const order = drawn
       .map((piece, i) => i)
       .sort((a, b) => drawn[a].y - drawn[b].y);
@@ -2109,7 +2148,7 @@ export function createScene(
       })
     );
     gradeNear(drawn, faded);
-    airUnder(drawn, faded);
+    airUnder(drawn);
     Object.keys(meshes).forEach(writeMesh);
     writeOutlines(drawn, faded);
     // On the board, the pieces at rest: where they belong, or waiting to

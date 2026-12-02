@@ -3483,8 +3483,8 @@ test("the places of the nearest glass compile with the rest and leave the lamps 
 // glass, no far glass, no frame copy, no patch on a frame where no glass
 // piece lies inside the view (here, only white's pieces in reserve are
 // glass, and the view is zoomed in on the board from above), and the
-// textures are let
-// go of soon after; and where glass comes into view (zoomed out a little
+// textures are let go of two seconds of the scene's clock after; and
+// where glass comes into view (zoomed out a little
 // at a time till it does), the frames on the way change as little from one
 // to the next as with every piece opaque. At Medium and High.
 test("glass costs nothing while none is in view", async ({ page }) => {
@@ -3515,12 +3515,45 @@ test("glass costs nothing while none is in view", async ({ page }) => {
       twins: 0,
       patches: 0,
     });
-    await expect
-      .poll(async () => {
-        const { idBytes, copyBytes } = (await frameCalls(page)).glass;
-        return idBytes + copyBytes;
-      })
-      .toBe(0);
+    // The textures are kept GLASS_KEEP_MS of the scene's clock after the
+    // last frame with glass in view, and let go of then: from a frame
+    // with glass in view, the view zoomed in again with the clock held
+    // and moved on a tenth of a second a frame; each frame, how long
+    // since glass was in view and the textures' bytes
+    await zoomed(1);
+    const kept = await page.evaluate(async () => {
+      const scene = window.__vm.BoardScene.scene;
+      const real = performance.now.bind(performance);
+      let t = real();
+      performance.now = () => t;
+      const found = [];
+      try {
+        scene.drawNow();
+        await window.app.$store.dispatch("ui/SET_UI", ["board3DZoom", 3]);
+        let since = 0;
+        for (let i = 0; i < 200 && since < 2.45; i++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          t += 100;
+          scene.drawNow();
+          const { meshes, idBytes, copyBytes } = scene.stats().glass;
+          since = meshes ? 0 : since + 0.1;
+          found.push([since, idBytes + copyBytes]);
+        }
+      } finally {
+        performance.now = real;
+      }
+      return found;
+    });
+    const keptWhat = `${tier}: seconds out of view and bytes: ${kept
+      .map(([since, bytes]) => `${since.toFixed(1)} ${bytes}`)
+      .join(", ")}`;
+    const within = kept.filter(([since]) => since > 0 && since < 1.85);
+    const past = kept.filter(([since]) => since > 2.05);
+    expect(within.length, keptWhat).toBeGreaterThan(10);
+    expect(past.length, keptWhat).toBeGreaterThan(2);
+    within.forEach(([, bytes]) => expect(bytes, keptWhat).toBeGreaterThan(0));
+    past.forEach(([, bytes]) => expect(bytes, keptWhat).toBe(0));
+    await sceneAtRest(page);
     // The zoom at which glass comes into view (between `out` and `into`,
     // to a fiftieth), and steps of 0.005 across it
     let out = 3;
