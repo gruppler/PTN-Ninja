@@ -555,7 +555,7 @@ export default {
     textures: {
       glass: "Glass",
       metal: "Metal",
-      none: "None",
+      none: "Painted",
       stone: "Stone",
       wood: "Wood",
     },

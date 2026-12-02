@@ -280,7 +280,7 @@ When the part you are editing has its own material and other parts have their ow
 
 **Border**, under the textures on Everything, Flats and Capstones, sets how those pieces show your theme's piece borders, whatever their texture: **Ring**, the default, round each piece's top and bottom, as the 2D board draws them; **Edge**, along every edge of the piece (Flats and Everything only: a capstone offers Ring and None, and draws Ring where Everything says Edge); or **None**. Walls take the Flats'. With the players apart, each player's pieces have their own. Where a piece's border is None, its border's part (Flat Borders or Capstone Borders) leaves the list; its material is kept, and comes back with the border.
 
-Each material has a **Texture**, chosen from the swatches: None, Stone, Wood or Metal, which changes the surface but never its colour (the colours are your theme's). Metal reflects like metal; the others do not. Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ), and keeps the part's Border and how its pattern is laid; **Reset to … Defaults** puts the numbers back after you change them, with a Border of Ring and the part's own way of laying its pattern. Every one that applies shows at once: first how the pattern is laid (below), then the pattern, then the surface. Its numbers, each from 0 to 1:
+Each material has a **Texture**, chosen from the swatches: Painted (the theme's colour with no pattern, from matte to glossy as its numbers set it), Stone, Wood or Metal, which changes the surface but never its colour (the colours are your theme's). Metal reflects like metal; the others do not. Choosing a texture gives the part that texture's own look, its numbers set for that kind of part (a board's and a piece's can differ), and keeps the part's Border and how its pattern is laid; **Reset to … Defaults** puts the numbers back after you change them, with a Border of Ring and the part's own way of laying its pattern. Every one that applies shows at once: first how the pattern is laid (below), then the pattern, then the surface. Its numbers, each from 0 to 1:
 
 - **Uniqueness**: how much each piece and square differs from the next.
 - **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
@@ -298,7 +298,7 @@ The board's squares and the frame also say how their pattern is laid, with a tex
 
 **Same Materials for Both Players**, on the list under Pieces and on by default, gives both players' pieces the same materials. Turn it off to give each player their own; **Copy Player 1 to Player 2** and **Copy Player 2 to Player 1** copy every piece material from one to the other.
 
-A theme can carry materials of its own, which show instead of yours unless **Use My Materials Over the Theme's** is on. The switch at the top of the editor chooses which you edit: **My Materials** or **This Theme's**. It opens on the theme's when they are the ones that show, or when you open it from the theme editor; while it is open the board shows the set you are editing, and a line says so when another set will show once it closes (with the switch that would change that). The theme's materials are kept as its colours are: in a theme of your own at once, or, with the theme editor open, when you save it there; on a built-in theme only once you name it and **Save** it as a theme of your own.
+A theme can carry materials of its own, which show instead of yours unless **Use My Materials Over the Theme's** is on. In the theme list, such a theme names the textures its materials use under its name: the board's first, then the pieces'. The switch at the top of the editor chooses which you edit: **My Materials** or **This Theme's**. It opens on the theme's when they are the ones that show, or when you open it from the theme editor; while it is open the board shows the set you are editing, and a line says so when another set will show once it closes (with the switch that would change that). The theme's materials are kept as its colours are: in a theme of your own at once, or, with the theme editor open, when you save it there; on a built-in theme only once you name it and **Save** it as a theme of your own.
 
 **Reset**, in the editor, clears the materials you are editing and makes solid again what you made Glass (or less see-through what you changed with Opacity): a built-in theme's colours go back to its own, and a theme of your own's to what they were when you opened the editor, so a part the theme itself makes see-through stays glass. On your materials, when the theme has some, it offers **Reset to the Theme's Materials**, which makes a copy of them yours, to change, and **Reset to Defaults**; on the theme's, **Reset to the Saved Materials** (as the theme is saved), **Reset to My Materials** and **Reset to No Materials**.
 
@@ -312,7 +312,7 @@ Pieces make a sound when they land. Choose when in **Piece Sounds**, in the Soun
 
 The volume is set there too.
 
-Pieces with no texture land with a softer clack. In 3D, pieces sound like their material, and glass ones with a brighter clack.
+Painted pieces, and pieces outside the 3D view, land with a softer clack. In 3D, pieces sound like their material, and glass ones with a brighter clack.
 
 # PTN
 

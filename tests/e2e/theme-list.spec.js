@@ -76,7 +76,10 @@ test("a theme with materials names them under its name", async ({ page }) => {
   const zen = await row(page, "Zen");
   await expect(subtitle(zen)).toHaveText("Wood, Stone");
   const discord = await row(page, "Discord");
-  await expect(subtitle(discord)).toHaveText("Metal, None, Stone");
+  await expect(subtitle(discord)).toHaveText("Metal, Painted, Stone");
+  // (a part without a texture is Painted: Luna's dark squares and frame)
+  const luna = await row(page, "Luna");
+  await expect(subtitle(luna)).toHaveText("Stone, Painted");
   // A theme without materials: its name alone, its row as tall as one with
   const classic = await row(page, "Classic");
   await expect(subtitle(classic)).toHaveCount(0);

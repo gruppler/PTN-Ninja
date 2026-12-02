@@ -378,7 +378,7 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
     await expect(row(page, "pattern"), texture).toContainText("Contrast");
   }
   // (and no Metalness without a texture either)
-  await chooseTexture(page, "None");
+  await chooseTexture(page, "Painted");
   expect(await fieldRows(page)).not.toContain("metalness");
   // Neither Noise, Color Variation nor Metalness is named anywhere in the
   // editor
@@ -682,7 +682,7 @@ test("Glass is offered for every part of the board, and no Rings part", async ({
   for (const slot of ["board", "board1", "board2", "panel", "frame"]) {
     await chooseSlot(page, slot);
     expect(await textureOptions(page), slot).toEqual([
-      "None",
+      "Painted",
       "Stone",
       "Wood",
       "Metal",
@@ -847,7 +847,7 @@ test("the players can share, copy, or differ", async ({ page }) => {
 test("a field that needs a texture is off without one", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "cap");
-  expect(await textureShown(page)).toBe("None");
+  expect(await textureShown(page)).toBe("Painted");
   // Scale and Contrast are the pattern's: not shown without one
   for (const field of ["scale", "pattern"]) {
     await expect(row(page, field), field).toHaveCount(0);
@@ -919,7 +919,7 @@ const LOOK_SLOTS = {
   frame: "frame",
 };
 const TEXTURE_LABELS = {
-  none: "None",
+  none: "Painted",
   stone: "Stone",
   wood: "Wood",
   metal: "Metal",
@@ -947,6 +947,12 @@ test("choosing a texture gives its own look; Reset brings it back", async ({
         )
         .toEqual(look);
       await expect(resetLook(page)).toBeDisabled();
+      // (named for the texture; Painted's, the plain defaults)
+      await expect(resetLook(page)).toHaveText(
+        texture === "none"
+          ? /^\s*Reset to Defaults\s*$/
+          : new RegExp(`^\\s*Reset to ${label}'s Defaults\\s*$`)
+      );
       // An edit, then Reset: the texture's look again
       await setSlider(page, "roughness", look.roughness > 0.5 ? 0.1 : 0.9);
       await expect(resetLook(page)).toBeEnabled();
@@ -1225,7 +1231,7 @@ test("Reset puts back the colours Glass changed, on a theme of your own", async 
   await resetDialog(page);
   await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
   // The open part's page shows it
-  await expect.poll(() => textureShown(page)).toBe("None");
+  await expect.poll(() => textureShown(page)).toBe("Painted");
   await expect.poll(() => glassColors(page, keys)).toEqual(before);
   await expect
     .poll(async () => {
@@ -1248,7 +1254,7 @@ test("Reset puts back a built-in theme's colours", async ({ page }) => {
   await expect(dialog(page).locator("[data-material-save]")).toBeVisible();
   await resetDialog(page);
   await expect.poll(() => glassColors(page, PIECE_COLORS)).toEqual(before);
-  expect(await textureShown(page)).toBe("None");
+  expect(await textureShown(page)).toBe("Painted");
   // (nothing left to save)
   await expect(dialog(page).locator("[data-material-save]")).toHaveCount(0);
   await closeMaterials(page);
@@ -1374,7 +1380,7 @@ test("Reset leaves glass the theme's own see-through colours", async ({
   const before = await glassColors(page, PIECE_COLORS);
   for (const [item, texture] of [
     ["Reset to the Theme's Materials", "Wood"],
-    ["Reset to Defaults", "None"],
+    ["Reset to Defaults", "Painted"],
   ]) {
     await openMaterials(page);
     // (my materials: the theme's are where Reset may take them from)
@@ -1793,7 +1799,7 @@ test("beside each other, the separator runs to the bottom of the content", async
           .toBeGreaterThan(height - 2);
       }
       for (const [slot, texture] of [
-        ["frame", "None"],
+        ["frame", "Painted"],
         ["board", "Wood"],
       ]) {
         await chooseSlot(page, slot);
@@ -2569,8 +2575,8 @@ test("Layout, Angle, Rings and Ring Angle show on the board's squares for a patt
   await openMaterials(page);
   for (const slot of ["board", "board1", "board2"]) {
     await chooseSlot(page, slot);
-    await chooseTexture(page, "None");
-    expect(lays(await fieldRows(page)), `${slot} None`).toEqual([]);
+    await chooseTexture(page, "Painted");
+    expect(lays(await fieldRows(page)), `${slot} Painted`).toEqual([]);
     for (const texture of ["Stone", "Metal", "Wood"]) {
       await chooseTexture(page, texture);
       // (Ring Angle only once there are rings)
@@ -2689,7 +2695,7 @@ test("every field shows at once, laid out from the texture to the surface", asyn
   await chooseTexture(page, "Metal");
   expect(await fieldRows(page)).toEqual(["layout", ...WOOD_PIECE_ROWS]);
   // (no texture: what needs none, Uniqueness and Bump shown off)
-  await chooseTexture(page, "None");
+  await chooseTexture(page, "Painted");
   expect(await fieldRows(page)).toEqual(
     rowsOf([...LAYING_FIELDS, "scale", "pattern"])
   );
@@ -2721,7 +2727,7 @@ test("the laying fields survive texture None, and Reset puts them back", async (
   await expect
     .poll(async () => pick((await materials(page)).board, LAYING))
     .toEqual(laid);
-  await chooseTexture(page, "None");
+  await chooseTexture(page, "Painted");
   await expect
     .poll(async () => (await materials(page)).board.texture)
     .toBe("none");
@@ -2731,7 +2737,7 @@ test("the laying fields survive texture None, and Reset puts them back", async (
   for (const [label, texture] of [
     ["Stone", "stone"],
     ["Metal", "metal"],
-    ["None", "none"],
+    ["Painted", "none"],
     ["Stone", "stone"],
     ["Wood", "wood"],
   ]) {
@@ -2750,7 +2756,7 @@ test("the laying fields survive texture None, and Reset puts them back", async (
   expect(await shownValue(page, "angle")).toBe("45°");
   expect(await shownValue(page, "rings")).toBe("2");
   // (Reset with None: the default laying)
-  await chooseTexture(page, "None");
+  await chooseTexture(page, "Painted");
   await reset().click();
   await expect
     .poll(async () => pick((await materials(page)).board, LAYING))
@@ -2766,7 +2772,7 @@ test("the laying fields survive texture None, and Reset puts them back", async (
   await expect
     .poll(frame)
     .toEqual({ texture: "wood", layout: "seamless", angle: 135 });
-  await chooseTexture(page, "None");
+  await chooseTexture(page, "Painted");
   await expect
     .poll(frame)
     .toEqual({ texture: "none", layout: "seamless", angle: 135 });
@@ -2785,7 +2791,7 @@ test("the frame shows its own Layout, and its Angle for One Piece", async ({
 }) => {
   await openMaterials(page);
   await chooseSlot(page, "frame");
-  await chooseTexture(page, "None");
+  await chooseTexture(page, "Painted");
   expect(lays(await fieldRows(page))).toEqual([]);
   for (const texture of ["Stone", "Metal", "Wood"]) {
     await chooseTexture(page, texture);
@@ -3017,7 +3023,7 @@ test("the link beside Scale shows Scale Y and Z apart, and drops them linked aga
   expect(await sliderValue(page, "scaleY")).toBe(0.9);
   expect(await sliderValue(page, "scaleZ")).toBe(0.4);
   // No pattern, no Scale and no link
-  await chooseTexture(page, "None");
+  await chooseTexture(page, "Painted");
   await expect(scaleLink(page)).toHaveCount(0);
   await closeMaterials(page);
 });
@@ -3115,7 +3121,7 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
     ["cap", ["Ring", "None"]],
   ]) {
     await chooseSlot(page, slot);
-    for (const texture of ["None", "Stone", "Wood", "Metal", "Glass"]) {
+    for (const texture of ["Painted", "Stone", "Wood", "Metal", "Glass"]) {
       await chooseTexture(page, texture);
       await expect(borderButtons(page), `${slot} ${texture}`).toHaveText(
         labels
