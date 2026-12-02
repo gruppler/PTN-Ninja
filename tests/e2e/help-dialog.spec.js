@@ -3,14 +3,19 @@ const { test, expect } = require("./helpers");
 
 /**
  * The Help dialog has the usual dialog header (title, Maximize, Close). On
- * its Usage page, the contents stand beside the text when there's room for
- * them; otherwise a Contents button in the header opens them as a menu.
+ * its Usage page, the contents are a drawer: docked beside the text when
+ * Help is maximized with room for both, otherwise opened over the text by
+ * the header's Contents button.
  */
 
 const dialog = (page) => page.locator("#help-dialog");
 const header = (page) => page.locator("#help-dialog .q-header");
 const contentsButton = (page) => page.locator(".help-contents-btn");
-const contentsMenu = (page) => page.locator(".help-contents-menu");
+const drawer = (page) => page.locator("#help-contents .q-drawer");
+const entries = (page) => drawer(page).locator(".q-item");
+const current = (page) => drawer(page).locator('.q-item[aria-current="true"]');
+const scrim = (page) => page.locator("#help-contents .q-drawer__backdrop");
+const maximized = (page) => page.locator(".large-dialog.maximized");
 
 // Open Help on a section, restored rather than maximized unless the screen
 // is small, as it is the first time
@@ -22,9 +27,31 @@ const openHelp = async (page, section = "usage") => {
   }, section);
   await expect(dialog(page)).toBeVisible();
   if (section === "usage") {
-    await expect(page.locator("#help-dialog .toc").first()).toBeVisible();
+    await expect(
+      page.locator("#help-dialog .q-markdown h1").first()
+    ).toBeVisible();
   }
 };
+
+// Whether the drawer is all the way in (true) or out (false) of the dialog;
+// null while it slides
+const drawerOpen = (page) =>
+  page.evaluate(() => {
+    const element = document.querySelector("#help-contents .q-drawer");
+    const layout = document.querySelector("#help-dialog .q-layout-container");
+    if (!element || !layout) {
+      return false;
+    }
+    if (getComputedStyle(element).visibility === "hidden") {
+      return false;
+    }
+    const box = element.getBoundingClientRect();
+    const left = layout.getBoundingClientRect().left;
+    if (Math.abs(box.left - left) < 1) {
+      return true;
+    }
+    return box.right <= left + 1 ? false : null;
+  });
 
 // Where a heading sits relative to the bottom of the header
 const headingOffset = (page, id) =>
@@ -35,6 +62,51 @@ const headingOffset = (page, id) =>
       .getBoundingClientRect();
     return heading.top - header.bottom;
   }, id);
+const expectHeadingAtTop = async (page, id) => {
+  await expect.poll(() => headingOffset(page, id)).toBeGreaterThanOrEqual(-2);
+  expect(await headingOffset(page, id)).toBeLessThan(10);
+};
+
+const scroller =
+  "document.querySelector('#help-dialog .help').closest('.scroll')";
+
+// Scroll the page so a heading sits a little below the header. Layout
+// offsets, which the dialog's opening transition doesn't scale.
+const scrollToHeading = (page, id, below = 40) =>
+  page.evaluate(
+    ({ id, below }) => {
+      const layoutTop = (element) => {
+        let top = 0;
+        for (; element; element = element.offsetParent) {
+          top += element.offsetTop;
+        }
+        return top;
+      };
+      const target = document
+        .querySelector("#help-dialog .help")
+        .closest(".scroll");
+      const header = document.querySelector("#help-dialog .q-header");
+      const heading = document.getElementById(id);
+      target.scrollTop =
+        layoutTop(heading) +
+        heading.offsetHeight -
+        layoutTop(target) -
+        header.offsetHeight +
+        below;
+    },
+    { id, below }
+  );
+
+// The current entry is inside the drawer's visible area
+const currentInView = (page) =>
+  page.evaluate(() => {
+    const content = document.querySelector("#help-contents .q-drawer__content");
+    const item = content
+      .querySelector('[aria-current="true"]')
+      .getBoundingClientRect();
+    const box = content.getBoundingClientRect();
+    return item.top >= box.top - 1 && item.bottom <= box.bottom + 1;
+  });
 
 test.describe("Help dialog", () => {
   test.afterEach(async ({ page }) => {
@@ -50,171 +122,306 @@ test.describe("Help dialog", () => {
     await openHelp(page);
     await expect(header(page)).toContainText("Help");
 
-    // Maximize fills the screen, and restores it again
     const maximize = header(page).locator(".dialog-maximize");
     await expect(maximize).toBeVisible();
-    await expect(page.locator(".large-dialog.maximized")).toHaveCount(0);
+    await expect(maximized(page)).toHaveCount(0);
     await maximize.click();
-    await expect(page.locator(".large-dialog.maximized")).toHaveCount(1);
+    await expect(maximized(page)).toHaveCount(1);
     await maximize.click();
-    await expect(page.locator(".large-dialog.maximized")).toHaveCount(0);
+    await expect(maximized(page)).toHaveCount(0);
 
-    // The old fullscreen and scroll-to-top buttons are gone, as is the
-    // footer's Close
+    // The old fullscreen and scroll-to-top buttons are gone, as are the
+    // footer's Close and the contents at the top of the text
     await expect(dialog(page).locator(".dimmed-btn")).toHaveCount(0);
     await expect(dialog(page).locator(".q-page-sticky")).toHaveCount(0);
     await expect(dialog(page).locator(".q-footer button")).toHaveCount(0);
+    await expect(dialog(page).locator(".toc")).toHaveCount(0);
 
-    // Close
     // Close, the first of the header's buttons (they're shown reversed)
     await header(page).locator(".q-item button").first().click();
     await expect(dialog(page)).toHaveCount(0);
   });
 
-  test("when narrow, the Contents button opens the contents and scrolls to an entry", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1000, height: 800 });
-    await openHelp(page);
-    await expect(page.locator("#help-dialog .toc--sticky")).toHaveCount(0);
-    await expect(contentsButton(page)).toBeVisible();
-    await expect(contentsButton(page)).toHaveAttribute(
-      "aria-label",
-      "Contents"
-    );
+  test.describe("the Contents drawer over the text", () => {
+    test("opens from the button, lists the contents, and closes on choosing an entry", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await expect(contentsButton(page)).toBeVisible();
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-label",
+        "Contents"
+      );
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "false"
+      );
+      expect(await drawerOpen(page)).toBe(false);
 
-    await contentsButton(page).click();
-    await expect(contentsMenu(page)).toBeVisible();
-    // The same entries as the contents at the top of the page
-    const tocLinks = await page.locator("#help-dialog .toc a").count();
-    await expect(contentsMenu(page).locator(".q-item")).toHaveCount(tocLinks);
-
-    await contentsMenu(page)
-      .locator(".q-item", { hasText: /^Branches$/ })
-      .click();
-    await expect(contentsMenu(page)).toHaveCount(0);
-    // The heading lands just below the header
-    await expect
-      .poll(() => headingOffset(page, "branches"))
-      .toBeGreaterThanOrEqual(-2);
-    expect(await headingOffset(page, "branches")).toBeLessThan(10);
-
-    // The first entry goes back to the top
-    await contentsButton(page).click();
-    await contentsMenu(page).locator(".q-item").first().click();
-    await expect
-      .poll(() =>
-        page.evaluate(
-          () =>
-            document.querySelector("#help-dialog .help").closest(".scroll")
-              .scrollTop
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "true"
+      );
+      // Every heading in the text
+      const headings = await page
+        .locator("#help-dialog .q-tab-panel .q-markdown :is(h1, h2, h3)")
+        .count();
+      await expect(entries(page)).toHaveCount(headings);
+      // Over the text, under the header, with a scrim
+      await expect(scrim(page)).not.toHaveClass(/hidden/);
+      const drawerBox = await drawer(page).boundingBox();
+      const headerBox = await header(page).boundingBox();
+      expect(drawerBox.y).toBeGreaterThanOrEqual(
+        headerBox.y + headerBox.height - 1
+      );
+      // Focus moves into it
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            document
+              .querySelector("#help-contents")
+              .contains(document.activeElement)
+          )
         )
-      )
-      .toBe(0);
-  });
+        .toBe(true);
 
-  test("on a phone, the Contents button works too", async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
-    await openHelp(page);
-    await expect(page.locator(".large-dialog.maximized")).toHaveCount(1);
-    await expect(contentsButton(page)).toBeVisible();
-    await contentsButton(page).click();
-    await contentsMenu(page)
-      .locator(".q-item", { hasText: /^Trimming$/ })
-      .click();
-    await expect(contentsMenu(page)).toHaveCount(0);
-    await expect
-      .poll(() => headingOffset(page, "trimming"))
-      .toBeGreaterThanOrEqual(-2);
-    expect(await headingOffset(page, "trimming")).toBeLessThan(10);
-  });
+      await entries(page)
+        .filter({ hasText: /^Branches$/ })
+        .click();
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+      await expectHeadingAtTop(page, "branches");
 
-  test("when wide, the contents stand beside the text and the button is hidden", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1600, height: 1000 });
-    await openHelp(page);
-    await header(page).locator(".dialog-maximize").click();
-    await expect(page.locator("#help-dialog .toc--sticky")).toBeVisible();
-    await expect(contentsButton(page)).toHaveCount(0);
-
-    // They stay in view while the text scrolls
-    await page.evaluate(() => {
-      document
-        .querySelector("#help-dialog .help")
-        .closest(".scroll").scrollTop = 3000;
+      // The first entry goes back to the top
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await entries(page).first().click();
+      await expect.poll(() => page.evaluate(`${scroller}.scrollTop`)).toBe(0);
     });
-    await expect(page.locator("#help-dialog .toc--sticky")).toBeInViewport();
 
-    // And scroll to their entries
-    await page
-      .locator("#help-dialog .toc--sticky a", { hasText: /^Trimming$/ })
-      .click();
-    await expect
-      .poll(() => headingOffset(page, "trimming"))
-      .toBeGreaterThanOrEqual(-2);
-    expect(await headingOffset(page, "trimming")).toBeLessThan(10);
-  });
+    test("closes on the scrim, the button, Escape (only the drawer) and another tab", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
 
-  test("the Contents button is only on the Usage page; Hotkeys keeps its filter", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1000, height: 800 });
-    await openHelp(page, "about");
-    await expect(contentsButton(page)).toHaveCount(0);
+      // The scrim, beside the drawer
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      const box = await drawer(page).boundingBox();
+      await page.mouse.click(box.x + box.width + 100, box.y + 200);
+      await expect.poll(() => drawerOpen(page)).toBe(false);
 
-    await header(page).locator(".q-tab", { hasText: "Hotkeys" }).click();
-    await expect(contentsButton(page)).toHaveCount(0);
-    const filter = header(page).locator("input");
-    await expect(filter).toBeVisible();
-    await filter.fill("zzzz-no-such-hotkey");
-    await expect
-      .poll(() => page.evaluate(() => window.app.$route.path))
-      .toBe("/help/hotkeys");
-    await filter.fill("");
+      // The button again
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await contentsButton(page).click({ force: true });
+      await expect.poll(() => drawerOpen(page)).toBe(false);
 
-    await header(page).locator(".q-tab", { hasText: "Usage" }).click();
-    await expect(contentsButton(page)).toBeVisible();
-  });
+      // Escape closes the drawer, not the dialog, and focus goes back to
+      // the button
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+      await expect(dialog(page)).toBeVisible();
+      await expect(contentsButton(page)).toBeFocused();
 
-  test("maximized on a wide screen, it remembers that, can't be dragged, and never flashes the Contents button", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1600, height: 1000 });
-    await openHelp(page);
-    await header(page).locator(".dialog-maximize").click();
-    await expect(page.locator(".large-dialog.maximized")).toHaveCount(1);
-
-    // Closed and opened again, it's still maximized, and the Contents button
-    // never shows on the way to the contents beside the text
-    await page.evaluate(async () => {
-      await window.app.$router.push("/").catch(() => {});
+      // Another tab
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await header(page).locator(".q-tab", { hasText: "About" }).click();
+      await expect(drawer(page)).toHaveCount(0);
+      await header(page).locator(".q-tab", { hasText: "Usage" }).click();
+      await expect(contentsButton(page)).toBeVisible();
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "false"
+      );
     });
-    await expect(dialog(page)).toHaveCount(0);
-    await page.evaluate(async () => {
-      window.__sawContents = false;
-      window.__contentsObserver = new MutationObserver(() => {
-        if (document.querySelector(".help-contents-btn")) {
-          window.__sawContents = true;
-        }
+
+    test("on a phone, fits the screen, leaves the scrim showing, and scrolls", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      await openHelp(page);
+      await expect(maximized(page)).toHaveCount(1);
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      const fit = await page.evaluate(() => {
+        const element = document.querySelector("#help-contents .q-drawer");
+        const content = element.querySelector(".q-drawer__content");
+        const box = element.getBoundingClientRect();
+        return {
+          inside:
+            box.left >= 0 &&
+            box.top >= 0 &&
+            box.bottom <= window.innerHeight + 1,
+          scrimShows: box.right < window.innerWidth - 40,
+          scrolls: content.scrollHeight > content.clientHeight,
+        };
       });
-      window.__contentsObserver.observe(document.body, {
-        childList: true,
-        subtree: true,
-      });
-      await window.app.$router.push("/help/usage").catch(() => {});
+      expect(fit).toEqual({ inside: true, scrimShows: true, scrolls: true });
+      const last = entries(page).last();
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport();
+      await entries(page)
+        .filter({ hasText: /^Trimming$/ })
+        .click();
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+      await expectHeadingAtTop(page, "trimming");
     });
-    await expect(page.locator(".large-dialog.maximized")).toHaveCount(1);
-    await expect(page.locator("#help-dialog .toc--sticky")).toBeVisible();
-    const saw = await page.evaluate(() => {
-      window.__contentsObserver.disconnect();
-      return window.__sawContents;
-    });
-    expect(saw).toBe(false);
+  });
 
-    // As wide as the screen, it has nowhere to move, so its header isn't a
-    // handle
-    await expect(header(page)).not.toHaveClass(/dialog-handle/);
+  test.describe("the Contents drawer docked beside the text", () => {
+    test("on a wide screen, maximized Help is wider than other dialogs, with the drawer docked and the text beside it", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1920, height: 1000 });
+      await openHelp(page);
+      await header(page).locator(".dialog-maximize").click();
+      await expect(maximized(page)).toHaveCount(1);
+
+      // Open without a click, no scrim, no button
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await expect(contentsButton(page)).toHaveCount(0);
+      await expect(scrim(page)).toHaveCount(0);
+
+      // 800px, as other dialogs are, plus the drawer
+      const layout = page.locator("#help-dialog .q-layout-container").first();
+      await expect
+        .poll(async () => Math.round((await layout.boundingBox()).width))
+        .toBe(1100);
+      const layoutBox = await layout.boundingBox();
+      const drawerBox = await drawer(page).boundingBox();
+      const textBox = await page
+        .locator("#help-dialog .q-tab-panel .q-markdown")
+        .first()
+        .boundingBox();
+      expect(drawerBox.x).toBeCloseTo(layoutBox.x, 0);
+      expect(textBox.x).toBeGreaterThanOrEqual(
+        drawerBox.x + drawerBox.width - 1
+      );
+      expect(textBox.x + textBox.width).toBeLessThanOrEqual(
+        layoutBox.x + layoutBox.width + 1
+      );
+
+      // It stays in view as the text scrolls, follows it, and stays open
+      // when an entry is chosen
+      await scrollToHeading(page, "managing-results");
+      await expect(current(page)).toHaveText("Managing Results");
+      await expect(drawer(page)).toBeInViewport();
+      await expect.poll(() => currentInView(page)).toBe(true);
+      await entries(page)
+        .filter({ hasText: /^Trimming$/ })
+        .click();
+      await expectHeadingAtTop(page, "trimming");
+      await expect(current(page)).toHaveText("Trimming");
+      expect(await drawerOpen(page)).toBe(true);
+
+      // With room beside it, it can still be moved, as other dialogs can
+      await expect(header(page)).toHaveClass(/dialog-handle/);
+
+      // Restored, the drawer closes and the button is back
+      await header(page).locator(".dialog-maximize").click();
+      await expect(maximized(page)).toHaveCount(0);
+      await expect(contentsButton(page)).toBeVisible();
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+    });
+
+    test("an open drawer over the text becomes the docked one when Help is maximized", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1600, height: 1000 });
+      await openHelp(page);
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await header(page).locator(".dialog-maximize").click({ force: true });
+      await expect(contentsButton(page)).toHaveCount(0);
+      await expect(scrim(page)).toHaveCount(0);
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await expect(dialog(page)).toBeVisible();
+    });
+
+    test("maximized where it fills the screen, it can't be dragged, remembers that, and never flashes the button", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await header(page).locator(".dialog-maximize").click();
+      await expect(maximized(page)).toHaveCount(1);
+      // No room beside it
+      await expect(header(page)).not.toHaveClass(/dialog-handle/);
+
+      // Closed and opened again, it's still maximized and docked, and the
+      // button never shows on the way
+      await page.evaluate(async () => {
+        await window.app.$router.push("/").catch(() => {});
+      });
+      await expect(dialog(page)).toHaveCount(0);
+      await page.evaluate(async () => {
+        window.__sawContents = false;
+        window.__contentsObserver = new MutationObserver(() => {
+          if (document.querySelector(".help-contents-btn")) {
+            window.__sawContents = true;
+          }
+        });
+        window.__contentsObserver.observe(document.body, {
+          childList: true,
+          subtree: true,
+        });
+        await window.app.$router.push("/help/usage").catch(() => {});
+      });
+      await expect(maximized(page)).toHaveCount(1);
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      const saw = await page.evaluate(() => {
+        window.__contentsObserver.disconnect();
+        return window.__sawContents;
+      });
+      expect(saw).toBe(false);
+    });
+  });
+
+  test.describe("the current section", () => {
+    test("is marked in the drawer, which opens scrolled to it", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await scrollToHeading(page, "managing-results");
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await expect(current(page)).toHaveText("Managing Results");
+      await expect(current(page)).toHaveClass(/q-item--active/);
+      await expect.poll(() => currentInView(page)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+
+      // At the top, the first entry
+      await page.evaluate(`${scroller}.scrollTop = 0`);
+      await expect(current(page)).toHaveText("This App");
+
+      // Chosen, an entry is the current one
+      await contentsButton(page).click();
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await entries(page)
+        .filter({ hasText: /^Playback$/ })
+        .click();
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+      await expect(current(page)).toHaveText("Playback");
+    });
+
+    test("at the end of the page, the last heading in view is current", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1000, height: 800 });
+      await openHelp(page);
+      await page.evaluate(`${scroller}.scrollTop = ${scroller}.scrollHeight`);
+      const last = await entries(page).last().textContent();
+      await expect(current(page)).toHaveText(last.trim());
+    });
   });
 
   test("restored, dragging its header moves it", async ({ page }) => {
@@ -246,143 +453,24 @@ test.describe("Help dialog", () => {
     expect(end.y - start.y).toBeCloseTo(40, 0);
   });
 
-  test("on a phone, the Contents menu fits the screen and scrolls", async ({
+  test("the Contents button is only on the Usage page; Hotkeys keeps its filter", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
-    await openHelp(page);
-    await contentsButton(page).click();
-    await expect(contentsMenu(page)).toBeVisible();
-    const fit = await page.evaluate(() => {
-      const menu = document.querySelector(".help-contents-menu");
-      const box = menu.getBoundingClientRect();
-      return {
-        inside:
-          box.left >= 0 &&
-          box.top >= 0 &&
-          box.right <= window.innerWidth &&
-          box.bottom <= window.innerHeight,
-        scrolls: menu.scrollHeight > menu.clientHeight,
-      };
-    });
-    expect(fit).toEqual({ inside: true, scrolls: true });
-    // And scrolls to its last entry
-    const last = contentsMenu(page).locator(".q-item").last();
-    await last.scrollIntoViewIfNeeded();
-    await expect(last).toBeInViewport();
-    await page.keyboard.press("Escape");
-    await expect(contentsMenu(page)).toHaveCount(0);
-  });
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await openHelp(page, "about");
+    await expect(contentsButton(page)).toHaveCount(0);
 
-  test.describe("the current section", () => {
-    // Scroll the page so a heading sits a little below the header. Layout
-    // offsets, which the dialog's opening transition doesn't scale.
-    const scrollToHeading = (page, id, below = 40) =>
-      page.evaluate(
-        ({ id, below }) => {
-          const layoutTop = (element) => {
-            let top = 0;
-            for (; element; element = element.offsetParent) {
-              top += element.offsetTop;
-            }
-            return top;
-          };
-          const target = document
-            .querySelector("#help-dialog .help")
-            .closest(".scroll");
-          const header = document.querySelector("#help-dialog .q-header");
-          const heading = document.getElementById(id);
-          target.scrollTop =
-            layoutTop(heading) +
-            heading.offsetHeight -
-            layoutTop(target) -
-            header.offsetHeight +
-            below;
-        },
-        { id, below }
-      );
-    const current = (page) =>
-      contentsMenu(page).locator('.q-item[aria-current="true"]');
+    await header(page).locator(".q-tab", { hasText: "Hotkeys" }).click();
+    await expect(contentsButton(page)).toHaveCount(0);
+    const filter = header(page).locator("input");
+    await expect(filter).toBeVisible();
+    await filter.fill("zzzz-no-such-hotkey");
+    await expect
+      .poll(() => page.evaluate(() => window.app.$route.path))
+      .toBe("/help/hotkeys");
+    await filter.fill("");
 
-    test("is marked in the Contents menu, which opens scrolled to it", async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width: 1000, height: 800 });
-      await openHelp(page);
-      await scrollToHeading(page, "managing-results");
-      await expect(
-        page.locator('#help-dialog .toc a[aria-current="true"]')
-      ).toHaveText("Managing Results");
-
-      await contentsButton(page).click();
-      await expect(current(page)).toHaveText("Managing Results");
-      await expect(current(page)).toHaveClass(/q-item--active/);
-      // Within the menu's visible area
-      await expect
-        .poll(() =>
-          page.evaluate(() => {
-            const menu = document.querySelector(".help-contents-menu");
-            const item = menu
-              .querySelector('[aria-current="true"]')
-              .getBoundingClientRect();
-            const box = menu.getBoundingClientRect();
-            return item.top >= box.top && item.bottom <= box.bottom;
-          })
-        )
-        .toBe(true);
-      await page.keyboard.press("Escape");
-      await expect(contentsMenu(page)).toHaveCount(0);
-
-      // At the top, the first entry
-      await page.evaluate(() => {
-        document
-          .querySelector("#help-dialog .help")
-          .closest(".scroll").scrollTop = 0;
-      });
-      await contentsButton(page).click();
-      await expect(current(page)).toHaveText("This App");
-
-      // Chosen, an entry is the current one
-      await contentsMenu(page)
-        .locator(".q-item", { hasText: /^Playback$/ })
-        .click();
-      await expect(contentsMenu(page)).toHaveCount(0);
-      await contentsButton(page).click();
-      await expect(current(page)).toHaveText("Playback");
-      await page.keyboard.press("Escape");
-    });
-
-    test("at the end of the page, the last heading in view is current", async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width: 1000, height: 800 });
-      await openHelp(page);
-      await page.evaluate(() => {
-        const target = document
-          .querySelector("#help-dialog .help")
-          .closest(".scroll");
-        target.scrollTop = target.scrollHeight;
-      });
-      const last = await page
-        .locator("#help-dialog .toc a")
-        .last()
-        .textContent();
-      await expect(
-        page.locator('#help-dialog .toc a[aria-current="true"]')
-      ).toHaveText(last.trim());
-    });
-
-    test("is marked beside the text too", async ({ page }) => {
-      await page.setViewportSize({ width: 1600, height: 1000 });
-      await openHelp(page);
-      await header(page).locator(".dialog-maximize").click();
-      await expect(page.locator("#help-dialog .toc--sticky")).toBeVisible();
-      await scrollToHeading(page, "trimming");
-      const link = page.locator(
-        '#help-dialog .toc--sticky a[aria-current="true"]'
-      );
-      await expect(link).toHaveText("Trimming");
-      await expect(link).toHaveClass(/highlight/);
-    });
+    await header(page).locator(".q-tab", { hasText: "Usage" }).click();
+    await expect(contentsButton(page)).toBeVisible();
   });
 });

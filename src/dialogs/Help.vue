@@ -3,48 +3,26 @@
     id="help-dialog"
     ref="dialog"
     :value="true"
-    maximized-full-width
+    :maximized-max-width="maximizedMaxWidth"
     v-bind="$attrs"
   >
     <template v-slot:header>
       <dialog-header icon="help" :title="$t('Help')">
         <template v-slot:buttons>
           <q-btn
-            v-if="section === 'usage' && measured && !stickyToc"
+            v-if="section === 'usage' && toc && layoutWidth && !docked"
+            ref="contentsBtn"
             class="help-contents-btn"
+            :class="{ 'help-contents-btn--open': drawer }"
             icon="toc"
             :aria-label="$t('Contents')"
+            :aria-expanded="drawer ? 'true' : 'false'"
+            aria-controls="help-contents"
+            @click="toggleDrawer"
             dense
             flat
           >
             <hint>{{ $t("Contents") }}</hint>
-            <q-menu
-              content-class="help-contents-menu"
-              anchor="bottom right"
-              self="top right"
-              max-height="70vh"
-              max-width="90vw"
-              @show="showCurrentInMenu"
-            >
-              <q-list dense>
-                <q-item
-                  v-for="entry in tocEntries"
-                  :key="entry.id"
-                  :class="{ 'text-weight-bold': entry.depth === 0 }"
-                  :inset-level="entry.depth * 0.5"
-                  :active="entry.id === currentId"
-                  :aria-current="entry.id === currentId ? 'true' : null"
-                  :data-toc-id="entry.id"
-                  @click="tocScroll(entry.id)"
-                  clickable
-                  v-close-popup
-                >
-                  <q-item-section>
-                    <q-item-label>{{ entry.label }}</q-item-label>
-                  </q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
           </q-btn>
         </template>
       </dialog-header>
@@ -76,6 +54,48 @@
       </smooth-reflow>
     </template>
 
+    <!-- The contents: docked beside the text when there's room for both,
+    otherwise over the text, from the header's Contents button -->
+    <q-drawer
+      v-if="section === 'usage' && toc"
+      id="help-contents"
+      ref="drawer"
+      :value="docked || drawer"
+      @input="onDrawerInput"
+      class="help-contents"
+      :class="{ 'help-contents--overlay': !docked }"
+      :style="{ '--help-contents-top': drawerTop + 'px' }"
+      side="left"
+      :behavior="docked ? 'desktop' : 'mobile'"
+      :width="drawerWidth"
+      :persistent="docked"
+      no-swipe-open
+      :elevated="!docked"
+      :bordered="docked"
+      @before-show="beforeShowDrawer"
+      @show="focusDrawer"
+      @hide="afterHideDrawer"
+    >
+      <q-list dense>
+        <q-item
+          v-for="entry in tocEntries"
+          :key="entry.id"
+          :class="{ 'text-weight-bold': entry.depth === 0 }"
+          :inset-level="entry.depth * 0.5"
+          :active="entry.id === currentId"
+          :aria-current="entry.id === currentId ? 'true' : null"
+          :data-toc-id="entry.id"
+          @click="chooseFromDrawer(entry.id)"
+          clickable
+        >
+          <q-item-section>
+            <q-item-label>{{ entry.label }}</q-item-label>
+          </q-item-section>
+        </q-item>
+      </q-list>
+    </q-drawer>
+
+    <q-resize-observer @resize="onLayoutResize" />
     <div ref="help" class="help">
       <q-tab-panels v-model="section" animated persistent>
         <q-tab-panel name="about">
@@ -87,61 +107,6 @@
         </q-tab-panel>
 
         <q-tab-panel name="usage">
-          <!-- Beside the text when there's room for it, else at its top -->
-          <component
-            v-if="toc"
-            :is="stickyToc ? 'q-page-sticky' : 'div'"
-            v-bind="
-              stickyToc ? { position: 'top-left', offset: stickyOffset } : null
-            "
-          >
-            <ul
-              ref="toc"
-              class="toc"
-              :class="{ 'toc--sticky': stickyToc }"
-              :style="stickyToc ? { maxHeight: stickyMaxHeight + 'px' } : null"
-            >
-              <li v-for="parent in toc" :key="parent.id">
-                <a
-                  :href="$route.path + '#' + parent.id"
-                  :class="{ highlight: parent.id === currentId }"
-                  :aria-current="parent.id === currentId ? 'true' : null"
-                  :data-toc-id="parent.id"
-                  @click.prevent="tocScroll(parent.id)"
-                  >{{ parent.label }}</a
-                >
-                <ul v-if="parent.children.length">
-                  <li v-for="child in parent.children" :key="child.id">
-                    <a
-                      :href="$route.path + '#' + child.id"
-                      :class="{ highlight: child.id === currentId }"
-                      :aria-current="child.id === currentId ? 'true' : null"
-                      :data-toc-id="child.id"
-                      @click.prevent="tocScroll(child.id)"
-                      >{{ child.label }}</a
-                    >
-                    <ul v-if="child.children && child.children.length">
-                      <li
-                        v-for="grandchild in child.children"
-                        :key="grandchild.id"
-                      >
-                        <a
-                          :href="$route.path + '#' + grandchild.id"
-                          :class="{ highlight: grandchild.id === currentId }"
-                          :aria-current="
-                            grandchild.id === currentId ? 'true' : null
-                          "
-                          :data-toc-id="grandchild.id"
-                          @click.prevent="tocScroll(grandchild.id)"
-                          >{{ grandchild.label }}</a
-                        >
-                      </li>
-                    </ul>
-                  </li>
-                </ul>
-              </li>
-            </ul>
-          </component>
           <q-markdown
             ref="markdown"
             :src="usage"
@@ -166,15 +131,19 @@
 
 <script>
 import { scroll } from "quasar";
+// The stack Quasar's dialogs and menus share, so Escape closes the drawer
+// before the dialog under it
+import EscapeKey from "quasar/src/utils/private/escape-key.js";
 import Hotkeys from "../components/general/Hotkeys.vue";
 import { APP_VERSION } from "../utils/changelog";
 
-// The text's width (.q-markdown's max-width), and the space between it and
-// the contents beside it
-const TEXT_WIDTH = 900;
-const TOC_GAP = 32;
-// Room for the contents' bullets
-const TOC_INDENT = 16;
+// The contents' width docked beside the text, and the narrowest the text
+// may then be (with the page's padding)
+const DOCKED_WIDTH = 300;
+const MIN_DOCKED_TEXT_WIDTH = 640;
+// Maximized, Help is as wide as other dialogs (800px) plus the docked
+// contents, so its text keeps their line length
+const MAXIMIZED_WIDTH = 800 + DOCKED_WIDTH;
 // How far below the header a heading may be and still be the one being read
 const CURRENT_OFFSET = 16;
 
@@ -196,14 +165,15 @@ export default {
       usage: "",
       filter: "",
       toc: null,
-      // The Usage page's width, and the contents' own width
-      width: 0,
-      tocWidth: 0,
-      // The height of the scroll area below the header
-      viewHeight: 0,
+      // The dialog's width
+      layoutWidth: 0,
       // The heading being read: the last one at or above the top of the
       // scroll area
       currentId: null,
+      // Whether the contents drawer is open over the text, and how far down
+      // it starts, under the header
+      drawer: false,
+      drawerTop: 0,
     };
   },
   computed: {
@@ -227,33 +197,28 @@ export default {
       add(this.toc, 0);
       return entries;
     },
-    // Until the page and its contents have been measured, whether the
-    // contents fit beside the text isn't known
-    measured() {
-      return this.width > 0 && this.tocWidth > 0;
+    // Whether the contents fit beside the text: then they're docked there,
+    // and stay open. Measured on the whole dialog, which docking doesn't
+    // change, so it can't go back and forth.
+    docked() {
+      return this.layoutWidth >= MIN_DOCKED_TEXT_WIDTH + DOCKED_WIDTH;
     },
-    // Whether the contents fit beside the text, on either side of it, so
-    // the text stays centered. Otherwise they sit at the top of the text,
-    // and the header's Contents button reaches them from anywhere.
-    stickyToc() {
-      return (
-        this.tocWidth > 0 &&
-        this.width >= TEXT_WIDTH + 2 * (this.tocWidth + TOC_GAP)
-      );
+    maximizedMaxWidth() {
+      return MAXIMIZED_WIDTH;
     },
-    stickyOffset() {
-      return [
-        Math.max(0, (this.width - TEXT_WIDTH) / 2 - this.tocWidth - TOC_GAP),
-        12,
-      ];
-    },
-    stickyMaxHeight() {
-      return Math.max(0, this.viewHeight - 24);
+    // Most of a phone's width, never all of it, so the scrim shows beside
+    // it; no wider than reads well on a wider dialog
+    drawerWidth() {
+      return this.docked
+        ? DOCKED_WIDTH
+        : Math.round(Math.min(320, this.layoutWidth * 0.85)) || DOCKED_WIDTH;
     },
   },
   methods: {
-    onResize({ width }) {
-      this.width = width;
+    onLayoutResize({ width }) {
+      this.layoutWidth = width;
+    },
+    onResize() {
       this.measure();
     },
     onTOC(toc) {
@@ -263,21 +228,11 @@ export default {
       }
     },
     measure() {
-      const toc = this.$refs.toc;
-      // Its widest line, plus the room its bullets take. The same either
-      // way it's laid out (its margin at the top of the text, its padding
-      // beside it), so where it goes doesn't change what it needs.
-      if (toc) {
-        const padding = parseFloat(getComputedStyle(toc).paddingLeft) || 0;
-        this.tocWidth = toc.scrollWidth - padding + TOC_INDENT;
-      }
       const target = this.getScroller();
       if (target) {
         const header = target
           .closest(".q-layout-container")
           .querySelector(".q-header");
-        this.viewHeight =
-          target.clientHeight - (header ? header.offsetHeight : 0);
         this.headerHeight = header ? header.offsetHeight : 0;
         // Where each heading is in the scroll area, kept for updateCurrent
         // so scrolling doesn't measure them
@@ -372,8 +327,72 @@ export default {
         list.scrollTop = top - (list.clientHeight - entry.offsetHeight) / 2;
       }
     },
-    showCurrentInMenu() {
-      this.showCurrentIn(document.querySelector(".help-contents-menu"));
+    // The drawer's own scroll area
+    drawerScroller() {
+      return this.$refs.drawer
+        ? this.$refs.drawer.$el.querySelector(".q-drawer__content")
+        : null;
+    },
+    onDrawerInput(open) {
+      if (!this.docked) {
+        this.drawer = open;
+      }
+    },
+    // Opening: scrolled to the current entry before it slides in, and, over
+    // the text, Escape closes it rather than the dialog
+    beforeShowDrawer() {
+      this.showCurrentIn(this.drawerScroller());
+      if (!this.docked) {
+        this.registerEscape();
+      }
+    },
+    registerEscape() {
+      EscapeKey.pop(this);
+      EscapeKey.register(this, () => {
+        this.drawer = false;
+      });
+    },
+    // Opened over the text, focus moves to its current entry
+    focusDrawer() {
+      if (this.docked) {
+        return;
+      }
+      const scroller = this.drawerScroller();
+      const entry =
+        scroller &&
+        (scroller.querySelector('[aria-current="true"]') ||
+          scroller.querySelector(".q-item"));
+      if (entry) {
+        entry.focus({ preventScroll: true });
+      }
+    },
+    // Closed, focus goes back to the button, if it's still there
+    afterHideDrawer() {
+      EscapeKey.pop(this);
+      const button = this.$refs.contentsBtn;
+      const scroller = this.drawerScroller();
+      if (
+        button &&
+        (!document.activeElement ||
+          document.activeElement === document.body ||
+          (scroller && scroller.contains(document.activeElement)))
+      ) {
+        button.$el.focus();
+      }
+    },
+    toggleDrawer() {
+      if (!this.drawer) {
+        const header = document.querySelector("#help-dialog .q-header");
+        this.drawerTop = header ? header.offsetHeight : 0;
+      }
+      this.drawer = !this.drawer;
+    },
+    // Docked, it stays open
+    chooseFromDrawer(id) {
+      this.tocScroll(id);
+      if (!this.docked) {
+        this.drawer = false;
+      }
     },
     // The dialog's scroll area. Not scroll.getScrollTarget, which finds the
     // tab panel (also a .scroll) instead.
@@ -408,17 +427,30 @@ export default {
     },
   },
   watch: {
+    // Another tab: no drawer
+    section() {
+      this.drawer = false;
+    },
+    // Docked, it's open for good and Escape is the dialog's again; undocked,
+    // it closes
+    docked(docked) {
+      this.drawer = false;
+      if (docked) {
+        EscapeKey.pop(this);
+      }
+    },
     "$q.screen.height"() {
       this.$nextTick(this.measure);
     },
-    // Beside the text, the contents keep the current heading in view
+    // Docked, the contents keep the current heading in view
     currentId() {
-      if (this.stickyToc) {
-        this.$nextTick(() => this.showCurrentIn(this.$refs.toc, false));
+      if (this.docked) {
+        this.$nextTick(() => this.showCurrentIn(this.drawerScroller(), false));
       }
     },
   },
   beforeDestroy() {
+    EscapeKey.pop(this);
     this.unwatchScroll();
   },
   created() {
@@ -451,16 +483,45 @@ export default {
 </script>
 
 <style lang="scss">
-.help-contents-menu.q-menu .q-item {
-  min-height: 32px;
-  // The heading being read: tinted, with a bar in the primary colour, and
-  // in the menu's own text colour, which reads on it in every theme
-  &.q-item--active {
-    color: inherit !important;
-    background-color: rgba(0, 0, 0, 0.1);
-    box-shadow: inset 3px 0 0 var(--q-color-primary);
-    body.accentDark & {
-      background-color: rgba(255, 255, 255, 0.12);
+#help-dialog .help-contents-btn--open {
+  background-color: rgba(0, 0, 0, 0.15);
+  body.accentDark & {
+    background-color: rgba(255, 255, 255, 0.15);
+  }
+}
+
+// Docked, it stays put as the text scrolls. The dialog's layout doesn't fix
+// its drawers in place (its view is "lpr", not "LpR"); fixed here means
+// fixed to the dialog, which its layout's transform makes their frame.
+.help-contents .q-drawer--standard {
+  position: fixed;
+  // Over the scrolling text, under the header
+  z-index: 1999;
+}
+
+// Under the header and tabs, over the text
+.help-contents--overlay .q-drawer,
+.help-contents--overlay .q-drawer__backdrop {
+  top: var(--help-contents-top, 0) !important;
+}
+
+// Like the app's own drawers: on `panel`
+.help-contents .q-drawer {
+  background: var(--q-color-panel);
+  @include surface-tint(panelDark);
+  color: var(--q-color-textDark);
+  body.panelDark & {
+    color: var(--q-color-textLight);
+  }
+
+  .q-item {
+    min-height: 32px;
+    // The heading being read: tinted, with a bar in the primary colour, in
+    // the drawer's own text colour, which reads on it in every theme
+    &.q-item--active {
+      color: inherit;
+      background-color: var(--tint);
+      box-shadow: inset 3px 0 0 var(--q-color-primary);
     }
   }
 }
@@ -486,36 +547,6 @@ export default {
     padding-inline-start: 16px;
   }
 
-  .toc {
-    float: left;
-    position: relative;
-    z-index: 1;
-    padding-left: 0;
-    margin-left: 16px;
-    margin-right: 1em;
-
-    font-weight: bold;
-
-    ul {
-      font-weight: normal;
-    }
-
-    // The heading being read
-    a.highlight {
-      padding: 0 4px;
-      margin: 0 -4px;
-      box-shadow: inset 3px 0 0 var(--q-color-primary);
-    }
-  }
-
-  // Beside the text, in the space to its left
-  .toc--sticky {
-    float: none;
-    margin: 0;
-    padding-left: 16px;
-    overflow-y: auto;
-  }
-
   .q-markdown {
     max-width: 900px;
     margin: 0 auto;
@@ -525,10 +556,6 @@ export default {
         content: "\F03CC";
         font-family: "Material Design Icons";
       }
-    }
-
-    .q-markdown--note {
-      clear: left;
     }
 
     .q-markdown--note--tip {

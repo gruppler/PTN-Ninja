@@ -55,8 +55,9 @@ export default {
     minHeight: Number,
     width: [Number, String],
     noMaximize: Boolean,
-    // Maximized, as wide as the screen rather than the usual cap
-    maximizedFullWidth: Boolean,
+    // Maximized, as wide as this (px) rather than the usual cap, without
+    // changing its width restored
+    maximizedMaxWidth: Number,
     contentClass: [String, Array, Object],
     // As tall as its header, content and footer, instead of a fixed height,
     // up to the screen's height
@@ -88,12 +89,11 @@ export default {
       const width = String(this.width).trim();
       return width || null;
     },
-    // As wide as it is when maximized: the usual cap, its own width if
-    // that's wider, or the screen's (layoutStyle)
+    // As wide as it is when maximized: the usual cap, or its own width or
+    // maximizedMaxWidth if that's wider (layoutStyle)
     maximizedWidth() {
-      if (this.maximizedFullWidth) {
-        // So it can't move: there's no room beside it
-        return Infinity;
+      if (this.maximizedMaxWidth) {
+        return Math.max(800, this.maximizedMaxWidth);
       }
       const width = this.resolvedWidth;
       const px = width && /^\d+(\.\d+)?px$/.test(width) ? parseFloat(width) : 0;
@@ -135,8 +135,8 @@ export default {
         "--dialog-content-height": this.contentHeight + "px",
       };
 
-      if (this.maximized && this.maximizedFullWidth) {
-        style["--maximized-width"] = "none";
+      if (this.maximized && this.maximizedMaxWidth) {
+        style["--maximized-width"] = this.maximizedWidth + "px";
       } else if (this.widthStyle) {
         style.width = this.widthStyle;
         style.maxWidth = "99vw";
