@@ -184,25 +184,6 @@
                   />
                 </q-item-section>
               </q-item>
-
-              <q-item
-                clickable
-                @click.stop="
-                  autoSaveOnSearchComplete = !autoSaveOnSearchComplete
-                "
-              >
-                <q-item-section>
-                  <q-item-label>{{
-                    $t("analysis.autoSaveOnSearchComplete")
-                  }}</q-item-label>
-                </q-item-section>
-                <q-item-section side>
-                  <q-toggle
-                    v-model="autoSaveOnSearchComplete"
-                    :dark="$store.state.ui.theme.accentDark"
-                  />
-                </q-item-section>
-              </q-item>
             </q-list>
           </q-menu>
         </q-btn>
@@ -954,19 +935,6 @@ export default {
       set(value) {
         if (this.$store.state.analysis) {
           this.$store.dispatch("analysis/SET", ["autoSaveEachPosition", value]);
-        }
-      },
-    },
-    autoSaveOnSearchComplete: {
-      get() {
-        return this.analysisState.autoSaveOnSearchComplete || false;
-      },
-      set(value) {
-        if (this.$store.state.analysis) {
-          this.$store.dispatch("analysis/SET", [
-            "autoSaveOnSearchComplete",
-            value,
-          ]);
         }
       },
     },

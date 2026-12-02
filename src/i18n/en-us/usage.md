@@ -519,8 +519,7 @@ Engine analysis results can be saved to the game's PTN as notes, or cleared when
 The Saved Results settings include options for managing results:
 
 - "Suggestions to Save per Engine" limits how many suggestions are saved per position for each engine.
-- "Auto-save after each Position" automatically saves results for each position as it is analyzed.
-- "Auto-save on Search Completion" automatically saves results after any finite search completes.
+- "Auto-save" automatically saves the results for each position as it is analyzed, in interactive mode and when a search completes.
 
 The Engine Analysis settings include:
 
@@ -534,7 +533,7 @@ Analyzing a whole game or branch interacts with saving in a few specific ways:
 :::
 
 - Positions the engine has already analyzed are skipped.
-- Results are written to the PTN automatically when "Auto-save on Search Completion" is enabled. When it is disabled, save them yourself from the engine menu.
+- Results are written to the PTN automatically when "Auto-save" is enabled. When it is disabled, save them yourself from the engine menu.
 - What gets written is the evaluation score and the PV ("principal variation"), plus evaluation marks if those are enabled.
 - How much gets written is capped in two ways in the Saved Results settings section: by the number of suggestions, and the number of plies per suggestion.
 - Search info (engine name, depth, nodes, search time) is saved by default, but this can be disabled to reduce PTN file size if necessary.
