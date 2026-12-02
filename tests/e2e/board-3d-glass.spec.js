@@ -2945,6 +2945,100 @@ test("glass changes nothing at once as the view turns", async ({ page }) => {
   }
 });
 
+// The page's luminance and the front canvas's alpha, the whole drawing
+// buffer, kept in the page as `name` (for seenOf)
+const keepFrame = (page, name) =>
+  page.evaluate((name) => {
+    const vm = window.__vm.BoardScene;
+    vm.scene.readPixel(0, 0);
+    const front = vm.front();
+    const w = front.width;
+    const h = front.height;
+    const shown = front.getContext("2d").getImageData(0, 0, w, h).data;
+    const gl = vm.$el.getContext("webgl2");
+    const main = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, main);
+    const lum = new Float32Array(w * h);
+    const alpha = new Uint8Array(w * h);
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        const f = (j * w + i) * 4;
+        const m = ((h - 1 - j) * w + i) * 4;
+        const a = shown[f + 3] / 255;
+        let l = 0;
+        [0.2126, 0.7152, 0.0722].forEach(
+          (k, c) => (l += k * (shown[f + c] * a + main[m + c] * (1 - a)))
+        );
+        lum[j * w + i] = l;
+        alpha[j * w + i] = shown[f + 3];
+      }
+    }
+    window.__glassFrames = { ...window.__glassFrames, [name]: { lum, alpha } };
+  }, name);
+// Of the pixels where a piece lies behind or in front of other glass (it
+// shows there alone, `alone`'s alpha, and so does other glass without it,
+// `without`'s), how many the page shows differently with it (`all`) than
+// without it
+const seenOf = (page) =>
+  page.evaluate(() => {
+    const { all, without, alone } = window.__glassFrames;
+    delete window.__glassFrames;
+    let overlap = 0;
+    let seen = 0;
+    alone.alpha.forEach((a, i) => {
+      if (a > 8 && without.alpha[i] > 8) {
+        overlap++;
+        if (Math.abs(all.lum[i] - without.lum[i]) > 3) seen++;
+      }
+    });
+    return { overlap, seen };
+  });
+// Glass is seen through glass down to the lowest view, however many pieces
+// are in a row: five glass walls down a file (c1 to c5), from the lowest
+// elevation the view allows, 75°, where each covers the next on the
+// screen, and walls (glass stood on edge, the light through it bent
+// little) more than any. Most pixels where a wall overlaps the others on
+// the screen differ, on the page, with it and without it: it is seen
+// through those in front of it, and they through it (not all: where the
+// path through a wall is long, it hides nearly all behind it). At Medium
+// and High.
+test("glass in a row stays seen through glass from the lowest view", async ({
+  page,
+}) => {
+  await show(page, "classic", '[Size "6"]');
+  await setUI(page, "unplayedPieces", false);
+  await saveCopy(page, "classic", GLASS_COLORS);
+  // The position with walls on c1 to c5 of `ranks` only
+  const walls = (ranks) =>
+    `[Size "6"]\n[TPS "${[6, 5, 4, 3, 2, 1]
+      .map((rank) => (ranks.includes(rank) ? "x2,1S,x3" : "x6"))
+      .join("/")} 1 10"]`;
+  const all = [1, 2, 3, 4, 5];
+  for (const tier of ["medium", "high"]) {
+    await atTier(page, tier);
+    const found = [];
+    for (const rank of all) {
+      for (const [name, ranks] of [
+        ["all", all],
+        ["without", all.filter((r) => r !== rank)],
+        ["alone", [rank]],
+      ]) {
+        await loadPTN(page, walls(ranks));
+        await turntable(page, [0, 75], 2.2);
+        await keepFrame(page, name);
+      }
+      found.push({ rank, ...(await seenOf(page)) });
+    }
+    const what = `${tier}: ${found
+      .map(({ rank, overlap, seen }) => `c${rank} ${seen} of ${overlap}`)
+      .join(", ")}`;
+    found.forEach(({ overlap, seen }) => {
+      expect(overlap, what).toBeGreaterThan(200);
+      expect(seen, what).toBeGreaterThanOrEqual(0.7 * overlap);
+    });
+  }
+});
+
 test("the outline is the same round glass", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   await setUI(page, "highlightPieces", true);
