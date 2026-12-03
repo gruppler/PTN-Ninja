@@ -1915,8 +1915,9 @@ test("themeTextures names what a theme's materials draw, each once", () => {
   // Classic has none
   expect(of("classic", { shaped: true })).toEqual([]);
   // Luna: a stone board, its dark squares (the ground of its styled board)
-  // and its frame plain
-  expect(of("luna", { shaped: true })).toEqual(["stone", "none"]);
+  // and its frame plain, which a texture beside them leaves unnamed (task
+  // 39)
+  expect(of("luna", { shaped: true })).toEqual(["stone"]);
   const colors = THEMES.find((theme) => theme.id === "classic").colors;
   const theme = (materials, more = {}) => ({
     colors: { ...colors, ...more },
@@ -1995,4 +1996,58 @@ test("themeTextures names what a theme's materials draw, each once", () => {
   expect(themeTextures(theme(undefined))).toEqual([]);
   expect(themeTextures(theme({}))).toEqual([]);
   expect(themeTextures(null)).toEqual([]);
+});
+
+// (task 39) Painted is named for the board (its squares, frame and panel)
+// only where all of it is Painted, and so for the pieces (their edges and
+// borders with them): beside a texture, an object's Painted parts are left
+// out; the board and the pieces each on their own, the board's first
+test("themeTextures names Painted only where all of the board or the pieces is", () => {
+  const { THEMES } = require("../../src/themes.js");
+  const { themeTextures } = require("../../src/utils/materials.js");
+  const colors = THEMES.find((theme) => theme.id === "classic").colors;
+  const of = (materials, options) =>
+    themeTextures({ colors, materials }, options);
+  const painted = { texture: "none" };
+  const stone = { texture: "stone" };
+  // The board all Painted, the pieces stone
+  expect(
+    of({
+      board: painted,
+      frame: painted,
+      panel: painted,
+      players: { 1: { flat: stone, cap: stone }, sync: true },
+    })
+  ).toEqual(["none", "stone"]);
+  // The board stone, the pieces all Painted
+  expect(of({ board: stone, frame: stone, panel: stone })).toEqual([
+    "stone",
+    "none",
+  ]);
+  // A stone board with a Painted frame, stone pieces with Painted borders
+  expect(
+    of({
+      board: stone,
+      frame: painted,
+      panel: stone,
+      players: {
+        1: { flat: stone, flatBorder: painted, cap: stone, capBorder: painted },
+        sync: true,
+      },
+    })
+  ).toEqual(["stone"]);
+  // The pieces' Painted edges left out beside their wood; the board's
+  // Painted Dark Squares beside its stone
+  expect(
+    of(
+      {
+        board: stone,
+        board2: painted,
+        frame: stone,
+        panel: stone,
+        players: { 1: { flat: { texture: "wood" }, flatEdge: painted } },
+      },
+      { checker: true }
+    )
+  ).toEqual(["stone", "wood"]);
 });

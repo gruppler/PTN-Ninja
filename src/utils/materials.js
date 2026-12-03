@@ -913,8 +913,12 @@ export function alphaChanges(colors, reference) {
 // sync), "glass" where its theme colour is see-through (slotAlpha, as
 // slotLook decides). Dark Squares count only where they draw something (a
 // checkered board's, or the ground of a styled one: `checker`, `shaped`),
-// a border's part only where its piece shows a border. None for a theme
-// without materials.
+// a border's part only where its piece shows a border. Painted ("none") is
+// named for the board (its squares, frame and panel) only where all of it is
+// Painted, and so for the pieces (their edges and borders with them): a
+// texture beside it is what is named. None for a theme without materials.
+const BOARD_PARTS = ["board1", "board2", "frame", "panel"];
+const PIECE_PARTS = ["flat", "flatEdge", "flatBorder", "cap", "capBorder"];
 export function themeTextures(theme, { checker = false, shaped = false } = {}) {
   if (!theme || !hasMaterials(theme.materials)) {
     return [];
@@ -944,13 +948,17 @@ export function themeTextures(theme, { checker = false, shaped = false } = {}) {
         )
     )
   );
-  const textures = parts.map(
-    ([slot, player, material]) =>
-      slotLook(
-        material,
-        slotAlpha(theme.colors, slot, { player, sync, checker, shaped })
-      ).texture
-  );
+  const textureOf = ([slot, player, material]) =>
+    slotLook(
+      material,
+      slotAlpha(theme.colors, slot, { player, sync, checker, shaped })
+    ).texture;
+  const textures = [BOARD_PARTS, PIECE_PARTS].flatMap((object) => {
+    const own = parts.filter(([slot]) => object.includes(slot)).map(textureOf);
+    return own.some((texture) => texture !== "none")
+      ? own.filter((texture) => texture !== "none")
+      : own;
+  });
   return textures.filter((texture, at) => textures.indexOf(texture) === at);
 }
 

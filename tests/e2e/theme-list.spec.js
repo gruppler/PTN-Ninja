@@ -124,10 +124,12 @@ test("a theme with materials names them under its name", async ({ page }) => {
   const zen = await row(page, "Zen");
   await expect(subtitle(zen)).toHaveText("Wood, Stone");
   const discord = await row(page, "Discord");
-  await expect(subtitle(discord)).toHaveText("Metal, Painted, Stone");
-  // (a part without a texture is Painted: Luna's dark squares and frame)
+  // (Painted is named only where all of the board, or all of the pieces,
+  // is: Discord's Painted frame and Luna's Painted dark squares and frame
+  // lie beside their boards' textures, task 39)
+  await expect(subtitle(discord)).toHaveText("Metal, Stone");
   const luna = await row(page, "Luna");
-  await expect(subtitle(luna)).toHaveText("Stone, Painted");
+  await expect(subtitle(luna)).toHaveText("Stone");
   // A theme without materials: its name alone, its row as tall as one with
   const classic = await row(page, "Classic");
   await expect(subtitle(classic)).toHaveCount(0);
@@ -154,6 +156,60 @@ test("a theme of your own names its materials too", async ({ page }) => {
   await expect(subtitle(await row(page, "My Glass"))).toHaveText(
     "Wood, Metal, Glass"
   );
+});
+
+// (task 39) Painted is named for the board, or the pieces, only where all
+// of it is Painted: a board all Painted beside stone pieces reads "Painted,
+// Stone"; a stone board with a Painted frame, and stone pieces with Painted
+// borders, read "Stone"
+test("a theme names Painted only where all of the board or the pieces is", async ({
+  page,
+}) => {
+  const painted = { texture: "none" };
+  const stone = { texture: "stone" };
+  await saveOwn(page, {
+    materials: {
+      board: painted,
+      frame: painted,
+      panel: painted,
+      players: { 1: { flat: stone, cap: stone }, sync: true },
+    },
+  });
+  await openSelector(page);
+  await expect(subtitle(await row(page, "My Own"))).toHaveText(
+    "Painted, Stone"
+  );
+  await closeSelector(page);
+  await page.evaluate(
+    async ([id, materials]) => {
+      const { state, dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", [
+        "themes",
+        state.ui.themes.map((theme) =>
+          theme.id === id ? { ...theme, materials } : theme
+        ),
+      ]);
+    },
+    [
+      OWN,
+      {
+        board: stone,
+        frame: painted,
+        panel: stone,
+        players: {
+          1: {
+            flat: stone,
+            flatBorder: painted,
+            cap: stone,
+            capBorder: painted,
+          },
+          sync: true,
+        },
+      },
+    ]
+  );
+  await openSelector(page);
+  await expect(subtitle(await row(page, "My Own"))).toHaveText("Stone");
 });
 
 // (task 36) A theme of your own carrying materials names them, however it
@@ -262,7 +318,7 @@ test("a theme without materials of its own names none, whatever mine are", async
   await openSelector(page);
   await expect(subtitle(await row(page, "My Own"))).toHaveCount(0);
   await expect(subtitle(await row(page, "Zen"))).toHaveText("Wood, Stone");
-  await expect(subtitle(await row(page, "Luna"))).toHaveText("Stone, Painted");
+  await expect(subtitle(await row(page, "Luna"))).toHaveText("Stone");
 });
 
 // (task 36) The Materials dialog editing mine leaves the row of the theme
