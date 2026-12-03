@@ -254,7 +254,7 @@ const PANEL_TURN = -Math.PI / 2;
 // task 35): the relief light's strength and
 // its elevation and azimuth, in degrees (textures.js RELIEF_LIGHT); the
 // cavity's strength (CAVITY); the sheen layer's roughness (at
-// SHEEN_ROUGHNESS, as it always was); and how far a capstone's shade on the
+// SHEEN_ROUGHNESS, 0.2 since task 36); and how far a capstone's shade on the
 // board is measured as a flat's (contact.js CAP_SHADE). Then, live (the
 // scene draws with them), wood's light and dark as a share of its colour
 // variation and its colour variation at Contrast 1 (textures.js WOOD_SHADE

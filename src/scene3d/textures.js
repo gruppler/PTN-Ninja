@@ -22,11 +22,10 @@ export const GLASS_FROST_COVER = 0.5;
 // The roughness of the sheen's and the clearcoat's layers. The sheen's is
 // a uniform (uSheenRoughness), which the tuning panel sets (task 21's
 // prototype: a lower one keeps the sheen to the rims, where a broad lobe
-// lifts whole faces), at this by default. Not bit-identical to the literal
-// it replaced: at 0.6 it draws within 1 level on at most 4 pixels a frame
-// of it (the compiler can no longer fold the constant). Once Craig picks a
-// value, that value goes back in as a literal.
-export const SHEEN_ROUGHNESS = 0.6;
+// lifts whole faces), at this by default: Craig's 0.2 (task 36; it was 0.6,
+// the literal the uniform replaced). Once Craig settles on a value, that
+// value goes back in as a literal.
+export const SHEEN_ROUGHNESS = 0.2;
 export const CLEARCOAT_ROUGHNESS = 0.15;
 
 // The relief light (task 21's prototype, tuned in the tuning panel only): a

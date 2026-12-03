@@ -6120,12 +6120,13 @@ for (const tier of ["medium", "low"]) {
 }
 
 // The sheen layer's roughness (textures.js SHEEN_ROUGHNESS, the panel's
-// sheenRoughness): at its default the frame is the frame with it set to
-// SHEEN_ROUGHNESS, at Medium and High (Low has no sheen); lower, a flat's
-// sheen leaves its top, seen square-on, nearer as it is without sheen,
-// and still shows at its edge
+// sheenRoughness): 0.2 by default (Craig's, task 36), and the frame is the
+// frame with it set to SHEEN_ROUGHNESS, at Medium and High (Low has no
+// sheen); at the default, a flat's sheen leaves its top, seen square-on,
+// nearer as it is without sheen than at the old default (0.6), and still
+// shows at its edge
 for (const tier of ["medium", "high"]) {
-  test(`the sheen layer's roughness is as it was by default, and lower keeps the sheen to the rims${tierTitle(
+  test(`the sheen layer's roughness is 0.2 by default, which keeps the sheen to the rims${tierTitle(
     tier
   )}`, async ({ page }) => {
     await show(page, "classic", LONE_FLAT);
@@ -6138,7 +6139,7 @@ for (const tier of ["medium", "high"]) {
     const sheenRoughness = await page.evaluate(
       async () => (await window.app.$scene3d()).textures.SHEEN_ROUGHNESS
     );
-    expect(sheenRoughness).toBe(0.6);
+    expect(sheenRoughness).toBe(0.2);
     const sheen = (value) => {
       const set = only("flat", { sheen: value });
       set.players[1].flatEdge = { sheen: value };
@@ -6162,8 +6163,8 @@ for (const tier of ["medium", "high"]) {
         await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
       }
     };
-    const broad = await at({});
-    const narrow = await at({ sheenRoughness: 0.2 });
+    const broad = await at({ sheenRoughness: 0.6 });
+    const narrow = await at({});
     await setMaterials(page, sheen(0));
     const none = await at({});
     const lift = (shown, name) => lum(shown[name]) - lum(none[name]);
