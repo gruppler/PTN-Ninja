@@ -561,6 +561,26 @@ export const TEXTURE_HEAD = /* glsl */ `
   // pattern is fine (a low Scale), plainest on a capstone's curved side.
   // Turned, its lattice lies along no face of a part.
   const mat3 TEX_STONE_TURN = mat3(${STONE_TURN});
+  // texHash13 of a lattice corner (a whole number in each axis), its first
+  // step, fract(c × 0.1031), taken exactly in whole numbers (c × 1031
+  // mod 10000, over 10000): the same value within float rounding, so the
+  // pattern is as it was. In floats, far out in the pattern (c in the
+  // hundreds or thousands: a part's offset by Uniqueness, the octaves'
+  // doubling), one corner reached from two cells, or from the pixel and
+  // its half-pixel steps (the fine bump), could be hashed a little apart
+  // where the compiler folded each copy's arithmetic its own way, and the
+  // rest of the hash turns that into any value: a lone speck where the
+  // bump compared them (task 36). Stone's noise only; texNoise (wood's,
+  // metal's) keeps texHash13.
+  float texHashCorner(vec3 c) {
+    // (% of a negative number is undefined: a whole multiple of 10000
+    // first, past any corner's product, as the offset and octaves keep
+    // corners within ±10^5)
+    ivec3 k = (ivec3(c) * 1031 + 110000000) % 10000;
+    vec3 p = vec3(k) / 10000.0;
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
   float texStoneNoise(vec3 p) {
     p = TEX_STONE_TURN * p;
     vec3 i = floor(p);
@@ -568,13 +588,13 @@ export const TEXTURE_HEAD = /* glsl */ `
     f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     return mix(
       mix(
-        mix(texHash13(i), texHash13(i + vec3(1, 0, 0)), f.x),
-        mix(texHash13(i + vec3(0, 1, 0)), texHash13(i + vec3(1, 1, 0)), f.x),
+        mix(texHashCorner(i), texHashCorner(i + vec3(1, 0, 0)), f.x),
+        mix(texHashCorner(i + vec3(0, 1, 0)), texHashCorner(i + vec3(1, 1, 0)), f.x),
         f.y
       ),
       mix(
-        mix(texHash13(i + vec3(0, 0, 1)), texHash13(i + vec3(1, 0, 1)), f.x),
-        mix(texHash13(i + vec3(0, 1, 1)), texHash13(i + vec3(1, 1, 1)), f.x),
+        mix(texHashCorner(i + vec3(0, 0, 1)), texHashCorner(i + vec3(1, 0, 1)), f.x),
+        mix(texHashCorner(i + vec3(0, 1, 1)), texHashCorner(i + vec3(1, 1, 1)), f.x),
         f.y
       ),
       f.z

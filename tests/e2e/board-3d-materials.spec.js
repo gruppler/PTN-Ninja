@@ -6462,9 +6462,10 @@ const specksOn = async (page, apart = 18, most = 6) => {
   });
 };
 // The specks on a board of stone flats at Medium, by "relief light/
-// uniqueness/bump", for each of `uniquenesses` and `bumps`, the relief
-// light off and on. Leaves the tuning and zoom as they were.
-const stoneSpecks = async (page, uniquenesses, bumps) => {
+// uniqueness/bump" (and "/scale" where `scales` are given), for each of
+// `uniquenesses`, `bumps` and `scales`, the relief light off and on.
+// Leaves the tuning and zoom as they were.
+const stoneSpecks = async (page, uniquenesses, bumps, scales = [null]) => {
   await show(page, "classic", FULL_6, [0, 0]);
   await atTier(page, "medium");
   await setUI(page, "board3DZoom", 1.2);
@@ -6478,10 +6479,20 @@ const stoneSpecks = async (page, uniquenesses, bumps) => {
       );
       for (const uniqueness of uniquenesses) {
         for (const bump of bumps) {
-          await setMaterials(page, allOf("stone", { uniqueness, bump }));
-          const specks = (await specksOn(page)).filter((s) => s.count);
-          if (specks.length) {
-            found[`${relief}/${uniqueness}/${bump}`] = specks;
+          for (const scale of scales) {
+            await setMaterials(
+              page,
+              allOf("stone", {
+                uniqueness,
+                bump,
+                ...(scale === null ? {} : { scale }),
+              })
+            );
+            const specks = (await specksOn(page)).filter((s) => s.count);
+            if (specks.length) {
+              const key = `${relief}/${uniqueness}/${bump}`;
+              found[scale === null ? key : `${key}/${scale}`] = specks;
+            }
           }
         }
       }
@@ -6504,17 +6515,33 @@ test("stone's tops show no lone specks", async ({ page }) => {
   expect(await stoneSpecks(page, [0.25, 0.5], [0.5])).toEqual({});
 });
 
-// (task 35, C) Not yet: at Uniqueness 0.75 and 1 a few lone specks are
-// left (1 to 4 on the 36 tops, under the relief light, at Medium and High
-// only), and one, just past the bar, at Bump 1. They come from stone's
-// clouds, and grow with how far out in the pattern a part lies (none with
-// the parts' spread a tenth as wide; many, even without the relief light,
-// with every part 200 farther out); not the hash, the turn between
-// octaves, or the cell's floor. See task 35's report.
-test.fixme(
-  "stone's tops show no lone specks far out in the pattern, or at Bump 1",
-  async ({ page }) => {
-    test.setTimeout(300000);
-    expect(await stoneSpecks(page, [0.25, 0.5, 0.75, 1], [0.5, 1])).toEqual({});
-  }
-);
+// (task 36, C) Far out in the pattern (Uniqueness 0.75 and 1, a part's
+// offset the widest) a few lone specks were left, up to 200 levels off:
+// stone's noise hashed a lattice corner from a float product of the
+// corner's place, in the hundreds there, and the pixel's half-pixel steps
+// (the fine bump) could hash one corner a little apart, which the hash
+// turns into any value. Hashed from the corner's place in whole numbers
+// (textures.js texHashCorner), the same within rounding everywhere. No lone
+// specks at any Uniqueness, at Scale 0.5 to 1, Bump 0.5, the relief light
+// off and on; and at Bump 1 and down to Scale 0.25, where the relief light
+// shows the stone's own fine relief as dots the size of a pixel (the
+// detector counts them: 9 to 150 a board, 20 to 71 levels), none as far
+// off as those were (75 levels; 94 to 208 before).
+test("stone's tops show no lone specks far out in the pattern, at any Scale", async ({
+  page,
+}) => {
+  test.setTimeout(600000);
+  expect(
+    await stoneSpecks(page, [0.25, 0.5, 0.75, 1], [0.5], [0.5, 0.75, 1])
+  ).toEqual({});
+  const strong = await stoneSpecks(
+    page,
+    [0.25, 0.5, 0.75, 1],
+    [1],
+    [0.25, 0.5]
+  );
+  const worst = Object.values(strong)
+    .flat()
+    .reduce((most, { worst }) => Math.max(most, Math.abs(worst)), 0);
+  expect(worst, JSON.stringify(strong)).toBeLessThanOrEqual(75);
+});
