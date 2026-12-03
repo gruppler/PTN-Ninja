@@ -440,9 +440,13 @@ for (const theme of Object.keys(SURFACES_TODAY)) {
   });
 }
 
-// Metal with no pattern and no relief: its metalness (the
-// texture's, no setting of its own) alone apart from a plain part
-const METAL = { texture: "metal", pattern: 0, bump: 0 };
+// Metal with no pattern, no relief and no sheen: its metalness (the
+// texture's, no setting of its own) alone apart from a plain part. (Metal's
+// own piece look has Sheen 0.6: with the sheen layer's roughness lowered to
+// 0.2 and then 0.15 (ca2c7e4f, bcf86ef8), its sheen lifted the wall's face,
+// seen at a slant, from 86 to 96, next to the plain wall's 93, 97, 99, and
+// the wall's change read 3 levels where it had read 12 (task 36 fix 2).)
+const METAL = { texture: "metal", pattern: 0, bump: 0, sheen: 0 };
 // Each case's slot's metal changes the spots it names, and every other
 // spot stays
 const SLOT_CASES = {
@@ -5287,34 +5291,52 @@ test("a Seamless board's pattern runs on across the squares, and Uniqueness chan
   // anyway: each step taken against the same across a line a quarter of a
   // square inside the first square. One pattern steps there about as much
   // as inside; squares each their own cut step more.
+  // At 45° the ratio is the mean over four edges (b3|c3, c3|d3, b2|c2,
+  // c2|d2): on one edge it is one realisation of a random pattern, which
+  // moved from under 1.5 to 1.52 when stone's lattice hash became exact
+  // (50258326) with no seam to see (task 36 fix 2). A seam steps at every
+  // edge; a realisation's noise does not.
   const each45 = { layout: "each", angle: 45 };
   const ring = { layout: "each", angle: 0, rings: 1 };
+  const EDGES_45 = [
+    ["b3", "c3"],
+    ["c3", "d3"],
+    ["b2", "c2"],
+    ["c2", "d2"],
+  ];
   const stepped = {};
-  for (const [name, laying, [a, b]] of [
-    ["One Piece 45°", { ...each45, layout: "seamless" }, ["b3", "c3"]],
-    ["Each Square 45°", each45, ["b3", "c3"]],
-    ["One Piece ring", { ...ring, layout: "seamless" }, ["b1", "c1"]],
-    ["Each Square ring", ring, ["b1", "c1"]],
+  const ratios = {};
+  for (const [name, laying, edges] of [
+    ["One Piece 45°", { ...each45, layout: "seamless" }, EDGES_45],
+    ["Each Square 45°", each45, EDGES_45],
+    ["One Piece ring", { ...ring, layout: "seamless" }, [["b1", "c1"]]],
+    ["Each Square ring", ring, [["b1", "c1"]]],
   ]) {
-    await setMaterials(page, emptyMaterialSet());
-    const plainEdge = (await pairs(a, b)).steps;
-    const plainInside = (await pairs(a, b, 0.25)).steps;
-    // (at its coarsest Scale, a pixel's step inside the pattern small:
-    // wood along the ring, its grain across the edge; stone at 45°, whose
-    // blotches, unlike wood's stripes at a slant, do not look alike
-    // wherever they are cut)
-    await setMaterials(
-      page,
-      orientedSet(laying, laying, {
-        ...GRAIN,
-        uniqueness: 0.5,
-        texture: laying.angle ? "stone" : "wood",
-      })
-    );
+    ratios[name] = [];
+    for (const [a, b] of edges) {
+      await setMaterials(page, emptyMaterialSet());
+      const plainEdge = (await pairs(a, b)).steps;
+      const plainInside = (await pairs(a, b, 0.25)).steps;
+      // (at its coarsest Scale, a pixel's step inside the pattern small:
+      // wood along the ring, its grain across the edge; stone at 45°, whose
+      // blotches, unlike wood's stripes at a slant, do not look alike
+      // wherever they are cut)
+      await setMaterials(
+        page,
+        orientedSet(laying, laying, {
+          ...GRAIN,
+          uniqueness: 0.5,
+          texture: laying.angle ? "stone" : "wood",
+        })
+      );
+      ratios[name].push(
+        (await seam(a, b, plainEdge)) / (await seam(a, b, plainInside, 0.25))
+      );
+    }
     stepped[name] =
-      (await seam(a, b, plainEdge)) / (await seam(a, b, plainInside, 0.25));
+      ratios[name].reduce((sum, r) => sum + r, 0) / ratios[name].length;
   }
-  const label = JSON.stringify(stepped);
+  const label = JSON.stringify({ stepped, ratios });
   expect(stepped["One Piece 45°"], label).toBeLessThan(1.5);
   expect(stepped["One Piece ring"], label).toBeLessThan(1.5);
   expect(stepped["Each Square 45°"], label).toBeGreaterThan(
@@ -6188,25 +6210,32 @@ for (const tier of ["medium", "high"]) {
 // little sheen) is drawn as it was, within a level, at Medium and High (Low
 // has no sheen), at TILT by spotsOf's spots, as recorded before the change
 // (bcf86ef8); and a flat's slanted edge at Sheen 1 lifts by half of what it
-// did, in linear light (before: 0.0646 at Medium, 0.0639 at High; at Sheen
-// 0.5, 0.0322 and 0.0319)
+// did, in linear light (before: 0.0764 at Medium and High).
+// Both recorded again (task 36 fix 2) at bcf86ef8 with the lamps' shadows
+// off (shadowStrength 0): first recorded with them on, the edge, the wall's
+// face and the capstone's side were darkened by the lamps' shadow taps
+// reaching their own pieces (cap 31.34, edge 84.89 and 85.22, wall 91; the
+// lift 0.0646 and 0.0639), which fix 1 removed (lights.js SHADOW_FOOT).
+// With the shadows off, bcf86ef8 reads these values, and 4a6d45d2 reads
+// them too with the shadows on or off, each to the hundredth: the sheen did
+// not move (its lift 0.0391, half 0.0764 within 3%).
 const DISCORD_BEFORE = {
   medium: {
     top: [197.43, 197.43, 197.43],
-    edge: [84.89, 84.89, 84.89],
-    wall: [91, 91, 91],
-    cap: [31.34, 31.34, 31.34],
+    edge: [85.78, 85.78, 85.78],
+    wall: [91.17, 91.17, 91.17],
+    cap: [32.84, 32.84, 32.84],
     frame: [50, 52, 57],
   },
   high: {
     top: [196.79, 196.79, 196.79],
-    edge: [85.22, 85.22, 85.22],
-    wall: [91, 91, 91],
-    cap: [31.34, 31.34, 31.34],
+    edge: [86.11, 86.11, 86.11],
+    wall: [91.83, 91.83, 91.83],
+    cap: [32.84, 32.84, 32.84],
     frame: [50, 52, 57],
   },
 };
-const SHEEN_1_BEFORE = { medium: 0.0646, high: 0.0639 };
+const SHEEN_1_BEFORE = { medium: 0.0764, high: 0.0764 };
 for (const tier of ["medium", "high"]) {
   test(`a Sheen draws half what it did, and the built-in themes as they were${tierTitle(
     tier
