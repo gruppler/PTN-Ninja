@@ -93,17 +93,19 @@ test("arcs join stack tops", async ({ page }) => {
   expect(tops.c4.top).toBe(0);
   // It leaves the source's top off its middle, toward the move (up the
   // files is toward −z), and stops short of the last square's middle
-  expect(spread.arcs[0].from.x).toBeCloseTo(tops.c2.x, 9);
+  // (in its lane beside the other arrow off c2)
+  expect(spread.arcs[0].from.x).toBeCloseTo(tops.c2.x - 0.11, 9);
   expect(spread.arcs[0].from.z).toBeCloseTo(
     tops.c2.z - constants.SOURCE_REACH,
     9
   );
   expect(spread.head.tip.z).toBeCloseTo(tops.c5.z + constants.HEAD_SHORT, 9);
   expect(spread.head.tip).toEqual(spread.arcs[2].to);
-  // The head is HEAD_LENGTH long seen from above, as the 2D arrow's is
+  // The head is HEAD_LENGTH long, as the 2D arrow's is
   expect(
     Math.hypot(
       spread.head.tip.x - spread.head.base.x,
+      spread.head.tip.y - spread.head.base.y,
       spread.head.tip.z - spread.head.base.z
     )
   ).toBeCloseTo(constants.HEAD_LENGTH, 3);
@@ -193,16 +195,46 @@ test("counts are the 2D board's, in the colour of the piece dropped", async ({
   expect(single.badges).toEqual([]);
 });
 
-test("arrows keep to the middle of their squares", async ({ page }) => {
+test("arrows along the same squares lie side by side, as 2D's", async ({
+  page,
+}) => {
   await loadPTN(page, STACKS_PTN);
   await seedSuggestions(page, STACK_MOVES);
   const { shapes, tops } = await shapesOf(page);
-  const [spread, whole] = shapes.arrows;
-  // Both leave c2 up the c file: no lanes
-  [...spread.arcs, ...whole.arcs].forEach((arc) => {
-    expect(arc.from.x).toBeCloseTo(tops.c2.x, 9);
-    expect(arc.to.x).toBeCloseTo(tops.c2.x, 9);
+  const [spread, whole, single] = shapes.arrows;
+  // Both leave c2 up the c file: two lanes, 0.22 apart about its middle
+  spread.arcs.forEach((arc) => {
+    expect(arc.from.x).toBeCloseTo(tops.c2.x - 0.11, 9);
+    expect(arc.to.x).toBeCloseTo(tops.c2.x - 0.11, 9);
   });
+  whole.arcs.forEach((arc) => {
+    expect(arc.from.x).toBeCloseTo(tops.c2.x + 0.11, 9);
+    expect(arc.to.x).toBeCloseTo(tops.c2.x + 0.11, 9);
+  });
+  // and their counts with them
+  spread.badges
+    .filter((badge) => !badge.inHead)
+    .forEach((badge) => expect(badge.x).toBeCloseTo(tops.c2.x - 0.11, 9));
+  // One alone keeps to the middle of its squares
+  single.arcs.forEach((arc) => {
+    expect(arc.from.z).toBeCloseTo(tops.e3.z, 9);
+    expect(arc.to.z).toBeCloseTo(tops.e3.z, 9);
+  });
+});
+
+test("a head keeps its length down a steep arc", async ({ page }) => {
+  // b2 a single flat beside c2's nine: the arc off c2 comes down steeply
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "x5/x5/x5/x,1,121212121,1,x/x5 1 12"]\n\n'
+  );
+  await seedSuggestions(page, [{ ptn: "c2<", evaluation: 30 }]);
+  const { shapes, constants } = await shapesOf(page);
+  const { tip, base } = shapes.arrows[0].head;
+  expect(base.y - tip.y).toBeGreaterThan(constants.HEAD_LENGTH / 2);
+  expect(
+    Math.hypot(tip.x - base.x, tip.y - base.y, tip.z - base.z)
+  ).toBeCloseTo(constants.HEAD_LENGTH, 3);
 });
 
 test("strongest first, a hovered one first of all", async ({ page }) => {

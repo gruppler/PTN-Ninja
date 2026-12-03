@@ -320,3 +320,67 @@ export function dropColors(ply, board) {
   }
   return colors;
 }
+
+// Which lane each stack move's arrow takes, so that arrows along the same
+// squares lie side by side: a Map from each of `movements` to { index (its
+// lane), groupSize (how many share its busiest step) }. Arrows share a lane
+// group when they run along the same axis over any step between the same two
+// squares.
+export function arrowLanes(movements) {
+  const result = new Map();
+  const edgesOf = (ply) => {
+    const squares = ply.squares || [];
+    const edges = new Set();
+    for (let i = 0; i < squares.length - 1; i++) {
+      const a = squares[i];
+      const b = squares[i + 1];
+      edges.add(a < b ? a + "-" + b : b + "-" + a);
+    }
+    return edges;
+  };
+  const byAxis = {};
+  movements.forEach((m) => {
+    const dir = m.ply.direction || "";
+    const axis = dir === ">" || dir === "<" ? "h" : "v";
+    if (!byAxis[axis]) byAxis[axis] = [];
+    byAxis[axis].push(m);
+  });
+  for (const axis in byAxis) {
+    const axisArrows = byAxis[axis];
+    const edgeSets = axisArrows.map((m) => edgesOf(m.ply));
+    const edgeToArrows = {};
+    axisArrows.forEach((_, i) => {
+      for (const e of edgeSets[i]) {
+        if (!edgeToArrows[e]) edgeToArrows[e] = [];
+        edgeToArrows[e].push(i);
+      }
+    });
+    // Greedy lane assignment
+    const lane = new Array(axisArrows.length).fill(-1);
+    for (let i = 0; i < axisArrows.length; i++) {
+      const usedLanes = new Set();
+      for (const e of edgeSets[i]) {
+        for (const j of edgeToArrows[e]) {
+          if (j !== i && lane[j] >= 0) usedLanes.add(lane[j]);
+        }
+      }
+      let l = 0;
+      while (usedLanes.has(l)) l++;
+      lane[i] = l;
+    }
+    for (let i = 0; i < axisArrows.length; i++) {
+      let maxOnEdge = 1;
+      for (const e of edgeSets[i]) {
+        maxOnEdge = Math.max(maxOnEdge, edgeToArrows[e].length);
+      }
+      result.set(axisArrows[i], { index: lane[i], groupSize: maxOnEdge });
+    }
+  }
+  return result;
+}
+
+// How far apart two lanes lie, in squares, and how far to the side of its
+// squares' middles an arrow in lane `index` of `groupSize` lies
+export const LANE_SPACING = 0.22;
+export const laneOffset = ({ index, groupSize }) =>
+  groupSize > 1 ? (-(groupSize - 1) / 2 + index) * LANE_SPACING : 0;

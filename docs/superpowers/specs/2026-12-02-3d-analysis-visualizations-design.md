@@ -166,9 +166,18 @@ arrows occluded as the stack counts are.
   holds more than one, as in 2D), a badge where each drop in the middle
   lands, and the last drop's count at the head. A move of the whole stack to
   one square shows no drop counts, as in 2D.
-- **Arrows are not moved aside for each other** _(Craig)_. Every arrow runs
-  down the middle of its squares, with no lanes, so arrows that share a
-  stretch of board lie along the same line, and arrows may cross.
+- **Arrows along the same squares lie side by side** _(Craig, after trying
+  it without: as 2D)_. They take the 2D overlay's lanes (0.22 of a square
+  apart, `utils/suggestions.js` `arrowLanes`, shared by both boards); an
+  arrow alone runs down the middle of its squares. Arrows may still cross.
+- **Arrows and heads face the eye** _(Craig)_. A ribbon and its head are
+  turned about their own line to face the camera from wherever they are
+  seen, so neither is ever edge-on; from above they are 2D's. The head is
+  0.2 of a square long along its arc, however steeply the arc comes down.
+- **A suggested piece is coloured as a piece on the board** _(Craig)_: a
+  flat's and a wall's faces in the flat colour, their narrow edges in the
+  wall colour; it floats its outline's width over the board so that the
+  outline shows all round.
 - **Where suggestions overlap, the stronger one shows.** Suggestions are
   drawn in order of strength, each covering the weaker ones where they
   coincide, so an overlap is always the same clean picture and never

@@ -8,9 +8,16 @@
 // piece; a flat head on the last; and a count where pieces are picked up
 // and where they are dropped, as the 2D board's arrow has them
 // (AnalysisOverlay.vue). Seen from above, the arcs lie along the 2D arrow's
-// line. A suggested placement is a small piece on its square.
+// line, and arrows along the same squares lie side by side in its lanes
+// (utils/suggestions.js arrowLanes). A suggested placement is a small piece
+// on its square.
 import { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } from "./dimensions";
-import { dropColors, sizeOf } from "../utils/suggestions";
+import {
+  arrowLanes,
+  dropColors,
+  laneOffset,
+  sizeOf,
+} from "../utils/suggestions";
 
 export { FLAT_SIZE };
 // How far an arc's top is over the higher of its two ends, about
@@ -20,12 +27,13 @@ export const ARC_RISE = 0.3;
 // board, its control points stand: it leaves and lands at a slant, steep
 // enough to clear the corner of a taller stack beside it
 export const ARC_LEAN = 0.4;
-// How far an arc's ends float over the tops they stand on
-export const ARC_GAP = 0.01;
+// How far an arc's ends float over the tops they stand on: half the widest
+// ribbon and a little, so that one seen from the side clears them
+export const ARC_GAP = 0.05;
 // How far from the source's middle, toward the move, an arrow leaves
 export const SOURCE_REACH = 0.2;
 // How far short of the last square's middle the head's tip stops, and the
-// head's length (seen from above) and half its width: the 2D arrow's
+// head's length (along its arc) and half its width: the 2D arrow's
 export const HEAD_SHORT = 0.15;
 export const HEAD_LENGTH = 0.2;
 export const HEAD_HALF = 0.1;
@@ -108,11 +116,11 @@ export function arcTangent(arc, t) {
   return { x: x / length, y: y / length, z: z / length };
 }
 
-// The `t` at which `arc` is `distance` along the board from its end
+// The `t` at which `arc` is `distance` from its end, straight
 function tBefore(arc, distance) {
   const along = (t) => {
     const p = arcAt(arc, t);
-    return Math.hypot(arc.to.x - p.x, arc.to.z - p.z);
+    return Math.hypot(arc.to.x - p.x, arc.to.y - p.y, arc.to.z - p.z);
   };
   let low = 0;
   let high = 1;
@@ -153,16 +161,22 @@ function groupOffsets(count) {
 }
 
 // One suggested stack move's arrow, or null where it has no arrow to draw
-function arrowOf(move, board, places) {
+function arrowOf(move, board, places, lane) {
   const { ply } = move;
   const route = ply.squares;
   if (!route || route.length < 2 || !route.every((coord) => places[coord])) {
     return null;
   }
+  // To the side of the squares' middles, in its lane: across the screen for
+  // a move up or down it, down it for one across, as the 2D arrow's
+  const ends = [places[route[0]], places[route[route.length - 1]]];
+  const upright =
+    Math.abs(ends[1].z - ends[0].z) > Math.abs(ends[1].x - ends[0].x);
+  const aside = lane ? laneOffset(lane) : 0;
   const at = route.map((coord) => ({
-    x: places[coord].x,
+    x: places[coord].x + (upright ? aside : 0),
     y: stackTop(board.squares[coord], board.pieces) + ARC_GAP,
-    z: places[coord].z,
+    z: places[coord].z + (upright ? 0 : aside),
   }));
   const first = at[0];
   const last = at[at.length - 1];
@@ -192,8 +206,8 @@ function arrowOf(move, board, places) {
       peak: Math.max(from.y, to.y) + (ARC_RISE * 4) / 3,
     });
   }
-  // The head: on the last arc, HEAD_LENGTH back from its end along the
-  // board, so that from above it is the 2D arrow's
+  // The head: on the last arc, HEAD_LENGTH back from its end, however
+  // steeply the arc comes down
   const final = arcs[arcs.length - 1];
   const until = tBefore(final, HEAD_LENGTH);
   final.until = until;
@@ -268,9 +282,10 @@ export function suggestionShapes({ moves, board, squares, hovered = null }) {
   const arrows = [];
   const pieces = [];
   const groups = {};
+  const lanes = arrowLanes((moves || []).filter((move) => move.isMovement));
   (moves || []).forEach((move) => {
     if (move.isMovement) {
-      const arrow = arrowOf(move, board, places);
+      const arrow = arrowOf(move, board, places, lanes.get(move));
       if (arrow) {
         arrows.push(arrow);
       }

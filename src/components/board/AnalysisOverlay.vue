@@ -110,7 +110,9 @@
 <script>
 import { transformCoord } from "src/utils/boardTransform";
 import {
+  arrowLanes,
   dropColors,
+  laneOffset,
   sizeOf,
   suggestedMoves,
   suggestionsHidden,
@@ -210,7 +212,7 @@ export default {
       }
 
       // Group arrows that share any edge in the same direction
-      const arrowGroupMap = this.groupOverlappingArrows(movements);
+      const arrowGroupMap = arrowLanes(movements);
 
       const hoveredPlyText = this.hoveredOverlayPlyText;
       const orderedMovements = hoveredPlyText
@@ -262,69 +264,6 @@ export default {
       const { x, y } = transformCoord(coord, s, this.transform);
 
       return { x: x + 0.5, y: s - 0.5 - y };
-    },
-
-    groupOverlappingArrows(movements) {
-      const result = new Map();
-
-      function getEdges(ply) {
-        const sqs = ply.squares || [];
-        const edges = new Set();
-        for (let i = 0; i < sqs.length - 1; i++) {
-          const a = sqs[i];
-          const b = sqs[i + 1];
-          edges.add(a < b ? a + "-" + b : b + "-" + a);
-        }
-        return edges;
-      }
-
-      const byAxis = {};
-      movements.forEach((m) => {
-        const dir = m.ply.direction || "";
-        const axis = dir === ">" || dir === "<" ? "h" : "v";
-        if (!byAxis[axis]) byAxis[axis] = [];
-        byAxis[axis].push(m);
-      });
-
-      for (const axis in byAxis) {
-        const axisArrows = byAxis[axis];
-        const edgeSets = axisArrows.map((m) => getEdges(m.ply));
-
-        const edgeToArrows = {};
-        axisArrows.forEach((_, i) => {
-          for (const e of edgeSets[i]) {
-            if (!edgeToArrows[e]) edgeToArrows[e] = [];
-            edgeToArrows[e].push(i);
-          }
-        });
-
-        // Greedy lane assignment
-        const lane = new Array(axisArrows.length).fill(-1);
-        for (let i = 0; i < axisArrows.length; i++) {
-          const usedLanes = new Set();
-          for (const e of edgeSets[i]) {
-            for (const j of edgeToArrows[e]) {
-              if (j !== i && lane[j] >= 0) usedLanes.add(lane[j]);
-            }
-          }
-          let l = 0;
-          while (usedLanes.has(l)) l++;
-          lane[i] = l;
-        }
-
-        for (let i = 0; i < axisArrows.length; i++) {
-          let maxOnEdge = 1;
-          for (const e of edgeSets[i]) {
-            maxOnEdge = Math.max(maxOnEdge, edgeToArrows[e].length);
-          }
-          result.set(axisArrows[i], {
-            index: lane[i],
-            groupSize: maxOnEdge,
-          });
-        }
-      }
-
-      return result;
     },
 
     getGroupOffsets(count) {
@@ -418,11 +357,7 @@ export default {
       const ndy = dy / len;
 
       // Perpendicular offset for grouped arrows
-      let perpOffset = 0;
-      if (groupSize > 1) {
-        const spacing = 0.22;
-        perpOffset = (-(groupSize - 1) / 2 + indexInGroup) * spacing;
-      }
+      const perpOffset = laneOffset({ index: indexInGroup, groupSize });
       // World-consistent perpendicular so opposite directions do not collapse
       const isVertical = Math.abs(dy) > Math.abs(dx);
       const px = isVertical ? 1 : 0;
