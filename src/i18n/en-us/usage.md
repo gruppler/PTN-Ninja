@@ -31,7 +31,7 @@ The app is built to work well out of the box on mobile devices and touch screens
 
 ### Backing Up Settings
 
-You can save your settings to a file, and load them on another device or after clearing your browser's data. Find both in **Settings** under General, Backup.
+You can save your settings to a file, and load them on another device or after clearing your browser's data. Find both at the bottom of the **Settings** dialog.
 
 - **Export Settings** saves your settings, your custom themes, each engine's settings and evaluation mark thresholds, and your saved TEI engines. Your games aren't included.
 - **Import Settings** replaces your settings with the file's, then reloads the app. A setting the file doesn't list goes back to its default.

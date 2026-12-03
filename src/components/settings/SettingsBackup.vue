@@ -1,23 +1,23 @@
 <template>
-  <q-list class="settings-backup">
-    <q-item @click="exportSettings" clickable v-ripple>
-      <q-item-section avatar>
-        <q-icon name="download" />
-      </q-item-section>
-      <q-item-section>
-        <q-item-label>{{ $t("Export Settings") }}</q-item-label>
-        <q-item-label caption>{{ $t("hint.exportSettings") }}</q-item-label>
-      </q-item-section>
-    </q-item>
-    <q-item @click="chooseFile" clickable v-ripple>
-      <q-item-section avatar>
-        <q-icon name="upload" />
-      </q-item-section>
-      <q-item-section>
-        <q-item-label>{{ $t("Import Settings") }}</q-item-label>
-        <q-item-label caption>{{ $t("hint.importSettings") }}</q-item-label>
-      </q-item-section>
-    </q-item>
+  <q-card-actions class="settings-backup" align="right">
+    <q-btn
+      @click="exportSettings"
+      :label="$t(narrow ? 'Export' : 'Export Settings')"
+      icon="download"
+      data-action="export-settings"
+      flat
+    >
+      <hint>{{ $t("hint.exportSettings") }}</hint>
+    </q-btn>
+    <q-btn
+      @click="chooseFile"
+      :label="$t(narrow ? 'Import' : 'Import Settings')"
+      icon="upload"
+      data-action="import-settings"
+      flat
+    >
+      <hint>{{ $t("hint.importSettings") }}</hint>
+    </q-btn>
     <input
       ref="file"
       type="file"
@@ -25,7 +25,7 @@
       hidden
       @change="readFile"
     />
-  </q-list>
+  </q-card-actions>
 </template>
 
 <script>
@@ -39,6 +39,12 @@ import { APP_VERSION } from "../../utils/changelog";
 
 export default {
   name: "SettingsBackup",
+  computed: {
+    // On a phone the two full labels don't fit side by side
+    narrow() {
+      return this.$q.screen.lt.sm;
+    },
+  },
   methods: {
     exportSettings() {
       const data = exportSettings(LocalStorage, { appVersion: APP_VERSION });

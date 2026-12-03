@@ -349,36 +349,15 @@ test.describe("settings dialog", () => {
     await setUI(page, { unplayedPieces: true });
   });
 
-  test("add engine opens a new slot in the Engines tab", async ({ page }) => {
-    const before = await page.evaluate(
-      () => window.app.$store.state.analysis.activeBots.length
-    );
+  // Engines are added from the Engines tab, not from Settings
+  test("the engines list has no Add Engine row", async ({ page }) => {
     await openSettings(page, "/settings/analysis/engines");
-    await page.locator('[data-action="add-engine"]').click();
-    await expect(page.locator(".settings-dialog")).toHaveCount(0);
-    const state = await page.evaluate(() => {
-      const { analysis, ui } = window.app.$store.state;
-      return {
-        activeBots: analysis.activeBots.slice(),
-        showText: ui.showText,
-        textTab: ui.textTab,
-      };
-    });
-    expect(state.activeBots.length).toBe(before + 1);
-    expect(state.activeBots[before]).toBeNull();
-    expect(state.showText).toBe(true);
-    expect(state.textTab).toBe("engines");
-    // The new slot's engine picker is showing in the Engines tab
-    const slots = page.locator(".bot-suggestions");
-    await expect(slots).toHaveCount(before + 1);
-    await expect(slots.nth(before)).toContainText(/select engine/i);
-    await expect(slots.nth(before).locator(".q-select")).toBeVisible();
-
-    await page.evaluate(
-      (index) =>
-        window.app.$store.dispatch("analysis/REMOVE_ACTIVE_BOT", index),
-      before
-    );
+    await expect(
+      page.locator(".settings-dialog [data-engine]").first()
+    ).toBeVisible();
+    await expect(
+      page.locator(".settings-dialog").getByText("Add Engine")
+    ).toHaveCount(0);
   });
 
   test("engines reorder by dragging their handle", async ({ page }) => {
@@ -474,7 +453,7 @@ test.describe("settings dialog", () => {
     ).toBeVisible();
   });
 
-  test("add engine is disabled when every engine is added", async ({
+  test("the Hidden section stays when every engine is added", async ({
     page,
   }) => {
     const before = await page.evaluate(async () => {
@@ -492,12 +471,8 @@ test.describe("settings dialog", () => {
     await expect(
       page.getByRole("button", { name: /add engine/i })
     ).toBeDisabled();
-    // The Settings row
-    await openSettings(page, "/settings/analysis/engines");
-    await expect(
-      page.locator('.settings-dialog [data-action="add-engine"]')
-    ).toHaveClass(/disabled/);
     // The Hidden section stays, ready to take an engine
+    await openSettings(page, "/settings/analysis/engines");
     await expect(page.locator(".settings-engines-hidden")).toBeVisible();
     await expect(
       page.locator(".settings-dialog").getByText("Hidden", { exact: true })
@@ -543,9 +518,7 @@ test.describe("settings dialog", () => {
     const count = await page.evaluate(
       () => window.app.$store.state.analysis.activeBots.length
     );
-    await openSettings(page, "/settings/analysis/engines");
-    await page.locator('[data-action="add-engine"]').click();
-    await expect(page.locator(".settings-dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: /add engine/i }).click();
     const slots = page.locator(".bot-suggestions");
     await expect(slots).toHaveCount(count + 1);
     await expect(slots.last()).toBeInViewport();

@@ -4,7 +4,7 @@ const { devices } = require("@playwright/test");
 const { test, expect } = require("./helpers");
 
 /**
- * Settings > General > Backup: exporting the settings to a file and
+ * The Settings dialog's footer: exporting the settings to a file and
  * importing them back. Each test has a page of its own, since an import
  * rewrites the stored settings and reloads.
  */
@@ -38,18 +38,16 @@ const analysis = (page, key) =>
 
 async function openBackup(page) {
   await page.evaluate(async () => {
-    await window.app.$router.push("/settings/general/backup").catch(() => {});
+    await window.app.$router.push("/settings").catch(() => {});
   });
-  await expect(
-    page.locator('[data-setting="settings:backup"]').first()
-  ).toBeVisible();
+  await expect(page.locator(".settings-dialog .settings-backup")).toBeVisible();
 }
 
 async function exportFile(page) {
   await openBackup(page);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    page.getByText("Export Settings", { exact: true }).click(),
+    page.locator('.settings-backup [data-action="export-settings"]').click(),
   ]);
   expect(download.suggestedFilename()).toMatch(
     /^ptn-ninja-settings-\d{4}-\d{2}-\d{2}\.json$/
@@ -59,20 +57,16 @@ async function exportFile(page) {
 
 async function importFile(page, data, { confirm = true } = {}) {
   await openBackup(page);
-  await page
-    .locator('[data-setting="settings:backup"] input[type="file"]')
-    .setInputFiles({
-      name: "settings.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(
-        typeof data === "string" ? data : JSON.stringify(data)
-      ),
-    });
+  await page.locator('.settings-backup input[type="file"]').setInputFiles({
+    name: "settings.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(typeof data === "string" ? data : JSON.stringify(data)),
+  });
   if (confirm) {
     const reloaded = page.waitForEvent("load");
     await page
       .locator(".q-dialog")
-      .getByRole("button", { name: "Import" })
+      .getByRole("button", { name: "Import", exact: true })
       .click();
     await reloaded;
     await ready(page);

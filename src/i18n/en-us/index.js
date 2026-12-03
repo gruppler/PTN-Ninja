@@ -102,6 +102,7 @@ export default {
   Event: "Event",
   "Every Move": "Every Move",
   "Expand All": "Expand All",
+  Export: "Export",
   "Export Image": "Export Image",
   "Export PTN File": "Export PTN File",
   "Export Settings": "Export Settings",
@@ -815,7 +816,6 @@ export default {
         view: "View",
       },
       general: {
-        backup: "Backup",
         general: "General",
       },
       navigation: {
