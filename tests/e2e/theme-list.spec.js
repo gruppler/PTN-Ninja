@@ -42,12 +42,26 @@ const row = async (page, name) => {
   const list = page.locator(".q-menu", {
     has: page.locator(".theme-selector-option"),
   });
-  await list.evaluate((menu) => (menu.scrollTop = 0));
-  for (let i = 0; i < 40 && !(await option.count()); i++) {
-    await list.evaluate((menu) => (menu.scrollTop += menu.clientHeight / 2));
-  }
-  await option.scrollIntoViewIfNeeded();
-  await expect(option).toBeVisible();
+  // (each scroll given two frames, for the list to draw the rows it brings
+  // into view before they are looked for)
+  const scroll = (by) =>
+    list.evaluate((menu, by) => {
+      menu.scrollTop =
+        by === null ? 0 : menu.scrollTop + by * menu.clientHeight;
+      return new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
+    }, by);
+  // (again from the top while the list still moves on its own: as it
+  // opens, it scrolls to the theme chosen, and redraws its rows)
+  await expect(async () => {
+    await scroll(null);
+    for (let i = 0; i < 40 && !(await option.count()); i++) {
+      await scroll(0.5);
+    }
+    await option.scrollIntoViewIfNeeded({ timeout: 2000 });
+    await expect(option).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20000 });
   return option;
 };
 
