@@ -807,8 +807,10 @@ export function createFrameCopy(renderer, uniforms, name) // High: → { hook,
 // none of it while no glass piece is in view; fix round 4 draws every glass
 // piece's far side, a flat's and a wall's too, an opaque border's whole)
 export function createGlassLayer(scene, renderer, { materials, uniforms,
-  //   noShadow, clock, later }) (clock(): the scene's, in seconds;
-  //   later(at, then): calls `then` once it reaches `at`; fix round 4)
+  //   clock, later }) (clock(): the scene's, in seconds;
+  //   later(at, then): calls `then` once it reaches `at`; fix round 4;
+  //   no `noShadow`: the twins cast none, and the shadow maps draw what
+  //   casts alone since Task 36, fix round 5)
   //   → { setMode(mode), mode(),
   //   update(meshes, looks) (→ whether which meshes are glass changed),
   //   sync(camera), drawIds(camera),

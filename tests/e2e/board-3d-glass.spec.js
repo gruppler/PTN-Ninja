@@ -310,6 +310,66 @@ test("glass draws by tier", async ({ page }) => {
   });
 });
 
+// The front pass's draw calls of each frame of a played move (`ply`) in
+// which the lamps' shadow maps were drawn (every frame a piece moves in),
+// the clock held and moved on 4 ms a frame: the calls most of them made
+const movingFrontCalls = (page, ply) =>
+  page.evaluate(async (ply) => {
+    const scene = window.__vm.BoardScene.scene;
+    const real = performance.now.bind(performance);
+    let t = real();
+    performance.now = () => t;
+    const calls = {};
+    try {
+      scene.drawNow();
+      await window.app.$store.dispatch("game/INSERT_PLY", ply);
+      for (let i = 0; i < 100 && !scene.stats().moving; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      for (let i = 0; i < 3000; i++) {
+        t += 4;
+        const before = scene.stats().shadowFrames;
+        scene.drawNow();
+        const s = scene.stats();
+        if (s.shadowFrames > before) {
+          calls[s.frontCalls] = (calls[s.frontCalls] || 0) + 1;
+        }
+        if (!s.moving && !s.animating) break;
+      }
+    } finally {
+      performance.now = real;
+    }
+    return Number(Object.keys(calls).sort((a, b) => calls[b] - calls[a])[0]);
+  }, ply);
+// The far glass and the far sides (the glass meshes' twins) cast no shadow
+// (the piece mesh casts the piece's), so no lamp's shadow map draws them:
+// a frame in which a piece moves, whose front pass draws the five lamps'
+// maps, makes as many more draw calls than a still frame at Medium and
+// High, with twelve twins in view, as at Low, with none.
+test("the lamps' shadow maps draw none of glass's twins", async ({ page }) => {
+  await show(page, "classic");
+  await saveCopy(page, "classic", GLASS_COLORS);
+  const shadowCalls = {};
+  for (const tier of TIERS) {
+    await atTier(page, tier);
+    await loadPTN(page, POSITION);
+    await sceneAtRest(page);
+    const still = await page.evaluate(() => {
+      const scene = window.__vm.BoardScene.scene;
+      scene.readPixel(0, 0);
+      scene.readPixel(0, 0);
+      return scene.stats();
+    });
+    expect(still.glass.twins).toBe(tier === "low" ? 0 : 12);
+    shadowCalls[tier] =
+      (await movingFrontCalls(page, "a1+")) - still.frontCalls;
+  }
+  const what = JSON.stringify(shadowCalls);
+  expect(shadowCalls.low, what).toBeGreaterThan(0);
+  expect(shadowCalls.medium, what).toBe(shadowCalls.low);
+  expect(shadowCalls.high, what).toBe(shadowCalls.low);
+});
+
 // Task 5's parity test (board-3d.spec.js, "from straight above, a
 // see-through flat's centre is the 2D board's pixel"), at every tier: a
 // see-through flat on d3, from straight above, is its fill composited over

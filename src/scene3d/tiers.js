@@ -624,29 +624,21 @@ export function pieceVariants({
         receiveShadow: true,
         depth: seeThroughDepth,
       },
-      // (its far glass, glass.js GLASS_FAR: its program the glass's, but
-      // its depth that of a piece that casts no shadow)
+      // (its far glass, glass.js GLASS_FAR: its program the glass's; it
+      // casts no shadow, so the shadow maps, which draw what casts alone,
+      // make no program for it)
       {
         geometry,
         color: true,
         material: keep(glassMaterial(seeThrough, GLASS_FAR)),
         receiveShadow: true,
-        depth: noShadow,
       },
-      // (its far side, glass.js GLASS_FAR_SIDE: back faces. The shadow
-      // maps draw it with `noShadow` turned to its side, and three.js
-      // makes that material's program anew only as the next mesh it draws
-      // has instance colours where the last had none, or the reverse,
-      // with the side it has then. So a faded piece is drawn once more
-      // before it, without them: the far side is then drawn as in a scene
-      // where a faded mesh comes before a glass mesh's far side.)
-      { geometry, material: faded, receiveShadow: true, depth: noShadow },
+      // (its far side, glass.js GLASS_FAR_SIDE: back faces)
       {
         geometry,
         color: true,
         material: keep(glassMaterial(seeThrough, GLASS_FAR_SIDE)),
         receiveShadow: true,
-        depth: noShadow,
       },
     ];
     glassVariants.fake.push(...fake);

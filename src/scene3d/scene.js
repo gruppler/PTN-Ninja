@@ -745,7 +745,6 @@ export function createScene(
   const glass = createGlassLayer(scene, renderer, {
     materials,
     uniforms: glassShared,
-    noShadow,
     clock: () => clock(),
     later: (at, then) => later(at, then),
   });

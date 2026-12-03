@@ -78,7 +78,8 @@ export const GLASS_SPECULAR = 0.5;
 // How dark the see-through shadow and the contact shade under glass are, as
 // a share of Low's: the contact shade's opacity, and how much of the piece
 // casts the shadow (materials.js SEE_THROUGH_SHADOW_POWER; whose darkness,
-// through the shadow maps' VSM test, is not in proportion to it)
+// written into the shadow maps as a dither of sixteenths, goes by its
+// steps, not in proportion to it)
 export const GLASS_SHADOW = 0.6;
 // High: frost 1 blurs what is behind over this share of the drawing
 // buffer's height
@@ -1144,8 +1145,7 @@ const DRAW_SIDES = 0.87;
 
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
 // use. `materials` are the solid pieces' materials, keyed as their meshes are
-// ("1flat"), `uniforms` glassUniforms' (shared with them), `noShadow` what a
-// mesh that casts no shadow draws into the shadow maps. At "today" nothing
+// ("1flat"), `uniforms` glassUniforms' (shared with them). At "today" nothing
 // changes: see-through meshes are drawn as they always were. At "fake" and
 // "screen" a glass mesh takes its glass material, and the far glass (a twin
 // of it at GLASS_FAR) and the places of the nearest (createGlassIds) are
@@ -1180,7 +1180,6 @@ export function createGlassLayer(
   {
     materials,
     uniforms = glassUniforms(),
-    noShadow = null,
     clock = () => performance.now() / 1000,
     later = () => {},
   } = {}
@@ -1329,16 +1328,15 @@ export function createGlassLayer(
     patch.castShadow = false;
     patch.receiveShadow = false;
     // (the far glass takes the lamps' shadows as the mesh does, and casts
-    // none: the mesh casts the piece's)
+    // none: the mesh casts the piece's. So no shadow map draws it: they
+    // draw what casts alone.)
     const far = twin(mesh, farOfKey[key]);
     far.castShadow = false;
     far.receiveShadow = true;
-    if (noShadow) far.customDepthMaterial = noShadow;
     far.renderOrder = FAR_ORDER;
     const farSide = twin(mesh, farSideOfKey[key]);
     farSide.castShadow = false;
     farSide.receiveShadow = true;
-    if (noShadow) farSide.customDepthMaterial = noShadow;
     farSide.renderOrder = FAR_SIDE_ORDER;
     const places = twin(mesh, ids.material);
     places.instanceColor = null;
