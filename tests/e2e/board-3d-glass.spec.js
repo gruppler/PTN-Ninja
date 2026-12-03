@@ -2088,6 +2088,118 @@ test("shadows under glass are lighter, not tinted", async ({ page }) => {
   );
 });
 
+// (task 36 fix 1) A see-through piece casts its shadow in an ordered dither
+// of the lamps' map texels (materials.js seeThroughShadowMaterial), which
+// the shadow test's taps read exactly wherever a surface falls among the
+// texels (lights.js SHADOW_TAPS): a glass shadow shows no fixed stipple for
+// a moving piece's shadow to slide over. A deep glass capstone (alpha
+// 0xcc) on a stack of five opaque flats on e5, its shadow beyond the
+// stack's, lit by the key lamp alone; where the opaque capstone's shadow is
+// whole (92% of its deepest or more), the share of it the glass one casts,
+// pixel by pixel, in linear light: its spread from the 5th to the 95th
+// percentile at each tier (taps anywhere on a disc read from 0.12 to 0.31
+// at Low, 0.13 to 0.23 at Medium and 0.13 to 0.26 at High; measured
+// whole-texel: 0.23 to 0.27, 0.18 to 0.21, 0.17 to 0.20, a level or so)
+const DITHER_SPREAD = 0.06;
+test("a glass piece's shadow shows no pattern of the shadow maps", async ({
+  page,
+}) => {
+  test.setTimeout(600000);
+  await show(page, "classic", '[Size "6"]');
+  await setUI(page, "unplayedPieces", false);
+  await setUI(page, "board3DZoom", 2);
+  const STACK = '[Size "6"]\n[TPS "x6/x4,22222,x/x6/x6/x6/x6 1 3"]';
+  const CAPPED = '[Size "6"]\n[TPS "x6/x4,222221C,x/x6/x6/x6/x6 1 3"]';
+  // Every pixel of the page, in linear light
+  const frame = () =>
+    page.evaluate(() => {
+      const vm = window.__vm.BoardScene;
+      vm.scene.readPixel(0, 0);
+      const front = vm.front();
+      const W = front.width;
+      const H = front.height;
+      const fore = front.getContext("2d").getImageData(0, 0, W, H).data;
+      const gl = vm.$el.getContext("webgl2");
+      const main = new Uint8Array(W * H * 4);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, main);
+      const lin = (v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      };
+      const out = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const k = (y * W + x) * 4;
+          const m = ((H - 1 - y) * W + x) * 4;
+          const a = fore[k + 3] / 255;
+          const c = [0, 1, 2].map((i) =>
+            lin(fore[k + i] * a + main[m + i] * (1 - a))
+          );
+          out[y * W + x] = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        }
+      }
+      return Array.from(out);
+    });
+  const tune = async (values) => {
+    await page.evaluate(
+      (values) => window.__vm.BoardScene.scene.setTuning(values),
+      values
+    );
+    await sceneAtRest(page);
+  };
+  const keyAlone = { contactStrength: 0, fillLamps: 0, ambient: 0 };
+  const spreads = {};
+  try {
+    for (const tier of TIERS) {
+      await setUI(page, "themeID", "classic");
+      await atTier(page, tier);
+      // (where the board shows with no piece drawn over it)
+      await tune({ ...keyAlone, shadowStrength: 0 });
+      await loadPTN(page, '[Size "6"]');
+      await sceneAtRest(page);
+      const empty = await frame();
+      await loadPTN(page, CAPPED);
+      await sceneAtRest(page);
+      const plain = await frame();
+      await tune(keyAlone);
+      await loadPTN(page, STACK);
+      await sceneAtRest(page);
+      const bare = await frame();
+      await loadPTN(page, CAPPED);
+      await sceneAtRest(page);
+      const opaque = await frame();
+      const board = plain.map((v, i) => Math.abs(v - empty[i]) < 0.002);
+      const depth = opaque.map((v, i) => bare[i] - v);
+      const top = depth.reduce((a, d, i) => (board[i] ? Math.max(a, d) : a), 0);
+      await saveCopy(page, "classic", {
+        player1special: "#cfd8dccc",
+        player1border: "#cfd8dccc",
+      });
+      const glass = await frame();
+      const shares = glass
+        .map((v, i) => (bare[i] - v) / depth[i])
+        .filter((v, i) => board[i] && depth[i] > 0.92 * top)
+        .sort((a, b) => a - b);
+      const at = (q) => shares[Math.round(q * (shares.length - 1))];
+      spreads[tier] = {
+        pixels: shares.length,
+        p5: Math.round(at(0.05) * 1000) / 1000,
+        p95: Math.round(at(0.95) * 1000) / 1000,
+      };
+    }
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+  }
+  const label = JSON.stringify(spreads);
+  for (const tier of TIERS) {
+    const { pixels, p5, p95 } = spreads[tier];
+    expect(pixels, label).toBeGreaterThan(30);
+    // (a shadow there: the glass casts a sixteenth or more)
+    expect(p5, label).toBeGreaterThan(0.06);
+    expect(p95 - p5, label).toBeLessThanOrEqual(DITHER_SPREAD);
+  }
+});
+
 test("glass lies over the interface at every tier", async ({ page }) => {
   await show(page, "classic", LONE_FLAT);
   for (const tier of TIERS) {
