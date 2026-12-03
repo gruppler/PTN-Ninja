@@ -187,6 +187,7 @@ const strokeMaterial = (side) =>
         attribute vec3 foot;
         attribute float clip;
         varying float vClip;
+        varying vec2 vJoin;
         varying vec3 vFill;
         varying vec3 vBorder;
         varying vec3 vEdges;
@@ -205,14 +206,21 @@ const strokeMaterial = (side) =>
           // ("clip" wide). How far before that line this point is, in a
           // measure that runs straight across the view.
           vClip = 1.0;
-          if (clip > 0.0) {
+          // A head the line runs into: how far to the side of its middle
+          // line this point is, and half the line's width ("foot"'s first
+          // two, which a head has no other use for)
+          vJoin = head > 0.5 ? foot.xy : vec2(0.0);
+          if (clip != 0.0) {
             vec3 base = (modelViewMatrix * vec4(foot, 1.0)).xyz;
             vec3 way = mat3(modelViewMatrix) * along;
             vec3 toEye = -normalize(base);
             vec3 seen = way - toEye * dot(way, toEye);
             float span = length(seen);
             vec3 pointing = span > 1e-4 ? seen / span : vec3(0.0, 1.0, 0.0);
-            vClip = dot(eye.xyz, pointing) - clip * eye.z / base.z;
+            // (or, "clip" below nothing, nothing of it before that line:
+            // the line's border, where it runs into the head it ends in)
+            float ahead = dot(eye.xyz, pointing);
+            vClip = clip > 0.0 ? ahead - clip * eye.z / base.z : -ahead;
           }
           // A ribbon's or a head's point: "across" to the side of its line,
           // which heads "along", as the eye sees it, so that it faces the
@@ -258,9 +266,16 @@ const strokeMaterial = (side) =>
         varying float vRim;
         varying float vAlpha;
         varying float vClip;
+        varying vec2 vJoin;
         void main() {
           if (vAlpha < 0.004 || vClip < 0.0) discard;
-          float d = min(vEdges.x, min(vEdges.y, vEdges.z));
+          // Where the line runs into a head, across the line's width, the
+          // head's base has no border: the two are one shape there
+          float aside = abs(vJoin.x);
+          float blur = max(fwidth(aside), 1e-6);
+          float joined =
+            vJoin.y <= 0.0 ? 0.0 : 1.0 - smoothstep(vJoin.y - blur * 0.5, vJoin.y + blur * 0.5, aside);
+          float d = min(vEdges.x, min(vEdges.y, vEdges.z + joined));
           float w = max(fwidth(d), 1e-6);
           float inside = smoothstep(vRim - w * 0.5, vRim + w * 0.5, d);
           gl_FragColor = vec4(mix(vBorder, vFill, inside), vAlpha);
@@ -645,7 +660,34 @@ export function createSuggestions(parent, invalidate = () => {}) {
           z: arrow.tail.tip.z - arrow.tail.base.z,
         },
       };
-      const tube = (data, radius, beyond, color) => {
+      // Where it ends, its border stops at the base of the head there, as
+      // the eye sees that base: within the head, the line and the head are
+      // one shape (the shader's work again, on its last steps)
+      const ends = {
+        foot: arrow.head.base,
+        way: {
+          x: arrow.head.tip.x - arrow.head.base.x,
+          y: arrow.head.tip.y - arrow.head.base.y,
+          z: arrow.head.tip.z - arrow.head.base.z,
+        },
+      };
+      const tube = (data, radius, beyond, color, border = false) => {
+        const stop = (p) =>
+          vertex(
+            data,
+            p,
+            color,
+            color,
+            none,
+            alpha,
+            ends.way,
+            0,
+            pull,
+            0,
+            ends.foot,
+            -1
+          );
+        const final = arrow.arcs.length - 1;
         const free = (p) =>
           vertex(data, p, color, color, none, alpha, NOWHERE, 0, pull);
         const cut = (p) =>
@@ -697,7 +739,12 @@ export function createSuggestions(parent, invalidate = () => {}) {
             rings.push({ centre, ring });
           }
           for (let i = 0; i < TUBE_STEPS; i++) {
-            point = leaves && n === 0 && i < CUT_STEPS ? cut : free;
+            point =
+              leaves && n === 0 && i < CUT_STEPS
+                ? cut
+                : border && n === final && i >= TUBE_STEPS - CUT_STEPS
+                ? stop
+                : free;
             const here = rings[i].ring;
             const next = rings[i + 1].ring;
             for (let j = 0; j < TUBE_SIDES; j++) {
@@ -717,7 +764,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
             point(first.centre);
             point(first.ring[j + 1]);
             point(first.ring[j]);
-            point = free;
+            point = border && n === final ? stop : free;
             point(last.centre);
             point(last.ring[j]);
             point(last.ring[j + 1]);
@@ -728,7 +775,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       tube(solid, arrow.width / 2, 0, fill);
       span(arrow.key, "pieces", solid, tubeFrom);
       const hullFrom = outline.alpha.length;
-      tube(outline, arrow.width / 2 + rim, rim, border);
+      tube(outline, arrow.width / 2 + rim, rim, border, true);
       span(arrow.key, "hulls", outline, hullFrom);
       // The heads, where it ends and where it leaves, each through the
       // middle of the tube, which so lies over its tip as the 2D arrow's
@@ -739,6 +786,9 @@ export function createSuggestions(parent, invalidate = () => {}) {
       // base's middle, with the way to the tip). Each point by how far it
       // is from the side opposite it, for the border.
       [arrow.head, arrow.tail].filter(Boolean).forEach((end) => {
+        // (the line runs into the head where it ends, through its base;
+        // out of the one where it leaves, over its tip)
+        const joins = end === arrow.head ? arrow.width / 2 : 0;
         const { tip, base: foot, halfWidth } = end;
         const way = {
           x: tip.x - foot.x,
@@ -762,7 +812,8 @@ export function createSuggestions(parent, invalidate = () => {}) {
             way,
             across,
             pull,
-            part
+            part,
+            { x: across, y: joins, z: 0 }
           );
         put(wide, [overSlant, 0, 0], HEAD_CORNER);
         put(-wide, [0, overSlant, 0], HEAD_CORNER);

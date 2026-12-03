@@ -322,6 +322,46 @@ test("the line begins flush with the base of the head it leaves", async ({
   }
 });
 
+test("the line runs into its head with no border between them", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, STACKS_PTN);
+  const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+  for (const rotation of [
+    [0, 0],
+    [0.9, 1.1],
+  ]) {
+    await enter3D(page, "high", rotation);
+    await seedSuggestions(page, [{ ptn: "e3<", evaluation: 30 }]);
+    const { shapes } = await settled(page);
+    const { head } = shapes.arrows[0];
+    // Along the head's middle line as the eye sees it, a pixel at a time
+    // from before its base to well inside it: the line's colour, then the
+    // head's, which are one, and nowhere the border's
+    const step = await page.evaluate(
+      async ({ head }) => {
+        const { camera } = await window.app.$scene3d();
+        const cam = window.__vm.BoardScene.camera;
+        const at = (p) => camera.project(cam, [p.x, p.y, p.z]);
+        const [bx, by] = at(head.base);
+        const [tx, ty] = at(head.tip);
+        const span = Math.hypot(tx - bx, ty - by);
+        return { x: (tx - bx) / span, y: (ty - by) / span, span };
+      },
+      { head }
+    );
+    expect(step.span).toBeGreaterThan(12);
+    for (let i = -3; i <= 6; i++) {
+      const shown = await shownAt(page, head.base, [step.x * i, step.y * i]);
+      expect(
+        colorMatches(shown, fill),
+        `from ${rotation}, ${i}px past the base: ${shown}, the fill ${fill}`
+      ).toBe(true);
+    }
+  }
+});
+
 test("a piece in front covers a suggestion", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   // c2 holds nine flats; a flat is suggested on c3, behind it from the front
