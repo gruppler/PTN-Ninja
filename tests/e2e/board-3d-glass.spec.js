@@ -2967,7 +2967,31 @@ test("glass behind glass is seen through it", async ({ page }) => {
 // capstone's (its base's band, 0.013 squares high, all but lies under
 // where the far side starts).
 const LONE_WALL = '[Size "6"]\n[TPS "x6/x6/x6/x2,1S,x3/x6/x6 1 3"]';
-const FAR_SIDE_SHOWS = { medium: 100, high: 20 };
+// How many pixels the far side must change, by kind, tier and elevation: 70%
+// of what it measures (GPU, fix round 5), counted where the page differs
+// by more than `by` levels of luminance between the two borders: by 24,
+// where a whole band differs from nothing and the soft edges of a band cut
+// out (hairlines, as before fix round 4) hardly do; but a capstone's at
+// High, which is faint (seen bent, through the patch), by 8.
+// Measured, whole and (the border's band cut out again) its soft edges
+// alone: a capstone at Medium 272 and 753 (90 and 57), at High 52 and 67
+// (0 and 25); a flat at Medium 751 and 872 (152 and 136), at High 475 and
+// 495 (17 and 28); a wall at Medium 713 and 1374 (66 and 121), at High 470
+// and 515 (10 and 4).
+const FAR_SIDE_SHOWS = {
+  cap: {
+    medium: { by: 24, 45: 190, 72: 525 },
+    high: { by: 8, 45: 36, 72: 47 },
+  },
+  flat: {
+    medium: { by: 24, 45: 525, 72: 610 },
+    high: { by: 24, 45: 330, 72: 345 },
+  },
+  wall: {
+    medium: { by: 24, 45: 500, 72: 960 },
+    high: { by: 24, 45: 330, 72: 360 },
+  },
+};
 test("a glass piece shows its far side through itself", async ({ page }) => {
   test.setTimeout(900000);
   await show(page, "classic", LONE_CAP);
@@ -3003,17 +3027,19 @@ test("a glass piece shows its far side through itself", async ({ page }) => {
         }
       }
       const { w } = seen;
-      const differ = (tier) =>
+      const differ = (tier, by) =>
         seen[tier + "#000000"].map(
-          (v, i) => Math.abs(v - seen[tier + "#cfd8dc80"][i]) > 8
+          (v, i) => Math.abs(v - seen[tier + "#cfd8dc80"][i]) > by
         );
       // (the near border at Low, and a pixel round it)
-      const low = differ("low");
+      const low = differ("low", 8);
       const near = low.map((on, i) =>
         [-w - 1, -w, -w + 1, -1, 0, 1, w - 1, w, w + 1].some((k) => low[i + k])
       );
       for (const tier of ["medium", "high"]) {
-        const far = differ(tier).filter((on, i) => on && !near[i]).length;
+        const far = differ(tier, FAR_SIDE_SHOWS[kind][tier].by).filter(
+          (on, i) => on && !near[i]
+        ).length;
         found.push({ kind, tier, elevation, far });
       }
     }
@@ -3024,8 +3050,8 @@ test("a glass piece shows its far side through itself", async ({ page }) => {
         `${kind} ${tier} at ${elevation}°: ${far}`
     )
     .join(", ");
-  found.forEach(({ tier, far }) =>
-    expect(far, what).toBeGreaterThan(FAR_SIDE_SHOWS[tier])
+  found.forEach(({ kind, tier, elevation, far }) =>
+    expect(far, what).toBeGreaterThan(FAR_SIDE_SHOWS[kind][tier][elevation])
   );
 });
 
