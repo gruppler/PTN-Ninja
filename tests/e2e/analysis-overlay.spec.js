@@ -143,3 +143,86 @@ test("an embed's suggestions show without the analysis module", async ({
     ["Sd4", "wall"],
   ]);
 });
+
+const selectSquare = (page, coord) =>
+  page.evaluate(
+    (coord) =>
+      window.app.$store.dispatch("game/SELECT_SQUARE", {
+        square: window.app.$store.state.game.board.squares[coord],
+        alt: false,
+        selectedPiece: window.app.$store.state.ui.selectedPiece,
+      }),
+    coord
+  );
+
+const wrapOpacity = (page) =>
+  page.evaluate(() => {
+    // Every layer fades as one
+    const layers = [...document.querySelectorAll("svg.analysis-overlay")];
+    const shown = layers.map((layer) =>
+      Number(getComputedStyle(layer).opacity)
+    );
+    return shown.every((opacity) => opacity === shown[0]) ? shown[0] : shown;
+  });
+
+for (const view of ["2D", "2.5D"]) {
+  test(`suggestions fade out while pieces are in the hand: ${view}`, async ({
+    page,
+  }) => {
+    if (view === "2.5D") {
+      await setUI(page, "board25D", true);
+      await setUI(page, "board3D", true);
+    }
+    await CASES["stack-moves"](page);
+    await expect(page.locator(".analysis-overlay-wrap")).toBeAttached();
+    expect(await wrapOpacity(page)).toBe(1);
+
+    await selectSquare(page, "c2");
+    expect(
+      await page.evaluate(
+        () => window.app.$store.state.game.selected.pieces.length
+      )
+    ).toBeGreaterThan(0);
+    // Fading, not gone at once, and still there to fade back
+    await expect.poll(() => wrapOpacity(page)).toBe(0);
+    await expect(page.locator(".analysis-overlay-wrap")).toBeAttached();
+
+    await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+    await expect.poll(() => wrapOpacity(page)).toBe(1);
+    await setUI(page, "board3D", false);
+  });
+}
+
+test("a drop count is in the colour of the piece dropped there", async ({
+  page,
+}) => {
+  await CASES["stack-moves"](page);
+  // 4c2+112 from white, black, black, white, white (bottom up): the four
+  // carried are black, black, white, white; c3 and c4 get a black piece,
+  // c5 two white ones
+  const colors = await page.evaluate(async () => {
+    const { suggestions } = await window.app.$scene3d();
+    const { state, getters } = window.app.$store;
+    return suggestions
+      .suggestedMoves({ state, getters })
+      .map(({ ply }) => suggestions.dropColors(ply, state.game.board));
+  });
+  expect(colors).toEqual([[2, 2, 1], [1], [1]]);
+
+  const drawn = await overlayElements(page);
+  // The first arrow drawn is the strongest's: its counts, in order
+  const counts = drawn.filter((el) => el.tag === "text").slice(0, 4);
+  expect(counts.map((el) => el.text)).toEqual(["4", "1", "1", "2"]);
+  expect(counts.map((el) => el.classes)).toEqual([
+    "drop-count drop-count-p1",
+    "drop-count drop-count-p2",
+    "drop-count drop-count-p2",
+    "drop-count drop-count-p1",
+  ]);
+  // and the two discs under the middle counts
+  const discs = drawn.filter((el) => el.tag === "circle").slice(0, 2);
+  expect(discs.map((el) => el.classes)).toEqual([
+    "head-border-p2 head-p2",
+    "head-border-p2 head-p2",
+  ]);
+});

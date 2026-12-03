@@ -282,3 +282,41 @@ export function suggestedMoves({ state, getters }) {
     color: m.ply.color,
   }));
 }
+
+// Whether the suggestions are hidden for now: while pieces are in the hand
+// (a selection lifted off its stack, or a stack being moved)
+export const suggestionsHidden = (state) =>
+  state.game.selected.pieces.length > 0;
+
+// For a stack move, the player whose piece ends up on top of what is
+// dropped on each square after the first, in order. The pieces carried are
+// the source's top `ply.pieceCount`, dealt out from the bottom by
+// `ply.distribution`. `board` is the store's state.game.board. None for a
+// placement, or where the source holds fewer pieces than the move carries.
+export function dropColors(ply, board) {
+  if (!ply.movement || !ply.squares || ply.squares.length < 2) {
+    return [];
+  }
+  const source = board.squares[ply.squares[0]];
+  const count = parseInt(ply.pieceCount, 10) || 1;
+  if (!source || !source.pieces || source.pieces.length < count) {
+    return [];
+  }
+  const carried = source.pieces.slice(-count).map((id) => {
+    const piece = typeof id === "string" ? board.pieces[id] : id;
+    return piece ? piece.color : ply.color;
+  });
+  const drops = String(ply.distribution || count)
+    .split("")
+    .map((n) => parseInt(n, 10));
+  const colors = [];
+  let dropped = 0;
+  for (const drop of drops) {
+    dropped += drop;
+    if (!(drop > 0) || dropped > count) {
+      return [];
+    }
+    colors.push(carried[dropped - 1]);
+  }
+  return colors;
+}

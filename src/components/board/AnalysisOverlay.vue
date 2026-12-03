@@ -2,7 +2,7 @@
   <div
     v-if="active && vizLayers.length"
     class="analysis-overlay-wrap"
-    :class="{ 'analysis-overlay-wrap-3d': board3D }"
+    :class="{ 'analysis-overlay-wrap-3d': board3D, hidden }"
   >
     <svg
       v-for="(layer, li) in vizLayers"
@@ -74,7 +74,7 @@
               :cx="drop.cx"
               :cy="drop.cy"
               :r="drop.r"
-              :class="[el.headClass, el.headBorderClass]"
+              :class="['head-p' + drop.color, 'head-border-p' + drop.color]"
               :stroke-width="el.headBorderWidth"
             />
           </g>
@@ -93,7 +93,7 @@
               :x="drop.cx"
               :y="drop.cy"
               :font-size="drop.fontSize"
-              :class="['drop-count', el.textClass]"
+              :class="['drop-count', 'drop-count-p' + drop.color]"
               text-anchor="middle"
               :dominant-baseline="dropCountDominantBaseline"
               :alignment-baseline="dropCountAlignmentBaseline"
@@ -109,7 +109,12 @@
 
 <script>
 import { transformCoord } from "src/utils/boardTransform";
-import { sizeOf, suggestedMoves } from "../../utils/suggestions";
+import {
+  dropColors,
+  sizeOf,
+  suggestedMoves,
+  suggestionsHidden,
+} from "../../utils/suggestions";
 
 export default {
   name: "AnalysisOverlay",
@@ -119,6 +124,10 @@ export default {
     },
     board3D() {
       return this.$store.state.ui.board3D;
+    },
+    // Faded out while pieces are in the hand
+    hidden() {
+      return suggestionsHidden(this.$store.state);
     },
     boardSquares() {
       return this.$store.state.game.board.squares;
@@ -514,6 +523,9 @@ export default {
 
       // Compute drop count indicators
       const drops = [];
+      // Each drop's count is in the colour of the piece that ends up on top
+      // there; the count picked up, in the mover's
+      const colors = dropColors(ply, this.$store.state.game.board);
       const dist = ply.distribution;
       const isWholeStack = dist && dist.length === 1;
       const r = 0.08;
@@ -550,6 +562,7 @@ export default {
           r,
           fontSize,
           count: showPickup ? pickup : null,
+          color: p,
           isPickup: true,
           bgPoints: `${pTipX},${pTipY} ${plx},${ply2} ${prx},${pry}`,
         });
@@ -565,7 +578,14 @@ export default {
             const proj = sqToX1x * ndx + sqToX1y * ndy;
             const cx = from.x + ox + ndx * proj;
             const cy = from.y + oy + ndy * proj;
-            drops.push({ cx, cy, r, fontSize, count });
+            drops.push({
+              cx,
+              cy,
+              r,
+              fontSize,
+              count,
+              color: colors[si - 1] || p,
+            });
           }
           // Final drop count inside arrowhead (no circle)
           const lastCount = parseInt(dist[dist.length - 1], 10);
@@ -579,6 +599,7 @@ export default {
               r,
               fontSize,
               count: lastCount,
+              color: colors[dist.length - 1] || p,
               inHead: true,
             });
           }
@@ -596,7 +617,6 @@ export default {
         headBorderClass: "head-border-p" + p,
         borderClass: "arrow-border-p" + p,
         classes: "arrow-p" + p,
-        textClass: "drop-count-p" + p,
         strokeWidth,
         borderStrokeWidth,
         headBorderWidth: borderWidth,
@@ -628,6 +648,15 @@ export default {
   left: 0;
   width: 100%;
   height: 100%;
+  // Faded out while pieces are in the hand: each layer, not the wrap, whose
+  // opacity would flatten the 2.5D board's layers onto the board meanwhile
+  transition: opacity $transition-duration $transition-easing;
+  .analysis-overlay-wrap.hidden & {
+    opacity: 0;
+  }
+  .board-container.no-animations & {
+    transition: none;
+  }
 
   .stone-p1 {
     fill: var(--q-color-player1flatOpaque);
