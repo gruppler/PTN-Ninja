@@ -17,6 +17,7 @@ import {
   GLASS_TWIN,
   glassMaterial,
   glassPatchMaterial,
+  glassSides,
   hookGeometry,
   hookMaterial,
 } from "./glass";
@@ -643,7 +644,7 @@ export function pieceVariants({
       variants.push({
         geometry: geometryOf(flatSides),
         color: true,
-        material: keep(innerSideMaterial(opaque)),
+        material: keep(glassSides(innerSideMaterial(opaque))),
         receiveShadow: true,
         depth: noShadow,
       });

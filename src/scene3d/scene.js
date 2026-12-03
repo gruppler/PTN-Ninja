@@ -99,6 +99,7 @@ import {
   GLASS_SHADOW,
   createGlassLayer,
   glassShine,
+  glassSides,
   glassUniforms,
 } from "./glass";
 import {
@@ -349,6 +350,8 @@ export function createScene(
   const context = canvas.getContext("webgl2", {
     antialias,
     alpha: true,
+    // (High's glass marks where opaque sides lie, glass.js)
+    stencil: true,
     powerPreference: "high-performance",
   });
   if (!context) {
@@ -360,6 +363,7 @@ export function createScene(
     context,
     antialias,
     alpha: true,
+    stencil: true,
     powerPreference: "high-performance",
   });
   // The tier in use (setQuality), as QUALITY names it
@@ -717,7 +721,7 @@ export function createScene(
       nearMaterials[color + kind] = nearSurfaceMaterial(material);
       shadowMaterials[color + kind] = seeThroughShadowMaterial(material);
       if (kind !== "cap") {
-        innerMaterials[color + kind] = innerSideMaterial(material);
+        innerMaterials[color + kind] = glassSides(innerSideMaterial(material));
       }
       nearMaterials[color + kind + FADED] = nearSurfaceMaterial(
         fadedMaterials[color + kind]
@@ -911,6 +915,15 @@ export function createScene(
     }
   };
 
+  // Whether the drawing buffer has the stencil buffer asked for (High's
+  // glass marks where opaque sides lie in it, glass.js)
+  const stencilled = Boolean(
+    (renderer.getContext().getContextAttributes() || {}).stencil
+  );
+  // The opaque sides of see-through pieces shown (glass.inFront)
+  const drawnInnerSides = () =>
+    Object.values(innerMeshes).filter((mesh) => mesh.visible);
+
   // Only the pieces and what lies on them, copied to the front canvas
   const drawFront = () => {
     renderer.setClearColor(clearColor, 0);
@@ -929,16 +942,32 @@ export function createScene(
     // glass, so that what this pass draws behind a glass piece (the opaque
     // pieces, the farther glass; while the board turns, the board too) is
     // seen through it bent, as the main pass's patches show the board, and
-    // not also straight (see-through pieces' opaque sides among them, drawn
-    // with the opaque things: through the glass, its own or a nearer
-    // piece's, they are bent, never seen straight over their bent copy)
+    // not also straight
+    // (but see-through pieces' opaque sides are drawn by the glass's hooks
+    // (glass.js), with the far glass or over the patches: among the opaque
+    // things they write nothing, but are still drawn there, so that three
+    // uploads their buffers before the hooks draw them directly)
+    // (and only with a stencil buffer, which marks where they lie: without
+    // one, they are drawn among the opaque things as ever, and the patches
+    // over them bend them)
+    const glassInFront = glass.patchesShown().length > 0;
+    const again = glassInFront && stencilled ? drawnInnerSides() : [];
+    const muted = [...new Set(again.map((mesh) => mesh.material))];
+    muted.forEach((material) => {
+      material.colorWrite = false;
+      material.depthWrite = false;
+    });
     glass.drawIds(camera);
-    glass.inFront(true);
+    glass.inFront(true, again);
     try {
       renderer.render(scene, camera);
       counts.frontCalls = renderer.info.render.calls;
     } finally {
       glass.inFront(false);
+      muted.forEach((material) => {
+        material.colorWrite = true;
+        material.depthWrite = true;
+      });
       // Whatever happens, the whole frame keeps its board
       surfaces.forEach((material) => (material.colorWrite = true));
       labelGroup.visible = true;

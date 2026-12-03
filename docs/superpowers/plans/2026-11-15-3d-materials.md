@@ -789,6 +789,10 @@ export function glassMaterial(material, pass = 0) // three's PHYSICAL defines
 export function glassPatchMaterial(material) // High: GLASS_SCREEN, the copy sampled
                                     // refracted, opaque, each pass, the piece's own
                                     // geometry, instances and vertex shader
+export function glassSides(inner)   // an opaque sides' material (innerSideMaterial)
+                                    // drawn by pass (uGlassSides): all; the nearest
+                                    // glass's stack's (straight, over the patches); or
+                                    // the rest (among the far glass) (Task 39)
 export function glassIdsMaterial()  // the places of the nearest glass
 export function createGlassIds(renderer, uniforms) // → { material, add(mesh),
                                     //   remove(mesh), draw(camera), compile(camera),
@@ -820,7 +824,7 @@ export function createGlassLayer(scene, renderer, { materials, uniforms,
   //   update(meshes, looks) (→ whether which meshes are glass changed),
   //   sync(camera), drawIds(camera),
   //   precompile(camera), isGlass(key), hasGlass(),
-  //   frontOnly(), patchesShown(), inFront(on), materials(), stats(),
+  //   frontOnly(), patchesShown(), inFront(on, opaque), materials(), stats(),
   //   restore(), dispose() }
 // scene.js: stats() gains glass: { mode, meshes (glass meshes in view),
 //   copyBytes, idBytes, twins, patches, copies, idCalls, shine }, and
