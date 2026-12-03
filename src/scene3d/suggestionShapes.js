@@ -37,10 +37,6 @@ export const SOURCE_REACH = 0.2;
 export const HEAD_SHORT = 0.15;
 export const HEAD_LENGTH = 0.2;
 export const HEAD_HALF = 0.1;
-// How far the head tips down toward its point from lying level, in radians:
-// little, so that from above it is the 2D arrow's head and from the side it
-// keeps its shape however steeply its arc comes down
-export const HEAD_PITCH = 0.35;
 // The 2D arrow's stroke, at full strength
 export const LINE_WIDTH = 0.08;
 // A count's badge, across
@@ -174,19 +170,35 @@ function arrowOf(move, board, places, lane) {
     z: first.z + way.z * SOURCE_REACH,
   };
   // The head: its point short of the last square's middle, over its stack;
-  // its base HEAD_LENGTH back along the move and a little up, where the
-  // last arc lands
+  // its base HEAD_LENGTH back the way the last arc comes down onto it, so
+  // that the head goes on as its arc ends (the arc's end depends on where
+  // the base is, and the base on how the arc ends: a few rounds settle it)
   const tip = {
     x: last.x - way.x * HEAD_SHORT,
     y: last.y,
     z: last.z - way.z * HEAD_SHORT,
   };
-  const back = HEAD_LENGTH * Math.cos(HEAD_PITCH);
-  const base = {
-    x: tip.x - way.x * back,
-    y: tip.y + HEAD_LENGTH * Math.sin(HEAD_PITCH),
-    z: tip.z - way.z * back,
+  const before = at[at.length - 2];
+  let base = {
+    x: tip.x - way.x * HEAD_LENGTH,
+    y: tip.y,
+    z: tip.z - way.z * HEAD_LENGTH,
   };
+  for (let i = 0; i < 8; i++) {
+    const heading = arcTangent(
+      {
+        from: before,
+        to: base,
+        peak: Math.max(before.y, base.y) + (ARC_RISE * 4) / 3,
+      },
+      1
+    );
+    base = {
+      x: tip.x - heading.x * HEAD_LENGTH,
+      y: tip.y - heading.y * HEAD_LENGTH,
+      z: tip.z - heading.z * HEAD_LENGTH,
+    };
+  }
   at[at.length - 1] = base;
   const arcs = [];
   for (let i = 0; i < at.length - 1; i++) {

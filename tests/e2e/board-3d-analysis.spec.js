@@ -322,6 +322,32 @@ test("one that leaves is gone in its fade, while the engine runs", async ({
   }
 });
 
+test("one whose strength keeps moving still fades in", async ({ page }) => {
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "medium");
+  await seedSuggestions(page, [{ ptn: "4c2+112", evaluation: 30 }]);
+  await settled(page);
+  // Slowly, so that many updates fall within one fade (0.3 s: here 1.2 s)
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.25));
+  try {
+    // A second comes, its evaluation different each time, for 2 s
+    let last;
+    for (let i = 0; i < 20; i++) {
+      await seedSuggestions(page, [
+        { ptn: "4c2+112", evaluation: 30 },
+        { ptn: "e3<", evaluation: 10 + (i % 4) },
+      ]);
+      await page.waitForTimeout(100);
+      last = (await drawn(page)).state.find(({ key }) => key === "e3<");
+    }
+    // It is in by now, all but the last change to its strength
+    expect(last.target).toBeGreaterThan(0.2);
+    expect(last.opacity).toBeGreaterThan(last.target - 0.1);
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  }
+});
+
 test("a faint suggestion shows at its own strength", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   await loadPTN(page, STACKS_PTN);

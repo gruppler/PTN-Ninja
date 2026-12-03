@@ -224,7 +224,9 @@ const badgeMaterial = (atlas, mask = false) =>
     blended(
       new ShaderMaterial({
         uniforms: { atlas: { value: atlas }, mask: { value: mask ? 1 : 0 } },
-        depthWrite: false,
+        // (the badges write their depth, so that of two that overlap the
+        // nearer shows, whichever is drawn first)
+        depthWrite: !mask,
         colorWrite: !mask,
         vertexShader: `
         attribute vec2 corner;

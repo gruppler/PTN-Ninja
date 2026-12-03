@@ -72,14 +72,6 @@
               :class="[el.headClass, el.headBorderClass]"
               :stroke-width="el.headBorderWidth"
             />
-            <circle
-              v-if="!drop.inHead && !drop.isPickup"
-              :cx="drop.cx"
-              :cy="drop.cy"
-              :r="drop.r"
-              :class="['head-p' + drop.color, 'head-border-p' + drop.color]"
-              :stroke-width="el.headBorderWidth"
-            />
           </g>
           <line
             :x1="el.x1"
@@ -90,6 +82,18 @@
             :stroke-width="el.strokeWidth"
             stroke-linecap="round"
           />
+          <!-- The drops' discs over the line, which would else cross one
+               in another colour -->
+          <g v-for="(drop, di) in el.drops" :key="'c' + di">
+            <circle
+              v-if="!drop.inHead && !drop.isPickup"
+              :cx="drop.cx"
+              :cy="drop.cy"
+              :r="drop.r"
+              :class="['head-p' + drop.color, 'head-border-p' + drop.color]"
+              :stroke-width="el.headBorderWidth"
+            />
+          </g>
           <g v-for="(drop, di) in el.drops" :key="'t' + di">
             <text
               v-if="drop.count !== null"

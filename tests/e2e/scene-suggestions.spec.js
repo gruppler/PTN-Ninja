@@ -78,13 +78,15 @@ test("arcs join stack tops", async ({ page }) => {
   const route = ["c2", "c3", "c4", "c5"];
   spread.arcs.forEach((arc, i) => {
     expect(arc.from.y).toBeCloseTo(tops[route[i]].top + constants.ARC_GAP, 9);
-    // (the last lands on the head's base, a little over its point)
-    expect(arc.to.y).toBeCloseTo(
-      tops[route[i + 1]].top +
-        constants.ARC_GAP +
-        (i === 2 ? constants.HEAD_LENGTH * Math.sin(constants.HEAD_PITCH) : 0),
-      9
-    );
+    // (the last lands on the head's base, over its point)
+    if (i < 2) {
+      expect(arc.to.y).toBeCloseTo(
+        tops[route[i + 1]].top + constants.ARC_GAP,
+        9
+      );
+    } else {
+      expect(arc.to.y).toBeGreaterThan(tops.c5.top + constants.ARC_GAP);
+    }
     expect(arc.peak).toBeCloseTo(
       Math.max(arc.from.y, arc.to.y) + (constants.ARC_RISE * 4) / 3,
       9
@@ -229,7 +231,9 @@ test("arrows along the same squares lie side by side, as 2D's", async ({
   });
 });
 
-test("a head keeps its shape under a steep arc", async ({ page }) => {
+test("a head goes on the way its arc ends, at its own length", async ({
+  page,
+}) => {
   // b2 a single flat beside c2's nine: the arc off c2 comes down steeply
   await loadPTN(
     page,
@@ -237,15 +241,31 @@ test("a head keeps its shape under a steep arc", async ({ page }) => {
   );
   await seedSuggestions(page, [{ ptn: "c2<", evaluation: 30 }]);
   const { shapes, constants } = await shapesOf(page);
-  const { tip, base } = shapes.arrows[0].head;
-  // Nearly level, whatever its arc does
-  expect(base.y - tip.y).toBeCloseTo(
-    constants.HEAD_LENGTH * Math.sin(constants.HEAD_PITCH),
-    9
+  const [arrow] = shapes.arrows;
+  const { tip, base } = arrow.head;
+  const arc = arrow.arcs[arrow.arcs.length - 1];
+  expect(arc.to).toEqual(base);
+  const length = Math.hypot(tip.x - base.x, tip.y - base.y, tip.z - base.z);
+  expect(length).toBeCloseTo(constants.HEAD_LENGTH, 6);
+  // The arc's way at its end: from its last control point to its end
+  const control = {
+    x: arc.to.x - (arc.to.x - arc.from.x) * constants.ARC_LEAN,
+    y: arc.peak,
+    z: arc.to.z - (arc.to.z - arc.from.z) * constants.ARC_LEAN,
+  };
+  const reach = Math.hypot(
+    arc.to.x - control.x,
+    arc.to.y - control.y,
+    arc.to.z - control.z
   );
-  expect(
-    Math.hypot(tip.x - base.x, tip.y - base.y, tip.z - base.z)
-  ).toBeCloseTo(constants.HEAD_LENGTH, 3);
+  ["x", "y", "z"].forEach((k) => {
+    expect((tip[k] - base[k]) / length, k).toBeCloseTo(
+      (arc.to[k] - control[k]) / reach,
+      3
+    );
+  });
+  // Down onto the square, not level
+  expect(base.y - tip.y).toBeGreaterThan(constants.HEAD_LENGTH / 3);
 });
 
 test("strongest first, a hovered one first of all", async ({ page }) => {
