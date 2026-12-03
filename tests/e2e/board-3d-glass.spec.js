@@ -3368,6 +3368,166 @@ test("glass changes nothing at once as pieces move over it", async ({
   }
 });
 
+// The same of pieces that fly (arcs: every played move, and every step
+// back and forward through the game; Undo and Redo themselves set the board
+// at once), which keep only a little air over a stack they pass or land on:
+// a clear glass flat played from c3 onto the dark glass stack on d3; two
+// clear flats played from b3, one onto the dark stack on c3 and one over it
+// to d3; each stepped back and forward again. And, with Buried Pieces
+// "mini", a clear flat played onto a dark stack of eight, whose third piece
+// from the bottom tucks into the pile of the two mini pieces beside it.
+// As a flying piece's footprint starts to lie over another's, the air
+// under it (scene.js airUnder, which tells glass how much of the glass
+// under a piece its base shows, and which pieces are of one stack) may not
+// change at once: between each frame and the next (the clock moved on half
+// a millisecond, in which a piece flies 0.004 of a square at most) by no
+// more than AIR_STEP of a square, where a floor taken at once changed it by
+// its height (a flat's is 0.19, the least).
+// And on the page: where the pieces' own flight (which what a piece
+// refracts follows several times as fast, so that an arc's frames differ
+// by more than the same pieces' opaque) leaves the measure of the test
+// above its meaning, onto a stack and into a mini pile, few pixels change
+// by more than their neighbours differ, as with the same pieces opaque.
+const AIR_STEP = 0.1;
+const ARCS = [
+  [
+    "onto a stack",
+    "fade",
+    "x6/x6/x6/x2,1,22,x2/x6/x6 1 5",
+    "c3>",
+    ["c3", "d3"],
+    true,
+  ],
+  [
+    "over a stack",
+    "fade",
+    "x6/x6/x6/x,11,22,x3/x6/x6 1 5",
+    "2b3>11",
+    ["b3", "c3", "d3"],
+    false,
+  ],
+  [
+    "a mini piece into its pile",
+    "mini",
+    "x6/x6/x6/x2,1,22222222,x2/x6/x6 1 20",
+    "c3>",
+    ["c3", "d3"],
+    true,
+  ],
+];
+// The most the air under any piece changed between one frame and the next
+// while the store's `action` played out, the clock held and moved on
+// `step` seconds a frame
+const airSteps = (page, action, step = 0.0005) =>
+  page.evaluate(
+    async ([action, step]) => {
+      const scene = window.__vm.BoardScene.scene;
+      const real = performance.now.bind(performance);
+      let t = real();
+      performance.now = () => t;
+      let most = 0;
+      let frames = 0;
+      try {
+        scene.drawNow();
+        let last = scene.snapshot().air;
+        await window.app.$store.dispatch(...action);
+        for (let i = 0; i < 100 && !scene.stats().moving; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        for (let i = 0; i < 3000; i++) {
+          t += step * 1000;
+          scene.drawNow();
+          const next = scene.snapshot().air;
+          // (the first frame sets the pieces off: lifted ones are let go)
+          if (i > 0) {
+            Object.keys(next).forEach((id) => {
+              if (id in last) {
+                most = Math.max(most, Math.abs(next[id] - last[id]));
+              }
+            });
+          }
+          last = next;
+          frames++;
+          if (!scene.stats().moving && !scene.stats().animating) break;
+        }
+      } finally {
+        performance.now = real;
+      }
+      return { most, frames };
+    },
+    [action, step]
+  );
+test("glass changes nothing at once as pieces fly over it", async ({
+  page,
+}) => {
+  test.setTimeout(1500000);
+  await show(page, "classic", '[Size "6"]');
+  await setUI(page, "unplayedPieces", false);
+  const solid = Object.fromEntries(
+    Object.entries(CLEAR_AND_DARK).map(([key, value]) => [
+      key,
+      value.slice(0, 7),
+    ])
+  );
+  const STEPS = [
+    ["played", (ply) => ["game/INSERT_PLY", ply]],
+    ["stepped back", () => ["game/PREV", { half: false, times: 1 }]],
+    ["stepped forward", () => ["game/NEXT", { half: false, times: 1 }]],
+  ];
+  const failed = [];
+  const all = [];
+  for (const tier of ["medium", "high"]) {
+    for (const [name, buried, tps, ply, coords, onPage] of ARCS) {
+      await setUI(page, "board3DBuried", buried);
+      await saveCopy(page, "classic", CLEAR_AND_DARK);
+      await atTier(page, tier);
+      await loadPTN(page, `[Size "6"]\n[TPS "${tps}"]`);
+      await turntable(page, [270, 25], 2.6);
+      for (const [step, action] of STEPS) {
+        const { most, frames } = await airSteps(page, action(ply));
+        await sceneAtRest(page);
+        const what = `${tier}, ${name}, ${step}: ${frames} frames; the air's greatest step ${most.toFixed(
+          3
+        )}`;
+        all.push(what);
+        expect(frames, what).toBeGreaterThan(20);
+        if (most > AIR_STEP) failed.push(what);
+      }
+      if (!onPage) continue;
+      const most = {};
+      for (const look of ["opaque", "glass"]) {
+        await saveCopy(
+          page,
+          "classic",
+          look === "glass" ? CLEAR_AND_DARK : solid
+        );
+        await atTier(page, tier);
+        await loadPTN(page, `[Size "6"]\n[TPS "${tps}"]`);
+        await turntable(page, [270, 25], 2.6);
+        const box = await boxAround(page, coords, 1.4);
+        for (const [step, action] of STEPS) {
+          most[look + step] = await motionJumps(page, action(ply), box, 0.0005);
+          await sceneAtRest(page);
+        }
+      }
+      for (const [step] of STEPS) {
+        const glass = most["glass" + step];
+        const opaque = most["opaque" + step];
+        const worst = Math.max(...glass);
+        const what = `${tier}, ${name}, ${step}: ${
+          opaque.length
+        } frames; most jumps opaque ${Math.max(
+          ...opaque
+        )}, glass ${worst} (frame ${glass.indexOf(worst)})`;
+        all.push(what);
+        expect(opaque.length, what).toBeGreaterThan(20);
+        if (worst > 2 * Math.max(...opaque) + 20) failed.push(what);
+      }
+    }
+  }
+  expect(failed, all.join("\n")).toEqual([]);
+});
+
 // A scene of its own, at `quality`, on a canvas of its own (so with a
 // renderer of its own: no program a test before it made), with a front
 // canvas as the board has, showing classic on POSITION from a tilt:

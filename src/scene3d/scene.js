@@ -211,6 +211,9 @@ const KINDS = ["flat", "wall", "cap"];
 // (the faded pieces' meshes' keys end in FADED, glass.js's)
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
+// How far into each other two pieces' footprints reach, in squares, where
+// the lower one is wholly a floor under the upper (airUnder)
+const AIR_EASE = 0.1;
 // How many of the places a piece rested last, or was going to, its motion
 // keeps, through motions taken over one after another (scene.js restsLeft)
 const RESTS_KEPT = 3;
@@ -1909,10 +1912,12 @@ export function createScene(
   };
   // Whether `a` (a placement) is drawn over `b`'s place, their footprints
   // overlapping
-  const overlaps = (a, b) => {
+  // (`overlap`: how far into each other they reach, in squares)
+  const overlap = (a, b) => {
     const near = halfWidth(a) + halfWidth(b);
-    return Math.abs(a.x - b.x) < near && Math.abs(a.z - b.z) < near;
+    return Math.min(near - Math.abs(a.x - b.x), near - Math.abs(a.z - b.z));
   };
+  const overlaps = (a, b) => overlap(a, b) > 0;
   // What a piece rests on at `place`: below it by SELECTED_LIFT if lifted
   const floorOf = (place) => place.y - (place.lifted ? SELECTED_LIFT : 0);
   // How near `piece` (as drawn) is to resting at `place`, a placement it
@@ -2062,14 +2067,16 @@ export function createScene(
   };
 
   // The air under each piece as drawn: the gap between it and the highest
-  // piece under it it lies over (overlaps), plus that one's air; over none,
-  // its height. (A faded piece is a floor as any other: a stack's buried
+  // piece under it it lies over, plus that one's air; over none, its
+  // height. (A faded piece is a floor as any other: a stack's buried
   // pieces hold up the rest of it.) So the pieces of a stack at rest have none,
   // a piece lifted, carried or coming down over a stack (and those on it)
-  // the gap between them, smoothly as it moves. (It changes at once only
-  // as a piece starts or stops lying over another, at the edge of their
-  // footprints, where glass.js's SAME_STACK has no piece of a stack with
-  // another; but mini pieces, whose footprints are smaller than that.)
+  // the gap between them, smoothly as it moves: a piece under it counts
+  // as much as their footprints lie over each other, from none where they
+  // meet to whole AIR_EASE of a square in (a piece flying low over a
+  // stack, or a mini piece going in beside another, starts to lie over it
+  // well within what glass.js takes for one stack, where a floor taken at
+  // once showed as the glass under it changing in one frame).
   // Fills airOf; nothing while no mesh is glass (none is at Low).
   const airUnder = (drawn) => {
     airOf.clear();
@@ -2079,20 +2086,27 @@ export function createScene(
     const order = drawn
       .map((piece, i) => i)
       .sort((a, b) => drawn[a].y - drawn[b].y);
-    order.forEach((i, n) => {
+    // (the floors from the lowest top up, so that the highest counts last)
+    const byTop = order
+      .slice()
+      .sort((a, b) => topOf(drawn[a]) - topOf(drawn[b]));
+    order.forEach((i) => {
       const piece = drawn[i];
       let air = Math.max(0, piece.y);
-      let floor = -Infinity;
-      for (let m = 0; m < n; m++) {
-        const lower = drawn[order[m]];
+      for (let m = 0; m < byTop.length; m++) {
+        const lower = drawn[byTop[m]];
         const top = topOf(lower);
-        if (
-          top > floor &&
-          top <= piece.y + STACK_TOLERANCE &&
-          overlaps(piece, lower)
-        ) {
-          floor = top;
-          air = Math.max(0, piece.y - top) + (airOf.get(lower.id) || 0);
+        if (top > piece.y + STACK_TOLERANCE) {
+          break;
+        }
+        const over = byTop[m] === i ? 0 : overlap(piece, lower);
+        if (over > 0) {
+          const t = Math.min(1, over / AIR_EASE);
+          air +=
+            t *
+            t *
+            (3 - 2 * t) *
+            (Math.max(0, piece.y - top) + (airOf.get(lower.id) || 0) - air);
         }
       }
       airOf.set(piece.id, air);
@@ -3595,7 +3609,8 @@ export function createScene(
     },
 
     // The pieces as drawn now, sorted by id: every field each placement was
-    // given, and its scale; the number of contact shades, and each shade; the stack counts on
+    // given, and its scale; the air under each, for glass; the number of
+    // contact shades, and each shade; the stack counts on
     // the pieces, where each lies; the marks on the board, and the marks on
     // the squares (setSquareMarks's `list`) and the roads (setRoads's), as
     // given; the road segments shown, where each is drawn; the ids of the
@@ -3612,6 +3627,9 @@ export function createScene(
             scale: drawn.scale === undefined ? 1 : drawn.scale,
           };
         }),
+        // The air under each piece as last written (airUnder), by id:
+        // none while no piece is glass
+        air: Object.fromEntries(airOf),
         contacts: contact.count(),
         // Each stack contact: the id of the piece it darkens and of the
         // piece on it (touching it, or coming down to it or going up from
