@@ -168,6 +168,7 @@
                 v-for="item in resets"
                 :key="item.to"
                 @click="reset(item.to)"
+                :disable="item.disable"
                 clickable
               >
                 <q-item-section>{{ $t(item.label) }}</q-item-section>
@@ -200,6 +201,12 @@ import { isUniqueThemeName, isValidThemeName } from "../utils/themeNames";
 
 // How often a change reaches the store, and with it the board behind
 const THROTTLE = 50;
+
+// `theme`'s materials as saved (or built), whatever is drawn
+const savedMaterialsOf = (store, theme) => {
+  const saved = store.getters["ui/theme"](theme.id);
+  return saved ? cloneDeep(saved.materials) : undefined;
+};
 
 export default {
   name: "MaterialsConfig",
@@ -238,6 +245,9 @@ export default {
       // Its colours as the editor found them: what Reset puts back on a
       // theme of your own
       openedColors: cloneDeep(theme.colors),
+      // Its materials as saved when the editor opened (or as built): what
+      // Reset to the Saved Materials puts back, whatever is kept since
+      savedMaterials: savedMaterialsOf(this.$store, theme),
       name: "",
       // The part whose page is shown alone, by name, or null
       page: null,
@@ -269,10 +279,16 @@ export default {
       const { ui } = this.$store.state;
       return (ui.tierDrawn || qualityTier(ui)) === "low";
     },
-    // A built-in theme's colours changed here and not yet saved
+    // A built-in theme's colours changed here and not yet saved (its
+    // materials compared as sets: a built-in theme's are written short)
     unsaved() {
+      const comparable = (theme) => ({
+        ...theme,
+        materials: normalizeMaterialSet(theme.materials),
+      });
       return (
-        Boolean(this.theme.isBuiltIn) && !isEqual(this.theme, this.initialTheme)
+        Boolean(this.theme.isBuiltIn) &&
+        !isEqual(comparable(this.theme), comparable(this.initialTheme))
       );
     },
     isValid() {
@@ -292,11 +308,6 @@ export default {
     // The part open, from the route ("flat", "flat:2", …), or null
     part() {
       return this.$route.params.part || null;
-    },
-    // The theme's materials as it is saved (or built), whatever is drawn
-    savedMaterials() {
-      const saved = this.$store.getters["ui/theme"](this.theme.id);
-      return saved ? saved.materials : undefined;
     },
     themeHasMaterials() {
       return hasMaterials(this.theme.materials);
@@ -352,6 +363,12 @@ export default {
           hasMaterials(this.savedMaterials) && {
             to: "saved",
             label: "Reset to the Saved Materials",
+            // (off while it would change nothing)
+            disable:
+              isEqual(
+                normalizeMaterialSet(this.theme.materials),
+                normalizeMaterialSet(this.savedMaterials)
+              ) && !Object.keys(this.colorsBack()).length,
           },
           hasMaterials(this.stored) && {
             to: "mine",
@@ -377,6 +394,7 @@ export default {
       if (!isEqual(theme, this.sentTheme) && !isEqual(theme, this.theme)) {
         if (theme.id !== this.theme.id) {
           this.openedColors = cloneDeep(theme.colors);
+          this.savedMaterials = savedMaterialsOf(this.$store, theme);
         }
         this.theme = cloneDeep(theme);
         // (the theme's materials, edited here: as the theme has them now)
@@ -560,7 +578,8 @@ export default {
       });
     },
     // The set edited reset `to`: "none"; "theme", a copy of the theme's;
-    // "mine", a copy of mine; "saved", the theme's as it is saved. And the see-through Glass and Opacity gave the colours put back
+    // "mine", a copy of mine; "saved", the theme's as saved when the editor
+    // opened. And the see-through Glass and Opacity gave the colours put back
     // (a built-in theme's as it is built, else as they were when the editor
     // opened), both drawn in one frame
     reset(to) {
@@ -568,9 +587,6 @@ export default {
         title: this.$t("Confirm"),
         message: this.$t("confirm.resetMaterials"),
         success: () => {
-          const builtIn =
-            this.theme.isBuiltIn &&
-            this.$store.getters["ui/theme"](this.theme.id);
           const from = {
             theme: this.theme.materials,
             mine: this.stored,
@@ -579,10 +595,7 @@ export default {
           this.setMaterials(
             from ? normalizeMaterialSet(cloneDeep(from)) : emptyMaterialSet()
           );
-          const colors = alphaChanges(
-            this.theme.colors,
-            builtIn ? builtIn.colors : this.openedColors
-          );
+          const colors = this.colorsBack();
           if (Object.keys(colors).length) {
             this.setColors(colors);
           }
@@ -590,6 +603,17 @@ export default {
           this.sendTheme.flush();
         },
       });
+    },
+    // The colours Reset puts back (Glass's and Opacity's changes): a
+    // built-in theme's as it is built, else as they were when the editor
+    // opened
+    colorsBack() {
+      const builtIn =
+        this.theme.isBuiltIn && this.$store.getters["ui/theme"](this.theme.id);
+      return alphaChanges(
+        this.theme.colors,
+        builtIn ? builtIn.colors : this.openedColors
+      );
     },
     // Closing: every change sent, then (`closing`) what goes back decided
     beforeHide() {

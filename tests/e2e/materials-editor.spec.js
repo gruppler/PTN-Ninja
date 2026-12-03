@@ -1908,13 +1908,14 @@ test("Reset on This Theme's: to the saved, to mine, or to none", async ({
   await chooseSlot(page, "all");
   await chooseTexture(page, "Stone");
   await expect.poll(async () => (await kept()).all.texture).toBe("stone");
-  // (kept at once, on a theme of your own: the saved materials are these;
-  // editors-both.spec.js has the Theme editor's unsaved change put back)
+  // (kept at once, on a theme of your own; the saved materials are the
+  // theme's as saved when the editor opened, task 39: editors-both.spec.js
+  // has the Theme editor's unsaved change put back)
   await resetDialog(page, "Reset to the Saved Materials");
   await expect
     .poll(() => store(page, "state.ui.theme.materials.all.texture"))
-    .toBe("stone");
-  expect((await kept()).all.texture).toBe("stone");
+    .toBe("wood");
+  await expect.poll(kept).toEqual(normalizeMaterialSet(WOOD));
   await resetDialog(page, "Reset to My Materials");
   await expect.poll(kept).toEqual(normalizeMaterialSet(METAL));
   await resetDialog(page, "Reset to No Materials");
@@ -1931,6 +1932,95 @@ test("Reset on This Theme's: to the saved, to mine, or to none", async ({
     .locator(".q-dialog")
     .getByRole("button", { name: "Cancel" })
     .click();
+  await closeMaterials(page);
+});
+
+// (task 39) Reset to the Saved Materials puts back the theme's materials as
+// saved when the editor opened: every field and the board, on a theme of
+// your own (whose changes are kept at once) and on a built-in one (whose
+// changes wait for Save: none left to save after it), each time it is
+// used; while nothing differs from them, the item is off. My Materials,
+// edited between, keep their own Reset.
+const savedItem = (page) =>
+  page
+    .locator(".q-menu .q-item")
+    .filter({ hasText: "Reset to the Saved Materials" });
+const savedItemOff = async (page) => {
+  await dialog(page)
+    .getByRole("button", { name: "Reset", exact: true })
+    .click();
+  await expect(savedItem(page)).toBeVisible();
+  const off = (await savedItem(page).getAttribute("aria-disabled")) === "true";
+  // (closed from its last item, Reset to No Materials, which is never off)
+  await page.locator(".q-menu .q-item").last().press("Escape");
+  await expect(page.locator(".q-menu")).toHaveCount(0);
+  return off;
+};
+test("Reset to the Saved Materials puts back every field, each time", async ({
+  page,
+}) => {
+  const STONE = {
+    ...emptyMaterialSet(),
+    all: { ...textureDefaults("stone", "piece"), roughness: 0.3, frost: 0.1 },
+    board: { ...textureDefaults("stone", "board"), roughness: 0.2 },
+  };
+  const id = await saveCopy(page, "classic", {}, { materials: STONE });
+  await setUI(page, "board3DMaterials", METAL);
+  const kept = async () => (await savedTheme(page, id)).materials;
+  const shown = () =>
+    store(page, 'JSON.parse(JSON.stringify(getters["ui/materials"]))');
+  const before = await shown();
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("theme");
+  expect(await savedItemOff(page)).toBe(true);
+  for (const [slot, texture] of [
+    ["all", "Wood"],
+    ["board", "Metal"],
+  ]) {
+    await chooseSlot(page, slot);
+    await chooseTexture(page, texture);
+    await expect.poll(shown, `${slot} ${texture}`).not.toEqual(before);
+    expect(await savedItemOff(page), `${slot} ${texture}`).toBe(false);
+    await resetDialog(page, "Reset to the Saved Materials");
+    await expect
+      .poll(kept, `${slot} ${texture}`)
+      .toEqual(normalizeMaterialSet(STONE));
+    await expect.poll(shown, `${slot} ${texture}`).toEqual(before);
+    expect(await textureShown(page), `${slot} ${texture}`).toBe("Stone");
+    expect(await savedItemOff(page), `${slot} ${texture}`).toBe(true);
+  }
+  // My Materials between: their own Reset, the theme's saved after it
+  await chooseTarget(page, "mine");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Wood");
+  await resetDialog(page, "Reset to the Theme's Materials");
+  await expect
+    .poll(async () => (await materials(page)).all.texture)
+    .toBe("stone");
+  await chooseTarget(page, "theme");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Metal");
+  await resetDialog(page, "Reset to the Saved Materials");
+  await expect.poll(kept).toEqual(normalizeMaterialSet(STONE));
+  await closeMaterials(page);
+
+  // A built-in theme with materials (Luna): nothing left to save after it
+  await setUI(page, "themeID", "luna");
+  const luna = await shown();
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("theme");
+  for (const texture of ["Wood", "Metal"]) {
+    await chooseSlot(page, "all");
+    await chooseTexture(page, texture);
+    await expect(dialog(page).locator("[data-material-save]")).toBeVisible();
+    await resetDialog(page, "Reset to the Saved Materials");
+    await expect.poll(shown, texture).toEqual(luna);
+    await expect(
+      dialog(page).locator("[data-material-save]"),
+      texture
+    ).toHaveCount(0);
+    expect(await savedItemOff(page), texture).toBe(true);
+  }
   await closeMaterials(page);
 });
 
