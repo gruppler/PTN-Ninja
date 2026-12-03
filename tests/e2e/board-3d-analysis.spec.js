@@ -290,6 +290,86 @@ test("a running engine does not blink", async ({ page }) => {
   }
 });
 
+test("one that leaves is gone in its fade, while the engine runs", async ({
+  page,
+}) => {
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "medium");
+  await seedSuggestions(page, [
+    { ptn: "4c2+112", evaluation: 30 },
+    { ptn: "e3<", evaluation: 10 },
+  ]);
+  await settled(page);
+  // Slowly, so that many updates fall within one fade (0.3 s: here 1.2 s)
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.25));
+  try {
+    // e3< is no longer suggested; the other comes again and again, with a
+    // second whose evaluation moves
+    for (let i = 0; i < 20; i++) {
+      await seedSuggestions(page, [
+        { ptn: "4c2+112", evaluation: 30 },
+        { ptn: "c2+", evaluation: 10 + (i % 3) },
+      ]);
+      await page.waitForTimeout(100);
+    }
+    // (two seconds of them: the fade and more)
+    const { state } = await drawn(page);
+    expect(state.map(({ key }) => key).sort()).toEqual(["4c2+112", "c2+"]);
+    // and the one that stayed never left
+    expect(state.find(({ key }) => key === "4c2+112").opacity).toBe(1);
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  }
+});
+
+test("a faint suggestion shows at its own strength", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "high");
+  const moves = [
+    { ptn: "4c2+112", evaluation: 30 },
+    { ptn: "e3<", evaluation: 10 },
+  ];
+  const hover = (text) =>
+    page.evaluate(
+      (text) =>
+        window.app.$store.commit("analysis/SET_HOVERED_OVERLAY_PLY_TEXT", text),
+      text
+    );
+  try {
+    await seedSuggestions(page, moves);
+    // The other hovered: e3< dims
+    await hover("4c2+112");
+    const { shapes, state } = await settled(page);
+    const { opacity } = state.find(({ key }) => key === "e3<");
+    expect(opacity).toBeLessThan(0.5);
+    const middle = await page.evaluate(async (arc) => {
+      const { suggestionShapes } = await window.app.$scene3d();
+      return suggestionShapes.arcAt(arc, 0.5);
+    }, shapes.arrows.find(({ key }) => key === "e3<").arcs[0]);
+    const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+    const shown = await shownAt(page, middle);
+    // What is under it there, with no suggestions
+    await hover(null);
+    await seedSuggestions(page, []);
+    await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+    const under = await shownAt(page, middle);
+    // How much of the flat's colour is over that: its opacity, once (drawn
+    // in front and in the scene both, it would be 1 − (1 − opacity)²)
+    const c = [0, 1, 2].sort(
+      (a, b) => Math.abs(fill[b] - under[b]) - Math.abs(fill[a] - under[a])
+    )[0];
+    expect(Math.abs(fill[c] - under[c])).toBeGreaterThan(40);
+    const share = (shown[c] - under[c]) / (fill[c] - under[c]);
+    expect(
+      Math.abs(share - opacity),
+      `${shown} over ${under}, the flat ${fill}: ${share} for ${opacity}`
+    ).toBeLessThan(0.06);
+  } finally {
+    await hover(null);
+  }
+});
+
 test("suggestions draw among glass pieces", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   // Classic with white's flats see-through, which High draws as glass
@@ -666,6 +746,10 @@ test("the top view lines up with the 2D arrow", async ({ page }) => {
   });
   // In 3D, from straight above
   await enter3D(page, "high", [0, 0]);
+  // (given again: the engine, once loaded, clears what was seeded before)
+  await seedSuggestions(page, [{ ptn: "e3<", evaluation: 30 }]);
+  // (the scene shows what it is given in its next frame)
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(1);
   const { shapes } = await settled(page);
   const solid = await page.evaluate(
     async ({ from, tip }) => {

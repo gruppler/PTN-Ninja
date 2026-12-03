@@ -156,9 +156,13 @@ export function createEvalBar(parent, invalidate = () => {}) {
         colors = theme;
       }
       const wasShown = fade.to > 0;
-      fade.from = fade.now;
-      fade.to = bar ? 1 : 0;
-      fadeStart = now;
+      // (a fade already on its way there goes on)
+      const to = bar ? 1 : 0;
+      if (!animate || fade.to !== to) {
+        fade.from = fade.now;
+        fade.to = to;
+        fadeStart = now;
+      }
       if (bar) {
         marker = bar.marker ? { ...bar.marker } : null;
         let at = 0;

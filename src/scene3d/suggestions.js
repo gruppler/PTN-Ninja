@@ -681,9 +681,13 @@ export function createSuggestions(parent, invalidate = () => {}) {
         if (!animate) {
           fade.opacity = to;
         }
-        fade.from = fade.opacity;
-        fade.to = to;
-        fade.start = now;
+        // One already on its way there keeps its fade: an engine gives the
+        // same ones again and again, sooner than a fade lasts
+        if (!animate || fade.to !== to) {
+          fade.from = fade.opacity;
+          fade.to = to;
+          fade.start = now;
+        }
         fades.set(shape.key, fade);
         fading = fading || fade.opacity !== to;
       });

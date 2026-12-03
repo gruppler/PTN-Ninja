@@ -1078,6 +1078,9 @@ export function createScene(
           // they are see-through, only their depth there keeps it a line
           // round them)
           .concat(outlines.visible(), glass.frontOnly())
+          // ANALYSIS-3D: and the suggestions, see-through as they fade and
+          // where they are weak
+          .concat(suggestions.group.visible ? [suggestions.group] : [])
       : [];
     hidden.forEach((mesh) => (mesh.visible = false));
     // (the stack counts stay at their own order, 2, after High's frame copy
@@ -2870,6 +2873,14 @@ export function createScene(
     // over highlights.FADE_DURATION, in the frame loop. They cast no shadow.
     setSuggestions(shapes, { animate = false, colors, rim, font } = {}) {
       if (disposed) {
+        return;
+      }
+      // (none given, with none shown or to come: nothing to draw, and no
+      // frame after the one in which the pieces came to rest)
+      const none =
+        !shapes ||
+        !((shapes.arrows || []).length + (shapes.pieces || []).length);
+      if (none && !suggestionsPending && !suggestions.state().length) {
         return;
       }
       // Shown by the next frame (stepSuggestions), which knows whether the
