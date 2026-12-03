@@ -261,17 +261,24 @@ const SHADOW_TAP_DENSITY = 4;
 const SHADOW_TAPS_MIN = 4;
 const SHADOW_TAPS_MAX = 32;
 // Three.js's vogelDiskSample(i, n, 0) is sqrt((i + 0.5) / n) along the
-// angle i times the golden angle: its points, less the 1 / sqrt(n) every
-// one of a test's taps shares, are these constants, so that no pixel takes
-// a sqrt, sin and cos for each tap (task 36 fix 1; the same points)
-const vogelDisc = (count) =>
-  Array.from({ length: count }, (_, i) => {
-    const r = Math.sqrt(i + 0.5);
-    const theta = i * 2.399963229728653;
-    return `vec2( ${(r * Math.cos(theta)).toFixed(6)}, ${(
-      r * Math.sin(theta)
-    ).toFixed(6)} )`;
-  }).join(", ");
+// angle i times the golden angle. Each tap's direction is the last one's
+// turned by the golden angle (GOLDEN_TURN, a constant), its length sqrt(i +
+// 0.5) times the 1 / sqrt(n) all of a test's taps share: the same points,
+// with one sqrt and no sin or cos a tap (task 36 fix 1). The loop runs to
+// the test's own count, not to SHADOW_TAPS_MAX with a break: unrolled 32
+// times in each lamp's test of every lit program, as a constant bound with
+// a table of the points let the driver do, the first frame's compile took
+// about five times as long (task 36 fix 2: entering 3D 11 to 15 s, from
+// 2.2 s).
+const GOLDEN_ANGLE = 2.399963229728653;
+const GOLDEN_TURN = [
+  Math.cos(GOLDEN_ANGLE),
+  Math.sin(GOLDEN_ANGLE),
+  -Math.sin(GOLDEN_ANGLE),
+  Math.cos(GOLDEN_ANGLE),
+]
+  .map((v) => v.toFixed(9))
+  .join(", ");
 // How far a surface is taken toward its lamp along its normal before its
 // shadow test (three.js's normalBias), in texels of its lamp's map at the
 // board, so the same share of a texel at every tier, and how far nearer the
@@ -316,14 +323,12 @@ const PCF_TAPS = /* glsl */ `
   1
 )}, ${SHADOW_TAPS_MAX.toFixed(1)} );
         int taps = int( shadowTaps );
-        const vec2 SHADOW_DISC[ ${SHADOW_TAPS_MAX} ] = vec2[ ${SHADOW_TAPS_MAX} ]( ${vogelDisc(
-  SHADOW_TAPS_MAX
-)} );
         float tapScale = inversesqrt( shadowTaps );
+        vec2 tapTurn = vec2( 1.0, 0.0 );
         shadow = 0.0;
-        for ( int i = 0; i < ${SHADOW_TAPS_MAX}; i ++ ) {
-          if ( i >= taps ) break;
-          shadow += texture( shadowMap, vec3( shadowCoord.xy + SHADOW_DISC[ i ] * tapScale * radius, shadowCoord.z ) );
+        for ( int i = 0; i < taps; i ++ ) {
+          shadow += texture( shadowMap, vec3( shadowCoord.xy + tapTurn * ( sqrt( float( i ) + 0.5 ) * tapScale ) * radius, shadowCoord.z ) );
+          tapTurn = mat2( ${GOLDEN_TURN} ) * tapTurn;
         }
         shadow /= shadowTaps; // ${PCF_MARK}`;
 // The spot lamps' normal offset in three.js's shadow coordinates (vertex
