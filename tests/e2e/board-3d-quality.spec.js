@@ -221,6 +221,159 @@ test("softness is the same at every tier", async ({ page }) => {
   }
 });
 
+// (task 36 fix 1) White's flat on f6, capstone on f4 and wall on f2, alone:
+// the faces each turns to the board's middle, under the key lamp, and so
+// lit by it, with nothing between them and any lamp that lights them
+const LONE_PIECES = '[Size "6"]\n[TPS "x5,1/x6/x5,1C/x6/x5,1S/x6 1 4"]';
+// The mean luminance of the lone pieces' faces toward the middle (-x): the
+// flat's end face, the wall's broad face turned to it, the capstone's side
+// and its rounded rim (its dome), each clear of their edges
+const faceLevels = (page) =>
+  page.evaluate(async () => {
+    const { camera, dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const front = vm.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
+    // (a point given in a piece's own frame, turned by its yaw)
+    const at = (p, [u, y, v]) => {
+      const c = Math.cos(p.yaw || 0);
+      const s = Math.sin(p.yaw || 0);
+      return [p.x + u * c + v * s, p.y + y, p.z - u * s + v * c];
+    };
+    const quad = (p, u, [y0, y1], a) =>
+      [
+        [u, y0, -a],
+        [u, y0, a],
+        [u, y1, a],
+        [u, y1, -a],
+      ].map((q) => at(p, q));
+    const faces = {};
+    vm.scene
+      .snapshot()
+      .pieces.filter((p) => p.square)
+      .forEach((p) => {
+        if (p.kind === "flat") {
+          faces.flat = quad(
+            p,
+            -d.FLAT_SIZE / 2,
+            [0.05, d.FLAT_THICKNESS - 0.05],
+            d.FLAT_SIZE / 2 - 0.07
+          );
+        } else if (p.kind === "wall") {
+          // (its broad face whose normal points to -x)
+          const sign = Math.cos(p.yaw) > 0 ? -1 : 1;
+          faces.wall = quad(
+            p,
+            (sign * d.FLAT_THICKNESS) / 2,
+            [0.07, 0.43],
+            d.FLAT_SIZE / 2 - 0.07
+          );
+        } else {
+          const r = d.CAP_DIAMETER / 2;
+          const upright = { ...p, yaw: 0 };
+          faces.capSide = quad(upright, -r, [0.06, 0.42], 0.12);
+          faces.capDome = quad(
+            upright,
+            -(r - 0.02),
+            [d.CAP_HEIGHT - 0.04, d.CAP_HEIGHT - 0.008],
+            0.12
+          );
+        }
+      });
+    vm.scene.readPixel(0, 0);
+    const gl = vm.$el.getContext("webgl2");
+    const W = gl.drawingBufferWidth;
+    const H = gl.drawingBufferHeight;
+    const main = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, main);
+    const fore = front.getContext("2d").getImageData(0, 0, W, H).data;
+    const cross = (a, b, p) =>
+      (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    return Object.fromEntries(
+      Object.entries(faces).map(([name, corners]) => {
+        const pts = corners.map((q) =>
+          camera.project(vm.camera, q).map((v) => v * ratio)
+        );
+        const inside = (p) => {
+          const signs = pts.map((a, i) =>
+            Math.sign(cross(a, pts[(i + 1) % 4], p))
+          );
+          return signs.every((s) => s >= 0) || signs.every((s) => s <= 0);
+        };
+        const xs = pts.map((p) => p[0]);
+        const ys = pts.map((p) => p[1]);
+        let sum = 0;
+        let n = 0;
+        for (let y = Math.floor(Math.min(...ys)); y < Math.max(...ys); y++) {
+          for (let x = Math.floor(Math.min(...xs)); x < Math.max(...xs); x++) {
+            if (!inside([x + 0.5, y + 0.5])) continue;
+            const k = (y * W + x) * 4;
+            const m = ((H - 1 - y) * W + x) * 4;
+            const a = fore[k + 3] / 255;
+            const c = [0, 1, 2].map(
+              (i) => fore[k + i] * a + main[m + i] * (1 - a)
+            );
+            sum += 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            n++;
+          }
+        }
+        return [name, { level: sum / n, n }];
+      })
+    );
+  });
+
+// The taps of a shadow test reach round the point tested by the disc's
+// radius: on a face the lamp lights at a slant, they reached its own piece
+// beyond its edge (a flat's end face read its own top, nearer the lamp),
+// which lies behind the face and can shade none of its light. So a face
+// that nothing shades is as bright with the lamps' shadows as without them,
+// at every tier and Softness (lights.js SHADOW_FOOT)
+test("a face nothing shades is no darker for the lamps' shadows", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: true });
+  await show(page, LONE_PIECES, [2, 2.5]);
+  await setUI(page, "board3DZoom", 2);
+  await sceneAtRest(page);
+  const tune = async (values) => {
+    await page.evaluate(
+      (values) => window.__vm.BoardScene.scene.setTuning(values),
+      values
+    );
+    await sceneAtRest(page);
+  };
+  const darker = {};
+  for (const tier of TIERS) {
+    await chooseQuality(page, tier);
+    // (0, the default and the most)
+    for (const softness of [0, 4, 12]) {
+      await tune({ shadowRadius: softness, shadowStrength: 0 });
+      const without = await faceLevels(page);
+      await tune({ shadowRadius: softness });
+      const lit = await faceLevels(page);
+      darker[`${tier} ${softness}`] = Object.fromEntries(
+        Object.keys(lit).map((face) => [
+          face,
+          Math.round((without[face].level - lit[face].level) * 100) / 100,
+        ])
+      );
+      expect(Object.keys(lit).sort()).toEqual([
+        "capDome",
+        "capSide",
+        "flat",
+        "wall",
+      ]);
+      Object.values(lit).forEach(({ n }) => expect(n).toBeGreaterThan(100));
+    }
+  }
+  const label = JSON.stringify(darker);
+  Object.values(darker).forEach((faces) =>
+    Object.values(faces).forEach((levels) =>
+      expect(levels, label).toBeLessThanOrEqual(0.25)
+    )
+  );
+});
+
 test("moving frames redraw the shadows at every tier", async ({ page }) => {
   await sceneQuality(page);
   await show(page);

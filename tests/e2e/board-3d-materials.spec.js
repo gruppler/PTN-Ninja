@@ -2525,18 +2525,19 @@ test("a capstone's rings are centred on its top", async ({ page }) => {
 // back to that. Recorded again for task 21 fix 1: wood's Contrast 1 now
 // sharpens its grain past the room its light may take (textures.js
 // WOOD_SHARPEN), on purpose; the rows moved by up to 2.2 levels on the GPU
-// and 2.3 in software. The GPU's recorded again for task 36: the lamps'
-// shadows by depth compares (PCF), whose taps round the face reach the
-// flat's own top in the fill lamps' maps, darken the end face by 1.3 to 1.9
-// levels (first row 117.15 → 115.25, last 109.89 → 108.55). (Software's not
-// re-measured: under software rendering the board did not come up in time.)
+// and 2.3 in software. The GPU's was recorded again for task 36,
+// whose shadow taps round the face reached the flat's own top (1.3 to 1.9
+// levels darker), and back for its fix 1, which keeps them off it: the
+// rows are again exactly task 21's, on the GPU and in software (software's
+// measured by this test's steps with longer waits: under software
+// rendering the board takes more than enter3D's 30 s to come up here).
 const FLAT_END_ROWS = {
   gpu: [
-    115.25, 113.6, 115.76, 115.9, 114.36, 114.43, 115.68, 115.32, 114.52,
-    113.85, 113.72, 114.26, 113.67, 113.68, 113.18, 112.83, 112.82, 113.55,
-    114.05, 114.49, 114.91, 115.37, 115.36, 115.48, 115.36, 114.77, 114.88,
-    115.06, 115.17, 115.16, 115.83, 116.36, 117.33, 117.81, 117.27, 116.71,
-    116.92, 118.05, 118.09, 115.57, 111.88, 109.2, 108.55,
+    117.15, 115.29, 117.64, 117.84, 116.18, 116.24, 117.49, 117.05, 116.24,
+    115.57, 115.38, 115.96, 115.36, 115.26, 114.76, 114.38, 114.35, 115.03,
+    115.62, 115.99, 116.44, 116.86, 116.82, 116.99, 116.81, 116.31, 116.34,
+    116.5, 116.65, 116.62, 117.3, 117.99, 118.91, 119.49, 118.97, 118.47,
+    118.51, 119.72, 119.77, 117.14, 113.39, 110.6, 109.89,
   ],
   software: [
     117.25, 115.29, 117.64, 117.84, 116.18, 116.27, 117.5, 117.08, 116.3,

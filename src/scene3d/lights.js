@@ -268,6 +268,19 @@ const SHADOW_TAPS_MAX = 32;
 // tier's map size, and no light under a piece's foot.
 const SHADOW_NORMAL_BIAS = 1.5;
 const SHADOW_BIAS = -0.0002;
+// Each surface is also taken out along its normal by the disc's reach (its
+// radius and SHADOW_FOOT more texels, the hardware compare's own reach) in
+// the world, times the sine of the angle between its normal and its lamp's
+// ray (pcfShadows's shadowReach, in the vertex shader). A face the lamp
+// lights at a slant otherwise has taps over its own piece beyond its edge:
+// a flat's end face reads its own top, which lies behind the face's plane
+// and so can shade none of its light (task 36 fix 1: an end face up to 5
+// levels darker at Softness 4 and 10 at 12, a capstone's side 4 and 8).
+// Taken out by r·sinθ, every tap of a disc of reach r lies in front of the
+// surface's tangent plane, where a convex piece has nothing; a face looking
+// at its lamp (the board under the key lamp) is hardly moved, so a shadow
+// stays at a piece's foot.
+const SHADOW_FOOT = 1;
 // three.js's PCF test, as pcfShadows changes it: from its taps' turn to
 // their sum
 const PCF_HEAD =
@@ -290,10 +303,37 @@ const PCF_TAPS = /* glsl */ `
           shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, taps, 0.0 ) * radius, shadowCoord.z ) );
         }
         shadow /= shadowTaps; // ${PCF_MARK}`;
+// The spot lamps' normal offset in three.js's shadow coordinates (vertex
+// shader), as pcfShadows adds shadowReach to it
+const REACH_BIAS =
+  "shadowWorldPosition.xyz += shadowWorldNormal * spotLightShadows[ i ].shadowNormalBias;";
+const REACH_BIAS_WITH =
+  "shadowWorldPosition.xyz += shadowWorldNormal * ( spotLightShadows[ i ].shadowNormalBias + shadowReach( spotLightMatrix[ i ], worldPosition.xyz, shadowWorldNormal, spotLightShadows[ i ].shadowRadius, spotLightShadows[ i ].shadowMapSize.x ) );";
+const REACH_PARS_AFTER =
+  "uniform SpotLightShadow spotLightShadows[ NUM_SPOT_LIGHT_SHADOWS ];";
+// How far out along its normal `n` a point `p` is taken for its lamp (whose
+// shadow matrix is `m`) beyond three.js's normalBias: the reach of the
+// disc of taps in the world there, times the sine of the angle between the
+// normal and the lamp's ray (see SHADOW_FOOT). In the map's 0 to 1, a step
+// along the normal moves the point by `along`, a step across the ray by
+// `across`, and their ratio is that sine (at most 1: off the lamp's axis
+// `across` is a little under its value there).
+const reachFunction = () => /* glsl */ `
+		float shadowReach( mat4 m, vec3 p, vec3 n, float radius, float mapSize ) {
+			vec4 at = m * vec4( p, 1.0 );
+			vec4 step = m * vec4( n, 0.0 );
+			vec2 along = ( step.xy - at.xy / at.w * step.w ) / at.w;
+			float across = 0.5 / ( ${Math.tan(LAMP_ANGLE).toFixed(6)} * at.w );
+			float reach = ( radius * ${SHADOW_SPREAD.toFixed(4)} + ${SHADOW_FOOT.toFixed(
+  1
+)} ) / mapSize / across;
+			return reach * min( length( along ) / across, 1.0 ); // ${PCF_MARK}
+		}`;
 // Whether three.js's PCF test is already pcfShadows's: read from its text, so
 // that a second evaluation of this module (a hot reload) finds it as it is
 export const shadowsTapped = ({ chunks = ShaderChunk } = {}) =>
-  chunks.shadowmap_pars_fragment.includes(`// ${PCF_MARK}`);
+  chunks.shadowmap_pars_fragment.includes(`// ${PCF_MARK}`) &&
+  String(chunks.shadowmap_pars_vertex).includes(`// ${PCF_MARK}`);
 // Gives three.js's PCF shadow test (for spot lamps and directional lights,
 // in shadowmap_pars_fragment) still taps, as many as SHADOW_TAP_DENSITY
 // gives (above). Once, before any program is compiled (createScene calls
@@ -310,11 +350,15 @@ export function pcfShadows({ chunks = ShaderChunk } = {}) {
   const start = head < 0 ? -1 : text.indexOf(PCF_TAPS_START, head);
   const end = start < 0 ? -1 : text.indexOf(PCF_TAPS_END, start);
   const radius = head < 0 ? -1 : text.indexOf(PCF_RADIUS, head);
+  const vertex = String(chunks.shadowmap_vertex);
+  const vertexPars = String(chunks.shadowmap_pars_vertex);
   if (
     text.split(PCF_HEAD).length !== 2 ||
     end < 0 ||
     radius < 0 ||
-    radius > start
+    radius > start ||
+    vertex.split(REACH_BIAS).length !== 2 ||
+    vertexPars.split(REACH_PARS_AFTER).length !== 2
   ) {
     console.warn(
       "scene3d: three.js's PCF shadow test is not as lights.js knows it: its own taps are used (lights.js)"
@@ -327,6 +371,11 @@ export function pcfShadows({ chunks = ShaderChunk } = {}) {
     text.slice(radius + PCF_RADIUS.length, start) +
     PCF_TAPS +
     text.slice(end + PCF_TAPS_END.length);
+  chunks.shadowmap_pars_vertex = vertexPars.replace(
+    REACH_PARS_AFTER,
+    REACH_PARS_AFTER + reachFunction()
+  );
+  chunks.shadowmap_vertex = vertex.replace(REACH_BIAS, REACH_BIAS_WITH);
   return true;
 }
 
