@@ -1140,7 +1140,8 @@ const inView = (mesh, camera) => {
 
 // The render orders in the pass with the glass (the front pass): after the
 // contact shades (0.75), at High the copy's hook before the far glass, the
-// far glass, the copy's hook after it and the nearest glass's patches;
+// far glass and far sides (the twins), the copy's hook after them and the
+// nearest glass's patches;
 // before the near surfaces (0.9) and the nearest glass (the piece mesh
 // itself, 1)
 const FRONT_HOOK = 0.8;
@@ -1163,8 +1164,9 @@ const DRAW_SIDES = 0.87;
 // changes: see-through meshes are drawn as they always were. At "fake" and
 // "screen" a glass mesh takes its glass material, and the far glass and
 // the far sides (a twin of it at GLASS_TWIN) and the places of the nearest
-// (createGlassIds) are drawn with it. Either way a see-through mesh is drawn in the pass with
-// the glass (the front pass), with its near surface (its depth, nearest
+// (createGlassIds) are drawn with it. Either way a see-through mesh is
+// drawn in the pass with the glass (the front pass), with its near surface
+// (its depth, nearest
 // first) and its opaque sides, and casts its shadow there (the shadow maps
 // are drawn in the front pass); the main pass leaves it out. At "screen"
 // the main pass takes one copy of its frame, the pass with the glass two
