@@ -616,3 +616,215 @@ test.describe("the evaluation bar", () => {
     await expect.poll(() => bar(page)).toBe(null);
   });
 });
+
+// ---- The whole board ----
+
+// The shapes the live store gives now, as BoardScene works them out
+const shapesNow = (page) =>
+  page.evaluate(async () => {
+    const { suggestions, suggestionShapes, layout } =
+      await window.app.$scene3d();
+    const { state, getters } = window.app.$store;
+    return JSON.parse(
+      JSON.stringify(
+        suggestionShapes.suggestionShapes({
+          moves: suggestions.suggestedMoves({ state, getters }),
+          board: state.game.board,
+          squares: layout.squares({
+            size: state.game.config.size,
+            transform: state.ui.boardTransform,
+          }),
+          hovered: null,
+        })
+      )
+    );
+  });
+
+test("the top view lines up with the 2D arrow", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, STACKS_PTN);
+  await seedSuggestions(page, [{ ptn: "e3<", evaluation: 30 }]);
+  // In 2D: where the arrow's line starts and its head's tip is, on the page
+  await expect(
+    page.locator("svg.analysis-overlay line").first()
+  ).toBeAttached();
+  const flat = await page.evaluate(() => {
+    const size = window.app.$store.state.game.config.size;
+    const board = document.querySelector(".board").getBoundingClientRect();
+    const line = document.querySelector("svg.analysis-overlay line");
+    const head = document.querySelector("svg.analysis-overlay polygon");
+    const at = (x, y) => [
+      board.left + (Number(x) / size) * board.width,
+      board.top + (Number(y) / size) * board.height,
+    ];
+    const [tipX, tipY] = head.getAttribute("points").split(/[\s,]+/);
+    return {
+      square: board.width / size,
+      start: at(line.getAttribute("x1"), line.getAttribute("y1")),
+      tip: at(tipX, tipY),
+    };
+  });
+  // In 3D, from straight above
+  await enter3D(page, "high", [0, 0]);
+  const { shapes } = await settled(page);
+  const solid = await page.evaluate(
+    async ({ from, tip }) => {
+      const { camera } = await window.app.$scene3d();
+      const { camera: cam, $el } = window.__vm.BoardScene;
+      const canvas = $el.getBoundingClientRect();
+      const at = (p) => {
+        const [x, y] = camera.project(cam, [p.x, p.y, p.z]);
+        return [canvas.left + x, canvas.top + y];
+      };
+      return { start: at(from), tip: at(tip) };
+    },
+    { from: shapes.arrows[0].arcs[0].from, tip: shapes.arrows[0].head.tip }
+  );
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) / flat.square;
+  // Within a quarter of a square of the 2D arrow's ends
+  expect(apart(solid.start, flat.start), "start").toBeLessThan(0.25);
+  expect(apart(solid.tip, flat.tip), "tip").toBeLessThan(0.25);
+});
+
+test("suggestions and the bar follow the board's turn, size and layout", async ({
+  page,
+}) => {
+  await setUI(page, "showEval", true);
+  await setUI(page, "boardEvalBar", true);
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "medium");
+  const MOVES = [
+    { ptn: "4c2+112", evaluation: 30 },
+    { ptn: "a1", evaluation: 10 },
+  ];
+  await seedSuggestions(page, MOVES);
+  await setEval(page, 40);
+  const first = await settled(page);
+  expect(first.shapes).toEqual(await shapesNow(page));
+  const panel = () => page.evaluate(() => window.__vm.BoardScene.layout.panel);
+  try {
+    // The board turned a quarter turn: they turn with their squares
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["boardTransform", [1, 0]])
+    );
+    await sceneAtRest(page);
+    const turned = await settled(page);
+    expect(turned.shapes).toEqual(await shapesNow(page));
+    expect(turned.shapes.arrows[0].arcs[0].from).not.toEqual(
+      first.shapes.arrows[0].arcs[0].from
+    );
+    expect(turned.state.length).toBe(2);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["boardTransform", [0, 0]])
+    );
+    await sceneAtRest(page);
+
+    // A bigger board
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+    await seedSuggestions(page, [
+      { ptn: "c3", evaluation: 30 },
+      { ptn: "a1>", evaluation: 10 },
+    ]);
+    await setEval(page, -20);
+    await sceneAtRest(page);
+    const bigger = await settled(page);
+    expect(bigger.shapes).toEqual(await shapesNow(page));
+    expect(bigger.shapes.arrows.length).toBe(1);
+    expect(bigger.shapes.pieces.length).toBe(1);
+    const beside = await barAtRest(page);
+    expect(beside.box).toEqual(await panel());
+    expect(beside.vertical).toBe(false);
+    expectSegments(beside, [["p2", 0, 0.2]]);
+
+    // The panel under the board: the bar runs along it from the left
+    await setUI(page, "verticalLayoutAuto", false);
+    await setUI(page, "verticalLayout", true);
+    await sceneAtRest(page);
+    const under = await barAtRest(page);
+    expect(under.vertical).toBe(true);
+    expect(under.box).toEqual(await panel());
+    expect(under.box).not.toEqual(beside.box);
+    expectSegments(under, [["p2", 0, 0.2]]);
+    expect((await settled(page)).shapes).toEqual(await shapesNow(page));
+  } finally {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["boardTransform", [0, 0]])
+    );
+    await setUI(page, "verticalLayout", true);
+    await setUI(page, "verticalLayoutAuto", true);
+    await setEval(page, null);
+  }
+});
+
+test("they survive a lost context and a change of quality", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await setUI(page, "showEval", true);
+  await setUI(page, "boardEvalBar", true);
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "high");
+  await seedSuggestions(page, [{ ptn: "e3<", evaluation: 30 }]);
+  await setEval(page, 40);
+  const { shapes } = await settled(page);
+  await barAtRest(page);
+  const middle = await page.evaluate(async (arc) => {
+    const { suggestionShapes } = await window.app.$scene3d();
+    return suggestionShapes.arcAt(arc, 0.5);
+  }, shapes.arrows[0].arcs[0]);
+  const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+  const check = async (when) => {
+    await sceneAtRest(page);
+    const now = await settled(page);
+    expect(
+      now.state.map(({ key }) => key),
+      when
+    ).toEqual(["e3<"]);
+    expectSegments(await barAtRest(page), [["p1", 0, 0.4]]);
+    const shown = await shownAt(page, middle);
+    expect(colorMatches(shown, fill), `${when}: ${shown}, ${fill}`).toBe(true);
+  };
+  await check("at first");
+  try {
+    const lose = await page.evaluate(() => {
+      const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+      window.__lose = gl.getExtension("WEBGL_lose_context");
+      if (window.__lose) window.__lose.loseContext();
+      return Boolean(window.__lose);
+    });
+    if (lose) {
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      await page.evaluate(() => window.__lose.restoreContext());
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      await find(page, "BoardScene");
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                !window.__vm.Board.sceneCompiling &&
+                Boolean(window.__vm.BoardScene.scene)
+            ),
+          { timeout: 60000 }
+        )
+        .toBe(true);
+      await check("after the context came back");
+    }
+    // Another quality level, with them showing
+    await setUI(page, "board3DQuality", "low");
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            window.__vm.Board.sceneCompiling
+              ? null
+              : window.__vm.BoardScene.scene.stats().quality.tier
+          ),
+        { timeout: 60000 }
+      )
+      .toBe("low");
+    await check("at low");
+  } finally {
+    await setEval(page, null);
+  }
+});

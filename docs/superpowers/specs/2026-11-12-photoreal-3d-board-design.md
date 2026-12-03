@@ -437,7 +437,8 @@ What the plan proposes beyond that:
 
 ### 6. Everything the board does
 
-**Status:** built, except the analysis overlay and the evaluation bar.
+**Status:** built; the analysis overlay and the evaluation bar on the
+`analysis-3d` branch.
 
 **In the scene**, because it must sit under or among the pieces:
 
@@ -484,14 +485,16 @@ Where an existing component can't be reused as it is, a 3D-specific one is
 written rather than bending the 2D one. The anti-goal about 2D and 2.5D is
 about their behavior and cost, not about leaving their files untouched.
 
-**Planned and approved, not built** (in a later plan, not yet written):
+**The analysis visualizations**: built on the `analysis-3d` branch (cut from
+`board-views`), by `2026-12-02-3d-analysis-visualizations-design.md`, which
+holds what Craig decided:
 
 - **The evaluation bar**, as the fill of the unplayed-pieces panel under the
-  pieces, drawn in the scene. Today it is hidden in 3D.
-- **The analysis overlay's arrows and ghost pieces.** Craig's direction: each
-  move keeps the 2D arrow's shape (one arrow per move, with its counts), but
-  each segment between drops is its own arc, from the top of one stack to
-  the top of the next, along the same kind of path as a moving piece.
+  pieces, drawn in the scene.
+- **The suggested moves.** Each stack move is one flat arrow that hops from
+  stack top to stack top along the move, with its counts on badges; each
+  suggested placement is a small piece on its square. They are drawn marks:
+  unlit, no shadow, hidden by a piece in front.
 
 #### Animation
 

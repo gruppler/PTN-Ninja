@@ -1,7 +1,9 @@
 # Analysis visualizations on the 3D board
 
-**Status:** design, settled with Craig point by point on 2026-12-02. Nothing
-is built.
+**Status:** built on `analysis-3d` by
+`docs/superpowers/plans/2026-12-02-3d-analysis-visualizations.md`. The design
+was settled with Craig point by point on 2026-12-02. Where the build
+departed from it, "As built" below says how.
 
 **Branch:** `analysis-3d`, cut from `board-views`. Local only; not pushed,
 merged or deployed until Craig says so.
@@ -241,6 +243,27 @@ board is handed those, not a second computation.
   a line in `precompile` and in the debug snapshot).
 - `Board.vue` keeps hiding the SVG overlay and the DOM bar while the scene
   shows.
+
+## As built
+
+Where the build settled something this design left open, or departed from it:
+
+- **Arcs lean.** They leave and land at a slant (their control points 40% in
+  from each end), not straight up and down: a head arriving vertically would
+  stand on edge and vanish from the top view.
+- **The last drop's count is a bare number in the head**, as in 2D; the
+  other counts are on discs. A disc there hid the head.
+- **Badges are kept over arrows with the stencil buffer**: arrows are not
+  drawn where a badge is in sight. Without a stencil buffer an arrow nearer
+  the eye may cover a badge.
+- **A small piece's sides are tinted** 30% toward the border colour, so its
+  shape reads without light.
+- **Glass.** Suggestions are drawn before the glass's layers, so High's
+  glass sees them as part of what is behind it. In practice nothing of a
+  suggestion lies behind a glass face: arrows run over stack tops.
+- **The bar slides over 0.3 s** on the app's hover curve.
+- **The fades are not "animations" to the scene**: a board turn that waits
+  for animations to end does not wait for an engine's stream of updates.
 
 ## Testing
 
