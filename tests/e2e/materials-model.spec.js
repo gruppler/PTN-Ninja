@@ -131,7 +131,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       ...PIECE,
       texture: "wood",
       roughness: 0.6,
-      sheen: 0.15,
+      sheen: 0.3,
       pattern: 0.5,
     });
     expect(r.board1).toEqual({
@@ -1260,18 +1260,19 @@ test("metal's and stone's own looks", () => {
     ...PIECE,
     texture: "metal",
     roughness: 0.1,
-    sheen: 0.3,
+    sheen: 0.6,
     clearcoat: 0.25,
     bump: 0.05,
   });
   // (Craig's default stone pieces, 2026-11-30: no border of their own;
-  // their sheen 0.05 since 2026-12-02, task 31)
+  // their sheen 0.05 since 2026-12-02, task 31; 0.1 since task 36 halved
+  // what a Sheen draws, textures.js SHEEN_MAX)
   expect(textureDefaults("stone", "piece")).toEqual({
     ...PIECE,
     texture: "stone",
     uniqueness: 1,
     roughness: 0.3,
-    sheen: 0.05,
+    sheen: 0.1,
     clearcoat: 0,
     bump: 0.5,
   });
@@ -1789,7 +1790,7 @@ const LUNA_EXPORT = {
     texture: "stone",
     uniqueness: 1,
     roughness: 0.3,
-    sheen: 0.1,
+    sheen: 0.2,
     clearcoat: 0,
     bump: 0.5,
     border: "none",
@@ -1855,7 +1856,7 @@ const LUNA_EXPORT = {
     scale: 0.5,
     uniqueness: 0.5,
     roughness: 0.5,
-    sheen: 0.2,
+    sheen: 0.4,
     clearcoat: 0,
     bump: 0.5,
     frost: 0,

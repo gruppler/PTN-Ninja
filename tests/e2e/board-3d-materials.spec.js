@@ -2837,14 +2837,15 @@ const BUILT_IN_MATERIALS = {
       clearcoat: 0.4,
     },
     panel: { texture: "none", roughness: 0.8 },
-    frame: { texture: "none", layout: "rails", pattern: 0.95, sheen: 0.05 },
+    frame: { texture: "none", layout: "rails", pattern: 0.95, sheen: 0.1 },
     // (its stone Craig's default stone, task 25; Everything's and the
-    // frame's sheen 0.05, task 31)
+    // frame's sheen 0.05, task 31; 0.1 since task 36 halved what a Sheen
+    // draws, textures.js SHEEN_MAX)
     all: {
       texture: "stone",
       uniqueness: 1,
       roughness: 0.3,
-      sheen: 0.05,
+      sheen: 0.1,
       clearcoat: 0,
       bump: 0.5,
       border: "none",
@@ -2855,7 +2856,7 @@ const BUILT_IN_MATERIALS = {
         border: "none",
         uniqueness: 1,
         roughness: 0.3,
-        sheen: 0.05,
+        sheen: 0.1,
         clearcoat: 0,
         bump: 0.5,
       },
@@ -2871,7 +2872,7 @@ const BUILT_IN_MATERIALS = {
       texture: "stone",
       uniqueness: 1,
       roughness: 0.3,
-      sheen: 0.1,
+      sheen: 0.2,
       clearcoat: 0,
       bump: 0.5,
       border: "none",
@@ -2906,7 +2907,7 @@ const BUILT_IN_MATERIALS = {
       scaleZ: null,
       uniqueness: 1,
       roughness: 0.65,
-      sheen: 0.1,
+      sheen: 0.2,
       clearcoat: 0,
       bump: 0,
       frost: 0,
@@ -2920,12 +2921,12 @@ const BUILT_IN_MATERIALS = {
         border: "none",
         uniqueness: 1,
         roughness: 0.3,
-        sheen: 0.1,
+        sheen: 0.2,
         clearcoat: 0,
         bump: 0.5,
       },
       flatEdge: { texture: "stone", uniqueness: 1, roughness: 0.3 },
-      cap: { texture: "stone", border: "none", sheen: 0.1 },
+      cap: { texture: "stone", border: "none", sheen: 0.2 },
     },
   },
   // (Craig's of 2026-12-01, task 31: stone pieces for both players, a
@@ -2937,7 +2938,7 @@ const BUILT_IN_MATERIALS = {
       texture: "stone",
       uniqueness: 1,
       roughness: 0.3,
-      sheen: 0.1,
+      sheen: 0.2,
       clearcoat: 0,
       bump: 0.5,
       border: "none",
@@ -2958,7 +2959,7 @@ const BUILT_IN_MATERIALS = {
     frame: {
       texture: "none",
       roughness: 0.5,
-      sheen: 0.2,
+      sheen: 0.4,
       layout: "seamless",
       angle: 0,
     },
@@ -2968,10 +2969,10 @@ const BUILT_IN_MATERIALS = {
         border: "none",
         uniqueness: 1,
         roughness: 0.3,
-        sheen: 0.1,
+        sheen: 0.2,
       },
       flatEdge: { texture: "stone", uniqueness: 1, roughness: 0.3 },
-      cap: { texture: "stone", border: "none", sheen: 0.1 },
+      cap: { texture: "stone", border: "none", sheen: 0.2 },
     },
   },
   // (Craig's of 2026-11-30, fix round 1: wood pieces, capstones from
@@ -2987,7 +2988,7 @@ const BUILT_IN_MATERIALS = {
           scale: 0.5,
           uniqueness: 0.5,
           roughness: 0.6,
-          sheen: 0.15,
+          sheen: 0.3,
           clearcoat: 0,
           bump: 0.5,
           frost: 0,
@@ -3007,7 +3008,7 @@ const BUILT_IN_MATERIALS = {
         white: {
           flat: { texture: "wood", pattern: 0.3, clearcoat: 0.2 },
           flatEdge: { texture: "wood", clearcoat: 0.2 },
-          cap: { texture: "wood", pattern: 0.3, sheen: 0.15, clearcoat: 0 },
+          cap: { texture: "wood", pattern: 0.3, sheen: 0.3, clearcoat: 0 },
         },
       },
     ])
@@ -6177,6 +6178,67 @@ for (const tier of ["medium", "high"]) {
     expect(lift(narrow, "top"), text).toBeLessThan(0.5 * lift(broad, "top"));
     expect(lift(narrow, "edge"), text).toBeGreaterThan(2);
     expect(await programsOf(page)).toBe(programs);
+  });
+}
+
+// (task 36) A material's Sheen draws half what it did (textures.js
+// SHEEN_MAX), and the built-in themes' and texture looks' sheens were
+// doubled with it: Discord (stone pieces and a plain frame, each with a
+// little sheen) is drawn as it was, within a level, at Medium and High (Low
+// has no sheen), at TILT by spotsOf's spots, as recorded before the change
+// (bcf86ef8); and a flat's slanted edge at Sheen 1 lifts by half of what it
+// did, in linear light (before: 0.0646 at Medium, 0.0639 at High; at Sheen
+// 0.5, 0.0322 and 0.0319)
+const DISCORD_BEFORE = {
+  medium: {
+    top: [197.43, 197.43, 197.43],
+    edge: [84.89, 84.89, 84.89],
+    wall: [91, 91, 91],
+    cap: [31.34, 31.34, 31.34],
+    frame: [50, 52, 57],
+  },
+  high: {
+    top: [196.79, 196.79, 196.79],
+    edge: [85.22, 85.22, 85.22],
+    wall: [91, 91, 91],
+    cap: [31.34, 31.34, 31.34],
+    frame: [50, 52, 57],
+  },
+};
+const SHEEN_1_BEFORE = { medium: 0.0646, high: 0.0639 };
+for (const tier of ["medium", "high"]) {
+  test(`a Sheen draws half what it did, and the built-in themes as they were${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    await show(page, "discord");
+    await atTier(page, tier);
+    const names = Object.keys(DISCORD_BEFORE[tier]);
+    const shown = await read(page, names);
+    for (const name of names) {
+      expect(
+        apart(shown[name], DISCORD_BEFORE[tier][name]),
+        `${name}: ${shown[name]}, before ${DISCORD_BEFORE[tier][name]}`
+      ).toBeLessThanOrEqual(1);
+    }
+    await show(page, "classic", LONE_FLAT);
+    const lum = ([r, g, b]) =>
+      0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+    const edgeAt = async (sheen) => {
+      const set = emptyMaterialSet();
+      set.players[1].flat = { sheen };
+      await setMaterials(page, set);
+      return lum((await read(page, ["edge"])).edge);
+    };
+    try {
+      const lift = (await edgeAt(1)) - (await edgeAt(0));
+      const half = SHEEN_1_BEFORE[tier] / 2;
+      expect(
+        Math.abs(lift - half),
+        `lift ${lift.toFixed(4)}, half the old ${half.toFixed(4)}`
+      ).toBeLessThanOrEqual(0.1 * half);
+    } finally {
+      await setMaterials(page, emptyMaterialSet());
+    }
   });
 }
 

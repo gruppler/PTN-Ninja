@@ -26,6 +26,11 @@ export const GLASS_FROST_COVER = 0.5;
 // 0.6, the literal the uniform replaced, then 0.2). Once Craig settles on
 // a value, that value goes back in as a literal.
 export const SHEEN_ROUGHNESS = 0.15;
+// How strong the sheen is at a material's Sheen 1: half of three.js's
+// sheen colour of 1, which Craig found twice too strong (task 36). The
+// built-in themes' and texture looks' sheens were doubled with it, so that
+// they look as they did.
+export const SHEEN_MAX = 0.5;
 export const CLEARCOAT_ROUGHNESS = 0.15;
 
 // The relief light (task 21's prototype, tuned in the tuning panel only): a
@@ -1521,10 +1526,11 @@ export const TEXTURE_METALNESS = /* glsl */ `
 
 // After <lights_physical_fragment>: the sheen's and the clearcoat's layers,
 // where the material has them (pieceMaterial's and surfaceMaterial's
-// `layers`), at their strengths; at 0 each adds nothing
+// `layers`), at their strengths (the sheen's to SHEEN_MAX); at 0 each adds
+// nothing
 export const TEXTURE_LAYERS = /* glsl */ `
   #ifdef USE_SHEEN
-    material.sheenColor = vec3(matB.z);
+    material.sheenColor = vec3(matB.z * ${SHEEN_MAX.toFixed(4)});
     material.sheenRoughness = uSheenRoughness;
   #endif
   #ifdef USE_CLEARCOAT

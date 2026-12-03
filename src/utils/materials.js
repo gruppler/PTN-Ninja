@@ -184,20 +184,21 @@ export const TEXTURE_LOOKS = {
   none: {},
   stone: {
     // (Craig's default stone, 2026-11-30: clearcoat 0 and bump 0.5, the
-    // defaults; its sheen 0.05, Craig's of 2026-12-02)
-    piece: { uniqueness: 1, roughness: 0.3, sheen: 0.05 },
+    // defaults; its sheen 0.05, Craig's of 2026-12-02, 0.1 since task 36
+    // halved what a Sheen draws: textures.js SHEEN_MAX)
+    piece: { uniqueness: 1, roughness: 0.3, sheen: 0.1 },
     board: { roughness: 0.6, bump: 0.4 },
     panel: { roughness: 0.6, bump: 0.4 },
     frame: { roughness: 0.55 },
   },
   wood: {
-    piece: { roughness: 0.6, sheen: 0.15, pattern: 0.5 },
+    piece: { roughness: 0.6, sheen: 0.3, pattern: 0.5 },
     board: { roughness: 0.7, pattern: 0.5 },
     panel: { roughness: 0.7, pattern: 0.5 },
     frame: { roughness: 0.65, pattern: 0.5 },
   },
   metal: {
-    piece: { roughness: 0.1, sheen: 0.3, clearcoat: 0.25, bump: 0.05 },
+    piece: { roughness: 0.1, sheen: 0.6, clearcoat: 0.25, bump: 0.05 },
     board: {
       pattern: 0.05,
       scale: 0.95,
