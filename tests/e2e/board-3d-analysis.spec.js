@@ -229,6 +229,99 @@ test("a count's badge shows over its arrow", async ({ page }) => {
   ).toBe(true);
 });
 
+test("a head nearer the eye covers a badge behind it", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  // White's stack on c4 comes down toward the eye: a black piece is left
+  // on c3, so its badge there is black's; the head ends on the tall stack
+  // on c2, which from the front stands as high in the view as that badge
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "x5/x2,211,x2/x5/x2,22222,x2/x5 1 10"]\n\n'
+  );
+  await enter3D(page, "medium", [0, 1.2]);
+  await seedSuggestions(page, [{ ptn: "3c4-12", evaluation: 30 }]);
+  const { shapes } = await settled(page);
+  const [arrow] = shapes.arrows;
+  const badge = arrow.badges.find((b) => !b.inHead);
+  expect(badge.color).toBe(2);
+  const black = rgbOf(await themeColor(page, "player2flatOpaque"));
+  const white = rgbOf(await themeColor(page, "player1flatOpaque"));
+  // Where the badge's disc and the head lie over each other in the view:
+  // half the disc's radius toward the head's middle
+  const at = await page.evaluate(
+    async ({ badge, head }) => {
+      const { camera, suggestionShapes } = await window.app.$scene3d();
+      const cam = window.__vm.BoardScene.camera;
+      const [x, y] = camera.project(cam, [badge.x, badge.y, badge.z]);
+      const [x1] = camera.project(cam, [
+        badge.x + suggestionShapes.BADGE_SIZE / 2,
+        badge.y,
+        badge.z,
+      ]);
+      const middle = ["x", "y", "z"].map(
+        (k) => head.base[k] + (head.tip[k] - head.base[k]) / 3
+      );
+      const [hx, hy] = camera.project(cam, middle);
+      return { radius: Math.abs(x1 - x), apart: Math.hypot(hx - x, hy - y) };
+    },
+    { badge, head: arrow.head }
+  );
+  // (they do overlap: the head's middle is within the disc's reach)
+  expect(at.apart).toBeLessThan(at.radius * 2);
+  const shown = await shownAt(page, badge, [-at.radius * 0.5, 0]);
+  expect(
+    colorMatches(shown, white),
+    `over the badge is ${shown}, the head's white ${white}, black's ${black}`
+  ).toBe(true);
+});
+
+test("the line begins flush with the base of the head it leaves", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "x5/x2,211,x2/x5/x2,22222,x2/x5 1 10"]\n\n'
+  );
+  // From several sides: the line is round, and its end would else show
+  // behind the base wherever that is not seen square on
+  for (const rotation of [
+    [1.2, 1.1],
+    [3.14, 1.2],
+    [-1.57, 1.3],
+  ]) {
+    await setUI(page, "showAnalysisBoard", true);
+    await enter3D(page, "high", rotation);
+    await seedSuggestions(page, [{ ptn: "3c4-12", evaluation: 30 }]);
+    const { shapes } = await settled(page);
+    const [arrow] = shapes.arrows;
+    // Just behind the base's middle, as the eye sees it: half the line's
+    // width back from it
+    const back = await page.evaluate(
+      async ({ tail, width }) => {
+        const { camera } = await window.app.$scene3d();
+        const cam = window.__vm.BoardScene.camera;
+        const at = (p) => camera.project(cam, [p.x, p.y, p.z]);
+        const [bx, by] = at(tail.base);
+        const [tx, ty] = at(tail.tip);
+        const [wx, wy] = at({ ...tail.base, y: tail.base.y + width / 2 });
+        const span = Math.hypot(tx - bx, ty - by);
+        const half = Math.hypot(wx - bx, wy - by);
+        return [(-(tx - bx) / span) * half, (-(ty - by) / span) * half];
+      },
+      { tail: arrow.tail, width: arrow.width }
+    );
+    expect(Math.hypot(...back)).toBeGreaterThan(2);
+    const shown = await shownAt(page, arrow.tail.base, back);
+    // Nothing of the arrow there: the same with the suggestions off
+    await setUI(page, "showAnalysisBoard", false);
+    await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+    await sceneAtRest(page);
+    const bare = await shownAt(page, arrow.tail.base, back);
+    expect(shown, `from ${rotation}`).toEqual(bare);
+  }
+});
+
 test("a piece in front covers a suggestion", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   // c2 holds nine flats; a flat is suggested on c3, behind it from the front
@@ -749,6 +842,27 @@ test.describe("the evaluation bar", () => {
     expect(filled[0]).toBeLessThan(bare[0]);
   });
 
+  test("is the panel's, not in front with the pieces", async ({ page }) => {
+    await loadPTN(page, STACKS_PTN);
+    await enter3D(page, "medium");
+    // What the pass that draws the pieces in front draws
+    const frontCalls = () =>
+      page.evaluate(() => {
+        const { scene } = window.__vm.BoardScene;
+        scene.drawNow();
+        return scene.stats().frontCalls;
+      });
+    const bare = await frontCalls();
+    expect(bare).toBeGreaterThan(0);
+    await setEval(page, 40);
+    expect(await barAtRest(page)).not.toBe(null);
+    await sceneAtRest(page);
+    // Nothing more with the bar: there, with no board under it, it would
+    // show through whatever see-through thing is drawn over it (a faint
+    // suggestion's arrow, lighter where it crosses the bar)
+    expect(await frontCalls()).toBe(bare);
+  });
+
   test("follows the evaluation", async ({ page }) => {
     await loadPTN(page, STACKS_PTN);
     await enter3D(page, "medium");
@@ -828,7 +942,10 @@ test("the top view lines up with the 2D arrow", async ({ page }) => {
     const size = window.app.$store.state.game.config.size;
     const board = document.querySelector(".board").getBoundingClientRect();
     const line = document.querySelector("svg.analysis-overlay line");
-    const head = document.querySelector("svg.analysis-overlay polygon");
+    // (the arrow's own polygon: the one where it leaves lies in a group)
+    const head = document.querySelector(
+      "svg.analysis-overlay g[opacity] > polygon"
+    );
     const at = (x, y) => [
       board.left + (Number(x) / size) * board.width,
       board.top + (Number(y) / size) * board.height,

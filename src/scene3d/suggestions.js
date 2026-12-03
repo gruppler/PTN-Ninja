@@ -31,8 +31,10 @@
 // in sight; the strokes are not drawn where that mark is; and the badges are
 // then drawn there, taking their mark away again (it is a bit of its own,
 // BADGE_MARK, which High's glass, the stencil's other user, never sets and
-// never finds set). With no stencil buffer, an arrow nearer the eye may
-// cover a badge. A badge's depth is pulled BADGE_PULL toward the eye, so
+// never finds set). A head is no line, though: one nearer the eye than a
+// badge covers it as a piece would, so the heads take the mark away where
+// they lie before it, ahead of the strokes. With no stencil buffer, an
+// arrow nearer the eye may cover a badge. A badge's depth is pulled BADGE_PULL toward the eye, so
 // that the stack or the head it lies on does not cut it.
 //
 // A change fades over the squares' marks' FADE_DURATION: a suggestion that
@@ -88,14 +90,17 @@ const RANK_PULL = 0.002;
 // How many steps a tube takes along each arc, and how many sides it has
 const TUBE_STEPS = 16;
 const TUBE_SIDES = 10;
+// How many of its first steps are cut at the base of the head it leaves
+const CUT_STEPS = 4;
 // How far toward the eye a badge's depth is pulled, in squares
 export const BADGE_PULL = 0.15;
 // The stencil's bit that marks where a badge shows
 const BADGE_MARK = 0x80;
 // How a material uses that bit: the badges' mask sets it ("mark"), the
-// strokes are kept off it ("avoid"), the badges are drawn on it ("on": all
-// of them, so that where two overlap their depths settle which shows), and
-// a last pass over the badges takes it away again ("clear")
+// heads take it away where they are nearer the eye ("unmark"), the strokes
+// are kept off it ("avoid"), the badges are drawn on it ("on": all of them,
+// so that where two overlap their depths settle which shows), and a last
+// pass over the badges takes it away again ("clear")
 const stencil = (material, use) => {
   material.stencilWrite = true;
   material.stencilRef = BADGE_MARK;
@@ -106,16 +111,19 @@ const stencil = (material, use) => {
     avoid: NotEqualStencilFunc,
     on: EqualStencilFunc,
     clear: AlwaysStencilFunc,
+    unmark: AlwaysStencilFunc,
   }[use];
   const op = {
     mark: KeepStencilOp,
     avoid: KeepStencilOp,
     on: KeepStencilOp,
     clear: ZeroStencilOp,
+    unmark: KeepStencilOp,
   }[use];
   material.stencilFail = op;
   material.stencilZFail = op;
-  material.stencilZPass = use === "mark" ? ReplaceStencilOp : op;
+  material.stencilZPass =
+    use === "mark" ? ReplaceStencilOp : use === "unmark" ? ZeroStencilOp : op;
   return material;
 };
 // A badge's border, as a share of its radius, and the digits' atlas: ten
@@ -176,6 +184,9 @@ const strokeMaterial = (side) =>
         attribute float across;
         attribute float pull;
         attribute float head;
+        attribute vec3 foot;
+        attribute float clip;
+        varying float vClip;
         varying vec3 vFill;
         varying vec3 vBorder;
         varying vec3 vEdges;
@@ -188,6 +199,21 @@ const strokeMaterial = (side) =>
           vRim = rim;
           vAlpha = alpha;
           vec4 eye = modelViewMatrix * vec4(position, 1.0);
+          // The line where it leaves: nothing of it shows behind the base
+          // of the head there ("foot" its middle, "along" the way to its
+          // tip), as the eye sees that base, nor in the base's border
+          // ("clip" wide). How far before that line this point is, in a
+          // measure that runs straight across the view.
+          vClip = 1.0;
+          if (clip > 0.0) {
+            vec3 base = (modelViewMatrix * vec4(foot, 1.0)).xyz;
+            vec3 way = mat3(modelViewMatrix) * along;
+            vec3 toEye = -normalize(base);
+            vec3 seen = way - toEye * dot(way, toEye);
+            float span = length(seen);
+            vec3 pointing = span > 1e-4 ? seen / span : vec3(0.0, 1.0, 0.0);
+            vClip = dot(eye.xyz, pointing) - clip * eye.z / base.z;
+          }
           // A ribbon's or a head's point: "across" to the side of its line,
           // which heads "along", as the eye sees it, so that it faces the
           // eye from wherever it is seen
@@ -231,8 +257,9 @@ const strokeMaterial = (side) =>
         varying vec3 vEdges;
         varying float vRim;
         varying float vAlpha;
+        varying float vClip;
         void main() {
-          if (vAlpha < 0.004) discard;
+          if (vAlpha < 0.004 || vClip < 0.0) discard;
           float d = min(vEdges.x, min(vEdges.y, vEdges.z));
           float w = max(fwidth(d), 1e-6);
           float inside = smoothstep(vRim - w * 0.5, vRim + w * 0.5, d);
@@ -374,6 +401,7 @@ const SIZES = {
   across: 1,
   pull: 1,
   head: 1,
+  clip: 1,
 };
 const NOWHERE = { x: 0, y: 0, z: 0 };
 const UP = new Vector3(0, 1, 0);
@@ -431,6 +459,20 @@ export function createSuggestions(parent, invalidate = () => {}) {
     ],
     SUGGESTION_ORDER
   );
+  // The heads alone (the strokes' part of that mesh's geometry, which this
+  // one draws too), into the stencil alone, after the badges' masks and
+  // their depth: where a head is nearer the eye than a badge, the badge's
+  // mark goes, and the head is then drawn there
+  const unmarks = make(
+    PARTS.flatMap(() => PARTS).map((part) => {
+      const material = stencil(strokeMaterial(DoubleSide), "unmark");
+      material.colorWrite = false;
+      material.depthWrite = false;
+      material.visible = part === "strokes";
+      return material;
+    }),
+    SUGGESTION_ORDER - 0.005
+  );
   const badges = make(badgeMaterial(atlas), SUGGESTION_ORDER + 0.015);
   const clears = make(badgeMaterial(atlas, "clear"), SUGGESTION_ORDER + 0.018);
   const EMPTY = {
@@ -444,6 +486,8 @@ export function createSuggestions(parent, invalidate = () => {}) {
       "across",
       "pull",
       "head",
+      "foot",
+      "clip",
     ],
     badges: [
       "corner",
@@ -477,13 +521,17 @@ export function createSuggestions(parent, invalidate = () => {}) {
     mesh.geometry = geometry;
   };
   setGeometry(drawn, blankOf(EMPTY.strokes));
+  unmarks.geometry.dispose();
+  unmarks.geometry = drawn.geometry;
   setGeometry(badges, blankOf(EMPTY.badges));
   // (the mask draws the badges' own geometry)
   masks.geometry.dispose();
   masks.geometry = badges.geometry;
   clears.geometry.dispose();
   clears.geometry = badges.geometry;
-  [masks, drawn, badges, clears].forEach((mesh) => (mesh.visible = false));
+  [masks, unmarks, drawn, badges, clears].forEach(
+    (mesh) => (mesh.visible = false)
+  );
 
   // The small pieces' shapes, and their hulls' pushes
   const plain = (geometry) =>
@@ -547,7 +595,9 @@ export function createSuggestions(parent, invalidate = () => {}) {
       along = NOWHERE,
       across = 0,
       pull = 0,
-      head = 0
+      head = 0,
+      foot = NOWHERE,
+      clip = 0
     ) => {
       data.position.push(p.x, p.y, p.z);
       data.fill.push(fill.r, fill.g, fill.b);
@@ -559,6 +609,8 @@ export function createSuggestions(parent, invalidate = () => {}) {
       data.across.push(across);
       data.pull.push(pull);
       data.head.push(head);
+      data.foot.push(foot.x, foot.y, foot.z);
+      data.clip.push(clip);
     };
     const span = (key, name, data, from) => {
       const range = ranges.get(key) || {};
@@ -582,10 +634,37 @@ export function createSuggestions(parent, invalidate = () => {}) {
       // same from every side. Its arcs stand in the upright plane along
       // the move, so each ring is drawn about the level line across it.
       const side = { x: arrow.head.way.z, y: 0, z: -arrow.head.way.x };
+      // Where it leaves, it begins at the base of the head there, inside
+      // that base's border, wherever it is seen from (the shader's work:
+      // its first steps are cut at that line)
+      const leaves = arrow.tail && {
+        foot: arrow.tail.base,
+        way: {
+          x: arrow.tail.tip.x - arrow.tail.base.x,
+          y: arrow.tail.tip.y - arrow.tail.base.y,
+          z: arrow.tail.tip.z - arrow.tail.base.z,
+        },
+      };
       const tube = (data, radius, beyond, color) => {
-        const point = (p) =>
+        const free = (p) =>
           vertex(data, p, color, color, none, alpha, NOWHERE, 0, pull);
-        arrow.arcs.forEach((arc) => {
+        const cut = (p) =>
+          vertex(
+            data,
+            p,
+            color,
+            color,
+            none,
+            alpha,
+            leaves.way,
+            0,
+            pull,
+            0,
+            leaves.foot,
+            rim
+          );
+        arrow.arcs.forEach((arc, n) => {
+          let point = free;
           const rings = [];
           for (let i = 0; i <= TUBE_STEPS; i++) {
             const t = i / TUBE_STEPS;
@@ -618,6 +697,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
             rings.push({ centre, ring });
           }
           for (let i = 0; i < TUBE_STEPS; i++) {
+            point = leaves && n === 0 && i < CUT_STEPS ? cut : free;
             const here = rings[i].ring;
             const next = rings[i + 1].ring;
             for (let j = 0; j < TUBE_SIDES; j++) {
@@ -633,9 +713,11 @@ export function createSuggestions(parent, invalidate = () => {}) {
           const first = rings[0];
           const last = rings[TUBE_STEPS];
           for (let j = 0; j < TUBE_SIDES; j++) {
+            point = leaves && n === 0 ? cut : free;
             point(first.centre);
             point(first.ring[j + 1]);
             point(first.ring[j]);
+            point = free;
             point(last.centre);
             point(last.ring[j]);
             point(last.ring[j + 1]);
@@ -843,6 +925,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       );
     });
     setGeometry(drawn, geometry);
+    unmarks.geometry = geometry;
     const badgeGeometry = toGeometry(badge, sizes);
     badgeGeometry.setIndex(badgeIndex);
     setGeometry(badges, badgeGeometry);
@@ -852,6 +935,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
     // compiled with the scene
     drawn.visible = before > 0;
     badges.visible = masks.visible = clears.visible = badge.alpha.length > 0;
+    unmarks.visible = drawn.visible && badges.visible;
     shownCount = count;
   };
   let shownCount = { arrows: 0, pieces: 0, badges: 0 };
@@ -1005,6 +1089,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       parent.remove(group);
       drawn.geometry.dispose();
       drawn.material.forEach((material) => material.dispose());
+      unmarks.material.forEach((material) => material.dispose());
       badges.geometry.dispose();
       badges.material.dispose();
       masks.material.dispose();

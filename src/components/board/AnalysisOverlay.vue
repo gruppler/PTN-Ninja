@@ -60,11 +60,8 @@
             :stroke-width="el.borderStrokeWidth"
             stroke-linecap="round"
           />
-          <polygon
-            :points="el.headPoints"
-            :class="[el.headClass, el.headBorderClass]"
-            :stroke-width="el.headBorderWidth"
-          />
+          <!-- Where it leaves, under the arrowhead: on a short arrow its
+               tip reaches into the arrowhead, which covers it -->
           <g v-for="(drop, di) in el.drops" :key="'d' + di">
             <polygon
               v-if="drop.isPickup"
@@ -73,6 +70,11 @@
               :stroke-width="el.headBorderWidth"
             />
           </g>
+          <polygon
+            :points="el.headPoints"
+            :class="[el.headClass, el.headBorderClass]"
+            :stroke-width="el.headBorderWidth"
+          />
           <line
             :x1="el.x1"
             :y1="el.y1"
@@ -501,18 +503,10 @@ export default {
         const pCy = from.y + oy + ndy * (sourceAdvance + 0.03);
         const pLen = 0.2;
         const pHalf = 0.1;
+        const pTipX = pCx + ndx * pLen * 0.6;
+        const pTipY = pCy + ndy * pLen * 0.6;
         const pBackX = pCx - ndx * pLen * 0.4;
         const pBackY = pCy - ndy * pLen * 0.4;
-        // Its tip no farther than the arrowhead's base: on a short arrow
-        // (a tall stack's, drawn from its top) it would poke out of the
-        // arrowhead
-        const room = Math.max(
-          (baseX - pBackX) * ndx + (baseY - pBackY) * ndy,
-          0
-        );
-        const pReach = Math.min(pLen, room);
-        const pTipX = pBackX + ndx * pReach;
-        const pTipY = pBackY + ndy * pReach;
         const plx = pBackX + px * pHalf;
         const ply2 = pBackY + py * pHalf;
         const prx = pBackX - px * pHalf;

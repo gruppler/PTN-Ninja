@@ -139,6 +139,9 @@ export function createEvalBar(parent, invalidate = () => {}) {
     );
 
   return {
+    // (for the scene, which leaves it out of its front pass)
+    mesh,
+
     // Where the panel is (the layout's `panel`, or null for none), whether
     // it lies under the board, and how many pixels a square is
     setPanel(panel, under, unit) {

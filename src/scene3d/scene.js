@@ -938,6 +938,12 @@ export function createScene(
     // The marks on the squares belong to the board too: in front only while
     // it turns, with it
     highlightGroup.visible = Boolean(ride);
+    // The evaluation bar is the panel's, which is never in front: drawn
+    // here, with no panel under it, it would show through whatever
+    // see-through thing lies over it (a faint suggestion's arrow, lighter
+    // where it crosses the bar)
+    const barShown = evalBar.mesh.visible;
+    evalBar.mesh.visible = false;
     // The glass behind glass (glass.js), and High's hook and patches as
     // this pass draws them: from a copy of this pass, under the nearest
     // glass, so that what this pass draws behind a glass piece (the opaque
@@ -973,6 +979,7 @@ export function createScene(
       surfaces.forEach((material) => (material.colorWrite = true));
       labelGroup.visible = true;
       highlightGroup.visible = true;
+      evalBar.mesh.visible = barShown;
       renderer.setClearColor(clearColor, 1);
     }
     frontContext.globalCompositeOperation = "copy";
