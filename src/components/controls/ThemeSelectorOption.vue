@@ -42,7 +42,7 @@
 import GameThumbnail from "./GameThumbnail";
 
 import { BOARD_STYLES } from "../../themes";
-import { themeMaterialSet, themeTextures } from "../../utils/materials";
+import { themeTextures } from "../../utils/materials";
 
 const width = 85;
 export const heights = {
@@ -79,14 +79,14 @@ export default {
     game() {
       return this.$store.state.game;
     },
-    // The textures the theme draws with when chosen, each once, the
-    // board's first, then the pieces' (utils/materials.js themeTextures):
-    // its own materials, or mine where it has none or mine are put over the
-    // theme's; none where that set has none. The theme on the board as it
-    // is drawn, with the editors' changes not yet kept and the set the
-    // Materials dialog edits
+    // The textures of the theme's own materials, each once, the board's
+    // first, then the pieces' (utils/materials.js themeTextures); none for a
+    // theme without materials of its own, whatever mine are. The theme on
+    // the board as it is drawn, with the editors' changes to it not yet kept
+    // (the Materials dialog's to its own materials among them; its changes
+    // to mine are not the theme's)
     materials() {
-      const { ui, themeEditor } = this.$store.state;
+      const { ui } = this.$store.state;
       const current = Boolean(ui.theme) && ui.theme.id === this.theme.id;
       const theme = current ? ui.theme : this.theme;
       const style = theme.boardStyle;
@@ -95,11 +95,6 @@ export default {
         // (a styled board draws its dark squares' colour as the ground,
         // as the Materials dialog's `shaped`)
         shaped: style !== "blank" && BOARD_STYLES.includes(style),
-        materials: themeMaterialSet(
-          ui,
-          theme,
-          current && themeEditor ? themeEditor.materialsTarget : null
-        ),
       })
         .map((texture) => this.$t("materials.textures." + texture))
         .join(", ");

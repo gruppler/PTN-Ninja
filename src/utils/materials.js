@@ -581,21 +581,6 @@ export function shownMaterialSet(ui, editing = null) {
     : normalizeMaterialSet(ui.board3DMaterials);
 }
 
-// The set `theme` draws with when chosen (task 35): its own, as
-// shownMaterialSet decides with it on the board (mine where it has none or
-// mine are put over the theme's), `editing` as there
-export function themeMaterialSet(ui, theme, editing = null) {
-  ui = ui || {};
-  return shownMaterialSet(
-    {
-      theme,
-      board3DMaterials: ui.board3DMaterials,
-      board3DMaterialsOverTheme: ui.board3DMaterialsOverTheme,
-    },
-    editing
-  );
-}
-
 // Whose materials show with the Materials dialog closed: "theme" or "mine"
 export function normalMaterialTarget(ui) {
   ui = ui || {};
@@ -928,19 +913,12 @@ export function alphaChanges(colors, reference) {
 // slotLook decides). Dark Squares count only where they draw something (a
 // checkered board's, or the ground of a styled one: `checker`, `shaped`),
 // a border's part only where its piece shows a border. None for a theme
-// without materials. `materials`: the set it draws with, where that is not
-// its own (themeMaterialSet); its colours still decide glass.
-export function themeTextures(
-  theme,
-  { checker = false, shaped = false, materials } = {}
-) {
-  if (materials === undefined) {
-    materials = theme && theme.materials;
-  }
-  if (!theme || !hasMaterials(materials)) {
+// without materials.
+export function themeTextures(theme, { checker = false, shaped = false } = {}) {
+  if (!theme || !hasMaterials(theme.materials)) {
     return [];
   }
-  const set = normalizeMaterialSet(materials);
+  const set = normalizeMaterialSet(theme.materials);
   const resolved = resolveMaterials(set);
   const sync = set.players.sync;
   const players = sync ? [1] : [1, 2];

@@ -3,10 +3,13 @@
 // ThemeSelectorOption.vue): a theme that carries 3D materials names the
 // textures they draw under its name, each once, the board's first, then the
 // pieces' (task 31); a theme without shows its name alone, its row as tall
-// as before
+// as before, whatever My Materials hold (task 36)
 const { test, expect } = require("./helpers");
 
 const OWN = "theme-list-own";
+// (the themes the guard below imports and copies, by their names' IDs)
+const IMPORTED = "list-imported";
+const COPIED = "list-zen-copy";
 
 const openSelector = async (page) => {
   await page.locator(".board-toggles .board-prefs-btn").click();
@@ -62,22 +65,25 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(async ({ page }) => {
   await closeSelector(page);
-  await page.evaluate(async (own) => {
-    const { state, dispatch } = window.app.$store;
-    if (state.ui.themeID === own) {
-      await dispatch("ui/SET_UI", ["themeID", "classic"]);
-    }
-    await dispatch("ui/SET_UI", [
-      "themes",
-      state.ui.themes.filter((theme) => theme.id !== own),
-    ]);
-    // (mine, and whose show, as a fresh user has them)
-    await dispatch("ui/SET_UI", [
-      "board3DMaterials",
-      state.ui.defaults.board3DMaterials,
-    ]);
-    await dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", false]);
-  }, OWN);
+  await page.evaluate(
+    async (own) => {
+      const { state, dispatch } = window.app.$store;
+      if (own.includes(state.ui.themeID)) {
+        await dispatch("ui/SET_UI", ["themeID", "classic"]);
+      }
+      await dispatch("ui/SET_UI", [
+        "themes",
+        state.ui.themes.filter((theme) => !own.includes(theme.id)),
+      ]);
+      // (mine, and whose show, as a fresh user has them)
+      await dispatch("ui/SET_UI", [
+        "board3DMaterials",
+        state.ui.defaults.board3DMaterials,
+      ]);
+      await dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", false]);
+    },
+    [OWN, IMPORTED, COPIED]
+  );
 });
 
 // A copy of Classic as a theme of your own, under OWN, with `more`
@@ -136,33 +142,153 @@ test("a theme of your own names its materials too", async ({ page }) => {
   );
 });
 
-// (task 35) Each row names what the theme draws with when chosen: a theme
-// without materials of its own draws mine (My Materials), and so names
-// them; with "Use My Materials Over the Theme's" on, every theme does
-test("a theme without materials of its own names mine", async ({ page }) => {
+// (task 36) A theme of your own carrying materials names them, however it
+// came by them: imported, copied from a built-in theme that has them, or
+// given them through the Materials dialog; mine (metal) never show for it
+test("a theme of your own names its materials, imported, copied or given", async ({
+  page,
+}) => {
+  await setMine(page, { all: { texture: "metal" } });
+  // Imported (theme code, as Import in the settings takes it)
+  await page.evaluate(async () => {
+    const { getters, dispatch } = window.app.$store;
+    const theme = JSON.parse(JSON.stringify(getters["ui/theme"]("classic")));
+    delete theme.isBuiltIn;
+    Object.assign(theme, {
+      name: "List Imported",
+      materials: { all: { texture: "stone" }, board: { texture: "wood" } },
+    });
+    delete theme.id;
+    await dispatch("ui/IMPORT_THEME", JSON.stringify(theme));
+  });
+  // Copied: Zen chosen, renamed in the theme editor and saved
+  await page.evaluate(() =>
+    window.app.$store.dispatch("ui/SET_UI", ["themeID", "zen"])
+  );
+  await page.evaluate(async () => {
+    await window.app.$router.push("/theme").catch(() => {});
+  });
+  const editor = page.locator(".theme-config");
+  await expect(editor).toBeVisible();
+  await editor.getByLabel("Name").fill("List Zen Copy");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$store.state.ui.themeID))
+    .toBe(COPIED);
+  // Given through the dialog: a theme of your own with none, chosen, its
+  // own set picked in the Materials dialog and given Wood
+  await saveOwn(page);
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("ui/SET_UI", ["themeID", id]),
+    OWN
+  );
+  await page.evaluate(async () => {
+    await window.app.$router.push("/materials").catch(() => {});
+  });
+  const dialog = page.locator(".materials-config .dialog-content");
+  await expect(dialog).toBeVisible();
+  await dialog.locator('[data-material-target="theme"]').click();
+  await expect(
+    dialog.locator('[data-material-target][aria-pressed="true"]')
+  ).toHaveAttribute("data-material-target", "theme");
+  await dialog.locator('[data-material-part="all"]').click();
+  const editing = dialog.locator("[data-material-editing]");
+  await expect(editing).toHaveAttribute("data-material-editing", "all");
+  await editing
+    .locator(".material-textures [data-texture]")
+    .filter({ hasText: /^\s*Wood\s*$/ })
+    .click();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate((id) => {
+        const theme = window.app.$store.state.ui.themes.find(
+          (theme) => theme.id === id
+        );
+        return theme.materials && theme.materials.all.texture;
+      }, OWN)
+    )
+    .toBe("wood");
+  await openSelector(page);
+  await expect(subtitle(await row(page, "List Imported"))).toHaveText(
+    "Wood, Stone"
+  );
+  await expect(subtitle(await row(page, "List Zen Copy"))).toHaveText(
+    "Wood, Stone"
+  );
+  await expect(subtitle(await row(page, "My Own"))).toHaveText("Wood");
+});
+
+// (task 36) Each row names only the theme's own materials: a theme without
+// any shows its name alone, whatever mine (My Materials) hold, chosen or
+// not, and with "Use My Materials Over the Theme's" on a theme with its own
+// still names them
+test("a theme without materials of its own names none, whatever mine are", async ({
+  page,
+}) => {
   await saveOwn(page);
   await setMine(page, {
     all: { texture: "wood" },
     board: { texture: "metal" },
   });
   await openSelector(page);
-  await expect(subtitle(await row(page, "My Own"))).toHaveText("Metal, Wood");
-  await expect(subtitle(await row(page, "Classic"))).toHaveText("Metal, Wood");
+  await expect(subtitle(await row(page, "My Own"))).toHaveCount(0);
+  await expect(subtitle(await row(page, "Classic"))).toHaveCount(0);
   // (a theme with its own: its own)
   await expect(subtitle(await row(page, "Zen"))).toHaveText("Wood, Stone");
   await closeSelector(page);
-  await page.evaluate(() =>
-    window.app.$store.dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", true])
-  );
-  await openSelector(page);
-  await expect(subtitle(await row(page, "Zen"))).toHaveText("Metal, Wood");
-  await expect(subtitle(await row(page, "Luna"))).toHaveText("Metal, Wood");
-  await closeSelector(page);
-  // Mine with nothing set: a theme without its own names none
-  await setMine(page, null);
+  // Chosen (drawn with mine), and mine over every theme's
+  await page.evaluate(async (id) => {
+    const { dispatch } = window.app.$store;
+    await dispatch("ui/SET_UI", ["themeID", id]);
+    await dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", true]);
+  }, OWN);
   await openSelector(page);
   await expect(subtitle(await row(page, "My Own"))).toHaveCount(0);
-  await expect(subtitle(await row(page, "Zen"))).toHaveCount(0);
+  await expect(subtitle(await row(page, "Zen"))).toHaveText("Wood, Stone");
+  await expect(subtitle(await row(page, "Luna"))).toHaveText("Stone, Painted");
+});
+
+// (task 36) The Materials dialog editing mine leaves the row of the theme
+// chosen as its own materials are
+test("the dialog's changes to mine leave the chosen theme's row as it is", async ({
+  page,
+}) => {
+  await saveOwn(page, { materials: { all: { texture: "metal" } } });
+  await page.evaluate(
+    (id) => window.app.$store.dispatch("ui/SET_UI", ["themeID", id]),
+    OWN
+  );
+  await page.evaluate(async () => {
+    await window.app.$router.push("/theme/materials").catch(() => {});
+  });
+  const dialog = page.locator(".materials-config .dialog-content");
+  await expect(dialog).toBeVisible();
+  await expect(page.locator(".theme-config-list")).toBeVisible();
+  await dialog.locator('[data-material-target="mine"]').click();
+  await expect(
+    dialog.locator('[data-material-target][aria-pressed="true"]')
+  ).toHaveAttribute("data-material-target", "mine");
+  await dialog.locator('[data-material-part="all"]').click();
+  const editing = dialog.locator("[data-material-editing]");
+  await expect(editing).toHaveAttribute("data-material-editing", "all");
+  await editing
+    .locator(".material-textures [data-texture]")
+    .filter({ hasText: /^\s*Wood\s*$/ })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const mine = window.app.$store.state.ui.board3DMaterials;
+        return mine && mine.all && mine.all.texture;
+      })
+    )
+    .toBe("wood");
+  await page.locator(".theme-config-list .q-field__control").first().click();
+  await expect(page.locator(".theme-selector-option").first()).toBeVisible();
+  await expect(subtitle(await row(page, "My Own"))).toHaveText("Metal");
 });
 
 // (task 35) A theme of your own whose materials the Materials dialog
