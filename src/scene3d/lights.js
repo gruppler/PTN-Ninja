@@ -238,44 +238,28 @@ export const SHADOW_RADIUS = 4;
 // The most it may be: the tuning panel's limit
 export const SHADOW_RADIUS_MAX = 12;
 // The lamps' shadows are three.js's PCF: each shadow test compares the
-// surface's depth with the map's at taps over a disc (the hardware's 2 x 2
-// compare at each), and the share of them it passes is its light. Each tap
-// is a plain depth test, so a point is shaded by what lies between it and
-// the lamp, never lit by what lies below it or past it (a variance map's
-// two moments, which three.js's VSM keeps, mixed the two: task 32's reserve
-// pile lightened inside a tall pile's soft edge, task 35's shadow hard and
-// stepped on a raised piece's top).
+// surface's depth with the map's at taps over a disc (a Vogel disc, the
+// hardware's 2 x 2 compare at each), and the share of them it passes is
+// its light. Each tap is a plain depth test, so a point is shaded by what
+// lies between it and the lamp, never lit by what lies below it or past
+// it (a variance map's two moments, which three.js's VSM keeps, mixed the
+// two: task 32's reserve pile lightened inside a tall pile's soft edge,
+// task 35's shadow hard and stepped on a raised piece's top).
 // The disc's radius is the softness times SHADOW_SPREAD, in texels, so that
 // a shadow's edge on the board is as wide as the VSM blur's was at the same
-// softness (task 36). Its taps lie still (no turn by pixel, as three.js's),
-// so a penumbra shows no grain and nothing crawls as the view moves.
-// A see-through piece casts in an ordered dither of 4 x 4 texels
-// (materials.js seeThroughShadowMaterial), which taps at any points of a
-// disc read unevenly, by where the surface falls among the texels: a fixed
-// stipple under glass that a moving piece's shadow slid over (task 36 fix
-// 1: at Low a quarter's share read from 0.15 to 0.38). So the taps lie a
-// whole number of texels apart, and their offsets fall on every place of a
-// 4 x 4 block alike: SHADOW_TAPS (16) at a Vogel disc's points, each moved
-// to the nearest point a whole number of blocks from its own place in the
-// block (at most 2 texels); all of them read their 2 x 2 texels with the
-// same weights, so the dither's share is read exactly wherever the surface
-// is. Twice as many (two such sets, from a disc of 32) once the radius is
-// past SHADOW_TAPS_WIDE texels, for the key lamp; the fill lamps, which
-// give an eighth of its light each, keep one set (fillTaps). The offsets
-// are constants: no sqrt, sin or cos in any pixel, and nothing is
-// compiled as the softness or the tier changes.
+// softness (task 36: 10% to 90% across a flat's shadow 0.15 over the board,
+// at Softness 4, Low/Medium/High 0.089/0.083/0.080 of a square, against
+// VSM's 0.089/0.094/0.082). Its taps lie still (no turn by pixel, as
+// three.js's), so a penumbra shows no grain and nothing crawls as the view
+// moves; there are SHADOW_TAP_DENSITY per texel of softness (fewer, 2,
+// drew a wall's soft edge in steps of a sixth of its depth), at least
+// SHADOW_TAPS_MIN and at most SHADOW_TAPS_MAX: as the tier's map grows, and
+// the softness with it in texels, so do the taps (at the default, Low 8,
+// Medium 16, High 32 a lamp), and nothing is compiled when either changes.
 const SHADOW_SPREAD = 0.75;
-const SHADOW_TAPS = 16;
-const SHADOW_TAPS_WIDE = 4;
-// The Vogel disc's points of `n` taps, of radius 1
-const vogelDisc = (n) =>
-  Array.from({ length: n }, (_, i) => {
-    const r = Math.sqrt((i + 0.5) / n);
-    const theta = i * 2.399963229728653;
-    return `vec2( ${(r * Math.cos(theta)).toFixed(6)}, ${(
-      r * Math.sin(theta)
-    ).toFixed(6)} )`;
-  }).join(", ");
+const SHADOW_TAP_DENSITY = 4;
+const SHADOW_TAPS_MIN = 4;
+const SHADOW_TAPS_MAX = 32;
 // How far a surface is taken toward its lamp along its normal before its
 // shadow test (three.js's normalBias), in texels of its lamp's map at the
 // board, so the same share of a texel at every tier, and how far nearer the
@@ -285,8 +269,8 @@ const vogelDisc = (n) =>
 const SHADOW_NORMAL_BIAS = 1.5;
 const SHADOW_BIAS = -0.0002;
 // Each surface is also taken out along its normal by the disc's reach (its
-// radius and SHADOW_FOOT more texels: the 2 a tap is moved by onto whole
-// texels, and the hardware compare's own 1) in the world, times the sine of the angle between its normal and its lamp's
+// radius and SHADOW_FOOT more texels, the hardware compare's own reach) in
+// the world, times the sine of the angle between its normal and its lamp's
 // ray (pcfShadows's shadowReach, in the vertex shader). A face the lamp
 // lights at a slant otherwise has taps over its own piece beyond its edge:
 // a flat's end face reads its own top, which lies behind the face's plane
@@ -296,7 +280,7 @@ const SHADOW_BIAS = -0.0002;
 // surface's tangent plane, where a convex piece has nothing; a face looking
 // at its lamp (the board under the key lamp) is hardly moved, so a shadow
 // stays at a piece's foot.
-const SHADOW_FOOT = 3;
+const SHADOW_FOOT = 1;
 // three.js's PCF test, as pcfShadows changes it: from its taps' turn to
 // their sum
 const PCF_HEAD =
@@ -305,37 +289,20 @@ const PCF_TAPS_START =
   "float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;";
 const PCF_TAPS_END = ") * 0.2;";
 const PCF_RADIUS = "vec2 radius = shadowRadius * texelSize;";
-// What the taps take from three.js's test: its result, the map's texel and
-// the point tested
-const PCF_NEEDS = [
-  "float shadow = 1.0;",
-  "vec2 texelSize = vec2( 1.0 ) / shadowMapSize;",
-  "shadowCoord.xyz /= shadowCoord.w;",
-];
-const PCF_MARK = "SHADOW_WHOLE_TAPS";
-// (a fill lamp's radius is given negative: fillTaps)
+const PCF_MARK = "SHADOW_TAPS_MAX";
 const PCF_TAPS = /* glsl */ `
-        const vec2 SHADOW_DISC_1[ ${SHADOW_TAPS} ] = vec2[ ${SHADOW_TAPS} ]( ${vogelDisc(
-  SHADOW_TAPS
-)} );
-        const vec2 SHADOW_DISC_2[ ${2 * SHADOW_TAPS} ] = vec2[ ${
-  2 * SHADOW_TAPS
-} ]( ${vogelDisc(2 * SHADOW_TAPS)} );
-        float shadowSpan = abs( shadowRadius ) * ${SHADOW_SPREAD.toFixed(4)};
-        int taps = shadowRadius > ${SHADOW_TAPS_WIDE.toFixed(
+        float shadowTaps = clamp( ceil( ${SHADOW_TAP_DENSITY.toFixed(
           1
-        )} / ${SHADOW_SPREAD.toFixed(4)} ? ${2 * SHADOW_TAPS} : ${SHADOW_TAPS};
+        )} * shadowRadius ), ${SHADOW_TAPS_MIN.toFixed(
+  1
+)}, ${SHADOW_TAPS_MAX.toFixed(1)} );
+        int taps = int( shadowTaps );
         shadow = 0.0;
-        for ( int i = 0; i < ${2 * SHADOW_TAPS}; i ++ ) {
+        for ( int i = 0; i < ${SHADOW_TAPS_MAX}; i ++ ) {
           if ( i >= taps ) break;
-          vec2 tapAt = ( taps == ${SHADOW_TAPS} ? SHADOW_DISC_1[ i & ${
-  SHADOW_TAPS - 1
-} ] : SHADOW_DISC_2[ i ] ) * shadowSpan;
-          vec2 place = vec2( float( i & 3 ), float( ( i >> 2 ) & 3 ) ) - 1.5;
-          vec2 tap = place + 4.0 * floor( ( tapAt - place ) * 0.25 + 0.5 );
-          shadow += texture( shadowMap, vec3( shadowCoord.xy + tap * texelSize, shadowCoord.z ) );
+          shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, taps, 0.0 ) * radius, shadowCoord.z ) );
         }
-        shadow /= float( taps ); // ${PCF_MARK}`;
+        shadow /= shadowTaps; // ${PCF_MARK}`;
 // The spot lamps' normal offset in three.js's shadow coordinates (vertex
 // shader), as pcfShadows adds shadowReach to it
 const REACH_BIAS =
@@ -357,9 +324,9 @@ const reachFunction = () => /* glsl */ `
 			vec4 step = m * vec4( n, 0.0 );
 			vec2 along = ( step.xy - at.xy / at.w * step.w ) / at.w;
 			float across = 0.5 / ( ${Math.tan(LAMP_ANGLE).toFixed(6)} * at.w );
-			float reach = ( abs( radius ) * ${SHADOW_SPREAD.toFixed(
-        4
-      )} + ${SHADOW_FOOT.toFixed(1)} ) / mapSize / across;
+			float reach = ( radius * ${SHADOW_SPREAD.toFixed(4)} + ${SHADOW_FOOT.toFixed(
+  1
+)} ) / mapSize / across;
 			return reach * min( length( along ) / across, 1.0 ); // ${PCF_MARK}
 		}`;
 // Whether three.js's PCF test is already pcfShadows's: read from its text, so
@@ -390,10 +357,6 @@ export function pcfShadows({ chunks = ShaderChunk } = {}) {
     end < 0 ||
     radius < 0 ||
     radius > start ||
-    PCF_NEEDS.some((need) => {
-      const at = text.indexOf(need, head);
-      return at < 0 || at > start;
-    }) ||
     vertex.split(REACH_BIAS).length !== 2 ||
     vertexPars.split(REACH_PARS_AFTER).length !== 2
   ) {
@@ -404,6 +367,7 @@ export function pcfShadows({ chunks = ShaderChunk } = {}) {
   }
   chunks.shadowmap_pars_fragment =
     text.slice(0, radius) +
+    `vec2 radius = shadowRadius * ${SHADOW_SPREAD.toFixed(4)} * texelSize;` +
     text.slice(radius + PCF_RADIUS.length, start) +
     PCF_TAPS +
     text.slice(end + PCF_TAPS_END.length);
@@ -593,12 +557,6 @@ export function setLightLook(group, look = {}) {
   });
 }
 
-// A fill lamp takes one set of taps where the key lamp takes two (see
-// SHADOW_TAPS): its shadow test is told so by its radius, given negative
-// (three.js passes it on as it is; its PCF uses it for nothing else). -1
-// for a fill lamp, 1 for the key lamp.
-const fillTaps = (light) =>
-  light.userData.lamp && !light.userData.lamp.full ? -1 : 1;
 // A lamp's softness: the softness in use (setLightLook's shadowRadius) times
 // the group's radiusScale (setShadowSize), in texels of its map; and its
 // normal bias, SHADOW_NORMAL_BIAS of its map's texels at the board
@@ -607,9 +565,7 @@ const softenLamp = (group, light) => {
     group.userData.softness === undefined
       ? SHADOW_RADIUS
       : group.userData.softness;
-  // (a fill lamp's given negative: fillTaps)
-  light.shadow.radius =
-    fillTaps(light) * softness * (group.userData.radiusScale || 1);
+  light.shadow.radius = softness * (group.userData.radiusScale || 1);
   const distance = light.position.length() || 1;
   // (in texels of its map at Medium's size, so the same at every tier)
   const texel =
@@ -646,7 +602,7 @@ export const lampShadows = (group) =>
     .filter((light) => light.userData.lamp)
     .map((light) => ({
       mapSize: light.shadow.mapSize.x,
-      radius: Math.abs(light.shadow.radius),
+      radius: light.shadow.radius,
       autoUpdate: light.shadow.autoUpdate,
     }));
 
