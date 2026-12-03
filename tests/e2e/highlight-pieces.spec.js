@@ -6,8 +6,8 @@ const fs = require("fs");
 /**
  * The last move can be shown by outlining the pieces it moved, in place of
  * highlighting its squares. Each of those pieces gets a ring of its own, drawn
- * on top of it at its edge, with the piece's border going on inside the ring
- * to meet the fill, so that it never covers the pieces beneath.
+ * on top of it in place of its border and as wide, so that it never covers
+ * the pieces beneath.
  */
 
 // Ends with a stack spread over three squares: one piece onto c4's stack, one
@@ -51,8 +51,8 @@ const ringed = (page) =>
 /**
  * Each ring with its piece, in CSS pixels: whether it covers exactly the
  * piece's box; whether it draws any boxes inside its own; how thick it is
- * and how far in the border goes on to the fill; the corners of the ring and
- * its piece; and the piece's border width.
+ * and how many bands it draws; the corners of the ring and its piece; and the
+ * piece's border width.
  */
 const ringGeometry = (page) =>
   page.evaluate(() =>
@@ -61,12 +61,12 @@ const ringGeometry = (page) =>
         const pieceEl = ring.closest(".piece");
         const stone = pieceEl.querySelector(".stone:not(.ring)");
         const piece = pieceEl.__vue__.piece;
-        // The ring and the border band are inset shadows, outermost first,
-        // whose corners shrink by their spread
+        // The ring is an inset shadow, whose corners shrink by its spread
         const style = getComputedStyle(ring);
-        const [thickness, borderReach] = style.boxShadow
+        const bands = style.boxShadow
           .split(/,(?![^(]*\))/)
           .map((shadow) => parseFloat(shadow.trim().split(/\s+/).at(-2)));
+        const thickness = bands[0];
         const innerBoxes = ["::before", "::after"].filter(
           (pseudo) => getComputedStyle(ring, pseudo).content !== "none"
         );
@@ -86,7 +86,7 @@ const ringGeometry = (page) =>
           border: vars["piece-border-width"] * 0.013 * square,
           innerBoxes,
           thickness,
-          borderReach,
+          bands: bands.length,
           corners: {
             ring: corner(style),
             piece: corner(getComputedStyle(stone)),
@@ -97,19 +97,27 @@ const ringGeometry = (page) =>
     )
   );
 
-// A ring is as thick as 0.025 of a square, but at least 2px
-const expectThickness = (thickness, square, id) =>
-  expect(thickness, id).toBeCloseTo(Math.max(2, square * 0.025), 1);
+// The thinnest border a theme can draw, as a fraction of a square
+const THINNEST = 0.013;
 
-// A ring's corners are concentric with its fill's, which are an unringed
-// piece's: 0.05 of a square less the border. The piece under it takes the
-// ring's outer corners.
+// A ring is as thick as the piece's border, or as the thinnest border where
+// the theme draws none, and it's the only band drawn
+const expectThickness = (ring) => {
+  expect(ring.bands, ring.id).toBe(1);
+  expect(ring.thickness, ring.id).toBeCloseTo(
+    Math.max(ring.border, ring.square * THINNEST),
+    1
+  );
+};
+
+// A ring's corners are concentric with its fill's: 0.05 of a square less the
+// ring. The piece under it takes the ring's outer corners.
 const expectCorners = (ring) => {
   if (ring.isCapstone) {
     return;
   }
-  const fill = Math.max(0, ring.square * 0.05 - ring.border);
-  expect(ring.corners.ring, ring.id).toBeCloseTo(fill + ring.borderReach, 1);
+  const fill = Math.max(0, ring.square * 0.05 - ring.thickness);
+  expect(ring.corners.ring, ring.id).toBeCloseTo(fill + ring.thickness, 1);
   expect(ring.corners.piece, ring.id).toBeCloseTo(ring.corners.ring, 1);
 };
 
@@ -274,8 +282,8 @@ test("rings each piece the ply moved", async ({ page }) => {
   expect(await page.locator(".stone.outline").count()).toBe(0);
 });
 
-for (const borderWidth of [1, 2, 6]) {
-  test(`a ring sits at the piece's edge, the border going on inside it to the fill (border ${borderWidth})`, async ({
+for (const borderWidth of [1, 2, 4]) {
+  test(`a ring takes the place of the piece's border, as wide as it (border ${borderWidth})`, async ({
     page,
   }) => {
     await setUI(page, "highlightPieces", true);
@@ -285,19 +293,13 @@ for (const borderWidth of [1, 2, 6]) {
       expect(ring.sameBox, ring.id).toBe(true);
       // Drawn from the one box, so it can't snap to the pixel grid unevenly
       expect(ring.innerBoxes, ring.id).toEqual([]);
-      expectThickness(ring.thickness, ring.square, ring.id);
-      // What's left of the border, but at least a pixel of it
-      const left = Math.max(
-        Math.min(1, ring.border),
-        ring.border - ring.thickness
-      );
-      expect(ring.borderReach, ring.id).toBeCloseTo(ring.thickness + left, 1);
+      expectThickness(ring);
       expectCorners(ring);
     }
   });
 }
 
-test("a ring meets the fill when the theme draws no border", async ({
+test("a ring is the thinnest border when the theme draws none", async ({
   page,
 }) => {
   await setUI(page, "highlightPieces", true);
@@ -305,8 +307,8 @@ test("a ring meets the fill when the theme draws no border", async ({
   await expect.poll(async () => (await ringGeometry(page)).length).toBe(5);
   for (const ring of await ringGeometry(page)) {
     expect(ring.sameBox, ring.id).toBe(true);
-    expectThickness(ring.thickness, ring.square, ring.id);
-    expect(ring.borderReach, ring.id).toBeCloseTo(ring.thickness, 1);
+    expect(ring.border, ring.id).toBe(0);
+    expectThickness(ring);
     expectCorners(ring);
   }
 });
@@ -343,7 +345,6 @@ test("a standing stone's ring leaves a third of it unringed", async ({
 }) => {
   test.setTimeout(60000);
   await setUI(page, "highlightPieces", true);
-  // Shrink the board until the 2px minimum would eat into the stone
   await page.setViewportSize({ width: 360, height: 640 });
   await page.goto("/" + compress(WALL_PTN));
   await page.waitForFunction(() => window.app && window.app.$store, null, {
@@ -353,6 +354,8 @@ test("a standing stone's ring leaves a third of it unringed", async ({
   await setUI(page, "animateBoard", false);
   await setUI(page, "board3D", false);
   await setUI(page, "highlightPieces", true);
+  // A border wide enough to eat into the stone
+  await setBorderWidth(page, 8);
   await page.evaluate(() => window.app.$store.dispatch("game/LAST"));
   await expect
     .poll(async () =>
@@ -363,7 +366,7 @@ test("a standing stone's ring leaves a third of it unringed", async ({
     ({ isStanding }) => isStanding
   );
   expect(wall.sameBox).toBe(true);
-  expect(wall.square * 0.025).toBeLessThan(2);
+  expect(wall.thickness).toBeLessThan(wall.border);
   expect(wall.width - 2 * wall.thickness).toBeGreaterThanOrEqual(
     wall.width / 3 - 0.01
   );
