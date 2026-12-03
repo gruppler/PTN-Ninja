@@ -820,7 +820,7 @@ export function createGlassLayer(scene, renderer, { materials, uniforms,
   //   update(meshes, looks) (→ whether which meshes are glass changed),
   //   sync(camera), drawIds(camera),
   //   precompile(camera), isGlass(key), hasGlass(),
-  //   frontOnly(), patchesShown(), inFront(on, opaque), materials(), stats(),
+  //   frontOnly(), patchesShown(), inFront(on), materials(), stats(),
   //   restore(), dispose() }
 // scene.js: stats() gains glass: { mode, meshes (glass meshes in view),
 //   copyBytes, idBytes, twins, patches, copies, idCalls, shine }, and

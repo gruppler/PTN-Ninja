@@ -45,15 +45,11 @@ import {
   Matrix4,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
-  AlwaysStencilFunc,
   Color,
   DoubleSide,
   FrontSide,
-  KeepStencilOp,
   NearestFilter,
   NoBlending,
-  NotEqualStencilFunc,
-  ReplaceStencilOp,
   Scene,
   ShaderMaterial,
   Sphere,
@@ -658,9 +654,10 @@ export function glassMaterial(material, pass = 0) {
 // pass, whose copy is; see-through in the front pass, where its copy is).
 // It writes its depth, pushed back by a hair (polygon offset), so that the
 // nearest patch wins where two overlap, and the piece's own near surface,
-// glass and opaque sides, at the same depth, still draw over it. It leaves
-// alone the pixels a glass piece's opaque sides are drawn on (the
-// stencil's MARK, createGlassLayer).
+// glass and opaque sides, at the same depth, still draw over it. A
+// see-through piece's opaque sides are drawn among the opaque things, so
+// that each copy holds them: seen through glass, its own or a piece's in
+// front of it, they are bent as all else behind glass is.
 export function glassPatchMaterial(material) {
   const patch = glassOf(
     material,
@@ -676,19 +673,8 @@ export function glassPatchMaterial(material) {
     { GLASS_SCREEN: "" },
     { uGlassPass: { value: 0 } }
   );
-  patch.stencilWrite = true;
-  patch.stencilWriteMask = 0;
-  patch.stencilFunc = NotEqualStencilFunc;
-  patch.stencilRef = MARK;
-  patch.stencilFail = KeepStencilOp;
-  patch.stencilZFail = KeepStencilOp;
-  patch.stencilZPass = KeepStencilOp;
   return patch;
 }
-
-// The stencil's mark of the pixels a glass piece's opaque sides are drawn
-// on, which no patch covers
-const MARK = 1;
 
 // A frame copy's hook: a mesh of one degenerate triangle, drawn (as
 // nothing) among the transparent things, after the opaque things, the
@@ -1157,11 +1143,6 @@ const FRONT_PATCH = 0.86;
 // contact shades, and the patches
 const MAIN_HOOK = 0.92;
 const MAIN_PATCH = 0.95;
-// In the pass with the glass: see-through pieces' opaque sides, which no
-// copy holds, marked (MARK) before any copy, and drawn over the patches,
-// before the near surfaces
-const MARK_SIDES = 0.79;
-const DRAW_SIDES = 0.87;
 
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
 // use. `materials` are the solid pieces' materials, keyed as their meshes are
@@ -1191,9 +1172,9 @@ const DRAW_SIDES = 0.87;
 // (camera) (before the pass with the glass), precompile (camera) (with
 // the scene's: the places' program), isGlass (key), hasGlass (),
 // patchesShown () (the patches shown), frontOnly () (what the main pass
-// leaves out: the far glass), inFront (on, opaque) (`on`: the hook and
-// patches as the pass with the glass draws them, `opaque` marked and drawn
-// over them; else as the main pass does), materials () (for applyTier),
+// leaves out: the far glass), inFront (on) (`on`: the hooks and patches
+// as the pass with the glass draws them; else as the main pass does),
+// materials () (for applyTier),
 // stats (), restore () (after a context restored), dispose () }.
 export function createGlassLayer(
   scene,
@@ -1231,72 +1212,6 @@ export function createGlassLayer(
   farHook.renderOrder = FAR_HOOK;
   const hooks = [mainHook, frontHook, farHook];
   scene.add(...hooks);
-  // In the pass with the glass, see-through pieces' opaque sides (`sides`,
-  // which it draws among the opaque things writing nothing: scene.js
-  // drawFront), by two hooks: one marking where they show (MARK, the
-  // stencil alone: they write no colour there, so that no copy holds them,
-  // and no depth, so that what lies behind them is drawn), which every
-  // patch leaves alone; and one drawing them, over the patches, writing
-  // their colour and depth: as a glass piece's own sides are seen through
-  // its top straight, not refracted (and a far glass piece's sides through
-  // a nearer one too). renderBufferDirect neither uploads a mesh's buffers
-  // (three's projection does that, which is why each is also drawn among
-  // the opaque things) nor calls its onBeforeRender (no piece mesh has one).
-  let sides = [];
-  const sidesHook = (draw) => {
-    const hook = new InstancedMesh(hookGeometry(), hookMaterial(), 1);
-    hook.frustumCulled = false;
-    hook.visible = false;
-    hook.onBeforeRender = (renderer, scene, camera) => {
-      sides.forEach((mesh) => {
-        const { material } = mesh;
-        const saved = {
-          colorWrite: material.colorWrite,
-          depthWrite: material.depthWrite,
-          stencilWrite: material.stencilWrite,
-          stencilFunc: material.stencilFunc,
-          stencilRef: material.stencilRef,
-          stencilZPass: material.stencilZPass,
-        };
-        Object.assign(
-          material,
-          draw
-            ? { colorWrite: true, depthWrite: true, stencilWrite: false }
-            : {
-                colorWrite: false,
-                depthWrite: false,
-                stencilWrite: true,
-                stencilFunc: AlwaysStencilFunc,
-                stencilRef: MARK,
-                stencilZPass: ReplaceStencilOp,
-              }
-        );
-        mesh.modelViewMatrix.multiplyMatrices(
-          camera.matrixWorldInverse,
-          mesh.matrixWorld
-        );
-        mesh.normalMatrix.getNormalMatrix(mesh.modelViewMatrix);
-        try {
-          renderer.renderBufferDirect(
-            camera,
-            scene,
-            mesh.geometry,
-            material,
-            mesh,
-            null
-          );
-        } finally {
-          Object.assign(material, saved);
-        }
-      });
-    };
-    scene.add(hook);
-    return hook;
-  };
-  const markSides = sidesHook(false);
-  markSides.renderOrder = MARK_SIDES;
-  const drawSides = sidesHook(true);
-  drawSides.renderOrder = DRAW_SIDES;
   // By key: the mesh its twins were made for, and they: its far glass and
   // far side (one twin), its patch and its places (createGlassIds)
   const made = {};
@@ -1440,7 +1355,7 @@ export function createGlassLayer(
         set.ids.visible = on;
         set.patch.visible = on && mode === "screen";
       });
-      layer.inFront(withGlass, sides);
+      layer.inFront(withGlass);
       // The textures kept while glass is in view, and GLASS_KEEP_MS after;
       // none while the theme has none
       const now = clock();
@@ -1476,15 +1391,11 @@ export function createGlassLayer(
         .map((set) => set.far)
         .filter((mesh) => mesh.visible),
     // The hooks and patches drawn as the pass with the glass draws them
-    // (`on`: the far glass, its hook, then the patches; and `opaque`,
-    // see-through pieces' opaque sides, marked before them and drawn after
-    // them), or as the main pass does (its hook, then the patches)
-    inFront(on, opaque = []) {
+    // (`on`: the far glass, its hook, then the patches), or as the main
+    // pass does (its hook, then the patches)
+    inFront(on) {
       const shown = layer.patchesShown().length > 0;
       withGlass = on;
-      sides = on && shown ? opaque : [];
-      markSides.visible = sides.length > 0;
-      drawSides.visible = sides.length > 0;
       mainHook.visible = !on && shown;
       frontHook.visible = on && shown;
       farHook.visible = on && shown;
@@ -1522,11 +1433,7 @@ export function createGlassLayer(
     dispose() {
       stopKeep();
       Object.keys(made).forEach(drop);
-      scene.remove(...hooks, markSides, drawSides);
-      [markSides, drawSides].forEach((hook) => {
-        hook.geometry.dispose();
-        hook.material.dispose();
-      });
+      scene.remove(...hooks);
       copies.forEach((made) => made.dispose());
       ids.dispose();
       layer.materials().forEach((material) => material.dispose());

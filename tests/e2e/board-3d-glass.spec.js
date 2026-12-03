@@ -2954,6 +2954,216 @@ test("glass behind glass is seen through it", async ({ page }) => {
   }
 });
 
+// (task 39) Craig's "Backlit 2" (2026-12-03): see-through flats, capstones
+// and borders, opaque edges (its Wall colours), stone on Everything with
+// frost 0.1, a metal flat edge, Painted borders and frame
+const BACKLIT_2 = {
+  id: "glass-test-backlit-2",
+  boardStyle: "grid2",
+  boardChecker: false,
+  vars: { "piece-border-width": 2, "rings-opacity": 0.25 },
+  colors: {
+    primary: "#6a3582",
+    secondary: "#777777cc",
+    ui: "#888888",
+    accent: "#cacaca",
+    panel: "#b8b8b8cc",
+    board1: "#888888",
+    board2: "#777777",
+    board3: "#999999",
+    player1: "#eeeeee",
+    player1road: "#ffffff",
+    player1flat: "#99999988",
+    player1special: "#99999980",
+    player1border: "#ffffff88",
+    player2: "#444444",
+    player2road: "#000000",
+    player2flat: "#77777788",
+    player2special: "#77777780",
+    player2border: "#00000088",
+    textLight: "#fafafacd",
+    textDark: "#212121cd",
+    umbra: "#00000022",
+    ring1: "#ffffff44",
+    ring2: "#ffffff88",
+    ring3: "#ffffffcc",
+    ring4: "#ffffffff",
+    player1wall: "#999999",
+    player2wall: "#777777",
+  },
+  fromCenter: false,
+  rings: 0,
+  name: "Backlit 2",
+  materials: {
+    all: {
+      texture: "stone",
+      uniqueness: 1,
+      roughness: 0.3,
+      sheen: 0.1,
+      clearcoat: 0,
+      bump: 0.5,
+      frost: 0.1,
+      border: "ring",
+    },
+    players: {
+      1: {
+        flat: null,
+        flatEdge: {
+          texture: "metal",
+          pattern: 0,
+          scale: 1,
+          uniqueness: 0.3,
+          roughness: 0.5,
+          sheen: 0.6,
+          clearcoat: 0.25,
+          bump: 0.05,
+          frost: 0,
+          scaleY: 1,
+          scaleZ: 0,
+          layout: "alternating",
+          angle: 0,
+          rings: 0,
+          ringAngle: 0,
+          border: "ring",
+        },
+        flatBorder: {
+          texture: "none",
+          pattern: 0.5,
+          scale: 0.5,
+          uniqueness: 0.5,
+          roughness: 0.5,
+          sheen: 0,
+          clearcoat: 0,
+          bump: 0.5,
+          frost: 0,
+          scaleY: null,
+          scaleZ: null,
+          layout: "alternating",
+          angle: 0,
+          rings: 0,
+          ringAngle: 0,
+          border: "ring",
+        },
+        cap: null,
+        capBorder: {
+          texture: "none",
+          pattern: 0.5,
+          scale: 0.5,
+          uniqueness: 0.5,
+          roughness: 0.5,
+          sheen: 0,
+          clearcoat: 0,
+          bump: 0.5,
+          frost: 0,
+          scaleY: null,
+          scaleZ: null,
+          layout: "alternating",
+          angle: 0,
+          rings: 0,
+          ringAngle: 0,
+          border: "ring",
+        },
+      },
+      2: {
+        flat: null,
+        flatEdge: null,
+        flatBorder: null,
+        cap: null,
+        capBorder: null,
+      },
+      sync: true,
+    },
+    board: {
+      texture: "stone",
+      pattern: 0.25,
+      scale: 0.5,
+      uniqueness: 0.5,
+      roughness: 0.2,
+      sheen: 0,
+      clearcoat: 0,
+      bump: 0,
+      frost: 0,
+      scaleY: null,
+      scaleZ: null,
+      layout: "each",
+      angle: 0,
+      rings: 0,
+      ringAngle: 0,
+      border: "ring",
+    },
+    board1: null,
+    board2: null,
+    panel: null,
+    frame: {
+      texture: "none",
+      pattern: 0.5,
+      scale: 0.5,
+      uniqueness: 0.5,
+      roughness: 0.5,
+      sheen: 0.2,
+      clearcoat: 0,
+      bump: 0.5,
+      frost: 0,
+      scaleY: null,
+      scaleZ: null,
+      layout: "seamless",
+      angle: 0,
+      rings: 0,
+      ringAngle: 0,
+      border: "ring",
+    },
+  },
+};
+// What is behind glass is seen only bent, never also straight: a glass
+// flat (c3) and capstone (d3) of BACKLIT_2 with glass walls behind them
+// (c4, d4), whose edges are opaque, at High, from low down. Every frame
+// copy filled with a pattern of its texels' places (as "both passes bend
+// what is behind glass" does), the patches show the pattern whatever lies
+// behind: so inside the patches the page (the front canvas over the main
+// one) is the same with the walls behind as without them, where anything
+// of the walls drawn straight over a patch (their opaque sides, which no
+// copy held) would show.
+test("what is behind glass is seen only bent, on a theme with opaque edges", async ({
+  page,
+}) => {
+  await show(page, "classic", '[Size "6"]');
+  await setUI(page, "unplayedPieces", false);
+  await saveTheme(page, BACKLIT_2);
+  await atTier(page, "high");
+  const without = "x6/x6/x6/x2,1,1C,x2/x6/x6 1 3";
+  const behind = "x6/x6/x2,2S,1S,x2/x2,1,1C,x2/x6/x6 1 5";
+  for (const elevation of [60, 70, 80]) {
+    const seen = {};
+    let box;
+    for (const tps of [without, behind]) {
+      await loadPTN(page, `[Size "6"]\n[TPS "${tps}"]`);
+      await turntable(page, [0, elevation], 2.6);
+      box = box || (await boxAround(page, ["c3", "d3"]));
+      await patternCopies(page);
+      try {
+        seen[tps] = await canvases(page, box);
+      } finally {
+        await plainCopies(page);
+      }
+    }
+    // (the page's pixel, and whether the main canvas shows a patch there:
+    // the pattern, which has no blue)
+    const shown = ({ front, main }) =>
+      [0, 1, 2].map(
+        (c) => (front[c] * front[3]) / 255 + main[c] * (1 - front[3] / 255)
+      );
+    const patch = seen[without]
+      .map(({ main }, i) => (main[2] === 0 ? i : -1))
+      .filter((i) => i >= 0);
+    const straight = patch.filter(
+      (i) => apart(shown(seen[without][i]), shown(seen[behind][i])) > 24
+    ).length;
+    const what = `at ${elevation}°: ${straight} of ${patch.length} patch pixels change with the walls behind`;
+    expect(patch.length, what).toBeGreaterThan(1000);
+    expect(straight, what).toBeLessThanOrEqual(0.002 * patch.length);
+  }
+});
+
 // A glass piece shows its own far side through itself: the far side of
 // its border (a capstone's far rim, the far edges of a flat, a wall's far
 // face's ring), as a solid block of glass would. A lone glass capstone, a
