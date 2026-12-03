@@ -30,6 +30,8 @@ import {
 } from "../../scene3d/layout";
 import { pickScene } from "../../scene3d/pick";
 import { roadMarks, squareMarks, stackCounts } from "../../scene3d/marks";
+import { suggestionShapes } from "../../scene3d/suggestionShapes";
+import { suggestedMoves, suggestionsHidden } from "../../utils/suggestions";
 import {
   VIEW_DURATION,
   isOldMotion,
@@ -288,6 +290,25 @@ export default {
         hover: this.hover || { coord: null, valid: false },
       });
     },
+    // The suggested moves, as shapes on the board (Visualize Suggestions)
+    suggestions() {
+      if (!this.wanted || !this.squares) {
+        return null;
+      }
+      const { state, getters } = this.$store;
+      // None while pieces are in the hand, as on the 2D board
+      if (suggestionsHidden(state)) {
+        return { arrows: [], pieces: [] };
+      }
+      return suggestionShapes({
+        moves: suggestedMoves({ state, getters }),
+        board: state.game.board,
+        squares: this.squares,
+        // The one the analysis panel's pointer is on stands out
+        hovered:
+          (state.analysis && state.analysis.hoveredOverlayPlyText) || null,
+      });
+    },
     // The road segments on the squares, as the 2D board's
     roads() {
       if (!this.wanted) {
@@ -537,6 +558,31 @@ export default {
       if (!this.scene || this.lost || !roads) return;
       this.scene.setRoads(roads, { animate: this.animate && this.started });
     },
+    // The suggested moves, in the colours the 2D board's overlay draws them
+    // in, fading as the squares' marks do
+    giveSuggestions(shapes) {
+      if (!this.scene || this.lost || !shapes) return;
+      const theme = this.$store.state.ui.theme;
+      const container = this.container();
+      const width = theme.vars && theme.vars["piece-border-width"];
+      const player = (n) => ({
+        flat: theme.colors[`player${n}flatOpaque`],
+        wall: theme.colors[`player${n}wall`],
+        cap: theme.colors[`player${n}special`],
+        border: theme.colors[`player${n}border`],
+        capBorder: theme.colors[`player${n}capborder`],
+        text: theme[`player${n}FlatDark`]
+          ? theme.colors.textLight
+          : theme.colors.textDark,
+      });
+      this.scene.setSuggestions(shapes, {
+        animate: this.animate && this.started,
+        colors: { 1: player(1), 2: player(2) },
+        // As the 2D overlay's pieceBorderWidth
+        rim: (width != null ? Number(width) : 1) * 0.013 * 0.5,
+        font: container ? getComputedStyle(container).fontFamily : "sans-serif",
+      });
+    },
     // How much of a faded buried piece shows (a 3D setting)
     giveFadedOpacity(opacity) {
       if (!this.scene || this.lost || !this.wanted) return;
@@ -581,6 +627,7 @@ export default {
       this.giveSquares(this.squares);
       this.giveSquareMarks(this.squareMarks);
       this.giveRoads(this.roads);
+      this.giveSuggestions(this.suggestions);
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
       this.giveOutlined(this.outlined);
@@ -944,6 +991,7 @@ export default {
       // last move's outline
       this.giveSquareMarks(this.squareMarks);
       this.giveOutlined(this.outlined);
+      this.giveSuggestions(this.suggestions);
     },
     materials(materials, previous) {
       if (!this.justGiven(previous)) this.giveMaterials(materials);
@@ -959,6 +1007,9 @@ export default {
     },
     roads(roads, previous) {
       if (!this.justGiven(previous)) this.giveRoads(roads);
+    },
+    suggestions(shapes, previous) {
+      if (!this.justGiven(previous)) this.giveSuggestions(shapes);
     },
     "$store.state.ui.board3DFadeBuriedOpacity": "giveFadedOpacity",
     // Before squares and pieces: Vue runs the watchers of one flush in the

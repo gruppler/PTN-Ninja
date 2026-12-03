@@ -1,0 +1,463 @@
+// @ts-check
+// The analysis visualizations on the 3D board: the suggested moves
+// (scene3d/suggestions.js) and the evaluation bar (scene3d/evalBar.js).
+const { test, expect, openApp, loadPTN } = require("./helpers");
+const {
+  setUI,
+  resetView3D,
+  useWebGLArgs,
+  hasWebGL,
+  choose,
+  find,
+  showing,
+  sceneQuality,
+  sceneAtRest,
+  colorMatches,
+  rgbOf,
+} = require("./scene-helpers");
+const { seedSuggestions, STACKS_PTN } = require("./analysis-helpers");
+
+useWebGLArgs(test);
+
+test.beforeEach(async ({ page }) => {
+  await openApp(page); // in 2D
+  test.skip(!(await hasWebGL(page)), "no WebGL here");
+  await resetView3D(page);
+  await setUI(page, "showAnalysisBoard", true);
+});
+
+// Into 3D at `tier`, at rest, seen from `rotation` (straight above: [0, 0])
+const enter3D = async (page, tier = "medium", rotation = [0, 0.65]) => {
+  await sceneQuality(page, { tier });
+  await setUI(page, "showAnalysisBoard", true);
+  // Tilted by Board's boardRotation, not turned on the turntable
+  await setUI(page, "board3DRotation", "tilt");
+  await choose(page, "3d");
+  await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+  await find(page, "Board");
+  await find(page, "BoardScene");
+  await expect
+    .poll(() => page.evaluate(() => Boolean(window.__vm.BoardScene.scene)), {
+      timeout: 60000,
+    })
+    .toBe(true);
+  await page.evaluate(
+    (rotation) => (window.__vm.Board.boardRotation = rotation),
+    rotation
+  );
+  await sceneAtRest(page);
+};
+
+// What the scene holds of the suggestions: the shapes last given, each
+// one's opacity now and where it is going, how many of each it draws, and
+// the shader programs made so far
+const drawn = (page) =>
+  page.evaluate(() => {
+    const { scene } = window.__vm.BoardScene;
+    const shot = scene.snapshot();
+    const stats = scene.stats();
+    return JSON.parse(
+      JSON.stringify({
+        shapes: shot.suggestions,
+        state: shot.suggestionState,
+        count: stats.suggestions,
+        programs: stats.programs,
+      })
+    );
+  });
+
+// Once every suggestion is where it is going
+const settled = async (page) => {
+  await expect
+    .poll(async () => {
+      const { state } = await drawn(page);
+      return state.every(({ opacity, target }) => opacity === target);
+    })
+    .toBe(true);
+  return drawn(page);
+};
+
+// The colour shown at a point of the board's space, as the page shows it:
+// the front canvas over the scene's
+const shownAt = (page, point, offset = [0, 0]) =>
+  page.evaluate(
+    async ({ point, offset }) => {
+      const { camera } = await window.app.$scene3d();
+      const { scene, camera: cam } = window.__vm.BoardScene;
+      const front = window.__vm.BoardScene.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const [px, py] = camera.project(cam, [point.x, point.y, point.z]);
+      const x = px + offset[0];
+      const y = py + offset[1];
+      const back = scene.readPixel(x, y);
+      const f = front
+        .getContext("2d")
+        .getImageData(Math.floor(x * ratio), Math.floor(y * ratio), 1, 1).data;
+      const a = f[3] / 255;
+      return [0, 1, 2].map((c) => Math.round(f[c] * a + back[c] * (1 - a)));
+    },
+    { point, offset }
+  );
+
+const themeColor = (page, key) =>
+  page.evaluate(
+    (key) => window.app.$store.state.ui.theme.colors[key].slice(0, 7),
+    key
+  );
+
+const MOVES = [
+  { ptn: "4c2+112", evaluation: 30 },
+  { ptn: "a1", evaluation: 20 },
+  { ptn: "Sb5", evaluation: 0 },
+];
+
+for (const tier of ["low", "medium", "high"]) {
+  test(`suggestions show at ${tier}`, async ({ page }) => {
+    await loadPTN(page, STACKS_PTN);
+    await enter3D(page, tier);
+    await seedSuggestions(page, MOVES);
+    const { shapes, state, count } = await settled(page);
+    expect(shapes.arrows.map((arrow) => arrow.key)).toEqual(["4c2+112"]);
+    expect(shapes.pieces.map((piece) => piece.key)).toEqual(["a1", "Sb5"]);
+    // Each at its strength
+    const strengths = {};
+    [...shapes.arrows, ...shapes.pieces].forEach((shape) => {
+      strengths[shape.key] = shape.strength;
+    });
+    expect(state.map(({ key }) => key).sort()).toEqual(
+      Object.keys(strengths).sort()
+    );
+    state.forEach(({ key, opacity }) => {
+      expect(opacity, key).toBeCloseTo(strengths[key], 6);
+    });
+    expect(count).toEqual({ arrows: 1, pieces: 2, badges: 4 });
+  });
+
+  test(`turning Visualize Suggestions off fades them out at ${tier}`, async ({
+    page,
+  }) => {
+    await loadPTN(page, STACKS_PTN);
+    await enter3D(page, tier);
+    await seedSuggestions(page, MOVES);
+    await settled(page);
+    await setUI(page, "showAnalysisBoard", false);
+    // On their way out first, then gone
+    const leaving = await drawn(page);
+    expect(leaving.state.length).toBe(3);
+    leaving.state.forEach(({ target }) => expect(target).toBe(0));
+    await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+    expect((await drawn(page)).count).toEqual({
+      arrows: 0,
+      pieces: 0,
+      badges: 0,
+    });
+  });
+
+  test(`a new suggestion compiles nothing at ${tier}`, async ({ page }) => {
+    await loadPTN(page, STACKS_PTN);
+    await enter3D(page, tier);
+    const before = (await drawn(page)).programs;
+    expect(before).toBeGreaterThan(0);
+    await seedSuggestions(page, MOVES);
+    await settled(page);
+    await sceneAtRest(page);
+    expect((await drawn(page)).programs).toBe(before);
+    await seedSuggestions(page, [
+      { ptn: "e3<", evaluation: 10 },
+      { ptn: "Cd4", evaluation: 5 },
+    ]);
+    await settled(page);
+    await sceneAtRest(page);
+    expect((await drawn(page)).programs).toBe(before);
+  });
+}
+
+test("the arrow is drawn where its arc is", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "high");
+  await seedSuggestions(page, [{ ptn: "e3<", evaluation: 30 }]);
+  const { shapes } = await settled(page);
+  const middle = await page.evaluate(async (arc) => {
+    const { suggestionShapes } = await window.app.$scene3d();
+    return suggestionShapes.arcAt(arc, 0.5);
+  }, shapes.arrows[0].arcs[0]);
+  const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+  const shown = await shownAt(page, middle);
+  expect(
+    colorMatches(shown, fill),
+    `the arc's middle is ${shown}, the flat colour ${fill}`
+  ).toBe(true);
+  // and not there once they are off
+  await setUI(page, "showAnalysisBoard", false);
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+  expect(colorMatches(await shownAt(page, middle), fill)).toBe(false);
+});
+
+test("a count's badge shows over its arrow", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "high");
+  await seedSuggestions(page, [{ ptn: "4c2+112", evaluation: 30 }]);
+  const { shapes } = await settled(page);
+  // The count dropped on c3: a black piece ends up on top there, so its
+  // badge is black's, on white's arrow, which runs through it
+  const badge = shapes.arrows[0].badges[1];
+  expect(badge.color).toBe(2);
+  const black = rgbOf(await themeColor(page, "player2flatOpaque"));
+  const white = rgbOf(await themeColor(page, "player1flatOpaque"));
+  // Beside its number, inside its disc: half its radius to the left
+  const radius = await page.evaluate(
+    async ({ badge }) => {
+      const { camera, suggestionShapes } = await window.app.$scene3d();
+      const cam = window.__vm.BoardScene.camera;
+      const [x0] = camera.project(cam, [badge.x, badge.y, badge.z]);
+      const [x1] = camera.project(cam, [
+        badge.x + suggestionShapes.BADGE_SIZE / 2,
+        badge.y,
+        badge.z,
+      ]);
+      return Math.abs(x1 - x0);
+    },
+    { badge }
+  );
+  expect(radius).toBeGreaterThan(6);
+  const shown = await shownAt(page, badge, [-radius * 0.55, 0]);
+  expect(
+    colorMatches(shown, black),
+    `the badge is ${shown}, black's flat ${black}, white's ${white}`
+  ).toBe(true);
+});
+
+test("a piece in front covers a suggestion", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  // c2 holds nine flats; a flat is suggested on c3, behind it from the front
+  await loadPTN(
+    page,
+    '[Size "5"]\n[TPS "x5/x5/x5/x,1,121212121,1,x/x5 1 12"]\n\n'
+  );
+  await enter3D(page, "high", [0, 0]);
+  await seedSuggestions(page, [{ ptn: "c3", evaluation: 30 }]);
+  const { shapes } = await settled(page);
+  const [piece] = shapes.pieces;
+  const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+  // Its top face's middle
+  const top = await page.evaluate(async (piece) => {
+    const { dimensions } = await window.app.$scene3d();
+    return {
+      x: piece.x,
+      y: dimensions.FLAT_THICKNESS * piece.scale,
+      z: piece.z,
+    };
+  }, piece);
+  // From straight above it shows
+  const above = await shownAt(page, top);
+  expect(colorMatches(above, fill), `from above ${above}, ${fill}`).toBe(true);
+  // From low in front, the stack on c2 stands before it
+  await page.evaluate(() => (window.__vm.Board.boardRotation = [0, 1.5]));
+  await sceneAtRest(page);
+  const low = await shownAt(page, top);
+  expect(colorMatches(low, fill), `from low ${low}, ${fill}`).toBe(false);
+  // (and the stack is what shows there: the same with suggestions off)
+  await setUI(page, "showAnalysisBoard", false);
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+  expect(await shownAt(page, top)).toEqual(low);
+});
+
+test("a running engine does not blink", async ({ page }) => {
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "medium");
+  await seedSuggestions(page, [
+    { ptn: "4c2+112", evaluation: 30 },
+    { ptn: "e3<", evaluation: 10 },
+  ]);
+  const first = await settled(page);
+  const lowest = [first.state.find(({ key }) => key === "e3<").opacity];
+  // The same moves again, the weaker's evaluation moving each time
+  for (const evaluation of [5, 12, 0, 8, 10]) {
+    await seedSuggestions(page, [
+      { ptn: "4c2+112", evaluation: 30 },
+      { ptn: "e3<", evaluation },
+    ]);
+    const { shapes, state } = await drawn(page);
+    lowest.push(shapes.arrows.find(({ key }) => key === "e3<").strength);
+    const floor = Math.min(...lowest) - 1e-6;
+    state.forEach(({ key, opacity }) => {
+      expect(opacity, key).toBeGreaterThanOrEqual(key === "e3<" ? floor : 1);
+    });
+    expect(state.length).toBe(2);
+    await page.waitForTimeout(100);
+  }
+});
+
+test("suggestions draw among glass pieces", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  // Classic with white's flats see-through, which High draws as glass
+  await page.evaluate(async () => {
+    const { state, dispatch } = window.app.$store;
+    const theme = JSON.parse(JSON.stringify(state.ui.theme));
+    theme.id = "glass-analysis-test";
+    theme.name = "Glass analysis test";
+    theme.isBuiltIn = false;
+    theme.colors.player1flat = "#cfd8dc80";
+    await dispatch("ui/SET_UI", [
+      "themes",
+      [...state.ui.themes.filter((t) => t.id !== theme.id), theme],
+    ]);
+    await dispatch("ui/SET_UI", ["themeID", theme.id]);
+  });
+  try {
+    // An arrow from one glass flat's top to a stack topped by another: the
+    // glass's layers and its stencil marks are drawn in the same frame
+    await loadPTN(page, STACKS_PTN);
+    await enter3D(page, "high");
+    const glass = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats().glass);
+    const before = await glass();
+    expect(before.meshes).toBeGreaterThan(0);
+    await seedSuggestions(page, [{ ptn: "e3<", evaluation: 30 }]);
+    const { shapes } = await settled(page);
+    const middle = await page.evaluate(async (arc) => {
+      const { suggestionShapes } = await window.app.$scene3d();
+      return suggestionShapes.arcAt(arc, 0.5);
+    }, shapes.arrows[0].arcs[0]);
+    // In the flat's own colour, solid, as the 2D overlay draws it
+    const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+    const shown = await shownAt(page, middle);
+    expect(colorMatches(shown, fill), `${shown}, the flat ${fill}`).toBe(true);
+    // and the glass is drawn as it was
+    expect(await glass()).toEqual(before);
+  } finally {
+    await page.evaluate(async () => {
+      const { state, dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", ["themeID", "classic"]);
+      await dispatch("ui/SET_UI", [
+        "themes",
+        state.ui.themes.filter((t) => t.id !== "glass-analysis-test"),
+      ]);
+    });
+  }
+});
+
+const STACK_MOVES = [
+  { ptn: "4c2+112", evaluation: 30 },
+  { ptn: "e3<", evaluation: 10 },
+  { ptn: "a1", evaluation: 0 },
+];
+
+test("suggestions fade out while pieces are in the hand", async ({ page }) => {
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "medium");
+  await seedSuggestions(page, STACK_MOVES);
+  expect((await settled(page)).state.length).toBe(3);
+  // The stack on c2 picked up
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/SELECT_SQUARE", {
+      square: window.app.$store.state.game.board.squares.c2,
+      alt: false,
+      selectedPiece: window.app.$store.state.ui.selectedPiece,
+    })
+  );
+  expect(
+    await page.evaluate(
+      () => window.app.$store.state.game.selected.pieces.length
+    )
+  ).toBeGreaterThan(0);
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+  expect((await drawn(page)).shapes).toEqual({ arrows: [], pieces: [] });
+  // Put down again: back
+  await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(3);
+  const back = await settled(page);
+  back.state.forEach(({ opacity }) => expect(opacity).toBeGreaterThan(0));
+});
+
+test("new suggestions wait for the pieces to land", async ({ page }) => {
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "medium");
+  await seedSuggestions(page, [{ ptn: "e3<", evaluation: 30 }]);
+  await settled(page);
+  // Slowly, so that the flight lasts: a flat placed on a1, and at once the
+  // engine's answer for the position after it
+  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.25));
+  try {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/INSERT_PLY", "a1")
+    );
+    await seedSuggestions(page, [{ ptn: "b1", evaluation: 30 }]);
+    // Sampled until the scene is at rest with the new one showing
+    const seen = [];
+    await expect
+      .poll(
+        async () => {
+          const sample = await page.evaluate(() => {
+            const shot = window.__vm.BoardScene.scene.snapshot();
+            return {
+              moving: shot.moving,
+              state: shot.suggestionState.map((s) => ({ ...s })),
+            };
+          });
+          seen.push(sample);
+          return (
+            sample.moving === 0 &&
+            sample.state.length === 1 &&
+            sample.state[0].key === "b1" &&
+            sample.state[0].opacity === 1
+          );
+        },
+        { timeout: 30000, intervals: [30] }
+      )
+      .toBe(true);
+    const inFlight = seen.filter((sample) => sample.moving > 0);
+    expect(inFlight.length).toBeGreaterThan(3);
+    // While the piece flies: the old one on its way out, the new one not in
+    inFlight.forEach(({ state }) => {
+      state.forEach(({ key, target }) => {
+        expect(key).toBe("e3<");
+        expect(target).toBe(0);
+      });
+    });
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+  }
+});
+
+test("hovering a suggestion dims the others", async ({ page }) => {
+  await loadPTN(page, STACKS_PTN);
+  await enter3D(page, "medium");
+  await seedSuggestions(page, STACK_MOVES);
+  const plain = await settled(page);
+  const strength = {};
+  [...plain.shapes.arrows, ...plain.shapes.pieces].forEach((shape) => {
+    strength[shape.key] = shape.strength;
+  });
+  const hover = (text) =>
+    page.evaluate(
+      (text) =>
+        window.app.$store.commit("analysis/SET_HOVERED_OVERLAY_PLY_TEXT", text),
+      text
+    );
+  try {
+    await hover("e3<");
+    await expect
+      .poll(async () => (await drawn(page)).shapes.arrows[0].key)
+      .toBe("e3<");
+    const hovered = await settled(page);
+    hovered.state.forEach(({ key, opacity }) => {
+      expect(opacity, key).toBeCloseTo(
+        key === "e3<" ? strength[key] : strength[key] * 0.2,
+        6
+      );
+    });
+    await hover(null);
+    await expect
+      .poll(async () => (await drawn(page)).shapes.arrows[0].key)
+      .toBe("4c2+112");
+    const back = await settled(page);
+    back.state.forEach(({ key, opacity }) => {
+      expect(opacity, key).toBeCloseTo(strength[key], 6);
+    });
+  } finally {
+    await hover(null);
+  }
+});

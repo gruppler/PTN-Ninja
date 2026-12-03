@@ -77,6 +77,9 @@ import {
   insetGeometry,
 } from "./geometry";
 import { createHighlights, createRoads } from "./highlights";
+// ANALYSIS-3D: the suggested moves
+import { createSuggestions } from "./suggestions";
+// ANALYSIS-3D: end
 import { createLabels } from "./labels";
 import { OUTLINE_WIDTH, createOutlines } from "./outline";
 import {
@@ -1015,6 +1018,9 @@ export function createScene(
       settled = !animations.length;
     }
     writeMoved();
+    // ANALYSIS-3D
+    stepSuggestions(now);
+    // ANALYSIS-3D: end
     raiseShadows();
     // Auto's timing, in real time, of the frame loop's frames only (a frame
     // drawn at once between two of them would add an interval of next to
@@ -1029,6 +1035,9 @@ export function createScene(
     // The marks on the board name the squares as they are at rest: none
     // while the board turns or flips, or waits to
     marks.setShown(!turning());
+    // ANALYSIS-3D: nor the suggestions
+    suggestions.setShown(!turning());
+    // ANALYSIS-3D: end
     if (shadowsDirty) {
       // In every frame anything has moved in, however slow the frames
       renderer.shadowMap.needsUpdate = true;
@@ -1104,6 +1113,9 @@ export function createScene(
     counts.marks = marks.count();
     counts.highlights = highlights.count();
     counts.roads = roads.count();
+    // ANALYSIS-3D
+    counts.suggestions = suggestions.count();
+    // ANALYSIS-3D: end
     counts.outlines = outlines.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
@@ -1313,6 +1325,51 @@ export function createScene(
   const highlights = createHighlights(highlightGroup);
   // The roads, over the squares' marks, lie on the board too
   const roads = createRoads(highlightGroup);
+  // ANALYSIS-3D: the suggested moves (suggestions.js): on the board, turning
+  // with it, and drawn with the pieces in the front pass too
+  const suggestions = createSuggestions(body, () => invalidate());
+  // Those given and not yet shown ({ shapes, options }), whether the ones
+  // shown were taken away to wait for them, and whether any fade now. Their
+  // fades are stepped apart from `animations`: an engine gives new ones
+  // again and again, and a turn of the board that waits for the animations
+  // to end must not wait for those.
+  let suggestionsPending = null;
+  let suggestionsHeld = false;
+  let suggestionsFading = false;
+  const showSuggestions = (shapes, { animate, colors, rim, font }) => {
+    suggestionsFading = suggestions.set(shapes, {
+      animate: animate && !paused && !lost,
+      now: clock(),
+      colors,
+      rim,
+      font,
+    });
+  };
+  // In each frame: the suggestions given are shown once no piece moves
+  // (those shown before fade out meanwhile, so that no piece flies through
+  // an arrow), and their fades move on
+  const stepSuggestions = (now) => {
+    if (suggestionsPending) {
+      const { shapes, options } = suggestionsPending;
+      if (moving > 0 && options.animate && !paused && !lost) {
+        if (!suggestionsHeld) {
+          suggestionsHeld = true;
+          showSuggestions({ arrows: [], pieces: [] }, options);
+        }
+      } else {
+        suggestionsPending = null;
+        suggestionsHeld = false;
+        showSuggestions(shapes, options);
+      }
+    }
+    if (suggestionsFading) {
+      suggestionsFading = !suggestions.step(now);
+    }
+    if (suggestionsPending) {
+      invalidate();
+    }
+  };
+  // ANALYSIS-3D: end
   // The last move's outline round its pieces (setOutlined), and their ids
   const outlines = createOutlines(scene, { flat, cap });
   let outlinedIds = new Set();
@@ -2797,12 +2854,37 @@ export function createScene(
       invalidate();
     },
 
+    // ANALYSIS-3D: the suggested moves: `shapes` is
+    // suggestionShapes.suggestionShapes's; `colors`, `rim` and `font` as
+    // suggestions.js's set takes them. With `animate`, each change fades
+    // over highlights.FADE_DURATION, in the frame loop. They cast no shadow.
+    setSuggestions(shapes, { animate = false, colors, rim, font } = {}) {
+      if (disposed) {
+        return;
+      }
+      // Shown by the next frame (stepSuggestions), which knows whether the
+      // change that brought them moves pieces too
+      suggestionsPending = {
+        shapes: JSON.parse(JSON.stringify(shapes || {})),
+        options: { animate, colors, rim, font },
+      };
+      invalidate();
+    },
+    // ANALYSIS-3D: end
+
     // The square highlights' and roads' fades end where they are going, as
     // the 2D board's finishAnimations snaps their transitions
     finishMarks() {
       if (disposed) {
         return;
       }
+      // ANALYSIS-3D: the suggestions' too
+      if (suggestionsFading) {
+        suggestionsFading = false;
+        suggestions.step(Infinity);
+        invalidate();
+      }
+      // ANALYSIS-3D: end
       const marking = animations.filter(
         (animation) => animation.highlights || animation.roads
       );
@@ -3666,6 +3748,12 @@ export function createScene(
         squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
         roads: JSON.parse(JSON.stringify(roadList)),
         roadSegments: roads.segments(),
+        // ANALYSIS-3D: the suggested moves as last given, and each one
+        // drawn: its key, its opacity now and where that is going
+        suggestions: suggestions.shapes(),
+        suggestionState: suggestions.state(),
+        suggestionsWaiting: Boolean(suggestionsPending),
+        // ANALYSIS-3D: end
         // Each outlined piece's hull as last written: its id, the height
         // below which it is brought up (null for none) and how far over
         // that (outline.js's PIECE_LIFT on a piece, BASE_LIFT on the board,
@@ -3875,6 +3963,9 @@ export function createScene(
       marks.dispose();
       highlights.dispose();
       roads.dispose();
+      // ANALYSIS-3D
+      suggestions.dispose();
+      // ANALYSIS-3D: end
       outlines.dispose();
       contact.dispose();
       stackCounts.dispose();

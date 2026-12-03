@@ -1,0 +1,760 @@
+// three.js: the suggested moves on the board (suggestionShapes.js's shapes):
+// each stack move's arrow, a flat ribbon along its arcs with a flat head and
+// its counts on round badges, and each suggested placement's small piece.
+//
+// They are drawn marks, not things on the table: unlit, in the theme's flat
+// colours with the pieces' border colour round them, casting and taking no
+// shadow. A piece nearer the eye hides them as it hides anything behind it.
+//
+// Three meshes, there from the start with nothing to draw, so that the
+// scene's precompile compiles their programs and no suggestion ever does:
+//   - the strokes: ribbons, heads and small pieces, the border drawn in the
+//     shader from how far a point is from its shape's edges;
+//   - the small pieces' hulls: their inverted hulls in the border colour,
+//     their outline;
+//   - the badges: discs that turn to face the eye, each with its digit.
+//
+// Like the squares' marks (highlights.js) they are not `transparent`, which
+// three.js would draw after everything: they are blended by their alpha
+// among the opaque meshes by render order, after the pieces and the contact
+// shades, before the see-through pieces. Unlike those marks they write
+// depth, and are drawn strongest first under a strict depth test: where two
+// suggestions coincide the stronger shows, and a faint one fades as one
+// shape, its far side never showing through its near side.
+//
+// No arrow covers or cuts a badge, and a stack in front still hides it: the
+// badges are first drawn into the stencil alone, where the pieces leave them
+// in sight; the strokes are not drawn where that mark is; and the badges are
+// then drawn there, taking their mark away again (it is a bit of its own,
+// BADGE_MARK, which High's glass, the stencil's other user, never sets and
+// never finds set). With no stencil buffer, an arrow nearer the eye may
+// cover a badge. A badge's depth is pulled BADGE_PULL toward the eye, so
+// that the stack or the head it lies on does not cut it.
+//
+// A change fades over the squares' marks' FADE_DURATION: a suggestion that
+// stays eases to its new strength, one that goes eases out and is then
+// dropped. The scene runs `step` in its frame loop meanwhile.
+import {
+  BackSide,
+  BufferGeometry,
+  CanvasTexture,
+  Color,
+  CustomBlending,
+  DoubleSide,
+  EqualStencilFunc,
+  Euler,
+  Float32BufferAttribute,
+  Group,
+  AlwaysStencilFunc,
+  KeepStencilOp,
+  NotEqualStencilFunc,
+  ReplaceStencilOp,
+  ZeroStencilOp,
+  LessDepth,
+  LinearFilter,
+  Matrix4,
+  Mesh,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  Quaternion,
+  ShaderMaterial,
+  SrcAlphaFactor,
+  Vector3,
+} from "three";
+import { parseHexRgba } from "../themes";
+import { FLAT_THICKNESS, WALL_YAW } from "./dimensions";
+import { capGeometry, flatGeometry } from "./geometry";
+import { FADE_DURATION } from "./highlights";
+import { ease } from "./motion";
+import { hullOf } from "./outline";
+import { BADGE_SIZE, arcAt } from "./suggestionShapes";
+
+// After the contact shades (0.75), before everything of the glass (from
+// 0.79, glass.js: its stencil marks and High's copy of the frame, which then
+// holds the suggestions, so that glass in front of one shows it, bent) and
+// the see-through pieces (0.9). The four meshes take 0.76 to 0.785.
+export const SUGGESTION_ORDER = 0.77;
+// How far a hovered suggestion's fellows fade: this much of their strength
+export const DIMMED = 0.2;
+// How many steps a ribbon takes along each arc
+const ARC_STEPS = 24;
+// How far toward the eye a badge's depth is pulled, in squares
+export const BADGE_PULL = 0.15;
+// The stencil's bit that marks where a badge shows
+const BADGE_MARK = 0x80;
+// How a material uses that bit: the badges' mask sets it, the strokes are
+// kept off it, the badges are drawn on it and clear it
+const stencil = (material, use) => {
+  material.stencilWrite = true;
+  material.stencilRef = BADGE_MARK;
+  material.stencilFuncMask = BADGE_MARK;
+  material.stencilWriteMask = use === "avoid" ? 0 : BADGE_MARK;
+  material.stencilFunc = {
+    mark: AlwaysStencilFunc,
+    avoid: NotEqualStencilFunc,
+    clear: EqualStencilFunc,
+  }[use];
+  const op = {
+    mark: KeepStencilOp,
+    avoid: KeepStencilOp,
+    clear: ZeroStencilOp,
+  }[use];
+  material.stencilFail = op;
+  material.stencilZFail = op;
+  material.stencilZPass = use === "mark" ? ReplaceStencilOp : op;
+  return material;
+};
+// A badge's border, as a share of its radius, and the digits' atlas: ten
+// cells in a row
+const BADGE_BORDER = 0.14;
+const CELL_PX = 64;
+const DIGITS = "0123456789";
+// How much of the border colour tints a small piece's sides, so that its
+// shape reads without light
+const SIDE_TINT = 0.3;
+// Farther than any point is from an edge: no border there
+const NO_EDGE = 1e3;
+
+const colorOf = (hex) => {
+  const { r, g, b } = parseHexRgba(hex || "#808080");
+  return new Color().setRGB(r / 255, g / 255, b / 255, "srgb");
+};
+
+const blended = (material) => {
+  material.transparent = false;
+  material.blending = CustomBlending;
+  material.blendSrc = SrcAlphaFactor;
+  material.blendDst = OneMinusSrcAlphaFactor;
+  // (the alpha too, as `over` has it: the main canvas's stays 1, and the
+  // front canvas, clear where the board is, takes theirs)
+  material.blendSrcAlpha = OneFactor;
+  material.blendDstAlpha = OneMinusSrcAlphaFactor;
+  material.toneMapped = false;
+  return material;
+};
+
+// Ribbons, heads, small pieces and their hulls: `fill` inside, `border`
+// within `rim` of the nearest of up to three edges (`edges`: how far from
+// each)
+const strokeMaterial = (side) =>
+  stencil(
+    blended(
+      new ShaderMaterial({
+        side,
+        depthFunc: LessDepth,
+        vertexShader: `
+        attribute vec3 fill;
+        attribute vec3 border;
+        attribute vec3 edges;
+        attribute float rim;
+        attribute float alpha;
+        varying vec3 vFill;
+        varying vec3 vBorder;
+        varying vec3 vEdges;
+        varying float vRim;
+        varying float vAlpha;
+        void main() {
+          vFill = fill;
+          vBorder = border;
+          vEdges = edges;
+          vRim = rim;
+          vAlpha = alpha;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+        fragmentShader: `
+        varying vec3 vFill;
+        varying vec3 vBorder;
+        varying vec3 vEdges;
+        varying float vRim;
+        varying float vAlpha;
+        void main() {
+          if (vAlpha < 0.004) discard;
+          float d = min(vEdges.x, min(vEdges.y, vEdges.z));
+          float w = max(fwidth(d), 1e-6);
+          float inside = smoothstep(vRim - w * 0.5, vRim + w * 0.5, d);
+          gl_FragColor = vec4(mix(vBorder, vFill, inside), vAlpha);
+          #include <colorspace_fragment>
+        }
+      `,
+      })
+    ),
+    "avoid"
+  );
+
+// The badges: a disc about `position` that faces the eye, `corner` its
+// corner in [-1, 1]², `size` its radius in squares. As the `mask`, the discs
+// alone into the stencil (a bare count's digit).
+const badgeMaterial = (atlas, mask = false) =>
+  stencil(
+    blended(
+      new ShaderMaterial({
+        uniforms: { atlas: { value: atlas }, mask: { value: mask ? 1 : 0 } },
+        depthWrite: false,
+        colorWrite: !mask,
+        vertexShader: `
+        attribute vec2 corner;
+        attribute float size;
+        attribute float cell;
+        attribute float bare;
+        attribute vec3 fill;
+        attribute vec3 border;
+        attribute vec3 ink;
+        attribute float alpha;
+        varying vec2 vCorner;
+        varying float vCell;
+        varying float vBare;
+        varying vec3 vFill;
+        varying vec3 vBorder;
+        varying vec3 vInk;
+        varying float vAlpha;
+        void main() {
+          vBare = bare;
+          vCorner = corner;
+          vCell = cell;
+          vFill = fill;
+          vBorder = border;
+          vInk = ink;
+          vAlpha = alpha;
+          vec4 eye = modelViewMatrix * vec4(position, 1.0);
+          eye.xy += corner * size;
+          gl_Position = projectionMatrix * eye;
+          // Its depth, as if it were nearer the eye
+          vec4 near = projectionMatrix * (eye + vec4(0.0, 0.0, ${BADGE_PULL.toFixed(
+            3
+          )}, 0.0));
+          gl_Position.z = near.z / near.w * gl_Position.w;
+        }
+      `,
+        fragmentShader: `
+        uniform sampler2D atlas;
+        uniform float mask;
+        varying vec2 vCorner;
+        varying float vCell;
+        varying float vBare;
+        varying vec3 vFill;
+        varying vec3 vBorder;
+        varying vec3 vInk;
+        varying float vAlpha;
+        void main() {
+          float r = length(vCorner);
+          float w = max(fwidth(r), 1e-6);
+          float disc = 1.0 - smoothstep(1.0 - w, 1.0, r);
+          // (a bare count is its digit alone, as the 2D arrow's head has it)
+          if (vAlpha * disc < 0.004) discard;
+          float inside = 1.0 - smoothstep(${(1 - BADGE_BORDER).toFixed(
+            3
+          )} - w * 0.5, ${(1 - BADGE_BORDER).toFixed(3)} + w * 0.5, r);
+          vec2 uv = vec2((vCell + vCorner.x * 0.5 + 0.5) / ${DIGITS.length.toFixed(
+            1
+          )}, vCorner.y * 0.5 + 0.5);
+          float text = texture2D(atlas, uv).a * inside;
+          vec3 color = mix(mix(vBorder, vFill, inside), vInk, max(text, vBare));
+          float shown = mix(disc, text, vBare);
+          if (vAlpha * shown < 0.004) discard;
+          if (mask > 0.5 && (vBare > 0.5 ? text < 0.5 : r > 1.0)) discard;
+          gl_FragColor = vec4(color, vAlpha * shown);
+          #include <colorspace_fragment>
+        }
+      `,
+      })
+    ),
+    mask ? "mark" : "clear"
+  );
+
+// The digits, white on nothing, ten cells in a row
+function drawAtlas(canvas, font) {
+  canvas.width = CELL_PX * DIGITS.length;
+  canvas.height = CELL_PX;
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "#fff";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.font = `700 ${Math.round(CELL_PX * 0.72)}px ${font || "sans-serif"}`;
+  DIGITS.split("").forEach((digit, i) => {
+    const metrics = context.measureText(digit);
+    // Centred by the ink, not the line box
+    const up = metrics.actualBoundingBoxAscent || 0;
+    const down = metrics.actualBoundingBoxDescent || 0;
+    context.fillText(digit, CELL_PX * (i + 0.5), CELL_PX / 2 + (up - down) / 2);
+  });
+}
+
+// What a list of shapes needs of the theme: by player, { flat, wall, cap,
+// border, capBorder, text } (hex), and `rim`, the border's width in squares
+const PLACEHOLDER = {
+  flat: "#cccccc",
+  wall: "#cccccc",
+  cap: "#cccccc",
+  border: "#444444",
+  capBorder: "#444444",
+  text: "#000000",
+};
+
+export function createSuggestions(parent, invalidate = () => {}) {
+  const group = new Group();
+  parent.add(group);
+  const canvas = document.createElement("canvas");
+  let atlasFont = null;
+  drawAtlas(canvas, null);
+  const atlas = new CanvasTexture(canvas);
+  atlas.minFilter = LinearFilter;
+  atlas.generateMipmaps = false;
+
+  const make = (material, order) => {
+    const mesh = new Mesh(new BufferGeometry(), material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = order;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    // Nothing to draw yet, but there to be compiled
+    mesh.geometry.setAttribute(
+      "position",
+      new Float32BufferAttribute(new Float32Array(9), 3)
+    );
+    mesh.geometry.setDrawRange(0, 0);
+    group.add(mesh);
+    return mesh;
+  };
+  const masks = make(badgeMaterial(atlas, true), SUGGESTION_ORDER - 0.01);
+  const strokes = make(strokeMaterial(DoubleSide), SUGGESTION_ORDER);
+  const hulls = make(strokeMaterial(BackSide), SUGGESTION_ORDER + 0.01);
+  const badges = make(badgeMaterial(atlas), SUGGESTION_ORDER + 0.015);
+  const EMPTY = {
+    strokes: ["fill", "border", "edges", "rim", "alpha"],
+    badges: [
+      "corner",
+      "size",
+      "cell",
+      "bare",
+      "fill",
+      "border",
+      "ink",
+      "alpha",
+    ],
+  };
+  const blankOf = (names) => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new Float32BufferAttribute(new Float32Array(9), 3)
+    );
+    const sizes = { corner: 2, size: 1, cell: 1, bare: 1, rim: 1, alpha: 1 };
+    names.forEach((name) => {
+      const n = sizes[name] || 3;
+      geometry.setAttribute(
+        name,
+        new Float32BufferAttribute(new Float32Array(3 * n), n)
+      );
+    });
+    geometry.setDrawRange(0, 0);
+    return geometry;
+  };
+  const setGeometry = (mesh, geometry) => {
+    mesh.geometry.dispose();
+    mesh.geometry = geometry;
+  };
+  setGeometry(strokes, blankOf(EMPTY.strokes));
+  setGeometry(hulls, blankOf(EMPTY.strokes));
+  setGeometry(badges, blankOf(EMPTY.badges));
+  // (the mask draws the badges' own geometry)
+  masks.geometry.dispose();
+  masks.geometry = badges.geometry;
+  [masks, strokes, hulls, badges].forEach((mesh) => (mesh.visible = false));
+
+  // The small pieces' shapes, and their hulls' pushes
+  const plain = (geometry) =>
+    geometry.index ? geometry.toNonIndexed() : geometry;
+  const base = {
+    flat: plain(flatGeometry()),
+    cap: plain(capGeometry()),
+  };
+  const hull = {
+    flat: plain(hullOf(flatGeometry())),
+    cap: plain(hullOf(capGeometry())),
+  };
+
+  // The shapes last given, and those on their way out, by key
+  let shapes = { arrows: [], pieces: [] };
+  let leaving = [];
+  let colors = { 1: PLACEHOLDER, 2: PLACEHOLDER };
+  let rim = 0.0065;
+  // Each key's fade: { opacity, from, to, start }
+  const fades = new Map();
+  // Where each key's alphas are in each mesh: { mesh: [first, count] }
+  let ranges = new Map();
+  let lastNow = 0;
+
+  const target = (shape) =>
+    shape.gone ? 0 : shape.strength * (shape.dimmed ? DIMMED : 1);
+
+  // Appends to a list of plain arrays
+  const writer = (names) => {
+    const data = { position: [] };
+    names.forEach((name) => (data[name] = []));
+    return data;
+  };
+  const toGeometry = (data, sizes) => {
+    const geometry = new BufferGeometry();
+    Object.keys(data).forEach((name) => {
+      geometry.setAttribute(
+        name,
+        new Float32BufferAttribute(data[name], sizes[name] || 3)
+      );
+    });
+    return geometry;
+  };
+
+  // The meshes' geometry, from the shapes given and those leaving
+  const build = () => {
+    const stroke = writer(EMPTY.strokes);
+    const outline = writer(EMPTY.strokes);
+    const badge = writer(EMPTY.badges);
+    const badgeIndex = [];
+    ranges = new Map();
+    const count = { arrows: 0, pieces: 0, badges: 0 };
+    const vertex = (data, p, fill, border, edges, alpha) => {
+      data.position.push(p.x, p.y, p.z);
+      data.fill.push(fill.r, fill.g, fill.b);
+      data.border.push(border.r, border.g, border.b);
+      data.edges.push(edges[0], edges[1], edges[2]);
+      data.rim.push(rim);
+      data.alpha.push(alpha);
+    };
+    const span = (key, name, data, from) => {
+      const range = ranges.get(key) || {};
+      range[name] = [from, data.alpha.length - from];
+      ranges.set(key, range);
+    };
+    const all = [...shapes.arrows, ...shapes.pieces, ...leaving];
+
+    all
+      .filter((shape) => shape.arcs)
+      .forEach((arrow) => {
+        const player = colors[arrow.color] || PLACEHOLDER;
+        const fill = colorOf(player.flat);
+        const border = colorOf(player.border);
+        const alpha = fades.get(arrow.key).opacity;
+        const from = stroke.alpha.length;
+        const half = arrow.width / 2 + rim;
+        // Across the board, level, to the left of the move
+        const side = { x: arrow.head.way.z, z: -arrow.head.way.x };
+        arrow.arcs.forEach((arc) => {
+          const until = arc.until === undefined ? 1 : arc.until;
+          let last = null;
+          for (let i = 0; i <= ARC_STEPS; i++) {
+            const p = arcAt(arc, (until * i) / ARC_STEPS);
+            const left = {
+              x: p.x + side.x * half,
+              y: p.y,
+              z: p.z + side.z * half,
+            };
+            const right = {
+              x: p.x - side.x * half,
+              y: p.y,
+              z: p.z - side.z * half,
+            };
+            if (last) {
+              // Two triangles, each point by how far it is from the
+              // ribbon's two edges
+              const l = [0, 2 * half, NO_EDGE];
+              const r = [2 * half, 0, NO_EDGE];
+              vertex(stroke, last.left, fill, border, l, alpha);
+              vertex(stroke, last.right, fill, border, r, alpha);
+              vertex(stroke, left, fill, border, l, alpha);
+              vertex(stroke, last.right, fill, border, r, alpha);
+              vertex(stroke, right, fill, border, r, alpha);
+              vertex(stroke, left, fill, border, l, alpha);
+            }
+            last = { left, right };
+          }
+        });
+        // The head: a triangle from its base's two corners to its tip,
+        // each point by how far it is from the side opposite it
+        const { tip, base: foot, halfWidth } = arrow.head;
+        const wide = halfWidth + rim;
+        const a = {
+          x: foot.x + side.x * wide,
+          y: foot.y,
+          z: foot.z + side.z * wide,
+        };
+        const b = {
+          x: foot.x - side.x * wide,
+          y: foot.y,
+          z: foot.z - side.z * wide,
+        };
+        const length = Math.hypot(
+          tip.x - foot.x,
+          tip.y - foot.y,
+          tip.z - foot.z
+        );
+        const slant = Math.hypot(length, wide) || 1;
+        // The tip's height over the base, a corner's over the far slant
+        const overBase = length;
+        const overSlant = (2 * wide * length) / slant;
+        vertex(stroke, a, fill, border, [overSlant, 0, 0], alpha);
+        vertex(stroke, b, fill, border, [0, overSlant, 0], alpha);
+        vertex(stroke, tip, fill, border, [0, 0, overBase], alpha);
+        span(arrow.key, "strokes", stroke, from);
+        count.arrows += arrow.gone ? 0 : 1;
+
+        const first = badge.alpha.length;
+        arrow.badges.forEach(({ x, y, z, text, color, inHead }) => {
+          const of = colors[color] || PLACEHOLDER;
+          const disc = colorOf(of.flat);
+          const edge = colorOf(of.border);
+          const ink = colorOf(of.text);
+          const cell = Math.max(0, DIGITS.indexOf(String(text).slice(-1)));
+          const at = badge.alpha.length;
+          [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+          ].forEach(([cx, cy]) => {
+            badge.position.push(x, y, z);
+            badge.corner.push(cx, cy);
+            badge.size.push(BADGE_SIZE / 2);
+            badge.cell.push(cell);
+            // The last drop's count lies bare in the head
+            badge.bare.push(inHead ? 1 : 0);
+            badge.fill.push(disc.r, disc.g, disc.b);
+            badge.border.push(edge.r, edge.g, edge.b);
+            badge.ink.push(ink.r, ink.g, ink.b);
+            badge.alpha.push(alpha);
+          });
+          badgeIndex.push(at, at + 1, at + 2, at, at + 2, at + 3);
+          count.badges += arrow.gone ? 0 : 1;
+        });
+        span(arrow.key, "badges", badge, first);
+      });
+
+    const matrix = new Matrix4();
+    const point = new Vector3();
+    const normal = new Vector3();
+    all
+      .filter((shape) => shape.kind)
+      .forEach((piece) => {
+        const player = colors[piece.color] || PLACEHOLDER;
+        const isCap = piece.kind === "cap";
+        const fill = colorOf(player[piece.kind]);
+        const border = colorOf(isCap ? player.capBorder : player.border);
+        const sides = fill.clone().lerp(border, SIDE_TINT);
+        const alpha = fades.get(piece.key).opacity;
+        // A flat lies with its base on the board; a wall is the flat stood
+        // on edge on its diagonal; a capstone's base is at its origin
+        const turn = new Quaternion();
+        let lift = 0;
+        if (piece.kind === "wall") {
+          turn.setFromEuler(
+            new Euler(Math.PI / 2, WALL_YAW[piece.color] || 0, 0, "YXZ")
+          );
+          lift = 0.25;
+        } else if (piece.kind === "flat") {
+          lift = FLAT_THICKNESS / 2;
+        }
+        matrix.compose(
+          new Vector3(piece.x, piece.y + lift * piece.scale, piece.z),
+          turn,
+          new Vector3(piece.scale, piece.scale, piece.scale)
+        );
+        const shape = isCap ? base.cap : base.flat;
+        const positions = shape.getAttribute("position");
+        const normals = shape.getAttribute("normal");
+        const from = stroke.alpha.length;
+        for (let i = 0; i < positions.count; i++) {
+          point.fromBufferAttribute(positions, i).applyMatrix4(matrix);
+          normal.fromBufferAttribute(normals, i).applyQuaternion(turn);
+          // Its top in the fill, its sides tinted
+          const up = Math.max(0, Math.min(1, normal.y));
+          vertex(
+            stroke,
+            point,
+            sides.clone().lerp(fill, up),
+            border,
+            [NO_EDGE, NO_EDGE, NO_EDGE],
+            alpha
+          );
+        }
+        span(piece.key, "strokes", stroke, from);
+        // Its hull: each vertex pushed out by the border's width
+        const shell = isCap ? hull.cap : hull.flat;
+        const at = shell.getAttribute("position");
+        const push = shell.getAttribute("push");
+        const first = outline.alpha.length;
+        for (let i = 0; i < at.count; i++) {
+          point.fromBufferAttribute(at, i).applyMatrix4(matrix);
+          normal
+            .fromBufferAttribute(push, i)
+            .applyQuaternion(turn)
+            .multiplyScalar(rim * 2);
+          point.add(normal);
+          vertex(outline, point, border, border, [0, 0, 0], alpha);
+        }
+        span(piece.key, "hulls", outline, first);
+        count.pieces += piece.gone ? 0 : 1;
+      });
+
+    const sizes = { corner: 2, size: 1, cell: 1, bare: 1, rim: 1, alpha: 1 };
+    setGeometry(strokes, toGeometry(stroke, sizes));
+    setGeometry(hulls, toGeometry(outline, sizes));
+    const badgeGeometry = toGeometry(badge, sizes);
+    badgeGeometry.setIndex(badgeIndex);
+    setGeometry(badges, badgeGeometry);
+    masks.geometry = badgeGeometry;
+    // With nothing to draw, not drawn at all (no draw call), though still
+    // compiled with the scene
+    strokes.visible = stroke.alpha.length > 0;
+    hulls.visible = outline.alpha.length > 0;
+    badges.visible = masks.visible = badge.alpha.length > 0;
+    shownCount = count;
+  };
+  let shownCount = { arrows: 0, pieces: 0, badges: 0 };
+
+  // Writes each key's opacity into its vertices
+  const writeAlphas = () => {
+    const meshes = { strokes, hulls, badges };
+    const touched = new Set();
+    ranges.forEach((range, key) => {
+      const fade = fades.get(key);
+      if (!fade) {
+        return;
+      }
+      Object.keys(range).forEach((name) => {
+        const [from, count] = range[name];
+        const attribute = meshes[name].geometry.getAttribute("alpha");
+        for (let i = from; i < from + count; i++) {
+          attribute.setX(i, fade.opacity);
+        }
+        touched.add(attribute);
+      });
+    });
+    touched.forEach((attribute) => (attribute.needsUpdate = true));
+  };
+
+  const keysOf = (list) => [...list.arrows, ...list.pieces];
+
+  return {
+    // The shapes to show (suggestionShapes's { arrows, pieces }). `colors`:
+    // by player, { flat, wall, cap, border, capBorder, text }; `rim` the
+    // border's width in squares; `font` the badges' font family. With
+    // `animate`, a change fades from `now` (the scene's clock). Returns
+    // whether anything is fading.
+    set(
+      next,
+      { animate = false, now = 0, colors: theme, rim: width, font } = {}
+    ) {
+      if (theme) {
+        colors = theme;
+      }
+      if (width !== undefined) {
+        rim = width;
+      }
+      if (font !== undefined && font !== atlasFont) {
+        atlasFont = font;
+        drawAtlas(canvas, font);
+        atlas.needsUpdate = true;
+      }
+      const given = {
+        arrows: (next && next.arrows) || [],
+        pieces: (next && next.pieces) || [],
+      };
+      const staying = new Set(keysOf(given).map((shape) => shape.key));
+      // Those shown that are not given go, as they were last shown
+      const before = [...keysOf(shapes), ...leaving];
+      leaving = [];
+      before.forEach((shape) => {
+        if (
+          !staying.has(shape.key) &&
+          !leaving.some((l) => l.key === shape.key)
+        ) {
+          leaving.push({ ...shape, gone: true });
+        }
+      });
+      shapes = given;
+      lastNow = now;
+      let fading = false;
+      [...keysOf(shapes), ...leaving].forEach((shape) => {
+        const to = target(shape);
+        const fade = fades.get(shape.key) || { opacity: 0 };
+        if (!animate) {
+          fade.opacity = to;
+        }
+        fade.from = fade.opacity;
+        fade.to = to;
+        fade.start = now;
+        fades.set(shape.key, fade);
+        fading = fading || fade.opacity !== to;
+      });
+      if (!animate) {
+        leaving.forEach((shape) => fades.delete(shape.key));
+        leaving = [];
+      }
+      build();
+      invalidate();
+      return fading;
+    },
+
+    // Moves the fades on to `now`; whether they are all done
+    step(now) {
+      lastNow = now;
+      let done = true;
+      fades.forEach((fade) => {
+        if (fade.opacity === fade.to) {
+          return;
+        }
+        const t = Math.min(Math.max((now - fade.start) / FADE_DURATION, 0), 1);
+        fade.opacity =
+          t >= 1 ? fade.to : fade.from + (fade.to - fade.from) * ease(t);
+        done = done && fade.opacity === fade.to;
+      });
+      const gone = leaving.filter(
+        (shape) => fades.get(shape.key).opacity === 0
+      );
+      if (gone.length) {
+        leaving = leaving.filter((shape) => !gone.includes(shape));
+        gone.forEach((shape) => fades.delete(shape.key));
+        build();
+      } else {
+        writeAlphas();
+      }
+      invalidate();
+      return done;
+    },
+
+    // Hidden while the board turns, as the marks printed on it are
+    setShown(shown) {
+      if (group.visible !== Boolean(shown)) {
+        group.visible = Boolean(shown);
+      }
+    },
+
+    // The shapes last given
+    shapes: () => shapes,
+    // How many of each are shown (those on their way out apart)
+    count: () => ({ ...shownCount }),
+    // Each one drawn: its key, its opacity now and where that is going
+    state: () =>
+      [...keysOf(shapes), ...leaving].map((shape) => {
+        const fade = fades.get(shape.key);
+        return { key: shape.key, opacity: fade.opacity, target: fade.to };
+      }),
+    now: () => lastNow,
+    group,
+
+    dispose() {
+      parent.remove(group);
+      [strokes, hulls, badges].forEach((mesh) => {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      });
+      masks.material.dispose();
+      atlas.dispose();
+      base.flat.dispose();
+      base.cap.dispose();
+      hull.flat.dispose();
+      hull.cap.dispose();
+    },
+  };
+}
