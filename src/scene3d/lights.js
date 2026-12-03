@@ -260,6 +260,18 @@ const SHADOW_SPREAD = 0.75;
 const SHADOW_TAP_DENSITY = 4;
 const SHADOW_TAPS_MIN = 4;
 const SHADOW_TAPS_MAX = 32;
+// Three.js's vogelDiskSample(i, n, 0) is sqrt((i + 0.5) / n) along the
+// angle i times the golden angle: its points, less the 1 / sqrt(n) every
+// one of a test's taps shares, are these constants, so that no pixel takes
+// a sqrt, sin and cos for each tap (task 36 fix 1; the same points)
+const vogelDisc = (count) =>
+  Array.from({ length: count }, (_, i) => {
+    const r = Math.sqrt(i + 0.5);
+    const theta = i * 2.399963229728653;
+    return `vec2( ${(r * Math.cos(theta)).toFixed(6)}, ${(
+      r * Math.sin(theta)
+    ).toFixed(6)} )`;
+  }).join(", ");
 // How far a surface is taken toward its lamp along its normal before its
 // shadow test (three.js's normalBias), in texels of its lamp's map at the
 // board, so the same share of a texel at every tier, and how far nearer the
@@ -289,6 +301,13 @@ const PCF_TAPS_START =
   "float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;";
 const PCF_TAPS_END = ") * 0.2;";
 const PCF_RADIUS = "vec2 radius = shadowRadius * texelSize;";
+// What the taps take from three.js's test besides: its result, the map's
+// texel and the point tested
+const PCF_NEEDS = [
+  "float shadow = 1.0;",
+  "vec2 texelSize = vec2( 1.0 ) / shadowMapSize;",
+  "shadowCoord.xyz /= shadowCoord.w;",
+];
 const PCF_MARK = "SHADOW_TAPS_MAX";
 const PCF_TAPS = /* glsl */ `
         float shadowTaps = clamp( ceil( ${SHADOW_TAP_DENSITY.toFixed(
@@ -297,10 +316,14 @@ const PCF_TAPS = /* glsl */ `
   1
 )}, ${SHADOW_TAPS_MAX.toFixed(1)} );
         int taps = int( shadowTaps );
+        const vec2 SHADOW_DISC[ ${SHADOW_TAPS_MAX} ] = vec2[ ${SHADOW_TAPS_MAX} ]( ${vogelDisc(
+  SHADOW_TAPS_MAX
+)} );
+        float tapScale = inversesqrt( shadowTaps );
         shadow = 0.0;
         for ( int i = 0; i < ${SHADOW_TAPS_MAX}; i ++ ) {
           if ( i >= taps ) break;
-          shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, taps, 0.0 ) * radius, shadowCoord.z ) );
+          shadow += texture( shadowMap, vec3( shadowCoord.xy + SHADOW_DISC[ i ] * tapScale * radius, shadowCoord.z ) );
         }
         shadow /= shadowTaps; // ${PCF_MARK}`;
 // The spot lamps' normal offset in three.js's shadow coordinates (vertex
@@ -357,6 +380,10 @@ export function pcfShadows({ chunks = ShaderChunk } = {}) {
     end < 0 ||
     radius < 0 ||
     radius > start ||
+    PCF_NEEDS.some((need) => {
+      const at = text.indexOf(need, head);
+      return at < 0 || at > start;
+    }) ||
     vertex.split(REACH_BIAS).length !== 2 ||
     vertexPars.split(REACH_PARS_AFTER).length !== 2
   ) {
