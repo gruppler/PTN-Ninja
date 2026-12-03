@@ -45,7 +45,9 @@ The three missing ones are this work. The rest is untouched.
 
 ## Non-goals
 
-- No other change to how the 2D or 2.5D boards look or behave.
+- No change to how the 2D or 2.5D boards look or behave beyond the two named
+  below (the fade while pieces are in the hand, and the drop counts'
+  colours).
 - No new settings.
 - The evaluation text, preview squares and roads, which 3D already shows.
 - View transitions (the other item of "the rest of the board").
@@ -108,7 +110,16 @@ arrows occluded as the stack counts are.
   arc, as wide as the 2D stroke, with a flat triangular head, the border
   colour showing along both edges. Seen from above it is the 2D stroke; seen
   from low down it thins, as a ribbon does. Both faces look the same.
-- **Counts are round badges that turn to face the viewer.**
+- **Counts are round badges that turn to face the viewer.** They are always
+  drawn over the arrows, so no arrow cuts through or covers a badge, but a
+  stack standing in front still hides them _(Craig)_.
+- **A drop count takes the colour of the top piece dropped on that square**
+  _(Craig)_: the badge is filled with that piece's player's flat colour and
+  bordered with that player's border colour, its number in the text colour
+  that reads on it. So the badges show who will own each square after the
+  move. The pickup count and the last drop's count are the mover's colour,
+  since the stack's top piece is the mover's. **The 2D and 2.5D boards do
+  the same.**
 - **Suggested placements are 3D** _(Craig)_: a small piece of the suggested
   kind (a flat, a standing wall on its diagonal, a capstone), about half a
   real piece's size as 2D's icons are, standing on the square. Laid out up to
@@ -233,7 +244,8 @@ board is handed those, not a second computation.
 
 ## Testing
 
-- Unit tests (Vitest) for the shared suggestions function, proving the 2D
+- Tests of the shared suggestions function (Playwright, calling the plain
+  modules in the page, as the scene's other plain modules are tested), proving the 2D
   overlay's output is unchanged, and for the shapes: arcs end on stack tops,
   no arc's path enters a piece, counts, and which suggestion covers which.
 - Playwright specs under `tests/e2e/` on the 3D board, at Low, Medium and
@@ -249,7 +261,8 @@ board is handed those, not a second computation.
 ## Changelog
 
 The 2D and 2.5D boards change for people using the app today: suggestions
-fade out while pieces are in the hand. That needs an entry in
+fade out while pieces are in the hand, and drop counts take the colour of
+the piece dropped. That needs an entry in
 `changelog/unreleased/`, whose wording is shown to Craig and approved before
 it is committed. The 3D board is unreleased and its entry
 (`changelog/unreleased/board-views.json`) says nothing this changes, so the
