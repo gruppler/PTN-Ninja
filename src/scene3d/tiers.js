@@ -14,8 +14,7 @@ import {
 } from "three";
 import { QUALITY } from "../utils/quality";
 import {
-  GLASS_FAR,
-  GLASS_FAR_SIDE,
+  GLASS_TWIN,
   glassMaterial,
   glassPatchMaterial,
   hookGeometry,
@@ -624,20 +623,13 @@ export function pieceVariants({
         receiveShadow: true,
         depth: seeThroughDepth,
       },
-      // (its far glass, glass.js GLASS_FAR: its program the glass's; it
-      // casts no shadow, so the shadow maps, which draw what casts alone,
-      // make no program for it)
+      // (its far glass and far side, glass.js GLASS_TWIN: both sides in
+      // one draw; it casts no shadow, so the shadow maps, which draw what
+      // casts alone, make no program for it)
       {
         geometry,
         color: true,
-        material: keep(glassMaterial(seeThrough, GLASS_FAR)),
-        receiveShadow: true,
-      },
-      // (its far side, glass.js GLASS_FAR_SIDE: back faces)
-      {
-        geometry,
-        color: true,
-        material: keep(glassMaterial(seeThrough, GLASS_FAR_SIDE)),
+        material: keep(glassMaterial(seeThrough, GLASS_TWIN)),
         receiveShadow: true,
       },
     ];

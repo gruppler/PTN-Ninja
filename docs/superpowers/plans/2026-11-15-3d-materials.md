@@ -775,9 +775,12 @@ export const GLASS_SHADOW = 0.6;    // shadow and contact shade under glass, × 
 export const GLASS_BLUR = 0.02;     // High: frost 1 blurs over 2% of the buffer's height
 export const GLASS_REFLECTION;      // the environment's reflection on glass, × three's;
                                     // settled in Step 4 (tuning value glassReflection)
-export const GLASS_FAR, GLASS_FAR_SIDE; // a glass material's pass (uGlassPass):
-                                    // all but the nearest glass on each pixel; the far
-                                    // side (BackSide, not facing down); 0 the nearest
+export const GLASS_TWIN;            // a glass material's pass (uGlassPass): a glass
+                                    // mesh's twin, both sides in one draw: its front
+                                    // faces all but the nearest glass on each pixel,
+                                    // its back faces the far side (not facing down);
+                                    // 0 the nearest (fix round 5; before, GLASS_FAR
+                                    // and GLASS_FAR_SIDE, a twin each)
 export function glassMaterial(material, pass = 0) // three's PHYSICAL defines
                                     // kept, GLASS_FAKE defined, the piece material's
                                     // uniforms shared, premultiplied output (no channel
@@ -805,7 +808,9 @@ export function createFrameCopy(renderer, uniforms, name) // High: → { hook,
 // far glass) (amended by Task 28 fix round 2; Task 26 removed the far faces,
 // fix round 2 drew the far side again, its base left out; fix round 3 draws
 // none of it while no glass piece is in view; fix round 4 draws every glass
-// piece's far side, a flat's and a wall's too, an opaque border's whole)
+// piece's far side, a flat's and a wall's too, an opaque border's whole;
+// fix round 5 draws a glass mesh's far glass and far side in one draw of
+// one double-sided twin, glassMaterial(material, GLASS_TWIN))
 export function createGlassLayer(scene, renderer, { materials, uniforms,
   //   clock, later }) (clock(): the scene's, in seconds;
   //   later(at, then): calls `then` once it reaches `at`; fix round 4;

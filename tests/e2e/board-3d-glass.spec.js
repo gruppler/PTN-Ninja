@@ -263,11 +263,11 @@ test("glass draws by tier", async ({ page }) => {
   expect(medium.glass.meshes).toBe(6);
   expect(medium.glass.copyBytes).toBe(0);
   // No more calls but the glass behind glass and the far side of each
-  // glass piece (glass.js GLASS_FAR, GLASS_FAR_SIDE), two twins of each
-  // glass mesh; and before the front pass, the places of the nearest
+  // glass piece (glass.js GLASS_TWIN), both in one twin of each glass mesh,
+  // drawn once; and before the front pass, the places of the nearest
   // glass, one call each glass mesh (createGlassIds)
-  expect(medium.glass.twins).toBe(12);
-  expect(medium.calls).toBe(low.calls + 12);
+  expect(medium.glass.twins).toBe(6);
+  expect(medium.calls).toBe(low.calls + 6);
   expect(medium.glass.idCalls).toBe(6);
   const pixels = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
@@ -283,11 +283,11 @@ test("glass draws by tier", async ({ page }) => {
   // cover what it draws behind the glass with their bent copy), and a hook
   // for each frame copy: the main pass's, and the front pass's before and
   // after the glass behind glass, each a texture of its own
-  expect(high.glass.twins).toBe(12);
+  expect(high.glass.twins).toBe(6);
   expect(high.glass.patches).toBe(6);
   expect(high.glass.copies).toBe(3);
   expect(high.glass.idCalls).toBe(6);
-  expect(high.calls).toBe(low.calls + 12 + 2 * 6 + 3);
+  expect(high.calls).toBe(low.calls + 6 + 2 * 6 + 3);
   expect(high.glass.copyBytes).toBe(2 * 4 * pixels);
   // With frost, mipmaps, the copy rounded up to copyMultiple's each way
   // (16: 980 × 582 at 1280 × 800, a copy of 992 × 592)
@@ -345,7 +345,7 @@ const movingFrontCalls = (page, ply) =>
 // (the piece mesh casts the piece's), so no lamp's shadow map draws them:
 // a frame in which a piece moves, whose front pass draws the five lamps'
 // maps, makes as many more draw calls than a still frame at Medium and
-// High, with twelve twins in view, as at Low, with none.
+// High, with six twins in view, as at Low, with none.
 test("the lamps' shadow maps draw none of glass's twins", async ({ page }) => {
   await show(page, "classic");
   await saveCopy(page, "classic", GLASS_COLORS);
@@ -360,7 +360,7 @@ test("the lamps' shadow maps draw none of glass's twins", async ({ page }) => {
       scene.readPixel(0, 0);
       return scene.stats();
     });
-    expect(still.glass.twins).toBe(tier === "low" ? 0 : 12);
+    expect(still.glass.twins).toBe(tier === "low" ? 0 : 6);
     shadowCalls[tier] =
       (await movingFrontCalls(page, "a1+")) - still.frontCalls;
   }
