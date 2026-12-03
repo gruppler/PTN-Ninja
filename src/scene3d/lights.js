@@ -251,13 +251,20 @@ export const SHADOW_RADIUS_MAX = 12;
 // at Softness 4, Low/Medium/High 0.089/0.083/0.080 of a square, against
 // VSM's 0.089/0.094/0.082). Its taps lie still (no turn by pixel, as
 // three.js's), so a penumbra shows no grain and nothing crawls as the view
-// moves; there are SHADOW_TAP_DENSITY per texel of softness (fewer, 2,
-// drew a wall's soft edge in steps of a sixth of its depth), at least
-// SHADOW_TAPS_MIN and at most SHADOW_TAPS_MAX: as the tier's map grows, and
-// the softness with it in texels, so do the taps (at the default, Low 8,
-// Medium 16, High 32 a lamp), and nothing is compiled when either changes.
+// moves; there are SHADOW_TAP_DENSITY per texel of softness for the key
+// lamp (fewer, 2, drew a wall's soft edge in steps of a sixth of its
+// depth) and FILL_TAP_DENSITY for each fill lamp, which gives an eighth of
+// its light: its steps twice as coarse, but each an eighth as deep, and
+// frames measured within 2 levels of four (task 36 fix 2); at
+// least SHADOW_TAPS_MIN and at most SHADOW_TAPS_MAX: as the tier's map
+// grows, and the softness with it in texels, so do the taps (at the
+// default, Low and Medium 16 for the key lamp and 8 for each fill, 48 in
+// all; High 32 and 16, 96), and nothing is compiled when either changes. A
+// fill lamp's test is told it is one by its radius, given negative
+// (fillTaps).
 const SHADOW_SPREAD = 0.75;
 const SHADOW_TAP_DENSITY = 4;
+const FILL_TAP_DENSITY = 2;
 const SHADOW_TAPS_MIN = 4;
 const SHADOW_TAPS_MAX = 32;
 // Three.js's vogelDiskSample(i, n, 0) is sqrt((i + 0.5) / n) along the
@@ -317,9 +324,11 @@ const PCF_NEEDS = [
 ];
 const PCF_MARK = "SHADOW_TAPS_MAX";
 const PCF_TAPS = /* glsl */ `
-        float shadowTaps = clamp( ceil( ${SHADOW_TAP_DENSITY.toFixed(
+        float shadowTaps = clamp( ceil( ( shadowRadius < 0.0 ? ${FILL_TAP_DENSITY.toFixed(
           1
-        )} * shadowRadius ), ${SHADOW_TAPS_MIN.toFixed(
+        )} : ${SHADOW_TAP_DENSITY.toFixed(
+  1
+)} ) * abs( shadowRadius ) ), ${SHADOW_TAPS_MIN.toFixed(
   1
 )}, ${SHADOW_TAPS_MAX.toFixed(1)} );
         int taps = int( shadowTaps );
@@ -352,9 +361,9 @@ const reachFunction = () => /* glsl */ `
 			vec4 step = m * vec4( n, 0.0 );
 			vec2 along = ( step.xy - at.xy / at.w * step.w ) / at.w;
 			float across = 0.5 / ( ${Math.tan(LAMP_ANGLE).toFixed(6)} * at.w );
-			float reach = ( radius * ${SHADOW_SPREAD.toFixed(4)} + ${SHADOW_FOOT.toFixed(
-  1
-)} ) / mapSize / across;
+			float reach = ( abs( radius ) * ${SHADOW_SPREAD.toFixed(
+        4
+      )} + ${SHADOW_FOOT.toFixed(1)} ) / mapSize / across;
 			return reach * min( length( along ) / across, 1.0 ); // ${PCF_MARK}
 		}`;
 // Whether three.js's PCF test is already pcfShadows's: read from its text, so
@@ -399,7 +408,9 @@ export function pcfShadows({ chunks = ShaderChunk } = {}) {
   }
   chunks.shadowmap_pars_fragment =
     text.slice(0, radius) +
-    `vec2 radius = shadowRadius * ${SHADOW_SPREAD.toFixed(4)} * texelSize;` +
+    `vec2 radius = abs( shadowRadius ) * ${SHADOW_SPREAD.toFixed(
+      4
+    )} * texelSize;` +
     text.slice(radius + PCF_RADIUS.length, start) +
     PCF_TAPS +
     text.slice(end + PCF_TAPS_END.length);
@@ -589,15 +600,23 @@ export function setLightLook(group, look = {}) {
   });
 }
 
+// A fill lamp's shadow test takes FILL_TAP_DENSITY taps a texel where the
+// key lamp's takes SHADOW_TAP_DENSITY: it is told so by its radius, given
+// negative (three.js passes it on as it is; its PCF uses it for nothing
+// else). -1 for a fill lamp, 1 for the key lamp.
+const fillTaps = (light) =>
+  light.userData.lamp && !light.userData.lamp.full ? -1 : 1;
 // A lamp's softness: the softness in use (setLightLook's shadowRadius) times
-// the group's radiusScale (setShadowSize), in texels of its map; and its
-// normal bias, SHADOW_NORMAL_BIAS of its map's texels at the board
+// the group's radiusScale (setShadowSize), in texels of its map (a fill
+// lamp's given negative: fillTaps); and its normal bias, SHADOW_NORMAL_BIAS
+// of its map's texels at the board
 const softenLamp = (group, light) => {
   const softness =
     group.userData.softness === undefined
       ? SHADOW_RADIUS
       : group.userData.softness;
-  light.shadow.radius = softness * (group.userData.radiusScale || 1);
+  light.shadow.radius =
+    fillTaps(light) * softness * (group.userData.radiusScale || 1);
   const distance = light.position.length() || 1;
   // (in texels of its map at Medium's size, so the same at every tier)
   const texel =
@@ -634,7 +653,7 @@ export const lampShadows = (group) =>
     .filter((light) => light.userData.lamp)
     .map((light) => ({
       mapSize: light.shadow.mapSize.x,
-      radius: light.shadow.radius,
+      radius: Math.abs(light.shadow.radius),
       autoUpdate: light.shadow.autoUpdate,
     }));
 
@@ -684,7 +703,7 @@ export function lightLook(group) {
         look.keyLamp = KEY_LAMP * scale;
         look.shadowStrength = light.shadow.intensity;
         look.shadowRadius =
-          light.shadow.radius / (group.userData.radiusScale || 1);
+          Math.abs(light.shadow.radius) / (group.userData.radiusScale || 1);
       } else {
         look.fillLamps = FILL_LAMPS * scale;
       }
