@@ -81,3 +81,65 @@ for (const name of Object.keys(CASES)) {
     expect(drawn).toEqual(baseline[name]);
   });
 }
+
+// The overlay's own list of moves, from the rules it shares with the 3D
+// board (src/utils/suggestions.js)
+const overlayMoves = (page) =>
+  page.evaluate(() =>
+    document
+      .querySelector(".analysis-overlay-wrap")
+      .__vue__.moves.map(({ ply, kind, strength, scale, color }) => ({
+        text: ply.text,
+        kind,
+        strength,
+        scale,
+        color,
+      }))
+  );
+
+test("the overlay reads the shared rules", async ({ page }) => {
+  await CASES.placements(page);
+  const moves = await overlayMoves(page);
+  expect(moves.map((move) => move.text)).toEqual(["c3", "Sc3", "Cc3", "b4"]);
+  expect(moves.map((move) => move.kind)).toEqual([
+    "flat",
+    "wall",
+    "cap",
+    "flat",
+  ]);
+  expect(moves[0].strength).toBe(1);
+  expect(moves[3].strength).toBeLessThan(moves[1].strength);
+  // Hidden with Visualize Suggestions off
+  await setUI(page, "showAnalysisBoard", false);
+  await expect(page.locator(".analysis-overlay-wrap")).toHaveCount(0);
+});
+
+test("an embed's suggestions show without the analysis module", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "5"]\n\n1. a1 e5');
+  const shown = await page.evaluate(async () => {
+    const { suggestions } = await window.app.$scene3d();
+    const { state, getters } = window.app.$store;
+    const tps = state.game.position.tps;
+    // The store as an embed has it: no `analysis`, the host's positions
+    const embed = {
+      ...state,
+      analysis: undefined,
+      ui: { ...state.ui, embed: true, showAnalysisBoard: true },
+      game: {
+        ...state.game,
+        analyzedPositions: {
+          [tps]: { suggestions: [{ pv: ["c3", "c4"] }, { pv: "Sd4" }] },
+        },
+      },
+    };
+    return suggestions
+      .suggestedMoves({ state: embed, getters })
+      .map(({ ply, kind }) => [ply.text, kind]);
+  });
+  expect(shown).toEqual([
+    ["c3", "flat"],
+    ["Sd4", "wall"],
+  ]);
+});

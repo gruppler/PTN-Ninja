@@ -109,8 +109,7 @@
 
 <script>
 import { transformCoord } from "src/utils/boardTransform";
-import { parseAnalyzedSuggestions } from "../../utilities";
-import { bots } from "../../bots";
+import { sizeOf, suggestedMoves } from "../../utils/suggestions";
 
 export default {
   name: "AnalysisOverlay",
@@ -132,10 +131,6 @@ export default {
     },
     analysisState() {
       return this.$store.state.analysis || {};
-    },
-    analysisSource() {
-      if (this.$store.state.ui.embed) return "embed";
-      return this.analysisState.analysisSource || "openings";
     },
     tps() {
       return this.$store.state.game.position.tps;
@@ -165,122 +160,12 @@ export default {
       const v = theme && theme.vars && theme.vars["piece-border-width"];
       return (v != null ? Number(v) : 1) * 0.013 * 0.5;
     },
-    rawMoves() {
-      if (!this.active) return [];
-
-      // In embed mode the `analysis` Vuex module isn't registered; fall back to
-      // positions pushed by the host via SET_ANALYSIS (or inline PTN eval).
-      if (!this.$store.state.analysis) {
-        const ap = this.$store.state.game.analyzedPositions[this.tps];
-        if (ap && ap.suggestions && ap.suggestions.length) {
-          const color = this.$store.state.game.position.color;
-          return parseAnalyzedSuggestions(
-            ap.suggestions,
-            this.turn,
-            color,
-            this.tps
-          );
-        }
-        return this.$store.getters["game/suggestions"](this.tps) || [];
-      }
-
-      switch (this.analysisSource) {
-        case "openings":
-          return this.analysisState.currentOpeningMoves || [];
-        case "engines": {
-          const analysis = this.analysisState;
-          const botID = analysis.botID;
-          if (!botID) return [];
-          const positions = analysis.botPositions?.[botID];
-          return positions ? positions[this.tps] || [] : [];
-        }
-        case "saved": {
-          const analysis = this.analysisState;
-          const allSuggestions = this.$store.getters["game/suggestions"](
-            this.tps
-          );
-          const savedBotName = analysis.savedBotName;
-          const activeBots = analysis.activeBots || [];
-          let resolvedBotID = analysis.botID;
-          if (savedBotName) {
-            for (const id of activeBots) {
-              const bot = bots[id];
-              if (bot && bot.label === savedBotName) {
-                resolvedBotID = id;
-                break;
-              }
-            }
-          }
-
-          const livePositions = resolvedBotID
-            ? analysis.botPositions?.[resolvedBotID]
-            : null;
-          const liveSuggestions = livePositions
-            ? livePositions[this.tps] || []
-            : [];
-
-          const botState = resolvedBotID
-            ? analysis.botStates?.[resolvedBotID]
-            : null;
-          const showLiveSuggestions = !!(
-            botState &&
-            botState.isRunning &&
-            botState.tps === this.tps
-          );
-
-          if (showLiveSuggestions) {
-            return liveSuggestions;
-          }
-
-          if (!allSuggestions || allSuggestions.length === 0) {
-            return liveSuggestions;
-          }
-
-          const savedSuggestions =
-            savedBotName === null
-              ? allSuggestions.filter((s) => !s.botName)
-              : allSuggestions.filter((s) => s.botName === savedBotName);
-
-          return savedSuggestions.length > 0
-            ? savedSuggestions
-            : liveSuggestions;
-        }
-        default:
-          return [];
-      }
-    },
+    // The suggested moves shown, by the rules shared with the 3D board
     moves() {
-      const validMoves = this.rawMoves.filter((m) => m && m.ply);
-      if (validMoves.length === 0) return [];
-
-      // Deduplicate by ply text, keeping the superior result
-      const seen = {};
-      const deduped = [];
-      for (const m of validMoves) {
-        const key = m.ply.text;
-        if (key in seen) {
-          const existing = deduped[seen[key]];
-          if (this.isSuperior(m, existing)) {
-            deduped[seen[key]] = m;
-          }
-        } else {
-          seen[key] = deduped.length;
-          deduped.push(m);
-        }
-      }
-
-      const strengths = this.computeStrengths(deduped);
-      const scales = this.computeScales(deduped);
-
-      return deduped.map((m, i) => ({
-        ply: m.ply,
-        strength: strengths[i],
-        scale: scales[i],
-        isPlacement: !m.ply.movement,
-        isMovement: !!m.ply.movement,
-        stoneType: this.getStoneType(m.ply),
-        color: m.ply.color,
-      }));
+      return suggestedMoves({
+        state: this.$store.state,
+        getters: this.$store.getters,
+      });
     },
     vizLayers() {
       if (this.moves.length === 0) return [];
@@ -362,144 +247,12 @@ export default {
     },
   },
   methods: {
-    isSuperior(candidate, existing) {
-      const cNodes = candidate.nodes != null ? candidate.nodes : null;
-      const eNodes = existing.nodes != null ? existing.nodes : null;
-      const cDepth = candidate.depth != null ? candidate.depth : null;
-      const eDepth = existing.depth != null ? existing.depth : null;
-
-      // If we can compare by nodes or depth, use that
-      if (cNodes !== null && eNodes !== null && cNodes !== eNodes) {
-        return cNodes > eNodes;
-      }
-      if (cDepth !== null && eDepth !== null && cDepth !== eDepth) {
-        return cDepth > eDepth;
-      }
-
-      // Fall back to higher absolute eval
-      const cEval =
-        candidate.evaluation != null ? Math.abs(candidate.evaluation) : null;
-      const eEval =
-        existing.evaluation != null ? Math.abs(existing.evaluation) : null;
-      if (cEval !== null && eEval !== null) {
-        return cEval > eEval;
-      }
-      return false;
-    },
-
     coordToSvg(coord) {
       const s = this.boardSize;
 
       const { x, y } = transformCoord(coord, s, this.transform);
 
       return { x: x + 0.5, y: s - 0.5 - y };
-    },
-
-    getStoneType(ply) {
-      if (ply.specialPiece === "C") return "cap";
-      if (ply.specialPiece === "S") return "wall";
-      return "flat";
-    },
-
-    computeSubjectiveEvals(moves) {
-      const isOpenings = this.analysisSource === "openings";
-      return moves.map((m) => {
-        if (isOpenings) {
-          if (!m.totalGames || m.totalGames === 0) return 100;
-          const wins = this.turn === 1 ? m.wins1 : m.wins2;
-          const draws = m.draws || 0;
-          return ((wins + draws * 0.5) / m.totalGames) * 200;
-        }
-        if (m.evaluation === null || m.evaluation === undefined) return null;
-        return this.turn === 1 ? 100 + m.evaluation : 100 - m.evaluation;
-      });
-    },
-
-    computeStrengths(moves) {
-      const DEFAULT_OPACITY = 1.0;
-      const MIN_OPACITY = 0.2;
-
-      if (moves.length === 0) return [];
-      if (moves.length === 1) return [DEFAULT_OPACITY];
-
-      // For openings, opacity is based on commonality (totalGames) of each
-      // move relative to the previous one, with a bounded step-down.
-      if (this.analysisSource === "openings") {
-        const MAX_OPACITY_DIFF = 0.15;
-        const opacities = [];
-        let prevOpacity = DEFAULT_OPACITY;
-        let prevCommonality = null;
-        for (let i = 0; i < moves.length; i++) {
-          const commonality = Number(moves[i].totalGames) || 0;
-          if (i === 0) {
-            opacities.push(DEFAULT_OPACITY);
-            prevCommonality = commonality;
-            continue;
-          }
-          let opacity;
-          if (!prevCommonality) {
-            opacity = MIN_OPACITY;
-          } else {
-            const rel = commonality / prevCommonality;
-            opacity = Math.max(
-              prevOpacity * rel,
-              prevOpacity - MAX_OPACITY_DIFF
-            );
-          }
-          opacity = Math.min(DEFAULT_OPACITY, Math.max(MIN_OPACITY, opacity));
-          opacities.push(opacity);
-          prevOpacity = opacity;
-          prevCommonality = commonality;
-        }
-        return opacities;
-      }
-
-      // For engines, opacity is an exponential of the subjective eval
-      // relative to the best move: 0.2 + 0.8 * e^(K * (x - B) / B).
-      // Each move depends only on itself and the best move, so adding
-      // or removing the weakest move does not shift other moves.
-      const K = 4;
-      const subjEvals = this.computeSubjectiveEvals(moves);
-      const B = subjEvals[0];
-      if (B === null || B === 0) {
-        return moves.map(() => DEFAULT_OPACITY);
-      }
-      return subjEvals.map((x, i) => {
-        if (i === 0) return DEFAULT_OPACITY;
-        if (x === null) return MIN_OPACITY;
-        const opacity = MIN_OPACITY + 0.8 * Math.exp((K * (x - B)) / B);
-        return Math.min(DEFAULT_OPACITY, Math.max(MIN_OPACITY, opacity));
-      });
-    },
-
-    computeScales(moves) {
-      const MIN_SCALE = 0.5;
-      const MAX_SCALE = 1.0;
-      const K = 5;
-
-      if (moves.length === 0) return [];
-      if (moves.length === 1) return [MAX_SCALE];
-
-      // For openings, size derives from opacity via strengthScale.
-      // Returning null lets the element renderers fall back to that.
-      if (this.analysisSource === "openings") {
-        return moves.map(() => null);
-      }
-
-      // For engines, scale uses the same exponential shape as opacity but
-      // with its own K and floor: MIN_SCALE + (1 - MIN_SCALE) * e^(K*(x-B)/B).
-      const subjEvals = this.computeSubjectiveEvals(moves);
-      const B = subjEvals[0];
-      if (B === null || B === 0) {
-        return moves.map(() => MAX_SCALE);
-      }
-      return subjEvals.map((x, i) => {
-        if (i === 0) return MAX_SCALE;
-        if (x === null) return MIN_SCALE;
-        const scale =
-          MIN_SCALE + (MAX_SCALE - MIN_SCALE) * Math.exp((K * (x - B)) / B);
-        return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
-      });
     },
 
     groupOverlappingArrows(movements) {
@@ -586,30 +339,16 @@ export default {
       return offsets;
     },
 
-    strengthScale(strength) {
-      const minOpacity = 0.2;
-      const maxOpacity = 1.0;
-      const minScale = 0.55;
-      const maxScale = 1.0;
-      const clamped = Math.min(maxOpacity, Math.max(minOpacity, strength));
-      const t = (clamped - minOpacity) / (maxOpacity - minOpacity);
-      const eased = t * t;
-      return minScale + (maxScale - minScale) * eased;
-    },
-
     createStoneElement(move, center, offset, scale) {
       const cx = center.x + offset.dx;
       const cy = center.y + offset.dy;
       const p = move.color;
-      const strengthScale =
-        move.scale === null || move.scale === undefined
-          ? this.strengthScale(move.strength)
-          : move.scale;
+      const strengthScale = sizeOf(move);
       const visualScale = scale * strengthScale;
 
       const sw = this.pieceBorderWidth;
 
-      if (move.stoneType === "cap") {
+      if (move.kind === "cap") {
         const r = 0.17 * visualScale;
         return {
           shape: "cap",
@@ -620,7 +359,7 @@ export default {
           opacity: move.strength,
           strokeWidth: sw,
         };
-      } else if (move.stoneType === "wall") {
+      } else if (move.kind === "wall") {
         const w = 0.1 * visualScale;
         const h = 0.35 * visualScale;
         return {
@@ -655,10 +394,7 @@ export default {
       const ply = move.ply;
       const squares = ply.squares;
       if (!squares || squares.length < 2) return null;
-      const strengthScale =
-        move.scale === null || move.scale === undefined
-          ? this.strengthScale(move.strength)
-          : move.scale;
+      const strengthScale = sizeOf(move);
 
       const from = this.coordToSvg(squares[0]);
       const to = this.coordToSvg(squares[squares.length - 1]);
