@@ -131,11 +131,11 @@ for (const name of ["placements", "stack-moves", "transformed"]) {
   "changes": [
     {
       "type": "changed",
-      "description": "Suggestions on the board fade out while you are moving pieces, and come back when you are done."
+      "description": "Suggestions on the board fade out while you are moving pieces."
     },
     {
       "type": "changed",
-      "description": "On a suggested stack move, each drop count is now in the color of the piece that ends up on top of that square."
+      "description": "Drop counts on suggested moves are colored by the piece dropped."
     }
   ]
 }
