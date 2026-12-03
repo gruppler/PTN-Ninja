@@ -1,8 +1,8 @@
 // three.js: the suggested moves on the board (suggestionShapes.js's shapes):
-// each stack move's arrow, a ribbon along its arcs, turned to face the eye
-// wherever it is seen from (so that it is never edge-on), with a cone for
-// its head, as long and as wide as the 2D arrow's, and its counts on round
-// badges; and each suggested placement's small piece.
+// each stack move's arrow, a round tube along its arcs with a flat head
+// where it ends and where it leaves, as long and as wide as the 2D arrow's,
+// which faces the eye and points the way it does as the eye sees it, and
+// its counts on round badges; and each suggested placement's small piece.
 //
 // They are drawn marks, not things on the table: unlit, in the theme's flat
 // colours with the pieces' border colour round them, casting and taking no
@@ -10,9 +10,9 @@
 //
 // The meshes are there from the start with nothing to draw, so that the
 // scene's precompile compiles their programs and no suggestion ever does:
-//   - the shapes: the small pieces and the arrows' heads, their near sides
-//     only, in one flat colour; the ribbons, the border drawn in the shader
-//     from how far a point is from the ribbon's edges; and the solids'
+//   - the shapes: the small pieces and the arrows' tubes, their near sides
+//     only, in one flat colour; the heads, the border drawn in the shader
+//     from how far a point is from the head's edges; and the solids'
 //     inverted hulls in the border colour, their outline. One mesh, drawn a
 //     suggestion at a time, its depth before its colour, so that each is
 //     one shape however its parts overlap;
@@ -85,8 +85,9 @@ export const DIMMED = 0.2;
 // How much nearer the eye each arrow's depth is than the next weaker's, in
 // squares
 const RANK_PULL = 0.002;
-// How many steps a ribbon takes along each arc
-const ARC_STEPS = 24;
+// How many steps a tube takes along each arc, and how many sides it has
+const TUBE_STEPS = 16;
+const TUBE_SIDES = 10;
 // How far toward the eye a badge's depth is pulled, in squares
 export const BADGE_PULL = 0.15;
 // The stencil's bit that marks where a badge shows
@@ -127,8 +128,12 @@ const DIGITS = "0123456789";
 const SIDE_TINT = 0.3;
 // and of a flat's and a wall's narrow edges
 const EDGE_TINT = 0.15;
-// How many sides an arrow's head has round
-const HEAD_SIDES = 24;
+// How short a head may look, of its length, when it points toward the eye
+// or away: 0.6 of it, so never shorter than 0.6 of its width
+const HEAD_MIN = 0.6;
+// What a head's point is, for the shader
+const HEAD_CORNER = 1;
+const HEAD_TIP = 2;
 // How far over the board a small piece's outline floats
 const FLOAT = 0.002;
 // Farther than any point is from an edge: no border there
@@ -170,6 +175,7 @@ const strokeMaterial = (side) =>
         attribute vec3 along;
         attribute float across;
         attribute float pull;
+        attribute float head;
         varying vec3 vFill;
         varying vec3 vBorder;
         varying vec3 vEdges;
@@ -185,7 +191,26 @@ const strokeMaterial = (side) =>
           // A ribbon's or a head's point: "across" to the side of its line,
           // which heads "along", as the eye sees it, so that it faces the
           // eye from wherever it is seen
-          if (across != 0.0) {
+          if (head > 0.5) {
+            // A head's point: this is its base's middle, "along" the way
+            // from there to its tip. It lies as the eye sees it: its tip
+            // the way the head points across the view (no nearer its base
+            // than HEAD_MIN of its length, however it points toward the
+            // eye or away), its base's corners to either side of that
+            vec3 way = mat3(modelViewMatrix) * along;
+            vec3 toEye = -normalize(eye.xyz);
+            float deep = dot(way, toEye);
+            vec3 seen = way - toEye * deep;
+            float span = length(seen);
+            vec3 pointing = span > 1e-4 ? seen / span : vec3(0.0, 1.0, 0.0);
+            if (head > 1.5) {
+              eye.xyz += pointing * max(span, length(way) * ${HEAD_MIN.toFixed(
+                3
+              )}) + toEye * deep;
+            } else {
+              eye.xyz += cross(pointing, toEye) * across;
+            }
+          } else if (across != 0.0) {
             vec3 side = cross(mat3(modelViewMatrix) * along, -normalize(eye.xyz));
             float length_ = length(side);
             side = length_ > 1e-4 ? side / length_ : vec3(1.0, 0.0, 0.0);
@@ -229,9 +254,10 @@ const badgeMaterial = (atlas, pass = "on") => {
     blended(
       new ShaderMaterial({
         uniforms: { atlas: { value: atlas }, mask: { value: mask ? 1 : 0 } },
-        // (the badges write their depth, so that of two that overlap the
-        // nearer shows, whichever is drawn first)
-        depthWrite: !mask,
+        // (the mask writes the badges' depth, so that of two that overlap
+        // the nearer alone is drawn, whichever comes first, and a faint
+        // arrow's badges are one layer as its shapes are)
+        depthWrite: pass === "mark",
         colorWrite: !mask,
         vertexShader: `
         attribute vec2 corner;
@@ -347,6 +373,7 @@ const SIZES = {
   alpha: 1,
   across: 1,
   pull: 1,
+  head: 1,
 };
 const NOWHERE = { x: 0, y: 0, z: 0 };
 const UP = new Vector3(0, 1, 0);
@@ -416,6 +443,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       "along",
       "across",
       "pull",
+      "head",
     ],
     badges: [
       "corner",
@@ -518,7 +546,8 @@ export function createSuggestions(parent, invalidate = () => {}) {
       alpha,
       along = NOWHERE,
       across = 0,
-      pull = 0
+      pull = 0,
+      head = 0
     ) => {
       data.position.push(p.x, p.y, p.z);
       data.fill.push(fill.r, fill.g, fill.b);
@@ -529,6 +558,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       data.along.push(along.x, along.y, along.z);
       data.across.push(across);
       data.pull.push(pull);
+      data.head.push(head);
     };
     const span = (key, name, data, from) => {
       const range = ranges.get(key) || {};
@@ -544,105 +574,119 @@ export function createSuggestions(parent, invalidate = () => {}) {
       const border = colorOf(player.border);
       const alpha = fades.get(arrow.key).opacity;
       const from = stroke.alpha.length;
-      const half = arrow.width / 2 + rim;
       // The first is the nearest the eye, where two cross
       const pull = (arrowsDrawn.length - rank) * RANK_PULL;
-      // Each point of the ribbon is its line's, with how far to the side
-      // of it the shader is to put it
-      const l = [0, 2 * half, NO_EDGE];
-      const r = [2 * half, 0, NO_EDGE];
-      const put = (p, along, across, edges) =>
-        vertex(stroke, p, fill, border, edges, alpha, along, across, pull);
-      arrow.arcs.forEach((arc) => {
-        let last = null;
-        for (let i = 0; i <= ARC_STEPS; i++) {
-          const t = i / ARC_STEPS;
-          const now = { p: arcAt(arc, t), along: arcTangent(arc, t) };
-          if (last) {
-            put(last.p, last.along, half, l);
-            put(last.p, last.along, -half, r);
-            put(now.p, now.along, half, l);
-            put(last.p, last.along, -half, r);
-            put(now.p, now.along, -half, r);
-            put(now.p, now.along, half, l);
+      const none = [NO_EDGE, NO_EDGE, NO_EDGE];
+      // Its line: a round tube along the arcs in the one colour, and its
+      // hull, the border's width out all round. Round, so that it is the
+      // same from every side. Its arcs stand in the upright plane along
+      // the move, so each ring is drawn about the level line across it.
+      const side = { x: arrow.head.way.z, y: 0, z: -arrow.head.way.x };
+      const tube = (data, radius, beyond, color) => {
+        const point = (p) =>
+          vertex(data, p, color, color, none, alpha, NOWHERE, 0, pull);
+        arrow.arcs.forEach((arc) => {
+          const rings = [];
+          for (let i = 0; i <= TUBE_STEPS; i++) {
+            const t = i / TUBE_STEPS;
+            const along = arcTangent(arc, t);
+            const middle = arcAt(arc, t);
+            // (its ends `beyond` where the arc's are)
+            const out = i === 0 ? -beyond : i === TUBE_STEPS ? beyond : 0;
+            const centre = {
+              x: middle.x + along.x * out,
+              y: middle.y + along.y * out,
+              z: middle.z + along.z * out,
+            };
+            // Across the ring, at right angles to `side` and the arc
+            const up = {
+              x: along.y * side.z - along.z * side.y,
+              y: along.z * side.x - along.x * side.z,
+              z: along.x * side.y - along.y * side.x,
+            };
+            const ring = [];
+            for (let j = 0; j <= TUBE_SIDES; j++) {
+              const turn = (j / TUBE_SIDES) * Math.PI * 2;
+              const c = Math.cos(turn) * radius;
+              const u = Math.sin(turn) * radius;
+              ring.push({
+                x: centre.x + side.x * c + up.x * u,
+                y: centre.y + side.y * c + up.y * u,
+                z: centre.z + side.z * c + up.z * u,
+              });
+            }
+            rings.push({ centre, ring });
           }
-          last = now;
-        }
+          for (let i = 0; i < TUBE_STEPS; i++) {
+            const here = rings[i].ring;
+            const next = rings[i + 1].ring;
+            for (let j = 0; j < TUBE_SIDES; j++) {
+              point(here[j]);
+              point(here[j + 1]);
+              point(next[j]);
+              point(here[j + 1]);
+              point(next[j + 1]);
+              point(next[j]);
+            }
+          }
+          // Its two ends, closed
+          const first = rings[0];
+          const last = rings[TUBE_STEPS];
+          for (let j = 0; j < TUBE_SIDES; j++) {
+            point(first.centre);
+            point(first.ring[j + 1]);
+            point(first.ring[j]);
+            point(last.centre);
+            point(last.ring[j]);
+            point(last.ring[j + 1]);
+          }
+        });
+      };
+      const tubeFrom = solid.alpha.length;
+      tube(solid, arrow.width / 2, 0, fill);
+      span(arrow.key, "pieces", solid, tubeFrom);
+      const hullFrom = outline.alpha.length;
+      tube(outline, arrow.width / 2 + rim, rim, border);
+      span(arrow.key, "hulls", outline, hullFrom);
+      // The heads, where it ends and where it leaves, each through the
+      // middle of the tube, which so lies over its tip as the 2D arrow's
+      // line does: a triangle from its
+      // base's two corners to its tip, turned to face the eye and pointing
+      // the way the head does as the eye sees it, never squashed shorter
+      // than HEAD_MIN of its length (the shader's work: each point is the
+      // base's middle, with the way to the tip). Each point by how far it
+      // is from the side opposite it, for the border.
+      [arrow.head, arrow.tail].filter(Boolean).forEach((end) => {
+        const { tip, base: foot, halfWidth } = end;
+        const way = {
+          x: tip.x - foot.x,
+          y: tip.y - foot.y,
+          z: tip.z - foot.z,
+        };
+        const length = Math.hypot(way.x, way.y, way.z) || 1;
+        const wide = halfWidth + rim;
+        const slant = Math.hypot(length, wide) || 1;
+        // The tip's height over the base, a corner's over the far slant
+        const overBase = length;
+        const overSlant = (2 * wide * length) / slant;
+        const put = (across, edges, part) =>
+          vertex(
+            stroke,
+            foot,
+            fill,
+            border,
+            edges,
+            alpha,
+            way,
+            across,
+            pull,
+            part
+          );
+        put(wide, [overSlant, 0, 0], HEAD_CORNER);
+        put(-wide, [0, overSlant, 0], HEAD_CORNER);
+        put(0, [0, 0, overBase], HEAD_TIP);
       });
       span(arrow.key, "strokes", stroke, from);
-      // The head: a cone about the arc's end, in the one colour, and its
-      // hull, the border's width out all round
-      const heading = new Vector3();
-      const u = new Vector3();
-      const v = new Vector3();
-      const cone = (data, apex, centre, radius, color) => {
-        const middle = new Vector3()
-          .addVectors(apex, centre)
-          .multiplyScalar(0.5);
-        const ring = [];
-        for (let i = 0; i <= HEAD_SIDES; i++) {
-          const turn = (i / HEAD_SIDES) * Math.PI * 2;
-          ring.push(
-            new Vector3()
-              .copy(centre)
-              .addScaledVector(u, Math.cos(turn) * radius)
-              .addScaledVector(v, Math.sin(turn) * radius)
-          );
-        }
-        // Each triangle wound so that it faces out from the cone's middle
-        const face = (a, b, c) => {
-          const out = new Vector3()
-            .subVectors(b, a)
-            .cross(new Vector3().subVectors(c, a));
-          const from = new Vector3()
-            .add(a)
-            .add(b)
-            .add(c)
-            .divideScalar(3)
-            .sub(middle);
-          (out.dot(from) < 0 ? [a, c, b] : [a, b, c]).forEach((p) =>
-            vertex(
-              data,
-              p,
-              color,
-              color,
-              [NO_EDGE, NO_EDGE, NO_EDGE],
-              alpha,
-              NOWHERE,
-              0,
-              pull
-            )
-          );
-        };
-        for (let i = 0; i < HEAD_SIDES; i++) {
-          face(apex, ring[i], ring[i + 1]);
-          face(centre, ring[i], ring[i + 1]);
-        }
-      };
-      const headFrom = solid.alpha.length;
-      const hullFrom = outline.alpha.length;
-      // (and the same where it leaves, about what it picks up, as the 2D
-      // arrow's)
-      [arrow.head, arrow.tail].filter(Boolean).forEach((end) => {
-        const tipAt = new Vector3(end.tip.x, end.tip.y, end.tip.z);
-        const footAt = new Vector3(end.base.x, end.base.y, end.base.z);
-        const long = tipAt.distanceTo(footAt) || 1;
-        heading.subVectors(tipAt, footAt).divideScalar(long);
-        u.crossVectors(heading, Math.abs(heading.y) < 0.9 ? UP : ON_SIDE);
-        u.normalize();
-        v.crossVectors(heading, u);
-        cone(solid, tipAt, footAt, end.halfWidth, fill);
-        const slope = end.halfWidth / Math.hypot(end.halfWidth, long);
-        cone(
-          outline,
-          tipAt.clone().addScaledVector(heading, rim / slope),
-          footAt.clone().addScaledVector(heading, -rim),
-          ((long + rim / slope + rim) * end.halfWidth) / long,
-          border
-        );
-      });
-      span(arrow.key, "pieces", solid, headFrom);
-      span(arrow.key, "hulls", outline, hullFrom);
       count.arrows += arrow.gone ? 0 : 1;
 
       const first = badge.alpha.length;

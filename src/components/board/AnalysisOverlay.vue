@@ -465,6 +465,12 @@ export default {
         }
       }
 
+      // (a line that would begin past the arrowhead's base begins at it)
+      if ((x2 - x1) * ndx + (y2 - y1) * ndy < 0) {
+        x1 = x2;
+        y1 = y2;
+      }
+
       // Arrowhead wing points (perpendicular to direction)
       const lx = baseX + px * headHalf;
       const ly = baseY + py * headHalf;
@@ -495,10 +501,18 @@ export default {
         const pCy = from.y + oy + ndy * (sourceAdvance + 0.03);
         const pLen = 0.2;
         const pHalf = 0.1;
-        const pTipX = pCx + ndx * pLen * 0.6;
-        const pTipY = pCy + ndy * pLen * 0.6;
         const pBackX = pCx - ndx * pLen * 0.4;
         const pBackY = pCy - ndy * pLen * 0.4;
+        // Its tip no farther than the arrowhead's base: on a short arrow
+        // (a tall stack's, drawn from its top) it would poke out of the
+        // arrowhead
+        const room = Math.max(
+          (baseX - pBackX) * ndx + (baseY - pBackY) * ndy,
+          0
+        );
+        const pReach = Math.min(pLen, room);
+        const pTipX = pBackX + ndx * pReach;
+        const pTipY = pBackY + ndy * pReach;
         const plx = pBackX + px * pHalf;
         const ply2 = pBackY + py * pHalf;
         const prx = pBackX - px * pHalf;

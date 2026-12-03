@@ -195,30 +195,24 @@ test("counts are the 2D board's, in the colour of the piece dropped", async ({
     false,
     true,
   ]);
-  // The head it leaves from: the 2D head's size, setting out along the
-  // first arc from where the arrow leaves, the count a third of the way up
+  // The head it leaves from: the 2D head's size, its base where the arrow
+  // leaves and its tip on the first arc, the count a third of the way up
   const { tail } = spread;
   const from = spread.arcs[0].from;
   const reach = (p) => Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z);
-  expect(reach(tail.base)).toBeCloseTo(constants.TAIL_RISE, 9);
-  expect(reach(tail.tip)).toBeCloseTo(
-    constants.TAIL_RISE + constants.HEAD_LENGTH,
-    9
-  );
+  expect(tail.base).toEqual(from);
+  expect(reach(tail.tip)).toBeCloseTo(constants.HEAD_LENGTH, 6);
   expect(tail.tip.y).toBeGreaterThan(tail.base.y);
   expect(tail.halfWidth).toBe(constants.HEAD_HALF);
-  expect(reach(spread.badges[0])).toBeCloseTo(
-    constants.TAIL_RISE + constants.HEAD_LENGTH / 3,
-    9
-  );
+  expect(reach(spread.badges[0])).toBeCloseTo(constants.HEAD_LENGTH / 3, 6);
   // Each drop where its arc lands
   expect(spread.badges[1]).toMatchObject(spread.arcs[0].to);
   expect(spread.badges[2]).toMatchObject(spread.arcs[1].to);
   // One piece off a stack of five, to one square: only what is picked up
   expect(whole.badges.map((badge) => badge.text)).toEqual(["1"]);
-  // A lone flat moved: no counts, and no head where it leaves
+  // A lone flat moved: no counts, but still the head where it leaves
   expect(single.badges).toEqual([]);
-  expect(single.tail).toBe(null);
+  expect(single.tail.base).toEqual(single.arcs[0].from);
 });
 
 test("arrows along the same squares lie side by side, as 2D's", async ({

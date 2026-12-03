@@ -37,9 +37,6 @@ export const SOURCE_REACH = 0.2;
 export const HEAD_SHORT = 0.15;
 export const HEAD_LENGTH = 0.2;
 export const HEAD_HALF = 0.1;
-// How far along its arc the head an arrow leaves from begins, so that its
-// base clears the stack under it
-export const TAIL_RISE = 0.04;
 // The 2D arrow's stroke, at full strength
 export const LINE_WIDTH = 0.08;
 // A count's badge, across
@@ -117,6 +114,29 @@ export function arcTangent(arc, t) {
   const z = wa * (b.z - a.z) + wb * (c.z - b.z) + wc * (d.z - c.z);
   const length = Math.hypot(x, y, z) || 1;
   return { x: x / length, y: y / length, z: z / length };
+}
+
+// The `t` at which `arc` is `distance` from where it begins, straight (1
+// where it never is)
+function tAfter(arc, distance) {
+  const reach = (t) => {
+    const p = arcAt(arc, t);
+    return Math.hypot(p.x - arc.from.x, p.y - arc.from.y, p.z - arc.from.z);
+  };
+  if (reach(1) <= distance) {
+    return 1;
+  }
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 30; i++) {
+    const mid = (low + high) / 2;
+    if (reach(mid) < distance) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  return (low + high) / 2;
 }
 
 // Where the pieces suggested for one square stand about its middle: 2D's
@@ -224,27 +244,23 @@ function arrowOf(move, board, places, lane) {
   const height = source && source.pieces ? source.pieces.length : 0;
   const drops = ply.distribution ? String(ply.distribution) : "";
   const colors = dropColors(ply, board);
-  // What is picked up: in a head of its own where the arrow leaves, as the
-  // 2D arrow's, heading the way the first arc sets out
+  // Where it leaves: a head as the 2D arrow has, its base where the first
+  // arc begins and its tip HEAD_LENGTH on, on the arc, so that the arrow's
+  // line runs out of it; what is picked up lies in it
   let tail = null;
-  if (drops && (pickup > 1 || height > 1)) {
-    const out = arcTangent(arcs[0], 0);
-    const along = (distance) => ({
-      x: at[0].x + out.x * distance,
-      y: at[0].y + out.y * distance,
-      z: at[0].z + out.z * distance,
-    });
-    tail = {
-      base: along(TAIL_RISE),
-      tip: along(TAIL_RISE + HEAD_LENGTH),
-      halfWidth: HEAD_HALF,
-    };
-    badges.push({
-      ...along(TAIL_RISE + HEAD_LENGTH / 3),
-      text: String(pickup),
-      color: move.color,
-      inHead: true,
-    });
+  if (drops) {
+    const tip = arcAt(arcs[0], tAfter(arcs[0], HEAD_LENGTH));
+    tail = { base: at[0], tip, halfWidth: HEAD_HALF };
+    if (pickup > 1 || height > 1) {
+      badges.push({
+        x: at[0].x + (tip.x - at[0].x) / 3,
+        y: at[0].y + (tip.y - at[0].y) / 3,
+        z: at[0].z + (tip.z - at[0].z) / 3,
+        text: String(pickup),
+        color: move.color,
+        inHead: true,
+      });
+    }
   }
   if (drops.length > 1) {
     for (let i = 1; i < route.length - 1; i++) {
@@ -289,7 +305,7 @@ function arrowOf(move, board, places, lane) {
 // arrows: [{ key (the ply's text), color, strength, width, arcs: [{ from,
 // to, peak }] (see arcAt; the last ends at the head's base), head: { tip,
 // base, halfWidth, way (along the board) }, tail: { tip, base, halfWidth }
-// (the head about what is picked up, where it has a count) or null,
+// (the head where it leaves),
 // badges: [{ x, y, z, text, color, inHead? (bare, in a head) }] }]
 // pieces: [{ key, coord, kind, color, strength, x, y, z, scale }]
 //

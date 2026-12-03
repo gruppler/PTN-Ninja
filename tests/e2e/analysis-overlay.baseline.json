@@ -264,7 +264,7 @@
       "stroke-width": 0.0065,
       "points": [
         2.61,
-        2.77,
+        2.85,
         2.71,
         2.97,
         2.51,
@@ -288,7 +288,7 @@
       "tag": "text",
       "classes": "drop-count drop-count-p1",
       "x": 2.61,
-      "y": 2.91,
+      "y": 2.934,
       "font-size": 0.1,
       "text": "1"
     },
