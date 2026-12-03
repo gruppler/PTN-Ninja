@@ -4,6 +4,7 @@ const { devices } = require("@playwright/test");
 const { test, expect, openApp, loadPTN } = require("./helpers");
 const { compositeColors } = require("../../src/themes.js");
 const { resolveMaterials } = require("../../src/utils/materials.js");
+const { QUALITY } = require("../../src/utils/quality.js");
 const {
   setUI,
   sceneQuality,
@@ -4039,9 +4040,10 @@ test("shadows of a tall pile and a short one beside it only darken each other", 
     return { tall: on("e3"), short: on("f3") };
   });
   for (const [quality, shadowSize] of [
-    ["low", 512],
-    ["medium", 1024],
-    ["high", 2048],
+    ...["low", "medium", "high"].map((tier) => [
+      tier,
+      QUALITY[tier].shadowSize,
+    ]),
   ]) {
     expect(await buildScene(page, { quality, shadowSize })).toBe(true);
     try {
@@ -12032,9 +12034,10 @@ test("a shadow on a piece high over the board is as dark as at the board", async
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
   for (const [quality, shadowSize] of [
-    ["low", 512],
-    ["medium", 1024],
-    ["high", 2048],
+    ...["low", "medium", "high"].map((tier) => [
+      tier,
+      QUALITY[tier].shadowSize,
+    ]),
   ]) {
     expect(await buildScene(page, { quality, shadowSize })).toBe(true);
     try {
@@ -12227,9 +12230,10 @@ test("a lamp's shadow on a piece's top is as soft as on the board", async ({
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await loadPTN(page, '[Size "6"]');
   for (const [quality, shadowSize] of [
-    ["low", 512],
-    ["medium", 1024],
-    ["high", 2048],
+    ...["low", "medium", "high"].map((tier) => [
+      tier,
+      QUALITY[tier].shadowSize,
+    ]),
   ]) {
     expect(await buildScene(page, { quality, shadowSize })).toBe(true);
     try {

@@ -463,6 +463,50 @@ for (const tier of TIERS) {
   });
 }
 
+// (task 36 fix 1) Auto's change between Low and Medium pops no more than it
+// did before the lamps' shadows were depth compares (0.051% of the frame
+// changed by more than 6 levels; 0.11% with Low's own smaller maps, at piece
+// rims and stack seams): the whole frame at each, from the default tilt
+test("a change between Low and Medium pops no more than before", async ({
+  page,
+}) => {
+  await sceneQuality(page, { full: true });
+  await show(page);
+  const frame = () =>
+    page.evaluate(() => {
+      const vm = window.__vm.BoardScene;
+      vm.scene.readPixel(0, 0);
+      const front = vm.front();
+      const W = front.width;
+      const H = front.height;
+      const fore = front.getContext("2d").getImageData(0, 0, W, H).data;
+      const gl = vm.$el.getContext("webgl2");
+      const main = new Uint8Array(W * H * 4);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, main);
+      const lum = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const k = (y * W + x) * 4;
+          const m = ((H - 1 - y) * W + x) * 4;
+          const a = fore[k + 3] / 255;
+          const c = [0, 1, 2].map(
+            (i) => fore[k + i] * a + main[m + i] * (1 - a)
+          );
+          lum[y * W + x] = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        }
+      }
+      return Array.from(lum);
+    });
+  await chooseQuality(page, "low");
+  const low = await frame();
+  await chooseQuality(page, "medium");
+  const medium = await frame();
+  const popped = low.filter((v, i) => Math.abs(v - medium[i]) > 6).length;
+  expect(popped / low.length, `${popped} of ${low.length}`).toBeLessThanOrEqual(
+    0.00051
+  );
+});
+
 // (task 36 fix 1) The board casts a shadow only while a turn lifts it
 // (scene.js), and is the only caster without instance colours, so its
 // shadow program might be made in a turn's first frame. It is not: a

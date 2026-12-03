@@ -10,12 +10,16 @@
 // height taken again in each pixel (scene3d/textures.js TEX_FINE_BUMP),
 // smooth close up, for two more takes of the texture where it has a bump;
 // else from the height's screen derivatives, in blocks of 2 x 2 pixels.
-// Shadows are redrawn in every moving frame at every tier.
+// Shadows are redrawn in every moving frame at every tier. Low draws
+// Medium's shadow maps (task 36 fix 1): under the lamps' depth-compare
+// shadows a larger map costs only its depth draw, and with the same maps a
+// change between Low and Medium changes no shadow (Low's 512 changed 0.1%
+// of the frame by more than 6 levels, at piece rims and stack seams).
 export const QUALITY = {
   low: {
     pixelRatio: 1,
     octaves: 2,
-    shadowSize: 512,
+    shadowSize: 1024,
     layers: false,
     glass: "today",
     fineBump: false,
