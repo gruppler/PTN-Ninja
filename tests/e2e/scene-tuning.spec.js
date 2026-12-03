@@ -50,7 +50,7 @@ const TUNED = {
   // (a uniform at the old literal's value: within 1 level on at most 4
   // pixels a frame of the literal, not bit-identical; baked back in as a
   // literal once Craig picks a value)
-  sheenRoughness: 0.2,
+  sheenRoughness: 0.15,
   capBoardShade: 0,
   // Wood's Contrast, live
   woodShade: 0.1,
