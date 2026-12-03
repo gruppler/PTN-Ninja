@@ -13,18 +13,14 @@
         <template v-slot:buttons>
           <q-btn
             v-if="
-              section === 'usage' &&
-              toc &&
-              tocEntries.length &&
-              layoutWidth &&
-              !docked
+              section === 'usage' && toc && tocEntries.length && layoutWidth
             "
             ref="contentsBtn"
             class="help-contents-btn"
-            :class="{ 'help-contents-btn--open': drawer }"
+            :class="{ 'help-contents-btn--open': contentsOpen }"
             icon="toc"
             :aria-label="$t('Contents')"
-            :aria-expanded="drawer ? 'true' : 'false'"
+            :aria-expanded="contentsOpen ? 'true' : 'false'"
             aria-controls="help-contents"
             @click="toggleDrawer"
             dense
@@ -68,12 +64,13 @@
     </template>
 
     <!-- The contents: docked beside the text when there's room for both,
-    otherwise over the text, from the header's Contents button -->
+    otherwise over the text. The header's Contents button shows and hides
+    them either way. -->
     <q-drawer
       v-if="section === 'usage' && toc"
       id="help-contents"
       ref="drawer"
-      :value="docked || drawer"
+      :value="contentsOpen"
       @input="onDrawerInput"
       class="help-contents"
       :class="{ 'help-contents--overlay': !docked }"
@@ -148,7 +145,7 @@
 </template>
 
 <script>
-import { scroll } from "quasar";
+import { LocalStorage, scroll } from "quasar";
 import { debounce } from "lodash";
 // The stack Quasar's dialogs and menus share, so Escape closes the drawer
 // before the dialog under it. It must be the very module QDialog uses: it
@@ -167,6 +164,11 @@ const MIN_DOCKED_TEXT_WIDTH = 540;
 // Maximized, Help is as wide as its text's line length (a little under
 // other dialogs' 800px) plus the docked contents
 const MAXIMIZED_WIDTH = 720 + DOCKED_WIDTH;
+// How long the text is held in place after the docked contents are shown or
+// hidden: longer than the drawer takes to slide
+const HOLD_READING_MS = 500;
+// Where it's remembered that the docked contents were hidden
+const CONTENTS_HIDDEN_KEY = "helpContentsHidden";
 // How far below the header a heading may be and still be the one being read
 const CURRENT_OFFSET = 16;
 // How long typing pauses before Usage is searched
@@ -204,6 +206,8 @@ export default {
       // it starts, under the header
       drawer: false,
       drawerTop: 0,
+      // Whether the contents show while docked beside the text, as last left
+      dockedOpen: LocalStorage.getItem(CONTENTS_HIDDEN_KEY) !== true,
     };
   },
   computed: {
@@ -258,10 +262,14 @@ export default {
       return entries;
     },
     // Whether the contents fit beside the text: then they're docked there,
-    // and stay open. Measured on the whole dialog, which docking doesn't
+    // and stay open until hidden with the button. Measured on the whole dialog, which docking doesn't
     // change, so it can't go back and forth.
     docked() {
       return this.layoutWidth >= MIN_DOCKED_TEXT_WIDTH + DOCKED_WIDTH;
+    },
+    // Whether the contents are showing, docked or over the text
+    contentsOpen() {
+      return this.docked ? this.dockedOpen : this.drawer;
     },
     maximizedMaxWidth() {
       return MAXIMIZED_WIDTH;
@@ -513,13 +521,62 @@ export default {
       }
     },
     toggleDrawer() {
+      if (this.docked) {
+        this.holdReading();
+        this.dockedOpen = !this.dockedOpen;
+        // Remembered for the next time Help opens
+        try {
+          if (this.dockedOpen) {
+            LocalStorage.remove(CONTENTS_HIDDEN_KEY);
+          } else {
+            LocalStorage.set(CONTENTS_HIDDEN_KEY, true);
+          }
+        } catch (error) {
+          // Storage full or blocked: it's remembered until Help closes
+        }
+        return;
+      }
       if (!this.drawer) {
         const header = document.querySelector("#help-dialog .q-header");
         this.drawerTop = header ? header.offsetHeight : 0;
       }
       this.drawer = !this.drawer;
     },
-    // Docked, it stays open
+    // The docked contents shown or hidden, the text gets wider or narrower
+    // and wraps anew: keep what's being read where it is, by holding the
+    // first block in view at its place as the text settles
+    holdReading() {
+      const target = this.getScroller();
+      const markdown = this.$refs.usageMarkdown;
+      if (!target || !markdown) {
+        return;
+      }
+      const top = () => target.getBoundingClientRect().top;
+      const edge = top() + this.headerHeight;
+      const anchor = [
+        ...markdown.$el.querySelectorAll("h1,h2,h3,h4,h5,h6,p,li,pre,tr"),
+      ].find((element) => {
+        const box = element.getBoundingClientRect();
+        return box.height && box.bottom > edge;
+      });
+      if (!anchor) {
+        return;
+      }
+      const offset = anchor.getBoundingClientRect().top - top();
+      const until = performance.now() + HOLD_READING_MS;
+      cancelAnimationFrame(this.holdFrame);
+      const hold = () => {
+        const moved = anchor.getBoundingClientRect().top - top() - offset;
+        if (Math.abs(moved) >= 0.5) {
+          target.scrollTop += moved;
+        }
+        if (performance.now() < until) {
+          this.holdFrame = requestAnimationFrame(hold);
+        }
+      };
+      this.holdFrame = requestAnimationFrame(hold);
+    },
+    // Docked, it stays as it is
     chooseFromDrawer(id) {
       this.tocScroll(id);
       if (!this.docked) {
@@ -587,8 +644,8 @@ export default {
         this.drawer = false;
       }
     },
-    // Docked, it's open for good and Escape is the dialog's again; undocked,
-    // it closes
+    // Docked, it's open until hidden with the button, and Escape is the
+    // dialog's again; undocked, it closes
     docked(docked) {
       this.drawer = false;
       if (docked) {
@@ -606,6 +663,7 @@ export default {
     },
   },
   beforeDestroy() {
+    cancelAnimationFrame(this.holdFrame);
     EscapeKey.pop(this);
     this.unwatchScroll();
     this.debouncedSearchUsage.cancel();

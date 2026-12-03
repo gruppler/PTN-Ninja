@@ -11,7 +11,7 @@ The app is built to work well out of the box on mobile devices and touch screens
 - Press <kbd>P</kbd> or <kbd>Ctrl</kbd><kbd>,</kbd> to open **Settings** from the main menu.
 - Press <kbd>Ctrl</kbd><kbd>/</kbd> to see a searchable list of hotkeys.
 - Press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>?</kbd> to open this page. Type in its search field to show only the sections that match, with the matches highlighted.
-- **Click** the **Contents** button in Help's header to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead.
+- **Click** the **Contents** button in Help's header to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead, and the button hides them.
 - Turn UI hints on or off in **Settings** under General.
 - Move a dialog out of the way by **dragging** its header. It opens in the center again next time.
 - **Click** the maximize button in a dialog's header to fill the screen's height with it, or to restore it. Each dialog remembers your choice.

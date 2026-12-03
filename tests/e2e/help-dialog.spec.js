@@ -24,6 +24,7 @@ const openHelp = async (page, section = "usage") => {
   await page.evaluate(async (section) => {
     await window.app.$router.push("/").catch(() => {});
     localStorage.removeItem("dialogMaximized:Help");
+    localStorage.removeItem("helpContentsHidden");
     await window.app.$router.push("/help/" + section).catch(() => {});
   }, section);
   await expect(dialog(page)).toBeVisible();
@@ -113,6 +114,7 @@ test.describe("Help dialog", () => {
   test.afterEach(async ({ page }) => {
     await page.evaluate(async () => {
       localStorage.removeItem("dialogMaximized:Help");
+      localStorage.removeItem("helpContentsHidden");
       await window.app.$router.push("/").catch(() => {});
     });
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -339,9 +341,12 @@ test.describe("Help dialog", () => {
       await header(page).locator(".dialog-maximize").click();
       await expect(maximized(page)).toHaveCount(1);
 
-      // Open without a click, no scrim, no button
+      // Open without a click, no scrim, the button marked open
       await expect.poll(() => drawerOpen(page)).toBe(true);
-      await expect(contentsButton(page)).toHaveCount(0);
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "true"
+      );
       await expect(scrim(page)).toHaveCount(0);
 
       // The text's 720px plus the drawer
@@ -392,11 +397,90 @@ test.describe("Help dialog", () => {
       // With room beside it, it can still be moved, as other dialogs can
       await expect(header(page)).toHaveClass(/dialog-handle/);
 
-      // Restored, the drawer closes and the button is back
+      // Restored, the drawer closes and the button says so
       await header(page).locator(".dialog-maximize").click();
       await expect(maximized(page)).toHaveCount(0);
-      await expect(contentsButton(page)).toBeVisible();
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "false"
+      );
       await expect.poll(() => drawerOpen(page)).toBe(false);
+    });
+
+    test("docked, the Contents button hides the contents and shows them again", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1920, height: 1000 });
+      await openHelp(page);
+      await header(page).locator(".dialog-maximize").click();
+      await expect(maximized(page)).toHaveCount(1);
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      const text = page
+        .locator("#help-dialog .q-tab-panel .q-markdown")
+        .first();
+      const layout = page.locator("#help-dialog .q-layout-container").first();
+      const textLeft = async () =>
+        Math.round(
+          (await text.boundingBox()).x - (await layout.boundingBox()).x
+        );
+      const beside = await textLeft();
+      expect(beside).toBeGreaterThanOrEqual(300);
+
+      // What's being read stays where it is as the text wraps anew
+      await scrollToHeading(page, "managing-results");
+      const headingTop = () =>
+        page.evaluate(() =>
+          Math.round(
+            document.getElementById("managing-results").getBoundingClientRect()
+              .top
+          )
+        );
+      const reading = await headingTop();
+
+      // Hidden: the text takes the contents' room, with no scrim
+      await contentsButton(page).click();
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "false"
+      );
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+      await expect.poll(textLeft).toBeLessThan(beside - 250);
+      await expect(scrim(page)).toHaveCount(0);
+      await page.waitForTimeout(700);
+      expect(Math.abs((await headingTop()) - reading)).toBeLessThanOrEqual(1);
+
+      // Closed and opened again, they're still hidden
+      await page.evaluate(async () => {
+        await window.app.$router.push("/").catch(() => {});
+      });
+      await expect(dialog(page)).toHaveCount(0);
+      await page.evaluate(async () => {
+        await window.app.$router.push("/help/usage").catch(() => {});
+      });
+      await expect(maximized(page)).toHaveCount(1);
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "false"
+      );
+      await expect.poll(() => drawerOpen(page)).toBe(false);
+      await scrollToHeading(page, "managing-results");
+      await page.waitForTimeout(300);
+      const readingAgain = await headingTop();
+      await expect(dialog(page)).toBeVisible();
+
+      // Shown again, beside the text as before
+      await contentsButton(page).click();
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "true"
+      );
+      await expect.poll(() => drawerOpen(page)).toBe(true);
+      await expect.poll(textLeft).toBe(beside);
+      await page.waitForTimeout(700);
+      expect(Math.abs((await headingTop()) - readingAgain)).toBeLessThanOrEqual(
+        1
+      );
+      await page.evaluate(() => localStorage.removeItem("helpContentsHidden"));
     });
 
     test("an open drawer over the text becomes the docked one when Help is maximized", async ({
@@ -407,13 +491,16 @@ test.describe("Help dialog", () => {
       await contentsButton(page).click();
       await expect.poll(() => drawerOpen(page)).toBe(true);
       await header(page).locator(".dialog-maximize").click();
-      await expect(contentsButton(page)).toHaveCount(0);
+      await expect(contentsButton(page)).toHaveAttribute(
+        "aria-expanded",
+        "true"
+      );
       await expect(scrim(page)).toHaveCount(0);
       await expect.poll(() => drawerOpen(page)).toBe(true);
       await expect(dialog(page)).toBeVisible();
     });
 
-    test("maximized where it fills the screen, it can't be dragged, remembers that, and never flashes the button", async ({
+    test("maximized where it fills the screen, it can't be dragged, remembers that, and never shows the button closed", async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1000, height: 800 });
@@ -424,7 +511,7 @@ test.describe("Help dialog", () => {
       await expect(header(page)).not.toHaveClass(/dialog-handle/);
 
       // Closed and opened again, it's still maximized and docked, and the
-      // button never shows on the way
+      // button never shows as closed on the way
       await page.evaluate(async () => {
         await window.app.$router.push("/").catch(() => {});
       });
@@ -432,11 +519,14 @@ test.describe("Help dialog", () => {
       await page.evaluate(async () => {
         window.__sawContents = false;
         window.__contentsObserver = new MutationObserver(() => {
-          if (document.querySelector(".help-contents-btn")) {
+          if (
+            document.querySelector('.help-contents-btn[aria-expanded="false"]')
+          ) {
             window.__sawContents = true;
           }
         });
         window.__contentsObserver.observe(document.body, {
+          attributes: true,
           childList: true,
           subtree: true,
         });
@@ -749,6 +839,7 @@ test.describe("Help dialog", () => {
     const closeAll = async (page) => {
       await page.evaluate(async () => {
         localStorage.removeItem("dialogMaximized:Help");
+        localStorage.removeItem("helpContentsHidden");
         await window.app.$router.push("/").catch(() => {});
         document.activeElement && document.activeElement.blur();
       });

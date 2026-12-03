@@ -11,7 +11,7 @@
     },
     {
       "type": "changed",
-      "description": "Help has a title bar with Maximize and Close like the other dialogs, and shorter tabs. Maximized on a wide screen, it is wider than other dialogs and shows the contents beside the text."
+      "description": "Help has a title bar with Maximize and Close like the other dialogs, and shorter tabs. Maximized on a wide screen, it is wider than other dialogs and shows the contents beside the text, where the Contents button hides them."
     },
     {
       "type": "removed",
