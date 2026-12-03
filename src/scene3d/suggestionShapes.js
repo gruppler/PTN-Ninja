@@ -22,7 +22,7 @@ import {
 export { FLAT_SIZE };
 // How far an arc's top is over the higher of its two ends, about
 // (its control points are a third higher still)
-export const ARC_RISE = 0.3;
+export const ARC_RISE = 0.18;
 // How far in from each end, as a share of the arc's length along the
 // board, its control points stand: it leaves and lands at a slant, steep
 // enough to clear the corner of a taller stack beside it
