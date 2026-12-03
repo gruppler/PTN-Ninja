@@ -321,6 +321,10 @@ export function dropColors(ply, board) {
   return colors;
 }
 
+// TRIAL (Boris): a suggested placement outlined in the theme's primary
+// colour, as the last move's piece is; how wide, in squares. 0 for none.
+export const PLACEMENT_OUTLINE = 0;
+
 // Which lane each stack move's arrow takes, so that arrows along the same
 // squares lie side by side: a Map from each of `movements` to { index (its
 // lane), groupSize (how many share its busiest step) }. Arrows share a lane

@@ -600,7 +600,7 @@ export default {
       });
       this.scene.setSuggestions(shapes, {
         animate: this.animate && this.started,
-        colors: { 1: player(1), 2: player(2) },
+        colors: { 1: player(1), 2: player(2), primary: theme.colors.primary },
         // As the 2D overlay's pieceBorderWidth
         rim: (width != null ? Number(width) : 1) * 0.013 * 0.5,
         font: container ? getComputedStyle(container).fontFamily : "sans-serif",

@@ -1,12 +1,15 @@
 <template>
-  <div
-    v-if="active && vizLayers.length"
+  <!-- Each suggestion is a layer of its own, which fades in and out as the
+       suggestion comes and goes, as on the 3D board -->
+  <transition-group
+    tag="div"
+    name="analysis-fade"
     class="analysis-overlay-wrap"
     :class="{ 'analysis-overlay-wrap-3d': board3D, hidden }"
   >
     <svg
-      v-for="(layer, li) in vizLayers"
-      :key="li"
+      v-for="layer in vizLayers"
+      :key="layer.key"
       class="analysis-overlay no-pointer-events"
       :viewBox="`0 0 ${boardSize} ${boardSize}`"
       :style="layer.style"
@@ -104,12 +107,13 @@
         </g>
       </template>
     </svg>
-  </div>
+  </transition-group>
 </template>
 
 <script>
 import { transformCoord } from "src/utils/boardTransform";
 import {
+  PLACEMENT_OUTLINE,
   arrowLanes,
   dropColors,
   laneOffset,
@@ -188,7 +192,6 @@ export default {
 
       // Placement layer (no Z offset needed)
       if (placements.length > 0) {
-        const elements = [];
         const placementGroups = {};
         placements.forEach((m) => {
           const coord = m.ply.column + m.ply.row;
@@ -203,12 +206,20 @@ export default {
           const scale = 0.75;
 
           group.forEach((m, i) => {
-            elements.push(
-              this.createStoneElement(m, center, offsets[i], scale)
-            );
+            const elements = [];
+            const el = this.createStoneElement(m, center, offsets[i], scale);
+            // TRIAL: outlined in the primary colour, outside its border
+            if (PLACEMENT_OUTLINE) {
+              elements.push({
+                ...el,
+                classes: "placement-outline",
+                strokeWidth: el.strokeWidth + PLACEMENT_OUTLINE * 2,
+              });
+            }
+            elements.push(el);
+            layers.push({ key: "p:" + m.ply.text, elements, style: {} });
           });
         }
-        layers.push({ elements, style: {} });
       }
 
       // Group arrows that share any edge in the same direction
@@ -251,7 +262,7 @@ export default {
             zIndex: 1,
           };
         }
-        layers.push({ elements: [el], style });
+        layers.push({ key: "a:" + m.ply.text, elements: [el], style });
       });
 
       return layers;
@@ -589,10 +600,19 @@ export default {
   .analysis-overlay-wrap.hidden & {
     opacity: 0;
   }
+  &.analysis-fade-enter,
+  &.analysis-fade-leave-to {
+    opacity: 0;
+  }
   .board-container.no-animations & {
     transition: none;
   }
 
+  .placement-outline {
+    fill: none;
+    stroke: var(--q-color-primary);
+    stroke-linejoin: round;
+  }
   .stone-p1 {
     fill: var(--q-color-player1flatOpaque);
     stroke: var(--q-color-player1border);

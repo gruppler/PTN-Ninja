@@ -14,7 +14,7 @@
       "stroke-width": 0.0065
     },
     {
-      "layer": 0,
+      "layer": 1,
       "lift": "",
       "tag": "rect",
       "classes": "wall-p1",
@@ -28,7 +28,7 @@
       "transform": "rotate(-45, 2.67, 2.33)"
     },
     {
-      "layer": 0,
+      "layer": 2,
       "lift": "",
       "tag": "circle",
       "classes": "cap-p1",
@@ -39,7 +39,7 @@
       "stroke-width": 0.0065
     },
     {
-      "layer": 0,
+      "layer": 3,
       "lift": "",
       "tag": "rect",
       "classes": "stone-p1",

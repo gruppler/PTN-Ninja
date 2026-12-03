@@ -85,17 +85,19 @@ for (const name of Object.keys(CASES)) {
 // The overlay's own list of moves, from the rules it shares with the 3D
 // board (src/utils/suggestions.js)
 const overlayMoves = (page) =>
-  page.evaluate(() =>
-    document
-      .querySelector(".analysis-overlay-wrap")
-      .__vue__.moves.map(({ ply, kind, strength, scale, color }) => ({
+  page.evaluate(() => {
+    // (the wrap is the overlay's transition group)
+    const vm = document.querySelector(".analysis-overlay-wrap").__vue__;
+    return (vm.moves || vm.$parent.moves).map(
+      ({ ply, kind, strength, scale, color }) => ({
         text: ply.text,
         kind,
         strength,
         scale,
         color,
-      }))
-  );
+      })
+    );
+  });
 
 test("the overlay reads the shared rules", async ({ page }) => {
   await CASES.placements(page);
@@ -111,7 +113,7 @@ test("the overlay reads the shared rules", async ({ page }) => {
   expect(moves[3].strength).toBeLessThan(moves[1].strength);
   // Hidden with Visualize Suggestions off
   await setUI(page, "showAnalysisBoard", false);
-  await expect(page.locator(".analysis-overlay-wrap")).toHaveCount(0);
+  await expect(page.locator("svg.analysis-overlay")).toHaveCount(0);
 });
 
 test("an embed's suggestions show without the analysis module", async ({
@@ -175,7 +177,8 @@ for (const view of ["2D", "2.5D"]) {
     }
     await CASES["stack-moves"](page);
     await expect(page.locator(".analysis-overlay-wrap")).toBeAttached();
-    expect(await wrapOpacity(page)).toBe(1);
+    // (once they have faded in)
+    await expect.poll(() => wrapOpacity(page)).toBe(1);
 
     await selectSquare(page, "c2");
     expect(
@@ -192,6 +195,26 @@ for (const view of ["2D", "2.5D"]) {
     await setUI(page, "board3D", false);
   });
 }
+
+test("a suggestion fades in and out on the 2D board", async ({ page }) => {
+  await CASES["stack-moves"](page);
+  const layers = page.locator("svg.analysis-overlay");
+  await expect(layers.first()).toBeAttached();
+  const count = await layers.count();
+  await expect.poll(() => wrapOpacity(page)).toBe(1);
+  // All go: their layers stay to fade out, then leave
+  await seedSuggestions(page, []);
+  expect(
+    await page
+      .locator("svg.analysis-overlay.analysis-fade-leave-active")
+      .count()
+  ).toBe(count);
+  await expect(layers).toHaveCount(0);
+  // and come back clear, fading in
+  await CASES["stack-moves"](page);
+  await expect(layers).toHaveCount(count);
+  await expect.poll(() => wrapOpacity(page)).toBe(1);
+});
 
 test("a drop count is in the colour of the piece dropped there", async ({
   page,

@@ -78,7 +78,13 @@ test("arcs join stack tops", async ({ page }) => {
   const route = ["c2", "c3", "c4", "c5"];
   spread.arcs.forEach((arc, i) => {
     expect(arc.from.y).toBeCloseTo(tops[route[i]].top + constants.ARC_GAP, 9);
-    expect(arc.to.y).toBeCloseTo(tops[route[i + 1]].top + constants.ARC_GAP, 9);
+    // (the last lands on the head's base, a little over its point)
+    expect(arc.to.y).toBeCloseTo(
+      tops[route[i + 1]].top +
+        constants.ARC_GAP +
+        (i === 2 ? constants.HEAD_LENGTH * Math.sin(constants.HEAD_PITCH) : 0),
+      9
+    );
     expect(arc.peak).toBeCloseTo(
       Math.max(arc.from.y, arc.to.y) + (constants.ARC_RISE * 4) / 3,
       9
@@ -100,7 +106,8 @@ test("arcs join stack tops", async ({ page }) => {
     9
   );
   expect(spread.head.tip.z).toBeCloseTo(tops.c5.z + constants.HEAD_SHORT, 9);
-  expect(spread.head.tip).toEqual(spread.arcs[2].to);
+  expect(spread.head.tip.y).toBeCloseTo(tops.c5.top + constants.ARC_GAP, 9);
+  expect(spread.head.base).toEqual(spread.arcs[2].to);
   // The head is HEAD_LENGTH long, as the 2D arrow's is
   expect(
     Math.hypot(
@@ -222,7 +229,7 @@ test("arrows along the same squares lie side by side, as 2D's", async ({
   });
 });
 
-test("a head keeps its length down a steep arc", async ({ page }) => {
+test("a head keeps its shape under a steep arc", async ({ page }) => {
   // b2 a single flat beside c2's nine: the arc off c2 comes down steeply
   await loadPTN(
     page,
@@ -231,7 +238,11 @@ test("a head keeps its length down a steep arc", async ({ page }) => {
   await seedSuggestions(page, [{ ptn: "c2<", evaluation: 30 }]);
   const { shapes, constants } = await shapesOf(page);
   const { tip, base } = shapes.arrows[0].head;
-  expect(base.y - tip.y).toBeGreaterThan(constants.HEAD_LENGTH / 2);
+  // Nearly level, whatever its arc does
+  expect(base.y - tip.y).toBeCloseTo(
+    constants.HEAD_LENGTH * Math.sin(constants.HEAD_PITCH),
+    9
+  );
   expect(
     Math.hypot(tip.x - base.x, tip.y - base.y, tip.z - base.z)
   ).toBeCloseTo(constants.HEAD_LENGTH, 3);

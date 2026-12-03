@@ -170,14 +170,22 @@ arrows occluded as the stack counts are.
   it without: as 2D)_. They take the 2D overlay's lanes (0.22 of a square
   apart, `utils/suggestions.js` `arrowLanes`, shared by both boards); an
   arrow alone runs down the middle of its squares. Arrows may still cross.
-- **Arrows and heads face the eye** _(Craig)_. A ribbon and its head are
-  turned about their own line to face the camera from wherever they are
-  seen, so neither is ever edge-on; from above they are 2D's. The head is
-  0.2 of a square long along its arc, however steeply the arc comes down.
-- **A suggested piece is coloured as a piece on the board** _(Craig)_: a
-  flat's and a wall's faces in the flat colour, their narrow edges in the
-  wall colour; it floats its outline's width over the board so that the
-  outline shows all round.
+- **Ribbons face the eye; heads are cones** _(Craig)_. A ribbon is turned
+  about its own line to face the camera from wherever it is seen, so it is
+  never edge-on. The head is a cone in one flat colour with the border
+  round it, as long and as wide as 2D's (0.2 by 0.2 of a square), lying
+  nearly level along the move (tipped 0.35 rad toward its point) whatever
+  its arc does, so that from above it is 2D's triangle. The last arc lands
+  on its base.
+- **A suggested piece** is in the flat colour (a capstone in its own), its
+  sides tinted a little toward the border so its shape reads; a wall stands
+  as walls on the board do; it floats its outline's width over the board so
+  that the outline shows all round.
+- **Suggestions are drawn after the last move's outline** _(Craig)_, among
+  the see-through things, so a faint arrow shows the outline through it as
+  it shows the piece.
+- **On the 2D board too, a suggestion fades in and out** as it comes and
+  goes _(Craig)_: each is a layer of its own in a transition group.
 - **Where suggestions overlap, the stronger one shows.** Suggestions are
   drawn in order of strength, each covering the weaker ones where they
   coincide, so an overlap is always the same clean picture and never

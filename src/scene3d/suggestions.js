@@ -1,8 +1,8 @@
 // three.js: the suggested moves on the board (suggestionShapes.js's shapes):
-// each stack move's arrow, a ribbon along its arcs with a flat head, both
-// turned to face the eye wherever they are seen from (so that neither is
-// ever edge-on), with its counts on round badges; and each suggested
-// placement's small piece.
+// each stack move's arrow, a ribbon along its arcs, turned to face the eye
+// wherever it is seen from (so that it is never edge-on), with a cone for
+// its head, as long and as wide as the 2D arrow's, and its counts on round
+// badges; and each suggested placement's small piece.
 //
 // They are drawn marks, not things on the table: unlit, in the theme's flat
 // colours with the pieces' border colour round them, casting and taking no
@@ -10,17 +10,17 @@
 //
 // Four meshes, there from the start with nothing to draw, so that the
 // scene's precompile compiles their programs and no suggestion ever does:
-//   - the small pieces, their near sides only;
-//   - the strokes: ribbons and heads, the border drawn in the shader from
-//     how far a point is from its shape's edges;
-//   - the small pieces' hulls: their inverted hulls in the border colour,
-//     their outline;
+//   - the solids: the small pieces and the arrows' heads, their near sides
+//     only, in one flat colour;
+//   - the strokes: the ribbons, the border drawn in the shader from how far
+//     a point is from the ribbon's edges;
+//   - the solids' hulls: their inverted hulls in the border colour, their
+//     outline;
 //   - the badges: discs that turn to face the eye, each with its digit.
 //
-// Like the squares' marks (highlights.js) they are not `transparent`, which
-// three.js would draw after everything: they are blended by their alpha
-// among the opaque meshes by render order, after the pieces and the contact
-// shades, before the see-through pieces. Unlike those marks they write
+// They are blended by their alpha over everything of the board, the pieces
+// and the last move's outline, by render order. Unlike the squares' marks
+// (highlights.js) they write
 // depth, and are drawn strongest first under a strict depth test, each
 // arrow's depth a little nearer the eye than the next weaker's: where two
 // cross the stronger shows, and a faint one fades as one shape, its far
@@ -47,7 +47,6 @@ import {
   DoubleSide,
   FrontSide,
   EqualStencilFunc,
-  Euler,
   Float32BufferAttribute,
   Group,
   AlwaysStencilFunc,
@@ -73,12 +72,14 @@ import { FADE_DURATION } from "./highlights";
 import { ease } from "./motion";
 import { hullOf } from "./outline";
 import { BADGE_SIZE, arcAt, arcTangent } from "./suggestionShapes";
+import { PLACEMENT_OUTLINE } from "../utils/suggestions";
 
-// After the contact shades (0.75), before everything of the glass (from
-// 0.79, glass.js: its stencil marks and High's copy of the frame, which then
-// holds the suggestions, so that glass in front of one shows it, bent) and
-// the see-through pieces (0.9). The four meshes take 0.76 to 0.785.
-export const SUGGESTION_ORDER = 0.77;
+// Among the see-through things (`transparent`, which three.js draws after
+// every opaque thing), after the glass (to 0.95, glass.js), the see-through
+// pieces (1) and the last move's outline (1.2, outline.js), which a faint
+// arrow then shows through as it shows the piece; before the faded pieces
+// (1.5) and the stack counts (2). The five meshes take 1.21 to 1.235.
+export const SUGGESTION_ORDER = 1.22;
 // How far a hovered suggestion's fellows fade: this much of their strength
 export const DIMMED = 0.2;
 // How much nearer the eye each arrow's depth is than the next weaker's, in
@@ -120,6 +121,10 @@ const DIGITS = "0123456789";
 // How much of the border colour tints a small piece's sides, so that its
 // shape reads without light
 const SIDE_TINT = 0.3;
+// and of a flat's and a wall's narrow edges
+const EDGE_TINT = 0.15;
+// How many sides an arrow's head has round
+const HEAD_SIDES = 24;
 // How far over the board a small piece's outline floats
 const FLOAT = 0.002;
 // Farther than any point is from an edge: no border there
@@ -131,7 +136,7 @@ const colorOf = (hex) => {
 };
 
 const blended = (material) => {
-  material.transparent = false;
+  material.transparent = true;
   material.blending = CustomBlending;
   material.blendSrc = SrcAlphaFactor;
   material.blendDst = OneMinusSrcAlphaFactor;
@@ -333,6 +338,12 @@ const SIZES = {
   pull: 1,
 };
 const NOWHERE = { x: 0, y: 0, z: 0 };
+const UP = new Vector3(0, 1, 0);
+const ON_SIDE = new Vector3(1, 0, 0);
+const ON_EDGE = new Quaternion().setFromAxisAngle(
+  new Vector3(0, 0, 1),
+  Math.PI / 2
+);
 
 export function createSuggestions(parent, invalidate = () => {}) {
   const group = new Group();
@@ -514,10 +525,9 @@ export function createSuggestions(parent, invalidate = () => {}) {
       const put = (p, along, across, edges) =>
         vertex(stroke, p, fill, border, edges, alpha, along, across, pull);
       arrow.arcs.forEach((arc) => {
-        const until = arc.until === undefined ? 1 : arc.until;
         let last = null;
         for (let i = 0; i <= ARC_STEPS; i++) {
-          const t = (until * i) / ARC_STEPS;
+          const t = i / ARC_STEPS;
           const now = { p: arcAt(arc, t), along: arcTangent(arc, t) };
           if (last) {
             put(last.p, last.along, half, l);
@@ -530,25 +540,80 @@ export function createSuggestions(parent, invalidate = () => {}) {
           last = now;
         }
       });
-      // The head: a triangle from its base's two corners to its tip,
-      // each point by how far it is from the side opposite it
+      span(arrow.key, "strokes", stroke, from);
+      // The head: a cone about the arc's end, in the one colour, and its
+      // hull, the border's width out all round
       const { tip, base: foot, halfWidth } = arrow.head;
-      const wide = halfWidth + rim;
       const length =
         Math.hypot(tip.x - foot.x, tip.y - foot.y, tip.z - foot.z) || 1;
-      const heading = {
-        x: (tip.x - foot.x) / length,
-        y: (tip.y - foot.y) / length,
-        z: (tip.z - foot.z) / length,
+      const heading = new Vector3(
+        tip.x - foot.x,
+        tip.y - foot.y,
+        tip.z - foot.z
+      ).divideScalar(length);
+      const u = new Vector3()
+        .crossVectors(heading, Math.abs(heading.y) < 0.9 ? UP : ON_SIDE)
+        .normalize();
+      const v = new Vector3().crossVectors(heading, u);
+      const cone = (data, apex, centre, radius, color) => {
+        const middle = new Vector3()
+          .addVectors(apex, centre)
+          .multiplyScalar(0.5);
+        const ring = [];
+        for (let i = 0; i <= HEAD_SIDES; i++) {
+          const turn = (i / HEAD_SIDES) * Math.PI * 2;
+          ring.push(
+            new Vector3()
+              .copy(centre)
+              .addScaledVector(u, Math.cos(turn) * radius)
+              .addScaledVector(v, Math.sin(turn) * radius)
+          );
+        }
+        // Each triangle wound so that it faces out from the cone's middle
+        const face = (a, b, c) => {
+          const out = new Vector3()
+            .subVectors(b, a)
+            .cross(new Vector3().subVectors(c, a));
+          const from = new Vector3()
+            .add(a)
+            .add(b)
+            .add(c)
+            .divideScalar(3)
+            .sub(middle);
+          (out.dot(from) < 0 ? [a, c, b] : [a, b, c]).forEach((p) =>
+            vertex(
+              data,
+              p,
+              color,
+              color,
+              [NO_EDGE, NO_EDGE, NO_EDGE],
+              alpha,
+              NOWHERE,
+              0,
+              pull
+            )
+          );
+        };
+        for (let i = 0; i < HEAD_SIDES; i++) {
+          face(apex, ring[i], ring[i + 1]);
+          face(centre, ring[i], ring[i + 1]);
+        }
       };
-      const slant = Math.hypot(length, wide) || 1;
-      // The tip's height over the base, a corner's over the far slant
-      const overBase = length;
-      const overSlant = (2 * wide * length) / slant;
-      put(foot, heading, wide, [overSlant, 0, 0]);
-      put(foot, heading, -wide, [0, overSlant, 0]);
-      put(tip, heading, 0, [0, 0, overBase]);
-      span(arrow.key, "strokes", stroke, from);
+      const tipAt = new Vector3(tip.x, tip.y, tip.z);
+      const footAt = new Vector3(foot.x, foot.y, foot.z);
+      const headFrom = solid.alpha.length;
+      cone(solid, tipAt, footAt, halfWidth, fill);
+      span(arrow.key, "pieces", solid, headFrom);
+      const slope = halfWidth / Math.hypot(halfWidth, length);
+      const hullFrom = outline.alpha.length;
+      cone(
+        outline,
+        tipAt.clone().addScaledVector(heading, rim / slope),
+        footAt.clone().addScaledVector(heading, -rim),
+        ((length + rim / slope + rim) * halfWidth) / length,
+        border
+      );
+      span(arrow.key, "hulls", outline, hullFrom);
       count.arrows += arrow.gone ? 0 : 1;
 
       const first = badge.alpha.length;
@@ -590,23 +655,22 @@ export function createSuggestions(parent, invalidate = () => {}) {
       .forEach((piece) => {
         const player = colors[piece.color] || PLACEHOLDER;
         const isCap = piece.kind === "cap";
-        // As the pieces on the board: a flat's and a wall's two faces in
-        // the flat colour, their narrow edges in the wall colour; a
-        // capstone in its own, its sides tinted
+        // A flat and a wall in the flat colour, a capstone in its own,
+        // their sides tinted a little so that their shape reads
         const fill = colorOf(isCap ? player.cap : player.flat);
         const border = colorOf(isCap ? player.capBorder : player.border);
-        const sides = isCap
-          ? fill.clone().lerp(border, SIDE_TINT)
-          : colorOf(player.wall);
+        const sides = fill.clone().lerp(border, isCap ? SIDE_TINT : EDGE_TINT);
         const alpha = fades.get(piece.key).opacity;
         // A flat lies with its base on the board; a wall is the flat stood
         // on edge on its diagonal; a capstone's base is at its origin
         const turn = new Quaternion();
         let lift = 0;
         if (piece.kind === "wall") {
-          turn.setFromEuler(
-            new Euler(Math.PI / 2, WALL_YAW[piece.color] || 0, 0, "YXZ")
-          );
+          // (as the scene stands a wall on the board: on its edge, then
+          // turned)
+          turn
+            .setFromAxisAngle(UP, WALL_YAW[piece.color] || 0)
+            .multiply(ON_EDGE);
           lift = 0.25;
         } else if (piece.kind === "flat") {
           lift = FLAT_THICKNESS / 2;
@@ -616,7 +680,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
         matrix.compose(
           new Vector3(
             piece.x,
-            piece.y + lift * piece.scale + rim * 2 + FLOAT,
+            piece.y + lift * piece.scale + rim * 2 + PLACEMENT_OUTLINE + FLOAT,
             piece.z
           ),
           turn,
@@ -657,6 +721,20 @@ export function createSuggestions(parent, invalidate = () => {}) {
             .multiplyScalar(rim * 2);
           point.add(normal);
           vertex(outline, point, border, border, [0, 0, 0], alpha);
+        }
+        // TRIAL: and a second, wider, in the theme's primary colour, which
+        // shows outside the first
+        if (PLACEMENT_OUTLINE && colors.primary) {
+          const primary = colorOf(String(colors.primary).slice(0, 7));
+          for (let i = 0; i < at.count; i++) {
+            point.fromBufferAttribute(at, i).applyMatrix4(matrix);
+            normal
+              .fromBufferAttribute(push, i)
+              .applyQuaternion(turn)
+              .multiplyScalar(rim * 2 + PLACEMENT_OUTLINE);
+            point.add(normal);
+            vertex(outline, point, primary, primary, [0, 0, 0], alpha);
+          }
         }
         span(piece.key, "hulls", outline, first);
         count.pieces += piece.gone ? 0 : 1;

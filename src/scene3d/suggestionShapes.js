@@ -33,10 +33,14 @@ export const ARC_GAP = 0.05;
 // How far from the source's middle, toward the move, an arrow leaves
 export const SOURCE_REACH = 0.2;
 // How far short of the last square's middle the head's tip stops, and the
-// head's length (along its arc) and half its width: the 2D arrow's
+// head's length and half its width: the 2D arrow's
 export const HEAD_SHORT = 0.15;
 export const HEAD_LENGTH = 0.2;
 export const HEAD_HALF = 0.1;
+// How far the head tips down toward its point from lying level, in radians:
+// little, so that from above it is the 2D arrow's head and from the side it
+// keeps its shape however steeply its arc comes down
+export const HEAD_PITCH = 0.35;
 // The 2D arrow's stroke, at full strength
 export const LINE_WIDTH = 0.08;
 // A count's badge, across
@@ -116,28 +120,6 @@ export function arcTangent(arc, t) {
   return { x: x / length, y: y / length, z: z / length };
 }
 
-// The `t` at which `arc` is `distance` from its end, straight
-function tBefore(arc, distance) {
-  const along = (t) => {
-    const p = arcAt(arc, t);
-    return Math.hypot(arc.to.x - p.x, arc.to.y - p.y, arc.to.z - p.z);
-  };
-  let low = 0;
-  let high = 1;
-  if (along(0) <= distance) {
-    return 0;
-  }
-  for (let i = 0; i < 30; i++) {
-    const mid = (low + high) / 2;
-    if (along(mid) > distance) {
-      low = mid;
-    } else {
-      high = mid;
-    }
-  }
-  return (low + high) / 2;
-}
-
 // Where the pieces suggested for one square stand about its middle: 2D's
 // getGroupOffsets, its rows down the screen toward the viewer (+z)
 function groupOffsets(count) {
@@ -191,11 +173,21 @@ function arrowOf(move, board, places, lane) {
     y: first.y,
     z: first.z + way.z * SOURCE_REACH,
   };
-  at[at.length - 1] = {
+  // The head: its point short of the last square's middle, over its stack;
+  // its base HEAD_LENGTH back along the move and a little up, where the
+  // last arc lands
+  const tip = {
     x: last.x - way.x * HEAD_SHORT,
     y: last.y,
     z: last.z - way.z * HEAD_SHORT,
   };
+  const back = HEAD_LENGTH * Math.cos(HEAD_PITCH);
+  const base = {
+    x: tip.x - way.x * back,
+    y: tip.y + HEAD_LENGTH * Math.sin(HEAD_PITCH),
+    z: tip.z - way.z * back,
+  };
+  at[at.length - 1] = base;
   const arcs = [];
   for (let i = 0; i < at.length - 1; i++) {
     const from = at[i];
@@ -206,13 +198,6 @@ function arrowOf(move, board, places, lane) {
       peak: Math.max(from.y, to.y) + (ARC_RISE * 4) / 3,
     });
   }
-  // The head: on the last arc, HEAD_LENGTH back from its end, however
-  // steeply the arc comes down
-  const final = arcs[arcs.length - 1];
-  const until = tBefore(final, HEAD_LENGTH);
-  final.until = until;
-  const tip = final.to;
-  const base = arcAt(final, until);
   const head = { tip, base, halfWidth: HEAD_HALF, way };
 
   // The counts, as the 2D arrow's: what is picked up, where it leaves; what
@@ -267,8 +252,8 @@ function arrowOf(move, board, places, lane) {
 // (layout.squares): { arrows, pieces }, each strongest first.
 //
 // arrows: [{ key (the ply's text), color, strength, width, arcs: [{ from,
-// to, peak, until? }] (see arcAt; the last is drawn up to `until`, where the
-// head begins), head: { tip, base, halfWidth, way (along the board) },
+// to, peak }] (see arcAt; the last ends at the head's base), head: { tip,
+// base, halfWidth, way (along the board) },
 // badges: [{ x, y, z, text, color, inHead? }] }]
 // pieces: [{ key, coord, kind, color, strength, x, y, z, scale }]
 //
