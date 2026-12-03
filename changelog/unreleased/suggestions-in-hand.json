@@ -8,6 +8,10 @@
     {
       "type": "changed",
       "description": "Drop counts on suggested moves are colored by the piece dropped."
+    },
+    {
+      "type": "changed",
+      "description": "Suggestions on the board fade in and out as they change."
     }
   ]
 }

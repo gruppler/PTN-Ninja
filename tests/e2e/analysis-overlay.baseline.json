@@ -4,6 +4,19 @@
       "layer": 0,
       "lift": "",
       "tag": "rect",
+      "classes": "placement-outline",
+      "x": 2.1988,
+      "y": 2.1988,
+      "width": 0.2625,
+      "height": 0.2625,
+      "rx": 0.0315,
+      "opacity": 1,
+      "stroke-width": 0.0365
+    },
+    {
+      "layer": 0,
+      "lift": "",
+      "tag": "rect",
       "classes": "stone-p1",
       "x": 2.1988,
       "y": 2.1988,
@@ -12,6 +25,20 @@
       "rx": 0.0315,
       "opacity": 1,
       "stroke-width": 0.0065
+    },
+    {
+      "layer": 1,
+      "lift": "",
+      "tag": "rect",
+      "classes": "placement-outline",
+      "x": 2.6385,
+      "y": 2.2197,
+      "width": 0.063,
+      "height": 0.2206,
+      "rx": 0.0095,
+      "opacity": 0.7881,
+      "stroke-width": 0.0365,
+      "transform": "rotate(-45, 2.67, 2.33)"
     },
     {
       "layer": 1,
@@ -31,12 +58,36 @@
       "layer": 2,
       "lift": "",
       "tag": "circle",
+      "classes": "placement-outline",
+      "cx": 2.5,
+      "cy": 2.67,
+      "r": 0.0933,
+      "opacity": 0.6323,
+      "stroke-width": 0.0365
+    },
+    {
+      "layer": 2,
+      "lift": "",
+      "tag": "circle",
       "classes": "cap-p1",
       "cx": 2.5,
       "cy": 2.67,
       "r": 0.0933,
       "opacity": 0.6323,
       "stroke-width": 0.0065
+    },
+    {
+      "layer": 3,
+      "lift": "",
+      "tag": "rect",
+      "classes": "placement-outline",
+      "x": 1.4137,
+      "y": 1.4137,
+      "width": 0.1726,
+      "height": 0.1726,
+      "rx": 0.0207,
+      "opacity": 0.5178,
+      "stroke-width": 0.0365
     },
     {
       "layer": 3,

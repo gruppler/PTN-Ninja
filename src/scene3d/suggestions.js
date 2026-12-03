@@ -69,7 +69,6 @@ import { parseHexRgba } from "../themes";
 import { FLAT_THICKNESS, WALL_YAW } from "./dimensions";
 import { capGeometry, flatGeometry } from "./geometry";
 import { FADE_DURATION } from "./highlights";
-import { ease } from "./motion";
 import { hullOf } from "./outline";
 import { BADGE_SIZE, arcAt, arcTangent } from "./suggestionShapes";
 import { PLACEMENT_OUTLINE } from "../utils/suggestions";
@@ -91,21 +90,25 @@ const ARC_STEPS = 24;
 export const BADGE_PULL = 0.15;
 // The stencil's bit that marks where a badge shows
 const BADGE_MARK = 0x80;
-// How a material uses that bit: the badges' mask sets it, the strokes are
-// kept off it, the badges are drawn on it and clear it
+// How a material uses that bit: the badges' mask sets it ("mark"), the
+// strokes are kept off it ("avoid"), the badges are drawn on it ("on": all
+// of them, so that where two overlap their depths settle which shows), and
+// a last pass over the badges takes it away again ("clear")
 const stencil = (material, use) => {
   material.stencilWrite = true;
   material.stencilRef = BADGE_MARK;
   material.stencilFuncMask = BADGE_MARK;
-  material.stencilWriteMask = use === "avoid" ? 0 : BADGE_MARK;
+  material.stencilWriteMask = use === "avoid" || use === "on" ? 0 : BADGE_MARK;
   material.stencilFunc = {
     mark: AlwaysStencilFunc,
     avoid: NotEqualStencilFunc,
-    clear: EqualStencilFunc,
+    on: EqualStencilFunc,
+    clear: AlwaysStencilFunc,
   }[use];
   const op = {
     mark: KeepStencilOp,
     avoid: KeepStencilOp,
+    on: KeepStencilOp,
     clear: ZeroStencilOp,
   }[use];
   material.stencilFail = op;
@@ -219,8 +222,9 @@ const strokeMaterial = (side) =>
 // The badges: a disc about `position` that faces the eye, `corner` its
 // corner in [-1, 1]², `size` its radius in squares. As the `mask`, the discs
 // alone into the stencil (a bare count's digit).
-const badgeMaterial = (atlas, mask = false) =>
-  stencil(
+const badgeMaterial = (atlas, pass = "on") => {
+  const mask = pass !== "on";
+  const material = stencil(
     blended(
       new ShaderMaterial({
         uniforms: { atlas: { value: atlas }, mask: { value: mask ? 1 : 0 } },
@@ -295,8 +299,12 @@ const badgeMaterial = (atlas, mask = false) =>
       `,
       })
     ),
-    mask ? "mark" : "clear"
+    pass
   );
+  // (the pass that takes the mark away reaches every badge, in sight or not)
+  material.depthTest = pass !== "clear";
+  return material;
+};
 
 // The digits, white on nothing, ten cells in a row
 function drawAtlas(canvas, font) {
@@ -372,11 +380,12 @@ export function createSuggestions(parent, invalidate = () => {}) {
     group.add(mesh);
     return mesh;
   };
-  const masks = make(badgeMaterial(atlas, true), SUGGESTION_ORDER - 0.01);
+  const masks = make(badgeMaterial(atlas, "mark"), SUGGESTION_ORDER - 0.01);
   const pieces = make(strokeMaterial(FrontSide), SUGGESTION_ORDER - 0.005);
   const strokes = make(strokeMaterial(DoubleSide), SUGGESTION_ORDER);
   const hulls = make(strokeMaterial(BackSide), SUGGESTION_ORDER + 0.01);
   const badges = make(badgeMaterial(atlas), SUGGESTION_ORDER + 0.015);
+  const clears = make(badgeMaterial(atlas, "clear"), SUGGESTION_ORDER + 0.018);
   const EMPTY = {
     strokes: [
       "fill",
@@ -426,7 +435,9 @@ export function createSuggestions(parent, invalidate = () => {}) {
   // (the mask draws the badges' own geometry)
   masks.geometry.dispose();
   masks.geometry = badges.geometry;
-  [masks, pieces, strokes, hulls, badges].forEach(
+  clears.geometry.dispose();
+  clears.geometry = badges.geometry;
+  [masks, pieces, strokes, hulls, badges, clears].forEach(
     (mesh) => (mesh.visible = false)
   );
 
@@ -447,7 +458,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
   let leaving = [];
   let colors = { 1: PLACEHOLDER, 2: PLACEHOLDER };
   let rim = 0.0065;
-  // Each key's fade: { opacity, from, to, start }
+  // Each key's fade: { opacity, to, at (when it was last moved on) }
   const fades = new Map();
   // Where each key's alphas are in each mesh: { mesh: [first, count] }
   let ranges = new Map();
@@ -545,18 +556,9 @@ export function createSuggestions(parent, invalidate = () => {}) {
       span(arrow.key, "strokes", stroke, from);
       // The head: a cone about the arc's end, in the one colour, and its
       // hull, the border's width out all round
-      const { tip, base: foot, halfWidth } = arrow.head;
-      const length =
-        Math.hypot(tip.x - foot.x, tip.y - foot.y, tip.z - foot.z) || 1;
-      const heading = new Vector3(
-        tip.x - foot.x,
-        tip.y - foot.y,
-        tip.z - foot.z
-      ).divideScalar(length);
-      const u = new Vector3()
-        .crossVectors(heading, Math.abs(heading.y) < 0.9 ? UP : ON_SIDE)
-        .normalize();
-      const v = new Vector3().crossVectors(heading, u);
+      const heading = new Vector3();
+      const u = new Vector3();
+      const v = new Vector3();
       const cone = (data, apex, centre, radius, color) => {
         const middle = new Vector3()
           .addVectors(apex, centre)
@@ -601,20 +603,29 @@ export function createSuggestions(parent, invalidate = () => {}) {
           face(centre, ring[i], ring[i + 1]);
         }
       };
-      const tipAt = new Vector3(tip.x, tip.y, tip.z);
-      const footAt = new Vector3(foot.x, foot.y, foot.z);
       const headFrom = solid.alpha.length;
-      cone(solid, tipAt, footAt, halfWidth, fill);
-      span(arrow.key, "pieces", solid, headFrom);
-      const slope = halfWidth / Math.hypot(halfWidth, length);
       const hullFrom = outline.alpha.length;
-      cone(
-        outline,
-        tipAt.clone().addScaledVector(heading, rim / slope),
-        footAt.clone().addScaledVector(heading, -rim),
-        ((length + rim / slope + rim) * halfWidth) / length,
-        border
-      );
+      // (and the same where it leaves, about what it picks up, as the 2D
+      // arrow's)
+      [arrow.head, arrow.tail].filter(Boolean).forEach((end) => {
+        const tipAt = new Vector3(end.tip.x, end.tip.y, end.tip.z);
+        const footAt = new Vector3(end.base.x, end.base.y, end.base.z);
+        const long = tipAt.distanceTo(footAt) || 1;
+        heading.subVectors(tipAt, footAt).divideScalar(long);
+        u.crossVectors(heading, Math.abs(heading.y) < 0.9 ? UP : ON_SIDE);
+        u.normalize();
+        v.crossVectors(heading, u);
+        cone(solid, tipAt, footAt, end.halfWidth, fill);
+        const slope = end.halfWidth / Math.hypot(end.halfWidth, long);
+        cone(
+          outline,
+          tipAt.clone().addScaledVector(heading, rim / slope),
+          footAt.clone().addScaledVector(heading, -rim),
+          ((long + rim / slope + rim) * end.halfWidth) / long,
+          border
+        );
+      });
+      span(arrow.key, "pieces", solid, headFrom);
       span(arrow.key, "hulls", outline, hullFrom);
       count.arrows += arrow.gone ? 0 : 1;
 
@@ -750,12 +761,13 @@ export function createSuggestions(parent, invalidate = () => {}) {
     badgeGeometry.setIndex(badgeIndex);
     setGeometry(badges, badgeGeometry);
     masks.geometry = badgeGeometry;
+    clears.geometry = badgeGeometry;
     // With nothing to draw, not drawn at all (no draw call), though still
     // compiled with the scene
     pieces.visible = solid.alpha.length > 0;
     strokes.visible = stroke.alpha.length > 0;
     hulls.visible = outline.alpha.length > 0;
-    badges.visible = masks.visible = badge.alpha.length > 0;
+    badges.visible = masks.visible = clears.visible = badge.alpha.length > 0;
     shownCount = count;
   };
   let shownCount = { arrows: 0, pieces: 0, badges: 0 };
@@ -829,13 +841,14 @@ export function createSuggestions(parent, invalidate = () => {}) {
         if (!animate) {
           fade.opacity = to;
         }
-        // One already on its way there keeps its fade: an engine gives the
-        // same ones again and again, sooner than a fade lasts
-        if (!animate || fade.to !== to) {
-          fade.from = fade.opacity;
-          fade.to = to;
-          fade.start = now;
+        // It goes on toward wherever it is now to go, at the same pace: a
+        // running engine gives the same ones again and again, their
+        // strengths moving, far sooner than a fade lasts, and a fade begun
+        // anew each time would never get under way
+        if (fade.to === undefined || fade.opacity === fade.to) {
+          fade.at = now;
         }
+        fade.to = to;
         fades.set(shape.key, fade);
         fading = fading || fade.opacity !== to;
       });
@@ -856,9 +869,15 @@ export function createSuggestions(parent, invalidate = () => {}) {
         if (fade.opacity === fade.to) {
           return;
         }
-        const t = Math.min(Math.max((now - fade.start) / FADE_DURATION, 0), 1);
+        // Toward where it is going, at the pace that takes FADE_DURATION
+        // from nothing to whole
+        const reach = Math.max(now - fade.at, 0) / FADE_DURATION;
+        fade.at = now;
+        const left = fade.to - fade.opacity;
         fade.opacity =
-          t >= 1 ? fade.to : fade.from + (fade.to - fade.from) * ease(t);
+          Math.abs(left) <= reach
+            ? fade.to
+            : fade.opacity + Math.sign(left) * reach;
         done = done && fade.opacity === fade.to;
       });
       const gone = leaving.filter(
@@ -902,6 +921,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
         mesh.material.dispose();
       });
       masks.material.dispose();
+      clears.material.dispose();
       atlas.dispose();
       base.flat.dispose();
       base.cap.dispose();

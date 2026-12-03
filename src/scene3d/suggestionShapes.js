@@ -37,6 +37,9 @@ export const SOURCE_REACH = 0.2;
 export const HEAD_SHORT = 0.15;
 export const HEAD_LENGTH = 0.2;
 export const HEAD_HALF = 0.1;
+// How far along its arc the head an arrow leaves from begins, so that its
+// base clears the stack under it
+export const TAIL_RISE = 0.04;
 // The 2D arrow's stroke, at full strength
 export const LINE_WIDTH = 0.08;
 // A count's badge, across
@@ -221,8 +224,27 @@ function arrowOf(move, board, places, lane) {
   const height = source && source.pieces ? source.pieces.length : 0;
   const drops = ply.distribution ? String(ply.distribution) : "";
   const colors = dropColors(ply, board);
+  // What is picked up: in a head of its own where the arrow leaves, as the
+  // 2D arrow's, heading the way the first arc sets out
+  let tail = null;
   if (drops && (pickup > 1 || height > 1)) {
-    badges.push({ ...at[0], text: String(pickup), color: move.color });
+    const out = arcTangent(arcs[0], 0);
+    const along = (distance) => ({
+      x: at[0].x + out.x * distance,
+      y: at[0].y + out.y * distance,
+      z: at[0].z + out.z * distance,
+    });
+    tail = {
+      base: along(TAIL_RISE),
+      tip: along(TAIL_RISE + HEAD_LENGTH),
+      halfWidth: HEAD_HALF,
+    };
+    badges.push({
+      ...along(TAIL_RISE + HEAD_LENGTH / 3),
+      text: String(pickup),
+      color: move.color,
+      inHead: true,
+    });
   }
   if (drops.length > 1) {
     for (let i = 1; i < route.length - 1; i++) {
@@ -255,6 +277,7 @@ function arrowOf(move, board, places, lane) {
     width: LINE_WIDTH * sizeOf(move),
     arcs,
     head,
+    tail,
     badges,
   };
 }
@@ -265,8 +288,9 @@ function arrowOf(move, board, places, lane) {
 //
 // arrows: [{ key (the ply's text), color, strength, width, arcs: [{ from,
 // to, peak }] (see arcAt; the last ends at the head's base), head: { tip,
-// base, halfWidth, way (along the board) },
-// badges: [{ x, y, z, text, color, inHead? }] }]
+// base, halfWidth, way (along the board) }, tail: { tip, base, halfWidth }
+// (the head about what is picked up, where it has a count) or null,
+// badges: [{ x, y, z, text, color, inHead? (bare, in a head) }] }]
 // pieces: [{ key, coord, kind, color, strength, x, y, z, scale }]
 //
 // While `hovered` (a ply's text) names one of them, that one is first of

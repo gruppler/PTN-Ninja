@@ -327,25 +327,46 @@ test("one whose strength keeps moving still fades in", async ({ page }) => {
   await enter3D(page, "medium");
   await seedSuggestions(page, [{ ptn: "4c2+112", evaluation: 30 }]);
   await settled(page);
-  // Slowly, so that many updates fall within one fade (0.3 s: here 1.2 s)
-  await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.25));
-  try {
-    // A second comes, its evaluation different each time, for 2 s
-    let last;
-    for (let i = 0; i < 20; i++) {
-      await seedSuggestions(page, [
-        { ptn: "4c2+112", evaluation: 30 },
-        { ptn: "e3<", evaluation: 10 + (i % 4) },
-      ]);
-      await page.waitForTimeout(100);
-      last = (await drawn(page)).state.find(({ key }) => key === "e3<");
+  // A second comes, and as from a running engine its evaluation is another
+  // every 30 ms, for 0.9 s: three fades long
+  const last = await page.evaluate(async () => {
+    const store = window.app.$store;
+    const Ply = new window.Game({ ptn: '[Size "5"]\n\n1. a1' }).plies[0]
+      .constructor;
+    const { position } = store.state.game;
+    const give = (evaluation) =>
+      store.commit("analysis/SET_BOT_POSITION", {
+        botID: "tiltak",
+        tps: position.tps,
+        suggestions: [
+          ["4c2+112", 30],
+          ["e3<", evaluation],
+        ].map(([ptn, evaluation]) => ({
+          ply: new Ply(ptn, {
+            id: null,
+            player: position.turn,
+            color: position.color,
+          }),
+          followingPlies: [],
+          evaluation,
+          nodes: 1000,
+          depth: 5,
+          time: 100,
+        })),
+      });
+    const start = performance.now();
+    let i = 0;
+    while (performance.now() - start < 900) {
+      give(8 + (i++ % 7));
+      await new Promise((resolve) => setTimeout(resolve, 30));
     }
-    // It is in by now, all but the last change to its strength
-    expect(last.target).toBeGreaterThan(0.2);
-    expect(last.opacity).toBeGreaterThan(last.target - 0.1);
-  } finally {
-    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
-  }
+    return window.__vm.BoardScene.scene
+      .snapshot()
+      .suggestionState.find(({ key }) => key === "e3<");
+  });
+  // It is in by now, all but the last changes to its strength
+  expect(last.target).toBeGreaterThan(0.2);
+  expect(last.opacity).toBeGreaterThan(last.target - 0.15);
 });
 
 test("a faint suggestion shows at its own strength", async ({ page }) => {
