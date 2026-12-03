@@ -1146,6 +1146,11 @@ const inView = (mesh, camera) => {
 // itself, 1)
 const FRONT_HOOK = 0.8;
 const FAR_ORDER = 0.81;
+// Each glass mesh's twin a step after the one before it, by key, so that
+// their order is fixed by the mesh alone: with one order for all, three.js
+// sorted them by their bounding spheres' depth in the view, which swaps two
+// of them at some angles of an orbit or a board turn
+const FAR_KEY_STEP = 0.001;
 const FAR_HOOK = 0.85;
 const FRONT_PATCH = 0.86;
 // In the main pass: the copy's hook, after the board's marks and the
@@ -1347,7 +1352,8 @@ export function createGlassLayer(
     const far = twin(mesh, farOfKey[key]);
     far.castShadow = false;
     far.receiveShadow = true;
-    far.renderOrder = FAR_ORDER;
+    far.renderOrder =
+      FAR_ORDER + FAR_KEY_STEP * Object.keys(farOfKey).indexOf(key);
     const places = twin(mesh, ids.material);
     places.instanceColor = null;
     places.castShadow = false;

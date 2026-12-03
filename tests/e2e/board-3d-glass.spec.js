@@ -3513,9 +3513,12 @@ const airSteps = (page, action, step = 0.0005) =>
       performance.now = () => t;
       let most = 0;
       let frames = 0;
+      let glass = 0;
       try {
         scene.drawNow();
         let last = scene.snapshot().air;
+        // (the air is written only while some piece is glass)
+        glass = Object.keys(last).length;
         await window.app.$store.dispatch(...action);
         for (let i = 0; i < 100 && !scene.stats().moving; i++) {
           await new Promise((resolve) => setTimeout(resolve, 20));
@@ -3539,7 +3542,7 @@ const airSteps = (page, action, step = 0.0005) =>
       } finally {
         performance.now = real;
       }
-      return { most, frames };
+      return { most, frames, glass };
     },
     [action, step]
   );
@@ -3570,13 +3573,16 @@ test("glass changes nothing at once as pieces fly over it", async ({
       await loadPTN(page, `[Size "6"]\n[TPS "${tps}"]`);
       await turntable(page, [270, 25], 2.6);
       for (const [step, action] of STEPS) {
-        const { most, frames } = await airSteps(page, action(ply));
+        const { most, frames, glass } = await airSteps(page, action(ply));
         await sceneAtRest(page);
-        const what = `${tier}, ${name}, ${step}: ${frames} frames; the air's greatest step ${most.toFixed(
+        const what = `${tier}, ${name}, ${step}: ${frames} frames, ${glass} pieces of glass; the air's greatest step ${most.toFixed(
           3
         )}`;
         all.push(what);
         expect(frames, what).toBeGreaterThan(20);
+        // (glass there to measure: else the air is never written and its
+        // step is 0)
+        expect(glass, what).toBeGreaterThan(0);
         if (most > AIR_STEP) failed.push(what);
       }
       if (!onPage) continue;
