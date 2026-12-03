@@ -1,6 +1,7 @@
 # Analysis visualizations on the 3D board
 
-**Status:** design, awaiting Craig's approval. Nothing is built.
+**Status:** design, settled with Craig point by point on 2026-12-02. Nothing
+is built.
 
 **Branch:** `analysis-3d`, cut from `board-views`. Local only; not pushed,
 merged or deployed until Craig says so.
@@ -44,9 +45,7 @@ The three missing ones are this work. The rest is untouched.
 
 ## Non-goals
 
-- Hovering a suggestion in the analysis panel does nothing on the 3D board
-  _(Craig)_. 2D's raise-to-front stays as it is in 2D.
-- No change to how the 2D or 2.5D boards look or behave.
+- No other change to how the 2D or 2.5D boards look or behave.
 - No new settings.
 - The evaluation text, preview squares and roads, which 3D already shows.
 - View transitions (the other item of "the rest of the board").
@@ -105,12 +104,19 @@ arrows occluded as the stack counts are.
 - **Hidden by what stands in front** _(Craig)_. A piece nearer the eye
   covers them, as it covers the stack counts. They are not drawn through
   pieces.
-- **The line is round**, a tube in one flat colour, so it keeps its width
-  from every angle and reads from above as the 2D stroke does.
+- **Arrows and their heads are flat** _(Craig)_: a level ribbon along the
+  arc, as wide as the 2D stroke, with a flat triangular head, the border
+  colour showing along both edges. Seen from above it is the 2D stroke; seen
+  from low down it thins, as a ribbon does. Both faces look the same.
 - **Counts are round badges that turn to face the viewer.**
-- **Suggested placements are the 2D icons lying flat on the square**: a
-  rounded square for a flat, a thin diagonal bar for a wall, a disc for a
-  cap, laid out up to two a row when a square has several, as 2D lays them.
+- **Suggested placements are 3D** _(Craig)_: a small piece of the suggested
+  kind (a flat, a standing wall on its diagonal, a capstone), about half a
+  real piece's size as 2D's icons are, standing on the square. Laid out up to
+  two a row when a square has several, as 2D lays its icons.
+- **They are drawn like the arrows, not like real pieces** _(Craig's choice,
+  from a second mockup, over see-through pieces lit by the lamps)_: flat
+  colour with the border line along their edges, unlit, no shadow, so they
+  cannot be taken for pieces on the board.
 - **Strength** sets opacity and size exactly as in 2D (the same numbers).
 - **A faint suggestion fades as one shape** _(my call)_, as 2D's group
   opacity does: its border, line, head and badges do not show through each
@@ -147,11 +153,18 @@ arrows occluded as the stack counts are.
   holds more than one, as in 2D), a badge where each drop in the middle
   lands, and the last drop's count at the head. A move of the whole stack to
   one square shows no drop counts, as in 2D.
-- **Arrows that share a stretch of board run side by side**, in the lanes 2D
-  gives them (the same grouping and the same spacing), so they do not lie on
-  top of each other. _(My call: where more lanes are needed than a piece is
-  wide, the outer ones hang past the stack's edge rather than squeeze
-  together.)_
+- **Arrows are not moved aside for each other** _(Craig)_. Every arrow runs
+  down the middle of its squares, with no lanes, so arrows that share a
+  stretch of board lie along the same line, and arrows may cross.
+- **Where suggestions overlap, the stronger one shows.** Suggestions are
+  drawn in order of strength, each covering the weaker ones where they
+  coincide, so an overlap is always the same clean picture and never
+  flickers.
+- **Hovering a suggestion in the analysis panel makes it readable**
+  _(Craig: as 2D's hover does)_. While `analysis.hoveredOverlayPlyText`
+  names a suggestion on the board, that one is drawn over all the others and
+  the others fade to a fifth of their strength; they ease back when the
+  hover ends. A suggested placement that is hovered is treated the same way.
 - **From the top view** the arcs flatten to a straight line from the source
   to the head, with the badges on it at the squares: the 2D arrow, within
   reason.
@@ -179,15 +192,18 @@ arrows occluded as the stack counts are.
   landed, so no piece flies through an arrow.
 - **While pieces are in the hand** (a selection lifted off its stack, or a
   stack being moved by taps) suggestions are faded out, and fade back when
-  the hand is empty _(my call: a lifted piece would otherwise hang inside
-  the arrow that leaves its stack)_. This differs from 2D, which keeps them.
+  the hand is empty: a lifted piece would otherwise hang inside the arrow
+  that leaves its stack. **The 2D and 2.5D boards do the same** _(Craig)_:
+  their overlay fades out while pieces are in the hand and back afterwards,
+  over the same 0.3 s. The shared function says whether suggestions are
+  hidden, so the boards agree.
 - They look the same at every quality level. A level may use fewer segments
-  along a tube if it needs to.
+  along an arc if it needs to.
 - With animations off, changes are immediate, as the highlights' are.
 
 ### One source for what to show _(my call, agreed)_
 
-The rules for which moves are shown, their order, strength, size and lanes
+The rules for which moves are shown, their order, strength and size
 move out of `AnalysisOverlay.vue` into a plain function that takes the
 store's state and getters and returns the moves. `AnalysisOverlay.vue` and
 the 3D board both read it, so they cannot drift apart. The 2D overlay's
@@ -219,11 +235,12 @@ board is handed those, not a second computation.
 
 - Unit tests (Vitest) for the shared suggestions function, proving the 2D
   overlay's output is unchanged, and for the shapes: arcs end on stack tops,
-  no arc's path enters a piece, lanes, counts.
+  no arc's path enters a piece, counts, and which suggestion covers which.
 - Playwright specs under `tests/e2e/` on the 3D board, at Low, Medium and
   High: suggestions appear for a position with known suggestions and go when
   Visualize Suggestions is turned off; a stack move's arrow has its arcs and
-  counts; a suggestion behind a tall stack is covered; the bar shows and
+  counts; a suggestion behind a tall stack is covered; hovering a suggestion in the
+  analysis panel fades the others; the bar shows and
   follows the evaluation; nothing compiles a shader when suggestions change
   (the scene's compile counter); the top view lines up with the 2D arrow's
   ends.
@@ -231,15 +248,18 @@ board is handed those, not a second computation.
 
 ## Changelog
 
-The 3D board is unreleased, and its entry (`changelog/unreleased/board-views.json`)
-says nothing that this changes, so this work needs no entry of its own
-unless Craig wants the analysis named. Any wording is shown to him first.
+The 2D and 2.5D boards change for people using the app today: suggestions
+fade out while pieces are in the hand. That needs an entry in
+`changelog/unreleased/`, whose wording is shown to Craig and approved before
+it is committed. The 3D board is unreleased and its entry
+(`changelog/unreleased/board-views.json`) says nothing this changes, so the
+3D side needs none.
 
 ## Left to the builder
 
 - The arc's curve and how high it rises.
-- The tube's thickness, the head's shape and the badges' size, starting from
-  the 2D overlay's proportions.
+- The head's shape and the badges' and small pieces' size, starting from the
+  2D overlay's proportions.
 - How the count badges are drawn (their own small atlas, or the scene's
   glyph layer).
 - Whether suggestions are also drawn in the front layer that puts pieces
