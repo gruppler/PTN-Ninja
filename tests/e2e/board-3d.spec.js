@@ -2137,10 +2137,10 @@ test("a see-through piece darkens the board as much as it is solid", async ({
         // the side away from the shadow, and the groove), as much as it is
         // solid. Just past its other edges, where its cast shadow darkens
         // the board, lighter: a see-through piece casts its shadow from
-        // its alpha to the fourth (materials.js SEE_THROUGH_SHADOW_POWER),
-        // so that the board seen through it from straight above is the 2D
-        // board's colour, and the shadow maps' VSM test cuts a faint shadow
-        // off: at 0.3 and 0.6 next to none of it shows
+        // its alpha to the sixth (materials.js SEE_THROUGH_SHADOW_POWER;
+        // the fourth, under VSM, whose test cut a faint shadow off), so that
+        // the board seen through it from straight above is the 2D board's
+        // colour: at 0.3 and 0.6 next to none of it shows
         if (name === "board 3" || name === "groove") {
           expect(none[name] - part[name], message).toBeGreaterThan(
             alpha * full - 0.15 * full - 2
@@ -2457,11 +2457,12 @@ test("a see-through piece behind a see-through wall shows its near side", async 
 // The draw calls of classic's frames below: the one that draws the shadow
 // maps, and a still one. As at 9d949a20, before see-through colours were
 // drawn as glass, but for the shadow maps with Fade, which no longer draw the
-// near surfaces (89 then).
+// near surfaces (89 then); and since task 36 (PCF) the shadow maps draw only
+// what casts a shadow, with no blur passes (65 and 79 under VSM).
 const CLASSIC_CALLS = {
-  "full 0,0": { first: 65, still: 10 },
+  "full 0,0": { first: 40, still: 10 },
   "full 0.3,0.9": { first: 10, still: 10 },
-  "fade 0,0": { first: 79, still: 14 },
+  "fade 0,0": { first: 44, still: 14 },
   "fade 0.3,0.9": { first: 14, still: 14 },
 };
 test("an opaque theme takes none of the see-through pieces' extra passes", async ({
@@ -12022,7 +12023,9 @@ const shadeOnHighTop = (page, heights, turning = false) =>
 // shadow. A flat's shadow on one just under it is as dark at every height
 // a piece's top can reach, at rest (the 2D board's tallest stacks, to the
 // lamps' shadow ceiling) and as a turn lifts the board (to 4.8 squares),
-// at every tier, and the lower flat alone is lit as at the board (no acne)
+// at every tier, and the lower flat alone is lit as at the board (no acne).
+// (Since task 36 the maps hold plain depths, compared tap by tap (PCF), with
+// no warp, floor or half floats: the same bars hold.)
 test("a shadow on a piece high over the board is as dark as at the board", async ({
   page,
 }) => {
@@ -12057,13 +12060,13 @@ test("a shadow on a piece high over the board is as dark as at the board", async
   }
 });
 
-// (task 35, F2) The shadow warp (lights.js warpShadows) patches three.js's
+// (task 36) The shadow test's taps (lights.js pcfShadows) patch three.js's
 // shader text. Again, as a hot reload that evaluates lights.js again does,
-// it finds that text warped and changes nothing (a scene made after draws
+// it finds that text changed and changes nothing (a scene made after draws
 // the same frame); on a three.js without the code it changes, it changes
-// nothing, warns, and gives false (the lamps then take the old depth bias)
-// rather than throwing, which lost the 3D board
-test("the shadow warp is made once, and a three.js it cannot warp is left as it is", async ({
+// nothing, warns, and gives false (three.js's own PCF taps are used)
+// rather than throwing, which would lose the 3D board
+test("the shadow test's taps are made once, and a three.js it cannot change is left as it is", async ({
   page,
 }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
@@ -12073,8 +12076,8 @@ test("the shadow warp is made once, and a three.js it cannot warp is left as it 
   const frame = () =>
     page.evaluate(() => {
       const now = window.__scene.scene.readPixels(0, 0, 800, 500).flat();
-      const kept = window.__warpFrame;
-      window.__warpFrame = now;
+      const kept = window.__tapsFrame;
+      window.__tapsFrame = now;
       return kept
         ? now.reduce((most, v, i) => Math.max(most, Math.abs(v - kept[i])), 0)
         : null;
@@ -12090,40 +12093,154 @@ test("the shadow warp is made once, and a three.js it cannot warp is left as it 
     await dropScene(page);
     const result = await page.evaluate(async () => {
       const { lights } = await window.app.$scene3d();
-      const warped = lights.shadowsWarped();
-      const again = [lights.warpShadows(), lights.warpShadows()];
-      // (a three.js whose shaders lack what it changes)
-      const made = () => ({
-        lib: { depth: { vertexShader: "a", fragmentShader: "b" } },
-        chunks: {
-          shadowmap_pars_vertex: "c",
-          shadowmap_vertex: "d",
-          shadowmap_pars_fragment: "e",
-        },
-      });
+      const tapped = lights.shadowsTapped();
+      const again = [lights.pcfShadows(), lights.pcfShadows()];
+      // (a three.js whose shadow test lacks what it changes)
+      const made = () => ({ shadowmap_pars_fragment: "e" });
       const other = made();
-      const warpedOther = lights.warpShadows(other);
+      const tappedOther = lights.pcfShadows({ chunks: other });
       return {
-        warped,
+        tapped,
         again,
-        other: warpedOther,
+        other: tappedOther,
         untouched: JSON.stringify(other) === JSON.stringify(made()),
       };
     });
     expect(result).toEqual({
-      warped: true,
+      tapped: true,
       again: [true, true],
       other: false,
       untouched: true,
     });
     await expect
-      .poll(() => warnings.some((text) => text.includes("shadow warp")))
+      .poll(() => warnings.some((text) => text.includes("PCF shadow test")))
       .toBe(true);
     expect(await buildScene(page)).toBe(true);
     expect(await frame()).toBe(0);
   } finally {
     page.off("console", listen);
-    await page.evaluate(() => delete window.__warpFrame);
+    await page.evaluate(() => delete window.__tapsFrame);
     await dropScene(page);
+  }
+});
+
+// (task 35, A) How much a flat floating `gap` squares over the top of a
+// flat `height` squares up shades that top, against how much it shades the
+// board with the same gap: from in front and low (orthographic), at each
+// point of the top's flat middle, the share of the light the upper flat
+// takes there (in percent of the top's light alone), less the share it
+// takes at the same point of the board. { mean, most } of that, in
+// percentage points, by height.
+const shadeOnTopAndBoard = (page, heights, gap = 0.8125) =>
+  page.evaluate(
+    async ([heights, gap]) => {
+      const s = await window.app.$scene3d();
+      const { scene, pieces } = window.__scene;
+      const [low, high] = pieces().filter(
+        (p) => !p.square && p.kind === "flat"
+      );
+      const metrics = {
+        space: { width: 800, height: 500 },
+        origin: { x: 400, y: 250 },
+        width: 465,
+        height: 395.2,
+        cols: [0, 360, 105],
+        rows: [0, 35.2, 360, 0, 0],
+        em: 15.75,
+      };
+      const layout = s.layout.boardLayout(metrics, { size: 6 });
+      const counts = window.app.$store.state.game.config.pieceCounts;
+      const X = 0.5;
+      const Z = 0.5;
+      // The share of the light `upper` takes at each point of the plane
+      // `top` high over the top's middle
+      const shares = (top, list, upper) => {
+        const make = (x, y) =>
+          s.camera.cameraFor({
+            matrix: s.camera.cssMatrix({ rotation: [0, 1], scale: 8, x, y }),
+            metrics,
+            layout,
+            perspective: 0,
+          });
+        const at = s.camera.project(make(0, 0), [X, top, Z]);
+        const cam = make(400 - at[0], 250 - at[1]);
+        scene.setCamera(cam);
+        const points = [];
+        for (let x = X - 0.18; x <= X + 0.181; x += 0.01) {
+          for (let z = Z - 0.18; z <= Z + 0.181; z += 0.01) {
+            points.push(s.camera.project(cam, [x, top, z]).map(Math.floor));
+          }
+        }
+        const read = (list) => {
+          scene.setPieces(list, counts);
+          const box = scene.readPixels(0, 0, 800, 500);
+          return points.map(([u, v]) => {
+            const [r, g, b] = box[v * 800 + u];
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          });
+        };
+        const alone = read(list);
+        const both = read([...list, upper]);
+        return alone.map((l, i) => (100 * (l - both[i])) / l);
+      };
+      const board = shares(0, [], { ...high, x: X, y: gap, z: Z - 0.35 });
+      const out = {};
+      for (const h of heights) {
+        const top = h + 0.1875;
+        const on = shares(top, [{ ...low, x: X, y: h, z: Z }], {
+          ...high,
+          x: X,
+          y: top + gap,
+          z: Z - 0.35,
+        });
+        let sum = 0;
+        let most = 0;
+        on.forEach((v, i) => {
+          const d = Math.abs(v - board[i]);
+          sum += d;
+          most = Math.max(most, d);
+        });
+        out[h] = {
+          mean: +(sum / on.length).toFixed(2),
+          most: +most.toFixed(1),
+        };
+      }
+      return out;
+    },
+    [heights, gap]
+  );
+
+// (task 35, A; task 36) A lamp's shadow on a piece's top was hard and
+// stepped where the board was within the lamp's blur round the top's edge
+// (a stack's top, a flat under a capstone), while the same shadow on the
+// board was soft. Under VSM (to task 35) the maps kept only the mean and
+// spread of the depths round a point, and a little of the board far below
+// a raised top read as light. With depth compares (PCF, task 36) each tap
+// is shaded by what lies between it and the lamp. A shadow on a flat's
+// top, on the board and up a stack, is the same shadow as on the board at
+// the same distance from its caster: at every tier, within 1.5 points of
+// the light it takes on average over the top (VSM: up to 2.44 at Low, 2.05
+// at Medium; PCF at most 1.26 and 1.14).
+test("a lamp's shadow on a piece's top is as soft as on the board", async ({
+  page,
+}) => {
+  test.skip(!(await hasWebGL(page)), "no WebGL");
+  await loadPTN(page, '[Size "6"]');
+  for (const [quality, shadowSize] of [
+    ["low", 512],
+    ["medium", 1024],
+    ["high", 2048],
+  ]) {
+    expect(await buildScene(page, { quality, shadowSize })).toBe(true);
+    try {
+      const apart = await shadeOnTopAndBoard(page, [0, 0.5, 1]);
+      for (const [height, { mean }] of Object.entries(apart)) {
+        expect
+          .soft(mean, `${quality}, ${height}: ${JSON.stringify(apart)}`)
+          .toBeLessThanOrEqual(1.5);
+      }
+    } finally {
+      await dropScene(page);
+    }
   }
 });

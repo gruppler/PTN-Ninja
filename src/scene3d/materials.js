@@ -491,9 +491,9 @@ const LOW_GLASS_FRAGMENT = /* glsl */ `
 
 // The tuning panel's prototypes of how a textured material draws its
 // relief (task 21), at their defaults, which change nothing but the relief
-// light's (on since task 35): one set, which
-// every textured material of a scene shares (pieceMaterial's and
-// surfaceMaterial's `look`), so that setLookTuning sets them all at once.
+// light's (on since task 35): one set, which every textured material of a
+// scene shares (pieceMaterial's and surfaceMaterial's `look`), so that
+// setLookTuning sets them all at once.
 // The relief light (textures.js RELIEF_LIGHT): its direction in the room
 // (toward it) and its strength. The cavity's strength (CAVITY). The sheen
 // layer's roughness (SHEEN_ROUGHNESS). And, not a prototype but live,
@@ -906,8 +906,9 @@ export function nearSurfaceMaterial(material) {
 }
 
 // What a piece that casts no shadow draws into the lamps' shadow maps:
-// nothing. Under VSM, three.js draws every mesh that receives a shadow into
-// the maps too, whether it casts one or not.
+// nothing. (Under VSM, three.js drew every mesh that received a shadow
+// into the maps too; under PCF only what casts one, and the meshes that
+// take this cast none, so it is kept for a mesh that would.)
 export function noShadowMaterial() {
   const depth = new MeshDepthMaterial();
   depth.onBeforeCompile = (shader) => {
@@ -919,26 +920,30 @@ export function noShadowMaterial() {
 }
 
 // What a see-through piece (of a see-through theme color) draws into the
-// lamps' shadow maps: its depth where a hash of the point on the piece is
-// below the alpha of the surface there (a face's or a side's, as the
-// piece's material has them), and nothing elsewhere, so that the shadow
-// maps' blur turns it into a shadow as dark as the piece is solid. The hash is of
-// the point in the piece's own frame, in cells SHADOW_CELL squares wide: it
-// moves with the piece and doesn't change with the view, so the shadow
-// neither crawls nor flickers.
-const SHADOW_CELL = 0.004;
+// lamps' shadow maps: its depth in the share of the map's texels that the
+// alpha of the surface there gives (a face's or a side's, as the piece's
+// material has them), and nothing in the rest, so that the shadow test's
+// taps (lights.js pcfShadows) turn it into a shadow as dark as the piece is
+// solid. Which texels: an ordered dither (a 4 x 4 Bayer matrix) in the
+// map's own texels, so that any 4 x 4 of them holds the share exactly and
+// the few taps of a shadow test read it evenly. (Until task 36 a hash of
+// the point in the piece's frame chose them, each texel at random, which
+// VSM's wide blur evened out; read by a few taps it was a grain: a spot
+// of a glass capstone's shadow 0.04 across read 0.10 of the opaque one's
+// at Low and 0.41 at Medium, where seven spots round it read 0.24 and
+// 0.28.) The map is the lamp's, fixed to the board, so the shadow
+// doesn't change with the view, and at rest doesn't change at all.
 // How much of a see-through surface casts its dithered shadow: its alpha to
 // this power, so that a faint piece casts next to none, a deep one most of
 // its own, and an opaque one its whole, with no step between them. From
 // straight above the board seen through a see-through piece is the 2D
 // board's composite, which has no shadow, and the key lamp hangs over the
-// board's middle, so the shadow lies under the piece. Measured on the GPU
-// from straight above at d3, 1600 x 1200, over most of the flat's top, with
-// no contact shade under it (contact.js CONTACT_UNDER): classic's flat at
-// #cfd8dc80 (the composite 176,190,197; 174,188,195 with no shadow) reads
-// 168,181,188 casting from half its alpha, 173,187,194 from a fifth of it;
-// at the power 4, a sixteenth.
-export const SEE_THROUGH_SHADOW_POWER = 4;
+// board's middle, so the shadow lies under the piece. Under VSM (to task
+// 35) it was 4: the maps' test cut the faint shadow of a sixteenth off. The
+// shadow test's taps (PCF, task 36) keep any share the dither writes, and
+// the dither writes sixteenths, the first from 1/32: at 6 a piece at alpha
+// 0.5 casts none (1/64), at 0.6 a sixteenth, and at 0.8 a quarter.
+export const SEE_THROUGH_SHADOW_POWER = 6;
 export function seeThroughShadowMaterial(material) {
   const depth = new MeshDepthMaterial();
   depth.defines = { ...material.defines };
@@ -969,16 +974,15 @@ export function seeThroughShadowMaterial(material) {
         uniform float uFaceAlpha;
         uniform float uEdgeAlpha;
         uniform float uGlassShadow;
-        uniform vec3 uRimSize;`
+        uniform vec3 uRimSize;
+        const float SHADOW_ORDER[16] = float[16](
+          0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
+          3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0
+        );`
       ),
       "clipping_planes_fragment",
-      `uvec3 cell = uvec3(ivec3(floor(vHashPos / ${SHADOW_CELL.toFixed(
-        4
-      )})) + 4096);
-        uint h = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
-        h ^= h >> 13u;
-        h *= 1274126177u;
-        h ^= h >> 16u;
+      `ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
+        float order = SHADOW_ORDER[cell.x + 4 * cell.y];
         // A face or a side, as the material tells them apart (RIM_FRAGMENT)
         #ifdef RIM_CYLINDER
           float hashFace = max(
@@ -997,7 +1001,7 @@ export function seeThroughShadowMaterial(material) {
           : uGlassShadow * pow(hashAlpha, ${SEE_THROUGH_SHADOW_POWER.toFixed(
             1
           )});
-        if (float(h & 65535u) / 65536.0 >= hashAlpha) discard;`
+        if ((order + 0.5) / 16.0 >= hashAlpha) discard;`
     );
   };
   return depth;

@@ -21,7 +21,7 @@ import {
   hookGeometry,
   hookMaterial,
 } from "./glass";
-import { freezeLamps, setShadowSize } from "./lights";
+import { castFront, freezeLamps, setShadowSize } from "./lights";
 import {
   fadedPieceMaterial,
   freeInstancedGeometry,
@@ -36,19 +36,20 @@ import {
 
 // The shadow map size at which the tuning's softness (lights.js
 // SHADOW_RADIUS, the tuning panel's shadowRadius) is in texels of the key
-// lamp's map: Medium's. Every tier blurs its maps by the softness times its
-// map size over this, so that its shadows are as soft in the scene.
+// lamp's map: Medium's. Every tier softens its shadows by the softness times
+// its map size over this, so that they are as soft in the scene.
 export const SOFTNESS_SIZE = 1024;
 
 // Every lamp's map size and shadow.radius for a tier: radius = the tuning
 // softness × shadowSize / SOFTNESS_SIZE, so softness in the scene does not
-// change with the tier (lights.js SHADOW_RADIUS 4 is Medium's); blurSamples
-// from the scaled radius. With it, the renderer's pixel ratio (the tier's
-// cap on the device's, or `pixelRatio` where given), and every material of
+// change with the tier (lights.js SHADOW_RADIUS 4 is Medium's), and the
+// shadow test's taps with it (lights.js pcfShadows). With it, the
+// renderer's pixel ratio (the tier's cap on the device's, or `pixelRatio`
+// where given), and every material of
 // `pieces` and `surfaces` (lists) at the tier's octaves, layers and bump:
 // recompiled, if they change, as they are next drawn (or precompiled).
 // `shadowSize`, where given, is the key lamp's map in place of the tier's
-// (tests' cheap scenes): the blur is still the tier's. `lights` may be
+// (tests' cheap scenes): the softness is still the tier's. `lights` may be
 // null, before there are any. Returns the tier's settings.
 export function applyTier(
   tier,
@@ -112,6 +113,7 @@ export function precompile(renderer, scene, camera, variants) {
       }
       mesh.castShadow = Boolean(castShadow);
       mesh.receiveShadow = Boolean(receiveShadow);
+      castFront(mesh);
       if (depth) {
         mesh.customDepthMaterial = depth;
       }
@@ -147,11 +149,9 @@ export function precompile(renderer, scene, camera, variants) {
 // materials at `tier`, never the scene's own, which stay as they are drawn:
 // a copy of each of `variants`' (precompile's) materials, and of each of
 // `surfaces` on every mesh of `scene` that has one; and, as the shadow maps
-// draw them (into a render target), of the variants' depth materials. (Not
-// the VSM blur's two small programs at High's samples, which three.js makes
-// from its own copy of their shaders, and so compiles as the tier is
-// applied.) A copy whose shader and settings are alike shares its program
-// with the material it copies, which takes it when the tier is applied.
+// draw them (into a render target), of the variants' depth materials. A
+// copy whose shader and settings are alike shares its program with the
+// material it copies, which takes it when the tier is applied.
 // Returns { fresh (whether any program had to be made), ready (resolves once
 // they can be drawn without waiting), dispose (lets the copies go: after the
 // tier is applied, which then holds their programs, or in its place) }.
@@ -219,7 +219,7 @@ export function compileTier(
     }
   });
   // The shadow maps' pass: each variant's depth material as it draws it
-  // (VSM: on its material's side)
+  // (on its material's side: lights.js castFront)
   const pass = new Group();
   variants.forEach(({ material, geometry, color, castShadow, depth }) => {
     if (!castShadow || !depth) return;
@@ -537,8 +537,7 @@ export function createTierChange({
 // `look` the uniforms every piece material shares; `noShadow` what a piece that
 // casts no shadow draws into the shadow maps. And for each glass mode
 // (QUALITY's `glass`, glass.js), what else it draws: at "fake", a glass
-// piece's material, its far glass and its far side (as the
-// shadow maps draw them too: under VSM, all that takes shadows); at
+// piece's material, its far glass and its far side; at
 // "screen", those, its patch and the frame copy's hook. (Not the places of
 // the nearest glass, drawn from a scene of their own: glass.js
 // createGlassIds compile.) Returns {

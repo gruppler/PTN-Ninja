@@ -35,10 +35,10 @@ const expectClose = (actual, expected, digits, label = "") => {
 };
 
 // The 3D board drawn cheaply, for tests that measure nothing it changes:
-// smaller shadow maps with fewer samples across their blur, and no
-// multisampling. BoardScene reads window.__sceneTest once, as it makes the
-// scene, which it then keeps for the page; the app never sets it.
-const CHEAP_SCENE = { shadowSize: 256, shadowSamples: 4, antialias: false };
+// smaller shadow maps, and no multisampling. BoardScene reads
+// window.__sceneTest once, as it makes the scene, which it then keeps for
+// the page; the app never sets it.
+const CHEAP_SCENE = { shadowSize: 256, antialias: false };
 // Has the page's scene drawn cheaply, or with `full` as the app draws it,
 // at the Quality tier `tier` (which pins the tier Auto stands for, and so
 // turns Auto off). Set before the scene is made; a page whose scene was made

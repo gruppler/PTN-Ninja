@@ -102,8 +102,7 @@ const layerMaterial = () => {
 
 export function createHighlights(parent) {
   const materials = LAYERS.map(layerMaterial);
-  // Under VSM, a mesh that receives shadows is drawn into the lamps' shadow
-  // maps: these draw nothing there
+  // What these draw into the lamps' shadow maps, should they cast: nothing
   const noShadow = noShadowMaterial();
   let geometry = flatPlane(1, 1);
   let shape = null;

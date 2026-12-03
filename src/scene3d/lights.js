@@ -19,7 +19,6 @@ import {
   FloatType,
   Scene,
   ShaderChunk,
-  ShaderLib,
   SpotLight,
   WebGLRenderTarget,
 } from "three";
@@ -231,218 +230,138 @@ export const FILL_LAMPS = 1;
 // The hemisphere light's intensity: the shadowless fill, to which the
 // environment's light from above is added (see setLightLook)
 export const AMBIENT = 0.7;
-// How far the lamps' shadow maps are blurred (VSM), in texels of each map
+// How soft the lamps' shadows are (the tuning panel's Softness), in texels
+// of each lamp's map at Medium's size (tiers.js SOFTNESS_SIZE): the disc
+// each shadow test takes its taps over (pcfShadows) is SHADOW_SPREAD times
+// as wide
 export const SHADOW_RADIUS = 4;
-// The most it may be blurred: the tuning panel's limit
+// The most it may be: the tuning panel's limit
 export const SHADOW_RADIUS_MAX = 12;
-// What the lamps' shadow maps hold, in place of each surface's depth from
-// the lamp: its height, warped (shadowWarp), falling as the height grows. A
-// VSM map keeps only the mean and spread of the depths its blur gathers
-// round a point, and a shadow from them (Chebyshev's bound) is exact where
-// they are of two depths, a piece over what it stands on, but too light
-// where they are of three: under a short pile's shadow, within a tall
-// one's soft edge, the tall pile's far nearer depths spread the depths so
-// much that the short pile's shadow read 6 to 10 levels lighter than alone
-// (task 32, a reserve flat beside a full pile). Warped so, the depths a
-// little above a surface lie nearly as far from it as those much higher,
-// and shadows of two piles only darken each other; a shadow of two depths
-// is as it was. The lamps hang over everything, so along each of their
-// rays the height falls as the depth grows, and the map's depth test still
-// finds what is nearest.
-// The warp is (1 + SHADOW_WARP × height / SHADOW_WARP_POWER) to the power
-// −SHADOW_WARP_POWER: near the board as exp(−SHADOW_WARP × height) (task
-// 32's), falling 3 times as fast as the height grows, but higher up more
-// slowly (task 35): exp(−3 · height) fell below what the maps' half floats
-// hold as normal numbers (6.1e−5) at 2.9 squares, and their spread under
-// a shadow below three's fixed floor on it well before (the receiver's
-// warped height sets that floor now: warpShadows). This one is 1.5e−4 at
-// 5.4 squares, the highest a lamp's shadow camera reaches (a turn's lift
-// over the tallest pile shown); the half floats hold it to 1 part in 2000
-// all the way, and over the lift (SHADOW_LIFT) it falls 16 times that up
-// there, 60 times at the board. Below the board (to the table) it runs on straight, so that the
-// map's 0 to 1 holds every height.
-const SHADOW_WARP = 3;
-const SHADOW_WARP_POWER = 6;
-// The lowest height the warp holds apart, under the board: the table's
-// (LIP − FRAME_DEPTH, −0.25) and some room. Anything lower is as far as the
-// map's clear value.
-const SHADOW_FLOOR = -0.5;
-// How far a surface is taken up toward the lamps before its shadow test, in
-// squares: more than the half floats' rounding of its warped height (some
-// 0.0002 of a square at the board, 0.0006 at 5.4), and too little to lift
-// a shadow visibly off the piece casting it (the map's depths once took a
-// bias of 0.0015 of a lamp's range, about 0.015 of a square at the board).
-const SHADOW_LIFT = 0.01;
-// The lamps' shadow bias where three.js's shaders could not be warped
-// (warpShadows), as before task 32: three steps of the maps' half floats
-// at the far end of a lamp's range, which kept a bare board from being
-// shadowed by its own rounding
-const SHADOW_BIAS = -0.0015;
-// What the warp divides by, so that the table's height (SHADOW_FLOOR) is 1:
-// the warped height at the board is its inverse
-const SHADOW_WARP_BOARD = 1 - SHADOW_WARP * SHADOW_FLOOR;
-// The warp, in GLSL: a height to the map's depth, 0 to 1, falling as the
-// height grows
-const SHADOW_WARP_GLSL = /* glsl */ `
-  float shadowWarp(float height) {
-    float k = ${SHADOW_WARP.toFixed(4)};
-    float n = ${SHADOW_WARP_POWER.toFixed(4)};
-    float d = height >= 0.0 ? pow(1.0 + k * height / n, -n) : 1.0 - k * height;
-    return clamp(d / ${SHADOW_WARP_BOARD.toFixed(4)}, 0.0, 1.0);
-  }
-`;
-// three.js's code that this changes, in the chunks it changes, each found
-// exactly once
-const DEPTH_VARYING = "varying vec2 vHighPrecisionZW;";
-const DEPTH_VERTEX_END = "vHighPrecisionZW = gl_Position.zw;";
-const DEPTH_FRAGMENT_END = "#include <logdepthbuf_fragment>";
-const COORDS_VARYING = "varying vec4 vSpotLightCoord[ NUM_SPOT_LIGHT_COORDS ];";
-const VSM_START = "#elif defined( SHADOWMAP_TYPE_VSM )";
-// (the VSM test's last line, before the next kind's)
-const VSM_END = "return mix( 1.0, shadow, shadowIntensity );";
-const VSM_FRUSTUM = "bool frustumTest = inFrustum && shadowCoord.z <= 1.0;";
-const VSM_FLOOR = "variance = max( variance, 0.0000001 );";
-const VSM_DEPTHS = [
-  "step( mean, shadowCoord.z )",
-  "step( shadowCoord.z, mean )",
-  "float d = shadowCoord.z - mean;",
-];
-const once = (text, part, where) => {
-  if (text.split(part).length !== 2) {
-    throw new Error(
-      `scene3d: shadow warp: three.js's ${where} has no single "${part}"`
-    );
-  }
-};
-// Whether three.js's shaders (`lib`, ShaderLib; `chunks`, ShaderChunk) are
-// already warped (warpShadows): read from their text, so that a second
-// evaluation of this module (a hot reload) finds them as they are
-const WARPED_MARK = "float shadowWarp(";
-export const shadowsWarped = ({ lib = ShaderLib, chunks = ShaderChunk } = {}) =>
-  lib.depth.fragmentShader.includes(WARPED_MARK) &&
-  chunks.shadowmap_pars_fragment.includes(WARPED_MARK);
-// Makes three.js's shadow maps hold the warped height (SHADOW_WARP) and its
-// spot lamps' VSM shadow test compare each surface's warped height, lifted
-// by SHADOW_LIFT, in place of their depths: in the depth material every
-// shadow map is drawn with (three's own, or a piece's customDepthMaterial,
-// all MeshDepthMaterials), and in the shadow chunks every material that
-// takes shadows includes. Once, before any of them is compiled (createScene
-// calls it); then, finding them warped, nothing. True if they are warped.
-// If three.js no longer has the code it changes, it changes nothing, warns,
-// and gives false: the lamps then take the depth bias they took before
-// (createLights, SHADOW_BIAS), and shadows are drawn as before task 32,
-// rather than the maps and the tests left apart or the 3D board lost.
-export function warpShadows({ lib = ShaderLib, chunks = ShaderChunk } = {}) {
-  if (shadowsWarped({ lib, chunks })) {
+// The lamps' shadows are three.js's PCF: each shadow test compares the
+// surface's depth with the map's at taps over a disc (a Vogel disc, the
+// hardware's 2 x 2 compare at each), and the share of them it passes is
+// its light. Each tap is a plain depth test, so a point is shaded by what
+// lies between it and the lamp, never lit by what lies below it or past
+// it (a variance map's two moments, which three.js's VSM keeps, mixed the
+// two: task 32's reserve pile lightened inside a tall pile's soft edge,
+// task 35's shadow hard and stepped on a raised piece's top).
+// The disc's radius is the softness times SHADOW_SPREAD, in texels, so that
+// a shadow's edge on the board is as wide as the VSM blur's was at the same
+// softness (task 36: 10% to 90% across a flat's shadow 0.15 over the board,
+// at Softness 4, Low/Medium/High 0.089/0.083/0.080 of a square, against
+// VSM's 0.089/0.094/0.082). Its taps lie still (no turn by pixel, as
+// three.js's), so a penumbra shows no grain and nothing crawls as the view
+// moves; there are SHADOW_TAP_DENSITY per texel of softness (fewer, 2,
+// drew a wall's soft edge in steps of a sixth of its depth), at least
+// SHADOW_TAPS_MIN and at most SHADOW_TAPS_MAX: as the tier's map grows, and
+// the softness with it in texels, so do the taps (at the default, Low 8,
+// Medium 16, High 32 a lamp), and nothing is compiled when either changes.
+const SHADOW_SPREAD = 0.75;
+const SHADOW_TAP_DENSITY = 4;
+const SHADOW_TAPS_MIN = 4;
+const SHADOW_TAPS_MAX = 32;
+// How far a surface is taken toward its lamp along its normal before its
+// shadow test (three.js's normalBias), in texels of its lamp's map at the
+// board, so the same share of a texel at every tier, and how far nearer the
+// lamp its depth is taken (bias, of the map's 0 to 1). Measured: no acne on
+// the board, flats, walls, a capstone's dome or stacks' sides at any
+// tier's map size, and no light under a piece's foot.
+const SHADOW_NORMAL_BIAS = 1.5;
+const SHADOW_BIAS = -0.0002;
+// three.js's PCF test, as pcfShadows changes it: from its taps' turn to
+// their sum
+const PCF_HEAD =
+  "float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {";
+const PCF_TAPS_START =
+  "float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;";
+const PCF_TAPS_END = ") * 0.2;";
+const PCF_RADIUS = "vec2 radius = shadowRadius * texelSize;";
+const PCF_MARK = "SHADOW_TAPS_MAX";
+const PCF_TAPS = /* glsl */ `
+        float shadowTaps = clamp( ceil( ${SHADOW_TAP_DENSITY.toFixed(
+          1
+        )} * shadowRadius ), ${SHADOW_TAPS_MIN.toFixed(
+  1
+)}, ${SHADOW_TAPS_MAX.toFixed(1)} );
+        int taps = int( shadowTaps );
+        shadow = 0.0;
+        for ( int i = 0; i < ${SHADOW_TAPS_MAX}; i ++ ) {
+          if ( i >= taps ) break;
+          shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, taps, 0.0 ) * radius, shadowCoord.z ) );
+        }
+        shadow /= shadowTaps; // ${PCF_MARK}`;
+// Whether three.js's PCF test is already pcfShadows's: read from its text, so
+// that a second evaluation of this module (a hot reload) finds it as it is
+export const shadowsTapped = ({ chunks = ShaderChunk } = {}) =>
+  chunks.shadowmap_pars_fragment.includes(`// ${PCF_MARK}`);
+// Gives three.js's PCF shadow test (for spot lamps and directional lights,
+// in shadowmap_pars_fragment) still taps, as many as SHADOW_TAP_DENSITY
+// gives (above). Once, before any program is compiled (createScene calls
+// it); then, finding it done, nothing. True if done. If three.js no longer
+// has the code it changes, it changes nothing, warns, and gives false: the
+// lamps' shadows are three.js's own PCF (five taps turned by pixel), and the
+// board still draws.
+export function pcfShadows({ chunks = ShaderChunk } = {}) {
+  if (shadowsTapped({ chunks })) {
     return true;
   }
-  try {
-    patchShadows(lib, chunks);
-    return true;
-  } catch (error) {
+  const text = chunks.shadowmap_pars_fragment;
+  const head = text.indexOf(PCF_HEAD);
+  const start = head < 0 ? -1 : text.indexOf(PCF_TAPS_START, head);
+  const end = start < 0 ? -1 : text.indexOf(PCF_TAPS_END, start);
+  const radius = head < 0 ? -1 : text.indexOf(PCF_RADIUS, head);
+  if (
+    text.split(PCF_HEAD).length !== 2 ||
+    end < 0 ||
+    radius < 0 ||
+    radius > start
+  ) {
     console.warn(
-      `${error.message}: shadows drawn unwarped, as before (lights.js)`
+      "scene3d: three.js's PCF shadow test is not as lights.js knows it: its own taps are used (lights.js)"
     );
     return false;
   }
-}
-// warpShadows' changes, each needle checked before any is made: throws,
-// changing nothing, if one is missing
-function patchShadows(ShaderLib, ShaderChunk) {
-  const depth = ShaderLib.depth;
-  once(depth.vertexShader, DEPTH_VARYING, "depth vertex shader");
-  once(depth.vertexShader, DEPTH_VERTEX_END, "depth vertex shader");
-  once(depth.fragmentShader, DEPTH_VARYING, "depth fragment shader");
-  once(depth.fragmentShader, DEPTH_FRAGMENT_END, "depth fragment shader");
-  const parsVertex = ShaderChunk.shadowmap_pars_vertex;
-  const vertex = ShaderChunk.shadowmap_vertex;
-  const parsFragment = ShaderChunk.shadowmap_pars_fragment;
-  once(parsVertex, COORDS_VARYING, "shadowmap_pars_vertex");
-  once(parsFragment, COORDS_VARYING, "shadowmap_pars_fragment");
-  once(parsFragment, VSM_START, "shadowmap_pars_fragment");
-  const start = parsFragment.indexOf(VSM_START);
-  const end = parsFragment.indexOf(VSM_END, start);
-  if (end < 0) {
-    throw new Error(
-      `scene3d: shadow warp: three.js's VSM shadow test has no "${VSM_END}"`
-    );
-  }
-  let vsm = parsFragment.slice(start, end);
-  once(vsm, VSM_FRUSTUM, "VSM shadow test");
-  VSM_DEPTHS.forEach((part) => once(vsm, part, "VSM shadow test"));
-  once(vsm, VSM_FLOOR, "VSM shadow test");
-  // (where the lamps have no coordinates, which this scene never draws, the
-  // test is three's)
-  vsm = vsm.replace(
-    VSM_FRUSTUM,
-    `${VSM_FRUSTUM}
-      #if NUM_SPOT_LIGHT_COORDS > 0
-        float shadowDepth = shadowWarp(vShadowHeight + ${SHADOW_LIFT.toFixed(
-          4
-        )});
-      #else
-        float shadowDepth = shadowCoord.z;
-      #endif`
-  );
-  VSM_DEPTHS.forEach((part) => {
-    vsm = vsm.replace(part, part.replace("shadowCoord.z", "shadowDepth"));
-  });
-  // (three's floor on the spread, 1e−7, is for depths: here it is that at
-  // the board and falls with the square of the surface's own warped
-  // height, so that higher up, where the heights are all small numbers, a
-  // covered surface still reads as covered)
-  vsm = vsm.replace(
-    VSM_FLOOR,
-    `float shadowScale = shadowDepth * ${SHADOW_WARP_BOARD.toFixed(4)};
-      variance = max( variance, 0.0000001 * shadowScale * shadowScale );`
-  );
-
-  depth.vertexShader = depth.vertexShader
-    .replace(DEPTH_VARYING, `${DEPTH_VARYING}\nvarying float vShadowHeight;`)
-    .replace(
-      DEPTH_VERTEX_END,
-      `${DEPTH_VERTEX_END}
-      vec4 shadowWorld = vec4( transformed, 1.0 );
-      #ifdef USE_BATCHING
-        shadowWorld = batchingMatrix * shadowWorld;
-      #endif
-      #ifdef USE_INSTANCING
-        shadowWorld = instanceMatrix * shadowWorld;
-      #endif
-      vShadowHeight = ( modelMatrix * shadowWorld ).y;`
-    );
-  depth.fragmentShader = depth.fragmentShader
-    .replace(
-      DEPTH_VARYING,
-      `${DEPTH_VARYING}\nvarying float vShadowHeight;\n${SHADOW_WARP_GLSL}`
-    )
-    .replace(
-      DEPTH_FRAGMENT_END,
-      `${DEPTH_FRAGMENT_END}\ngl_FragDepth = shadowWarp( vShadowHeight );`
-    );
-  ShaderChunk.shadowmap_pars_vertex = parsVertex.replace(
-    COORDS_VARYING,
-    `${COORDS_VARYING}\nvarying float vShadowHeight;`
-  );
-  ShaderChunk.shadowmap_vertex = `${vertex}
-    #if NUM_SPOT_LIGHT_COORDS > 0
-      vShadowHeight = worldPosition.y;
-    #endif`;
-  ShaderChunk.shadowmap_pars_fragment =
-    parsFragment
-      .slice(0, start)
-      .replace(
-        COORDS_VARYING,
-        `${COORDS_VARYING}\nvarying float vShadowHeight;`
-      ) +
-    vsm.replace(VSM_START, `${VSM_START}\n${SHADOW_WARP_GLSL}`) +
-    parsFragment.slice(end);
+  chunks.shadowmap_pars_fragment =
+    text.slice(0, radius) +
+    `vec2 radius = shadowRadius * ${SHADOW_SPREAD.toFixed(4)} * texelSize;` +
+    text.slice(radius + PCF_RADIUS.length, start) +
+    PCF_TAPS +
+    text.slice(end + PCF_TAPS_END.length);
+  return true;
 }
 
-// How many samples the VSM blur takes across its width: a texel apart or
-// closer, so that a wide blur shows no bands, and never fewer than three.js's
-// default for this rig (12)
-const blurSamples = (radius) => Math.max(12, Math.ceil(2 * radius) + 1);
+// What casts a shadow draws itself into the lamps' maps on its own side
+// (its material's shadowSide, or its side), as it did under VSM. three.js's
+// PCF maps draw the side opposite, the back faces, which keeps a lit face
+// from its own depth where a closed solid's back lies well behind it; but
+// the pieces are open at the bottom, where they stand on the board, so a
+// lamp's ray down through a piece's middle met no back face, and the board
+// round its foot, its taps reaching under the piece, was lit (no shadow
+// out from a capstone at Low and Medium). The bias keeps the front faces
+// from shadowing themselves. Each mesh that casts takes it (castFront):
+// three.js calls it as it draws the mesh into a map, after it has set the
+// depth material's side.
+const drawFront = (
+  renderer,
+  object,
+  camera,
+  shadowCamera,
+  geometry,
+  depthMaterial,
+  group
+) => {
+  const material =
+    group && Array.isArray(object.material)
+      ? object.material[group.materialIndex]
+      : object.material;
+  depthMaterial.side =
+    material.shadowSide !== null ? material.shadowSide : material.side;
+};
+export const castFront = (mesh) => {
+  mesh.onBeforeShadow = drawFront;
+  return mesh;
+};
+
 // How dark a cast shadow is: three.js's shadow intensity, the share of a
 // lamp's light that a shadow takes away
 export const SHADOW_STRENGTH = 1;
@@ -531,29 +450,20 @@ export function lightNormal(look = {}, rig = "soft") {
 // SHADOW_RADIUS and LAMP_SOFTNESS (as ambient, keyLamp, fillLamps,
 // shadowStrength, shadowRadius and lampSoftness), and give the
 // environment's intensity (environment), which the level counts: see
-// setLightLook. `shadowSamples`, for tests only, takes that many samples
-// across the blur, in place of blurSamples's. `radiusScale` scales every
-// lamp's blur (setShadowSize).
+// setLightLook. `radiusScale` scales every lamp's softness
+// (setShadowSize).
 export function createLights(
   layout,
-  {
-    rig = "soft",
-    shadowSize = 1024,
-    radiusScale = 1,
-    look = {},
-    shadowSamples = null,
-  } = {}
+  { rig = "soft", shadowSize = 1024, radiusScale = 1, look = {} } = {}
 ) {
   const group = new Group();
   group.userData.rig = rig;
-  group.userData.samples = shadowSamples;
   group.userData.radiusScale = radiusScale;
   (RIGS[rig] || RIGS.soft).forEach((lamp) => {
     // No decay: see updateLights
     const light = new SpotLight(WHITE, 0, 0, LAMP_ANGLE, 1, 0);
     light.castShadow = true;
-    // (none where the maps hold warped heights: the lift replaces it)
-    light.shadow.bias = shadowsWarped() ? 0 : SHADOW_BIAS;
+    light.shadow.bias = SHADOW_BIAS;
     light.userData.lamp = lamp;
     group.add(light, light.target);
   });
@@ -590,7 +500,7 @@ export function setLightLook(group, look = {}) {
         value("shadowRadius", SHADOW_RADIUS),
         SHADOW_RADIUS_MAX
       );
-      blurLamp(group, light);
+      softenLamp(group, light);
       if (light.userData.power) {
         light.intensity = lampIntensity(group, light);
       }
@@ -598,22 +508,27 @@ export function setLightLook(group, look = {}) {
   });
 }
 
-// A lamp's blur: the softness in use (setLightLook's shadowRadius) times the
-// group's radiusScale (setShadowSize), in texels of its map
-const blurLamp = (group, light) => {
+// A lamp's softness: the softness in use (setLightLook's shadowRadius) times
+// the group's radiusScale (setShadowSize), in texels of its map; and its
+// normal bias, SHADOW_NORMAL_BIAS of its map's texels at the board
+const softenLamp = (group, light) => {
   const softness =
     group.userData.softness === undefined
       ? SHADOW_RADIUS
       : group.userData.softness;
-  const radius = softness * (group.userData.radiusScale || 1);
-  light.shadow.radius = radius;
-  light.shadow.blurSamples = group.userData.samples || blurSamples(radius);
+  light.shadow.radius = softness * (group.userData.radiusScale || 1);
+  const distance = light.position.length() || 1;
+  // (in texels of its map at Medium's size, so the same at every tier)
+  const texel =
+    (2 * distance * Math.tan(light.angle) * (group.userData.radiusScale || 1)) /
+    light.shadow.mapSize.x;
+  light.shadow.normalBias = SHADOW_NORMAL_BIAS * texel;
 };
 
 // Every lamp's shadow map size: the key lamp's `size`, the fill lamps' half
-// of it (never under 256); and every lamp's blur `radiusScale` times the
-// softness (setLightLook's shadowRadius, or `softness` when given), so that
-// a larger map blurs as far across the board (tiers.js). A map of another
+// of it (never under 256); and every lamp's softness `radiusScale` times
+// the softness (setLightLook's shadowRadius, or `softness` when given), so
+// that a larger map's shadows are as soft across the board (tiers.js). A map of another
 // size is made again as it is next drawn.
 export function setShadowSize(group, size, radiusScale = 1, softness) {
   group.userData.radiusScale = radiusScale;
@@ -627,11 +542,11 @@ export function setShadowSize(group, size, radiusScale = 1, softness) {
     }
     const mapSize = light.userData.lamp.full ? size : half;
     light.shadow.mapSize.set(mapSize, mapSize);
-    blurLamp(group, light);
+    softenLamp(group, light);
   });
 }
 
-// Each lamp's shadow map size, blur and whether its map is drawn when the
+// Each lamp's shadow map size, softness and whether its map is drawn when the
 // shadows are (three.js's shadow.autoUpdate), the key lamp first
 export const lampShadows = (group) =>
   group.children
@@ -832,6 +747,7 @@ export function updateLights(group, layout) {
     light.shadow.camera.near = nearFor(lamp, layout, raise);
     light.shadow.camera.far = SHADOW_FAR * H;
     light.shadow.camera.updateProjectionMatrix();
+    softenLamp(group, light);
   });
 }
 

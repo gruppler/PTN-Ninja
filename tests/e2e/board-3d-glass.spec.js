@@ -1948,10 +1948,10 @@ test("the nearest glass flat keeps its colour", async ({ page }) => {
 // The shadow of a lone capstone on c3, 0.3 from its middle away from the
 // key lamp (over the squares' middle), past its contact shade: how much it
 // darkens the square there, and in what colour. Its glass is deep (alpha
-// 0xcc): at 0x80 a see-through piece casts too little of its shadow
+// 0xcc): at 0x80 a see-through piece casts little of its shadow
 // (materials.js SEE_THROUGH_SHADOW_POWER, so that the board seen through it
-// from straight above is the 2D board's) for the shadow maps' VSM test to
-// keep any of it there.
+// from straight above is the 2D board's), and under VSM (to task 35) the
+// shadow maps' test kept none of it there.
 const DEEP = "#cfd8dccc";
 test("shadows under glass are lighter, not tinted", async ({ page }) => {
   await show(page, "classic", '[Size "6"]');
@@ -2010,10 +2010,13 @@ test("shadows under glass are lighter, not tinted", async ({ page }) => {
   expect(medium.contact / low.contact, message).toBeCloseTo(0.6, 3);
   // The cast shadow: there at both, and much lighter than the opaque
   // capstone's, as a share of it at each tier (the tiers' shadow maps
-  // differ); no darker at Medium than at Low. (Its darkness is not in
-  // proportion to how much of the capstone casts it, GLASS_SHADOW less at
-  // Medium: the shadow maps' VSM test cuts a faint shadow off. Measured on
-  // the GPU: 0.154 of the opaque capstone's at Low, 0.157 at Medium.)
+  // differ); no darker at Medium than at Low. (Under VSM its darkness was
+  // not in proportion to how much of the capstone casts it, GLASS_SHADOW
+  // less at Medium: 0.154 of the opaque capstone's at Low, 0.157 at
+  // Medium. With PCF, the ordered dither and the sixth power (task 36) it
+  // is nearer: the dither writes 4/16 at Low and 3/16 at Medium (0.8⁶ and
+  // 0.6 × 0.8⁶ in sixteenths); over seven spots round this one 0.299 and
+  // 0.199, at this spot alone 0.189 and 0.165.)
   expect(low.opaqueBy, "the opaque capstone's shadow").toBeGreaterThan(0);
   for (const tier of ["low", "medium"]) {
     const share = shade[tier].glassBy / shade[tier].opaqueBy;

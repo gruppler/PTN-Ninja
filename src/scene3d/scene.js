@@ -43,7 +43,7 @@ import {
   Quaternion,
   Scene,
   Vector3,
-  VSMShadowMap,
+  PCFShadowMap,
   WebGLRenderer,
 } from "three";
 import { isEqual } from "lodash";
@@ -125,6 +125,7 @@ import {
   KEY_LAMP,
   SHADOW_RADIUS,
   SHADOW_STRENGTH,
+  castFront,
   createLights,
   disposeLights,
   lampShadows,
@@ -138,7 +139,7 @@ import {
   raiseKeyShadow,
   shadowCeilings,
   updateLights,
-  warpShadows,
+  pcfShadows,
   LAMP_SOFTNESS,
   litShader,
 } from "./lights";
@@ -242,7 +243,7 @@ const PANEL_TURN = -Math.PI / 2;
 // brightness as fractions of their power (lights.js) and their softness
 // (lights.js LAMP_SOFTNESS, set on every lit material), the shadow's strength
 // (three.js's shadow intensity: the share of a lamp's light a shadow takes
-// away) and blur, the contact shade on the board (contact.js) and the stack
+// away) and softness, the contact shade on the board (contact.js) and the stack
 // contact (materials.js), each with its strength, its reach and the width of
 // the soft ramp at its edge; and how wide the band a border of Edge adds
 // to a flat's narrow faces is, as a share of the ring's (materials.js
@@ -251,11 +252,11 @@ const PANEL_TURN = -Math.PI / 2;
 // (the lamps' highlights and that reflection) shows, as a share of what the
 // camera's tilt shows (glass.js glassShine). And task 21's prototypes, for
 // Craig to judge, each off at its default but the relief light (on since
-// task 35): the relief light's strength and
-// its elevation and azimuth, in degrees (textures.js RELIEF_LIGHT); the
-// cavity's strength (CAVITY); the sheen layer's roughness (at
-// SHEEN_ROUGHNESS, 0.2 since task 36); and how far a capstone's shade on the
-// board is measured as a flat's (contact.js CAP_SHADE). Then, live (the
+// task 35): the relief light's strength and its elevation and azimuth, in
+// degrees (textures.js RELIEF_LIGHT); the cavity's strength (CAVITY); the
+// sheen layer's roughness (at SHEEN_ROUGHNESS, 0.2 since task 36); and how
+// far a capstone's shade on the board is measured as a flat's (contact.js
+// CAP_SHADE). Then, live (the
 // scene draws with them), wood's light and dark as a share of its colour
 // variation and its colour variation at Contrast 1 (textures.js WOOD_SHADE
 // and WOOD_CONTRAST_MAX), for Craig to tune. And a prototype again, off:
@@ -330,10 +331,8 @@ export function createScene(
     pixelRatio = null,
     shadowSize = null,
     rig = "soft",
-    // For tests only, cheaper drawing: no multisampling, and this many
-    // samples across the shadows' blur (lights.js)
+    // For tests only, cheaper drawing: no multisampling
     antialias = true,
-    shadowSamples = null,
     onContextLost,
     onContextRestored,
     // Called when the last animation ends
@@ -342,8 +341,8 @@ export function createScene(
 ) {
   // With alpha, for the front pass's transparent clear; the whole frame clears
   // opaque and stays so
-  // (the lamps' shadow maps hold heights: before anything is compiled)
-  warpShadows();
+  // (the lamps' shadow test's taps: before anything is compiled)
+  pcfShadows();
   const context = canvas.getContext("webgl2", {
     antialias,
     alpha: true,
@@ -372,7 +371,7 @@ export function createScene(
   );
   renderer.toneMapping = NoToneMapping;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = VSMShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
 
   const scene = new Scene();
@@ -526,6 +525,7 @@ export function createScene(
     });
     slab = new Mesh(box, slabMaterial);
     slab.castShadow = true;
+    castFront(slab);
     slab.receiveShadow = true;
     slab.visible = false;
     body.add(slab);
@@ -2664,6 +2664,7 @@ export function createScene(
       // Four rails round the hole, each with its grain along it
       setSurfaceRails(frameMaterial, layout.hole, layout.frame);
       frame.castShadow = true;
+      castFront(frame);
       frame.receiveShadow = true;
       scene.add(frame);
 
@@ -2705,7 +2706,6 @@ export function createScene(
             shadowSize === null ? QUALITY[tier].shadowSize : shadowSize,
           radiusScale: QUALITY[tier].shadowSize / SOFTNESS_SIZE,
           look: tuning,
-          shadowSamples,
         });
         counts.lampsBuilt++;
         scene.add(lights);
@@ -2884,7 +2884,9 @@ export function createScene(
           next[key] = Math.max(0, value);
         }
       });
-      // A blur of another radius needs the shadow maps drawn again
+      // Another softness: a frame, with the shadow maps drawn again as
+      // before (the maps are the same under PCF; only the test reads them
+      // wider)
       if (next.shadowRadius !== tuning.shadowRadius) {
         shadowsDirty = true;
       }
@@ -3049,6 +3051,8 @@ export function createScene(
         );
         board.frustumCulled = false;
         board.receiveShadow = true;
+        // (it casts while the board is up in a turn)
+        castFront(board);
         body.add(board);
       }
       squareList = squares;
@@ -3237,6 +3241,7 @@ export function createScene(
             );
           }
           mesh.castShadow = !faded;
+          castFront(mesh);
           mesh.receiveShadow = true;
           mesh.frustumCulled = false;
           meshes[name] = mesh;
@@ -3249,8 +3254,7 @@ export function createScene(
           );
           near.instanceMatrix = mesh.instanceMatrix;
           near.instanceColor = mesh.instanceColor;
-          // (Under VSM, what receives a shadow is drawn into the shadow
-          // maps too: the mesh itself does that)
+          // (the mesh itself casts its shadows)
           near.receiveShadow = false;
           near.frustumCulled = false;
           near.visible = false;
@@ -3259,8 +3263,7 @@ export function createScene(
           if (innerMaterials[name]) {
             // Its opaque sides, drawn with the opaque things, taking the
             // lamps' shadows outside (innerSideMaterial) as the mesh does,
-            // and casting none: the mesh casts them (under VSM, a receiver
-            // is drawn into the shadow maps, as nothing here)
+            // and casting none: the mesh casts them
             const inner = new InstancedMesh(
               instancedGeometry(flatSides, { aPiece, aGlassStack }),
               innerMaterials[name],
@@ -3471,7 +3474,7 @@ export function createScene(
     },
 
     // Draws at Quality tier `tier` (utils/quality.js QUALITY's): its
-    // resolution, shadow maps and their blur, textures' octaves and layers
+    // resolution, shadow maps and their softness, textures' octaves and layers
     // (one recompile, as the next frame or precompile draws), and its glass
     // mode (glass.js); the shadows drawn again, and one frame
     setQuality(next) {
@@ -3746,7 +3749,7 @@ export function createScene(
           ...QUALITY[tier],
           pixelRatio: renderer.getPixelRatio(),
         },
-        // Each lamp's shadow map size, blur, and whether its map is drawn
+        // Each lamp's shadow map size, softness, and whether its map is drawn
         // with the shadows, the key lamp first
         lamps: lights ? lampShadows(lights) : [],
         moving,
