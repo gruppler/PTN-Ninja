@@ -64,8 +64,10 @@ async function importFile(page, data, { confirm = true } = {}) {
   });
   if (confirm) {
     const reloaded = page.waitForEvent("load");
+    // The prompt's button, not the footer's
     await page
       .locator(".q-dialog")
+      .filter({ hasNot: page.locator(".settings-backup") })
       .getByRole("button", { name: "Import", exact: true })
       .click();
     await reloaded;
@@ -290,9 +292,10 @@ test.describe("settings backup", () => {
       await expect(page.locator(".q-notification").last()).toContainText(
         "isn't a PTN Ninja settings file"
       );
+      // No prompt: the footer's is the only Import button
       await expect(
         page.getByRole("button", { name: "Import", exact: true })
-      ).toHaveCount(0);
+      ).toHaveCount(1);
     }
     expect(await ui(page, "sound")).toBe("live");
     await context.close();

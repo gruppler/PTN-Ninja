@@ -2,8 +2,7 @@
   <q-card-actions class="settings-backup" align="right">
     <q-btn
       @click="exportSettings"
-      :label="$t(narrow ? 'Export' : 'Export Settings')"
-      icon="download"
+      :label="$t('Export')"
       data-action="export-settings"
       flat
     >
@@ -11,13 +10,14 @@
     </q-btn>
     <q-btn
       @click="chooseFile"
-      :label="$t(narrow ? 'Import' : 'Import Settings')"
-      icon="upload"
+      :label="$t('Import')"
       data-action="import-settings"
       flat
     >
       <hint>{{ $t("hint.importSettings") }}</hint>
     </q-btn>
+    <div class="col-grow" />
+    <q-btn :label="$t('Close')" color="primary" flat v-close-popup />
     <input
       ref="file"
       type="file"
@@ -39,12 +39,6 @@ import { APP_VERSION } from "../../utils/changelog";
 
 export default {
   name: "SettingsBackup",
-  computed: {
-    // On a phone the two full labels don't fit side by side
-    narrow() {
-      return this.$q.screen.lt.sm;
-    },
-  },
   methods: {
     exportSettings() {
       const data = exportSettings(LocalStorage, { appVersion: APP_VERSION });
