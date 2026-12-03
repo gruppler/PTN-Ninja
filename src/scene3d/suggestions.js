@@ -8,14 +8,14 @@
 // colours with the pieces' border colour round them, casting and taking no
 // shadow. A piece nearer the eye hides them as it hides anything behind it.
 //
-// Four meshes, there from the start with nothing to draw, so that the
+// The meshes are there from the start with nothing to draw, so that the
 // scene's precompile compiles their programs and no suggestion ever does:
-//   - the solids: the small pieces and the arrows' heads, their near sides
-//     only, in one flat colour;
-//   - the strokes: the ribbons, the border drawn in the shader from how far
-//     a point is from the ribbon's edges;
-//   - the solids' hulls: their inverted hulls in the border colour, their
-//     outline;
+//   - the shapes: the small pieces and the arrows' heads, their near sides
+//     only, in one flat colour; the ribbons, the border drawn in the shader
+//     from how far a point is from the ribbon's edges; and the solids'
+//     inverted hulls in the border colour, their outline. One mesh, drawn a
+//     suggestion at a time, its depth before its colour, so that each is
+//     one shape however its parts overlap;
 //   - the badges: discs that turn to face the eye, each with its digit.
 //
 // They are blended by their alpha over everything of the board, the pieces
@@ -55,6 +55,7 @@ import {
   ReplaceStencilOp,
   ZeroStencilOp,
   LessDepth,
+  LessEqualDepth,
   LinearFilter,
   Matrix4,
   Mesh,
@@ -381,9 +382,28 @@ export function createSuggestions(parent, invalidate = () => {}) {
     return mesh;
   };
   const masks = make(badgeMaterial(atlas, "mark"), SUGGESTION_ORDER - 0.01);
-  const pieces = make(strokeMaterial(FrontSide), SUGGESTION_ORDER - 0.005);
-  const strokes = make(strokeMaterial(DoubleSide), SUGGESTION_ORDER);
-  const hulls = make(strokeMaterial(BackSide), SUGGESTION_ORDER + 0.01);
+  // The solids (near sides), the ribbons (both) and the hulls (far sides)
+  // are one mesh, drawn a suggestion at a time: first its depth alone, then
+  // its colour where that depth is its own, so that each is blended over
+  // what is behind it once, as one shape, however its parts overlap (a
+  // faint arrow's ribbon over its own head)
+  const SIDES = [FrontSide, DoubleSide, BackSide];
+  const PARTS = ["pieces", "strokes", "hulls"];
+  const drawn = make(
+    [
+      ...SIDES.map((side) => {
+        const material = strokeMaterial(side);
+        material.colorWrite = false;
+        return material;
+      }),
+      ...SIDES.map((side) => {
+        const material = strokeMaterial(side);
+        material.depthFunc = LessEqualDepth;
+        return material;
+      }),
+    ],
+    SUGGESTION_ORDER
+  );
   const badges = make(badgeMaterial(atlas), SUGGESTION_ORDER + 0.015);
   const clears = make(badgeMaterial(atlas, "clear"), SUGGESTION_ORDER + 0.018);
   const EMPTY = {
@@ -428,18 +448,14 @@ export function createSuggestions(parent, invalidate = () => {}) {
     mesh.geometry.dispose();
     mesh.geometry = geometry;
   };
-  setGeometry(pieces, blankOf(EMPTY.strokes));
-  setGeometry(strokes, blankOf(EMPTY.strokes));
-  setGeometry(hulls, blankOf(EMPTY.strokes));
+  setGeometry(drawn, blankOf(EMPTY.strokes));
   setGeometry(badges, blankOf(EMPTY.badges));
   // (the mask draws the badges' own geometry)
   masks.geometry.dispose();
   masks.geometry = badges.geometry;
   clears.geometry.dispose();
   clears.geometry = badges.geometry;
-  [masks, pieces, strokes, hulls, badges, clears].forEach(
-    (mesh) => (mesh.visible = false)
-  );
+  [masks, drawn, badges, clears].forEach((mesh) => (mesh.visible = false));
 
   // The small pieces' shapes, and their hulls' pushes
   const plain = (geometry) =>
@@ -754,9 +770,35 @@ export function createSuggestions(parent, invalidate = () => {}) {
       });
 
     const sizes = SIZES;
-    setGeometry(pieces, toGeometry(solid, sizes));
-    setGeometry(strokes, toGeometry(stroke, sizes));
-    setGeometry(hulls, toGeometry(outline, sizes));
+    // The three parts in one geometry, one after another, and each
+    // suggestion's stretches of them as groups: its depth, then its colour
+    const parts = { pieces: solid, strokes: stroke, hulls: outline };
+    const joined = {};
+    Object.keys(solid).forEach((name) => {
+      joined[name] = PARTS.flatMap((part) => parts[part][name]);
+    });
+    offsets = {};
+    let before = 0;
+    PARTS.forEach((part) => {
+      offsets[part] = before;
+      before += parts[part].alpha.length;
+    });
+    const geometry = toGeometry(joined, sizes);
+    all.forEach((shape) => {
+      const range = ranges.get(shape.key) || {};
+      [0, PARTS.length].forEach((pass) =>
+        PARTS.forEach((part, i) => {
+          if (range[part] && range[part][1]) {
+            geometry.addGroup(
+              offsets[part] + range[part][0],
+              range[part][1],
+              pass + i
+            );
+          }
+        })
+      );
+    });
+    setGeometry(drawn, geometry);
     const badgeGeometry = toGeometry(badge, sizes);
     badgeGeometry.setIndex(badgeIndex);
     setGeometry(badges, badgeGeometry);
@@ -764,17 +806,17 @@ export function createSuggestions(parent, invalidate = () => {}) {
     clears.geometry = badgeGeometry;
     // With nothing to draw, not drawn at all (no draw call), though still
     // compiled with the scene
-    pieces.visible = solid.alpha.length > 0;
-    strokes.visible = stroke.alpha.length > 0;
-    hulls.visible = outline.alpha.length > 0;
+    drawn.visible = before > 0;
     badges.visible = masks.visible = clears.visible = badge.alpha.length > 0;
     shownCount = count;
   };
   let shownCount = { arrows: 0, pieces: 0, badges: 0 };
+  // Where each part begins in the one geometry
+  let offsets = {};
 
   // Writes each key's opacity into its vertices
   const writeAlphas = () => {
-    const meshes = { pieces, strokes, hulls, badges };
+    const meshes = { pieces: drawn, strokes: drawn, hulls: drawn, badges };
     const touched = new Set();
     ranges.forEach((range, key) => {
       const fade = fades.get(key);
@@ -782,7 +824,8 @@ export function createSuggestions(parent, invalidate = () => {}) {
         return;
       }
       Object.keys(range).forEach((name) => {
-        const [from, count] = range[name];
+        const [first, count] = range[name];
+        const from = first + (offsets[name] || 0);
         const attribute = meshes[name].geometry.getAttribute("alpha");
         for (let i = from; i < from + count; i++) {
           attribute.setX(i, fade.opacity);
@@ -916,10 +959,10 @@ export function createSuggestions(parent, invalidate = () => {}) {
 
     dispose() {
       parent.remove(group);
-      [pieces, strokes, hulls, badges].forEach((mesh) => {
-        mesh.geometry.dispose();
-        mesh.material.dispose();
-      });
+      drawn.geometry.dispose();
+      drawn.material.forEach((material) => material.dispose());
+      badges.geometry.dispose();
+      badges.material.dispose();
       masks.material.dispose();
       clears.material.dispose();
       atlas.dispose();

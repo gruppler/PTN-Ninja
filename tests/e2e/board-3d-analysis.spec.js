@@ -417,6 +417,55 @@ test("a faint suggestion shows at its own strength", async ({ page }) => {
   }
 });
 
+test("a faint arrow is one shape where its ribbon lies over its head", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, STACKS_PTN);
+  // From straight above, the end of the ribbon comes down over the back of
+  // its head
+  await enter3D(page, "high", [0, 0]);
+  const hover = (text) =>
+    page.evaluate(
+      (text) =>
+        window.app.$store.commit("analysis/SET_HOVERED_OVERLAY_PLY_TEXT", text),
+      text
+    );
+  try {
+    await seedSuggestions(page, [
+      { ptn: "a1", evaluation: 30 },
+      { ptn: "e3<", evaluation: 10 },
+    ]);
+    await hover("a1");
+    await expect.poll(async () => (await drawn(page)).state.length).toBe(2);
+    const { shapes, state } = await settled(page);
+    const { opacity } = state.find(({ key }) => key === "e3<");
+    expect(opacity).toBeLessThan(0.5);
+    const point = await page.evaluate(async (arc) => {
+      const { suggestionShapes } = await window.app.$scene3d();
+      return suggestionShapes.arcAt(arc, 0.96);
+    }, shapes.arrows[0].arcs[0]);
+    const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+    const shown = await shownAt(page, point);
+    await hover(null);
+    await seedSuggestions(page, []);
+    await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+    const under = await shownAt(page, point);
+    const c = [0, 1, 2].sort(
+      (a, b) => Math.abs(fill[b] - under[b]) - Math.abs(fill[a] - under[a])
+    )[0];
+    expect(Math.abs(fill[c] - under[c])).toBeGreaterThan(40);
+    // Its colour over the board once, not once for each part
+    const share = (shown[c] - under[c]) / (fill[c] - under[c]);
+    expect(
+      Math.abs(share - opacity),
+      `${shown} over ${under}, the flat ${fill}: ${share} for ${opacity}`
+    ).toBeLessThan(0.06);
+  } finally {
+    await hover(null);
+  }
+});
+
 test("suggestions draw among glass pieces", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   // Classic with white's flats see-through, which High draws as glass
