@@ -461,3 +461,158 @@ test("hovering a suggestion dims the others", async ({ page }) => {
     await hover(null);
   }
 });
+
+// ---- The evaluation bar ----
+
+const setEval = (page, evaluation) =>
+  page.evaluate(
+    (evaluation) => window.app.$store.commit("game/SET_EVAL", evaluation),
+    evaluation
+  );
+const setEvalType = (page, type) =>
+  page.evaluate(
+    (type) => window.app.$store.dispatch("analysis/SET", ["evalType", type]),
+    type
+  );
+const bar = (page) =>
+  page.evaluate(() =>
+    JSON.parse(
+      JSON.stringify(window.__vm.BoardScene.scene.snapshot().evalBar || null)
+    )
+  );
+// The bar once it has stopped moving
+const barAtRest = async (page) => {
+  let last = null;
+  await expect
+    .poll(async () => {
+      const now = JSON.stringify(await bar(page));
+      const still = now === last;
+      last = now;
+      return still;
+    })
+    .toBe(true);
+  return bar(page);
+};
+const expectSegments = (shown, wanted) => {
+  expect(shown.segments.map((segment) => segment.key)).toEqual(
+    wanted.map(([key]) => key)
+  );
+  wanted.forEach(([key, from, to], i) => {
+    expect(shown.segments[i].from, `${key} from`).toBeCloseTo(from, 6);
+    expect(shown.segments[i].to, `${key} to`).toBeCloseTo(to, 6);
+  });
+};
+
+test.describe("the evaluation bar", () => {
+  test.beforeEach(async ({ page }) => {
+    await setUI(page, "showEval", true);
+    await setUI(page, "boardEvalBar", true);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("analysis/SET", ["analysisSource", "engines"])
+    );
+  });
+  test.afterEach(async ({ page }) => {
+    await setEval(page, null);
+    await setEvalType(page, "advantage");
+  });
+
+  for (const tier of ["low", "medium", "high"]) {
+    test(`fills the panel at ${tier}`, async ({ page }) => {
+      await loadPTN(page, STACKS_PTN);
+      await setEvalType(page, "wdl");
+      await enter3D(page, tier);
+      const programs = (await drawn(page)).programs;
+      expect(await bar(page)).toBe(null);
+      await setEval(page, {
+        evaluation: 30,
+        wdl: { player1: 60, draw: 10, player2: 30 },
+      });
+      const shown = await barAtRest(page);
+      // Player 1's share from the near end of the panel, as the 2D bar's
+      // from its bottom; then the draws; then player 2's
+      expectSegments(shown, [
+        ["p1", 0, 0.6],
+        ["draw", 0.6, 0.7],
+        ["p2", 0.7, 1],
+      ]);
+      expect(shown.marker).toEqual({ at: 0.5, segment: "p1" });
+      expect(shown.opacity).toBe(1);
+      // Over the whole panel, beside the board, running up the ranks
+      const panel = await page.evaluate(
+        () => window.__vm.BoardScene.layout.panel
+      );
+      expect(shown.box).toEqual(panel);
+      expect(shown.vertical).toBe(false);
+      // and nothing was compiled for it
+      await sceneAtRest(page);
+      expect((await drawn(page)).programs).toBe(programs);
+    });
+  }
+
+  test("is drawn on the panel", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1200 });
+    await loadPTN(page, '[Size "5"]\n\n1. a1 e5');
+    await enter3D(page, "high", [0, 0]);
+    // A spot of the panel far from the reserves' piles: its far corner
+    const spot = await page.evaluate(() => {
+      const { x0, x1, z0, z1 } = window.__vm.BoardScene.layout.panel;
+      return { x: x0 + (x1 - x0) * 0.5, y: 0, z: z0 + (z1 - z0) * 0.02 };
+    });
+    const bare = await shownAt(page, spot);
+    // Black far ahead: its colour fills the panel up to that corner
+    await setEval(page, -100);
+    const shown = await barAtRest(page);
+    expectSegments(shown, [["p2", 0, 1]]);
+    await sceneAtRest(page);
+    const filled = await shownAt(page, spot);
+    const apart = Math.max(
+      ...[0, 1, 2].map((c) => Math.abs(filled[c] - bare[c]))
+    );
+    expect(apart, `${filled} filled, ${bare} bare`).toBeGreaterThan(8);
+    // Darker, as black's colour is
+    expect(filled[0]).toBeLessThan(bare[0]);
+  });
+
+  test("follows the evaluation", async ({ page }) => {
+    await loadPTN(page, STACKS_PTN);
+    await enter3D(page, "medium");
+    // One segment, from the near end: how far ahead, in the leader's colour
+    await setEval(page, 40);
+    expectSegments(await barAtRest(page), [["p1", 0, 0.4]]);
+    expect((await bar(page)).marker).toBe(null);
+    // It slides to a new one: on its way first
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.1));
+    try {
+      await setEval(page, 90);
+      await expect
+        .poll(async () => (await bar(page)).segments[0].to)
+        .toBeGreaterThan(0.4);
+      const between = (await bar(page)).segments[0].to;
+      expect(between).toBeLessThan(0.9);
+    } finally {
+      await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(1));
+    }
+    expectSegments(await barAtRest(page), [["p1", 0, 0.9]]);
+    await setEval(page, -60);
+    expectSegments(await barAtRest(page), [["p2", 0, 0.6]]);
+  });
+
+  test("no evaluation, no bar", async ({ page }) => {
+    await loadPTN(page, STACKS_PTN);
+    await enter3D(page, "medium");
+    await setEval(page, 40);
+    expect(await barAtRest(page)).not.toBe(null);
+    // None for the position
+    await setEval(page, null);
+    await expect.poll(() => bar(page)).toBe(null);
+    // One, but the board's bar turned off
+    await setEval(page, 40);
+    expect(await barAtRest(page)).not.toBe(null);
+    await setUI(page, "boardEvalBar", false);
+    await expect.poll(() => bar(page)).toBe(null);
+    await setUI(page, "boardEvalBar", true);
+    expect(await barAtRest(page)).not.toBe(null);
+    await setUI(page, "showEval", false);
+    await expect.poll(() => bar(page)).toBe(null);
+  });
+});

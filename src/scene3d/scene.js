@@ -77,7 +77,8 @@ import {
   insetGeometry,
 } from "./geometry";
 import { createHighlights, createRoads } from "./highlights";
-// ANALYSIS-3D: the suggested moves
+// ANALYSIS-3D: the suggested moves and the evaluation bar
+import { createEvalBar } from "./evalBar";
 import { createSuggestions } from "./suggestions";
 // ANALYSIS-3D: end
 import { createLabels } from "./labels";
@@ -1333,6 +1334,9 @@ export function createScene(
   // fades are stepped apart from `animations`: an engine gives new ones
   // again and again, and a turn of the board that waits for the animations
   // to end must not wait for those.
+  // The evaluation bar on the panel (evalBar.js), and whether it moves now
+  const evalBar = createEvalBar(scene, () => invalidate());
+  let evalBarMoving = false;
   let suggestionsPending = null;
   let suggestionsHeld = false;
   let suggestionsFading = false;
@@ -1364,6 +1368,9 @@ export function createScene(
     }
     if (suggestionsFading) {
       suggestionsFading = !suggestions.step(now);
+    }
+    if (evalBarMoving) {
+      evalBarMoving = !evalBar.step(now);
     }
     if (suggestionsPending) {
       invalidate();
@@ -2724,6 +2731,9 @@ export function createScene(
       frame.receiveShadow = true;
       scene.add(frame);
 
+      // ANALYSIS-3D: the evaluation bar lies on the panel
+      evalBar.setPanel(layout.panel, layout.vertical, layout.unit);
+      // ANALYSIS-3D: end
       panel = removeMesh(panel);
       if (layout.panel) {
         const { x0, z0, x1, z1 } = layout.panel;
@@ -2870,6 +2880,24 @@ export function createScene(
       };
       invalidate();
     },
+
+    // The evaluation bar: `bar` is utils/wdlBar.js wdlBar's, or null for
+    // none; `colors` { p1, draw, p2, marker }. With `animate`, a change
+    // slides and fades in the frame loop. It casts no shadow.
+    setEvalBar(bar, { animate = false, colors } = {}) {
+      if (disposed) {
+        return;
+      }
+      evalBarMoving = evalBar.set(
+        bar ? JSON.parse(JSON.stringify(bar)) : null,
+        {
+          animate: animate && !paused && !lost,
+          now: clock(),
+          colors,
+        }
+      );
+      invalidate();
+    },
     // ANALYSIS-3D: end
 
     // The square highlights' and roads' fades end where they are going, as
@@ -2882,6 +2910,11 @@ export function createScene(
       if (suggestionsFading) {
         suggestionsFading = false;
         suggestions.step(Infinity);
+        invalidate();
+      }
+      if (evalBarMoving) {
+        evalBarMoving = false;
+        evalBar.step(Infinity);
         invalidate();
       }
       // ANALYSIS-3D: end
@@ -3753,6 +3786,8 @@ export function createScene(
         suggestions: suggestions.shapes(),
         suggestionState: suggestions.state(),
         suggestionsWaiting: Boolean(suggestionsPending),
+        // The evaluation bar as drawn (evalBar.js state), or null
+        evalBar: evalBar.state(),
         // ANALYSIS-3D: end
         // Each outlined piece's hull as last written: its id, the height
         // below which it is brought up (null for none) and how far over
@@ -3965,6 +4000,7 @@ export function createScene(
       roads.dispose();
       // ANALYSIS-3D
       suggestions.dispose();
+      evalBar.dispose();
       // ANALYSIS-3D: end
       outlines.dispose();
       contact.dispose();

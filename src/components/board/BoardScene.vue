@@ -32,6 +32,7 @@ import { pickScene } from "../../scene3d/pick";
 import { roadMarks, squareMarks, stackCounts } from "../../scene3d/marks";
 import { suggestionShapes } from "../../scene3d/suggestionShapes";
 import { suggestedMoves, suggestionsHidden } from "../../utils/suggestions";
+import { wdlBar } from "../../utils/wdlBar";
 import {
   VIEW_DURATION,
   isOldMotion,
@@ -135,6 +136,9 @@ export default {
     // The square under the mouse and whether it takes a tap, { coord, valid }
     // (Board's sceneHoverState)
     hover: Object,
+    // The board's evaluation bar, as Board has it for the 2D board:
+    // { wdl, evaluation, mode, vertical }, or null for none
+    evaluation: { type: Object, default: null },
     // Whether the user is doing something with the board that a change of
     // Quality tier must not land in (Board's sceneUserBusy)
     busy: { type: Function, default: () => false },
@@ -289,6 +293,25 @@ export default {
         game,
         hover: this.hover || { coord: null, valid: false },
       });
+    },
+    // The evaluation bar on the panel: { bar } (utils/wdlBar.js wdlBar's, or
+    // null for none)
+    evalBar() {
+      if (!this.wanted) {
+        return null;
+      }
+      const given = this.evaluation;
+      return {
+        bar: given
+          ? wdlBar({
+              wdl: given.wdl,
+              evaluation: given.evaluation,
+              mode: given.mode,
+              // As Board gives the 2D bar
+              reverse: !given.vertical,
+            })
+          : null,
+      };
     },
     // The suggested moves, as shapes on the board (Visualize Suggestions)
     suggestions() {
@@ -583,6 +606,30 @@ export default {
         font: container ? getComputedStyle(container).fontFamily : "sans-serif",
       });
     },
+    // The evaluation bar, in the 2D bar's colours, sliding as it does
+    giveEvalBar(evalBar) {
+      if (!this.scene || this.lost || !evalBar) return;
+      const theme = this.$store.state.ui.theme;
+      const dark = {
+        p1: theme.player1Dark,
+        p2: theme.player2Dark,
+        draw: theme.panelDark,
+      };
+      const { bar } = evalBar;
+      this.scene.setEvalBar(bar, {
+        animate: this.animate && this.started,
+        colors: {
+          p1: theme.colors.player1,
+          p2: theme.colors.player2,
+          draw: theme.colors.panelOpaque,
+          // Light on a dark segment, dark on a light one, as WdlBar's
+          marker:
+            bar && bar.marker && dark[bar.marker.segment]
+              ? "#ffffff"
+              : "#000000",
+        },
+      });
+    },
     // How much of a faded buried piece shows (a 3D setting)
     giveFadedOpacity(opacity) {
       if (!this.scene || this.lost || !this.wanted) return;
@@ -628,6 +675,7 @@ export default {
       this.giveSquareMarks(this.squareMarks);
       this.giveRoads(this.roads);
       this.giveSuggestions(this.suggestions);
+      this.giveEvalBar(this.evalBar);
       this.giveLabels(this.labels);
       this.givePieces(this.pieces);
       this.giveOutlined(this.outlined);
@@ -992,6 +1040,7 @@ export default {
       this.giveSquareMarks(this.squareMarks);
       this.giveOutlined(this.outlined);
       this.giveSuggestions(this.suggestions);
+      this.giveEvalBar(this.evalBar);
     },
     materials(materials, previous) {
       if (!this.justGiven(previous)) this.giveMaterials(materials);
@@ -1010,6 +1059,9 @@ export default {
     },
     suggestions(shapes, previous) {
       if (!this.justGiven(previous)) this.giveSuggestions(shapes);
+    },
+    evalBar(evalBar, previous) {
+      if (!this.justGiven(previous)) this.giveEvalBar(evalBar);
     },
     "$store.state.ui.board3DFadeBuriedOpacity": "giveFadedOpacity",
     // Before squares and pieces: Vue runs the watchers of one flush in the

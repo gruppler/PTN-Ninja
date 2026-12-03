@@ -226,3 +226,70 @@ test("a drop count is in the colour of the piece dropped there", async ({
     "head-border-p2 head-p2",
   ]);
 });
+
+// The board's evaluation bar (WdlBar.vue), whose arithmetic the 3D board
+// shares (src/utils/wdlBar.js)
+test("the 2D evaluation bar's segments are its shares", async ({ page }) => {
+  await loadPTN(page, STACKS_PTN);
+  await setUI(page, "showEval", true);
+  await setUI(page, "boardEvalBar", true);
+  const store = (action, args) =>
+    page.evaluate(
+      ([action, args]) => window.app.$store.dispatch(action, args),
+      [action, args]
+    );
+  await store("analysis/SET", ["analysisSource", "engines"]);
+  const sizes = () =>
+    page.evaluate(() => {
+      const box = (el) => el.getBoundingClientRect();
+      const whole = box(document.querySelector(".evaluation .wdl-bar"));
+      return [
+        ...document.querySelectorAll(
+          ".evaluation .segment, .evaluation .single-segment"
+        ),
+      ].map((el) => ({
+        classes: [...el.classList].sort().join(" "),
+        share: box(el).height / whole.height,
+        // How far its bottom is from the bar's
+        fromBottom: (whole.bottom - box(el).bottom) / whole.height,
+      }));
+    });
+  try {
+    await store("analysis/SET", ["evalType", "wdl"]);
+    await page.evaluate(() =>
+      window.app.$store.commit("game/SET_EVAL", {
+        evaluation: 30,
+        wdl: { player1: 60, draw: 10, player2: 30 },
+      })
+    );
+    await expect.poll(async () => (await sizes()).length).toBe(3);
+    await expect.poll(async () => (await sizes())[0].share).toBeCloseTo(0.6, 2);
+    const wdl = await sizes();
+    expect(wdl.map((s) => s.classes)).toEqual([
+      "p1 segment",
+      "draw segment",
+      "p2 segment",
+    ]);
+    [0.6, 0.1, 0.3].forEach((share, i) =>
+      expect(wdl[i].share).toBeCloseTo(share, 2)
+    );
+    // Player 1's from the bottom
+    [0, 0.6, 0.7].forEach((from, i) =>
+      expect(wdl[i].fromBottom).toBeCloseTo(from, 2)
+    );
+    expect(await page.locator(".evaluation .midpoint-marker.p1").count()).toBe(
+      1
+    );
+
+    await store("analysis/SET", ["evalType", "advantage"]);
+    await page.evaluate(() => window.app.$store.commit("game/SET_EVAL", -60));
+    await expect.poll(async () => (await sizes()).length).toBe(1);
+    await expect.poll(async () => (await sizes())[0].share).toBeCloseTo(0.6, 2);
+    const single = await sizes();
+    expect(single[0].classes).toBe("p2 single-segment");
+    expect(single[0].fromBottom).toBeCloseTo(0, 2);
+  } finally {
+    await page.evaluate(() => window.app.$store.commit("game/SET_EVAL", null));
+    await store("analysis/SET", ["evalType", "advantage"]);
+  }
+});

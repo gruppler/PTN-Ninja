@@ -62,7 +62,8 @@ const split = (hex) => {
 // colour (instanceColor) and opacity (the `instanceOpacity` attribute). Not
 // `transparent` (see above): blended over what is drawn by its alpha, the
 // frame's alpha kept, as the printed marks are.
-const layerMaterial = () => {
+// (ANALYSIS-3D: exported for the evaluation bar, evalBar.js)
+export const layerMaterial = () => {
   const material = surfaceMaterial("#ffffff", 0.8);
   const lit = material.onBeforeCompile;
   material.transparent = false;
