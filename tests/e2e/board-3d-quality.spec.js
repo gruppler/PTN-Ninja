@@ -463,6 +463,30 @@ for (const tier of TIERS) {
   });
 }
 
+// (task 36 fix 1) The board casts a shadow only while a turn lifts it
+// (scene.js), and is the only caster without instance colours, so its
+// shadow program might be made in a turn's first frame. It is not: a
+// quarter turn right after the board comes up makes no program at any tier
+// (a guard: it held before the fix round too, which therefore changed
+// nothing for it)
+for (const tier of TIERS) {
+  test(`a board turn compiles nothing: ${tier}`, async ({ page }) => {
+    await sceneQuality(page, { tier, full: true });
+    await show(page);
+    expect((await stats(page)).quality.tier).toBe(tier);
+    const before = await stats(page);
+    await page.evaluate(() => window.app.$store.dispatch("ui/ROTATE_RIGHT"));
+    await expect.poll(async () => (await stats(page)).turning).toBe(true);
+    await sceneAtRest(page);
+    const after = await stats(page);
+    expect(after.turning).toBe(false);
+    await page.evaluate(() => window.app.$store.dispatch("ui/ROTATE_LEFT"));
+    await sceneAtRest(page);
+    expect(after.programs, tier).toBe(before.programs);
+    expect(after.movingPrograms, tier).toBe(before.movingPrograms);
+  });
+}
+
 // Watches, in the page, every frame the scene draws (by animation frame):
 // its tier, programs and pieces moving; every `compiling` the scene says;
 // and every value Board's spinner (sceneLoading) takes, as it takes it.
