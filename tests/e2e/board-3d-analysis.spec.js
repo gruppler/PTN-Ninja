@@ -362,6 +362,38 @@ test("the line runs into its head with no border between them", async ({
   }
 });
 
+test("a suggested capstone has its player's capstone border", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  // (the built-in theme gives the Capstone Border no colour of its own: it
+  // follows the Border)
+  for (const [ptn, n] of [
+    ['[Size "5"]\n\n1. a1 e5', 1],
+    ['[Size "5"]\n\n1. a1 e5 2. a2', 2],
+  ]) {
+    await loadPTN(page, ptn);
+    await enter3D(page, "high", [0, 0]);
+    await seedSuggestions(page, [{ ptn: "Cc3", evaluation: 30 }]);
+    const { shapes } = await settled(page);
+    const [piece] = shapes.pieces;
+    expect(piece.kind).toBe("cap");
+    expect(piece.color).toBe(n);
+    const border = rgbOf(await themeColor(page, `player${n}border`));
+    // From its middle outward, a pixel at a time: its top, its border,
+    // the primary outline, the board
+    const seen = [];
+    for (let i = 8; i < 50; i++) {
+      seen.push(await shownAt(page, piece, [i, 0]));
+    }
+    expect(
+      seen.some((shown) => colorMatches(shown, border)),
+      `player ${n}'s border ${border} among ${JSON.stringify(seen)}`
+    ).toBe(true);
+  }
+});
+
 test("a piece in front covers a suggestion", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   // c2 holds nine flats; a flat is suggested on c3, behind it from the front

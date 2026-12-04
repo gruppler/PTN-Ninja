@@ -891,7 +891,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
         matrix.compose(
           new Vector3(
             piece.x,
-            piece.y + lift * piece.scale + rim * 2 + PLACEMENT_OUTLINE + FLOAT,
+            piece.y + lift * piece.scale + rim + PLACEMENT_OUTLINE + FLOAT,
             piece.z
           ),
           turn,
@@ -929,7 +929,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
           normal
             .fromBufferAttribute(push, i)
             .applyQuaternion(turn)
-            .multiplyScalar(rim * 2);
+            .multiplyScalar(rim);
           point.add(normal);
           vertex(outline, point, border, border, [0, 0, 0], alpha);
         }
@@ -942,7 +942,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
             normal
               .fromBufferAttribute(push, i)
               .applyQuaternion(turn)
-              .multiplyScalar(rim * 2 + PLACEMENT_OUTLINE);
+              .multiplyScalar(rim + PLACEMENT_OUTLINE);
             point.add(normal);
             vertex(outline, point, primary, primary, [0, 0, 0], alpha);
           }

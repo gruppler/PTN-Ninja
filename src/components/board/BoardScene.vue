@@ -11,6 +11,7 @@
 import Vue from "vue";
 import { compositeColors, isDark } from "../../themes";
 import { plyPieceIds } from "../../utils/moveHighlight";
+import { pieceColor } from "../../utils/pieceColors";
 import {
   cameraFor,
   cssMatrix,
@@ -590,10 +591,12 @@ export default {
       const width = theme.vars && theme.vars["piece-border-width"];
       const player = (n) => ({
         flat: theme.colors[`player${n}flatOpaque`],
-        wall: theme.colors[`player${n}wall`],
+        // (a Wall or Capstone Border the theme leaves out follows the
+        // Capstone colour or the Border)
+        wall: pieceColor(theme.colors, `player${n}wall`),
         cap: theme.colors[`player${n}special`],
         border: theme.colors[`player${n}border`],
-        capBorder: theme.colors[`player${n}capborder`],
+        capBorder: pieceColor(theme.colors, `player${n}capborder`),
         text: theme[`player${n}FlatDark`]
           ? theme.colors.textLight
           : theme.colors.textDark,
