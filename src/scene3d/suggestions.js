@@ -75,7 +75,7 @@ import { capGeometry, flatGeometry } from "./geometry";
 import { FADE_DURATION } from "./highlights";
 import { hullOf } from "./outline";
 import { BADGE_SIZE, arcAt, arcTangent } from "./suggestionShapes";
-import { PLACEMENT_OUTLINE } from "../utils/suggestions";
+import { DIMMED, PLACEMENT_OUTLINE } from "../utils/suggestions";
 
 // Among the see-through things (`transparent`, which three.js draws after
 // every opaque thing), after the glass (to 0.95, glass.js), the see-through
@@ -83,8 +83,9 @@ import { PLACEMENT_OUTLINE } from "../utils/suggestions";
 // arrow then shows through as it shows the piece; before the faded pieces
 // (1.5) and the stack counts (2). The five meshes take 1.21 to 1.235.
 export const SUGGESTION_ORDER = 1.22;
-// How far a hovered suggestion's fellows fade: this much of their strength
-export const DIMMED = 0.2;
+// How far a hovered suggestion's fellows fade (utils/suggestions.js, which
+// the 2D overlay shares)
+export { DIMMED };
 // How much nearer the eye each arrow's depth is than the next weaker's, in
 // squares
 const RANK_PULL = 0.002;

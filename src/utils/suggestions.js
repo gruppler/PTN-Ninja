@@ -325,6 +325,10 @@ export function dropColors(ply, board) {
 // colour, as the last move's piece is; how wide, in squares. 0 for none.
 export const PLACEMENT_OUTLINE = 0.015;
 
+// How far a hovered suggestion's fellows fade, on every board: this much of
+// their strength
+export const DIMMED = 0.2;
+
 // Which lane each stack move's arrow takes, so that arrows along the same
 // squares lie side by side: a Map from each of `movements` to { index (its
 // lane), groupSize (how many share its busiest step) }. Arrows share a lane

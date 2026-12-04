@@ -6,11 +6,13 @@
     name="analysis-fade"
     class="analysis-overlay-wrap"
     :class="{ 'analysis-overlay-wrap-3d': board3D, hidden }"
+    :style="{ '--dimmed': DIMMED }"
   >
     <svg
       v-for="layer in vizLayers"
       :key="layer.key"
       class="analysis-overlay no-pointer-events"
+      :class="{ dimmed: layer.dimmed }"
       :viewBox="`0 0 ${boardSize} ${boardSize}`"
       :style="layer.style"
     >
@@ -119,6 +121,7 @@
 <script>
 import { transformCoord } from "src/utils/boardTransform";
 import {
+  DIMMED,
   PLACEMENT_OUTLINE,
   arrowLanes,
   dropColors,
@@ -130,6 +133,9 @@ import {
 
 export default {
   name: "AnalysisOverlay",
+  created() {
+    this.DIMMED = DIMMED;
+  },
   computed: {
     active() {
       return this.$store.state.ui.showAnalysisBoard;
@@ -235,7 +241,12 @@ export default {
               });
             }
             elements.push(el);
-            layers.push({ key: "p:" + m.ply.text, elements, style: {} });
+            layers.push({
+              key: "p:" + m.ply.text,
+              elements,
+              style: {},
+              dimmed: this.isDimmed(m),
+            });
           });
         }
       }
@@ -280,13 +291,27 @@ export default {
             zIndex: 1,
           };
         }
-        layers.push({ key: "a:" + m.ply.text, elements: [el], style });
+        layers.push({
+          key: "a:" + m.ply.text,
+          elements: [el],
+          style,
+          dimmed: this.isDimmed(m),
+        });
       });
 
       return layers;
     },
   },
   methods: {
+    // Whether another suggestion is hovered: this one then shows at DIMMED
+    // of its strength
+    isDimmed(move) {
+      return (
+        !!this.hoveredOverlayPlyText &&
+        move.ply.text !== this.hoveredOverlayPlyText
+      );
+    },
+
     coordToSvg(coord) {
       const s = this.boardSize;
 
@@ -623,6 +648,10 @@ export default {
   transition: opacity $transition-duration $transition-easing;
   .analysis-overlay-wrap.hidden & {
     opacity: 0;
+  }
+  // While another suggestion is hovered, easing as the 3D board's do
+  &.dimmed {
+    opacity: var(--dimmed);
   }
   &.analysis-fade-enter,
   &.analysis-fade-leave-to {

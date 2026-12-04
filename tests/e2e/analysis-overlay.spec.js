@@ -349,3 +349,105 @@ test("the 2D evaluation bar's segments are its shares", async ({ page }) => {
     await store("analysis/SET", ["evalType", "advantage"]);
   }
 });
+
+// While one suggestion is hovered the others show at DIMMED of their
+// strength, easing as on the 3D board (src/utils/suggestions.js DIMMED)
+const DIMMED = 0.2;
+
+// Each layer's strength (its element's own opacity) and how far it is
+// faded now, by strength
+const dimming = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("svg.analysis-overlay")]
+      .map((layer) => ({
+        strength: Number(
+          layer.querySelector("[opacity]").getAttribute("opacity")
+        ),
+        shown: Number(getComputedStyle(layer).opacity),
+      }))
+      .sort((a, b) => b.strength - a.strength)
+  );
+
+const hover = (page, plyText) =>
+  page.evaluate(
+    (plyText) =>
+      window.app.$store.commit(
+        "analysis/SET_HOVERED_OVERLAY_PLY_TEXT",
+        plyText
+      ),
+    plyText
+  );
+
+for (const view of ["2D", "2.5D"]) {
+  test(`hovering a suggestion dims the others: ${view}`, async ({ page }) => {
+    if (view === "2.5D") {
+      await setUI(page, "board25D", true);
+      await setUI(page, "board3D", true);
+    }
+    await CASES["stack-moves"](page);
+    await expect(page.locator("svg.analysis-overlay")).toHaveCount(3);
+    await expect.poll(() => wrapOpacity(page)).toBe(1);
+    const moves = await overlayMoves(page);
+    const second = moves[1];
+    expect(second.strength).toBeGreaterThan(0);
+
+    // Hovering: the others ease down to DIMMED, monotonically
+    await page.evaluate(() => {
+      window.__samples = [];
+      const sample = () => {
+        window.__samples.push(
+          [...document.querySelectorAll("svg.analysis-overlay")].map(
+            (layer) => ({
+              strength: Number(
+                layer.querySelector("[opacity]").getAttribute("opacity")
+              ),
+              shown: Number(getComputedStyle(layer).opacity),
+            })
+          )
+        );
+        window.__sampling = requestAnimationFrame(sample);
+      };
+      sample();
+    });
+    await hover(page, second.text);
+    await expect
+      .poll(async () =>
+        (
+          await dimming(page)
+        ).every(
+          ({ strength, shown }) =>
+            Math.abs(shown - (strength === second.strength ? 1 : DIMMED)) < 0.01
+        )
+      )
+      .toBe(true);
+    const samples = await page.evaluate(() => {
+      cancelAnimationFrame(window.__sampling);
+      const samples = window.__samples;
+      delete window.__samples;
+      return samples;
+    });
+    for (const strength of new Set(samples[0].map((l) => l.strength))) {
+      const series = samples.map(
+        (frame) => frame.find((l) => l.strength === strength).shown
+      );
+      if (strength === second.strength) {
+        expect(series.every((s) => s === 1)).toBe(true);
+        continue;
+      }
+      // never up, and eased through between (no pop)
+      series.forEach(
+        (s, i) => i && expect(s).toBeLessThanOrEqual(series[i - 1])
+      );
+      expect(series.some((s) => s > DIMMED + 0.02 && s < 1 - 0.02)).toBe(true);
+    }
+
+    // Hovering ends: all are back
+    await hover(page, null);
+    await expect
+      .poll(async () =>
+        (await dimming(page)).every(({ shown }) => Math.abs(shown - 1) < 0.01)
+      )
+      .toBe(true);
+    await setUI(page, "board3D", false);
+  });
+}
