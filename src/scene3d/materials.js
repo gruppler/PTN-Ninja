@@ -543,7 +543,7 @@ export function setLookTuning(
 // piece material until set (setPieceMaterials, setSurfaceMaterials), and
 // the scene's `look` (lookTuning)
 const materialUniforms = (roughness, look) => {
-  const { a, b, c } = packMaterial(
+  const { a, b, c, d } = packMaterial(
     roughness === undefined ? {} : { roughness }
   );
   const slots = (values) =>
@@ -552,6 +552,7 @@ const materialUniforms = (roughness, look) => {
     uMatA: { value: slots(a) },
     uMatB: { value: slots(b) },
     uMatC: { value: slots(c) },
+    uMatD: { value: slots(d) },
     // How strongly its pattern shows (TEXTURE_FRAGMENT): 1, but for the
     // squares' through a flip (scene.js colorSquares)
     uMatFade: { value: 1 },
@@ -561,12 +562,13 @@ const materialUniforms = (roughness, look) => {
 
 // Writes Looks into a material's slots
 const setSlots = (material, looks, options) => {
-  const { uMatA, uMatB, uMatC } = material.userData.uniforms;
+  const { uMatA, uMatB, uMatC, uMatD } = material.userData.uniforms;
   looks.slice(0, 3).forEach((look, i) => {
-    const { a, b, c } = packMaterial(look, options);
+    const { a, b, c, d } = packMaterial(look, options);
     uMatA.value[i].fromArray(a);
     uMatB.value[i].fromArray(b);
     uMatC.value[i].fromArray(c);
+    uMatD.value[i].fromArray(d);
   });
 };
 

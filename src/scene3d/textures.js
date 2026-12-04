@@ -62,11 +62,12 @@ export const RELIEF_AZIMUTH = 45;
 export const SKY_LIGHT = 0;
 export const SKY_FOCUS = 2;
 
-// The cavity (a prototype, the tuning panel's only, task 21): the colour
-// darkened in the relief's low places and lifted on its high ones by the
-// height itself, times 1 + CAVITY × Bump × (h − its mean), h the height
-// surfaceAt gives (about −1 to 1), so that a face's average colour stays.
-// Off (0) by default.
+// The cavity (a prototype, the tuning panel's, task 21; and on wood the
+// material's Cavity added to it, task 40): the colour darkened in the
+// relief's low places and lifted on its high ones by the height itself,
+// plus the colour before its pattern times CAVITY × Bump × (h − its mean),
+// h the height surfaceAt gives (about −1 to 1), so that a face's average
+// colour stays (TEXTURE_FRAGMENT). Off (0) by default.
 export const CAVITY = 0;
 // The relief light's direction in the room, toward the light, from its
 // elevation and azimuth in degrees
@@ -120,7 +121,7 @@ export const woodAmounts = (
   { shade = WOOD_SHADE, max = WOOD_CONTRAST_MAX } = {}
 ) => ({ variation: max * v, shade: shade * max * v });
 
-// A Look as three vec4s: a = [texture index, its light and dark (Contrast;
+// A Look as four vec4s: a = [texture index, its light and dark (Contrast;
 // wood's Contrast, which the shader takes to its light and dark by uWood:
 // woodAmounts), uniqueness, bump], b = [roughness, metalness,
 // sheen, clearcoat] (metalness the texture's: textureMetalness), c = [how
@@ -129,11 +130,12 @@ export const woodAmounts = (
 // takes to its colour variation by uWood; 0 for any other texture), along
 // the board's rows (of Scale Y), up the stack's height (of Scale Z)], Y
 // and Z Scale's where it has none of its own: TEXTURE_FRAGMENT lays them on
-// the part's x, z and y. Glass is its gloss and frost
+// the part's x, z and y; d = [wood's Cavity (0 for any other texture), 0,
+// 0, 0]. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
 // in the default piece material. With `surface`, a glass surface (board,
 // panel, frame) drawn as today's composite: at the slot's own roughness,
-// a = [4, 0, 0, 0], b = [roughness, 0, 0, 0].
+// a = [4, 0, 0, 0], b = [roughness, 0, 0, 0]. Glass has no Cavity.
 export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
   look = look || {};
   if (look.texture === "glass" && surface) {
@@ -141,6 +143,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
       a: [TEXTURE_INDEX.glass, 0, 0, 0],
       b: [unit(look.roughness, DEFAULTS.piece.roughness), 0, 0, 0],
       c: [1, 0, 1, 1],
+      d: [0, 0, 0, 0],
     };
   }
   if (look.texture === "glass") {
@@ -149,11 +152,13 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
           a: [0, 0, 0, 0],
           b: [DEFAULTS.piece.roughness, 0, 0, 0],
           c: [1, 0, 1, 1],
+          d: [0, 0, 0, 0],
         }
       : {
           a: [TEXTURE_INDEX.glass, 0, 0, 0],
           b: [glassRoughness(unit(look.frost, 0)), 0, 0, 0],
           c: [1, 0, 1, 1],
+          d: [0, 0, 0, 0],
         };
   }
   const piece = DEFAULTS.piece;
@@ -179,6 +184,7 @@ export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
       patternScale(unit(look.scaleY, field("scale")), look.texture),
       patternScale(unit(look.scaleZ, field("scale")), look.texture),
     ],
+    d: [wood ? unit(look.cavity, 0) : 0, 0, 0, 0],
   };
 }
 
@@ -467,6 +473,8 @@ export const TEXTURE_HEAD = /* glsl */ `
   uniform vec4 uMatA[3];
   uniform vec4 uMatB[3];
   uniform vec4 uMatC[3];
+  // (wood's Cavity, and room for more)
+  uniform vec4 uMatD[3];
   uniform float uMatFade;
   // The relief light: its direction in the room, and its strength (w)
   uniform vec4 uReliefLight;
@@ -1268,6 +1276,7 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // flip changes a square's slot at its cross-fade's middle, where the
   // pattern is faded out)
   vec4 matC = uMatC[MAT_SLOT];
+  vec4 matD = uMatD[MAT_SLOT];
   // (a square's numbers eased toward another slot's, through a flip)
   #ifdef MAT_SLOT_BLEND
     matB = mix(matB, uMatB[MAT_SLOT_BLEND], uMatBlend);
@@ -1430,11 +1439,20 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   }
   // The cavity (CAVITY): on stone, wood and brushed metal, by the height
   // less its mean (stone's veins' crests, −0.3 of PROC_VEINS on average;
-  // the others' 0), never past 1 nor below 0. At 0 it is never applied.
-  if (uCavity > 0.0 && texKind >= 1 && texKind <= 3) {
+  // the others' 0), never past 1 nor below 0. Its strength is the tuning
+  // panel's (uCavity), and on wood the material's Cavity (matD.x, task 40)
+  // added to it: the colour plus the colour before its pattern times
+  // (uCavity + Cavity) × Bump × (h − its mean). Added to, not multiplied:
+  // the height follows the pattern's light and dark (wood's is the same
+  // fBm, stone's clouds are in both), and a product of the two lifted the
+  // face's mean (a wood board 4 levels at Cavity 1, Bump 0.5). At 0 it is
+  // never applied.
+  float texCavity = uCavity + (texKind == 2 ? matD.x : 0.0);
+  if (texCavity > 0.0 && texKind >= 1 && texKind <= 3) {
     float texHMean = texKind == 1 ? -0.3 * PROC_VEINS : 0.0;
     diffuseColor.rgb = clamp(
-      diffuseColor.rgb * (1.0 + uCavity * matA.w * (tex.h - texHMean)),
+      diffuseColor.rgb
+        + texBase * texCavity * matA.w * (tex.h - texHMean),
       0.0,
       1.0
     );

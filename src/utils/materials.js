@@ -31,6 +31,12 @@ export const FIELDS = [
   "bump",
   "frost",
 ];
+// Wood's own numbers, kept only on a wood material: its Cavity (task 40),
+// 0 to 1, how far its colour darkens in the relief's low places and lifts
+// on its high ones, scaled by Bump (scene3d/textures.js TEXTURE_FRAGMENT).
+// Dropped from any other texture; absent means 0, and 0 is dropped, so that
+// a wood at Cavity 0 is wood's own look.
+export const WOOD_FIELDS = ["cavity"];
 
 // How the board's squares lay their pattern, four fields of a material
 // (scene3d/layout.js squarePattern):
@@ -68,14 +74,16 @@ export const ORIENTED_SLOTS = ["board", "board1", "board2"];
 // The order the material editor shows a part's fields in, under its
 // texture and a piece's border (every one that applies, at once): how the
 // pattern is laid, the pattern itself, then the surface (Scale Y and Z
-// with Scale; Glass shows Opacity and Frost alone). Craig's, 2026-11-30:
-// one list, which the editor and its tests both read.
+// with Scale; Glass shows Opacity and Frost alone; wood's Cavity, on wood
+// alone, after Bump, which scales it: task 40). Craig's, 2026-11-30: one
+// list, which the editor and its tests both read.
 export const FIELD_ORDER = [
   ...LAYING_FIELDS,
   "uniqueness",
   "scale",
   "pattern",
   "bump",
+  "cavity",
   "roughness",
   "clearcoat",
   "sheen",
@@ -362,6 +370,19 @@ const carriedContrast = (input, pattern, group = null) => {
   return clamp((fallback * (noise + variation)) / 2);
 };
 const isPlayer = (player) => player === 1 || player === 2;
+// WOOD_FIELDS as kept on a material of `texture`: on wood, each above 0
+// (clamped); on any other texture, none
+const woodFields = (input, texture) => {
+  const kept = {};
+  if (texture === "wood") {
+    WOOD_FIELDS.forEach((field) => {
+      if (isNumber(input[field]) && clamp(input[field]) > 0) {
+        kept[field] = clamp(input[field]);
+      }
+    });
+  }
+  return kept;
+};
 
 export function normalizeMaterial(input, group = "piece") {
   if (!isPlainObject(input)) {
@@ -381,6 +402,7 @@ export function normalizeMaterial(input, group = "piece") {
   result.pattern = carriedContrast(input, result.pattern, group);
   result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
   result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
+  Object.assign(result, woodFields(input, result.texture));
   // (how it lays its pattern, any slot's: normalizeSlot keeps each slot's
   // own; an old Orientation read as its fields, and never kept)
   Object.assign(result, readLaying(input, false, group === "frame"));
@@ -450,6 +472,7 @@ const normalizeAll = (input) => {
       result[field] = clamp(input[field]);
     }
   });
+  Object.assign(result, woodFields(input, result.texture));
   // (its border, when it sets one, reaches the pieces)
   if (BORDERS.includes(input.border)) {
     result.border = input.border;
@@ -562,12 +585,15 @@ export function resolveMaterials(set) {
 }
 
 // What a part shows: glass below an alpha of 1, at that alpha and the
-// material's frost; else its texture, opaque and unfrosted
+// material's frost (and none of wood's own fields); else its texture,
+// opaque and unfrosted
 export function slotLook(material, alpha) {
   material = normalizeMaterial(material) || cloneDeep(DEFAULTS.piece);
   alpha = isNumber(alpha) ? clamp(alpha) : 1;
   if (alpha < 1) {
-    return { ...material, texture: "glass", alpha, frost: material.frost };
+    const glass = { ...material, texture: "glass", alpha };
+    WOOD_FIELDS.forEach((field) => delete glass[field]);
+    return glass;
   }
   return { ...material, texture: material.texture, alpha: 1, frost: 0 };
 }

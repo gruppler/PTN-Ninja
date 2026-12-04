@@ -457,6 +457,11 @@ for (const tier of TIERS) {
       all: { sheen: 1, clearcoat: 1 },
     });
     await still("sheen and clearcoat");
+    await setMaterials(page, {
+      ...emptyMaterialSet(),
+      all: { texture: "wood", cavity: 1 },
+    });
+    await still("wood's cavity");
     await setUI(page, "themeID", "ignis");
     await sceneAtRest(page);
     await still("ignis");

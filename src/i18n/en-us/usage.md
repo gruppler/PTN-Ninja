@@ -300,6 +300,7 @@ Each material has a **Texture**, chosen from the swatches: Painted (the theme's 
 - **Scale**: the size of the texture's pattern: larger toward 1, finer toward 0.
 - **Contrast**: how strongly the texture's pattern (its grain, veins or streaks) shows: at 0 the surface is its plain colour (its relief, Bump's, aside), at 1 the pattern is bold. On wood it also sets how much the grain varies the colour itself, as real wood's does.
 - **Bump**: how deep the texture's relief is.
+- **Cavity** (wood only): darkens the low places of the relief and lightens its high ones, keeping the average colour; it grows with Bump, and does nothing at Bump 0.
 - **Roughness**: matte at 1, glossy toward 0.
 - **Clearcoat**: a glossy varnish over the surface.
 - **Sheen**: a soft, cloth-like glow at grazing angles.

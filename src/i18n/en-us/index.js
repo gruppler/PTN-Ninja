@@ -520,6 +520,7 @@ export default {
       angle: "Angle",
       border: "Border",
       bump: "Bump",
+      cavity: "Cavity",
       clearcoat: "Clearcoat",
       frost: "Frost",
       layout: "Layout",
@@ -708,6 +709,7 @@ export default {
       "Glass changes this built-in theme's colours: save them as a theme of your own to keep them",
     builtInMaterials:
       "These are changes to a built-in theme: save them as a theme of your own to keep them",
+    cavityNeedsBump: "Needs a Bump",
     checkingForUpdates: "Checking for updates...",
     exportSettings: "Save your settings and themes to a file",
     followColor: "Make it the same as {color}",

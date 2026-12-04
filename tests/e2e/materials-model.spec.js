@@ -36,6 +36,7 @@ const {
   textureMetalness,
   TEXTURE_LOOKS,
   TEXTURES,
+  WOOD_FIELDS,
   withAlpha,
 } = require("../../src/utils/materials.js");
 const {
@@ -732,6 +733,78 @@ test("wood's Contrast packs its colour variation and its light and dark", () => 
   expect(
     packMaterial({ texture: "wood", pattern: 0.2, colorVariation: 1 }).c[1]
   ).toBeCloseTo(0.2, 6);
+});
+
+// (task 40) Cavity (`cavity`, 0 to 1) is wood's alone: it darkens the
+// relief's low places and lifts its high ones (textures.js TEXTURE_FRAGMENT,
+// by Bump), kept on wood, clamped, dropped from any other texture, in a
+// part and in all, and absent means 0 (as does 0 itself, which is dropped:
+// a wood at Cavity 0 is wood's own look). The shader gets it in d[0]: 0 for
+// any other texture and for glass.
+test("Cavity is wood's alone", () => {
+  expect(FIELDS).not.toContain("cavity");
+  expect(WOOD_FIELDS).toEqual(["cavity"]);
+  expect(normalizeMaterial({ texture: "wood", cavity: 0.4 }).cavity).toBe(0.4);
+  expect(normalizeMaterial({ texture: "wood", cavity: 2 }).cavity).toBe(1);
+  for (const cavity of [0, -1, "x", null, undefined]) {
+    expect(
+      normalizeMaterial({ texture: "wood", cavity }),
+      String(cavity)
+    ).not.toHaveProperty("cavity");
+  }
+  expect(normalizeMaterial({ texture: "wood" })).toEqual(
+    normalizeMaterial({ texture: "wood", cavity: 0 })
+  );
+  for (const texture of ["none", "stone", "metal", undefined]) {
+    expect(
+      normalizeMaterial({ texture, cavity: 0.5 }),
+      String(texture)
+    ).not.toHaveProperty("cavity");
+  }
+  // (all's: only on wood, as a part's)
+  const set = normalizeMaterialSet({
+    all: { texture: "wood", cavity: 0.3 },
+    board: { texture: "stone", cavity: 0.3 },
+    frame: { texture: "wood", cavity: 0.7 },
+    players: { sync: true, 1: { cap: { texture: "metal", cavity: 1 } } },
+  });
+  expect(set.all).toEqual({ texture: "wood", cavity: 0.3 });
+  expect(set.board).not.toHaveProperty("cavity");
+  expect(set.frame.cavity).toBe(0.7);
+  expect(set.players[1].cap).not.toHaveProperty("cavity");
+  expect(
+    normalizeMaterialSet({ all: { texture: "stone", cavity: 1 } }).all
+  ).toEqual({ texture: "stone" });
+  const r = resolveMaterials(set);
+  expect(r.pieces[1].flat.cavity).toBe(0.3);
+  expect(r.pieces[1].cap).not.toHaveProperty("cavity");
+  expect(r.board1).not.toHaveProperty("cavity");
+  expect(r.frame.cavity).toBe(0.7);
+  // (wood's own look has none: 0)
+  expect(textureDefaults("wood")).not.toHaveProperty("cavity");
+  // What the shader gets
+  expect(packMaterial({ texture: "wood", cavity: 0.6 }).d).toEqual([
+    0.6, 0, 0, 0,
+  ]);
+  expect(packMaterial({ texture: "wood" }).d).toEqual([0, 0, 0, 0]);
+  for (const texture of ["none", "stone", "metal"]) {
+    expect(packMaterial({ texture, cavity: 0.6 }).d, texture).toEqual([
+      0, 0, 0, 0,
+    ]);
+  }
+  // (glass: dropped, and none in the shader, at every tier's way of
+  // drawing it)
+  const glass = slotLook({ texture: "wood", cavity: 0.6 }, 0.5);
+  expect(glass.texture).toBe("glass");
+  expect(glass).not.toHaveProperty("cavity");
+  for (const options of [{}, { lowGlass: true }, { surface: true }]) {
+    expect(
+      packMaterial({ texture: "glass", cavity: 0.6 }, options).d,
+      JSON.stringify(options)
+    ).toEqual([0, 0, 0, 0]);
+  }
+  // (and kept on a wood part drawn opaque)
+  expect(slotLook({ texture: "wood", cavity: 0.6 }, 1).cavity).toBe(0.6);
 });
 
 // Metalness is no setting: Metal is metal and every other texture

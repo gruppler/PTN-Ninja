@@ -1210,6 +1210,14 @@ test("a material change draws one frame, no shadows, and compiles nothing", asyn
     await change({ ...emptyMaterialSet(), all: { texture: "wood" } }),
     "texture"
   ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
+  // (wood's Cavity too: task 40)
+  expect(
+    await change({
+      ...emptyMaterialSet(),
+      all: { texture: "wood", cavity: 1 },
+    }),
+    "cavity"
+  ).toEqual({ frames: 1, shadowFrames: 0, programs: 0 });
   await saveCopy(page, "classic", { board1: "#90a4ae80", board3: "#90a4ae80" });
   for (const texture of ["stone", "none"]) {
     expect(
@@ -6736,31 +6744,39 @@ const reliefSweep = async (page, set) => {
   return found;
 };
 // How a sweep's patches change: the most a step changes the SD (as a
-// share) and the 5th percentile (in levels), and the closest step's SD
-// over the widest's, by player
+// share) and the 5th percentile (in levels, and as a share of the SD), and
+// the closest step's SD over the widest's, by player
 const reliefChanges = (sweep) =>
   Object.fromEntries(
     [1, 2].map((color) => {
       let sd = 0;
       let p5 = 0;
+      let p5Share = 0;
       for (let i = 1; i < sweep.length; i++) {
         const [a, b] = [sweep[i - 1][color], sweep[i][color]];
         sd = Math.max(sd, Math.abs(b.sd / a.sd - 1));
         p5 = Math.max(p5, Math.abs(b.p5 - a.p5));
+        p5Share = Math.max(p5Share, Math.abs(b.p5 - a.p5) / a.sd);
       }
       const rise = sweep[sweep.length - 1][color].sd / sweep[0][color].sd;
-      return [color, { sd, p5, rise }];
+      return [color, { sd, p5, p5Share, rise }];
     })
   );
-// Each sweep's changes within the bars, its steps spanning the range
-const expectSteady = (found) => {
+// Each sweep's changes within the bars, its steps spanning the range; with
+// `p5Share`, a step's 5th percentile within that share of the patch's SD
+// instead of RELIEF_STEP_P5 levels
+const expectSteady = (found, { p5Share = null } = {}) => {
   const text = JSON.stringify(found);
   for (const { changes, sweep } of Object.values(found)) {
     expect(sweep[0].pixels, text).toBeLessThanOrEqual(215);
     expect(sweep[sweep.length - 1].pixels, text).toBeGreaterThanOrEqual(1180);
     for (const color of [1, 2]) {
       expect(changes[color].sd, text).toBeLessThanOrEqual(RELIEF_STEP_SD);
-      expect(changes[color].p5, text).toBeLessThanOrEqual(RELIEF_STEP_P5);
+      if (p5Share === null) {
+        expect(changes[color].p5, text).toBeLessThanOrEqual(RELIEF_STEP_P5);
+      } else {
+        expect(changes[color].p5Share, text).toBeLessThanOrEqual(p5Share);
+      }
       expect(changes[color].rise, text).toBeLessThanOrEqual(RELIEF_RISE);
     }
   }
@@ -6794,5 +6810,126 @@ test("stone's relief keeps its look as the camera closes in", async ({
       "Bump 0.5": allOf("stone", { bump: 0.5 }),
       "Bump 1": allOf("stone", { bump: 1 }),
     })
+  );
+});
+
+// (task 40) Wood's Cavity (the material's `cavity`, wood's alone): the
+// colour darkened in the relief's low places and lifted on its high ones,
+// by Bump (textures.js TEXTURE_FRAGMENT), its mean kept. A wood board at
+// Bump 0.5, a wood frame and wood pieces, shadows off: the board's Cavity 1
+// against 0 moves a square's mean colour by less than a level while its
+// spread of light and dark rises CAVITY_RISE times or more (measured on the
+// GPU: the mean 0.1 level, the SD 13.4 to 31.4, 2.35 times), and leaves the
+// frame's and a flat's pixels as they were; at Bump 0, Cavity 1 changes no
+// pixel. Each change compiles nothing.
+const CAVITY_RISE = 2;
+const woodCavity = (board, rest = {}) => {
+  const set = emptyMaterialSet();
+  const at = (group, fields) => ({
+    ...DEFAULTS[group],
+    texture: "wood",
+    ...fields,
+  });
+  set.board = at("board", board);
+  set.panel = at("panel", rest);
+  set.frame = at("frame", rest);
+  ["flat", "cap"].forEach((slot) => (set.players[1][slot] = at("piece", rest)));
+  return set;
+};
+// The whole frame as drawn now, its pixels' levels
+const wholeFrame = (page) =>
+  page.evaluate(() => {
+    const { scene, $el } = window.__vm.BoardScene;
+    const gl = $el.getContext("webgl2");
+    scene.readPixel(0, 0);
+    const data = new Uint8Array(
+      gl.drawingBufferWidth * gl.drawingBufferHeight * 4
+    );
+    gl.readPixels(
+      0,
+      0,
+      gl.drawingBufferWidth,
+      gl.drawingBufferHeight,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      data
+    );
+    return Array.from(data);
+  });
+const framesDiffer = (a, b) => {
+  let count = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) count++;
+  }
+  return count;
+};
+test("wood's Cavity darkens the relief's low places by Bump, its mean kept, its part alone", async ({
+  page,
+}) => {
+  await show(page, "classic");
+  await page.evaluate(() =>
+    window.__vm.BoardScene.scene.setTuning({ shadowStrength: 0 })
+  );
+  try {
+    const programs = await programsOf(page);
+    const read = async (board) => {
+      await setMaterials(page, woodCavity(board));
+      const spots = await spotsOf(page);
+      const [square, frame, top] = await patches3D(page, [
+        { ...spots.b5, half: 0.4 },
+        { ...spots.frame, grid: true },
+        { ...spots.top, grid: true },
+      ]);
+      return { square, frame: frame.grid, top: top.grid };
+    };
+    const off = await read({ bump: 0.5, cavity: 0 });
+    const on = await read({ bump: 0.5, cavity: 1 });
+    const text = JSON.stringify({
+      off: { mean: off.square.mean, sd: off.square.sd },
+      on: { mean: on.square.mean, sd: on.square.sd },
+    });
+    expect(apart(on.square.mean, off.square.mean), text).toBeLessThan(1);
+    expect(on.square.sd, text).toBeGreaterThan(CAVITY_RISE * off.square.sd);
+    // (another wood part, at its own Cavity of 0, as it was)
+    expect(on.frame, "frame").toEqual(off.frame);
+    expect(on.top, "flat").toEqual(off.top);
+    // At Bump 0, nothing
+    await setMaterials(page, woodCavity({ bump: 0, cavity: 0 }));
+    const flat = await wholeFrame(page);
+    await setMaterials(page, woodCavity({ bump: 0, cavity: 1 }));
+    expect(framesDiffer(flat, await wholeFrame(page))).toBe(0);
+    expect(await programsOf(page)).toBe(programs);
+  } finally {
+    await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
+  }
+});
+
+// (task 40, with task 48) Cavity scales with Bump times the height less its
+// mean, so whatever fades into wood's height as the camera closes in fades
+// into its Cavity too: wood's flats at Bump 0.5, Cavity 0, 0.5 and 1, swept
+// in as stone's are (reliefSweeps), within the same bars but the 5th
+// percentile's: wood's spread is three to ten times stone's (an SD of 10 to
+// 42 levels), and its 5th percentile is held to a fifth of the SD
+// (RELIEF_WOOD_P5), not 2 levels. Wood's height fades in octave by octave
+// with the footprint (texFbm2), and Cavity with it. Measured on the GPU: a
+// step's SD by up to 0.03 of itself, its 5th percentile by up to 6 levels
+// (0.15 of the SD, at Cavity 1, the first step), the SD rising 1.03 to
+// 1.09 times from 200 to 1200 pixels a square.
+const RELIEF_WOOD_P5 = 0.2;
+test("wood's relief and Cavity keep their look as the camera closes in", async ({
+  page,
+}) => {
+  test.setTimeout(900000);
+  expectSteady(
+    await reliefSweeps(
+      page,
+      Object.fromEntries(
+        [0, 0.5, 1].map((cavity) => [
+          `Cavity ${cavity}`,
+          allOf("wood", { bump: 0.5, cavity }),
+        ])
+      )
+    ),
+    { p5Share: RELIEF_WOOD_P5 }
   );
 });

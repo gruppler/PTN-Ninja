@@ -287,6 +287,7 @@ import {
   slotMaterial,
   slotSource,
   TEXTURES,
+  WOOD_FIELDS,
   textureDefaults,
 } from "../../utils/materials";
 import { pieceColor } from "../../utils/pieceColors";
@@ -300,6 +301,8 @@ import { configScope, localEntry } from "../../settings/scope";
 // and sliders; the rest are sliders (Scale Y and Z, apart from Scale,
 // shown with it: the template; Frost is glass's, under its Opacity). No
 // Metalness: the texture decides it, utils/materials.js textureMetalness.
+// Wood's own (utils/materials.js WOOD_FIELDS), its Cavity, is shown for wood
+// alone, and off while Bump, which scales it, is 0.
 // The pattern's own: not shown without a texture
 const PATTERN_FIELDS = ["scale", "pattern", ...LAYING_FIELDS];
 // The fields an edit writes besides FIELDS
@@ -529,8 +532,13 @@ export default {
         );
       }
       const look = textureDefaults(this.material.texture, this.group);
-      return [...FIELDS, ...PATTERN_WAYS, ...PIECE_WAYS].every(
-        (field) => field === "frost" || this.material[field] === look[field]
+      return (
+        [...FIELDS, ...PATTERN_WAYS, ...PIECE_WAYS].every(
+          (field) => field === "frost" || this.material[field] === look[field]
+        ) &&
+        WOOD_FIELDS.every(
+          (field) => (this.material[field] || 0) === (look[field] || 0)
+        )
       );
     },
     // What its reset puts back: Glass's Opacity and Frost (it stays Glass),
@@ -602,6 +610,10 @@ export default {
                 ? this.material[field]
                 : this.material.scale,
             ])
+          ),
+          // (wood's own, absent at 0)
+          ...Object.fromEntries(
+            WOOD_FIELDS.map((field) => [field, this.material[field] || 0])
           ),
           texture: this.look,
           // (as it is drawn: a capstone holds no Edge)
@@ -710,6 +722,14 @@ export default {
                           : "hint.seamlessUniqueness",
                     }
                   : {}),
+                // (Cavity: in hundredths, off while Bump is 0)
+                ...(field === "cavity"
+                  ? {
+                      step: 0.01,
+                      disabledWhen: (state) => state.material.bump === 0,
+                      disabledHint: "hint.cavityNeedsBump",
+                    }
+                  : {}),
                 // (still edited at Low, where they aren't drawn: a warning)
                 ...(LAYERS.includes(field)
                   ? {
@@ -735,6 +755,7 @@ export default {
         : FIELD_ORDER.filter(
             (field) =>
               (this.look !== "none" || !PATTERN_FIELDS.includes(field)) &&
+              (this.look === "wood" || !WOOD_FIELDS.includes(field)) &&
               (!LAYING_FIELDS.includes(field) ||
                 layingShown(this.slot, this.material).includes(field))
           );
@@ -1162,6 +1183,7 @@ export default {
     setField(field, value) {
       if (
         FIELDS.includes(field) ||
+        WOOD_FIELDS.includes(field) ||
         PATTERN_WAYS.includes(field) ||
         PIECE_WAYS.includes(field)
       ) {
