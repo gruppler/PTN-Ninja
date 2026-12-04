@@ -7,7 +7,7 @@
       disablePointerEvents,
       'theme-config non-selectable': true,
     }"
-    no-backdrop-dismiss
+    :no-backdrop-dismiss="!isSaved || seethrough"
     v-bind="$attrs"
   >
     <template v-slot:header>

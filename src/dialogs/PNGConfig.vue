@@ -2,7 +2,6 @@
   <large-dialog
     ref="dialog"
     :value="true"
-    no-backdrop-dismiss
     :min-height="588"
     :width="wideLayout ? 1100 : undefined"
     v-bind="$attrs"

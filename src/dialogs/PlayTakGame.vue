@@ -6,7 +6,6 @@
     content-class="non-selectable playtak-game-dialog"
     @show="init"
     @hide="hide"
-    no-backdrop-dismiss
     no-route-dismiss
     v-bind="$attrs"
   >

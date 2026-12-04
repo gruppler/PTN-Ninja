@@ -3,7 +3,7 @@
     ref="dialog"
     :value="true"
     @hide="hide"
-    no-backdrop-dismiss
+    :no-backdrop-dismiss="hasChanges"
     no-route-dismiss
   >
     <q-card style="width: 300px">
@@ -55,6 +55,9 @@ export default {
     },
     branchParts() {
       return Linenum.splitBranch(this.branch);
+    },
+    hasChanges() {
+      return this.newBranch !== this.branchParts[this.branchParts.length - 1];
     },
   },
   methods: {

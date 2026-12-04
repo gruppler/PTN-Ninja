@@ -2,7 +2,6 @@
   <large-dialog
     ref="dialog"
     :value="true"
-    no-backdrop-dismiss
     :min-height="588"
     :width="wideLayout ? 1100 : undefined"
     v-bind="$attrs"
@@ -287,12 +286,17 @@ export default {
     });
     this.updateURL();
     if (!this.config.includeNames) {
-      const hideNames = () => {
-        this.postMessage("SHOW_NAMES", false);
-        this.$refs.preview.contentWindow.removeEventListener("load", hideNames);
-      };
       this.$nextTick(() => {
-        this.$refs.preview.contentWindow.addEventListener("load", hideNames);
+        // The dialog may be closed before the preview has loaded
+        const frame = this.$refs.preview && this.$refs.preview.contentWindow;
+        if (!frame) {
+          return;
+        }
+        const hideNames = () => {
+          this.postMessage("SHOW_NAMES", false);
+          frame.removeEventListener("load", hideNames);
+        };
+        frame.addEventListener("load", hideNames);
       });
     }
   },
