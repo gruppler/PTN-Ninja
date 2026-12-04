@@ -3787,6 +3787,90 @@ test("glass changes nothing at once as pieces move over it", async ({
   }
 });
 
+// (task 39 fix 1) The same, at High, with opaque edges (Glass on Flats only:
+// the Wall colours, which paint a flat's edge, opaque): a clear glass flat
+// lifted from c3, carried onto the dark glass stack on d3 and set down; a
+// dark flat placed on d4; the stack lifted and set down again. The sides of
+// the pieces under the one coming down are seen through it bent while it
+// is in the air and straight once it lies on them, and go from one to the
+// other as it comes to lie there, never in one frame.
+// Bound by what the pieces' own motion changes: no frame changes more than
+// twice the most any frame of the whole sequence changes with the same
+// pieces opaque, and 20; two frames with nothing moving change none. (Each
+// step's own opaque frames, the test above's bound, cannot hold here: with
+// these dark edges seen through the clear piece, what it refracts follows
+// it several times as fast, 155 to 164 pixels a frame for eight frames as
+// it crosses over the stack, and its outline's and highlight's pixel steps
+// as it settles reach 136 where the opaque's reach 30.) Measured on the GPU
+// (`--use-angle=gl`) at BASE (b7825d10): "onto d3" 3065 in one frame, the
+// opaque's most 148 ("lift d3"), so 316 at most.
+const CLEAR_AND_DARK_EDGES = {
+  ...CLEAR_AND_DARK,
+  player1wall: "#888888",
+  player2wall: "#222222",
+};
+test("glass with opaque edges changes nothing at once as a piece lands on it", async ({
+  page,
+}) => {
+  test.setTimeout(900000);
+  await show(page, "classic", '[Size "6"]');
+  await setUI(page, "unplayedPieces", false);
+  const select = (square) => ["game/SELECT_SQUARE", { square }];
+  const STEPS = [
+    ["lift c3", select("c3")],
+    ["onto d3", select("d3")],
+    ["place d4", ["game/INSERT_PLY", "d4"]],
+    ["lift d3", select("d3")],
+    ["set down d3", select("d3")],
+  ];
+  const solid = Object.fromEntries(
+    Object.entries(CLEAR_AND_DARK_EDGES).map(([key, value]) => [
+      key,
+      value.slice(0, 7),
+    ])
+  );
+  const most = {};
+  let still;
+  for (const look of ["opaque", "glass"]) {
+    await saveCopy(
+      page,
+      "classic",
+      look === "glass" ? CLEAR_AND_DARK_EDGES : solid
+    );
+    await atTier(page, "high");
+    await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,1,22,x2/x6/x6 1 5"]');
+    await turntable(page, [270, 25], 2.6);
+    const box = await boxAround(page, ["c3", "d3", "d4"], 1.4);
+    if (look === "glass") {
+      // (two frames with nothing moving)
+      const last = await compositeLum(page, box);
+      await page.evaluate(() => window.__vm.BoardScene.scene.drawNow());
+      still = jumps(last, await compositeLum(page, box), 24);
+    }
+    for (const [name, action] of STEPS) {
+      most[look + name] = await motionJumps(page, action, box, 0.0005);
+    }
+    await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+  }
+  // (every step's worst frame, in each message)
+  const worst = (found) => Math.max(...found);
+  const all = STEPS.map(
+    ([name]) =>
+      `${name}: opaque ${worst(most["opaque" + name])}, glass ${worst(
+        most["glass" + name]
+      )} (frame ${most["glass" + name].indexOf(worst(most["glass" + name]))})`
+  ).join("; ");
+  const moving = worst(STEPS.map(([name]) => worst(most["opaque" + name])));
+  expect(still, `two frames with nothing moving (${all})`).toBe(0);
+  for (const [name] of STEPS) {
+    const what = `${name}: ${most["opaque" + name].length} frames; ${all}`;
+    expect(most["opaque" + name].length, what).toBeGreaterThan(20);
+    expect(worst(most["glass" + name]), what).toBeLessThanOrEqual(
+      2 * moving + 20
+    );
+  }
+});
+
 // The same of pieces that fly (arcs: every played move, and every step
 // back and forward through the game; Undo and Redo themselves set the board
 // at once), which keep only a little air over a stack they pass or land on:

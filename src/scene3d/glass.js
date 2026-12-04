@@ -48,6 +48,7 @@ import {
   AlwaysStencilFunc,
   Color,
   DoubleSide,
+  EqualStencilFunc,
   FrontSide,
   KeepStencilOp,
   NearestFilter,
@@ -170,6 +171,7 @@ export function glassUniforms() {
     uGlassUv: { value: new Vector2(1, 1) },
     uGlassIds: { value: null },
     uGlassSides: { value: GLASS_SIDES_ALL },
+    uGlassMarked: { value: 0 },
   };
 }
 
@@ -220,6 +222,19 @@ const VERTEX = /* glsl */ `
 const GLASS_IDS_RANGE = 32;
 const SAME_STACK = 0.3;
 const SAME_STACK_SOFT = 0.05;
+// How much of the nearest glass's stack (glassMate) a see-through piece
+// must be for its opaque sides to be seen through it straight: none below
+// SIDES_BENT, all above SIDES_STRAIGHT, eased between, as a piece comes
+// down to lie on a stack, or is lifted off it (a piece in hand over a
+// stack a flat higher than the one it came from is two thirds of it: its
+// sides' change follows its fall onto it, not its crossing over it); and
+// how much a patch's piece must be of the nearest glass to be it
+// (GLASS_SELF: the same place and air, in the places' bits), above
+// SIDES_STRAIGHT, so that wherever the sides are not all straight one patch
+// alone is the nearest's
+const SIDES_BENT = 0.7;
+const SIDES_STRAIGHT = 0.97;
+const GLASS_SELF = 0.999;
 const IDS_DECODE = /* glsl */ `
   vec3 glassIdAt(vec4 id) {
     id = floor(id * 255.0 + 0.5);
@@ -263,6 +278,18 @@ const IDS_DECODE = /* glsl */ `
 const glslShape = ({ width, depth, radius }) =>
   `vec3(${[width / 2, depth / 2, radius].map(glsl).join(", ")})`;
 const FAR = /* glsl */ `
+  #ifdef GLASS_SCREEN
+    // (the patch's second draw, over the pixels of see-through pieces'
+    // opaque sides: only that of the nearest glass itself, as its first
+    // draw is there, so that no two patches overlap in it)
+    if (uGlassMarked > 0.5) {
+      vec4 glassNearest = texelFetch(uGlassIds, ivec2(gl_FragCoord.xy), 0);
+      if (
+        glassNearest == vec4(0.0)
+        || glassMate(glassNearest) < ${glsl(GLASS_SELF)}
+      ) discard;
+    }
+  #endif
   #ifndef GLASS_SCREEN
     float glassKeep = 1.0;
     float glassPass = uGlassPass < 0.5
@@ -314,6 +341,7 @@ const FRAGMENT_HEAD = /* glsl */ `
     uniform float uGlassFarOn;
     uniform vec2 uGlassRes;
     uniform vec2 uGlassUv;
+    uniform float uGlassMarked;
   #endif
   uniform float uGlassReflection;
   uniform float uGlassShine;
@@ -571,10 +599,13 @@ const VALID = /* glsl */ `
 `;
 
 // Which of see-through pieces' opaque sides (innerSideMaterial) a draw of
-// them draws (uGlassSides): all; those of the nearest glass on the pixel,
-// or of its stack (glassMate, more than half: GLASS_SIDES_OWN), which are
-// seen through it straight; or the others (GLASS_SIDES_FAR), which lie
-// behind it and are seen through it bent, from the copy after the far glass
+// them draws (uGlassSides): all; those seen through the nearest glass on
+// the pixel straight, as much as they are (GLASS_SIDES_OWN: as much as
+// they are of its stack, glassMate, eased from SIDES_BENT to
+// SIDES_STRAIGHT; all where no glass is nearest), drawn at that much
+// alpha; or those seen through it bent, from the copy after the far glass
+// (GLASS_SIDES_FAR: at as much alpha as they are not straight, till they
+// lie on its stack, GLASS_SELF), which lie behind it
 const GLASS_SIDES_ALL = 0;
 const GLASS_SIDES_OWN = 1;
 const GLASS_SIDES_FAR = 2;
@@ -595,11 +626,26 @@ const SIDES_FRAGMENT_HEAD = /* glsl */ `
   ${IDS_DECODE}
 `;
 const SIDES_FRAGMENT = /* glsl */ `
+  float glassStraight = 1.0;
   if (uGlassSides > ${glsl(GLASS_SIDES_ALL + 0.5)}) {
     vec4 glassNearest = texelFetch(uGlassIds, ivec2(gl_FragCoord.xy), 0);
-    bool glassOwn = glassNearest == vec4(0.0) || glassMate(glassNearest) >= 0.5;
-    if (glassOwn == (uGlassSides > ${glsl(GLASS_SIDES_OWN + 0.5)})) discard;
+    float glassOf = glassNearest == vec4(0.0) ? 1.0 : glassMate(glassNearest);
+    glassStraight = smoothstep(
+      ${glsl(SIDES_BENT)},
+      ${glsl(SIDES_STRAIGHT)},
+      glassOf
+    );
+    if (uGlassSides > ${glsl(GLASS_SIDES_OWN + 0.5)}) {
+      // (bent: as much as they are not straight, in the copy till they lie
+      // on the nearest's stack)
+      if (glassOf >= ${glsl(GLASS_SELF)}) discard;
+      glassStraight = 1.0 - glassStraight;
+    } else if (glassStraight <= 0.0) discard;
   }
+`;
+// (at the end: the sides at as much alpha as they are straight, or bent)
+const SIDES_ALPHA = /* glsl */ `
+  gl_FragColor.a *= glassStraight;
 `;
 // A see-through piece's opaque sides' material (materials.js
 // innerSideMaterial) drawn as its pass (uGlassSides) has it: in the pass
@@ -622,6 +668,11 @@ export function glassSides(inner) {
       ),
       "clipping_planes_fragment",
       SIDES_FRAGMENT
+    );
+    shader.fragmentShader = afterChunk(
+      shader.fragmentShader,
+      "dithering_fragment",
+      SIDES_ALPHA
     );
   };
   return inner;
@@ -1215,14 +1266,16 @@ const FRONT_PATCH = 0.86;
 // contact shades, and the patches
 const MAIN_HOOK = 0.92;
 const MAIN_PATCH = 0.95;
-// In the pass with the glass: see-through pieces' opaque sides of the
-// nearest glass's stack, which no copy holds, marked (MARK) before any
-// copy, and drawn over the patches, before the near surfaces; and those
-// behind the nearest glass, among the far glass (before it: what lies
-// behind them, drawn after them, fails their depth), so that the copy
-// after it holds them
+// In the pass with the glass: see-through pieces' opaque sides seen
+// straight through the nearest glass (of its stack, as much as they are:
+// GLASS_SIDES_OWN), marked (MARK) before any copy, the nearest glass's
+// patch drawn a second time over them, and they drawn over that at as much
+// alpha as they are straight, before the near surfaces; and those seen
+// bent, among the far glass (before it: what lies behind them, drawn after
+// them, fails their depth), so that the copy after it holds them
 const MARK_SIDES = 0.79;
 const FAR_SIDES = 0.805;
+const MARKED_PATCH = 0.865;
 const DRAW_SIDES = 0.87;
 
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
@@ -1295,49 +1348,56 @@ export function createGlassLayer(
   scene.add(...hooks);
   // In the pass with the glass, see-through pieces' opaque sides (`sides`,
   // which it draws among the opaque things writing nothing: scene.js
-  // drawFront), by three hooks, each drawing those of them glassSides'
-  // pass names. Those of the nearest glass's stack: one marking where they
-  // show (MARK, the stencil alone: they write no colour there, so that no
-  // copy holds them, and no depth, so that what lies behind them is drawn),
-  // which every patch leaves alone; and one drawing them, over the
-  // patches, writing their colour and depth, as a glass piece's own sides
-  // are seen through its top straight, not refracted. Those behind the
-  // nearest glass: drawn among the far glass, colour and depth, so that
-  // the copy after it holds them and the nearest's patch bends them (drawn
-  // straight over it, they showed through it with their bent image round
-  // them). renderBufferDirect neither uploads a mesh's buffers
-  // (three's projection does that, which is why each is also drawn among
-  // the opaque things) nor calls its onBeforeRender (no piece mesh has one).
+  // drawFront), by hooks, each drawing those of them glassSides' pass
+  // names. Those seen straight through the nearest glass (of its stack, as
+  // much as they are): one marking where they show (MARK, the stencil
+  // alone: they write no colour there, so that no copy holds them, and no
+  // depth, so that what lies behind them is drawn), which every patch
+  // leaves alone; the nearest glass's patch drawn a second time over the
+  // pixels marked (`markedPatches`), and they drawn over that, writing
+  // their colour and depth, at as much alpha as they are straight, as a
+  // glass piece's own sides are seen through its top straight, not
+  // refracted. Those seen bent: drawn among the far glass, colour and
+  // depth, at as much alpha as they are not straight, so that the copy
+  // after it holds them and the nearest's patch bends them (drawn straight
+  // over it, they showed through it with their bent image round them). So
+  // as a piece comes down to lie on a stack, or is lifted off it, the sides
+  // under it go from bent to straight, or back, by degrees, never at once.
+  // renderBufferDirect neither uploads a mesh's buffers (three's
+  // projection does that, which is why each is also drawn among the
+  // opaque things) nor calls its onBeforeRender (no piece mesh has one).
   let sides = [];
-  const sidesHook = (draw, which) => {
+  // (a hook mesh, drawn among the transparent things at `order`, which
+  // draws `meshes` () as `state` has them, with `values` of the glass
+  // uniforms, then puts their materials and the uniforms back)
+  const drawHook = (order, meshes, state, values, fresh = false) => {
     const hook = new InstancedMesh(hookGeometry(), hookMaterial(), 1);
     hook.frustumCulled = false;
     hook.visible = false;
+    hook.renderOrder = order;
     hook.onBeforeRender = (renderer, scene, camera) => {
-      uniforms.uGlassSides.value = which;
-      sides.forEach((mesh) => {
-        const { material } = mesh;
-        const saved = {
-          colorWrite: material.colorWrite,
-          depthWrite: material.depthWrite,
-          stencilWrite: material.stencilWrite,
-          stencilFunc: material.stencilFunc,
-          stencilRef: material.stencilRef,
-          stencilZPass: material.stencilZPass,
-        };
-        Object.assign(
-          material,
-          draw
-            ? { colorWrite: true, depthWrite: true, stencilWrite: false }
-            : {
-                colorWrite: false,
-                depthWrite: false,
-                stencilWrite: true,
-                stencilFunc: AlwaysStencilFunc,
-                stencilRef: MARK,
-                stencilZPass: ReplaceStencilOp,
-              }
+      Object.entries(values).forEach(
+        ([name, value]) => (uniforms[name].value = value)
+      );
+      const list = meshes();
+      // (`fresh`: the hook's own material drawn first, as nothing, so that
+      // three.js uploads the uniforms of a material it drew last, which it
+      // skips while one material follows itself)
+      if (fresh && list.length) {
+        renderer.renderBufferDirect(
+          camera,
+          scene,
+          hook.geometry,
+          hook.material,
+          hook,
+          null
         );
+      }
+      list.forEach((mesh) => {
+        const { material } = mesh;
+        const saved = {};
+        Object.keys(state).forEach((key) => (saved[key] = material[key]));
+        Object.assign(material, state);
         mesh.modelViewMatrix.multiplyMatrices(
           camera.matrixWorldInverse,
           mesh.matrixWorld
@@ -1357,17 +1417,52 @@ export function createGlassLayer(
         }
       });
       uniforms.uGlassSides.value = GLASS_SIDES_ALL;
+      uniforms.uGlassMarked.value = 0;
     };
     scene.add(hook);
     return hook;
   };
-  const markSides = sidesHook(false, GLASS_SIDES_OWN);
-  markSides.renderOrder = MARK_SIDES;
-  const farSides = sidesHook(true, GLASS_SIDES_FAR);
-  farSides.renderOrder = FAR_SIDES;
-  const drawSides = sidesHook(true, GLASS_SIDES_OWN);
-  drawSides.renderOrder = DRAW_SIDES;
-  const sideHooks = [markSides, farSides, drawSides];
+  // (marked: the stencil alone; drawn: colour and depth, and the straight
+  // ones blended, which changes no program: three.js chooses a program by
+  // `transparent` only as it makes one, and makes the sides' among the
+  // opaque things, where they are drawn first in each frame)
+  const sidesOf = () => sides;
+  const markSides = drawHook(
+    MARK_SIDES,
+    sidesOf,
+    {
+      colorWrite: false,
+      depthWrite: false,
+      stencilWrite: true,
+      stencilFunc: AlwaysStencilFunc,
+      stencilRef: MARK,
+      stencilZPass: ReplaceStencilOp,
+    },
+    { uGlassSides: GLASS_SIDES_OWN }
+  );
+  const drawn = { colorWrite: true, depthWrite: true, stencilWrite: false };
+  const farSides = drawHook(
+    FAR_SIDES,
+    sidesOf,
+    { ...drawn, transparent: true },
+    {
+      uGlassSides: GLASS_SIDES_FAR,
+    }
+  );
+  const markedPatches = drawHook(
+    MARKED_PATCH,
+    () => (sides.length ? layer.patchesShown() : []),
+    { depthWrite: false, stencilFunc: EqualStencilFunc },
+    { uGlassMarked: 1 },
+    true
+  );
+  const drawSides = drawHook(
+    DRAW_SIDES,
+    sidesOf,
+    { ...drawn, transparent: true },
+    { uGlassSides: GLASS_SIDES_OWN }
+  );
+  const sideHooks = [markSides, farSides, markedPatches, drawSides];
   // By key: the mesh its twins were made for, and they: its far glass and
   // far side (one twin), its patch and its places (createGlassIds)
   const made = {};
