@@ -982,6 +982,15 @@ export default {
             this.$router.push({ name: "theme" });
           }
           break;
+        case "materials":
+          // (as the theme hotkey: opened beside the theme editor, shown if
+          // a narrow screen hides it, or closed)
+          if (this.$refs.dialog && this.$refs.dialog.toggleEditor) {
+            this.$refs.dialog.toggleEditor("materials");
+          } else {
+            this.$router.push({ name: "materials" });
+          }
+          break;
       }
     },
     miscShortkey({ srcKey }) {

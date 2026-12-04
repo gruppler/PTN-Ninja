@@ -347,7 +347,8 @@ export default {
         }
       }
     },
-    // The theme hotkey (and the header's button for an editor not open):
+    // The theme and materials hotkeys (Shift+T, Shift+M), and the header's
+    // button for an editor not open:
     // an editor opened, beside the one open where there is room, else in
     // its place; hidden by a narrow screen, shown (as the button shows
     // it); or, shown, closed

@@ -1657,3 +1657,89 @@ test.describe("stacking", () => {
   });
 });
 
+// (task 39 fix 1) Shift+M opens the materials editor, as Shift+T opens the
+// theme editor: alone; beside the theme editor on a wide screen; shown if a
+// narrow screen hides it; closed if shown. Plain M still toggles the move
+// display, and Shift+M typed in either editor's text field does nothing.
+test.describe("Shift+M", () => {
+  const pressShiftM = async (page) => {
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Shift+M");
+  };
+  test("with nothing open, opens Materials", async ({ page }) => {
+    await pressShiftM(page);
+    await expect(materialsCard(page)).toBeVisible();
+    await expect.poll(() => path(page)).toBe("/materials");
+    await settledDialogs(page);
+    // Shown: closed
+    await pressShiftM(page);
+    await expect(materialsCard(page)).toHaveCount(0);
+    await expect.poll(() => path(page)).toBe("/");
+  });
+
+  test("with the Theme editor open on a wide screen, opens beside it", async ({
+    page,
+  }) => {
+    await go(page, "/theme");
+    await expect(themeCard(page)).toBeVisible();
+    await pressShiftM(page);
+    await expect(materialsCard(page)).toBeVisible();
+    await expect(themeCard(page)).toBeVisible();
+    await expect.poll(() => path(page)).toBe("/theme/materials");
+    await settledDialogs(page);
+    await expect.poll(() => apart(page)).toBe(true);
+    // Shown: closed, the Theme editor left open
+    await pressShiftM(page);
+    await expect(materialsCard(page)).toHaveCount(0);
+    await expect(themeCard(page)).toBeVisible();
+    await expect.poll(() => path(page)).toBe("/theme");
+  });
+
+  test("on a narrow screen, shows the hidden Materials", async ({ page }) => {
+    await go(page, "/materials");
+    await otherButton(materialsCard(page)).click();
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await page.setViewportSize({ width: 700, height: 900 });
+    await expect(materialsCard(page)).toHaveCount(0);
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await pressShiftM(page);
+    await expect(materialsCard(page)).toBeVisible();
+    await expect(themeCard(page)).toHaveCount(0);
+    expect(await path(page)).toBe("/theme/materials");
+  });
+
+  test("plain M still toggles the move display", async ({ page }) => {
+    const showMove = () => store(page, "state.ui.showMove");
+    const before = await showMove();
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("m");
+    await expect.poll(showMove).toBe(!before);
+    await expect(materialsCard(page)).toHaveCount(0);
+    await page.keyboard.press("m");
+    await expect.poll(showMove).toBe(before);
+  });
+
+  test("typed in either editor's text field, does nothing", async ({
+    page,
+  }) => {
+    await openBoth(page);
+    const name = themeCard(page).getByLabel("Name");
+    await name.fill("");
+    await name.focus();
+    await page.keyboard.press("Shift+M");
+    await expect(name).toHaveValue("M");
+    await expect(materialsCard(page)).toBeVisible();
+    expect(await path(page)).toBe("/theme/materials");
+    // The materials editor's own field: a built-in theme's name bar
+    await chooseTexture(page, "all", "wood");
+    const bar = materialsCard(page).locator("[data-material-save] input");
+    await expect(bar).toBeVisible();
+    await bar.focus();
+    await page.keyboard.press("Shift+M");
+    await expect(bar).toHaveValue("M");
+    await expect(materialsCard(page)).toBeVisible();
+    expect(await path(page)).toMatch(/^\/theme\/materials/);
+  });
+});
