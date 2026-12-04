@@ -247,8 +247,11 @@ export const FINE_BUMP = true;
 // difference a pixel on a plane, as ported to JavaScript: 4.9° at the
 // default view at 0.02, as the old relief at 0.017 by the same measure
 // (the crests' spikes gone took off a sixth), and 16° close up with
-// nothing faded; close up on screen its speckle's relief is faded, which
-// was most of its relief there. Wood's figures were measured at its pattern's
+// nothing faded (with the speckle's relief at 0.4; since task 48 it is
+// 0.125, TEX_SPECK_RELIEF, and close up the tilt is less: the default
+// view, where the speckle's relief is faded out, is as it was); close up
+// on screen its speckle's relief is faded, which was most of its relief
+// there. Wood's figures were measured at its pattern's
 // recipe size (patternScale 1, the old Scale 0.5); since task 9 fix 10 its
 // Scale draws it 2 to 16 times finer, its relief as much shallower (the
 // same slope, TEXTURE_FRAGMENT), and at the default Scale (5.66 times finer)
@@ -528,13 +531,21 @@ export const TEXTURE_HEAD = /* glsl */ `
     );
   }
   // Stone's relief keeps its speckle only where a pixel spans half what
-  // its colour's would (texKeep at TEX_RELIEF_FADE times fw): the bump
+  // its colour's would (texReliefKeep at TEX_RELIEF_FADE times fw): the bump
   // lights the height's slope, as steep as the speckle is fine, and where a
   // feature spans 2 to 4 pixels the pixels' derivatives (taken over pairs
   // of them) light it as blocks. Its veins' crests are rounded TEX_VEIN_ROUND
   // across (the colour's keep their edge): a crease, lit, is a line a pixel
   // wide, stepped as the pixels are.
+  // The speckle's relief is weighed TEX_SPECK_RELIEF against the clouds'
+  // 0.3 (task 48): at 0.4, eight times finer than the clouds, it took over
+  // the slope once it faded in, and close up a top's spread of light and
+  // dark doubled (Bump 0.5) or more as the camera came in; at 0.125 it rises
+  // by about a quarter (1.15 to 1.31 times, white and black, Bump 0.5 and 1:
+  // board-3d-materials.spec.js), adding detail, and it fades in over two
+  // doublings of magnification, not one (texReliefKeep).
   const float TEX_RELIEF_FADE = 2.0;
+  const float TEX_SPECK_RELIEF = 0.125;
   const float TEX_VEIN_ROUND = 0.08;
   // Stone's veins' relief (−0.3 × their crest's height), its crest rounded
   // TEX_VEIN_ROUND across, and where a pixel spans more of the vein (span,
@@ -609,6 +620,14 @@ export const TEXTURE_HEAD = /* glsl */ `
   // pixel spans fw of p: all of it to a quarter of a feature, none from half
   float texKeep(float fw, float f) {
     return clamp(2.0 - 4.0 * fw * f, 0.0, 1.0);
+  }
+  // As texKeep, for stone's speckle's relief: none from half a feature, as
+  // texKeep, but all of it only from an eighth, two doublings of
+  // magnification on, and eased at both ends (smoothstep of log2 of the
+  // span), so that the relief comes in with no kink
+  float texReliefKeep(float fw, float f) {
+    float doublings = -1.0 - log2(max(fw * f, 1e-6));
+    return smoothstep(0.0, 2.0, doublings);
   }
   // As texFbm, and in y the same fBm faded as if a pixel spanned fw2 of p
   // (fw2 ≥ fw: less of its fine detail), from the same noise
@@ -996,7 +1015,8 @@ export const TEXTURE_HEAD = /* glsl */ `
       float clouds = texSigned(n, PROC_SPAN_STONE);
       s.d = 0.55 * clouds - 0.35 * veins + 0.1 * speck;
       s.vein = 2.0 * v - 1.0;
-      s.h = 0.3 * clouds + 0.4 * speck * texKeep(fw * TEX_RELIEF_FADE, 8.0);
+      s.h = 0.3 * clouds
+        + TEX_SPECK_RELIEF * speck * texReliefKeep(fw * TEX_RELIEF_FADE, 8.0);
       rd = 0.5 * clouds - 0.5 * veins;
     } else if (kind == 2) {
       // Wood: a log whose grain runs along x (a capstone's up its height),
