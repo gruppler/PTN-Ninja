@@ -119,14 +119,7 @@ function processThumbnailQueue() {
   });
 }
 
-export const SET_THEME = (
-  { state, getters, commit, dispatch, rootState },
-  theme
-) => {
-  // (a drag's change to the theme on the board kept before it goes)
-  if (rootState.themeEditor && rootState.themeEditor.deferred.length) {
-    dispatch("themeEditor/KEEP_DEFERRED", null, { root: true });
-  }
+export const SET_THEME = ({ state, getters, commit, rootState }, theme) => {
   if (isString(theme)) {
     theme = getters.theme(theme);
   }

@@ -336,18 +336,21 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   await openMaterials(page);
   await chooseSlot(page, "flat");
   await chooseTexture(page, "Glass");
-  const flats = async () => {
-    const theme = await savedTheme(page, id);
-    return [theme.colors.player1flat, theme.colors.player2flat];
-  };
+  // (drawn: the theme in use; kept only by Save, task 39 fix 2)
+  const flats = () =>
+    store(
+      page,
+      "[state.ui.theme.colors.player1flat, state.ui.theme.colors.player2flat]"
+    );
   await expect
     .poll(flats)
     .toEqual([
       expect.stringMatching(/^#[0-9a-f]{6}80$/),
       expect.stringMatching(/^#[0-9a-f]{6}80$/),
     ]);
-  // (and drawn: the theme in use is the saved one)
-  expect(await store(page, "state.ui.theme.colors.player1flat")).toMatch(/80$/);
+  expect((await savedTheme(page, id)).colors.player1flat).toMatch(
+    /^#[0-9a-f]{6}$/
+  );
   // The set is left as it was
   expect((await materials(page)).players[1].flat).toBeNull();
   expect(await textureShown(page)).toBe("Glass");
@@ -651,7 +654,7 @@ test("Glass on Everything writes the six piece colours only", async ({
   await chooseTexture(page, "Glass");
   await expect
     .poll(async () => {
-      const { colors } = await savedTheme(page, id);
+      const colors = await store(page, "state.ui.theme.colors");
       return [1, 2].flatMap((p) =>
         ["flat", "special", "border"].map(
           (c) => colors[`player${p}${c}`].length
@@ -659,11 +662,16 @@ test("Glass on Everything writes the six piece colours only", async ({
       );
     })
     .toEqual([9, 9, 9, 9, 9, 9]);
-  const { colors } = await savedTheme(page, id);
+  const colors = await store(page, "state.ui.theme.colors");
   for (const key of ["board1", "board2", "board3", "secondary"]) {
     expect(colors[key], key).toMatch(/^#[0-9a-f]{6}$/);
   }
-  await closeMaterials(page);
+  // (kept by Save)
+  await saveButton(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect
+    .poll(async () => (await savedTheme(page, id)).colors)
+    .toEqual(colors);
 });
 
 test("Glass is offered for every part of the board, and no Rings part", async ({
@@ -697,10 +705,12 @@ test("Glass is offered for every part of the board, and no Rings part", async ({
   await chooseSlot(page, "board");
   await chooseTexture(page, "Glass");
   await expect
-    .poll(async () => {
-      const { colors } = await savedTheme(page, id);
-      return [colors.board1, colors.board2];
-    })
+    .poll(() =>
+      store(
+        page,
+        "[state.ui.theme.colors.board1, state.ui.theme.colors.board2]"
+      )
+    )
     .toEqual([
       expect.stringMatching(/^#[0-9a-f]{6}80$/),
       expect.stringMatching(/^#[0-9a-f]{6}80$/),
@@ -709,8 +719,12 @@ test("Glass is offered for every part of the board, and no Rings part", async ({
   await chooseSlot(page, "frame");
   await chooseTexture(page, "Glass");
   await expect
-    .poll(async () => (await savedTheme(page, id)).colors.secondary)
+    .poll(() => store(page, "state.ui.theme.colors.secondary"))
     .toMatch(/^#[0-9a-f]{6}80$/);
+  // (none of it kept before Save)
+  expect((await savedTheme(page, id)).colors.secondary).toMatch(
+    /^#[0-9a-f]{6}$/
+  );
   await closeMaterials(page);
 });
 
@@ -1231,7 +1245,7 @@ test("Reset puts back the colours Glass changed, on a theme of your own", async 
   await chooseTexture(page, "Wood");
   await chooseTexture(page, "Glass");
   await expect
-    .poll(async () => (await savedTheme(page, id)).colors.secondary)
+    .poll(() => store(page, "state.ui.theme.colors.secondary"))
     .toMatch(/80$/);
   await resetDialog(page);
   await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
@@ -1376,7 +1390,7 @@ test("Glass on parts linked to the colour they follow makes both glass", async (
 test("Reset leaves glass the theme's own see-through colours", async ({
   page,
 }) => {
-  const id = await saveCopy(
+  await saveCopy(
     page,
     "classic",
     { player2flat: "#546e7a80" },
@@ -1398,7 +1412,7 @@ test("Reset leaves glass the theme's own see-through colours", async ({
     await chooseSlot(page, "cap");
     await chooseTexture(page, "Glass");
     await expect
-      .poll(async () => (await savedTheme(page, id)).colors.player1special)
+      .poll(() => store(page, "state.ui.theme.colors.player1special"))
       .toMatch(/80$/);
     await resetDialog(page, item);
     await expect
@@ -1810,6 +1824,150 @@ test("My Materials are kept at once, with no Save", async ({ page }) => {
   await expect(footerButton(page, "Cancel")).toHaveCount(0);
   await closeMaterials(page);
   expect((await materials(page)).all).toEqual({ texture: "wood" });
+});
+
+// (task 39 fix 2) Glass's colours are the theme's, whichever set is
+// viewed: on My Materials they wait for Save too, while My Materials' own
+// values are kept at once. Cancel takes back the colours only, and the
+// part is not glass again.
+const PLAIN_CAP = /^#[0-9a-f]{6}$/;
+for (const end of ["Cancel", "Save"]) {
+  test(`Glass on My Materials, on a theme of your own, waits for Save: ${end}`, async ({
+    page,
+  }) => {
+    const id = await saveCopy(page, "classic");
+    const special = await store(page, "state.ui.theme.colors.player1special");
+    // (opaque to begin with)
+    expect(special).toMatch(PLAIN_CAP);
+    await openMaterials(page);
+    expect(await targetShown(page)).toBe("mine");
+    // My Materials alone: kept at once, Close
+    await chooseSlot(page, "flat");
+    await chooseTexture(page, "Wood");
+    await expect
+      .poll(async () => (await materials(page)).players[1].flat)
+      .toEqual(expect.objectContaining({ texture: "wood" }));
+    await expect(saveButton(page)).toHaveCount(0);
+    await expect(footerButton(page, "Close")).toBeVisible();
+    // Glass on Capstones: drawn, the stored theme as it was, Cancel and
+    // Save
+    await chooseSlot(page, "cap");
+    await chooseTexture(page, "Glass");
+    await expect
+      .poll(() => store(page, "state.ui.theme.colors.player1special"))
+      .toMatch(/80$/);
+    const glass = await store(page, "state.ui.theme.colors.player1special");
+    await expect(footerButton(page, "Cancel")).toBeVisible();
+    await expect(footerButton(page, "Close")).toHaveCount(0);
+    await expect.poll(() => saveOff(page)).toBe(false);
+    expect((await savedTheme(page, id)).colors.player1special).toBe(special);
+    if (end === "Cancel") {
+      await footerButton(page, "Cancel").click();
+      await expect(dialog(page)).toHaveCount(0);
+      expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
+        special
+      );
+      expect((await savedTheme(page, id)).colors.player1special).toBe(special);
+      // The Capstones not glass again
+      await openMaterials(page);
+      await chooseSlot(page, "cap");
+      expect(await textureShown(page)).not.toBe("Glass");
+      await expect(saveButton(page)).toHaveCount(0);
+    } else {
+      await saveButton(page).click();
+      await expect(dialog(page)).toHaveCount(0);
+      await expect
+        .poll(async () => (await savedTheme(page, id)).colors.player1special)
+        .toBe(glass);
+      expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
+        glass
+      );
+      await openMaterials(page);
+      await chooseSlot(page, "cap");
+      expect(await textureShown(page)).toBe("Glass");
+    }
+    // My Materials' Wood kept either way
+    expect((await materials(page)).players[1].flat).toEqual(
+      expect.objectContaining({ texture: "wood" })
+    );
+    await closeMaterials(page);
+  });
+}
+
+// (task 39 fix 2, c) This Theme's edit unsaved, then Glass from My
+// Materials: one unsaved change of the theme's, Cancel taking back both,
+// Save keeping both
+for (const end of ["Cancel", "Save"]) {
+  test(`This Theme's edit, then Glass from My Materials: ${end} takes both`, async ({
+    page,
+  }) => {
+    const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+    const special = await store(page, "state.ui.theme.colors.player1special");
+    await openMaterials(page);
+    expect(await targetShown(page)).toBe("theme");
+    await chooseSlot(page, "all");
+    await chooseTexture(page, "Stone");
+    await expect.poll(() => board1(page)).toBe("stone");
+    await chooseTarget(page, "mine");
+    await chooseSlot(page, "cap");
+    await chooseTexture(page, "Glass");
+    await expect
+      .poll(() => store(page, "state.ui.theme.colors.player1special"))
+      .toMatch(/80$/);
+    const glass = await store(page, "state.ui.theme.colors.player1special");
+    // Nothing kept yet
+    let saved = await savedTheme(page, id);
+    expect(saved.colors.player1special).toBe(special);
+    expect(saved.materials).toEqual(normalizeMaterialSet(WOOD));
+    await expect(footerButton(page, "Cancel")).toBeVisible();
+    if (end === "Cancel") {
+      await footerButton(page, "Cancel").click();
+      await expect(dialog(page)).toHaveCount(0);
+      expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
+        special
+      );
+      expect(await store(page, "state.ui.theme.materials")).toEqual(
+        normalizeMaterialSet(WOOD)
+      );
+      saved = await savedTheme(page, id);
+      expect(saved.colors.player1special).toBe(special);
+      expect(saved.materials).toEqual(normalizeMaterialSet(WOOD));
+    } else {
+      await saveButton(page).click();
+      await expect(dialog(page)).toHaveCount(0);
+      await expect
+        .poll(async () => (await savedTheme(page, id)).colors.player1special)
+        .toBe(glass);
+      expect((await savedTheme(page, id)).materials.all.texture).toBe("stone");
+      expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
+        glass
+      );
+    }
+  });
+}
+
+// (task 39 fix 2, d) On a built-in theme, as before: Glass from My
+// Materials waits for the name bar, and Cancel takes it back
+test("Glass on My Materials, on a built-in theme, waits for the name bar", async ({
+  page,
+}) => {
+  const themes = await store(page, "state.ui.themes");
+  const special = await store(page, "state.ui.theme.colors.player1special");
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("mine");
+  await chooseSlot(page, "cap");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(() => store(page, "state.ui.theme.colors.player1special"))
+    .toMatch(/80$/);
+  await expect(dialog(page).locator("[data-material-save]")).toBeVisible();
+  await expect(saveButton(page)).toHaveCount(0);
+  await footerButton(page, "Cancel").click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
+    special
+  );
+  expect(await store(page, "state.ui.themes")).toEqual(themes);
 });
 
 // (final m9) Drawn on every step of a drag; nothing written to the stored
@@ -3923,17 +4081,24 @@ test("Import takes a whole theme's materials alone, and refuses anything else", 
     expect(await store(page, "state.ui.theme.colors")).toEqual(colors);
     expect(await store(page, "state.ui.theme.name")).toBe("Editor classic");
     const before = await store(page, "state.ui.theme.materials");
-    // Anything else: the error, and nothing changed
+    // Anything else, a theme whose materials are none among it: the error,
+    // and nothing changed. (Each code's own turn: the box it is put in for
+    // pasting by hand holds it once the import has refused it.)
+    const box = dialog(page).locator(".import-button textarea");
     for (const code of [
       "not code",
       "7",
       JSON.stringify({ ...theme, materials: undefined }),
+      JSON.stringify({ ...theme, materials: {} }),
       JSON.stringify({ hello: "there" }),
     ]) {
       await importCode(page, code);
+      await expect(box, code).toHaveValue(code);
       await expect(dialog(page)).toContainText(
         "That isn't valid materials code"
       );
+      // (and still nothing changed a moment on)
+      await page.evaluate(() => window.app.$nextTick().then(() => null));
       expect(await store(page, "state.ui.theme.materials"), code).toEqual(
         before
       );
@@ -4025,23 +4190,34 @@ test("the footer fits at 360px wide", async ({ page }) => {
         width: box.right <= window.innerWidth + 0.5 && box.left >= -0.5,
       };
     }, what);
+  const sharing = await store(page, "state.ui.nativeSharing");
   try {
     await saveCopy(page, "classic", {}, { materials: WOOD });
-    await openMaterials(page);
-    await chooseSlot(page, "all");
-    await chooseTexture(page, "Metal");
-    await expect.poll(() => saveOff(page)).toBe(false);
-    expect(await fits("a theme of your own")).toEqual({
-      what: "a theme of your own",
-      labels: [/^Reset/i, /^Copy$/i, /^Cancel$/i, /^Save$/i].map((label) =>
-        expect.stringMatching(label)
-      ),
-      inside: true,
-      oneRow: true,
-      apart: true,
-      width: true,
-    });
-    await closeMaterials(page);
+    // (task 39 fix 2) With native sharing, as on a phone, the button reads
+    // Share, a letter wider
+    for (const share of [false, true]) {
+      await setUI(page, "nativeSharing", share);
+      await openMaterials(page);
+      await chooseSlot(page, "all");
+      await chooseTexture(page, "Metal");
+      await expect.poll(() => saveOff(page)).toBe(false);
+      const what = `a theme of your own${share ? ", sharing" : ""}`;
+      expect(await fits(what)).toEqual({
+        what,
+        labels: [
+          /^Reset/i,
+          share ? /^Share$/i : /^Copy$/i,
+          /^Cancel$/i,
+          /^Save$/i,
+        ].map((label) => expect.stringMatching(label)),
+        inside: true,
+        oneRow: true,
+        apart: true,
+        width: true,
+      });
+      await closeMaterials(page);
+    }
+    await setUI(page, "nativeSharing", sharing);
     await setUI(page, "themeID", "classic");
     await openMaterials(page);
     await chooseTarget(page, "theme");
@@ -4071,6 +4247,7 @@ test("the footer fits at 360px wide", async ({ page }) => {
     expect(bar).toBe(true);
     await closeMaterials(page);
   } finally {
+    await setUI(page, "nativeSharing", sharing);
     await page.setViewportSize(viewport);
   }
 });

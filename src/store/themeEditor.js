@@ -8,10 +8,9 @@
 //   and its own only: the theme editor's Save, the materials editor's Save
 //   (a theme of your own) or its name bar (a built-in theme, saved as a
 //   theme of your own). The other editor's unsaved changes stay drawn, and
-//   unsaved, on the theme saved.
-// - The one exception: the colours the materials editor writes for Glass
-//   while it edits My Materials (a setting, kept at once) are kept at once
-//   on a theme of your own chosen as the editors opened.
+//   unsaved, on the theme saved. This holds for the colours the materials
+//   editor writes for Glass whichever set it shows: they are the theme's.
+//   (My Materials themselves are a setting, kept at once, not the theme's.)
 // - A change belongs to the editor that made it last: a key both changed is
 //   the later one's.
 // - Each editor's Cancel (any close but Save) takes back its own changes at
@@ -22,9 +21,8 @@
 //   keeps its changes as its own, unsaved, till it opens again.
 // - The last editor closed puts back what was not kept, as it starts to
 //   close.
-// - A slider dragged: each step drawn; a Glass colour on My Materials kept
-//   as the drag ends (or the editor closes), not on every step.
-import { cloneDeep, isEqual, union } from "lodash";
+// - A slider dragged: each step drawn, nothing kept till Save.
+import { cloneDeep, isEqual } from "lodash";
 import { computeMissing } from "../themes";
 import { normalizeMaterialSet } from "../utils/materials";
 import { changedKeys, getKey, setKey, withKeys } from "../utils/themeKeys";
@@ -32,8 +30,8 @@ import { withSavedTheme } from "../utils/themeNames";
 
 const otherOf = (editor) => (editor === "theme" ? "materials" : "theme");
 
-// The stored theme a change to `theme` is kept in at once: a theme of your
-// own chosen as the editors opened
+// The stored theme a change to `theme` is saved in by the materials
+// editor's Save: a theme of your own chosen as the editors opened
 const storedFor = (state, rootState, theme) =>
   !theme.isBuiltIn &&
   state.initialTheme &&
@@ -43,7 +41,7 @@ const storedFor = (state, rootState, theme) =>
 // What an editor changed since it opened: `snapshot`, the theme as stored
 // (or built: "the saved theme"), renewed by each Save and by another theme
 // chosen; `start`, the theme as it opened (or was last saved); `opened`,
-// that, with what has been kept at once since; `touched`, the keys it
+// that, with what the other editor's Save has kept since; `touched`, the keys it
 // changed since and has not saved; and `others`, the keys the other editor
 // changed since, as it left them.
 // `keep`: it is closing in the other's place, or hidden, and takes nothing
@@ -85,9 +83,6 @@ export default {
     // The set it last edited, kept while it is hidden by a narrow screen or
     // closed in the theme editor's place, and shown again on that set
     materialsChoice: null,
-    // Keys the materials editor changed in a stored theme during a drag
-    // on My Materials, kept as it ends (KEEP_DEFERRED)
-    deferred: [],
   }),
   getters: {
     // The keys `editor` changed and has not saved
@@ -208,9 +203,6 @@ export default {
       });
       state.sessions = sessions;
     },
-    SET_DEFERRED(state, keys) {
-      state.deferred = keys;
-    },
     SET_MATERIALS_TARGET(state, target) {
       state.materialsTarget = target || null;
     },
@@ -248,8 +240,7 @@ export default {
     // What a closing editor takes back, at once. The last one: whatever
     // was not kept. One beside the other: its own changes, each key as it
     // was when it opened, or as the other has made it since.
-    TAKE_BACK({ state, commit, dispatch, rootState }, editor) {
-      dispatch("KEEP_DEFERRED");
+    TAKE_BACK({ state, commit, rootState }, editor) {
       const session = state.sessions[editor];
       if (!session || session.keep || session.done) {
         return;
@@ -327,35 +318,26 @@ export default {
         commit("SET_MATERIALS_CHOICE", target);
       }
     },
-    // A change drawn, by `editor`; `keep`, the materials editor's Glass on
-    // My Materials, kept at once on a theme of your own
-    PREVIEW({ state, commit, dispatch, rootState }, { editor, theme, keep }) {
+    // A change drawn, by `editor`, unsaved till its Save
+    PREVIEW({ commit, rootState }, { editor, theme }) {
       const keys = changedKeys(rootState.ui.theme, theme);
       if (!keys.length) {
         return;
       }
       commit("TOUCH", { editor, keys, theme });
       commit("ui/SET_THEME", theme, { root: true });
-      if (keep && storedFor(state, rootState, theme)) {
-        // (a slider held: kept as it is let go)
-        const deferred = union(state.deferred, keys);
-        if (rootState.ui.sliding) {
-          commit("SET_DEFERRED", deferred);
-        } else {
-          commit("SET_DEFERRED", []);
-          dispatch("STORE_KEYS", deferred);
-        }
-      }
     },
-    // `keys` kept in the stored theme, as drawn
-    STORE_KEYS({ state, commit, dispatch, rootState }, keys) {
+    // The materials editor's Save, on a theme of your own: its changes kept
+    // in the stored theme, as drawn, the theme editor's left unsaved
+    SAVE_OWN({ state, commit, dispatch, getters, rootState }, editor) {
+      const keys = getters.keysOf(editor);
       const theme = rootState.ui.theme;
       const stored = storedFor(state, rootState, theme);
       if (!stored || !keys.length) {
         return;
       }
       const kept = withKeys(cloneDeep(stored), keys, theme);
-      dispatch(
+      const saved = dispatch(
         "ui/SET_UI",
         [
           "themes",
@@ -367,27 +349,12 @@ export default {
       );
       commit("SET_INITIAL_KEYS", { keys, theme });
       commit("KEPT", { keys, theme });
-    },
-    // What a drag changed, kept as it ends (or as an editor closes, or
-    // another theme is chosen)
-    KEEP_DEFERRED({ state, commit, dispatch }) {
-      const keys = state.deferred;
-      if (keys.length) {
-        commit("SET_DEFERRED", []);
-        dispatch("STORE_KEYS", keys);
-      }
-    },
-    // The materials editor's Save, on a theme of your own: its changes kept
-    // in the stored theme, the theme editor's left unsaved
-    SAVE_OWN({ getters, dispatch }, editor) {
-      dispatch("KEEP_DEFERRED");
-      return dispatch("STORE_KEYS", getters.keysOf(editor));
+      return saved;
     },
     // The theme as a theme of your own, under `theme.name`, and chosen, by
     // `editor` (the theme editor's Save, the materials editor's name bar):
     // its changes saved; the other's still drawn, and still unsaved
     async SAVE({ state, commit, dispatch, rootState }, { editor, theme }) {
-      dispatch("KEEP_DEFERRED");
       const otherEditor = otherOf(editor);
       const other = state.sessions[otherEditor];
       const keys = other ? Object.keys(other.touched) : [];

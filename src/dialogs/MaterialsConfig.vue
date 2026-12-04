@@ -218,7 +218,6 @@
             "
             :disable="!themeUnsaved"
             :flat="!themeUnsaved"
-            v-close-popup
           />
         </template>
         <q-btn v-else :label="$t('Close')" color="primary" flat v-close-popup />
@@ -340,7 +339,7 @@ export default {
       return Boolean(this.theme.isBuiltIn) && this.themeUnsaved;
     },
     canShare() {
-      return this.$store.state.nativeSharing;
+      return this.$store.state.ui.nativeSharing;
     },
     isValid() {
       return (
@@ -452,13 +451,10 @@ export default {
         }
       }
     },
-    // A slider let go: the drag's Glass colours on My Materials kept in a
-    // theme of your own (themeEditor/PREVIEW draws each step, and keeps
-    // them as it ends)
+    // A slider let go: its last step drawn at once
     "$store.state.ui.sliding"(sliding) {
       if (!sliding) {
         this.sendTheme.flush();
-        this.$store.dispatch("themeEditor/KEEP_DEFERRED");
       }
     },
     // A change from elsewhere (not one this dialog sent)
@@ -582,18 +578,20 @@ export default {
       this.sendTheme.flush();
     },
     // The working theme drawn, as this editor's change, to wait for its
-    // Save (themeEditor/PREVIEW); Glass's colours on My Materials kept at
-    // once in a theme of your own
+    // Save (themeEditor/PREVIEW), whichever set is viewed: Glass's colours
+    // are the theme's
     showTheme() {
       this.$store.dispatch("themeEditor/PREVIEW", {
         editor: "materials",
         theme: this.theme,
-        keep: this.target === "mine",
       });
       this.sentTheme = cloneDeep(this.$store.state.ui.theme);
     },
     // A theme of your own's changes kept, and the editor closed (its
-    // Save): the theme editor's own changes, if it is open, left to it
+    // Save): the theme editor's own changes, if it is open, left to it.
+    // (Closed here, not by v-close-popup: with My Materials viewed, the
+    // save leaves nothing unsaved, and the footer's Close takes the
+    // button's place before the click is done)
     saveTheme() {
       if (!this.themeUnsaved) {
         return;
@@ -604,6 +602,7 @@ export default {
         .dispatch("themeEditor/SAVE_OWN", "materials")
         // (closing: nothing of its own left to take back)
         .then(() => this.$store.dispatch("themeEditor/LEAVE", "materials"));
+      this.close();
     },
     // The built-in theme's changes saved as a theme of your own, and chosen
     save() {
@@ -679,7 +678,8 @@ export default {
       }
       const slots = Object.keys(emptyMaterialSet());
       if (isPlainObject(code) && "colors" in code) {
-        code = code.materials;
+        // (a theme without materials, or with none among them: no code)
+        code = hasMaterials(code.materials) ? code.materials : null;
       } else if (
         !isPlainObject(code) ||
         !Object.keys(code).some((key) => slots.includes(key))
@@ -711,7 +711,6 @@ export default {
       this.restored = true;
       this.sendMaterials.flush();
       this.sendTheme.flush();
-      this.$store.dispatch("themeEditor/KEEP_DEFERRED");
     },
     // Closed as its Close closes it
     close() {
