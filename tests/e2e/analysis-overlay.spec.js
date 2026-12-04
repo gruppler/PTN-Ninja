@@ -68,6 +68,39 @@ const CASES = {
   },
 };
 
+test("a placement's outline lies wholly outside its piece", async ({
+  page,
+}) => {
+  await CASES.placements(page);
+  await expect(page.locator("svg.analysis-overlay").first()).toBeAttached();
+  const drawn = await overlayElements(page);
+  // Each outline is followed by the piece it goes round. A faint piece is
+  // see-through: an outline under it would show through it.
+  const outlines = drawn
+    .map((el, i) => [el, drawn[i + 1]])
+    .filter(([el]) => el.classes === "placement-outline");
+  expect(outlines.length).toBe(4);
+  outlines.forEach(([outline, piece]) => {
+    expect(piece.tag).toBe(outline.tag);
+    // How far the piece's border reaches out from its path, and how near
+    // the outline's inner edge comes to it
+    const out = piece["stroke-width"] / 2;
+    const gap = outline["stroke-width"] / 2;
+    if (piece.tag === "circle") {
+      expect(outline.r - gap).toBeGreaterThanOrEqual(piece.r + out - 1e-4);
+    } else {
+      expect(outline.x + gap).toBeLessThanOrEqual(piece.x - out + 1e-4);
+      expect(outline.y + gap).toBeLessThanOrEqual(piece.y - out + 1e-4);
+      expect(outline.x + outline.width - gap).toBeGreaterThanOrEqual(
+        piece.x + piece.width + out - 1e-4
+      );
+      expect(outline.y + outline.height - gap).toBeGreaterThanOrEqual(
+        piece.y + piece.height + out - 1e-4
+      );
+    }
+  });
+});
+
 for (const name of Object.keys(CASES)) {
   test(`2D overlay is unchanged: ${name}`, async ({ page }) => {
     await CASES[name](page);

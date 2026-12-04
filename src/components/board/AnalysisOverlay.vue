@@ -214,12 +214,24 @@ export default {
           group.forEach((m, i) => {
             const elements = [];
             const el = this.createStoneElement(m, center, offsets[i], scale);
-            // TRIAL: outlined in the primary colour, outside its border
+            // TRIAL: outlined in the primary colour, outside its border:
+            // a ring wholly outside the piece, which is see-through when
+            // the suggestion is faint and would show an outline under it
             if (PLACEMENT_OUTLINE) {
+              const out = (el.strokeWidth + PLACEMENT_OUTLINE) / 2;
               elements.push({
                 ...el,
+                ...(el.shape === "cap"
+                  ? { r: el.r + out }
+                  : {
+                      x: el.x - out,
+                      y: el.y - out,
+                      w: el.w + out * 2,
+                      h: el.h + out * 2,
+                      rx: el.rx + out,
+                    }),
                 classes: "placement-outline",
-                strokeWidth: el.strokeWidth + PLACEMENT_OUTLINE * 2,
+                strokeWidth: PLACEMENT_OUTLINE,
               });
             }
             elements.push(el);

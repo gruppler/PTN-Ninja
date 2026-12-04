@@ -131,10 +131,10 @@ const stencil = (material, use) => {
 const BADGE_BORDER = 0.14;
 const CELL_PX = 64;
 const DIGITS = "0123456789";
-// How much of the border colour tints a small piece's sides, so that its
+// How much darker a small capstone's sides are than its top, so that its
 // shape reads without light
-const SIDE_TINT = 0.3;
-// and of a flat's and a wall's narrow edges
+const SIDE_SHADE = 0.3;
+// How much of the border colour tints a flat's and a wall's narrow edges
 const EDGE_TINT = 0.15;
 // How short a head may look, of its length, when it points toward the eye
 // or away: 0.6 of it, so never shorter than 0.6 of its width
@@ -865,7 +865,12 @@ export function createSuggestions(parent, invalidate = () => {}) {
         // their sides tinted a little so that their shape reads
         const fill = colorOf(isCap ? player.cap : player.flat);
         const border = colorOf(isCap ? player.capBorder : player.border);
-        const sides = fill.clone().lerp(border, isCap ? SIDE_TINT : EDGE_TINT);
+        // (a capstone's sides are shaded, as light from above leaves them:
+        // tinted with its border, which may be lighter than it, they would
+        // read as a wide border on one side of it)
+        const sides = isCap
+          ? fill.clone().multiplyScalar(1 - SIDE_SHADE)
+          : fill.clone().lerp(border, EDGE_TINT);
         const alpha = fades.get(piece.key).opacity;
         // A flat lies with its base on the board; a wall is the flat stood
         // on edge on its diagonal; a capstone's base is at its origin
