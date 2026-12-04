@@ -1128,6 +1128,8 @@ test("suggestions and the bar follow the board's turn, size and layout", async (
 test("they survive a lost context and a change of quality", async ({
   page,
 }) => {
+  // (the context's return and the change of tier each compile the scene)
+  test.setTimeout(180000);
   await page.setViewportSize({ width: 1600, height: 1200 });
   await setUI(page, "showEval", true);
   await setUI(page, "boardEvalBar", true);
