@@ -14,10 +14,14 @@
       <q-item
         v-for="engine in shownEngines"
         :key="engine.value"
-        :to="{ name: 'bot', params: { botID: engine.value } }"
+        :to="
+          engine.canEdit
+            ? { name: 'bot', params: { botID: engine.value } }
+            : undefined
+        "
+        :clickable="engine.canEdit"
+        v-ripple="engine.canEdit"
         :data-engine="engine.value"
-        clickable
-        v-ripple
       >
         <q-item-section
           v-if="canDrag"
@@ -37,7 +41,7 @@
             {{ engine.version }}
           </q-item-label>
         </q-item-section>
-        <q-item-section side>
+        <q-item-section v-if="engine.canEdit" side>
           <q-icon name="forward" />
         </q-item-section>
       </q-item>
@@ -65,11 +69,15 @@
       <q-item
         v-for="engine in shownOtherEngines"
         :key="engine.value"
-        :to="{ name: 'bot', params: { botID: engine.value } }"
+        :to="
+          engine.canEdit
+            ? { name: 'bot', params: { botID: engine.value } }
+            : undefined
+        "
+        :clickable="engine.canEdit"
+        v-ripple="engine.canEdit"
         :data-engine="engine.value"
         data-added="false"
-        clickable
-        v-ripple
       >
         <q-item-section
           v-if="canDrag"
@@ -89,28 +97,11 @@
             {{ engine.version }}
           </q-item-label>
         </q-item-section>
-        <q-item-section side>
+        <q-item-section v-if="engine.canEdit" side>
           <q-icon name="forward" />
         </q-item-section>
       </q-item>
     </draggable>
-
-    <q-separator />
-    <q-item
-      @click="addEngine"
-      :disable="!canAddBot"
-      data-action="add-engine"
-      clickable
-      v-close-popup
-      v-ripple
-    >
-      <q-item-section avatar>
-        <q-icon name="add" />
-      </q-item-section>
-      <q-item-section>
-        <q-item-label>{{ $t("Add Engine") }}</q-item-label>
-      </q-item-section>
-    </q-item>
   </q-list>
 </template>
 
@@ -124,9 +115,6 @@ export default {
   components: { draggable },
   inject: { settingsQuery: { default: () => () => "" } },
   computed: {
-    canAddBot() {
-      return this.$store.getters["analysis/canAddBot"];
-    },
     // The Engines tab always keeps one slot
     canHide() {
       return this.$store.state.analysis.activeBots.length > 1;
@@ -212,18 +200,6 @@ export default {
           this.$store.dispatch("analysis/REMOVE_ACTIVE_BOT", index);
         }
       }
-    },
-    // Close Settings (v-close-popup), show the Engines tab, and add an empty
-    // slot as its Add Engine button does, with the slot expanded so its
-    // engine picker is open
-    addEngine() {
-      this.$store.dispatch("ui/SET_UI", ["showText", true]);
-      this.$store.dispatch("ui/SET_UI", ["textTab", "engines"]);
-      this.$store.dispatch("analysis/SET_BOT_COLLAPSED", {
-        botName: null,
-        collapsed: false,
-      });
-      this.$store.dispatch("analysis/ADD_ACTIVE_BOT", null);
     },
   },
 };

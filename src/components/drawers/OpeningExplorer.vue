@@ -371,7 +371,8 @@ import hashObject from "object-hash";
 import { OPENING_DB_API } from "../../constants";
 import { checkResponse, describeFetchError } from "../../utils/fetchError";
 const openingsEndpoint = `${OPENING_DB_API}/opening`;
-const databasesEndpoint = `${OPENING_DB_API}/databases`;
+// Without `openings=all` the server lists the standard-opening databases only
+const databasesEndpoint = `${OPENING_DB_API}/databases?openings=all`;
 
 export default {
   name: "OpeningExplorer",
@@ -394,7 +395,7 @@ export default {
       dbGames: [],
       /**
        * List of available databases that can be queried by their index
-       * @type { {include_bot_games: bool, min_rating: number, size: number}[]? }
+       * @type { {include_bot_games: bool, min_rating: number, size: number, opening?: string}[]? }
        */
       databases: [],
       // What went wrong reaching the database, shown in place of results
@@ -450,9 +451,19 @@ export default {
       return this.dbPositions[this.tps] || null;
     },
     /**
-     * Select the ID of the database to use for the current board size and search filters
+     * The opening whose databases hold games like the current one. Each
+     * opening the server knows has databases of its own, because its games
+     * begin differently; every other opening starts like a standard game.
+     */
+    dbOpening() {
+      return this.game.config.openingDoubleBlackStack
+        ? "double black stack"
+        : "swap";
+    },
+    /**
+     * Select the ID of the database to use for the current board size, opening and search filters
      * @returns The ID of the best matching DB, `null` if there isn't any.
-     * board-size and include-bot-games are hard filters, min-rating is soft.
+     * board-size, opening and include-bot-games are hard filters, min-rating is soft.
      */
     databaseIdToQuery() {
       if (!this.databases || !this.databases.length) {
@@ -460,7 +471,9 @@ export default {
       }
 
       const dbsOfCorrectSize = this.databases.filter(
-        ({ size }) => size == this.game.config.size
+        ({ size, opening }) =>
+          size == this.game.config.size &&
+          (opening || "swap") === this.dbOpening
       );
       const dbsMatchingBotFilter = dbsOfCorrectSize.filter(
         ({ include_bot_games }) =>
@@ -545,8 +558,15 @@ export default {
         this.dbGamesExpanded = true;
       }
     },
+    // The opening is part of the hash: positions are cached by TPS, and the
+    // empty board is the same TPS in every opening. Read from the store
+    // because data() calls this before the computed properties exist.
     hashDBSettings(settings) {
-      return hashObject(omit(settings, "maxSuggestedMoves"));
+      const hashed = omit(settings, "maxSuggestedMoves");
+      if (this.$store.state.game.config.openingDoubleBlackStack) {
+        hashed.opening = "double black stack";
+      }
+      return hashObject(hashed);
     },
 
     // Rebuild the store's openingPositions map from the component's local
@@ -933,6 +953,12 @@ export default {
     "$store.state.ui.analysisSections.dbGames"(value) {
       if (this.dbGamesExpanded !== value) {
         this.dbGamesExpanded = value;
+      }
+    },
+    dbOpening() {
+      this.dbSettingsHash = this.hashDBSettings(this.dbSettings);
+      if (!this.isOffline) {
+        this.queryDBPosition();
       }
     },
     dbSettings: {

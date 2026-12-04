@@ -133,6 +133,10 @@
         />
       </div>
     </div>
+
+    <template v-slot:footer>
+      <settings-backup />
+    </template>
   </large-dialog>
 </template>
 
@@ -140,6 +144,7 @@
 import { scroll } from "quasar";
 import { debounce } from "lodash";
 import { CATEGORIES, byId, entryState, search } from "../settings/registry";
+import SettingsBackup from "../components/settings/SettingsBackup";
 
 // An element's top in the page layout, ignoring scrolling and transforms
 const layoutTop = (element) => {
@@ -152,6 +157,7 @@ const layoutTop = (element) => {
 
 export default {
   name: "Settings",
+  components: { SettingsBackup },
   provide() {
     // Lets rows that list live data (e.g. engines) narrow to the search
     return { settingsQuery: () => this.searchQuery };
@@ -350,8 +356,12 @@ export default {
         // its content
         const layout =
           this.$refs.body && this.$refs.body.closest(".q-layout-container");
+        // Less the footer, which the page's bottom padding makes room for
+        const footer = page
+          ? parseFloat(getComputedStyle(page).paddingBottom) || 0
+          : 0;
         this.bodyMinHeight = layout
-          ? Math.max(0, layout.clientHeight - this.stickyTop)
+          ? Math.max(0, layout.clientHeight - this.stickyTop - footer)
           : 0;
       });
     },

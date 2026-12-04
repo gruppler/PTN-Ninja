@@ -37,7 +37,6 @@ const defaultState = {
   showContinuation: true,
   analyzeBackward: true, // Analyze Game/Branch sweep from the end to the start
   autoSaveEachPosition: false,
-  autoSaveOnSearchComplete: false,
   dbSettings: {
     includeBotGames: false,
     openGamesInNewTab: false,
@@ -133,14 +132,17 @@ if (state.botMetaOverrides && typeof state.botMetaOverrides === "object") {
 
 // Backward compatibility
 defaults(state, defaultState);
-if (
-  LocalStorage.has("autoSaveAfterSearch") &&
-  !LocalStorage.has("autoSaveEachPosition") &&
-  !LocalStorage.has("autoSaveOnSearchComplete")
-) {
-  state.autoSaveOnSearchComplete = !!state.autoSaveAfterSearch;
-}
-delete state.autoSaveAfterSearch;
+// Auto-save was once two settings, after each position and on search
+// completion, and before that one named autoSaveAfterSearch. Either of the
+// older ones being on means auto-save is on.
+["autoSaveOnSearchComplete", "autoSaveAfterSearch"].forEach((key) => {
+  if (!LocalStorage.has(key)) return;
+  if (LocalStorage.getItem(key) === true) {
+    state.autoSaveEachPosition = true;
+    LocalStorage.set("autoSaveEachPosition", true);
+  }
+  LocalStorage.remove(key);
+});
 // Legacy global evalMarkThresholds has been moved to per-engine meta
 delete state.evalMarkThresholds;
 if (

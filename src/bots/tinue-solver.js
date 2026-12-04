@@ -5,7 +5,8 @@ import Ply, { pliesEqual } from "../Game/PTN/Ply";
 import {
   sweepPosition,
   streamSearchPosition,
-  proveQuiet,
+  proveTinue,
+  listWinners,
   scorePosition,
   analyzeDefenses,
   findTinueOrigin,
@@ -41,6 +42,9 @@ const PLAYED_MUTATIONS = new Set([
 ]);
 const countWarmWins = (arr) => arr.filter(isWarmWin).length;
 
+// How many defenses of a lost position are listed
+const DEFENSES_SHOWN = 3;
+
 // score_moves never labels a whole position, which is why nothing here reads
 // a defender's prospects out of it. Even a completed proof leaves most moves
 // at the position after its winning move `unknown` — a scoped search only
@@ -62,8 +66,10 @@ export default class TinueSolverBot extends Bot {
       description: "analysis.engines_description.tinue-solver",
       isInteractive: true,
       sizeHalfKomis: { 5: [0], 6: [0], 7: [0] },
-      // It reports a verdict, not an evaluation, so there is nothing to normalize
-      meta: { hideNormalization: true },
+      // It reports a verdict, not an evaluation, so there is nothing to
+      // normalize and no evaluation marks to set thresholds for. That leaves
+      // the Edit Engine dialog empty, so it isn't offered.
+      meta: { hideNormalization: true, noEditDialog: true },
       settings: {
         limitTypes: ["depth", "nodes"],
         // Depth 11 proves ~97% of the 6x6 tinues in the labelled PlayTak
@@ -79,10 +85,10 @@ export default class TinueSolverBot extends Bot {
         // is reflected as a `"` annotation on that ply. UI exposes this
         // toggle in the bot settings drawer.
         autoMarkTinue: true,
-        // When true, a search that proves no strict tinue goes on to search
-        // every move. Off by default: quiet tinues are rare, and the wider
-        // search costs far more than the strict one. See searchPosition.
-        findQuietTinue: false,
+        // When true, a search that proves no tak-chain tinue goes on to search
+        // every move. Off by default: non-tak tinues are rare, and the wider
+        // search costs far more than the tak-chain one. See searchPosition.
+        findNonTakTinue: false,
       },
       // Tinuë depth is always odd: an attacker-to-move position needs
       // an attacker→defender→...→attacker road sequence. Min 3 so we
@@ -218,15 +224,13 @@ export default class TinueSolverBot extends Bot {
   // board; navigating there is the caller's choice.
   //
   // Works for wins that were *missed* in game, which is much of the point:
-  // the walk solves each position and never asks what was played, so a
-  // forced win the attacker overlooked is found exactly like one they took.
+  // the walk solves each position, so a forced win the attacker overlooked
+  // is found exactly like one they took.
   //
-  // Note what the result does and does not claim. It says a forced win
-  // existed at every attacker turn from the origin onward — not that one
-  // continuous line ran through them. If the attacker had a win, threw it
-  // away, and the opponent later handed back a different one, both turns
-  // are still genuinely forced, so the span is honest but the wins need
-  // not be the same win.
+  // The result is one continuous win: from the origin onward the attacker
+  // had a forced win at every turn and the defender was lost after every
+  // move the attacker played, whether or not it was the quickest one. A win
+  // thrown away and handed back later starts over at the later blunder.
   async findOrigin(plyID) {
     if (plyID == null || !this.game) {
       return null;
@@ -252,7 +256,7 @@ export default class TinueSolverBot extends Bot {
       maxPlies: Number(this.settings.depth) || 9,
       maxNodes: Number(this.settings.nodes) || 0,
       // The origin is scope-relative, so it is traced under the same scope
-      // the sweep marks with. A strict walk answers "when did the tak-chain
+      // the sweep marks with. A tak-chain walk answers "when did the tak-chain
       // win become forced".
       scope: SCOPE_TAK_CHAIN,
     };
@@ -391,6 +395,20 @@ export default class TinueSolverBot extends Bot {
     }
   }
 
+  // The moves played from `tps`, in any branch, as bare PTN: no marks.
+  playedMoves(tps) {
+    const game = this.game;
+    const plies = game && game.ptn && game.ptn.allPlies;
+    if (!plies) return [];
+    const moves = new Set();
+    for (const ply of plies) {
+      if (ply && ply.tpsBefore === tps && ply.text) {
+        moves.add(String(ply.text).replace(/[?!'"*]+$/, ""));
+      }
+    }
+    return [...moves];
+  }
+
   // Always sweep back-to-front, whatever the "Analyze backward" setting:
   // late positions are usually simpler and prove fast on their own, then
   // their TT entries seed the searches at earlier positions. The base Bot
@@ -465,7 +483,9 @@ export default class TinueSolverBot extends Bot {
     const suggestions = winners.map((winner) => {
       const isPrimary = winner === primaryFirstMove;
       return {
-        pv: isPrimary ? result.pv : [winner],
+        // A copy: storing a result takes its pv apart, and the same result
+        // is shown again as more winners join it
+        pv: isPrimary ? result.pv.slice() : [winner],
         time,
         // A bound is not a depth searched, and leaving it out lets the exact
         // result replace this one: results for the same first move are kept
@@ -584,14 +604,14 @@ export default class TinueSolverBot extends Bot {
   async tryScoreShortCircuit(tps, size, t0, plyID, options) {
     // score_moves reads verdicts out of the TT namespace belonging to the
     // scope it is given, so this must probe the scope that populated the
-    // TT. Every search starts strict, so that namespace is asked first. A
-    // quiet search writes its own, and only runs where strict came back
-    // empty, so it is asked second and only when quiet searches are on.
+    // TT. Every search starts tak-chain, so that namespace is asked first. A
+    // non-tak search writes its own, and only runs where tak-chain came back
+    // empty, so it is asked second and only when non-tak searches are on.
     const stmIsP1 = Number(String(tps).split(" ")[1]) === 1;
     let stmScores;
     try {
       stmScores = await scorePosition(tps, size, stmIsP1, SCOPE_TAK_CHAIN);
-      if (!countWarmWins(stmScores) && this.settings.findQuietTinue) {
+      if (!countWarmWins(stmScores) && this.settings.findNonTakTinue) {
         stmScores = await scorePosition(tps, size, stmIsP1, SCOPE_FULL);
       }
     } catch (e) {
@@ -617,10 +637,29 @@ export default class TinueSolverBot extends Bot {
       }
       return bundle;
     }
-    const lost = await this.lostReport(tps, size, plyID, options, true);
-    return lost
-      ? this.buildDefenseBundle(tps, lost, Math.round(performance.now() - t0))
-      : null;
+    // Asked in the scope the previous position was proven in, and with no
+    // depth limit of its own: a proof search's win can run past the Depth
+    // limit, and every reply to it is already in the table.
+    const scopes = this.settings.findNonTakTinue
+      ? [SCOPE_TAK_CHAIN, SCOPE_FULL]
+      : [SCOPE_TAK_CHAIN];
+    for (const scope of scopes) {
+      const lost = await this.lostReport(
+        tps,
+        size,
+        plyID,
+        { ...options, maxPlies: 99, scope },
+        true
+      );
+      if (lost) {
+        return this.buildDefenseBundle(
+          tps,
+          lost,
+          Math.round(performance.now() - t0)
+        );
+      }
+    }
+    return null;
   }
 
   async searchPosition(size, halfKomi, tps, plyID) {
@@ -635,33 +674,36 @@ export default class TinueSolverBot extends Bot {
       this.state.isAnalyzingGame || this.state.isAnalyzingBranch
     );
     const isInteractive = this.isInteractiveSearch();
-    // The Find Quiet Tinuës setting: go on to search every move where the
-    // strict search proves nothing.
+    // The Find Non-tak Tinuës setting: go on to search every move where the
+    // tak-chain search proves nothing.
     //
-    // It is never searched *instead* of strict, because under a budget
+    // It is never searched *instead* of tak-chain, because under a budget
     // searching every move finds FEWER tinues than searching only tak
-    // threats. Over 120 6x6 positions at depth 9 with a 500k cap, strict
+    // threats. Over 120 6x6 positions at depth 9 with a 500k cap, tak-chain
     // resolved 100% and proved 17 tinues at a 47ms median; full resolved
-    // 24%, aborted on 91, and proved 14 — losing three that strict had
+    // 24%, aborted on 91, and proved 14 — losing three that tak-chain had
     // proved in under 2k nodes. Widening the move set widens the tree
-    // faster than it finds the win. So strict always goes first, and the
+    // faster than it finds the win. So tak-chain always goes first, and the
     // setting only decides whether its "nothing here" is the last word.
-    const findQuiet = !!this.settings.findQuietTinue;
+    const findQuiet = !!this.settings.findNonTakTinue;
 
-    // Every search starts strict.
+    // Every search starts tak-chain.
     const scope = SCOPE_TAK_CHAIN;
     // The limits bound a single position so one runaway can't stall a whole
     // sweep. Interactive mode ignores them, since it runs until the user
-    // navigates away — unless a quiet search is to follow, where they are
-    // what ends the strict phase and hands off: unbounded, strict would
+    // navigates away — unless a non-tak search is to follow, where they are
+    // what ends the tak-chain phase and hands off: unbounded, tak-chain would
     // never finish on a hard position (a dense 6x6 can spend 9 minutes on
-    // depth 13 alone) and the quiet search would never start. Nothing is
-    // lost by capping it there, because the quiet phase searches every
-    // legal move at unbounded depth and so subsumes a deeper strict search.
+    // depth 13 alone) and the non-tak search would never start. Nothing is
+    // lost by capping it there, because the non-tak phase searches every
+    // legal move at unbounded depth and so subsumes a deeper tak-chain search.
     const unbounded = isInteractive && !findQuiet;
-    const maxPlies = unbounded ? 99 : Number(this.settings.depth) || 9;
-    const maxNodes = unbounded ? 0 : Number(this.settings.nodes) || 0;
-    const searchOptions = { maxPlies, maxNodes, scope };
+    const maxPlies = Number(this.settings.depth) || 9;
+    const maxNodes = Number(this.settings.nodes) || 0;
+    // What the tak-chain phase runs to, as attacker and then as defender
+    const searchOptions = unbounded
+      ? { maxPlies: 99, maxNodes: 0, scope }
+      : { maxPlies, maxNodes, scope };
 
     // Fast path: rebuild the panel out of the TT when it already holds the
     // answer, so navigating inside a proven tinue subtree costs nothing.
@@ -691,15 +733,24 @@ export default class TinueSolverBot extends Bot {
       }
     }
 
+    // A sweep lists every winning first move it has the budget for, and
+    // marks the played move if it is one of them. Named here, the played
+    // moves are checked first, so the budget cannot be what costs them
+    // their mark.
+    const tryFirst = isSweep ? this.playedMoves(tps) : [];
+
     const request = {
       kind: isSweep ? "sweep" : "stream",
       tps,
       size,
-      max_plies: maxPlies,
-      max_nodes: maxNodes,
+      max_plies: searchOptions.maxPlies,
+      max_nodes: searchOptions.maxNodes,
       scope,
+      ...(tryFirst.length ? { try_first: tryFirst.join(" ") } : {}),
     };
-    this.onSend(request);
+    if (!unbounded) {
+      this.onSend(request);
+    }
 
     const t0 = performance.now();
 
@@ -711,7 +762,7 @@ export default class TinueSolverBot extends Bot {
     // `collect_root_winners` finds more.
     //
     // Takes the phase's scope so a streamed no_tinue can be labelled
-    // honestly: under strict scope it means "no strict tinue", which is
+    // honestly: under tak-chain scope it means "no tak-chain tinue", which is
     // the weaker claim.
     const onDepth = (phaseScope) => (partial) => {
       const t = Math.round(performance.now() - t0);
@@ -755,24 +806,159 @@ export default class TinueSolverBot extends Bot {
     let resultScope = scope;
     let lostBundle = null;
     let lostIn = 0;
+    // Prove a win exists in `phaseScope` by df-pn, show it, then look for
+    // the shortest line up to `exactPlies` (or the proof's bound, where that
+    // is less). Returns the exact result where one was found, the proof where
+    // not, a completed "no tinue at any depth", or null when the budget ran
+    // out first.
+    //
+    // `ask` is the proof alone, shown when found, and can be held to a win
+    // of at most `within` plies.
+    const ask = async (phaseScope, nodes, within) => {
+      this.onSend({
+        kind: "prove",
+        tps,
+        size,
+        max_nodes: nodes,
+        scope: phaseScope,
+        ...(within ? { within } : {}),
+      });
+      const proof = await proveTinue(
+        tps,
+        size,
+        { maxNodes: nodes, scope: phaseScope, within },
+        ({ nodes }) => {
+          const t = Math.round(performance.now() - t0);
+          this.setState({
+            time: t,
+            nodes,
+            nps: t > 0 ? nodes / (t / 1000) : null,
+          });
+        }
+      );
+      if (!proof.tinue) {
+        return proof.aborted ? null : proof;
+      }
+
+      // Show it now: the exact length can take far longer to find.
+      const provenAt = Math.round(performance.now() - t0);
+      this.onReceive({
+        tps,
+        time: provenAt,
+        scope: phaseScope,
+        tinue: true,
+        bounded: true,
+        plies: proof.plies,
+        nodes: proof.nodes,
+      });
+      // A copy of the line: storing a result takes its pv apart
+      const provisional = this.buildResultBundle(
+        tps,
+        { ...proof, pv: proof.pv.slice() },
+        provenAt,
+        initialPlayer
+      );
+      if (provisional) {
+        this.storeResults(provisional);
+      }
+      return proof;
+    };
+
+    // Shorten a win by asking for one two plies shorter until there is
+    // none, at which point it is the shortest and no longer just a bound.
+    // Where the budget runs out first, the last one found stands as it is.
+    //
+    // By the proof search rather than by deepening up to the bound: on a
+    // win ten plies or more away that deepening runs for minutes, and over
+    // every move it also fills the solver's table with its own work, pushing
+    // out the proof that the positions further along the line are read from.
+    const shorten = async (win, phaseScope, nodes) => {
+      let best = win;
+      while (best.plies > 1) {
+        const shorter = await ask(phaseScope, nodes, best.plies - 2);
+        if (!shorter) {
+          return best;
+        }
+        if (!shorter.tinue) {
+          break;
+        }
+        best = shorter;
+      }
+      return { ...best, bounded: false };
+    };
+
+    const prove = async (phaseScope, nodes, andShorten) => {
+      const proof = await ask(phaseScope, nodes);
+      return proof && proof.tinue && andShorten
+        ? shorten(proof, phaseScope, nodes)
+        : proof;
+    };
+
     try {
-      if (isSweep) {
-        result = await sweepPosition(tps, size, { maxPlies, maxNodes, scope });
+      if (unbounded) {
+        // No limits: a proof search over tak chains follows the forcing
+        // lines to whatever depth they run, where deepening a ply at a time
+        // would spend minutes short of a win 15 plies away. It ends with a
+        // win or with no tak chain left to try.
+        result = (await prove(scope, 0, true)) || {
+          tinue: false,
+          aborted: true,
+          depthSearched: null,
+          nodes: 0,
+        };
       } else {
-        result = await streamSearchPosition(
-          tps,
-          size,
-          { maxPlies, maxNodes, scope },
-          onDepth(scope)
-        );
+        result = isSweep
+          ? await sweepPosition(tps, size, {
+              maxPlies,
+              maxNodes,
+              scope,
+              tryFirst,
+            })
+          : await streamSearchPosition(
+              tps,
+              size,
+              searchOptions,
+              onDepth(scope)
+            );
+
+        // Nothing within the limits: the same proof search, for the deep
+        // wins the limits put out of reach. A sweep asks it only where the
+        // node limit cut the search short, which is where such wins hide;
+        // asking it of every quiet position would cost far more than the
+        // sweep itself.
+        //
+        // A search that completed has already ruled out everything up to
+        // the Depth limit, so there is no shorter line left to look for.
+        if (!result.tinue && (!isSweep || result.aborted)) {
+          const proven = await prove(scope, maxNodes, !!result.aborted);
+          if (proven && proven.tinue) {
+            result = proven;
+          }
+        }
       }
 
       // The search answers only "does the side to move have a forced win?".
       // A no there leaves the other question open, and on the losing
       // player's turn that one is the whole point.
       const empty = result && !result.tinue && !result.aborted;
-      if (empty) {
-        const lost = await this.lostReport(tps, size, plyID, searchOptions);
+      // A sweep asks only where the previous position was a tinue, which it
+      // has searched anyway, or where there is no previous position. A single
+      // position is asked every time, even after a search the node limit cut
+      // short: it is the position the user is looking at, and the opponent's
+      // forced win is as much its answer as the mover's.
+      //
+      // Interactive mode with no non-tak search to follow has no limits in
+      // either direction: the attacker's tak chains are searched until there
+      // are none left, then the defender's.
+      if (isSweep ? empty : result && !result.tinue) {
+        const lost = await this.lostReport(
+          tps,
+          size,
+          plyID,
+          searchOptions,
+          false,
+          !isSweep
+        );
         if (lost) {
           // Plies from here, always even — the reply spends one and the
           // attacker's road lands on a ply of their own.
@@ -785,98 +971,55 @@ export default class TinueSolverBot extends Bot {
         }
       }
 
-      // Only after a *completed* strict search that found nothing. A
-      // strict tinue is already the whole answer: across 46 corpus
-      // positions where both scopes proved one, full scope never
-      // returned a shorter mate. And an aborted strict search means
-      // quiet has no hope on that position either.
+      // After a tak-chain search that found nothing. A tak-chain tinue is
+      // handled below: it is usually the shortest win, but not always.
+      //
+      // In a sweep that search must also have completed: one the node limit
+      // cut short means the non-tak search, held to the same limit, has no
+      // hope there either. Interactive mode's non-tak search has no limit,
+      // so it goes ahead regardless.
       //
       // A position proven lost skips it too, and not just to save time:
       // the opponent's forced win refutes every line the side to move has,
-      // quiet ones included, so there is nothing left for a wider move set
+      // non-tak ones included, so there is nothing left for a wider move set
       // to find.
-      if (findQuiet && empty && !lostIn) {
-        // Interactive mode's quiet search has no budget. The others keep to
+      const nothingFound = isInteractive ? result && !result.tinue : empty;
+      if (findQuiet && nothingFound && !lostIn) {
+        // Interactive mode's non-tak search has no budget. The others keep to
         // the node limit; the first pass has no depth to limit.
         const quietNodes = isInteractive ? 0 : maxNodes;
 
-        // First, whether a win exists at all, by df-pn. It answers far
-        // sooner than deepening over every move, with a winning first move
-        // and a bound on the win's length.
-        this.onSend({ kind: "prove", tps, size, max_nodes: quietNodes });
-        const proof = await proveQuiet(
-          tps,
-          size,
-          { maxNodes: quietNodes },
-          ({ nodes }) => {
-            const t = Math.round(performance.now() - t0);
-            this.setState({
-              time: t,
-              nodes,
-              nps: t > 0 ? nodes / (t / 1000) : null,
-            });
-          }
-        );
-
-        if (proof.tinue) {
-          // Show it now: the exact length can take as long to find as the
-          // whole search used to.
-          const provenAt = Math.round(performance.now() - t0);
-          this.onReceive({
-            tps,
-            time: provenAt,
-            scope: SCOPE_FULL,
-            tinue: true,
-            bounded: true,
-            plies: proof.plies,
-            nodes: proof.nodes,
-          });
-          // A copy of the line: storing a result takes its pv apart
-          const provisional = this.buildResultBundle(
-            tps,
-            { ...proof, pv: proof.pv.slice() },
-            provenAt,
-            initialPlayer
-          );
-          if (provisional) {
-            this.storeResults(provisional);
-          }
-
-          // Then the shortest line, by the ordinary search over every move
-          // up to that bound. The Depth limit caps it outside interactive
-          // mode; cut short, the proof stands as the answer.
-          const exactOptions = {
-            maxPlies: isInteractive
-              ? proof.plies
-              : Math.min(proof.plies, maxPlies),
-            maxNodes: quietNodes,
-            scope: SCOPE_FULL,
-          };
-          this.onSend({
-            kind: isSweep ? "sweep" : "stream",
-            tps,
-            size,
-            max_plies: exactOptions.maxPlies,
-            max_nodes: exactOptions.maxNodes,
-            scope: SCOPE_FULL,
-          });
-          const exact = isSweep
-            ? await sweepPosition(tps, size, exactOptions)
-            : await streamSearchPosition(
-                tps,
-                size,
-                exactOptions,
-                onDepth(SCOPE_FULL)
-              );
-          result = exact && exact.tinue ? exact : proof;
-          resultScope = SCOPE_FULL;
-        } else if (!proof.aborted) {
-          // Every move was searched to the end: no tinue at any depth.
-          result = proof;
+        // First whether a win exists at all, by df-pn: it answers far
+        // sooner than deepening over every move. Then the shortest line.
+        const found = await prove(SCOPE_FULL, quietNodes, true);
+        if (found) {
+          // A win, or every move searched to the end: no tinue at any depth.
+          result = found;
           resultScope = SCOPE_FULL;
         }
-        // A quiet search that ran out of budget proved nothing, and the
-        // strict search's completed "no strict tinue" is the better answer.
+        // A non-tak search that ran out of budget proved nothing, and the
+        // tak-chain search's completed "no tak-chain tinue" is the better answer.
+      } else if (findQuiet && !isSweep && result.tinue) {
+        // A tak-chain tinue is not always the shortest win: a quiet move in
+        // the middle of a line can save plies a chain of threats cannot. So
+        // a win is asked for over every move, two plies shorter each time
+        // one is found, until there is none shorter or the budget runs out.
+        // Not in a sweep, where this would be asked of every tinue in the
+        // game.
+        if (result.plies > 3) {
+          const shortest = await shorten(
+            result,
+            SCOPE_FULL,
+            isInteractive ? 0 : maxNodes
+          );
+          if (shortest.plies < result.plies) {
+            resultScope = SCOPE_FULL;
+          }
+          // A bound that nothing over any move beats is the exact length
+          if (shortest.plies < result.plies || !shortest.bounded) {
+            result = shortest;
+          }
+        }
       }
     } catch (error) {
       // Cancellation propagates as "tinue-solver: cancelled" — suppress the
@@ -892,7 +1035,7 @@ export default class TinueSolverBot extends Bot {
     this.onReceive({
       tps,
       time,
-      // The scope that produced this verdict. A `no_tinue` under strict
+      // The scope that produced this verdict. A `no_tinue` under tak-chain
       // scope only rules out tak-chain tinues, so the UI must not render
       // it as a bare "no tinue".
       scope: resultScope,
@@ -907,7 +1050,7 @@ export default class TinueSolverBot extends Bot {
     });
 
     // Record the verdict so a "none found" outcome is visible. Carries the
-    // scope, because strict-empty and quiet-empty are different claims.
+    // scope, because tak-chain-empty and non-tak-empty are different claims.
     //
     // `lostIn` outranks the rest of it: on a proven-lost position "no tinuë"
     // is a true statement about the side to move that reads as though the
@@ -932,6 +1075,75 @@ export default class TinueSolverBot extends Bot {
     }
 
     if (result.tinue) {
+      // A single position's search stops at its first winning move, so the
+      // answer is not held up. Shown here, it is followed by the others:
+      // every other first move is asked whether it wins as quickly, the
+      // played ones first, and each that does joins the list as it is
+      // confirmed. Within the node limit, or for as long as the user stays
+      // in interactive mode. A sweep lists them as part of its own search,
+      // and a win proven without its shortest line has no length to match.
+      if (!isSweep && !result.bounded) {
+        const winners =
+          result.winningFirstMoves && result.winningFirstMoves.length
+            ? result.winningFirstMoves
+            : result.pv && result.pv.length
+            ? [result.pv[0]]
+            : [];
+        result.winningFirstMoves = winners;
+        const show = () => {
+          const bundle = this.buildResultBundle(
+            tps,
+            result,
+            time,
+            initialPlayer
+          );
+          if (bundle) {
+            this.storeResults(bundle);
+          }
+        };
+        show();
+        // Marked as each is found, not at the end: leaving the position
+        // ends the listing, and must not cost the moves already found
+        // their marks.
+        this.maybeAnnotate(tps, plyID, winners, result.plies);
+        const listRequest = {
+          kind: "winners",
+          tps,
+          size,
+          depth: result.plies,
+          max_nodes: isInteractive ? 0 : maxNodes,
+          scope: resultScope,
+        };
+        this.onSend(listRequest);
+        try {
+          await listWinners(
+            tps,
+            size,
+            {
+              depth: result.plies,
+              maxNodes: listRequest.max_nodes,
+              scope: resultScope,
+              known: winners.slice(),
+              tryFirst: this.playedMoves(tps),
+            },
+            (move) => {
+              winners.push(move);
+              show();
+              this.maybeAnnotate(tps, plyID, [move], result.plies);
+            }
+          );
+        } catch (error) {
+          // Cancelled by navigating away: what was found stays listed
+          const message = String(
+            error && error.message ? error.message : error
+          );
+          if (!/cancelled/i.test(message)) {
+            this.onError(error);
+          }
+          return null;
+        }
+      }
+
       this.maybeAnnotate(
         tps,
         plyID,
@@ -976,38 +1188,23 @@ export default class TinueSolverBot extends Bot {
   //
   // Returns `{ plies, defenses }` with `plies` counted from here, or null when
   // the position is not proven lost.
-  async lostReport(tps, size, plyID, options, cachedOnly = false) {
-    const approach = this.approachTo(tps, plyID);
-    if (!approach) {
-      return null;
-    }
-    const { parentTps } = approach;
-    // sweepPosition consults the same cache and re-searches an entry that
-    // was aborted or too shallow, so it is the one to call whenever a search
-    // is allowed; getCached is only for the path that forbids one.
-    let parentResult = cachedOnly ? getCached(parentTps, options.scope) : null;
-    if (!parentResult) {
-      if (cachedOnly) {
-        return null;
-      }
-      this.onSend({
-        kind: "sweep",
-        tps: parentTps,
-        size,
-        max_plies: options.maxPlies,
-        max_nodes: options.maxNodes,
-        scope: options.scope,
-      });
-      try {
-        // Plain sweep rather than the streaming path: this proves a position
-        // the user is not looking at, and must not drive the per-depth
-        // progress display for the one they are.
-        parentResult = await sweepPosition(parentTps, size, options);
-      } catch (e) {
-        return null;
-      }
-    }
-    if (!parentResult.tinue) {
+  //
+  // `anyPosition` drops the gate, for a single position the user asked about.
+  async lostReport(
+    tps,
+    size,
+    plyID,
+    options,
+    cachedOnly = false,
+    anyPosition = false
+  ) {
+    // A position nothing was played into (a game set up from a TPS, say) has
+    // no previous position to ask, so it is checked like a single one.
+    const gated = !anyPosition && (cachedOnly || this.approachTo(tps, plyID));
+    if (
+      gated &&
+      !(await this.cameFromTinue(tps, size, plyID, options, cachedOnly))
+    ) {
       return null;
     }
 
@@ -1036,84 +1233,77 @@ export default class TinueSolverBot extends Bot {
       nodes: report.nodes,
     });
     if (!report.lost) return null;
-    report.parentWinningMoves = Array.isArray(parentResult.winningFirstMoves)
-      ? parentResult.winningFirstMoves.slice()
-      : parentResult.pv && parentResult.pv.length
-      ? [parentResult.pv[0]]
-      : [];
     return report;
   }
 
+  // The gate in front of a sweep's lostReport: whether the position `tps` was
+  // reached from is a tinue.
+  async cameFromTinue(tps, size, plyID, options, cachedOnly) {
+    const approach = this.approachTo(tps, plyID);
+    if (!approach) {
+      return false;
+    }
+    const { parentTps } = approach;
+    // sweepPosition consults the same cache and re-searches an entry that
+    // was aborted or too shallow, so it is the one to call whenever a search
+    // is allowed; getCached is only for the path that forbids one.
+    let parentResult = cachedOnly ? getCached(parentTps, options.scope) : null;
+    if (!parentResult) {
+      if (cachedOnly) {
+        return false;
+      }
+      this.onSend({
+        kind: "sweep",
+        tps: parentTps,
+        size,
+        max_plies: options.maxPlies,
+        max_nodes: options.maxNodes,
+        scope: options.scope,
+      });
+      try {
+        // Plain sweep rather than the streaming path: this proves a position
+        // the user is not looking at, and must not drive the per-depth
+        // progress display for the one they are.
+        parentResult = await sweepPosition(parentTps, size, options);
+      } catch (e) {
+        return false;
+      }
+    }
+    return !!parentResult.tinue;
+  }
+
+  // The defenses of a lost position worth showing: the three that hold out
+  // longest, each with the line that beats it.
+  //
+  // Most replies to a forced win lose to the same move, so the list takes
+  // one reply per winning answer. Three replies that all fall to one move
+  // would say less than three that each make the attacker find another.
   buildDefenseBundle(tps, report, time) {
     const attackerP1 = Number(String(tps).split(" ")[1]) !== 1;
     const loses = report.defenses.filter((d) => d.kind === "loses");
     if (!loses.length) {
       return null;
     }
-    const byWinningReply = new Map();
-    for (const d of loses) {
-      const winningReply = d.pv && d.pv.length > 1 ? d.pv[1] : d.move;
-      let key = winningReply || d.move;
-      try {
-        const ply = new Ply(key);
-        key = (ply.column || "") + (ply.row || "") + (ply.direction || "");
-        if (!key) key = winningReply || d.move;
-      } catch (e) {
-        key = winningReply || d.move;
-      }
-      if (!byWinningReply.has(key)) byWinningReply.set(key, []);
-      byWinningReply.get(key).push(d);
-    }
-    const parentWins = Array.isArray(report.parentWinningMoves)
-      ? report.parentWinningMoves
-      : [];
-    let primaryKey = null;
-    if (parentWins[0]) {
-      try {
-        const ply = new Ply(parentWins[0]);
-        primaryKey =
-          (ply.column || "") + (ply.row || "") + (ply.direction || "");
-        if (!primaryKey) primaryKey = parentWins[0];
-      } catch (e) {
-        primaryKey = parentWins[0];
+    const byPlies = (a, b) => (b.plies || 0) - (a.plies || 0);
+    const bestPerAnswer = new Map();
+    for (const d of loses.slice().sort(byPlies)) {
+      const answer = d.pv && d.pv.length > 1 ? d.pv[1] : d.move;
+      if (!bestPerAnswer.has(answer)) {
+        bestPerAnswer.set(answer, d);
       }
     }
-    let hasNarrowing = false;
-    if (primaryKey) {
-      for (const key of byWinningReply.keys()) {
-        if (key !== primaryKey) {
-          hasNarrowing = true;
-          break;
-        }
-      }
-    }
-    const filteredEntries = hasNarrowing
-      ? [...byWinningReply.entries()].filter(([key]) => key !== primaryKey)
-      : [...byWinningReply.entries()];
-    const bestPerWinningMove = [];
-    for (const [, group] of filteredEntries) {
-      group.sort((a, b) => (b.plies || 0) - (a.plies || 0));
-      bestPerWinningMove.push(group[0]);
-    }
-    bestPerWinningMove.sort((a, b) => (b.plies || 0) - (a.plies || 0));
-    const maxPlies = report.plies || 0;
-    const longest = bestPerWinningMove.filter(
-      (d) => (d.plies || 0) === maxPlies
-    );
-    const selected =
-      longest.length > 0 ? longest.slice(0, 8) : bestPerWinningMove.slice(0, 1);
-    if (!selected.length) {
-      return null;
-    }
-    const suggestions = selected.map((d) => ({
-      pv: d.pv && d.pv.length ? d.pv : [d.move],
-      time,
-      depth: d.plies,
-      nodes: 0,
-      evaluation: attackerP1 ? 100 : -100,
-      rawCp: attackerP1 ? 10000 : -10000,
-      scoreText: `R${(d.plies + 1) >> 1}`,
-    }));
+    const suggestions = [...bestPerAnswer.values()]
+      .sort(byPlies)
+      .slice(0, DEFENSES_SHOWN)
+      .map((d) => ({
+        pv: d.pv && d.pv.length ? d.pv.slice() : [d.move],
+        time,
+        depth: d.plies,
+        nodes: 0,
+        evaluation: attackerP1 ? 100 : -100,
+        rawCp: attackerP1 ? 10000 : -10000,
+        scoreText: `R${(d.plies + 1) >> 1}`,
+      }));
     return { tps, suggestions };
   }
 

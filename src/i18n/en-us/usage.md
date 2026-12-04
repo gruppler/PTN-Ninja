@@ -10,6 +10,8 @@ The app is built to work well out of the box on mobile devices and touch screens
 
 - Press <kbd>P</kbd> or <kbd>Ctrl</kbd><kbd>,</kbd> to open **Settings** from the main menu.
 - Press <kbd>Ctrl</kbd><kbd>/</kbd> to see a searchable list of hotkeys.
+- Press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>?</kbd> to open this page. Type in its search field to show only the sections that match, with the matches highlighted.
+- **Click** the **Contents** button in Help's header to open this page's table of contents, which marks the section you're reading. Maximized on a wide screen, Help shows the contents beside the text instead, and the button hides them.
 - Turn UI hints on or off in **Settings** under General.
 - Move a dialog out of the way by **dragging** its header. It opens in the center again next time.
 - **Click** the maximize button in a dialog's header to fill the screen's height with it, or to restore it. Each dialog remembers your choice.
@@ -29,10 +31,10 @@ The app is built to work well out of the box on mobile devices and touch screens
 
 ### Backing Up Settings
 
-You can save your settings to a file, and load them on another device or after clearing your browser's data. Find both in **Settings** under General, Backup.
+You can save your settings to a file, and load them on another device or after clearing your browser's data. Find **Export** and **Import** at the bottom of the **Settings** dialog.
 
-- **Export Settings** saves your settings, your custom themes, each engine's settings and evaluation mark thresholds, and your saved TEI engines. Your games aren't included.
-- **Import Settings** replaces your settings with the file's, then reloads the app. A setting the file doesn't list goes back to its default.
+- **Export** saves your settings, your custom themes, each engine's settings and evaluation mark thresholds, and your saved TEI engines. Your games aren't included.
+- **Import** replaces your settings with the file's, then reloads the app. A setting the file doesn't list goes back to its default.
 - Some settings depend on the device more than on you. If you've already changed these on the device you import to, your choices there are kept:
   - Scroll navigation, scroll sensitivity, and haptic navigation controls
   - The layout: which panels and controls are shown, and the vertical layout
@@ -108,6 +110,16 @@ While a followed game is in progress, the Game Selector shows the PlayTak icon, 
 
 :::
 
+While a game is live, moves of your own are kept apart from the moves played:
+
+:::
+
+- Your own moves are shown faded, in every branch.
+- Changing the stone just played starts a branch of your own instead of rewriting the played move.
+- The **Parent Main Branch** button lights up whenever you're off the main line, and takes you back to the latest move played.
+
+:::
+
 ::: info Note
 
 A followed game is an ordinary game in every other respect; you can annotate it, run engine analysis on it, and branch from it while it is still being played. The moves PlayTak has sent are protected from editing, so your branches never conflict with what arrives next.
@@ -139,6 +151,8 @@ To **right-click** on a touchscreen device, try **long-pressing**.
   - **Click** another un-played piece to drop the selected piece.
 
 :::
+
+The last move is highlighted on the board. Choose how in **Highlight Last Move**, in the **Board Preferences** menu or in **Settings** under Board, On the Board: by its **Squares**, by outlining its **Pieces**, or **None**.
 
 ## Move Pieces
 
@@ -453,7 +467,6 @@ PTN Ninja offers three built-in engines: **Tiltak (wasm)** and **syntaks (wasm)*
   - by [Morten Lohne](https://github.com/MortenLohne)
   - runs on this device
   - built into PTN Ninja
-  - used to check positions for road threats
 - [syntaks (wasm)](https://github.com/Ciekce/syntaks)
   - by [Ciekce](https://github.com/Ciekce) and chef
   - runs on this device
@@ -461,7 +474,7 @@ PTN Ninja offers three built-in engines: **Tiltak (wasm)** and **syntaks (wasm)*
   - multi-threaded; set "Threads" in its settings to use more of your device
   - supports the Double Black Stack opening
   - a large download (about 13 MB, 7 MB compressed), so it isn't loaded until you add it
-  - not available in browsers that can't isolate the page for threads, such as Safari
+  - needs threads, so it isn't offered where the page can't be isolated for them, such as in an embedded board or an old browser
 - [Tinuë Solver (wasm)](https://github.com/gruppler/syntaks/tree/tinue-solver)
   - runs on this device
   - built into PTN Ninja
@@ -546,6 +559,7 @@ You can add multiple engines to analyze positions in parallel. Each engine runs 
 - **Click** the "Add Engine" button in the Analysis panel to add another engine.
 - Use the engine selector dropdown to choose which engine to add.
 - Engines can be reordered from each engine's menu, either one step at a time with "Move Up"/"Move Down" or straight to either end with "Move to Top"/"Move to Bottom."
+- Or reorder, show, and hide engines by **dragging** them in **Settings** under Analysis, Engines.
 - To remove an engine, **click** the menu icon and select "Remove."
 - Press <kbd>V</kbd> to toggle analysis visualizations.
 - Press <kbd>Shift</kbd><kbd>V</kbd> to toggle all analysis visuals together: the board visualizations, evaluation bars, and evaluation marks.
@@ -592,12 +606,12 @@ Engine analysis results can be saved to the game's PTN as notes, or cleared when
 - Saved results appear in the "Saved" panel and can be deleted individually or in bulk.
   - **Click** the delete icon in the Saved Results header to delete all saved results or just the current position's results.
   - **Click** the menu icon on an individual saved result to delete it.
+- Saving an engine's results for a position it already has saved results for puts the better result first. A forced win or loss replaces other analysis of the same move, however deep that was searched, and only a shorter one replaces it.
 
 The Saved Results settings include options for managing results:
 
 - "Suggestions to Save per Engine" limits how many suggestions are saved per position for each engine.
-- "Auto-save after each Position" automatically saves results for each position as it is analyzed.
-- "Auto-save on Search Completion" automatically saves results after any finite search completes.
+- "Auto-save" automatically saves the results for each position as it is analyzed, in interactive mode and when a search completes.
 
 The Engine Analysis settings include:
 
@@ -611,7 +625,7 @@ Analyzing a whole game or branch interacts with saving in a few specific ways:
 :::
 
 - Positions the engine has already analyzed are skipped.
-- Results are written to the PTN automatically when "Auto-save on Search Completion" is enabled. When it is disabled, save them yourself from the engine menu.
+- Results are written to the PTN automatically when "Auto-save" is enabled. When it is disabled, save them yourself from the engine menu.
 - What gets written is the evaluation score and the PV ("principal variation"), plus evaluation marks if those are enabled.
 - How much gets written is capped in two ways in the Saved Results settings section: by the number of suggestions, and the number of plies per suggestion.
 - Search info (engine name, depth, nodes, search time) is saved by default, but this can be disabled to reduce PTN file size if necessary.
@@ -693,17 +707,20 @@ The **Tinuë Solver (wasm)** is dedicated to finding Tinuë. It runs alongside o
 - Set "Nodes" to cap the search per position. When a position exceeds the cap, the search is abandoned and the sweep moves on. Raising it resolves more positions, with diminishing returns.
 - "Analyze Game" and "Analyze Branch" iterate **backwards** from the end of the game, auto-following the board to each position. Full-game analysis covers the main branch first, then sub-branches.
 - Enable **Auto-Mark Tinuë** in the engine settings (cog icon) to have the engine write `"` marks into the PTN as it proves Tinuës.
-- Enable **Find Quiet Tinuës** in the engine settings to search every move where the strict search finds nothing. It is much slower, and quiet Tinuës are rare.
+- "Analyze Position" and interactive mode show the first winning move as soon as it is found, then check every other first move and add each one that wins just as quickly. The move that was played is checked first. Analyze Position stops at the Nodes limit, so on a hard position the list may be incomplete; interactive mode carries on for as long as you stay on the position.
+- Enable **Find Non-Tak Tinuës** in the engine settings to search every move where the tak-chain search finds nothing. It is much slower, and non-tak Tinuës are rare.
 
 :::
 
 ::: info Search scope
 
-Every search starts with only the moves that make a road threat. This "**strict**" search is fast enough to be useful, and most Tinuës fit this profile (unbroken chains of road threats).
+Every search starts with only the moves that make a road threat. This "**tak-chain**" search is fast enough to be useful, and most Tinuës fit this profile (unbroken chains of road threats).
 
-With **Find Quiet Tinuës** on, a strict search that completes without finding anything is followed by a search of every legal move. That search first proves whether a Tinuë exists at all, within the Nodes limit, and shows its winning move with a score such as **R≤4** (a road in at most 4 moves). It then looks for the shortest line, up to the Depth limit, and replaces that result with the exact one. The second step can take much longer than the first.
+A Tinuë deeper than the Depth limit can still be found. Where "Analyze Position" finds nothing within the limits, or the Nodes limit cuts a search short during "Analyze Game" or "Analyze Branch", a second search follows the forcing lines to whatever depth they run, within the Nodes limit. It proves that a Tinuë exists and shows a winning line with a score such as **R≤8** (a road in at most 8 moves), then looks for shorter ones the same way for as long as the Nodes limit allows.
 
-**Interactive mode** ignores the limits and keeps searching for as long as you stay on the position. With Find Quiet Tinuës on, its strict search stops at the limits so that the search of every move can begin, and that search then runs without them.
+With **Find Non-Tak Tinuës** on, a tak-chain search that completes without finding anything is followed by a search of every legal move. That search first proves whether a Tinuë exists at all, within the Nodes limit, and shows its line the same way. It then looks for shorter wins until none is left, each replacing the last, and the result becomes exact. The Depth limit doesn't apply to these searches; the Nodes limit applies to each. A tak-chain Tinuë found by "Analyze Position" or interactive mode is also checked for a shorter win over every move, since a quiet move in the middle of a line can save moves that a chain of threats cannot. Each shorter one replaces the last, and the result is marked exact once none shorter is left.
+
+**Interactive mode** ignores the limits: it proves or rules out a tak-chain Tinuë for the side to move at any depth, finds its shortest line, then checks whether that side is lost, for as long as you stay on the position. With Find Non-Tak Tinuës on, its tak-chain search stops at the limits so that the search of every move can begin, even where the Nodes limit cut it short, and that search then runs without them.
 
 :::
 
@@ -711,10 +728,10 @@ When a search proves no Tinuë, it produces no suggestions, so the verdict is sh
 
 :::
 
-- **"No strict tinuë"**: nothing found among road threats. A quiet Tinuë may still exist; Find Quiet Tinuës will look for one.
-- **"No tinuë"**: every move was searched, with Find Quiet Tinuës on, and nothing was found.
+- **"No tak-chain tinuë"**: nothing found among road threats. A non-tak Tinuë may still exist; Find Non-Tak Tinuës will look for one.
+- **"No tinuë"**: every move was searched, with Find Non-Tak Tinuës on, and nothing was found.
 - **"Search incomplete"**: the node limit was reached before the position could be resolved. Raise the limit to search further.
-- **"Lost position"**: the side to move has no forced win because the _opponent_ does. Rather than report "no Tinuë", the engine searches every reply and lists the defenses that hold out longest, along with how each one eventually loses.
+- **"Lost position"**: the side to move has no forced win because the _opponent_ does. Rather than report "no Tinuë", the engine searches every reply and lists the three defenses that hold out longest, each with the line that beats it and each beaten by a different move. "Analyze Position" and interactive mode check this on any position, within the Depth and Nodes limits; "Analyze Game" and "Analyze Branch" check it only where the position before was a Tinuë, or where there is no position before.
 
 :::
 
@@ -764,10 +781,14 @@ If no new moves have been played since you last analyzed, you can also go to the
 
 The **opening explorer** enables you to see the outcomes of [PlayTak games](https://www.playtak.com/games) according to their opening moves. The database is updated daily and accommodates all transpositions of the position. The Top Games section lists the games with highest-rated players that included the current position.
 
+Games that begin with the **Double Black Stack** opening have statistics of their own, on 5x5 and 6x6 boards. The explorer follows the opening of the game you have open, so there is nothing to select.
+
 :::
 
 - To change the **opening explorer**'s database preferences, **click** the 'cog' icon in the Common Openings section.
+  - "Include Bot Games" counts games against PlayTak's bots, which are left out otherwise. The list of bots is kept up to date with PlayTak's.
 - **Click** a game in the Top Games section to open that game and navigate to the current position.
+- If the opening database can't be reached, the panel says so. **Click** Retry to try again.
 - To stop looking up positions in the opening database, hide the Analysis panel, or collapse both the Common Openings and Top Games sections.
 
 :::
@@ -782,5 +803,6 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 - Themes can be exported as JSON text, enabling you to share your theme with others.
 - In **Manual Mode**, each player's piece colours are Flat, Wall, Capstone, Border and Capstone Border. Walls take the Wall colour (in 3D, so do the narrow edges of flats and walls), and capstones the Capstone colour with the Capstone Border round them. Until you give it a colour of its own, the Wall follows the Capstone colour and the Capstone Border follows the Border, and their fields show a link; a see-through Capstone colour makes a following Wall see-through too. The link button beside a Wall or Capstone Border of its own makes it follow again.
 - A theme of your own can carry 3D materials, which go with it in its code when you share it. Edit them in the materials editor under **This Theme's** (its button is in the theme editor's header); **Use My Materials** gives the theme a copy of yours, and **Remove Materials** takes them away. **Use My Materials Over the Theme's**, in Settings, decides which show. Glass is the theme's colours either way.
+- **Import Theme**, in **Settings** under Board, Theme, loads a theme from JSON text on your clipboard without opening the theme editor. If the clipboard can't be read, a box opens to paste the text into. For a custom theme, **Copy Theme** beside it copies the current theme's text.
 
 :::

@@ -15,7 +15,6 @@
  */
 
 import store from "../store";
-import { pliesEqual } from "../Game/PTN/Ply";
 
 const workerUrl = new URL(
   "/tinue-solver/tinue-solver.worker.js",
@@ -30,7 +29,7 @@ const readyWaiters = [];
 
 // Move-set scope. "full" searches every legal move and finds gap tinues (a
 // forced win whose first move makes no immediate threat); "tak-chain"
-// restricts to strict tak chains — far faster, but *defined* to miss them.
+// restricts to tak-chain tak chains — far faster, but *defined* to miss them.
 export const SCOPE_FULL = "full";
 export const SCOPE_TAK_CHAIN = "tak-chain";
 
@@ -162,8 +161,15 @@ function normalize(rawResult, nodes) {
 function cacheUpgrades(prev, next) {
   // Anything beats nothing.
   if (!prev) return true;
-  // Proven tinue is final.
-  if (prev.tinue) return false;
+  // A proven tinue is final, unless it was only a bound on the win's length
+  // and this one is exact or shorter.
+  if (prev.tinue) {
+    return (
+      !!prev.bounded &&
+      !!next.tinue &&
+      (!next.bounded || next.plies < prev.plies)
+    );
+  }
   // A new tinue proof always upgrades a non-tinue cache entry.
   if (next.tinue) return true;
   // Among non-tinue results: prefer more depth searched, prefer proven over
@@ -413,6 +419,13 @@ export async function sweepPosition(tps, size, options = {}) {
     max_plies: options.maxPlies,
     max_nodes: options.maxNodes,
     scope,
+    // Moves, in PTN, to check first when listing the winning first moves.
+    // The list stops when the node budget does, and these must not be the
+    // ones left off it.
+    try_first:
+      options.tryFirst && options.tryFirst.length
+        ? options.tryFirst.join(" ")
+        : null,
   });
   const nodes = Number(reply.result && reply.result.nodes) || 0;
   const result = normalize(reply.result, nodes);
@@ -467,18 +480,68 @@ export async function streamSearchPosition(
   return result;
 }
 
-// Prove or disprove a forced road win over every legal move, by df-pn.
+// The other winning first moves of a tinue already found at `tps`: every
+// legal move but `options.known`, asked in turn whether it wins within
+// `options.depth`, the tinue's length. `onWinner(move)` is called as each is
+// confirmed. `options.tryFirst` names moves to ask first.
 //
-// Much sooner than a full-scope stream at showing that a win exists, but it
+// `maxNodes` covers the whole list (0 for no limit); `complete` says whether
+// every move was asked before it ran out.
+export async function listWinners(tps, size, options = {}, onWinner) {
+  const reply = await postRequest(
+    {
+      kind: "winners",
+      tps,
+      size,
+      depth: options.depth,
+      max_nodes: options.maxNodes || 0,
+      scope: normScope(options.scope),
+      attacker_p1: Number(String(tps).split(" ")[1]) === 1,
+      known: options.known || [],
+      try_first:
+        options.tryFirst && options.tryFirst.length
+          ? options.tryFirst.join(" ")
+          : null,
+    },
+    {
+      onProgress(event) {
+        if (onWinner && event.move) onWinner(event.move);
+      },
+    }
+  );
+  const result = reply.result || {};
+  return {
+    winners: Array.isArray(result.winners) ? result.winners : [],
+    complete: !!result.complete,
+    nodes: Number(result.nodes) || 0,
+  };
+}
+
+// Prove or disprove a forced road win by df-pn, over every legal move or,
+// with `scope` tak-chain, over tak chains only.
+//
+// Much sooner than a stream at showing that a deep or wide win exists, but it
 // bounds the win's length rather than finding the shortest line. A proof
 // comes back as a tinue with `bounded` set: `plies` is the bound and the pv
-// is the one winning first move. Search full scope up to `plies` afterward
-// for the shortest line; the solver's table already holds the proof.
+// is the proof's own line. Search the same scope up to `plies` afterward for
+// the shortest line; the solver's table already holds the proof.
 //
 // `maxNodes` of 0 searches until it settles the position or is cancelled.
-export async function proveQuiet(tps, size, options = {}, onProgress) {
+//
+// `within` looks only for a win of at most that many plies. Asked again two
+// below each proof, it shortens a win; a completed "no tinue" then means only
+// that there is none that short.
+export async function proveTinue(tps, size, options = {}, onProgress) {
+  const scope = normScope(options.scope);
   const reply = await postRequest(
-    { kind: "prove", tps, size, max_nodes: options.maxNodes || 0 },
+    {
+      kind: "prove",
+      tps,
+      size,
+      max_nodes: options.maxNodes || 0,
+      scope,
+      ...(options.within ? { within: options.within } : {}),
+    },
     {
       onProgress(event) {
         if (onProgress) onProgress({ nodes: Number(event.nodes) || 0 });
@@ -491,15 +554,38 @@ export async function proveQuiet(tps, size, options = {}, onProgress) {
     throw new Error(outcome.message || "tinue-solver error");
   }
   if (outcome.kind === "proven") {
+    // Remembered like any other proof, so that the position after the winning
+    // move is known to have come from a tinue.
+    rememberResult(
+      tps,
+      {
+        tinue: true,
+        bounded: true,
+        plies: outcome.plies,
+        pv:
+          Array.isArray(outcome.pv) && outcome.pv.length
+            ? outcome.pv.slice()
+            : [outcome.first_move],
+        winningFirstMoves: [outcome.first_move],
+        depthSearched: outcome.plies,
+        nodes,
+        scope,
+      },
+      scope
+    );
     return {
       tinue: true,
       bounded: true,
       plies: outcome.plies,
-      pv: [outcome.first_move],
+      // The proof's own line: a real win, though not always the shortest
+      pv:
+        Array.isArray(outcome.pv) && outcome.pv.length
+          ? outcome.pv.slice()
+          : [outcome.first_move],
       winningFirstMoves: [outcome.first_move],
       depthSearched: outcome.plies,
       nodes,
-      scope: SCOPE_FULL,
+      scope,
     };
   }
   return {
@@ -507,30 +593,8 @@ export async function proveQuiet(tps, size, options = {}, onProgress) {
     aborted: outcome.kind !== "disproven",
     depthSearched: null,
     nodes,
-    scope: SCOPE_FULL,
+    scope,
   };
-}
-
-// Did the attacker take the win that was available to them? Names the origin:
-// a move that won is the start of the forced sequence, and anything else
-// leaves the defender's previous blunder as the event worth pointing at.
-//
-// Not a test of whether the position after the move is lost — see
-// reachedLostPosition, which answers that and often answers yes where this
-// says no.
-function reachedByWinningMove(ply, result) {
-  if (!ply || !ply.tpsAfter || !result || !result.tinue) {
-    return null;
-  }
-  const winners =
-    Array.isArray(result.winningFirstMoves) && result.winningFirstMoves.length
-      ? result.winningFirstMoves
-      : result.pv && result.pv.length
-      ? [result.pv[0]]
-      : [];
-  return winners.some((winner) => pliesEqual(ply, winner))
-    ? ply.tpsAfter
-    : null;
 }
 
 // The position a played move reaches, when the defender is lost there. That
@@ -540,8 +604,16 @@ function reachedByWinningMove(ply, result) {
 // leaving the position after it lost all the same. Answering it needs the
 // replies searched, which `analyzeDefenses` does.
 async function reachedLostPosition(ply, size, searchOptions) {
+  const verdict = await verdictAfter(ply, size, searchOptions);
+  return verdict === "lost" ? ply.tpsAfter : null;
+}
+
+// Whether the defender is lost in the position a played move reaches:
+// "lost", "holds" when some reply survives, or "unknown" when the search of
+// the replies was cut short before it could say.
+async function verdictAfter(ply, size, searchOptions) {
   if (!ply || !ply.tpsAfter) {
-    return null;
+    return "unknown";
   }
   const attackerP1 = Number(String(ply.tpsAfter).split(" ")[1]) !== 1;
   try {
@@ -551,9 +623,14 @@ async function reachedLostPosition(ply, size, searchOptions) {
       attackerP1,
       searchOptions
     );
-    return report.lost ? ply.tpsAfter : null;
+    if (report.lost) {
+      return "lost";
+    }
+    return (report.defenses || []).some((d) => d.kind === "holds")
+      ? "holds"
+      : "unknown";
   } catch (e) {
-    return null;
+    return "unknown";
   }
 }
 
@@ -590,7 +667,8 @@ async function extendSpanForward(startPly, size, searchOptions, span) {
  *
  * Steps back one full turn at a time — `prevPly.prevPly`, since the
  * attacker moves every other ply — solving each position until one is not
- * a tinue. The win began at the position after that one. Following
+ * a tinue, or the move played from it let the defender off. The win began at
+ * the position after that one. Following
  * `prevPly` (the parent) rather than ply index keeps the walk on the
  * actual line when the position sits inside a branch.
  *
@@ -604,7 +682,7 @@ async function extendSpanForward(startPly, size, searchOptions, span) {
  * resolve looks exactly like a boundary. An aborted search therefore stops
  * the walk with `status: "unknown"` and must never be read as "not a
  * tinue" — that would report an origin later than the truth, confidently.
- * The same applies to scope: a strict walk finds where the *tak-chain*
+ * The same applies to scope: a tak-chain walk finds where the *tak-chain*
  * tinue began, so the scope used is returned for labelling.
  *
  * The boundary is a property of the *chain*, not of the position the walk
@@ -659,14 +737,16 @@ export async function findTinueOrigin(
   // walk. Each confirmed step appends, so `span` ends at the origin.
   const span = [startPly.tpsBefore];
 
-  // Names the origin when the walk stops right here; the search that
-  // established the premise left it in the cache.
-  let forcedFromResult = getCached(startPly.tpsBefore, scope);
-
   // The span runs both ways from where the walk was started. Backward is the
   // loop below; forward is every position the line stays inside the win for,
   // so entering the run in the middle covers the rest of it too.
   await extendSpanForward(startPly, size, searchOptions, span);
+
+  // Whether the move played from `forcedFrom` kept the defender lost. Asked
+  // of the position it reached, not of the search's list of winning moves,
+  // which holds only the quickest ones it happened to collect.
+  let forcedFromKept =
+    (await verdictAfter(startPly, size, searchOptions)) === "lost";
 
   // Which ply names the origin. Two plies touch that position, and they are
   // different events:
@@ -685,7 +765,7 @@ export async function findTinueOrigin(
   // origin itself: after the blunder played into it, or before the winning
   // move played out of it.
   const originOf = (status) => {
-    const tookIt = !!reachedByWinningMove(forcedFrom, forcedFromResult);
+    const tookIt = forcedFromKept;
     const blunder = tookIt ? null : forcedFrom.prevPly;
     return {
       originPly: blunder || forcedFrom,
@@ -722,14 +802,18 @@ export async function findTinueOrigin(
       return originOf("found");
     }
 
-    forcedFrom = prev;
-    forcedFromResult = result;
-    ply = prev;
-    span.push(prev.tpsBefore);
-    const reached = await reachedLostPosition(prev, size, searchOptions);
-    if (reached) {
-      span.push(reached);
+    // A win there is the same win only if the move played from it kept the
+    // defender lost. Where the attacker threw it away and was handed another
+    // later, the one that ended the game began with that later blunder.
+    const after = await verdictAfter(prev, size, searchOptions);
+    if (after !== "lost") {
+      return originOf(after === "holds" ? "found" : "unknown");
     }
+
+    forcedFrom = prev;
+    forcedFromKept = true;
+    ply = prev;
+    span.push(prev.tpsBefore, prev.tpsAfter);
   }
 }
 

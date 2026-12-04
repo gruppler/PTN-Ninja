@@ -171,6 +171,7 @@ export default {
   to_current: "mdi-arrow-collapse-vertical",
   to_bottom: "mdi-arrow-collapse-down",
   to_top: "mdi-arrow-collapse-up",
+  toc: "mdi-table-of-contents",
   top_games: "mdi-trophy",
   trim: "mdi-content-cut",
   ui: "mdi-view-quilt",

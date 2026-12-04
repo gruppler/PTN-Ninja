@@ -69,7 +69,7 @@ export function getRawCp(message) {
 
 export function getScoreText(message) {
   const matches = message.match(
-    /(?:\W|^)(?:score|term)\s*[:=]\s*([RFDTWL][0-9]*)(?:\W|$)/i
+    /(?:\W|^)(?:score|term)\s*[:=]\s*([RFDTWL]≤?[0-9]*)(?:\W|$)/i
   );
   if (matches) {
     return matches[1].toUpperCase();

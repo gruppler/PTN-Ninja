@@ -67,6 +67,7 @@ export default {
   "Image Export": "Image Export",
   Confirm: "Confirm",
   "Connection Settings": "Connection Settings",
+  Contents: "Contents",
   Copy: "Copy",
   "Copy Error": "Copy Error",
   "Copy Player 1 to Player 2": "Copy Player 1 to Player 2",
@@ -112,6 +113,7 @@ export default {
   Event: "Event",
   "Every Move": "Every Move",
   "Expand All": "Expand All",
+  Export: "Export",
   "Export Image": "Export Image",
   "Export PTN File": "Export PTN File",
   "Export Settings": "Export Settings",
@@ -220,6 +222,7 @@ export default {
   Note: "Note",
   "Note Notifications": "Note Notifications",
   Notes: "Notes",
+  "Nothing matches": 'Nothing matches "{query}"',
   Off: "Off",
   "Offline Game": "Offline Game",
   OK: "OK",
@@ -764,9 +767,9 @@ export default {
     autoMarkTak: "Auto-Mark Tak",
     autoMarkTinue: "Auto-Mark Tinuë",
     findOrigin: "Find origin",
-    findQuietTinue: "Find Quiet Tinuës",
-    findQuietTinue_hint:
-      "Search every move where no strict tinuë is found. Much slower.",
+    findNonTakTinue: "Find Non-Tak Tinuës",
+    findNonTakTinue_hint:
+      "Search every move where no tak-chain tinuë is found. Much slower.",
     origin: "Origin",
     originAtLeast: "Origin (at least)",
     noTinue: "No tinuë",
@@ -774,8 +777,8 @@ export default {
     tinueLost: "Lost position",
     tinueLost_detail:
       "The opponent forces a road in 1 move. | The opponent forces a road in {count} moves.",
-    noStrictTinue: "No strict tinuë",
-    noStrictTinue_detail: "A quiet tinuë may still exist.",
+    noTakChainTinue: "No tak-chain tinuë",
+    noTakChainTinue_detail: "A non-tak tinuë may still exist.",
     tinueSearchIncomplete: "Search incomplete",
     tinueSearchIncomplete_detail:
       "Reached {plies} plies. Raise the node limit to search further.",
@@ -857,8 +860,7 @@ export default {
     showContinuation: "Show Continuation",
     showFullSuggestion: "Show Full Suggestion",
     saveSearchStats: "Save Search Info",
-    autoSaveEachPosition: "Auto-save after each Position",
-    autoSaveOnSearchComplete: "Auto-save on Search Completion",
+    autoSaveEachPosition: "Auto-save",
     secondsUnit: "sec",
     sigma: "Sigma",
     sizeHalfKomi: "Size/Half-Komi",
@@ -942,7 +944,6 @@ export default {
         view: "View",
       },
       general: {
-        backup: "Backup",
         general: "General",
       },
       navigation: {

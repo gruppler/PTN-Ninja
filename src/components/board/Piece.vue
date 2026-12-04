@@ -781,29 +781,21 @@ export default {
       opacity: 0;
     }
 
-    // The ring on a piece of the current ply, drawn over it in its shape at
-    // its edge: as thick in every theme, but leaving a third of a standing
-    // stone. Inside it the border goes on to meet the fill: what's left of
-    // it, and at least a pixel of it. The fill is redrawn on top with the
-    // corners an unringed piece has, so they don't sharpen as it shrinks.
+    // The ring on a piece of the current ply: its border, in the ring's
+    // color. A theme that draws no border gets the thinnest one. It's drawn
+    // over the piece in its shape, at its edge, with the fill inside it.
     &.ply,
     &.ring {
-      --ring-width: max(0.025em, 2px);
-      --ring-border: max(
-        min(1px, var(--stroke-width)),
-        var(--stroke-width) - var(--ring-width)
-      );
-      // The corners are concentric, from the fill's, which an unringed piece
-      // has too. The piece under the ring takes the ring's outer corners, so
-      // that none of it shows past them.
-      --fill-corner: max(0px, 0.05em - var(--stroke-width));
-      --ring-corner: calc(
-        var(--fill-corner) + var(--ring-border) + var(--ring-width)
-      );
+      --ring-width: max(var(--stroke-width), 0.013em);
+      // The corners are concentric, from the fill's. The piece under the ring
+      // takes the ring's outer corners, so that none of it shows past them.
+      --fill-corner: max(0px, 0.05em - var(--ring-width));
+      --ring-corner: calc(var(--fill-corner) + var(--ring-width));
     }
+    // But leaving a third of a standing stone
     &.ply.S,
     &.ring.S {
-      --ring-width: min(max(0.025em, 2px), 0.0625em);
+      --ring-width: min(max(var(--stroke-width), 0.013em), 0.0625em);
     }
     &.ply:not(.C),
     &.ring:not(.C) {
@@ -814,17 +806,13 @@ export default {
     &.ply:not(.ring) {
       --stone-stroke: var(--q-color-primary);
     }
-    // The ring and the border band inside it are inset shadows of the one
-    // box, over its fill. Inner boxes of their own would each snap to the
-    // pixel grid apart from it, thickening the ring on one side and thinning
-    // it on the other. An inset shadow's corners shrink by its spread, so
-    // they stay concentric.
+    // The ring is an inset shadow of the one box, over its fill. An inner
+    // box of its own would snap to the pixel grid apart from it, thickening
+    // the ring on one side and thinning it on the other.
     &.ring,
     &.ring.S.p1,
     &.ring.S.p2 {
-      box-shadow: inset 0 0 0 var(--ring-width) var(--q-color-primary),
-        inset 0 0 0 calc(var(--ring-width) + var(--ring-border))
-          var(--stone-stroke);
+      box-shadow: inset 0 0 0 var(--ring-width) var(--q-color-primary);
       pointer-events: none;
     }
     // Shown and hidden at once, as the ring always was; only its shape

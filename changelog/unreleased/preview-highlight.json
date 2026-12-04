@@ -3,7 +3,11 @@
   "changes": [
     {
       "type": "fixed",
-      "description": "Ply previews and game thumbnails highlight the last move the way the board does."
+      "description": "Game thumbnails highlight the last move the way the board does."
+    },
+    {
+      "type": "changed",
+      "description": "Ply previews always highlight their move's squares, whatever the Highlight Last Move setting."
     }
   ]
 }

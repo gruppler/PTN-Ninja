@@ -68,10 +68,11 @@ let wasm_bindgen = (function(exports) {
             return this;
         }
         /**
-         * Prove or disprove a forced road win at `tps` over every legal move,
-         * by df-pn. Much faster than `solve` in full scope at showing that a
-         * win exists, but it bounds the win's length rather than finding the
-         * shortest: see [`ProveOutcome::Proven`].
+         * Prove or disprove a forced road win at `tps` by df-pn, over every
+         * legal move or, with `scope` "tak-chain", over tak chains only. Much
+         * faster than `solve` at showing that a win exists, most of all a deep
+         * one, but it bounds the win's length rather than finding the shortest:
+         * see [`ProveOutcome::Proven`].
          *
          * `max_nodes` is the budget for this call (0 / NaN / negative = none).
          * The search has no depth limit and keeps its progress in this solver,
@@ -79,15 +80,23 @@ let wasm_bindgen = (function(exports) {
          * and call it in a loop to report progress and to be able to stop.
          *
          * Returns `{ outcome: { kind, ... }, nodes }`.
+         *
+         * `within`, where given, looks only for a win of at most that many
+         * plies: ask again two below each proof to shorten a win. "Disproven"
+         * then means only that there is none that short.
          * @param {string} tps
          * @param {number} size
          * @param {number} max_nodes
+         * @param {string | null} [scope]
+         * @param {number | null} [within]
          * @returns {any}
          */
-        prove(tps, size, max_nodes) {
+        prove(tps, size, max_nodes, scope, within) {
             const ptr0 = passStringToWasm0(tps, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.tinuesolver_prove(this.__wbg_ptr, ptr0, len0, size, max_nodes);
+            var ptr1 = isLikeNone(scope) ? 0 : passStringToWasm0(scope, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len1 = WASM_VECTOR_LEN;
+            const ret = wasm.tinuesolver_prove(this.__wbg_ptr, ptr0, len0, size, max_nodes, ptr1, len1, isLikeNone(within) ? Number.MAX_SAFE_INTEGER : (within) >>> 0);
             return ret;
         }
         /**
@@ -128,20 +137,27 @@ let wasm_bindgen = (function(exports) {
          *
          * Entries stored under different `scope` values live in separate TT
          * namespaces, so flipping the scope mid-sweep is safe.
+         *
+         * `try_first` is a space-separated list of moves, in PTN, to check
+         * first when listing the winning first moves: pass the move that was
+         * played from this position so a spent budget cannot leave it out.
          * @param {string} tps
          * @param {number} size
          * @param {number} max_plies
          * @param {number} max_nodes
          * @param {string | null | undefined} scope
          * @param {number} prefilter_margin
+         * @param {string | null} [try_first]
          * @returns {any}
          */
-        solve(tps, size, max_plies, max_nodes, scope, prefilter_margin) {
+        solve(tps, size, max_plies, max_nodes, scope, prefilter_margin, try_first) {
             const ptr0 = passStringToWasm0(tps, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             var ptr1 = isLikeNone(scope) ? 0 : passStringToWasm0(scope, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             var len1 = WASM_VECTOR_LEN;
-            const ret = wasm.tinuesolver_solve(this.__wbg_ptr, ptr0, len0, size, max_plies, max_nodes, ptr1, len1, prefilter_margin);
+            var ptr2 = isLikeNone(try_first) ? 0 : passStringToWasm0(try_first, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len2 = WASM_VECTOR_LEN;
+            const ret = wasm.tinuesolver_solve(this.__wbg_ptr, ptr0, len0, size, max_plies, max_nodes, ptr1, len1, prefilter_margin, ptr2, len2);
             return ret;
         }
         /**
@@ -164,6 +180,33 @@ let wasm_bindgen = (function(exports) {
             var ptr1 = isLikeNone(scope) ? 0 : passStringToWasm0(scope, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             var len1 = WASM_VECTOR_LEN;
             const ret = wasm.tinuesolver_solve_at_depth(this.__wbg_ptr, ptr0, len0, size, depth, max_nodes, find_all_winners, ptr1, len1);
+            return ret;
+        }
+        /**
+         * Whether one root move wins within `depth` plies: a search of that
+         * move alone, with everything below it searched as usual. Same return
+         * shape as `solve_at_depth`.
+         *
+         * For listing the other winning first moves once a tinue is known:
+         * call it for each candidate at the tinue's length. Costs little for a
+         * move that wins (the table is warm) or, in tak-chain scope, for one
+         * that threatens nothing; a move that has to be refuted costs a search.
+         * @param {string} tps
+         * @param {number} size
+         * @param {number} depth
+         * @param {number} max_nodes
+         * @param {string | null | undefined} scope
+         * @param {string} root_move
+         * @returns {any}
+         */
+        solve_root_move(tps, size, depth, max_nodes, scope, root_move) {
+            const ptr0 = passStringToWasm0(tps, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            var ptr1 = isLikeNone(scope) ? 0 : passStringToWasm0(scope, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(root_move, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len2 = WASM_VECTOR_LEN;
+            const ret = wasm.tinuesolver_solve_root_move(this.__wbg_ptr, ptr0, len0, size, depth, max_nodes, ptr1, len1, ptr2, len2);
             return ret;
         }
     }

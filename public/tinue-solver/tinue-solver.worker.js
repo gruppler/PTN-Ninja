@@ -11,9 +11,9 @@ const DEFAULT_DEEP_NODES = 0; // 0 = no cap; deep search is cancellable instead.
 const DEFAULT_SWEEP_PLIES = 5;
 const DEFAULT_SWEEP_NODES = 500_000;
 
-// Move-set scope. "full" searches every legal move and so finds quiet tinues
+// Move-set scope. "full" searches every legal move and so finds non-tak tinues
 // (a forced win whose first move makes no immediate threat); "tak-chain"
-// restricts to strict tak chains, which is far faster but is *defined* to
+// restricts to tak-chain tak chains, which is far faster but is *defined* to
 // miss them. A "tak-chain" no_tinue therefore means "no tak-chain tinue",
 // not "no tinue" — callers must label it accordingly.
 //
@@ -72,7 +72,10 @@ self.onmessage = ({ data }) => {
           max_plies,
           max_nodes,
           scopeOf(data),
-          marginOf(data)
+          marginOf(data),
+          // Moves to check first when listing the winning first moves, so a
+          // spent node budget cannot leave them out: the move that was played
+          data.try_first ?? null
         );
         self.postMessage({ id: data.id, tps: data.tps, result });
         break;
@@ -162,11 +165,72 @@ self.onmessage = ({ data }) => {
         self.postMessage({ id: data.id, tps: data.tps, result: last });
         break;
       }
+      case "winners": {
+        // The other winning first moves of a tinue already found: each legal
+        // move but the known ones, asked one at a time whether it wins within
+        // `depth`, the tinue's length. One at a time so each winner can be
+        // reported as it is confirmed, and so the node budget, which covers
+        // the whole list, can end it between moves.
+        const size = Number(data.size);
+        const depth = Number(data.depth) | 0;
+        const budget = Number(data.max_nodes ?? 0);
+        const scope = scopeOf(data);
+        const known = new Set(data.known || []);
+        const first = (data.try_first || "").split(/\s+/).filter(Boolean);
+        const legal = solver
+          .score_moves(data.tps, size, !!data.attacker_p1, scope)
+          .map((entry) => entry.move);
+        // The asked-for moves first: see "sweep"
+        const moves = [
+          ...first.filter((move) => legal.includes(move)),
+          ...legal.filter((move) => !first.includes(move)),
+        ].filter((move) => !known.has(move));
+
+        const winners = [];
+        let nodes = 0;
+        let complete = true;
+        for (const move of moves) {
+          if (budget > 0 && nodes >= budget) {
+            complete = false;
+            break;
+          }
+          const r = solver.solve_root_move(
+            data.tps,
+            size,
+            depth,
+            budget > 0 ? budget - nodes : 0,
+            scope,
+            move
+          );
+          nodes += Number(r && r.nodes) || 0;
+          const kind = r && r.outcome && r.outcome.kind;
+          if (kind === "tinue") {
+            winners.push(move);
+            self.postMessage({
+              id: data.id,
+              kind: "progress",
+              tps: data.tps,
+              move,
+              nodes,
+            });
+          } else if (kind === "aborted") {
+            complete = false;
+            break;
+          }
+        }
+        self.postMessage({
+          id: data.id,
+          tps: data.tps,
+          result: { winners, complete, nodes },
+        });
+        break;
+      }
       case "prove": {
-        // df-pn over every legal move: shows that a forced win exists, and
-        // bounds its length, far sooner than "stream" in full scope does,
-        // but does not find the shortest line. Follow a proof with "stream"
-        // or "sweep" in full scope, limited to the bound, for that.
+        // df-pn, over every legal move or over tak chains only: shows that
+        // a forced win exists, and bounds its length, far sooner than
+        // "stream" does on a deep or wide one, but does not find the
+        // shortest line. Follow a proof with "stream" or "sweep" in the same
+        // scope, limited to the bound, for that.
         //
         // The search keeps its progress in the solver, so it is run a slice
         // of nodes at a time to report progress between slices.
@@ -177,7 +241,13 @@ self.onmessage = ({ data }) => {
         for (;;) {
           const slice =
             budget > 0 ? Math.min(PROVE_SLICE, budget - nodes) : PROVE_SLICE;
-          r = solver.prove(data.tps, size, slice);
+          r = solver.prove(
+            data.tps,
+            size,
+            slice,
+            data.scope,
+            data.within || undefined
+          );
           nodes += Number(r && r.nodes) || 0;
           const outcome = r && r.outcome;
           const spent =

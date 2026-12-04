@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "A forced win or loss now replaces other analysis of the same move regardless of nodes or depth, and only a shorter one replaces it."
+    }
+  ]
+}
