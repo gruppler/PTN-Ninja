@@ -1,0 +1,25 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Suggestions on the board fade out while you are moving pieces."
+    },
+    {
+      "type": "changed",
+      "description": "Drop counts on suggested moves are colored by the piece dropped."
+    },
+    {
+      "type": "changed",
+      "description": "Suggestions on the board fade in and out as they change."
+    },
+    {
+      "type": "changed",
+      "description": "Suggested placements are outlined in the primary color."
+    },
+    {
+      "type": "fixed",
+      "description": "The start of a short suggested arrow no longer pokes through its arrowhead."
+    }
+  ]
+}

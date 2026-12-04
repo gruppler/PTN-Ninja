@@ -77,6 +77,10 @@ import {
   insetGeometry,
 } from "./geometry";
 import { createHighlights, createRoads } from "./highlights";
+// ANALYSIS-3D: the suggested moves and the evaluation bar
+import { createEvalBar } from "./evalBar";
+import { createSuggestions } from "./suggestions";
+// ANALYSIS-3D: end
 import { createLabels } from "./labels";
 import { OUTLINE_WIDTH, createOutlines } from "./outline";
 import {
@@ -937,6 +941,12 @@ export function createScene(
     // The marks on the squares belong to the board too: in front only while
     // it turns, with it
     highlightGroup.visible = Boolean(ride);
+    // The evaluation bar is the panel's, which is never in front: drawn
+    // here, with no panel under it, it would show through whatever
+    // see-through thing lies over it (a faint suggestion's arrow, lighter
+    // where it crosses the bar)
+    const barShown = evalBar.mesh.visible;
+    evalBar.mesh.visible = false;
     // The glass behind glass (glass.js), and High's hook and patches as
     // this pass draws them: from a copy of this pass, under the nearest
     // glass, so that what this pass draws behind a glass piece (the opaque
@@ -972,6 +982,7 @@ export function createScene(
       surfaces.forEach((material) => (material.colorWrite = true));
       labelGroup.visible = true;
       highlightGroup.visible = true;
+      evalBar.mesh.visible = barShown;
       renderer.setClearColor(clearColor, 1);
     }
     frontContext.globalCompositeOperation = "copy";
@@ -1018,6 +1029,9 @@ export function createScene(
       settled = !animations.length;
     }
     writeMoved();
+    // ANALYSIS-3D
+    stepSuggestions(now);
+    // ANALYSIS-3D: end
     raiseShadows();
     // Auto's timing, in real time, of the frame loop's frames only (a frame
     // drawn at once between two of them would add an interval of next to
@@ -1032,6 +1046,9 @@ export function createScene(
     // The marks on the board name the squares as they are at rest: none
     // while the board turns or flips, or waits to
     marks.setShown(!turning());
+    // ANALYSIS-3D: nor the suggestions
+    suggestions.setShown(!turning());
+    // ANALYSIS-3D: end
     if (shadowsDirty) {
       // In every frame anything has moved in, however slow the frames
       renderer.shadowMap.needsUpdate = true;
@@ -1071,6 +1088,9 @@ export function createScene(
           // they are see-through, only their depth there keeps it a line
           // round them)
           .concat(outlines.visible(), glass.frontOnly())
+          // ANALYSIS-3D: and the suggestions, see-through as they fade and
+          // where they are weak
+          .concat(suggestions.group.visible ? [suggestions.group] : [])
       : [];
     hidden.forEach((mesh) => (mesh.visible = false));
     // (the stack counts stay at their own order, 2, after High's frame copy
@@ -1107,6 +1127,9 @@ export function createScene(
     counts.marks = marks.count();
     counts.highlights = highlights.count();
     counts.roads = roads.count();
+    // ANALYSIS-3D
+    counts.suggestions = suggestions.count();
+    // ANALYSIS-3D: end
     counts.outlines = outlines.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
@@ -1316,6 +1339,57 @@ export function createScene(
   const highlights = createHighlights(highlightGroup);
   // The roads, over the squares' marks, lie on the board too
   const roads = createRoads(highlightGroup);
+  // ANALYSIS-3D: the suggested moves (suggestions.js): on the board, turning
+  // with it, and drawn with the pieces in the front pass too
+  const suggestions = createSuggestions(body, () => invalidate());
+  // Those given and not yet shown ({ shapes, options }), whether the ones
+  // shown were taken away to wait for them, and whether any fade now. Their
+  // fades are stepped apart from `animations`: an engine gives new ones
+  // again and again, and a turn of the board that waits for the animations
+  // to end must not wait for those.
+  // The evaluation bar on the panel (evalBar.js), and whether it moves now
+  const evalBar = createEvalBar(scene, () => invalidate());
+  let evalBarMoving = false;
+  let suggestionsPending = null;
+  let suggestionsHeld = false;
+  let suggestionsFading = false;
+  const showSuggestions = (shapes, { animate, colors, rim, font }) => {
+    suggestionsFading = suggestions.set(shapes, {
+      animate: animate && !paused && !lost,
+      now: clock(),
+      colors,
+      rim,
+      font,
+    });
+  };
+  // In each frame: the suggestions given are shown once no piece moves
+  // (those shown before fade out meanwhile, so that no piece flies through
+  // an arrow), and their fades move on
+  const stepSuggestions = (now) => {
+    if (suggestionsPending) {
+      const { shapes, options } = suggestionsPending;
+      if (moving > 0 && options.animate && !paused && !lost) {
+        if (!suggestionsHeld) {
+          suggestionsHeld = true;
+          showSuggestions({ arrows: [], pieces: [] }, options);
+        }
+      } else {
+        suggestionsPending = null;
+        suggestionsHeld = false;
+        showSuggestions(shapes, options);
+      }
+    }
+    if (suggestionsFading) {
+      suggestionsFading = !suggestions.step(now);
+    }
+    if (evalBarMoving) {
+      evalBarMoving = !evalBar.step(now);
+    }
+    if (suggestionsPending) {
+      invalidate();
+    }
+  };
+  // ANALYSIS-3D: end
   // The last move's outline round its pieces (setOutlined), and their ids
   const outlines = createOutlines(scene, { flat, cap });
   let outlinedIds = new Set();
@@ -2682,6 +2756,9 @@ export function createScene(
       frame.receiveShadow = true;
       scene.add(frame);
 
+      // ANALYSIS-3D: the evaluation bar lies on the panel
+      evalBar.setPanel(layout.panel, layout.vertical, layout.unit);
+      // ANALYSIS-3D: end
       panel = removeMesh(panel);
       if (layout.panel) {
         const { x0, z0, x1, z1 } = layout.panel;
@@ -2811,12 +2888,68 @@ export function createScene(
       invalidate();
     },
 
+    // ANALYSIS-3D: the suggested moves: `shapes` is
+    // suggestionShapes.suggestionShapes's; `colors`, `rim` and `font` as
+    // suggestions.js's set takes them. With `animate`, each change fades
+    // over highlights.FADE_DURATION, in the frame loop. They cast no shadow.
+    setSuggestions(shapes, { animate = false, colors, rim, font } = {}) {
+      if (disposed) {
+        return;
+      }
+      // (none given, with none shown or to come: nothing to draw, and no
+      // frame after the one in which the pieces came to rest)
+      const none =
+        !shapes ||
+        !((shapes.arrows || []).length + (shapes.pieces || []).length);
+      if (none && !suggestionsPending && !suggestions.state().length) {
+        return;
+      }
+      // Shown by the next frame (stepSuggestions), which knows whether the
+      // change that brought them moves pieces too
+      suggestionsPending = {
+        shapes: JSON.parse(JSON.stringify(shapes || {})),
+        options: { animate, colors, rim, font },
+      };
+      invalidate();
+    },
+
+    // The evaluation bar: `bar` is utils/wdlBar.js wdlBar's, or null for
+    // none; `colors` { p1, draw, p2, marker }. With `animate`, a change
+    // slides and fades in the frame loop. It casts no shadow.
+    setEvalBar(bar, { animate = false, colors } = {}) {
+      if (disposed) {
+        return;
+      }
+      evalBarMoving = evalBar.set(
+        bar ? JSON.parse(JSON.stringify(bar)) : null,
+        {
+          animate: animate && !paused && !lost,
+          now: clock(),
+          colors,
+        }
+      );
+      invalidate();
+    },
+    // ANALYSIS-3D: end
+
     // The square highlights' and roads' fades end where they are going, as
     // the 2D board's finishAnimations snaps their transitions
     finishMarks() {
       if (disposed) {
         return;
       }
+      // ANALYSIS-3D: the suggestions' too
+      if (suggestionsFading) {
+        suggestionsFading = false;
+        suggestions.step(Infinity);
+        invalidate();
+      }
+      if (evalBarMoving) {
+        evalBarMoving = false;
+        evalBar.step(Infinity);
+        invalidate();
+      }
+      // ANALYSIS-3D: end
       const marking = animations.filter(
         (animation) => animation.highlights || animation.roads
       );
@@ -3687,6 +3820,14 @@ export function createScene(
         squareMarks: JSON.parse(JSON.stringify(squareMarkList)),
         roads: JSON.parse(JSON.stringify(roadList)),
         roadSegments: roads.segments(),
+        // ANALYSIS-3D: the suggested moves as last given, and each one
+        // drawn: its key, its opacity now and where that is going
+        suggestions: suggestions.shapes(),
+        suggestionState: suggestions.state(),
+        suggestionsWaiting: Boolean(suggestionsPending),
+        // The evaluation bar as drawn (evalBar.js state), or null
+        evalBar: evalBar.state(),
+        // ANALYSIS-3D: end
         // Each outlined piece's hull as last written: its id, the height
         // below which it is brought up (null for none) and how far over
         // that (outline.js's PIECE_LIFT on a piece, BASE_LIFT on the board,
@@ -3896,6 +4037,10 @@ export function createScene(
       marks.dispose();
       highlights.dispose();
       roads.dispose();
+      // ANALYSIS-3D
+      suggestions.dispose();
+      evalBar.dispose();
+      // ANALYSIS-3D: end
       outlines.dispose();
       contact.dispose();
       stackCounts.dispose();

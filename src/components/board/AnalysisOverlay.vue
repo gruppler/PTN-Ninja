@@ -1,12 +1,15 @@
 <template>
-  <div
-    v-if="active && vizLayers.length"
+  <!-- Each suggestion is a layer of its own, which fades in and out as the
+       suggestion comes and goes, as on the 3D board -->
+  <transition-group
+    tag="div"
+    name="analysis-fade"
     class="analysis-overlay-wrap"
-    :class="{ 'analysis-overlay-wrap-3d': board3D }"
+    :class="{ 'analysis-overlay-wrap-3d': board3D, hidden }"
   >
     <svg
-      v-for="(layer, li) in vizLayers"
-      :key="li"
+      v-for="layer in vizLayers"
+      :key="layer.key"
       class="analysis-overlay no-pointer-events"
       :viewBox="`0 0 ${boardSize} ${boardSize}`"
       :style="layer.style"
@@ -57,11 +60,8 @@
             :stroke-width="el.borderStrokeWidth"
             stroke-linecap="round"
           />
-          <polygon
-            :points="el.headPoints"
-            :class="[el.headClass, el.headBorderClass]"
-            :stroke-width="el.headBorderWidth"
-          />
+          <!-- Where it leaves, under the arrowhead: on a short arrow its
+               tip reaches into the arrowhead, which covers it -->
           <g v-for="(drop, di) in el.drops" :key="'d' + di">
             <polygon
               v-if="drop.isPickup"
@@ -69,15 +69,12 @@
               :class="[el.headClass, el.headBorderClass]"
               :stroke-width="el.headBorderWidth"
             />
-            <circle
-              v-if="!drop.inHead && !drop.isPickup"
-              :cx="drop.cx"
-              :cy="drop.cy"
-              :r="drop.r"
-              :class="[el.headClass, el.headBorderClass]"
-              :stroke-width="el.headBorderWidth"
-            />
           </g>
+          <polygon
+            :points="el.headPoints"
+            :class="[el.headClass, el.headBorderClass]"
+            :stroke-width="el.headBorderWidth"
+          />
           <line
             :x1="el.x1"
             :y1="el.y1"
@@ -87,13 +84,25 @@
             :stroke-width="el.strokeWidth"
             stroke-linecap="round"
           />
+          <!-- The drops' discs over the line, which would else cross one
+               in another colour -->
+          <g v-for="(drop, di) in el.drops" :key="'c' + di">
+            <circle
+              v-if="!drop.inHead && !drop.isPickup"
+              :cx="drop.cx"
+              :cy="drop.cy"
+              :r="drop.r"
+              :class="['head-p' + drop.color, 'head-border-p' + drop.color]"
+              :stroke-width="el.headBorderWidth"
+            />
+          </g>
           <g v-for="(drop, di) in el.drops" :key="'t' + di">
             <text
               v-if="drop.count !== null"
               :x="drop.cx"
               :y="drop.cy"
               :font-size="drop.fontSize"
-              :class="['drop-count', el.textClass]"
+              :class="['drop-count', 'drop-count-p' + drop.color]"
               text-anchor="middle"
               :dominant-baseline="dropCountDominantBaseline"
               :alignment-baseline="dropCountAlignmentBaseline"
@@ -104,13 +113,20 @@
         </g>
       </template>
     </svg>
-  </div>
+  </transition-group>
 </template>
 
 <script>
 import { transformCoord } from "src/utils/boardTransform";
-import { parseAnalyzedSuggestions } from "../../utilities";
-import { bots } from "../../bots";
+import {
+  PLACEMENT_OUTLINE,
+  arrowLanes,
+  dropColors,
+  laneOffset,
+  sizeOf,
+  suggestedMoves,
+  suggestionsHidden,
+} from "../../utils/suggestions";
 
 export default {
   name: "AnalysisOverlay",
@@ -120,6 +136,10 @@ export default {
     },
     board3D() {
       return this.$store.state.ui.board3D;
+    },
+    // Faded out while pieces are in the hand
+    hidden() {
+      return suggestionsHidden(this.$store.state);
     },
     boardSquares() {
       return this.$store.state.game.board.squares;
@@ -132,10 +152,6 @@ export default {
     },
     analysisState() {
       return this.$store.state.analysis || {};
-    },
-    analysisSource() {
-      if (this.$store.state.ui.embed) return "embed";
-      return this.analysisState.analysisSource || "openings";
     },
     tps() {
       return this.$store.state.game.position.tps;
@@ -165,122 +181,12 @@ export default {
       const v = theme && theme.vars && theme.vars["piece-border-width"];
       return (v != null ? Number(v) : 1) * 0.013 * 0.5;
     },
-    rawMoves() {
-      if (!this.active) return [];
-
-      // In embed mode the `analysis` Vuex module isn't registered; fall back to
-      // positions pushed by the host via SET_ANALYSIS (or inline PTN eval).
-      if (!this.$store.state.analysis) {
-        const ap = this.$store.state.game.analyzedPositions[this.tps];
-        if (ap && ap.suggestions && ap.suggestions.length) {
-          const color = this.$store.state.game.position.color;
-          return parseAnalyzedSuggestions(
-            ap.suggestions,
-            this.turn,
-            color,
-            this.tps
-          );
-        }
-        return this.$store.getters["game/suggestions"](this.tps) || [];
-      }
-
-      switch (this.analysisSource) {
-        case "openings":
-          return this.analysisState.currentOpeningMoves || [];
-        case "engines": {
-          const analysis = this.analysisState;
-          const botID = analysis.botID;
-          if (!botID) return [];
-          const positions = analysis.botPositions?.[botID];
-          return positions ? positions[this.tps] || [] : [];
-        }
-        case "saved": {
-          const analysis = this.analysisState;
-          const allSuggestions = this.$store.getters["game/suggestions"](
-            this.tps
-          );
-          const savedBotName = analysis.savedBotName;
-          const activeBots = analysis.activeBots || [];
-          let resolvedBotID = analysis.botID;
-          if (savedBotName) {
-            for (const id of activeBots) {
-              const bot = bots[id];
-              if (bot && bot.label === savedBotName) {
-                resolvedBotID = id;
-                break;
-              }
-            }
-          }
-
-          const livePositions = resolvedBotID
-            ? analysis.botPositions?.[resolvedBotID]
-            : null;
-          const liveSuggestions = livePositions
-            ? livePositions[this.tps] || []
-            : [];
-
-          const botState = resolvedBotID
-            ? analysis.botStates?.[resolvedBotID]
-            : null;
-          const showLiveSuggestions = !!(
-            botState &&
-            botState.isRunning &&
-            botState.tps === this.tps
-          );
-
-          if (showLiveSuggestions) {
-            return liveSuggestions;
-          }
-
-          if (!allSuggestions || allSuggestions.length === 0) {
-            return liveSuggestions;
-          }
-
-          const savedSuggestions =
-            savedBotName === null
-              ? allSuggestions.filter((s) => !s.botName)
-              : allSuggestions.filter((s) => s.botName === savedBotName);
-
-          return savedSuggestions.length > 0
-            ? savedSuggestions
-            : liveSuggestions;
-        }
-        default:
-          return [];
-      }
-    },
+    // The suggested moves shown, by the rules shared with the 3D board
     moves() {
-      const validMoves = this.rawMoves.filter((m) => m && m.ply);
-      if (validMoves.length === 0) return [];
-
-      // Deduplicate by ply text, keeping the superior result
-      const seen = {};
-      const deduped = [];
-      for (const m of validMoves) {
-        const key = m.ply.text;
-        if (key in seen) {
-          const existing = deduped[seen[key]];
-          if (this.isSuperior(m, existing)) {
-            deduped[seen[key]] = m;
-          }
-        } else {
-          seen[key] = deduped.length;
-          deduped.push(m);
-        }
-      }
-
-      const strengths = this.computeStrengths(deduped);
-      const scales = this.computeScales(deduped);
-
-      return deduped.map((m, i) => ({
-        ply: m.ply,
-        strength: strengths[i],
-        scale: scales[i],
-        isPlacement: !m.ply.movement,
-        isMovement: !!m.ply.movement,
-        stoneType: this.getStoneType(m.ply),
-        color: m.ply.color,
-      }));
+      return suggestedMoves({
+        state: this.$store.state,
+        getters: this.$store.getters,
+      });
     },
     vizLayers() {
       if (this.moves.length === 0) return [];
@@ -292,7 +198,6 @@ export default {
 
       // Placement layer (no Z offset needed)
       if (placements.length > 0) {
-        const elements = [];
         const placementGroups = {};
         placements.forEach((m) => {
           const coord = m.ply.column + m.ply.row;
@@ -307,16 +212,24 @@ export default {
           const scale = 0.75;
 
           group.forEach((m, i) => {
-            elements.push(
-              this.createStoneElement(m, center, offsets[i], scale)
-            );
+            const elements = [];
+            const el = this.createStoneElement(m, center, offsets[i], scale);
+            // TRIAL: outlined in the primary colour, outside its border
+            if (PLACEMENT_OUTLINE) {
+              elements.push({
+                ...el,
+                classes: "placement-outline",
+                strokeWidth: el.strokeWidth + PLACEMENT_OUTLINE * 2,
+              });
+            }
+            elements.push(el);
+            layers.push({ key: "p:" + m.ply.text, elements, style: {} });
           });
         }
-        layers.push({ elements, style: {} });
       }
 
       // Group arrows that share any edge in the same direction
-      const arrowGroupMap = this.groupOverlappingArrows(movements);
+      const arrowGroupMap = arrowLanes(movements);
 
       const hoveredPlyText = this.hoveredOverlayPlyText;
       const orderedMovements = hoveredPlyText
@@ -355,214 +268,19 @@ export default {
             zIndex: 1,
           };
         }
-        layers.push({ elements: [el], style });
+        layers.push({ key: "a:" + m.ply.text, elements: [el], style });
       });
 
       return layers;
     },
   },
   methods: {
-    isSuperior(candidate, existing) {
-      const cNodes = candidate.nodes != null ? candidate.nodes : null;
-      const eNodes = existing.nodes != null ? existing.nodes : null;
-      const cDepth = candidate.depth != null ? candidate.depth : null;
-      const eDepth = existing.depth != null ? existing.depth : null;
-
-      // If we can compare by nodes or depth, use that
-      if (cNodes !== null && eNodes !== null && cNodes !== eNodes) {
-        return cNodes > eNodes;
-      }
-      if (cDepth !== null && eDepth !== null && cDepth !== eDepth) {
-        return cDepth > eDepth;
-      }
-
-      // Fall back to higher absolute eval
-      const cEval =
-        candidate.evaluation != null ? Math.abs(candidate.evaluation) : null;
-      const eEval =
-        existing.evaluation != null ? Math.abs(existing.evaluation) : null;
-      if (cEval !== null && eEval !== null) {
-        return cEval > eEval;
-      }
-      return false;
-    },
-
     coordToSvg(coord) {
       const s = this.boardSize;
 
       const { x, y } = transformCoord(coord, s, this.transform);
 
       return { x: x + 0.5, y: s - 0.5 - y };
-    },
-
-    getStoneType(ply) {
-      if (ply.specialPiece === "C") return "cap";
-      if (ply.specialPiece === "S") return "wall";
-      return "flat";
-    },
-
-    computeSubjectiveEvals(moves) {
-      const isOpenings = this.analysisSource === "openings";
-      return moves.map((m) => {
-        if (isOpenings) {
-          if (!m.totalGames || m.totalGames === 0) return 100;
-          const wins = this.turn === 1 ? m.wins1 : m.wins2;
-          const draws = m.draws || 0;
-          return ((wins + draws * 0.5) / m.totalGames) * 200;
-        }
-        if (m.evaluation === null || m.evaluation === undefined) return null;
-        return this.turn === 1 ? 100 + m.evaluation : 100 - m.evaluation;
-      });
-    },
-
-    computeStrengths(moves) {
-      const DEFAULT_OPACITY = 1.0;
-      const MIN_OPACITY = 0.2;
-
-      if (moves.length === 0) return [];
-      if (moves.length === 1) return [DEFAULT_OPACITY];
-
-      // For openings, opacity is based on commonality (totalGames) of each
-      // move relative to the previous one, with a bounded step-down.
-      if (this.analysisSource === "openings") {
-        const MAX_OPACITY_DIFF = 0.15;
-        const opacities = [];
-        let prevOpacity = DEFAULT_OPACITY;
-        let prevCommonality = null;
-        for (let i = 0; i < moves.length; i++) {
-          const commonality = Number(moves[i].totalGames) || 0;
-          if (i === 0) {
-            opacities.push(DEFAULT_OPACITY);
-            prevCommonality = commonality;
-            continue;
-          }
-          let opacity;
-          if (!prevCommonality) {
-            opacity = MIN_OPACITY;
-          } else {
-            const rel = commonality / prevCommonality;
-            opacity = Math.max(
-              prevOpacity * rel,
-              prevOpacity - MAX_OPACITY_DIFF
-            );
-          }
-          opacity = Math.min(DEFAULT_OPACITY, Math.max(MIN_OPACITY, opacity));
-          opacities.push(opacity);
-          prevOpacity = opacity;
-          prevCommonality = commonality;
-        }
-        return opacities;
-      }
-
-      // For engines, opacity is an exponential of the subjective eval
-      // relative to the best move: 0.2 + 0.8 * e^(K * (x - B) / B).
-      // Each move depends only on itself and the best move, so adding
-      // or removing the weakest move does not shift other moves.
-      const K = 4;
-      const subjEvals = this.computeSubjectiveEvals(moves);
-      const B = subjEvals[0];
-      if (B === null || B === 0) {
-        return moves.map(() => DEFAULT_OPACITY);
-      }
-      return subjEvals.map((x, i) => {
-        if (i === 0) return DEFAULT_OPACITY;
-        if (x === null) return MIN_OPACITY;
-        const opacity = MIN_OPACITY + 0.8 * Math.exp((K * (x - B)) / B);
-        return Math.min(DEFAULT_OPACITY, Math.max(MIN_OPACITY, opacity));
-      });
-    },
-
-    computeScales(moves) {
-      const MIN_SCALE = 0.5;
-      const MAX_SCALE = 1.0;
-      const K = 5;
-
-      if (moves.length === 0) return [];
-      if (moves.length === 1) return [MAX_SCALE];
-
-      // For openings, size derives from opacity via strengthScale.
-      // Returning null lets the element renderers fall back to that.
-      if (this.analysisSource === "openings") {
-        return moves.map(() => null);
-      }
-
-      // For engines, scale uses the same exponential shape as opacity but
-      // with its own K and floor: MIN_SCALE + (1 - MIN_SCALE) * e^(K*(x-B)/B).
-      const subjEvals = this.computeSubjectiveEvals(moves);
-      const B = subjEvals[0];
-      if (B === null || B === 0) {
-        return moves.map(() => MAX_SCALE);
-      }
-      return subjEvals.map((x, i) => {
-        if (i === 0) return MAX_SCALE;
-        if (x === null) return MIN_SCALE;
-        const scale =
-          MIN_SCALE + (MAX_SCALE - MIN_SCALE) * Math.exp((K * (x - B)) / B);
-        return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
-      });
-    },
-
-    groupOverlappingArrows(movements) {
-      const result = new Map();
-
-      function getEdges(ply) {
-        const sqs = ply.squares || [];
-        const edges = new Set();
-        for (let i = 0; i < sqs.length - 1; i++) {
-          const a = sqs[i];
-          const b = sqs[i + 1];
-          edges.add(a < b ? a + "-" + b : b + "-" + a);
-        }
-        return edges;
-      }
-
-      const byAxis = {};
-      movements.forEach((m) => {
-        const dir = m.ply.direction || "";
-        const axis = dir === ">" || dir === "<" ? "h" : "v";
-        if (!byAxis[axis]) byAxis[axis] = [];
-        byAxis[axis].push(m);
-      });
-
-      for (const axis in byAxis) {
-        const axisArrows = byAxis[axis];
-        const edgeSets = axisArrows.map((m) => getEdges(m.ply));
-
-        const edgeToArrows = {};
-        axisArrows.forEach((_, i) => {
-          for (const e of edgeSets[i]) {
-            if (!edgeToArrows[e]) edgeToArrows[e] = [];
-            edgeToArrows[e].push(i);
-          }
-        });
-
-        // Greedy lane assignment
-        const lane = new Array(axisArrows.length).fill(-1);
-        for (let i = 0; i < axisArrows.length; i++) {
-          const usedLanes = new Set();
-          for (const e of edgeSets[i]) {
-            for (const j of edgeToArrows[e]) {
-              if (j !== i && lane[j] >= 0) usedLanes.add(lane[j]);
-            }
-          }
-          let l = 0;
-          while (usedLanes.has(l)) l++;
-          lane[i] = l;
-        }
-
-        for (let i = 0; i < axisArrows.length; i++) {
-          let maxOnEdge = 1;
-          for (const e of edgeSets[i]) {
-            maxOnEdge = Math.max(maxOnEdge, edgeToArrows[e].length);
-          }
-          result.set(axisArrows[i], {
-            index: lane[i],
-            groupSize: maxOnEdge,
-          });
-        }
-      }
-
-      return result;
     },
 
     getGroupOffsets(count) {
@@ -586,30 +304,16 @@ export default {
       return offsets;
     },
 
-    strengthScale(strength) {
-      const minOpacity = 0.2;
-      const maxOpacity = 1.0;
-      const minScale = 0.55;
-      const maxScale = 1.0;
-      const clamped = Math.min(maxOpacity, Math.max(minOpacity, strength));
-      const t = (clamped - minOpacity) / (maxOpacity - minOpacity);
-      const eased = t * t;
-      return minScale + (maxScale - minScale) * eased;
-    },
-
     createStoneElement(move, center, offset, scale) {
       const cx = center.x + offset.dx;
       const cy = center.y + offset.dy;
       const p = move.color;
-      const strengthScale =
-        move.scale === null || move.scale === undefined
-          ? this.strengthScale(move.strength)
-          : move.scale;
+      const strengthScale = sizeOf(move);
       const visualScale = scale * strengthScale;
 
       const sw = this.pieceBorderWidth;
 
-      if (move.stoneType === "cap") {
+      if (move.kind === "cap") {
         const r = 0.17 * visualScale;
         return {
           shape: "cap",
@@ -620,7 +324,7 @@ export default {
           opacity: move.strength,
           strokeWidth: sw,
         };
-      } else if (move.stoneType === "wall") {
+      } else if (move.kind === "wall") {
         const w = 0.1 * visualScale;
         const h = 0.35 * visualScale;
         return {
@@ -655,10 +359,7 @@ export default {
       const ply = move.ply;
       const squares = ply.squares;
       if (!squares || squares.length < 2) return null;
-      const strengthScale =
-        move.scale === null || move.scale === undefined
-          ? this.strengthScale(move.strength)
-          : move.scale;
+      const strengthScale = sizeOf(move);
 
       const from = this.coordToSvg(squares[0]);
       const to = this.coordToSvg(squares[squares.length - 1]);
@@ -673,11 +374,7 @@ export default {
       const ndy = dy / len;
 
       // Perpendicular offset for grouped arrows
-      let perpOffset = 0;
-      if (groupSize > 1) {
-        const spacing = 0.22;
-        perpOffset = (-(groupSize - 1) / 2 + indexInGroup) * spacing;
-      }
+      const perpOffset = laneOffset({ index: indexInGroup, groupSize });
       // World-consistent perpendicular so opposite directions do not collapse
       const isVertical = Math.abs(dy) > Math.abs(dx);
       const px = isVertical ? 1 : 0;
@@ -770,6 +467,12 @@ export default {
         }
       }
 
+      // (a line that would begin past the arrowhead's base begins at it)
+      if ((x2 - x1) * ndx + (y2 - y1) * ndy < 0) {
+        x1 = x2;
+        y1 = y2;
+      }
+
       // Arrowhead wing points (perpendicular to direction)
       const lx = baseX + px * headHalf;
       const ly = baseY + py * headHalf;
@@ -778,6 +481,9 @@ export default {
 
       // Compute drop count indicators
       const drops = [];
+      // Each drop's count is in the colour of the piece that ends up on top
+      // there; the count picked up, in the mover's
+      const colors = dropColors(ply, this.$store.state.game.board);
       const dist = ply.distribution;
       const isWholeStack = dist && dist.length === 1;
       const r = 0.08;
@@ -814,6 +520,7 @@ export default {
           r,
           fontSize,
           count: showPickup ? pickup : null,
+          color: p,
           isPickup: true,
           bgPoints: `${pTipX},${pTipY} ${plx},${ply2} ${prx},${pry}`,
         });
@@ -829,7 +536,14 @@ export default {
             const proj = sqToX1x * ndx + sqToX1y * ndy;
             const cx = from.x + ox + ndx * proj;
             const cy = from.y + oy + ndy * proj;
-            drops.push({ cx, cy, r, fontSize, count });
+            drops.push({
+              cx,
+              cy,
+              r,
+              fontSize,
+              count,
+              color: colors[si - 1] || p,
+            });
           }
           // Final drop count inside arrowhead (no circle)
           const lastCount = parseInt(dist[dist.length - 1], 10);
@@ -843,6 +557,7 @@ export default {
               r,
               fontSize,
               count: lastCount,
+              color: colors[dist.length - 1] || p,
               inHead: true,
             });
           }
@@ -860,7 +575,6 @@ export default {
         headBorderClass: "head-border-p" + p,
         borderClass: "arrow-border-p" + p,
         classes: "arrow-p" + p,
-        textClass: "drop-count-p" + p,
         strokeWidth,
         borderStrokeWidth,
         headBorderWidth: borderWidth,
@@ -892,7 +606,25 @@ export default {
   left: 0;
   width: 100%;
   height: 100%;
+  // Faded out while pieces are in the hand: each layer, not the wrap, whose
+  // opacity would flatten the 2.5D board's layers onto the board meanwhile
+  transition: opacity $transition-duration $transition-easing;
+  .analysis-overlay-wrap.hidden & {
+    opacity: 0;
+  }
+  &.analysis-fade-enter,
+  &.analysis-fade-leave-to {
+    opacity: 0;
+  }
+  .board-container.no-animations & {
+    transition: none;
+  }
 
+  .placement-outline {
+    fill: none;
+    stroke: var(--q-color-primary);
+    stroke-linejoin: round;
+  }
   .stone-p1 {
     fill: var(--q-color-player1flatOpaque);
     stroke: var(--q-color-player1border);

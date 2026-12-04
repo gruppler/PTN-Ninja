@@ -40,6 +40,7 @@
       :animate="!disableAnimations"
       :scrolling="isWheelScrubbing"
       :hover="sceneHoverState"
+      :evaluation="sceneEvaluation"
       :busy="sceneUserBusy"
       ref="scene"
       @ready="sceneReady"
@@ -541,6 +542,19 @@ export default {
       const tps = this.position.tps;
 
       return this.$store.getters["game/evaluationForTps"](tps);
+    },
+    // The evaluation bar as the scene draws it on its panel, or null for
+    // none: what the 2D board gives its WdlBar
+    sceneEvaluation() {
+      if (!this.showEvaluation || !this.boardEvalWdl) {
+        return null;
+      }
+      return {
+        wdl: this.boardEvalWdl,
+        evaluation: this.evaluation,
+        mode: this.boardEvalBarMode,
+        vertical: this.isVertical,
+      };
     },
     boardEvalNumberOrder() {
       return getEvalNumberOrder(this.$store.state.analysis?.evalType);

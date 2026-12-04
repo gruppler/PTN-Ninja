@@ -10,6 +10,9 @@ export * as lights from "./lights";
 export * as looks from "./looks";
 export * as theme from "./theme";
 export * as marks from "./marks";
+// ANALYSIS-3D: the rules shared with the 2D overlay, here for the specs
+export * as suggestions from "../utils/suggestions";
+export * as suggestionShapes from "./suggestionShapes";
 export * as motion from "./motion";
 export * as outline from "./outline";
 export * as pick from "./pick";
