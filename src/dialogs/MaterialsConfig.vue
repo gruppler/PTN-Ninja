@@ -108,16 +108,19 @@
         :checker="Boolean(theme.boardChecker)"
         :shaped="shaped"
         :low-quality="lowQuality"
-      />
-      <q-separator />
-      <!-- Materials code pasted: the set viewed replaced, an edit like any
-           other -->
-      <ImportButton
-        data-material-import
-        :label="$t('Import')"
-        :placeholder="$t('hint.pasteMaterialsCode')"
-        :handler="importMaterials"
-      />
+      >
+        <!-- Materials code pasted, under the parts: the set viewed
+             replaced, an edit like any other -->
+        <template v-slot:parts-foot>
+          <q-separator />
+          <ImportButton
+            data-material-import
+            :label="$t('Import')"
+            :placeholder="$t('hint.pasteMaterialsCode')"
+            :handler="importMaterials"
+          />
+        </template>
+      </MaterialEditor>
     </q-list>
 
     <template v-slot:footer>
