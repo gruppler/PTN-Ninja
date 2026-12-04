@@ -4766,9 +4766,9 @@ test.describe("in the vertical layout", () => {
   });
 });
 
-// A vertical drag in 3D, in Tilt and Turntable, tilts a quarter more for each
-// pixel than 2.5D's; a sideways drag is as it was in each
-test("a vertical drag in 3D is a quarter more sensitive than 2.5D's", async ({
+// A vertical drag in 3D, in Tilt and Turntable, tilts half as far again for
+// each pixel as 2.5D's; a sideways drag is as it was in each
+test("a vertical drag in 3D is half again as sensitive as 2.5D's", async ({
   page,
 }) => {
   const drags = () =>
@@ -4791,8 +4791,8 @@ test("a vertical drag in 3D is a quarter more sensitive than 2.5D's", async ({
     });
   await enter3D(page);
   const scene = await drags();
-  expect(scene.tilt).toBeCloseTo(11.25, 6);
-  expect(scene.elevation).toBeCloseTo(11.25, 6);
+  expect(scene.tilt).toBeCloseTo(13.5, 6);
+  expect(scene.elevation).toBeCloseTo(13.5, 6);
   expect(scene.across).toBeCloseTo(9, 6);
   expect(scene.azimuth).toBeCloseTo(18, 6);
   expect(scene.still).toEqual([0.2, 0.3, 10, 30]);
@@ -4803,6 +4803,9 @@ test("a vertical drag in 3D is a quarter more sensitive than 2.5D's", async ({
   const css = await drags();
   expect(css.tilt).toBeCloseTo(9, 6);
   expect(css.across).toBeCloseTo(9, 6);
+  // The same drag, half as far again in 3D
+  expect(scene.tilt / css.tilt).toBeCloseTo(1.5, 6);
+  expect(scene.elevation / css.tilt).toBeCloseTo(1.5, 6);
 });
 
 // A piece waiting out its motion's start is drawn where it was: no frame

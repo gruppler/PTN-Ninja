@@ -224,9 +224,9 @@ import { animationSpeedOf } from "../../utils/animationSpeed";
 const ANIMATION_MS = 350;
 const MAX_ANGLE = 30;
 const ROTATE_SENSITIVITY = 3;
-// A vertical drag in the 3D view, Tilt or Turntable: a quarter more than
+// A vertical drag in the 3D view, Tilt or Turntable: half as much again as
 // ROTATE_SENSITIVITY, which the 2.5D board and sideways tilts keep
-const ELEVATION_SENSITIVITY = 3.75;
+const ELEVATION_SENSITIVITY = 4.5;
 // How far up the 3D view tilts, in the same units: 75° from straight above
 // (the 2.5D board stops at 1, 30°)
 const SCENE_MAX_TILT = 2.5;
