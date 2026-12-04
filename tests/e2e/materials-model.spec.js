@@ -2050,4 +2050,19 @@ test("themeTextures names Painted only where all of the board or the pieces is",
       { checker: true }
     )
   ).toEqual(["stone", "wood"]);
+  // (task 39 fix 1) A see-through (glass) part counts as a texture: the
+  // pieces all Painted but their glass Flats read Glass alone; a stone board
+  // with its Painted frame see-through (Backlit 2's) reads Stone and Glass
+  const clear = {
+    ...colors,
+    player1flat: "#99999988",
+    player2flat: "#77777788",
+    secondary: "#ffffff88",
+  };
+  expect(
+    themeTextures({
+      colors: clear,
+      materials: { board: stone, frame: painted, panel: stone },
+    })
+  ).toEqual(["stone", "glass"]);
 });

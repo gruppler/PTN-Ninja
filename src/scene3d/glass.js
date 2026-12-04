@@ -152,6 +152,18 @@ export const GLASS_MODES = ["today", "fake", "screen"];
 
 const glsl = (value) => value.toFixed(4);
 
+// Which of see-through pieces' opaque sides (innerSideMaterial) a draw of
+// them draws (uGlassSides): all; those seen through the nearest glass on
+// the pixel straight, as much as they are (GLASS_SIDES_OWN: as much as
+// they are of its stack, glassMate, eased from SIDES_BENT to
+// SIDES_STRAIGHT; all where no glass is nearest), drawn at that much
+// alpha; or those seen through it bent, from the copy after the far glass
+// (GLASS_SIDES_FAR: at as much alpha as they are not straight, till they
+// lie on its stack, GLASS_SELF), which lie behind it
+const GLASS_SIDES_ALL = 0;
+const GLASS_SIDES_OWN = 1;
+const GLASS_SIDES_FAR = 2;
+
 // The uniforms every glass program of a scene shares (each piece material
 // holds them: materials.js pieceMaterial's `glass`): how much of a
 // see-through piece casts its shadow (all that materials.js
@@ -598,17 +610,6 @@ const VALID = /* glsl */ `
   #endif
 `;
 
-// Which of see-through pieces' opaque sides (innerSideMaterial) a draw of
-// them draws (uGlassSides): all; those seen through the nearest glass on
-// the pixel straight, as much as they are (GLASS_SIDES_OWN: as much as
-// they are of its stack, glassMate, eased from SIDES_BENT to
-// SIDES_STRAIGHT; all where no glass is nearest), drawn at that much
-// alpha; or those seen through it bent, from the copy after the far glass
-// (GLASS_SIDES_FAR: at as much alpha as they are not straight, till they
-// lie on its stack, GLASS_SELF), which lie behind it
-const GLASS_SIDES_ALL = 0;
-const GLASS_SIDES_OWN = 1;
-const GLASS_SIDES_FAR = 2;
 const SIDES_VERTEX_HEAD = /* glsl */ `
   attribute vec2 aGlassStack;
   varying vec2 vGlassStack;
