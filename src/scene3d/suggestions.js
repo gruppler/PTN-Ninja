@@ -51,6 +51,7 @@ import {
   EqualStencilFunc,
   Float32BufferAttribute,
   Group,
+  Uint32BufferAttribute,
   AlwaysStencilFunc,
   KeepStencilOp,
   NotEqualStencilFunc,
@@ -418,6 +419,8 @@ const SIZES = {
   head: 1,
   clip: 1,
 };
+// The fewest vertices (or indices) a geometry has room for
+const ROOM = 4096;
 const NOWHERE = { x: 0, y: 0, z: 0 };
 const UP = new Vector3(0, 1, 0);
 const ON_SIDE = new Vector3(1, 0, 0);
@@ -515,22 +518,84 @@ export function createSuggestions(parent, invalidate = () => {}) {
       "alpha",
     ],
   };
-  const blankOf = (names) => {
+  // The vertices a build writes, by attribute (`names` and position), kept
+  // from one build to the next: `count` written, room for `room`
+  const writer = (names) => ({
+    count: 0,
+    room: 0,
+    names: ["position", ...names],
+  });
+  // Room for `n` vertices at least, what is written kept
+  const roomUp = (data, n) => {
+    const room = Math.max(64, data.room * 2, n);
+    data.names.forEach((name) => {
+      const size = SIZES[name] || 3;
+      const array = new Float32Array(room * size);
+      if (data[name]) {
+        array.set(data[name].subarray(0, data.count * size));
+      }
+      data[name] = array;
+    });
+    data.room = room;
+  };
+  // What is written of one attribute, for writeInto
+  const written = (data, name) => ({
+    array: data[name] || [],
+    length: data.count * (SIZES[name] || 3),
+  });
+  // How many BufferGeometries this has made, the first, empty ones too
+  let geometriesMade = 0;
+  // A geometry of `names` (and position) for `vertices` vertices, its
+  // index for `indices` if any, nothing in it drawn yet
+  const geometryFor = (names, vertices, indices = 0) => {
+    geometriesMade++;
     const geometry = new BufferGeometry();
-    geometry.setAttribute(
-      "position",
-      new Float32BufferAttribute(new Float32Array(9), 3)
-    );
-    names.forEach((name) => {
+    ["position", ...names].forEach((name) => {
       const n = SIZES[name] || 3;
       geometry.setAttribute(
         name,
-        new Float32BufferAttribute(new Float32Array(3 * n), n)
+        new Float32BufferAttribute(new Float32Array(vertices * n), n)
       );
     });
+    if (indices) {
+      geometry.setIndex(new Uint32BufferAttribute(new Uint32Array(indices), 1));
+    }
     geometry.setDrawRange(0, 0);
     return geometry;
   };
+  // Room for at least `n`, in steps that each double it
+  const roomFor = (n) => Math.max(ROOM, 2 ** Math.ceil(Math.log2(n || 1)));
+  // Writes `sources` (lists of numbers, one after another) into
+  // `attribute`, and has only what changed sent to the GPU
+  const writeInto = (attribute, sources, fresh) => {
+    const target = attribute.array;
+    let first = -1;
+    let last = -1;
+    let at = 0;
+    sources.forEach(({ array, length }) => {
+      for (let i = 0; i < length; i++, at++) {
+        const value = array[i];
+        if (target[at] !== value) {
+          target[at] = value;
+          if (first < 0) first = at;
+          last = at;
+        }
+      }
+    });
+    if (first >= 0 && !fresh) {
+      attribute.addUpdateRange(first, last - first + 1);
+      attribute.needsUpdate = true;
+    }
+  };
+
+  // Those the builds write, and the badges' index
+  const stroke = writer(EMPTY.strokes);
+  const solid = writer(EMPTY.strokes);
+  const outline = writer(EMPTY.strokes);
+  const badge = writer(EMPTY.badges);
+  const badgeIndex = [];
+  // (nothing to draw at first, but there to be compiled)
+  const blankOf = (names) => geometryFor(names, 3);
   const setGeometry = (mesh, geometry) => {
     mesh.geometry.dispose();
     mesh.geometry = geometry;
@@ -570,34 +635,16 @@ export function createSuggestions(parent, invalidate = () => {}) {
   // Where each key's alphas are in each mesh: { mesh: [first, count] }
   let ranges = new Map();
   let lastNow = 0;
+  // What set was last given, as JSON (shapes and look)
+  let lastSignature = null;
 
   const target = (shape) =>
     shape.gone ? 0 : shape.strength * (shape.dimmed ? DIMMED : 1);
 
-  // Appends to a list of plain arrays
-  const writer = (names) => {
-    const data = { position: [] };
-    names.forEach((name) => (data[name] = []));
-    return data;
-  };
-  const toGeometry = (data, sizes) => {
-    const geometry = new BufferGeometry();
-    Object.keys(data).forEach((name) => {
-      geometry.setAttribute(
-        name,
-        new Float32BufferAttribute(data[name], sizes[name] || 3)
-      );
-    });
-    return geometry;
-  };
-
   // The meshes' geometry, from the shapes given and those leaving
   const build = () => {
-    const stroke = writer(EMPTY.strokes);
-    const solid = writer(EMPTY.strokes);
-    const outline = writer(EMPTY.strokes);
-    const badge = writer(EMPTY.badges);
-    const badgeIndex = [];
+    [stroke, solid, outline, badge].forEach((data) => (data.count = 0));
+    badgeIndex.length = 0;
     ranges = new Map();
     const count = { arrows: 0, pieces: 0, badges: 0 };
     const vertex = (
@@ -614,22 +661,39 @@ export function createSuggestions(parent, invalidate = () => {}) {
       foot = NOWHERE,
       clip = 0
     ) => {
-      data.position.push(p.x, p.y, p.z);
-      data.fill.push(fill.r, fill.g, fill.b);
-      data.border.push(border.r, border.g, border.b);
-      data.edges.push(edges[0], edges[1], edges[2]);
-      data.rim.push(rim);
-      data.alpha.push(alpha);
-      data.along.push(along.x, along.y, along.z);
-      data.across.push(across);
-      data.pull.push(pull);
-      data.head.push(head);
-      data.foot.push(foot.x, foot.y, foot.z);
-      data.clip.push(clip);
+      if (data.count >= data.room) {
+        roomUp(data, data.count + 1);
+      }
+      const i = data.count++;
+      const i3 = i * 3;
+      data.position[i3] = p.x;
+      data.position[i3 + 1] = p.y;
+      data.position[i3 + 2] = p.z;
+      data.fill[i3] = fill.r;
+      data.fill[i3 + 1] = fill.g;
+      data.fill[i3 + 2] = fill.b;
+      data.border[i3] = border.r;
+      data.border[i3 + 1] = border.g;
+      data.border[i3 + 2] = border.b;
+      data.edges[i3] = edges[0];
+      data.edges[i3 + 1] = edges[1];
+      data.edges[i3 + 2] = edges[2];
+      data.rim[i] = rim;
+      data.alpha[i] = alpha;
+      data.along[i3] = along.x;
+      data.along[i3 + 1] = along.y;
+      data.along[i3 + 2] = along.z;
+      data.across[i] = across;
+      data.pull[i] = pull;
+      data.head[i] = head;
+      data.foot[i3] = foot.x;
+      data.foot[i3 + 1] = foot.y;
+      data.foot[i3 + 2] = foot.z;
+      data.clip[i] = clip;
     };
     const span = (key, name, data, from) => {
       const range = ranges.get(key) || {};
-      range[name] = [from, data.alpha.length - from];
+      range[name] = [from, data.count - from];
       ranges.set(key, range);
     };
     const all = [...shapes.arrows, ...shapes.pieces, ...leaving];
@@ -640,7 +704,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       const fill = colorOf(player.flat);
       const border = colorOf(player.border);
       const alpha = fades.get(arrow.key).opacity;
-      const from = stroke.alpha.length;
+      const from = stroke.count;
       // The first is the nearest the eye, where two cross
       const pull = (arrowsDrawn.length - rank) * RANK_PULL;
       const none = [NO_EDGE, NO_EDGE, NO_EDGE];
@@ -771,10 +835,10 @@ export function createSuggestions(parent, invalidate = () => {}) {
           }
         });
       };
-      const tubeFrom = solid.alpha.length;
+      const tubeFrom = solid.count;
       tube(solid, arrow.width / 2, 0, fill);
       span(arrow.key, "pieces", solid, tubeFrom);
-      const hullFrom = outline.alpha.length;
+      const hullFrom = outline.count;
       tube(outline, arrow.width / 2 + rim, rim, border, true);
       span(arrow.key, "hulls", outline, hullFrom);
       // The heads, where it ends and where it leaves, each through the
@@ -822,30 +886,34 @@ export function createSuggestions(parent, invalidate = () => {}) {
       span(arrow.key, "strokes", stroke, from);
       count.arrows += arrow.gone ? 0 : 1;
 
-      const first = badge.alpha.length;
+      const first = badge.count;
       arrow.badges.forEach(({ x, y, z, text, color, inHead }) => {
         const of = colors[color] || PLACEHOLDER;
         const disc = colorOf(of.flat);
         const edge = colorOf(of.border);
         const ink = colorOf(of.text);
         const cell = Math.max(0, DIGITS.indexOf(String(text).slice(-1)));
-        const at = badge.alpha.length;
+        const at = badge.count;
         [
           [-1, -1],
           [1, -1],
           [1, 1],
           [-1, 1],
         ].forEach(([cx, cy]) => {
-          badge.position.push(x, y, z);
-          badge.corner.push(cx, cy);
-          badge.size.push(BADGE_SIZE / 2);
-          badge.cell.push(cell);
+          if (badge.count >= badge.room) {
+            roomUp(badge, badge.count + 1);
+          }
+          const i = badge.count++;
+          badge.position.set([x, y, z], i * 3);
+          badge.corner.set([cx, cy], i * 2);
+          badge.size[i] = BADGE_SIZE / 2;
+          badge.cell[i] = cell;
           // The last drop's count lies bare in the head
-          badge.bare.push(inHead ? 1 : 0);
-          badge.fill.push(disc.r, disc.g, disc.b);
-          badge.border.push(edge.r, edge.g, edge.b);
-          badge.ink.push(ink.r, ink.g, ink.b);
-          badge.alpha.push(alpha);
+          badge.bare[i] = inHead ? 1 : 0;
+          badge.fill.set([disc.r, disc.g, disc.b], i * 3);
+          badge.border.set([edge.r, edge.g, edge.b], i * 3);
+          badge.ink.set([ink.r, ink.g, ink.b], i * 3);
+          badge.alpha[i] = alpha;
         });
         badgeIndex.push(at, at + 1, at + 2, at, at + 2, at + 3);
         count.badges += arrow.gone ? 0 : 1;
@@ -854,6 +922,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
     });
 
     const matrix = new Matrix4();
+    const shade = new Color();
     const point = new Vector3();
     const normal = new Vector3();
     all
@@ -900,7 +969,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
         const shape = isCap ? base.cap : base.flat;
         const positions = shape.getAttribute("position");
         const normals = shape.getAttribute("normal");
-        const from = solid.alpha.length;
+        const from = solid.count;
         for (let i = 0; i < positions.count; i++) {
           point.fromBufferAttribute(positions, i).applyMatrix4(matrix);
           normal.fromBufferAttribute(normals, i);
@@ -912,7 +981,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
           vertex(
             solid,
             point,
-            sides.clone().lerp(fill, face),
+            shade.copy(sides).lerp(fill, face),
             border,
             [NO_EDGE, NO_EDGE, NO_EDGE],
             alpha
@@ -923,7 +992,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
         const shell = isCap ? hull.cap : hull.flat;
         const at = shell.getAttribute("position");
         const push = shell.getAttribute("push");
-        const first = outline.alpha.length;
+        const first = outline.count;
         for (let i = 0; i < at.count; i++) {
           point.fromBufferAttribute(at, i).applyMatrix4(matrix);
           normal
@@ -951,21 +1020,35 @@ export function createSuggestions(parent, invalidate = () => {}) {
         count.pieces += piece.gone ? 0 : 1;
       });
 
-    const sizes = SIZES;
     // The three parts in one geometry, one after another, and each
-    // suggestion's stretches of them as groups: its depth, then its colour
+    // suggestion's stretches of them as groups: its depth, then its colour.
+    // Written into the geometry there is, where it has room, only what
+    // changed sent on (an engine's next update moves its arrows' and
+    // pieces' sizes, not what they are); a larger one made where it has not.
     const parts = { pieces: solid, strokes: stroke, hulls: outline };
-    const joined = {};
-    Object.keys(solid).forEach((name) => {
-      joined[name] = PARTS.flatMap((part) => parts[part][name]);
-    });
     offsets = {};
     let before = 0;
     PARTS.forEach((part) => {
       offsets[part] = before;
-      before += parts[part].alpha.length;
+      before += parts[part].count;
     });
-    const geometry = toGeometry(joined, sizes);
+    let geometry = drawn.geometry;
+    let fresh = false;
+    if (before > geometry.getAttribute("position").count) {
+      geometry = geometryFor(EMPTY.strokes, roomFor(before));
+      setGeometry(drawn, geometry);
+      unmarks.geometry = geometry;
+      fresh = true;
+    }
+    ["position", ...EMPTY.strokes].forEach((name) =>
+      writeInto(
+        geometry.getAttribute(name),
+        PARTS.map((part) => written(parts[part], name)),
+        fresh
+      )
+    );
+    geometry.setDrawRange(0, before);
+    geometry.clearGroups();
     all.forEach((shape) => {
       const range = ranges.get(shape.key) || {};
       [0, PARTS.length].forEach((pass) =>
@@ -980,17 +1063,40 @@ export function createSuggestions(parent, invalidate = () => {}) {
         })
       );
     });
-    setGeometry(drawn, geometry);
-    unmarks.geometry = geometry;
-    const badgeGeometry = toGeometry(badge, sizes);
-    badgeGeometry.setIndex(badgeIndex);
-    setGeometry(badges, badgeGeometry);
-    masks.geometry = badgeGeometry;
-    clears.geometry = badgeGeometry;
+    let badgeGeometry = badges.geometry;
+    let freshBadges = false;
+    if (
+      badge.count > badgeGeometry.getAttribute("position").count ||
+      !badgeGeometry.index ||
+      badgeIndex.length > badgeGeometry.index.count
+    ) {
+      badgeGeometry = geometryFor(
+        EMPTY.badges,
+        roomFor(badge.count),
+        roomFor(badgeIndex.length)
+      );
+      setGeometry(badges, badgeGeometry);
+      masks.geometry = badgeGeometry;
+      clears.geometry = badgeGeometry;
+      freshBadges = true;
+    }
+    ["position", ...EMPTY.badges].forEach((name) =>
+      writeInto(
+        badgeGeometry.getAttribute(name),
+        [written(badge, name)],
+        freshBadges
+      )
+    );
+    writeInto(
+      badgeGeometry.index,
+      [{ array: badgeIndex, length: badgeIndex.length }],
+      freshBadges
+    );
+    badgeGeometry.setDrawRange(0, badgeIndex.length);
     // With nothing to draw, not drawn at all (no draw call), though still
     // compiled with the scene
     drawn.visible = before > 0;
-    badges.visible = masks.visible = clears.visible = badge.alpha.length > 0;
+    badges.visible = masks.visible = clears.visible = badge.count > 0;
     unmarks.visible = drawn.visible && badges.visible;
     shownCount = count;
   };
@@ -1001,23 +1107,24 @@ export function createSuggestions(parent, invalidate = () => {}) {
   // Writes each key's opacity into its vertices
   const writeAlphas = () => {
     const meshes = { pieces: drawn, strokes: drawn, hulls: drawn, badges };
-    const touched = new Set();
     ranges.forEach((range, key) => {
       const fade = fades.get(key);
       if (!fade) {
         return;
       }
+      const opacity = Math.fround(fade.opacity);
       Object.keys(range).forEach((name) => {
         const [first, count] = range[name];
         const from = first + (offsets[name] || 0);
         const attribute = meshes[name].geometry.getAttribute("alpha");
-        for (let i = from; i < from + count; i++) {
-          attribute.setX(i, fade.opacity);
+        // (only those that changed sent on)
+        if (count && attribute.array[from] !== opacity) {
+          attribute.array.fill(opacity, from, from + count);
+          attribute.addUpdateRange(from, count);
+          attribute.needsUpdate = true;
         }
-        touched.add(attribute);
       });
     });
-    touched.forEach((attribute) => (attribute.needsUpdate = true));
   };
 
   const keysOf = (list) => [...list.arrows, ...list.pieces];
@@ -1032,6 +1139,25 @@ export function createSuggestions(parent, invalidate = () => {}) {
       next,
       { animate = false, now = 0, colors: theme, rim: width, font } = {}
     ) {
+      // The same as shown, with the same look: nothing to do (a running
+      // engine gives the same ones again as it searches on). Not where a
+      // change that is not animated would end fades under way.
+      const signature = JSON.stringify([
+        (next && next.arrows) || [],
+        (next && next.pieces) || [],
+        theme || colors,
+        width === undefined ? rim : width,
+        font === undefined ? atlasFont : font,
+      ]);
+      const still = () =>
+        [...fades.values()].every((fade) => fade.opacity === fade.to);
+      if (
+        signature === lastSignature &&
+        (animate || (!leaving.length && still()))
+      ) {
+        return !still();
+      }
+      lastSignature = signature;
       if (theme) {
         colors = theme;
       }
@@ -1132,6 +1258,9 @@ export function createSuggestions(parent, invalidate = () => {}) {
     shapes: () => shapes,
     // How many of each are shown (those on their way out apart)
     count: () => ({ ...shownCount }),
+    // How many geometries it has made, its first, empty ones too: one
+    // more only where a build needs more room than it has
+    geometries: () => geometriesMade,
     // Each one drawn: its key, its opacity now and where that is going
     state: () =>
       [...keysOf(shapes), ...leaving].map((shape) => {

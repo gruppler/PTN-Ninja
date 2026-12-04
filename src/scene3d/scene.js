@@ -1348,9 +1348,15 @@ export function createScene(
   // again and again, and a turn of the board that waits for the animations
   // to end must not wait for those.
   // The evaluation bar on the panel (evalBar.js), and whether it moves now
-  const evalBar = createEvalBar(scene, () => invalidate());
+  const evalBar = createEvalBar(
+    scene,
+    () => invalidate(),
+    () => renderer.getPixelRatio()
+  );
   let evalBarMoving = false;
   let suggestionsPending = null;
+  // The last given, as JSON: the same again asks for nothing
+  let suggestionsGiven = null;
   let suggestionsHeld = false;
   let suggestionsFading = false;
   const showSuggestions = (shapes, { animate, colors, rim, font }) => {
@@ -2902,14 +2908,22 @@ export function createScene(
         !shapes ||
         !((shapes.arrows || []).length + (shapes.pieces || []).length);
       if (none && !suggestionsPending && !suggestions.state().length) {
+        suggestionsGiven = null;
         return;
       }
+      // (the same as last given, shown already: a running engine gives
+      // them again as it searches on)
+      const given = JSON.stringify({
+        shapes: shapes || {},
+        options: { animate, colors, rim, font },
+      });
+      if (given === suggestionsGiven && !suggestionsPending) {
+        return;
+      }
+      suggestionsGiven = given;
       // Shown by the next frame (stepSuggestions), which knows whether the
       // change that brought them moves pieces too
-      suggestionsPending = {
-        shapes: JSON.parse(JSON.stringify(shapes || {})),
-        options: { animate, colors, rim, font },
-      };
+      suggestionsPending = JSON.parse(given);
       invalidate();
     },
 
@@ -2920,6 +2934,7 @@ export function createScene(
       if (disposed) {
         return;
       }
+      // (it asks for a frame itself, where anything changes)
       evalBarMoving = evalBar.set(
         bar ? JSON.parse(JSON.stringify(bar)) : null,
         {
@@ -2928,7 +2943,6 @@ export function createScene(
           colors,
         }
       );
-      invalidate();
     },
     // ANALYSIS-3D: end
 
@@ -3825,8 +3839,10 @@ export function createScene(
         suggestions: suggestions.shapes(),
         suggestionState: suggestions.state(),
         suggestionsWaiting: Boolean(suggestionsPending),
-        // The evaluation bar as drawn (evalBar.js state), or null
+        // The evaluation bar as drawn (evalBar.js state), or null, and
+        // whether it slides or fades now
         evalBar: evalBar.state(),
+        evalBarMoving: evalBar.moving(),
         // ANALYSIS-3D: end
         // Each outlined piece's hull as last written: its id, the height
         // below which it is brought up (null for none) and how far over
@@ -3898,6 +3914,10 @@ export function createScene(
         ...counts,
         // The shader programs made so far
         programs: renderer.info.programs ? renderer.info.programs.length : 0,
+        // three.js's count of the geometries and textures it holds
+        memory: { ...renderer.info.memory },
+        // ANALYSIS-3D: the geometries the suggestions have made
+        suggestionGeometries: suggestions.geometries(),
         // The state of the lamps the pieces' first lit material shown was
         // last set up for, as three.js numbers it (it sets up every lit
         // program again where this changes), or null
