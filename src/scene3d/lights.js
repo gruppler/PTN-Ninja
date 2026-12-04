@@ -276,7 +276,11 @@ const SHADOW_TAPS_MAX = 32;
 // times in each lamp's test of every lit program, as a constant bound with
 // a table of the points let the driver do, the first frame's compile took
 // about five times as long (task 36 fix 2: entering 3D 11 to 15 s, from
-// 2.2 s).
+// 2.2 s). Each tap reads the map with textureLod at level 0, which is what
+// texture reads there (a shadow map has no mipmaps): texture asks for
+// gradients, which a loop whose length is a uniform may not take on
+// ANGLE's D3D11 back end (Chrome and Firefox on Windows: it cannot unroll
+// the loop, X3511, and no lit program compiles) (task 36 fix 3).
 const GOLDEN_ANGLE = 2.399963229728653;
 const GOLDEN_TURN = [
   Math.cos(GOLDEN_ANGLE),
@@ -336,7 +340,7 @@ const PCF_TAPS = /* glsl */ `
         vec2 tapTurn = vec2( 1.0, 0.0 );
         shadow = 0.0;
         for ( int i = 0; i < taps; i ++ ) {
-          shadow += texture( shadowMap, vec3( shadowCoord.xy + tapTurn * ( sqrt( float( i ) + 0.5 ) * tapScale ) * radius, shadowCoord.z ) );
+          shadow += textureLod( shadowMap, vec3( shadowCoord.xy + tapTurn * ( sqrt( float( i ) + 0.5 ) * tapScale ) * radius, shadowCoord.z ), 0.0 );
           tapTurn = mat2( ${GOLDEN_TURN} ) * tapTurn;
         }
         shadow /= shadowTaps; // ${PCF_MARK}`;
