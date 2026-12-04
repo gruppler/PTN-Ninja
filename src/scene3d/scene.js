@@ -42,6 +42,7 @@ import {
   PerspectiveCamera,
   Quaternion,
   Scene,
+  Vector2,
   Vector3,
   PCFShadowMap,
   WebGLRenderer,
@@ -1348,10 +1349,21 @@ export function createScene(
   // again and again, and a turn of the board that waits for the animations
   // to end must not wait for those.
   // The evaluation bar on the panel (evalBar.js), and whether it moves now
+  // (its threshold measured in the pixels the camera draws now)
+  const drawnSize = new Vector2();
   const evalBar = createEvalBar(
     scene,
     () => invalidate(),
-    () => renderer.getPixelRatio()
+    (a, b) => {
+      camera.updateMatrixWorld();
+      a.project(camera);
+      b.project(camera);
+      renderer.getDrawingBufferSize(drawnSize);
+      return Math.hypot(
+        ((a.x - b.x) * drawnSize.x) / 2,
+        ((a.y - b.y) * drawnSize.y) / 2
+      );
+    }
   );
   let evalBarMoving = false;
   let suggestionsPending = null;
@@ -3844,6 +3856,10 @@ export function createScene(
         evalBar: evalBar.state(),
         evalBarMoving: evalBar.moving(),
         // ANALYSIS-3D: end
+        // Whether a frame is asked for and not yet drawn, and whether the
+        // frame loop runs (something animates, or the view is driven)
+        frameRequested: pending !== null,
+        looping: busy(),
         // Each outlined piece's hull as last written: its id, the height
         // below which it is brought up (null for none) and how far over
         // that (outline.js's PIECE_LIFT on a piece, BASE_LIFT on the board,

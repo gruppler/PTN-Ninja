@@ -42,6 +42,7 @@
 // dropped. The scene runs `step` in its frame loop meanwhile.
 import {
   BackSide,
+  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   Color,
@@ -51,7 +52,6 @@ import {
   EqualStencilFunc,
   Float32BufferAttribute,
   Group,
-  Uint32BufferAttribute,
   AlwaysStencilFunc,
   KeepStencilOp,
   NotEqualStencilFunc,
@@ -519,97 +519,209 @@ export function createSuggestions(parent, invalidate = () => {}) {
       "alpha",
     ],
   };
-  // The vertices a build writes, by attribute (`names` and position), kept
-  // from one build to the next: `count` written, room for `room`
-  const writer = (names) => ({
-    count: 0,
-    room: 0,
-    names: ["position", ...names],
-  });
-  // Room for `n` vertices at least, what is written kept
-  const roomUp = (data, n) => {
-    const room = Math.max(64, data.room * 2, n);
-    data.names.forEach((name) => {
-      const size = SIZES[name] || 3;
-      const array = new Float32Array(room * size);
-      if (data[name]) {
-        array.set(data[name].subarray(0, data.count * size));
-      }
-      data[name] = array;
-    });
-    data.room = room;
+  // A build writes straight into the geometries' arrays. Each geometry
+  // (a sheet) holds its parts one after another, each with room of its own:
+  // `base` its first vertex in the geometry, `room` how many it has room
+  // for, `count` how many this build has written; per attribute a view of
+  // its stretch of the geometry's array, and the vertices whose numbers this
+  // build changed ([first, last], none where first > last), which alone are
+  // sent to the GPU.
+  const part = (min) => ({ min, base: 0, room: 0, count: 0, dirty: {} });
+  const stroke = part(64);
+  const solid = part(ROOM);
+  const outline = part(ROOM);
+  const badge = part(64);
+  // The badges' index, as a part of its own
+  const badgeIndex = { ...part(ROOM), index: true };
+  // The parts in the drawn geometry's order (PARTS), and the badges'
+  const sheets = {
+    drawn: {
+      names: ["position", ...EMPTY.strokes],
+      parts: [solid, stroke, outline],
+      index: null,
+      geometry: null,
+      fresh: false,
+      adopt(geometry) {
+        new Set([drawn.geometry, unmarks.geometry]).forEach((old) =>
+          old.dispose()
+        );
+        drawn.geometry = geometry;
+        unmarks.geometry = geometry;
+      },
+    },
+    badges: {
+      names: ["position", ...EMPTY.badges],
+      parts: [badge],
+      index: badgeIndex,
+      geometry: null,
+      fresh: false,
+      adopt(geometry) {
+        new Set([badges.geometry, masks.geometry, clears.geometry]).forEach(
+          (old) => old.dispose()
+        );
+        badges.geometry = geometry;
+        // (the mask draws the badges' own geometry)
+        masks.geometry = geometry;
+        clears.geometry = geometry;
+      },
+    },
   };
-  // What is written of one attribute, for writeInto
-  const written = (data, name) => ({
-    array: data[name] || [],
-    length: data.count * (SIZES[name] || 3),
-  });
+  const NONE = () => [Infinity, -Infinity];
+  const clean = (data, names) =>
+    names.forEach((name) => (data.dirty[name] = NONE()));
   // How many BufferGeometries this has made, the first, empty ones too
   let geometriesMade = 0;
-  // A geometry of `names` (and position) for `vertices` vertices, its
-  // index for `indices` if any, nothing in it drawn yet
-  const geometryFor = (names, vertices, indices = 0) => {
+  // A new geometry for `sheet`, its parts with room for `rooms` vertices
+  // (and its index for `indices`), what this build has written of each
+  // kept: sent whole on its first use, nothing in it drawn yet
+  const layOut = (sheet, rooms, indices = 0) => {
     geometriesMade++;
+    const total = Math.max(
+      rooms.reduce((sum, room) => sum + room, 0),
+      1
+    );
     const geometry = new BufferGeometry();
-    ["position", ...names].forEach((name) => {
+    sheet.names.forEach((name) => {
       const n = SIZES[name] || 3;
-      geometry.setAttribute(
-        name,
-        new Float32BufferAttribute(new Float32Array(vertices * n), n)
-      );
+      const array = new Float32Array(total * n);
+      geometry.setAttribute(name, new BufferAttribute(array, n));
+      let base = 0;
+      sheet.parts.forEach((data, i) => {
+        const view = array.subarray(base * n, (base + rooms[i]) * n);
+        if (data[name] && data.count) {
+          view.set(data[name].subarray(0, data.count * n));
+        }
+        data[name] = view;
+        base += rooms[i];
+      });
     });
-    if (indices) {
-      geometry.setIndex(new Uint32BufferAttribute(new Uint32Array(indices), 1));
+    let base = 0;
+    sheet.parts.forEach((data, i) => {
+      data.base = base;
+      data.room = rooms[i];
+      base += rooms[i];
+      clean(data, sheet.names);
+    });
+    if (sheet.index) {
+      const data = sheet.index;
+      const array = new Uint32Array(Math.max(indices, 1));
+      if (data.array && data.count) {
+        array.set(data.array.subarray(0, data.count));
+      }
+      geometry.setIndex(new BufferAttribute(array, 1));
+      data.array = array;
+      data.room = indices;
+      clean(data, ["array"]);
     }
     geometry.setDrawRange(0, 0);
-    return geometry;
+    sheet.adopt(geometry);
+    sheet.geometry = geometry;
+    sheet.fresh = true;
   };
   // Room for at least `n`, in steps that each double it
-  const roomFor = (n) => Math.max(ROOM, 2 ** Math.ceil(Math.log2(n || 1)));
-  // Writes `sources` (lists of numbers, one after another) into
-  // `attribute`, and has only what changed sent to the GPU
-  const writeInto = (attribute, sources, fresh) => {
-    const target = attribute.array;
-    let first = -1;
-    let last = -1;
-    let at = 0;
-    sources.forEach(({ array, length }) => {
-      for (let i = 0; i < length; i++, at++) {
-        const value = array[i];
-        if (target[at] !== value) {
-          target[at] = value;
-          if (first < 0) first = at;
-          last = at;
-        }
-      }
-    });
-    if (first >= 0 && !fresh) {
-      attribute.addUpdateRange(first, last - first + 1);
-      attribute.needsUpdate = true;
+  const roomFor = (data, n) =>
+    Math.max(data.min, 2 ** Math.ceil(Math.log2(n || 1)));
+  // Room in `data` (of `sheet`) for `n` vertices (or indices) at least
+  const roomUp = (sheet, data, n) => {
+    if (data.index) {
+      layOut(
+        sheet,
+        sheet.parts.map((p) => p.room),
+        roomFor(data, n)
+      );
+    } else {
+      layOut(
+        sheet,
+        sheet.parts.map((p) => (p === data ? roomFor(p, n) : p.room)),
+        sheet.index ? sheet.index.room : 0
+      );
     }
   };
-
-  // Those the builds write, and the badges' index
-  const stroke = writer(EMPTY.strokes);
-  const solid = writer(EMPTY.strokes);
-  const outline = writer(EMPTY.strokes);
-  const badge = writer(EMPTY.badges);
-  const badgeIndex = [];
-  // (nothing to draw at first, but there to be compiled)
-  const blankOf = (names) => geometryFor(names, 3);
-  const setGeometry = (mesh, geometry) => {
-    mesh.geometry.dispose();
-    mesh.geometry = geometry;
+  // The parts' first geometries, nothing to draw, but there to be compiled
+  layOut(sheets.drawn, [1, 1, 1]);
+  layOut(sheets.badges, [1], 1);
+  stroke.sheet = solid.sheet = outline.sheet = sheets.drawn;
+  badge.sheet = badgeIndex.sheet = sheets.badges;
+  // Has what each attribute's stretch changed sent, unless the geometry is
+  // new this build (sent whole)
+  const send = (sheet) => {
+    const { geometry } = sheet;
+    sheet.names.forEach((name) => {
+      const attribute = geometry.getAttribute(name);
+      const n = attribute.itemSize;
+      sheet.parts.forEach((data) => {
+        const [first, last] = data.dirty[name];
+        if (first <= last && !sheet.fresh) {
+          attribute.addUpdateRange(
+            (data.base + first) * n,
+            (last - first + 1) * n
+          );
+          attribute.needsUpdate = true;
+        }
+      });
+    });
+    if (sheet.index) {
+      const [first, last] = sheet.index.dirty.array;
+      if (first <= last && !sheet.fresh) {
+        geometry.index.addUpdateRange(first, last - first + 1);
+        geometry.index.needsUpdate = true;
+      }
+      clean(sheet.index, ["array"]);
+    }
+    sheet.parts.forEach((data) => clean(data, sheet.names));
+    sheet.fresh = false;
   };
-  setGeometry(drawn, blankOf(EMPTY.strokes));
-  unmarks.geometry.dispose();
-  unmarks.geometry = drawn.geometry;
-  setGeometry(badges, blankOf(EMPTY.badges));
-  // (the mask draws the badges' own geometry)
-  masks.geometry.dispose();
-  masks.geometry = badges.geometry;
-  clears.geometry.dispose();
-  clears.geometry = badges.geometry;
+  // Notes vertex `i` in a stretch of changed ones
+  const touch = (range, i) => {
+    if (i < range[0]) range[0] = i;
+    if (i > range[1]) range[1] = i;
+  };
+  // Write vertex `i`'s numbers into `a`, as its floats; whether they changed
+  const set1 = (a, i, x) => {
+    const fx = Math.fround(x);
+    if (a[i] === fx) return false;
+    a[i] = fx;
+    return true;
+  };
+  const set2 = (a, i, x, y) => {
+    const k = i * 2;
+    const fx = Math.fround(x);
+    const fy = Math.fround(y);
+    if (a[k] === fx && a[k + 1] === fy) return false;
+    a[k] = fx;
+    a[k + 1] = fy;
+    return true;
+  };
+  const set3 = (a, i, x, y, z) => {
+    const k = i * 3;
+    const fx = Math.fround(x);
+    const fy = Math.fround(y);
+    const fz = Math.fround(z);
+    if (a[k] === fx && a[k + 1] === fy && a[k + 2] === fz) return false;
+    a[k] = fx;
+    a[k + 1] = fy;
+    a[k + 2] = fz;
+    return true;
+  };
+  // The next vertex of `data`, room made for it
+  const next = (data) => {
+    if (data.count >= data.room) {
+      roomUp(data.sheet, data, data.count + 1);
+    }
+    return data.count++;
+  };
+  // The next index of the badges
+  const putIndex = (value) => {
+    const data = badgeIndex;
+    if (data.count >= data.room) {
+      roomUp(data.sheet, data, data.count + 1);
+    }
+    const i = data.count++;
+    if (data.array[i] !== value) {
+      data.array[i] = value;
+      touch(data.dirty.array, i);
+    }
+  };
   [masks, unmarks, drawn, badges, clears].forEach(
     (mesh) => (mesh.visible = false)
   );
@@ -636,16 +748,15 @@ export function createSuggestions(parent, invalidate = () => {}) {
   // Where each key's alphas are in each mesh: { mesh: [first, count] }
   let ranges = new Map();
   let lastNow = 0;
-  // What set was last given, as JSON (shapes and look)
-  let lastSignature = null;
 
   const target = (shape) =>
     shape.gone ? 0 : shape.strength * (shape.dimmed ? DIMMED : 1);
 
   // The meshes' geometry, from the shapes given and those leaving
   const build = () => {
-    [stroke, solid, outline, badge].forEach((data) => (data.count = 0));
-    badgeIndex.length = 0;
+    [stroke, solid, outline, badge, badgeIndex].forEach(
+      (data) => (data.count = 0)
+    );
     ranges = new Map();
     const count = { arrows: 0, pieces: 0, badges: 0 };
     const vertex = (
@@ -662,35 +773,26 @@ export function createSuggestions(parent, invalidate = () => {}) {
       foot = NOWHERE,
       clip = 0
     ) => {
-      if (data.count >= data.room) {
-        roomUp(data, data.count + 1);
+      const i = next(data);
+      const changed = data.dirty;
+      if (set3(data.position, i, p.x, p.y, p.z)) touch(changed.position, i);
+      if (set3(data.fill, i, fill.r, fill.g, fill.b)) touch(changed.fill, i);
+      if (set3(data.border, i, border.r, border.g, border.b)) {
+        touch(changed.border, i);
       }
-      const i = data.count++;
-      const i3 = i * 3;
-      data.position[i3] = p.x;
-      data.position[i3 + 1] = p.y;
-      data.position[i3 + 2] = p.z;
-      data.fill[i3] = fill.r;
-      data.fill[i3 + 1] = fill.g;
-      data.fill[i3 + 2] = fill.b;
-      data.border[i3] = border.r;
-      data.border[i3 + 1] = border.g;
-      data.border[i3 + 2] = border.b;
-      data.edges[i3] = edges[0];
-      data.edges[i3 + 1] = edges[1];
-      data.edges[i3 + 2] = edges[2];
-      data.rim[i] = rim;
-      data.alpha[i] = alpha;
-      data.along[i3] = along.x;
-      data.along[i3 + 1] = along.y;
-      data.along[i3 + 2] = along.z;
-      data.across[i] = across;
-      data.pull[i] = pull;
-      data.head[i] = head;
-      data.foot[i3] = foot.x;
-      data.foot[i3 + 1] = foot.y;
-      data.foot[i3 + 2] = foot.z;
-      data.clip[i] = clip;
+      if (set3(data.edges, i, edges[0], edges[1], edges[2])) {
+        touch(changed.edges, i);
+      }
+      if (set1(data.rim, i, rim)) touch(changed.rim, i);
+      if (set1(data.alpha, i, alpha)) touch(changed.alpha, i);
+      if (set3(data.along, i, along.x, along.y, along.z)) {
+        touch(changed.along, i);
+      }
+      if (set1(data.across, i, across)) touch(changed.across, i);
+      if (set1(data.pull, i, pull)) touch(changed.pull, i);
+      if (set1(data.head, i, head)) touch(changed.head, i);
+      if (set3(data.foot, i, foot.x, foot.y, foot.z)) touch(changed.foot, i);
+      if (set1(data.clip, i, clip)) touch(changed.clip, i);
     };
     const span = (key, name, data, from) => {
       const range = ranges.get(key) || {};
@@ -901,22 +1003,24 @@ export function createSuggestions(parent, invalidate = () => {}) {
           [1, 1],
           [-1, 1],
         ].forEach(([cx, cy]) => {
-          if (badge.count >= badge.room) {
-            roomUp(badge, badge.count + 1);
-          }
-          const i = badge.count++;
-          badge.position.set([x, y, z], i * 3);
-          badge.corner.set([cx, cy], i * 2);
-          badge.size[i] = BADGE_SIZE / 2;
-          badge.cell[i] = cell;
+          const i = next(badge);
+          const changed = badge.dirty;
+          if (set3(badge.position, i, x, y, z)) touch(changed.position, i);
+          if (set2(badge.corner, i, cx, cy)) touch(changed.corner, i);
+          if (set1(badge.size, i, BADGE_SIZE / 2)) touch(changed.size, i);
+          if (set1(badge.cell, i, cell)) touch(changed.cell, i);
           // The last drop's count lies bare in the head
-          badge.bare[i] = inHead ? 1 : 0;
-          badge.fill.set([disc.r, disc.g, disc.b], i * 3);
-          badge.border.set([edge.r, edge.g, edge.b], i * 3);
-          badge.ink.set([ink.r, ink.g, ink.b], i * 3);
-          badge.alpha[i] = alpha;
+          if (set1(badge.bare, i, inHead ? 1 : 0)) touch(changed.bare, i);
+          if (set3(badge.fill, i, disc.r, disc.g, disc.b)) {
+            touch(changed.fill, i);
+          }
+          if (set3(badge.border, i, edge.r, edge.g, edge.b)) {
+            touch(changed.border, i);
+          }
+          if (set3(badge.ink, i, ink.r, ink.g, ink.b)) touch(changed.ink, i);
+          if (set1(badge.alpha, i, alpha)) touch(changed.alpha, i);
         });
-        badgeIndex.push(at, at + 1, at + 2, at, at + 2, at + 3);
+        [at, at + 1, at + 2, at, at + 2, at + 3].forEach(putIndex);
         count.badges += arrow.gone ? 0 : 1;
       });
       span(arrow.key, "badges", badge, first);
@@ -1021,34 +1125,15 @@ export function createSuggestions(parent, invalidate = () => {}) {
         count.pieces += piece.gone ? 0 : 1;
       });
 
-    // The three parts in one geometry, one after another, and each
-    // suggestion's stretches of them as groups: its depth, then its colour.
-    // Written into the geometry there is, where it has room, only what
-    // changed sent on (an engine's next update moves its arrows' and
-    // pieces' sizes, not what they are); a larger one made where it has not.
+    // The three parts in one geometry, one after another, each in its
+    // stretch, and each suggestion's stretches of them as groups: its
+    // depth, then its colour. Only what changed is sent on (an engine's
+    // next update moves its arrows' and pieces' sizes, not what they are).
+    offsets = { pieces: solid.base, strokes: stroke.base, hulls: outline.base };
     const parts = { pieces: solid, strokes: stroke, hulls: outline };
-    offsets = {};
-    let before = 0;
-    PARTS.forEach((part) => {
-      offsets[part] = before;
-      before += parts[part].count;
-    });
-    let geometry = drawn.geometry;
-    let fresh = false;
-    if (before > geometry.getAttribute("position").count) {
-      geometry = geometryFor(EMPTY.strokes, roomFor(before));
-      setGeometry(drawn, geometry);
-      unmarks.geometry = geometry;
-      fresh = true;
-    }
-    ["position", ...EMPTY.strokes].forEach((name) =>
-      writeInto(
-        geometry.getAttribute(name),
-        PARTS.map((part) => written(parts[part], name)),
-        fresh
-      )
-    );
-    geometry.setDrawRange(0, before);
+    const geometry = drawn.geometry;
+    send(sheets.drawn);
+    geometry.setDrawRange(0, outline.base + outline.count);
     geometry.clearGroups();
     all.forEach((shape) => {
       const range = ranges.get(shape.key) || {};
@@ -1056,7 +1141,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
         PARTS.forEach((part, i) => {
           if (range[part] && range[part][1]) {
             geometry.addGroup(
-              offsets[part] + range[part][0],
+              parts[part].base + range[part][0],
               range[part][1],
               pass + i
             );
@@ -1064,36 +1149,9 @@ export function createSuggestions(parent, invalidate = () => {}) {
         })
       );
     });
-    let badgeGeometry = badges.geometry;
-    let freshBadges = false;
-    if (
-      badge.count > badgeGeometry.getAttribute("position").count ||
-      !badgeGeometry.index ||
-      badgeIndex.length > badgeGeometry.index.count
-    ) {
-      badgeGeometry = geometryFor(
-        EMPTY.badges,
-        roomFor(badge.count),
-        roomFor(badgeIndex.length)
-      );
-      setGeometry(badges, badgeGeometry);
-      masks.geometry = badgeGeometry;
-      clears.geometry = badgeGeometry;
-      freshBadges = true;
-    }
-    ["position", ...EMPTY.badges].forEach((name) =>
-      writeInto(
-        badgeGeometry.getAttribute(name),
-        [written(badge, name)],
-        freshBadges
-      )
-    );
-    writeInto(
-      badgeGeometry.index,
-      [{ array: badgeIndex, length: badgeIndex.length }],
-      freshBadges
-    );
-    badgeGeometry.setDrawRange(0, badgeIndex.length);
+    send(sheets.badges);
+    badges.geometry.setDrawRange(0, badgeIndex.count);
+    const before = solid.count + stroke.count + outline.count;
     // With nothing to draw, not drawn at all (no draw call), though still
     // compiled with the scene
     drawn.visible = before > 0;
@@ -1103,7 +1161,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
   };
   let shownCount = { arrows: 0, pieces: 0, badges: 0 };
   // Where each part begins in the one geometry
-  let offsets = {};
+  let offsets = { pieces: 0, strokes: 0, hulls: 0 };
 
   // Writes each key's opacity into its vertices
   const writeAlphas = () => {
@@ -1140,25 +1198,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       next,
       { animate = false, now = 0, colors: theme, rim: width, font } = {}
     ) {
-      // The same as shown, with the same look: nothing to do (a running
-      // engine gives the same ones again as it searches on). Not where a
-      // change that is not animated would end fades under way.
-      const signature = JSON.stringify([
-        (next && next.arrows) || [],
-        (next && next.pieces) || [],
-        theme || colors,
-        width === undefined ? rim : width,
-        font === undefined ? atlasFont : font,
-      ]);
-      const still = () =>
-        [...fades.values()].every((fade) => fade.opacity === fade.to);
-      if (
-        signature === lastSignature &&
-        (animate || (!leaving.length && still()))
-      ) {
-        return !still();
-      }
-      lastSignature = signature;
+      // (the same again is skipped by the scene, before it asks for a frame)
       if (theme) {
         colors = theme;
       }

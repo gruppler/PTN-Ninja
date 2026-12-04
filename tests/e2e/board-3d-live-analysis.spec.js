@@ -20,23 +20,28 @@ const {
   sceneQuality,
   sceneAtRest,
 } = require("./scene-helpers");
-const { seedSuggestions, STACKS_PTN } = require("./analysis-helpers");
+const { STACKS_PTN } = require("./analysis-helpers");
 
 useWebGLArgs(test);
 test.setTimeout(180000);
 
 // The bytes one update that moves only the strengths may send to the GPU.
-// Measured: 509,524 with these five moves (two arrows, three placements),
+// Measured: 457,788 with these five moves (two arrows, three placements),
 // which is their vertices' positions and alphas rewritten in place (a
 // placement's size goes with its strength); at BASE, about 2.4 MB in 22 new
 // buffers. Bar: that and about 12%.
-const STRENGTH_BYTES = 560 * 1024;
-// One that changes the moves themselves: at most a new buffer for each of
-// the two geometries' attributes and the badges' index (23), and no more
-// bytes than the largest set's vertices hold. Measured: no buffer made once
-// the buffers have room, and at most 2,436,756 bytes.
-const MOVE_BUFFERS = 23;
-const MOVE_BYTES = 4 * 1024 * 1024;
+const STRENGTH_BYTES = 500 * 1024;
+// And at least: the placements' positions move with their strengths, so an
+// update that sent less would have rewritten none of them. Measured: at
+// least 312,636 in an update (354,108 faded); bar: about 80% of that.
+const STRENGTH_LEAST = 250 * 1024;
+// The same with each change faded (animateBoard on): the rewrite and a step
+// of the fade's alphas. Measured: 403,152; bar: that and about 12%.
+const FADED_BYTES = 440 * 1024;
+// One that changes the moves themselves: no new buffer once the buffers
+// have room, and no more bytes than the changed vertices hold. Measured: at
+// most 1,532,288; bar: that and about 12%.
+const MOVE_BYTES = 1680 * 1024;
 // How far the bar's edge may stay from where it is going, in device pixels
 // (evalBar.js STILL_PIXELS)
 const STILL_PIXELS = 0.5;
@@ -48,6 +53,11 @@ test.beforeEach(async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL here");
   await resetView3D(page);
   await setUI(page, "showAnalysisBoard", true);
+  // (what the tests change in the analysis store, put back after)
+  await page.evaluate(() => {
+    const { botID, analysisSource } = window.app.$store.state.analysis;
+    window.__analysisKept = { botID, analysisSource };
+  });
 });
 
 test.afterEach(async ({ page }) => {
@@ -72,6 +82,21 @@ test.afterEach(async ({ page }) => {
   await setUI(page, "showEval", true);
   await setUI(page, "boardEvalBar", true);
   await setUI(page, "showAnalysisBoard", true);
+  // The analysis store as it was, and the view (2D, its tilt, its zoom)
+  await page.evaluate(async () => {
+    const kept = window.__analysisKept;
+    if (!kept) return;
+    const store = window.app.$store;
+    store.commit("analysis/SET", ["botID", kept.botID]);
+    if (store.state.analysis.analysisSource !== kept.analysisSource) {
+      await store.dispatch("analysis/SET", [
+        "analysisSource",
+        kept.analysisSource,
+      ]);
+    }
+    delete window.__analysisKept;
+  });
+  await resetView3D(page);
 });
 
 // Into 3D at `tier`, at rest, tilted
@@ -136,10 +161,12 @@ const glCount = (page) =>
 
 // What tei.js's flush commits for one update: the moves (ptn texts, best
 // first) with their evaluations, and the bot's state. Then the frame that
-// shows it, drawn at once.
-const give = (page, moves, k = 1) =>
+// shows it, drawn at once. With `later`, the held clock (holdClock) first
+// moved on that many seconds, with no frame between.
+const give = (page, moves, k = 1, later = 0) =>
   page.evaluate(
-    async ({ moves, k }) => {
+    async ({ moves, k, later }) => {
+      if (later) window.__t += later * 1000;
       const store = window.app.$store;
       const Ply = new window.Game({ ptn: '[Size "5"]\n\n1. a1' }).plies[0]
         .constructor;
@@ -180,7 +207,7 @@ const give = (page, moves, k = 1) =>
       await window.app.$nextTick();
       window.__vm.BoardScene.scene.drawNow();
     },
-    { moves, k }
+    { moves, k, later }
   );
 
 const stats = (page) =>
@@ -211,43 +238,78 @@ const drifting = (k) =>
     Math.round(30 - i * 9 + 4 * Math.sin(k / 2 + i)),
   ]);
 
-test("an update that moves only the strengths makes no buffer and no geometry", async ({
-  page,
-}) => {
-  await loadPTN(page, STACKS_PTN);
-  await enter3D(page);
-  // (each update shown at once, with no fade between)
-  await setUI(page, "animateBoard", false);
-  await give(page, drifting(0));
-  await sceneAtRest(page);
-  const before = await stats(page);
-  expect(before.suggestions).toEqual({ arrows: 2, pieces: 3, badges: 4 });
-  await countGL(page);
-  const UPDATES = 8;
-  const strengths = new Set();
-  for (let k = 1; k <= UPDATES; k++) {
-    await give(page, drifting(k), k);
-    const { shapes } = await stats(page);
-    strengths.add(JSON.stringify(shapes.pieces.map((p) => p.strength)));
-  }
-  const gl = await glCount(page);
-  const after = await stats(page);
-  // (the strengths did move)
-  expect(strengths.size).toBeGreaterThan(UPDATES / 2);
-  expect(after.suggestions).toEqual(before.suggestions);
-  // No buffer made or deleted, no geometry built, nothing compiled
-  expect(gl.createBuffer || 0, JSON.stringify(gl)).toBe(0);
-  expect(gl.deleteBuffer || 0, JSON.stringify(gl)).toBe(0);
-  expect(gl.createVertexArray || 0, JSON.stringify(gl)).toBe(0);
-  expect(gl.bufferData || 0, JSON.stringify(gl)).toBe(0);
-  expect(gl.compileShader || 0).toBe(0);
-  expect(after.suggestionGeometries).toBe(before.suggestionGeometries);
-  expect(after.memory).toEqual(before.memory);
-  expect(after.programs).toBe(before.programs);
-  // and the vertices rewritten in place, only what changed sent
-  const perUpdate = gl.bytes / UPDATES;
-  expect(perUpdate).toBeLessThanOrEqual(STRENGTH_BYTES);
-});
+// The scene's clock in the test's hands (performance.now, put back after
+// each test): it moves only as `tick` moves it
+const holdClock = (page) =>
+  page.evaluate(() => {
+    window.__realNow = performance.now.bind(performance);
+    window.__t = window.__realNow();
+    performance.now = () => window.__t;
+  });
+const tick = (page, seconds) =>
+  page.evaluate((seconds) => (window.__t += seconds * 1000), seconds);
+
+for (const animated of [false, true]) {
+  test(`an update that moves only the strengths makes no buffer and no geometry${
+    animated ? ", faded" : ""
+  }`, async ({ page }) => {
+    await loadPTN(page, STACKS_PTN);
+    await enter3D(page);
+    // Off: each update shown at once, with no fade between. On: each
+    // update a seventh of a second on, as tei.js's flush sends them, its
+    // fade stepped that far by the frame that shows it
+    await setUI(page, "animateBoard", animated);
+    // (the evaluation bar, whose slide the held clock would hold, apart:
+    // it has tests of its own below)
+    await setUI(page, "boardEvalBar", false);
+    await give(page, drifting(0));
+    await sceneAtRest(page);
+    if (animated) await holdClock(page);
+    const before = await stats(page);
+    expect(before.suggestions).toEqual({ arrows: 2, pieces: 3, badges: 4 });
+    await countGL(page);
+    const UPDATES = 8;
+    const strengths = new Set();
+    let least = Infinity;
+    let total = 0;
+    for (let k = 1; k <= UPDATES; k++) {
+      await give(page, drifting(k), k, animated ? 1 / 7 : 0);
+      const { shapes } = await stats(page);
+      strengths.add(JSON.stringify(shapes.pieces.map((p) => p.strength)));
+      const gl = await glCount(page);
+      [
+        "createBuffer",
+        "deleteBuffer",
+        "createVertexArray",
+        "bufferData",
+      ].forEach((name) =>
+        expect(gl[name] || 0, `${name}: ${JSON.stringify(gl)}`).toBe(0)
+      );
+      expect(gl.compileShader || 0).toBe(0);
+      least = Math.min(least, gl.bytes);
+      total += gl.bytes;
+    }
+    const after = await stats(page);
+    // (the strengths did move)
+    expect(strengths.size).toBeGreaterThan(UPDATES / 2);
+    expect(after.suggestions).toEqual(before.suggestions);
+    // No geometry built, nothing compiled
+    expect(after.suggestionGeometries).toBe(before.suggestionGeometries);
+    expect(after.memory).toEqual(before.memory);
+    expect(after.programs).toBe(before.programs);
+    // and the vertices rewritten in place, only what changed sent, but
+    // that sent in every update
+    console.log(
+      `bytes per strength update${animated ? ", faded" : ""}: ${
+        total / UPDATES
+      }, least ${least}`
+    );
+    expect(total / UPDATES).toBeLessThanOrEqual(
+      animated ? FADED_BYTES : STRENGTH_BYTES
+    );
+    expect(least).toBeGreaterThanOrEqual(STRENGTH_LEAST);
+  });
+}
 
 test("an update that changes the moves is bounded", async ({ page }) => {
   await loadPTN(page, STACKS_PTN);
@@ -286,7 +348,7 @@ test("an update that changes the moves is bounded", async ({ page }) => {
       bytes: Math.max(most.bytes, gl.bytes),
     };
   }
-  expect(most.createBuffer).toBeLessThanOrEqual(MOVE_BUFFERS);
+  console.log(`a change of moves, at most: ${JSON.stringify(most)}`);
   expect(most.bytes).toBeLessThanOrEqual(MOVE_BYTES);
   // and, the buffers large enough already, none made at all
   expect(most.createBuffer).toBe(0);
@@ -344,14 +406,27 @@ const barAtRest = async (page) => {
     .toBe(true);
   return bar(page);
 };
-// The panel's length along the bar in device pixels, as the layout has it
-const panelPixels = (page) =>
-  page.evaluate(() => {
-    const { layout, scene } = window.__vm.BoardScene;
-    const { x0, x1, z0, z1 } = layout.panel;
-    const along = layout.vertical ? x1 - x0 : z1 - z0;
-    return along * layout.unit * scene.stats().quality.pixelRatio;
-  });
+// The pixels drawn per point of evaluation where player 1's segment ends
+// (at `to`, 0 to 1 along the panel), as the 3D camera shows it: tilt,
+// perspective and zoom in it (an evaluation of 100 fills the panel)
+const pixelsPerPoint = (page, to) =>
+  page.evaluate(async (to) => {
+    const { camera, dimensions } = await window.app.$scene3d();
+    const { scene, camera: cam } = window.__vm.BoardScene;
+    const { box, vertical } = scene.snapshot().evalBar;
+    const y = dimensions.INSET_LIFT * 2;
+    const at = (v) =>
+      camera.project(
+        cam,
+        vertical
+          ? [box.x0 + v * (box.x1 - box.x0), y, (box.z0 + box.z1) / 2]
+          : [(box.x0 + box.x1) / 2, y, box.z1 - v * (box.z1 - box.z0)]
+      );
+    const [a, b] = [at(to - 0.005), at(to + 0.005)];
+    return (
+      Math.hypot(b[0] - a[0], b[1] - a[1]) * scene.stats().quality.pixelRatio
+    );
+  }, to);
 const setEval = (page, evaluation) =>
   page.evaluate(async (evaluation) => {
     window.app.$store.commit("game/SET_EVAL", evaluation);
@@ -374,9 +449,7 @@ test.describe("the evaluation bar", () => {
     const shown = await barAtRest(page);
     expect(shown.segments[0].to).toBeCloseTo(0.4, 6);
     await sceneAtRest(page);
-    const pixels = await panelPixels(page);
-    // (an evaluation of 100 fills the panel)
-    const per = pixels / 100;
+    const per = await pixelsPerPoint(page, 0.4);
     const { frames } = (await stats(page)) || {};
     // Under STILL_PIXELS: the bar stays, no slide, no frame
     await setEval(page, 40 + (STILL_PIXELS * 0.8) / per);
@@ -426,29 +499,42 @@ test.describe("the evaluation bar", () => {
     expect(await moving(page)).toBe(false);
   });
 
-  test("a running engine whose evaluation barely moves draws no frames", async ({
+  test("the pixels it measures are those the 3D camera draws, zoomed", async ({
     page,
   }) => {
     await loadPTN(page, STACKS_PTN);
     await enter3D(page);
-    await give(page, [["a1", 30]]);
+    await setEval(page, 40);
     await barAtRest(page);
+    await setUI(page, "board3DZoom", 3);
     await sceneAtRest(page);
-    const pixels = await panelPixels(page);
-    const step = (STILL_PIXELS * 0.05) / (pixels / 100);
-    // Two seconds of updates, 7 a second, as tei.js's flush sends them
-    // (14, however slow the page),
-    // the evaluation creeping by a twentieth of STILL_PIXELS each (never
-    // STILL_PIXELS in all)
-    const before = (await stats(page)).frames;
-    const sent = await page.evaluate(async (step) => {
-      const store = window.app.$store;
-      const Ply = new window.Game({ ptn: '[Size "5"]\n\n1. a1' }).plies[0]
-        .constructor;
-      const { position } = store.state.game;
-      let k = 0;
-      while (k < 14) {
-        k++;
+    await barAtRest(page);
+    const per = await pixelsPerPoint(page, 0.4);
+    const { frames } = await stats(page);
+    // Under STILL_PIXELS as drawn: no slide, no frame
+    await setEval(page, 40 + (STILL_PIXELS * 0.8) / per);
+    expect(await moving(page)).toBe(false);
+    expect((await stats(page)).frames).toBe(frames);
+    // A whole pixel as drawn, zoomed in (a third of one, as the 2D layout
+    // measures): it slides there
+    await setEval(page, 40 + 1 / per);
+    expect(await moving(page)).toBe(true);
+    expect((await barAtRest(page)).segments[0].to).toBeCloseTo(
+      0.4 + 1 / per / 100,
+      6
+    );
+  });
+
+  // One update as tei.js's flush commits it, the bar's evaluation `value`,
+  // and whether the scene then asks for a frame (once the store's watchers
+  // have given the board what changed)
+  const update = (page, value, k) =>
+    page.evaluate(
+      async ({ value, k }) => {
+        const store = window.app.$store;
+        const Ply = new window.Game({ ptn: '[Size "5"]\n\n1. a1' }).plies[0]
+          .constructor;
+        const { position } = store.state.game;
         store.commit("analysis/SET_BOT_POSITION", {
           botID: "tiltak",
           tps: position.tps,
@@ -460,7 +546,7 @@ test.describe("the evaluation bar", () => {
                 color: position.color,
               }),
               followingPlies: [],
-              evaluation: 30 + k * step,
+              evaluation: value,
               nodes: k * 50000,
               depth: 5,
               time: k * 150,
@@ -471,17 +557,57 @@ test.describe("the evaluation bar", () => {
           botID: "tiltak",
           changes: { isRunning: true, nodes: k * 50000, nps: 300000 },
         });
-        await new Promise((resolve) => setTimeout(resolve, 1000 / 7));
+        await window.app.$nextTick();
+        return window.__vm.BoardScene.scene.snapshot().frameRequested;
+      },
+      { value, k }
+    );
+
+  for (const animated of [true, false]) {
+    test(`a running engine whose evaluation barely moves draws no frames${
+      animated ? "" : ", not animated"
+    }`, async ({ page }) => {
+      await loadPTN(page, STACKS_PTN);
+      await enter3D(page);
+      await setUI(page, "animateBoard", animated);
+      await give(page, [["a1", 30]]);
+      await barAtRest(page);
+      await sceneAtRest(page);
+      const step = (STILL_PIXELS * 0.05) / (await pixelsPerPoint(page, 0.3));
+      expect(
+        await page.evaluate(
+          () => window.__vm.BoardScene.scene.snapshot().frameRequested
+        )
+      ).toBe(false);
+      await holdClock(page);
+      // Two seconds of updates, 7 a second, as tei.js's flush sends them,
+      // the clock a seventh of a second on before each; the evaluation
+      // creeping by a twentieth of STILL_PIXELS each (never STILL_PIXELS
+      // in all), then given again unchanged: none asks for a frame
+      const before = (await stats(page)).frames;
+      for (let k = 1; k <= 14; k++) {
+        await tick(page, 1 / 7);
+        const value = 30 + Math.min(k, 10) * step;
+        expect(await update(page, value, k), `update ${k}`).toBe(false);
       }
-      return k;
-    }, step);
-    const during = (await stats(page)).frames - before;
-    expect(sent).toBe(14);
-    expect(during).toBeLessThanOrEqual(1);
-    // and once it is still, nothing more
-    await barAtRest(page);
-    const settled = (await stats(page)).frames;
-    await page.waitForTimeout(2000);
-    expect((await stats(page)).frames).toBe(settled);
-  });
+      const during = (await stats(page)).frames - before;
+      expect(during).toBe(0);
+      // and, still, nothing more: no frame asked for, none drawn two
+      // seconds on
+      expect(await moving(page)).toBe(false);
+      await tick(page, 2);
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve))
+          )
+      );
+      expect((await stats(page)).frames).toBe(before);
+      expect(
+        await page.evaluate(
+          () => window.__vm.BoardScene.scene.snapshot().frameRequested
+        )
+      ).toBe(false);
+    });
+  }
 });

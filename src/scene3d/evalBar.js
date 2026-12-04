@@ -14,8 +14,9 @@
 // coming or going fades over the marks' FADE_DURATION. The scene runs
 // `step` in its frame loop meanwhile. A change that moves no edge of the bar
 // by STILL_PIXELS is not shown, so that a running engine's evaluation,
-// creeping, lets the frame loop stop; and one that comes while the bar
-// slides sends it on from where it is, by the time that slide ends.
+// creeping, lets the frame loop stop, animated or not; and one that comes
+// while the bar slides sends it on from where it is, by the time that slide
+// ends.
 import {
   Color,
   InstancedBufferAttribute,
@@ -39,8 +40,9 @@ export const MARKER_OPACITY = 0.35;
 // The 2D bar's transition ($generic-hover-transition: 0.3s on easeView's
 // curve), in seconds
 export const SLIDE_DURATION = 0.3;
-// How far an edge may stay from where it is going, in the pixels drawn: under
-// half of one, a change no one could see
+// How far an edge may stay from where it is going, in the pixels drawn (as
+// the camera shows the panel: tilted, in perspective, zoomed): under half of
+// one, a change no one could see
 export const STILL_PIXELS = 0.5;
 // The least time a slide sent on takes, in seconds
 const LEAST_SLIDE = SLIDE_DURATION / 2;
@@ -53,11 +55,12 @@ const colorOf = (hex) => {
   return new Color().setRGB(r / 255, g / 255, b / 255, "srgb");
 };
 
-// `pixelRatio`: the pixels drawn to a CSS pixel, now
+// `pixelsBetween(a, b)`: how many pixels apart the camera draws two points
+// of `parent` (Vector3s) now, or null to take every change
 export function createEvalBar(
   parent,
   invalidate = () => {},
-  pixelRatio = () => 1
+  pixelsBetween = null
 ) {
   const geometry = flatPlane(1, 1);
   geometry.setAttribute(
@@ -80,11 +83,10 @@ export function createEvalBar(
   parent.add(mesh);
 
   // The panel's box ({ x0, z0, x1, z1 }), whether it lies under the board,
-  // and a pixel in squares
+  // and a pixel in squares (the marker's width)
   let box = null;
   let vertical = false;
   let pixel = 0.01;
-  let unit = 100;
   // Each segment's ends along the panel, 0 to 1: now, and where they slide
   // from and to
   const blank = () => ({ now: [0, 0], from: [0, 0], to: [0, 0] });
@@ -93,6 +95,8 @@ export function createEvalBar(
   const fade = { now: 0, from: 0, to: 0 };
   let marker = null;
   let colors = {};
+  // Where the segments' ends were last asked to go, shown or not
+  let latest = null;
   let slideStart = 0;
   let slideEnd = 0;
   let fadeStart = 0;
@@ -164,13 +168,26 @@ export function createEvalBar(
       return ends;
     });
   };
-  // The panel's length along the bar, in the pixels drawn
-  const panelPixels = () => {
-    if (!box) {
-      return 0;
+  // The point `at` (0 to 1) along the panel, on the bar
+  const pointAt = (at, target) => {
+    const { x0, z0, x1, z1 } = box;
+    return vertical
+      ? target.set(x0 + at * (x1 - x0), LIFT, (z0 + z1) / 2)
+      : target.set((x0 + x1) / 2, LIFT, z1 - at * (z1 - z0));
+  };
+  const a = new Vector3();
+  const b = new Vector3();
+  // Whether an end at `from` sent to `to` moves by STILL_PIXELS as drawn
+  // (with no panel or camera to measure by, any change does)
+  const shows = (from, to) => {
+    if (from === to) {
+      return false;
     }
-    const along = vertical ? box.x1 - box.x0 : box.z1 - box.z0;
-    return along * unit * pixelRatio();
+    if (!box || !pixelsBetween) {
+      return true;
+    }
+    const pixels = pixelsBetween(pointAt(from, a), pointAt(to, b));
+    return !(pixels < STILL_PIXELS);
   };
   // The segments where the slide has them at `now`
   const advance = (now) => {
@@ -199,7 +216,15 @@ export function createEvalBar(
       box = panel ? { ...panel } : null;
       vertical = Boolean(under);
       pixel = squarePixels > 0 ? 1 / squarePixels : 0.01;
-      unit = squarePixels > 0 ? squarePixels : 100;
+      // (a change too small to show before is where it is going now, the
+      // bar drawn anew anyway)
+      if (latest && still()) {
+        slots.forEach((slot, i) => {
+          slot.to = [...latest[i]];
+          slot.now = [...latest[i]];
+          slot.from = [...latest[i]];
+        });
+      }
       write();
     },
 
@@ -210,28 +235,29 @@ export function createEvalBar(
       const wasShown = fade.to > 0;
       // (a fade already on its way there goes on)
       const to = bar ? 1 : 0;
-      const sliding = animate && wasShown && Boolean(bar);
+      const kept = wasShown && Boolean(bar);
+      const sliding = animate && kept;
       // Where each segment is to go, and whether that is far enough from
       // where it goes now to show
-      // (with no panel to measure by, every change)
       const ends = bar ? targets(bar) : null;
+      latest = ends;
+      // (not animated, a slide under way ends now, at the new ends)
       const moves =
-        !sliding ||
-        !panelPixels() ||
+        !kept ||
+        (!animate && !slotsStill()) ||
         ends.some((end, i) =>
-          [0, 1].some(
-            (j) =>
-              Math.abs(end[j] - slots[i].to[j]) * panelPixels() >= STILL_PIXELS
-          )
+          [0, 1].some((j) => shows(slots[i].to[j], end[j]))
         );
       if (
-        sliding &&
+        kept &&
         !moves &&
+        // (nor a fade under way)
+        (animate || fade.now === fade.to) &&
         fade.to === to &&
         JSON.stringify(bar.marker || null) === JSON.stringify(marker) &&
         (!theme || JSON.stringify(theme) === JSON.stringify(colors))
       ) {
-        // Nothing that would show: no slide, no frame
+        // Nothing that would show: no slide, no write, no frame
         return !still();
       }
       if (theme) {
