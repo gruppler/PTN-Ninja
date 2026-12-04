@@ -26,9 +26,15 @@ test.beforeEach(async ({ page }) => {
   await setUI(page, "showAnalysisBoard", true);
 });
 
-// Into 3D at `tier`, at rest, seen from `rotation` (straight above: [0, 0])
-const enter3D = async (page, tier = "medium", rotation = [0, 0.65]) => {
-  await sceneQuality(page, { tier });
+// Into 3D at `tier`, at rest, seen from `rotation` (straight above: [0, 0]);
+// with `full`, drawn as the app draws it (antialiased), not cheaply
+const enter3D = async (
+  page,
+  tier = "medium",
+  rotation = [0, 0.65],
+  { full = false } = {}
+) => {
+  await sceneQuality(page, { tier, full });
   await setUI(page, "showAnalysisBoard", true);
   // Tilted by Board's boardRotation, not turned on the turntable
   await setUI(page, "board3DRotation", "tilt");
@@ -69,10 +75,13 @@ const drawn = (page) =>
 // Once every suggestion is where it is going
 const settled = async (page) => {
   await expect
-    .poll(async () => {
-      const { state } = await drawn(page);
-      return state.every(({ opacity, target }) => opacity === target);
-    })
+    .poll(
+      async () => {
+        const { state } = await drawn(page);
+        return state.every(({ opacity, target }) => opacity === target);
+      },
+      { timeout: 30000 }
+    )
     .toBe(true);
   return drawn(page);
 };
@@ -359,6 +368,409 @@ test("the line runs into its head with no border between them", async ({
         `from ${rotation}, ${i}px past the base: ${shown}, the fill ${fill}`
       ).toBe(true);
     }
+  }
+});
+
+// Where the head an arrow leaves lies on the canvas, as the shader lays it
+// out (facing the eye): the box round it, in CSS px, and which of the box's
+// pixels lie inside it, past its border (`rim` wide) by `inset` px more
+const tailMask = (page, { tail }, rim, inset = 2) =>
+  page.evaluate(
+    async ({ tail, rim, inset }) => {
+      const { camera } = await window.app.$scene3d();
+      const cam = window.__vm.BoardScene.camera;
+      // Into the eye's space and back: the camera's turn, undone (`w` -1)
+      const [qx, qy, qz, qw] = cam.quaternion;
+      const turn = ([x, y, z], w) => {
+        const [ax, ay, az] = [qx * w, qy * w, qz * w];
+        const tx = 2 * (ay * z - az * y);
+        const ty = 2 * (az * x - ax * z);
+        const tz = 2 * (ax * y - ay * x);
+        return [
+          x + qw * tx + (ay * tz - az * ty),
+          y + qw * ty + (az * tx - ax * tz),
+          z + qw * tz + (ax * ty - ay * tx),
+        ];
+      };
+      const add = (a, b, k = 1) => a.map((v, i) => v + b[i] * k);
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const len = (a) => Math.sqrt(dot(a, a));
+      const cross = (a, b) => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+      ];
+      const eye = (p) => turn(add([p.x, p.y, p.z], cam.position, -1), -1);
+      const onCanvas = (p) =>
+        camera.project(cam, add(turn(p, 1), cam.position));
+      // As the shader has it: its tip the way it points across the view, no
+      // nearer its base than 0.6 of its length, its corners to either side
+      const foot = eye(tail.base);
+      const way = add(eye(tail.tip), foot, -1);
+      const toEye = foot.map((v) => -v / len(foot));
+      const deep = dot(way, toEye);
+      const seen = add(way, toEye, -deep);
+      const span = len(seen);
+      const pointing = seen.map((v) => v / span);
+      const tip = add(
+        add(foot, pointing, Math.max(span, len(way) * 0.6)),
+        toEye,
+        deep
+      );
+      const wide = tail.halfWidth + rim;
+      const side = cross(pointing, toEye);
+      const corners = [add(foot, side, wide), add(foot, side, -wide), tip];
+      // Each point's height over the edge across from it, in the head, and
+      // on the canvas (where the head is too small to look bent)
+      const heights = corners.map((p, i) => {
+        const a = corners[(i + 1) % 3];
+        const ab = add(corners[(i + 2) % 3], a, -1);
+        return len(cross(ab, add(p, a, -1))) / len(ab);
+      });
+      const [a, b, c] = corners.map(onCanvas);
+      const area =
+        (a[0] - c[0]) * (b[1] - c[1]) - (b[0] - c[0]) * (a[1] - c[1]);
+      const flat = [a, b, c].map((p, i) => {
+        const [q, r] = [
+          [b, c],
+          [c, a],
+          [a, b],
+        ][i];
+        return Math.abs(area) / Math.hypot(r[0] - q[0], r[1] - q[1]);
+      });
+      // How far in from each edge a pixel must be, as a share of that height
+      const least = heights.map((h, i) => rim / h + inset / flat[i]);
+      const x0 = Math.floor(Math.min(a[0], b[0], c[0]));
+      const y0 = Math.floor(Math.min(a[1], b[1], c[1]));
+      const width = Math.ceil(Math.max(a[0], b[0], c[0])) - x0;
+      const height = Math.ceil(Math.max(a[1], b[1], c[1])) - y0;
+      const inside = [];
+      for (let row = 0; row < height; row++) {
+        for (let col = 0; col < width; col++) {
+          const x = x0 + col + 0.5;
+          const y = y0 + row + 0.5;
+          const l0 =
+            ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / area;
+          const l1 =
+            ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / area;
+          if ([l0, l1, 1 - l0 - l1].every((l, i) => l >= least[i])) {
+            inside.push(row * width + col);
+          }
+        }
+      }
+      return { box: [x0, y0, width, height], inside };
+    },
+    { tail, rim, inset }
+  );
+
+// The colours in a box of the canvas (CSS px), row by row, as the page shows
+// them: the front canvas over the scene's
+const shownIn = (page, [x0, y0, width, height]) =>
+  page.evaluate(
+    ({ x0, y0, width, height }) => {
+      const { scene } = window.__vm.BoardScene;
+      const back = scene.readPixels(x0, y0, width, height);
+      const front = window.__vm.BoardScene.front();
+      const ratio = front.width / front.getBoundingClientRect().width;
+      const over = front
+        .getContext("2d")
+        .getImageData(
+          Math.floor(x0 * ratio),
+          Math.floor(y0 * ratio),
+          width,
+          height
+        ).data;
+      return back.map((under, i) => {
+        const a = over[i * 4 + 3] / 255;
+        return [0, 1, 2].map((c) =>
+          Math.round(over[i * 4 + c] * a + under[c] * (1 - a))
+        );
+      });
+    },
+    { x0, y0, width, height }
+  );
+
+// A lone flat on c3, and two arrows leaving it, the second fainter and
+// narrower
+const SEAM_PTN = '[Size "5"]\n[TPS "x5/x5/x2,1,x2/x5/x5 1 5"]\n\n';
+const SEAM_MOVES = [
+  { ptn: "c3+", evaluation: 30 },
+  { ptn: "c3>", evaluation: 20 },
+];
+
+// The width of the pieces' border, in squares, as BoardScene gives it to
+// the suggestions
+const rimOf = (page) =>
+  page.evaluate(() => {
+    const width = window.app.$store.state.ui.theme.vars["piece-border-width"];
+    return (width != null ? Number(width) : 1) * 0.013 * 0.5;
+  });
+
+// The views of the arrows' tails the hairline showed in (the arrow-seam
+// diagnosis): from low over the board, near and far, turned a little
+const SEAM_VIEWS = [
+  { rotation: [0, 2.0], zoom: 3 },
+  { rotation: [0.4, 2.0], zoom: 3 },
+  { rotation: [0, 1.0], zoom: 3 },
+  { rotation: [0, 2.4], zoom: 3 },
+  { rotation: [0, 2.0], zoom: 1 },
+];
+
+for (const tier of ["high", "low"]) {
+  for (const full of [true, false]) {
+    test(`no border shows inside the head an arrow leaves at ${tier}${
+      full ? "" : ", without antialiasing"
+    }`, async ({ page }) => {
+      test.setTimeout(180000);
+      await page.setViewportSize({ width: 1600, height: 1200 });
+      await loadPTN(page, SEAM_PTN);
+      const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+      const border = rgbOf(await themeColor(page, "player1border"));
+      const rim = await rimOf(page);
+      // How many pixels of each tail's fill show the border, by view and
+      // arrow: none
+      const shown = {};
+      try {
+        for (const { rotation, zoom } of SEAM_VIEWS) {
+          await enter3D(page, tier, rotation, { full });
+          await setUI(page, "board3DZoom", zoom);
+          await sceneAtRest(page);
+          await seedSuggestions(page, SEAM_MOVES);
+          const { shapes, state } = await settled(page);
+          await sceneAtRest(page);
+          const tails = [];
+          for (const arrow of shapes.arrows) {
+            const { box, inside } = await tailMask(page, arrow, rim);
+            const view = `${arrow.key} from ${rotation} at zoom ${zoom}`;
+            expect(inside.length, view).toBeGreaterThan(100);
+            const { opacity } = state.find(({ key }) => key === arrow.key);
+            tails.push({
+              view,
+              box,
+              inside,
+              opacity,
+              with: await shownIn(page, box),
+            });
+          }
+          // What is under them, with them gone
+          await setUI(page, "showAnalysisBoard", false);
+          await expect
+            .poll(async () => (await drawn(page)).state.length, {
+              timeout: 30000,
+            })
+            .toBe(0);
+          await sceneAtRest(page);
+          for (const tail of tails) {
+            const under = await shownIn(page, tail.box);
+            // A pixel shows the border from a quarter of the way from the
+            // fill over what is under it to the border over that
+            const d = [0, 1, 2].map(
+              (i) => (border[i] - fill[i]) * tail.opacity
+            );
+            const toward = (i) => {
+              const over = [0, 1, 2].map(
+                (c) => fill[c] * tail.opacity + under[i][c] * (1 - tail.opacity)
+              );
+              return (
+                [0, 1, 2].reduce(
+                  (sum, c) => sum + (tail.with[i][c] - over[c]) * d[c],
+                  0
+                ) / d.reduce((sum, v) => sum + v * v, 0)
+              );
+            };
+            shown[tail.view] = tail.inside.filter(
+              (i) => toward(i) >= 0.25
+            ).length;
+          }
+        }
+        const none = {};
+        Object.keys(shown).forEach((view) => (none[view] = 0));
+        expect(shown).toEqual(none);
+      } finally {
+        await setUI(page, "board3DZoom", 1);
+      }
+    });
+  }
+}
+
+// Where the line leaves the head it leaves, across each side of it on the
+// canvas, a pixel at a time along it: from where its sides come out of the
+// head's slanted edges (`from`, in squares from the head's base) to `to` of
+// the way along its first arc. At each, the canvas's
+// pixels along a band across that side, from inside the line to past its
+// border: [{ at, sign, band: [[x, y], …] }]
+const acrossTheLine = (page, arrow, rim, from, to) =>
+  page.evaluate(
+    async ({ arrow, rim, from, to }) => {
+      const { camera, suggestionShapes } = await window.app.$scene3d();
+      const cam = window.__vm.BoardScene.camera;
+      const { arcAt, arcTangent } = suggestionShapes;
+      const arc = arrow.arcs[0];
+      const base = arrow.tail.base;
+      const at = (p) => camera.project(cam, [p.x, p.y, p.z]);
+      const radius = arrow.width / 2;
+      // The camera's right, in the board's space
+      const [qx, qy, qz, qw] = cam.quaternion;
+      const right = [
+        1 - 2 * (qy * qy + qz * qz),
+        2 * (qx * qy + qw * qz),
+        2 * (qx * qz - qw * qy),
+      ];
+      const sides = [];
+      let last = null;
+      for (let t = 0; t <= to; t += 0.001) {
+        const middle = arcAt(arc, t);
+        const away = Math.hypot(
+          middle.x - base.x,
+          middle.y - base.y,
+          middle.z - base.z
+        );
+        if (away < from) continue;
+        const c = at(middle);
+        // (a pixel apart)
+        if (last && Math.hypot(c[0] - last[0], c[1] - last[1]) < 1) continue;
+        last = c;
+        const way = arcTangent(arc, t);
+        const ahead = at({
+          x: middle.x + way.x * 0.01,
+          y: middle.y + way.y * 0.01,
+          z: middle.z + way.z * 0.01,
+        });
+        const length = Math.hypot(ahead[0] - c[0], ahead[1] - c[1]);
+        const across = [
+          -(ahead[1] - c[1]) / length,
+          (ahead[0] - c[0]) / length,
+        ];
+        // A square's length across the view here, in px
+        const aside = at({
+          x: middle.x + right[0] * 0.1,
+          y: middle.y + right[1] * 0.1,
+          z: middle.z + right[2] * 0.1,
+        });
+        const square = Math.hypot(aside[0] - c[0], aside[1] - c[1]) / 0.1;
+        [1, -1].forEach((sign) => {
+          const band = [];
+          for (
+            let s = radius * square - 3;
+            s <= (radius + rim) * square + 3;
+            s += 0.5
+          ) {
+            band.push([
+              Math.floor(c[0] + across[0] * s * sign),
+              Math.floor(c[1] + across[1] * s * sign),
+            ]);
+          }
+          sides.push({ at: c, sign, band });
+        });
+      }
+      return sides;
+    },
+    { arrow, rim, from, to }
+  );
+
+// The colours shown at canvas pixels [[x, y], …]
+const shownAtPixels = async (page, pixels) => {
+  const x0 = Math.min(...pixels.map(([x]) => x));
+  const y0 = Math.min(...pixels.map(([, y]) => y));
+  const width = Math.max(...pixels.map(([x]) => x)) - x0 + 1;
+  const box = await shownIn(page, [
+    x0,
+    y0,
+    width,
+    Math.max(...pixels.map(([, y]) => y)) - y0 + 1,
+  ]);
+  return pixels.map(([x, y]) => box[(y - y0) * width + (x - x0)]);
+};
+
+test("the line's outline runs on unbroken out of the head it leaves", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, SEAM_PTN);
+  const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+  const border = rgbOf(await themeColor(page, "player1border"));
+  const rim = await rimOf(page);
+  const { HEAD_LENGTH } = await page.evaluate(async () => {
+    const { suggestionShapes } = await window.app.$scene3d();
+    return { HEAD_LENGTH: suggestionShapes.HEAD_LENGTH };
+  });
+  // Where each side shows no border, by view and arrow: nowhere
+  const gaps = {};
+  try {
+    for (const { rotation, zoom } of SEAM_VIEWS.slice(0, 3)) {
+      await enter3D(page, "high", rotation, { full: true });
+      await setUI(page, "board3DZoom", zoom);
+      await sceneAtRest(page);
+      await seedSuggestions(page, SEAM_MOVES);
+      const { shapes, state } = await settled(page);
+      await sceneAtRest(page);
+      const lines = [];
+      for (const arrow of shapes.arrows) {
+        const view = `${arrow.key} from ${rotation} at zoom ${zoom}`;
+        // (its sides leave the head's slanted edges 0.6 of the way to its
+        // tip; the steps cut at it, a quarter of its first arc, past its tip)
+        const sides = await acrossTheLine(
+          page,
+          arrow,
+          rim,
+          HEAD_LENGTH * 0.75,
+          0.3
+        );
+        expect(sides.length, view).toBeGreaterThan(40);
+        const pixels = sides.flatMap(({ band }) => band);
+        const { opacity } = state.find(({ key }) => key === arrow.key);
+        lines.push({
+          view,
+          sides,
+          pixels,
+          opacity,
+          with: await shownAtPixels(page, pixels),
+        });
+      }
+      // What is under them, with them gone
+      await setUI(page, "showAnalysisBoard", false);
+      await expect
+        .poll(async () => (await drawn(page)).state.length, {
+          timeout: 30000,
+        })
+        .toBe(0);
+      await sceneAtRest(page);
+      for (const line of lines) {
+        const under = await shownAtPixels(page, line.pixels);
+        // A pixel of the border: at least half the way from the fill over
+        // what is under it to the border over that
+        const d = [0, 1, 2].map((i) => (border[i] - fill[i]) * line.opacity);
+        const toward = (i) =>
+          [0, 1, 2].reduce(
+            (sum, c) =>
+              sum +
+              (line.with[i][c] -
+                fill[c] * line.opacity -
+                under[i][c] * (1 - line.opacity)) *
+                d[c],
+            0
+          ) / d.reduce((sum, v) => sum + v * v, 0);
+        let i = 0;
+        gaps[line.view] = [];
+        line.sides.forEach(({ at, sign, band }) => {
+          const first = i;
+          i += band.length;
+          let found = false;
+          for (let k = first; k < i; k++) found = found || toward(k) >= 0.5;
+          if (!found) {
+            gaps[line.view].push(
+              `${sign > 0 ? "+" : "-"}${at.map(Math.round)}`
+            );
+          }
+        });
+      }
+    }
+    const none = {};
+    Object.keys(gaps).forEach((view) => (none[view] = []));
+    expect(gaps).toEqual(none);
+  } finally {
+    await setUI(page, "board3DZoom", 1);
   }
 });
 

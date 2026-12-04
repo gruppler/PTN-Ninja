@@ -94,6 +94,13 @@ const TUBE_STEPS = 16;
 const TUBE_SIDES = 10;
 // How many of its first steps are cut at the base of the head it leaves
 const CUT_STEPS = 4;
+// How far behind the head it leaves its hull lies along those steps, as a
+// share of the hull's radius, so that the head hides it there by a margin:
+// the head lies through the line's middle, and a hull of TUBE_SIDES sides
+// reaches up to sin(π / TUBE_SIDES), 0.31, of its radius in front of that,
+// and the arc's bulge over the head's length up to 0.006 more, which is a
+// quarter of the radius of the narrowest arrow's hull
+const CUT_SINK = 0.75;
 // How far toward the eye a badge's depth is pulled, in squares
 export const BADGE_PULL = 0.15;
 // The stencil's bit that marks where a badge shows
@@ -254,8 +261,9 @@ const strokeMaterial = (side) =>
           }
           gl_Position = projectionMatrix * eye;
           // Its depth, as if it were "pull" nearer the eye: the stronger of
-          // two arrows that cross lies over the other
-          if (pull > 0.0) {
+          // two arrows that cross lies over the other (or, "pull" below
+          // nothing, farther: the hull within the head it leaves)
+          if (pull != 0.0) {
             vec4 near = projectionMatrix * (eye + vec4(0.0, 0.0, pull, 0.0));
             gl_Position.z = near.z / near.w * gl_Position.w;
           }
@@ -857,6 +865,8 @@ export function createSuggestions(parent, invalidate = () => {}) {
         const final = arrow.arcs.length - 1;
         const free = (p) =>
           vertex(data, p, color, color, none, alpha, NOWHERE, 0, pull);
+        // (the hull's farther than the head there, which alone hides it)
+        const sunk = border ? pull - radius * CUT_SINK : pull;
         const cut = (p) =>
           vertex(
             data,
@@ -867,7 +877,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
             alpha,
             leaves.way,
             0,
-            pull,
+            sunk,
             0,
             leaves.foot,
             rim
