@@ -6,7 +6,7 @@
     name="analysis-fade"
     class="analysis-overlay-wrap"
     :class="{ 'analysis-overlay-wrap-3d': board3D, hidden }"
-    :style="{ '--dimmed': DIMMED }"
+    :style="dimming ? { '--dimmed': DIMMED } : null"
   >
     <svg
       v-for="layer in vizLayers"
@@ -243,9 +243,9 @@ export default {
             elements.push(el);
             layers.push({
               key: "p:" + m.ply.text,
+              ply: m.ply.text,
               elements,
               style: {},
-              dimmed: this.isDimmed(m),
             });
           });
         }
@@ -293,25 +293,30 @@ export default {
         }
         layers.push({
           key: "a:" + m.ply.text,
+          ply: m.ply.text,
           elements: [el],
           style,
-          dimmed: this.isDimmed(m),
         });
       });
 
+      // While a suggestion drawn here is hovered, the others show at DIMMED
+      // of their strength (as on the 3D board: a hovered ply with no layer
+      // dims none)
+      const named =
+        !!hoveredPlyText &&
+        layers.some((layer) => layer.ply === hoveredPlyText);
+      layers.forEach(
+        (layer) => (layer.dimmed = named && layer.ply !== hoveredPlyText)
+      );
+
       return layers;
+    },
+    // Whether any layer is dimmed now
+    dimming() {
+      return this.vizLayers.some((layer) => layer.dimmed);
     },
   },
   methods: {
-    // Whether another suggestion is hovered: this one then shows at DIMMED
-    // of its strength
-    isDimmed(move) {
-      return (
-        !!this.hoveredOverlayPlyText &&
-        move.ply.text !== this.hoveredOverlayPlyText
-      );
-    },
-
     coordToSvg(coord) {
       const s = this.boardSize;
 

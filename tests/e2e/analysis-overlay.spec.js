@@ -451,3 +451,52 @@ for (const view of ["2D", "2.5D"]) {
     await setUI(page, "board3D", false);
   });
 }
+
+for (const view of ["2D", "2.5D"]) {
+  test(`hovering a ply no suggestion drawn has dims none: ${view}`, async ({
+    page,
+  }) => {
+    if (view === "2.5D") {
+      await setUI(page, "board25D", true);
+      await setUI(page, "board3D", true);
+    }
+    await CASES["stack-moves"](page);
+    await expect(page.locator("svg.analysis-overlay")).toHaveCount(3);
+    await expect.poll(() => wrapOpacity(page)).toBe(1);
+    // The wrap's dimming, set only while a layer is dimmed
+    const dimmedVar = () =>
+      page.evaluate(() =>
+        document
+          .querySelector(".analysis-overlay-wrap")
+          .style.getPropertyValue("--dimmed")
+      );
+    const texts = (await overlayMoves(page)).map((move) => move.text);
+    expect(texts).not.toContain("e5");
+    // A ply that is no layer's (as the 3D board, which dims only where the
+    // hovered one is drawn): every layer stays as it was, two frames on,
+    // when a transition to DIMMED would be under way
+    await hover(page, "e5");
+    const shown = await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() =>
+              resolve(
+                [...document.querySelectorAll("svg.analysis-overlay")].map(
+                  (layer) => ({
+                    dimmed: layer.classList.contains("dimmed"),
+                    shown: Number(getComputedStyle(layer).opacity),
+                  })
+                )
+              )
+            )
+          )
+        )
+    );
+    expect(shown).toEqual(shown.map(() => ({ dimmed: false, shown: 1 })));
+    expect(await dimmedVar()).toBe("");
+    await hover(page, null);
+    expect(await dimmedVar()).toBe("");
+    await setUI(page, "board3D", false);
+  });
+}
