@@ -3022,10 +3022,11 @@ test("the stack contact softens down a flat's edge, and stays tight on its top",
 // 0.06 and overhangs on some sides, where its dark goes as far down as the
 // overhang carries it, as before task 27, and no further: softening widens
 // it only below a capstone's lip (materials.js STACK_SPILL_OVER).
-// Measured (software rendering, Medium, each side seen from the stack's
-// corners): reach at most 0.035 (0.057 before task 27; squarely stacked
-// 0.022, 0.025 before), mean 0.021, never more than 0.001 deeper than
-// before at any side, at most 0.010 darker.
+// Measured (GPU, Medium, each side seen from the stack's corners, the
+// lamps' shadows off: task 36 fix 2): reach at most 0.0455 (0.057 before
+// task 27), mean 0.021, never more than 0.0006 deeper than before at any
+// side, at most 0.012 darker. (Squarely stacked read 0.022, 0.025 before
+// task 27, with the shadows on, in software; not measured with them off.)
 // The lamps' shadows off in every frame (shadowStrength 0), so that only
 // the contact shades are measured
 const ISOLATED = { shadowStrength: 0 };
