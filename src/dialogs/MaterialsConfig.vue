@@ -177,7 +177,32 @@
           </q-menu>
         </q-btn>
         <div class="col-grow" />
-        <q-btn :label="$t('Close')" color="primary" flat v-close-popup />
+        <!-- Editing the theme (its materials, or Glass's colours): any close
+             but Save takes this editor's changes back, as the theme
+             editor's Cancel does; Save keeps them in a theme of your own
+             (a built-in theme's: the name bar). My Materials alone: kept
+             as they change, Close -->
+        <template v-if="editsTheme">
+          <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
+          <q-btn
+            v-if="!theme.isBuiltIn"
+            data-material-save-theme
+            @click="saveTheme"
+            :label="$t('Save')"
+            color="primary"
+            :text-color="
+              !themeUnsaved
+                ? 'primary'
+                : theme.primaryDark
+                ? 'textLight'
+                : 'textDark'
+            "
+            :disable="!themeUnsaved"
+            :flat="!themeUnsaved"
+            v-close-popup
+          />
+        </template>
+        <q-btn v-else :label="$t('Close')" color="primary" flat v-close-popup />
       </q-card-actions>
     </template>
   </small-dialog>
@@ -201,12 +226,6 @@ import { isUniqueThemeName, isValidThemeName } from "../utils/themeNames";
 
 // How often a change reaches the store, and with it the board behind
 const THROTTLE = 50;
-
-// `theme`'s materials as saved (or built), whatever is drawn
-const savedMaterialsOf = (store, theme) => {
-  const saved = store.getters["ui/theme"](theme.id);
-  return saved ? cloneDeep(saved.materials) : undefined;
-};
 
 export default {
   name: "MaterialsConfig",
@@ -242,12 +261,6 @@ export default {
         target === "theme" ? theme.materials : ui.board3DMaterials
       ),
       theme,
-      // Its colours as the editor found them: what Reset puts back on a
-      // theme of your own
-      openedColors: cloneDeep(theme.colors),
-      // Its materials as saved when the editor opened (or as built): what
-      // Reset to the Saved Materials puts back, whatever is kept since
-      savedMaterials: savedMaterialsOf(this.$store, theme),
       name: "",
       // The part whose page is shown alone, by name, or null
       page: null,
@@ -279,17 +292,32 @@ export default {
       const { ui } = this.$store.state;
       return (ui.tierDrawn || qualityTier(ui)) === "low";
     },
-    // A built-in theme's colours changed here and not yet saved (its
-    // materials compared as sets: a built-in theme's are written short)
+    // This editor's session (store/themeEditor.js): the theme as saved
+    // (`snapshot`), and as it opened (`start`), whether this dialog is
+    // mounted again (a narrow screen) or not
+    session() {
+      return this.$store.state.themeEditor.sessions.materials || null;
+    },
+    // The theme as saved (stored, or built): what Save leaves, and Reset to
+    // the Saved Materials puts back
+    savedTheme() {
+      return (this.session && this.session.snapshot) || this.initialTheme;
+    },
+    savedMaterials() {
+      return this.savedTheme.materials;
+    },
+    // This editor's changes to the theme (the theme's materials, and Glass's
+    // colours) drawn and not yet saved
+    themeUnsaved() {
+      return this.$store.getters["themeEditor/unsaved"]("materials");
+    },
+    // Whether it edits the theme now: the footer's Cancel (and Save)
+    editsTheme() {
+      return this.target === "theme" || this.themeUnsaved;
+    },
+    // A built-in theme's changes not yet saved: the name bar
     unsaved() {
-      const comparable = (theme) => ({
-        ...theme,
-        materials: normalizeMaterialSet(theme.materials),
-      });
-      return (
-        Boolean(this.theme.isBuiltIn) &&
-        !isEqual(comparable(this.theme), comparable(this.initialTheme))
-      );
+      return Boolean(this.theme.isBuiltIn) && this.themeUnsaved;
     },
     isValid() {
       return (
@@ -387,15 +415,10 @@ export default {
     },
   },
   watch: {
-    // The theme changed elsewhere (the theme editor, or saved): this
-    // editor's copy follows; another theme, and Reset's colours for a
-    // theme of your own are its, as it is now
+    // The theme changed elsewhere (the theme editor, taken back, or saved):
+    // this editor's copy follows
     "$store.state.ui.theme"(theme) {
       if (!isEqual(theme, this.sentTheme) && !isEqual(theme, this.theme)) {
-        if (theme.id !== this.theme.id) {
-          this.openedColors = cloneDeep(theme.colors);
-          this.savedMaterials = savedMaterialsOf(this.$store, theme);
-        }
         this.theme = cloneDeep(theme);
         // (the theme's materials, edited here: as the theme has them now)
         if (this.target === "theme") {
@@ -406,8 +429,9 @@ export default {
         }
       }
     },
-    // A slider let go: the drag's changes to a theme of your own kept
-    // (themeEditor/PREVIEW draws each step, and keeps them as it ends)
+    // A slider let go: the drag's Glass colours on My Materials kept in a
+    // theme of your own (themeEditor/PREVIEW draws each step, and keeps
+    // them as it ends)
     "$store.state.ui.sliding"(sliding) {
       if (!sliding) {
         this.sendTheme.flush();
@@ -524,28 +548,9 @@ export default {
       });
       this.queueTheme();
     },
-    // Whose change an edit of the theme is, as it is made: editing the
-    // theme's materials with the theme editor open (not closing, nor
-    // closed in this one's place), that editor's; else this one's
-    editorNow() {
-      const { editors, sessions } = this.$store.state.themeEditor;
-      const session = sessions.theme;
-      return this.target === "theme" &&
-        editors.includes("theme") &&
-        session &&
-        !session.done &&
-        (!session.keep || session.hidden)
-        ? "theme"
-        : "materials";
-    },
-    // An edit of the theme, on its way (throttled), counted as the editors
-    // were when it was made: one made another's sends what waits first
+    // An edit of the theme, on its way (throttled), with the set edited as
+    // it was made (setTarget sends what waits before the set changes)
     queueTheme() {
-      const editor = this.editorNow();
-      if (this.pendingEditor && this.pendingEditor !== editor) {
-        this.sendTheme.flush();
-      }
-      this.pendingEditor = editor;
       this.sendTheme();
     },
     // Everything on its way sent now (the theme editor saving)
@@ -553,35 +558,46 @@ export default {
       this.sendMaterials.flush();
       this.sendTheme.flush();
     },
-    // The working theme drawn; on a custom one, this editor's changes kept
-    // at once, in its place (themeEditor/PREVIEW). Editing the theme's
-    // materials with the theme editor open: that editor's changes, kept by
-    // its Save, taken back by its Cancel (editorNow, as each was made)
+    // The working theme drawn, as this editor's change, to wait for its
+    // Save (themeEditor/PREVIEW); Glass's colours on My Materials kept at
+    // once in a theme of your own
     showTheme() {
-      const editor = this.pendingEditor || this.editorNow();
-      this.pendingEditor = null;
       this.$store.dispatch("themeEditor/PREVIEW", {
-        editor,
+        editor: "materials",
         theme: this.theme,
+        keep: this.target === "mine",
       });
       this.sentTheme = cloneDeep(this.$store.state.ui.theme);
+    },
+    // A theme of your own's changes kept, and the editor closed (its
+    // Save): the theme editor's own changes, if it is open, left to it
+    saveTheme() {
+      if (!this.themeUnsaved) {
+        return;
+      }
+      this.flush();
+      this.saving = true;
+      this.$store
+        .dispatch("themeEditor/SAVE_OWN", "materials")
+        // (closing: nothing of its own left to take back)
+        .then(() => this.$store.dispatch("themeEditor/LEAVE", "materials"));
     },
     // The built-in theme's changes saved as a theme of your own, and chosen
     save() {
       if (!this.isValid) {
         return;
       }
-      this.sendTheme.flush();
+      this.flush();
       this.$store.dispatch("themeEditor/SAVE", {
-        ...this.theme,
-        name: this.name,
+        editor: "materials",
+        theme: { ...this.theme, name: this.name },
       });
     },
     // The set edited reset `to`: "none"; "theme", a copy of the theme's;
-    // "mine", a copy of mine; "saved", the theme's as saved when the editor
-    // opened. And the see-through Glass and Opacity gave the colours put back
-    // (a built-in theme's as it is built, else as they were when the editor
-    // opened), both drawn in one frame
+    // "mine", a copy of mine; "saved", the theme's as saved. And the
+    // see-through Glass and Opacity gave the colours put back (a built-in
+    // theme's as it is built, else as they were when the editor opened, or
+    // was last saved), both drawn in one frame
     reset(to) {
       this.prompt({
         title: this.$t("Confirm"),
@@ -606,19 +622,24 @@ export default {
     },
     // The colours Reset puts back (Glass's and Opacity's changes): a
     // built-in theme's as it is built, else as they were when the editor
-    // opened
+    // opened, or was last saved (its session's start, which a narrow
+    // screen's unmounting leaves as it was)
     colorsBack() {
       const builtIn =
         this.theme.isBuiltIn && this.$store.getters["ui/theme"](this.theme.id);
+      const start = (this.session && this.session.start) || this.initialTheme;
       return alphaChanges(
         this.theme.colors,
-        builtIn ? builtIn.colors : this.openedColors
+        builtIn ? builtIn.colors : start.colors
       );
     },
-    // Closing: every change sent, then (`closing`) what goes back decided
+    // Closing: every change sent, then (`closing`) this editor's own
+    // changes taken back, unless saved (themeEditor/LEAVE)
     beforeHide() {
       this.restore();
-      this.$emit("closing");
+      if (!this.saving) {
+        this.$emit("closing");
+      }
     },
     // On the way out: every change sent. What is put back (a built-in
     // theme's unsaved colours) is decided as the editor goes

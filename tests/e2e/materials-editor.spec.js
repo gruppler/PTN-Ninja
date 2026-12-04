@@ -91,8 +91,12 @@ const openMaterials = async (page) => {
     page.locator('.materials-config [class*="-enter-active"]')
   ).toHaveCount(0);
 };
+// (its footer's Close; Cancel, while it edits the theme: task 39 fix 1)
 const closeMaterials = async (page, back = "/") => {
-  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await dialog(page)
+    .locator(".q-card__actions")
+    .getByRole("button", { name: /^(Close|Cancel)$/ })
+    .click();
   await expect(dialog(page)).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => window.app.$router.currentRoute.path))
@@ -1607,7 +1611,27 @@ test("the dialog opens on the set that shows", async ({ page }) => {
   await closeMaterials(page);
 });
 
-test("This Theme's, on a theme of your own, is kept at once", async ({
+// (task 39 fix 1) The footer's Save, for the theme's materials
+const footer = (page) => dialog(page).locator(".q-card__actions");
+const saveButton = (page) => dialog(page).locator("[data-material-save-theme]");
+const footerButton = (page, name) =>
+  footer(page).getByRole("button", { name, exact: true });
+// Whether the footer's Save is off: disabled, and flat (not filled)
+const saveOff = (page) =>
+  saveButton(page).evaluate(
+    (button) =>
+      button.disabled ||
+      button.getAttribute("aria-disabled") === "true" ||
+      button.classList.contains("disabled")
+  );
+const saveFlat = (page) =>
+  saveButton(page).evaluate((button) =>
+    button.classList.contains("q-btn--flat")
+  );
+
+// (task 39 fix 1, a) A theme of your own's materials, edited, are drawn at
+// once and kept only by Save, as the theme editor's changes are
+test("This Theme's, on a theme of your own, is kept on Save", async ({
   page,
 }) => {
   const id = await saveCopy(page, "classic");
@@ -1623,32 +1647,173 @@ test("This Theme's, on a theme of your own, is kept at once", async ({
   await expect(shownToggle(page)).toHaveCount(0);
   await chooseSlot(page, "all");
   await chooseTexture(page, "Wood");
+  // Drawn, not kept
+  await expect
+    .poll(() => store(page, "state.ui.theme.materials"))
+    .toEqual(normalizeMaterialSet(WOOD));
+  await expect.poll(() => board1(page)).toBe("wood");
+  expect((await savedTheme(page, id)).materials).toBeUndefined();
+  // Mine left as they were
+  expect(await materials(page)).toEqual(normalizeMaterialSet(METAL));
+  await expect(shownLine(page)).toHaveCount(0);
+  // Back to mine: the board shows mine while they are edited; the theme's
+  // edit still waits for Save
+  await chooseTarget(page, "mine");
+  await expect.poll(() => board1(page)).toBe("metal");
+  await expect(shownLine(page)).toContainText(/theme's materials show/i);
+  await chooseSlot(page, "all");
+  expect(await textureShown(page)).toBe("Metal");
+  expect((await savedTheme(page, id)).materials).toBeUndefined();
+  await chooseTarget(page, "theme");
+  // Saved: kept, and the dialog closed
+  expect(await saveOff(page)).toBe(false);
+  await saveButton(page).click();
+  await expect(dialog(page)).toHaveCount(0);
   await expect
     .poll(async () => (await savedTheme(page, id)).materials)
     .toEqual(normalizeMaterialSet(WOOD));
   expect(await store(page, "state.ui.theme.materials")).toEqual(
     normalizeMaterialSet(WOOD)
   );
-  // Mine left as they were
-  expect(await materials(page)).toEqual(normalizeMaterialSet(METAL));
-  await expect.poll(() => board1(page)).toBe("wood");
-  await expect(shownLine(page)).toHaveCount(0);
-  // Back to mine: the board shows mine while they are edited
-  await chooseTarget(page, "mine");
-  await expect.poll(() => board1(page)).toBe("metal");
-  await expect(shownLine(page)).toContainText(/theme's materials show/i);
+  expect(await board1(page)).toBe("wood");
+  expect(await store(page, "state.themeEditor.editors")).toEqual([]);
+});
+
+// (task 39 fix 1, b) Any close but Save takes back the theme's materials
+// and the colours Glass wrote: the board and the stored theme as saved
+for (const way of ["Cancel", "the close button", "Escape"]) {
+  test(`This Theme's, closed by ${way}, is put back`, async ({ page }) => {
+    const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+    const special = await store(page, "state.ui.theme.colors.player1special");
+    await openMaterials(page);
+    expect(await targetShown(page)).toBe("theme");
+    await chooseSlot(page, "all");
+    await chooseTexture(page, "Stone");
+    await chooseSlot(page, "cap");
+    await chooseTexture(page, "Glass");
+    await expect
+      .poll(() => store(page, "state.ui.theme.colors.player1special"))
+      .toMatch(/80$/);
+    await expect.poll(() => board1(page)).toBe("stone");
+    if (way === "Cancel") {
+      await footerButton(page, "Cancel").click();
+    } else if (way === "Escape") {
+      await toList(page);
+      await targetButton(page, "theme").focus();
+      await page.keyboard.press("Escape");
+    } else {
+      // (first in the header's reversed row of buttons: DialogHeader.vue)
+      await dialog(page)
+        .locator("header .q-item__section--top .q-btn")
+        .first()
+        .click();
+    }
+    await expect(dialog(page)).toHaveCount(0);
+    await expect.poll(() => board1(page)).toBe("wood");
+    expect(await store(page, "state.ui.theme.materials")).toEqual(
+      normalizeMaterialSet(WOOD)
+    );
+    expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
+      special
+    );
+    const saved = await savedTheme(page, id);
+    expect(saved.materials).toEqual(normalizeMaterialSet(WOOD));
+    expect(saved.colors.player1special).toBe(special);
+  });
+}
+
+// (task 39 fix 1, c) Reset to the Saved Materials, and Save, are off while
+// nothing differs from the theme as saved; on after an edit; off again once
+// Reset puts the saved set back
+test("Reset and Save are off while nothing is unsaved", async ({ page }) => {
+  const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("theme");
+  expect(await saveOff(page)).toBe(true);
+  expect(await saveFlat(page)).toBe(true);
+  expect(await savedItemOff(page)).toBe(true);
   await chooseSlot(page, "all");
-  expect(await textureShown(page)).toBe("Metal");
-  await closeMaterials(page);
+  await chooseTexture(page, "Metal");
+  await expect.poll(() => saveOff(page)).toBe(false);
+  expect(await saveFlat(page)).toBe(false);
+  expect(await savedItemOff(page)).toBe(false);
+  await resetDialog(page, "Reset to the Saved Materials");
+  await expect.poll(() => board1(page)).toBe("wood");
+  expect(await textureShown(page)).toBe("Wood");
+  await expect.poll(() => saveOff(page)).toBe(true);
+  expect(await saveFlat(page)).toBe(true);
+  expect(await savedItemOff(page)).toBe(true);
   expect((await savedTheme(page, id)).materials).toEqual(
     normalizeMaterialSet(WOOD)
   );
-  expect(await board1(page)).toBe("wood");
+  await closeMaterials(page);
 });
 
-// (final m9) Drawn on every step of a drag, kept once as it ends: not the
-// whole list of themes written to storage on every step
-test("a drag on This Theme's keeps the theme once, as it ends", async ({
+// (task 39 fix 1, d) On a phone, Materials is unmounted while the Theme
+// editor shows in its place: back again, its edit is still unsaved, and
+// Reset still puts the saved set back
+test("on a phone, an edit stays unsaved across the Theme editor", async ({
+  page,
+}) => {
+  const viewport = page.viewportSize();
+  const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+  await page.setViewportSize({ width: 400, height: 800 });
+  try {
+    await openMaterials(page);
+    expect(await targetShown(page)).toBe("theme");
+    await chooseSlot(page, "all");
+    await chooseTexture(page, "Metal");
+    await expect.poll(() => board1(page)).toBe("metal");
+    const other = (selector) =>
+      page.locator(`${selector} .dialog-content [data-editor-other]`);
+    await other(".materials-config").click();
+    await expect(page.locator(".theme-config .dialog-content")).toBeVisible();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(
+      page.locator('.q-dialog [class*="-enter-active"]')
+    ).toHaveCount(0);
+    await other(".theme-config").click();
+    await expect(dialog(page)).toBeVisible();
+    await expect(
+      page.locator('.q-dialog [class*="-enter-active"]')
+    ).toHaveCount(0);
+    // Still unsaved
+    expect(await board1(page)).toBe("metal");
+    expect((await savedTheme(page, id)).materials).toEqual(
+      normalizeMaterialSet(WOOD)
+    );
+    expect(await saveOff(page)).toBe(false);
+    expect(await savedItemOff(page)).toBe(false);
+    await resetDialog(page, "Reset to the Saved Materials");
+    await expect.poll(() => board1(page)).toBe("wood");
+    await expect.poll(() => saveOff(page)).toBe(true);
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+});
+
+// (task 39 fix 1, f) My Materials, a setting, keep each change at once:
+// no Save, the footer's Close
+test("My Materials are kept at once, with no Save", async ({ page }) => {
+  await saveCopy(page, "classic");
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("mine");
+  await expect(saveButton(page)).toHaveCount(0);
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Wood");
+  await expect
+    .poll(async () => (await materials(page)).all)
+    .toEqual({ texture: "wood" });
+  await expect(saveButton(page)).toHaveCount(0);
+  await expect(footerButton(page, "Close")).toBeVisible();
+  await expect(footerButton(page, "Cancel")).toHaveCount(0);
+  await closeMaterials(page);
+  expect((await materials(page)).all).toEqual({ texture: "wood" });
+});
+
+// (final m9) Drawn on every step of a drag; nothing written to the stored
+// themes till Save, which writes them once
+test("a drag on This Theme's is drawn at each step and kept on Save", async ({
   page,
 }) => {
   const id = await saveCopy(page, "classic");
@@ -1692,12 +1857,19 @@ test("a drag on This Theme's keeps the theme once, as it ends", async ({
     expect(await writes()).toBe(0);
     expect((await savedTheme(page, id)).materials).toBeUndefined();
     await page.mouse.up();
+    // Let go: still nothing kept
+    await expect.poll(() => saveOff(page)).toBe(false);
+    expect(await writes()).toBe(0);
+    expect((await savedTheme(page, id)).materials).toBeUndefined();
+    const last = await sliderValue(page, "roughness");
+    await saveButton(page).click();
+    await expect(dialog(page)).toHaveCount(0);
     await expect
       .poll(async () => {
         const { materials } = await savedTheme(page, id);
         return materials && materials.all.roughness;
       })
-      .toBe(steps[steps.length - 1]);
+      .toBe(last);
     expect(await writes()).toBe(1);
   } finally {
     await page.evaluate(() => {
@@ -1706,9 +1878,6 @@ test("a drag on This Theme's keeps the theme once, as it ends", async ({
       delete window.__themeWrites;
     });
   }
-  const last = await sliderValue(page, "roughness");
-  await closeMaterials(page);
-  expect((await savedTheme(page, id)).materials.all.roughness).toBe(last);
 });
 
 // The save row's hint wraps in the card: it never widens it past the form
@@ -1837,6 +2006,9 @@ test("This Theme's, on a built-in theme, is kept only on Save", async ({
   expect(await store(page, "state.ui.themes")).toEqual(themes);
   const bar = dialog(page).locator("[data-material-save]");
   await expect(bar).toContainText(/save them as a theme of your own/i);
+  // (task 39 fix 1, g) The name bar is its only Save
+  await expect(saveButton(page)).toHaveCount(0);
+  await expect(footerButton(page, "Cancel")).toBeVisible();
   // Closed without saving: classic as it was
   await closeMaterials(page);
   expect(await store(page, "state.ui.theme.materials")).toBeUndefined();
@@ -1903,24 +2075,26 @@ test("Reset on This Theme's: to the saved, to mine, or to none", async ({
   const id = await saveCopy(page, "classic", {}, { materials: WOOD });
   await setUI(page, "board3DMaterials", METAL);
   const kept = async () => (await savedTheme(page, id)).materials;
+  // (drawn, each waiting for Save: task 39 fix 1)
+  const drawn = () => store(page, "state.ui.theme.materials");
   await openMaterials(page);
   expect(await targetShown(page)).toBe("theme");
   await chooseSlot(page, "all");
   await chooseTexture(page, "Stone");
-  await expect.poll(async () => (await kept()).all.texture).toBe("stone");
-  // (kept at once, on a theme of your own; the saved materials are the
-  // theme's as saved when the editor opened, task 39: editors-both.spec.js
+  await expect.poll(async () => (await drawn()).all.texture).toBe("stone");
+  // (the saved materials are the theme's as stored: editors-both.spec.js
   // has the Theme editor's unsaved change put back)
   await resetDialog(page, "Reset to the Saved Materials");
   await expect
     .poll(() => store(page, "state.ui.theme.materials.all.texture"))
     .toBe("wood");
-  await expect.poll(kept).toEqual(normalizeMaterialSet(WOOD));
+  await expect.poll(drawn).toEqual(normalizeMaterialSet(WOOD));
   await resetDialog(page, "Reset to My Materials");
-  await expect.poll(kept).toEqual(normalizeMaterialSet(METAL));
+  await expect.poll(drawn).toEqual(normalizeMaterialSet(METAL));
   await resetDialog(page, "Reset to No Materials");
-  await expect.poll(kept).toBeUndefined();
-  // Mine untouched throughout
+  await expect.poll(drawn).toBeUndefined();
+  // Nothing kept, mine untouched throughout
+  expect(await kept()).toEqual(normalizeMaterialSet(WOOD));
   expect(await materials(page)).toEqual(normalizeMaterialSet(METAL));
   // On mine, the menu is as it was
   await chooseTarget(page, "mine");
@@ -1928,19 +2102,20 @@ test("Reset on This Theme's: to the saved, to mine, or to none", async ({
     .getByRole("button", { name: "Reset", exact: true })
     .click();
   await expect(page.locator(".q-menu .q-item")).toHaveCount(0);
+  // (the prompt's own Cancel)
   await page
     .locator(".q-dialog")
+    .filter({ hasText: "Confirm" })
     .getByRole("button", { name: "Cancel" })
     .click();
   await closeMaterials(page);
 });
 
 // (task 39) Reset to the Saved Materials puts back the theme's materials as
-// saved when the editor opened: every field and the board, on a theme of
-// your own (whose changes are kept at once) and on a built-in one (whose
-// changes wait for Save: none left to save after it), each time it is
-// used; while nothing differs from them, the item is off. My Materials,
-// edited between, keep their own Reset.
+// stored: every field and the board, on a theme of your own and on a
+// built-in one (each change waiting for Save: none left to save after
+// it), each time it is used; while nothing differs from them, the item is
+// off. My Materials, edited between, keep their own Reset.
 const savedItem = (page) =>
   page
     .locator(".q-menu .q-item")
@@ -1966,7 +2141,10 @@ test("Reset to the Saved Materials puts back every field, each time", async ({
   };
   const id = await saveCopy(page, "classic", {}, { materials: STONE });
   await setUI(page, "board3DMaterials", METAL);
-  const kept = async () => (await savedTheme(page, id)).materials;
+  // (the stored set, untouched: nothing saved here; normalized, as it is
+  // written short)
+  const kept = async () =>
+    normalizeMaterialSet((await savedTheme(page, id)).materials);
   const shown = () =>
     store(page, 'JSON.parse(JSON.stringify(getters["ui/materials"]))');
   const before = await shown();
@@ -3604,3 +3782,4 @@ test("a border part shown when its border goes None gives way to its piece's", a
     await page.setViewportSize(viewport);
   }
 });
+

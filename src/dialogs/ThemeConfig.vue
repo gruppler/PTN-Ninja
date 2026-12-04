@@ -473,8 +473,13 @@ export default {
         this.isValidName(this.theme.name) && this.isUniqueID(this.theme.name)
       );
     },
+    // Nothing of this editor's own left to save: the materials editor's
+    // unsaved changes, drawn here too, are its own (store/themeEditor.js)
     isSaved() {
-      return isEqual(this.theme, this.initialTheme);
+      return isEqual(
+        this.$store.getters["themeEditor/without"]("materials", this.theme),
+        this.initialTheme
+      );
     },
     canShare() {
       return this.$store.state.nativeSharing;
@@ -634,8 +639,13 @@ export default {
       this.prompt({
         title: this.$t("Confirm"),
         message: this.$t("confirm.resetTheme"),
+        // (the materials editor's unsaved changes left to it)
         success: () => {
-          this.theme = cloneDeep(this.initialTheme);
+          this.theme = withKeys(
+            cloneDeep(this.initialTheme),
+            this.$store.getters["themeEditor/keysOf"]("materials"),
+            this.theme
+          );
           this.preview();
         },
       });
@@ -661,7 +671,7 @@ export default {
       this.saving = true;
       this.initialThemeID = this.id;
       this.$store
-        .dispatch("themeEditor/SAVE", this.theme)
+        .dispatch("themeEditor/SAVE", { editor: "theme", theme: this.theme })
         // (closing: what the other edits from now on is its own)
         .then(() => this.$store.dispatch("themeEditor/LEAVE", "theme"));
     },

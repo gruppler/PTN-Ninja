@@ -269,7 +269,8 @@ test("a theme of your own names its materials, imported, copied or given", async
     .locator(".material-textures [data-texture]")
     .filter({ hasText: /^\s*Wood\s*$/ })
     .click();
-  await dialog.getByRole("button", { name: "Close" }).click();
+  // (kept by the dialog's Save: task 39 fix 1)
+  await dialog.locator("[data-material-save-theme]").click();
   await expect(dialog).toHaveCount(0);
   await expect
     .poll(() =>
@@ -362,7 +363,8 @@ test("the dialog's changes to mine leave the chosen theme's row as it is", async
 });
 
 // (task 35) A theme of your own whose materials the Materials dialog
-// changes names them as changed
+// changes names them as changed, once saved (task 39 fix 1: the dialog's
+// Save keeps them)
 test("a theme of your own names materials the dialog gives it", async ({
   page,
 }) => {
@@ -391,6 +393,13 @@ test("a theme of your own names materials the dialog gives it", async ({
     .click();
   await expect
     .poll(() =>
+      page.evaluate(() => window.app.$store.state.ui.theme.materials.all)
+    )
+    .toMatchObject({ texture: "wood" });
+  await dialog.locator("[data-material-save-theme]").click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() =>
       page.evaluate(
         (id) =>
           window.app.$store.state.ui.themes.find((theme) => theme.id === id)
@@ -399,15 +408,13 @@ test("a theme of your own names materials the dialog gives it", async ({
       )
     )
     .toBe("wood");
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await expect(dialog).toHaveCount(0);
   await openSelector(page);
   await expect(subtitle(await row(page, "My Own"))).toHaveText("Wood");
 });
 
 // (task 35) With the theme editor open beside the Materials dialog, the
-// dialog's changes to the theme's materials are the theme editor's until
-// it saves; the list it shows names them on the theme chosen, as drawn
+// dialog's changes to the theme's materials wait for its own Save (task 39
+// fix 1); the theme editor's list names them on the theme chosen, as drawn
 test("the theme editor's list names the theme's materials as edited", async ({
   page,
 }) => {
@@ -434,7 +441,7 @@ test("the theme editor's list names the theme's materials as edited", async ({
       page.evaluate(() => window.app.$store.state.ui.theme.materials.all)
     )
     .toMatchObject({ texture: "wood" });
-  // (not kept yet: the theme editor's Save keeps it)
+  // (not kept yet: the Materials dialog's Save keeps it)
   expect(
     await page.evaluate(
       (id) =>

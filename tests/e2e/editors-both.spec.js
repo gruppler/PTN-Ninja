@@ -94,8 +94,14 @@ const openBoth = async (page) => {
   await settledDialogs(page);
   await expect.poll(() => path(page)).toBe("/theme/materials");
 };
+// (its footer's Close; Cancel, while it edits the theme: task 39 fix 1)
 const closeMaterials = (page) =>
-  materialsCard(page).getByRole("button", { name: "Close" }).click();
+  materialsCard(page)
+    .locator(".q-card__actions")
+    .getByRole("button", { name: /^(Close|Cancel)$/ })
+    .click();
+const saveMaterials = (page) =>
+  materialsCard(page).locator("[data-material-save-theme]").click();
 const cancelTheme = (page) =>
   themeCard(page).getByRole("button", { name: "Cancel" }).click();
 
@@ -162,10 +168,13 @@ test("a colour changed in either shows in the other", async ({ page }) => {
   await expect(special).toHaveValue(/80$/);
 });
 
+// (task 39 fix 1: each editor's close takes back its own unsaved changes,
+// the Theme editor's left to it)
 test("closing one leaves the other with its unsaved changes", async ({
   page,
 }) => {
   const classic = await color(page, "player1flat");
+  const special = await color(page, "player1special");
   await openBoth(page);
   // (my materials: Glass there is the materials editor's own change)
   await chooseTarget(page, "mine");
@@ -174,22 +183,25 @@ test("closing one leaves the other with its unsaved changes", async ({
   await expect.poll(() => color(page, "player1flat")).toBe("#336699");
   await chooseTexture(page, "cap", "glass");
   await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
-  // Materials closed: Theme stays, unsaved, with both changes
+  // Materials closed: its Glass taken back; Theme stays, unsaved, with its
+  // own change
   await closeMaterials(page);
   await expect(materialsCard(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toBe("/theme");
   await expect(themeCard(page)).toBeVisible();
   expect(await color(page, "player1flat")).toBe("#336699");
-  expect(await color(page, "player1special")).toMatch(/80$/);
+  await expect.poll(() => color(page, "player1special")).toBe(special);
   // (unsaved: its Reset has something to put back)
   await expect(
     themeCard(page).getByRole("button", { name: "Reset" })
   ).toBeEnabled();
-  // Materials again, then Theme cancelled: its colour taken back, the
-  // Glass left to Materials, unsaved
+  // Materials again, Glass again, then Theme cancelled: its colour taken
+  // back, the Glass left to Materials, unsaved
   await otherButton(themeCard(page)).click();
   await expect(materialsCard(page)).toBeVisible();
   await settledDialogs(page);
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
   await cancelTheme(page);
   await expect(themeCard(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toMatch(/^\/materials/);
@@ -677,6 +689,8 @@ test("Materials opened from the Theme editor edits the theme's", async ({
   );
 });
 
+// (task 39 fix 1) The Theme editor's Save keeps its own changes, the
+// Materials editor's waiting for its own Save, on the theme saved
 test("a theme saved with materials keeps them", async ({ page }) => {
   await go(page, "/theme");
   await expect(themeCard(page)).toBeVisible();
@@ -696,66 +710,95 @@ test("a theme saved with materials keeps them", async ({ page }) => {
   await themeCard(page).getByRole("button", { name: "Save" }).click();
   await expect(themeCard(page)).toHaveCount(0);
   await expect.poll(() => store(page, "state.ui.themes[0].id")).toBe("woody");
-  expect(await store(page, "state.ui.themes[0].materials.all.texture")).toBe(
-    "wood"
-  );
+  expect(await store(page, "state.ui.themes[0].materials")).toBeUndefined();
   expect(await store(page, "state.ui.themeID")).toBe("woody");
+  // The materials still drawn, unsaved, now on a theme of your own
   expect(await board1(page)).toBe("wood");
-  await closeMaterials(page);
+  await expect(materialsCard(page).locator("[data-material-save]")).toHaveCount(
+    0
+  );
+  await saveMaterials(page);
   await expect(page.locator(".q-dialog")).toHaveCount(0);
+  await expect
+    .poll(() => store(page, "state.ui.themes[0].materials.all.texture"))
+    .toBe("wood");
+  expect(await store(page, "state.ui.themeID")).toBe("woody");
   expect(await board1(page)).toBe("wood");
 });
 
-for (const save of [false, true]) {
-  test(`Glass and materials on This Theme's wait for the Theme editor's ${
-    save ? "Save" : "Cancel"
-  }`, async ({ page }) => {
+// (task 39 fix 1, e) Both open: Glass and materials on This Theme's are the
+// Materials editor's, waiting for its own Save; the Theme editor's colour
+// waits for its Save. Each Save keeps its own changes only; each Cancel
+// takes back its own only.
+for (const first of ["theme", "materials"]) {
+  test(`with both open, each Save keeps its own changes, ${first} first`, async ({
+    page,
+  }) => {
     await ownTheme(page);
+    const flat = await color(page, "player1flat");
     const special = await color(page, "player1special");
     await openBoth(page);
+    // Theme: a colour; Materials: wood on Flats, Glass on Capstones
+    const field = await colorField(page, "Player 1 Flat");
+    await field.fill("#336699");
+    await expect.poll(() => color(page, "player1flat")).toBe("#336699");
     await chooseTexture(page, "flat", "wood");
     await chooseTexture(page, "cap", "glass");
     await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+    const glass = await color(page, "player1special");
     // The edited theme's colour, in the Theme editor too; nothing kept yet
-    const field = await colorField(page, "Player 1 Capstone");
-    await expect(field).toHaveValue(/80$/);
+    await expect(await colorField(page, "Player 1 Capstone")).toHaveValue(
+      /80$/
+    );
     expect(
       await store(page, "state.ui.theme.materials.players[1].flat")
     ).toEqual(expect.objectContaining({ texture: "wood" }));
+    expect(await storedColor(page, "player1flat")).toBe(flat);
     expect(await storedColor(page, "player1special")).toBe(special);
-    expect(
-      await store(
-        page,
-        'state.ui.themes.find((theme) => theme.id === "both-editors").materials'
-      )
-    ).toBeUndefined();
-    if (save) {
+    expect(await savedMaterials(page)).toBeUndefined();
+    if (first === "theme") {
+      // Theme's Save: its colour kept, not the Materials editor's changes,
+      // which stay drawn, unsaved
+      await themeCard(page).locator("header .text-h6").click();
       await themeCard(page).getByRole("button", { name: "Save" }).click();
       await expect(themeCard(page)).toHaveCount(0);
-      await expect
-        .poll(() => storedColor(page, "player1special"))
-        .toMatch(/80$/);
+      await expect.poll(() => storedColor(page, "player1flat")).toBe("#336699");
+      expect(await storedColor(page, "player1special")).toBe(special);
+      expect(await savedMaterials(page)).toBeUndefined();
+      expect(await color(page, "player1special")).toBe(glass);
+      expect(await board1(page)).toBe("none");
       expect(
-        await store(
-          page,
-          'state.ui.themes.find((theme) => theme.id === "both-editors").materials.players[1].flat.texture'
-        )
+        await store(page, "state.ui.theme.materials.players[1].flat.texture")
       ).toBe("wood");
-    } else {
-      await cancelTheme(page);
-      await expect(themeCard(page)).toHaveCount(0);
-      await expect.poll(() => color(page, "player1special")).toBe(special);
+      // Materials' Cancel: its own taken back, the Theme editor's kept
+      await closeMaterials(page);
+      await expect(page.locator(".q-dialog")).toHaveCount(0);
+      expect(await color(page, "player1special")).toBe(special);
       expect(await store(page, "state.ui.theme.materials")).toBeUndefined();
-      // (the Materials dialog follows: Capstones solid again)
+      expect(await color(page, "player1flat")).toBe("#336699");
+      expect(await storedColor(page, "player1flat")).toBe("#336699");
+    } else {
+      // Materials' Save: its own kept, not the Theme editor's colour
+      await materialsCard(page).locator("header .text-h6").click();
+      await saveMaterials(page);
+      await expect(materialsCard(page)).toHaveCount(0);
+      await expect.poll(() => storedColor(page, "player1special")).toBe(glass);
+      expect((await savedMaterials(page)).players[1].flat.texture).toBe("wood");
+      expect(await storedColor(page, "player1flat")).toBe(flat);
+      expect(await color(page, "player1flat")).toBe("#336699");
+      // Theme's Cancel: its own taken back, the Materials editor's kept
       await expect(
-        materialsCard(page).locator('[data-texture="glass"]')
-      ).not.toHaveAttribute("tabindex", "0");
+        themeCard(page).getByRole("button", { name: "Save" })
+      ).toBeEnabled();
+      await cancelTheme(page);
+      await expect(page.locator(".q-dialog")).toHaveCount(0);
+      expect(await color(page, "player1flat")).toBe(flat);
+      expect(await color(page, "player1special")).toBe(glass);
+      expect(
+        await store(page, "state.ui.theme.materials.players[1].flat.texture")
+      ).toBe("wood");
+      expect(await storedColor(page, "player1special")).toBe(glass);
     }
-    await closeMaterials(page);
-    await expect(page.locator(".q-dialog")).toHaveCount(0);
-    expect(await storedColor(page, "player1special")).toMatch(
-      save ? /80$/ : new RegExp(`^${special}$`)
-    );
   });
 }
 
@@ -858,13 +901,6 @@ const savedMaterials = (page) =>
 const WOOD_SET = normalizeMaterialSet({ all: { texture: "wood" } });
 const STONE_SET = normalizeMaterialSet({ all: { texture: "stone" } });
 const METAL_SET = normalizeMaterialSet({ all: { texture: "metal" } });
-// A first edit, drawn and seen by the Theme editor (its Save enabled)
-const firstEdit = async (page) => {
-  await editThenPress(page, [STONE_SET]);
-  await expect(
-    themeCard(page).getByRole("button", { name: "Save" })
-  ).toBeEnabled();
-};
 // The Materials dialog's materials set to each of `sets` in turn, at once
 // (the last still waiting to be drawn), then, with `button`, the Theme
 // card's button of that name pressed, all in one task
@@ -889,24 +925,49 @@ const editThenPress = (page, sets, button) =>
     { sets, button }
   );
 
-test("an edit on This Theme's still on its way when the Theme editor saves is saved with it", async ({
-  page,
-}) => {
-  await ownTheme(page);
-  await openBoth(page);
-  await expect(targetButton(page, "theme")).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  );
-  await firstEdit(page);
-  await editThenPress(page, [METAL_SET, WOOD_SET], "Save");
-  await expect(themeCard(page)).toHaveCount(0);
-  await expect.poll(() => savedMaterials(page)).toEqual(WOOD_SET);
-  expect(await store(page, "state.ui.theme.materials")).toEqual(WOOD_SET);
-  await closeMaterials(page);
-  await expect(page.locator(".q-dialog")).toHaveCount(0);
-  expect(await store(page, "state.ui.theme.materials")).toEqual(WOOD_SET);
-});
+// (task 39 fix 1) Edits on This Theme's are the Materials editor's however
+// the Theme editor closes about them: still on their way as it saves, or
+// made as it closes, they are drawn, not saved by it, and wait for the
+// Materials editor's own Save (or are taken back by its Cancel)
+for (const end of ["Save", "Cancel"]) {
+  test(`an edit on This Theme's still on its way when the Theme editor saves waits for Materials' ${end}`, async ({
+    page,
+  }) => {
+    await ownTheme(page);
+    await openBoth(page);
+    await expect(targetButton(page, "theme")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await editThenPress(page, [STONE_SET]);
+    await expect
+      .poll(() => store(page, "state.ui.theme.materials"))
+      .toEqual(STONE_SET);
+    // (a change of the Theme editor's own, so its Save is on)
+    const field = await colorField(page, "Player 1 Flat");
+    await field.fill("#336699");
+    await expect(
+      themeCard(page).getByRole("button", { name: "Save" })
+    ).toBeEnabled();
+    await editThenPress(page, [METAL_SET, WOOD_SET], "Save");
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect.poll(() => storedColor(page, "player1flat")).toBe("#336699");
+    expect(await savedMaterials(page)).toBeUndefined();
+    expect(await store(page, "state.ui.theme.materials")).toEqual(WOOD_SET);
+    if (end === "Save") {
+      await saveMaterials(page);
+      await expect(page.locator(".q-dialog")).toHaveCount(0);
+      await expect.poll(() => savedMaterials(page)).toEqual(WOOD_SET);
+      expect(await store(page, "state.ui.theme.materials")).toEqual(WOOD_SET);
+    } else {
+      await closeMaterials(page);
+      await expect(page.locator(".q-dialog")).toHaveCount(0);
+      expect(await store(page, "state.ui.theme.materials")).toBeUndefined();
+      expect(await savedMaterials(page)).toBeUndefined();
+    }
+    expect(await storedColor(page, "player1flat")).toBe("#336699");
+  });
+}
 
 for (const button of ["Save", "Cancel"]) {
   test(`an edit on This Theme's while the Theme editor closes by ${button} is the Materials editor's`, async ({
@@ -918,18 +979,26 @@ for (const button of ["Save", "Cancel"]) {
       "aria-pressed",
       "true"
     );
-    await firstEdit(page);
+    // (a change of the Theme editor's own, so its Save is on)
+    const field = await colorField(page, "Player 1 Flat");
+    await field.fill("#336699");
+    await expect(
+      themeCard(page).getByRole("button", { name: "Save" })
+    ).toBeEnabled();
     // Pressed, and the press handled, the card still closing
     await editThenPress(page, [], button);
     await expect(themeCard(page)).toHaveCount(1);
     await editThenPress(page, [WOOD_SET]);
     await expect(themeCard(page)).toHaveCount(0);
-    // A theme of your own: the Materials editor's own edit, kept at once
-    await expect.poll(() => savedMaterials(page)).toEqual(WOOD_SET);
-    await closeMaterials(page);
+    // The Materials editor's own edit: drawn, waiting for its Save
+    await expect
+      .poll(() => store(page, "state.ui.theme.materials"))
+      .toEqual(WOOD_SET);
+    expect(await savedMaterials(page)).toBeUndefined();
+    await saveMaterials(page);
     await expect(page.locator(".q-dialog")).toHaveCount(0);
+    await expect.poll(() => savedMaterials(page)).toEqual(WOOD_SET);
     expect(await store(page, "state.ui.theme.materials")).toEqual(WOOD_SET);
-    expect(await savedMaterials(page)).toEqual(WOOD_SET);
   });
 }
 
@@ -1587,3 +1656,4 @@ test.describe("stacking", () => {
     expect(await color(page, "player1flat")).toBe("#336699");
   });
 });
+
