@@ -3,7 +3,7 @@
   "changes": [
     {
       "type": "added",
-      "description": "The last move can be highlighted by outlining its pieces instead of its squares."
+      "description": "The last move can be highlighted by outlining its pieces instead of its squares, or the next reserve piece for a placement not yet played."
     },
     {
       "type": "fixed",

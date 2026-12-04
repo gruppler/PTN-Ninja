@@ -37,16 +37,44 @@ const setUI = (page, key, value) =>
 
 /**
  * The pieces wearing a ring, as "<square> z<index in stack>", bottom to top
- * within each square.
+ * within each square, or as "reserve <piece ID>" for a piece still in its
+ * player's reserve.
  */
 const ringed = (page) =>
   page.evaluate(() =>
     [...document.querySelectorAll(".piece")]
       .filter((el) => el.querySelector(".stone.ring:not(.ring-hidden)"))
       .map((el) => el.__vue__.piece)
-      .sort((a, b) => a.square.localeCompare(b.square) || a.z - b.z)
-      .map((piece) => piece.square + " z" + piece.z)
+      .sort(
+        (a, b) =>
+          (a.square || "").localeCompare(b.square || "") ||
+          a.z - b.z ||
+          a.id.localeCompare(b.id)
+      )
+      .map((piece) =>
+        piece.square ? piece.square + " z" + piece.z : "reserve " + piece.id
+      )
   );
+
+/**
+ * The reserve pieces wearing a ring, each with its color, type and place in
+ * line, and the place in line of the next piece of its kind to be played
+ */
+const ringedReserve = (page) =>
+  page.evaluate(() => {
+    const { piecesPlayed } = window.app.$store.state.game.board;
+    return [...document.querySelectorAll(".piece")]
+      .filter((el) => el.querySelector(".stone.ring:not(.ring-hidden)"))
+      .map((el) => el.__vue__.piece)
+      .filter((piece) => !piece.square)
+      .map(({ id, color, type, index }) => ({
+        id,
+        color,
+        type,
+        index,
+        next: piecesPlayed[color][type],
+      }));
+  });
 
 /**
  * Each ring with its piece, in CSS pixels: whether it covers exactly the
@@ -562,6 +590,8 @@ for (const [route, config] of [
     }, route);
     const dialog = page.locator(".q-dialog");
     await dialog.locator(".q-select").first().waitFor();
+    // The groups start closed
+    await dialog.locator(".expand-all").click();
 
     await chooseHighlight(page, dialog, "Pieces");
     await expect
@@ -579,3 +609,119 @@ for (const [route, config] of [
       .toEqual({ highlightPieces: false, highlightSquares: true });
   });
 }
+
+// A flat from each side to open, then a flat, a capstone, a wall and a move:
+// plies 0 to 5
+const PLACEMENT_PTN = `[Size "5"]
+
+1. a1 e5 2. b2 Cc3 3. Sd4 c3<`;
+
+const loadPlacements = async (page) => {
+  await page.goto("/" + compress(PLACEMENT_PTN));
+  await page.waitForFunction(() => window.app && window.app.$store, null, {
+    timeout: 30000,
+  });
+  await page.waitForSelector(".stone");
+  await setUI(page, "animateBoard", false);
+  await setUI(page, "board3D", false);
+  await setUI(page, "unplayedPieces", true);
+  await setUI(page, "highlightPieces", true);
+};
+
+// Select ply `plyID` without doing it
+const selectUndone = async (page, plyID) => {
+  await page.evaluate(
+    (plyID) =>
+      window.app.$store.dispatch("game/GO_TO_PLY", { plyID, isDone: false }),
+    plyID
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const { ply, plyIsDone } = window.app.$store.state.game.position;
+        return ply && ply.id + (plyIsDone ? " done" : "");
+      })
+    )
+    .toBe(String(plyID));
+};
+
+for (const [name, plyID, square, color, type] of [
+  ["the opening flat (the other player's)", 0, "a1", 2, "flat"],
+  ["a flat", 2, "b2", 1, "flat"],
+  ["a capstone", 3, "c3", 2, "cap"],
+  ["a wall (a flat)", 4, "d4", 1, "flat"],
+]) {
+  test(`a placement of ${name} selected but not done rings the next in its reserve`, async ({
+    page,
+  }) => {
+    await loadPlacements(page);
+    await selectUndone(page, plyID);
+    await expect.poll(() => ringedReserve(page)).toHaveLength(1);
+    const [piece] = await ringedReserve(page);
+    expect(piece.color).toBe(color);
+    expect(piece.type).toBe(type);
+    expect(piece.index).toBe(piece.next);
+    // Nothing on the board is ringed: the ply hasn't touched it yet
+    expect(await ringed(page)).toEqual(["reserve " + piece.id]);
+
+    // Done, the ring is on the piece it placed, and only there
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/NEXT", { half: true })
+    );
+    await expect.poll(() => ringed(page)).toEqual([square + " z0"]);
+    const placed = await page.evaluate(
+      (square) =>
+        [...document.querySelectorAll(".piece")]
+          .map((el) => el.__vue__.piece)
+          .find((piece) => piece.square === square).id,
+      square
+    );
+    expect(placed).toBe(piece.id);
+  });
+}
+
+test("a move selected but not done rings no reserve piece", async ({
+  page,
+}) => {
+  await loadPlacements(page);
+  await selectUndone(page, 5);
+  await expect.poll(() => ringed(page)).toEqual(["c3 z0"]);
+  expect(await ringedReserve(page)).toEqual([]);
+});
+
+test("a placement rings no reserve piece once done, nor with the setting off", async ({
+  page,
+}) => {
+  await loadPlacements(page);
+  await selectUndone(page, 2);
+  await expect.poll(() => ringedReserve(page)).toHaveLength(1);
+  await setUI(page, "highlightPieces", false);
+  await expect.poll(() => ringed(page)).toEqual([]);
+  await setUI(page, "highlightPieces", true);
+  await expect.poll(() => ringedReserve(page)).toHaveLength(1);
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/GO_TO_PLY", { plyID: 2, isDone: true })
+  );
+  await expect.poll(() => ringed(page)).toEqual(["b2 z0"]);
+});
+
+test("a placement rings no reserve piece while the reserves are hidden", async ({
+  page,
+}) => {
+  await loadPlacements(page);
+  await selectUndone(page, 2);
+  await expect.poll(() => ringedReserve(page)).toHaveLength(1);
+  await setUI(page, "unplayedPieces", false);
+  await expect.poll(() => ringed(page)).toEqual([]);
+});
+
+test("a placement rings the next piece in its reserve on the 3D board", async ({
+  page,
+}) => {
+  await loadPlacements(page);
+  await setUI(page, "board3D", true);
+  await selectUndone(page, 3);
+  await expect.poll(() => ringedReserve(page)).toHaveLength(1);
+  const [piece] = await ringedReserve(page);
+  expect([piece.color, piece.type, piece.index]).toEqual([2, "cap", 0]);
+});
