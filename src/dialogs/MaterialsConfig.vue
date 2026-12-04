@@ -109,6 +109,15 @@
         :shaped="shaped"
         :low-quality="lowQuality"
       />
+      <q-separator />
+      <!-- Materials code pasted: the set viewed replaced, an edit like any
+           other -->
+      <ImportButton
+        data-material-import
+        :label="$t('Import')"
+        :placeholder="$t('hint.pasteMaterialsCode')"
+        :handler="importMaterials"
+      />
     </q-list>
 
     <template v-slot:footer>
@@ -176,6 +185,13 @@
             </q-list>
           </q-menu>
         </q-btn>
+        <!-- The set viewed, as shown, as code -->
+        <q-btn
+          data-materials-code
+          @click="share"
+          :label="$t(canShare ? 'Share' : 'Copy')"
+          flat
+        />
         <div class="col-grow" />
         <!-- Editing the theme (its materials, or Glass's colours): any close
              but Save takes this editor's changes back, as the theme
@@ -209,9 +225,10 @@
 </template>
 
 <script>
+import ImportButton from "../components/controls/ImportButton";
 import MaterialEditor from "../components/settings/MaterialEditor";
 
-import { cloneDeep, isEqual, throttle } from "lodash";
+import { cloneDeep, isEqual, isPlainObject, throttle } from "lodash";
 import { BOARD_STYLES, MAX_THEME_NAME_LENGTH, computeFrom } from "../themes";
 import {
   alphaChanges,
@@ -229,7 +246,7 @@ const THROTTLE = 50;
 
 export default {
   name: "MaterialsConfig",
-  components: { MaterialEditor },
+  components: { ImportButton, MaterialEditor },
   props: {
     // Whether the theme editor is open too
     otherOpen: Boolean,
@@ -318,6 +335,9 @@ export default {
     // A built-in theme's changes not yet saved: the name bar
     unsaved() {
       return Boolean(this.theme.isBuiltIn) && this.themeUnsaved;
+    },
+    canShare() {
+      return this.$store.state.nativeSharing;
     },
     isValid() {
       return (
@@ -632,6 +652,42 @@ export default {
         this.theme.colors,
         builtIn ? builtIn.colors : start.colors
       );
+    },
+    // The set viewed, as shown (unsaved edits too), as code: the set alone,
+    // as a theme's materials export
+    share() {
+      this.flush();
+      this.$store.dispatch("ui/SHARE", {
+        title:
+          this.$t("Materials") +
+          (this.target === "theme" ? " – " + this.theme.name : ""),
+        text: JSON.stringify(normalizeMaterialSet(cloneDeep(this.materials))),
+      });
+    },
+    // Materials code (a set, or a whole theme with materials: those alone)
+    // in the set viewed's place, repaired as any import is, and drawn as
+    // any edit is; anything else changes nothing
+    importMaterials(json) {
+      let code;
+      try {
+        code = JSON.parse(json);
+      } catch (error) {
+        throw new Error("Invalid materials");
+      }
+      const slots = Object.keys(emptyMaterialSet());
+      if (isPlainObject(code) && "colors" in code) {
+        code = code.materials;
+      } else if (
+        !isPlainObject(code) ||
+        !Object.keys(code).some((key) => slots.includes(key))
+      ) {
+        code = null;
+      }
+      if (!isPlainObject(code)) {
+        throw new Error("Invalid materials");
+      }
+      this.setMaterials(normalizeMaterialSet(code));
+      this.flush();
     },
     // Closing: every change sent, then (`closing`) this editor's own
     // changes taken back, unless saved (themeEditor/LEAVE)

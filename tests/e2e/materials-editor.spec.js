@@ -8,6 +8,7 @@ const {
   test,
   expect,
   loadPTN,
+  openApp,
   PLAIN_THEMES,
   themeMaterials,
 } = require("./helpers");
@@ -3783,3 +3784,293 @@ test("a border part shown when its border goes None gives way to its piece's", a
   }
 });
 
+// (task 39 fix 1) Copy and Import for the set viewed, as the theme editor
+// has for a theme: Copy gives the set as it is shown (unsaved edits
+// included), alone, as a theme's materials export; Import replaces the set
+// viewed, repaired as any import is, an edit like any other
+const copyButton = (page) => dialog(page).locator("[data-materials-code]");
+const importItem = (page) =>
+  dialog(page).locator(".import-button .q-item").first();
+const importError = (page) =>
+  dialog(page).locator(
+    ".import-button .text-negative, .import-button .q-field__messages"
+  );
+// The clipboard, in the page: `code` to read, and what is written kept
+const stubClipboard = (page, code) =>
+  page.evaluate((code) => {
+    window.__copied = null;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        readText: () => Promise.resolve(code),
+        writeText: (text) => {
+          window.__copied = text;
+          return Promise.resolve();
+        },
+      },
+    });
+  }, code);
+const unstubClipboard = (page) =>
+  page.evaluate(() => {
+    delete navigator.clipboard;
+    delete window.__copied;
+  });
+const copied = async (page) => {
+  await copyButton(page).click();
+  await expect.poll(() => page.evaluate(() => window.__copied)).not.toBeNull();
+  return JSON.parse(await page.evaluate(() => window.__copied));
+};
+const importCode = async (page, code) => {
+  await stubClipboard(page, code);
+  await importItem(page).click();
+};
+const STONE_SET = normalizeMaterialSet({
+  all: { ...textureDefaults("stone", "piece"), roughness: 0.3, frost: 0.1 },
+  board: { ...textureDefaults("stone", "board"), roughness: 0.2 },
+  players: { sync: false, 2: { cap: { texture: "metal" } } },
+});
+
+test("Copy gives the set viewed, which Import in a fresh page puts back exactly", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(400000);
+  await saveCopy(page, "classic", {}, { materials: STONE_SET });
+  await setUI(page, "board3DMaterials", METAL);
+  const codes = {};
+  try {
+    await openMaterials(page);
+    await stubClipboard(page, "");
+    expect(await targetShown(page)).toBe("theme");
+    await expect(copyButton(page)).toHaveText(/^(Copy|Share)$/i);
+    // As saved, then with an unsaved edit: as shown
+    expect(await copied(page)).toEqual(STONE_SET);
+    await chooseSlot(page, "board");
+    await chooseTexture(page, "Wood");
+    const drawn = await store(page, "state.ui.theme.materials");
+    expect(drawn.board.texture).toBe("wood");
+    codes.theme = await copied(page);
+    expect(codes.theme).toEqual(drawn);
+    // (the set alone: no colours, no name)
+    expect(codes.theme).not.toHaveProperty("colors");
+    expect(codes.theme).not.toHaveProperty("name");
+    await chooseTarget(page, "mine");
+    codes.mine = await copied(page);
+    expect(codes.mine).toEqual(normalizeMaterialSet(METAL));
+    await closeMaterials(page);
+  } finally {
+    await unstubClipboard(page);
+  }
+
+  // A fresh page: each set imported into a theme of your own's, and mine
+  const context = await browser.newContext({ baseURL });
+  const fresh = await context.newPage();
+  try {
+    await openApp(fresh, { timeout: 120000 });
+    await saveCopy(fresh, "classic");
+    await openMaterials(fresh);
+    await chooseTarget(fresh, "theme");
+    await importCode(fresh, JSON.stringify(codes.theme));
+    await expect
+      .poll(() => store(fresh, "state.ui.theme.materials"))
+      .toEqual(codes.theme);
+    await chooseTarget(fresh, "mine");
+    await importCode(fresh, JSON.stringify(codes.mine));
+    await expect.poll(() => materials(fresh)).toEqual(codes.mine);
+    // (the theme's, saved, reproduce the copy)
+    await chooseTarget(fresh, "theme");
+    await saveButton(fresh).click();
+    await expect(dialog(fresh)).toHaveCount(0);
+    await expect
+      .poll(async () => (await savedTheme(fresh, `${SAVED}-classic`)).materials)
+      .toEqual(codes.theme);
+  } finally {
+    await context.close();
+  }
+});
+
+test("Import takes a whole theme's materials alone, and refuses anything else", async ({
+  page,
+}) => {
+  const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+  const colors = await store(
+    page,
+    "JSON.parse(JSON.stringify(state.ui.theme.colors))"
+  );
+  const theme = await store(
+    page,
+    `JSON.parse(JSON.stringify(getters["ui/theme"]("zen")))`
+  );
+  try {
+    await openMaterials(page);
+    expect(await targetShown(page)).toBe("theme");
+    // A whole theme's code: its materials alone, repaired
+    await importCode(
+      page,
+      JSON.stringify({
+        ...theme,
+        name: "Other",
+        colors: { ...theme.colors, player1flat: "#123456" },
+        materials: { all: { texture: "metal", roughness: 3 }, extra: 1 },
+      })
+    );
+    await expect
+      .poll(() => store(page, "state.ui.theme.materials"))
+      .toEqual(
+        normalizeMaterialSet({ all: { texture: "metal", roughness: 3 } })
+      );
+    expect(await store(page, "state.ui.theme.colors")).toEqual(colors);
+    expect(await store(page, "state.ui.theme.name")).toBe("Editor classic");
+    const before = await store(page, "state.ui.theme.materials");
+    // Anything else: the error, and nothing changed
+    for (const code of [
+      "not code",
+      "7",
+      JSON.stringify({ ...theme, materials: undefined }),
+      JSON.stringify({ hello: "there" }),
+    ]) {
+      await importCode(page, code);
+      await expect(dialog(page)).toContainText(
+        "That isn't valid materials code"
+      );
+      expect(await store(page, "state.ui.theme.materials"), code).toEqual(
+        before
+      );
+      expect(await store(page, "state.ui.theme.colors"), code).toEqual(colors);
+    }
+    expect((await savedTheme(page, id)).materials).toEqual(
+      normalizeMaterialSet(WOOD)
+    );
+    await closeMaterials(page);
+  } finally {
+    await unstubClipboard(page);
+  }
+});
+
+test("Import into This Theme's waits for Save; into My Materials it is kept at once", async ({
+  page,
+}) => {
+  const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+  try {
+    // Cancelled: put back
+    await openMaterials(page);
+    expect(await targetShown(page)).toBe("theme");
+    expect(await saveOff(page)).toBe(true);
+    await importCode(page, JSON.stringify(normalizeMaterialSet(METAL)));
+    await expect.poll(() => board1(page)).toBe("metal");
+    await expect.poll(() => saveOff(page)).toBe(false);
+    expect((await savedTheme(page, id)).materials).toEqual(
+      normalizeMaterialSet(WOOD)
+    );
+    // (Reset puts the saved set back)
+    await resetDialog(page, "Reset to the Saved Materials");
+    await expect.poll(() => board1(page)).toBe("wood");
+    await importCode(page, JSON.stringify(normalizeMaterialSet(METAL)));
+    await expect.poll(() => board1(page)).toBe("metal");
+    await footerButton(page, "Cancel").click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect.poll(() => board1(page)).toBe("wood");
+    // Saved: kept
+    await openMaterials(page);
+    await importCode(page, JSON.stringify(normalizeMaterialSet(METAL)));
+    await expect.poll(() => saveOff(page)).toBe(false);
+    await saveButton(page).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect
+      .poll(async () => (await savedTheme(page, id)).materials)
+      .toEqual(normalizeMaterialSet(METAL));
+    // Mine: kept at once, no Save
+    await openMaterials(page);
+    await chooseTarget(page, "mine");
+    await importCode(page, JSON.stringify(STONE_SET));
+    await expect.poll(() => materials(page)).toEqual(STONE_SET);
+    await expect(saveButton(page)).toHaveCount(0);
+    await closeMaterials(page);
+    expect(await materials(page)).toEqual(STONE_SET);
+  } finally {
+    await unstubClipboard(page);
+  }
+});
+
+// The footer in one row at 360px wide, once the dialog has finished opening:
+// Reset, Copy, Cancel and Save on a theme of your own; Reset, Copy and
+// Cancel under the name bar on a built-in one
+test("the footer fits at 360px wide", async ({ page }) => {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 740 });
+  const fits = (what) =>
+    dialog(page).evaluate((card, what) => {
+      const box = card.getBoundingClientRect();
+      const row = card.querySelector(".q-card__actions");
+      const buttons = [...row.querySelectorAll(".q-btn")].map((button) => {
+        const b = button.getBoundingClientRect();
+        return {
+          label: button.innerText.trim(),
+          left: b.left,
+          right: b.right,
+          top: b.top,
+        };
+      });
+      return {
+        what,
+        labels: buttons.map((b) => b.label),
+        inside: buttons.every(
+          (b) => b.left >= box.left - 0.5 && b.right <= box.right + 0.5
+        ),
+        oneRow: new Set(buttons.map((b) => Math.round(b.top))).size === 1,
+        apart: buttons.every(
+          (b, i) => i === 0 || b.left >= buttons[i - 1].right - 0.5
+        ),
+        width: box.right <= window.innerWidth + 0.5 && box.left >= -0.5,
+      };
+    }, what);
+  try {
+    await saveCopy(page, "classic", {}, { materials: WOOD });
+    await openMaterials(page);
+    await chooseSlot(page, "all");
+    await chooseTexture(page, "Metal");
+    await expect.poll(() => saveOff(page)).toBe(false);
+    expect(await fits("a theme of your own")).toEqual({
+      what: "a theme of your own",
+      labels: [/^Reset/i, /^Copy$/i, /^Cancel$/i, /^Save$/i].map((label) =>
+        expect.stringMatching(label)
+      ),
+      inside: true,
+      oneRow: true,
+      apart: true,
+      width: true,
+    });
+    await closeMaterials(page);
+    await setUI(page, "themeID", "classic");
+    await openMaterials(page);
+    await chooseTarget(page, "theme");
+    await chooseSlot(page, "all");
+    await chooseTexture(page, "Wood");
+    await expect(dialog(page).locator("[data-material-save]")).toBeVisible();
+    await expect(
+      page.locator('.materials-config [class*="-enter-active"]')
+    ).toHaveCount(0);
+    expect(await fits("a built-in theme")).toEqual({
+      what: "a built-in theme",
+      labels: [/^Reset/i, /^Copy$/i, /^Cancel$/i].map((label) =>
+        expect.stringMatching(label)
+      ),
+      inside: true,
+      oneRow: true,
+      apart: true,
+      width: true,
+    });
+    const bar = await dialog(page)
+      .locator("[data-material-save]")
+      .evaluate((bar, card) => {
+        const b = bar.getBoundingClientRect();
+        const c = bar.closest(".dialog-content").getBoundingClientRect();
+        return b.left >= c.left - 0.5 && b.right <= c.right + 0.5;
+      });
+    expect(bar).toBe(true);
+    await closeMaterials(page);
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+});
