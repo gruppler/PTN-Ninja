@@ -3790,19 +3790,27 @@ test("glass changes nothing at once as pieces move over it", async ({
 // (task 39 fix 1) The same, at High, with opaque edges (Glass on Flats only:
 // the Wall colours, which paint a flat's edge, opaque): a clear glass flat
 // lifted from c3, carried onto the dark glass stack on d3 and set down; a
-// dark flat placed on d4; the stack lifted and set down again. The sides of
+// dark flat placed on d4; the stack lifted and set down again; then put
+// back, and its top flat alone lifted off the glass under it. The sides of
 // the pieces under the one coming down are seen through it bent while it
 // is in the air and straight once it lies on them, and go from one to the
-// other as it comes to lie there, never in one frame.
+// other as it comes to lie there (or is lifted off), never in one frame.
 // Bound by what the pieces' own motion changes: no frame changes more than
 // twice the most any frame of the whole sequence changes with the same
-// pieces opaque, and 20; two frames with nothing moving change none. (Each
-// step's own opaque frames, the test above's bound, cannot hold here: with
-// these dark edges seen through the clear piece, what it refracts follows
-// it several times as fast, 155 to 164 pixels a frame for eight frames as
-// it crosses over the stack, and its outline's and highlight's pixel steps
-// as it settles reach 136 where the opaque's reach 30.) Measured on the GPU
-// (`--use-angle=gl`) at BASE (b7825d10): "onto d3" 3065 in one frame, the
+// pieces opaque, and 20; for lift c3, place d4 and lift d3, which glass
+// meets it at, no more than twice that step's own opaque frames' most, and
+// 20 (the test above's bound); two frames with nothing moving change none.
+// (Each other step's own opaque frames cannot bound it: with these dark
+// edges seen through the clear piece, what it refracts follows it several
+// times as fast, 155 to 164 pixels a frame for eight frames as it crosses
+// over the stack, and its outline's and highlight's pixel steps as it
+// settles reach 136 where the opaque's reach 30. Nor can a frame's
+// neighbours, at these 0.5 ms steps: a piece moves a pixel every few
+// frames, the frames between change nothing, and each step's first frame
+// (the selection shown) changes at once, opaque or glass.) Measured on the
+// GPU (`--use-angle=gl`), the glass's most against the opaque's: at BASE of
+// fix 1 (b7825d10) "onto d3" 3065 in one frame, "set down d3" 718, "put
+// back d3" 1640, "lift d3's top" 2742; at fix 2 187, 136, 62 and 73; the
 // opaque's most 148 ("lift d3"), so 316 at most.
 const CLEAR_AND_DARK_EDGES = {
   ...CLEAR_AND_DARK,
@@ -3815,14 +3823,18 @@ test("glass with opaque edges changes nothing at once as a piece lands on it", a
   test.setTimeout(900000);
   await show(page, "classic", '[Size "6"]');
   await setUI(page, "unplayedPieces", false);
-  const select = (square) => ["game/SELECT_SQUARE", { square }];
+  const select = (square, alt) => ["game/SELECT_SQUARE", { square, alt }];
   const STEPS = [
     ["lift c3", select("c3")],
     ["onto d3", select("d3")],
     ["place d4", ["game/INSERT_PLY", "d4"]],
     ["lift d3", select("d3")],
     ["set down d3", select("d3")],
+    ["put back d3", ["game/CANCEL_MOVE"]],
+    ["lift d3's top", select("d3", true)],
   ];
+  // (the steps glass meets the motion test's bound at)
+  const PER_STEP = ["lift c3", "place d4", "lift d3"];
   const solid = Object.fromEntries(
     Object.entries(CLEAR_AND_DARK_EDGES).map(([key, value]) => [
       key,
@@ -3863,11 +3875,15 @@ test("glass with opaque edges changes nothing at once as a piece lands on it", a
   const moving = worst(STEPS.map(([name]) => worst(most["opaque" + name])));
   expect(still, `two frames with nothing moving (${all})`).toBe(0);
   for (const [name] of STEPS) {
+    const glass = most["glass" + name];
     const what = `${name}: ${most["opaque" + name].length} frames; ${all}`;
     expect(most["opaque" + name].length, what).toBeGreaterThan(20);
-    expect(worst(most["glass" + name]), what).toBeLessThanOrEqual(
-      2 * moving + 20
-    );
+    expect(worst(glass), what).toBeLessThanOrEqual(2 * moving + 20);
+    if (PER_STEP.includes(name)) {
+      expect(worst(glass), what).toBeLessThanOrEqual(
+        2 * worst(most["opaque" + name]) + 20
+      );
+    }
   }
 });
 
