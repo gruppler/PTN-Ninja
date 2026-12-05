@@ -1229,6 +1229,13 @@ export default {
         this.emitSet(setSlot(this.set, "all", this.player, all));
       } else {
         const look = textureDefaults(texture, this.group);
+        // (no look has wood's own fields: each at 0, which is not stored,
+        // or the part's would outlive its look)
+        WOOD_FIELDS.forEach((field) => {
+          if (!(field in look)) {
+            look[field] = 0;
+          }
+        });
         if (keep) {
           KEPT_WAYS.forEach((field) => delete look[field]);
         }

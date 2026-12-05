@@ -4335,6 +4335,14 @@ test("Cavity shows for wood alone, after Bump, and is kept as any field is", asy
       .toBe(theirs);
     await chooseSlot(page, "board");
     expect(await sliderValue(page, "cavity")).toBe(theirs);
+    // Reset: wood's own look again, which has no Cavity
+    await expect(resetLook(page)).toBeEnabled();
+    await resetLook(page).click();
+    await expect
+      .poll(async () => "cavity" in ((await materials(page)).board || {}))
+      .toBe(false);
+    expect(await sliderValue(page, "cavity")).toBe(0);
+    await expect(resetLook(page)).toBeDisabled();
     await closeMaterials(page);
   } finally {
     await unstubClipboard(page);
