@@ -2707,20 +2707,25 @@ test("a flip keeps each place's square pattern on its first frame", async ({
   expect(correlation(after, before), label).toBeLessThan(0.5);
 });
 
-// Close up, wood's relief on a flat's end face, its rings, is gentler than
-// stone's was (textures.js RECIPES: about 10° against stone's 14°; it was
-// 23°): the patch's sd with bump 1 over that with bump 0 (pattern 0), on
-// the same face seen the same way, so that how the lamps light it is left
-// out. Measured here: wood 13.3, stone 15.2 (22.0 until task-10 fix 3, when
-// its speckle's relief, which close up drew as blocks, was faded sooner);
-// the end grain's 23° would come to about twice wood's. Since task 48
-// stone's speckle's relief is a third as strong (TEX_SPECK_RELIEF), on
-// purpose, and close up stone measures STONE_CLOSE_NOW: the yardstick is
-// stone's close-up relief as it was (STONE_CLOSE_BEFORE), the bar on wood
-// as it was.
+// Close up, wood's relief on a flat's end face, its rings, is no harsher
+// than task 48 found it, and stone's is as task 48 left it: the patch's sd
+// with bump 1 over that with bump 0 (pattern 0), on the same face seen the
+// same way, so that how the lamps light it is left out. Until task 48 the
+// test held wood gentler than stone, measured live (textures.js RECIPES:
+// wood's end grain about 10°, its 23° with every ring's relief about twice
+// wood's measure here): wood 13.3, stone 15.2 (22.0 until task-10 fix 3,
+// when its speckle's relief, which close up drew as blocks, was faded
+// sooner). Task 48 cut stone's speckle's relief to under a third
+// (TEX_SPECK_RELIEF), on purpose, so that zooming in no longer darkens a
+// stone top: close up stone now measures STONE_CLOSE_NOW, under wood's
+// 12.9, and the old relation no longer holds. So wood's bar stays where it
+// was, against stone's figure before (STONE_CLOSE_BEFORE), and stone's
+// own figure is pinned.
 const STONE_CLOSE_BEFORE = 15.2;
 const STONE_CLOSE_NOW = 7.6;
-test("close up, wood's end grain is gentler than stone", async ({ page }) => {
+test("close up, wood's end grain and stone's relief keep task 48's measure", async ({
+  page,
+}) => {
   await show(page, "classic", LONE_FLAT, [0, 0]);
   await orthographic(page);
   await setUI(page, "board3DZoom", 3);
