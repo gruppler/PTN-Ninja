@@ -3107,7 +3107,8 @@ test("every field shows at once, laid out from the texture to the surface", asyn
   expect(await fieldRows(page)).toEqual(rowsOf(["ringAngle"]));
   await chooseSlot(page, "frame");
   await chooseTexture(page, "Metal");
-  expect(await fieldRows(page)).toEqual(["layout", ...PIECE_ROWS]);
+  // (One Piece, the frame's default since task 47, has an Angle)
+  expect(await fieldRows(page)).toEqual(["layout", "angle", ...PIECE_ROWS]);
   // (no texture: what needs none, Uniqueness and Bump shown off)
   await chooseTexture(page, "Painted");
   expect(await fieldRows(page)).toEqual(
