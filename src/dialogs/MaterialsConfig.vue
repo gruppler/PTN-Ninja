@@ -79,21 +79,17 @@
           dense
         />
       </div>
-      <!-- The set edited is not the one that shows once this closes -->
+      <!-- The set edited is not the one that shows once this closes: why,
+           and Use My Materials, which would change that -->
       <smooth-reflow height-only>
-        <q-item v-if="shownHint" data-material-shown tag="label" dense>
-          <q-item-section>
-            <q-item-label caption>{{ shownHint }}</q-item-label>
-          </q-item-section>
-          <q-item-section v-if="offerSwitch" side>
-            <q-toggle
-              v-model="overTheme"
-              :aria-label="$t('Use My Materials Over the Theme\'s')"
-            >
-              <hint>{{ $t("Use My Materials Over the Theme's") }}</hint>
-            </q-toggle>
-          </q-item-section>
-        </q-item>
+        <div v-if="shownHint" data-material-shown>
+          <q-item dense>
+            <q-item-section>
+              <q-item-label caption>{{ shownHint }}</q-item-label>
+            </q-item-section>
+          </q-item>
+          <setting-row v-if="offerSwitch" :entry="myMaterialsEntry" />
+        </div>
       </smooth-reflow>
       <q-separator />
       <MaterialEditor
@@ -241,6 +237,7 @@ import {
   normalizeMaterialSet,
 } from "../utils/materials";
 import { COLOR_FALLBACKS } from "../utils/pieceColors";
+import { byId } from "../settings/registry";
 import { qualityTier } from "../utils/quality";
 import { isUniqueThemeName, isValidThemeName } from "../utils/themeNames";
 
@@ -263,12 +260,13 @@ export default {
     const theme = cloneDeep(ui.theme);
     // Shown again after a narrow screen hid it, or closed it in the theme
     // editor's place: the set it was editing. Else, opened from the theme
-    // editor, or with the theme's materials the ones that show: the
-    // theme's; else mine
+    // editor, or with the theme's materials the ones that show (or none,
+    // with Use My Materials at Never on a theme without materials of its
+    // own: the theme's, which are none): the theme's; else mine
     const target =
       themeEditor.materialsChoice ||
       (themeEditor.editors.includes("theme") ||
-      normalMaterialTarget(ui) === "theme"
+      normalMaterialTarget(ui) !== "mine"
         ? "theme"
         : "mine");
     return {
@@ -379,35 +377,41 @@ export default {
         },
       ];
     },
-    // Whose materials show once this closes
+    // Whose materials show once this closes: "theme", "mine" or "none"
     normalTarget() {
       return normalMaterialTarget(this.$store.state.ui);
     },
-    // Why the set edited is not the one that shows once this closes
+    // Why the set edited is not the one that shows once this closes. (The
+    // theme's, edited while none show, are what shows: they are none till
+    // it has some, and then they show)
     shownHint() {
-      if (this.target === this.normalTarget) {
+      const normal = this.normalTarget;
+      if (
+        this.target === normal ||
+        (this.target === "theme" && normal === "none")
+      ) {
         return "";
       }
       if (this.target === "mine") {
-        return this.$t("hint.materialsThemeShown");
+        return this.$t(
+          normal === "none"
+            ? "hint.materialsNoneShown"
+            : "hint.materialsThemeShown"
+        );
       }
       return this.$t(
-        this.themeHasMaterials
+        this.themeHasMaterials ||
+          this.$store.state.ui.board3DMyMaterials === "always"
           ? "hint.materialsMineShown"
           : "hint.materialsNone"
       );
     },
-    // The switch that would show the set edited, when it would
+    // Use My Materials, where it would show the set edited
     offerSwitch() {
       return this.target === "mine" || this.themeHasMaterials;
     },
-    overTheme: {
-      get() {
-        return this.$store.state.ui.board3DMaterialsOverTheme;
-      },
-      set(value) {
-        this.$store.dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", value]);
-      },
+    myMaterialsEntry() {
+      return byId("ui:board3DMyMaterials");
     },
     // Reset's choices for the set edited
     resets() {

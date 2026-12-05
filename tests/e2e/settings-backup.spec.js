@@ -250,7 +250,7 @@ test.describe("settings backup", () => {
       board3DRotation: "tilt",
       board3DStacking: 0.7,
       board3DMaterials: MATERIALS,
-      board3DMaterialsOverTheme: true,
+      board3DMyMaterials: "never",
     });
     const data = await exportFile(source.page);
     await source.context.close();
@@ -262,8 +262,9 @@ test.describe("settings backup", () => {
       "ui:board3DStacking": 0.7,
       // (written out minimized: task 47)
       "ui:board3DMaterials": minimizeMaterialSet(MATERIALS),
-      "ui:board3DMaterialsOverTheme": true,
+      "ui:board3DMyMaterials": "never",
     });
+    expect(data.settings).not.toHaveProperty("ui:board3DMaterialsOverTheme");
     expect(data.settings).not.toHaveProperty("ui:board3DZoom");
     expect(data.settings).not.toHaveProperty("ui:board3DTurntable");
 
@@ -287,7 +288,7 @@ test.describe("settings backup", () => {
     expect(await ui(target.page, "board3DRotation")).toBe("tilt");
     expect(await ui(target.page, "board3DStacking")).toBe(0.7);
     expect(await ui(target.page, "board3DMaterials")).toEqual(MATERIALS);
-    expect(await ui(target.page, "board3DMaterialsOverTheme")).toBe(true);
+    expect(await ui(target.page, "board3DMyMaterials")).toBe("never");
     expect(await ui(target.page, "board3D")).toBe(false);
     expect(await ui(target.page, "board3DZoom")).toBe(1.5);
     expect(await ui(target.page, "board3DTurntable")).toEqual([-20, 10]);
@@ -425,6 +426,120 @@ test.describe("settings backup", () => {
         await page.evaluate(() => localStorage.getItem("orthographic"))
       ).toBeNull();
     }
+    await context.close();
+  });
+
+  // Use My Materials Over the Theme's was a switch of its own
+  // (board3DMaterialsOverTheme); Use My Materials (board3DMyMaterials) has
+  // its place. On this device a stored switch is read into it once (on,
+  // "always"; off, "unset"), unless the setting is stored already, and the
+  // old key goes.
+  test("a stored Use My Materials Over the Theme's becomes Use My Materials, once", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL
+    );
+    const stored = (key) =>
+      page.evaluate((key) => {
+        const storage = window.app.$q.localStorage;
+        return storage.has(key) ? storage.getItem(key) : undefined;
+      }, key);
+    for (const [over, setting, expected] of [
+      [true, undefined, "always"],
+      [false, undefined, "unset"],
+      // A setting stored already is kept
+      [true, "never", "never"],
+      [false, "always", "always"],
+    ]) {
+      const title = `${over} with ${setting}`;
+      await page.evaluate(
+        ([over, setting]) => {
+          const storage = window.app.$q.localStorage;
+          storage.set("board3DMaterialsOverTheme", over);
+          if (setting) {
+            storage.set("board3DMyMaterials", setting);
+          } else {
+            storage.remove("board3DMyMaterials");
+          }
+        },
+        [over, setting]
+      );
+      await page.reload();
+      await ready(page);
+      expect(await ui(page, "board3DMyMaterials"), title).toBe(expected);
+      expect(
+        await ui(page, "board3DMaterialsOverTheme"),
+        title
+      ).toBeUndefined();
+      expect(await stored("board3DMaterialsOverTheme"), title).toBeUndefined();
+      // Kept, and done once
+      await page.reload();
+      await ready(page);
+      expect(await ui(page, "board3DMyMaterials"), title).toBe(expected);
+    }
+    // Nothing stored: the default, nothing written
+    await page.evaluate(() => {
+      const storage = window.app.$q.localStorage;
+      storage.remove("board3DMyMaterials");
+    });
+    await page.reload();
+    await ready(page);
+    expect(await ui(page, "board3DMyMaterials")).toBe("unset");
+    expect(await stored("board3DMyMaterials")).toBeUndefined();
+    await context.close();
+  });
+
+  // A backup that carries the old switch imports as storage would have it
+  test("a backup's Use My Materials Over the Theme's becomes Use My Materials", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL
+    );
+    for (const [settings, expected] of [
+      [{ "ui:board3DMaterialsOverTheme": true }, "always"],
+      [{ "ui:board3DMaterialsOverTheme": false }, "unset"],
+      [
+        {
+          "ui:board3DMaterialsOverTheme": true,
+          "ui:board3DMyMaterials": "never",
+        },
+        "never",
+      ],
+    ]) {
+      const title = JSON.stringify(settings);
+      await importFile(page, {
+        format: "ptn-ninja-settings",
+        version: 1,
+        settings,
+      });
+      expect(await ui(page, "board3DMyMaterials"), title).toBe(expected);
+      expect(
+        await page.evaluate(() =>
+          localStorage.getItem("board3DMaterialsOverTheme")
+        ),
+        title
+      ).toBeNull();
+    }
+    // (the backup's own result, without a page)
+    const storage = new Map();
+    const result = importSettings(
+      {
+        has: (key) => storage.has(key),
+        set: (key, value) => storage.set(key, value),
+        remove: (key) => storage.delete(key),
+      },
+      JSON.stringify({
+        format: "ptn-ninja-settings",
+        version: 1,
+        settings: { "ui:board3DMaterialsOverTheme": true },
+      })
+    );
+    expect(storage.get("board3DMyMaterials")).toBe("always");
+    expect(result.skipped).toEqual([]);
     await context.close();
   });
 

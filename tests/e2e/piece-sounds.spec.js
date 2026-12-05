@@ -1383,7 +1383,7 @@ test.describe("playing on moves", () => {
           "board3D",
           "board25D",
           "board3DMaterials",
-          "board3DMaterialsOverTheme",
+          "board3DMyMaterials",
         ]) {
           await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
         }
@@ -1548,7 +1548,7 @@ test.describe("playing on moves", () => {
         "wood",
         "wood",
       ]);
-      await setUI(page, "board3DMaterialsOverTheme", true);
+      await setUI(page, "board3DMyMaterials", "always");
       expect(await materialsOf(page, OPENING)).toEqual([
         "none",
         "none",

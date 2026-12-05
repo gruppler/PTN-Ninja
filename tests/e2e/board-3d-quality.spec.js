@@ -477,6 +477,47 @@ for (const tier of TIERS) {
   });
 }
 
+// (task 44) Use My Materials swaps the set shown, on a theme without
+// materials and on one with its own (Zen, which the specs leave its own:
+// helpers.js PLAIN_THEMES): nothing compiled at any tier
+for (const tier of TIERS) {
+  test(`Use My Materials compiles nothing: ${tier}`, async ({ page }) => {
+    await sceneQuality(page, { tier });
+    await show(page);
+    expect((await stats(page)).quality.tier).toBe(tier);
+    const before = (await stats(page)).programs;
+    const still = async (step) =>
+      expect((await stats(page)).programs, step).toBe(before);
+    try {
+      const mine = emptyMaterialSet();
+      mine.all = { texture: "wood", pattern: 1 };
+      ["board", "panel", "frame"].forEach(
+        (slot) => (mine[slot] = { texture: "wood" })
+      );
+      await setMaterials(page, mine);
+      await still("mine");
+      for (const theme of ["classic", "zen"]) {
+        await setUI(page, "themeID", theme);
+        await sceneAtRest(page);
+        await still(theme);
+        expect(
+          await page.evaluate(() =>
+            Boolean(window.app.$store.state.ui.theme.materials)
+          ),
+          theme
+        ).toBe(theme === "zen");
+        for (const setting of ["never", "always", "unset", "never"]) {
+          await setUI(page, "board3DMyMaterials", setting);
+          await sceneAtRest(page);
+          await still(`${theme}, ${setting}`);
+        }
+      }
+    } finally {
+      await setUI(page, "board3DMyMaterials", "unset");
+    }
+  });
+}
+
 // (task 36 fix 1) Auto's change between Low and Medium pops no more than it
 // did before the lamps' shadows were depth compares (0.051% of the frame
 // changed by more than 6 levels; 0.11% with Low's own smaller maps, at piece

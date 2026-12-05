@@ -59,7 +59,7 @@ test.describe("settings registry", () => {
           "ui:board3DBuried",
           "ui:board3DFadeBuriedOpacity",
           "ui:board3DMaterials",
-          "ui:board3DMaterialsOverTheme",
+          "ui:board3DMyMaterials",
           "ui:board3DStacking",
           "ui:board3DQuality",
           "ui:board3DAutoQuality",
@@ -77,7 +77,7 @@ test.describe("settings registry", () => {
       "ui:board3DBuried": "always",
       "ui:board3DFadeBuriedOpacity": "always",
       "ui:board3DMaterials": "always",
-      "ui:board3DMaterialsOverTheme": "always",
+      "ui:board3DMyMaterials": "always",
       "ui:board3DStacking": "always",
       // What each device draws smoothly is its own
       "ui:board3DQuality": "never",
@@ -218,7 +218,7 @@ test.describe("settings registry", () => {
       "ui:board3DBuried",
       "ui:board3DFadeBuriedOpacity",
       "ui:board3DMaterials",
-      "ui:board3DMaterialsOverTheme",
+      "ui:board3DMyMaterials",
       "ui:board3DStacking",
       "ui:board3DQuality",
     ]);
@@ -230,7 +230,7 @@ test.describe("settings registry", () => {
     ]);
     expect(result.children).toEqual([
       "ui:board3DFadeBuriedOpacity",
-      "ui:board3DMaterialsOverTheme",
+      "ui:board3DMyMaterials",
     ]);
     // Quality: Auto, Low, Medium or High, Auto by default, in 3D only
     expect(result.quality).toEqual({

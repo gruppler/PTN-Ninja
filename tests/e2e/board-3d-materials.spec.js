@@ -301,7 +301,7 @@ test.afterEach(async ({ page }) => {
       "board3DBuried",
       "board3DZoom",
       "unplayedPieces",
-      "board3DMaterialsOverTheme",
+      "board3DMyMaterials",
     ]) {
       await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
     }
@@ -2194,7 +2194,7 @@ test("wood's colour variation moves the colour both ways, its mean the theme's",
     { zoom = 3, uniqueness = 0, n, patterns = [0, 1] } = {}
   ) => {
     // (Zen's colours, the materials the test sets over the theme's own)
-    await setUI(page, "board3DMaterialsOverTheme", true);
+    await setUI(page, "board3DMyMaterials", "always");
     await show(page, "zen", position, [0, 0]);
     await orthographic(page);
     await setUI(page, "board3DZoom", zoom);
@@ -3165,7 +3165,7 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     expect(looks.surfaces.frame.texture).toBe(wanted.frame.texture);
     // Mine over the theme's, with the switch on
     await setMaterials(page, allOf("wood"));
-    await setUI(page, "board3DMaterialsOverTheme", true);
+    await setUI(page, "board3DMyMaterials", "always");
     await sceneAtRest(page);
     const mine = await page.evaluate(
       () => window.app.$store.getters["ui/materials"].board1.texture
@@ -7237,4 +7237,71 @@ test("wood's relief and Cavity keep their look as the camera closes in", async (
     ),
     { p5Share: RELIEF_WOOD_P5, from: 200 }
   );
+});
+
+// (task 44) Use My Materials (ui.board3DMyMaterials) decides where my
+// materials show. On a theme without materials: "unset" (the default)
+// shows mine, "never" none (every part Painted, the picture with no
+// materials at all), "always" mine. On a theme with its own: its own, but
+// "always", mine. A see-through piece colour is glass in each.
+test("Use My Materials: mine, none, or mine over the theme's", async ({
+  page,
+}) => {
+  // (the board's as the scene draws it; the flats' as the store gives
+  // them to the scene)
+  const textures = async () => {
+    const { looks } = await snapshot(page);
+    const flat = await page.evaluate(
+      () => window.app.$store.getters["ui/materials"].pieces[1].flat.texture
+    );
+    return { board1: looks.surfaces.board1.texture, flat };
+  };
+  try {
+    await show(page, "classic", POSITION, [0, 0]);
+    // The picture with no materials at all
+    await setMaterials(page, emptyMaterialSet());
+    await sceneAtRest(page);
+    const plain = await wholeFrame(page);
+    await setMaterials(page, allOf("wood"));
+    // If Theme Has None: mine, wood
+    expect(await textures()).toEqual({ board1: "wood", flat: "wood" });
+    // Never: none, the same picture as with no materials
+    await setUI(page, "board3DMyMaterials", "never");
+    await sceneAtRest(page);
+    expect(await textures()).toEqual({ board1: "none", flat: "none" });
+    expect(framesDiffer(plain, await wholeFrame(page))).toBe(0);
+    // Always: mine
+    await setUI(page, "board3DMyMaterials", "always");
+    await sceneAtRest(page);
+    expect(await textures()).toEqual({ board1: "wood", flat: "wood" });
+
+    // A theme with its own stone: its own, but with Always
+    await saveCopy(
+      page,
+      "classic",
+      {},
+      { materials: { ...emptyMaterialSet(), all: { texture: "stone" } } }
+    );
+    expect(await textures()).toEqual({ board1: "wood", flat: "wood" });
+    for (const setting of ["never", "unset"]) {
+      await setUI(page, "board3DMyMaterials", setting);
+      await sceneAtRest(page);
+      expect(await textures(), setting).toEqual({
+        board1: "stone",
+        flat: "stone",
+      });
+    }
+
+    // A see-through piece colour is glass, whatever shows: Bubbletron has
+    // no materials, and a see-through flat colour
+    await selectTheme(page, "bubbletron");
+    for (const setting of ["never", "unset", "always"]) {
+      await setUI(page, "board3DMyMaterials", setting);
+      await sceneAtRest(page);
+      const { looks } = await snapshot(page);
+      expect(looks.pieces[1].flat.glass.face, setting).toBe(true);
+    }
+  } finally {
+    await setUI(page, "board3DMyMaterials", "unset");
+  }
 });

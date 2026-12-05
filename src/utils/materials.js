@@ -722,23 +722,50 @@ export function slotLook(material, alpha) {
   return { ...material, texture: material.texture, alpha: 1, frost: 0 };
 }
 
-// The set that shows: the one the Materials dialog edits while it is open
-// (`editing`, "theme" or "mine"); else the theme's when it has materials
-// and the switch is off, else the global one
-export function shownMaterialSet(ui, editing = null) {
-  ui = ui || {};
-  return (editing || normalMaterialTarget(ui)) === "theme"
-    ? normalizeMaterialSet(ui.theme && ui.theme.materials)
-    : normalizeMaterialSet(ui.board3DMaterials);
+// Use My Materials (ui.board3DMyMaterials), where my materials show:
+// "never", on no theme (a theme without materials of its own shows none,
+// every part Painted); "unset", on a theme without materials of its own;
+// "always", on every theme, over a theme's own
+export const MY_MATERIALS = ["never", "unset", "always"];
+
+// The setting `value` as it is held: one of MY_MATERIALS, else the old
+// switch Use My Materials Over the Theme's (`overTheme`,
+// ui.board3DMaterialsOverTheme) read into it: on, "always"; off or
+// absent, "unset"
+export function myMaterialsSetting(value, overTheme) {
+  if (MY_MATERIALS.includes(value)) {
+    return value;
+  }
+  return overTheme === true ? "always" : "unset";
 }
 
-// Whose materials show with the Materials dialog closed: "theme" or "mine"
+// The set that shows: the one the Materials dialog edits while it is open
+// (`editing`, "theme" or "mine"); else the one normalMaterialTarget names
+export function shownMaterialSet(ui, editing = null) {
+  ui = ui || {};
+  switch (editing || normalMaterialTarget(ui)) {
+    case "theme":
+      return normalizeMaterialSet(ui.theme && ui.theme.materials);
+    case "none":
+      return normalizeMaterialSet(emptyMaterialSet());
+    default:
+      return normalizeMaterialSet(ui.board3DMaterials);
+  }
+}
+
+// Whose materials show with the Materials dialog closed, by Use My
+// Materials: "mine" with "always"; else "theme" when the theme has
+// materials of its own; else "none" with "never", "mine" with "unset"
 export function normalMaterialTarget(ui) {
   ui = ui || {};
-  return hasMaterials(ui.theme && ui.theme.materials) &&
-    !ui.board3DMaterialsOverTheme
-    ? "theme"
-    : "mine";
+  const setting = myMaterialsSetting(ui.board3DMyMaterials);
+  if (setting === "always") {
+    return "mine";
+  }
+  if (hasMaterials(ui.theme && ui.theme.materials)) {
+    return "theme";
+  }
+  return setting === "never" ? "none" : "mine";
 }
 
 // For the editor: "own", a parent slot id, "all" or "default"

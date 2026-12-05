@@ -94,7 +94,7 @@ test.afterEach(async ({ page }) => {
         "board3DMaterials",
         state.ui.defaults.board3DMaterials,
       ]);
-      await dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", false]);
+      await dispatch("ui/SET_UI", ["board3DMyMaterials", "unset"]);
     },
     [OWN, IMPORTED, COPIED]
   );
@@ -294,8 +294,8 @@ test("a theme of your own names its materials, imported, copied or given", async
 
 // (task 36) Each row names only the theme's own materials: a theme without
 // any shows its name alone, whatever mine (My Materials) hold, chosen or
-// not, and with "Use My Materials Over the Theme's" on a theme with its own
-// still names them
+// not, and whatever Use My Materials says (task 44: Never, If Theme Has
+// None or Always) a theme with its own still names them
 test("a theme without materials of its own names none, whatever mine are", async ({
   page,
 }) => {
@@ -314,10 +314,20 @@ test("a theme without materials of its own names none, whatever mine are", async
   await page.evaluate(async (id) => {
     const { dispatch } = window.app.$store;
     await dispatch("ui/SET_UI", ["themeID", id]);
-    await dispatch("ui/SET_UI", ["board3DMaterialsOverTheme", true]);
+    await dispatch("ui/SET_UI", ["board3DMyMaterials", "always"]);
   }, OWN);
   await openSelector(page);
   await expect(subtitle(await row(page, "My Own"))).toHaveCount(0);
+  await expect(subtitle(await row(page, "Zen"))).toHaveText("Wood, Stone");
+  await expect(subtitle(await row(page, "Luna"))).toHaveText("Stone");
+  await closeSelector(page);
+  // Never: the same
+  await page.evaluate(() =>
+    window.app.$store.dispatch("ui/SET_UI", ["board3DMyMaterials", "never"])
+  );
+  await openSelector(page);
+  await expect(subtitle(await row(page, "My Own"))).toHaveCount(0);
+  await expect(subtitle(await row(page, "Classic"))).toHaveCount(0);
   await expect(subtitle(await row(page, "Zen"))).toHaveText("Wood, Stone");
   await expect(subtitle(await row(page, "Luna"))).toHaveText("Stone");
 });

@@ -20,7 +20,10 @@ const {
   emptyMaterialSet,
   hasMaterials,
   isSeamless,
+  MY_MATERIALS,
   minimizeMaterialSet,
+  myMaterialsSetting,
+  normalMaterialTarget,
   normalizeMaterial,
   normalizeMaterialSet,
   resolveMaterials,
@@ -445,32 +448,76 @@ test("normalising repairs anything and never throws", () => {
   }
 });
 
-test("the set shown follows the theme and the switch", () => {
-  const global = withSlots([["all", 1, S]]);
-  const themed = { materials: { all: { texture: "wood" } } };
-  expect(
-    shownMaterialSet({
-      theme: themed,
-      board3DMaterials: global,
-      board3DMaterialsOverTheme: false,
-    }).all.texture
-  ).toBe("wood");
-  expect(
-    shownMaterialSet({
-      theme: themed,
-      board3DMaterials: global,
-      board3DMaterialsOverTheme: true,
-    })
-  ).toEqual(global);
-  for (const theme of [{}, { materials: emptyMaterialSet() }]) {
-    for (const over of [false, true]) {
-      expect(
-        shownMaterialSet({
-          theme,
-          board3DMaterials: global,
-          board3DMaterialsOverTheme: over,
-        })
-      ).toEqual(global);
+// Use My Materials (ui.board3DMyMaterials): "never", a theme without
+// materials shows none (every part Painted); "unset" (the default), mine
+// show on a theme without materials of its own; "always", mine on every
+// theme. A theme with materials shows its own but with "always".
+test("the set shown follows the theme and Use My Materials", () => {
+  expect(MY_MATERIALS).toEqual(["never", "unset", "always"]);
+  const mine = withSlots([["all", 1, S]]);
+  const own = { materials: { all: { texture: "wood" } } };
+  const theirs = normalizeMaterialSet(own.materials);
+  const none = normalizeMaterialSet(emptyMaterialSet());
+  const without = [{}, { materials: emptyMaterialSet() }];
+  // setting → [theme with materials, theme without]: [target, set]
+  const table = {
+    never: [
+      ["theme", theirs],
+      ["none", none],
+    ],
+    unset: [
+      ["theme", theirs],
+      ["mine", mine],
+    ],
+    always: [
+      ["mine", mine],
+      ["mine", mine],
+    ],
+  };
+  Object.entries(table).forEach(([setting, [withOwn, withNone]]) => {
+    const ui = (theme) => ({
+      theme,
+      board3DMaterials: mine,
+      board3DMyMaterials: setting,
+    });
+    expect(normalMaterialTarget(ui(own)), setting).toBe(withOwn[0]);
+    expect(shownMaterialSet(ui(own)), setting).toEqual(withOwn[1]);
+    without.forEach((theme) => {
+      expect(normalMaterialTarget(ui(theme)), setting).toBe(withNone[0]);
+      expect(shownMaterialSet(ui(theme)), setting).toEqual(withNone[1]);
+    });
+  });
+  // Absent or unknown: as "unset"
+  for (const setting of [undefined, null, "x", true]) {
+    const ui = { theme: {}, board3DMaterials: mine };
+    if (setting !== undefined) ui.board3DMyMaterials = setting;
+    expect(normalMaterialTarget(ui), String(setting)).toBe("mine");
+    expect(normalMaterialTarget({ ...ui, theme: own })).toBe("theme");
+  }
+  // The set the Materials dialog edits shows while it is open, whatever
+  // the setting
+  for (const setting of MY_MATERIALS) {
+    for (const theme of [own, {}]) {
+      const ui = { theme, board3DMaterials: mine, board3DMyMaterials: setting };
+      expect(shownMaterialSet(ui, "mine")).toEqual(mine);
+      expect(shownMaterialSet(ui, "theme")).toEqual(
+        normalizeMaterialSet(theme.materials)
+      );
+    }
+  }
+});
+
+// The old switch, Use My Materials Over the Theme's
+// (board3DMaterialsOverTheme), read into the setting once: on, "always";
+// off or absent, "unset"; a setting stored already is kept
+test("Use My Materials takes the old switch's place", () => {
+  expect(myMaterialsSetting(undefined, true)).toBe("always");
+  expect(myMaterialsSetting(undefined, false)).toBe("unset");
+  expect(myMaterialsSetting(undefined, undefined)).toBe("unset");
+  expect(myMaterialsSetting("x", true)).toBe("always");
+  for (const setting of MY_MATERIALS) {
+    for (const old of [undefined, false, true]) {
+      expect(myMaterialsSetting(setting, old)).toBe(setting);
     }
   }
 });

@@ -15,7 +15,7 @@
 
 import { SETTINGS, UNLISTED } from "./registry";
 import { migratePieceBorders } from "../utils/pieceBorders";
-import { exportedUI, storedUI } from "../utils/materials";
+import { exportedUI, myMaterialsSetting, storedUI } from "../utils/materials";
 
 export const FORMAT = "ptn-ninja-settings";
 export const VERSION = 1;
@@ -110,9 +110,11 @@ export function parseSettings(input) {
 /**
  * A file's settings as this version holds them, where an earlier one held
  * them otherwise: Orthographic was a switch of its own, and is now a
- * perspective of 0; Piece Borders was a setting of its own, and is now the
- * pieces' materials' border (a choice other than Ring is Everything's, as
- * stored settings are upgraded: utils/pieceBorders.js)
+ * perspective of 0; Use My Materials Over the Theme's was a switch, and is
+ * now Use My Materials ("always" for on, "unset" for off, unless the file
+ * says the setting too); Piece Borders was a setting of its own, and is now
+ * the pieces' materials' border (a choice other than Ring is Everything's,
+ * as stored settings are upgraded: utils/pieceBorders.js)
  */
 function upgradeSettings(data) {
   let settings = data.settings;
@@ -121,6 +123,14 @@ function upgradeSettings(data) {
     if (orthographic === true) {
       rest["ui:perspective"] = 0;
     }
+    settings = rest;
+  }
+  if ("ui:board3DMaterialsOverTheme" in settings) {
+    const { "ui:board3DMaterialsOverTheme": overTheme, ...rest } = settings;
+    rest["ui:board3DMyMaterials"] = myMaterialsSetting(
+      rest["ui:board3DMyMaterials"],
+      overTheme
+    );
     settings = rest;
   }
   if ("ui:board3DPieceBorders" in settings) {

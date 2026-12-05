@@ -3,6 +3,7 @@ import { cloneDeep, defaultsDeep, isEqual, pick } from "lodash";
 import { THEMES, normalizeThemeMaterials } from "../../themes";
 import {
   emptyMaterialSet,
+  myMaterialsSetting,
   normalizeMaterialSet,
   storedUI,
 } from "../../utils/materials";
@@ -30,10 +31,11 @@ const defaultState = {
   board3DBuried: "fade",
   // How much of a faded buried piece shows
   board3DFadeBuriedOpacity: 0.6,
-  // The 3D view's materials (see utils/materials.js), and whether they show
-  // over a theme's own
+  // The 3D view's materials (see utils/materials.js), and where they show:
+  // "never", "unset" (on a theme without materials of its own) or
+  // "always" (utils/materials.js MY_MATERIALS)
   board3DMaterials: emptyMaterialSet(),
-  board3DMaterialsOverTheme: false,
+  board3DMyMaterials: "unset",
   // How finely the 3D view is drawn (utils/quality.js): "auto", or "low",
   // "medium" or "high"; and the tier Auto has settled on on this device
   // (null until it has)
@@ -331,6 +333,25 @@ if (!state.embed && LocalStorage.has("board3DPieceBorders")) {
     // Kept for this visit; it's tried again on the next
   }
 }
+
+// Use My Materials Over the Theme's was a switch of its own, and is now Use
+// My Materials: on, "always"; off, "unset". A stored switch is read into
+// it once (unless it is stored already), and the old key goes
+if (!state.embed && LocalStorage.has("board3DMaterialsOverTheme")) {
+  if (!LocalStorage.has("board3DMyMaterials")) {
+    state.board3DMyMaterials = myMaterialsSetting(
+      undefined,
+      LocalStorage.getItem("board3DMaterialsOverTheme")
+    );
+  }
+  try {
+    LocalStorage.set("board3DMyMaterials", state.board3DMyMaterials);
+    LocalStorage.remove("board3DMaterialsOverTheme");
+  } catch (error) {
+    // Kept for this visit; it's tried again on the next
+  }
+}
+state.board3DMyMaterials = myMaterialsSetting(state.board3DMyMaterials);
 
 // Material sets are held and stored whole (utils/materials.js storedUI):
 // my materials, and each theme's. One stored minimized (as this branch

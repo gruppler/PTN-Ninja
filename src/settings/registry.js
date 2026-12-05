@@ -423,8 +423,17 @@ export const SETTINGS = [
     ],
     sync: "always",
   }),
-  ui("board3DMaterialsOverTheme", {
-    label: "Use My Materials Over the Theme's",
+  // Where my materials show (utils/materials.js MY_MATERIALS): on no
+  // theme, on a theme without materials of its own, or on every theme
+  ui("board3DMyMaterials", {
+    label: "Use My Materials",
+    keywords: ["materials", "override", "textures", "theme's materials"],
+    control: "select",
+    options: [
+      { label: "Never", value: "never" },
+      { label: "If Theme Has None", value: "unset" },
+      { label: "Always", value: "always" },
+    ],
     dependsOn: "ui:board3DMaterials",
     category: "board",
     section: "scene3d",
