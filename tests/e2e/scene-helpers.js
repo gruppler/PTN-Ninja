@@ -228,10 +228,11 @@ const sceneAtRest = async (page) => {
   await expect
     .poll(
       async () => {
-        const { frames } = await page.evaluate(() =>
+        const { frames, background } = await page.evaluate(() =>
           window.__vm.BoardScene.scene.stats()
         );
-        still = frames === last ? still + 1 : 0;
+        // (and nothing still made behind the first frame)
+        still = frames === last && !background ? still + 1 : 0;
         last = frames;
         return still >= 2;
       },

@@ -216,7 +216,13 @@ export function prepareTier(
   renderer,
   scene,
   camera,
-  { variants = [], extra = () => [], before = null, onProgress = () => {} }
+  {
+    variants = [],
+    extra = () => [],
+    before = null,
+    onProgress = () => {},
+    split = false,
+  }
 ) {
   const made = [];
   const meshes = [];
@@ -241,10 +247,19 @@ export function prepareTier(
   };
   // `object` drawn into the shadow maps, as three.js's WebGLShadowMap sets
   // it up: with its depth material, or one alike to three.js's own
+  const shadows = new Map();
   const shadowOf = (object) => {
     const material = Array.isArray(object.material)
       ? object.material[0]
       : object.material;
+    const kept = shadows.get(object);
+    if (
+      kept &&
+      kept.material === material &&
+      kept.depth === object.customDepthMaterial
+    ) {
+      return [kept.copy];
+    }
     const copy = object.customDepthMaterial
       ? copyMaterial(object.customDepthMaterial)
       : new MeshDepthMaterial();
@@ -274,6 +289,11 @@ export function prepareTier(
       copy,
       null
     );
+    shadows.set(object, {
+      material,
+      depth: object.customDepthMaterial,
+      copy,
+    });
     return compile(
       keep(
         object.isInstancedMesh
@@ -284,26 +304,42 @@ export function prepareTier(
       true
     );
   };
+  // Whether a frame draws `object`, as far as it can be told before: it and
+  // all it lies in are visible, and, instanced, it has instances
+  const drawn = (object) => {
+    if (!(object.isMesh || object.isLine || object.isPoints)) return false;
+    if (object.isInstancedMesh && object.count === 0) return false;
+    for (let at = object; at; at = at.parent) {
+      if (!at.visible) return false;
+    }
+    return true;
+  };
   // The steps that make every program, each giving the materials it made
   // them for
-  const steps = () => {
+  const steps = (drawnOnly = false) => {
     const list = [];
     scene.traverse((object) => {
-      if (object.isMesh || object.isLine || object.isPoints) {
+      if (
+        drawnOnly
+          ? drawn(object)
+          : object.isMesh || object.isLine || object.isPoints
+      ) {
         list.push(() => compile(object));
         if (object.isMesh && object.castShadow) {
           list.push(() => shadowOf(object));
         }
       }
     });
-    variants.forEach(({ material, geometry, color, castShadow, depth }) => {
-      const mesh = keep(new InstancedMesh(geometry, material, 1), color);
-      mesh.castShadow = Boolean(castShadow);
-      castFront(mesh);
-      if (depth) mesh.customDepthMaterial = depth;
-      list.push(() => compile(mesh));
-      if (castShadow) list.push(() => shadowOf(mesh));
-    });
+    (drawnOnly ? [] : variants).forEach(
+      ({ material, geometry, color, castShadow, depth }) => {
+        const mesh = keep(new InstancedMesh(geometry, material, 1), color);
+        mesh.castShadow = Boolean(castShadow);
+        castFront(mesh);
+        if (depth) mesh.customDepthMaterial = depth;
+        list.push(() => compile(mesh));
+        if (castShadow) list.push(() => shadowOf(mesh));
+      }
+    );
     list.push(extra);
     return list;
   };
@@ -321,7 +357,15 @@ export function prepareTier(
   let timer = null;
   let told = null;
   let finish;
+  let finishAll;
   const ready = new Promise((resolve) => (finish = resolve));
+  const settled = new Promise((resolve) => (finishAll = resolve));
+  // Whether the first set is ready (split), and whether a frame waits for
+  // programs (drawable): no more are begun meanwhile
+  let first = !split;
+  let waited = false;
+  // Whether any program behind the first set had to be made
+  let fresh = false;
   const end = (done) => {
     if (stopped) return;
     stopped = true;
@@ -329,6 +373,7 @@ export function prepareTier(
     timer = null;
     cancelAnimationFrame(frame);
     finish(done);
+    finishAll(done);
   };
   // The programs read as they are first drawn with
   const read = new Set();
@@ -361,9 +406,9 @@ export function prepareTier(
   });
   let round = before
     ? roundOf([before.make], before.then)
-    : roundOf(steps(), null);
+    : roundOf(steps(split), null);
   const tell = () => {
-    if (round.again) return;
+    if (round.again || (split && first)) return;
     // (the environment's, first, as none done of what is to come)
     const done = round.then
       ? 0
@@ -393,12 +438,18 @@ export function prepareTier(
             : 1;
         round.since = null;
       }
-      while (round.list.length && round.pending.size < limit && left()) {
+      while (
+        round.list.length &&
+        round.pending.size < limit &&
+        !waited &&
+        left()
+      ) {
         programsOf(round.list.shift()()).forEach((program) => {
           if (round.programs.has(program)) return;
           round.programs.add(program);
           if (!program.isReady()) {
             round.pending.add(program);
+            if (first && split) fresh = true;
             if (round.since === null) {
               round.since = performance.now();
               gap = 0;
@@ -420,10 +471,20 @@ export function prepareTier(
           program.getUniforms();
         }
         if (!unread.length) {
-          if (round.then) round.then();
-          // (once more after the last: whatever was changed meanwhile asks
-          // for nothing new)
-          round = roundOf(steps(), null, !round.then);
+          if (round.then) {
+            round.then();
+            round = roundOf(steps(!first), null);
+          } else if (!first) {
+            // The first set ready: the first frame may be drawn; the rest
+            // go on behind it
+            first = true;
+            finish(true);
+            round = roundOf(steps(), null);
+          } else {
+            // (once more after the last: whatever was changed meanwhile
+            // asks for nothing new)
+            round = roundOf(steps(), null, true);
+          }
         }
       }
     } catch (error) {
@@ -435,8 +496,63 @@ export function prepareTier(
   };
   frame = requestAnimationFrame(tick);
   look();
+  // The programs pending or made for the frame about to be drawn: made now
+  // if they are new (a material changed, a mesh given its first instances),
+  // `drawable` → whether all are ready and read, read now where nothing
+  // else compiles (reading one waits for every compile under way)
+  const drawable = () => {
+    if (stopped) return true;
+    // (each material's program as it was last made or drawn with: the one
+    // this frame takes, not every one it has had)
+    const programs = new Set();
+    const need = (materials) =>
+      materials.forEach((material) => {
+        const properties = renderer.properties.get(material);
+        if (properties && properties.currentProgram) {
+          programs.add(properties.currentProgram);
+        }
+      });
+    scene.traverseVisible((object) => {
+      if (!drawn(object)) return;
+      const materials = Array.isArray(object.material)
+        ? object.material
+        : [object.material];
+      const fresh = materials.some((material) => {
+        const properties = renderer.properties.get(material);
+        return (
+          !properties.programs ||
+          !properties.programs.size ||
+          properties.version !== material.version
+        );
+      });
+      need(fresh ? compile(object) : materials);
+      if (object.isMesh && object.castShadow) need(shadowOf(object));
+    });
+    const list = [...programs];
+    if (list.some((program) => !program.isReady())) {
+      waited = true;
+      return false;
+    }
+    const unread = list.filter((program) => !read.has(program));
+    if (unread.length && round.pending.size) {
+      waited = true;
+      return false;
+    }
+    unread.forEach((program) => {
+      read.add(program);
+      program.getUniforms();
+    });
+    waited = false;
+    return true;
+  };
   return {
     ready,
+    settled,
+    drawable,
+    // Whether the programs past the first set are still being made, and
+    // whether any of them had to be
+    pending: () => !stopped,
+    fresh: () => fresh,
     cancel: () => end(false),
     dispose() {
       end(false);
@@ -972,7 +1088,8 @@ export function pieceVariants({
 // a row that both moved, and up to the frame that ends a move (the first
 // that doesn't): from the last frame that moved, or, where none did, from
 // the move's start. So a device that draws a whole move in one frame is
-// timed too. `clear()` forgets them.
+// timed too. `skip(ms)` leaves a held frame's wait out; `clear()` forgets
+// them.
 export const FRAME_INTERVALS = 60;
 export function createFrameTimer() {
   // The last frame that moved, and the start of a move no frame has yet
@@ -997,6 +1114,11 @@ export function createFrameTimer() {
       }
       began = null;
       last = moving ? now : null;
+    },
+    // Leaves `ms` out of the interval under way (a frame held that long)
+    skip(ms) {
+      if (last !== null) last += ms;
+      if (began !== null) began += ms;
     },
     intervals: () => [...list],
     clear() {

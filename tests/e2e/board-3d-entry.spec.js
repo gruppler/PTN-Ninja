@@ -284,9 +284,11 @@ const firstEntry = async (browserType, baseURL, tier) => {
 // programs more, a tenth more source and texture reads. 21fa8a43's shadow
 // taps, a constant bound of 32 with a break, read 1819, 2510 and 2978
 // (and took 9.1, 20.3 and 21.0 s against 6.2, 13.2 and 14.3), and fail them.
+// `split` (C): the first frame waiting only for what it draws, the rest
+// made behind it: 16 programs at Medium, and two more of room.
 const BARS = {
   low: { programs: 33, length: 593000, reads: 126 },
-  medium: { programs: 38, length: 954000, reads: 204 },
+  medium: { programs: 38, length: 954000, reads: 204, split: 18 },
   high: { programs: 40, length: 1094000, reads: 378 },
 };
 
@@ -636,4 +638,226 @@ test("the first entry's compile doesn't hold the page up", async ({
   } finally {
     await browser.close();
   }
+});
+
+// What the first frame waits for (C): only the programs it draws with; the
+// rest are made behind it, off the page's thread, each frame held (not
+// drawn, the scene's clock held with it) until those it draws with are
+// ready. In a fresh browser with the caches off, at `quality`, on `theme`
+// with `ptn`: { browser, page, programs (linked before the scene showed),
+// ms (choosing 3D to the scene shown) }. `split` false: every program
+// before the first frame, as before.
+const enterFresh = async (
+  playwright,
+  baseURL,
+  { quality = "medium", theme = null, ptn = null, split = true } = {}
+) => {
+  const browser = await freshBrowser(playwright.chromium);
+  const page = await browser.newPage({ baseURL });
+  page.errors = [];
+  page.on("pageerror", (error) => page.errors.push(error.message));
+  await page.addInitScript(recordPrograms);
+  await page.addInitScript(
+    ([quality, split]) => (window.__sceneTest = { quality, split }),
+    [quality, split]
+  );
+  await page.goto("/", { timeout: 120000 });
+  await page.waitForFunction(
+    () => window.app && window.app.$store && window.app.$game,
+    null,
+    { timeout: 120000 }
+  );
+  if (ptn) {
+    await page.evaluate(
+      (ptn) => window.app.$store.dispatch("game/ADD_GAME", { ptn, name: "t" }),
+      ptn
+    );
+  }
+  if (theme) {
+    await page.evaluate(
+      (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
+      theme
+    );
+  }
+  await page.evaluate(() => (window.__programs.chosen = performance.now()));
+  await choose(page, "3d");
+  await expect(showing(page)).toHaveCount(1, { timeout: 240000 });
+  await find(page, "Board");
+  await find(page, "BoardScene");
+  const entry = await page.evaluate(() => {
+    const log = window.__programs;
+    return {
+      programs: log.links.filter((link) => link.at <= log.shown).length,
+      ms: log.shown - log.chosen,
+    };
+  });
+  return { browser, page, ...entry };
+};
+const sceneStats = (page) =>
+  page.evaluate(() => window.__vm.BoardScene.scene.stats());
+// Once nothing more is made behind the first frame
+const backgroundDone = (page) =>
+  expect
+    .poll(async () => (await sceneStats(page)).background, {
+      timeout: 240000,
+      intervals: [250],
+    })
+    .toBe(false);
+
+test.describe("what the first frame waits for", () => {
+  test("only the programs it draws with, the rest made behind it", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page, programs, ms } = await enterFresh(
+      playwright,
+      baseURL
+    );
+    try {
+      const shown = await sceneStats(page);
+      await backgroundDone(page);
+      const done = await sceneStats(page);
+      console.log(
+        `first entry, medium: ${programs} programs before the scene showed (${Math.round(
+          ms
+        )} ms), ${done.programs} once all are made; ${
+          done.heldFrames
+        } frames held, ${done.framePrograms} programs made in a frame`
+      );
+      expect(shown.background, "the rest still being made").toBe(true);
+      expect(programs).toBeLessThanOrEqual(BARS.medium.split);
+      // None in a frame shown after the first, nor once all are made
+      expect(done.framePrograms).toBe(0);
+      expect(done.programs).toBeGreaterThan(programs);
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve))
+          )
+      );
+      expect((await sceneStats(page)).programs).toBe(done.programs);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("moves played at once after the entry wait for their programs, unjumped", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+    });
+    try {
+      // Each move: from playing it to the frame that first draws it (held
+      // while its programs are made), and whether that frame drew its start
+      // (the piece still moving), not where the clock would have had it
+      const play = (ply) =>
+        page.evaluate(async (ply) => {
+          const scene = window.__vm.BoardScene.scene;
+          const before = scene.stats();
+          const at = performance.now();
+          window.app.$store.dispatch("game/INSERT_PLY", ply);
+          await new Promise((resolve) => {
+            const step = () =>
+              scene.stats().frames > before.frames
+                ? resolve()
+                : requestAnimationFrame(step);
+            step();
+          });
+          const after = scene.stats();
+          return {
+            ply,
+            ms: Math.round(performance.now() - at),
+            held: after.heldFrames - before.heldFrames,
+            moving: after.moving,
+            background: before.background,
+          };
+        }, ply);
+      const seen = [];
+      for (const ply of ["Sb2", "Cb3", "e1", "c4-"]) {
+        seen.push(await play(ply));
+        await expect
+          .poll(async () => (await sceneStats(page)).moving, {
+            timeout: 60000,
+          })
+          .toBe(0);
+      }
+      console.log(
+        seen
+          .map(
+            ({ ply, ms, held, background }) =>
+              `${ply}: drawn ${ms} ms after (${held} frames held${
+                background ? ", the rest still being made" : ""
+              })`
+          )
+          .join("; ")
+      );
+      seen.forEach(({ ply, moving }) =>
+        expect(moving, `${ply} drawn from its start`).toBeGreaterThan(0)
+      );
+      expect((await sceneStats(page)).framePrograms).toBe(0);
+      await backgroundDone(page);
+      expect((await sceneStats(page)).framePrograms).toBe(0);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a see-through theme entered first", async ({ playwright, baseURL }) => {
+    const { browser, page, programs } = await enterFresh(playwright, baseURL, {
+      theme: "aether",
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+    });
+    try {
+      await backgroundDone(page);
+      const done = await sceneStats(page);
+      console.log(
+        `aether, medium: ${programs} programs before the scene showed, ${done.programs} once all are made`
+      );
+      expect(done.framePrograms).toBe(0);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a tier chosen while the rest are made", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL);
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      await page.evaluate(() =>
+        window.app.$store.dispatch("ui/SET_UI", ["board3DQuality", "low"])
+      );
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() =>
+              window.__vm.Board.sceneCompiling
+                ? null
+                : window.__vm.BoardScene.scene.stats().quality.tier
+            ),
+          { timeout: 240000 }
+        )
+        .toBe("low");
+      await backgroundDone(page);
+      const done = await sceneStats(page);
+      expect(done.framePrograms).toBe(0);
+      await page.evaluate(() =>
+        window.app.$store.dispatch("game/INSERT_PLY", "a1")
+      );
+      await expect
+        .poll(async () => (await sceneStats(page)).moving, { timeout: 60000 })
+        .toBe(0);
+      expect((await sceneStats(page)).programs).toBe(done.programs);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
 });

@@ -358,6 +358,9 @@ export function createScene(
     rig = "soft",
     // For tests only, cheaper drawing: no multisampling
     antialias = true,
+    // For tests only, false: prepare makes every program before the first
+    // frame, none behind it (as before the first frame was split off)
+    split = true,
     onContextLost,
     onContextRestored,
     // Called when the last animation ends
@@ -912,6 +915,31 @@ export function createScene(
   let lost = false;
   let disposed = false;
   let shadowsDirty = true;
+  // The programs past what the first frame drew, made behind it (prepare's,
+  // tiers.js prepareTier): each frame is held (not drawn, the clock held
+  // with it) until those it draws with are ready; precompile waits for them
+  let background = null;
+  // When a frame was last held, or null
+  let heldSince = null;
+  // precompile's
+  const precompileAll = () => {
+    if (disposed || lost || !lights) {
+      return;
+    }
+    if (!environment) {
+      makeEnvironment();
+    }
+    precompileTier(renderer, scene, camera, standIns.variantsAt(tier));
+    // (and the places of the nearest glass, from a scene of their own)
+    glass.precompile(camera);
+    shadowsDirty = true;
+  };
+  const dropBackground = () => {
+    const prepared = background;
+    background = null;
+    heldSince = null;
+    if (prepared) prepared.dispose();
+  };
   const lightsState = () => {
     const shown = Object.values(meshes).find(
       (mesh) => mesh.visible && mesh.material.isMeshStandardMaterial
@@ -927,6 +955,10 @@ export function createScene(
     frames: 0,
     // The shader programs made in frames drawn while pieces moved
     movingPrograms: 0,
+    // The programs made in frames drawn after the first, and the frames
+    // held for programs being made behind it
+    framePrograms: 0,
+    heldFrames: 0,
     shadowFrames: 0,
     // The frame whose shadows were drawn last
     lastShadowFrame: 0,
@@ -1070,6 +1102,14 @@ export function createScene(
       return;
     }
     let settled = false;
+    // After a held frame, the clock goes on from where it was held
+    const resumed = heldSince !== null;
+    if (resumed) {
+      const held = performance.now() - heldSince;
+      heldSince = null;
+      clockStart += held;
+      frameTimer.skip(held);
+    }
     const now = clock();
     if (driver) {
       stepping = true;
@@ -1097,7 +1137,7 @@ export function createScene(
     // drawn at once between two of them would add an interval of next to
     // nothing); and, with the developer's switch off, the fill lamps' maps
     // left as they are while pieces move, drawn again once they settle
-    if (looped) {
+    if (looped && !resumed) {
       frameTimer.frame(performance.now(), moving > 0);
     }
     if (freezeFillShadows(lights, !fillShadowsMoving && moving > 0)) {
@@ -1119,6 +1159,14 @@ export function createScene(
     showNear();
     // Glass's shine, as much as the camera's tilt shows (glass.js)
     glassShared.uGlassShine.value = tuning.glassShine * glassShine(camera);
+    // Held while what it draws with is still being made behind the first
+    // frame: drawn as soon as it is, from where it was held
+    if (background && !background.drawable()) {
+      heldSince = performance.now();
+      counts.heldFrames++;
+      invalidate();
+      return;
+    }
     // The programs made in this frame, if pieces move in it
     const programsBefore = programCount();
     // The first render updates the shadow maps, if they need it
@@ -1170,6 +1218,10 @@ export function createScene(
     }
     if (moving > 0) {
       counts.movingPrograms += programCount() - programsBefore;
+    }
+    // (in a frame after the first, on the page's thread)
+    if (counts.frames > 0) {
+      counts.framePrograms += programCount() - programsBefore;
     }
     counts.frames++;
     counts.pieces = Object.values(meshes).reduce(
@@ -1362,6 +1414,7 @@ export function createScene(
     event.preventDefault();
     lost = true;
     cancel();
+    dropBackground();
     clearFront();
     // Its owner hears of the loss, not of the turn's end
     finishTurns();
@@ -3714,6 +3767,9 @@ export function createScene(
       if (disposed || !QUALITY[next]) {
         return;
       }
+      // (what was made behind the first frame was for the tier before:
+      // precompile, after this, makes the rest)
+      dropBackground();
       tier = next;
       glass.setMode(QUALITY[tier].glass);
       if (sceneColors) {
@@ -3775,7 +3831,9 @@ export function createScene(
       if (disposed || lost || !lights || !parallel) {
         return null;
       }
-      return prepareTier(renderer, scene, camera, {
+      dropBackground();
+      const prepared = prepareTier(renderer, scene, camera, {
+        split,
         variants: standIns.variantsAt(tier),
         extra: () => glass.prepare(camera),
         // (the environment first, made once its programs are ready)
@@ -3784,24 +3842,51 @@ export function createScene(
           : { make: draftEnvironment, then: makeEnvironment },
         onProgress,
       });
+      // Once the first frame's are ready, the rest are the scene's to wait
+      // for; once they are, precompile's, and the frame after it, compile
+      // nothing
+      prepared.ready.then((done) => {
+        if (!done || !split || disposed || lost) {
+          return;
+        }
+        background = prepared;
+        prepared.settled.then((all) => {
+          if (background !== prepared) {
+            return;
+          }
+          background = null;
+          heldSince = null;
+          // (where none was new, as on a return to 3D, precompile would
+          // find nothing to do but draw the shadows again)
+          if (all && prepared.fresh() && !lost && !disposed) {
+            precompileAll();
+            if (!paused) drawNow();
+          }
+          prepared.dispose();
+        });
+      });
+      return {
+        ready: prepared.ready,
+        cancel: prepared.cancel,
+        // (once the first frame is drawn, the scene lets it go)
+        dispose: () => {
+          if (background !== prepared) prepared.dispose();
+        },
+      };
     },
+
+    // Whether programs are still being made behind the first frame
+    preparing: () => Boolean(background),
 
     // Compiles every program a piece or surface can take at the tier in use
     // (tiers.js precompile), so that none is compiled while something moves:
     // before the first frame, and after setQuality. Draw a frame at once
     // after it (drawNow): it leaves the canvas and the shadow maps drawn for
     // it alone. Nothing while the context is lost or there are no lamps yet.
+    // While programs are still being made behind the first frame
+    // (prepare's), once they are.
     precompile() {
-      if (disposed || lost || !lights) {
-        return;
-      }
-      if (!environment) {
-        makeEnvironment();
-      }
-      precompileTier(renderer, scene, camera, standIns.variantsAt(tier));
-      // (and the places of the nearest glass, from a scene of their own)
-      glass.precompile(camera);
-      shadowsDirty = true;
+      if (!background) precompileAll();
     },
 
     // The intervals, in real milliseconds, between the last (up to 60)
@@ -4013,6 +4098,8 @@ export function createScene(
         ...counts,
         // The shader programs made so far
         programs: renderer.info.programs ? renderer.info.programs.length : 0,
+        // Whether programs are still being made behind the first frame
+        background: Boolean(background),
         // three.js's count of the geometries and textures it holds
         memory: { ...renderer.info.memory },
         // ANALYSIS-3D: the geometries the suggestions have made
@@ -4075,6 +4162,9 @@ export function createScene(
     roomUp() {
       if (disposed || lost) {
         return null;
+      }
+      if (!environment) {
+        makeEnvironment();
       }
       return {
         measured: measureRoomUp(renderer, environment.texture),
@@ -4145,6 +4235,7 @@ export function createScene(
       }
       cancel();
       clearFront();
+      dropBackground();
       animations = [];
       driver = null;
       front = null;
