@@ -1,7 +1,8 @@
 // The 3D view's materials: what each part of the board and pieces is made of.
 // Plain data and pure functions; a material has no colour (colours come from
-// the theme), and a part is glass exactly when its theme colour is
-// see-through. A slot's material is whole (its group's defaults fill in what
+// the theme), and a piece's part is glass exactly when its theme colour is
+// see-through (the board, panel and frame never are: a see-through colour
+// there is for blending, as the 2D board composites it; task 47). A slot's material is whole (its group's defaults fill in what
 // it lacks), except `all`'s, which keeps only what it sets: a part taking
 // all's gets what all sets and its own defaults for the rest, so that a
 // texture for everything leaves the board's and frame's roughness alone.
@@ -788,13 +789,24 @@ const alphaOf = (hex) => {
 
 // The lowest alpha among a slot's colours (1 for none), each the colour
 // that paints it (a Wall or Capstone Border of its own, else the one it
-// follows): the part is glass below 1
+// follows): a piece's part is glass below 1 (glassAlpha)
 export function slotAlpha(colors, slot, options) {
   colors = colors || {};
   return slotColors(slot, options).reduce(
     (lowest, key) => Math.min(lowest, alphaOf(pieceColor(colors, key))),
     1
   );
+}
+
+// The parts that may be glass: the pieces' (and Everything, for them).
+// The board's, the panel's and the frame's colours are for blending: a
+// see-through one is drawn opaque, as the 2D board composites it (task 47)
+export const GLASS_SLOTS = [...PIECE_SLOTS, "all"];
+
+// The alpha a slot is drawn at, as slotLook takes it: a piece's part's
+// slotAlpha, glass below 1; 1 for the board's, panel's and frame's parts
+export function glassAlpha(colors, slot, options) {
+  return GLASS_SLOTS.includes(slot) ? slotAlpha(colors, slot, options) : 1;
 }
 
 // `hex` at `alpha`: #rrggbb when opaque, else #rrggbbaa. A colour that isn't
@@ -888,13 +900,10 @@ export function partsColorChanges(colors, parts, alpha) {
   return pinColors(colors, changes, written);
 }
 
-// Every colour whose alpha Glass and Opacity write (slotColorChanges')
+// Every colour whose alpha Glass and Opacity write (slotColorChanges'):
+// the pieces' (the board's, panel's and frame's are never glass)
 export const GLASS_COLORS = [
   ...[1, 2].flatMap((p) => PLAYER_COLORS.map((c) => `player${p}${c}`)),
-  "board1",
-  "board2",
-  "board3",
-  "secondary",
 ];
 
 // The colour writes that put back `reference`'s alpha on each of
@@ -936,8 +945,8 @@ export function alphaChanges(colors, reference) {
 // list names them (task 31): the board's squares, the frame, the panel,
 // then the pieces (flats, then capstones; each player's while the players
 // differ). Each part as drawn (resolveMaterials: Everything's, inheritance,
-// sync), "glass" where its theme colour is see-through (slotAlpha, as
-// slotLook decides). Dark Squares count only where they draw something (a
+// sync), "glass" where a piece's theme colour is see-through (glassAlpha,
+// as slotLook decides). Dark Squares count only where they draw something (a
 // checkered board's, or the ground of a styled one: `checker`, `shaped`),
 // a border's part only where its piece shows a border. Painted ("none") is
 // named for the board (its squares, frame and panel) only where all of it is
@@ -977,7 +986,7 @@ export function themeTextures(theme, { checker = false, shaped = false } = {}) {
   const textureOf = ([slot, player, material]) =>
     slotLook(
       material,
-      slotAlpha(theme.colors, slot, { player, sync, checker, shaped })
+      glassAlpha(theme.colors, slot, { player, sync, checker, shaped })
     ).texture;
   const textures = [BOARD_PARTS, PIECE_PARTS].flatMap((object) => {
     const own = parts.filter(([slot]) => object.includes(slot)).map(textureOf);

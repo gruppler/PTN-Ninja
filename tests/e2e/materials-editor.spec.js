@@ -634,16 +634,10 @@ test("a shared colour is named", async ({ page }) => {
   await expect(dialog(page).locator("[data-material-shared]")).toHaveCount(0);
   await chooseSlot(page, "capBorder");
   expect(await textureShown(page)).not.toBe("Glass");
-  // and Board its light and dark squares'
-  await chooseSlot(page, "board");
-  await chooseTexture(page, "Glass");
-  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
-    "Also changes Light Squares, Dark Squares"
-  );
   // Everything's Glass is for the pieces
   await chooseSlot(page, "all");
   await expect(dialog(page)).toContainText(
-    "Glass on Everything is for the pieces; give the board and frame Glass on their own"
+    "Glass on Everything is for the pieces"
   );
   await closeMaterials(page);
 });
@@ -677,7 +671,11 @@ test("Glass on Everything writes the six piece colours only", async ({
     .toEqual(colors);
 });
 
-test("Glass is offered for every part of the board, and no Rings part", async ({
+// (task 47) Glass is the pieces' alone: a see-through board, panel or
+// frame colour is for blending, as 2D composites it, never glass. Aer's
+// panel colour (board3 #b6cdcf88) is see-through: the Unplayed Pieces part
+// reads its texture, not Glass, and offers no Glass.
+test("Glass is offered for the pieces' parts alone, and no Rings part", async ({
   page,
 }) => {
   const id = await saveCopy(page, "aer");
@@ -695,7 +693,7 @@ test("Glass is offered for every part of the board, and no Rings part", async ({
     "panel",
     "frame",
   ]);
-  for (const slot of ["board", "board1", "board2", "panel", "frame"]) {
+  for (const slot of ["all", "flat", "flatEdge", "flatBorder", "cap"]) {
     await chooseSlot(page, slot);
     expect(await textureOptions(page), slot).toEqual([
       "Painted",
@@ -705,37 +703,33 @@ test("Glass is offered for every part of the board, and no Rings part", async ({
       "Glass",
     ]);
   }
-  await chooseSlot(page, "board");
-  await chooseTexture(page, "Glass");
-  await expect
-    .poll(() =>
-      store(
-        page,
-        "[state.ui.theme.colors.board1, state.ui.theme.colors.board2]"
-      )
-    )
-    .toEqual([
-      expect.stringMatching(/^#[0-9a-f]{6}80$/),
-      expect.stringMatching(/^#[0-9a-f]{6}80$/),
+  for (const slot of ["board", "board1", "board2", "panel", "frame"]) {
+    await chooseSlot(page, slot);
+    expect(await textureOptions(page), slot).toEqual([
+      "Painted",
+      "Stone",
+      "Wood",
+      "Metal",
     ]);
-  // The frame's colour is the theme's background
-  await chooseSlot(page, "frame");
-  await chooseTexture(page, "Glass");
+  }
+  // The see-through panel colour: its texture, and a texture chosen keeps
+  // the colour as it is
+  await chooseSlot(page, "panel");
+  expect(await textureShown(page)).toBe("Painted");
+  await expect(dialog(page).locator("[data-material-shared]")).toHaveCount(0);
+  await chooseTexture(page, "Stone");
   await expect
-    .poll(() => store(page, "state.ui.theme.colors.secondary"))
-    .toMatch(/^#[0-9a-f]{6}80$/);
-  // (none of it kept before Save)
-  expect((await savedTheme(page, id)).colors.secondary).toMatch(
-    /^#[0-9a-f]{6}$/
-  );
+    .poll(async () => (await materials(page)).panel)
+    .toMatchObject({ texture: "stone" });
+  expect(await store(page, "state.ui.theme.colors.board3")).toBe("#b6cdcf88");
+  expect((await savedTheme(page, id)).colors.board3).toBe("#b6cdcf88");
   await closeMaterials(page);
 });
 
 // Dark Squares is offered wherever its colour is drawn: on a checkered
 // theme's dark squares, and on a styled one (a shape on each square) as the
-// ground between them, where its swatch is the ground's colour and Board's
-// Glass changes it too. On a theme with neither it draws nothing, and is
-// not offered.
+// ground between them, where its swatch is the ground's colour. On a theme
+// with neither it draws nothing, and is not offered.
 test("Dark Squares is offered where it draws something", async ({ page }) => {
   const swatchOf = (slot) =>
     partRow(page, slot)
@@ -751,13 +745,6 @@ test("Dark Squares is offered where it draws something", async ({ page }) => {
   expect(await slotOptions(page)).toContain("board2");
   const colors = await store(page, "state.ui.theme.colors");
   expect(await swatchOf("board2")).toBe(rgb(colors.board2));
-  await chooseSlot(page, "board");
-  await chooseTexture(page, "Glass");
-  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
-    "Also changes Light Squares, Dark Squares"
-  );
-  await chooseSlot(page, "board2");
-  expect(await textureShown(page)).toBe("Glass");
   await closeMaterials(page);
   // Classic not checkered: no style, one colour
   await saveCopy(page, "classic", {}, { boardChecker: false });
@@ -765,11 +752,6 @@ test("Dark Squares is offered where it draws something", async ({ page }) => {
   const parts = await slotOptions(page);
   expect(parts).not.toContain("board2");
   expect(parts).toContain("board1");
-  await chooseSlot(page, "board");
-  await chooseTexture(page, "Glass");
-  await expect(dialog(page).locator("[data-material-shared]")).toHaveText(
-    "Also changes Light Squares"
-  );
   await closeMaterials(page);
   // and the route to it shows the list instead
   await page.evaluate(async () => {
@@ -1244,12 +1226,9 @@ test("Reset puts back the colours Glass changed, on a theme of your own", async 
   await resetLook(page).click();
   await expect.poll(() => sliderValue(page, "opacity")).toBe(0.5);
   expect(await textureShown(page)).toBe("Glass");
+  // (the frame's colour, never glass since task 47, as it was)
   await chooseSlot(page, "frame");
   await chooseTexture(page, "Wood");
-  await chooseTexture(page, "Glass");
-  await expect
-    .poll(() => store(page, "state.ui.theme.colors.secondary"))
-    .toMatch(/80$/);
   await resetDialog(page);
   await expect.poll(() => materials(page)).toEqual(emptyMaterialSet());
   // The open part's page shows it
@@ -3081,9 +3060,10 @@ test("Layout, Angle, Rings and Ring Angle show on the board's squares for a patt
       .poll(async () => pick((await materials(page))[slot], LAYING))
       .toEqual({ layout: "alternating", angle: 0, rings: 0, ringAngle: 0 });
   }
-  // Glass has no pattern to lay
+  // Painted has no pattern to lay (Glass, once offered here too, is the
+  // pieces' alone since task 47)
   await chooseSlot(page, "board1");
-  await chooseTexture(page, "Glass");
+  await chooseTexture(page, "Painted");
   expect(lays(await fieldRows(page))).toEqual([]);
   // Nor any part but the squares (and the frame, its own: below)
   for (const slot of ["all", "panel", "flat", "cap"]) {
@@ -3271,8 +3251,9 @@ test("the frame shows its own Layout, and its Angle for One Piece", async ({
     layout: "each",
     rings: 2,
   });
-  // Glass has no pattern to lay
-  await chooseTexture(page, "Glass");
+  // Painted has no pattern to lay (Glass, once offered here too, is the
+  // pieces' alone since task 47)
+  await chooseTexture(page, "Painted");
   expect(lays(await fieldRows(page))).toEqual([]);
   await closeMaterials(page);
 });
@@ -4270,13 +4251,16 @@ test("Cavity shows for wood alone, after Bump, and is kept as any field is", asy
   const near = (value, wanted) => Math.abs(value - wanted) <= 0.03;
   await openMaterials(page);
   expect(await targetShown(page)).toBe("mine");
+  // (Glass, the pieces' alone since task 47, shows none either)
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  expect(await fieldRows(page)).not.toContain("cavity");
+  await chooseTexture(page, "Painted");
   await chooseSlot(page, "board");
   for (const texture of ["Stone", "Metal", "Painted"]) {
     await chooseTexture(page, texture);
     expect(await fieldRows(page), texture).not.toContain("cavity");
   }
-  await chooseTexture(page, "Glass");
-  expect(await fieldRows(page)).not.toContain("cavity");
   await chooseTexture(page, "Wood");
   const rows = await fieldRows(page);
   expect(rows.indexOf("cavity")).toBe(rows.indexOf("bump") + 1);

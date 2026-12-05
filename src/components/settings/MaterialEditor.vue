@@ -268,6 +268,7 @@ import {
   FIELDS,
   FIELD_ORDER,
   FRAME_LAYOUTS,
+  GLASS_SLOTS,
   LAYING_FIELDS,
   LAYOUTS,
   MAX_RINGS,
@@ -346,8 +347,6 @@ const NEED_TEXTURE = ["uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
 // The border parts
 const BORDER_SLOTS = ["flatBorder", "capBorder"];
-// What may be glass: every part
-const GLASS_SLOTS = [...PIECE_SLOTS, ...BOARD_SLOTS];
 // The editor beside the parts, at least this wide (px): else one page at a
 // time
 const WIDE = 600;
@@ -563,8 +562,12 @@ export default {
     look() {
       return this.isGlass ? "glass" : this.material.texture;
     },
+    // (Glass for the pieces' parts alone: the board's, panel's and
+    // frame's colours are for blending, never glass)
     textures() {
-      return TEXTURES.concat(["glass"]);
+      return GLASS_SLOTS.includes(this.slot)
+        ? TEXTURES.concat(["glass"])
+        : TEXTURES;
     },
     // Whether Scale is the pattern's every way (no Scale Y or Z of its own)
     scaleLinked() {
@@ -578,7 +581,7 @@ export default {
         return [];
       }
       const keys = slotColors(this.slot, this.colorOptions);
-      return GLASS_SLOTS.filter(
+      return PIECE_SLOTS.filter(
         (slot) =>
           slot !== this.slot &&
           intersection(keys, slotColors(slot, this.colorOptions)).length
@@ -1114,7 +1117,7 @@ export default {
     },
     glassAt(slot, player) {
       return (
-        GLASS_SLOTS.concat("all").includes(slot) &&
+        GLASS_SLOTS.includes(slot) &&
         slotAlpha(this.colors, slot, this.colorOptionsOf(player)) < 1
       );
     },

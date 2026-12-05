@@ -714,8 +714,7 @@ export default {
     exportSettings: "Save your settings and themes to a file",
     followColor: "Make it the same as {color}",
     followsColor: "Same as {color}",
-    glassEverything:
-      "Glass on Everything is for the pieces; give the board and frame Glass on their own",
+    glassEverything: "Glass on Everything is for the pieces",
     importSettings: "Load settings from a file",
     materialNeedsTexture: "Needs a texture",
     materialsFromTheme: "The theme's materials are shown",

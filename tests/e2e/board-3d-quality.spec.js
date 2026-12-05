@@ -443,6 +443,15 @@ for (const tier of TIERS) {
     await saveCopy(page, { player1flat: "#cfd8dc80" });
     expect((await stats(page)).innerSides).toBeGreaterThan(0);
     await still("inner sides");
+    // (task 47) A board colour's alpha edited: never glass, nothing compiled
+    await saveCopy(page, {
+      player1flat: "#cfd8dc80",
+      secondary: "#607d8b80",
+      board1: "#90a4ae80",
+      board2: "#8a9faa80",
+      board3: "#78909c80",
+    });
+    await still("see-through board colours");
     for (const texture of ["stone", "wood", "metal", "none"]) {
       const set = emptyMaterialSet();
       set.all = { texture, pattern: 1 };

@@ -67,7 +67,8 @@ const RECORDED = {
     table: [97, 126, 140],
     panel: [118, 141, 153],
   },
-  // (aer's panel, board3 #b6cdcf88, is see-through: glass)
+  // (aer's panel, board3 #b6cdcf88, is see-through: drawn opaque, as 2D
+  // composites it)
   aer: {
     top: [244, 237, 198],
     edge: [115, 110, 83],
@@ -330,8 +331,9 @@ for (const theme of ["classic", "aer"]) {
 
 // The see-through surfaces of built-in themes, recorded at 14f0ce4c (ignis
 // and aether again at 55b8c103, below) as RECORDED is, by surfaceSpotsOf's spots (on the GPU; software rendering
-// was within 0.4 levels of it at each): a glass surface is drawn as today's
-// composite, at its own roughness. The corner of b2, c2, b3 and c3 and d1
+// was within 0.4 levels of it at each): a see-through surface is drawn as
+// today's composite, at its own roughness. (They were glass until task 47,
+// drawn opaque all the same; a board colour is never glass now.) The corner of b2, c2, b3 and c3 and d1
 // are where the lamps mirror in a glossy board at TILT.
 const SURFACES_TODAY = {
   // The board (board1 #b81f34aa, board2 #ab1d30aa) and the panel (board3
@@ -431,12 +433,12 @@ for (const theme of Object.keys(SURFACES_TODAY)) {
         `${theme} ${name}: ${patches[i].mean}, today ${today[name]}`
       ).toBeLessThan(2)
     );
-    // Glass all the same, at its own roughness
+    // None of them glass (task 47)
     const { looks } = await snapshot(page);
     const glass = Object.entries(looks.surfaces).filter(
       ([, look]) => look && look.texture === "glass"
     );
-    expect(glass.length, "glass surfaces").toBeGreaterThan(0);
+    expect(glass.length, "glass surfaces").toBe(0);
   });
 }
 
@@ -898,18 +900,62 @@ test("frost whitens today's glass", async ({ page }) => {
   );
 });
 
-test("a see-through board is glass, the 2D colour from above", async ({
+// (task 47) A see-through board, panel or frame colour is for blending, as
+// the 2D board composites it, never glass: each is drawn opaque, its own
+// slot's material, at the colour 2D shows there (within colorMatches, from
+// straight above), and takes a texture as an opaque colour does. A
+// see-through piece colour is still glass.
+test("a see-through board colour is not glass: opaque, the 2D colour from above", async ({
   page,
 }) => {
-  await show(page, "classic", LONE_FLAT, [0, 0]);
-  await saveCopy(page, "classic", { board1: "#90a4ae80" });
+  await show(page, "classic", POSITION, [0, 0]);
+  const colors = {
+    secondary: "#607d8b80",
+    board1: "#90a4ae80",
+    board2: "#8a9faa99",
+    board3: "#78909c66",
+  };
+  await saveCopy(page, "classic", colors);
   const surfaces = async () => (await snapshot(page)).looks.surfaces;
-  expect((await surfaces()).board1.texture).toBe("glass");
-  const { light } = await read(page, ["light"]);
-  const flat = rgbOf(compositeColors("#607d8b", "#90a4ae", 0.5));
-  expect(colorMatches(light, flat), `${light}, 2D ${flat}`).toBe(true);
-  await setMaterials(page, { ...emptyMaterialSet(), all: { texture: "wood" } });
-  expect((await surfaces()).board1.texture).toBe("glass");
+  const SURFACES = ["board1", "board2", "panel", "frame"];
+  const textures = async () => {
+    const looks = await surfaces();
+    return SURFACES.map((slot) => looks[slot].texture);
+  };
+  expect(await textures()).toEqual(["none", "none", "none", "none"]);
+  // The 2D board: the squares over the page's background (the frame's
+  // colour, drawn opaque), the dark squares over the light, the panel
+  // over the background
+  const frame = "#607d8b";
+  const light = compositeColors(frame, colors.board1);
+  const expected = {
+    light,
+    dark: compositeColors(light, colors.board2),
+    panel: compositeColors(frame, colors.board3),
+  };
+  const shown = await read(page, Object.keys(expected));
+  Object.entries(expected).forEach(([spot, hex]) =>
+    expect(
+      colorMatches(shown[spot], rgbOf(hex)),
+      `${spot}: ${shown[spot]}, 2D ${rgbOf(hex)}`
+    ).toBe(true)
+  );
+  // A texture on each, as on an opaque colour
+  await setMaterials(page, {
+    ...emptyMaterialSet(),
+    all: { texture: "stone" },
+  });
+  expect(await textures()).toEqual(["stone", "stone", "stone", "stone"]);
+  // A see-through piece colour is glass, as before
+  await saveCopy(page, "classic", { ...colors, player1flat: "#cfd8dc80" });
+  const { looks } = await snapshot(page);
+  expect(looks.pieces[1].flat.glass.face).toBe(true);
+  expect(SURFACES.map((slot) => looks.surfaces[slot].texture)).toEqual([
+    "stone",
+    "stone",
+    "stone",
+    "stone",
+  ]);
 });
 
 // Whether two patches3D readings are the same to half a level: their means
@@ -922,8 +968,10 @@ test("all's texture gives every part its own kind's look, and glass untextured",
 }) => {
   // Setting all to a texture gives the board and the frame that texture's
   // look for a board and a frame (textureDefaults), and leaves what is
-  // glass glass, with no pattern: on Bubbletron, the flats' faces; on
-  // ignis, the board and the panel
+  // glass glass, with no pattern: on Bubbletron, the flats' faces. (Ignis's
+  // see-through board and panel were glass too until task 47: a board
+  // colour is never glass now, and takes the texture: "a see-through board
+  // colour is not glass")
   const ALL_WOOD = {
     ...emptyMaterialSet(),
     all: { texture: "wood", pattern: 1, uniqueness: 1 },
@@ -956,33 +1004,6 @@ test("all's texture gives every part its own kind's look, and glass untextured",
     expect(
       samePatch(patch, plainPieces[i]),
       `${JSON.stringify(patch)}, plain ${JSON.stringify(plainPieces[i])}`
-    ).toBe(true)
-  );
-
-  await setMaterials(page, emptyMaterialSet());
-  await selectTheme(page, "ignis");
-  const names = ["d1", "a1", "c5", "panel"];
-  const surfaceSpots = async () => {
-    const spots = await surfaceSpotsOf(page);
-    return patches3D(
-      page,
-      names.map((name) => spots[name])
-    );
-  };
-  const plainSurfaces = await surfaceSpots();
-  await setMaterials(page, ALL_WOOD);
-  const glass = (await snapshot(page)).looks.surfaces;
-  expect([glass.board1.texture, glass.panel.texture]).toEqual([
-    "glass",
-    "glass",
-  ]);
-  const woodSurfaces = await surfaceSpots();
-  woodSurfaces.forEach((patch, i) =>
-    expect(
-      samePatch(patch, plainSurfaces[i]),
-      `${names[i]}: ${JSON.stringify(patch)}, plain ${JSON.stringify(
-        plainSurfaces[i]
-      )}`
     ).toBe(true)
   );
 });

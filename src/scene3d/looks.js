@@ -1,8 +1,9 @@
 // What each part of the scene looks like: its theme colour (theme.js
 // sceneTheme's) and its material (the store's ui/materials, utils/
 // materials.js resolveMaterials's), as each piece and surface material is
-// set from them. A part is glass exactly when its colour is see-through
-// (slotLook), whatever its material.
+// set from them. A piece's part is glass exactly when its colour is
+// see-through (slotLook), whatever its material; the board, panel and frame
+// never are (surfaceLooks).
 import { compositeColors } from "../themes";
 import { drawnBorder, drawnLaying, slotLook } from "../utils/materials";
 import { GLASS_FROST_COVER, GLASS_FROST_WHITE } from "./textures";
@@ -154,8 +155,6 @@ export function pieceLooks(theme, resolved) {
   return out;
 }
 
-const SURFACE_OPAQUE = { board1: 1, board2: 1, panel: 1, frame: 1 };
-
 // Which slot a square's layer takes, `layer` "shape" or "ground". Its shape
 // (with no board style, the whole square, drawn as its ground) takes its
 // square's: board2 on a checkered theme's dark squares, board1 elsewhere. On
@@ -184,16 +183,16 @@ export function squareLaying(square, theme, looks, layer = "shape") {
   return { layout, angle, rings, ringAngle };
 }
 
-// Each surface's Look: board1, board2, panel and frame at their own colour's
-// alpha (surfaceAlpha); and the scene theme's surface colours, glass ones
-// with lowFrost's colour (a glass surface is drawn opaque, as today's
-// composite, at its slot's own roughness: setSurfaceMaterials)
+// Each surface's Look: board1, board2, panel and frame, each its slot's
+// material, never glass (task 47: a see-through board, panel or frame
+// colour is for blending, as the 2D board composites it; only the pieces
+// are glass by their colour's alpha); and the scene theme's surface
+// colours, those 2D composites (theme.js sceneTheme's)
 export function surfaceLooks(theme, resolved) {
-  const alpha = { ...SURFACE_OPAQUE, ...(theme.surfaceAlpha || {}) };
   // (each laid as it is drawn: a part of texture Painted keeps its way of
   // laying a pattern, unread, for a texture chosen again)
   const look = (slot) => ({
-    ...slotLook(resolved[slot], alpha[slot]),
+    ...slotLook(resolved[slot], 1),
     ...drawnLaying(resolved[slot], slot === "frame"),
   });
   const looks = {
@@ -202,34 +201,14 @@ export function surfaceLooks(theme, resolved) {
     panel: look("panel"),
     frame: look("frame"),
   };
-  const frosted = (color, slot) =>
-    looks[slot].texture === "glass"
-      ? lowFrost(color, alpha[slot], looks[slot].frost).color
-      : color;
-  // Each layer's colours, the light square's and the dark square's, each
-  // frosted by its own slot (squareSlot's)
-  const layerColors = (list, layer) =>
-    list.map((c, k) => frosted(c, squareSlot({ dark: k === 1 }, theme, layer)));
-  const rings = theme.rings || null;
-  const ringColors = (name, layer) => {
-    const out = {};
-    Object.entries((rings && rings[name]) || {}).forEach(
-      ([ring, list]) => (out[ring] = layerColors(list, layer))
-    );
-    return out;
-  };
   return {
     looks,
     colors: {
-      frame: frosted(theme.frame, "frame"),
-      panel: frosted(theme.panel, "panel"),
-      squares: layerColors(theme.squares, "shape"),
-      grounds: layerColors(theme.grounds, "ground"),
-      rings: rings && {
-        ...rings,
-        squares: ringColors("squares", "shape"),
-        grounds: ringColors("grounds", "ground"),
-      },
+      frame: theme.frame,
+      panel: theme.panel,
+      squares: theme.squares,
+      grounds: theme.grounds,
+      rings: theme.rings || null,
     },
   };
 }

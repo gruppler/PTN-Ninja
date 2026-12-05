@@ -807,11 +807,16 @@ test("a glass piece's border draws at Medium", async ({ page }) => {
   }
 });
 
-test("glass surfaces look the same at every tier", async ({ page }) => {
+// (A see-through board colour was glass until task 47; it is for blending
+// now, drawn opaque as 2D composites it: board-3d-materials.spec.js "a
+// see-through board colour is not glass")
+test("a see-through board colour looks the same at every tier", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   await show(page, "classic", LONE_FLAT, [0, 0]);
   await saveCopy(page, "classic", { board1: "#90a4ae80" });
-  expect((await snapshot(page)).looks.surfaces.board1.texture).toBe("glass");
+  expect((await snapshot(page)).looks.surfaces.board1.texture).toBe("none");
   const a6 = async () => {
     const { x, z } = (await snapshot(page)).squares.find(
       (q) => q.coord === "a6"

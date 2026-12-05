@@ -1,8 +1,8 @@
 // A theme's colors and square shapes, as the scene draws them: every color
 // `#rrggbb`. The board and its surroundings are drawn opaque, as the 2D board
-// composites them, and their own colours' alphas are kept apart, in
-// `surfaceAlpha`, for their glass (looks.js); a piece's colors keep their
-// alpha apart, in `alpha`, as the pieces are drawn see-through.
+// composites them (a see-through colour there is for blending, never glass:
+// looks.js surfaceLooks); a piece's colors keep their alpha apart, in
+// `alpha`, as the pieces are drawn see-through.
 import { cloneDeep, isObject, isString } from "lodash";
 import {
   THEMES,
@@ -227,14 +227,6 @@ export const sceneTheme = (input) => {
     },
     // Whether the dark squares have their own colour (board2)
     checker,
-    // How opaque the board's, panel's and frame's own colours are: board1,
-    // board2, board3 and secondary, 1 where opaque
-    surfaceAlpha: {
-      board1: alphaOf(c.board1),
-      board2: alphaOf(c.board2),
-      panel: alphaOf(c.board3),
-      frame: alphaOf(c.secondary),
-    },
     rimWidth:
       (typeof width === "number" && isFinite(width) ? width : 1) * RIM_WIDTH,
   };
