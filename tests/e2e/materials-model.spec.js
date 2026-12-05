@@ -2469,3 +2469,111 @@ test("a minimized set writes only what differs from each part's own", () => {
     minimizeMaterialSet({ board: { texture: "metal", scaleY: 0.1 } })
   ).toEqual({ board: { texture: "metal", scaleY: 0.1 } });
 });
+
+// (task 47) Craig's materials for the built-in themes, as pasted
+// (2026-12-04), in the verbose form an export wrote then: each built-in's
+// set, normalized, is the paste's
+const PASTED_MATERIALS = {
+  aether:
+    '{"all":{"texture":"none","frost":0.25,"border":"ring"},"players":{"1":{"flat":null,"flatEdge":null,"flatBorder":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.5,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"cap":null,"capBorder":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.5,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"}},"2":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"sync":true},"board":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.8,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.8,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"frame":null}',
+  atlas:
+    '{"all":null,"players":{"1":{"flat":{"texture":"wood","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.6,"sheen":0.3,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"flatEdge":null,"flatBorder":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.5,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"cap":{"texture":"wood","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.6,"sheen":0.3,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"capBorder":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.5,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"}},"2":{"flat":{"texture":"stone","pattern":0.5,"scale":0.5,"uniqueness":1,"roughness":0.3,"sheen":0.1,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"flatEdge":null,"flatBorder":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.5,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"cap":{"texture":"stone","pattern":0.5,"scale":0.5,"uniqueness":1,"roughness":0.3,"sheen":0.1,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"capBorder":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.5,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"}},"sync":false},"board":{"texture":"stone","pattern":0.3,"scale":0.5,"uniqueness":0.5,"roughness":0,"sheen":0,"clearcoat":0,"bump":0.7,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":null,"frame":null}',
+  ignis:
+    '{"all":{"texture":"stone","pattern":1,"scale":0.25,"roughness":1,"sheen":0,"bump":0},"players":{"1":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"2":{"flat":{"texture":"stone","pattern":0.7,"scale":0.25,"uniqueness":1,"roughness":1,"sheen":0,"clearcoat":0,"bump":0,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"flatEdge":null,"flatBorder":null,"cap":{"texture":"stone","pattern":0.7,"scale":0.25,"uniqueness":1,"roughness":1,"sheen":0,"clearcoat":0,"bump":0,"frost":0,"scaleY":null,"scaleZ":null,"layout":"alternating","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"capBorder":null},"sync":false},"board":{"texture":"stone","pattern":1,"scale":0.65,"uniqueness":0.5,"roughness":1,"sheen":0,"clearcoat":0,"bump":0,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":null,"frame":{"texture":"stone","pattern":1,"scale":0.65,"uniqueness":0.5,"roughness":1,"sheen":0,"clearcoat":0,"bump":0,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"}}',
+  aer: '{"all":{"texture":"stone","pattern":1,"scale":0.7,"roughness":1,"sheen":0,"bump":0},"players":{"1":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"2":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"sync":true},"board":{"texture":"stone","pattern":0.5,"scale":1,"uniqueness":0.5,"roughness":1,"sheen":0,"clearcoat":0,"bump":0,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":null,"frame":{"texture":"stone","pattern":0.5,"scale":1,"uniqueness":0.5,"roughness":1,"sheen":0,"clearcoat":0,"bump":0,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"}}',
+  aqua: '{"all":{"texture":"stone","pattern":1,"scale":0.75,"roughness":1,"sheen":0,"bump":0},"players":{"1":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"2":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"sync":true},"board":{"texture":"stone","pattern":1,"scale":0.75,"uniqueness":0.5,"roughness":1,"sheen":0,"clearcoat":0,"bump":0,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":null,"frame":{"texture":"stone","pattern":1,"scale":0.75,"uniqueness":0.5,"roughness":1,"sheen":0,"clearcoat":0,"bump":0,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"}}',
+  terra:
+    '{"all":{"texture":"stone","scale":0.65,"bump":0.1},"players":{"1":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"2":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"sync":true},"board":{"texture":"stone","pattern":0.4,"scale":0.4,"uniqueness":0.5,"roughness":0.8,"sheen":0,"clearcoat":0,"bump":0.1,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":null,"frame":{"texture":"stone","pattern":0.3,"scale":0.5,"uniqueness":0.5,"roughness":0,"sheen":0,"clearcoat":0,"bump":0.8,"frost":0,"scaleY":0.5,"scaleZ":1,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"}}',
+  discord:
+    '{"all":{"texture":"stone","pattern":0.3,"uniqueness":1,"roughness":0.2,"sheen":0.1,"clearcoat":0,"bump":0.15,"border":"none"},"players":{"1":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"2":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"sync":true},"board":{"texture":"metal","pattern":0.05,"scale":0,"uniqueness":0.3,"roughness":0.3,"sheen":0,"clearcoat":0.4,"bump":0.05,"frost":0,"scaleY":1,"scaleZ":1,"layout":"seamless","angle":90,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":null,"frame":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.6,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"}}',
+};
+
+test("the built-in themes carry Craig's materials as pasted", () => {
+  const { THEMES } = require("../../src/themes.js");
+  for (const [id, pasted] of Object.entries(PASTED_MATERIALS)) {
+    const theme = THEMES.find((theme) => theme.id === id);
+    expect(normalizeMaterialSet(theme.materials), id).toEqual(
+      normalizeMaterialSet(JSON.parse(pasted))
+    );
+    // (written minimized)
+    expect(theme.materials, id).toEqual(
+      minimizeMaterialSet(JSON.parse(pasted))
+    );
+  }
+});
+
+// (task 47) Aether is Craig's "Aether 2" as pasted (its colours, vars and
+// board), the materials above: exported, it reads back as the paste; and
+// its pieces are glass, the rest Painted
+const AETHER_2 = {
+  id: "aether-2",
+  boardStyle: "grid1",
+  boardChecker: false,
+  vars: { "piece-border-width": 1, "rings-opacity": 0.25 },
+  colors: {
+    primary: "#ffffffcc",
+    secondary: "#000000",
+    ui: "#000000cc",
+    accent: "#303030",
+    panel: "#5c5c5ccc",
+    board1: "#000000",
+    board2: "#333333",
+    board3: "#000000",
+    player1: "#ffffff",
+    player1road: "#ffffffcc",
+    player1flat: "#ddddddcc",
+    player1special: "#e8e8e8cc",
+    player1border: "#545454",
+    player2: "#333333",
+    player2road: "#ffffffcc",
+    player2flat: "#222222cc",
+    player2special: "#181818cc",
+    player2border: "#fcfcfc",
+    textLight: "#ffffff",
+    textDark: "#000000",
+    umbra: "#00000066",
+    ring1: "#ffffff44",
+    ring2: "#ffffff88",
+    ring3: "#ffffffcc",
+    ring4: "#ffffffff",
+    player1capborder: "#545454",
+    player2capborder: "#fcfcfc",
+  },
+  fromCenter: false,
+  rings: 0,
+  name: "Aether 2",
+};
+
+test("Aether exports as Craig's paste and reads back as it", () => {
+  const {
+    THEMES,
+    parseImportedTheme,
+    themeForExport,
+  } = require("../../src/themes.js");
+  const { pieceColor } = require("../../src/utils/pieceColors.js");
+  const { themeTextures } = require("../../src/utils/materials.js");
+  const aether = THEMES.find((theme) => theme.id === "aether");
+  const paste = { ...AETHER_2, materials: JSON.parse(PASTED_MATERIALS.aether) };
+  const code = themeForExport(aether);
+  expect(code.materials).toEqual(minimizeMaterialSet(paste.materials));
+  // (a built-in's name is the app's to give: the paste's, here)
+  const back = parseImportedTheme(
+    JSON.stringify({ ...code, name: paste.name })
+  );
+  for (const [key, color] of Object.entries(paste.colors)) {
+    expect(pieceColor(back.colors, key), key).toBe(color);
+  }
+  for (const key of [
+    "boardStyle",
+    "boardChecker",
+    "vars",
+    "rings",
+    "fromCenter",
+  ]) {
+    expect(back[key], key).toEqual(paste[key]);
+  }
+  expect(normalizeMaterialSet(back.materials)).toEqual(
+    normalizeMaterialSet(paste.materials)
+  );
+  expect(themeTextures(aether)).toEqual(["none", "glass"]);
+});

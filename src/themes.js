@@ -531,6 +531,27 @@ export const THEMES = [
       "piece-border-width": 1,
       "rings-opacity": 0.47,
     },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task
+    // 47), minimized: matte stone everywhere, the board and the frame each
+    // in one piece at Scale 1
+    materials: {
+      all: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.7,
+        roughness: 1,
+        sheen: 0,
+        bump: 0,
+      },
+      board: {
+        texture: "stone",
+        scale: 1,
+        roughness: 1,
+        bump: 0,
+        layout: "seamless",
+      },
+      frame: { texture: "stone", scale: 1, roughness: 1, bump: 0 },
+    },
     colors: {
       primary: "#edc695",
       secondary: "#cadede",
@@ -565,6 +586,20 @@ export const THEMES = [
     boardChecker: false,
     vars: {
       "piece-border-width": 1,
+      "rings-opacity": 0.25,
+    },
+    // Its 3D materials (utils/materials.js), Craig's "Aether 2" of
+    // 2026-12-04 (task 47), minimized: glass pieces (their colours
+    // see-through) frosted by Everything, player 1's flat and capstone
+    // borders painted (opaque, over the glass), the board and the panel
+    // Painted of their own; the players together
+    materials: {
+      all: { texture: "none", frost: 0.25, border: "ring" },
+      players: {
+        1: { flatBorder: { texture: "none" }, capBorder: { texture: "none" } },
+      },
+      board: { texture: "none" },
+      panel: { texture: "none" },
     },
     colors: {
       primary: "#ffffffcc",
@@ -574,16 +609,16 @@ export const THEMES = [
       panel: "#5c5c5ccc",
       board1: "#000000",
       board2: "#333333",
-      board3: "#00000000",
+      board3: "#000000",
       player1: "#ffffff",
       player1road: "#ffffffcc",
-      player1flat: "#dddddd",
-      player1special: "#e8e8e8",
+      player1flat: "#ddddddcc",
+      player1special: "#e8e8e8cc",
       player1border: "#545454",
       player2: "#333333",
       player2road: "#ffffffcc",
-      player2flat: "#222222",
-      player2special: "#181818",
+      player2flat: "#222222cc",
+      player2special: "#181818cc",
       player2border: "#fcfcfc",
       textLight: "#ffffff",
       textDark: "#000000",
@@ -598,6 +633,34 @@ export const THEMES = [
     vars: {
       "piece-border-width": 2,
       "rings-opacity": 0.5,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task
+    // 47), minimized: matte stone everywhere, the board and the frame each
+    // in one piece
+    materials: {
+      all: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.75,
+        roughness: 1,
+        sheen: 0,
+        bump: 0,
+      },
+      board: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.75,
+        roughness: 1,
+        bump: 0,
+        layout: "seamless",
+      },
+      frame: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.75,
+        roughness: 1,
+        bump: 0,
+      },
     },
     colors: {
       primary: "#0a9396",
@@ -636,6 +699,34 @@ export const THEMES = [
     vars: {
       "piece-border-width": 1,
       "rings-opacity": 0.4,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task
+    // 47), minimized: player 1's pieces wood and player 2's stone, each in
+    // its texture's own look, with painted borders; a polished stone board
+    // in one piece
+    materials: {
+      players: {
+        sync: false,
+        1: {
+          flat: { texture: "wood" },
+          flatBorder: { texture: "none" },
+          cap: { texture: "wood" },
+          capBorder: { texture: "none" },
+        },
+        2: {
+          flat: { texture: "stone" },
+          flatBorder: { texture: "none" },
+          cap: { texture: "stone" },
+          capBorder: { texture: "none" },
+        },
+      },
+      board: {
+        texture: "stone",
+        pattern: 0.3,
+        roughness: 0,
+        bump: 0.7,
+        layout: "seamless",
+      },
     },
     colors: {
       primary: "#baa254",
@@ -769,60 +860,32 @@ export const THEMES = [
     fromCenter: false,
     rings: 0,
     vars: { "piece-border-width": 2, "rings-opacity": 0.25 },
-    // Its 3D materials (utils/materials.js), Craig's "Discord 2", its
-    // stone Craig's default of 2026-11-30: stone pieces without a border
-    // for both players, a metal board brushed up the files, the panel and
-    // frame plain; Everything's and the frame's sheen 0.05 (Craig,
-    // 2026-12-02), 0.1 since task 36 halved what a Sheen draws
-    // (textures.js SHEEN_MAX), so as it was
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task
+    // 47), minimized: stone pieces without a border for both players, a
+    // metal board in one piece up the files (which the panel takes), and a
+    // plain frame
     materials: {
       all: {
         texture: "stone",
+        pattern: 0.3,
         uniqueness: 1,
-        roughness: 0.3,
+        roughness: 0.2,
         sheen: 0.1,
         clearcoat: 0,
-        bump: 0.5,
+        bump: 0.15,
         border: "none",
       },
-      players: { sync: true },
       board: {
         texture: "metal",
-        pattern: 0.05,
-        scale: 0.1,
-        scaleY: 0.95,
+        scale: 0,
+        roughness: 0.3,
+        bump: 0.05,
+        scaleY: 1,
         scaleZ: 1,
-        uniqueness: 0.3,
-        roughness: 0.35,
-        sheen: 0,
-        clearcoat: 0.4,
-        bump: 0.1,
-        frost: 0,
         layout: "seamless",
         angle: 90,
       },
-      panel: {
-        texture: "none",
-        pattern: 0.5,
-        scale: 0.5,
-        uniqueness: 0.5,
-        roughness: 0.8,
-        sheen: 0,
-        clearcoat: 0,
-        bump: 0.5,
-        frost: 0,
-      },
-      frame: {
-        texture: "none",
-        pattern: 0.95,
-        scale: 0.5,
-        uniqueness: 0.15,
-        roughness: 0.3,
-        sheen: 0.1,
-        clearcoat: 0,
-        bump: 0.5,
-        frost: 0,
-      },
+      frame: { texture: "none" },
     },
     colors: {
       primary: "#d1a362",
@@ -1016,6 +1079,56 @@ export const THEMES = [
     vars: {
       "piece-border-width": 2,
       "rings-opacity": 0.4,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task
+    // 47), minimized: matte stone everywhere, player 2's pieces at less
+    // Contrast; the board and the frame each in one piece. (Its board and
+    // panel colours are see-through, for blending: never glass)
+    materials: {
+      all: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.25,
+        roughness: 1,
+        sheen: 0,
+        bump: 0,
+      },
+      players: {
+        sync: false,
+        2: {
+          flat: {
+            texture: "stone",
+            pattern: 0.7,
+            scale: 0.25,
+            roughness: 1,
+            sheen: 0,
+            bump: 0,
+          },
+          cap: {
+            texture: "stone",
+            pattern: 0.7,
+            scale: 0.25,
+            roughness: 1,
+            sheen: 0,
+            bump: 0,
+          },
+        },
+      },
+      board: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.65,
+        roughness: 1,
+        bump: 0,
+        layout: "seamless",
+      },
+      frame: {
+        texture: "stone",
+        pattern: 1,
+        scale: 0.65,
+        roughness: 1,
+        bump: 0,
+      },
     },
     colors: {
       primary: "#fedcbc",
@@ -1289,6 +1402,28 @@ export const THEMES = [
     vars: {
       "piece-border-width": 1,
       "rings-opacity": 0.2,
+    },
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task
+    // 47), minimized: stone everywhere, the board and the frame each in one
+    // piece, the frame polished with a deep relief
+    materials: {
+      all: { texture: "stone", scale: 0.65, bump: 0.1 },
+      board: {
+        texture: "stone",
+        pattern: 0.4,
+        scale: 0.4,
+        roughness: 0.8,
+        bump: 0.1,
+        layout: "seamless",
+      },
+      frame: {
+        texture: "stone",
+        pattern: 0.3,
+        roughness: 0,
+        bump: 0.8,
+        scaleY: 0.5,
+        scaleZ: 1,
+      },
     },
     colors: {
       primary: "#edcc55",

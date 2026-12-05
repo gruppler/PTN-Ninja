@@ -2877,44 +2877,48 @@ test("each of the frame's rails has its grain along it", async ({ page }) => {
 // with 3D on and nothing of mine over them, the 3D board resolves and
 // draws them; mine show over them with the switch on
 const BUILT_IN_MATERIALS = {
+  // (Craig's of 2026-12-04, task 47: stone pieces without a border for both
+  // players; a metal board in one piece up the files, at Scale 0, which the
+  // panel takes; a plain frame in one piece)
   discord: {
     board1: {
       texture: "metal",
-      scale: 0.1,
-      scaleY: 0.95,
+      pattern: 0.05,
+      scale: 0,
+      scaleY: 1,
       scaleZ: 1,
+      uniqueness: 0.3,
+      roughness: 0.3,
+      clearcoat: 0.4,
+      bump: 0.05,
       layout: "seamless",
       angle: 90,
-      pattern: 0.05,
-      roughness: 0.35,
-      clearcoat: 0.4,
     },
-    panel: { texture: "none", roughness: 0.8 },
-    frame: { texture: "none", layout: "rails", pattern: 0.95, sheen: 0.1 },
-    // (its stone Craig's default stone, task 25; Everything's and the
-    // frame's sheen 0.05, task 31; 0.1 since task 36 halved what a Sheen
-    // draws, textures.js SHEEN_MAX)
+    panel: { texture: "metal", roughness: 0.3, scale: 0 },
+    frame: { texture: "none", layout: "seamless", roughness: 0.6 },
     all: {
       texture: "stone",
+      pattern: 0.3,
       uniqueness: 1,
-      roughness: 0.3,
+      roughness: 0.2,
       sheen: 0.1,
       clearcoat: 0,
-      bump: 0.5,
+      bump: 0.15,
       border: "none",
     },
     white: {
       flat: {
         texture: "stone",
         border: "none",
+        pattern: 0.3,
         uniqueness: 1,
-        roughness: 0.3,
+        roughness: 0.2,
         sheen: 0.1,
         clearcoat: 0,
-        bump: 0.5,
+        bump: 0.15,
       },
-      flatEdge: { texture: "stone", uniqueness: 1 },
-      cap: { texture: "stone", border: "none", roughness: 0.3 },
+      flatEdge: { texture: "stone", uniqueness: 1, bump: 0.15 },
+      cap: { texture: "stone", border: "none", roughness: 0.2 },
     },
   },
   // (Craig's Zen of 2026-11-30, task 25: stone pieces for both players,
@@ -3142,9 +3146,12 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     const stored = await page.evaluate(() =>
       JSON.parse(JSON.stringify(window.app.$store.state.ui.theme.materials))
     );
-    expect(stored.players.sync).toBe(true);
+    // (a theme written minimized, task 47, states no players at all when
+    // they are together and set nothing of their own)
+    const players = stored.players || {};
+    expect(players.sync === undefined || players.sync).toBe(true);
     expect(resolved.pieces[2]).toEqual(resolved.pieces[1]);
-    expect(stored.players[2]).toBeUndefined();
+    expect(players[2]).toBeUndefined();
     // (drawn: the scene's looks are these)
     const { looks } = await snapshot(page);
     expect(looks.surfaces.board1.texture).toBe(wanted.board1.texture);
@@ -3161,6 +3168,114 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
       () => window.app.$store.getters["ui/materials"].board1.texture
     );
     expect(mine).toBe("wood");
+  });
+}
+
+// (task 47) Each built-in theme given Craig's materials in task 47, as a
+// fresh user has it, from straight above at Medium: its squares (light and
+// dark apart), its panel and its pieces' tops each average, in linear
+// light, to what the theme draws without them (its 2D colours: "with no
+// materials the scene draws as it did", "a see-through surface draws as it
+// did"), within colorMatches. A part of metal, or with sheen or clearcoat
+// above 0, is exempt, as is frosted glass (frost whitens it: a stated
+// exception), as the Global Constraints have it.
+const TASK_47_THEMES = [
+  "aer",
+  "aether",
+  "aqua",
+  "atlas",
+  "discord",
+  "ignis",
+  "terra",
+];
+for (const id of TASK_47_THEMES) {
+  test(`from straight above, ${id}'s materials keep its 2D colours`, async ({
+    page,
+  }) => {
+    const plainBefore = PLAIN_THEMES.includes(id);
+    const dark = (coord) =>
+      (coord.charCodeAt(0) - 97) % 2 === (Number(coord.slice(1)) - 1) % 2;
+    // The light and dark squares' means, the panel's, and each player's
+    // pieces' tops', as drawn now
+    const board = async () => {
+      await loadPTN(page, EMPTY_8);
+      await sceneAtRest(page);
+      const { squares } = await snapshot(page);
+      const patches = await patches3D(
+        page,
+        squares.map(({ x, z }) => ({ x, y: 0, z, half: 0.3 }))
+      );
+      const means = [0, 1].map((kind) =>
+        meanOf(
+          patches
+            .filter((_, i) => Number(dark(squares[i].coord)) === kind)
+            .map((p) => p.mean)
+        )
+      );
+      const { panel } = await read(page, ["panel"]);
+      return { light: means[0], dark: means[1], panel };
+    };
+    const pieces = async () => {
+      await loadPTN(page, SPREAD_8);
+      await sceneAtRest(page);
+      const tops = await pieceTops(page, 0.15);
+      return Object.fromEntries(
+        [1, 2].map((player) => [
+          `pieces ${player}`,
+          meanOf(tops.filter((t) => t.color === player).map((t) => t.mean)),
+        ])
+      );
+    };
+    const shown = async () => ({ ...(await board()), ...(await pieces()) });
+    try {
+      await show(page, id, EMPTY_8, [0, 0]);
+      await themeMaterials(page, id, false);
+      await sceneAtRest(page);
+      const plain = await shown();
+      await themeMaterials(page, id, true);
+      await sceneAtRest(page);
+      const { materials, looks } = await page.evaluate(() => ({
+        materials: JSON.parse(
+          JSON.stringify(window.app.$store.getters["ui/materials"])
+        ),
+        looks: JSON.parse(
+          JSON.stringify(window.__vm.BoardScene.scene.snapshot().looks)
+        ),
+      }));
+      expect(materials, id).toBeTruthy();
+      const exempt = (material, glass = false) =>
+        material.texture === "metal" ||
+        material.sheen > 0 ||
+        material.clearcoat > 0 ||
+        (glass && material.frost > 0);
+      const parts = {
+        light: exempt(materials.board1),
+        dark: exempt(materials.board2),
+        panel: exempt(materials.panel),
+        "pieces 1": exempt(
+          materials.pieces[1].flat,
+          looks.pieces[1].flat.glass.face
+        ),
+        "pieces 2": exempt(
+          materials.pieces[2].flat,
+          looks.pieces[2].flat.glass.face
+        ),
+      };
+      const textured = await shown();
+      const checked = Object.keys(parts).filter((part) => !parts[part]);
+      const label = `${id}: checked ${checked}; ${JSON.stringify({
+        plain,
+        textured,
+      })}`;
+      checked.forEach((part) =>
+        expect(
+          colorMatches(textured[part], plain[part]),
+          `${part} ${label}`
+        ).toBe(true)
+      );
+    } finally {
+      await themeMaterials(page, id, !plainBefore);
+    }
   });
 }
 
@@ -6280,20 +6395,25 @@ for (const tier of ["medium", "high"]) {
 // With the shadows off, bcf86ef8 reads these values, and 4a6d45d2 reads
 // them too with the shadows on or off, each to the hundredth: the sheen did
 // not move (its lift 0.0391, half 0.0764 within 3%).
+// Recorded again in task 47, when Discord took Craig's new materials
+// (stone pieces without a border, a metal board, a plain frame in one
+// piece): what it draws now, the same in two runs (before, at Medium: top
+// 197.43, edge 85.78, wall 91.17, cap 32.84, frame 50,52,57; at High: top
+// 196.79, edge 86.11, wall 91.83, cap 32.84, frame 50,52,57).
 const DISCORD_BEFORE = {
   medium: {
-    top: [197.43, 197.43, 197.43],
-    edge: [85.78, 85.78, 85.78],
-    wall: [91.17, 91.17, 91.17],
-    cap: [32.84, 32.84, 32.84],
-    frame: [50, 52, 57],
+    top: [199.79, 199.79, 199.79],
+    edge: [87.89, 87.89, 87.89],
+    wall: [92, 92, 92],
+    cap: [31.84, 31.84, 31.84],
+    frame: [49, 51, 55],
   },
   high: {
-    top: [196.79, 196.79, 196.79],
-    edge: [86.11, 86.11, 86.11],
-    wall: [91.83, 91.83, 91.83],
-    cap: [32.84, 32.84, 32.84],
-    frame: [50, 52, 57],
+    top: [199.56, 199.56, 199.56],
+    edge: [88, 88, 88],
+    wall: [92, 92, 92],
+    cap: [31.84, 31.84, 31.84],
+    frame: [49, 51, 55],
   },
 };
 const SHEEN_1_BEFORE = { medium: 0.0764, high: 0.0764 };

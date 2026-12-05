@@ -45,9 +45,21 @@ async function pinQuality(page) {
  * again after with themeMaterials(page, id, false). (Classic, the default
  * theme, has none. Discord and Zen carried materials before; the specs
  * expect them. Luna gained its own in task 31, and no spec uses it as a
- * plain board, so it keeps them.)
+ * plain board, so it keeps them. Aer, Aether, Aqua, Atlas, Ignis and Terra
+ * gained theirs in task 47, and are plain here as the first three are;
+ * Discord's changed then, and the specs expect its new ones.)
  */
-const PLAIN_THEMES = ["stealth", "essence", "aaron"];
+const PLAIN_THEMES = [
+  "stealth",
+  "essence",
+  "aaron",
+  "aer",
+  "aether",
+  "aqua",
+  "atlas",
+  "ignis",
+  "terra",
+];
 const PLAIN = new WeakSet();
 async function plainThemes(page) {
   if (PLAIN.has(page)) return;
