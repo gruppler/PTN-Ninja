@@ -3174,12 +3174,15 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
   });
 }
 
-// (task 47) Each built-in theme given Craig's materials in task 47, as a
-// fresh user has it, from straight above at Medium: its squares (light and
-// dark apart), its panel and its pieces' tops each average, in linear
-// light, to what the theme draws without them (its 2D colours: "with no
-// materials the scene draws as it did", "a see-through surface draws as it
-// did"), within colorMatches. A part of metal, or with sheen or clearcoat
+// (task 47) Each built-in theme with materials, as a fresh user has it, from
+// straight above at Medium: its squares (light and dark apart), its panel
+// and its pieces' tops each average, in linear light, to the theme's 2D
+// colours there (the top view matches 2D), within colorMatches: each
+// square's colour as the 2D board draws it (its shape's, ring tint
+// included), the panel's, and each piece's flat colour composited over its
+// square where it is see-through (task 44: these once read against the
+// scene drawn without the materials, which is off 2D itself by the lamps'
+// lift on a near-black channel). A part of metal, or with sheen or clearcoat
 // above 0, is exempt, as is frosted glass (frost whitens it: a stated
 // exception), as the Global Constraints have it. The panel is a mean too,
 // as the squares are: of the pixels on a grid over it that show the panel
@@ -3189,13 +3192,18 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
 // to 9 levels, either way.)
 const PANEL_NEAR = 16;
 const TASK_47_THEMES = [
+  "aaron",
   "aer",
   "aether",
   "aqua",
   "atlas",
   "discord",
+  "essence",
   "ignis",
+  "luna",
+  "stealth",
   "terra",
+  "zen",
 ];
 for (const id of TASK_47_THEMES) {
   test(`from straight above, ${id}'s materials keep its 2D colours`, async ({
@@ -3252,7 +3260,71 @@ for (const id of TASK_47_THEMES) {
       );
     };
     const shown = async () => ({ ...(await board()), ...(await pieces()) });
+    // The theme's 2D colours for the parts read: each square's (its
+    // shape's on a styled board, its ring's tint), the panel's, and each
+    // player's pieces' tops' (the flat over its square, composited where
+    // see-through), meaned as the drawn parts are
+    const twoD = async () => {
+      const { squares, panel, flats, on } = await page.evaluate(
+        async (SPREAD_8) => {
+          const { layout, theme } = await window.app.$scene3d();
+          const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+          const squares = {};
+          layout.squares({ size: 8, transform: [0, 0] }).forEach((square) => {
+            const ring = layout.shownRing(square.ring, 8, colors.rings);
+            squares[square.coord] = (colors.rings.squares[ring] ||
+              colors.squares)[square.dark ? 1 : 0];
+          });
+          const on = {};
+          window.__vm.BoardScene.scene
+            .snapshot()
+            .pieces.filter((p) => p.square)
+            .forEach((p) => (on[p.id] = { square: p.square, color: p.color }));
+          const flats = {};
+          [1, 2].forEach(
+            (n) =>
+              (flats[n] = {
+                color: colors.pieces[n].flat,
+                alpha: colors.pieces[n].alpha.flat,
+              })
+          );
+          return { squares, panel: colors.panel, flats, on };
+        }
+      );
+      const coords = Object.keys(squares);
+      const out = {
+        light: meanOf(
+          coords.filter((c) => !dark(c)).map((c) => rgbOf(squares[c]))
+        ),
+        dark: meanOf(
+          coords.filter((c) => dark(c)).map((c) => rgbOf(squares[c]))
+        ),
+        panel: rgbOf(panel),
+      };
+      [1, 2].forEach((player) => {
+        const placed = Object.values(on).filter((p) => p.color === player);
+        expect(placed.length, `${id} pieces ${player}`).toBeGreaterThan(0);
+        out[`pieces ${player}`] = meanOf(
+          placed.map((p) =>
+            rgbOf(
+              compositeColors(
+                squares[p.square],
+                flats[player].color,
+                flats[player].alpha
+              )
+            )
+          )
+        );
+      });
+      return out;
+    };
+    // (the panel's own colour, without the evaluation bar the opening
+    // data may lay over it, as the 2D board's panel holds it too)
+    const evalBar = await page.evaluate(
+      () => window.app.$store.state.ui.boardEvalBar
+    );
     try {
+      await setUI(page, "boardEvalBar", false);
       await show(page, id, EMPTY_8, [0, 0]);
       await themeMaterials(page, id, false);
       await sceneAtRest(page);
@@ -3287,6 +3359,8 @@ for (const id of TASK_47_THEMES) {
         ),
       };
       const textured = await shown();
+      // (SPREAD_8 is on the board: its pieces' squares)
+      const wanted = await twoD();
       // (the panel's pixels: those the plain panel shows)
       const onPanel = plain.panelGrid
         .map((color, i) => (apart(color, plain.panel) <= PANEL_NEAR ? i : -1))
@@ -3298,17 +3372,19 @@ for (const id of TASK_47_THEMES) {
       });
       const checked = Object.keys(parts).filter((part) => !parts[part]);
       const label = `${id}: checked ${checked}; ${JSON.stringify({
+        "2D": wanted,
         plain,
         textured,
       })}`;
       checked.forEach((part) =>
         expect(
-          colorMatches(textured[part], plain[part]),
+          colorMatches(textured[part], wanted[part]),
           `${part} ${label}`
         ).toBe(true)
       );
     } finally {
       await themeMaterials(page, id, !plainBefore);
+      await setUI(page, "boardEvalBar", evalBar);
     }
   });
 }
