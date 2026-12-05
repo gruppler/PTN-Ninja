@@ -771,6 +771,43 @@ test("Glass is offered for the pieces' parts alone, and no Rings part", async ({
   expect(await store(page, "state.ui.theme.colors.board3")).toBe("#b6cdcf88");
   expect((await savedTheme(page, id)).colors.board3).toBe("#b6cdcf88");
   await closeMaterials(page);
+// (task 47 fix 1) A board-side part's swatch shows the colour 2D and 3D
+// show there: Ignis's see-through board1, board2 and board3 laid over what
+// 2D draws beneath them (the frame, secondary, opaque; its diamonds on
+// the dark ground), not the colour with its alpha dropped
+test("a see-through board colour's swatch is the colour 2D shows", async ({
+  page,
+}) => {
+  const { compositeColors } = require("../../src/themes.js");
+  const swatchOf = (slot) =>
+    partRow(page, slot)
+      .locator(".material-swatch")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const rgb = (hex) =>
+    `rgb(${[1, 3, 5]
+      .map((i) => parseInt(hex.slice(i, i + 2), 16))
+      .join(", ")})`;
+  await saveCopy(page, "ignis");
+  await openMaterials(page);
+  const colors = await store(page, "state.ui.theme.colors");
+  expect(colors.board1).toBe("#b81f34aa");
+  const frame = colors.secondary.slice(0, 7);
+  const dark = compositeColors(
+    compositeColors(frame, colors.board1),
+    colors.board2
+  );
+  const light = compositeColors(dark, colors.board1);
+  expect(await swatchOf("frame")).toBe(rgb(frame));
+  expect(await swatchOf("board1")).toBe(rgb(light));
+  expect(await swatchOf("board2")).toBe(rgb(dark));
+  expect(await swatchOf("panel")).toBe(
+    rgb(compositeColors(frame, colors.board3))
+  );
+  // (and not the colour with its alpha dropped)
+  expect(await swatchOf("board1")).not.toBe(rgb(colors.board1.slice(0, 7)));
+  await closeMaterials(page);
+});
+
 });
 
 // Dark Squares is offered wherever its colour is drawn: on a checkered

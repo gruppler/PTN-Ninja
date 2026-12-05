@@ -1239,11 +1239,11 @@ export function setSurfaceSeamless(material, seamless) {
   uMatSeamless.value.set(yaw, mirror, turn, angle);
 }
 
-// A textured surface's slots, from up to three Looks: a glass one is
-// today's composite colour (frost whitening it, looks.js lowFrost) at the
-// slot's own roughness
+// A textured surface's slots, from up to three Looks (never glass: a
+// board-side part is drawn opaque at the colour 2D shows there, looks.js
+// surfaceLooks)
 export function setSurfaceMaterials(material, looks) {
-  setSlots(material, looks, { surface: true });
+  setSlots(material, looks);
 }
 
 // A geometry for an instanced mesh: `base`'s index, groups and attributes,

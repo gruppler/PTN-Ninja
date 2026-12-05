@@ -170,11 +170,28 @@ const ringTints = (input, theme, squares, grounds, shaped) => {
   return rings;
 };
 
+// The board's side of a theme's `colors` as 2D composites them, opaque:
+// the frame (the page, secondary), the light squares (board1 over the
+// frame, or, on a board style that lays a shape on each square, over the
+// dark ground), the dark squares (board2 over board1 over the frame) and
+// the panel (board3 over the frame). The scene draws them so, and the
+// materials editor's swatches show them so.
+export const boardSideColors = (c, shaped = false) => {
+  const frame = opaque(c.secondary);
+  const base = over(frame, c.board1);
+  const dark = over(base, c.board2);
+  return {
+    frame,
+    base,
+    light: shaped ? over(dark, c.board1) : base,
+    dark,
+    panel: over(frame, c.board3),
+  };
+};
+
 export const sceneTheme = (input) => {
   const theme = complete(input);
   const c = theme.colors;
-  const frame = opaque(c.secondary);
-  const base = over(frame, c.board1);
   const shape = Object.prototype.hasOwnProperty.call(
     SQUARE_SHAPES,
     theme.boardStyle
@@ -183,7 +200,10 @@ export const sceneTheme = (input) => {
     : null;
   const squareShape = shape && { ...shape };
   const checker = Boolean(theme.boardChecker);
-  const dark = over(base, c.board2);
+  const { frame, base, light, dark, panel } = boardSideColors(
+    c,
+    Boolean(squareShape)
+  );
 
   let squares, grounds;
   if (!squareShape) {
@@ -191,7 +211,6 @@ export const sceneTheme = (input) => {
     grounds = [...squares];
   } else {
     const ground = dark;
-    const light = over(ground, c.board1);
     squares = [light, checker ? dark : light];
     grounds = [ground, checker ? base : ground];
   }
@@ -211,7 +230,7 @@ export const sceneTheme = (input) => {
     squares,
     grounds,
     rings: ringTints(input, theme, squares, grounds, Boolean(squareShape)),
-    panel: over(frame, c.board3),
+    panel,
     text: over(frame, secondaryDark ? c.textLight : c.textDark),
     // The text on a dark piece, and on a light one
     textLight: opaque(c.textLight),

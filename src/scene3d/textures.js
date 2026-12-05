@@ -133,19 +133,10 @@ export const woodAmounts = (
 // the part's x, z and y; d = [wood's Cavity (0 for any other texture), 0,
 // 0, 0]. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
-// in the default piece material. With `surface`, a glass surface (board,
-// panel, frame) drawn as today's composite: at the slot's own roughness,
-// a = [4, 0, 0, 0], b = [roughness, 0, 0, 0]. Glass has no Cavity.
-export function packMaterial(look, { lowGlass = false, surface = false } = {}) {
+// in the default piece material. Glass has no Cavity. (A surface, the
+// board, panel or frame, is never glass: looks.js surfaceLooks.)
+export function packMaterial(look, { lowGlass = false } = {}) {
   look = look || {};
-  if (look.texture === "glass" && surface) {
-    return {
-      a: [TEXTURE_INDEX.glass, 0, 0, 0],
-      b: [unit(look.roughness, DEFAULTS.piece.roughness), 0, 0, 0],
-      c: [1, 0, 1, 1],
-      d: [0, 0, 0, 0],
-    };
-  }
   if (look.texture === "glass") {
     return lowGlass
       ? {

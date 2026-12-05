@@ -330,16 +330,18 @@ for (const theme of ["classic", "aer"]) {
 }
 
 // The see-through surfaces of built-in themes, recorded at 14f0ce4c (ignis
-// and aether again at 55b8c103, below) as RECORDED is, by surfaceSpotsOf's spots (on the GPU; software rendering
-// was within 0.4 levels of it at each): a see-through surface is drawn as
-// today's composite, at its own roughness. (They were glass until task 47,
-// drawn opaque all the same; a board colour is never glass now.) The corner of b2, c2, b3 and c3 and d1
-// are where the lamps mirror in a glossy board at TILT.
+// and aether again at 55b8c103, below) as RECORDED is, by surfaceSpotsOf's
+// spots (on the GPU; software rendering was within 0.4 levels of it at each):
+// a see-through surface is drawn as today's composite, at its own roughness.
+// (They were glass until task 47, drawn opaque all the same; a board colour
+// is never glass now.) The corner of b2, c2, b3 and c3 and d1 are where the
+// lamps mirror in a glossy board at TILT.
 const SURFACES_TODAY = {
   // The board (board1 #b81f34aa, board2 #ab1d30aa) and the panel (board3
   // #c72a4088) are see-through. Recorded again with soft lamps (Task 5,
-  // lights.js LAMP_SPREAD and LAMP_GAIN): every spot came about a level darker in green
-  // and blue (e1 by 2, from 149.2,28,48), the sharp lamps' lift gone.
+  // lights.js LAMP_SPREAD and LAMP_GAIN): every spot came about a level
+  // darker in green and blue (e1 by 2, from 149.2,28,48), the sharp lamps'
+  // lift gone.
   ignis: {
     corner: [180, 56, 55.3],
     d1: [163.1, 29, 50],
@@ -923,12 +925,13 @@ test("a see-through board colour is not glass: opaque, the 2D colour from above"
     return SURFACES.map((slot) => looks[slot].texture);
   };
   expect(await textures()).toEqual(["none", "none", "none", "none"]);
-  // The 2D board: the squares over the page's background (the frame's
-  // colour, drawn opaque), the dark squares over the light, the panel
-  // over the background
+  // The 2D board: the page's background (the frame's colour, drawn
+  // opaque), the squares over it, the dark squares over the light, the
+  // panel over the background
   const frame = "#607d8b";
   const light = compositeColors(frame, colors.board1);
   const expected = {
+    frame,
     light,
     dark: compositeColors(light, colors.board2),
     panel: compositeColors(frame, colors.board3),

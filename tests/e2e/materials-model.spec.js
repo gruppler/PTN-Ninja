@@ -800,7 +800,7 @@ test("Cavity is wood's alone", () => {
   const glass = slotLook({ texture: "wood", cavity: 0.6 }, 0.5);
   expect(glass.texture).toBe("glass");
   expect(glass).not.toHaveProperty("cavity");
-  for (const options of [{}, { lowGlass: true }, { surface: true }]) {
+  for (const options of [{}, { lowGlass: true }]) {
     expect(
       packMaterial({ texture: "glass", cavity: 0.6 }, options).d,
       JSON.stringify(options)
@@ -858,7 +858,6 @@ test("Metalness follows the texture: metal for Metal alone", () => {
   // Glass, as before: no metalness, whatever the texture under it
   expect(packMaterial(slotLook(metal, 0.5)).b[1]).toBe(0);
   expect(packMaterial(slotLook(metal, 0.5), { lowGlass: true }).b[1]).toBe(0);
-  expect(packMaterial(slotLook(metal, 0.5), { surface: true }).b[1]).toBe(0);
   // In all, in a set, from a theme's code or a backup: dropped, and never
   // written out
   expect(
@@ -2499,6 +2498,7 @@ test("the built-in themes carry Craig's materials as pasted", () => {
     expect(theme.materials, id).toEqual(whole(JSON.parse(pasted)));
   }
 });
+
 // (task 47 fix 1) A set as a built-in writes it: whole, every part it sets
 // with every field (normalizeMaterialSet's), its unset parts left out
 const whole = (materials) => {
@@ -2533,7 +2533,6 @@ test("every built-in theme's materials are written out whole", () => {
     expect(theme.materials, theme.id).toEqual(whole(theme.materials))
   );
 });
-
 
 // (task 47) Aether is Craig's "Aether 2" as pasted (its colours, vars and
 // board), the materials above: exported, it reads back as the paste; and

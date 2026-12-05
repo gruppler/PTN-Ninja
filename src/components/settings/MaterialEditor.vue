@@ -292,6 +292,7 @@ import {
   textureDefaults,
 } from "../../utils/materials";
 import { pieceColor } from "../../utils/pieceColors";
+import { boardSideColors } from "../../scene3d/theme";
 import { configScope, localEntry } from "../../settings/scope";
 
 // The fields, every one that applies shown at once, in FIELD_ORDER
@@ -1099,8 +1100,20 @@ export default {
         color: this.colorOf(slot, player || 1, look === "glass"),
       };
     },
-    // A slot's colour, as a swatch shows it: see-through only as glass
+    // A slot's colour, as a swatch shows it: see-through only as glass; a
+    // board-side part's (never glass) as 2D and 3D show it, its colour
+    // laid over what 2D draws beneath it
     colorOf(slot, player, glass = false) {
+      if (!GLASS_SLOTS.includes(slot)) {
+        const shown = boardSideColors(this.colors, this.shaped);
+        return {
+          board: shown.light,
+          board1: shown.light,
+          board2: shown.dark,
+          panel: shown.panel,
+          frame: shown.frame,
+        }[slot];
+      }
       const keys = slotColors(slot, this.colorOptionsOf(player));
       // (a Wall or Capstone Border with none of its own: the colour it
       // follows)

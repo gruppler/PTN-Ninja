@@ -2,10 +2,11 @@
 // Plain data and pure functions; a material has no colour (colours come from
 // the theme), and a piece's part is glass exactly when its theme colour is
 // see-through (the board, panel and frame never are: a see-through colour
-// there is for blending, as the 2D board composites it; task 47). A slot's material is whole (its group's defaults fill in what
-// it lacks), except `all`'s, which keeps only what it sets: a part taking
-// all's gets what all sets and its own defaults for the rest, so that a
-// texture for everything leaves the board's and frame's roughness alone.
+// there is for blending, as the 2D board composites it; task 47). A slot's
+// material is whole (its group's defaults fill in what it lacks), except
+// `all`'s, which keeps only what it sets: a part taking all's gets what all
+// sets and its own defaults for the rest, so that a texture for everything
+// leaves the board's and frame's roughness alone.
 import { cloneDeep, isEqual, isPlainObject, pick } from "lodash";
 import {
   COLOR_FALLBACKS,
@@ -602,7 +603,6 @@ const wholeThemeMaterials = (theme) => {
 // is whole against the defaults it is read with); anything else as it is
 export function storedUI(key, value) {
   switch (key) {
-  switch (key) {
     case "board3DMaterials":
       return normalizeMaterialSet(value);
     case "themes":
@@ -618,6 +618,7 @@ export function storedUI(key, value) {
 // material sets minimized, as the theme's export and Copy write them;
 // anything else as it is
 export function exportedUI(key, value) {
+  switch (key) {
     case "board3DMaterials":
       return minimizeMaterialSet(value);
     case "themes":
