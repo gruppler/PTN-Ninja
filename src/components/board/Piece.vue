@@ -56,7 +56,10 @@
 <script>
 import { last } from "lodash";
 import { pieceIsSelectable, selectReservePiece } from "./boardInput";
-import { isPlyPiece as plyPieceRule } from "../../utils/moveHighlight";
+import {
+  isPlyPiece as plyPieceRule,
+  isPlyReservePiece,
+} from "../../utils/moveHighlight";
 import { animationSpeedOf } from "../../utils/animationSpeed";
 
 const SELECTED_GAP = 3;
@@ -183,13 +186,12 @@ export default {
         return false;
       }
       if (!this.square) {
-        const next = this.$store.getters["game/plyReservePieces"];
-        return Boolean(
-          next &&
-            this.$store.state.ui.unplayedPieces &&
-            this.piece.color === next.color &&
-            this.piece.type === next.type &&
-            next.indices.includes(this.piece.index)
+        return (
+          this.$store.state.ui.unplayedPieces &&
+          isPlyReservePiece(
+            this.piece,
+            this.$store.getters["game/plyReservePieces"]
+          )
         );
       }
       return plyPieceRule(

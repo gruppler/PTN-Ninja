@@ -227,14 +227,20 @@ export default {
       });
     },
     // The pieces the last move is shown on, outlined, with Highlight Last
-    // Move set to Pieces: those the 2D board rings (Piece.vue's isPlyPiece)
+    // Move set to Pieces: those the 2D board rings (Piece.vue's isPlyPiece),
+    // the next in a reserve for a placement not yet done among them while
+    // the reserves show
     outlined() {
       if (!this.wanted) {
         return null;
       }
       const { state, getters } = this.$store;
       return state.ui.highlightPieces
-        ? plyPieceIds(state.game.board, getters["game/plyPieceCounts"])
+        ? plyPieceIds(
+            state.game.board,
+            getters["game/plyPieceCounts"],
+            state.ui.unplayedPieces ? getters["game/plyReservePieces"] : null
+          )
         : [];
     },
     squares() {

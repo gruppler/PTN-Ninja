@@ -11744,6 +11744,122 @@ test.describe("the last move's outline", () => {
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     await expectOutlined(page, ["e1 z0"]);
   });
+
+  // As the 2D board rings it (highlight-pieces.spec.js): a placement selected
+  // and not yet played outlines the next piece in its reserve, of its colour
+  // and kind, which is the piece it then places. A flat from each side to
+  // open, then a flat, a capstone, a wall and a move: plies 0 to 5.
+  test("a placement selected and not played outlines the next piece in its reserve", async ({
+    page,
+  }) => {
+    await setUI(page, "highlightPieces", true);
+    await setUI(page, "unplayedPieces", true);
+    await setUI(page, "showPTN", false);
+    await loadPTN(page, '[Size "5"]\n\n1. a1 e5 2. b2 Cc3 3. Sd4 c3<');
+    // The ids outlined in 3D now
+    const outlined = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.snapshot().outlined);
+    // The next piece of `color` and `type` to come from its reserve
+    const nextInReserve = (color, type) =>
+      page.evaluate(
+        ([color, type]) => {
+          const { pieces, piecesPlayed } = window.app.$store.state.game.board;
+          const id = Object.keys(pieces).find(
+            (id) =>
+              pieces[id].color === color &&
+              pieces[id].type === type &&
+              pieces[id].index === piecesPlayed[color][type]
+          );
+          return { id, square: pieces[id].square };
+        },
+        [color, type]
+      );
+    const goTo = (plyID, isDone) =>
+      page.evaluate(
+        ([plyID, isDone]) =>
+          window.app.$store.dispatch("game/GO_TO_PLY", { plyID, isDone }),
+        [plyID, isDone]
+      );
+    try {
+      for (const [width, height, vertical] of [
+        [1280, 720, false],
+        [390, 844, true],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await choose(page, "3d");
+        await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+        await find(page, "Board");
+        await find(page, "BoardScene");
+        expect(
+          await page.evaluate(() => window.__vm.Board.sceneLayout.vertical)
+        ).toBe(vertical);
+        for (const [plyID, square, color, type] of [
+          [0, "a1", 2, "flat"],
+          [2, "b2", 1, "flat"],
+          [3, "c3", 2, "cap"],
+          [4, "d4", 1, "flat"],
+        ]) {
+          const label = `ply ${plyID}, ${vertical ? "vertical" : "beside"}`;
+          await goTo(plyID, false);
+          const next = await nextInReserve(color, type);
+          expect(next.square, label).toBeFalsy();
+          // The next in its reserve, and nothing on the board
+          await expect.poll(outlined, { message: label }).toEqual([next.id]);
+          const drawn = await page.evaluate(
+            (id) =>
+              window.__vm.BoardScene.scene
+                .snapshot()
+                .pieces.find((p) => p.id === id),
+            next.id
+          );
+          expect(drawn.kind, label).toBe(type === "cap" ? "cap" : "flat");
+          expect(drawn.square, label).toBeFalsy();
+          // Played, the outline stays on that piece, now on its square
+          await goTo(plyID, true);
+          await expect.poll(outlined, { message: label }).toEqual([next.id]);
+          expect(
+            await page.evaluate(
+              (id) => window.app.$store.state.game.board.pieces[id].square,
+              next.id
+            ),
+            label
+          ).toBe(square);
+        }
+        // A move selected and not done outlines no reserve piece: only the
+        // capstone about to move
+        await goTo(5, false);
+        await expect
+          .poll(outlined)
+          .toEqual(
+            await page.evaluate(() =>
+              Object.keys(window.app.$store.state.game.board.pieces).filter(
+                (id) =>
+                  window.app.$store.state.game.board.pieces[id].square === "c3"
+              )
+            )
+          );
+        // With the setting off, and with the reserves hidden: none; and once
+        // a played ply is chosen, only its piece on the board
+        await goTo(2, false);
+        await expect.poll(outlined).toHaveLength(1);
+        await setUI(page, "highlightPieces", false);
+        await expect.poll(outlined).toEqual([]);
+        await setUI(page, "highlightPieces", true);
+        await expect.poll(outlined).toHaveLength(1);
+        await setUI(page, "unplayedPieces", false);
+        await expect.poll(outlined).toEqual([]);
+        await setUI(page, "unplayedPieces", true);
+        await goTo(1, true);
+        await expect.poll(outlined).toHaveLength(1);
+        await choose(page, "2d");
+        await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      }
+    } finally {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await setUI(page, "highlightPieces", false);
+      await setUI(page, "unplayedPieces", true);
+    }
+  });
 });
 
 // A hand sent on soon after its last tap may set off late, going on a while
