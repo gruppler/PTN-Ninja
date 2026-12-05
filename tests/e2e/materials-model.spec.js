@@ -12,6 +12,7 @@ const {
   LAYOUTS,
   ORIENTED_SLOTS,
   PIECE_SLOTS,
+  SLOT_GROUP,
   collapse,
   copyPlayer,
   drawnBorder,
@@ -19,6 +20,7 @@ const {
   emptyMaterialSet,
   hasMaterials,
   isSeamless,
+  minimizeMaterialSet,
   normalizeMaterial,
   normalizeMaterialSet,
   resolveMaterials,
@@ -2166,4 +2168,304 @@ test("themeTextures names Painted only where all of the board or the pieces is",
       materials: { board: stone, frame: painted, panel: stone },
     })
   ).toEqual(["stone", "none"]);
+});
+
+// (task 47) The set as written out (a theme's export, Copy and Share, the
+// settings backup, what is stored): minimizeMaterialSet, the inverse of
+// normalizeMaterialSet. Craig's "Aether 2" as pasted (2026-12-04), in the
+// verbose form every export wrote before: each set part whole, null for
+// each unset one.
+const AETHER_PASTE = {
+  all: { texture: "none", frost: 0.25, border: "ring" },
+  players: {
+    1: {
+      flat: null,
+      flatEdge: null,
+      flatBorder: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.5,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+      cap: null,
+      capBorder: {
+        texture: "none",
+        pattern: 0.5,
+        scale: 0.5,
+        uniqueness: 0.5,
+        roughness: 0.5,
+        sheen: 0,
+        clearcoat: 0,
+        bump: 0.5,
+        frost: 0,
+        scaleY: null,
+        scaleZ: null,
+        layout: "alternating",
+        angle: 0,
+        rings: 0,
+        ringAngle: 0,
+        border: "ring",
+      },
+    },
+    2: {
+      flat: null,
+      flatEdge: null,
+      flatBorder: null,
+      cap: null,
+      capBorder: null,
+    },
+    sync: true,
+  },
+  board: {
+    texture: "none",
+    pattern: 0.5,
+    scale: 0.5,
+    uniqueness: 0.5,
+    roughness: 0.8,
+    sheen: 0,
+    clearcoat: 0,
+    bump: 0.5,
+    frost: 0,
+    scaleY: null,
+    scaleZ: null,
+    layout: "alternating",
+    angle: 0,
+    rings: 0,
+    ringAngle: 0,
+    border: "ring",
+  },
+  board1: null,
+  board2: null,
+  panel: {
+    texture: "none",
+    pattern: 0.5,
+    scale: 0.5,
+    uniqueness: 0.5,
+    roughness: 0.8,
+    sheen: 0,
+    clearcoat: 0,
+    bump: 0.5,
+    frost: 0,
+    scaleY: null,
+    scaleZ: null,
+    layout: "alternating",
+    angle: 0,
+    rings: 0,
+    ringAngle: 0,
+    border: "ring",
+  },
+  frame: null,
+};
+
+// Minimized, it reads back as the set it was (normalized, deep-equal), is
+// its own minimized form, and survives JSON
+const roundTrips = (input, label) => {
+  const min = minimizeMaterialSet(input);
+  expect(normalizeMaterialSet(min), label).toEqual(normalizeMaterialSet(input));
+  expect(minimizeMaterialSet(min), label).toEqual(min);
+  expect(JSON.parse(JSON.stringify(min)), label).toEqual(min);
+  return min;
+};
+
+// A random number from a seed, the same every run
+const seeded = (seed) => () => {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return seed / 2147483648;
+};
+
+test("a minimized set reads back as the set it was", () => {
+  const { THEMES } = require("../../src/themes.js");
+  THEMES.forEach((theme) => roundTrips(theme.materials, theme.id));
+  roundTrips(AETHER_PASTE, "the paste");
+  // Empty: nothing at all
+  expect(roundTrips(emptyMaterialSet(), "empty")).toEqual({});
+  expect(roundTrips(undefined, "none")).toEqual({});
+  expect(roundTrips({}, "{}")).toEqual({});
+  // Each texture on each part, alone: the part as its texture alone, which
+  // is not the same as unset (it stops what it would take from its parent)
+  const SLOTS = ["all", ...BOARD_SLOTS, ...PIECE_SLOTS];
+  for (const texture of TEXTURES) {
+    for (const slot of SLOTS) {
+      const set = setSlot(emptyMaterialSet(), slot, 1, { texture });
+      const min = roundTrips(set, `${slot} ${texture}`);
+      const part = PIECE_SLOTS.includes(slot)
+        ? min.players[1][slot]
+        : min[slot];
+      expect(part, `${slot} ${texture}`).toEqual({ texture });
+      expect(Object.keys(min), `${slot} ${texture}`).toEqual([
+        PIECE_SLOTS.includes(slot) ? "players" : slot,
+      ]);
+      // and under all of another texture, still its own
+      const under = setSlot(set, "all", 1, { texture: "wood", roughness: 0.1 });
+      if (slot !== "all") {
+        expect(
+          slotMaterial(minimizeMaterialSet(under), slot).texture,
+          `${slot} ${texture} under all`
+        ).toBe(texture);
+        roundTrips(under, `${slot} ${texture} under all`);
+      }
+    }
+  }
+  // Every field at a value of its own, one at a time, on each part and
+  // texture; and at exactly its default, which is left out
+  const values = (field, at) => {
+    if (LAYING_FIELDS.includes(field)) {
+      return {
+        layout: [...LAYOUTS, ...FRAME_LAYOUTS],
+        angle: [0, 15, 90, 165],
+        rings: [0, 1, 4],
+        ringAngle: [0, 45, 90],
+      }[field];
+    }
+    if (field === "border") {
+      return BORDERS;
+    }
+    return [0, 0.05, 0.3, at, 1].filter((value) => value !== undefined);
+  };
+  const OWN = [...FIELDS, "scaleY", "scaleZ", ...WOOD_FIELDS];
+  for (const texture of TEXTURES) {
+    for (const slot of SLOTS) {
+      for (const field of [...OWN, ...LAYING_FIELDS, "border"]) {
+        const look =
+          slot === "all" ? {} : textureDefaults(texture, SLOT_GROUP[slot]);
+        for (const value of values(field, look[field])) {
+          const set = setSlot(emptyMaterialSet(), slot, 1, {
+            texture,
+            [field]: value,
+          });
+          const min = roundTrips(set, `${slot} ${texture} ${field} ${value}`);
+          if (slot === "all") {
+            continue;
+          }
+          const part = PIECE_SLOTS.includes(slot)
+            ? min.players[1][slot]
+            : min[slot];
+          const read = PIECE_SLOTS.includes(slot)
+            ? set.players[1][slot]
+            : set[slot];
+          const base = PIECE_SLOTS.includes(slot)
+            ? setSlot(emptyMaterialSet(), slot, 1, { texture }).players[1][slot]
+            : setSlot(emptyMaterialSet(), slot, 1, { texture })[slot];
+          // (the field as read, against the texture's own for the part)
+          expect(
+            field in part,
+            `${slot} ${texture} ${field} ${value}: ${JSON.stringify(part)}`
+          ).toBe(read[field] !== base[field]);
+        }
+      }
+    }
+  }
+  // Players together and apart, player 2's kept under sync (it is stored)
+  const stone = { texture: "stone", roughness: 0.2 };
+  let set = setSync(setSlot(emptyMaterialSet(), "flat", 1, stone), false);
+  set = setSlot(set, "cap", 2, { texture: "metal" });
+  let min = roundTrips(set, "apart");
+  expect(min.players.sync).toBe(false);
+  expect(min.players[2]).toEqual({
+    flat: { texture: "stone", roughness: 0.2 },
+    cap: { texture: "metal" },
+  });
+  min = roundTrips(setSync(set, true), "together again");
+  expect(min.players).not.toHaveProperty("sync");
+  expect(min.players[2]).toHaveProperty("cap");
+  expect(
+    roundTrips(setSync(emptyMaterialSet(), false), "apart, empty")
+  ).toEqual({ players: { sync: false } });
+  // Glass's frost, on a part and on all
+  roundTrips(
+    {
+      all: { frost: 0.4 },
+      players: { 1: { flat: { texture: "wood", frost: 0.7 } } },
+    },
+    "frost"
+  );
+  // The old verbose form, nulls and all, and old stored shapes
+  roundTrips(
+    {
+      ...emptyMaterialSet(),
+      board: { texture: "wood", orientation: "framedDiagonal" },
+      frame: { texture: "wood", orientation: "seamlessVertical" },
+      players: {
+        sync: true,
+        1: { flat: { texture: "wood", colorVariation: 1, pattern: 0.3 } },
+      },
+    },
+    "old shapes"
+  );
+  // A few hundred random sets, junk among their values
+  const random = seeded(47);
+  const pickOf = (list) => list[Math.floor(random() * list.length)];
+  const JUNK = [null, "x", -1, 2, NaN, {}, undefined];
+  const randomMaterial = () => {
+    const material = {};
+    if (random() < 0.9) {
+      material.texture = pickOf(TEXTURES);
+    }
+    [...OWN, ...LAYING_FIELDS, "border"].forEach((field) => {
+      if (random() < 0.4) {
+        material[field] =
+          random() < 0.1
+            ? pickOf(JUNK)
+            : pickOf(values(field, Math.round(random() * 20) / 20));
+      }
+    });
+    return material;
+  };
+  for (let n = 0; n < 400; n++) {
+    const input = { players: {} };
+    if (random() < 0.5) input.all = randomMaterial();
+    BOARD_SLOTS.forEach((slot) => {
+      const r = random();
+      input[slot] = r < 0.4 ? randomMaterial() : r < 0.6 ? null : undefined;
+    });
+    [1, 2].forEach((player) => {
+      input.players[player] = {};
+      PIECE_SLOTS.forEach((slot) => {
+        if (random() < 0.4) input.players[player][slot] = randomMaterial();
+      });
+    });
+    if (random() < 0.5) input.players.sync = random() < 0.5;
+    roundTrips(input, `random ${n}: ${JSON.stringify(input)}`);
+  }
+});
+
+test("a minimized set writes only what differs from each part's own", () => {
+  const min = minimizeMaterialSet(AETHER_PASTE);
+  expect(min).toEqual({
+    all: { texture: "none", frost: 0.25, border: "ring" },
+    players: {
+      1: { flatBorder: { texture: "none" }, capBorder: { texture: "none" } },
+    },
+    board: { texture: "none" },
+    panel: { texture: "none" },
+  });
+  // (the sizes, as the report gives them)
+  expect(JSON.stringify(min).length).toBeLessThan(
+    JSON.stringify(AETHER_PASTE).length / 5
+  );
+  // A field whose default is the texture's own: metal's board roughness
+  // 0.35 is metal's, left out; 0.8 (Painted's) is not
+  expect(
+    minimizeMaterialSet({ board: { texture: "metal", roughness: 0.35 } })
+  ).toEqual({ board: { texture: "metal" } });
+  expect(
+    minimizeMaterialSet({ board: { texture: "metal", roughness: 0.8 } })
+  ).toEqual({ board: { texture: "metal", roughness: 0.8 } });
+  // Scale Y and Z read as Scale when absent, whatever the texture's look
+  // says: a metal board's own 0.1 is written
+  expect(
+    minimizeMaterialSet({ board: { texture: "metal", scaleY: 0.1 } })
+  ).toEqual({ board: { texture: "metal", scaleY: 0.1 } });
 });

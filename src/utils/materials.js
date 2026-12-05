@@ -511,6 +511,93 @@ export function normalizeMaterialSet(input) {
   return set;
 }
 
+// A set part as written out: its texture, and of its other fields only
+// those that differ from what the part reads with its texture alone (its
+// group's defaults for that texture, laid and bordered as the slot lays
+// and borders, normalizeSlot's)
+const minimizeSlot = (material, slot) => {
+  const base = normalizeSlot({ texture: material.texture }, slot);
+  const out = { texture: material.texture };
+  Object.keys(material).forEach((field) => {
+    if (field !== "texture" && !isEqual(material[field], base[field])) {
+      out[field] = material[field];
+    }
+  });
+  return out;
+};
+
+// The set as it is written out (task 47: a theme's export, Copy and Share,
+// the settings backup, what is stored), the inverse of normalizeMaterialSet:
+// normalizeMaterialSet(minimizeMaterialSet(x)) is normalizeMaterialSet(x).
+// Each set part minimizeSlot's (a part set to its texture's own look alone
+// is `{ texture }`, which is not the same as unset: it takes nothing from
+// its parent); Everything's as it is kept (only what it sets); unset parts,
+// a player with none set, `players` with neither and `sync` at its default
+// (on) left out. An empty set is `{}`.
+export function minimizeMaterialSet(input) {
+  const set = normalizeMaterialSet(input);
+  const out = {};
+  if (set.all) {
+    out.all = cloneDeep(set.all);
+  }
+  const players = {};
+  [1, 2].forEach((player) => {
+    const slots = {};
+    PIECE_SLOTS.forEach((slot) => {
+      const material = set.players[player][slot];
+      if (material) {
+        slots[slot] = minimizeSlot(material, slot);
+      }
+    });
+    if (Object.keys(slots).length) {
+      players[player] = slots;
+    }
+  });
+  if (!set.players.sync) {
+    players.sync = false;
+  }
+  if (Object.keys(players).length) {
+    out.players = players;
+  }
+  BOARD_SLOTS.forEach((slot) => {
+    if (set[slot]) {
+      out[slot] = minimizeSlot(set[slot], slot);
+    }
+  });
+  return out;
+}
+
+// A theme as written out: its materials minimizeMaterialSet's, or none at
+// all where they are empty (or not a set); the theme itself untouched
+export function minimizeThemeMaterials(theme) {
+  if (!isPlainObject(theme) || !("materials" in theme)) {
+    return theme;
+  }
+  const { materials, ...rest } = theme;
+  const minimized = isPlainObject(materials)
+    ? minimizeMaterialSet(materials)
+    : {};
+  return Object.keys(minimized).length
+    ? { ...rest, materials: minimized }
+    : rest;
+}
+
+// A ui setting's value as stored (LocalStorage, the settings backup): my
+// materials (`board3DMaterials`), the saved themes' (`themes`) and the
+// shown theme's (`theme`) as written out; anything else as it is
+export function storedUI(key, value) {
+  switch (key) {
+    case "board3DMaterials":
+      return minimizeMaterialSet(value);
+    case "themes":
+      return Array.isArray(value) ? value.map(minimizeThemeMaterials) : value;
+    case "theme":
+      return minimizeThemeMaterials(value);
+    default:
+      return value;
+  }
+}
+
 // Any slot that shows has a material; with sync on, player 2's slots are
 // hidden and do not count
 export function hasMaterials(set) {

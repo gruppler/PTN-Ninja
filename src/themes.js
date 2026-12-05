@@ -10,7 +10,10 @@ import {
   omit,
   pick,
 } from "lodash";
-import { normalizeMaterialSet } from "./utils/materials";
+import {
+  minimizeThemeMaterials,
+  normalizeMaterialSet,
+} from "./utils/materials";
 import { COLOR_FALLBACKS, pieceColor } from "./utils/pieceColors";
 
 export const PRIMARY_COLOR_IDS = [
@@ -349,8 +352,11 @@ export const stripHiddenThemeColors = (theme) => {
   };
 };
 
+// (its 3D materials as written out: minimizeThemeMaterials)
 export const themeForExport = (theme, board = false) => {
-  const sanitized = stripHiddenThemeColors(stripComputedThemeProps(theme));
+  const sanitized = stripHiddenThemeColors(
+    stripComputedThemeProps(minimizeThemeMaterials(theme))
+  );
   return board ? boardOnly(sanitized) : sanitized;
 };
 

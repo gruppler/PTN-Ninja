@@ -1,7 +1,11 @@
 import { LocalStorage, Platform } from "quasar";
 import { cloneDeep, defaultsDeep, pick } from "lodash";
-import { THEMES } from "../../themes";
-import { emptyMaterialSet } from "../../utils/materials";
+import { THEMES, normalizeThemeMaterials } from "../../themes";
+import {
+  emptyMaterialSet,
+  normalizeMaterialSet,
+  storedUI,
+} from "../../utils/materials";
 import { migratePieceBorders } from "../../utils/pieceBorders";
 import { TIERS } from "../../utils/quality";
 
@@ -305,12 +309,29 @@ if (!state.embed && LocalStorage.has("board3DPieceBorders")) {
   }
   try {
     if (migrated) {
-      LocalStorage.set("board3DMaterials", migrated);
+      LocalStorage.set(
+        "board3DMaterials",
+        storedUI("board3DMaterials", migrated)
+      );
     }
     LocalStorage.remove("board3DPieceBorders");
   } catch (error) {
     // Kept for this visit; it's tried again on the next
   }
+}
+
+// Material sets are stored as written out (utils/materials.js storedUI,
+// task 47), and held whole: my materials, and each theme's. (After the
+// Piece Borders migration above, which reads a set as it was stored: a
+// part whole already would seem to say its border.)
+state.board3DMaterials = normalizeMaterialSet(state.board3DMaterials);
+if (Array.isArray(state.themes)) {
+  state.themes = state.themes.map((theme) =>
+    theme && typeof theme === "object" ? normalizeThemeMaterials(theme) : theme
+  );
+}
+if (state.theme && typeof state.theme === "object") {
+  normalizeThemeMaterials(state.theme);
 }
 
 // An embed is silent unless its URL asks for sound

@@ -17,6 +17,7 @@ const {
   FIELD_ORDER,
   LAYING_FIELDS,
   emptyMaterialSet,
+  minimizeMaterialSet,
   normalizeMaterialSet,
   textureDefaults,
 } = require("../../src/utils/materials.js");
@@ -3995,20 +3996,22 @@ test("Copy gives the set viewed, which Import in a fresh page puts back exactly"
     await stubClipboard(page, "");
     expect(await targetShown(page)).toBe("theme");
     await expect(copyButton(page)).toHaveText(/^(Copy|Share)$/i);
-    // As saved, then with an unsaved edit: as shown
-    expect(await copied(page)).toEqual(STONE_SET);
+    // As saved, then with an unsaved edit: as shown, written out minimized
+    // (task 47)
+    expect(await copied(page)).toEqual(minimizeMaterialSet(STONE_SET));
     await chooseSlot(page, "board");
     await chooseTexture(page, "Wood");
     const drawn = await store(page, "state.ui.theme.materials");
     expect(drawn.board.texture).toBe("wood");
     codes.theme = await copied(page);
-    expect(codes.theme).toEqual(drawn);
+    expect(codes.theme).toEqual(minimizeMaterialSet(drawn));
+    expect(normalizeMaterialSet(codes.theme)).toEqual(drawn);
     // (the set alone: no colours, no name)
     expect(codes.theme).not.toHaveProperty("colors");
     expect(codes.theme).not.toHaveProperty("name");
     await chooseTarget(page, "mine");
     codes.mine = await copied(page);
-    expect(codes.mine).toEqual(normalizeMaterialSet(METAL));
+    expect(codes.mine).toEqual(minimizeMaterialSet(METAL));
     await closeMaterials(page);
   } finally {
     await unstubClipboard(page);
@@ -4025,17 +4028,19 @@ test("Copy gives the set viewed, which Import in a fresh page puts back exactly"
     await importCode(fresh, JSON.stringify(codes.theme));
     await expect
       .poll(() => store(fresh, "state.ui.theme.materials"))
-      .toEqual(codes.theme);
+      .toEqual(normalizeMaterialSet(codes.theme));
     await chooseTarget(fresh, "mine");
     await importCode(fresh, JSON.stringify(codes.mine));
-    await expect.poll(() => materials(fresh)).toEqual(codes.mine);
+    await expect
+      .poll(() => materials(fresh))
+      .toEqual(normalizeMaterialSet(codes.mine));
     // (the theme's, saved, reproduce the copy)
     await chooseTarget(fresh, "theme");
     await saveButton(fresh).click();
     await expect(dialog(fresh)).toHaveCount(0);
     await expect
       .poll(async () => (await savedTheme(fresh, `${SAVED}-classic`)).materials)
-      .toEqual(codes.theme);
+      .toEqual(normalizeMaterialSet(codes.theme));
   } finally {
     await context.close();
   }

@@ -18,6 +18,7 @@ import {
   notifyHint,
 } from "../../utilities";
 import { THEMES, parseImportedTheme } from "../../themes";
+import { storedUI } from "../../utils/materials";
 import { preload as preloadTakAnnotator } from "../../bots/tak-annotator";
 import { SHORTENER_SERVICE } from "../../constants";
 import { i18n } from "../../boot/i18n";
@@ -128,7 +129,7 @@ export const SET_THEME = ({ state, getters, commit, rootState }, theme) => {
   }
   if (!state.embed) {
     try {
-      LocalStorage.set("theme", theme);
+      LocalStorage.set("theme", storedUI("theme", theme));
       if (theme.id) {
         LocalStorage.set("themeID", theme.id);
       }
@@ -170,7 +171,7 @@ export const SET_UI = (
   if (key in state.defaults) {
     if (!state.embed) {
       try {
-        LocalStorage.set(key, value);
+        LocalStorage.set(key, storedUI(key, value));
       } catch (error) {
         if (error.code === 22) {
           error = "localstorageFull";

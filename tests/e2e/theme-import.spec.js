@@ -1,7 +1,10 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
 const { themeForExport } = require("../../src/themes.js");
-const { normalizeMaterialSet } = require("../../src/utils/materials.js");
+const {
+  minimizeMaterialSet,
+  normalizeMaterialSet,
+} = require("../../src/utils/materials.js");
 
 /**
  * Importing theme code from Settings and the embed config, without opening
@@ -227,8 +230,10 @@ test.describe("theme import", () => {
     }, materials);
     try {
       expect(saved.materials).toEqual(materials);
+      // (written out minimized: task 47)
       const code = themeForExport(saved);
-      expect(code.materials).toEqual(materials);
+      expect(code.materials).toEqual(minimizeMaterialSet(materials));
+      expect(normalizeMaterialSet(code.materials)).toEqual(materials);
       const imported = await page.evaluate(
         (json) => window.app.$store.dispatch("ui/IMPORT_THEME", json),
         JSON.stringify(code)

@@ -237,6 +237,7 @@ import {
   emptyMaterialSet,
   hasMaterials,
   normalMaterialTarget,
+  minimizeMaterialSet,
   normalizeMaterialSet,
 } from "../utils/materials";
 import { COLOR_FALLBACKS } from "../utils/pieceColors";
@@ -663,7 +664,7 @@ export default {
         title:
           this.$t("Materials") +
           (this.target === "theme" ? " – " + this.theme.name : ""),
-        text: JSON.stringify(normalizeMaterialSet(cloneDeep(this.materials))),
+        text: JSON.stringify(minimizeMaterialSet(this.materials)),
       });
     },
     // Materials code (a set, or a whole theme with materials: those alone)

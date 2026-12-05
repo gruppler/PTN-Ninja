@@ -15,6 +15,7 @@
 
 import { SETTINGS, UNLISTED } from "./registry";
 import { migratePieceBorders } from "../utils/pieceBorders";
+import { storedUI } from "../utils/materials";
 
 export const FORMAT = "ptn-ninja-settings";
 export const VERSION = 1;
@@ -60,7 +61,11 @@ export function exportSettings(storage, { appVersion } = {}) {
   BACKUP_IDS.forEach((id) => {
     const key = keyOf(id);
     if (storage.has(key)) {
-      settings[id] = storage.getItem(key);
+      // (material sets as written out: one stored before task 47, in full,
+      // is minimized here as it is the next time it is stored)
+      settings[id] = id.startsWith("ui:")
+        ? storedUI(key, storage.getItem(key))
+        : storage.getItem(key);
     }
   });
   return {
