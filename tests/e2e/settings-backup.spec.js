@@ -312,12 +312,13 @@ test.describe("settings backup", () => {
     await fresh.context.close();
   });
 
-  // (task 47) Material sets are written out minimized
-  // (utils/materials.js minimizeMaterialSet): stored that way, my
-  // materials and each saved theme's, and so backed up; one stored before,
-  // in full, backs up minimized too. Read back, each is whole again, as it
-  // was.
-  test("material sets are stored and backed up minimized, and read back whole", async ({
+  // (task 47) Material sets are stored whole, my materials and each saved
+  // theme's, so that a saved look stays as it is when a default changes
+  // later; they are written out minimized (utils/materials.js
+  // minimizeMaterialSet) in a backup, as in a theme's export. One stored
+  // minimized (as this branch stored them for a while) is read whole and
+  // stored whole again; one imported from a backup is stored whole.
+  test("material sets are stored whole, backed up minimized, and read back whole", async ({
     browser,
   }, testInfo) => {
     const baseURL = testInfo.project.use.baseURL;
@@ -348,49 +349,52 @@ test.describe("settings backup", () => {
       board3DMaterials: MATERIALS,
       themes: [THEME, BARE],
     });
-    const stored = (key) =>
-      source.page.evaluate(
-        (key) => window.app.$q.localStorage.getItem(key),
-        key
-      );
-    expect(await stored("board3DMaterials")).toEqual(
-      minimizeMaterialSet(MATERIALS)
-    );
-    const themes = await stored("themes");
-    expect(themes[0].materials).toEqual({
-      players: { 1: { flat: { texture: "wood" } } },
-      board: { texture: "stone", roughness: 0.2 },
-    });
-    // (an empty set: no materials at all)
-    expect(themes[1]).not.toHaveProperty("materials");
-    // Held whole in the store
+    const stored = (page, key) =>
+      page.evaluate((key) => window.app.$q.localStorage.getItem(key), key);
+    expect(await stored(source.page, "board3DMaterials")).toEqual(MATERIALS);
+    const themes = await stored(source.page, "themes");
+    expect(themes[0].materials).toEqual(THEME.materials);
+    expect(themes[1].materials).toEqual(emptyMaterialSet());
     expect(await ui(source.page, "board3DMaterials")).toEqual(MATERIALS);
+    // Backed up minimized
     const data = await exportFile(source.page);
     expect(data.settings["ui:board3DMaterials"]).toEqual(
       minimizeMaterialSet(MATERIALS)
     );
-    expect(data.settings["ui:themes"][0].materials).toEqual(
-      themes[0].materials
-    );
-    // A set stored before, in full: read whole, backed up minimized
+    expect(data.settings["ui:themes"][0].materials).toEqual({
+      players: { 1: { flat: { texture: "wood" } } },
+      board: { texture: "stone", roughness: 0.2 },
+    });
+    // (an empty set: no materials at all)
+    expect(data.settings["ui:themes"][1]).not.toHaveProperty("materials");
+    // A set stored minimized: read whole, and stored whole again
     await source.page.evaluate(
-      (full) => window.app.$q.localStorage.set("board3DMaterials", full),
-      MATERIALS
+      ([materials, themes]) => {
+        const storage = window.app.$q.localStorage;
+        storage.set("board3DMaterials", materials);
+        storage.set("themes", themes);
+      },
+      [minimizeMaterialSet(MATERIALS), data.settings["ui:themes"]]
     );
     await source.page.reload();
     await ready(source.page);
     expect(await ui(source.page, "board3DMaterials")).toEqual(MATERIALS);
-    expect(
-      (await exportFile(source.page)).settings["ui:board3DMaterials"]
-    ).toEqual(minimizeMaterialSet(MATERIALS));
+    expect(await stored(source.page, "board3DMaterials")).toEqual(MATERIALS);
+    expect((await stored(source.page, "themes"))[0].materials).toEqual(
+      THEME.materials
+    );
     await source.context.close();
-    // Imported elsewhere: whole again
+    // Imported elsewhere: whole again, in the store and as stored
     const target = await freshPage(browser, baseURL);
     await importFile(target.page, data);
     expect(await ui(target.page, "board3DMaterials")).toEqual(MATERIALS);
+    expect(await stored(target.page, "board3DMaterials")).toEqual(MATERIALS);
     const saved = await ui(target.page, "themes");
     expect(saved[0].materials).toEqual(THEME.materials);
     expect(saved[1]).not.toHaveProperty("materials");
+    expect((await stored(target.page, "themes"))[0].materials).toEqual(
+      THEME.materials
+    );
     await target.context.close();
   });
 
@@ -591,10 +595,10 @@ test.describe("settings backup", () => {
     );
     expect(result.skipped).toEqual([]);
     expect(storage.has("board3DPieceBorders")).toBe(false);
-    expect(storage.get("board3DMaterials")).toEqual({
-      ...emptyMaterialSet(),
-      all: { border: "none" },
-    });
+    // (stored whole, as the store holds it)
+    expect(storage.get("board3DMaterials")).toEqual(
+      normalizeMaterialSet({ ...emptyMaterialSet(), all: { border: "none" } })
+    );
     await context.close();
   });
 

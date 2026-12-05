@@ -51,7 +51,7 @@ const {
 } = require("../../src/scene3d/textures.js");
 const { parseImportedTheme } = require("../../src/themes.js");
 const { squarePattern } = require("../../src/scene3d/layout.js");
-const { pick } = require("lodash");
+const { pick, pickBy } = require("lodash");
 
 const PIECE = {
   texture: "none",
@@ -2495,12 +2495,45 @@ test("the built-in themes carry Craig's materials as pasted", () => {
     expect(normalizeMaterialSet(theme.materials), id).toEqual(
       normalizeMaterialSet(JSON.parse(pasted))
     );
-    // (written minimized)
-    expect(theme.materials, id).toEqual(
-      minimizeMaterialSet(JSON.parse(pasted))
-    );
+    // (written out in full)
+    expect(theme.materials, id).toEqual(whole(JSON.parse(pasted)));
   }
 });
+// (task 47 fix 1) A set as a built-in writes it: whole, every part it sets
+// with every field (normalizeMaterialSet's), its unset parts left out
+const whole = (materials) => {
+  const set = normalizeMaterialSet(materials);
+  const out = {};
+  if (set.all) {
+    out.all = set.all;
+  }
+  out.players = { sync: set.players.sync };
+  [1, 2].forEach((player) => {
+    const slots = pickBy(set.players[player], Boolean);
+    if (Object.keys(slots).length) {
+      out.players[player] = slots;
+    }
+  });
+  BOARD_SLOTS.forEach((slot) => {
+    if (set[slot]) {
+      out[slot] = set[slot];
+    }
+  });
+  return out;
+};
+
+// (task 47 fix 1) Every built-in's set is written out whole, as it reads
+// today, so that a later change to a texture's look or a default leaves it
+// as it is: none is partial
+test("every built-in theme's materials are written out whole", () => {
+  const { THEMES } = require("../../src/themes.js");
+  const built = THEMES.filter((theme) => theme.materials);
+  expect(built.length).toBeGreaterThanOrEqual(12);
+  built.forEach((theme) =>
+    expect(theme.materials, theme.id).toEqual(whole(theme.materials))
+  );
+});
+
 
 // (task 47) Aether is Craig's "Aether 2" as pasted (its colours, vars and
 // board), the materials above: exported, it reads back as the paste; and

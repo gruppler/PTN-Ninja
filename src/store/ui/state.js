@@ -1,5 +1,5 @@
 import { LocalStorage, Platform } from "quasar";
-import { cloneDeep, defaultsDeep, pick } from "lodash";
+import { cloneDeep, defaultsDeep, isEqual, pick } from "lodash";
 import { THEMES, normalizeThemeMaterials } from "../../themes";
 import {
   emptyMaterialSet,
@@ -328,10 +328,12 @@ if (!state.embed && LocalStorage.has("board3DPieceBorders")) {
   }
 }
 
-// Material sets are stored as written out (utils/materials.js storedUI,
-// task 47), and held whole: my materials, and each theme's. (After the
-// Piece Borders migration above, which reads a set as it was stored: a
-// part whole already would seem to say its border.)
+// Material sets are held and stored whole (utils/materials.js storedUI):
+// my materials, and each theme's. One stored minimized (as this branch
+// stored them for a while in task 47) is read whole against today's
+// defaults and stored so, once, so that a later change to a default leaves
+// it as it is. (After the Piece Borders migration above, which reads a set
+// as it was stored: a part whole already would seem to say its border.)
 state.board3DMaterials = normalizeMaterialSet(state.board3DMaterials);
 if (Array.isArray(state.themes)) {
   state.themes = state.themes.map((theme) =>
@@ -345,6 +347,20 @@ if (state.theme && typeof state.theme === "object") {
 // An embed is silent unless its URL asks for sound
 if (state.embed) state.sound = "off";
 
+if (!state.embed) {
+  ["board3DMaterials", "themes", "theme"].forEach((key) => {
+    if (
+      LocalStorage.has(key) &&
+      !isEqual(LocalStorage.getItem(key), storedUI(key, state[key]))
+    ) {
+      try {
+        LocalStorage.set(key, storedUI(key, state[key]));
+      } catch (error) {
+        // Kept for this visit; it's tried again on the next
+      }
+    }
+  });
+}
 // Backward compatibility
 defaultsDeep(state, defaultState);
 if (

@@ -526,8 +526,9 @@ const minimizeSlot = (material, slot) => {
   return out;
 };
 
-// The set as it is written out (task 47: a theme's export, Copy and Share,
-// the settings backup, what is stored), the inverse of normalizeMaterialSet:
+// The set as it is written out for a person (task 47: a theme's export,
+// Copy and Share, the settings backup; never what is stored, which is
+// whole: storedUI), the inverse of normalizeMaterialSet:
 // normalizeMaterialSet(minimizeMaterialSet(x)) is normalizeMaterialSet(x).
 // Each set part minimizeSlot's (a part set to its texture's own look alone
 // is `{ texture }`, which is not the same as unset: it takes nothing from
@@ -582,11 +583,41 @@ export function minimizeThemeMaterials(theme) {
     : rest;
 }
 
-// A ui setting's value as stored (LocalStorage, the settings backup): my
-// materials (`board3DMaterials`), the saved themes' (`themes`) and the
-// shown theme's (`theme`) as written out; anything else as it is
+// A theme with its materials whole (normalizeMaterialSet's), or none at all
+// where they are not a set; the theme itself untouched
+const wholeThemeMaterials = (theme) => {
+  if (!isPlainObject(theme) || !("materials" in theme)) {
+    return theme;
+  }
+  const { materials, ...rest } = theme;
+  return isPlainObject(materials)
+    ? { ...rest, materials: normalizeMaterialSet(materials) }
+    : rest;
+};
+
+// A ui setting's value as stored (LocalStorage): my materials
+// (`board3DMaterials`), the saved themes' (`themes`) and the shown theme's
+// (`theme`) whole, so that a saved look stays as it is when a texture's
+// look or a default changes later (one written out minimized, read back,
+// is whole against the defaults it is read with); anything else as it is
 export function storedUI(key, value) {
   switch (key) {
+  switch (key) {
+    case "board3DMaterials":
+      return normalizeMaterialSet(value);
+    case "themes":
+      return Array.isArray(value) ? value.map(wholeThemeMaterials) : value;
+    case "theme":
+      return wholeThemeMaterials(value);
+    default:
+      return value;
+  }
+}
+
+// A ui setting's value as written out for a person (the settings backup):
+// material sets minimized, as the theme's export and Copy write them;
+// anything else as it is
+export function exportedUI(key, value) {
     case "board3DMaterials":
       return minimizeMaterialSet(value);
     case "themes":

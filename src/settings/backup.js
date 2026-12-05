@@ -15,7 +15,7 @@
 
 import { SETTINGS, UNLISTED } from "./registry";
 import { migratePieceBorders } from "../utils/pieceBorders";
-import { storedUI } from "../utils/materials";
+import { exportedUI, storedUI } from "../utils/materials";
 
 export const FORMAT = "ptn-ninja-settings";
 export const VERSION = 1;
@@ -61,10 +61,10 @@ export function exportSettings(storage, { appVersion } = {}) {
   BACKUP_IDS.forEach((id) => {
     const key = keyOf(id);
     if (storage.has(key)) {
-      // (material sets as written out: one stored before task 47, in full,
-      // is minimized here as it is the next time it is stored)
+      // (material sets as written out for a person: minimized, as a
+      // theme's export writes them)
       settings[id] = id.startsWith("ui:")
-        ? storedUI(key, storage.getItem(key))
+        ? exportedUI(key, storage.getItem(key))
         : storage.getItem(key);
     }
   });
@@ -153,7 +153,13 @@ export function importSettings(storage, input) {
     if (device.has(id) && storage.has(key)) {
       kept.push(id);
     } else if (id in data.settings && data.settings[id] !== undefined) {
-      storage.set(key, data.settings[id]);
+      // (material sets stored whole, against today's defaults)
+      storage.set(
+        key,
+        id.startsWith("ui:")
+          ? storedUI(key, data.settings[id])
+          : data.settings[id]
+      );
       applied.push(id);
     } else if (storage.has(key)) {
       storage.remove(key);
