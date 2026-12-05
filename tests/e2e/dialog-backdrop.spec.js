@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require("./helpers");
+const { clickBeside, test, expect } = require("./helpers");
 
 /**
  * A click on the background closes a dialog, unless it's an edit dialog with
@@ -17,23 +17,6 @@ const open = async (page, path) => {
 const dialog = (page) => page.locator(".q-dialog");
 // The corner of the screen, well outside any dialog that isn't maximized
 const clickBackground = (page) => page.mouse.click(5, 5);
-// A click beside a seamless dialog, where a backdrop would be: the edge of
-// the board's space, clear of the board. Whether the page's own element
-// was there to take it.
-const clickBeside = async (page) => {
-  const space = await page.locator(".board-space").boundingBox();
-  const x = space.x + 4;
-  const y = space.y + space.height / 2;
-  const onPage = await page.evaluate(
-    ([x, y]) =>
-      document.elementFromPoint(x, y) ===
-      document.querySelector(".board-space"),
-    [x, y]
-  );
-  await page.mouse.click(x, y);
-  return onPage;
-};
-
 test.describe("clicking a dialog's background", () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });

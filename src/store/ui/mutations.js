@@ -73,6 +73,11 @@ export const SET_TIER_DRAWN = (state, tier) => {
   state.tierDrawn = tier || null;
 };
 
+// Whether this browser can draw the 3D scene
+export const SET_WEBGL = (state, drawable) => {
+  state.webGL = drawable;
+};
+
 export const SET_TRANSFORM_HELD = (state, held) => {
   state.transformHeld = held;
 };

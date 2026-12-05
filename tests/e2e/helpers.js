@@ -777,7 +777,27 @@ async function expectUnchanged(page, before) {
 // Separates the plies in snapshot lines
 const SEP = " | ";
 
+/**
+ * A click beside a seamless dialog, where a backdrop would be: the edge of
+ * the board's space, clear of the board. Returns whether the page's own
+ * element was there to take it (so that a hidden overlay can't).
+ */
+const clickBeside = async (page) => {
+  const space = await page.locator(".board-space").boundingBox();
+  const x = space.x + 4;
+  const y = space.y + space.height / 2;
+  const onPage = await page.evaluate(
+    ([x, y]) =>
+      document.elementFromPoint(x, y) ===
+      document.querySelector(".board-space"),
+    [x, y]
+  );
+  await page.mouse.click(x, y);
+  return onPage;
+};
+
 module.exports = {
+  clickBeside,
   SEP,
   PLAIN_THEMES,
   plainThemes,

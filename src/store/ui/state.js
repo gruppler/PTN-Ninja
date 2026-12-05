@@ -262,6 +262,10 @@ const state = {
   // The Quality tier the 3D scene draws at, null without a scene
   // (BoardScene); Auto's tier may be ahead of the one stored
   tierDrawn: null,
+  // Whether this browser can draw the 3D scene: null until it is known
+  // (the 3D button's hint asks, and a scene that couldn't be made says
+  // not), as 2.5D is shown instead
+  webGL: null,
   // Whether a hotkey that turns or flips the board is held down
   // (BoardToggles)
   transformHeld: false,
@@ -343,10 +347,6 @@ if (Array.isArray(state.themes)) {
 if (state.theme && typeof state.theme === "object") {
   normalizeThemeMaterials(state.theme);
 }
-
-// An embed is silent unless its URL asks for sound
-if (state.embed) state.sound = "off";
-
 if (!state.embed) {
   ["board3DMaterials", "themes", "theme"].forEach((key) => {
     if (
@@ -361,6 +361,10 @@ if (!state.embed) {
     }
   });
 }
+
+// An embed is silent unless its URL asks for sound
+if (state.embed) state.sound = "off";
+
 // Backward compatibility
 defaultsDeep(state, defaultState);
 if (

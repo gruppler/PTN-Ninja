@@ -1709,6 +1709,7 @@ export default {
     sceneUnavailable() {
       this.sceneState = "failed";
       this.sceneBuilding = false;
+      this.$store.commit("ui/SET_WEBGL", false);
       if (!noWebGLNoticed) {
         noWebGLNoticed = true;
         this.notifyWarning("noWebGL");

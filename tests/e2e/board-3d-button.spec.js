@@ -85,7 +85,7 @@ test.describe("3D button", () => {
     ]);
   });
 
-  test("is disabled where the 3D Board row is: a link that names it", async ({
+  test("is disabled where the Board View row is: a link that names it", async ({
     page,
   }) => {
     await page.goto("/" + compress(PTN) + "&board3D=true");
@@ -147,6 +147,37 @@ test.describe("3D button", () => {
     await expect.poll(() => boardView(page)).toBe("2.5d");
     await expect(button.locator(".q-icon")).toHaveClass(/mdi-checkerboard/);
     await hint("2D Board");
+  });
+
+  // Where the browser can't draw the 3D scene the board shows 2.5D for 3D
+  // (Board.vue sceneUnavailable), and the hint says so, from the first
+  // time it shows
+  test("its hint says 2.5D where the browser can't draw 3D", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+        return /webgl/.test(type) ? null : getContext.call(this, type, ...rest);
+      };
+    });
+    await openGame(page);
+    const button = page.locator(".board-toggles .board-3d-btn");
+    const tooltip = page.locator(".q-tooltip").last();
+    await button.hover();
+    await expect(tooltip).toContainText("2.5D Board");
+    await expect(tooltip).not.toContainText("3D Board");
+    expect(await page.evaluate(() => window.app.$store.state.ui.webGL)).toBe(
+      false
+    );
+    // What it switches to: the 2.5D board
+    await button.click();
+    await expect.poll(() => boardView(page)).toBe("3d");
+    await expect(page.locator(".board-space.board-3D")).toHaveCount(1);
+    await expect(page.locator(".board-space.board-scene")).toHaveCount(0);
+    expect(
+      await page.locator(".board-container .stone").count()
+    ).toBeGreaterThan(0);
   });
 });
 

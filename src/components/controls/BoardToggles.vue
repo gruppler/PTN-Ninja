@@ -83,7 +83,7 @@
         flat
         round
       >
-        <hint>
+        <hint @before-show="askWebGL">
           {{ $t(board3DTarget) }}
           <div v-if="hotkeys.UI.board3D">
             {{ $t("Hotkey") }}: {{ hotkeysFormatted.UI.board3D }}
@@ -327,11 +327,13 @@ export default {
       return this.$store.state.ui.board3D;
     },
     // The view the 3D button switches to: 2D from a tilted view, or else
-    // the tilted view used last (utils/boardView.js)
+    // the tilted view used last (utils/boardView.js), but 2.5D where the
+    // browser can't draw the 3D scene, as the board then shows
     board3DTarget() {
+      const { board25D, webGL } = this.$store.state.ui;
       return this.board3D
         ? "2D Board"
-        : this.$store.state.ui.board25D
+        : board25D || webGL === false
         ? "2.5D Board"
         : "3D Board";
     },
@@ -391,6 +393,24 @@ export default {
         sections[section.key] = open && section.key === key;
       });
       this.$store.dispatch("ui/SET_UI", ["boardMenuSections", sections]);
+    },
+    // Before the 3D button's hint first shows: whether this browser can
+    // make a WebGL 2 context, the 3D scene's (the context let go at once)
+    askWebGL() {
+      if (this.$store.state.ui.webGL !== null) {
+        return;
+      }
+      let context = null;
+      try {
+        context = document.createElement("canvas").getContext("webgl2");
+      } catch (error) {
+        context = null;
+      }
+      if (context) {
+        const lose = context.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+      }
+      this.$store.commit("ui/SET_WEBGL", Boolean(context));
     },
     resetTransform() {
       this.$store.dispatch("ui/RESET_TRANSFORM");

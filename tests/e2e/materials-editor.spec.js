@@ -5,6 +5,7 @@
 // None of it needs WebGL but the last test, which watches the board drawn
 // live behind the dialog.
 const {
+  clickBeside,
   test,
   expect,
   loadPTN,
@@ -575,29 +576,27 @@ test("Glass on a built-in theme makes a theme of your own only on Save", async (
 // The editor is seamless: it has no backdrop, and a click beside it is the
 // page's, as with no dialog open (src/utils/seamlessDialogs.js). So it stays
 // open, its materials changed or not. The click lands at the edge of the
-// board's space, clear of the board, where a backdrop would be; this says
-// whether the page's own element was there to take it.
-const clickBeside = async (page) => {
-  const space = await page.locator(".board-space").boundingBox();
-  const x = space.x + 4;
-  const y = space.y + space.height / 2;
-  const onPage = await page.evaluate(
-    ([x, y]) =>
-      document.elementFromPoint(x, y) ===
-      document.querySelector(".board-space"),
-    [x, y]
+// board's space, clear of the board, where a backdrop would be
+// (helpers.js clickBeside). Once the page has drawn twice since, a click
+// that closed it would have begun to: its route left.
+const stillOpen = async (page) => {
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      )
   );
-  await page.mouse.click(x, y);
-  return onPage;
+  expect(
+    await page.evaluate(() => window.app.$route.path.includes("/materials"))
+  ).toBe(true);
+  await expect(dialog(page)).toHaveCount(1);
 };
-
 test("a click beside the editor leaves it open, unchanged", async ({
   page,
 }) => {
   await openMaterials(page);
   expect(await clickBeside(page)).toBe(true);
-  await page.waitForTimeout(400);
-  await expect(dialog(page)).toHaveCount(1);
+  await stillOpen(page);
   expect(await store(page, "getters['themeEditor/unsaved']('materials')")).toBe(
     false
   );
@@ -612,8 +611,7 @@ test("a click beside the editor leaves it open, changed", async ({ page }) => {
     .poll(() => store(page, "getters['themeEditor/unsaved']('materials')"))
     .toBe(true);
   expect(await clickBeside(page)).toBe(true);
-  await page.waitForTimeout(400);
-  await expect(dialog(page)).toHaveCount(1);
+  await stillOpen(page);
   // (Cancel: classic's colours back)
   await closeMaterials(page);
 });
@@ -771,6 +769,8 @@ test("Glass is offered for the pieces' parts alone, and no Rings part", async ({
   expect(await store(page, "state.ui.theme.colors.board3")).toBe("#b6cdcf88");
   expect((await savedTheme(page, id)).colors.board3).toBe("#b6cdcf88");
   await closeMaterials(page);
+});
+
 // (task 47 fix 1) A board-side part's swatch shows the colour 2D and 3D
 // show there: Ignis's see-through board1, board2 and board3 laid over what
 // 2D draws beneath them (the frame, secondary, opaque; its diamonds on
@@ -806,8 +806,6 @@ test("a see-through board colour's swatch is the colour 2D shows", async ({
   // (and not the colour with its alpha dropped)
   expect(await swatchOf("board1")).not.toBe(rgb(colors.board1.slice(0, 7)));
   await closeMaterials(page);
-});
-
 });
 
 // Dark Squares is offered wherever its colour is drawn: on a checkered
