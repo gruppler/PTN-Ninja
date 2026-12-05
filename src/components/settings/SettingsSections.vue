@@ -2,10 +2,13 @@
   <div class="settings-sections">
     <settings-section
       v-for="s in sections"
-      :key="s.category.id + '/' + s.section.id"
+      :key="key(s)"
       :category="s.category.id"
       :section="s.section.id"
       :title="title(s)"
+      :collapsible="collapsible"
+      :open="isOpen(key(s))"
+      @update:open="$emit('update:open', key(s), $event)"
     />
   </div>
 </template>
@@ -23,7 +26,16 @@ import { CATEGORIES } from "../../settings/registry";
 export default {
   name: "SettingsSections",
   inject: { settingsScope: { default: null } },
+  props: {
+    // Each section collapsible, open as `open` says
+    collapsible: Boolean,
+    // Whether the section "<category>/<section>" is open
+    isOpen: { type: Function, default: () => true },
+  },
   methods: {
+    key({ category, section }) {
+      return category.id + "/" + section.id;
+    },
     // The category's name alone when the section's is the same, or the
     // category has no other section
     title({ category, section }) {

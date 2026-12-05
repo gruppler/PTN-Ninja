@@ -37,6 +37,7 @@ export default {
   Branches: "Branches",
   "2D Board": "2D Board",
   "3D Board": "3D Board",
+  "3D Board Button": "3D Board Button",
   Cancel: "Cancel",
   "Cancel Move": "Cancel Move",
   "Center Stack Counts": "Center Stack Counts",
@@ -786,6 +787,31 @@ export default {
       notifications: "Notifications",
     },
     hiddenEngines: "Hidden",
+    hints: {
+      board3DBtn: "A button over the board switching it between 2D and 3D",
+      boardPrefsBtn: "A button over the board opening a menu of board settings",
+      boardTransformBtn: "A button over the board to rotate and flip it",
+      currentMove:
+        "The current move under the board starts unfolded instead of folded away",
+      disableBoard:
+        "The game can't be changed: no moves on the board or by hotkey, no undo, and no playing suggestions",
+      disableNavigation:
+        "No playback controls or scrub bar, and moves can't be stepped through, clicked or undone",
+      disableNotes: "No Notes panel, and no button to show it",
+      disablePTN:
+        "No PTN panel, no button to show it, and no current move under the board",
+      disablePTNTools:
+        "No toolbar above the PTN panel, and no evaluation buttons below it",
+      disableStoneCycling:
+        "Clicking the stone just placed doesn't change its type",
+      disableUndo: "No Undo or Redo buttons in the playback controls",
+      echoHostCommands:
+        "Sends the host page's own commands and link settings back to it, as earlier versions did",
+      startFromCurrentPosition:
+        "Opens at the position on the board now, not at the start of the game",
+      suggestionBarBtn:
+        "A button that shows and hides the suggestion bar under the board",
+    },
     lockedByDisableBoard: "Locked by Disable Board",
     lockedByDisableNavigation: "Locked by Disable Navigation",
     lockedByDisableNotes: "Locked by Disable Notes",
@@ -814,6 +840,14 @@ export default {
         sound: "Sound",
         theme: "Theme",
         view: "View",
+      },
+      export: {
+        animation: "Animation",
+        buttons: "Buttons",
+        embed: "Embed",
+        image: "Image",
+        interaction: "Interaction",
+        notesAndPTN: "Notes and PTN",
       },
       general: {
         general: "General",

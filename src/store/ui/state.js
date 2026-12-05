@@ -39,6 +39,10 @@ const defaultState = {
   editHeader: false,
   editingBranch: "",
   evalText: true,
+  // Which groups of the image, GIF and embed dialogs are open, by dialog and
+  // group ("<category>/<section>"); a group not listed is as "*" says, or
+  // closed
+  exportDialogSections: { embed: {}, gif: {}, png: {} },
   firstMoveNumber: 1,
   flatCounts: true,
   flatWinHighlights: true,
@@ -76,6 +80,7 @@ const defaultState = {
   selectedPiece: { color: 1, type: "F" },
   showAllBranches: true,
   showAnalysisBoard: true,
+  showBoard3DBtn: false,
   showBoardPrefsBtn: false,
   showBoardTransformBtn: false,
   showChangelogAfterUpdate: true,
@@ -110,6 +115,7 @@ const defaultState = {
 export const embedUIOptions = [
   "axisLabels",
   "axisLabelsSmall",
+  "board3D",
   "boardEvalBar",
   "disableBoard",
   "disableNavigation",
@@ -133,6 +139,7 @@ export const embedUIOptions = [
   "playSpeed",
   "showAllBranches",
   "showAnalysisBoard",
+  "showBoard3DBtn",
   "showBoardPrefsBtn",
   "showBoardTransformBtn",
   "showControls",

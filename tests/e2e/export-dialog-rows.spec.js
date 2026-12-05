@@ -76,6 +76,8 @@ const openDialog = async (page, route) => {
     window.app.$router.push("/" + route);
   }, route);
   await page.locator(".q-dialog .q-item").first().waitFor();
+  // The groups start closed
+  await page.locator(".q-dialog .expand-all").click();
 };
 
 // A row of the dialog by its exact label
@@ -607,6 +609,8 @@ const PINNED = {
       ui: {
         axisLabels: true,
         axisLabelsSmall: true,
+        // Offered since, and off, as the link leaves them out
+        board3D: false,
         boardEvalBar: true,
         centerStackCounts: false,
         disableBoard: false,
@@ -631,6 +635,7 @@ const PINNED = {
         playSpeed: 120,
         showAllBranches: true,
         showAnalysisBoard: true,
+        showBoard3DBtn: false,
         showBoardPrefsBtn: false,
         showBoardTransformBtn: true,
         showControls: true,

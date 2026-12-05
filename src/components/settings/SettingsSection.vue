@@ -18,6 +18,8 @@
       :dark="dark"
       :omit="omit"
     />
+    <!-- A dialog's own rows, for a group of its own -->
+    <slot />
   </q-expansion-item>
 
   <div v-else class="settings-section" :data-section="category + '/' + section">
@@ -34,6 +36,7 @@
       :dark="dark"
       :omit="omit"
     />
+    <slot />
   </div>
 </template>
 

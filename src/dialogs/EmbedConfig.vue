@@ -7,7 +7,29 @@
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="embed">{{ $t("Embed") }}</dialog-header>
+      <dialog-header icon="embed">
+        {{ $t("Embed") }}
+        <template v-slot:buttons>
+          <q-btn
+            class="collapse-all"
+            icon="less"
+            @click="setAllSectionsOpen(false)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Collapse All") }}</hint>
+          </q-btn>
+          <q-btn
+            class="expand-all"
+            icon="more"
+            @click="setAllSectionsOpen(true)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Expand All") }}</hint>
+          </q-btn>
+        </template>
+      </dialog-header>
     </template>
 
     <div :class="{ 'config-layout': wideLayout }">
@@ -86,9 +108,28 @@
           :copy-label="$t('Copy Theme')"
         />
 
-        <setting-row v-for="entry in entries" :key="entry.id" :entry="entry" />
+        <settings-section
+          v-for="group in groups"
+          :key="group.key"
+          category="embed"
+          :section="group.key"
+          :title="$t('settings.sections.export.' + group.key)"
+          :open="isSectionOpen('embed/' + group.key)"
+          @update:open="setSectionOpen('embed/' + group.key, $event)"
+          collapsible
+        >
+          <setting-row
+            v-for="entry in group.entries"
+            :key="entry.id"
+            :entry="entry"
+          />
+        </settings-section>
 
-        <settings-sections />
+        <settings-sections
+          :is-open="isSectionOpen"
+          @update:open="setSectionOpen"
+          collapsible
+        />
       </q-list>
     </div>
 
@@ -114,8 +155,10 @@ import ImportButton from "../components/controls/ImportButton";
 import SettingsSections from "../components/settings/SettingsSections";
 import ThemeSelector from "../components/controls/ThemeSelector";
 import { configScope } from "../settings/scope";
+import { exportSections } from "./exportSections";
 import {
   EMBED_ENTRIES,
+  EMBED_GROUPS,
   EMBED_IDS,
   EMBED_OVERRIDES,
   playerNames,
@@ -127,6 +170,7 @@ import { generateName } from "../Game/base";
 export default {
   name: "EmbedConfig",
   components: { ImportButton, SettingsSections, ThemeSelector },
+  mixins: [exportSections("embed")],
   // The rows edit this dialog's config, not the live settings
   provide() {
     return {
@@ -149,8 +193,8 @@ export default {
     };
   },
   computed: {
-    entries() {
-      return EMBED_ENTRIES;
+    groups() {
+      return EMBED_GROUPS;
     },
     // The embed's theme code, if it's a custom one
     customThemeCode() {

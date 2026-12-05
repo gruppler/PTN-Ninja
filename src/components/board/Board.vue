@@ -156,6 +156,11 @@ import {
 import { forEach, isEqual, omit, throttle } from "lodash";
 import { wheelDeltaY } from "../../utilities";
 import { EMK, boardWidth } from "./boardSize";
+import {
+  boardTogglesLength,
+  fullscreenCapable,
+  shownBoardToggles,
+} from "../controls/boardToggles";
 
 // How long a position change animates: $transition-duration in
 // src/css/quasar.variables.scss, and a little more, since a transition only
@@ -169,8 +174,6 @@ const ROTATE_SENSITIVITY = 3;
 const SPACE_WAIT_MAX = 200;
 const BOARD_DEAD_SPACE_MD = 36;
 const BOARD_DEAD_SPACE_SM = 28;
-const BOARD_TOGGLES_WIDTH_MD = 208;
-const BOARD_TOGGLES_WIDTH_SM = 160;
 const BOARD_TOGGLES_HEIGHT_MD = 44;
 const BOARD_TOGGLES_HEIGHT_SM = 34;
 
@@ -533,35 +536,71 @@ export default {
       if (!this.space) return true;
       const vGap = this.space.height - this.estimatedBoardHeight;
       const hGap = (this.space.width - this.estimatedBoardWidth) / 2;
-      return vGap < BOARD_TOGGLES_HEIGHT_MD && hGap < BOARD_TOGGLES_WIDTH_MD;
+      // A column beside the board that is too tall for the space in md, but
+      // not in sm: sm, rather than a row that takes room from the board
+      if (
+        hGap >= BOARD_TOGGLES_HEIGHT_MD &&
+        boardTogglesLength(this.toggleCount, false) > this.space.height &&
+        boardTogglesLength(this.toggleCount, true) <= this.space.height
+      ) {
+        return true;
+      }
+      return (
+        vGap < BOARD_TOGGLES_HEIGHT_MD &&
+        hGap < boardTogglesLength(this.toggleCount, false)
+      );
+    },
+    // How many buttons BoardToggles shows over the board
+    toggleCount() {
+      return shownBoardToggles(
+        this.$store.state,
+        this.$store.getters["game/disabledOptions"],
+        fullscreenCapable(this.$q)
+      ).length;
     },
     topDeadSpace() {
+      // No buttons, nothing to make room for
+      if (!this.toggleCount) return 0;
       if (!this.space) {
         return this.isSmallToggles
           ? BOARD_TOGGLES_HEIGHT_SM
           : BOARD_TOGGLES_HEIGHT_MD;
       }
+      const toggleH = this.isSmallToggles
+        ? BOARD_TOGGLES_HEIGHT_SM
+        : BOARD_TOGGLES_HEIGHT_MD;
       const ratio = this.staticRatio;
       const spaceAspect = this.space.width / this.space.height;
       if (ratio >= spaceAspect) {
-        // Width-constrained: board doesn't fill height, toggles fit above
-        return 0;
+        // Width-constrained: the board doesn't fill the height, and the
+        // toggles fit above it if half the space it leaves (above the
+        // centered board) is as tall as they are. The board is as wide as
+        // the space less the padding width() takes off.
+        const boardHeight =
+          (this.space.width - Math.max(32, this.space.width * 0.1)) / ratio;
+        const gap = (this.space.height - boardHeight) / 2;
+        return gap >= toggleH ? 0 : toggleH;
       }
       // Height-constrained: if toggles fit beside the board, no top space
       if (this.toggleLayout === "column") return 0;
       // Row layout: reserve the actual toggle height
-      return this.isSmallToggles
-        ? BOARD_TOGGLES_HEIGHT_SM
-        : BOARD_TOGGLES_HEIGHT_MD;
+      return toggleH;
     },
-    // Toggle button layout: column only when horizontal gap fits a button
+    // Toggle button layout: column only when the horizontal gap fits a
+    // button, and the space's height the whole column of them
     toggleLayout() {
       if (!this.space) return "row";
       const hGap = (this.space.width - this.estimatedBoardWidth) / 2;
       const toggleW = this.isSmallToggles
         ? BOARD_TOGGLES_HEIGHT_SM
         : BOARD_TOGGLES_HEIGHT_MD;
-      if (hGap >= toggleW) return "column";
+      if (
+        hGap >= toggleW &&
+        boardTogglesLength(this.toggleCount, this.isSmallToggles) <=
+          this.space.height
+      ) {
+        return "column";
+      }
       return "row";
     },
     width() {

@@ -68,6 +68,7 @@ export const EMBED_IDS = [
   "ui:axisLabelsSmall",
   "ui:verticalLayout",
   "ui:verticalLayoutAuto",
+  "ui:board3D",
   "ui:showControls",
   "ui:showPlayButton",
   "ui:playSpeed",
@@ -95,39 +96,106 @@ const lockedBy = (key, hint) => ({
   disabledHint: hint,
 });
 
-// The embed's own options, in order
-export const EMBED_ENTRIES = [
-  localEntry("export:state", { label: "Start from Current Position" }),
-  localEntry("ui:disableBoard", { label: "Disable Board" }),
-  localEntry("ui:disableStoneCycling", {
-    label: "Disable Stone Cycling",
-    ...lockedBy("disableBoard", "settings.lockedByDisableBoard"),
-  }),
-  localEntry("ui:disableNavigation", { label: "Disable Navigation" }),
-  localEntry("ui:disableUndo", {
-    label: "Disable Undo",
-    ...lockedByDisableNavigation,
-  }),
-  localEntry("ui:disableText", { label: "Disable Notes" }),
-  localEntry("ui:showText", {
-    label: "Show Notes",
-    ...lockedBy("disableText", "settings.lockedByDisableNotes"),
-  }),
-  localEntry("ui:disablePTN", { label: "Disable PTN" }),
-  ...[
-    ["showPTN", "Show PTN"],
-    ["showMove", "Current Move"],
-    ["showAllBranches", "Show All Branches"],
-    ["disablePTNTools", "Disable PTN Tools"],
-  ].map(([key, label]) =>
-    localEntry("ui:" + key, {
-      label,
-      ...lockedBy("disablePTN", "settings.lockedByDisablePTN"),
-    })
-  ),
-  localEntry("ui:showBoardPrefsBtn", { label: "Board Preferences Button" }),
-  localEntry("ui:showBoardTransformBtn", { label: "Board Transform Button" }),
-  localEntry("ui:showToolbarAnalysisBtn", { label: "Suggestion Bar Button" }),
-  // For a host that relies on hearing its own commands back
-  localEntry("ui:echoHostCommands", { label: "Echo Host Commands" }),
+// The embed's own options, in their groups, in order. Each group is a
+// section of its own in the dialog: "embed/<key>", titled
+// settings.sections.export.<key>
+const hint = (key) => ({ hint: "settings.hints." + key });
+const lockedByDisablePTN = lockedBy(
+  "disablePTN",
+  "settings.lockedByDisablePTN"
+);
+export const EMBED_GROUPS = [
+  {
+    key: "embed",
+    entries: [
+      localEntry("export:state", {
+        label: "Start from Current Position",
+        ...hint("startFromCurrentPosition"),
+      }),
+      // For a host that relies on hearing its own commands back
+      localEntry("ui:echoHostCommands", {
+        label: "Echo Host Commands",
+        ...hint("echoHostCommands"),
+      }),
+    ],
+  },
+  {
+    key: "interaction",
+    entries: [
+      localEntry("ui:disableBoard", {
+        label: "Disable Board",
+        ...hint("disableBoard"),
+      }),
+      localEntry("ui:disableStoneCycling", {
+        label: "Disable Stone Cycling",
+        ...hint("disableStoneCycling"),
+        ...lockedBy("disableBoard", "settings.lockedByDisableBoard"),
+      }),
+      localEntry("ui:disableNavigation", {
+        label: "Disable Navigation",
+        ...hint("disableNavigation"),
+      }),
+      localEntry("ui:disableUndo", {
+        label: "Disable Undo",
+        ...hint("disableUndo"),
+        ...lockedByDisableNavigation,
+      }),
+    ],
+  },
+  {
+    key: "notesAndPTN",
+    entries: [
+      localEntry("ui:disableText", {
+        label: "Disable Notes",
+        ...hint("disableNotes"),
+      }),
+      localEntry("ui:showText", {
+        label: "Show Notes",
+        ...lockedBy("disableText", "settings.lockedByDisableNotes"),
+      }),
+      localEntry("ui:disablePTN", {
+        label: "Disable PTN",
+        ...hint("disablePTN"),
+      }),
+      localEntry("ui:showPTN", { label: "Show PTN", ...lockedByDisablePTN }),
+      localEntry("ui:showMove", {
+        label: "Current Move",
+        ...hint("currentMove"),
+        ...lockedByDisablePTN,
+      }),
+      localEntry("ui:showAllBranches", {
+        label: "Show All Branches",
+        ...lockedByDisablePTN,
+      }),
+      localEntry("ui:disablePTNTools", {
+        label: "Disable PTN Tools",
+        ...hint("disablePTNTools"),
+        ...lockedByDisablePTN,
+      }),
+    ],
+  },
+  {
+    key: "buttons",
+    entries: [
+      localEntry("ui:showBoardPrefsBtn", {
+        label: "Board Preferences Button",
+        ...hint("boardPrefsBtn"),
+      }),
+      localEntry("ui:showBoard3DBtn", {
+        label: "3D Board Button",
+        ...hint("board3DBtn"),
+      }),
+      localEntry("ui:showBoardTransformBtn", {
+        label: "Board Transform Button",
+        ...hint("boardTransformBtn"),
+      }),
+      localEntry("ui:showToolbarAnalysisBtn", {
+        label: "Suggestion Bar Button",
+        ...hint("suggestionBarBtn"),
+      }),
+    ],
+  },
 ];
+
+// The embed's own options, in order
+export const EMBED_ENTRIES = EMBED_GROUPS.flatMap(({ entries }) => entries);

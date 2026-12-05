@@ -234,7 +234,7 @@ While 2D mode gives a more analytical view of the board, 3D mode offers some sem
 
 :::
 
-- Toggle 3D/2D mode using the **Board Preferences** button in the corner of the board area, or using the hotkey <kbd>D</kbd>.
+- Toggle 3D/2D mode using the **3D** button in the corner of the board area, between the **Board Preferences** and **Transform Board** buttons, using **3D Board** in the View section of the **Board Preferences** menu, or using the hotkey <kbd>D</kbd>.
 - Rotate the board by dragging in the space around it.
 - Reset the board rotation by **right-clicking** in the space around the board.
 - Set how much depth the board is drawn with using **Perspective**, in the View section of the **Board Preferences** menu or in **Settings** under Board, View. At 0, the board is drawn orthographic, without perspective.

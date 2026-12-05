@@ -387,6 +387,10 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 
 - Show axis labels inside the board
 
+#### `board3D` (default: `false`)
+
+- Show the board in 3D
+
 #### `boardEvalBar` (default: `true`)
 
 - Show the evaluation bar on the board behind the unplayed pieces
@@ -483,6 +487,10 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 #### `showAnalysisBoard` (default: `true`)
 
 - Show analysis visualizations on the board
+
+#### `showBoard3DBtn` (default: `false`)
+
+- Show the button on the board that switches it between 2D and 3D
 
 #### `showBoardPrefsBtn` (default: `false`)
 
