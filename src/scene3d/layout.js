@@ -110,11 +110,15 @@ export function boardLayout(metrics, { size }) {
       z1: size / 2,
     };
   } else if (vertical) {
+    // Its row is 1fr against the board's `size`fr: a square deep, which the
+    // grid's rounding to its layout units can miss by a hair. Its two rows
+    // of piles (unplayedPlace) fill that square exactly.
+    const depth = rows[3] / unit;
     panel = {
       x0: -size / 2,
       z0: size / 2,
       x1: size / 2,
-      z1: size / 2 + rows[3] / unit,
+      z1: size / 2 + (Math.abs(depth - 1) < 0.01 ? 1 : depth),
     };
   }
   const hole = {
@@ -595,13 +599,15 @@ function stackIndex(piece, color, config) {
 // Where an unplayed piece waits, as the 2.5D board puts it (Piece.vue's
 // unplayedX, unplayedY, unplayedZ): its column and row, as a square's on the
 // board, and its base's height. Each player's flats are in piles of the
-// board's size (twice it in the vertical layout), the last to be played on
-// top of the first pile, its capstones standing on each other at the far
-// end. Beside the board (horizontal) the two players' columns stand side by
-// side, player 1's nearer the board, the piles up the panel from beside the
-// board's bottom row to beside its top row; under it (vertical) player 1's
-// piles run left from the middle, player 2's right, each from an eighth of a
-// square off the middle to the panel's end.
+// board's size, the last to be played on top of the first pile, its
+// capstones standing on each other at the far end. Beside the board
+// (horizontal) the two players' columns stand side by side, player 1's
+// nearer the board, the piles up the panel from beside the board's bottom
+// row to beside its top row. Under it (vertical) the same columns lie as two
+// rows across the panel, each half its depth (the panel is a square deep):
+// player 1's by the board, from beside its right column to its capstones
+// beside its left; player 2's in front of it, from the left to its
+// capstones at the right.
 function unplayedPlace(piece, id, config, vertical) {
   const size = config.size;
   const dbs = config.openingDoubleBlackStack ? 1 : 0;
@@ -610,9 +616,9 @@ function unplayedPlace(piece, id, config, vertical) {
   const counts = config.pieceCounts[color];
   const slot = counts[piece.type] - index - 1 + dbs;
   // Flats to a pile
-  const pile = vertical ? 2 * size : size;
-  // How far along its way from the board's middle to the panel's end the
-  // piece's pile is, from 0 to 1, and how high the piece sits on it
+  const pile = size;
+  // How far along its player's column (or row) the piece's pile is, from 0
+  // (its first pile) to 1 (its capstones), and how high the piece sits on it
   let along, y;
   if (piece.isCapstone) {
     along = 1;
@@ -630,11 +636,9 @@ function unplayedPlace(piece, id, config, vertical) {
       y,
     };
   }
-  // The column of player 1's pile nearest the middle; player 2's mirror it
-  const near = size / 2 - 1 + 0.125;
   return {
-    col: color === 2 ? size - 1 - near + near * along : near - near * along,
-    row: -1,
+    col: (size - 1) * (color === 2 ? along : 1 - along),
+    row: color === 2 ? -1.25 : -0.75,
     y,
   };
 }

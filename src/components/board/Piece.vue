@@ -311,48 +311,51 @@ export default {
       }
       return x + "%";
     },
+    // In the tilted view, how far along its player's column (or row) of
+    // piles the piece's pile is, from 0 (its first pile) to 1 (its
+    // capstones): each player's flats in piles of the board's size
+    pileAlong() {
+      if (this.piece.isCapstone) {
+        return 1;
+      }
+      const groupSize = this.config.size;
+      const groupIndex = Math.floor(
+        (this.pieceCounts[this.piece.type] -
+          this.stackIndex -
+          1 +
+          this.dbsExtra) /
+          groupSize
+      );
+      const totalGroups =
+        Math.ceil((this.pieceCounts.flat + this.dbsExtra) / groupSize) -
+        1 * !this.pieceCounts.cap;
+      return groupIndex / (totalGroups || 1);
+    },
     unplayedX() {
       let x;
-      if (this.isVertical) {
+      if (this.isVertical && this.board3D) {
+        // Vertical Layout, tilted: each player's piles in a row across the
+        // panel, player 1's from the right to its capstones at the left,
+        // player 2's from the left to its capstones at the right
+        const along =
+          this.stackColor === 1 ? 1 - this.pileAlong : this.pileAlong;
+        x = 100 * (this.config.size - 1) * along;
+      } else if (this.isVertical) {
         // Vertical Layout
         const spacing = -0.125;
         x = this.config.size / 2 - 1 - spacing;
-        if (this.board3D) {
-          // 3D
-          if (!this.piece.isCapstone) {
-            // Calculate the group index for this piece type
-            const groupIndex = Math.floor(
-              (this.pieceCounts[this.piece.type] -
-                this.stackIndex -
-                1 +
-                this.dbsExtra) /
-                (this.config.size * 2)
-            );
-
-            // Calculate the total number of groups for flat pieces
-            const hasCap = this.pieceCounts.cap;
-            const groupSize = this.config.size * 2;
-            const totalGroups =
-              Math.ceil((this.pieceCounts.flat + this.dbsExtra) / groupSize) -
-              1 * !hasCap;
-
-            // Scale x by the ratio of groupIndex to totalGroups and the scale factor
-            x *= groupIndex / totalGroups;
-          }
+        // 2D
+        if (this.piece.isCapstone) {
+          x *= this.pieceCounts.total - this.stackIndex - 1 + this.dbsExtra;
         } else {
-          // 2D
-          if (this.piece.isCapstone) {
-            x *= this.pieceCounts.total - this.stackIndex - 1 + this.dbsExtra;
-          } else {
-            x *=
-              this.pieceCounts.total -
-              this.stackIndex -
-              this.pieceCounts.cap -
-              1 +
-              this.dbsExtra;
-          }
-          x /= this.pieceCounts.total - 1 + this.dbsExtra;
+          x *=
+            this.pieceCounts.total -
+            this.stackIndex -
+            this.pieceCounts.cap -
+            1 +
+            this.dbsExtra;
         }
+        x /= this.pieceCounts.total - 1 + this.dbsExtra;
         if (this.stackColor === 1) {
           x = this.config.size / 2 - 1 - x - spacing;
         } else {
@@ -382,10 +385,14 @@ export default {
     },
     unplayedY() {
       let y;
-      if (this.isVertical) {
+      if (this.isVertical && this.board3D) {
+        // Vertical Layout, tilted: player 1's row by the board, player 2's
+        // in front of it, each half a square deep
+        y = this.stackColor === 1 ? 75 : 125;
+      } else if (this.isVertical) {
         // Vertical Layout
         y = 100;
-        if (!this.board3D && this.isSelected) {
+        if (this.isSelected) {
           y -= SPACING * SELECTED_GAP;
         }
       } else {
@@ -393,27 +400,7 @@ export default {
         y = 1 - this.config.size;
         if (this.board3D) {
           // 3D
-          if (!this.piece.isCapstone) {
-            // Calculate the group index for this piece type
-            const groupIndex = Math.floor(
-              (this.pieceCounts[this.piece.type] -
-                this.stackIndex -
-                1 +
-                this.dbsExtra) /
-                this.config.size
-            );
-
-            // Calculate the total number of groups for flat pieces
-            const hasCap = this.pieceCounts.cap;
-            const groupSize = this.config.size;
-            const totalGroups =
-              Math.ceil((this.pieceCounts.flat + this.dbsExtra) / groupSize) -
-              1 * !hasCap;
-
-            // Scale y by the ratio of groupIndex to totalGroups
-            y *= groupIndex / totalGroups;
-          }
-          y *= 100;
+          y *= 100 * this.pileAlong;
         } else {
           // 2D
           if (this.piece.isCapstone) {
@@ -473,24 +460,13 @@ export default {
     unplayedZ() {
       let z;
       if (this.board3D) {
-        // 3D
-        if (this.isVertical) {
-          // Vertical Layout
-          z =
-            (this.pieceCounts[this.piece.type] -
-              this.stackIndex -
-              1 +
-              this.dbsExtra) %
-            (this.config.size * 2);
-        } else {
-          // Horizontal Layout
-          z =
-            (this.pieceCounts[this.piece.type] -
-              this.stackIndex -
-              1 +
-              this.dbsExtra) %
-            this.config.size;
-        }
+        // 3D: in piles of the board's size, in either layout
+        z =
+          (this.pieceCounts[this.piece.type] -
+            this.stackIndex -
+            1 +
+            this.dbsExtra) %
+          this.config.size;
       } else {
         // 2D
         z = (this.pieceCounts.total - this.stackIndex) / this.pieceCounts.total;

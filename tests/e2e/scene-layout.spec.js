@@ -2168,8 +2168,8 @@ test.describe("vertical layout", () => {
         expect(result.targets, label).toBe(result.piles);
         expect(result.outside, label).toBe(0);
         expect(result.overlaps, label).toBe(0);
-        // Piles of up to twice the board's size, as 2.5D's
-        expect(result.tallest, label).toBeLessThanOrEqual(2 * size);
+        // Piles of up to the board's size, as 2.5D's
+        expect(result.tallest, label).toBeLessThanOrEqual(size);
       }
     }
   });
@@ -2201,8 +2201,8 @@ test.describe("vertical layout", () => {
         need: layout.turnNeed(6, placements)(Math.PI / 4),
       };
     });
-    // Twelve flats
-    expect(result.tallest).toBeCloseTo(12 * 0.1875, 9);
+    // Six flats: a board's size, in two rows (twelve in one row, before)
+    expect(result.tallest).toBeCloseTo(6 * 0.1875, 9);
     expect(result.lift).toBeCloseTo(result.tallest + result.clearance, 9);
     expect(result.need).toBeCloseTo(result.tallest + result.clearance, 9);
   });

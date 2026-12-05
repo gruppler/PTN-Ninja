@@ -284,53 +284,81 @@ test("from straight above, every square and the panel are the theme's colour", a
   await enter3D(page);
   await expectFullQuality(page);
   await setView(page, "tilt", [0, 0]);
-  const off = async (size) =>
+  // The squares, `panel` false, or the panel, `panel` true, where they are
+  // not the theme's colour
+  const off = async (size, panel) =>
     (
-      await page.evaluate(async (size) => {
-        const { camera, layout, theme } = await window.app.$scene3d();
-        const { scene, camera: cam } = window.__vm.BoardScene;
-        const { Board } = window.__vm;
-        const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
-        const rgb = (hex) =>
-          [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-        const list = layout
-          .squares({ size, transform: [0, 0] })
-          .map((square) => {
-            const ring = layout.shownRing(square.ring, size, colors.rings);
-            const hex = (colors.rings.squares[ring] || colors.squares)[
-              square.dark ? 1 : 0
-            ];
-            return {
-              coord: square.coord,
-              shown: scene.readPixel(
-                ...camera.project(cam, [square.x, 0, square.z])
-              ),
-              wanted: rgb(hex),
-            };
-          });
-        // The panel along its top, by the board, between the two players'
-        // piles and by its right end: where neither the piles' shadows,
-        // which fall away from the lamps over the squares, nor their
-        // contact shades reach
-        const P = Board.sceneLayout.panel;
-        [
-          ["panel middle", 0, P.z0 + 0.08],
-          ["panel right", P.x1 - 0.08, P.z0 + 0.08],
-        ].forEach(([coord, x, z]) =>
-          list.push({
+      await page.evaluate(
+        async ([size, panel]) => {
+          const { camera, layout, theme } = await window.app.$scene3d();
+          const { scene, camera: cam } = window.__vm.BoardScene;
+          const { Board } = window.__vm;
+          const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+          const rgb = (hex) =>
+            [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+          if (!panel) {
+            return layout.squares({ size, transform: [0, 0] }).map((square) => {
+              const ring = layout.shownRing(square.ring, size, colors.rings);
+              const hex = (colors.rings.squares[ring] || colors.squares)[
+                square.dark ? 1 : 0
+              ];
+              return {
+                coord: square.coord,
+                shown: scene.readPixel(
+                  ...camera.project(cam, [square.x, 0, square.z])
+                ),
+                wanted: rgb(hex),
+              };
+            });
+          }
+          // The panel along its top, by the board, in the middle and by its
+          // right end, with every piece on the board's far row: no pile on
+          // the panel (its two rows of piles fill it, and shade all of it
+          // the eye can see from above), and no stack's shadow, which falls
+          // away from the lamps, over the squares
+          const P = Board.sceneLayout.panel;
+          return [
+            ["panel middle", 0, P.z0 + 0.08],
+            ["panel right", P.x1 - 0.08, P.z0 + 0.08],
+          ].map(([coord, x, z]) => ({
             coord,
             shown: scene.readPixel(...camera.project(cam, [x, 0, z])),
             wanted: rgb(colors.panel),
-          })
-        );
-        return list;
-      }, size)
+          }));
+        },
+        [size, panel]
+      )
     )
       .filter(({ shown, wanted }) => !colorMatches(shown, wanted))
       .map(
         ({ coord, shown, wanted }) =>
           `${coord}: ${shown.slice(0, 3)} / ${wanted}`
       );
+  // A position with every piece on the board's far row, each player's
+  // flats in turn along it, the capstones on top of the first stacks: both
+  // reserves empty
+  const COUNTS = {
+    3: [10, 0],
+    4: [15, 0],
+    5: [21, 1],
+    6: [30, 1],
+    7: [40, 2],
+    8: [50, 2],
+  };
+  const allPlayed = (size) => {
+    const [flats, caps] = COUNTS[size];
+    const stacks = Array.from({ length: size }, () => "");
+    for (let i = 0; i < 2 * flats; i++) {
+      stacks[i % size] += i % 2 ? "2" : "1";
+    }
+    for (let i = 0; i < 2 * caps; i++) {
+      stacks[i] += (i % 2 ? "2" : "1") + "C";
+    }
+    const empty = Array(size - 1).fill(`x${size}`);
+    return `[Size "${size}"]\n[TPS "${[stacks.join(","), ...empty].join(
+      "/"
+    )} 1 60"]`;
+  };
   // Every size in classic; a light theme and a dark one at the smallest and
   // largest (each frame drawn at full quality takes seconds under software
   // rendering)
@@ -351,7 +379,20 @@ test("from straight above, every square and the panel are the theme's colour", a
         )
         .toBe(true);
       await atRest(page);
-      expect(await off(size), `${theme} ${size}x${size}`).toEqual([]);
+      expect(await off(size, false), `${theme} ${size}x${size}`).toEqual([]);
+      await loadPTN(page, allPlayed(size));
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => window.__vm.BoardScene.pieces.filter((p) => !p.square).length
+          )
+        )
+        .toBe(0);
+      await atRest(page);
+      expect(
+        await off(size, true),
+        `${theme} ${size}x${size}, the panel`
+      ).toEqual([]);
     }
   }
 });
@@ -795,6 +836,149 @@ test("roads, the last move's outline and stack counts are drawn in vertical layo
   }
 });
 
+// The reserve under the board stands in two rows across the panel, each a
+// player's: player 1's by the board, player 2's in front of it, each row
+// filling half the panel's depth. Each player's flats are in piles of the
+// board's size, as beside the board, spread evenly from one end of the row
+// to the other: player 1's from the right, its capstones at the left end;
+// player 2's from the left, its capstones at the right end. (The opening
+// swap lends each player the other's first flat, which waits in the
+// lender's row.) The next piece in a reserve for a placement not yet done
+// is outlined where it waits.
+test("the reserve under the board stands in two rows, capstones at the ends", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, '[Size "6"]');
+  await enter3D(page);
+  for (const size of [3, 5, 6, 8]) {
+    await loadPTN(page, `[Size "${size}"]`);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (size) => window.__vm.Board.sceneLayout.size === size,
+          size
+        )
+      )
+      .toBe(true);
+    await atRest(page);
+    const result = await page.evaluate(() => {
+      const { Board, BoardScene } = window.__vm;
+      const { config } = window.app.$store.state.game;
+      const L = Board.sceneLayout;
+      const piles = {};
+      BoardScene.scene
+        .snapshot()
+        .pieces.filter((p) => !p.square)
+        .forEach((p) => {
+          const key = p.x.toFixed(6) + "," + p.z.toFixed(6);
+          const pile =
+            piles[key] ||
+            (piles[key] = { x: p.x, z: p.z, kind: p.kind, n: 0, ids: [] });
+          pile.n++;
+          pile.ids.push(p.id);
+        });
+      return {
+        vertical: L.vertical,
+        panel: L.panel,
+        counts: config.pieceCounts,
+        piles: Object.values(piles),
+      };
+    });
+    const label = `${size}x${size}`;
+    expect(result.vertical, label).toBe(true);
+    const half = size / 2;
+    const span = (size - 1) / 2;
+    // Each player's row, as [x, kind, pieces], from left to right
+    const row = (player) => {
+      const { flat, cap } = result.counts[player];
+      const flatPiles = Math.ceil(flat / size);
+      const steps = flatPiles - (cap ? 0 : 1);
+      const list = [];
+      for (let k = 0; k < flatPiles; k++) {
+        const along = k / steps;
+        list.push([
+          player === 1 ? span - 2 * span * along : -span + 2 * span * along,
+          "flat",
+          Math.min(size, flat - k * size),
+        ]);
+      }
+      if (cap) {
+        list.push([player === 1 ? -span : span, "cap", cap]);
+      }
+      return list.sort((a, b) => a[0] - b[0]);
+    };
+    for (const [player, z] of [
+      [1, half + 0.25],
+      [2, half + 0.75],
+    ]) {
+      const at = `${label}, player ${player}'s row`;
+      const drawn = result.piles
+        .filter((p) => Math.abs(p.z - z) < 1e-6)
+        .sort((a, b) => a.x - b.x);
+      expect(
+        drawn.map((p) => [+p.x.toFixed(6), p.kind, p.n]),
+        at
+      ).toEqual(row(player).map(([x, kind, n]) => [+x.toFixed(6), kind, n]));
+      // Its pieces the player's own, but the first flat the other lends
+      const other = player === 1 ? 2 : 1;
+      drawn.forEach((p) =>
+        p.ids.forEach((id) =>
+          expect(
+            id.startsWith(String(player)) || id === `${other}f1`,
+            `${at}: ${id}`
+          ).toBe(true)
+        )
+      );
+      // The capstones at the row's end: player 1's left, player 2's right
+      const caps = drawn.filter((p) => p.kind === "cap");
+      expect(caps.length, at).toBe(result.counts[player].cap ? 1 : 0);
+      if (caps.length) {
+        expect(caps[0], at).toBe(player === 1 ? drawn[0] : drawn.at(-1));
+      }
+    }
+    // Every pile in one of the two rows, and in the panel
+    expect(
+      result.piles.filter(
+        (p) =>
+          Math.abs(p.z - half - 0.25) > 1e-6 &&
+          Math.abs(p.z - half - 0.75) > 1e-6
+      ),
+      label
+    ).toEqual([]);
+    const P = result.panel;
+    result.piles.forEach((p) => {
+      expect(p.x - 0.25, label).toBeGreaterThanOrEqual(P.x0);
+      expect(p.x + 0.25, label).toBeLessThanOrEqual(P.x1);
+      expect(p.z - 0.25, label).toBeGreaterThanOrEqual(P.z0);
+      expect(p.z + 0.25, label).toBeLessThanOrEqual(P.z1);
+    });
+  }
+  // A capstone placement selected but not done: the next capstone in its
+  // reserve outlined, at the right end of player 2's row
+  await setUI(page, "highlightPieces", true);
+  try {
+    await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b2 Cc3');
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/GO_TO_PLY", { plyID: 3, isDone: false })
+    );
+    await atRest(page);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const shot = window.__vm.BoardScene.scene.snapshot();
+          return shot.outlined.map((id) => {
+            const p = shot.pieces.find((piece) => piece.id === id);
+            return [id, p.square, +p.x.toFixed(6), +p.z.toFixed(6)];
+          });
+        })
+      )
+      .toEqual([["2c1", null, 2.5, 3.75]]);
+  } finally {
+    await setUI(page, "highlightPieces", false);
+  }
+});
+
 // Out of 3D and back within the keep-alive, in vertical layout: the same
 // scene shows again at once, laid out as it was, with the position as it is
 test("leaving and coming back to 3D within the keep-alive keeps the scene", async ({
@@ -1097,19 +1281,20 @@ test("a tall stack keeps its shadow while the board turns", async ({
   try {
     await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0.02));
     await setUI(page, "boardTransform", [1, 0]);
-    // Held still near the top of its lift
+    // Held still near the top of its lift, 1.125 over the reserve's piles
+    // of four flats (1.875 over its piles of eight, in one row)
     await expect
       .poll(async () => (await stackOf())[0].y, {
         timeout: 60000,
         intervals: [20],
       })
-      .toBeGreaterThan(1.5);
+      .toBeGreaterThan(1);
     await page.evaluate(() => window.__vm.BoardScene.scene.setTimeScale(0));
     expect(
       await page.evaluate(
         () => window.__vm.BoardScene.scene.stats().shadowRaise
       )
-    ).toBeGreaterThan(1.5);
+    ).toBeGreaterThan(1);
     const stack = await stackOf();
     const levels = await page.evaluate(async (stack) => {
       const { camera, lights, dimensions } = await window.app.$scene3d();
