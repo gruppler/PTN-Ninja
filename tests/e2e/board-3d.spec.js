@@ -6019,12 +6019,23 @@ test.describe("with WebGL", () => {
       }
       await page.mouse.up({ button });
     };
-    // The left button there tilts nothing
+    // The left button there tilts it too (past its slop, Board.vue's
+    // dragDown), and chooses nothing
     await drag("left");
-    expect((await state()).rotation).toEqual(before.rotation);
-    expect(await page.evaluate(() => window.__vm.Board.boardRotation[1])).toBe(
-      before.rotation[1]
-    );
+    await expect
+      .poll(async () => (await state()).rotation[1], { timeout: 30000 })
+      .toBeGreaterThan(before.rotation[1] + 0.2);
+    const left = await state();
+    expect(left.ply).toBe(before.ply);
+    expect(left.selected).toBe(before.selected);
+    await page.evaluate(() => {
+      window.__vm.Board.boardRotation = [0, 0.65];
+      return window.app.$store.dispatch("ui/SET_UI", [
+        "boardRotation",
+        [0, 0.65],
+      ]);
+    });
+    await sceneAtRest(page);
     // The middle one tilts, and does nothing else
     await drag("middle");
     await expect
@@ -7431,10 +7442,11 @@ test.describe("with WebGL", () => {
       expect(Math.abs(after.zoom - 1)).toBeLessThan(0.05);
       expect(near(after.rotation, before.rotation)).toBe(true);
 
-      // One finger 100 px up the space tilts the board
+      // One finger 100 px up the space, past where it began to turn (30 px
+      // up: past twice its slop, Board.vue's dragDown), tilts the board
       before = await reset();
       await touch("touchStart", [[start.x, start.y]]);
-      for (let dy = 20; dy <= 100; dy += 20) {
+      for (let dy = 30; dy <= 130; dy += 20) {
         await touch("touchMove", [[start.x, start.y - dy]]);
       }
       await touch("touchEnd", []);
@@ -10073,19 +10085,28 @@ test.describe("with WebGL", () => {
           timeout: 30000,
         })
         .toBe(0);
-      // The middle button turns it too, over the board
-      await turn(page, [30, 40]);
+      // The middle button turns it too, over the board: from its near side
+      // as the left button does there, and from its far side, above the
+      // axis it turns about, the other way, as a turntable turned by hand
+      // (Board.vue's turnSignAt)
       const box = await page.locator(".board").boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down({ button: "middle" });
-      await page.mouse.move(
-        box.x + box.width / 2 - 100,
-        box.y + box.height / 2
-      );
-      await page.mouse.up({ button: "middle" });
-      after = await rested();
-      expect(turnedBy(30, after.stored[0])).toBeGreaterThan(5);
-      expect(after.stored[1]).toBe(40);
+      for (const [side, way] of [
+        [0.8, 1],
+        [0.2, -1],
+      ]) {
+        await turn(page, [30, 40]);
+        await sceneAtRest(page);
+        const y = box.y + box.height * side;
+        await page.mouse.move(box.x + box.width / 2, y);
+        await page.mouse.down({ button: "middle" });
+        await page.mouse.move(box.x + box.width / 2 - 100, y);
+        await page.mouse.up({ button: "middle" });
+        after = await rested();
+        expect(way * turnedBy(30, after.stored[0]), `${side}`).toBeGreaterThan(
+          5
+        );
+        expect(after.stored[1]).toBe(40);
+      }
       // None of it touched the tilt
       expect(after.rotation).toEqual([0, 0.65]);
     });

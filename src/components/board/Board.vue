@@ -18,7 +18,6 @@
       'perspective-origin': sceneOrigin,
       cursor: sceneCursor,
     }"
-    v-touch-pan.prevent.mouse="board3D ? rotateBoard : null"
     @click.right.self.prevent="sceneShowing || resetBoardRotation()"
     @dblclick.self="sceneShowing || resetZoom()"
     @wheel="scroll"
@@ -214,6 +213,7 @@ import {
   selectReservePiece,
   selectSquare,
 } from "./boardInput";
+import { dragRules, pressState, slopFor, turnSign } from "./dragTurn";
 import { wheelDeltaY } from "../../utilities";
 import { EMK, boardWidth } from "./boardSize";
 import { animationSpeedOf } from "../../utils/animationSpeed";
@@ -256,9 +256,12 @@ const OBSERVER_DEBOUNCE = 100;
 // may have gone unseen)
 const GESTURE_STALE_MS = 2000;
 // How long after a pointer is let go a drag its own handlers leave under way
-// is ended, in ms: after Quasar's touch-pan, which ends a mouse's drag 50 ms
-// after its release
+// is ended, in ms: well after the drag's own handlers have had the release
 const RELEASE_WAIT = 150;
+// How long after a turn by the left button or one finger is let go its
+// click may still come, in ms (dragSwallowClick): a touch's follows its
+// release by a frame or so
+const CLICK_WAIT = 500;
 // A zoom the scene can use, whatever was saved (in storage, by sync, or in
 // an embed's settings): within the range, and 1 for anything not a number
 const clampZoom = (zoom) =>
@@ -1187,11 +1190,9 @@ export default {
       const pressed = this.scenePressed;
       if (!alt) {
         this.scenePressed = null;
-        // The click that ends a drag of the view. Rarely reached: during a
-        // mouse drag Quasar's pan takes pointer events from the page, so
-        // that click lands on the body, and the press/click pairing below
-        // (a press on the space, a click on a piece) is what the tests'
-        // drags exercise. This guards a click that does arrive.
+        // The click that ends a drag of the view. Rarely reached: the click
+        // a left-button or one-finger turn ends with is swallowed
+        // (dragSwallowClick). This guards a click that does arrive.
         if (this.panMoved) {
           this.panMoved = false;
           return;
@@ -1231,9 +1232,10 @@ export default {
         this.resetBoardRotation();
       }
     },
-    // A press on the 3D board: on anything that can be picked, not the start
-    // of a drag of the view, as no press on the 2D board is; with the
-    // highlighter, on a square, the start of its stroke
+    // A press on the 3D board: on anything that can be picked, what it was
+    // pressed on, for its click (a press that moves past its slop turns the
+    // board instead, dragDown); with the highlighter, on a square, the start
+    // of its stroke
     scenePress(event) {
       this.panMoved = false;
       const touch = event.type === "touchstart";
@@ -1301,9 +1303,9 @@ export default {
     // A mouse or a pen let go, or taken over by the browser, while the view
     // turns: once the drag's own handlers have had it, a drag they leave
     // under way (and no drag begun since) ends (a release outside the window
-    // they missed). Not a finger's: the browser may cancel its pointer while
-    // touch-pan goes on following its touch events, and its drag ends by
-    // its own touchend or touchcancel (or blur, or going stale).
+    // they missed). Not a finger's: its drag ends by its own pointerup or
+    // pointercancel (dragUp, dragCancel), or two fingers' by their touchend
+    // or touchcancel (or blur, or going stale).
     gestureRelease(event) {
       if (
         event.pointerType === "touch" ||
@@ -1759,13 +1761,16 @@ export default {
         this.prevTurntable = [this.turntable[0], this.turntable[1]];
         // In 3D with the turntable chosen, every tilt turns the turntable
         this.dragTurntable = Boolean(this.sceneShowing && this.sceneTurntable);
+        // Which way a sideways drag turns, by where it began (`start`)
+        this.dragSign = this.turnSignAt(event.start);
       }
       if (event.isFinal) {
         this.rotating = false;
       }
+      const offset = { x: this.dragSign * event.offset.x, y: event.offset.y };
 
       if (this.dragTurntable) {
-        const view = this.turntableFrom(this.prevTurntable, event.offset);
+        const view = this.turntableFrom(this.prevTurntable, offset);
         this.turntable = view;
         if (event.isFinal) {
           this.$nextTick(() => this.restTurntable(view));
@@ -1774,13 +1779,62 @@ export default {
       }
       const [x, y] = this.tiltFrom(
         this.prevBoardRotation,
-        event.offset,
+        offset,
         event.delta.x < 2
       );
       this.boardRotation = [x, y];
       if (event.isFinal) {
         this.$nextTick(() => this.restTilt([x, y]));
       }
+    },
+    // Where the board's vertical axis meets its plane, in client px: the
+    // pivot the view turns about (the container's transform-origin, which
+    // the scene's camera turns about too), as drawn. It lies on the
+    // container's plane, so the perspective moves it only by the
+    // transform's depth, if any.
+    turnAxis() {
+      const { wrapper, container } = this.$refs;
+      if (!wrapper || !container) {
+        return null;
+      }
+      const style = getComputedStyle(container);
+      const matrix =
+        style.transform && style.transform !== "none"
+          ? new DOMMatrix(style.transform)
+          : new DOMMatrix();
+      const [ox, oy] = style.transformOrigin.split(" ").map(parseFloat);
+      let left = 0;
+      let top = 0;
+      let el = container;
+      while (el && el !== wrapper) {
+        left += el.offsetLeft;
+        top += el.offsetTop;
+        el = el.offsetParent;
+      }
+      if (el !== wrapper) {
+        return null;
+      }
+      let x = left + ox + matrix.m41;
+      let y = top + oy + matrix.m42;
+      const space = getComputedStyle(wrapper);
+      const depth = parseFloat(space.perspective);
+      if (depth > 0 && matrix.m43) {
+        const [px, py] = space.perspectiveOrigin.split(" ").map(parseFloat);
+        const k = depth / (depth - matrix.m43);
+        x = px + (x - px) * k;
+        y = py + (y - py) * k;
+      }
+      const rect = wrapper.getBoundingClientRect();
+      return { x: rect.left + x, y: rect.top + y };
+    },
+    // Which way a sideways drag begun at client point `start` turns the
+    // board (dragTurn.js's turnSign): against the near edge's way from
+    // above the axis, where the board has a far side, a turntable always,
+    // a tilt once tilted at all (from straight above a tilt's sideways drag
+    // tilts the board to the side, and turns it not at all)
+    turnSignAt(start) {
+      const farSide = this.dragTurntable || this.shownTilt()[1] > 0;
+      return farSide && start ? turnSign(start, this.turnAxis(), true) : 1;
     },
     // The tilt as shown: in 2.5D, no more than its limit
     shownTilt() {
@@ -2037,18 +2091,12 @@ export default {
         this.viewInput();
         cancelAnimationFrame(this.pinchFrame);
         this.pinchFrame = null;
+        // A turn the first finger began goes on from where it is
+        this.dragHandOver();
         this.pinching = true;
         this.zooming = true;
-        // The first finger may have begun to tilt the board
-        if (this.rotating && this.dragTurntable && this.prevTurntable) {
-          this.turntable = [this.prevTurntable[0], this.prevTurntable[1]];
-        } else if (this.rotating && this.prevBoardRotation) {
-          this.boardRotation = [
-            this.prevBoardRotation[0],
-            this.prevBoardRotation[1],
-          ];
-        }
         this.dragTurntable = Boolean(this.sceneTurntable);
+        this.pinchSign = this.turnSignAt(touchMiddle(event.touches));
       }
       // From here, with these two fingers: how far apart they are sets the
       // zoom, and where their middle is, the tilt
@@ -2071,7 +2119,7 @@ export default {
       );
       const middle = touchMiddle(event.touches);
       const offset = {
-        x: middle.x - this.pinchMiddle.x,
+        x: this.pinchSign * (middle.x - this.pinchMiddle.x),
         y: middle.y - this.pinchMiddle.y,
       };
       if (this.dragTurntable) {
@@ -2112,9 +2160,228 @@ export default {
         });
       }
     },
+    // A left-button or one-finger press on the tilted board, 3D or 2.5D,
+    // anywhere in its space (on a square, a piece, the panel or the space
+    // around them): a tap, whose click does what it always has, until it
+    // moves past its slop (dragTurn.js); from then on a drag that turns the
+    // board as the middle button does, from where it passed it, and never a
+    // tap. Not a press on a square with the highlighter, whose drag is its
+    // stroke, nor on the sound tuning panel.
+    dragDown(event) {
+      const press = this.dragPress;
+      if (press) {
+        // A second finger. In 3D two fingers turn and zoom the board by
+        // themselves, from the turn as it is (pinchStart takes it over); in
+        // 2.5D, which has no such gesture, the turn ends where it is.
+        if (
+          event.pointerType === "touch" &&
+          press.pointerType === "touch" &&
+          event.pointerId !== press.pointerId &&
+          !this.pinchListening
+        ) {
+          this.dragHandOver();
+        }
+        return;
+      }
+      if (
+        !this.board3D ||
+        !event.isPrimary ||
+        (event.pointerType !== "touch" && event.button !== 0) ||
+        (event.pointerType === "mouse" && event.buttons !== 1) ||
+        this.middleFrom ||
+        this.pinching ||
+        (event.target.closest && event.target.closest(".sound-tuning"))
+      ) {
+        return;
+      }
+      if (this.isHighlighting && this.pressedSquare(event)) {
+        return;
+      }
+      const start = { x: event.clientX, y: event.clientY };
+      this.dragPress = {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        rules: dragRules(),
+        start,
+        time: event.timeStamp,
+        farthest: 0,
+        point: start,
+        turning: false,
+        // Where the turn began, and the last sideways position it was
+        // given (dragPan)
+        from: null,
+        lastX: 0,
+      };
+      this.dragListen(true);
+    },
+    // The square a press is on: the 2D board's under the pointer, or the 3D
+    // board's as picked
+    pressedSquare(event) {
+      if (!this.sceneShowing) {
+        return squareTarget(event);
+      }
+      const hit = this.scenePick(event.clientX, event.clientY);
+      return hit && hit.square;
+    },
+    dragListen(listen) {
+      const method = listen ? "addEventListener" : "removeEventListener";
+      window[method]("pointermove", this.dragMove, true);
+      window[method]("pointerup", this.dragUp, true);
+      window[method]("pointercancel", this.dragCancel, true);
+      window[method]("blur", this.dragCancel);
+    },
+    // Whether the press, moved to `point` at `time`, can no longer be a tap
+    dragPassed(point, time) {
+      const press = this.dragPress;
+      press.farthest = Math.max(
+        press.farthest,
+        Math.hypot(point.x - press.start.x, point.y - press.start.y)
+      );
+      return (
+        pressState({
+          farthest: press.farthest,
+          elapsed: time - press.time,
+          slop: slopFor(press.rules, press.pointerType),
+          flick: press.rules.flick,
+        }) === "turn"
+      );
+    },
+    dragMove(event) {
+      const press = this.dragPress;
+      if (!press || event.pointerId !== press.pointerId) {
+        return;
+      }
+      const point = { x: event.clientX, y: event.clientY };
+      press.point = point;
+      if (press.turning) {
+        this.rotateBoard(this.dragPan(point, false, false));
+      } else if (this.dragPassed(point, event.timeStamp)) {
+        // The turn begins here, by nothing: what the press moved within
+        // its slop turns nothing
+        press.turning = true;
+        press.from = point;
+        press.lastX = point.x;
+        // Its moves wherever the pointer goes, off the board and the page
+        try {
+          this.$refs.wrapper.setPointerCapture(event.pointerId);
+        } catch (error) {
+          // Gone already: its release is on its way
+        }
+        if (press.pointerType !== "touch") {
+          this.grabPage(true);
+        }
+        this.rotateBoard(this.dragPan(point, true, false));
+      }
+    },
+    // Let go: a turn ends there; a press that went past its slop without
+    // turning (a flick held too long) is no tap either
+    dragUp(event) {
+      const press = this.dragPress;
+      if (!press || event.pointerId !== press.pointerId) {
+        return;
+      }
+      const point = { x: event.clientX, y: event.clientY };
+      if (press.turning) {
+        this.rotateBoard(this.dragPan(point, false, true));
+        this.dragSwallowClick();
+      } else if (this.dragPassed(point, event.timeStamp)) {
+        this.dragSwallowClick();
+      }
+      this.dragEnd();
+    },
+    // The pointer taken by the browser, or the window losing focus: a turn
+    // ends where it is, as its release would end it there, and no click
+    // that may follow is a tap
+    dragCancel(event) {
+      const press = this.dragPress;
+      if (
+        !press ||
+        (event.type === "pointercancel" && event.pointerId !== press.pointerId)
+      ) {
+        return;
+      }
+      if (press.turning) {
+        this.rotateBoard(this.dragPan(press.point, false, true));
+      }
+      this.dragSwallowClick();
+      this.dragEnd();
+    },
+    // A second finger: the one-finger press ends, a turn under way left to
+    // two fingers where they turn the board (3D), ended where it is where
+    // they don't (2.5D)
+    dragHandOver() {
+      const press = this.dragPress;
+      if (!press) {
+        return;
+      }
+      if (press.turning) {
+        if (this.pinchListening) {
+          this.rotating = false;
+        } else {
+          this.rotateBoard(this.dragPan(press.point, false, true));
+        }
+      }
+      this.dragSwallowClick();
+      this.dragEnd();
+    },
+    dragEnd() {
+      const press = this.dragPress;
+      if (!press) {
+        return;
+      }
+      this.dragPress = null;
+      this.dragListen(false);
+      if (press.turning) {
+        const { wrapper } = this.$refs;
+        if (wrapper && wrapper.hasPointerCapture(press.pointerId)) {
+          wrapper.releasePointerCapture(press.pointerId);
+        }
+        if (press.pointerType !== "touch") {
+          this.grabPage(false);
+        }
+        // Out of the tilted view mid-drag, which no longer turns it
+        if (!this.board3D) {
+          this.rotating = false;
+        }
+      }
+    },
+    // The press's drag, from where its turn began, as v-touch-pan would
+    // describe it
+    dragPan(point, isFirst, isFinal) {
+      const press = this.dragPress;
+      const pan = {
+        isFirst,
+        isFinal,
+        start: press.start,
+        offset: { x: point.x - press.from.x, y: point.y - press.from.y },
+        delta: { x: point.x - press.lastX, y: 0 },
+      };
+      press.lastX = point.x;
+      return pan;
+    },
+    // The click a turn, or a press past its slop, ends with (wherever it
+    // lands: the pointer was captured) is no tap. Waited for until the next
+    // press, or CLICK_WAIT.
+    dragSwallowClick() {
+      this.dragClickDone();
+      window.addEventListener("click", this.dragClick, true);
+      window.addEventListener("pointerdown", this.dragClickDone, true);
+      this.dragClickTimer = setTimeout(this.dragClickDone, CLICK_WAIT);
+    },
+    dragClick(event) {
+      event.stopPropagation();
+      event.preventDefault();
+      this.dragClickDone();
+    },
+    dragClickDone() {
+      window.removeEventListener("click", this.dragClick, true);
+      window.removeEventListener("pointerdown", this.dragClickDone, true);
+      clearTimeout(this.dragClickTimer);
+      this.dragClickTimer = null;
+    },
     // The middle button tilts the board from anywhere in the space, as the
-    // left one does from the space around it: without the browser's own
-    // scrolling, pasting or opening of links
+    // left one does (dragDown), but from the first px: without the browser's
+    // own scrolling, pasting or opening of links
     middleStart(event) {
       // With another button already down, a drag of its own may be under
       // way: two at once would leave the page's cursor grabbing
@@ -2132,7 +2399,7 @@ export default {
       window.addEventListener("mousemove", this.middleMove, true);
       window.addEventListener("mouseup", this.middleUp, true);
       window.addEventListener("blur", this.middleBlur);
-      this.middleGrab(true);
+      this.grabPage(true);
       this.rotateBoard(this.middlePan(event, true, false));
     },
     middleMove(event) {
@@ -2176,6 +2443,7 @@ export default {
       const pan = {
         isFirst,
         isFinal,
+        start: this.middleFrom,
         offset: {
           x: event.clientX - this.middleFrom.x,
           y: event.clientY - this.middleFrom.y,
@@ -2190,17 +2458,17 @@ export default {
       window.removeEventListener("mousemove", this.middleMove, true);
       window.removeEventListener("mouseup", this.middleUp, true);
       window.removeEventListener("blur", this.middleBlur);
-      this.middleGrab(false);
+      this.grabPage(false);
     },
-    // While a middle-button drag lasts, the page as v-touch-pan leaves it for
-    // a mouse drag: the grabbing hand everywhere, nothing under the pointer
+    // While a mouse's drag of the view lasts (the left button's or the
+    // middle one's): the grabbing hand everywhere, nothing under the pointer
     // reacting to it (no hover, no ply preview, no tooltip) and nothing
     // selected; all as it was once the drag ends
-    middleGrab(on) {
+    grabPage(on) {
       const { body, documentElement } = document;
       if (on) {
-        if (this.middleCursor === null) {
-          this.middleCursor = documentElement.style.cursor || "";
+        if (this.grabCursor === null) {
+          this.grabCursor = documentElement.style.cursor || "";
         }
         documentElement.style.cursor = "grabbing";
         body.classList.add("no-pointer-events--children", "non-selectable");
@@ -2208,9 +2476,9 @@ export default {
         if (selection) {
           selection.removeAllRanges();
         }
-      } else if (this.middleCursor !== null) {
-        documentElement.style.cursor = this.middleCursor;
-        this.middleCursor = null;
+      } else if (this.grabCursor !== null) {
+        documentElement.style.cursor = this.grabCursor;
+        this.grabCursor = null;
         body.classList.remove("no-pointer-events--children", "non-selectable");
       }
     },
@@ -2383,8 +2651,15 @@ export default {
     // Where a middle-button drag began, while it goes on
     this.middleFrom = null;
     this.middleLastX = 0;
-    // The page's own cursor it took over (middleGrab), while it lasts
-    this.middleCursor = null;
+    // The page's own cursor a drag took over (grabPage), while it lasts
+    this.grabCursor = null;
+    // The left button's or one finger's press on the tilted board, while it
+    // lasts (dragDown); which way a sideways drag, and two fingers, turn the
+    // board (turnSignAt); and the wait for the click that ends a turn
+    this.dragPress = null;
+    this.dragSign = 1;
+    this.pinchSign = 1;
+    this.dragClickTimer = null;
     // The space's observer, the frames that wait for it to settle and for
     // its update to have been drawn, and the container's size that its fit
     // was made for
@@ -2402,6 +2677,7 @@ export default {
   },
   mounted() {
     this.watchSpace(true);
+    this.$refs.wrapper.addEventListener("pointerdown", this.dragDown, true);
   },
   beforeDestroy() {
     this.watchSpace(false);
@@ -2417,6 +2693,9 @@ export default {
     clearTimeout(this.zoomFitTimer);
     this.listenForPinch(false);
     this.listenForScene(false);
+    this.$refs.wrapper.removeEventListener("pointerdown", this.dragDown, true);
+    this.dragEnd();
+    this.dragClickDone();
   },
   watch: {
     // While the view turns or zooms, nothing on the 3D board is hovered:
@@ -2640,6 +2919,9 @@ $radius: 0.35em;
   }
   &.board-3D {
     perspective-origin: center;
+    // A one-finger drag turns the tilted board (dragDown): no scrolling, and
+    // none of the browser's own gestures, while it lasts
+    touch-action: none;
     .board-container {
       transform-style: preserve-3d;
     }
