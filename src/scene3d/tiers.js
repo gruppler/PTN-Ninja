@@ -5,10 +5,14 @@
 // are drawn; the moving frames' timing, which Auto judges; and the fill
 // lamps' maps, left as they are while pieces move, for the developer.
 import {
+  BackSide,
+  DoubleSide,
+  FrontSide,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
   Mesh,
+  MeshDepthMaterial,
   Vector4,
   WebGLRenderTarget,
 } from "three";
@@ -143,6 +147,308 @@ export function precompile(renderer, scene, camera, variants) {
   }
 }
 
+// A copy of `material` that three.js makes the same program for
+const copyMaterial = (material) => {
+  // (not its userData through JSON, as clone would: its uniforms hold
+  // textures)
+  const userData = material.userData;
+  material.userData = {};
+  let made;
+  try {
+    made = material.clone();
+  } finally {
+    material.userData = userData;
+  }
+  made.userData = { ...userData };
+  // (clone sets three.js's own defines, and leaves out the shader's
+  // changes, which are its program's key too)
+  made.defines = { ...material.defines };
+  made.onBeforeCompile = material.onBeforeCompile;
+  made.customProgramCacheKey = material.customProgramCacheKey;
+  return made;
+};
+
+// The side three.js's PCF shadow maps draw a material's depth on (its
+// WebGLShadowMap's), before the mesh's onBeforeShadow (lights.js castFront)
+// has its say
+const SHADOW_SIDE = {
+  [FrontSide]: BackSide,
+  [BackSide]: FrontSide,
+  [DoubleSide]: DoubleSide,
+};
+// How often (ms) a compile under way is looked at, and for how long (ms)
+// at most each look makes programs or reads them (a slice of the page's
+// thread, between which it answers)
+const READY_POLL_MS = 16;
+const SLICE_MS = 20;
+// A wait between frames (ms) that shows; and how many programs may compile
+// at once at most
+const SLOW_FRAME_MS = 100;
+const MAX_AT_ONCE = 8;
+
+// The programs `precompile` makes, made the same way but not waited for:
+// with KHR_parallel_shader_compile, the browser compiles them off the page's
+// thread, and `ready` resolves (true) once each of them can be drawn with
+// at once, then (where they were) precompile and the frame after it draw
+// with them, compiling nothing. Made in the real scene with its lights
+// (renderer.compile), a few at a time (in slices of SLICE_MS), for the
+// canvas: every mesh of `scene` and one mesh for each of `variants`; and as
+// the shadow maps draw (into a render target): each mesh that casts a
+// shadow, and each of the variants that does, with its depth material, or,
+// where it has none, a material alike to three.js's own (which takes the
+// program made for it). `extra()` makes any more and gives their materials
+// (glass.js prepare: the places of the nearest glass). `before`, where
+// given, { make, then }, goes first: the programs `make()` makes (it gives
+// their materials), and `then()` once they are ready (scene.js: the
+// environment, which every lit program is made for). Once all are ready,
+// each is read as three.js reads it as it first draws with it (its
+// uniforms, which wait for the browser's answer: never while a compile is
+// under way, which the answer waits for), a few at a time. The programs a
+// change made meanwhile asks for (a tier set, a theme given) are made too,
+// before `ready`: the set is made again once all of it is ready, until it
+// asks for nothing new. `onProgress(done, total)` is told the steps of
+// the set (the meshes and variants, their shadows, `extra`) whose
+// programs are ready, as that changes (while `before`'s compile, none done
+// of one). Returns { ready, cancel (stops
+// looking: `ready` resolves false), dispose (lets the stand-ins go; after
+// precompile, whose meshes then hold the programs, or after cancel) }.
+export function prepareTier(
+  renderer,
+  scene,
+  camera,
+  { variants = [], extra = () => [], before = null, onProgress = () => {} }
+) {
+  const made = [];
+  const meshes = [];
+  const keep = (mesh, color) => {
+    if (color) {
+      mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(3), 3);
+    }
+    mesh.frustumCulled = false;
+    meshes.push(mesh);
+    return mesh;
+  };
+  // `compile` (for the canvas, or for a render target as the shadow maps)
+  const into = new WebGLRenderTarget(1, 1);
+  const compile = (object, shadows = false) => {
+    const target = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(shadows ? into : null);
+      return renderer.compile(object, camera, scene);
+    } finally {
+      renderer.setRenderTarget(target);
+    }
+  };
+  // `object` drawn into the shadow maps, as three.js's WebGLShadowMap sets
+  // it up: with its depth material, or one alike to three.js's own
+  const shadowOf = (object) => {
+    const material = Array.isArray(object.material)
+      ? object.material[0]
+      : object.material;
+    const copy = object.customDepthMaterial
+      ? copyMaterial(object.customDepthMaterial)
+      : new MeshDepthMaterial();
+    made.push(copy);
+    copy.visible = material.visible;
+    copy.wireframe = material.wireframe;
+    copy.side =
+      material.shadowSide !== null
+        ? material.shadowSide
+        : SHADOW_SIDE[material.side];
+    copy.alphaMap = material.alphaMap;
+    copy.alphaTest =
+      material.alphaToCoverage === true ? 0.5 : material.alphaTest;
+    copy.map = material.map;
+    copy.clipShadows = material.clipShadows;
+    copy.clippingPlanes = material.clippingPlanes;
+    copy.clipIntersection = material.clipIntersection;
+    copy.displacementMap = material.displacementMap;
+    copy.displacementScale = material.displacementScale;
+    copy.displacementBias = material.displacementBias;
+    object.onBeforeShadow(
+      renderer,
+      object,
+      camera,
+      camera,
+      object.geometry,
+      copy,
+      null
+    );
+    return compile(
+      keep(
+        object.isInstancedMesh
+          ? new InstancedMesh(object.geometry, copy, 1)
+          : new Mesh(object.geometry, copy),
+        object.isInstancedMesh && object.instanceColor !== null
+      ),
+      true
+    );
+  };
+  // The steps that make every program, each giving the materials it made
+  // them for
+  const steps = () => {
+    const list = [];
+    scene.traverse((object) => {
+      if (object.isMesh || object.isLine || object.isPoints) {
+        list.push(() => compile(object));
+        if (object.isMesh && object.castShadow) {
+          list.push(() => shadowOf(object));
+        }
+      }
+    });
+    variants.forEach(({ material, geometry, color, castShadow, depth }) => {
+      const mesh = keep(new InstancedMesh(geometry, material, 1), color);
+      mesh.castShadow = Boolean(castShadow);
+      castFront(mesh);
+      if (depth) mesh.customDepthMaterial = depth;
+      list.push(() => compile(mesh));
+      if (castShadow) list.push(() => shadowOf(mesh));
+    });
+    list.push(extra);
+    return list;
+  };
+  const programsOf = (materials) => {
+    const programs = new Set();
+    materials.forEach((material) => {
+      const properties = renderer.properties.get(material);
+      if (properties && properties.programs) {
+        properties.programs.forEach((program) => programs.add(program));
+      }
+    });
+    return programs;
+  };
+  let stopped = false;
+  let timer = null;
+  let told = null;
+  let finish;
+  const ready = new Promise((resolve) => (finish = resolve));
+  const end = (done) => {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(timer);
+    timer = null;
+    cancelAnimationFrame(frame);
+    finish(done);
+  };
+  // The programs read as they are first drawn with
+  const read = new Set();
+  // How many programs may compile at once: one, and more while the page
+  // goes on drawing frames as they do. Some browsers (ANGLE on OpenGL)
+  // compile on the thread that also puts the page on the screen, which
+  // then shows nothing new until the compile is done: one at a time, it
+  // shows a frame between any two programs.
+  let limit = 1;
+  // The longest time (ms) between two frames while programs compiled
+  let gap = 0;
+  let lastFrame = null;
+  let frame = null;
+  const tick = (now) => {
+    if (lastFrame !== null) gap = Math.max(gap, now - lastFrame);
+    lastFrame = now;
+    frame = requestAnimationFrame(tick);
+  };
+  // A round: its steps left and their count, its programs, those still
+  // compiling, and, once they are ready, `then`; `again` whether it makes
+  // the set again to see that nothing new is asked for
+  const roundOf = (list, then, again = false) => ({
+    list,
+    steps: list.length,
+    programs: new Set(),
+    pending: new Set(),
+    since: null,
+    then,
+    again,
+  });
+  let round = before
+    ? roundOf([before.make], before.then)
+    : roundOf(steps(), null);
+  const tell = () => {
+    if (round.again) return;
+    // (the environment's, first, as none done of what is to come)
+    const done = round.then
+      ? 0
+      : round.steps - round.list.length - (round.pending.size ? 1 : 0);
+    const total = round.then ? 1 : round.steps;
+    if (!told || told.done !== done || told.total !== total) {
+      told = { done, total };
+      onProgress(done, total);
+    }
+  };
+  const look = () => {
+    timer = null;
+    if (stopped) return;
+    try {
+      const begun = performance.now();
+      const left = () => performance.now() - begun < SLICE_MS;
+      round.pending.forEach((program) => {
+        if (program.isReady()) round.pending.delete(program);
+      });
+      if (!round.pending.size && round.since !== null) {
+        // (no frame missed while they compiled: more at once)
+        limit =
+          gap < SLOW_FRAME_MS && performance.now() - round.since > SLOW_FRAME_MS
+            ? Math.min(limit * 2, MAX_AT_ONCE)
+            : gap < SLOW_FRAME_MS
+            ? limit
+            : 1;
+        round.since = null;
+      }
+      while (round.list.length && round.pending.size < limit && left()) {
+        programsOf(round.list.shift()()).forEach((program) => {
+          if (round.programs.has(program)) return;
+          round.programs.add(program);
+          if (!program.isReady()) {
+            round.pending.add(program);
+            if (round.since === null) {
+              round.since = performance.now();
+              gap = 0;
+              lastFrame = null;
+            }
+          }
+        });
+      }
+      tell();
+      if (!round.list.length && !round.pending.size) {
+        if (round.again && [...round.programs].every((p) => read.has(p))) {
+          end(true);
+          return;
+        }
+        const unread = [...round.programs].filter((p) => !read.has(p));
+        while (unread.length && left()) {
+          const program = unread.shift();
+          read.add(program);
+          program.getUniforms();
+        }
+        if (!unread.length) {
+          if (round.then) round.then();
+          // (once more after the last: whatever was changed meanwhile asks
+          // for nothing new)
+          round = roundOf(steps(), null, !round.then);
+        }
+      }
+    } catch (error) {
+      console.warn(error);
+      end(false);
+      return;
+    }
+    timer = setTimeout(look, READY_POLL_MS);
+  };
+  frame = requestAnimationFrame(tick);
+  look();
+  return {
+    ready,
+    cancel: () => end(false),
+    dispose() {
+      end(false);
+      into.dispose();
+      meshes.forEach((mesh) => mesh.isInstancedMesh && mesh.dispose());
+      made.forEach((material) => material.dispose());
+      meshes.length = 0;
+      made.length = 0;
+    },
+  };
+}
+
 // The programs `tier` needs, compiled while the scene goes on drawing at the
 // tier in use (renderer.compileAsync: off the page's thread where the
 // browser has KHR_parallel_shader_compile). Compiled for copies of the
@@ -170,21 +476,7 @@ export function compileTier(
   const copies = new Map();
   const others = [];
   const copy = (material) => {
-    // (not its userData through JSON, as clone would: its uniforms hold
-    // textures)
-    const userData = material.userData;
-    material.userData = {};
-    let made;
-    try {
-      made = material.clone();
-    } finally {
-      material.userData = userData;
-    }
-    made.userData = { ...userData };
-    // (clone sets three.js's own defines, and leaves out the shader's
-    // changes, which are its program's key too)
-    made.defines = { ...material.defines };
-    made.onBeforeCompile = material.onBeforeCompile;
+    const made = copyMaterial(material);
     setMaterialDetail(made, detail);
     return made;
   };

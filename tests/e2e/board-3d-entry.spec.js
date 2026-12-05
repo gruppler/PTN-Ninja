@@ -3,7 +3,15 @@
 // compiled before its first frame, in a fresh browser with the shader
 // caches defeated
 const { test, expect } = require("@playwright/test");
-const { useWebGLArgs, choose } = require("./scene-helpers");
+const { openApp } = require("./helpers");
+const {
+  useWebGLArgs,
+  choose,
+  find,
+  showing,
+  hasWebGL,
+  CHEAP_SCENE,
+} = require("./scene-helpers");
 
 useWebGLArgs(test);
 
@@ -308,3 +316,324 @@ for (const tier of ["low", "medium", "high"]) {
     );
   });
 }
+
+// While 3D gets ready (B): the 2D board stays, with the app's progress over
+// it once the wait passes 300 ms, until the first 3D frame. The browser's
+// compiles held (COMPLETION_STATUS_KHR answered "not yet") while
+// window.__holdCompile, KHR_parallel_shader_compile hidden where `blocking`;
+// on the page's clock: when 3D was chosen (__chosenAt), when the indication
+// was put in (__indicatedAt), every WebGL context made (__contexts), the
+// first shader compiled (__compiledAt), every frame (__frames), long tasks
+// (__long: [start, duration]) and errors
+const heldPage = async (
+  context,
+  { blocking = false, scene = {}, baseURL } = {}
+) => {
+  const page = await context.newPage(baseURL ? { baseURL } : undefined);
+  page.errors = [];
+  page.on("pageerror", (error) => page.errors.push(error.message));
+  await page.addInitScript((blocking) => {
+    window.__holdCompile = false;
+    window.__chosenAt = null;
+    window.__indicatedAt = [];
+    window.__contexts = [];
+    window.__compiledAt = null;
+    window.__frames = [];
+    window.__long = [];
+    const proto = WebGL2RenderingContext.prototype;
+    const getExtension = proto.getExtension;
+    proto.getExtension = function (name) {
+      return blocking && name === "KHR_parallel_shader_compile"
+        ? null
+        : getExtension.call(this, name);
+    };
+    const getProgramParameter = proto.getProgramParameter;
+    proto.getProgramParameter = function (program, name) {
+      return name === 0x91b1 && window.__holdCompile
+        ? false
+        : getProgramParameter.call(this, program, name);
+    };
+    const compileShader = proto.compileShader;
+    proto.compileShader = function (shader) {
+      if (window.__compiledAt === null) window.__compiledAt = performance.now();
+      return compileShader.call(this, shader);
+    };
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+      if (/webgl/.test(type)) window.__contexts.push(performance.now());
+      return getContext.call(this, type, ...rest);
+    };
+    const frame = () => {
+      window.__frames.push(performance.now());
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    new PerformanceObserver((list) =>
+      list
+        .getEntries()
+        .forEach((entry) =>
+          window.__long.push([entry.startTime, entry.duration])
+        )
+    ).observe({ entryTypes: ["longtask"] });
+    document.addEventListener("DOMContentLoaded", () =>
+      new MutationObserver((records) =>
+        records.forEach((record) =>
+          record.addedNodes.forEach((node) => {
+            if (
+              node.nodeType === 1 &&
+              (node.matches(".board-scene-loading") ||
+                node.querySelector(".board-scene-loading"))
+            ) {
+              window.__indicatedAt.push(performance.now());
+            }
+          })
+        )
+      ).observe(document.body, { childList: true, subtree: true })
+    );
+  }, blocking);
+  await openApp(page, { timeout: 120000 });
+  await page.evaluate(
+    (scene) => Object.assign(window.__sceneTest, scene),
+    scene
+  );
+  await find(page, "Board");
+  return page;
+};
+// Choose `view`, noting when
+const chooseNoted = (page, view) =>
+  page.evaluate((view) => {
+    window.__chosenAt = performance.now();
+    const r = window.app.$settingsRegistry;
+    return r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), view);
+  }, view);
+// Some frames painted
+const frames = (page, count = 10) =>
+  page.evaluate(
+    (count) =>
+      new Promise((resolve) => {
+        const step = (left) =>
+          left ? requestAnimationFrame(() => step(left - 1)) : resolve();
+        step(count);
+      }),
+    count
+  );
+const appErrors = (page) =>
+  page.errors.filter((message) => !/Game not found/.test(message));
+const indication = (page) => page.locator(".board-scene-loading");
+const twoD = (page) => page.locator(".board-container");
+
+test.describe("while 3D gets ready", () => {
+  test("the 2D board stays, with progress over it, until the first 3D frame", async ({
+    page: shared,
+  }) => {
+    test.skip(!(await hasWebGL(shared)), "no WebGL");
+    const page = await heldPage(shared.context(), { scene: CHEAP_SCENE });
+    try {
+      await page.evaluate(() => (window.__holdCompile = true));
+      await chooseNoted(page, "3d");
+      await expect(indication(page)).toBeVisible({ timeout: 30000 });
+      // Determinate: steps done of all
+      await expect(page.locator(".board-scene-progress")).toHaveCount(1);
+      await expect(twoD(page)).toBeVisible();
+      await expect(showing(page)).toHaveCount(0);
+      const at = await page.evaluate(() => ({
+        chosen: window.__chosenAt,
+        indicated: window.__indicatedAt,
+      }));
+      expect(at.indicated).toHaveLength(1);
+      console.log(
+        `indication put in ${Math.round(
+          at.indicated[0] - at.chosen
+        )} ms after choosing 3D`
+      );
+      expect(at.indicated[0] - at.chosen).toBeGreaterThanOrEqual(290);
+      // Still there, the 2D board under it, for as long as it compiles
+      await frames(page, 30);
+      await expect(indication(page)).toBeVisible();
+      await expect(twoD(page)).toBeVisible();
+      await expect(showing(page)).toHaveCount(0);
+      await page.evaluate(() => (window.__holdCompile = false));
+      await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+      await expect(indication(page)).toHaveCount(0, { timeout: 10000 });
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("an entry quicker than the threshold shows no indication", async ({
+    page: shared,
+  }) => {
+    test.skip(!(await hasWebGL(shared)), "no WebGL");
+    // (the threshold, as the test sets it: longer than this entry)
+    const page = await heldPage(shared.context(), {
+      scene: { ...CHEAP_SCENE, indicationDelay: 600000 },
+    });
+    try {
+      await page.evaluate(() => (window.__holdCompile = true));
+      await chooseNoted(page, "3d");
+      await expect
+        .poll(() => page.evaluate(() => window.__contexts.length > 0))
+        .toBe(true);
+      await frames(page, 30);
+      await page.evaluate(() => (window.__holdCompile = false));
+      await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+      expect(await page.evaluate(() => window.__indicatedAt)).toEqual([]);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("choosing 2D while it compiles cancels it cleanly", async ({
+    page: shared,
+  }) => {
+    test.skip(!(await hasWebGL(shared)), "no WebGL");
+    const page = await heldPage(shared.context(), {
+      scene: { ...CHEAP_SCENE, releaseDelay: 0 },
+    });
+    try {
+      await page.evaluate(() => (window.__holdCompile = true));
+      await chooseNoted(page, "3d");
+      await expect(indication(page)).toBeVisible({ timeout: 30000 });
+      await chooseNoted(page, "2d");
+      await expect(indication(page)).toHaveCount(0, { timeout: 10000 });
+      await page.evaluate(() => (window.__holdCompile = false));
+      // Long enough for what was held to have finished, had it gone on
+      await frames(page, 60);
+      await expect(showing(page)).toHaveCount(0);
+      await expect(twoD(page)).toBeVisible();
+      expect(
+        await page.evaluate(() => window.app.$store.state.ui.board3D)
+      ).toBe(false);
+      expect(appErrors(page)).toEqual([]);
+      // And 3D again is made afresh
+      await chooseNoted(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("a context lost while it compiles is handled as at any time", async ({
+    page: shared,
+  }) => {
+    test.skip(!(await hasWebGL(shared)), "no WebGL");
+    const page = await heldPage(shared.context(), { scene: CHEAP_SCENE });
+    try {
+      await page.evaluate(() => (window.__holdCompile = true));
+      await chooseNoted(page, "3d");
+      await expect(indication(page)).toBeVisible({ timeout: 30000 });
+      await expect.poll(() => find(page, "BoardScene")).toBe(true);
+      const lose = await page.evaluate(() => {
+        const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+        window.__lose = gl.getExtension("WEBGL_lose_context");
+        if (window.__lose) window.__lose.loseContext();
+        return Boolean(window.__lose);
+      });
+      test.skip(!lose, "this browser can't lose a context on request");
+      await expect
+        .poll(() => page.evaluate(() => window.__vm.Board.sceneState))
+        .toBe("lost");
+      await expect(showing(page)).toHaveCount(0);
+      await expect(twoD(page)).toBeVisible();
+      await page.evaluate(() => {
+        window.__holdCompile = false;
+        window.__lose.restoreContext();
+      });
+      await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+      await expect(indication(page)).toHaveCount(0, { timeout: 10000 });
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test("without parallel compiles, the indication is painted before the compile", async ({
+    page: shared,
+  }) => {
+    test.skip(!(await hasWebGL(shared)), "no WebGL");
+    const page = await heldPage(shared.context(), {
+      blocking: true,
+      scene: CHEAP_SCENE,
+    });
+    try {
+      await chooseNoted(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+      const seen = await page.evaluate(() => ({
+        indicated: window.__indicatedAt,
+        compiled: window.__compiledAt,
+        frames: window.__frames,
+      }));
+      expect(seen.indicated).toHaveLength(1);
+      expect(seen.compiled).not.toBeNull();
+      expect(
+        seen.frames.filter((t) => t > seen.indicated[0] && t < seen.compiled)
+          .length
+      ).toBeGreaterThanOrEqual(1);
+      await expect(indication(page)).toHaveCount(0, { timeout: 10000 });
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+});
+
+// In a fresh browser, the caches off: from choosing 3D to its first frame,
+// no long task over 100 ms but the one that makes the scene (its context
+// made in it, under a second) and the first frame's, where the browser
+// compiles in parallel
+test("the first entry's compile doesn't hold the page up", async ({
+  playwright,
+  baseURL,
+}) => {
+  const browser = await freshBrowser(playwright.chromium);
+  try {
+    const page = await heldPage(browser, {
+      scene: { quality: "medium" },
+      baseURL,
+    });
+    const parallel = await page.evaluate(() => {
+      const gl = document.createElement("canvas").getContext("webgl2");
+      return Boolean(gl && gl.getExtension("KHR_parallel_shader_compile"));
+    });
+    test.skip(!parallel, "no parallel compiles here");
+    await page.evaluate(() => (window.__long = []));
+    await chooseNoted(page, "3d");
+    await expect(showing(page)).toHaveCount(1, { timeout: 240000 });
+    const seen = await page.evaluate(() => {
+      const shown = performance.now();
+      return {
+        chosen: window.__chosenAt,
+        made: window.__contexts.filter((t) => t >= window.__chosenAt)[0],
+        long: window.__long.filter(
+          ([start]) => start >= window.__chosenAt && start <= shown
+        ),
+        shown,
+      };
+    });
+    const made = seen.long.filter(
+      ([start, duration]) => start <= seen.made && seen.made <= start + duration
+    );
+    const others = seen.long.filter((task) => !made.includes(task));
+    // The last: the first frame's
+    const during = others.slice(0, -1);
+    console.log(
+      `first entry, medium: shown ${Math.round(
+        seen.shown - seen.chosen
+      )} ms after choosing; making the scene ${made
+        .map(([, d]) => Math.round(d))
+        .join(", ")} ms; the first frame ${
+        others.length ? Math.round(others[others.length - 1][1]) : "-"
+      } ms; long tasks while compiling: ${
+        during.map(([, d]) => Math.round(d)).join(", ") || "none"
+      }`
+    );
+    expect(Math.max(0, ...during.map(([, d]) => d))).toBeLessThanOrEqual(100);
+    // (and making the scene compiles nothing it waits for)
+    expect(Math.max(0, ...made.map(([, d]) => d))).toBeLessThanOrEqual(1000);
+  } finally {
+    await browser.close();
+  }
+});

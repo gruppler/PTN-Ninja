@@ -201,6 +201,7 @@ import {
   freezeFillShadows,
   pieceVariants,
   precompile as precompileTier,
+  prepareTier,
 } from "./tiers";
 import { QUALITY } from "../utils/quality";
 
@@ -326,6 +327,21 @@ const lookOf = (look) => {
   };
 };
 
+// The scene's WebGL 2 context on `canvas`, made as the scene makes it (the
+// first call's attributes are the context's), or null: with alpha, for the
+// front pass's transparent clear (the whole frame clears opaque and stays
+// so), and a stencil (High's glass marks where opaque sides lie, glass.js).
+// BoardScene asks for it before the scene, to know whether the browser
+// compiles in parallel (KHR_parallel_shader_compile).
+export function sceneContext(canvas, { antialias = true } = {}) {
+  return canvas.getContext("webgl2", {
+    antialias,
+    alpha: true,
+    stencil: true,
+    powerPreference: "high-performance",
+  });
+}
+
 // One scene per page: the lamps' uniforms (lights.js LAMP_UNIFORMS: their
 // softness and height) are shared by every scene on it, so a second scene
 // (an export render of another size, say) would take the last one's.
@@ -348,17 +364,9 @@ export function createScene(
     onSettled,
   } = {}
 ) {
-  // With alpha, for the front pass's transparent clear; the whole frame clears
-  // opaque and stays so
   // (the lamps' shadow test's taps: before anything is compiled)
   pcfShadows();
-  const context = canvas.getContext("webgl2", {
-    antialias,
-    alpha: true,
-    // (High's glass marks where opaque sides lie, glass.js)
-    stencil: true,
-    powerPreference: "high-performance",
-  });
+  const context = sceneContext(canvas, { antialias });
   if (!context) {
     return null;
   }
@@ -385,18 +393,69 @@ export function createScene(
 
   const scene = new Scene();
   let environment = null;
+  // The room and the generator a draft of the environment was made with
+  // (draftEnvironment), kept, with the programs they hold, until the
+  // environment is made; or null
+  let environmentDraft = null;
+  const dropDraft = () => {
+    if (environmentDraft) {
+      environmentDraft.generator.dispose();
+      environmentDraft.room.dispose();
+      environmentDraft = null;
+    }
+  };
   const makeEnvironment = () => {
     if (environment) {
       environment.dispose();
     }
     const generator = new PMREMGenerator(renderer);
-    const room = new RoomEnvironment();
+    const room = environmentDraft
+      ? environmentDraft.room
+      : new RoomEnvironment();
     environment = generator.fromScene(room, 0.04);
     scene.environment = environment.texture;
+    if (environmentDraft) {
+      environmentDraft.generator.dispose();
+      environmentDraft = null;
+    }
     room.dispose();
     generator.dispose();
   };
-  makeEnvironment();
+  // The programs the environment is made with, made but not waited for:
+  // the room and the generator's passes as makeEnvironment draws them, each
+  // draw only compiled (renderer.compile), into the targets it would draw
+  // into. Returns their materials (none once the environment is made).
+  const draftEnvironment = () => {
+    if (environment) {
+      return new Set();
+    }
+    if (!environmentDraft) {
+      const materials = new Set();
+      const dry = new Proxy(renderer, {
+        get(target, key) {
+          if (key === "render") {
+            return (object, view) =>
+              target.compile(object, view).forEach((m) => materials.add(m));
+          }
+          const value = target[key];
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+        set(target, key, value) {
+          target[key] = value;
+          return true;
+        },
+      });
+      const room = new RoomEnvironment();
+      const generator = new PMREMGenerator(dry);
+      generator.fromScene(room, 0.04).dispose();
+      environmentDraft = { room, generator, materials };
+    }
+    return environmentDraft.materials;
+  };
+  // The environment is made before the first frame: by prepare where the
+  // browser compiles in parallel, its programs compiled off the page's
+  // thread first, else by precompile
+  const parallel = renderer.extensions.has("KHR_parallel_shader_compile");
 
   const perspectiveCamera = new PerspectiveCamera(30, 1, 0.5, 200);
   const orthographicCamera = new OrthographicCamera(-1, 1, 1, -1, 1, 400);
@@ -1315,6 +1374,7 @@ export function createScene(
       return;
     }
     lost = false;
+    dropDraft();
     makeEnvironment();
     glass.restore();
     shadowsDirty = true;
@@ -3703,8 +3763,28 @@ export function createScene(
 
     // Whether programs compile off the page's thread
     // (KHR_parallel_shader_compile)
-    parallelCompile: () =>
-      renderer.extensions.has("KHR_parallel_shader_compile"),
+    parallelCompile: () => parallel,
+
+    // Makes every program precompile makes at the tier in use, off the
+    // page's thread (tiers.js prepareTier: { ready, cancel, dispose }), for
+    // precompile and the frame after it to find ready: before the first
+    // frame. Null without parallel compiles, while the context is lost or
+    // before there are lamps (precompile then compiles them itself).
+    // `onProgress(done, total)` is told how many are ready.
+    prepare(onProgress) {
+      if (disposed || lost || !lights || !parallel) {
+        return null;
+      }
+      return prepareTier(renderer, scene, camera, {
+        variants: standIns.variantsAt(tier),
+        extra: () => glass.prepare(camera),
+        // (the environment first, made once its programs are ready)
+        before: environment
+          ? null
+          : { make: draftEnvironment, then: makeEnvironment },
+        onProgress,
+      });
+    },
 
     // Compiles every program a piece or surface can take at the tier in use
     // (tiers.js precompile), so that none is compiled while something moves:
@@ -3714,6 +3794,9 @@ export function createScene(
     precompile() {
       if (disposed || lost || !lights) {
         return;
+      }
+      if (!environment) {
+        makeEnvironment();
       }
       precompileTier(renderer, scene, camera, standIns.variantsAt(tier));
       // (and the places of the nearest glass, from a scene of their own)
@@ -4113,6 +4196,7 @@ export function createScene(
         noShadow,
         ...surfaces,
       ].forEach((material) => material.dispose());
+      dropDraft();
       if (environment) {
         environment.dispose();
       }

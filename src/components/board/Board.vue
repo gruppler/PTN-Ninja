@@ -47,7 +47,9 @@
       @targets="sceneRehover"
       @lost="sceneLost"
       @unavailable="sceneUnavailable"
+      @blocking="sceneBlocks = true"
       @compiling="sceneCompiling = $event"
+      @progress="sceneProgress = $event"
     />
     <!-- src/scene3d/layout.js (measure) reads the inline margin-top below to
       tell a centred board from one with a fixed top margin: keep it inline,
@@ -176,13 +178,23 @@
     </div>
     <!-- The scene draws its pieces here too, over the header and coordinates -->
     <canvas ref="sceneFront" class="board-scene-front" v-if="sceneShowing" />
-    <!-- While the scene is made, over the board shown meanwhile -->
+    <!-- While the scene is made, over the board shown meanwhile: how far
+      its programs have compiled, where that is known -->
     <q-inner-loading
       class="board-scene-loading no-pointer-events"
-      :showing="sceneLoading"
-      transition-show="none"
+      :showing="sceneIndicated"
+      :transition-show="sceneIndicationFades ? 'fade' : 'none'"
       :aria-label="$t('Loading')"
-    />
+    >
+      <q-circular-progress
+        v-if="sceneBuilding && sceneProgress !== null"
+        class="board-scene-progress"
+        :value="sceneProgress * 100"
+        size="42px"
+        :thickness="0.2"
+      />
+      <q-spinner v-else size="42px" />
+    </q-inner-loading>
     <!-- The developer's sound tuning panel (?tunesound), over every view -->
     <SoundTuning v-if="soundTuning" />
   </div>
@@ -348,6 +360,18 @@ const sceneReleaseDelay = () => {
     : SCENE_RELEASE_DELAY;
 };
 
+// How long (ms) a scene made beside the page (whose programs compile off
+// its thread) may take to be made before the indication shows over the
+// board: none flashes for one made quickly
+const SCENE_INDICATION_MS = 300;
+// For tests only: window.__sceneTest.indicationDelay, in ms, in its place
+const sceneIndicationDelay = () => {
+  const test = window.__sceneTest;
+  return test && typeof test === "object" && "indicationDelay" in test
+    ? test.indicationDelay
+    : SCENE_INDICATION_MS;
+};
+
 export default {
   name: "Board",
   components: {
@@ -407,13 +431,20 @@ export default {
       // Whether the scene's component is kept: from the time 3D is chosen
       // until a while after it is left, when the scene is let go
       sceneKept: false,
-      // Whether the scene's component may be made: not until the spinner
-      // shown while it is made has been painted, since making it holds the
-      // page up
+      // Whether the scene's component may be made (let go with the scene)
       sceneMountable: false,
       // Whether the scene is being made anew for this stay in 3D: the
-      // spinner shows meanwhile
+      // indication shows meanwhile, at once where making it holds the page
+      // up, else once it has taken SCENE_INDICATION_MS (sceneLate)
       sceneBuilding: false,
+      sceneLate: false,
+      // Whether making the scene holds the page up, as BoardScene says
+      // (`blocking`) where the browser compiles nothing in parallel: its
+      // first programs compile on the page's thread, behind the spinner
+      sceneBlocks: false,
+      // How much of the scene's first programs have compiled, 0 to 1, or
+      // null where that is not known (BoardScene's `progress`)
+      sceneProgress: null,
       // Whether the scene is compiling a new Quality tier's programs
       // (BoardScene's `compiling`), behind the spinner
       sceneCompiling: false,
@@ -868,6 +899,19 @@ export default {
         this.sceneState === "ready" &&
         Boolean(this.sceneLayout)
       );
+    },
+    // The indication over the board while sceneLoading: at once where the
+    // scene holds the page up as it is made, or for a new Quality tier; for
+    // a scene made while the page goes on, once it has taken a while
+    // (sceneLate), fading in
+    sceneIndicated() {
+      return (
+        this.sceneLoading &&
+        (this.sceneCompiling || this.sceneBlocks || this.sceneLate)
+      );
+    },
+    sceneIndicationFades() {
+      return this.sceneBuilding && !this.sceneBlocks && !this.sceneCompiling;
     },
     // The spinner over the board, from the moment 3D is chosen until the
     // scene's first frame, while a scene is being made: not for a return to
@@ -1695,7 +1739,7 @@ export default {
     },
     sceneReady() {
       this.sceneState = "ready";
-      this.sceneBuilding = false;
+      this.endBuilding();
     },
     // Destroys the scene's component, and with it the scene and its WebGL
     // context; coming back to 3D makes them again
@@ -1708,9 +1752,28 @@ export default {
         this.sceneState = "loaded";
       }
     },
+    // The scene made (or found it can't be): no indication for it
+    endBuilding() {
+      this.sceneBuilding = false;
+      this.sceneBlocks = false;
+      this.sceneLate = false;
+      this.sceneProgress = null;
+      clearTimeout(this.sceneLateTimer);
+      this.sceneLateTimer = null;
+    },
+    // The indication for a scene being made shows once it has taken
+    // SCENE_INDICATION_MS from now (3D chosen)
+    timeBuilding() {
+      clearTimeout(this.sceneLateTimer);
+      this.sceneLate = false;
+      this.sceneLateTimer = setTimeout(() => {
+        this.sceneLateTimer = null;
+        this.sceneLate = true;
+      }, sceneIndicationDelay());
+    },
     sceneUnavailable() {
       this.sceneState = "failed";
-      this.sceneBuilding = false;
+      this.endBuilding();
       this.$store.commit("ui/SET_WEBGL", false);
       if (!noWebGLNoticed) {
         noWebGLNoticed = true;
@@ -2624,9 +2687,7 @@ export default {
     this.panEnded = false;
     // The drags begun (gestureRelease)
     this.dragCount = 0;
-    // The frame that waits for the spinner to be painted (set already if 3D
-    // was chosen as the board was made)
-    this.sceneMountFrame = this.sceneMountFrame || null;
+    this.sceneLateTimer = this.sceneLateTimer || null;
     this.wheelZoomTimer = null;
     this.pinchListening = false;
     this.pinchFrame = null;
@@ -2686,7 +2747,7 @@ export default {
     clearTimeout(this.resizeTimer);
     clearTimeout(this.settleTimer);
     cancelAnimationFrame(this.sceneSwitchFrame);
-    cancelAnimationFrame(this.sceneMountFrame);
+    clearTimeout(this.sceneLateTimer);
     clearTimeout(this.sceneReleaseTimer);
     cancelAnimationFrame(this.pinchFrame);
     clearTimeout(this.wheelZoomTimer);
@@ -2784,8 +2845,9 @@ export default {
           if (this.sceneState === "ready") {
             this.sceneState = "loaded";
           }
-          cancelAnimationFrame(this.sceneMountFrame);
-          this.sceneMountFrame = null;
+          clearTimeout(this.sceneLateTimer);
+          this.sceneLateTimer = null;
+          this.sceneLate = false;
           if (this.sceneKept) {
             this.sceneReleaseTimer = setTimeout(
               this.releaseScene,
@@ -2803,18 +2865,20 @@ export default {
         const kept = this.sceneKept && this.sceneMountable;
         this.sceneKept = this.sceneState !== "failed";
         if (this.sceneKept && !kept) {
-          // A scene to make: the spinner first, painted (a frame for it to
-          // be drawn, and the next to know it has been) before the scene's
-          // component is made and holds the page up
+          // A scene to make, once its module has loaded: after this flush,
+          // so that one let go just now is destroyed first
           this.sceneBuilding = true;
-          this.sceneMountable = false;
-          cancelAnimationFrame(this.sceneMountFrame);
-          this.sceneMountFrame = requestAnimationFrame(() => {
-            this.sceneMountFrame = requestAnimationFrame(() => {
-              this.sceneMountFrame = null;
+          this.sceneProgress = null;
+          this.sceneBlocks = false;
+          this.$nextTick(() => {
+            if (this.sceneWanted && this.sceneKept) {
               this.sceneMountable = true;
-            });
+            }
           });
+        }
+        // Timed from now, also for a scene still being made from before
+        if (this.sceneBuilding) {
+          this.timeBuilding();
         }
         this.loadScene();
         this.$nextTick(this.measureScene);

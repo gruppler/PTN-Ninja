@@ -40,7 +40,11 @@ import {
   setOldMotion,
   viewAt,
 } from "../../scene3d/motion";
-import { TUNING_DEFAULTS, createScene } from "../../scene3d/scene";
+import {
+  TUNING_DEFAULTS,
+  createScene,
+  sceneContext,
+} from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
 import {
@@ -697,16 +701,48 @@ export default {
     justGiven(previous) {
       return this.entering && previous === null;
     },
-    // Draws the first frame once every part has been given
+    // Draws the first frame once every part has been given: where the
+    // browser compiles in parallel, once the programs it needs have been
+    // compiled off the page's thread (scene.prepare), the board shown
+    // meanwhile left as it is, under Board's indication of how far that has
+    // got (`progress`)
     given(part) {
       this.parts[part] = true;
       if (
         this.started ||
         this.lost ||
+        this.preparing ||
         !PARTS.every((name) => this.parts[name])
       ) {
         return;
       }
+      const prepared = this.scene.prepare((done, total) =>
+        this.$emit("progress", total > 0 ? done / total : null)
+      );
+      if (!prepared) {
+        this.start();
+        return;
+      }
+      this.preparing = prepared;
+      prepared.ready.then((done) => {
+        if (this.preparing !== prepared) return;
+        this.preparing = null;
+        if (done) {
+          this.start();
+        }
+        prepared.dispose();
+      });
+    },
+    // Stops a compile for the first frame under way (3D left, the context
+    // lost, the component destroyed): no frame follows it
+    stopPreparing() {
+      const prepared = this.preparing;
+      if (!prepared) return;
+      this.preparing = null;
+      prepared.cancel();
+      prepared.dispose();
+    },
+    start() {
       this.started = true;
       // The first frame shows the view as it is, eased from nothing. Until
       // now the scene was paused, so that nothing it was given drew a frame
@@ -901,6 +937,7 @@ export default {
     },
     onContextLost() {
       this.lost = true;
+      this.stopPreparing();
       this.tierChange.cancel();
       this.forgetTurn();
       this.stopView();
@@ -915,6 +952,52 @@ export default {
       this.tierChange.forget();
       this.scene.setQuality(this.qualityInUse);
       this.qualityReadout.applied = this.qualityInUse;
+      this.giveAll();
+    },
+    // Makes the scene on the canvas, and gives it everything
+    make() {
+      if (this.isDestroyed) return;
+      try {
+        this.scene = createScene(this.$el, {
+          quality: this.qualityInUse,
+          ...testQuality(),
+          onContextLost: this.onContextLost,
+          onContextRestored: this.onContextRestored,
+          onSettled: this.onSettled,
+        });
+      } catch (error) {
+        // A context was made, but the renderer couldn't be set up on it (a
+        // weak or blocklisted GPU): let the context go, as without WebGL
+        console.warn(error);
+        this.scene = null;
+        const context = this.$el.getContext("webgl2");
+        const lose = context && context.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+      }
+      if (!this.scene) {
+        this.$emit("unavailable");
+        return;
+      }
+      this.scene.setPaused(true);
+      this.qualityReadout.tier = this.qualityInUse;
+      this.qualityReadout.applied = this.scene.quality();
+      // The developer's slow motion: the scene's clock runs that much slower
+      const slow = (factor) => this.scene.setSlowMotion(factor);
+      if (motionFactor() !== 1) {
+        slow(motionFactor());
+      }
+      // Animation Speed: as many times as fast
+      if (this.animationSpeed !== 1) {
+        this.scene.setSpeed(this.animationSpeed);
+      }
+      setSceneShown(this.showing);
+      this.stopSlowMotion = onSlowMotion(slow);
+      if (tuningEnabled()) {
+        // The values saved by the tuning panel, read only while it is on
+        const values = storedTuning();
+        this.scene.setTuning(values);
+        this.openTuning(values);
+      }
       this.giveAll();
     },
     // The developer's tuning panel (SceneTuning.vue), in a chunk of its own,
@@ -1000,6 +1083,7 @@ export default {
       if (!this.scene) return;
       this.scene.setPaused(true);
       if (!wanted) {
+        this.stopPreparing();
         // A change of tier under way is applied at once, before the first
         // frame back
         if (this.tierChange.pending()) {
@@ -1133,6 +1217,8 @@ export default {
     this.camera = null;
     this.parts = {};
     this.started = false;
+    // The compile for the first frame under way (scene.prepare's), or null
+    this.preparing = null;
     this.lost = false;
     // On in the flush that comes back to 3D
     this.entering = false;
@@ -1169,54 +1255,31 @@ export default {
       apply: (tier) => this.applyQuality(tier),
       onCompiling: this.onCompiling,
     });
-    try {
-      this.scene = createScene(this.$el, {
-        quality: this.qualityInUse,
-        ...testQuality(),
-        onContextLost: this.onContextLost,
-        onContextRestored: this.onContextRestored,
-        onSettled: this.onSettled,
+    this.isDestroyed = false;
+    this.tuning = null;
+    this.stopSlowMotion = null;
+    this.makeFrame = null;
+    // Where the browser compiles nothing in parallel, making the scene holds
+    // the page up: Board's spinner first (`blocking`), painted (a frame for
+    // it to be drawn, and the next to know it has been)
+    const context = sceneContext(this.$el, testQuality());
+    if (context && !context.getExtension("KHR_parallel_shader_compile")) {
+      this.$emit("blocking");
+      this.makeFrame = requestAnimationFrame(() => {
+        this.makeFrame = requestAnimationFrame(() => {
+          this.makeFrame = null;
+          this.make();
+        });
       });
-    } catch (error) {
-      // A context was made, but the renderer couldn't be set up on it (a
-      // weak or blocklisted GPU): let the context go, as without WebGL
-      console.warn(error);
-      this.scene = null;
-      const context = this.$el.getContext("webgl2");
-      const lose = context && context.getExtension("WEBGL_lose_context");
-      if (lose) lose.loseContext();
-    }
-    if (!this.scene) {
-      this.$emit("unavailable");
       return;
     }
-    this.scene.setPaused(true);
-    this.qualityReadout.tier = this.qualityInUse;
-    this.qualityReadout.applied = this.scene.quality();
-    // The developer's slow motion: the scene's clock runs that much slower
-    const slow = (factor) => this.scene.setSlowMotion(factor);
-    if (motionFactor() !== 1) {
-      slow(motionFactor());
-    }
-    // Animation Speed: as many times as fast
-    if (this.animationSpeed !== 1) {
-      this.scene.setSpeed(this.animationSpeed);
-    }
-    setSceneShown(this.showing);
-    this.stopSlowMotion = onSlowMotion(slow);
-    this.tuning = null;
-    this.isDestroyed = false;
-    if (tuningEnabled()) {
-      // The values saved by the tuning panel, read only while it is on
-      const values = storedTuning();
-      this.scene.setTuning(values);
-      this.openTuning(values);
-    }
-    this.giveAll();
+    this.make();
   },
   beforeDestroy() {
     this.$store.commit("ui/SET_TIER_DRAWN", null);
     this.isDestroyed = true;
+    cancelAnimationFrame(this.makeFrame);
+    this.stopPreparing();
     this.tierChange.cancel();
     if (this.stopSlowMotion) {
       this.stopSlowMotion();

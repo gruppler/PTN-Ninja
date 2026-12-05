@@ -1059,7 +1059,8 @@ export function createFrameCopy(
 // through the scene with no lamps, it changed twice a frame, and every lit
 // material's program was set up again with it). Returns { material, add
 // (mesh), remove (mesh), draw (camera) (its draw calls), compile (camera),
-// bytes (), free (), dispose () }.
+// prepare (camera) (compile's program, made but not waited for: → the
+// materials it was made for), bytes (), free (), dispose () }.
 const IDS_VERTEX = /* glsl */ `
   attribute vec2 aGlassStack;
   varying vec2 vGlassAt;
@@ -1174,6 +1175,23 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
       places.add(mesh);
       try {
         into(pixel, () => renderer.render(places, camera));
+      } finally {
+        places.remove(mesh);
+        mesh.dispose();
+        geometry.dispose();
+        pixel.dispose();
+      }
+    },
+    // Its program, made now as `compile` makes it, but not waited for
+    // (renderer.compile: off the page's thread where the browser compiles
+    // in parallel): the materials it was made for
+    prepare(camera) {
+      const geometry = hookGeometry();
+      const mesh = new InstancedMesh(geometry, material, 1);
+      const pixel = new WebGLRenderTarget(1, 1);
+      places.add(mesh);
+      try {
+        return into(pixel, () => renderer.compile(places, camera));
       } finally {
         places.remove(mesh);
         mesh.dispose();
@@ -1305,7 +1323,9 @@ const DRAW_SIDES = 0.87;
 // looks is pieceLooks'; → whether which meshes are glass changed), sync
 // (camera) (in each frame, before it is drawn from `camera`), drawIds
 // (camera) (before the pass with the glass), precompile (camera) (with
-// the scene's: the places' program), isGlass (key), hasGlass (),
+// the scene's: the places' program), prepare (camera) (that program,
+// made but not waited for, as the scene's prepare: → the materials it was
+// made for), isGlass (key), hasGlass (),
 // patchesShown () (the patches shown), frontOnly () (what the main pass
 // leaves out: the far glass), inFront (on, opaque) (`on`: the hook and
 // patches as the pass with the glass draws them, `opaque` marked and drawn
@@ -1631,6 +1651,11 @@ export function createGlassLayer(
     // High, so that the first frame with glass makes none
     precompile(camera) {
       if (mode !== "today") ids.compile(camera);
+    },
+    // The same program, made but not waited for (createGlassIds prepare):
+    // the materials it was made for, none at Low
+    prepare(camera) {
+      return mode !== "today" ? ids.prepare(camera) : new Set();
     },
     isGlass: (key) => glassy.has(key),
     hasGlass: () => glassy.size > 0,
