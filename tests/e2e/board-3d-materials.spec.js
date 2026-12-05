@@ -5561,15 +5561,19 @@ const stretchOf = (s, e) => Math.log10(s.u / s.v / (e.u / e.v));
 // camera, and which way each scale alone (SCALE_ALONE) stretches its
 // pattern (stretchOf)
 const scaleSteps = async (page, faces, texture, fields = {}) => {
-  const look = (scales) =>
-    allOf(texture, {
+  // (`frame`: the frame's own fields over all's)
+  const { frame, ...rest } = fields;
+  const look = (scales) => {
+    const set = allOf(texture, {
       pattern: 1,
       bump: 0,
       uniqueness: 0,
       ...matte(texture),
-      ...fields,
+      ...rest,
       ...scales,
     });
+    return frame ? { ...set, frame: { ...set.frame, ...frame } } : set;
+  };
   await setMaterials(page, allOf("none"));
   const plain = await faceGrids(page, faces);
   const read = async (scales) => {
@@ -5762,7 +5766,9 @@ test("Scale X, Y and Z follow the board's columns, rows and stack height", async
       await boardFaces(page, ["b2"])
     ).filter(({ name }) => name === "square b2" || name.startsWith("frame")),
     "metal",
-    { orientation: "horizontal" }
+    // (the frame laid Along the Rails: One Piece is its default since
+    // task 47)
+    { orientation: "horizontal", frame: { layout: "rails" } }
   );
   expect(board.map(({ name }) => name)).toEqual([
     "square b2",
