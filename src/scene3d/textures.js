@@ -244,25 +244,25 @@ export const FINE_BUMP = true;
 // (0.003), metal's blotches with a quarter of its streaks 0.85° at 0.002,
 // so 0.017 and 0.014; wood, the solid cut from its log, at 0.011, 4.5° on a
 // flat's top (long grain) and 5.8° on its end faces, whose rings lie
-// closer. Close up, with nothing faded, they come to about 14° (stone),
-// 15° (metal) and 12° (wood's long grain); wood's end grain, its relief no
+// closer. Close up, with nothing faded, they come to about 15° (metal)
+// and 12° (wood's long grain), stone's below; wood's end grain, its relief no
 // finer than at the default view (RECIPES.wood.endPixels), to 10° (23° with
 // every ring's relief). Stone's relief since task-10 fix 3 (its own noise,
 // its veins' crests rounded, its speckle's relief faded at twice the span:
 // texStoneNoise, TEX_VEIN_ROUND, TEX_RELIEF_FADE), by one forward
 // difference a pixel on a plane, as ported to JavaScript: 4.9° at the
 // default view at 0.02, as the old relief at 0.017 by the same measure
-// (the crests' spikes gone took off a sixth), and 16° close up with
-// nothing faded (with the speckle's relief at 0.4; since task 48 it is
-// 0.125, TEX_SPECK_RELIEF, and close up the tilt is less: the default
-// view, where the speckle's relief is faded out, is as it was); close up
-// on screen its speckle's relief is faded, which was most of its relief
-// there. Wood's figures were measured at its pattern's
-// recipe size (patternScale 1, the old Scale 0.5); since task 9 fix 10 its
-// Scale draws it 2 to 16 times finer, its relief as much shallower (the
-// same slope, TEXTURE_FRAGMENT), and at the default Scale (5.66 times finer)
-// the default view holds only part of its base octave: its tilt there is
-// well under these, close up the same.
+// (the crests' spikes gone took off a sixth). Close up, since task 48 its
+// speckle's relief weighs 0.125 (TEX_SPECK_RELIEF; it was 0.4, when
+// close up came to 16° with nothing faded), and on screen it measures
+// half what it did (a flat's end face at zoom 3: 7.6 against 15.2, the
+// materials spec's end-grain test); the default view, where the
+// speckle's relief is faded out, is as it was. Wood's figures were
+// measured at its pattern's recipe size (patternScale 1, the old Scale
+// 0.5); since task 9 fix 10 its Scale draws it 2 to 16 times finer, its
+// relief as much shallower (the same slope, TEXTURE_FRAGMENT), and at the
+// default Scale (5.66 times finer) the default view holds only part of its
+// base octave: its tilt there is well under these, close up the same.
 export const RECIPES = {
   stone: {
     contrast: 0.25,
