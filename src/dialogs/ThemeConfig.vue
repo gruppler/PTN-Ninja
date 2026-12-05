@@ -10,7 +10,7 @@
       'theme-config non-selectable': true,
     }"
     :position="bottom ? 'bottom' : 'standard'"
-    no-backdrop-dismiss
+    :no-backdrop-dismiss="!isSaved || seethrough"
     seamless
     v-bind="$attrs"
   >

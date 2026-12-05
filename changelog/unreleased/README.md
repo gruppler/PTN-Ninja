@@ -35,6 +35,16 @@ Name the file after the change or its branch, e.g. `engine-drag-reorder.json`:
   - `type`: `added`, `changed`, `fixed` or `removed`.
   - `description`: the change in plain language, not code. No raw double
     quotes: use 'single' or “curly” quotes.
+  - **Keep it short**: one sentence, about 20 words, saying what people will
+    notice. Leave out how it works and why it changed, name an area only when
+    the sentence needs it ('Opening Explorer: …'), and give one example at
+    most, never a list of every dialog or setting touched. Too long:
+    “Clicking the background closes any dialog, including New Game, the
+    image, GIF and embed dialogs and the PlayTak game list. Dialogs that edit
+    something (Edit Game, Edit PTN, the theme editor, an engine's settings,
+    renaming) stay open once you've changed something, until you save or
+    cancel.” Right: “Clicking the background closes any dialog, unless it has
+    unsaved changes.”
 - `deploy` (optional): a sentence, or a list of them, for whoever deploys:
   steps beyond the hosting deploy (deploy the functions, rebuild a wasm
   bundle). Printed at collect time, never shown to users.

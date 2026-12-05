@@ -2,13 +2,34 @@
   <large-dialog
     ref="dialog"
     :value="true"
-    no-backdrop-dismiss
     :min-height="588"
     :width="wideLayout ? 1100 : undefined"
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="png">{{ $t("Image Export") }}</dialog-header>
+      <dialog-header icon="png">
+        {{ $t("Image Export") }}
+        <template v-slot:buttons>
+          <q-btn
+            class="collapse-all"
+            icon="less"
+            @click="setAllSectionsOpen(false)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Collapse All") }}</hint>
+          </q-btn>
+          <q-btn
+            class="expand-all"
+            icon="more"
+            @click="setAllSectionsOpen(true)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Expand All") }}</hint>
+          </q-btn>
+        </template>
+      </dialog-header>
     </template>
 
     <div :class="{ 'config-layout': wideLayout }">
@@ -46,76 +67,89 @@
           filled
         />
 
-        <setting-row :entry="entries.svgFormat" />
+        <settings-section
+          category="png"
+          section="image"
+          :title="$t('settings.sections.export.image')"
+          :open="isSectionOpen('png/image')"
+          @update:open="setSectionOpen('png/image', $event)"
+          collapsible
+        >
+          <setting-row :entry="entries.svgFormat" />
 
-        <q-item v-if="!config.svgFormat">
-          <q-item-section>
-            <q-item-label>
-              <span class="float-right" v-html="dimensions" />
-              <span class="float-right q-mr-md" v-html="fileSize" />
-              {{ $t("Size") }}
-            </q-item-label>
-            <q-slider
-              v-model="imageSize"
-              :min="0"
-              :max="4"
-              :label-value="sizes[imageSize]"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
+          <q-item v-if="!config.svgFormat">
+            <q-item-section>
+              <q-item-label>
+                <span class="float-right" v-html="dimensions" />
+                <span class="float-right q-mr-md" v-html="fileSize" />
+                {{ $t("Size") }}
+              </q-item-label>
+              <q-slider
+                v-model="imageSize"
+                :min="0"
+                :max="4"
+                :label-value="sizes[imageSize]"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
 
-        <q-item v-else>
-          <q-item-section>
-            <q-item-label>
-              <span class="float-right" v-html="fileSize" />
-              {{ $t("Size") }}
-            </q-item-label>
-          </q-item-section>
-        </q-item>
+          <q-item v-else>
+            <q-item-section>
+              <q-item-label>
+                <span class="float-right" v-html="fileSize" />
+                {{ $t("Size") }}
+              </q-item-label>
+            </q-item-section>
+          </q-item>
 
-        <q-item>
-          <q-item-section>
-            <q-item-label>
-              {{ $t("Text Size") }}
-            </q-item-label>
-            <q-slider
-              v-model="textSize"
-              :min="0"
-              :max="4"
-              :label-value="sizes[textSize]"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
+          <q-item>
+            <q-item-section>
+              <q-item-label>
+                {{ $t("Text Size") }}
+              </q-item-label>
+              <q-slider
+                v-model="textSize"
+                :min="0"
+                :max="4"
+                :label-value="sizes[textSize]"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
 
-        <q-item>
-          <q-item-section>
-            <q-item-label>
-              {{ $t("Background Opacity") }}
-            </q-item-label>
-            <q-slider
-              v-model="config.bgAlpha"
-              :min="0"
-              :max="1"
-              :label-value="Math.round(config.bgAlpha * 100) + '%'"
-              :step="0.05"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
+          <q-item>
+            <q-item-section>
+              <q-item-label>
+                {{ $t("Background Opacity") }}
+              </q-item-label>
+              <q-slider
+                v-model="config.bgAlpha"
+                :min="0"
+                :max="1"
+                :label-value="Math.round(config.bgAlpha * 100) + '%'"
+                :step="0.05"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
 
-        <setting-row :entry="entries.padding" />
+          <setting-row :entry="entries.padding" />
+        </settings-section>
 
-        <settings-sections />
+        <settings-sections
+          :is-open="isSectionOpen"
+          @update:open="setSectionOpen"
+          collapsible
+        />
       </q-list>
     </div>
 
@@ -151,6 +185,7 @@ import {
   IMAGE_OVERRIDES,
   playerNames,
 } from "../settings/exportScopes";
+import { exportSections } from "./exportSections";
 import { imgUIOptions } from "../store/ui/state";
 import { imageOptions } from "../utils/imageExport";
 import { TPStoPNG } from "tps-ninja/src/TPStoPNG.js";
@@ -170,6 +205,7 @@ const entries = {
 export default {
   name: "PNGConfig",
   components: { SettingsSections, ThemeSelector },
+  mixins: [exportSections("png")],
   // The rows edit this dialog's config, not the live settings
   provide() {
     return {

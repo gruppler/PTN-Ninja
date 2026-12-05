@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Analysis results show centipieces as well as percentages when the engine reports them, with your Evaluation Type first."
+    }
+  ]
+}

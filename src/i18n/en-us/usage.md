@@ -236,7 +236,7 @@ The board can be shown in three views. The 2D view is the most analytical, with 
 :::
 
 - Choose the view with **Board View**, in the 3D section of the **Board Preferences** menu or in **Settings** under Board, 3D.
-- Press <kbd>D</kbd> to switch between 2D and the tilted view you used last, 2.5D or 3D.
+- Press <kbd>D</kbd>, or the **3D** button in the corner of the board area (between the **Board Preferences** and **Transform Board** buttons), to switch between 2D and the tilted view you used last, 2.5D or 3D.
 - If your browser can't draw the 3D view, the 2.5D view is shown instead.
 
 :::

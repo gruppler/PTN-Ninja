@@ -20,6 +20,8 @@ Create a well-formatted commit and push it to the remote.
      `changelog/unreleased/` (format in its README). Add one named after the
      change or branch, unless one already covers it. One file can list several
      changes.
+   - Write each `description` to the README's **Keep it short** rule before
+     showing it: the user almost always asks for a shorter one.
    - Not every commit needs one. A fix to something not yet released needs
      none; if it changes what that feature does, edit the feature's entry
      instead.

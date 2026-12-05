@@ -72,6 +72,33 @@ export const plyPieceCounts = (state) => {
   return counts;
 };
 
+// The pieces the current ply is about to take from a reserve, if it's a
+// placement that hasn't been done yet: the next of their color and type in
+// line, which the board plays in order of their index. Two, for a double
+// black stack opening.
+export const plyReservePieces = (state) => {
+  const { ply, plyIsDone, isFirstMove } = state.position;
+  if (!ply || ply.direction || plyIsDone || !state.board) {
+    return null;
+  }
+  const type = ply.specialPiece === "C" ? "cap" : "flat";
+  const played = state.board.piecesPlayed[ply.color];
+  if (!played) {
+    return null;
+  }
+  const next = played[type];
+  const isDBS =
+    state.config &&
+    state.config.openingDoubleBlackStack &&
+    ply.player === 1 &&
+    isFirstMove;
+  return {
+    color: ply.color,
+    type,
+    indices: isDBS ? [next, next + 1] : [next],
+  };
+};
+
 export const hasProtectedMainline = (state) =>
   Vue.prototype.$game
     ? Vue.prototype.$game.hasProtectedMainline()

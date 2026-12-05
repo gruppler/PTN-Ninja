@@ -436,7 +436,6 @@ export default {
         version: APP_VERSION,
         ui: pick(this.$store.state.ui, [
           ...embedUIOptions,
-          "board3D",
           "boardTransform",
           "perspective",
         ]),

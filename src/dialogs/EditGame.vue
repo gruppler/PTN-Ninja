@@ -2,7 +2,7 @@
   <large-dialog
     ref="dialog"
     :value="true"
-    no-backdrop-dismiss
+    :no-backdrop-dismiss="hasChanges"
     fit-content
     v-bind="$attrs"
   >

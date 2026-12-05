@@ -33,8 +33,9 @@ first. Do NOT run the release step from a feature branch.
      refinements (when in doubt, patch); minor only for substantial new
      capabilities a user would notice as something new; major for breaking
      changes.
-   - Descriptions are plain language with punctuation. No raw double quotes
-     inside a `description`; use single quotes or curly quotes.
+   - Descriptions are plain language with punctuation, and follow the
+     README's **Keep it short** rule: one sentence, about 20 words. No raw
+     double quotes inside a `description`; use single quotes or curly quotes.
 
 4. Preview the release.
    // turbo

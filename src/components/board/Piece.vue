@@ -176,10 +176,21 @@ export default {
         : 0;
     },
     // Whether this piece belongs to the current ply, when those are being
-    // highlighted. Each such piece wears a ring of its own, on top of it.
+    // highlighted. Each such piece wears a ring of its own, on top of it:
+    // on the board, or in the reserve for a placement not yet done.
     isPlyPiece() {
-      if (!this.square || !this.$store.state.ui.highlightPieces) {
+      if (!this.$store.state.ui.highlightPieces) {
         return false;
+      }
+      if (!this.square) {
+        const next = this.$store.getters["game/plyReservePieces"];
+        return Boolean(
+          next &&
+            this.$store.state.ui.unplayedPieces &&
+            this.piece.color === next.color &&
+            this.piece.type === next.type &&
+            next.indices.includes(this.piece.index)
+        );
       }
       return plyPieceRule(
         this.piece,

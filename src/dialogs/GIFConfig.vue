@@ -2,13 +2,34 @@
   <large-dialog
     ref="dialog"
     :value="true"
-    no-backdrop-dismiss
     :min-height="588"
     :width="wideLayout ? 1100 : undefined"
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="gif">{{ $t("Configure GIF") }}</dialog-header>
+      <dialog-header icon="gif">
+        {{ $t("Configure GIF") }}
+        <template v-slot:buttons>
+          <q-btn
+            class="collapse-all"
+            icon="less"
+            @click="setAllSectionsOpen(false)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Collapse All") }}</hint>
+          </q-btn>
+          <q-btn
+            class="expand-all"
+            icon="more"
+            @click="setAllSectionsOpen(true)"
+            dense
+            flat
+          >
+            <hint>{{ $t("Expand All") }}</hint>
+          </q-btn>
+        </template>
+      </dialog-header>
     </template>
 
     <div :class="{ 'config-layout': wideLayout }">
@@ -58,39 +79,6 @@
           <img class="block" :src="previewStart" style="max-width: 50%" />
           <img class="block" :src="previewEnd" style="max-width: 50%" />
         </div>
-        <q-item>
-          <q-item-section>
-            {{ $t("Plies") }}
-            <q-range
-              v-model="config.plyRange"
-              :min="0"
-              :max="branchPlies.length - 1"
-              :left-label-value="getPlyLabel(config.plyRange.min)"
-              :right-label-value="getPlyLabel(config.plyRange.max)"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
-
-        <q-item>
-          <q-item-section>
-            {{ $t("Play Speed") }}
-            <q-slider
-              v-model="config.playSpeed"
-              :min="20"
-              :max="160"
-              :label-value="config.playSpeed + ' ' + $t('FPM')"
-              :step="10"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
-
         <ThemeSelector
           v-model="config.themeID"
           :config="$store.state.ui.gifConfig"
@@ -99,48 +87,103 @@
           filled
         />
 
-        <q-item>
-          <q-item-section>
-            <q-item-label>
-              <span class="float-right" v-html="dimensions" />
-              <span class="float-right q-mr-md" v-html="fileSize" />
-              {{ $t("Size") }}
-            </q-item-label>
-            <q-slider
-              v-model="imageSize"
-              :min="0"
-              :max="4"
-              :label-value="sizes[imageSize]"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
+        <settings-section
+          category="gif"
+          section="animation"
+          :title="$t('settings.sections.export.animation')"
+          :open="isSectionOpen('gif/animation')"
+          @update:open="setSectionOpen('gif/animation', $event)"
+          collapsible
+        >
+          <q-item>
+            <q-item-section>
+              {{ $t("Plies") }}
+              <q-range
+                v-model="config.plyRange"
+                :min="0"
+                :max="branchPlies.length - 1"
+                :left-label-value="getPlyLabel(config.plyRange.min)"
+                :right-label-value="getPlyLabel(config.plyRange.max)"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
 
-        <q-item>
-          <q-item-section>
-            <q-item-label>
-              {{ $t("Text Size") }}
-            </q-item-label>
-            <q-slider
-              v-model="textSize"
-              :min="0"
-              :max="4"
-              :label-value="sizes[textSize]"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
+          <q-item>
+            <q-item-section>
+              {{ $t("Play Speed") }}
+              <q-slider
+                v-model="config.playSpeed"
+                :min="20"
+                :max="160"
+                :label-value="config.playSpeed + ' ' + $t('FPM')"
+                :step="10"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
+        </settings-section>
 
-        <setting-row :entry="entries.transparent" />
-        <setting-row :entry="entries.padding" />
+        <settings-section
+          category="gif"
+          section="image"
+          :title="$t('settings.sections.export.image')"
+          :open="isSectionOpen('gif/image')"
+          @update:open="setSectionOpen('gif/image', $event)"
+          collapsible
+        >
+          <q-item>
+            <q-item-section>
+              <q-item-label>
+                <span class="float-right" v-html="dimensions" />
+                <span class="float-right q-mr-md" v-html="fileSize" />
+                {{ $t("Size") }}
+              </q-item-label>
+              <q-slider
+                v-model="imageSize"
+                :min="0"
+                :max="4"
+                :label-value="sizes[imageSize]"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
 
-        <settings-sections />
+          <q-item>
+            <q-item-section>
+              <q-item-label>
+                {{ $t("Text Size") }}
+              </q-item-label>
+              <q-slider
+                v-model="textSize"
+                :min="0"
+                :max="4"
+                :label-value="sizes[textSize]"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
+
+          <setting-row :entry="entries.transparent" />
+          <setting-row :entry="entries.padding" />
+        </settings-section>
+
+        <settings-sections
+          :is-open="isSectionOpen"
+          @update:open="setSectionOpen"
+          collapsible
+        />
       </q-list>
     </div>
 
@@ -177,6 +220,7 @@ import {
   IMAGE_OVERRIDES,
   playerNames,
 } from "../settings/exportScopes";
+import { exportSections } from "./exportSections";
 import { imgUIOptions } from "../store/ui/state";
 import {
   getActiveEvalDisplaySource,
@@ -207,6 +251,7 @@ const delayAnalysis = localEntry("export:delayAnalysis", {
 export default {
   name: "GIFConfig",
   components: { SettingsSections, ThemeSelector },
+  mixins: [exportSections("gif")],
   // The rows edit this dialog's config, not the live settings
   provide() {
     return {

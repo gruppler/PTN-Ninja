@@ -236,7 +236,7 @@ ${entries
   return `${head}
     {
       "type": "added|changed|fixed|removed",
-      "description": "concise, plain-language summary"
+      "description": "one short sentence, about 20 words, saying what users will notice"
     }
   ]
 }
@@ -244,6 +244,7 @@ ${entries
 Rules:
 - Output STRICTLY VALID JSON that JSON.parse can read. In string values (especially "description"), do NOT use raw double-quote characters — write quoted terms with single quotes (e.g. 'New Address') or curly quotes (e.g. \u201cNew Address\u201d) instead. Never leave an unescaped " inside a string.
 ${versionRule}${covered}
+- Keep each "description" to one sentence of about 20 words: what people will notice, not how it works or why it changed. Give one example at most, never a list of every dialog or setting touched.
 - One entry per meaningful, user-noticeable change. Group trivial commits together; skip pure chores (dependency bumps, lint, formatting) unless notable.
 - Order the "changes" array by excitement/impact, most exciting first. As a general guide lead with "added" (new capabilities), then "changed" (improvements), then "fixed" (bug fixes); within each group, put the higher-impact items first. Place "removed" wherever it best fits the impact ordering (your discretion).
 - Current version: ${currentVersion}. Suggested next: patch=${bumpVersion(

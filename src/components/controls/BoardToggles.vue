@@ -19,7 +19,7 @@
       />
 
       <q-btn
-        v-if="!isEmbedded || $store.state.ui.showBoardPrefsBtn"
+        v-if="shown.includes('prefs')"
         @contextmenu.prevent="$openSettings('board')"
         icon="settings"
         class="dimmed-btn board-prefs-btn"
@@ -68,12 +68,34 @@
         </q-menu>
       </q-btn>
 
+      <!-- Shows what it switches to, as the 3D Board row and its hotkey do -->
       <q-btn
-        v-if="!isEmbedded || $store.state.ui.showBoardTransformBtn"
+        v-if="shown.includes('3d')"
+        @contextmenu.prevent
+        @click="toggleBoard3D"
+        :icon="board3D ? '2d' : '3d'"
+        :disable="board3DState.disabled"
+        class="dimmed-btn board-3d-btn"
+        v-ripple="false"
+        :color="fg"
+        :size="size"
+        flat
+        round
+      >
+        <hint>
+          {{ $t(board3D ? "2D Board" : "3D Board") }}
+          <div v-if="hotkeys.UI.board3D">
+            {{ $t("Hotkey") }}: {{ hotkeysFormatted.UI.board3D }}
+          </div>
+        </hint>
+      </q-btn>
+
+      <q-btn
+        v-if="shown.includes('transform')"
         @contextmenu.prevent="resetTransform"
         direction="down"
         icon="rotate_180"
-        class="dimmed-btn"
+        class="dimmed-btn board-transform-btn"
         v-ripple="false"
         :color="fg"
         :size="size"
@@ -184,7 +206,7 @@
       </q-btn>
 
       <q-btn
-        v-if="!isEmbedded"
+        v-if="shown.includes('highlighter')"
         @contextmenu.prevent
         @click="toggleHighlighter"
         @shortkey="toggleHighlighter"
@@ -216,6 +238,11 @@ import SettingsLink from "../settings/SettingsLink";
 
 import { HOTKEYS, HOTKEYS_FORMATTED } from "../../keymap";
 import { byId } from "../../settings/registry";
+import {
+  board3DState,
+  fullscreenCapable,
+  shownBoardToggles,
+} from "./boardToggles";
 
 // The board menu's sections, in order
 const SECTIONS = [
@@ -286,6 +313,24 @@ export default {
   computed: {
     isEmbedded() {
       return this.$store.state.ui.embed;
+    },
+    // The buttons shown, which the board makes room for too
+    shown() {
+      return shownBoardToggles(
+        this.$store.state,
+        this.$store.getters["game/disabledOptions"],
+        fullscreenCapable(this.$q)
+      );
+    },
+    board3D() {
+      return this.$store.state.ui.board3D;
+    },
+    // As the 3D Board row's
+    board3DState() {
+      return board3DState(
+        this.$store.state,
+        this.$store.getters["game/disabledOptions"]
+      );
     },
     highlighterEnabled: {
       get() {
@@ -400,6 +445,10 @@ export default {
       ) {
         this.releaseKey();
       }
+    },
+    // As the D hotkey does
+    toggleBoard3D() {
+      this.$store.dispatch("ui/TOGGLE_UI", "board3D");
     },
     toggleHighlighter() {
       this.highlighterEnabled = !this.highlighterEnabled;

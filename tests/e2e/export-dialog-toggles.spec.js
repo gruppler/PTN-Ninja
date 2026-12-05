@@ -23,6 +23,8 @@ for (const route of ["image", "gif"]) {
   }) => {
     await page.goto("/" + route);
     await page.waitForSelector(".q-dialog .q-item");
+    // The groups start closed
+    await page.locator(".q-dialog .expand-all").click();
     const turnIndicator = row(page, "Turn Indicator").locator(".q-toggle");
 
     for (const on of [true, false]) {
