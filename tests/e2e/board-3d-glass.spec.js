@@ -3808,11 +3808,14 @@ test("glass changes nothing at once as pieces move over it", async ({
 // (Each other step's own opaque frames cannot bound it: with these dark
 // edges seen through the clear piece, what it refracts follows it several
 // times as fast, 155 to 164 pixels a frame for eight frames as it crosses
-// over the stack, and its outline's and highlight's pixel steps as it
-// settles reach 136 where the opaque's reach 30. Nor can a frame's
-// neighbours, at these 0.5 ms steps: a piece moves a pixel every few
-// frames, the frames between change nothing, and each step's first frame
-// (the selection shown) changes at once, opaque or glass.) Measured on the
+// over the stack; and as "set down d3" settles, the sides seen through it
+// go from bent to straight in three frames about 3 ms apart, 118, 136 and
+// 125, where after its first frame the opaque changes nothing of 3 pixels
+// or more: the blend that replaced BASE's one frame of 718. Nor can a
+// frame's nearest neighbours alone, at these 0.5 ms steps: a piece moves a
+// pixel every few frames, the frames between change nothing, and each
+// step's first frame (the selection shown) changes at once, opaque or
+// glass; hence the window below.) Measured on the
 // GPU (`--use-angle=gl`), the glass's most against the opaque's: at BASE of
 // fix 1 (b7825d10) "onto d3" 3065 in one frame, "set down d3" 718, "put
 // back d3" 1640, "lift d3's top" 2742; at fix 2 187, 136, 62 and 73; the
@@ -3822,6 +3825,37 @@ const CLEAR_AND_DARK_EDGES = {
   player1wall: "#888888",
   player2wall: "#222222",
 };
+// And no frame of a step pops: its first frame (the selection shown) changes
+// no more than twice the opaque's first frame, and 20; each later frame no
+// more than twice the most any other glass frame or any opaque frame
+// changes within POP_NEAR frames of it (12 ms either side; the first frames
+// left out), and 20. An opaque frame at the same moment counts, so the
+// glass may change as much as the opaque's own pixel steps explain; and 24
+// frames is the least that clears those steps' cadence ("put back d3"'s
+// come exactly 20 frames apart), where 30 would let BASE's 718 in "set down
+// d3" pass. At BASE (b7825d10) the four pops fail: 3065 against 24, 718
+// against 20, 1640 against 24 and 2742 against 160. At fix 3 each step's
+// worst frame against its bound: 102 of 224, 187 of 338, 0 of 20, 119 of
+// 316, 136 of 270, 62 of 142, 73 of 164; of frames changing 20 or more the
+// nearest is "set down d3" frame 250, 122 of 148. The rule's frames, each
+// with its bound.
+const POP_NEAR = 24;
+const popBounds = (glass, opaque) =>
+  glass.map((jump, i) => {
+    if (i === 0) {
+      return { frame: 0, jump, bound: 2 * opaque[0] + 20 };
+    }
+    let near = 0;
+    for (let j = Math.max(1, i - POP_NEAR); j <= i + POP_NEAR; j++) {
+      if (j !== i && j < glass.length) {
+        near = Math.max(near, glass[j]);
+      }
+      if (j < opaque.length) {
+        near = Math.max(near, opaque[j]);
+      }
+    }
+    return { frame: i, jump, bound: 2 * near + 20 };
+  });
 test("glass with opaque edges changes nothing at once as a piece lands on it", async ({
   page,
 }) => {
@@ -3838,7 +3872,10 @@ test("glass with opaque edges changes nothing at once as a piece lands on it", a
     ["put back d3", ["game/CANCEL_MOVE"]],
     ["lift d3's top", select("d3", true)],
   ];
-  // (the steps glass meets the motion test's bound at)
+  // (the steps glass meets the motion test's bound at; for "lift d3", whose
+  // opaque frames are the most of all, the same as the whole sequence's
+  // bound today, kept so it still holds that step to its own opaque if
+  // another step's opaque ever changes more)
   const PER_STEP = ["lift c3", "place d4", "lift d3"];
   const solid = Object.fromEntries(
     Object.entries(CLEAR_AND_DARK_EDGES).map(([key, value]) => [
@@ -3889,6 +3926,14 @@ test("glass with opaque edges changes nothing at once as a piece lands on it", a
         2 * worst(most["opaque" + name]) + 20
       );
     }
+    const frames = popBounds(glass, most["opaque" + name]);
+    const tightest = frames.reduce((a, b) =>
+      b.bound - b.jump < a.bound - a.jump ? b : a
+    );
+    expect(
+      frames.filter(({ jump, bound }) => jump > bound),
+      `${what}; nearest its bound: frame ${tightest.frame}, ${tightest.jump} of ${tightest.bound}`
+    ).toEqual([]);
   }
 });
 
