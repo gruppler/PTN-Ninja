@@ -220,18 +220,21 @@ const settled = (state, before, after) => {
   if (
     before.squares !== 1 ||
     after.squares > 0 ||
-    !before.lowered ||
     !before.pieces.length ||
     before.game !== state.game.name
   ) {
     return [];
   }
   const pieces = state.game.board.pieces;
-  return before.pieces.every(
-    (id) => pieces[id] && pieces[id].square === before.origin
-  )
-    ? before.pieces
-    : [];
+  if (
+    !before.pieces.every(
+      (id) => pieces[id] && pieces[id].square === before.origin
+    )
+  ) {
+    return [];
+  }
+  const onStack = before.pieces.every((id) => pieces[id].z > 0);
+  return before.lowered || onStack ? before.pieces : [];
 };
 
 // The pieces a move made by taps returned to its own square: it had left it,

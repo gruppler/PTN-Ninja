@@ -1693,6 +1693,64 @@ test.describe("playing on moves", () => {
     ).toBe("2c3<11");
   });
 
+  // A right-click lifts only the top piece (each further one, another from
+  // below), so the hand lands back on the rest of its stack
+  const rightClick = (page, square) =>
+    dispatch(page, "game/SELECT_SQUARE", { square, alt: true });
+  const handState = (page) =>
+    page.evaluate(() => ({
+      hand: window.app.$store.state.game.selected.pieces.length,
+      plies: window.app.$store.state.game.ptn.allPlies.length,
+    }));
+
+  test("a partial hand put back on its own stack sounds", async ({ page }) => {
+    // c3: White, Black, White
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x2,121,x2/x5/x5 1 10"]');
+    const lift = async (lifts) => {
+      for (let i = 0; i < lifts; i++) {
+        expect(
+          await heard(page, () => rightClick(page, "c3")),
+          `lift ${i + 1} of ${lifts}`
+        ).toEqual([]);
+      }
+    };
+    for (const lifts of [1, 2]) {
+      // Escape puts the whole hand back at once
+      await lift(lifts);
+      expect(
+        await heard(page, () => dispatch(page, "game/CANCEL_MOVE")),
+        `Escape, ${lifts} in hand`
+      ).toEqual(["flatStack 0.30 true"]);
+      expect(await handState(page)).toEqual({ hand: 0, plies: 0 });
+      // Each tap on the square sets one down; each lands on the stack
+      await lift(lifts);
+      for (let i = 0; i < lifts; i++) {
+        expect(
+          await heard(page, () => tap(page, "c3")),
+          `tap ${i + 1} of ${lifts}`
+        ).toEqual(["flatStack 0.30 true"]);
+      }
+      expect(await handState(page)).toEqual({ hand: 0, plies: 0 });
+    }
+  });
+
+  test("a partial hand spread by right-click and taps sounds each drop", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x2,121,x2/x5/x5 1 10"]');
+    await rightClick(page, "c3");
+    expect(await heard(page, () => rightClick(page, "c3"))).toEqual([]);
+    expect(await heard(page, () => tap(page, "b3"))).toEqual([
+      "flat 0.30 true",
+    ]);
+    expect(await heard(page, () => tap(page, "a3"))).toEqual([
+      "flat 0.30 true",
+    ]);
+    expect(
+      await page.evaluate(() => window.app.$store.state.game.position.ply.text)
+    ).toBe("2c3<11");
+  });
+
   test("the rest carried on after some were set down in place sound once", async ({
     page,
   }) => {
