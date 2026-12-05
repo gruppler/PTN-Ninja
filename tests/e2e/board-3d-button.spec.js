@@ -1,6 +1,12 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
 const { compressToEncodedURIComponent: compress } = require("lz-string");
+const { useWebGLArgs } = require("./scene-helpers");
+
+// On the GPU where WEBGL_ARGS says, as the other 3D specs: under software
+// rendering a 3D board's first programs take some 20 s to compile, in which
+// the page (an embed's frame too) answers nothing
+useWebGLArgs(test);
 
 /**
  * The 3D button over the board, between Board Preferences and Transform
