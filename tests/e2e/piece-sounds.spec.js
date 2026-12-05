@@ -1734,6 +1734,24 @@ test.describe("playing on moves", () => {
     }
   });
 
+  // A left-click lifts only as many as the carry limit: on a stack taller
+  // than it, the hand put back lands on the rest of its own stack, and
+  // sounds once (task 49's review)
+  test("a carry-limit hand of a taller stack put back sounds once", async ({
+    page,
+  }) => {
+    // b2: five pieces on a 3x3 board, whose carry limit is 3
+    await loadPTN(page, '[Size "3"]\n[TPS "x3/x,12121,x/x3 1 10"]');
+    expect(await heard(page, () => tap(page, "b2"))).toEqual([]);
+    expect(
+      await page.evaluate(() => window.app.$store.state.game.selected.pieces)
+    ).toHaveLength(3);
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      ["flatStack 0.30 true"]
+    );
+    expect(await handState(page)).toEqual({ hand: 0, plies: 0 });
+  });
+
   test("a partial hand spread by right-click and taps sounds each drop", async ({
     page,
   }) => {

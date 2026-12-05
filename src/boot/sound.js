@@ -214,8 +214,11 @@ const setDown = (before, after) => {
 
 // The pieces a move that never left its own square set down there as it
 // ended, by a tap, a move hotkey, Escape or choosing a piece from the
-// reserve, once it had set some down there before: all of them still on
-// that square, in the same game. Putting a whole hand back is silent.
+// reserve: all of them still on that square, in the same game. It sounds
+// when the hand set some down there before (`lowered`: the last piece of a
+// whole stack lowered piece by piece), or when every piece in it lands back
+// on the rest of its own stack (each above the board, z > 0). Putting back
+// a whole stack, or a lone piece, onto the bare square is silent.
 const settled = (state, before, after) => {
   if (
     before.squares !== 1 ||
