@@ -41,6 +41,7 @@ export default {
   "Buried Piece Opacity": "Buried Piece Opacity",
   "Buried Pieces": "Buried Pieces",
   "2.5D": "2.5D",
+  "2.5D Board": "2.5D Board",
   "2D": "2D",
   "2D Board": "2D Board",
   "3D": "3D",
@@ -917,7 +918,8 @@ export default {
     },
     hiddenEngines: "Hidden",
     hints: {
-      board3DBtn: "A button over the board switching it between 2D and 3D",
+      board3DBtn:
+        "A button over the board switching it between 2D and the 2.5D or 3D view used last",
       boardPrefsBtn: "A button over the board opening a menu of board settings",
       boardTransformBtn: "A button over the board to rotate and flip it",
       currentMove:

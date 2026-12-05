@@ -342,7 +342,7 @@ These messages are sent from PTN Ninja to its parent or opening window via `post
 - **`GAME_STATE`** (value: `<Object>`) — Sent whenever the game position changes. Includes `move`, `ply`, `prevPly`, `nextPly`, `flats`, and other position data.
 - **`INSERT_PLY`** (value: `<String>`) — Sent when a ply is inserted via user interaction on the board.
 - **`SET_UI`** (value: `<Object>`) — Sent when a UI setting changes.
-- **`READY`** (value: `<Object>: { version, ui }`) — Sent once by an embed, after it has applied the settings in its URL and loaded its game. `version` is the PTN Ninja version, and `ui` has the embed's UI settings, plus `board3D`, `boardTransform` and `perspective`.
+- **`READY`** (value: `<Object>: { version, ui }`) — Sent once by an embed, after it has applied the settings in its URL and loaded its game. `version` is the PTN Ninja version, and `ui` has the embed's UI settings, plus `boardTransform` and `perspective`.
 - **`ERROR`** (value: `<Object>: { message }`) — Sent by an embed in place of `READY` when the game in its URL can't be loaded. `message` says why (e.g. `"Invalid ply"`).
 
 #### `SELECTION` (value: `<Object>`)
@@ -387,9 +387,14 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 
 - Show axis labels inside the board
 
+#### `board25D` (default: `false`)
+
+- With `board3D`, tilt the flat board (the 2.5D view) instead of drawing it in 3D
+- Without `board3D`, the tilted view the 3D button and the <kbd>D</kbd> hotkey switch to
+
 #### `board3D` (default: `false`)
 
-- Show the board in 3D
+- Show the board tilted: in 3D, or in 2.5D with `board25D`
 
 #### `boardEvalBar` (default: `true`)
 
@@ -490,7 +495,7 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 
 #### `showBoard3DBtn` (default: `false`)
 
-- Show the button on the board that switches it between 2D and 3D
+- Show the button on the board that switches it between 2D and the 2.5D or 3D view used last
 
 #### `showBoardPrefsBtn` (default: `false`)
 

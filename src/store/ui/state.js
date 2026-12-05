@@ -151,6 +151,7 @@ const defaultState = {
 export const embedUIOptions = [
   "axisLabels",
   "axisLabelsSmall",
+  "board25D",
   "board3D",
   "boardEvalBar",
   "disableBoard",

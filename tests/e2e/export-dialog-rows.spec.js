@@ -19,8 +19,9 @@ const PTN = `[Date "2024.01.02"]
 // `nested`: the board options sit in config.ui
 // `bare`: the keys of the config that no row of the dialog edits (a
 // slider, the theme selector or the embed's size fields edit some; the
-// Highlight Last Move row writes highlightPieces with highlightSquares; the
-// rest the dialog keeps as they are), and for the embed, `bareUI` those of
+// Highlight Last Move row writes highlightPieces with highlightSquares, and
+// the Board View row board25D with board3D; the rest the dialog keeps as
+// they are), and for the embed, `bareUI` those of
 // config.ui
 const DIALOGS = [
   {
@@ -48,6 +49,7 @@ const DIALOGS = [
     nested: true,
     bare: ["height", "ui", "width"],
     bareUI: [
+      "board25D",
       "boardEvalBar",
       "gameTimer",
       "highlightPieces",
@@ -610,6 +612,7 @@ const PINNED = {
         axisLabels: true,
         axisLabelsSmall: true,
         // Offered since, and off, as the link leaves them out
+        board25D: false,
         board3D: false,
         boardEvalBar: true,
         centerStackCounts: false,

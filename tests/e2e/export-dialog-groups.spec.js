@@ -300,22 +300,45 @@ test.describe("embed dialog's 3D rows", () => {
     await expandAll(page);
   });
 
-  test("3D Board is offered in Board › View and changes the link and the preview", async ({
+  // Board View: 2D, 2.5D or 3D, stored as board3D and board25D
+  test("Board View is offered in Board › 3D and changes the link and the preview", async ({
     page,
   }) => {
     const row = page.locator('.q-dialog [data-setting="ui:board3D"]');
     await expect(row).toHaveCount(1);
     expect(
       await row.evaluate((el) => el.closest("[data-section]").dataset.section)
-    ).toBe("board/view");
-    await row.locator(".q-toggle").click();
-    await expect
-      .poll(() => fromDialog(page, "EmbedConfig", "vm.url"))
-      .toContain("board3D=true");
+    ).toBe("board/scene3d");
     const preview = page.frameLocator(".q-dialog iframe");
-    await expect(preview.locator(".board-space.board-3D")).toHaveCount(1, {
-      timeout: 15000,
-    });
+    const previewView = () =>
+      preview
+        .locator("body")
+        .evaluate(() => window.app.$store.getters["ui/boardView"]);
+    await preview.locator(".stone").first().waitFor({ timeout: 15000 });
+
+    // (the link's options follow the game, each after an "&")
+    const params = async () =>
+      new URLSearchParams(
+        (await fromDialog(page, "EmbedConfig", "vm.url")).replace(/^[^&]*/, "")
+      );
+    await row.getByRole("button", { name: "2.5D", exact: true }).click();
+    await expect
+      .poll(async () => {
+        const link = await params();
+        return [link.get("board3D"), link.get("board25D")];
+      })
+      .toEqual(["true", "true"]);
+    await expect.poll(previewView, { timeout: 15000 }).toBe("2.5d");
+    await expect(preview.locator(".board-space.board-3D")).toHaveCount(1);
+
+    await row.getByRole("button", { name: "3D", exact: true }).click();
+    await expect
+      .poll(async () => {
+        const link = await params();
+        return [link.get("board3D"), link.get("board25D")];
+      })
+      .toEqual(["true", null]);
+    await expect.poll(previewView, { timeout: 15000 }).toBe("3d");
   });
 
   test("3D Board Button changes the link and the preview", async ({ page }) => {
@@ -345,7 +368,7 @@ test.describe("embed dialog's hints", () => {
     "ui:disableBoard":
       "The game can't be changed: no moves on the board or by hotkey, no undo, and no playing suggestions",
     "ui:disableStoneCycling":
-      "Clicking the stone just placed doesn't change its type",
+      "Clicking the piece just placed doesn't change its type",
     "ui:disableNavigation":
       "No playback controls or scrub bar, and moves can't be stepped through, clicked or undone",
     "ui:disableUndo": "No Undo or Redo buttons in the playback controls",
@@ -359,7 +382,7 @@ test.describe("embed dialog's hints", () => {
     "ui:showBoardPrefsBtn":
       "A button over the board opening a menu of board settings",
     "ui:showBoard3DBtn":
-      "A button over the board switching it between 2D and 3D",
+      "A button over the board switching it between 2D and the 2.5D or 3D view used last",
     "ui:showBoardTransformBtn": "A button over the board to rotate and flip it",
     "ui:showToolbarAnalysisBtn":
       "A button that shows and hides the suggestion bar under the board",

@@ -68,7 +68,8 @@
         </q-menu>
       </q-btn>
 
-      <!-- Shows what it switches to, as the 3D Board row and its hotkey do -->
+      <!-- Shows what it switches to: 2D, or the tilted view used last, as
+           its hotkey does -->
       <q-btn
         v-if="shown.includes('3d')"
         @contextmenu.prevent
@@ -83,7 +84,7 @@
         round
       >
         <hint>
-          {{ $t(board3D ? "2D Board" : "3D Board") }}
+          {{ $t(board3DTarget) }}
           <div v-if="hotkeys.UI.board3D">
             {{ $t("Hotkey") }}: {{ hotkeysFormatted.UI.board3D }}
           </div>
@@ -325,7 +326,16 @@ export default {
     board3D() {
       return this.$store.state.ui.board3D;
     },
-    // As the 3D Board row's
+    // The view the 3D button switches to: 2D from a tilted view, or else
+    // the tilted view used last (utils/boardView.js)
+    board3DTarget() {
+      return this.board3D
+        ? "2D Board"
+        : this.$store.state.ui.board25D
+        ? "2.5D Board"
+        : "3D Board";
+    },
+    // As the Board View row's
     board3DState() {
       return board3DState(
         this.$store.state,
