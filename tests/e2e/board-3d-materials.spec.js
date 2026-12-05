@@ -3178,7 +3178,13 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
 // materials the scene draws as it did", "a see-through surface draws as it
 // did"), within colorMatches. A part of metal, or with sheen or clearcoat
 // above 0, is exempt, as is frosted glass (frost whitens it: a stated
-// exception), as the Global Constraints have it.
+// exception), as the Global Constraints have it. The panel is a mean too,
+// as the squares are: of the pixels on a grid over it that show the panel
+// without the materials (within PANEL_NEAR of its spot, so not a pile of
+// the reserve), the same pixels with them. (One spot, 0.1 squares across,
+// reads a pattern's local light or dark: Stone at Pattern 1 moves it by up
+// to 9 levels, either way.)
+const PANEL_NEAR = 16;
 const TASK_47_THEMES = [
   "aer",
   "aether",
@@ -3213,7 +3219,23 @@ for (const id of TASK_47_THEMES) {
         )
       );
       const { panel } = await read(page, ["panel"]);
-      return { light: means[0], dark: means[1], panel };
+      const grid = await page.evaluate(() => {
+        const { x0, x1, z0, z1 } = window.__vm.BoardScene.layout.panel;
+        const out = [];
+        for (let i = 0; i <= 20; i++) {
+          for (let j = 0; j <= 40; j++) {
+            out.push({
+              x: x0 + ((x1 - x0) * i) / 20,
+              y: 0,
+              z: z0 + ((z1 - z0) * j) / 40,
+              half: 0,
+            });
+          }
+        }
+        return out;
+      });
+      const panelGrid = (await patches3D(page, grid)).map((p) => p.mean);
+      return { light: means[0], dark: means[1], panel, panelGrid };
     };
     const pieces = async () => {
       await loadPTN(page, SPREAD_8);
@@ -3262,6 +3284,15 @@ for (const id of TASK_47_THEMES) {
         ),
       };
       const textured = await shown();
+      // (the panel's pixels: those the plain panel shows)
+      const onPanel = plain.panelGrid
+        .map((color, i) => (apart(color, plain.panel) <= PANEL_NEAR ? i : -1))
+        .filter((i) => i >= 0);
+      expect(onPanel.length, id).toBeGreaterThan(50);
+      [plain, textured].forEach((drawn) => {
+        drawn.panel = meanOf(onPanel.map((i) => drawn.panelGrid[i]));
+        delete drawn.panelGrid;
+      });
       const checked = Object.keys(parts).filter((part) => !parts[part]);
       const label = `${id}: checked ${checked}; ${JSON.stringify({
         plain,
