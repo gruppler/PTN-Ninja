@@ -17,6 +17,22 @@ const open = async (page, path) => {
 const dialog = (page) => page.locator(".q-dialog");
 // The corner of the screen, well outside any dialog that isn't maximized
 const clickBackground = (page) => page.mouse.click(5, 5);
+// A click beside a seamless dialog, where a backdrop would be: the edge of
+// the board's space, clear of the board. Whether the page's own element
+// was there to take it.
+const clickBeside = async (page) => {
+  const space = await page.locator(".board-space").boundingBox();
+  const x = space.x + 4;
+  const y = space.y + space.height / 2;
+  const onPage = await page.evaluate(
+    ([x, y]) =>
+      document.elementFromPoint(x, y) ===
+      document.querySelector(".board-space"),
+    [x, y]
+  );
+  await page.mouse.click(x, y);
+  return onPage;
+};
 
 test.describe("clicking a dialog's background", () => {
   test.beforeEach(async ({ page }) => {
@@ -62,19 +78,27 @@ test.describe("clicking a dialog's background", () => {
     await expect(dialog(page)).toHaveCount(1);
   });
 
-  test("closes the theme editor until the theme is changed", async ({
+  // The theme editor is seamless: it has no backdrop, and a click beside it
+  // is the page's, as with no dialog open (src/utils/seamlessDialogs.js).
+  // So it stays open, its theme changed or not.
+  test("leaves the theme editor open on a click beside it, unchanged", async ({
     page,
   }) => {
     await open(page, "/theme");
-    await clickBackground(page);
-    await expect(dialog(page)).toHaveCount(0);
+    expect(await clickBeside(page)).toBe(true);
+    await page.waitForTimeout(400);
+    await expect(dialog(page)).toHaveCount(1);
+  });
 
+  test("leaves the theme editor open on a click beside it, changed", async ({
+    page,
+  }) => {
     await open(page, "/theme");
     await page
       .locator(".theme-config")
       .getByLabel("Name", { exact: true })
       .fill("Changed Theme");
-    await clickBackground(page);
+    expect(await clickBeside(page)).toBe(true);
     await page.waitForTimeout(400);
     await expect(dialog(page)).toHaveCount(1);
   });

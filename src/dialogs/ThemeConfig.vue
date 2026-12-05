@@ -474,7 +474,9 @@ export default {
       );
     },
     // Nothing of this editor's own left to save: the materials editor's
-    // unsaved changes, drawn here too, are its own (store/themeEditor.js)
+    // unsaved changes, drawn here too, are its own (store/themeEditor.js).
+    // Till then, as with any dialog, a click on the backdrop doesn't close
+    // it; seamless, it has no backdrop, and a click beside it is the page's
     isSaved() {
       return isEqual(
         this.$store.getters["themeEditor/without"]("materials", this.theme),

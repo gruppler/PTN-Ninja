@@ -572,6 +572,52 @@ test("Glass on a built-in theme makes a theme of your own only on Save", async (
   expect(await store(page, "state.ui.themes")).toEqual(before);
 });
 
+// The editor is seamless: it has no backdrop, and a click beside it is the
+// page's, as with no dialog open (src/utils/seamlessDialogs.js). So it stays
+// open, its materials changed or not. The click lands at the edge of the
+// board's space, clear of the board, where a backdrop would be; this says
+// whether the page's own element was there to take it.
+const clickBeside = async (page) => {
+  const space = await page.locator(".board-space").boundingBox();
+  const x = space.x + 4;
+  const y = space.y + space.height / 2;
+  const onPage = await page.evaluate(
+    ([x, y]) =>
+      document.elementFromPoint(x, y) ===
+      document.querySelector(".board-space"),
+    [x, y]
+  );
+  await page.mouse.click(x, y);
+  return onPage;
+};
+
+test("a click beside the editor leaves it open, unchanged", async ({
+  page,
+}) => {
+  await openMaterials(page);
+  expect(await clickBeside(page)).toBe(true);
+  await page.waitForTimeout(400);
+  await expect(dialog(page)).toHaveCount(1);
+  expect(await store(page, "getters['themeEditor/unsaved']('materials')")).toBe(
+    false
+  );
+  await closeMaterials(page);
+});
+
+test("a click beside the editor leaves it open, changed", async ({ page }) => {
+  await openMaterials(page);
+  await chooseSlot(page, "flat");
+  await chooseTexture(page, "Glass");
+  await expect
+    .poll(() => store(page, "getters['themeEditor/unsaved']('materials')"))
+    .toBe(true);
+  expect(await clickBeside(page)).toBe(true);
+  await page.waitForTimeout(400);
+  await expect(dialog(page)).toHaveCount(1);
+  // (Cancel: classic's colours back)
+  await closeMaterials(page);
+});
+
 test("the theme editor's see-through colour makes the part Glass", async ({
   page,
 }) => {

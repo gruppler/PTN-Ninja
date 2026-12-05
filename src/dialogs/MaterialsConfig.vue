@@ -10,7 +10,7 @@
       'materials-config non-selectable': true,
     }"
     :position="bottom ? 'bottom' : 'standard'"
-    no-backdrop-dismiss
+    :no-backdrop-dismiss="themeUnsaved || seethrough"
     seamless
     ease-maximized
     v-bind="$attrs"
@@ -327,7 +327,9 @@ export default {
       return this.savedTheme.materials;
     },
     // This editor's changes to the theme (the theme's materials, and Glass's
-    // colours) drawn and not yet saved
+    // colours) drawn and not yet saved. As with any dialog, a click on the
+    // backdrop doesn't close it while there are any; seamless, it has no
+    // backdrop, and a click beside it is the page's
     themeUnsaved() {
       return this.$store.getters["themeEditor/unsaved"]("materials");
     },
