@@ -6672,28 +6672,37 @@ test("stone's tops show no lone specks far out in the pattern, at any Scale", as
 // that past a zoom the tops turned suddenly darker and pitted. A white flat
 // and a black flat, each alone in the middle of a 3 × 3 board (the panel
 // and the moves off, so that the zoom keeps it in view), a fixed patch of
-// its top (0.24 square across, round its middle), at about 200 to 1200
+// its top (0.24 square across, round its middle), at about 150 to 1200
 // pixels a square (RELIEF_STEPS, on a 2500 × 1875 page at Medium, pixel
-// ratio 1: zoom 0.5 to 3): between two steps the patch's luminance spread
+// ratio 1: zoom 0.5 to 3; below zoom 0.5's, the page made as much smaller
+// at zoom 0.5, its view the same, so that the first step is clear of where
+// the relief starts to fade in, about 200, and the test sees it if that
+// moved): between two steps the patch's luminance spread
 // (SD) changes by no more than RELIEF_STEP_SD of itself and its 5th
 // percentile by no more than RELIEF_STEP_P5 levels, and from the widest
-// step to the closest its SD grows by no more than RELIEF_RISE times.
-// Before (speckle relief 0.4, over one doubling), on the GPU: a step's SD
-// changed by up to 0.24 (Bump 0.5) and 0.66 (Bump 1) of itself, its 5th
-// percentile by up to 3.7 and 11.1 levels, and the SD rose 1.65 to 1.95
-// times (Bump 0.5) and 2.05 to 2.6 (Bump 1). After (0.125, over two
-// doublings): up to 0.05 and 0.09, 0.7 and 1.0 levels, 1.15 and 1.31 times.
+// step to the closest its SD grows by no more than RELIEF_RISE times; and
+// from the first step to the second, up to the onset, by no more than
+// RELIEF_ONSET_SD of itself (measured: up to 0.081, at Bump 1; with the
+// onset moved a doubling coarser, as a probe, 0.139 and 0.107).
+// Before (speckle relief 0.4, over one doubling), on the GPU, from 200: a
+// step's SD changed by up to 0.24 (Bump 0.5) and 0.66 (Bump 1) of itself,
+// its 5th percentile by up to 3.7 and 11.1 levels, and the SD rose 1.65 to
+// 1.95 times (Bump 0.5) and 2.05 to 2.6 (Bump 1). After (0.125, over two
+// doublings), from 150 (143 measured): up to 0.05 and 0.09, 0.8 and 1.0
+// levels, 1.17 to 1.21 and 1.33 to 1.39 times.
 const LONE_3 = (color) => `[Size "3"]\n[TPS "x3/x,${color},x/x3 1 3"]`;
 const RELIEF_PAGE = { width: 2500, height: 1875 };
-const RELIEF_STEPS = [200, 260, 330, 420, 540, 690, 900, 1200];
+const RELIEF_STEPS = [150, 200, 260, 330, 420, 540, 690, 900, 1200];
 const RELIEF_STEP_SD = 0.15;
 const RELIEF_STEP_P5 = 2;
 const RELIEF_RISE = 1.45;
+const RELIEF_ONSET_SD = 0.1;
 // The patch on the top of each player's flat with the material set `set`,
-// at each of RELIEF_STEPS' pixels a square, as near as the zoom's range
-// goes: [{ pixels, zoom, 1: { sd, p5 }, 2: { sd, p5 } }], by player. Needs
-// RELIEF_PAGE and the panel and moves off; leaves the zoom at 1.
-const reliefSweep = async (page, set) => {
+// at each of `steps`' pixels a square, as near as the zoom's range
+// goes, and below it on a page as much smaller: [{ pixels, zoom, 1: { sd,
+// p5 }, 2: { sd, p5 } }], by player. Needs RELIEF_PAGE and the panel and
+// moves off; leaves the zoom at 1 and the page RELIEF_PAGE.
+const reliefSweep = async (page, set, steps = RELIEF_STEPS) => {
   const perSquare = () =>
     page.evaluate(async () => {
       const { camera } = await window.app.$scene3d();
@@ -6716,16 +6725,22 @@ const reliefSweep = async (page, set) => {
         .pieces.find((p) => p.square === "b2");
       return { x: p.x, y: p.y + d.FLAT_THICKNESS, z: p.z, half: 0.12 };
     });
-  const found = RELIEF_STEPS.map(() => ({}));
+  const found = steps.map(() => ({}));
   try {
     for (const color of [1, 2]) {
       await loadPTN(page, LONE_3(color));
       await setMaterials(page, set);
+      await page.setViewportSize(RELIEF_PAGE);
       await setUI(page, "board3DZoom", 1);
       await sceneAtRest(page);
       const atOne = await perSquare();
-      for (const [i, wanted] of RELIEF_STEPS.entries()) {
+      for (const [i, wanted] of steps.entries()) {
         const zoom = Math.min(3, Math.max(0.5, wanted / atOne));
+        const scale = Math.min(1, wanted / (zoom * atOne));
+        await page.setViewportSize({
+          width: Math.round(RELIEF_PAGE.width * scale),
+          height: Math.round(RELIEF_PAGE.height * scale),
+        });
         await setUI(page, "board3DZoom", zoom);
         await sceneAtRest(page);
         const [patch] = await patches3D(page, [
@@ -6744,13 +6759,15 @@ const reliefSweep = async (page, set) => {
       }
     }
   } finally {
+    await page.setViewportSize(RELIEF_PAGE);
     await setUI(page, "board3DZoom", 1);
   }
   return found;
 };
 // How a sweep's patches change: the most a step changes the SD (as a
-// share) and the 5th percentile (in levels, and as a share of the SD), and
-// the closest step's SD over the widest's, by player
+// share) and the 5th percentile (in levels, and as a share of the SD), the
+// first step's change of the SD (as a share), and the closest step's SD
+// over the widest's, by player
 const reliefChanges = (sweep) =>
   Object.fromEntries(
     [1, 2].map((color) => {
@@ -6763,17 +6780,18 @@ const reliefChanges = (sweep) =>
         p5 = Math.max(p5, Math.abs(b.p5 - a.p5));
         p5Share = Math.max(p5Share, Math.abs(b.p5 - a.p5) / a.sd);
       }
+      const first = Math.abs(sweep[1][color].sd / sweep[0][color].sd - 1);
       const rise = sweep[sweep.length - 1][color].sd / sweep[0][color].sd;
-      return [color, { sd, p5, p5Share, rise }];
+      return [color, { sd, p5, p5Share, first, rise }];
     })
   );
 // Each sweep's changes within the bars, its steps spanning the range; with
 // `p5Share`, a step's 5th percentile within that share of the patch's SD
 // instead of RELIEF_STEP_P5 levels
-const expectSteady = (found, { p5Share = null } = {}) => {
+const expectSteady = (found, { p5Share = null, from = 150 } = {}) => {
   const text = JSON.stringify(found);
   for (const { changes, sweep } of Object.values(found)) {
-    expect(sweep[0].pixels, text).toBeLessThanOrEqual(215);
+    expect(sweep[0].pixels, text).toBeLessThanOrEqual(from + 10);
     expect(sweep[sweep.length - 1].pixels, text).toBeGreaterThanOrEqual(1180);
     for (const color of [1, 2]) {
       expect(changes[color].sd, text).toBeLessThanOrEqual(RELIEF_STEP_SD);
@@ -6786,9 +6804,10 @@ const expectSteady = (found, { p5Share = null } = {}) => {
     }
   }
 };
-// Sweeps the camera in with each of `sets` ({ name: set }), on RELIEF_PAGE
-// with the panel and moves off (put back after)
-const reliefSweeps = async (page, sets) => {
+// Sweeps the camera in with each of `sets` ({ name: set }), at `steps`'
+// pixels a square, on RELIEF_PAGE with the panel and moves off (put back
+// after)
+const reliefSweeps = async (page, sets, steps = RELIEF_STEPS) => {
   const showPTN = await page.evaluate(() => window.app.$store.state.ui.showPTN);
   await page.setViewportSize(RELIEF_PAGE);
   await setUI(page, "unplayedPieces", false);
@@ -6797,7 +6816,7 @@ const reliefSweeps = async (page, sets) => {
   try {
     await show(page, "classic", LONE_3(1));
     for (const [name, set] of Object.entries(sets)) {
-      const sweep = await reliefSweep(page, set);
+      const sweep = await reliefSweep(page, set, steps);
       found[name] = { changes: reliefChanges(sweep), sweep };
     }
   } finally {
@@ -6810,12 +6829,18 @@ test("stone's relief keeps its look as the camera closes in", async ({
   page,
 }) => {
   test.setTimeout(600000);
-  expectSteady(
-    await reliefSweeps(page, {
-      "Bump 0.5": allOf("stone", { bump: 0.5 }),
-      "Bump 1": allOf("stone", { bump: 1 }),
-    })
-  );
+  const found = await reliefSweeps(page, {
+    "Bump 0.5": allOf("stone", { bump: 0.5 }),
+    "Bump 1": allOf("stone", { bump: 1 }),
+  });
+  expectSteady(found);
+  // Up to the onset, still nearly flat
+  const text = JSON.stringify(found);
+  for (const { changes } of Object.values(found)) {
+    for (const color of [1, 2]) {
+      expect(changes[color].first, text).toBeLessThanOrEqual(RELIEF_ONSET_SD);
+    }
+  }
 });
 
 // (task 40) Wood's Cavity (the material's `cavity`, wood's alone): the
@@ -6919,8 +6944,13 @@ test("wood's Cavity darkens the relief's low places by Bump, its mean kept, its 
 // with the footprint (texFbm2), and Cavity with it. Measured on the GPU: a
 // step's SD by up to 0.03 of itself, its 5th percentile by up to 6 levels
 // (0.15 of the SD, at Cavity 1, the first step), the SD rising 1.03 to
-// 1.09 times from 200 to 1200 pixels a square.
+// 1.09 times from 200 to 1200 pixels a square. From 200 only: below it
+// wood's own height is still fading in (at 143 pixels a square, Cavity 1's
+// white 5th percentile 17 levels, 0.46 of the SD, above 199's), as it was
+// before task 40's Cavity, at Cavity 0 too (2.7 levels); stone's first
+// step, below 200, is there to see stone's onset.
 const RELIEF_WOOD_P5 = 0.2;
+const RELIEF_WOOD_STEPS = RELIEF_STEPS.filter((pixels) => pixels >= 200);
 test("wood's relief and Cavity keep their look as the camera closes in", async ({
   page,
 }) => {
@@ -6933,8 +6963,9 @@ test("wood's relief and Cavity keep their look as the camera closes in", async (
           `Cavity ${cavity}`,
           allOf("wood", { bump: 0.5, cavity }),
         ])
-      )
+      ),
+      RELIEF_WOOD_STEPS
     ),
-    { p5Share: RELIEF_WOOD_P5 }
+    { p5Share: RELIEF_WOOD_P5, from: 200 }
   );
 });
