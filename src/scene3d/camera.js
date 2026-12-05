@@ -281,10 +281,11 @@ export function project(camera, point) {
 }
 
 // What the fit must keep inside the space: the frame, and as high as a
-// board's size of flats over the hole; in the vertical layout, the reserve's
-// piles under the board too, of twice that (layout.js's unplayedPlace)
+// board's size of flats over the hole, which holds the panel and the
+// reserve's piles of as many (layout.js's unplayedPlace), beside the board
+// or under it
 export function fitPoints(layout) {
-  const { frame, hole, panel } = layout;
+  const { frame, hole } = layout;
   const corners = (r, y) => [
     [r.x0, y, r.z0],
     [r.x1, y, r.z0],
@@ -295,9 +296,6 @@ export function fitPoints(layout) {
     ...corners(frame, LIP),
     ...corners(frame, LIP - FRAME_DEPTH),
     ...corners(hole, layout.size * FLAT_THICKNESS),
-    ...(layout.vertical && panel
-      ? corners(panel, 2 * layout.size * FLAT_THICKNESS)
-      : []),
   ];
 }
 

@@ -1031,9 +1031,9 @@ test("leaving and coming back to 3D within the keep-alive keeps the scene", asyn
   });
 });
 
-// The reserve's piles under the board stand twice a board's size of flats
-// high (8x8: 16), twice what the board's own stacks are allowed for: what
-// the fit keeps in the space (camera.fitPoints) holds their tops, at every
+// The reserve's piles under the board stand a board's size of flats high
+// (8x8: 8), in two rows: what the fit keeps in the space (camera.fitPoints)
+// holds their tops, at every
 // tilt, low down too, so that the fit keeps them within its pad as it keeps
 // the board. The turntable, at the size the default tilt is fitted at,
 // keeps them in the space from the far side and low down.
@@ -1165,7 +1165,7 @@ test("the DOM over the canvas lines up with the vertical scene, tilted and zoome
 // Pieces in front of the interface, in the vertical layout: a tall stack on
 // the far row, tilted back, stands over the header (the turn indicator,
 // which rides on the frame), and the canvas over the DOM draws it there. At
-// azimuth 180 the reserve's piles (16 flats high on 8x8) stand at the top of
+// azimuth 180 the reserve's piles (8 flats high on 8x8) stand at the top of
 // the space, but the header turns with the board to its near side, the
 // bottom: no pile is over it there.
 test("pieces are drawn in front of the header in vertical layout", async ({

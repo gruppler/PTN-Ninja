@@ -2463,7 +2463,7 @@ const CASES = [
 ];
 // In the vertical layout, the reserve under the board: placements from each
 // player's full piles to the far row and to the near row, on 6x6 and on 8x8,
-// whose piles are 16 flats high; an undo back to the reserve; a move past
+// from both rows of piles, 8 flats high; an undo back to the reserve; a move past
 // the piles and back
 const VERTICAL_CASES = [6, 8].flatMap((size) => {
   const empty = Array(size).fill(`x${size}`).join("/");
@@ -3263,12 +3263,13 @@ test("an arc within its own floor of the ceiling is not held under it", async ({
 });
 
 // A board turn lifts the squares clear of the reserve (layout.turnLift),
-// 16 flats high in the vertical layout on 8x8, at most the plan's lift
+// a board's size of flats high in either layout, at most the plan's lift
 // (motion.planTurn). While it runs, the key lamp's shadow camera reaches as
 // much higher (lights.raiseKeyShadow), so that a 10-flat stack on the
 // lifted board stays under its ceiling, at every size, in both layouts. At
 // rest it would not on 3x3 and 4x4 beside the board, nor at any size under
-// it (headroom -0.69 to -1.20 without the raise).
+// it (headroom -0.69 to -1.20 without the raise, measured when the piles
+// under it stood twice as high, in one row).
 test("a turning board's tall stack stays under the key lamp's raised ceiling", async ({
   page,
 }) => {
