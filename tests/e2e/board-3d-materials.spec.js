@@ -273,7 +273,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  // (the specs' baseline back: Stealth, Essence and Aaron without their
+  // (the specs' baseline back: helpers.js PLAIN_THEMES without their
   // materials)
   for (const id of PLAIN_THEMES) {
     await themeMaterials(page, id, false);
@@ -3118,7 +3118,7 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
     page,
   }) => {
     // (the theme's own, as a fresh user has them: the specs' baseline
-    // takes Stealth's, Essence's and Aaron's away, helpers.js plainThemes)
+    // takes PLAIN_THEMES' away, helpers.js plainThemes)
     if (PLAIN_THEMES.includes(id)) {
       await themeMaterials(page, id, true);
     }
@@ -3191,7 +3191,8 @@ for (const [id, wanted] of Object.entries(BUILT_IN_MATERIALS)) {
 // reads a pattern's local light or dark: Stone at Pattern 1 moves it by up
 // to 9 levels, either way.)
 const PANEL_NEAR = 16;
-const TASK_47_THEMES = [
+// Every built-in theme with materials of its own
+const THEMES_WITH_MATERIALS = [
   "aaron",
   "aer",
   "aether",
@@ -3205,7 +3206,7 @@ const TASK_47_THEMES = [
   "terra",
   "zen",
 ];
-for (const id of TASK_47_THEMES) {
+for (const id of THEMES_WITH_MATERIALS) {
   test(`from straight above, ${id}'s materials keep its 2D colours`, async ({
     page,
   }) => {
@@ -7239,12 +7240,12 @@ test("wood's relief and Cavity keep their look as the camera closes in", async (
   );
 });
 
-// (task 44) Use My Materials (ui.board3DMyMaterials) decides where my
+// (task 44) Show My Materials (ui.board3DMyMaterials) decides where my
 // materials show. On a theme without materials: "unset" (the default)
 // shows mine, "never" none (every part Painted, the picture with no
 // materials at all), "always" mine. On a theme with its own: its own, but
 // "always", mine. A see-through piece colour is glass in each.
-test("Use My Materials: mine, none, or mine over the theme's", async ({
+test("Show My Materials: mine, none, or mine over the theme's", async ({
   page,
 }) => {
   // (the board's as the scene draws it; the flats' as the store gives

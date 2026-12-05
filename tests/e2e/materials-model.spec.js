@@ -448,11 +448,11 @@ test("normalising repairs anything and never throws", () => {
   }
 });
 
-// Use My Materials (ui.board3DMyMaterials): "never", a theme without
+// Show My Materials (ui.board3DMyMaterials): "never", a theme without
 // materials shows none (every part Painted); "unset" (the default), mine
 // show on a theme without materials of its own; "always", mine on every
 // theme. A theme with materials shows its own but with "always".
-test("the set shown follows the theme and Use My Materials", () => {
+test("the set shown follows the theme and Show My Materials", () => {
   expect(MY_MATERIALS).toEqual(["never", "unset", "always"]);
   const mine = withSlots([["all", 1, S]]);
   const own = { materials: { all: { texture: "wood" } } };
@@ -510,7 +510,7 @@ test("the set shown follows the theme and Use My Materials", () => {
 // The old switch, Use My Materials Over the Theme's
 // (board3DMaterialsOverTheme), read into the setting once: on, "always";
 // off or absent, "unset"; a setting stored already is kept
-test("Use My Materials takes the old switch's place", () => {
+test("Show My Materials takes the old switch's place", () => {
   expect(myMaterialsSetting(undefined, true)).toBe("always");
   expect(myMaterialsSetting(undefined, false)).toBe("unset");
   expect(myMaterialsSetting(undefined, undefined)).toBe("unset");

@@ -31,13 +31,13 @@ async function pinQuality(page) {
 }
 
 /**
- * Every load of a page opened here starts with the built-in themes that
- * gained 3D materials in task 25 and that specs use as plain boards
- * (src/themes.js): Stealth, Essence and Aaron, without them: the
- * materials-free baseline the specs written before then measure against
- * (colours, rings, styled boards and the Materials dialog's "My Materials"
- * alike). Each keeps its id, name, colours and built-in state. The init
- * script takes their `materials` out of the built-in themes as the store
+ * Every load of a page opened here starts with the nine built-in themes
+ * in PLAIN_THEMES without their 3D materials (src/themes.js): Stealth,
+ * Essence and Aaron, which gained theirs in task 25, and the six that
+ * gained theirs in task 47 (below). That is the materials-free baseline
+ * the specs written before then measure against (colours, rings, styled
+ * boards and the Materials dialog's "My Materials" alike). Each keeps its
+ * id, name, colours and built-in state. The init script takes their `materials` out of the built-in themes as the store
  * freezes their list (src/store/ui/getters.js), before any theme is shown,
  * on every load, reloads included; they are kept on
  * window.__plainMaterials. A test about one of those themes' own materials

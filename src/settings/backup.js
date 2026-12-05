@@ -111,7 +111,7 @@ export function parseSettings(input) {
  * A file's settings as this version holds them, where an earlier one held
  * them otherwise: Orthographic was a switch of its own, and is now a
  * perspective of 0; Use My Materials Over the Theme's was a switch, and is
- * now Use My Materials ("always" for on, "unset" for off, unless the file
+ * now Show My Materials ("always" for on, "unset" for off, unless the file
  * says the setting too); Piece Borders was a setting of its own, and is now
  * the pieces' materials' border (a choice other than Ring is Everything's,
  * as stored settings are upgraded: utils/pieceBorders.js)

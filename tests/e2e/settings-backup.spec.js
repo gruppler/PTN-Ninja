@@ -430,11 +430,11 @@ test.describe("settings backup", () => {
   });
 
   // Use My Materials Over the Theme's was a switch of its own
-  // (board3DMaterialsOverTheme); Use My Materials (board3DMyMaterials) has
+  // (board3DMaterialsOverTheme); Show My Materials (board3DMyMaterials) has
   // its place. On this device a stored switch is read into it once (on,
   // "always"; off, "unset"), unless the setting is stored already, and the
   // old key goes.
-  test("a stored Use My Materials Over the Theme's becomes Use My Materials, once", async ({
+  test("a stored Use My Materials Over the Theme's becomes Show My Materials, once", async ({
     browser,
   }, testInfo) => {
     const { context, page } = await freshPage(
@@ -491,8 +491,46 @@ test.describe("settings backup", () => {
     await context.close();
   });
 
+  // A stored Show My Materials that isn't one of its values is read as
+  // "unset" (or as the old switch beside it says) and stored so
+  test("an invalid stored Show My Materials is stored as it is read", async ({
+    browser,
+  }, testInfo) => {
+    const { context, page } = await freshPage(
+      browser,
+      testInfo.project.use.baseURL
+    );
+    const stored = (key) =>
+      page.evaluate((key) => {
+        const storage = window.app.$q.localStorage;
+        return storage.has(key) ? storage.getItem(key) : undefined;
+      }, key);
+    for (const [over, expected] of [
+      [undefined, "unset"],
+      [true, "always"],
+      [false, "unset"],
+    ]) {
+      const title = `bogus with ${over}`;
+      await page.evaluate((over) => {
+        const storage = window.app.$q.localStorage;
+        storage.set("board3DMyMaterials", "bogus");
+        if (over === undefined) {
+          storage.remove("board3DMaterialsOverTheme");
+        } else {
+          storage.set("board3DMaterialsOverTheme", over);
+        }
+      }, over);
+      await page.reload();
+      await ready(page);
+      expect(await ui(page, "board3DMyMaterials"), title).toBe(expected);
+      expect(await stored("board3DMyMaterials"), title).toBe(expected);
+      expect(await stored("board3DMaterialsOverTheme"), title).toBeUndefined();
+    }
+    await context.close();
+  });
+
   // A backup that carries the old switch imports as storage would have it
-  test("a backup's Use My Materials Over the Theme's becomes Use My Materials", async ({
+  test("a backup's Use My Materials Over the Theme's becomes Show My Materials", async ({
     browser,
   }, testInfo) => {
     const { context, page } = await freshPage(

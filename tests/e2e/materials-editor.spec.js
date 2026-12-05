@@ -1577,7 +1577,7 @@ test("Reset offers the theme's materials when it has them", async ({
   await closeMaterials(page, "/settings/board/scene3d");
 });
 
-// Use My Materials (task 44): Never, If Theme Has None (the default) or
+// Show My Materials (task 44): Never, If Theme Has None (the default) or
 // Always, as three buttons
 const MY_CHOICES = {
   never: "Never",
@@ -1597,7 +1597,7 @@ const myChosen = async (root) => {
   return null;
 };
 
-test("Use My Materials chooses whose materials show", async ({ page }) => {
+test("Show My Materials chooses whose materials show", async ({ page }) => {
   const id = await saveCopy(
     page,
     "classic",
@@ -1615,6 +1615,14 @@ test("Use My Materials chooses whose materials show", async ({ page }) => {
   });
   const settings = page.locator(".settings-dialog");
   expect(await myChosen(settings)).toBe("unset");
+  // Named for what it does, apart from the theme editor's Use My
+  // Materials, which copies mine into the theme
+  await expect(
+    settings.locator('[data-setting="ui:board3DMyMaterials"]')
+  ).toContainText("Show My Materials");
+  await expect(
+    settings.locator('[data-setting="ui:board3DMyMaterials"]')
+  ).not.toContainText("Use My Materials");
   // Always: mine over the theme's
   await myChoice(settings, "always").click();
   await expect
@@ -1633,18 +1641,20 @@ test("Use My Materials chooses whose materials show", async ({ page }) => {
   // None
   await setUI(page, "themeID", "classic");
   expect(await board1()).toBe("none");
+  await expect(settings).toContainText("No materials are shown");
   await myChoice(settings, "unset").click();
   await expect
     .poll(() => store(page, "state.ui.board3DMyMaterials"))
     .toBe("unset");
   expect(await board1()).toBe("metal");
+  await expect(settings).not.toContainText("No materials are shown");
   await setUI(page, "themeID", id);
   expect(await board1()).toBe("wood");
 });
 
 // Kept across a reload, and its three buttons on one row within the
 // dialog, at 360px wide and on a wide screen
-test("Use My Materials fits at 360px and wide, and is kept", async ({
+test("Show My Materials fits at 360px and wide, and is kept", async ({
   page,
 }) => {
   const viewport = page.viewportSize();
@@ -1813,22 +1823,35 @@ test("the dialog opens on the set that shows", async ({ page }) => {
   expect(await targetShown(page)).toBe("theme");
   await expect(shownLine(page)).toHaveCount(0);
   await closeMaterials(page);
-  // Never, on a theme without materials: the theme's, which show (none),
-  // with no line; mine chosen, a line says none show after, with the
-  // buttons that would show them
+  // Never, on a theme without materials (none show): mine, shown while it
+  // is open, with the line that none show after and the buttons that
+  // would show them
   await setUI(page, "board3DMaterials", METAL);
   await setUI(page, "themeID", "classic");
   expect(await board1(page)).toBe("none");
   await openMaterials(page);
-  expect(await targetShown(page)).toBe("theme");
-  await expect(shownLine(page)).toHaveCount(0);
-  expect(await board1(page)).toBe("none");
-  await chooseTarget(page, "mine");
+  expect(await targetShown(page)).toBe("mine");
   await expect.poll(() => board1(page)).toBe("metal");
-  await expect(shownLine(page)).toContainText(/no materials show/i);
+  await expect(shownLine(page)).toContainText(
+    "No materials show when this closes"
+  );
   expect(await myChosen(shownLine(page))).toBe("never");
   await closeMaterials(page);
   expect(await board1(page)).toBe("none");
+  // Opened from the theme editor: the theme's still
+  await page.evaluate(async () => {
+    await window.app.$router.push({ name: "theme" }).catch(() => {});
+  });
+  const themeEditor = page.locator(".theme-config .dialog-content");
+  await expect(themeEditor).toBeVisible();
+  await page.evaluate(async () => {
+    await window.app.$router.push({ name: "theme-materials" }).catch(() => {});
+  });
+  await expect(dialog(page)).toBeVisible();
+  expect(await targetShown(page)).toBe("theme");
+  await closeMaterials(page, "/theme");
+  await themeEditor.getByRole("button", { name: "Cancel" }).click();
+  await expect(themeEditor).toHaveCount(0);
   // If Theme Has None and Always, on it: mine, which show
   for (const setting of ["unset", "always"]) {
     await setUI(page, "board3DMyMaterials", setting);
@@ -2680,7 +2703,7 @@ test("the 3D section shows the rows", async ({ page }) => {
     })
   ).toEqual(["16px", "48px"]);
   const mine = settings.locator('[data-setting="ui:board3DMyMaterials"]');
-  await expect(mine).toContainText("Use My Materials");
+  await expect(mine).toContainText("Show My Materials");
   expect(
     await mine
       .locator(".q-btn")

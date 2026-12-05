@@ -49,8 +49,11 @@ export default {
     },
     captions() {
       const captions = [];
-      if (normalMaterialTarget(this.ui) === "theme") {
+      const shown = normalMaterialTarget(this.ui);
+      if (shown === "theme") {
         captions.push(this.$t("hint.materialsFromTheme"));
+      } else if (shown === "none") {
+        captions.push(this.$t("hint.materialsNoneAreShown"));
       }
       if (getBoardView(this.ui) !== "3d") {
         captions.push(this.$t("hint.materialsIn3D"));

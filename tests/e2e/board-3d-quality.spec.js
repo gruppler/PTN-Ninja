@@ -477,11 +477,11 @@ for (const tier of TIERS) {
   });
 }
 
-// (task 44) Use My Materials swaps the set shown, on a theme without
+// (task 44) Show My Materials swaps the set shown, on a theme without
 // materials and on one with its own (Zen, which the specs leave its own:
 // helpers.js PLAIN_THEMES): nothing compiled at any tier
 for (const tier of TIERS) {
-  test(`Use My Materials compiles nothing: ${tier}`, async ({ page }) => {
+  test(`Show My Materials compiles nothing: ${tier}`, async ({ page }) => {
     await sceneQuality(page, { tier });
     await show(page);
     expect((await stats(page)).quality.tier).toBe(tier);

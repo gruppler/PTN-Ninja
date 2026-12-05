@@ -334,16 +334,18 @@ if (!state.embed && LocalStorage.has("board3DPieceBorders")) {
   }
 }
 
-// Use My Materials Over the Theme's was a switch of its own, and is now Use
-// My Materials: on, "always"; off, "unset". A stored switch is read into
-// it once (unless it is stored already), and the old key goes
+// Use My Materials Over the Theme's was a switch of its own, and is now
+// Show My Materials: on, "always"; off, "unset". A stored switch is read
+// into it once (unless a valid setting is stored already), and the old key
+// goes. A stored setting that isn't one of its values is stored as it is
+// read
 if (!state.embed && LocalStorage.has("board3DMaterialsOverTheme")) {
-  if (!LocalStorage.has("board3DMyMaterials")) {
-    state.board3DMyMaterials = myMaterialsSetting(
-      undefined,
-      LocalStorage.getItem("board3DMaterialsOverTheme")
-    );
-  }
+  state.board3DMyMaterials = myMaterialsSetting(
+    LocalStorage.has("board3DMyMaterials")
+      ? state.board3DMyMaterials
+      : undefined,
+    LocalStorage.getItem("board3DMaterialsOverTheme")
+  );
   try {
     LocalStorage.set("board3DMyMaterials", state.board3DMyMaterials);
     LocalStorage.remove("board3DMaterialsOverTheme");
@@ -352,6 +354,17 @@ if (!state.embed && LocalStorage.has("board3DMaterialsOverTheme")) {
   }
 }
 state.board3DMyMaterials = myMaterialsSetting(state.board3DMyMaterials);
+if (
+  !state.embed &&
+  LocalStorage.has("board3DMyMaterials") &&
+  LocalStorage.getItem("board3DMyMaterials") !== state.board3DMyMaterials
+) {
+  try {
+    LocalStorage.set("board3DMyMaterials", state.board3DMyMaterials);
+  } catch (error) {
+    // Kept for this visit; it's tried again on the next
+  }
+}
 
 // Material sets are held and stored whole (utils/materials.js storedUI):
 // my materials, and each theme's. One stored minimized (as this branch

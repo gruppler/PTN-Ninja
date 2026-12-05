@@ -80,7 +80,7 @@
         />
       </div>
       <!-- The set edited is not the one that shows once this closes: why,
-           and Use My Materials, which would change that -->
+           and Show My Materials, which would change that -->
       <smooth-reflow height-only>
         <div v-if="shownHint" data-material-shown>
           <q-item dense>
@@ -260,13 +260,14 @@ export default {
     const theme = cloneDeep(ui.theme);
     // Shown again after a narrow screen hid it, or closed it in the theme
     // editor's place: the set it was editing. Else, opened from the theme
-    // editor, or with the theme's materials the ones that show (or none,
-    // with Use My Materials at Never on a theme without materials of its
-    // own: the theme's, which are none): the theme's; else mine
+    // editor, or with the theme's materials the ones that show: the
+    // theme's; else mine (with Show My Materials at Never on a theme
+    // without materials of its own, where none show, mine too, with the
+    // line that none show once this closes)
     const target =
       themeEditor.materialsChoice ||
       (themeEditor.editors.includes("theme") ||
-      normalMaterialTarget(ui) !== "mine"
+      normalMaterialTarget(ui) === "theme"
         ? "theme"
         : "mine");
     return {
@@ -406,7 +407,7 @@ export default {
           : "hint.materialsNone"
       );
     },
-    // Use My Materials, where it would show the set edited
+    // Show My Materials, where it would show the set edited
     offerSwitch() {
       return this.target === "mine" || this.themeHasMaterials;
     },

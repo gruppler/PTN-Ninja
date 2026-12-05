@@ -294,7 +294,7 @@ test("a theme of your own names its materials, imported, copied or given", async
 
 // (task 36) Each row names only the theme's own materials: a theme without
 // any shows its name alone, whatever mine (My Materials) hold, chosen or
-// not, and whatever Use My Materials says (task 44: Never, If Theme Has
+// not, and whatever Show My Materials says (task 44: Never, If Theme Has
 // None or Always) a theme with its own still names them
 test("a theme without materials of its own names none, whatever mine are", async ({
   page,

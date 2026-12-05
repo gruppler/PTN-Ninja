@@ -426,7 +426,7 @@ export const SETTINGS = [
   // Where my materials show (utils/materials.js MY_MATERIALS): on no
   // theme, on a theme without materials of its own, or on every theme
   ui("board3DMyMaterials", {
-    label: "Use My Materials",
+    label: "Show My Materials",
     keywords: ["materials", "override", "textures", "theme's materials"],
     control: "select",
     options: [

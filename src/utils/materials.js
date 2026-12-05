@@ -722,7 +722,7 @@ export function slotLook(material, alpha) {
   return { ...material, texture: material.texture, alpha: 1, frost: 0 };
 }
 
-// Use My Materials (ui.board3DMyMaterials), where my materials show:
+// Show My Materials (ui.board3DMyMaterials), where my materials show:
 // "never", on no theme (a theme without materials of its own shows none,
 // every part Painted); "unset", on a theme without materials of its own;
 // "always", on every theme, over a theme's own
@@ -753,7 +753,7 @@ export function shownMaterialSet(ui, editing = null) {
   }
 }
 
-// Whose materials show with the Materials dialog closed, by Use My
+// Whose materials show with the Materials dialog closed, by Show My
 // Materials: "mine" with "always"; else "theme" when the theme has
 // materials of its own; else "none" with "never", "mine" with "unset"
 export function normalMaterialTarget(ui) {

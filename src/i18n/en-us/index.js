@@ -355,6 +355,7 @@ export default {
   "Show Chat": "Show Chat",
   "Show Header Tags": "Show Header Tags",
   "Show More/Less": "Show More/Less",
+  "Show My Materials": "Show My Materials",
   "Show Notes": "Show Notes",
   "Show PTN": "Show PTN",
   "Show Suggestion Bar": "Show Suggestion Bar",
@@ -727,6 +728,7 @@ export default {
     materialsMineShown: "Your materials show over these when this closes",
     materialsNone:
       "This theme has no materials yet: yours show when this closes, till it has some",
+    materialsNoneAreShown: "No materials are shown",
     materialsNoneShown: "No materials show when this closes",
     materialsThemeShown: "The theme's materials show when this closes",
     notAtLowQuality: "Not drawn at Low quality",
