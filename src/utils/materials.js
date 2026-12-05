@@ -57,12 +57,13 @@ export const DEFAULT_LAYOUT = "alternating";
 export const ANGLE_STEP = 15;
 export const MAX_RINGS = 4;
 export const LAYING_FIELDS = ["layout", "angle", "rings", "ringAngle"];
-// How the frame lays its pattern: each rail its own, along it (the
-// default); or one pattern over the whole frame, fixed to the room, at its
-// `angle` (0 left to right from White's seat, 90 front to back). It holds
-// no rings.
+// How the frame lays its pattern: each rail its own, along it; or one
+// pattern over the whole frame, fixed to the room, at its `angle` (0 left
+// to right from White's seat, 90 front to back: One Piece, the default
+// since task 47, Craig: "I think frame should be one piece by default"). It
+// holds no rings.
 export const FRAME_LAYOUTS = ["rails", "seamless"];
-export const DEFAULT_FRAME_LAYOUT = "rails";
+export const DEFAULT_FRAME_LAYOUT = "seamless";
 // Whether a layout is one pattern, unbroken across the squares (or the
 // frame)
 export const isSeamless = (layout) => layout === "seamless";
@@ -291,12 +292,15 @@ export const ORIENTATION_LAYINGS = {
   // (the frame's own)
   rails: laying("rails", 0),
 };
-// The frame's: its two Seamless, and anything else (every frame stored
-// before task 24 held Alternating, unread) along its rails. Seamless,
-// before it was two, was the squares' alone: a frame never held it.
+// The frame's: its two Seamless and its Rails, and anything else (every
+// frame stored before task 24 held Alternating, unread: it states no way
+// of laying the frame's) the frame's default, One Piece since task 47.
+// Seamless, before it was two, was the squares' alone: a frame never held
+// it.
 const FRAME_ORIENTATION_LAYINGS = {
   seamlessHorizontal: laying("seamless", 0),
   seamlessVertical: laying("seamless", 90),
+  rails: laying("rails", 0),
 };
 const has = (object, key) =>
   typeof key === "string" && Object.prototype.hasOwnProperty.call(object, key);
@@ -654,21 +658,23 @@ export function collapse(set) {
   const resolved = resolveMaterials(set);
   const players = set.players.sync ? [1] : [1, 2];
   // (the border compared among the pieces that hold one alone; the frame
-  // along its rails as every other part laid its default way: all holds
-  // neither)
-  const unbordered = ({ border, ...material }) =>
-    material.layout === DEFAULT_FRAME_LAYOUT
-      ? { ...material, layout: DEFAULT_LAYOUT }
-      : material;
+  // laid its default way, One Piece at 0, as every other part laid its
+  // default way: all holds neither)
+  const unbordered = ({ border, ...material }) => material;
+  const frame = unbordered(resolved.frame);
   const parts = [
-    ...players.flatMap((player) =>
-      PIECE_SLOTS.map((slot) => resolved.pieces[player][slot])
-    ),
-    resolved.board1,
-    resolved.board2,
-    resolved.panel,
-    resolved.frame,
-  ].map(unbordered);
+    ...[
+      ...players.flatMap((player) =>
+        PIECE_SLOTS.map((slot) => resolved.pieces[player][slot])
+      ),
+      resolved.board1,
+      resolved.board2,
+      resolved.panel,
+    ].map(unbordered),
+    frame.layout === DEFAULT_FRAME_LAYOUT && frame.angle === 0
+      ? { ...frame, layout: DEFAULT_LAYOUT }
+      : frame,
+  ];
   // (Everything's border is the flats'; the capstones must hold what it
   // gives them: the same, or Ring for Edge)
   const border = resolved.pieces[players[0]].flat.border;

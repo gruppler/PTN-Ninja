@@ -1028,8 +1028,9 @@ test("an edit changes every part with the same material, or this one alone", asy
       const m = await materials(page);
       return [m.players[1].flatBorder, m.players[1].capBorder, m.frame];
     })
-    // (the frame along its rails, its own way of laying a pattern: task 24)
-    .toEqual([wood, wood, { ...wood, layout: "rails" }]);
+    // (the frame One Piece, its own way of laying a pattern: task 24; its
+    // default since task 47)
+    .toEqual([wood, wood, { ...wood, layout: "seamless" }]);
   await chooseTexture(page, "Metal");
   await setSlider(page, "roughness", 0.8);
   // Off: this one alone
@@ -1119,7 +1120,7 @@ test("a part that goes back to inheriting is linked to none", async ({
     .toMatchObject({ roughness: 0.8 });
   const after = await materials(page);
   expect(after.players[1].capBorder).toEqual(accent);
-  expect(after.frame).toEqual({ ...accent, layout: "rails" });
+  expect(after.frame).toEqual({ ...accent, layout: "seamless" });
   await closeMaterials(page);
 });
 
@@ -3205,17 +3206,23 @@ test("the frame shows its own Layout, and its Angle for One Piece", async ({
   await chooseSlot(page, "frame");
   await chooseTexture(page, "Painted");
   expect(lays(await fieldRows(page))).toEqual([]);
+  // (One Piece by default since task 47: its Angle shown)
   for (const texture of ["Stone", "Metal", "Wood"]) {
     await chooseTexture(page, texture);
-    expect(lays(await fieldRows(page)), texture).toEqual(["layout"]);
+    expect(lays(await fieldRows(page)), texture).toEqual(["layout", "angle"]);
   }
-  // Two buttons, Along the Rails by default
+  // Two buttons, One Piece by default
   await expect(layoutButtons(page)).toHaveText(
     Object.values(FRAME_LAYOUT_LABELS)
   );
   await expect(
-    layoutButtons(page).filter({ hasText: /^\s*Along the Rails\s*$/ })
+    layoutButtons(page).filter({ hasText: /^\s*One Piece\s*$/ })
   ).toHaveAttribute("aria-pressed", "true");
+  await chooseLayout(page, "Along the Rails");
+  await expect
+    .poll(async () => (await materials(page)).frame.layout)
+    .toBe("rails");
+  expect(lays(await fieldRows(page))).toEqual(["layout"]);
   await chooseLayout(page, "One Piece");
   await expect
     .poll(async () => (await materials(page)).frame.layout)

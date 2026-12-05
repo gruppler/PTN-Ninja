@@ -97,7 +97,7 @@ test("an empty set resolves to today's look", () => {
   expect(r.panel.roughness).toBe(0.8);
   expect(r.frame.roughness).toBe(0.6);
   expect(r.board1).toEqual({ ...PIECE, roughness: 0.8 });
-  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, layout: "rails" });
+  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, layout: "seamless" });
   expect(r).not.toHaveProperty("rings");
   expect(r).not.toHaveProperty("table");
   expect(DEFAULTS.piece).toEqual(PIECE);
@@ -114,8 +114,9 @@ test("all reaches every slot without its own", () => {
   for (const key of ["board1", "board2", "panel"]) {
     expect(r[key]).toEqual(W);
   }
-  // (the frame laid along its rails, as everything taking all's)
-  expect(r.frame).toEqual({ ...W, layout: "rails" });
+  // (the frame laid One Piece, its default since task 47, as everything
+  // taking all's)
+  expect(r.frame).toEqual({ ...W, layout: "seamless" });
   expect(r).not.toHaveProperty("rings");
 });
 
@@ -148,7 +149,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       texture: "wood",
       roughness: 0.65,
       pattern: 0.5,
-      layout: "rails",
+      layout: "seamless",
     });
   }
   // What all sets reaches every part; a part's own still beats it
@@ -160,7 +161,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
     ...PIECE,
     roughness: 0.6,
     sheen: 1,
-    layout: "rails",
+    layout: "seamless",
   });
   expect(hasMaterials(normalizeMaterialSet({ all: {} }))).toBe(true);
 });
@@ -181,7 +182,7 @@ test("a slot's own beats its parent", () => {
   expect(r.board1).toEqual(B);
   expect(r.board2).toEqual(B);
   expect(r.panel).toEqual(B);
-  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, layout: "rails" });
+  expect(r.frame).toEqual({ ...PIECE, roughness: 0.6, layout: "seamless" });
 
   set = setSlot(set, "board2", 1, D);
   r = resolveMaterials(set);
@@ -428,7 +429,7 @@ test("normalising repairs anything and never throws", () => {
   expect(normalizeMaterialSet({ frame: { roughness: -1 } }).frame).toEqual({
     ...PIECE,
     roughness: 0,
-    layout: "rails",
+    layout: "seamless",
   });
   expect(normalizeMaterialSet({ board: { roughness: "x" } }).board).toEqual({
     ...PIECE,
@@ -1371,7 +1372,7 @@ test("metal's and stone's own looks", () => {
     ...PIECE,
     texture: "metal",
     roughness: 0.4,
-    layout: "rails",
+    layout: "seamless",
   });
   expect(textureDefaults("stone", "board")).toEqual({
     ...PIECE,
@@ -1409,15 +1410,15 @@ test("metal's and stone's own looks", () => {
 });
 
 // (task 24, task 25) The frame's own Layout: Along the Rails (each rail
-// its own pattern, along it: the default, and what any other stored value
-// reads as), or One Piece over the whole frame at its Angle; the old
-// Seamless Horizontal and Seamless Vertical read as One Piece at 0 and 90.
-// It holds no rings.
-test("the frame lays its pattern along its rails, or One Piece at an angle", () => {
+// its own pattern, along it), or One Piece over the whole frame at its
+// Angle (task 47: the default, and what any other stored value reads as);
+// the old Seamless Horizontal and Seamless Vertical read as One Piece at 0
+// and 90, the old Rails as Along the Rails. It holds no rings.
+test("the frame lays its pattern One Piece at an angle, or along its rails", () => {
   expect(FRAME_LAYOUTS).toEqual(["rails", "seamless"]);
-  expect(DEFAULTS.frame).toMatchObject({ layout: "rails", angle: 0 });
+  expect(DEFAULTS.frame).toMatchObject({ layout: "seamless", angle: 0 });
   for (const texture of ["none", "stone", "wood", "metal"]) {
-    expect(textureDefaults(texture, "frame").layout, texture).toBe("rails");
+    expect(textureDefaults(texture, "frame").layout, texture).toBe("seamless");
   }
   const frameOf = (input) => {
     const frame = normalizeMaterialSet({ frame: input }).frame;
@@ -1435,9 +1436,10 @@ test("the frame lays its pattern along its rails, or One Piece at an angle", () 
       want
     );
   }
-  // Every frame stored before (Alternating, unread) and anything else: Along
-  // the Rails, as it drew (Seamless, before it was two, was the squares'
-  // alone: a frame never held it)
+  // Every frame stored before (Alternating, unread) and anything else: One
+  // Piece, the default since task 47, as a frame that states no way of
+  // laying its own (Seamless, before it was two, was the squares' alone: a
+  // frame never held it)
   for (const orientation of [
     "alternating",
     "horizontal",
@@ -1454,7 +1456,7 @@ test("the frame lays its pattern along its rails, or One Piece at an angle", () 
     expect(
       frameOf({ texture: "wood", orientation }),
       String(orientation)
-    ).toEqual({ layout: "rails", angle: 0 });
+    ).toEqual({ layout: "seamless", angle: 0 });
   }
   // The new fields: its two layouts, an angle as the squares' (snapped);
   // the squares' own layouts and rings are not the frame's
@@ -1463,23 +1465,32 @@ test("the frame lays its pattern along its rails, or One Piece at an angle", () 
     angle: 45,
   });
   for (const layout of ["each", "alternating", "x"]) {
-    expect(frameOf({ texture: "wood", layout }).layout, layout).toBe("rails");
+    expect(frameOf({ texture: "wood", layout }).layout, layout).toBe(
+      "seamless"
+    );
+  }
+  // and Along the Rails kept where it is stated
+  for (const angle of [0, 30]) {
+    expect(frameOf({ texture: "wood", layout: "rails", angle })).toEqual({
+      layout: "rails",
+      angle,
+    });
   }
   frameOf({ texture: "wood", layout: "seamless", rings: 3, ringAngle: 30 });
   // (None has no pattern to lay: it keeps its layout and angle, and draws
-  // along the rails)
-  expect(frameOf({ texture: "none", layout: "seamless", angle: 30 })).toEqual({
-    layout: "seamless",
+  // the default, One Piece at 0)
+  expect(frameOf({ texture: "none", layout: "rails", angle: 30 })).toEqual({
+    layout: "rails",
     angle: 30,
   });
   expect(
     drawnLaying(
       normalizeMaterialSet({
-        frame: { texture: "none", layout: "seamless", angle: 30 },
+        frame: { texture: "none", layout: "rails", angle: 30 },
       }).frame,
       true
     )
-  ).toEqual({ layout: "rails", angle: 0, rings: 0, ringAngle: 0 });
+  ).toEqual({ layout: "seamless", angle: 0, rings: 0, ringAngle: 0 });
   // Only the frame's: no other slot holds Along the Rails
   const rails = { texture: "wood", layout: "rails" };
   const set = normalizeMaterialSet({
@@ -1492,9 +1503,9 @@ test("the frame lays its pattern along its rails, or One Piece at an angle", () 
   expect(set.board1.layout).toBe("alternating");
   expect(set.panel.layout).toBe("alternating");
   expect(set.players[1].flat.layout).toBe("alternating");
-  // Resolved: its own, or Along the Rails from all
+  // Resolved: its own, or One Piece from all
   expect(resolveMaterials({ all: { texture: "wood" } }).frame.layout).toBe(
-    "rails"
+    "seamless"
   );
   expect(
     resolveMaterials({
@@ -1508,8 +1519,9 @@ test("the frame lays its pattern along its rails, or One Piece at an angle", () 
   expect(slotLook({ texture: "wood", layout: "rails" }, 1).layout).toBe(
     "rails"
   );
-  // One material everywhere, the frame along its rails, is Everything's
-  // alone; a One Piece frame is not all's to hold
+  // One material everywhere, the frame One Piece at 0, is Everything's
+  // alone; a frame along its rails, or One Piece at another angle, is not
+  // all's to hold
   const wood = textureDefaults("wood");
   const pieces = {};
   PIECE_SLOTS.forEach((slot) => (pieces[slot] = wood));
@@ -1527,6 +1539,13 @@ test("the frame lays its pattern along its rails, or One Piece at an angle", () 
       frame: { ...wood, layout: "seamless", angle: 90 },
     }).frame
   ).toMatchObject({ layout: "seamless", angle: 90 });
+  expect(
+    collapse({ ...everywhere, frame: { ...wood, layout: "rails" } }).frame
+  ).toMatchObject({ layout: "rails", angle: 0 });
+  // (a board One Piece beside it is the board's own, never all's)
+  expect(
+    collapse({ ...everywhere, board: { ...wood, layout: "seamless" } }).board
+  ).toMatchObject({ layout: "seamless" });
 });
 
 // (task 24 review, Minor 3) Everything holds no way of laying a pattern

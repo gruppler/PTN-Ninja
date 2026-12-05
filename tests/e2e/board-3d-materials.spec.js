@@ -2855,9 +2855,14 @@ test("each of the frame's rails has its grain along it", async ({ page }) => {
       { x: panel.x0 + 0.12, y: 0, z: 0, halves: [0.08, 0.3] },
     ];
   });
-  await setMaterials(page, allOf("none"));
+  // (the frame laid Along the Rails: One Piece is its default since task 47)
+  const railed = (set) => ({
+    ...set,
+    frame: { ...set.frame, layout: "rails" },
+  });
+  await setMaterials(page, railed(allOf("none")));
   const plain = await pixelsOf(page, spots);
-  await setMaterials(page, allOf("wood", WOOD_1));
+  await setMaterials(page, railed(allOf("wood", WOOD_1)));
   const wood = await pixelsOf(page, spots);
   const [left, near, panel] = wood.map((pixels, i) =>
     acrossOverDown(pixels, plain[i])
@@ -3052,7 +3057,7 @@ const BUILT_IN_MATERIALS = {
         },
         board2: { texture: "none", roughness: 0.8 },
         panel: { texture: "none", roughness: 0.8 },
-        frame: { texture: "none", layout: "rails", roughness: 0.6 },
+        frame: { texture: "none", layout: "seamless", roughness: 0.6 },
         white: {
           flat: { texture: "wood", pattern: 0.3, clearcoat: 0.2 },
           flatEdge: { texture: "wood", clearcoat: 0.2 },
@@ -3089,7 +3094,12 @@ const BUILT_IN_MATERIALS = {
       angle: 90,
     },
     panel: { texture: "metal", roughness: 0.35 },
-    frame: { texture: "none", layout: "rails", roughness: 1, clearcoat: 0.1 },
+    frame: {
+      texture: "none",
+      layout: "seamless",
+      roughness: 1,
+      clearcoat: 0.1,
+    },
     white: {
       flat: { texture: "none", roughness: 1, clearcoat: 0.1, border: "ring" },
       cap: { texture: "none", roughness: 1, clearcoat: 0.1 },
@@ -3235,11 +3245,12 @@ const frameOf = (texture, way, fields = {}) => ({
 // other, against the step between two points as far apart within one
 // rail. One pattern steps no more there than anywhere (measured 1 to 1.7);
 // two step several times more (6 on wood, 23 on metal).
-// Along the Rails draws as a frame that stores no way of laying its
-// pattern, or any old Orientation a frame stored before but its two
-// Seamless (Alternating, unread, before task 24; or a squares' one), pixel
-// for pixel: those old values read as Along the Rails. Switching between
-// them compiles nothing.
+// Along the Rails draws as a frame stored with the old Rails, pixel for
+// pixel; a frame that stores no way of laying its pattern, or any old
+// Orientation a frame stored before but Rails and its two Seamless
+// (Alternating, unread, before task 24; or a squares' one), draws as the
+// default, One Piece at 0 (task 47). Switching between them compiles
+// nothing.
 test("a Seamless frame runs on across its corners, Along the Rails meets at them", async ({
   page,
 }) => {
@@ -3302,8 +3313,9 @@ test("a Seamless frame runs on across its corners, Along the Rails meets at them
       expect(alike[`${texture} ${seamless}`], label).toBeLessThan(2);
     }
   }
-  // Old stored values draw as Along the Rails (a frame stored with no way
-  // of laying its pattern, or with an Orientation but the two Seamless)
+  // Old stored values: Rails draws as Along the Rails; a frame stored with
+  // no way of laying its pattern, or with an Orientation but Rails and the
+  // two Seamless, draws as the default, One Piece at 0 (task 47)
   const programs = await programsOf(page);
   const wood = { pattern: 1, scaleY: 0.2 };
   const stored = (orientation) => {
@@ -3311,15 +3323,15 @@ test("a Seamless frame runs on across its corners, Along the Rails meets at them
     LAYING_FIELDS.forEach((field) => delete frame[field]);
     return { ...emptyMaterialSet(), frame };
   };
-  for (const old of [
-    undefined,
-    "rails",
-    "alternating",
-    "diagonal",
-    "seamless",
+  for (const [old, way] of [
+    [undefined, "seamlessHorizontal"],
+    ["rails", "rails"],
+    ["alternating", "seamlessHorizontal"],
+    ["diagonal", "seamlessHorizontal"],
+    ["seamless", "seamlessHorizontal"],
   ]) {
     expect(
-      await materialsDiff(page, frameOf("wood", "rails", wood), stored(old)),
+      await materialsDiff(page, frameOf("wood", way, wood), stored(old)),
       String(old)
     ).toEqual({ count: 0, max: 0 });
   }
