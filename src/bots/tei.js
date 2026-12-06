@@ -2,8 +2,7 @@ import Bot from "./bot";
 import { splitEngineVersion } from "../utils/engineVersion";
 import hashObject from "object-hash";
 import { forEach, isEmpty, isNumber, throttle } from "lodash";
-import { Board as TpsBoard } from "tps-ninja/src/Board.js";
-import { Ply as TpsPly } from "tps-ninja/src/Ply.js";
+import { lineWinKind } from "./winKind";
 
 const normalizeCheckOptionValue = (value) => {
   if (typeof value === "boolean") {
@@ -62,13 +61,11 @@ const terminalLabelFromPv = (pv = []) => {
   return inlineType ? inlineType[0] : null;
 };
 
-// Simulate `pv` on top of `rootTps` and return the resulting terminal
-// kind ("R" road, "F" flat-count, "D" draw) if the line ends the game,
-// otherwise null. Uses tps-ninja's Board model — the same one PTN
-// Ninja's thumbnail rendering uses — so we don't pay the cost of
-// spinning up a full Game/Vue/store stack just to play out a few moves.
+// How the line `pv` ends the game from `rootTps`: "R" road, "F" flat count
+// (a road that only a flat win forces included, see winKind.js) or "D" draw;
+// null if it doesn't end it.
 //
-// Memoized by (tps, pv-string) since TEI engines often emit many info
+// Memoized by (tps, komi, pv-string) since TEI engines often emit many info
 // lines per second sharing the same primary PV. Cache is bounded with
 // FIFO eviction so memory doesn't grow unboundedly across long
 // analyses.
@@ -86,32 +83,7 @@ const simulateTerminalType = (rootTps, pv, halfKomi = 0) => {
   if (simulationCache.has(key)) {
     return simulationCache.get(key);
   }
-  let result = null;
-  try {
-    const board = new TpsBoard(
-      komi ? { tps: rootTps, komi } : { tps: rootTps }
-    );
-    for (const move of pv) {
-      const text = String(move || "").trim();
-      if (!text) continue;
-      const ply = new TpsPly(text);
-      board.doPly(ply);
-      if (board.isGameEnd) {
-        if (board.result === "R-0" || board.result === "0-R") {
-          result = "R";
-        } else if (board.result === "F-0" || board.result === "0-F") {
-          result = "F";
-        } else if (board.result === "1/2-1/2") {
-          result = "D";
-        }
-        break;
-      }
-    }
-  } catch (e) {
-    // Malformed/illegal PV moves are common for partial info lines —
-    // treat as "unknown" and let the caller fall through to its default.
-    result = null;
-  }
+  const result = lineWinKind(rootTps, pv, { komi });
   if (simulationCache.size >= SIM_CACHE_MAX) {
     // FIFO: drop the oldest entry. Map iteration order is insertion order.
     const firstKey = simulationCache.keys().next().value;
@@ -151,13 +123,18 @@ const normalizeTerminalScoreText = (
   //      marker — the typical case).
   //   3. Default to R, since road wins are the overwhelming case for
   //      forced-mate scores in Tak.
+  // A road the line ends in can still be a flat win underneath (winKind.js),
+  // which the engine's marker doesn't say, so that one is simulated too.
   const inferredType = terminalLabelFromPv(pv);
-  if (inferredType === "F" || inferredType === "R" || inferredType === "D") {
+  if (inferredType === "F" || inferredType === "D") {
     return `${inferredType}${suffix}`;
   }
   const simulated = simulateTerminalType(rootTps, pv, halfKomi);
   if (simulated) {
     return `${simulated}${suffix}`;
+  }
+  if (inferredType === "R") {
+    return `R${suffix}`;
   }
   if (prefix === "W" || prefix === "L") {
     return `R${suffix}`;
@@ -709,6 +686,17 @@ export default class TeiBot extends Bot {
     return super.analyzeInteractive();
   }
 
+  // A solved score with the kind of ending its line shows: "W3" becomes
+  // "R3" or "F3"
+  solvedScoreText(scoreText, pv, tps) {
+    return normalizeTerminalScoreText(
+      scoreText,
+      pv,
+      tps,
+      this._lastSearchHalfKomi
+    );
+  }
+
   //#region handleResponse
   handleResponse(response) {
     if (response.error) {
@@ -1221,11 +1209,10 @@ export default class TeiBot extends Bot {
           return;
         }
         if (suggestion.scoreText) {
-          suggestion.scoreText = normalizeTerminalScoreText(
+          suggestion.scoreText = this.solvedScoreText(
             suggestion.scoreText,
             suggestion.pv,
-            results.tps,
-            this._lastSearchHalfKomi
+            results.tps
           );
         }
         stripTerminalResultFromPv(suggestion.pv);
