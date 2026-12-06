@@ -481,3 +481,21 @@ test.describe("movable dialogs", () => {
     });
   });
 });
+
+test("a small dialog that fills the screen has its footer at the bottom", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 560 });
+  await page.goto("/close");
+  await page.waitForSelector(".small-dialog .q-dialog__inner--maximized");
+  // Shorter than the screen, its footer is still at the bottom
+  await expect
+    .poll(() =>
+      page
+        .locator(".small-dialog footer")
+        .evaluate((el) =>
+          Math.round(window.innerHeight - el.getBoundingClientRect().bottom)
+        )
+    )
+    .toBe(0);
+});

@@ -20,6 +20,7 @@ export default {
   "Auto-Annotate Tak": "Auto-Annotate Tak",
   "Auto-send": "Auto-send",
   Autodetect: "Autodetect",
+  Automatic: "Automatic",
   "Axis Labels": "Axis Labels",
   "Axis Labels Small": "Small Axis Labels",
   Back: "Back",
@@ -70,6 +71,7 @@ export default {
   Current: "Current",
   "Current Branch": "Current Branch",
   "Current Move": "Current Move",
+  Custom: "Custom",
   "Custom Color": "Custom Color",
   Date: "Date",
   DateTime: "Date/Time",
@@ -148,6 +150,7 @@ export default {
   "Import from Clipboard": "Import from Clipboard",
   "Import Settings": "Import Settings",
   "Import Theme": "Import Theme",
+  Interface: "Interface",
   "Player Names": "Player Names",
   "Join Game": "Join Game",
   Key: "Key",
@@ -462,6 +465,18 @@ export default {
     textLight: "Light Text",
     textDark: "Dark Text",
     umbra: "Shadow",
+
+    // PTN colors: what each is for
+    ptnCount: "Counts & Directions",
+    ptnDrops: "Drops",
+    ptnFlat: "Flat Win",
+    ptnLoss: "Loss",
+    ptnRoad: "Road Win",
+    ptnSpecial: "Stones & Marks",
+    // Where PTN is drawn
+    ptnOn1: "On Player 1",
+    ptnOn2: "On Player 2",
+    ptnOnPanel: "On the Panel",
   },
 
   confirm: {
@@ -605,6 +620,8 @@ export default {
     playerNamePrivate: "Whatever you want to call yourself",
     playerNamePublic: "Your unique name",
     privateGame: "This game will not be listed",
+    ptnColors:
+      "Picked to read well on each background. Turn on Manual Mode to set your own.",
     spectate: "Share this with other spectators",
     tpsEditMode: "Edit in TPS Mode",
     url: "Share this with your opponent and spectators",

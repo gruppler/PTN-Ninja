@@ -1,0 +1,13 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Themes have PTN colors, picked automatically to read well on each theme's pieces and panel. The theme editor's Manual Mode sets them by hand."
+    },
+    {
+      "type": "changed",
+      "description": "The theme editor is a larger dialog with sections and a Contents button, like Settings, and shows sample PTN in the theme's colors."
+    }
+  ]
+}

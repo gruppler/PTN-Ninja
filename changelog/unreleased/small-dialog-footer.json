@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "A small dialog that fills the screen keeps its buttons at the bottom."
+    }
+  ]
+}
