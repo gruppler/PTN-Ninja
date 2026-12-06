@@ -223,7 +223,7 @@
               <q-item
                 clickable
                 @click="clearUnsavedResults"
-                :disable="!hasResults"
+                :disable="!hasResolvedResults"
               >
                 <q-item-section avatar>
                   <q-icon name="delete_all_outline" />
@@ -928,6 +928,14 @@ export default {
     hasResults() {
       return Object.keys(this.positions).length > 0;
     },
+    // The unsaved results of the engine Analyze runs on
+    resolvedPositions() {
+      if (!this.resolvedBotID) return {};
+      return this.analysisState.botPositions?.[this.resolvedBotID] || {};
+    },
+    hasResolvedResults() {
+      return Object.keys(this.resolvedPositions).length > 0;
+    },
     autoSaveEachPosition: {
       get() {
         return this.analysisState.autoSaveEachPosition || false;
@@ -1207,21 +1215,24 @@ export default {
         },
       });
     },
+    // Clears the engine Analyze runs on: with saved results shown, the
+    // active engine they're from
     clearUnsavedResults() {
-      if (!this.hasResults) {
+      if (!this.hasResolvedResults) {
         return;
       }
       if (!this.$store.state.analysis) {
         return;
       }
-      const before = cloneDeep(this.positions);
-      this.bot.clearResults();
+      const botID = this.resolvedBotID;
+      const before = cloneDeep(this.resolvedPositions);
+      this.resolvedBot.clearResults();
       this.notifyUndo({
         icon: "delete_all_outline",
         message: this.$t("success.resultsCleared"),
         handler: () => {
           this.$store.commit("analysis/SET_BOT_POSITIONS", {
-            botID: this.botID,
+            botID,
             positions: before,
           });
         },
