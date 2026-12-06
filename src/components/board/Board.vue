@@ -3069,6 +3069,21 @@ $axis-rows: 1.5;
 $axis-size: $axis-rows * 1em;
 $radius: 0.35em;
 
+// The gap between the board and the reserve under it (.board-container's),
+// registered so that its computed value is a length in px, which the 3D
+// layout reads (scene3d/layout.js measure), and so that its row's copy
+// can ease alone
+@property --reserve-gap {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --reserve-gap-row {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .board-space {
   display: flex;
   flex-direction: column;
@@ -3108,12 +3123,16 @@ $radius: 0.35em;
   &.labels-between {
     --reserve-gap: calc(#{$axis-rows} * var(--label-em));
   }
+  // The gap's row: the gap, eased as the reserve's pieces are, so that they
+  // keep to the panel. Only the gap eases, never the rest of the rows (the
+  // board's and the panel's shares, which a board of another size changes
+  // at once).
+  --reserve-gap-row: var(--reserve-gap);
   position: relative;
   z-index: 0;
-  // The gap eases as the reserve's pieces do, so that they keep to the panel
   transition: transform $generic-hover-transition,
     width $generic-hover-transition,
-    grid-template-rows $board-transition-duration $transition-easing;
+    --reserve-gap-row $board-transition-duration $transition-easing;
   text-align: center;
 
   display: grid;
@@ -3125,7 +3144,7 @@ $radius: 0.35em;
   }
   // The reserve under the board, below the gap (the x-axis's row)
   &.show-unplayed-pieces.vertical {
-    grid-template-rows: auto auto var(--board-size-grid) var(--reserve-gap) 1fr;
+    grid-template-rows: auto auto var(--board-size-grid) var(--reserve-gap-row) 1fr;
   }
 
   &.rotating,

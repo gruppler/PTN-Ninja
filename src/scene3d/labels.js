@@ -103,6 +103,8 @@ export function createLabels(parent, invalidate) {
   let disposed = false;
   // Which call to `set` a pending font load belongs to
   let generation = 0;
+  // The layout the planes were made for
+  let shownLayout = null;
 
   const clear = () => {
     planes.forEach((mesh) => {
@@ -129,6 +131,7 @@ export function createLabels(parent, invalidate) {
       key = next;
       generation++;
       clear();
+      shownLayout = layout;
       if (!labels.length) {
         invalidate();
         return;
@@ -163,6 +166,28 @@ export function createLabels(parent, invalidate) {
           () => {}
         );
       }
+    },
+
+    // The letters between the board and the panel (the layout's `gap`) as
+    // they are while that gap is `gap` squares, easing to the layout's: in
+    // its middle, and cut to it, as the 2D board's x-axis is cut to its row
+    // (Board.vue): never over the board or the panel. The band's plane
+    // shrinks to the gap, its map showing the middle of the letters' line.
+    // Only uniforms and the plane's transform change: no program is made.
+    clip(gap) {
+      const layout = shownLayout;
+      if (!layout || !layout.gap || !planes.length) {
+        return;
+      }
+      const mesh = planes[0];
+      const share = Math.min(Math.max(gap / layout.gap, 0), 1);
+      mesh.visible = share > 0;
+      mesh.scale.z = share || 1;
+      mesh.position.z = layout.size / 2 + (share * layout.gap) / 2;
+      const map = mesh.material.map;
+      map.repeat.set(1, share || 1);
+      map.offset.set(0, (1 - (share || 1)) / 2);
+      invalidate();
     },
 
     count() {

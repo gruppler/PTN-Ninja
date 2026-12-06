@@ -466,9 +466,11 @@ export default {
       canvas.style.width = this.metrics.space.width + "px";
       canvas.style.height = this.metrics.space.height + "px";
     },
+    // A change of the gap alone between the board and the panel under it
+    // eases, as the 2D board's does (scene.setLayout)
     giveLayout(layout) {
       if (!this.scene || this.lost || !this.wanted || !layout) return;
-      this.scene.setLayout(layout);
+      this.scene.setLayout(layout, { animate: this.animate && this.started });
       this.given("layout");
     },
     giveTheme(colors) {
@@ -510,12 +512,10 @@ export default {
       const sameGame = game === this.piecesGame;
       this.piecesGame = game;
       // The reserve moved to the other layout's panel is there at once, as
-      // the panel is
-      const sameLayout =
-        this.vertical === this.piecesVertical &&
-        this.reserveGap === this.piecesGap;
+      // the panel is. (One that moves with the panel as the gap under the
+      // board eases goes with it: the scene draws it there.)
+      const sameLayout = this.vertical === this.piecesVertical;
       this.piecesVertical = this.vertical;
-      this.piecesGap = this.reserveGap;
       const ply = this.boardPly;
       const jump = !sameGame || !this.plyApart(this.piecesPly, ply);
       // A move made by taps that had left its own square, ended on the same
@@ -1385,10 +1385,8 @@ export default {
     // ply (boardPly's), which follows the position
     this.piecesGame = null;
     this.piecesPly = null;
-    // Whether the pieces were last given for the vertical layout, and for
-    // which gap under the board
+    // Whether the pieces were last given for the vertical layout
     this.piecesVertical = null;
-    this.piecesGap = null;
     // How many squares the move being made by taps had reached, when the
     // pieces were last given
     this.piecesHand = 0;

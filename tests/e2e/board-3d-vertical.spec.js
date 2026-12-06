@@ -493,6 +493,221 @@ test("with the large coordinates, the letters lie between the board and the pane
   }
 });
 
+// Turns the large coordinates on (`small` false) or off and plays the scene
+// frame by frame on a held clock, `step` seconds a frame, as shadeFrames
+// does: each frame's gap and panel as drawn, and the offset of each reserve
+// piece from the panel's near edge, until nothing animates or the view is
+// driven. The first frame is drawn before the change reaches the scene; the
+// clock does not move until it has.
+const toggleFrames = (page, small, step = 1 / 60) =>
+  page.evaluate(
+    async ([small, step]) => {
+      const { BoardScene } = window.__vm;
+      const scene = BoardScene.scene;
+      const now = performance.now.bind(performance);
+      let t = now();
+      performance.now = () => t;
+      const frames = [];
+      const frame = () => {
+        scene.drawNow();
+        const shot = scene.snapshot();
+        frames.push({
+          gap: shot.gap,
+          z0: shot.panel.z0,
+          reserve: shot.pieces
+            .filter((p) => !p.square)
+            .map((p) => p.z - shot.panel.z0),
+        });
+        return shot;
+      };
+      try {
+        frame();
+        const target = BoardScene.layout.gap;
+        await window.app.$store.dispatch("ui/SET_UI", [
+          "axisLabelsSmall",
+          small,
+        ]);
+        // (the app's own flushes, on a clock that stands still)
+        for (let i = 0; i < 200 && BoardScene.layout.gap === target; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        for (let i = 0; i < 600; i++) {
+          if (!frame().looping) break;
+          t += step * 1000;
+        }
+      } finally {
+        performance.now = now;
+      }
+      return {
+        frames,
+        gap: BoardScene.layout.gap,
+        panel: BoardScene.layout.panel,
+      };
+    },
+    [small, step]
+  );
+
+// What is wrong with `frames` (toggleFrames's) for a gap that eases from
+// `from` to `to` squares: it starts at `from`, and from the frame after
+// that goes one way only, by less than half the way at once and in several
+// frames, to end at `to`; and the reserve rides the panel all the while
+const easeFaults = (frames, from, to) => {
+  const faults = [];
+  const way = to - from;
+  const gaps = frames.map((f) => f.gap);
+  if (Math.abs(gaps[0] - from) > 1e-9) faults.push(`starts at ${gaps[0]}`);
+  if (Math.abs(gaps[gaps.length - 1] - to) > 1e-9) {
+    faults.push(`ends at ${gaps[gaps.length - 1]}`);
+  }
+  const between = gaps.filter(
+    (g) => Math.abs(g - from) > 1e-6 && Math.abs(g - to) > 1e-6
+  ).length;
+  if (between < 5) faults.push(`only ${between} frames between`);
+  for (let i = 1; i < frames.length; i++) {
+    const d = gaps[i] - gaps[i - 1];
+    if (d * Math.sign(way) < -1e-9) faults.push(`back by ${d} at ${i}`);
+    if (Math.abs(d) > Math.abs(way) / 2) faults.push(`jumps ${d} at ${i}`);
+    if (Math.abs(frames[i].z0 - frames[i - 1].z0 - d) > 1e-9) {
+      faults.push(`panel moves apart from the gap at ${i}`);
+    }
+    frames[i].reserve.forEach((off, j) => {
+      if (Math.abs(off - frames[0].reserve[j]) > 1e-9) {
+        faults.push(`reserve piece ${j} off the panel by ${off} at ${i}`);
+      }
+    });
+  }
+  return faults;
+};
+
+// The large coordinates turned on and off in 3D: the gap between the board
+// and the panel eases as the 2D board's row does, over the pieces' time at
+// Animation Speed, the panel and its reserve moving together, and it ends
+// where 2D has the panel; with animations off, it is there at once
+test("the gap under the board eases in 3D as in 2D, the reserve with the panel", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await enter3D(page);
+  await setView(page, "tilt", [0, 0]);
+  await atRest(page);
+  try {
+    for (const speed of [0.5, 1]) {
+      await setUI(page, "animationSpeed", speed);
+      for (const small of [false, true]) {
+        const label = `speed ${speed}, ${small ? "closing" : "opening"}`;
+        const { frames, gap } = await toggleFrames(page, small);
+        expect(gap > 0, label).toBe(!small);
+        const from = frames[0].gap;
+        expect(easeFaults(frames, from, gap), label).toEqual([]);
+        // Over the pieces' time (0.3 s) at this speed, as the 2D row's
+        // $board-transition-duration: no fewer frames than that time holds
+        // (the clock moved a 60th of a second a frame)
+        const moving = frames.filter(
+          (f) => Math.abs(f.gap - gap) > 1e-6 && Math.abs(f.gap - from) > 1e-6
+        ).length;
+        expect(moving, label).toBeGreaterThanOrEqual(
+          Math.floor((0.3 / speed) * 60) - 3
+        );
+        expect(moving, label).toBeLessThanOrEqual(
+          Math.ceil((0.3 / speed) * 60)
+        );
+        await atRest(page);
+        // Where 2D has the panel
+        const flat = await domRects(page);
+        const drawn = await sceneRects(page);
+        expect(worstOff(drawn.panel, flat.panel), label).toBeLessThan(0.5);
+      }
+    }
+    // Animations off: there at once
+    await setUI(page, "animateBoard", false);
+    for (const small of [false, true]) {
+      const { frames, gap } = await toggleFrames(page, small);
+      const changed = frames.findIndex((f) => f.gap !== frames[0].gap);
+      expect(changed, `off, ${small}`).toBe(1);
+      expect(frames[1].gap, `off, ${small}`).toBe(gap);
+      frames[1].reserve.forEach((off, j) =>
+        expect(off, `off, ${small}`).toBeCloseTo(frames[0].reserve[j], 9)
+      );
+    }
+  } finally {
+    await setUI(page, "animateBoard", true);
+    await setUI(page, "animationSpeed", 1);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// In 2D the gap's row alone eases, at Animation Speed; a board of another
+// size changes the board's and the panel's rows at once, as it always has
+test("in 2D the gap's row eases, and nothing else of the grid", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await setUI(page, "animationSpeed", 0.5);
+  // The grid's rows in each frame from the change on, until they have been
+  // the same for 20 frames
+  const rowFrames = (act) =>
+    page.evaluate(async (act) => {
+      const container = document.querySelector(".board-container");
+      const rows = () =>
+        getComputedStyle(container).gridTemplateRows.split(" ").map(parseFloat);
+      const frames = [rows()];
+      await new Function(`return (${act})()`)();
+      for (let same = 0, i = 0; same < 20 && i < 600; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const next = rows();
+        same =
+          JSON.stringify(next) === JSON.stringify(frames[frames.length - 1])
+            ? same + 1
+            : 0;
+        frames.push(next);
+      }
+      return frames;
+    }, act);
+  try {
+    await expect(page.locator(".board-container.vertical")).toHaveCount(1);
+    const opening = await rowFrames(
+      `() => window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", false])`
+    );
+    const gaps = opening.map((rows) => rows[3]);
+    const last = gaps[gaps.length - 1];
+    expect(last).toBeGreaterThan(10);
+    // Several frames on its way, never back
+    expect(
+      gaps.filter((g) => g > 0.5 && g < last - 0.5).length
+    ).toBeGreaterThan(5);
+    gaps.slice(1).forEach((g, i) => expect(g).toBeGreaterThanOrEqual(gaps[i]));
+    const resized = await rowFrames(
+      `() => window.app.$store.dispatch("game/ADD_GAME", {
+        ptn: '[Size "8"]\\n\\n1. a1 h8',
+        name: "Eight",
+        state: {},
+      })`
+    );
+    // Another size: the rows go from the old board's to the new one's in
+    // one frame, through nothing between
+    const end = resized[resized.length - 1];
+    expect(end[4]).not.toBeCloseTo(resized[0][4], 0);
+    resized.forEach((rows, i) =>
+      expect(
+        [resized[0], end].some(
+          (r) => JSON.stringify(r) === JSON.stringify(rows)
+        ),
+        `frame ${i}: ${rows}`
+      ).toBe(true)
+    );
+  } finally {
+    await setUI(page, "animationSpeed", 1);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 test("from straight above, every square and the panel are the theme's colour", async ({
   page,
 }) => {

@@ -48,6 +48,7 @@ import {
   WebGLRenderer,
 } from "three";
 import { isEqual } from "lodash";
+import { PIECE_TRANSITION } from "../boot/sound";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
   CAP_SHADE,
@@ -96,6 +97,7 @@ import {
   squares as boardSquares,
   turnLift,
   turnNeed,
+  withGap,
 } from "./layout";
 import { applyLooks, squareLaying, squareSlot } from "./looks";
 import {
@@ -678,12 +680,12 @@ export function createScene(
   // emissive colour), so that it reads as the page's background beside the
   // frame and TABLE_EDGE of it where only the hemisphere lights it, which is
   // also the clear colour it fades into far out
-  const lightTable = () => {
+  const lightTable = (shown = layout) => {
     let lit = 1;
     let own = 0;
     let edge = 1;
-    if (lights && layout) {
-      const { frame, center } = layout;
+    if (lights && shown) {
+      const { frame, center } = shown;
       const y = LIP - FRAME_DEPTH;
       const x = (frame.x0 + frame.x1) / 2;
       const z = (frame.z0 + frame.z1) / 2;
@@ -3236,6 +3238,142 @@ export function createScene(
     };
   };
 
+  // The gap between the board and the panel under it as drawn (the
+  // layout's `gap` but while it eases to it), and its easing: { from, start,
+  // animation } or null
+  let gapShown = 0;
+  let gapEase = null;
+
+  // The frame, the panel, the evaluation bar on it, the table and the lamps
+  // for `shown`, the layout as drawn
+  const shapeLayout = (shown) => {
+    frame = removeMesh(frame);
+    frame = new Mesh(frameGeometry(shown), frameMaterial);
+    // Four rails round the hole, each with its grain along it: round the
+    // board's, where the frame lies between it and the panel (the
+    // layout's gap), the near rail taking in the frame round the panel
+    const half = shown.size / 2;
+    setSurfaceRails(
+      frameMaterial,
+      shown.gap ? { x0: -half, z0: -half, x1: half, z1: half } : shown.hole,
+      shown.frame
+    );
+    frame.castShadow = true;
+    castFront(frame);
+    frame.receiveShadow = true;
+    scene.add(frame);
+
+    // ANALYSIS-3D: the evaluation bar lies on the panel
+    evalBar.setPanel(shown.panel, shown.vertical, shown.unit);
+    // ANALYSIS-3D: end
+    panel = removeMesh(panel);
+    if (shown.panel) {
+      const { x0, z0, x1, z1 } = shown.panel;
+      // Beside the board, its length along z; under it (vertical), the
+      // same panel turned a quarter turn (PANEL_TURN), material and all:
+      // in its own frame it is always across in x and along in z, so that
+      // its grain, its Scale X, Y and Z, its stone and its planks turn
+      // with it. Its rails lie each side of its middle line, along it.
+      const vertical = Boolean(shown.vertical);
+      const across = vertical ? z1 - z0 : x1 - x0;
+      const along = vertical ? x1 - x0 : z1 - z0;
+      panel = new Mesh(flatPlane(across, along), panelMaterial);
+      panel.rotation.y = vertical ? PANEL_TURN : 0;
+      const w = across / 2;
+      const d = along / 2;
+      setSurfaceRails(
+        panelMaterial,
+        { x0: 0, z0: -d, x1: 0, z1: d },
+        { x0: -w, z0: -d, x1: w, z1: d }
+      );
+      panel.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+      panel.receiveShadow = true;
+      scene.add(panel);
+    }
+
+    table.position.x = shown.center.x;
+    table.position.z = shown.center.z;
+
+    // The lamps and their shadow maps are made once, then only moved
+    if (lights) {
+      updateLights(lights, shown);
+    } else {
+      lights = createLights(shown, {
+        rig,
+        shadowSize: shadowSize === null ? QUALITY[tier].shadowSize : shadowSize,
+        radiusScale: QUALITY[tier].shadowSize / SOFTNESS_SIZE,
+        look: tuning,
+      });
+      counts.lampsBuilt++;
+      scene.add(lights);
+      lightEnvironment();
+    }
+    lightTable(shown);
+    labels.clip(gapShown);
+    shadowsDirty = true;
+  };
+
+  // The reserve's pieces at rest, drawn on the panel as it is drawn: as far
+  // from where they are placed (for the layout's gap) as the gap drawn is
+  // from it. A piece in motion goes on as its motion has it.
+  const shiftReserve = () => {
+    const shift = layout && gapEase ? gapShown - layout.gap : 0;
+    placed.forEach((piece) => {
+      if (piece.square || motions.has(piece.id)) {
+        return;
+      }
+      const drawn = shift ? { ...piece, z: piece.z + shift } : piece;
+      const was = shown.get(piece.id);
+      if (!was || was.z !== drawn.z || (!shift && was !== piece)) {
+        shown.set(piece.id, drawn);
+        piecesMoved = true;
+      }
+    });
+  };
+
+  // The gap drawn eases from where it is drawn to the layout's, over
+  // PIECE_TRANSITION and the board's easing, from now
+  const easeGap = () => {
+    const animation = gapEase
+      ? gapEase.animation
+      : {
+          gap: true,
+          step(now) {
+            const t = (now - gapEase.start) / PIECE_TRANSITION;
+            if (t >= 1) {
+              endGapEase();
+              return true;
+            }
+            gapShown = gapEase.from + (layout.gap - gapEase.from) * ease(t);
+            shapeLayout(withGap(layout, gapShown));
+            shiftReserve();
+            return false;
+          },
+          finish: () => endGapEase(),
+        };
+    gapEase = { from: gapShown, start: clock(), animation };
+    if (!animations.includes(animation)) {
+      animations.push(animation);
+    }
+  };
+
+  // The gap drawn is the layout's, at once; and drawn so, unless `reshape`
+  // is false (setLayout's, which shapes it itself)
+  const endGapEase = (reshape = true) => {
+    const easing = gapEase;
+    gapEase = null;
+    if (easing) {
+      animations = animations.filter((a) => a !== easing.animation);
+    }
+    const was = gapShown;
+    gapShown = layout ? layout.gap || 0 : 0;
+    if (easing || was !== gapShown) {
+      if (layout && reshape) shapeLayout(layout);
+      shiftReserve();
+      invalidate();
+    }
+  };
+
   const api = {
     // Sizes the drawing buffer for a canvas of this CSS size, but leaves the
     // canvas's style alone: its owner sizes it. readPixel takes CSS px, so it
@@ -3249,7 +3387,13 @@ export function createScene(
       invalidate();
     },
 
-    setLayout(next) {
+    // With `animate`, a change of the gap alone between the board and the
+    // panel under it (the layout's `gap`, the large coordinates' row) eases
+    // over PIECE_TRANSITION, as the 2D board's row does (Board.vue's
+    // --reserve-gap-row): the panel, the reserve on it, the frame, the
+    // letters between them and what lies under them (easeGap). Any other
+    // change, or none animated, is there at once.
+    setLayout(next, { animate = false } = {}) {
       if (disposed) {
         return;
       }
@@ -3261,71 +3405,21 @@ export function createScene(
       if (!isEqual(next, layout)) {
         finishTurnsAndSettle();
       }
+      const was = layout;
       layout = next;
       counts.layouts++;
-      frame = removeMesh(frame);
-      frame = new Mesh(frameGeometry(layout), frameMaterial);
-      // Four rails round the hole, each with its grain along it: round the
-      // board's, where the frame lies between it and the panel (the
-      // layout's gap), the near rail taking in the frame round the panel
-      const half = layout.size / 2;
-      setSurfaceRails(
-        frameMaterial,
-        layout.gap ? { x0: -half, z0: -half, x1: half, z1: half } : layout.hole,
-        layout.frame
-      );
-      frame.castShadow = true;
-      castFront(frame);
-      frame.receiveShadow = true;
-      scene.add(frame);
-
-      // ANALYSIS-3D: the evaluation bar lies on the panel
-      evalBar.setPanel(layout.panel, layout.vertical, layout.unit);
-      // ANALYSIS-3D: end
-      panel = removeMesh(panel);
-      if (layout.panel) {
-        const { x0, z0, x1, z1 } = layout.panel;
-        // Beside the board, its length along z; under it (vertical), the
-        // same panel turned a quarter turn (PANEL_TURN), material and all:
-        // in its own frame it is always across in x and along in z, so that
-        // its grain, its Scale X, Y and Z, its stone and its planks turn
-        // with it. Its rails lie each side of its middle line, along it.
-        const vertical = Boolean(layout.vertical);
-        const across = vertical ? z1 - z0 : x1 - x0;
-        const along = vertical ? x1 - x0 : z1 - z0;
-        panel = new Mesh(flatPlane(across, along), panelMaterial);
-        panel.rotation.y = vertical ? PANEL_TURN : 0;
-        const w = across / 2;
-        const d = along / 2;
-        setSurfaceRails(
-          panelMaterial,
-          { x0: 0, z0: -d, x1: 0, z1: d },
-          { x0: -w, z0: -d, x1: w, z1: d }
-        );
-        panel.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
-        panel.receiveShadow = true;
-        scene.add(panel);
+      const gapOnly =
+        was &&
+        was.vertical &&
+        next.vertical &&
+        Boolean(was.panel && next.panel) &&
+        was.size === next.size;
+      if (!gapOnly || !animate || paused || lost || gapShown === next.gap) {
+        endGapEase(false);
+      } else if (!gapEase || was.gap !== next.gap) {
+        easeGap();
       }
-
-      table.position.x = layout.center.x;
-      table.position.z = layout.center.z;
-
-      // The lamps and their shadow maps are made once, then only moved
-      if (lights) {
-        updateLights(lights, layout);
-      } else {
-        lights = createLights(layout, {
-          rig,
-          shadowSize:
-            shadowSize === null ? QUALITY[tier].shadowSize : shadowSize,
-          radiusScale: QUALITY[tier].shadowSize / SOFTNESS_SIZE,
-          look: tuning,
-        });
-        counts.lampsBuilt++;
-        scene.add(lights);
-        lightEnvironment();
-      }
-      lightTable();
+      shapeLayout(withGap(layout, gapShown));
       ceiling = shadowCeilings(layout, rig).key - SHADOW_ROOM;
 
       // The coordinates wait for setLabels: the list they have was made for
@@ -3343,6 +3437,7 @@ export function createScene(
         return;
       }
       labels.set(layout, list || [], { color, font, em });
+      if (gapEase) labels.clip(gapShown);
     },
 
     // The stack counts that lie on their stacks: `list` is [{ pieceId, text,
@@ -4050,6 +4145,8 @@ export function createScene(
       // flip lands them, as a step of the wheel does, and an unanimated
       // change, another game's too, puts the pieces where they are placed)
       if (waitingMove === waited) cutWaiting(now);
+      // (on the panel as it is drawn, while the gap under the board eases)
+      if (gapEase) shiftReserve();
       piecesMoved = true;
       writeMoved();
       if (cut && !animations.length && onSettled) {
@@ -4553,6 +4650,11 @@ export function createScene(
           ])
         ),
         moving,
+        // The gap between the board and the panel under it as drawn (the
+        // layout's but while it eases to it), and the panel as drawn there
+        // (null with none), in squares
+        gap: gapShown,
+        panel: layout && layout.panel ? withGap(layout, gapShown).panel : null,
         // While the board turns, how far it has turned and how high it is
         ...(ride ? { body: { angle: ride.angle, lift: ride.lift } } : {}),
       };

@@ -54,17 +54,18 @@ export function measure(space, container) {
     container.style.marginTop === "auto"
       ? Math.max(0, (rect.height - height) / 2)
       : parseFloat(style.marginTop) || 0;
-  // With the reserve under the board, the grid has a row between the two
-  // (Board.vue's --reserve-gap), where the large coordinates lie: `rows`
-  // leaves it out, the panel's row fourth as in any other layout, and
-  // `reserveGap` (px) gives it, where it is open
+  // With the reserve under the board, the grid has a row between the two,
+  // where the large coordinates lie: `rows` leaves it out, the panel's row
+  // fourth as in any other layout, and `reserveGap` (px) gives the gap,
+  // where it is open. The gap is read as it is going to be (Board.vue's
+  // --reserve-gap), never from its row, which eases to it in 2D.
   let rows = numbers(style.gridTemplateRows);
   let reserveGap = 0;
   if (
     container.classList.contains("show-unplayed-pieces") &&
     container.classList.contains("vertical")
   ) {
-    reserveGap = rows[3] || 0;
+    reserveGap = parseFloat(style.getPropertyValue("--reserve-gap")) || 0;
     rows = [rows[0], rows[1], rows[2], rows[4], 0];
   }
   return {
@@ -197,6 +198,33 @@ export function boardLayout(metrics, { size }) {
       x: (bounds.x0 + bounds.x1) / 2,
       z: (bounds.z0 + bounds.z1) / 2,
     },
+  };
+}
+
+// `layout` (boardLayout's, the panel under the board) with `gap` squares
+// between the board and the panel instead of its own: the panel, and what
+// lies under it (the hole's, the container's and the frame's near edges),
+// that much nearer or further, as the 2D board has them while its gap's row
+// eases (Board.vue's --reserve-gap-row). Nothing changes size.
+export function withGap(layout, gap) {
+  const shift = gap - layout.gap;
+  if (!shift || !layout.vertical || !layout.panel) {
+    return layout;
+  }
+  const down = (rect) => ({ ...rect, z1: rect.z1 + shift });
+  const bounds = down(layout.bounds);
+  return {
+    ...layout,
+    gap,
+    panel: {
+      ...layout.panel,
+      z0: layout.panel.z0 + shift,
+      z1: layout.panel.z1 + shift,
+    },
+    hole: down(layout.hole),
+    bounds,
+    frame: down(layout.frame),
+    center: { x: layout.center.x, z: (bounds.z0 + bounds.z1) / 2 },
   };
 }
 
