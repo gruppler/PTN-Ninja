@@ -68,11 +68,27 @@ export default {
     isPlayer1Turn() {
       return this.timerTurn === 1;
     },
-    // The board is at the live edge (the most recent position) when it's at the
-    // end of the main branch. Only there does the live clock tick; scrubbing
-    // back during an ongoing game shows the stored per-ply clocks instead.
+    isPlaytakLive() {
+      const config = this.$store.state.game.config;
+      return config?.playtakLive === true && Boolean(config.playtakID);
+    },
+    // The board is at the live edge when it's on the position the players
+    // have reached. Only there does the live clock tick; scrubbing back during
+    // an ongoing game shows the stored per-ply clocks instead. In a PlayTak
+    // game that's the last move played, which a spectator's own moves may
+    // follow; a game the embed API times runs to the end of the main branch.
     isAtLiveEdge() {
+      if (this.isPlaytakLive) {
+        return this.$store.getters["game/isAtLiveFrontier"];
+      }
       return this.$store.state.game.position?.isAtEndOfMainBranch === true;
+    },
+    // Among a spectator's own moves past the live position, not reached yet:
+    // the clocks hold their last live readings
+    isAheadOfLiveEdge() {
+      return (
+        this.isPlaytakLive && this.$store.getters["game/isAheadOfLiveFrontier"]
+      );
     },
     showLiveClock() {
       return this.isGameLive && this.isAtLiveEdge;
@@ -113,6 +129,9 @@ export default {
         }
         return this.time1RawBase;
       }
+      if (this.isAheadOfLiveEdge && this.time1RawBase != null) {
+        return this.time1RawBase;
+      }
       if (this.reviewClock && this.reviewClock.time1 != null) {
         return this.reviewClock.time1;
       }
@@ -128,6 +147,9 @@ export default {
             0
           );
         }
+        return this.time2RawBase;
+      }
+      if (this.isAheadOfLiveEdge && this.time2RawBase != null) {
         return this.time2RawBase;
       }
       if (this.reviewClock && this.reviewClock.time2 != null) {

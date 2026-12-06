@@ -1038,16 +1038,16 @@ export const mergeEndedPlaytakGame = async (dispatch, id, finalGame) => {
 // Record the remaining clock for the player who just moved.
 // After a move it's the opponent's turn, so the mover's clock is frozen; its
 // post-increment value is therefore the high-water mark across the Time
-// messages received while their ply is the last mainline ply. Tracking the max
-// (and upserting via SET_PLAYTAK_CLOCK_NOTE) corrects an earlier pre-increment
-// reading and ignores a coarser Time value arriving after a finer Timems one,
-// without depending on message ordering. removePlyComments drops the note on
-// undo, and the ply-id change handles re-recording the next move cleanly.
+// messages received while their ply is the last synced mainline ply. Tracking
+// the max (and upserting via SET_PLAYTAK_CLOCK_NOTE) corrects an earlier
+// pre-increment reading and ignores a coarser Time value arriving after a
+// finer Timems one, without depending on message ordering. removePlyComments
+// drops the note on undo, and the ply-id change handles re-recording the next
+// move cleanly.
 //
 // Callers must only invoke this when no move is mid-flight — see
-// recordOrDeferPlaytakClock. The ply this attributes to is whichever one is
-// currently last in the mainline, which is only the mover's ply once
-// APPEND_PLY has resolved.
+// recordOrDeferPlaytakClock. The ply this attributes to is the last synced
+// mainline ply, which is only the mover's ply once APPEND_PLY has resolved.
 const maybeRecordPlaytakClock = (dispatch, session, time1, time2) => {
   if (!session.gameReady || !isCurrentGamePlaytakID(session.id)) {
     return;
@@ -1056,8 +1056,10 @@ const maybeRecordPlaytakClock = (dispatch, session, time1, time2) => {
   if (!game) {
     return;
   }
-  const mainline = getPlaytakMainlinePlies(game);
-  const lastPly = mainline.length ? mainline[mainline.length - 1] : null;
+  // The move just played: the last synced one, which a spectator's own moves
+  // past the live position may follow on the main line
+  const synced = getPlaytakSyncedMainlineCount(game);
+  const lastPly = synced ? getPlaytakMainlinePlies(game)[synced - 1] : null;
   if (!lastPly) {
     return;
   }
