@@ -648,3 +648,24 @@ test("an imported theme keeps up with how its PTN colours are picked", async ({
     []
   );
 });
+
+test("an imported theme keeps a PTN colour set by hand, and only that one", async ({
+  page,
+}) => {
+  await openApp(page);
+  const theme = await page.evaluate(() => {
+    const store = window.app.$store;
+    const code = JSON.parse(JSON.stringify(store.state.ui.theme));
+    code.name = "Hand-Set PTN";
+    delete code.isBuiltIn;
+    code.colors.ptnLoss2 = "#ff8800";
+    const imported = store.dispatch("ui/IMPORT_THEME", JSON.stringify(code));
+    return Promise.resolve(imported).then(() =>
+      store.state.ui.themes.find((t) => t.name === "Hand-Set PTN")
+    );
+  });
+  expect(Object.keys(theme.colors).filter((key) => /^ptn/.test(key))).toEqual([
+    "ptnLoss2",
+  ]);
+  expect(theme.colors.ptnLoss2).toBe("#ff8800");
+});
