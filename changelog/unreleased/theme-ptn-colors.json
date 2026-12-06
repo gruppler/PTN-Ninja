@@ -18,8 +18,8 @@
       "description": "Colors are picked by lightness, chroma and hue (OKLCH), with the theme's harmony hues on offer."
     },
     {
-      "type": "changed",
-      "description": "The squares of unplayed plies in the PTN no longer glow."
+      "type": "added",
+      "description": "Themes have a Text Shadow setting for the glow behind the squares of unplayed plies in the PTN."
     }
   ]
 }
