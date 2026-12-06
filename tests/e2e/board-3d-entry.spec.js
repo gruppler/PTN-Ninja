@@ -670,10 +670,12 @@ const recordCompiles = () => {
     const behind = /\bat (look|need) \([^)]*tiers\.js/.test(stack);
     // (begun by the background in its own order, not for a frame or a move)
     const look = /\bat look \([^)]*tiers\.js/.test(stack);
-    // (how many pieces the scene was moving as it began)
+    // (how many pieces the scene was moving as it began, and how many
+    // frames it had drawn)
     let moving = null;
+    let frames = null;
     try {
-      moving = window.__vm.BoardScene.scene.stats().moving;
+      ({ moving, frames } = window.__vm.BoardScene.scene.stats());
     } catch (error) {
       // (no scene yet)
     }
@@ -682,6 +684,7 @@ const recordCompiles = () => {
       behind,
       look,
       moving,
+      frames,
       // (where it was made, for the message of a test it fails)
       ...(behind
         ? {}
@@ -1012,7 +1015,7 @@ test.describe("what the first frame waits for", () => {
         const started = move.stats.moveStartedAt;
         seen.push({
           ply,
-          background: move.frames.length > 0,
+          background: move.stats.background,
           wait: Math.round(started - move.at),
           frames: move.frames.length,
           jumps: moveJumps(move),
@@ -1032,6 +1035,12 @@ test.describe("what the first frame waits for", () => {
         expect(jumps, `${ply}'s frame-to-frame jumps`).toEqual([]);
         expect(compiles, `${ply}: compiles on the page's thread`).toEqual([]);
       });
+      // (played while the rest were made, and one at least waited for them)
+      expect(seen[0].background, "the rest still being made").toBe(true);
+      expect(
+        (await sceneStats(page)).waitedMoves,
+        "moves that waited"
+      ).toBeGreaterThan(0);
       expect((await sceneStats(page)).framePrograms).toBe(0);
       await backgroundDone(page);
       expect((await sceneStats(page)).framePrograms).toBe(0);
@@ -1422,6 +1431,42 @@ test.describe("what moves while the rest are made", () => {
       await browser.close();
     }
   });
+
+  // Back in 3D with the rest still being made, nothing is begun behind the
+  // first frame it draws again before that frame is drawn
+  test("a return to 3D begins no compile before its first frame", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL);
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      await choose(page, "2d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      const left = (await sceneStats(page)).frames;
+      const returned = await page.evaluate(() => performance.now());
+      await choose(page, "3d");
+      await expect
+        .poll(async () => (await sceneStats(page)).frames, { timeout: 60000 })
+        .toBeGreaterThan(left);
+      const back = await sceneStats(page);
+      const early = await page.evaluate(
+        ([returned, left]) =>
+          window.__compiles.filter(
+            ({ at, look, frames }) => look && at > returned && frames === left
+          ).length,
+        [returned, left]
+      );
+      console.log(
+        `back in 3D: ${early} compiles begun behind it before its first frame`
+      );
+      expect(back.background, "the rest still being made").toBe(true);
+      expect(early).toBe(0);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
 });
 
 // Whatever a frame leaves out, shown for the first time while its program
@@ -1625,13 +1670,22 @@ test.describe("behind the first frame", () => {
     }
   });
 
-  for (const tier of ["low", "medium", "high"]) {
-    test(`nothing compiled on the page's thread after the first frame: ${tier}`, async ({
+  // (at each tier on the default theme, and on a see-through, textured
+  // one: bubbletron's glass, with its places drawn in a pass of their own)
+  for (const [tier, theme] of [
+    ["low", null],
+    ["medium", null],
+    ["high", null],
+    ["medium", "bubbletron"],
+  ]) {
+    const named = theme ? `${tier}, ${theme}` : tier;
+    test(`nothing compiled on the page's thread after the first frame: ${named}`, async ({
       playwright,
       baseURL,
     }) => {
       const { browser, page } = await enterFresh(playwright, baseURL, {
         quality: tier,
+        theme,
       });
       try {
         await expect
@@ -1653,7 +1707,7 @@ test.describe("behind the first frame", () => {
         );
         const done = await sceneStats(page);
         console.log(
-          `${tier}: after the first frame, ${seen.behind} shaders compiled behind it, ${seen.here} on the page's thread; precompile made ${done.precompiled} programs`
+          `${named}: after the first frame, ${seen.behind} shaders compiled behind it, ${seen.here} on the page's thread; precompile made ${done.precompiled} programs`
         );
         expect(seen.here).toBe(0);
         expect(done.precompiled).toBe(0);

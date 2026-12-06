@@ -980,6 +980,9 @@ export function createScene(
   let heldSince = null;
   // What the last frame drawn drew (prepareTier's drawable)
   let shownLast = new Set();
+  // How many frames were drawn as the scene was last shown (prepare, a
+  // return to 3D): nothing is begun behind the first it draws then
+  let shownFrom = 0;
   // The pieces' motions waiting for their programs: { motions, fades (ids
   // of fadeLater's), objects (what they draw on their way), clockAt (the
   // clock they were last moved on to), since (performance.now()) }, or null
@@ -2798,6 +2801,8 @@ export function createScene(
     Math.hypot(to.x - last.x, to.z - last.z) < 0.1;
   // (the motions it started last)
   let started = [];
+  // The faded looks (ids) the last setPieces put off until a landing
+  let startedFades = [];
   const startMotions = (before, was, running, jump, together, now) => {
     const drawn = [];
     const keep = new Map();
@@ -2847,6 +2852,7 @@ export function createScene(
     });
     const landings = [];
     started = [];
+    startedFades = [];
     fresh.forEach((motion) => {
       const to = placed.find((piece) => piece.id === motion.id);
       const from = before.get(motion.id);
@@ -2882,6 +2888,7 @@ export function createScene(
       });
       if (lands > now) {
         fadeLater.set(to.id, lands);
+        startedFades.push(to.id);
       }
     });
     if (motions.size) {
@@ -2937,7 +2944,14 @@ export function createScene(
     // squares' marks, given after it)
     waitingMove = {
       motions: [...earlier, ...started],
-      fades: [...fadeLater.keys()],
+      // (its own: a fade under way for a move that did not wait is not
+      // put off with these)
+      fades: [
+        ...new Set([
+          ...(waitingMove ? waitingMove.fades : []),
+          ...startedFades,
+        ]),
+      ],
       objects,
       clockAt: now,
       since: waitingMove ? waitingMove.since : at,
@@ -3951,6 +3965,7 @@ export function createScene(
         // Nothing is made behind the first frame while it is left
         if (background) background.pause();
       } else {
+        shownFrom = counts.frames;
         if (background) background.resume();
         if (precompileOwed) {
           precompileOwed = false;
@@ -4089,6 +4104,7 @@ export function createScene(
         return null;
       }
       dropBackground();
+      shownFrom = counts.frames;
       const prepared = prepareTier(renderer, scene, camera, {
         split,
         variants: standIns.variantsAt(tier),
@@ -4101,7 +4117,10 @@ export function createScene(
         // (behind the first frame: none begun before it is drawn, while
         // anything animates, or while a move waits)
         busy: () =>
-          counts.frames === 0 || busy() || waitingMove !== null || moved(),
+          counts.frames === shownFrom ||
+          busy() ||
+          waitingMove !== null ||
+          moved(),
         // (a frame for what one left out, or held, once it can be drawn)
         wake: invalidate,
         // (and the places of the nearest glass, drawn into their own target)
