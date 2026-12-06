@@ -240,12 +240,20 @@ test.describe("PlayTak live clocks", () => {
     await goTo(page, 6);
     await expectStill(page, { 1: "48.0", 2: "47.0" });
 
-    // 5. The players reach it: black's clock runs there
+    // 5. One more move past it, stood on: when the players play d1, the
+    // board stays put, still ahead of them, and the clocks hold
+    await insert(page, ["e5"]);
+    await expect.poll(() => at(page)).toBe("e5");
     server.play("P D1", 46000, 47000);
     await expect.poll(() => synced(page)).toBe(7);
+    expect(await at(page)).toBe("e5");
+    await expectStill(page, { 1: "46.0", 2: "47.0" });
+
+    // Back on d1, the position they've reached: black's clock runs there
+    await goTo(page, 6);
     await expectTicking(page, 2);
 
-    // 6. Each reading on the move just played
+    // 6. Each reading on the move the players played
     expect(await clockNotes(page)).toEqual([
       ["f5", 50000],
       ["c1", 48000],
@@ -268,6 +276,23 @@ test.describe("PlayTak live clocks", () => {
     await expect.poll(() => synced(page)).toBe(5);
     await expect.poll(() => at(page)).toBe("d1");
     await expectTicking(page, 2);
+
+    // The spectator's moves are kept, in a branch, and the board stays on
+    // the main line, the players' own
+    expect(await mainline(page)).toEqual(["a1", "f6", "b1", "f5", "d1"]);
+    expect(
+      await page.evaluate(() =>
+        window.app.$game.plies
+          .filter((ply) => ply && ply.branch)
+          .map((ply) => ply.text)
+      )
+    ).toEqual(["c1", "e6"]);
+    expect(
+      await page.evaluate(() => {
+        const { ply, targetBranch } = window.app.$store.state.game.position;
+        return { branch: ply.branch, targetBranch };
+      })
+    ).toEqual({ branch: "", targetBranch: "" });
   });
 
   test("before the first move, the clocks hold, whatever the spectator plays", async ({
@@ -297,6 +322,54 @@ test.describe("PlayTak live clocks", () => {
     await expect.poll(() => synced(page)).toBe(3);
     expect(await mainline(page)).toHaveLength(5);
     await expect.poll(() => clockNotes(page)).toEqual([]);
+  });
+
+  test("a server undo at the live position leaves the board on the new one", async ({
+    page,
+  }) => {
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await startFollowing(page);
+    server.time(50000, 50000);
+    // A move of the spectator's after the live position, which they're on
+    await insert(page, ["c1"]);
+    await goTo(page, 3);
+    await expect.poll(() => at(page)).toBe("f5");
+
+    // f5 is taken back: black is to play it again, and their clock runs
+    server.undo();
+    await expect.poll(() => synced(page)).toBe(3);
+    await expect.poll(() => at(page)).toBe("f5 (not done)");
+    await expectTicking(page, 2);
+  });
+
+  test("a server undo keeps what else a hand-edited clock note says", async ({
+    page,
+  }) => {
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await startFollowing(page);
+    server.time(50000, 50000);
+    await expect.poll(() => clockNotes(page)).toEqual([["f5", 50000]]);
+    const f5Notes = () =>
+      page.evaluate(() => {
+        const ply = window.app.$game.plies[3];
+        const notes = window.app.$store.state.game.comments.notes[ply.id];
+        return (notes || []).map((note) => note.message);
+      });
+    const [message] = await f5Notes();
+    await page.evaluate((message) => {
+      const ply = window.app.$game.plies[3];
+      return window.app.$store.dispatch("game/EDIT_NOTE", {
+        plyID: ply.id,
+        index: 0,
+        message: `${message} #good a strong move`,
+      });
+    }, message);
+
+    await insert(page, ["c1"]);
+    server.undo();
+    await expect.poll(() => synced(page)).toBe(3);
+    await expect.poll(f5Notes).toEqual(["#good a strong move"]);
+    expect(await clockNotes(page)).toEqual([]);
   });
 
   test("a server undo with nothing after it takes back the synced count", async ({

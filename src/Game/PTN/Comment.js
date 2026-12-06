@@ -204,6 +204,16 @@ export function getClockMs(message, player) {
   return Math.round(seconds * 1000);
 }
 
+// The message without its clock tags, e.g. "clock1:4:32 #good" → "#good"
+export function stripClockTags(message) {
+  return message
+    .replace(
+      /(^|\s+)clock[12]\s*[:=]\s*\d+(?::\d{1,2})*(?:\.\d+)?(?=\s|$)/gi,
+      ""
+    )
+    .trim();
+}
+
 export function getVisits(message) {
   let matches;
 

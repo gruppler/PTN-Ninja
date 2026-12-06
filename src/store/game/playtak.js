@@ -1949,12 +1949,19 @@ export const followPlaytakGame = ({
               });
             } else {
               // Keep the scratch moves: the undone ply becomes unsynced, and
-              // the next live move displaces it into a branch.
+              // the next live move displaces it into a branch. A board at
+              // the live position stays there: on the undone ply, undone.
+              const board = game.board;
+              const wasAtLive =
+                board.ply && board.ply.id === undonePly.id && board.plyIsDone;
               dispatch("SET_PLAYTAK_LIVE_CONFIG", {
                 playtakID: session.id,
                 syncedMainlineCount: session.syncedMainlineCount,
               });
               dispatch("REMOVE_PLAYTAK_CLOCK_NOTES", undonePly.id);
+              if (wasAtLive) {
+                dispatch("GO_TO_PLY", { plyID: undonePly.id, isDone: false });
+              }
             }
           }
         }
