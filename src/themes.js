@@ -9,6 +9,12 @@ import {
   pick,
 } from "lodash";
 
+import {
+  PTN_COLOR_KEYS,
+  pickPtnColors,
+  withoutAutoPtnColors,
+} from "./utils/ptnColors";
+
 export const PRIMARY_COLOR_IDS = [
   "primary",
   "secondary",
@@ -194,6 +200,8 @@ export const computeMissing = (theme) => {
       ring4: theme.isDark ? "#ffffffff" : "#00000011",
     },
   });
+  // The PTN colours it doesn't set, picked for its surfaces
+  pickPtnColors(theme);
   return theme;
 };
 
@@ -295,8 +303,18 @@ export const stripHiddenThemeColors = (theme) => {
   };
 };
 
+// Without the PTN colours that would be picked anyway (utils/ptnColors.js)
+export const stripAutoPtnColors = (theme) => {
+  if (!theme.colors || !PTN_COLOR_KEYS.some((key) => key in theme.colors)) {
+    return theme;
+  }
+  return { ...theme, colors: withoutAutoPtnColors(theme.colors, theme) };
+};
+
 export const themeForExport = (theme, board = false) => {
-  const sanitized = stripHiddenThemeColors(stripComputedThemeProps(theme));
+  const sanitized = stripAutoPtnColors(
+    stripHiddenThemeColors(stripComputedThemeProps(theme))
+  );
   return board ? boardOnly(sanitized) : sanitized;
 };
 
