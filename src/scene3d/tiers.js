@@ -375,10 +375,15 @@ export function prepareTier(
     });
     return programs;
   };
+  // Whether three.js has let `program` go (deleted it: its material was
+  // changed again before it was ready, and nothing else draws with it):
+  // nothing waits for it, nor reads it
+  const gone = (program) => program.program === undefined;
   // Whether `program` can be drawn with without waiting for its compile
   // (and, for tests, `delay` has passed since it was first seen)
   const seen = new Map();
   const isReady = (program) => {
+    if (gone(program)) return true;
     if (!program.isReady()) return false;
     if (!delay) return true;
     if (!seen.has(program)) seen.set(program, performance.now());
@@ -529,7 +534,7 @@ export function prepareTier(
         while (unread.length && !compiling() && left()) {
           const program = unread.shift();
           read.add(program);
-          program.getUniforms();
+          if (!gone(program)) program.getUniforms();
         }
         if (!unread.length) {
           if (round.then) {
@@ -607,7 +612,7 @@ export function prepareTier(
     if (unread.length && compiling()) return false;
     unread.forEach((program) => {
       read.add(program);
-      program.getUniforms();
+      if (!gone(program)) program.getUniforms();
     });
     return true;
   };
