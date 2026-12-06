@@ -252,6 +252,9 @@ const SHADOW_ROOM = 0.05;
 // beside the board (its own -x) to the side under it (the room's -z), and
 // its far side to the far side
 const PANEL_TURN = -Math.PI / 2;
+// The share of the gap's easing open (easeGap) before the letters in it
+// start to fade in: Board.vue's x-axis-between keyframes
+const LETTERS_FADE = 0.7;
 
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
 // developer only) sets them with setTuning: Craig's tuning of 2026-11-25,
@@ -3390,7 +3393,7 @@ export function createScene(
       lightEnvironment();
     }
     lightTable(shown);
-    labels.clip(gapShown);
+    labels.between(gapShown, lettersOpacity());
     shadowsDirty = true;
   };
 
@@ -3421,6 +3424,18 @@ export function createScene(
     });
   };
 
+  // How much the letters between the board and the panel are shown: as the
+  // gap eases open, none until LETTERS_FADE of its time, then more evenly
+  // to all of it at the end, as Board.vue's x-axis-between has them; else
+  // all
+  const lettersOpacity = () => {
+    if (!gapEase || !layout || !(layout.gap > gapEase.from)) {
+      return 1;
+    }
+    const t = (gapEase.t - LETTERS_FADE) / (1 - LETTERS_FADE);
+    return Math.max(gapEase.floor, Math.min(Math.max(t, 0), 1));
+  };
+
   // The gap drawn eases from where it is drawn to the layout's, over
   // PIECE_TRANSITION and the board's easing, from now
   const easeGap = () => {
@@ -3434,6 +3449,7 @@ export function createScene(
               endGapEase();
               return true;
             }
+            gapEase.t = t;
             gapShown = gapEase.from + (layout.gap - gapEase.from) * ease(t);
             shapeLayout(withGap(layout, gapShown));
             shiftReserve();
@@ -3441,7 +3457,9 @@ export function createScene(
           },
           finish: () => endGapEase(),
         };
-    gapEase = { from: gapShown, start: clock(), animation };
+    // (letters partly faded in stay so: retargeted, it fades on from there)
+    const floor = gapEase ? lettersOpacity() : 0;
+    gapEase = { from: gapShown, start: clock(), animation, t: 0, floor };
     if (!animations.includes(animation)) {
       animations.push(animation);
     }
@@ -3527,7 +3545,7 @@ export function createScene(
         return;
       }
       labels.set(layout, list || [], { color, font, em });
-      if (gapEase) labels.clip(gapShown);
+      labels.between(gapShown, lettersOpacity());
     },
 
     // The stack counts that lie on their stacks: `list` is [{ pieceId, text,
@@ -4746,6 +4764,9 @@ export function createScene(
         // (null with none), in squares
         gap: gapShown,
         panel: layout && layout.panel ? withGap(layout, gapShown).panel : null,
+        // The letters' band in that gap as drawn (labels.js gapBand): {
+        // opacity, z0, z1 }, or null with none
+        letters: labels.gapBand(),
         // While the board turns, how far it has turned and how high it is
         ...(ride ? { body: { angle: ride.angle, lift: ride.lift } } : {}),
       };

@@ -169,25 +169,38 @@ export function createLabels(parent, invalidate) {
     },
 
     // The letters between the board and the panel (the layout's `gap`) as
-    // they are while that gap is `gap` squares, easing to the layout's: in
-    // its middle, and cut to it, as the 2D board's x-axis is cut to its row
-    // (Board.vue): never over the board or the panel. The band's plane
-    // shrinks to the gap, its map showing the middle of the letters' line.
-    // Only uniforms and the plane's transform change: no program is made.
-    clip(gap) {
+    // they are while that gap is `gap` squares, easing to the layout's, and
+    // `opacity` shown: whole, in its middle, as the 2D board's x-axis is
+    // centred in its row (Board.vue), and fading in as that one does while
+    // the gap opens. Only uniforms and the plane's transform change: no
+    // program is made.
+    between(gap, opacity = 1) {
       const layout = shownLayout;
       if (!layout || !layout.gap || !planes.length) {
         return;
       }
       const mesh = planes[0];
-      const share = Math.min(Math.max(gap / layout.gap, 0), 1);
-      mesh.visible = share > 0;
-      mesh.scale.z = share || 1;
-      mesh.position.z = layout.size / 2 + (share * layout.gap) / 2;
-      const map = mesh.material.map;
-      map.repeat.set(1, share || 1);
-      map.offset.set(0, (1 - (share || 1)) / 2);
+      mesh.position.z = layout.size / 2 + gap / 2;
+      mesh.material.opacity = opacity;
+      mesh.visible = opacity > 0;
       invalidate();
+    },
+
+    // The letters' band between the board and the panel as drawn, or null:
+    // { opacity, z0, z1 }
+    gapBand() {
+      const layout = shownLayout;
+      if (!layout || !layout.gap || !planes.length) {
+        return null;
+      }
+      const mesh = planes[0];
+      const { rect } = mesh.userData;
+      const depth = rect.z1 - rect.z0;
+      return {
+        opacity: mesh.visible ? mesh.material.opacity : 0,
+        z0: mesh.position.z - depth / 2,
+        z1: mesh.position.z + depth / 2,
+      };
     },
 
     count() {

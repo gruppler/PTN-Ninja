@@ -57,6 +57,7 @@
     <div
       ref="container"
       class="board-container"
+      @transitionend.self="gapEased"
       :class="{
         [style]: true,
         ['size-' + config.size]: true,
@@ -69,6 +70,7 @@
         highlighter: isHighlighting,
         'show-unplayed-pieces': $store.state.ui.unplayedPieces,
         'labels-between': labelsBetween,
+        'gap-easing': gapEasing,
         eog: position.isGameEnd && !position.isGameEndDefault,
         flatwin: position.isGameEndFlats,
         'pieces-selected': selected.pieces.length > 0,
@@ -401,6 +403,9 @@ export default {
       size: null,
       space: null,
       squareSize: null,
+      // While the gap between the board and the reserve under it eases, as
+      // the large coordinates are turned on or off (largeLabels)
+      gapEasing: false,
       scale: 1,
       x: 0,
       y: 0,
@@ -796,6 +801,11 @@ export default {
     // it, for this board's layout (the store's ui/labelsBetween)
     labelsBetween() {
       return this.$store.getters["ui/labelsBetween"](this.isVertical);
+    },
+    // Whether the large coordinates are shown, on the frame round the board
+    largeLabels() {
+      const { ui } = this.$store.state;
+      return Boolean(ui.axisLabels && !ui.axisLabelsSmall);
     },
     isVertical() {
       return (
@@ -1539,6 +1549,14 @@ export default {
           this.resizeFrame = requestAnimationFrame(this.endJump);
         });
       }, OBSERVER_DEBOUNCE + 50);
+    },
+    // The gap's row has eased, or (no `event`) is there at once from now.
+    // (One cut short goes on to a new value, or ends with the timer.)
+    gapEased(event = null) {
+      if (!event || event.propertyName === "--reserve-gap-row") {
+        clearTimeout(this.gapEaseTimer);
+        this.gapEasing = false;
+      }
     },
     endJump() {
       cancelAnimationFrame(this.resizeFrame);
@@ -2840,6 +2858,7 @@ export default {
     cancelAnimationFrame(this.pinchFrame);
     clearTimeout(this.wheelZoomTimer);
     clearTimeout(this.zoomFitTimer);
+    clearTimeout(this.gapEaseTimer);
     this.listenForPinch(false);
     this.listenForScene(false);
     this.$refs.wrapper.removeEventListener("pointerdown", this.dragDown, true);
@@ -2848,6 +2867,27 @@ export default {
     this.dragDoubleWait(false);
   },
   watch: {
+    // The large coordinates turned on or off with the reserve under the
+    // board: the gap between them (their row) eases open or shut, the
+    // letters fading in as it opens (.gap-easing). Any other change of the
+    // gap (the reserve shown, the layout turned vertical) comes at once,
+    // as the panel does, the letters shown all the while.
+    largeLabels() {
+      if (!this.isVertical || !this.$store.state.ui.unplayedPieces) {
+        return;
+      }
+      this.gapEasing = true;
+      // (ended by its row's transition, else, with none run, after this)
+      clearTimeout(this.gapEaseTimer);
+      this.gapEaseTimer = setTimeout(
+        () => (this.gapEasing = false),
+        (4 * ANIMATION_MS) / this.animationSpeed + 200
+      );
+    },
+    // (the reserve shown or hidden: the gap at once)
+    "$store.state.ui.unplayedPieces"() {
+      this.gapEased();
+    },
     // While the view turns or zooms, nothing on the 3D board is hovered:
     // what was is let go as it starts, nothing is picked for hover while it
     // lasts, and once it ends what is under the mouse is hovered again (a
@@ -2882,6 +2922,8 @@ export default {
       }
     },
     isVertical(isVertical) {
+      // (the gap at once)
+      this.gapEased();
       if (isVertical !== this.$store.state.ui.isVertical) {
         this.$store.commit("ui/SET_UI", ["isVertical", isVertical]);
       }
@@ -3117,15 +3159,20 @@ $radius: 0.35em;
     --reserve-gap: calc(#{$axis-rows} * var(--label-em));
   }
   // The gap's row: the gap, eased as the reserve's pieces are, so that they
-  // keep to the panel. Only the gap eases, never the rest of the rows (the
-  // board's and the panel's shares, which a board of another size changes
-  // at once).
+  // keep to the panel, while the large coordinates are turned on or off
+  // (.gap-easing); else at once, as the panel is. Only the gap eases, never
+  // the rest of the rows (the board's and the panel's shares, which a board
+  // of another size changes at once).
   --reserve-gap-row: var(--reserve-gap);
   position: relative;
   z-index: 0;
   transition: transform $generic-hover-transition,
-    width $generic-hover-transition,
-    --reserve-gap-row $board-transition-duration $transition-easing;
+    width $generic-hover-transition;
+  &.gap-easing {
+    transition: transform $generic-hover-transition,
+      width $generic-hover-transition,
+      --reserve-gap-row $board-transition-duration $transition-easing;
+  }
   text-align: center;
 
   display: grid;
@@ -3314,10 +3361,13 @@ $radius: 0.35em;
     align-items: center;
     // (its line centred in its row as that eases, as at rest)
     align-self: center;
-    // Shown as its row (the gap) eases open only once the letters' line
-    // fits in it, so never over the board or the panel: two thirds open
-    // (a 1em line in a 1.5em row) at 47% of the way by the board's easing,
-    // and later as the board's new size retargets it, nine tenths at 70%
+  }
+  // Shown as its row (the gap) eases open only once the letters' line fits
+  // in it, so never over the board or the panel: two thirds open (a 1em
+  // line in a 1.5em row) at 47% of the way by the board's easing, nine
+  // tenths at 70%. Only as the large coordinates are turned on: with the
+  // gap there at once, so are they.
+  .board-container.gap-easing.show-unplayed-pieces.vertical & {
     animation: x-axis-between $board-transition-duration linear;
   }
   align-items: flex-end;

@@ -542,6 +542,7 @@ const toggleFrames = (page, small, step = 1 / 60) =>
           reserve: shot.pieces
             .filter((p) => !p.square)
             .map((p) => p.z - shot.panel.z0),
+          letters: shot.letters,
         });
         return shot;
       };
@@ -1097,6 +1098,161 @@ test("in 2D the letters keep to the gap as it opens, and the corners keep to the
     }
   } finally {
     await setUI(page, "animateBoard", true);
+    await setUI(page, "animationSpeed", 1);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// In 3D, as the large coordinates are turned on, the letters between the
+// board and the panel fade in as 2D's do: unseen until the gap has room
+// for their line (a 1 em line in a 1.5 em gap), whole (never cut to the
+// gap) and in its middle, fading over the last of its ease; with
+// animations off, there at once
+test("in 3D the letters fade in whole as the gap opens, as in 2D", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await enter3D(page);
+  await setView(page, "tilt", [0, 0]);
+  await atRest(page);
+  try {
+    for (const speed of [0.5, 1]) {
+      await setUI(page, "animationSpeed", speed);
+      const label = `speed ${speed}`;
+      const { frames, gap } = await toggleFrames(page, false);
+      const half = 6 / 2;
+      expect(frames[0].letters, label).toBeNull();
+      const shown = frames.filter((f) => f.letters && f.letters.opacity > 0);
+      expect(shown.length, label).toBeGreaterThan(0);
+      frames.forEach((f, i) => {
+        if (!f.letters || !(f.letters.opacity > 0)) return;
+        const at = `${label}, frame ${i}: ${JSON.stringify(f)}`;
+        // Shown only once the gap has room for the line
+        expect(f.gap, at).toBeGreaterThanOrEqual((gap * 2) / 3 - 1e-9);
+        // Whole, in the gap's middle as drawn
+        expect(f.letters.z1 - f.letters.z0, at).toBeCloseTo(gap, 9);
+        expect((f.letters.z0 + f.letters.z1) / 2, at).toBeCloseTo(
+          half + f.gap / 2,
+          9
+        );
+      });
+      // Fading in, never back, over several frames, to wholly shown
+      const opacities = frames.map((f) => (f.letters ? f.letters.opacity : 0));
+      opacities
+        .slice(1)
+        .forEach((o, i) =>
+          expect(o, `${label}, frame ${i + 1}`).toBeGreaterThanOrEqual(
+            opacities[i]
+          )
+        );
+      expect(
+        opacities.filter((o) => o > 0 && o < 1).length,
+        label
+      ).toBeGreaterThan(1);
+      expect(opacities[opacities.length - 1], label).toBe(1);
+      await atRest(page);
+      await toggleFrames(page, true);
+      await atRest(page);
+    }
+    await setUI(page, "animateBoard", false);
+    const { frames } = await toggleFrames(page, false);
+    const changed = frames.findIndex((f) => f.letters);
+    expect(frames[changed].letters.opacity, "off").toBe(1);
+    await toggleFrames(page, true);
+  } finally {
+    await setUI(page, "animateBoard", true);
+    await setUI(page, "animationSpeed", 1);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// In 2D and 2.5D, with the large coordinates on, the letters stay shown,
+// never blanked and faded in again, as the reserve comes on under the board
+// or the layout turns vertical: the gap is there at once, as the panel is,
+// and in 2D their line lies in it in every frame
+test("the letters stay shown as the reserve comes on or the layout turns vertical", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  await setUI(page, "animationSpeed", 0.5);
+  // Each frame from the change on, until the panel's top has stayed put
+  // for 20 frames: the letters' opacity and line boxes' top and bottom,
+  // the board's bottom and the panel's top
+  const frames = (key, value) =>
+    page.evaluate(
+      async ([key, value]) => {
+        const shot = () => {
+          const axis = document.querySelector(".x-axis");
+          const panel = document.querySelector(".unplayed-bg");
+          const letters = axis
+            ? [...axis.children].map((el) => el.getBoundingClientRect())
+            : [];
+          return {
+            opacity: axis ? Number(getComputedStyle(axis).opacity) : null,
+            letters: letters.length
+              ? [
+                  Math.min(...letters.map((r) => r.top)),
+                  Math.max(...letters.map((r) => r.bottom)),
+                ]
+              : null,
+            board: document.querySelector(".board").getBoundingClientRect()
+              .bottom,
+            panel: panel ? panel.getBoundingClientRect().top : null,
+          };
+        };
+        const list = [shot()];
+        await window.app.$store.dispatch("ui/SET_UI", [key, value]);
+        for (let same = 0, i = 0; same < 20 && i < 600; i++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const next = shot();
+          same = next.panel === list[list.length - 1].panel ? same + 1 : 0;
+          list.push(next);
+        }
+        return list;
+      },
+      [key, value]
+    );
+  const faults = (list, label) => {
+    const out = [];
+    list.slice(1).forEach((f, i) => {
+      const at = `${label}, frame ${i + 1}: ${JSON.stringify(f)}`;
+      if (f.opacity !== 1) out.push(`${at}: opacity ${f.opacity}`);
+      if (label.startsWith("2d") && f.panel !== null && f.letters) {
+        if (f.letters[0] < f.board - 0.5 || f.letters[1] > f.panel + 0.5) {
+          out.push(`${at}: letters outside the gap`);
+        }
+      }
+    });
+    return out;
+  };
+  try {
+    for (const view of ["2d", "2.5d"]) {
+      await choose(page, view);
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      await setUI(page, "unplayedPieces", false);
+      await expect(
+        page.locator(".board-container.show-unplayed-pieces")
+      ).toHaveCount(0);
+      expect(
+        faults(await frames("unplayedPieces", true), `${view} reserve on`)
+      ).toEqual([]);
+      await setUI(page, "verticalLayoutAuto", false);
+      await setUI(page, "verticalLayout", false);
+      await expect(page.locator(".board-container.horizontal")).toHaveCount(1);
+      expect(
+        faults(await frames("verticalLayout", true), `${view} vertical`)
+      ).toEqual([]);
+      await setUI(page, "verticalLayoutAuto", true);
+    }
+  } finally {
+    await choose(page, "2d");
     await setUI(page, "animationSpeed", 1);
     await setUI(page, "axisLabelsSmall", true);
   }
