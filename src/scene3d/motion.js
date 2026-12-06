@@ -849,7 +849,7 @@ const answer = (t, duration) => {
 // kept times their binomial coefficients, and the powers are multiplied
 // up rather than raised, one at a time.)
 const weighted = new Map();
-const powers = new Float64Array(32);
+const powers = new Float64Array(64);
 const bezierAt = (w, s) => {
   let c = weighted.get(w);
   if (!c) {
@@ -921,11 +921,29 @@ const ARCH_FLAT = [
   0,
 ];
 const ARCH_FLAT_PEAK = peakOf(ARCH_FLAT);
+// Flatter still (ARCH_FLATTER, `flat` 2), tried last: at its top for all
+// but the last few hundredths of its way, coming down onto where it lands
+// in that much less of its way. For a flight that lands beside a tall pile
+// further than the ceiling lets ARCH_FLAT clear it from: the reserve under
+// the board, below the large coordinates (layout.js's gap), lies further
+// from the board, and ARCH_FLAT's way down, a share of the flight's way,
+// begins that much further out, over the pile. It climbs to its top over
+// as much of its way as ARCH_FLAT does, no more abruptly.
+const ARCH_FLATTER = [
+  0,
+  0,
+  ...Array.from({ length: 9 }, (_, i) => (i + 1) / 10),
+  ...Array(34).fill(1),
+  FLIGHT_LAND,
+  0,
+];
+const ARCH_FLATTER_PEAK = peakOf(ARCH_FLATTER);
 // The arches tried, in turn, for a flight the ceiling would hold under what
 // it must clear: [flat, how many times as quick to rise]. After the flat
 // one and the round one twice as quick, the flat one, each a little
 // quicker than the last, so that it rises no quicker than it must (from
-// rest, a quick rise is a kick upward over its first frames).
+// rest, a quick rise is a kick upward over its first frames); last, the
+// flatter one (ARCH_FLATTER), as quick, then a little quicker.
 const CAPPED_SHAPES = [
   [true, 1],
   [false, 2],
@@ -939,6 +957,9 @@ const CAPPED_SHAPES = [
   [true, 3],
   [true, 3.5],
   [true, 4],
+  [2, 1],
+  [2, 1.5],
+  [2, 2],
 ];
 // It leaves rising at LAUNCH squares a second, whatever its height: from
 // rest, two pieces leaving one stack together would rise apart (the one
@@ -992,7 +1013,9 @@ const arcProfile = (t, climbs = false, flat = false, lead = 1, quick = 1) => {
   return [
     bezierAt(flat && quick > 1 ? ACROSS_LATE : ACROSS, s),
     bezierAt(climbs ? CLIMB : DESCENT, s),
-    flat
+    flat === 2
+      ? bezierAt(ARCH_FLATTER, a) / ARCH_FLATTER_PEAK
+      : flat
       ? bezierAt(ARCH_FLAT, a) / ARCH_FLAT_PEAK
       : bezierAt(ARCH, a) / ARCH_PEAK,
     s,

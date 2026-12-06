@@ -2036,7 +2036,9 @@ const motionMetrics = (size, vertical) =>
         space: { width: 390, height: 700 },
         origin: { x: 195, y: 350 },
         width: 360,
-        height: 395.2 + 360 / size,
+        // (the gap's row too, between the board's and the panel's, with
+        // the large coordinates between them)
+        height: 395.2 + (vertical === "between" ? BETWEEN_PX : 0) + 360 / size,
         cols: [0, 360, 0],
         rows: [0, 35.2, 360, 360 / size, 0],
         em: 15.75,
