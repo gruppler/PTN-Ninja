@@ -1913,9 +1913,15 @@ export default class Bot {
           // nothing at all when the results being skipped are saved ones.
           // On a live game, a warning answered any way but Analyze Anyway
           // hands off to the frontier as the sweep would have, unless the
-          // person has since switched to another game.
+          // person has since switched to another game. The store knows a game
+          // by its name, which a game opened later can take over once this
+          // one is closed; the PlayTak game ID tells those apart.
           let analyzingAnyway = false;
-          const gameName = store.state.game.name;
+          const gameKey = () => {
+            const { name, config } = store.state.game;
+            return `${name}\n${(config && config.playtakID) || ""}`;
+          };
+          const warnedGame = gameKey();
           this.onWarning("fullyAnalyzed", {
             actions: [
               {
@@ -1933,7 +1939,7 @@ export default class Bot {
               if (
                 analyzingAnyway ||
                 this.state.isRunning ||
-                store.state.game.name !== gameName
+                gameKey() !== warnedGame
               ) {
                 return;
               }

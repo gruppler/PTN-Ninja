@@ -712,6 +712,48 @@ test.describe("Live-follow analysis", () => {
     ).toEqual({ lockedPlyID: null, isInteractiveEnabled: false });
   });
 
+  test("dismissing the warning after a different live game takes the same name doesn't lock on it", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.getSavedResultFilter = () => () => false; // everything saved
+      bot.analyzeBranch();
+    });
+    const close = fullyAnalyzedWarning(page).locator(".q-btn").last();
+    await expect(close).toBeVisible();
+    // Close the game, freeing its name, and open another live game under it
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/REMOVE_GAME", 0)
+    );
+    await page.waitForFunction(
+      () => window.app.$store.state.game.name !== "Live Follow Test"
+    );
+    await page.evaluate(async (ptn) => {
+      await window.app.$store.dispatch("game/ADD_GAME", {
+        ptn,
+        name: "Live Follow Test",
+        config: {
+          playtakID: "888888",
+          playtakLive: true,
+          playtakSyncedMainline: 8,
+        },
+      });
+    }, LIVE_PTN);
+    await page.waitForFunction(() => {
+      const { name, config } = window.app.$store.state.game;
+      return name === "Live Follow Test" && config.playtakID === "888888";
+    });
+    await close.click();
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
+    expect(
+      await page.evaluate(() => ({
+        lockedPlyID: window.__bot.state.lockedPlyID,
+        isInteractiveEnabled: window.__bot.state.isInteractiveEnabled,
+      }))
+    ).toEqual({ lockedPlyID: null, isInteractiveEnabled: false });
+  });
+
   test("a live game covered by unsaved results warns too", async ({ page }) => {
     // Every position, the frontier included, has an unsaved result as deep
     // as the sweep would go, and nothing is saved
