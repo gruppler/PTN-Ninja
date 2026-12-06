@@ -50,6 +50,7 @@ import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
 import {
   motionFactor,
   onSlowMotion,
+  setScenePreparing,
   setSceneShown,
   setSlowMotion,
 } from "../../scene3d/slowMotion";
@@ -506,9 +507,14 @@ export default {
       this.piecesHand = hand;
       this.piecesFrom = hand ? selected.squares[0].static.coord : null;
       this.piecesPly = ply;
-      // The landings' sounds asked for since the last pieces given: this
-      // change's, which wait with its motions if they wait (onMoveWaits)
-      this.pieceSounds = { after: this.soundsGiven, upTo: player.played };
+      // The landings' sounds asked for since the last pieces given, held
+      // while programs are still made behind the first frame
+      // (boot/sound.js): this change's, which wait with its motions if they
+      // wait (onMoveWaits), else sound as they were asked
+      this.pieceSounds = player.claim({
+        after: this.soundsGiven,
+        upTo: player.played,
+      });
       this.soundsGiven = player.played;
       this.scene.setPieces(pieces, config.pieceCounts, {
         turn,
@@ -519,6 +525,10 @@ export default {
         // Another game's pieces keep no yaw from this one's
         forget: !sameGame,
       });
+      if (this.pieceSounds) {
+        player.release(this.pieceSounds);
+        this.pieceSounds = null;
+      }
 
       this.given("pieces");
       const { animating, turning } = this.scene.stats();
@@ -876,7 +886,7 @@ export default {
     // when they land
     onMoveWaits() {
       if (this.pieceSounds) {
-        this.heldSounds.push(player.hold(this.pieceSounds));
+        this.heldSounds.push(...this.pieceSounds);
         this.pieceSounds = null;
       }
     },
@@ -884,7 +894,13 @@ export default {
     onMoveStarts() {
       const held = this.heldSounds;
       this.heldSounds = [];
-      held.forEach((sounds) => player.release(sounds));
+      player.release(held, { late: true });
+    },
+    // The motions ended unseen (3D left, the context lost, the scene let
+    // go): their landings are not heard
+    onMoveDropped() {
+      player.drop(this.heldSounds);
+      this.heldSounds = [];
     },
     onSettled() {
       this.turning = false;
@@ -996,6 +1012,7 @@ export default {
           onSettled: this.onSettled,
           onMoveWaits: this.onMoveWaits,
           onMoveStarts: this.onMoveStarts,
+          onMoveDropped: this.onMoveDropped,
         });
       } catch (error) {
         // A context was made, but the renderer couldn't be set up on it (a
@@ -1023,6 +1040,10 @@ export default {
         this.scene.setSpeed(this.animationSpeed);
       }
       setSceneShown(this.showing);
+      // (the pieces' sounds held while a move may wait for its programs)
+      setScenePreparing(() =>
+        Boolean(this.scene && !this.lost && this.scene.preparing())
+      );
       this.stopSlowMotion = onSlowMotion(slow);
       if (tuningEnabled()) {
         // The values saved by the tuning panel, read only while it is on
@@ -1252,8 +1273,8 @@ export default {
     // The compile for the first frame under way (scene.prepare's), or null
     this.preparing = null;
     // The landings' sounds (sound/player.js) asked for before the pieces
-    // were last given, those of the last change given, and those held while
-    // its motions wait
+    // were last given, those of the change being given (claimed), and those
+    // held while its motions wait
     this.soundsGiven = player.played;
     this.pieceSounds = null;
     this.heldSounds = [];
@@ -1324,6 +1345,7 @@ export default {
       this.stopSlowMotion = null;
     }
     setSceneShown(false);
+    setScenePreparing(null);
     this.dropOrigin();
     if (this.tuning) {
       this.tuning.$el.remove();

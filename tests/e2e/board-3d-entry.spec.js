@@ -783,10 +783,11 @@ const backgroundDone = (page) =>
 // frame: { at (when played, performance.now()), before (each piece's place
 // then, by id), frames ([{ t, moving, pieces }] for each frame drawn, the
 // pieces' places as drawn in it), stats (the scene's then), landings,
-// compiles (window.__compiles since it was played) }
-const followMove = (page, ply, { timeScale = 1 } = {}) =>
+// compiles (window.__compiles since it was played) }. `speed`: Animation
+// Speed set to it once the ply is played (while the move waits, if it does).
+const followMove = (page, ply, { timeScale = 1, speed = null } = {}) =>
   page.evaluate(
-    async ([ply, timeScale]) => {
+    async ([ply, timeScale, speed]) => {
       const scene = window.__vm.BoardScene.scene;
       scene.setTimeScale(timeScale);
       const place = () =>
@@ -798,7 +799,12 @@ const followMove = (page, ply, { timeScale = 1 } = {}) =>
       let last = scene.stats().frames;
       const frames = [];
       const at = performance.now();
-      window.app.$store.dispatch("game/INSERT_PLY", ply);
+      const played = window.app.$store.dispatch("game/INSERT_PLY", ply);
+      if (speed) {
+        played.then(() =>
+          window.app.$store.dispatch("ui/SET_UI", ["animationSpeed", speed])
+        );
+      }
       await new Promise((resolve) => {
         const step = () => {
           const stats = scene.stats();
@@ -828,7 +834,7 @@ const followMove = (page, ply, { timeScale = 1 } = {}) =>
         compiles: window.__compiles.slice(compiles),
       };
     },
-    [ply, timeScale]
+    [ply, timeScale, speed]
   );
 // How far (in squares) the pieces that moved went in each frame drawn, from
 // where they were before: [{ t, step }]
@@ -870,6 +876,69 @@ const moveJumps = (move) => {
   const first = steps.findIndex(({ step }) => step > 0);
   return jumpsOf(steps.slice(Math.max(0, first - 1)));
 };
+
+// The player's context made a fake one, on the page's clock (window.__born,
+// its start)
+const fakeAudio = (page) =>
+  page.evaluate(() =>
+    window.app.$sound.player.setContextFactory(() => {
+      const born = performance.now();
+      window.__born = born;
+      return {
+        state: "running",
+        get currentTime() {
+          return (performance.now() - born) / 1000;
+        },
+        destination: {},
+        resume: () => Promise.resolve(),
+        close: () => Promise.resolve(),
+        createBuffer: () => ({ copyToChannel() {} }),
+        createGain: () => ({ gain: {}, connect() {} }),
+        createBufferSource: () => ({
+          connect() {},
+          start() {},
+          stop() {},
+        }),
+      };
+    })
+  );
+// The last sound asked for: { played (scheduled), at (when it sounds, on
+// performance.now()'s clock, or null) }
+const lastSound = (page) =>
+  page.evaluate(() => {
+    const { history } = window.app.$sound.player;
+    const last = history[history.length - 1];
+    return {
+      played: Boolean(last && last.played),
+      at:
+        last && last.start !== undefined
+          ? window.__born + last.start * 1000
+          : null,
+    };
+  });
+// Whether the sound a ply asks for is scheduled as its commit asks for it,
+// as before, or held (boot/sound.js, while the 3D board may make its move
+// wait): { held, delay (s after the play, once scheduled) }
+const playHeld = (page, ply) =>
+  page.evaluate(async (ply) => {
+    const { player } = window.app.$sound;
+    const store = window.app.$store;
+    let seen = null;
+    const stop = store.subscribe(({ type }) => {
+      if (type !== "game/INSERT_PLY" || seen) return;
+      const last = player.history[player.history.length - 1];
+      seen = {
+        held: last.start === undefined,
+        asked: player.context.currentTime,
+      };
+    });
+    try {
+      await store.dispatch("game/INSERT_PLY", ply);
+    } finally {
+      stop();
+    }
+    return seen;
+  }, ply);
 
 test.describe("what the first frame waits for", () => {
   test("only the programs it draws with, the rest made behind it", async ({
@@ -967,39 +1036,12 @@ test.describe("what the first frame waits for", () => {
     });
     try {
       // The player's context, a fake one on the page's clock
-      await page.evaluate(() =>
-        window.app.$sound.player.setContextFactory(() => {
-          const born = performance.now();
-          window.__born = born;
-          return {
-            state: "running",
-            get currentTime() {
-              return (performance.now() - born) / 1000;
-            },
-            destination: {},
-            resume: () => Promise.resolve(),
-            close: () => Promise.resolve(),
-            createBuffer: () => ({ copyToChannel() {} }),
-            createGain: () => ({ gain: {}, connect() {} }),
-            createBufferSource: () => ({
-              connect() {},
-              start() {},
-              stop() {},
-            }),
-          };
-        })
-      );
+      await fakeAudio(page);
       expect((await sceneStats(page)).background).toBe(true);
       const move = await followMove(page, "b1<");
       const { stats } = move;
       const started = stats.moveStartedAt;
-      const sound = await page.evaluate(() => {
-        const { history } = window.app.$sound.player;
-        const last = history[history.length - 1];
-        return last && last.start !== undefined
-          ? window.__born + last.start * 1000
-          : null;
-      });
+      const sound = (await lastSound(page)).at;
       const lands = started + move.landings[0] * 1000;
       console.log(
         `waited ${Math.round(started - move.at)} ms (longest ${Math.round(
@@ -1029,6 +1071,153 @@ test.describe("what the first frame waits for", () => {
       await browser.close();
     }
   });
+
+  // Animation Speed changed while the move waits: the move runs at the new
+  // speed, and its landing sounds as it lands
+  test("a speed changed while a move waits is its sound's too", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "3"]\n\n1. a1 c3 2. b1 b3 3. b1< b3> 4. b1 b2 5. b1< b2> 6. b1 a2',
+      scene: { programDelay: 1500 },
+    });
+    try {
+      await fakeAudio(page);
+      expect((await sceneStats(page)).background).toBe(true);
+      const move = await followMove(page, "b1<", { speed: 2 });
+      const started = move.stats.moveStartedAt;
+      const sound = (await lastSound(page)).at;
+      // (its whole way at twice the speed)
+      const lands = started + (move.landings[0] * 1000) / 2;
+      console.log(
+        `waited ${Math.round(started - move.at)} ms; lands ${Math.round(
+          lands - move.at
+        )} ms after it was played, sounds ${Math.round(
+          sound - move.at
+        )} ms after`
+      );
+      expect(move.stats.waitedMoves, "the move waited").toBe(1);
+      expect(sound).not.toBeNull();
+      expect(Math.abs(sound - lands)).toBeLessThan(40);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  // While a move may wait, its sound is held as it is asked for, and given
+  // when its pieces are; outside 3D, and once the rest are made, it is
+  // scheduled as it is asked for, as ever
+  test("a move's sound is held only while a move may wait", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+    });
+    try {
+      await fakeAudio(page);
+      expect((await sceneStats(page)).background).toBe(true);
+      const during = await playHeld(page, "e1");
+      expect(during.held, "held while the rest are made").toBe(true);
+      // (and given as its pieces move)
+      await expect
+        .poll(async () => (await lastSound(page)).played, { timeout: 60000 })
+        .toBe(true);
+      await backgroundDone(page);
+      const after = await playHeld(page, "e2");
+      expect(after.held, "held once all are made").toBe(false);
+      await choose(page, "2d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      const outside = await playHeld(page, "e3");
+      expect(outside.held, "held outside 3D").toBe(false);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  // A sound held that no change of the pieces takes sounds on the next
+  // tick, as long after it was asked for as it asked
+  test("a held sound no move takes is given on the next tick", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL);
+    try {
+      await fakeAudio(page);
+      expect((await sceneStats(page)).background).toBe(true);
+      const sound = await page.evaluate(async () => {
+        const { player } = window.app.$sound;
+        player.play([{ name: "place" }], { delay: 0.3, held: true });
+        const asked = performance.now();
+        const at = () => player.history[player.history.length - 1].start;
+        const held = at() === undefined;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return {
+          held,
+          offset:
+            at() === undefined ? null : window.__born + at() * 1000 - asked,
+        };
+      });
+      expect(sound.held, "held as it is asked for").toBe(true);
+      expect(sound.offset, "given on the next tick").not.toBeNull();
+      expect(Math.abs(sound.offset - 300)).toBeLessThan(5);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  // A move waiting for its program when 3D is left, or its context lost:
+  // its landing is never heard (it was not seen)
+  for (const how of ["3D left", "the context lost"]) {
+    test(`a waiting move's sound is dropped with it: ${how}`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      const { browser, page } = await enterFresh(playwright, baseURL, {
+        ptn: '[Size "3"]\n\n1. a1 c3 2. b1 b3 3. b1< b3> 4. b1 b2 5. b1< b2> 6. b1 a2',
+        scene: { programDelay: 1500 },
+      });
+      try {
+        await fakeAudio(page);
+        expect((await sceneStats(page)).background).toBe(true);
+        const waiting = await page.evaluate(async () => {
+          await window.app.$store.dispatch("game/INSERT_PLY", "b1<");
+          await window.app.$nextTick();
+          return window.__vm.BoardScene.scene.stats().waitedMoves;
+        });
+        // (waiting, not yet started, its sound held)
+        expect(waiting, "started").toBe(0);
+        expect(
+          await page.evaluate(() => window.__vm.BoardScene.heldSounds.length),
+          "sounds held"
+        ).toBeGreaterThan(0);
+        if (how === "3D left") {
+          await choose(page, "2d");
+          await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+        } else {
+          const lose = await page.evaluate(() => {
+            const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+            window.__lose = gl.getExtension("WEBGL_lose_context");
+            if (window.__lose) window.__lose.loseContext();
+            return Boolean(window.__lose);
+          });
+          test.skip(!lose, "this browser can't lose a context on request");
+          await expect
+            .poll(() => page.evaluate(() => window.__vm.Board.sceneState))
+            .toBe("lost");
+        }
+        await frames(page, 30);
+        expect((await lastSound(page)).played, "heard").toBe(false);
+        expect(appErrors(page)).toEqual([]);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
 
   // A piece in flight while the rest are made: no compile is begun under
   // it, and it moves on evenly, frame to frame

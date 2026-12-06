@@ -26,6 +26,19 @@ export function setSceneShown(on) {
   shown = Boolean(on);
 }
 
+// Whether the 3D scene may make a move wait to start (its programs still
+// being made behind its first frame): BoardScene's, or none
+let preparing = null;
+export function setScenePreparing(check) {
+  preparing = check || null;
+}
+
+// Whether the pieces' sounds are held until the 3D scene says when its move
+// starts (boot/sound.js, BoardScene): while it shows and may make a move
+// wait
+export const sceneHoldsSounds = () =>
+  shown && preparing !== null && Boolean(preparing());
+
 export function setSlowMotion(on) {
   const next = on ? SLOW_MOTION : 1;
   if (next !== factor) {

@@ -375,9 +375,11 @@ export function createScene(
     onSettled,
     // Called when the pieces' motions just started wait for programs still
     // being made behind the first frame (they stay where they are until
-    // then), and when they start, with how long (ms) they waited
+    // then), and when they start, with how long (ms) they waited; or, where
+    // they end unseen (the scene left, its context lost, or let go), that
     onMoveWaits,
     onMoveStarts,
+    onMoveDropped,
   } = {}
 ) {
   // (the lamps' shadow test's taps: before anything is compiled)
@@ -989,8 +991,9 @@ export function createScene(
     if (!background.canStart(waitingMove.objects)) return false;
     return background.drawable(shownLast).hide.length === 0;
   };
-  // The waiting move starts from `now`: its landings' sounds with it
-  const startWaiting = (now) => {
+  // The waiting move starts from `now`: its landings' sounds with it; or,
+  // not `seen`, it ends where it is going, and they are not heard
+  const startWaiting = (now, seen = true) => {
     holdWaiting(now);
     const { since, told, delayed } = waitingMove;
     const waited = performance.now() - since;
@@ -1001,7 +1004,8 @@ export function createScene(
       counts.longestWait = Math.max(counts.longestWait, waited);
       movesBegin();
     }
-    if (told && onMoveStarts) onMoveStarts(waited);
+    if (told && seen && onMoveStarts) onMoveStarts(waited);
+    if (told && !seen && onMoveDropped) onMoveDropped();
   };
   // The order the background makes programs in, likeliest needed first
   // (prepareTier's rank): the pieces of every kind and colour and what a
@@ -1026,11 +1030,12 @@ export function createScene(
     }
     return 0;
   };
-  const dropBackground = () => {
+  // (`seen`: whether a move waiting for it is seen as it starts)
+  const dropBackground = (seen = true) => {
     const prepared = background;
     background = null;
     heldSince = null;
-    if (waitingMove) startWaiting(clock());
+    if (waitingMove) startWaiting(clock(), seen);
     if (prepared) prepared.dispose();
   };
   const lightsState = () => {
@@ -1542,7 +1547,7 @@ export function createScene(
     event.preventDefault();
     lost = true;
     cancel();
-    dropBackground();
+    dropBackground(false);
     clearFront();
     // Its owner hears of the loss, not of the turn's end
     finishTurns();
@@ -3888,7 +3893,7 @@ export function createScene(
         const ended = animations;
         animations = [];
         ended.forEach((animation) => animation.finish());
-        if (waitingMove) startWaiting(clock());
+        if (waitingMove) startWaiting(clock(), false);
         // Nothing is made behind the first frame while it is left
         if (background) background.pause();
       } else {
@@ -4447,7 +4452,7 @@ export function createScene(
       }
       cancel();
       clearFront();
-      dropBackground();
+      dropBackground(false);
       animations = [];
       driver = null;
       front = null;

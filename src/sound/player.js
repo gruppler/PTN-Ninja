@@ -31,9 +31,6 @@ const LATE_TOLERANCE = 0.005;
 // A sound due to start within this many seconds is left where it is when
 // its landing is retimed: the audio thread may have it under way already
 const RETIME_MARGIN = 0.01;
-// Where, in seconds from now, a sound being made is put while it is held
-// (hold): far past any landing
-const HOLD_FAR = 3600;
 
 const defaultFactory = () => new AudioContext({ sampleRate: SAMPLE_RATE });
 
@@ -49,6 +46,11 @@ let upcoming = [];
 // The sounds being made, still to start, each { start, request,
 // move(start) }
 const making = new Set();
+// The plays held (play's `held`), each { seq, requests, volume, context,
+// asked (on the context's clock), claimed }, and the timer that releases
+// those not claimed
+let held = [];
+let heldTimer = null;
 // Landings waiting for a suspended context to start, each until the time, on
 // performance.now()'s clock, it would be too late to play
 let waiting = [];
@@ -95,9 +97,12 @@ export const player = {
   /**
    * Sound each of the given sounds, `gap` seconds apart, after `delay` seconds.
    * @param {{name: string, material?: string}[]} sounds
-   * @param {{delay?: number, gap?: number, volume?: number}} [options]
+   * `held`: not scheduled until a change of the pieces claims the play
+   * (claim) and releases it, or until the next tick: the 3D board may make
+   * its move wait, and its landings with it (BoardScene).
+   * @param {{delay?: number, gap?: number, volume?: number, held?: boolean}} [options]
    */
-  play(sounds, { delay = 0, gap = 0, volume = 1 } = {}) {
+  play(sounds, { delay = 0, gap = 0, volume = 1, held: hold = false } = {}) {
     const seq = ++player.played;
     const requests = sounds.map(({ name, material = "stone" }, i) => ({
       name,
@@ -123,6 +128,18 @@ export const player = {
     }
 
     if (context.state === "running") {
+      if (hold) {
+        held.push({
+          seq,
+          requests,
+          volume,
+          context,
+          asked: now,
+          claimed: false,
+        });
+        if (heldTimer === null) heldTimer = setTimeout(releaseUnclaimed, 0);
+        return;
+      }
       schedule(context, requests, 0, volume);
       return;
     }
@@ -161,6 +178,15 @@ export const player = {
     const due = now + RETIME_MARGIN;
     const moved = (time) => (time > due ? now + (time - now) * stretch : time);
     pending = pending.map(moved);
+    // (held: one claimed waits for its move, whose whole way is retimed; one
+    // not claimed yet, from now on its way)
+    held.forEach((play) =>
+      play.requests.forEach((request) => {
+        request.at = play.claimed
+          ? request.at * stretch
+          : now - play.asked + (play.asked + request.at - now) * stretch;
+      })
+    );
     upcoming = upcoming.filter((sound) => sound.start > now);
     upcoming.forEach((sound) => {
       if (
@@ -186,73 +212,52 @@ export const player = {
   },
 
   /**
-   * Holds the landings asked for by the plays numbered after `after` up to
-   * `upTo` (`played` then) that are still ahead: not heard until release.
-   * The 3D board's move that waits to start (its programs still being
-   * made) lands later than they were asked for.
+   * The plays held (play's `held`) numbered after `after` up to `upTo`
+   * (`played` then), taken for a change of the pieces: release or drop them
+   * then; any not taken is released on the next tick, as it was asked.
    * @param {{after: number, upTo: number}} plays
-   * @returns {object[]} what release takes
+   * @returns {object[]} what release and drop take
    */
-  hold({ after, upTo }) {
-    const held = [];
-    const context = player.context;
-    if (!context) return held;
-    const now = context.currentTime;
-    const due = now + RETIME_MARGIN;
-    const ours = (request) =>
-      Boolean(request) && request.seq > after && request.seq <= upTo;
-    upcoming = upcoming.filter((sound) => {
-      if (
-        !ours(sound.request) ||
-        sound.start <= due ||
-        sound.context !== context ||
-        typeof sound.node.stop !== "function"
-      ) {
-        return true;
-      }
-      sound.node.stop();
-      held.push(sound);
-      return false;
-    });
-    making.forEach((slot) => {
-      if (!ours(slot.request) || slot.start <= due) return;
-      held.push({ slot, start: slot.start, request: slot.request, context });
-      slot.move(now + HOLD_FAR);
-    });
-    return held;
+  claim({ after, upTo }) {
+    const claimed = held.filter(
+      (play) => !play.claimed && play.seq > after && play.seq <= upTo
+    );
+    claimed.forEach((play) => (play.claimed = true));
+    return claimed;
   },
 
   /**
-   * The landings `hold` held sound as long after now as they were asked
-   * for after their play: their move starts now.
-   * @param {object[]} held
+   * The held plays `plays` (claim's) sound: as they were asked, or, `late`,
+   * as long after now as they were asked for after their play (their move
+   * starts now)
+   * @param {object[]} plays
+   * @param {{late?: boolean}} [options]
    */
-  release(held) {
-    const context = player.context;
-    held.forEach((sound) => {
-      if (sound.context !== context || !sound.request) return;
-      const start = context.currentTime + sound.request.at;
-      sound.request.start = start;
-      if (sound.slot) {
-        if (making.has(sound.slot)) {
-          sound.slot.move(start);
-          return;
-        }
-        // (made while held: started then, where it was held to)
-        upcoming.forEach((up) => {
-          if (up.request !== sound.request || up.context !== context) return;
-          up.node.stop();
-          up.start = start;
-          up.node = source(context, up.samples);
-          up.node.start(start);
-        });
-        return;
-      }
-      sound.start = start;
-      sound.node = source(context, sound.samples);
-      sound.node.start(Math.max(start, context.currentTime));
-      upcoming.push(sound);
+  release(plays, { late = false } = {}) {
+    plays.forEach((play) => {
+      if (!held.includes(play)) return;
+      held = held.filter((other) => other !== play);
+      const context = player.context;
+      if (context !== play.context) return;
+      const now = context.currentTime;
+      pending = pending.filter((time) => time > now);
+      if (pending.length + waiting.length >= MAX_PENDING) return;
+      schedule(
+        context,
+        play.requests,
+        late ? 0 : now - play.asked,
+        play.volume
+      );
     });
+  },
+
+  /**
+   * The held plays `plays` (claim's), or every one with null, are never
+   * heard: their move was not seen (the 3D board left, or its context lost)
+   * @param {object[]|null} plays
+   */
+  drop(plays = null) {
+    held = plays ? held.filter((play) => !plays.includes(play)) : [];
   },
 
   /**
@@ -386,6 +391,9 @@ export const player = {
     upcoming = [];
     making.clear();
     waiting = [];
+    held = [];
+    clearTimeout(heldTimer);
+    heldTimer = null;
     pools = new Map();
     epoch++;
     quietUntil = 0;
@@ -396,6 +404,12 @@ export const player = {
     }
   },
 };
+
+// The held plays no change of the pieces claimed: as they were asked
+function releaseUnclaimed() {
+  heldTimer = null;
+  player.release(held.filter((play) => !play.claimed));
+}
 
 function getContext() {
   if (player.context || unavailable) {

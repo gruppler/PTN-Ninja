@@ -10,6 +10,7 @@ import {
 import {
   motionFactor,
   onSlowMotion,
+  sceneHoldsSounds,
   sceneShown,
   soundFactor,
 } from "../scene3d/slowMotion";
@@ -376,6 +377,7 @@ export default ({ store }) => {
       player.play([back], {
         delay: state.ui.animateBoard ? PIECE_TRANSITION * stretchOf(state) : 0,
         volume: gainOf(state.ui.soundVolume),
+        held: sceneHoldsSounds(),
       });
     }
 
@@ -396,6 +398,7 @@ export default ({ store }) => {
             ? PIECE_TRANSITION * stretchOf(state)
             : 0,
           volume: gainOf(state.ui.soundVolume),
+          held: sceneHoldsSounds(),
         });
       }
     }
@@ -410,6 +413,7 @@ export default ({ store }) => {
             ? PIECE_TRANSITION * stretchOf(state)
             : 0,
           volume: gainOf(state.ui.soundVolume),
+          held: sceneHoldsSounds(),
         });
       }
       return;
@@ -433,6 +437,8 @@ export default ({ store }) => {
 
     const slowed = stretchOf(state);
     const delay = state.ui.animateBoard ? PIECE_TRANSITION * slowed : 0;
+    // (while the 3D board may make its move wait: until it says when)
+    const held = sceneHoldsSounds();
 
     if (
       type === "game/INSERT_PLY_INTERACTIVE" &&
@@ -446,10 +452,10 @@ export default ({ store }) => {
       const last = sounds[sounds.length - 1];
       const landing =
         last.name === "smash" ? null : landingOf(state, before.hand.pieces);
-      player.play([landing || last], { delay, volume });
+      player.play([landing || last], { delay, volume, held });
       return;
     }
 
-    player.play(sounds, { delay, gap: DROP_GAP * slowed, volume });
+    player.play(sounds, { delay, gap: DROP_GAP * slowed, volume, held });
   }
 };
