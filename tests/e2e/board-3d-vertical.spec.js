@@ -1103,6 +1103,80 @@ test("in 2D the letters keep to the gap as it opens, and the corners keep to the
   }
 });
 
+// A tap while the gap under the board eases is matched against the panel
+// and the reserve where they are drawn: halfway open, from straight above
+// with no perspective, a point just inside each pile's top on the board's
+// side picks that pile, and one just inside the panel's near edge picks the
+// panel or a pile on it, never the frame
+test("a tap while the gap eases picks the reserve where it is drawn", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await setUI(page, "perspective", 0);
+  await enter3D(page);
+  await setView(page, "tilt", [0, 0]);
+  await atRest(page);
+  try {
+    const picks = await page.evaluate(async () => {
+      const { camera, dimensions } = await window.app.$scene3d();
+      const { BoardScene } = window.__vm;
+      const scene = BoardScene.scene;
+      const now = performance.now.bind(performance);
+      let t = now();
+      performance.now = () => t;
+      try {
+        const target = BoardScene.layout.gap;
+        await window.app.$store.dispatch("ui/SET_UI", [
+          "axisLabelsSmall",
+          false,
+        ]);
+        for (let i = 0; i < 200 && BoardScene.layout.gap === target; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        // Halfway through the ease
+        const open = BoardScene.layout.gap;
+        for (let i = 0; i < 600; i++) {
+          scene.drawNow();
+          if (scene.snapshot().gap >= open / 2) break;
+          t += 1000 / 60;
+        }
+        const shot = scene.snapshot();
+        const shift = shot.panel.z0 - BoardScene.layout.panel.z0;
+        const rect = BoardScene.$el.getBoundingClientRect();
+        const pick = (x, y, z) => {
+          const p = camera.project(BoardScene.camera, [x, y, z]);
+          return BoardScene.pickAt(rect.left + p[0], rect.top + p[1]);
+        };
+        const half = dimensions.FLAT_SIZE / 2;
+        const panel = shot.panel;
+        return {
+          shift,
+          piles: BoardScene.targets.reserve.map((pile) => ({
+            id: pile.id,
+            picked: pick(pile.x, pile.top, pile.z + shift - 0.9 * half),
+          })),
+          panel: pick((panel.x0 + panel.x1) / 2, 0, panel.z0 + 0.01),
+        };
+      } finally {
+        performance.now = now;
+      }
+    });
+    expect(Math.abs(picks.shift)).toBeGreaterThan(0.05);
+    picks.piles.forEach(({ id, picked }) =>
+      expect(picked, `pile ${id}`).toEqual({ piece: id })
+    );
+    expect(picks.panel, "the panel's near edge").not.toBeNull();
+    expect(picks.panel.square, "the panel's near edge").toBeUndefined();
+    await atRest(page);
+  } finally {
+    await setUI(page, "perspective", 5);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // At a fast Animation Speed, the gap opens and shuts in one motion, in 2D
 // and 3D: its target is the gap for the size the board will have, from
 // the first frame (never one for the old size, then another once the

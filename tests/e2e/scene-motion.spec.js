@@ -41,6 +41,32 @@ test("ease is the board's CSS easing", async ({ page }) => {
   result.errors.forEach((error) => expect(error).toBeLessThan(0.002));
 });
 
+// A path's Bézier curve gives its value at any length of weights, past
+// the 64 it once had room for: weights all 1 give 1, and weights i/n give
+// s itself (the curve's points evenly spaced)
+test("a path's curve is worked out at any number of weights", async ({
+  page,
+}) => {
+  const values = await page.evaluate(async () => {
+    const { motion } = await window.app.$scene3d();
+    return [8, 47, 64, 65, 100, 200].map((count) => {
+      const n = count - 1;
+      return [
+        count,
+        motion.bezierAt(Array(count).fill(1), 0.37),
+        motion.bezierAt(
+          Array.from({ length: count }, (_, i) => i / n),
+          0.37
+        ),
+      ];
+    });
+  });
+  values.forEach(([count, ones, line]) => {
+    expect(ones, `${count} weights of 1`).toBeCloseTo(1, 9);
+    expect(line, `${count} weights in a line`).toBeCloseTo(0.37, 9);
+  });
+});
+
 test("the view eases on the board's transform transition", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { motion } = await window.app.$scene3d();

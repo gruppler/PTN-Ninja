@@ -903,6 +903,24 @@ export function pickTargets({ placements, squares: list, layout }) {
   };
 }
 
+// `targets` (pickTargets's) with the panel and the reserve on it `shift`
+// squares further in z: where they are drawn while the gap under the board
+// eases (scene.js panelOffset)
+export function shiftTargets(targets, shift) {
+  if (!targets || !shift || !targets.panel) {
+    return targets;
+  }
+  return {
+    ...targets,
+    reserve: targets.reserve.map((pile) => ({ ...pile, z: pile.z + shift })),
+    panel: {
+      ...targets.panel,
+      z0: targets.panel.z0 + shift,
+      z1: targets.panel.z1 + shift,
+    },
+  };
+}
+
 // How far a contact shade lies above what its piece stands on. On the board
 // that is the board style's shapes, which lie INSET_LIFT above the squares.
 const CONTACT_LIFT = 0.0005;

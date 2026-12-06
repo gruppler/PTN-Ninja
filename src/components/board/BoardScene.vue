@@ -26,6 +26,7 @@ import {
   markSize,
   pickTargets,
   pieceTransforms,
+  shiftTargets,
   shownRing,
   squares as squareTransforms,
 } from "../../scene3d/layout";
@@ -899,7 +900,9 @@ export default {
       }
     },
     // What is drawn at a client point: { square }, { piece }, { panel } or
-    // null (pick.js), through the camera the view was last shown with
+    // null (pick.js), through the camera the view was last shown with: the
+    // panel and the reserve where they are drawn, while the gap under the
+    // board eases
     pickAt(clientX, clientY) {
       if (!this.camera || !this.targets || !this.started || this.lost) {
         return null;
@@ -908,7 +911,7 @@ export default {
       return pickScene(
         this.camera,
         [clientX - rect.left, clientY - rect.top],
-        this.targets
+        shiftTargets(this.targets, this.scene ? this.scene.panelOffset() : 0)
       );
     },
     // Whether the board is turning or flipping, while what is drawn isn't

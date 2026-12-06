@@ -4772,6 +4772,13 @@ export function createScene(
       };
     },
 
+    // How far the panel, and the reserve on it, is drawn from where the
+    // layout has it, in z, in squares: none but while the gap under the
+    // board eases
+    panelOffset() {
+      return panelShift();
+    },
+
     stats() {
       return {
         ...counts,

@@ -849,8 +849,10 @@ const answer = (t, duration) => {
 // kept times their binomial coefficients, and the powers are multiplied
 // up rather than raised, one at a time.)
 const weighted = new Map();
-const powers = new Float64Array(64);
-const bezierAt = (w, s) => {
+// (`powers` grows to the longest curve asked for: one with more weights
+// than it holds would read past its end, as NaN)
+let powers = new Float64Array(64);
+export const bezierAt = (w, s) => {
   let c = weighted.get(w);
   if (!c) {
     const n = w.length - 1;
@@ -863,6 +865,9 @@ const bezierAt = (w, s) => {
     weighted.set(w, c);
   }
   const n = c.length - 1;
+  if (n >= powers.length) {
+    powers = new Float64Array(n + 1);
+  }
   const r = 1 - s;
   powers[0] = 1;
   for (let i = 1; i <= n; i++) {
@@ -928,7 +933,13 @@ const ARCH_FLAT_PEAK = peakOf(ARCH_FLAT);
 // the board, below the large coordinates (layout.js's gap), lies further
 // from the board, and ARCH_FLAT's way down, a share of the flight's way,
 // begins that much further out, over the pile. It climbs to its top over
-// as much of its way as ARCH_FLAT does, no more abruptly.
+// as much of its way as ARCH_FLAT does, but, with twice its points, starts
+// up about twice as hard (its second derivative at the start is 46 * 45 *
+// 0.1, about 207, against ARCH_FLAT's 23 * 22 * 0.2, about 101: within what
+// ARCH_FLAT's quick variants ask, up to four times), and comes down onto
+// where it lands twice as steeply in its way. In time it still lands with
+// no speed down; it falls over about a quarter of the flight's time
+// (ARCH_FLAT about a third), at most about 1.4 times ARCH_FLAT's fastest.
 const ARCH_FLATTER = [
   0,
   0,

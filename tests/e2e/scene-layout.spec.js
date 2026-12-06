@@ -2405,9 +2405,10 @@ test("every lamp's shadow reaches as high as the key lamp's", async ({
 test("nothing of the frame reaches into the reserve on the panel", async ({
   page,
 }) => {
-  test.setTimeout(120000);
+  test.setTimeout(240000);
   const cases = [
     [1280, 720, true],
+    [1280, 720, false],
     [390, 844, true],
     [390, 844, false],
   ];
@@ -2416,7 +2417,7 @@ test("nothing of the frame reaches into the reserve on the panel", async ({
       await page.setViewportSize({ width, height });
       await setUI(page, "axisLabels", true);
       await setUI(page, "axisLabelsSmall", small);
-      for (const size of [3, 6, 8]) {
+      for (const size of [3, 4, 5, 6, 7, 8]) {
         await loadPTN(page, `[Size "${size}"]`);
         const label = `${width}x${height} ${size}x${size} small ${small}`;
         await layoutSettled(
