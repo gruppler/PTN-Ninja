@@ -13,6 +13,7 @@
     :position="bottom ? 'bottom' : 'standard'"
     :no-backdrop-dismiss="!isSaved || seethrough"
     seamless
+    :hold-escape="contentsOpen && !docked"
     v-bind="$attrs"
   >
     <template v-slot:header>

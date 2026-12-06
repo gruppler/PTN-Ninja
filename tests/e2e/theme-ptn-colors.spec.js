@@ -196,6 +196,39 @@ test.describe("theme editor", () => {
     await expect(contents).toBeInViewport();
   });
 
+  test("Escape closes the contents over the sections, and not the editor", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    await setManualMode(page, false);
+    await expect(page.locator("#theme-contents")).toHaveClass(
+      /contents-drawer--overlay/
+    );
+    await setColor(page, "primary", "#8bc34a");
+    await expect
+      .poll(async () => (await themeColors(page)).primary)
+      .toBe("#8bc34a");
+
+    const button = page.locator(".theme-config .contents-btn");
+    const contents = page.locator("#theme-contents .q-drawer");
+    await button.click();
+    await expect(contents).toBeInViewport();
+    await expect(
+      page.locator("#theme-contents [aria-current]").first()
+    ).toBeFocused();
+
+    // Only the contents close; the editor and its change stay
+    await page.keyboard.press("Escape");
+    await expect(contents).not.toBeInViewport();
+    await expect(page.locator(".theme-config")).toBeVisible();
+    await expect(button).toBeFocused();
+    expect((await themeColors(page)).primary).toBe("#8bc34a");
+
+    // Escape again closes the editor, as it does with no contents open
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".theme-config")).toHaveCount(0);
+  });
+
   test("shows sample PTN, and each PTN colour in Manual Mode only", async ({
     page,
   }) => {

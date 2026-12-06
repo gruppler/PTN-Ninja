@@ -91,6 +91,9 @@ export default {
     seamless: Boolean,
     // Maximized or restored, it eases from the one size to the other
     easeMaximized: Boolean,
+    // Something of its own over it (a drawer) closes on Escape first: the
+    // dialog leaves the key to it, and the game doesn't get it
+    holdEscape: Boolean,
   },
   data() {
     return {
@@ -299,6 +302,10 @@ export default {
         return;
       }
       if (!this.hasFocus()) {
+        return;
+      }
+      if (event.key === "Escape" && this.holdEscape) {
+        focused.setAttribute(OWN_KEYS, "");
         return;
       }
       if (event.key === "Escape") {
