@@ -807,6 +807,21 @@ export default {
       const { ui } = this.$store.state;
       return Boolean(ui.axisLabels && !ui.axisLabelsSmall);
     },
+    // The board's width (boardSize.js) for the container's and what lies
+    // beside the board, as its observer will measure it once laid out
+    // again; null before the container has a width
+    squareSizeAhead() {
+      const width = /px$/.test(this.width) ? parseFloat(this.width) : 0;
+      if (!width) {
+        return null;
+      }
+      return boardWidth({
+        width,
+        size: this.config.size,
+        axisLabels: this.largeLabels,
+        unplayed: this.$store.state.ui.unplayedPieces && !this.isVertical,
+      });
+    },
     isVertical() {
       return (
         this.$store.state.ui.verticalLayout &&
@@ -2883,6 +2898,16 @@ export default {
         () => (this.gapEasing = false),
         (4 * ANIMATION_MS) / this.animationSpeed + 200
       );
+    },
+    // The board's size, and with it the coordinates' em and the gap under
+    // the board, taken as soon as the layout changes (the large coordinates
+    // turned on, say), as resizeSpace does: the gap eases to where it ends
+    // in one motion, never first to the gap for the old size and then on
+    // once the board's observer (debounced) has measured the new one
+    squareSizeAhead(size) {
+      if (size !== null && Math.abs(size - this.squareSize) > 1) {
+        this.squareSize = size;
+      }
     },
     // (the reserve shown or hidden: the gap at once)
     "$store.state.ui.unplayedPieces"() {

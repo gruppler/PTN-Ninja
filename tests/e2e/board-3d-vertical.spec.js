@@ -1103,6 +1103,91 @@ test("in 2D the letters keep to the gap as it opens, and the corners keep to the
   }
 });
 
+// At a fast Animation Speed, the gap opens and shuts in one motion, in 2D
+// and 3D: its target is the gap for the size the board will have, from
+// the first frame (never one for the old size, then another once the
+// board's observer has measured it), and it goes there one way, without
+// stopping on the way
+test("the gap under the board eases in one motion, to the board's new size", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await setUI(page, "animationSpeed", 2);
+  // Each real frame from the change on, until the gap drawn has stayed put
+  // for 30 frames: the gap aimed for and the gap drawn, in px (2D: the
+  // container's --reserve-gap and its row) or squares (3D: the layout's
+  // and the scene's)
+  const gapFrames = (small, scene) =>
+    page.evaluate(
+      async ([small, scene]) => {
+        const container = document.querySelector(".board-container");
+        const shot = () => {
+          if (scene) {
+            const { BoardScene } = window.__vm;
+            return [BoardScene.layout.gap, BoardScene.scene.snapshot().gap];
+          }
+          const style = getComputedStyle(container);
+          return [
+            parseFloat(style.getPropertyValue("--reserve-gap")),
+            parseFloat(style.getPropertyValue("--reserve-gap-row")),
+          ];
+        };
+        const list = [shot()];
+        await window.app.$store.dispatch("ui/SET_UI", [
+          "axisLabelsSmall",
+          small,
+        ]);
+        for (let same = 0, i = 0; same < 30 && i < 600; i++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const next = shot();
+          same = next[1] === list[list.length - 1][1] ? same + 1 : 0;
+          list.push(next);
+        }
+        return list;
+      },
+      [small, scene]
+    );
+  const faults = (list, label) => {
+    const out = [];
+    const targets = [...new Set(list.map(([target]) => target))];
+    if (targets.length !== 2) out.push(`${label}: aims at ${targets}`);
+    const drawn = list.map(([, gap]) => gap);
+    const end = drawn[drawn.length - 1];
+    const way = Math.sign(end - drawn[0]);
+    if (Math.abs(end - targets[targets.length - 1]) > 1e-6) {
+      out.push(`${label}: ends at ${end}`);
+    }
+    let stopped = false;
+    for (let i = 1; i < drawn.length; i++) {
+      const d = drawn[i] - drawn[i - 1];
+      if (d * way < 0) out.push(`${label}: back by ${d} at ${i}`);
+      if (d === 0 && drawn[i] !== drawn[0]) stopped = true;
+      else if (d !== 0 && stopped) out.push(`${label}: starts again at ${i}`);
+    }
+    return out;
+  };
+  try {
+    for (const small of [false, true]) {
+      const label = `2d ${small ? "shut" : "open"}`;
+      expect(faults(await gapFrames(small, false), label)).toEqual([]);
+    }
+    await enter3D(page);
+    await atRest(page);
+    for (const small of [false, true]) {
+      const label = `3d ${small ? "shut" : "open"}`;
+      expect(faults(await gapFrames(small, true), label)).toEqual([]);
+      await atRest(page);
+    }
+  } finally {
+    await setUI(page, "animationSpeed", 1);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // In 3D, as the large coordinates are turned on, the letters between the
 // board and the panel fade in as 2D's do: unseen until the gap has room
 // for their line (a 1 em line in a 1.5 em gap), whole (never cut to the
