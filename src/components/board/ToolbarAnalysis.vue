@@ -156,7 +156,7 @@
               <q-item
                 clickable
                 @click="saveAllResultsToNotes"
-                :disable="!hasResults"
+                :disable="!hasResolvedResults"
               >
                 <q-item-section avatar>
                   <q-icon name="save_all" />
@@ -921,13 +921,6 @@ export default {
       }
       return null;
     },
-    positions() {
-      if (!this.botID) return {};
-      return this.analysisState.botPositions?.[this.botID] || {};
-    },
-    hasResults() {
-      return Object.keys(this.positions).length > 0;
-    },
     // The unsaved results of the engine Analyze runs on
     resolvedPositions() {
       if (!this.resolvedBotID) return {};
@@ -1178,27 +1171,30 @@ export default {
         this.botSelectorDeltaY = 0;
       }, 300);
     },
+    // Saving and clearing act on the engine Analyze runs on: with saved
+    // results shown, the active engine they're from
     saveCurrentPositionToNotes() {
-      if (this.bot) {
-        this.bot.saveEvalComments(this.tps);
+      if (this.resolvedBot) {
+        this.resolvedBot.saveEvalComments(this.tps);
       }
     },
     saveAllResultsToNotes() {
-      if (this.bot) {
-        this.bot.saveEvalComments();
+      if (this.resolvedBot) {
+        this.resolvedBot.saveEvalComments();
       }
     },
     clearCurrentPositionResults() {
-      if (!this.hasResults || !this.hasCurrentBotSuggestions) {
+      if (!this.hasResolvedResults || !this.hasCurrentBotSuggestions) {
         return;
       }
       if (!this.$store.state.analysis) {
         return;
       }
+      const botID = this.resolvedBotID;
       const tps = this.tps;
-      const before = cloneDeep(this.positions[tps]);
+      const before = cloneDeep(this.resolvedPositions[tps]);
       this.$store.commit("analysis/DELETE_BOT_POSITION", {
-        botID: this.botID,
+        botID,
         tps,
       });
       this.notifyUndo({
@@ -1207,7 +1203,7 @@ export default {
         handler: () => {
           if (before) {
             this.$store.commit("analysis/SET_BOT_POSITION", {
-              botID: this.botID,
+              botID,
               tps,
               suggestions: before,
             });
@@ -1215,8 +1211,6 @@ export default {
         },
       });
     },
-    // Clears the engine Analyze runs on: with saved results shown, the
-    // active engine they're from
     clearUnsavedResults() {
       if (!this.hasResolvedResults) {
         return;
