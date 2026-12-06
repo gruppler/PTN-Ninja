@@ -596,6 +596,36 @@ test.describe("theme editor", () => {
       expect(colors[key], key).toMatch(/^#[0-9a-f]{6}$/i);
     }
   });
+
+  test("a theme saved before the text shadow opens at 50 %", async ({
+    page,
+  }) => {
+    // Saved without the var, as every theme was before it
+    await page.evaluate(async () => {
+      const store = window.app.$store;
+      const theme = JSON.parse(JSON.stringify(store.state.ui.theme));
+      delete theme.vars["ptn-shadow"];
+      delete theme.isBuiltIn;
+      theme.name = "Before Shadow";
+      theme.id = "before-shadow";
+      await store.dispatch("ui/SET_UI", [
+        "themes",
+        [theme, ...store.state.ui.themes],
+      ]);
+    });
+    await page
+      .locator(".theme-config [data-section='theme'] .q-select")
+      .first()
+      .click();
+    await page
+      .locator(".q-menu")
+      .getByText("Before Shadow", { exact: true })
+      .click();
+    await expect
+      .poll(() => page.evaluate(() => window.app.$store.state.ui.themeID))
+      .toBe("before-shadow");
+    await expect(shadowSlider(page)).toHaveAttribute("aria-valuenow", "0.5");
+  });
 });
 
 test("an imported theme keeps up with how its PTN colours are picked", async ({
