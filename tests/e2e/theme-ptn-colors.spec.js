@@ -256,6 +256,79 @@ test.describe("theme editor", () => {
     expect((await themeColors(page)).ptnCount1).not.toBe("#ff00ff");
   });
 
+  test("a colour harmony steers the picked PTN colours, and is kept with the theme", async ({
+    page,
+  }) => {
+    await setManualMode(page, true);
+    await setColor(page, "ptnCount1", "#ff00ff");
+    await expect
+      .poll(async () => (await themeColors(page)).ptnCount1)
+      .toBe("#ff00ff");
+    const before = await themeColors(page);
+
+    await page.locator(".theme-config [data-harmonies]").first().click();
+    await page.getByRole("option", { name: "Triadic" }).click();
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(async () => (await themeColors(page)).ptnSpecial1)
+      .not.toBe(before.ptnSpecial1);
+    const after = await themeColors(page);
+    // Picked again, still on their own; one that's set stays
+    expect(await source(page, "ptnSpecial1")).toBe("auto");
+    expect(after.ptnCount1).toBe("#ff00ff");
+    expect(
+      await page.evaluate(() => window.app.$store.state.ui.theme.harmonies)
+    ).toEqual(["triadic"]);
+
+    // Without it, they're as they were
+    await page
+      .locator(".theme-config .q-field")
+      .filter({ has: page.locator("[data-harmonies]") })
+      .locator(".q-field__focusable-action")
+      .click();
+    await expect
+      .poll(async () => (await themeColors(page)).ptnSpecial1)
+      .toBe(before.ptnSpecial1);
+  });
+
+  test("colours are picked by lightness, chroma and hue", async ({ page }) => {
+    await setManualMode(page, false);
+    await page
+      .locator(".theme-config .q-field")
+      .filter({ has: page.locator('input[data-color="primary"]') })
+      .locator(".q-field__append .q-btn")
+      .click();
+    const picker = page.locator(".oklch-picker");
+    await expect(picker).toBeVisible();
+    const number = (id) => picker.locator(`input[data-oklch="${id}"]`);
+
+    // A hex typed in is read as lightness, chroma and hue
+    await number("hex").fill("#ff0000");
+    await expect
+      .poll(async () => (await themeColors(page)).primary)
+      .toBe("#ff0000");
+    await expect(number("l")).toHaveValue("63");
+    await expect(number("h")).toHaveValue("29");
+
+    // Another hue, as light and as vivid as a screen shows it there
+    await number("h").fill("145");
+    await expect
+      .poll(async () => (await themeColors(page)).primary)
+      .not.toBe("#ff0000");
+    const green = (await themeColors(page)).primary;
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(green.slice(i, i + 2), 16));
+    expect(g).toBeGreaterThan(r);
+    expect(g).toBeGreaterThan(b);
+    await expect(number("l")).toHaveValue("63");
+
+    // Picked from the plane: lighter at the top
+    const plane = await picker.locator(".oklch-plane").boundingBox();
+    await page.mouse.click(plane.x + 20, plane.y + 10);
+    await expect
+      .poll(async () => Number(await number("l").inputValue()))
+      .toBeGreaterThan(85);
+  });
+
   test("a saved theme keeps only the PTN colours that were set", async ({
     page,
   }) => {

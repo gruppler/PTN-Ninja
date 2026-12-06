@@ -36,12 +36,11 @@
             <q-btn @click="reset" icon="undo" dense flat />
           </q-item-section>
         </q-item>
-        <q-color
+        <OklchPicker
           :value="color"
           @input="color = $event"
-          no-header-tabs
-          v-bind="$attrs"
-          v-on="$listeners"
+          :palette="palette"
+          :harmony-hues="harmonyHues"
         />
       </div>
     </q-menu>
@@ -53,10 +52,19 @@
 <script>
 import { isFunction, omit } from "lodash";
 import { isDark } from "src/themes";
+import OklchPicker from "./OklchPicker";
 
 export default {
   name: "ColorPicker",
-  props: ["value", "label", "icon"],
+  components: { OklchPicker },
+  props: {
+    value: String,
+    label: String,
+    icon: String,
+    // Colours to pick from, and hues to offer (OklchPicker)
+    palette: Array,
+    harmonyHues: Array,
+  },
   data() {
     return {
       position: {},

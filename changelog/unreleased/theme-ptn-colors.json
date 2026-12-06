@@ -6,8 +6,20 @@
       "description": "Themes have PTN colors, picked automatically to read well on each theme's pieces and panel. The theme editor's Manual Mode sets them by hand."
     },
     {
+      "type": "added",
+      "description": "A theme's Color Harmony (complementary, triadic, and others) steers the hues of its automatic PTN colors."
+    },
+    {
       "type": "changed",
       "description": "The theme editor is a larger dialog with sections and a Contents button, like Settings, and shows sample PTN in the theme's colors."
+    },
+    {
+      "type": "changed",
+      "description": "Colors are picked by lightness, chroma and hue (OKLCH), with the theme's harmony hues on offer."
+    },
+    {
+      "type": "changed",
+      "description": "The squares of unplayed plies in the PTN no longer glow."
     }
   ]
 }
