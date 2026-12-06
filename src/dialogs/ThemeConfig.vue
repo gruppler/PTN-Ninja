@@ -102,7 +102,7 @@
       </contents-drawer>
 
       <q-page-container>
-        <q-list ref="body" class="theme-sections">
+        <q-list ref="body" class="theme-config-list theme-sections">
           <!-- Theme -->
           <div class="settings-section" data-section="theme">
             <ThemeSelector
