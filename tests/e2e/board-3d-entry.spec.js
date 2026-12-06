@@ -1251,6 +1251,82 @@ test.describe("what the first frame waits for", () => {
     });
   }
 
+  // A move waiting for its program, cut before it starts (by a turn, a step
+  // of the wheel, another game): its pieces are put down without it, its
+  // landing sounds as it was asked for (at once, where that is past), as an
+  // unanimated move's does, never later, and nothing is left waiting
+  for (const how of ["a turn", "a step back", "another game"]) {
+    test(`a waiting move cut by ${how} sounds no later, and leaves nothing waiting`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      const { browser, page } = await enterFresh(playwright, baseURL, {
+        ptn: '[Size "3"]\n\n1. a1 c3 2. b1 b3 3. b1< b3> 4. b1 b2 5. b1< b2> 6. b1 a2',
+        scene: { programDelay: 1500 },
+      });
+      try {
+        await fakeAudio(page);
+        expect((await sceneStats(page)).background).toBe(true);
+        const cut = await page.evaluate(async (how) => {
+          const { $store } = window.app;
+          const { player } = window.app.$sound;
+          const vm = window.__vm.BoardScene;
+          // (as its commit asks for its sound)
+          let asked = null;
+          const stop = $store.subscribe(({ type }) => {
+            if (type === "game/INSERT_PLY" && asked === null) {
+              asked = performance.now();
+            }
+          });
+          await $store.dispatch("game/INSERT_PLY", "b1<");
+          stop();
+          await window.app.$nextTick();
+          const request = player.history[player.history.length - 1];
+          const waiting = {
+            started: vm.scene.stats().waitedMoves,
+            held: vm.heldSounds.length,
+          };
+          if (how === "a turn") {
+            await $store.dispatch("ui/ROTATE_RIGHT");
+          } else if (how === "a step back") {
+            await $store.dispatch("game/PREV", {});
+          } else {
+            await $store.dispatch("game/ADD_GAME", {
+              ptn: '[Size "4"]\n\n1. a1 d4',
+              name: "u",
+            });
+          }
+          await window.app.$nextTick();
+          return {
+            waiting,
+            due: asked + request.at * 1000,
+            at: performance.now(),
+          };
+        }, how);
+        // (waiting, not yet started, its sound held)
+        expect(cut.waiting.started, "started").toBe(0);
+        expect(cut.waiting.held, "sounds held").toBeGreaterThan(0);
+        await expect
+          .poll(async () => (await lastSound(page)).played, { timeout: 10000 })
+          .toBe(true);
+        const sound = (await lastSound(page)).at;
+        console.log(
+          `cut ${Math.round(cut.at - cut.due)} ms from when it would land` +
+            ` unanimated; sounds ${Math.round(sound - cut.at)} ms after it`
+        );
+        expect(sound - Math.max(cut.due, cut.at)).toBeLessThan(40);
+        // Nothing left waiting: the rest are made with no further input
+        await backgroundDone(page);
+        expect(
+          await page.evaluate(() => window.__vm.BoardScene.heldSounds.length)
+        ).toBe(0);
+        expect(appErrors(page)).toEqual([]);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
+
   // A piece in flight while the rest are made: no compile is begun under
   // it, and it moves on evenly, frame to frame
   test("a piece in flight while the rest are made moves evenly, with no compile begun under it", async ({

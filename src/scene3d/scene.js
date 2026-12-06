@@ -379,10 +379,13 @@ export function createScene(
     // Called when the pieces' motions just started wait for programs still
     // being made behind the first frame (they stay where they are until
     // then), and when they start, with how long (ms) they waited; or, where
-    // they end unseen (the scene left, its context lost, or let go), that
+    // they end unseen (the scene left, its context lost, or let go), that;
+    // or, where a change cut them before they started (a turn, a step of
+    // the wheel, another game, another move taking their pieces over), that
     onMoveWaits,
     onMoveStarts,
     onMoveDropped,
+    onMoveCut,
     // Called when the clock stands still with a frame held for programs
     // still being made (true), and when it goes on (false, and how far, in
     // seconds as they pass, it was set back to the picture as it stopped)
@@ -1058,21 +1061,37 @@ export function createScene(
     if (!background.canStart(waitingMove.objects)) return false;
     return background.drawable(shownLast).hide.length === 0;
   };
-  // The waiting move starts from `now`: its landings' sounds with it; or,
-  // not `seen`, it ends where it is going, and they are not heard
-  const startWaiting = (now, seen = true) => {
+  // The waiting move starts from `now`, its landings' sounds with it
+  // ("started"); or it ends where it is going, unseen, and they are not
+  // heard ("dropped"); or a change has cut it, its motions ended or taken
+  // over before it started ("cut"), and they sound as an unanimated move's
+  const startWaiting = (now, end = "started") => {
     holdWaiting(now);
     const { since, told, delayed } = waitingMove;
     const waited = performance.now() - since;
     waitingMove = null;
+    if (end === "cut") {
+      if (told && onMoveCut) onMoveCut();
+      return;
+    }
     counts.moveStartedAt = performance.now();
     if (delayed) {
       counts.waitedMoves++;
       counts.longestWait = Math.max(counts.longestWait, waited);
       movesBegin();
     }
-    if (told && seen && onMoveStarts) onMoveStarts(waited);
-    if (told && !seen && onMoveDropped) onMoveDropped();
+    if (told && end === "started" && onMoveStarts) onMoveStarts(waited);
+    if (told && end === "dropped" && onMoveDropped) onMoveDropped();
+  };
+  // The waiting move, where none of its motions is still under way (a
+  // change ended them, or took their pieces over), is cut
+  const cutWaiting = (now) => {
+    if (
+      waitingMove &&
+      !waitingMove.motions.some((motion) => motions.get(motion.id) === motion)
+    ) {
+      startWaiting(now, "cut");
+    }
   };
   // The order the background makes programs in, likeliest needed first
   // (prepareTier's rank): the pieces of every kind and colour and what a
@@ -1103,7 +1122,7 @@ export function createScene(
     background = null;
     heldSince = null;
     resumeClock();
-    if (waitingMove) startWaiting(clock(), seen);
+    if (waitingMove) startWaiting(clock(), seen ? "started" : "dropped");
     if (prepared) prepared.dispose();
   };
   const lightsState = () => {
@@ -3932,10 +3951,15 @@ export function createScene(
           landingTimes =
             timeScale > 0 ? landings.map((t) => t / timeScale) : landings;
         }
+        cutWaiting(now);
         waitForPrograms(now);
       } else if (changed) {
         landingTimes = [];
       }
+      // (a move still waiting whose motions this change ended: a turn or a
+      // flip lands them, as a step of the wheel does, and an unanimated
+      // change, another game's too, puts the pieces where they are placed)
+      cutWaiting(now);
       piecesMoved = true;
       writeMoved();
       if (cut && !animations.length && onSettled) {
@@ -4000,7 +4024,7 @@ export function createScene(
         const ended = animations;
         animations = [];
         ended.forEach((animation) => animation.finish());
-        if (waitingMove) startWaiting(clock(), false);
+        if (waitingMove) startWaiting(clock(), "dropped");
         resumeClock();
         // Nothing is made behind the first frame while it is left
         if (background) background.pause();

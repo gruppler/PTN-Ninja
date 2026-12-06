@@ -945,6 +945,16 @@ export default {
       player.drop(this.heldSounds);
       this.heldSounds = [];
     },
+    // A change cut the motions before they started (a turn, a step of the
+    // wheel, another game, another move taking their pieces over): their
+    // pieces are put down without them, and their landings sound as they
+    // were asked, as an unanimated move's do (at once, where that is past),
+    // never later
+    onMoveCut() {
+      const held = this.heldSounds;
+      this.heldSounds = [];
+      player.release(held);
+    },
     onSettled() {
       this.turning = false;
       this.turnSettled = true;
@@ -1056,6 +1066,7 @@ export default {
           onMoveWaits: this.onMoveWaits,
           onMoveStarts: this.onMoveStarts,
           onMoveDropped: this.onMoveDropped,
+          onMoveCut: this.onMoveCut,
           onClockHeld: this.onClockHeld,
         });
       } catch (error) {
