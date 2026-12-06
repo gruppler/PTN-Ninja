@@ -15,7 +15,6 @@ import {
 } from "../scene3d/slowMotion";
 import { animationSpeedOf } from "../utils/animationSpeed";
 import { parseHexRgba } from "../themes";
-import { getBoardView } from "../utils/boardView";
 import {
   resolveMaterials,
   shownMaterialSet,
@@ -43,14 +42,10 @@ const alphaOf = (color) => {
 };
 
 // The look a player's piece of `kind` ("flat", "wall" or "cap") sounds, as
-// the board shows it now: in the 3D view, its material, or glass if its
-// colour is see-through (a wall sounds as a flat of the same player); "none"
-// in 2D and 2.5D, which draw no materials
+// 3D would show it now, in every board view: its material, or glass if its
+// colour is see-through (a wall sounds as a flat of the same player)
 export const materialOf = (state, player, kind = "flat") => {
   const ui = state.ui;
-  if (getBoardView(ui) !== "3d") {
-    return "none";
-  }
   const colors = (ui.theme && ui.theme.colors) || {};
   return soundMaterial(
     resolveMaterials(

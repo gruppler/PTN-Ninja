@@ -327,7 +327,7 @@ Pieces make a sound when they land. Choose when in **Piece Sounds**, in the Soun
 
 The volume is set there too.
 
-Painted pieces, and pieces outside the 3D view, land with a softer clack. In 3D, pieces sound like their material, and glass ones with a brighter clack.
+Painted pieces land with a softer clack. In every view, pieces sound like their material, and glass ones with a brighter clack.
 
 # PTN
 

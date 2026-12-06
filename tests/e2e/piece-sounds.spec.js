@@ -1360,7 +1360,7 @@ test.describe("playing on moves", () => {
     expect(
       await heard(page, () => dispatch(page, "game/INSERT_PLY", "e1"))
     ).toEqual(["flat 0.30 true"]);
-    // The 2D board draws no materials: its pieces sound "none"
+    // The default theme shows no materials: its pieces sound "none"
     expect(
       await page.evaluate(() =>
         window.app.$sound.player.history.map((request) => request.material)
@@ -1368,9 +1368,8 @@ test.describe("playing on moves", () => {
     ).toEqual(["none"]);
   });
 
-  // Each landing sounds the material its piece shows: in 3D, by the set in
-  // use and the theme's colours; in 2D and 2.5D, which draw no materials,
-  // "none"
+  // Each landing sounds the material 3D would show for its piece, by the set
+  // in use and the theme's colours, in every view (Craig, 2026-12-06)
   test.describe("in their material", () => {
     // Software rendering can take seconds to build the 3D scene
     test.describe.configure({ timeout: 180000 });
@@ -1506,13 +1505,56 @@ test.describe("playing on moves", () => {
         "wood",
         "none",
       ]);
+      // The same in 2D and 2.5D
+      for (const view of ["2d", "2.5d"]) {
+        await setView(page, view);
+        expect(await materialsOf(page, EVERY_KIND), view).toEqual([
+          "wood",
+          "glass",
+          "glass",
+          "wood",
+          "none",
+        ]);
+      }
+    });
+
+    test("2D and 2.5D sound the materials 3D would", async ({ page }) => {
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: {
+          sync: false,
+          1: { flat: { texture: "wood" }, cap: { texture: "stone" } },
+          2: { flat: { texture: "metal" } },
+        },
+      });
+      for (const view of ["3d", "2d", "2.5d"]) {
+        await setView(page, view);
+        expect(await materialsOf(page, OPENING), view).toEqual([
+          "metal",
+          "wood",
+          "stone",
+        ]);
+      }
+    });
+
+    test("2D follows Show My Materials", async ({ page }) => {
       await setView(page, "2d");
-      expect(await materialsOf(page, EVERY_KIND)).toEqual([
+      // Never, on a theme with no materials: none, though mine are set
+      await setUI(page, "board3DMaterials", {
+        all: { texture: "stone" },
+        players: { sync: true },
+      });
+      await setUI(page, "board3DMyMaterials", "never");
+      expect(await materialsOf(page, OPENING)).toEqual([
         "none",
         "none",
         "none",
-        "none",
-        "none",
+      ]);
+      await setUI(page, "board3DMyMaterials", "always");
+      expect(await materialsOf(page, OPENING)).toEqual([
+        "stone",
+        "stone",
+        "stone",
       ]);
     });
 
@@ -1554,6 +1596,37 @@ test.describe("playing on moves", () => {
         "none",
         "none",
       ]);
+    });
+
+    test("changing the board view primes nothing new", async ({ page }) => {
+      await setUI(page, "board3DMaterials", {
+        all: null,
+        players: { sync: true, 1: { flat: { texture: "wood" } } },
+      });
+      // Count what is primed, then put the player back as it was
+      await page.evaluate(() => {
+        const { player } = window.app.$sound;
+        const prime = player.prime;
+        window.__primed = { list: [], prime };
+        player.prime = function (...args) {
+          window.__primed.list.push(args[0]);
+          return prime.apply(this, args);
+        };
+      });
+      let primed;
+      try {
+        for (const view of ["3d", "2d", "2.5d", "2d"]) {
+          await setView(page, view);
+        }
+      } finally {
+        primed = await page.evaluate(() => {
+          const { list, prime } = window.__primed;
+          window.app.$sound.player.prime = prime;
+          delete window.__primed;
+          return list;
+        });
+      }
+      expect(primed).toEqual([]);
     });
 
     test("the materials in use are made ahead", async ({ page }) => {
