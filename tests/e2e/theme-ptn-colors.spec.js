@@ -1,0 +1,426 @@
+// @ts-check
+const { test, expect } = require("@playwright/test");
+
+/**
+ * A theme's PTN colours: one for each part of a ply or result that has a
+ * colour of its own, on each surface PTN is drawn on (a played ply's chip in
+ * either player's colour, and the panel). Each is picked to read on its
+ * surface unless the theme sets it, in the theme editor's Manual Mode.
+ */
+
+const ROLES = ["Count", "Special", "Drops", "Road", "Flat", "Loss"];
+const SURFACES = ["1", "2", "Panel"];
+const KEYS = SURFACES.flatMap((surface) =>
+  ROLES.map((role) => `ptn${role}${surface}`)
+);
+
+async function openApp(page, path = "/") {
+  await page.goto(path);
+  await page.waitForFunction(() => window.app && window.app.$game, null, {
+    timeout: 60000,
+  });
+}
+
+const themeColors = (page) =>
+  page.evaluate(() => ({ ...window.app.$store.state.ui.theme.colors }));
+
+// The editor's field for a colour, and what it says of a PTN colour
+const field = (page, key) =>
+  page.locator(`.theme-config input[data-color="${key}"]`);
+const source = (page, key) => field(page, key).getAttribute("data-ptn-source");
+const setColor = (page, key, value) => field(page, key).fill(value);
+
+const setManualMode = (page, value) =>
+  page.evaluate(
+    (value) =>
+      window.app.$store.dispatch("ui/SET_UI", ["themeManualMode", value]),
+    value
+  );
+
+test("every built-in theme has PTN colours that read on their surfaces", async ({
+  page,
+}) => {
+  await openApp(page);
+  const themes = await page.evaluate(() =>
+    window.app.$store.getters["ui/themes"].map(({ id, colors }) => ({
+      id,
+      colors,
+    }))
+  );
+  expect(themes.length).toBeGreaterThan(10);
+
+  const rgb = (hex) => {
+    hex = hex.replace("#", "");
+    return [0, 2, 4, 6].map((i) =>
+      i < hex.length ? parseInt(hex.slice(i, i + 2), 16) : 255
+    );
+  };
+  const luminance = ([r, g, b]) => {
+    const [lr, lg, lb] = [r, g, b].map((c) => {
+      c /= 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+  };
+  const contrast = (a, b) => {
+    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (high + 0.05) / (low + 0.05);
+  };
+  // The panel shows the background through it
+  const over = (top, bottom) => {
+    const alpha = top[3] / 255;
+    return [0, 1, 2].map((i) =>
+      Math.round(top[i] * alpha + bottom[i] * (1 - alpha))
+    );
+  };
+
+  for (const { id, colors } of themes) {
+    const surfaces = {
+      1: rgb(colors.player1),
+      2: rgb(colors.player2),
+      Panel: over(rgb(colors.panel), rgb(colors.secondary)),
+    };
+    for (const surface of SURFACES) {
+      for (const role of ROLES) {
+        const key = `ptn${role}${surface}`;
+        expect(colors[key], `${id} ${key}`).toMatch(/^#[0-9a-f]{6}$/i);
+        expect(
+          contrast(rgb(colors[key]), surfaces[surface]),
+          `${id} ${key} ${colors[key]}`
+        ).toBeGreaterThan(4);
+      }
+    }
+  }
+});
+
+test("plies and results are drawn in the theme's PTN colours", async ({
+  page,
+}) => {
+  await openApp(page);
+  await page.evaluate(async () => {
+    const store = window.app.$store;
+    await store.dispatch("game/ADD_GAME", {
+      ptn: '[Size "5"]\n\n1. a1 e5\n2. c3 Cd3\n3. Sc2 d3<\n4. b1 2c3>11\n5. a5\n',
+      name: "PTN Colours",
+    });
+    await store.dispatch("ui/SET_UI", ["showPTN", true]);
+    await store.dispatch("game/GO_TO_PLY", { plyID: 7, isDone: true });
+  });
+  const colors = await themeColors(page);
+  const rendered = (selector) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((el) => {
+        const [r, g, b] = getComputedStyle(el).color.match(/\d+/g).map(Number);
+        return (
+          "#" + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)
+        );
+      });
+  const ply = (id) => `.ptn.ply[data-ply-id="${id}"]`;
+  // Played: on its player's colour
+  expect(await rendered(`${ply(3)} .specialPiece`)).toBe(colors.ptnSpecial2);
+  expect(await rendered(`${ply(4)} .specialPiece`)).toBe(colors.ptnSpecial1);
+  expect(await rendered(`${ply(5)} .direction`)).toBe(colors.ptnCount2);
+  expect(await rendered(`${ply(7)} .pieceCount`)).toBe(colors.ptnCount2);
+  expect(await rendered(`${ply(7)} .distribution`)).toBe(colors.ptnDrops2);
+  // Not played yet: on the panel
+  await page.evaluate(() =>
+    window.app.$store.dispatch("game/GO_TO_PLY", { plyID: 2, isDone: true })
+  );
+  await expect
+    .poll(() => rendered(`${ply(7)} .distribution`))
+    .toBe(colors.ptnDropsPanel);
+  expect(await rendered(`${ply(4)} .specialPiece`)).toBe(
+    colors.ptnSpecialPanel
+  );
+});
+
+test.describe("theme editor", () => {
+  test.beforeEach(async ({ page }) => {
+    // From the app, so closing it goes back there
+    await openApp(page);
+    await page.evaluate(async () => {
+      await window.app.$router.push("/theme").catch(() => {});
+    });
+    await page.waitForSelector(".theme-config");
+    await page.evaluate(() => localStorage.removeItem("themeContentsHidden"));
+  });
+
+  test("its sections are listed in the contents, which the header's button hides", async ({
+    page,
+  }) => {
+    await setManualMode(page, false);
+    const links = page.locator("#theme-contents [data-section-link]");
+    await expect(links).toHaveText([
+      "Theme",
+      "Style",
+      "Colors",
+      "Rings",
+      "PTN",
+    ]);
+    // Manual Mode has every colour, in sections of their own
+    await setManualMode(page, true);
+    await expect(links).toHaveText([
+      "Theme",
+      "Style",
+      "Interface",
+      "Board",
+      "Pieces",
+      "Rings",
+      "PTN",
+    ]);
+
+    // A section chosen is scrolled to, under the header, and marked
+    await page.locator('#theme-contents [data-section-link="rings"]').click();
+    await expect
+      .poll(async () => {
+        const [section, header] = await Promise.all([
+          page.locator('.theme-config [data-section="rings"]').boundingBox(),
+          page.locator(".theme-config .dialog-content > header").boundingBox(),
+        ]);
+        return Math.abs(Math.round(section.y - (header.y + header.height)));
+      })
+      .toBeLessThan(3);
+    await expect(
+      page.locator('#theme-contents [data-section-link="rings"]')
+    ).toHaveClass(/q-item--active/);
+
+    const button = page.locator(".theme-config .contents-btn");
+    const contents = page.locator("#theme-contents .q-drawer");
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    await button.click();
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+    await expect(contents).not.toBeInViewport();
+    await button.click();
+    await expect(contents).toBeInViewport();
+  });
+
+  test("shows sample PTN, and each PTN colour in Manual Mode only", async ({
+    page,
+  }) => {
+    await setManualMode(page, false);
+    await expect(page.locator(".theme-config .ptn-preview")).toHaveCount(1);
+    await expect(page.locator(".theme-config [data-ptn-source]")).toHaveCount(
+      0
+    );
+    await expect(
+      page.locator('.theme-config [data-section="ptn"]')
+    ).toContainText("Turn on Manual Mode");
+
+    await setManualMode(page, true);
+    const fields = page.locator(".theme-config [data-ptn-source]");
+    await expect(fields).toHaveCount(KEYS.length);
+    // Every one picked, until one is set
+    expect(
+      await fields.evaluateAll((els) => els.map((el) => el.dataset.ptnSource))
+    ).toEqual(KEYS.map(() => "auto"));
+    await expect(page.locator(".theme-config [data-ptn-auto]")).toHaveCount(0);
+  });
+
+  test("a picked PTN colour follows its surface; one that's set stays, until it's put back", async ({
+    page,
+  }) => {
+    await setManualMode(page, true);
+    const before = await themeColors(page);
+
+    // Player 1 from light to dark: its PTN colours are picked again
+    await setColor(page, "player1", "#101820");
+    await expect
+      .poll(async () => (await themeColors(page)).ptnCount1)
+      .not.toBe(before.ptnCount1);
+    const dark = await themeColors(page);
+    expect(await source(page, "ptnCount1")).toBe("auto");
+    // The other surfaces' are left alone
+    expect(dark.ptnCount2).toBe(before.ptnCount2);
+    expect(dark.ptnCountPanel).toBe(before.ptnCountPanel);
+
+    // One set by hand
+    await setColor(page, "ptnCount1", "#ff00ff");
+    await expect
+      .poll(async () => (await themeColors(page)).ptnCount1)
+      .toBe("#ff00ff");
+    expect(await source(page, "ptnCount1")).toBe("custom");
+    expect(await source(page, "ptnDrops1")).toBe("auto");
+
+    // Its surface changes again: it stays, the others follow
+    await setColor(page, "player1", "#f0f0f0");
+    await expect
+      .poll(async () => (await themeColors(page)).ptnDrops1)
+      .not.toBe(dark.ptnDrops1);
+    expect((await themeColors(page)).ptnCount1).toBe("#ff00ff");
+
+    // Put back
+    await page.locator('.theme-config [data-ptn-auto="ptnCount1"]').click();
+    await expect.poll(() => source(page, "ptnCount1")).toBe("auto");
+    expect((await themeColors(page)).ptnCount1).not.toBe("#ff00ff");
+  });
+
+  test("a colour harmony steers the picked PTN colours, and is kept with the theme", async ({
+    page,
+  }) => {
+    await setManualMode(page, true);
+    await setColor(page, "ptnCount1", "#ff00ff");
+    await expect
+      .poll(async () => (await themeColors(page)).ptnCount1)
+      .toBe("#ff00ff");
+    const before = await themeColors(page);
+
+    await page.locator(".theme-config [data-harmonies]").first().click();
+    await page.getByRole("option", { name: "Triadic" }).click();
+    await page.keyboard.press("Escape");
+    await expect
+      .poll(async () => (await themeColors(page)).ptnSpecial1)
+      .not.toBe(before.ptnSpecial1);
+    const after = await themeColors(page);
+    // Picked again, still on their own; one that's set stays
+    expect(await source(page, "ptnSpecial1")).toBe("auto");
+    expect(after.ptnCount1).toBe("#ff00ff");
+    expect(
+      await page.evaluate(() => window.app.$store.state.ui.theme.harmonies)
+    ).toEqual(["triadic"]);
+
+    // Without it, they're as they were
+    await page
+      .locator(".theme-config .q-field")
+      .filter({ has: page.locator("[data-harmonies]") })
+      .locator(".q-field__focusable-action")
+      .click();
+    await expect
+      .poll(async () => (await themeColors(page)).ptnSpecial1)
+      .toBe(before.ptnSpecial1);
+  });
+
+  test("a colour harmony steers the colours derived from others, but not one that's set", async ({
+    page,
+  }) => {
+    const choose = async (name) => {
+      await page
+        .locator(".theme-config .q-field")
+        .filter({ has: page.locator("[data-harmonies]") })
+        .locator(".q-select__dropdown-icon")
+        .click();
+      await page.getByRole("option", { name, exact: true }).click();
+      await page.keyboard.press("Escape");
+    };
+    const hue = (hex) =>
+      page.evaluate((hex) => {
+        const [r, g, b] = [1, 3, 5].map(
+          (i) => parseInt(hex.slice(i, i + 2), 16) / 255
+        );
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const d = max - min || 1;
+        const h =
+          max === r
+            ? ((g - b) / d) % 6
+            : max === g
+            ? (b - r) / d + 2
+            : (r - g) / d + 4;
+        return (h * 60 + 360) % 360;
+      }, hex);
+    const apart = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
+    // Every derived colour follows, where only the few they follow show
+    await setManualMode(page, false);
+    await setColor(page, "primary", "#8bc34a");
+    await setColor(page, "secondary", "#607d8b");
+    await expect
+      .poll(async () => (await themeColors(page)).secondary)
+      .toBe("#607d8b");
+    await page.waitForTimeout(200);
+    const before = await themeColors(page);
+    await choose("Monochromatic");
+    await expect
+      .poll(async () => (await themeColors(page)).board1)
+      .not.toBe(before.board1);
+    const after = await themeColors(page);
+    // Nearer the primary colour's hue than it was; the colour it's derived
+    // from is as it was set
+    const primary = await hue(after.primary);
+    expect(apart(await hue(after.board1), primary)).toBeLessThan(
+      apart(await hue(before.board1), primary)
+    );
+    expect(after.secondary).toBe("#607d8b");
+    expect(after.panel).not.toBe(before.panel);
+
+    // In Manual Mode, one that's set stays; the rest follow
+    await setManualMode(page, true);
+    await setColor(page, "board1", "#123456");
+    await expect
+      .poll(async () => (await themeColors(page)).board1)
+      .toBe("#123456");
+    await choose("Complementary");
+    await expect
+      .poll(async () => (await themeColors(page)).board2)
+      .not.toBe(after.board2);
+    expect((await themeColors(page)).board1).toBe("#123456");
+  });
+
+  test("colours are picked by lightness, chroma and hue", async ({ page }) => {
+    await setManualMode(page, false);
+    await page
+      .locator(".theme-config .q-field")
+      .filter({ has: page.locator('input[data-color="primary"]') })
+      .locator(".q-field__append .q-btn")
+      .click();
+    const picker = page.locator(".oklch-picker");
+    await expect(picker).toBeVisible();
+    const number = (id) => picker.locator(`input[data-oklch="${id}"]`);
+
+    // A hex typed in is read as lightness, chroma and hue
+    await number("hex").fill("#ff0000");
+    await expect
+      .poll(async () => (await themeColors(page)).primary)
+      .toBe("#ff0000");
+    await expect(number("l")).toHaveValue("63");
+    await expect(number("h")).toHaveValue("29");
+
+    // Another hue, as light and as vivid as a screen shows it there
+    await number("h").fill("145");
+    await expect
+      .poll(async () => (await themeColors(page)).primary)
+      .not.toBe("#ff0000");
+    const green = (await themeColors(page)).primary;
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(green.slice(i, i + 2), 16));
+    expect(g).toBeGreaterThan(r);
+    expect(g).toBeGreaterThan(b);
+    await expect(number("l")).toHaveValue("63");
+
+    // Picked from the plane: lighter at the top
+    const plane = await picker.locator(".oklch-plane").boundingBox();
+    await page.mouse.click(plane.x + 20, plane.y + 10);
+    await expect
+      .poll(async () => Number(await number("l").inputValue()))
+      .toBeGreaterThan(85);
+  });
+
+  test("a saved theme keeps only the PTN colours that were set", async ({
+    page,
+  }) => {
+    await setManualMode(page, true);
+    await setColor(page, "ptnLoss2", "#ff8800");
+    await expect
+      .poll(async () => (await themeColors(page)).ptnLoss2)
+      .toBe("#ff8800");
+    await page
+      .locator(".theme-config")
+      .getByLabel("Name", { exact: true })
+      .fill("PTN Colours");
+    await page.locator(".theme-config").getByText("Save").click();
+    await expect(page.locator(".theme-config")).toHaveCount(0);
+
+    const saved = await page.evaluate(() =>
+      window.app.$store.state.ui.themes.find((t) => t.name === "PTN Colours")
+    );
+    expect(Object.keys(saved.colors).filter((key) => /^ptn/.test(key))).toEqual(
+      ["ptnLoss2"]
+    );
+    // In use, it has them all
+    const colors = await themeColors(page);
+    expect(colors.ptnLoss2).toBe("#ff8800");
+    for (const key of KEYS) {
+      expect(colors[key], key).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+  });
+});

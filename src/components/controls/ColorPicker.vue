@@ -11,12 +11,15 @@
       ref="popup"
       transition-show="none"
       transition-hide="none"
+      anchor="center left"
+      self="center right"
+      max-height="calc(100vh - 16px)"
       v-on="popupListeners"
       v-bind="$attrs"
       @show="show"
     >
       <div class="color-picker bg-accent">
-        <q-item v-if="label" class="label bg-accent">
+        <q-item v-if="label" class="label bg-accent" dense>
           <q-item-section
             class="fg-inherit"
             v-touch-pan.prevent.mouse="move"
@@ -36,12 +39,11 @@
             <q-btn @click="reset" icon="undo" dense flat />
           </q-item-section>
         </q-item>
-        <q-color
+        <OklchPicker
           :value="color"
           @input="color = $event"
-          no-header-tabs
-          v-bind="$attrs"
-          v-on="$listeners"
+          :palette="palette"
+          :harmony-hues="harmonyHues"
         />
       </div>
     </q-menu>
@@ -53,10 +55,19 @@
 <script>
 import { isFunction, omit } from "lodash";
 import { isDark } from "src/themes";
+import OklchPicker from "./OklchPicker";
 
 export default {
   name: "ColorPicker",
-  props: ["value", "label", "icon"],
+  components: { OklchPicker },
+  props: {
+    value: String,
+    label: String,
+    icon: String,
+    // Colours to pick from, and hues to offer (OklchPicker)
+    palette: Array,
+    harmonyHues: Array,
+  },
   data() {
     return {
       position: {},
@@ -118,6 +129,9 @@ export default {
 <style lang="scss">
 .color-picker {
   position: relative;
+  // As wide as the picker: a long title wraps
+  width: 280px;
+  max-width: 100%;
   .label {
     position: sticky;
     top: 0;

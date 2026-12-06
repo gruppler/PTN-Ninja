@@ -23,7 +23,7 @@
 //   close.
 // - A slider dragged: each step drawn, nothing kept till Save.
 import { cloneDeep, isEqual } from "lodash";
-import { computeMissing } from "../themes";
+import { computeMissing, stripAutoPtnColors } from "../themes";
 import { normalizeMaterialSet } from "../utils/materials";
 import { changedKeys, getKey, setKey, withKeys } from "../utils/themeKeys";
 import { withSavedTheme } from "../utils/themeNames";
@@ -361,7 +361,12 @@ export default {
       const drawn = cloneDeep(rootState.ui.theme);
       theme = cloneDeep(theme);
       keys.forEach((key) => setKey(theme, key, baseOf(other, key)));
-      const themes = withSavedTheme(rootState.ui.themes, theme);
+      // (without the PTN colours left to be picked, so they keep up with
+      // how they're picked)
+      const themes = withSavedTheme(
+        rootState.ui.themes,
+        stripAutoPtnColors(theme)
+      );
       await dispatch("ui/SET_UI", ["themes", themes], { root: true });
       await dispatch("ui/SET_UI", ["themeID", themes[0].id], { root: true });
       commit("SET_INITIAL_THEME", rootState.ui.theme);

@@ -23,6 +23,7 @@ export default {
   "Auto-Annotate Tak": "Auto-Annotate Tak",
   "Auto-send": "Auto-send",
   Autodetect: "Autodetect",
+  Automatic: "Automatic",
   "Axis Labels": "Axis Labels",
   "Axis Labels Small": "Small Axis Labels",
   Back: "Back",
@@ -59,11 +60,14 @@ export default {
   Chat: "Chat",
   "Check for updates": "Check for updates",
   Checker: "Checker",
+  Chroma: "Chroma",
   Clear: "Clear",
   Clipboard: "Clipboard",
   Clock: "Clock",
   Close: "Close",
   "Collapse All": "Collapse All",
+  Color: "Color",
+  "Color Harmony": "Color Harmony",
   Colors: "Colors",
   "Coming soon": "Coming soon!",
   "Configure GIF": "Configure GIF",
@@ -82,6 +86,7 @@ export default {
   Current: "Current",
   "Current Branch": "Current Branch",
   "Current Move": "Current Move",
+  Custom: "Custom",
   "Custom Color": "Custom Color",
   Date: "Date",
   DateTime: "Date/Time",
@@ -158,6 +163,7 @@ export default {
   "Highlight Last Move": "Highlight Last Move",
   Hotkey: "Hotkey",
   Hotkeys: "Hotkeys",
+  Hue: "Hue",
   "If Theme Has None": "If Theme Has None",
   Image: "Image",
   "Image Size": "Image Size",
@@ -166,6 +172,7 @@ export default {
   "Import from Clipboard": "Import from Clipboard",
   "Import Settings": "Import Settings",
   "Import Theme": "Import Theme",
+  Interface: "Interface",
   "Player Names": "Player Names",
   "Join Game": "Join Game",
   Key: "Key",
@@ -174,6 +181,7 @@ export default {
   "Last Child Branch": "Last Child Branch",
   Latest: "Latest",
   Less: "Less",
+  Lightness: "Lightness",
   Link: "Link",
   "Link to Game": "Link to Game",
   "Link to Position": "Link to Position",
@@ -506,6 +514,18 @@ export default {
     textLight: "Light Text",
     textDark: "Dark Text",
     umbra: "Shadow",
+
+    // PTN colors: what each is for
+    ptnCount: "Counts & Directions",
+    ptnDrops: "Drops",
+    ptnFlat: "Flat Win",
+    ptnLoss: "Loss",
+    ptnRoad: "Road Win",
+    ptnSpecial: "Stones & Marks",
+    // Where PTN is drawn
+    ptnOn1: "Player 1",
+    ptnOn2: "Player 2",
+    ptnOnPanel: "Panel",
   },
 
   materials: {
@@ -708,6 +728,15 @@ export default {
       "Komi {komi} is not supported; using komi {usingKomi} instead.",
   },
 
+  harmony: {
+    analogous: "Analogous",
+    complementary: "Complementary",
+    monochromatic: "Monochromatic",
+    splitComplementary: "Split Complementary",
+    tetradic: "Tetradic",
+    triadic: "Triadic",
+  },
+
   hint: {
     autodetectScroll: "Scroll one mouse wheel tick here",
     borderFrost: "A border takes the frost of the piece under it",
@@ -717,6 +746,8 @@ export default {
       "These are changes to a built-in theme: save them as a theme of your own to keep them",
     cavityNeedsBump: "Needs a Bump",
     checkingForUpdates: "Checking for updates...",
+    colorHarmony:
+      "Colors left to the theme lean toward hues in these relationships with the primary color",
     exportSettings: "Save your settings and themes to a file",
     followColor: "Make it the same as {color}",
     followsColor: "Same as {color}",
@@ -738,6 +769,8 @@ export default {
     playerNamePrivate: "Whatever you want to call yourself",
     playerNamePublic: "Your unique name",
     privateGame: "This game will not be listed",
+    ptnColors:
+      "Picked to read well on each background. Turn on Manual Mode to set your own.",
     seamlessUniqueness: "One Piece is one pattern",
     spectate: "Share this with other spectators",
     tpsEditMode: "Edit in TPS Mode",

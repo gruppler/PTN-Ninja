@@ -357,94 +357,29 @@ export default {
     top: -3px;
   }
 
+  // Each part in the theme's colour for it on the chip's surface: a played
+  // ply's is its player's colour, any other the panel (utils/ptnColors.js)
+  $parts: (
+    "pieceCount": "Count",
+    "specialPiece": "Special",
+    "direction": "Count",
+    "distribution": "Drops",
+    "wallSmash": "Special",
+    "evaluation": "Special",
+  );
   .q-chip {
-    .pieceCount {
-      color: $blue-dark;
-    }
-    .specialPiece {
-      color: $orange-dark;
-    }
-    .direction {
-      color: $blue-dark;
-    }
-    .distribution {
-      color: $green-dark;
-    }
-    .wallSmash {
-      color: $orange-dark;
-    }
-    .evaluation {
-      color: $orange-dark;
-    }
-    &.q-dark {
-      .pieceCount {
-        color: $blue-light;
-      }
-      .specialPiece {
-        color: $orange-light;
-      }
-      .direction {
-        color: $blue-light;
-      }
-      .distribution {
-        color: $green-light;
-      }
-      .wallSmash {
-        color: $orange-light;
-      }
-      .evaluation {
-        color: $orange-light;
+    @each $part, $role in $parts {
+      .#{$part} {
+        color: var(--q-color-ptn#{$role}Panel);
       }
     }
-
-    &.q-chip--outline {
-      .pieceCount {
-        color: $blue-dark;
-      }
-      .specialPiece {
-        color: $orange-dark;
-      }
-      .direction {
-        color: $blue-dark;
-      }
-      .distribution {
-        color: $green-dark;
-      }
-      .wallSmash {
-        color: $orange-dark;
-      }
-      .evaluation {
-        color: $orange-dark;
-      }
-      body.panelDark & {
-        .pieceCount {
-          color: $blue-light;
+    @each $player in (1, 2) {
+      &.bg-player#{$player} {
+        @each $part, $role in $parts {
+          .#{$part} {
+            color: var(--q-color-ptn#{$role}#{$player});
+          }
         }
-        .specialPiece {
-          color: $orange-light;
-        }
-        .direction {
-          color: $blue-light;
-        }
-        .distribution {
-          color: $green-light;
-        }
-        .wallSmash {
-          color: $orange-light;
-        }
-        .evaluation {
-          color: $orange-light;
-        }
-      }
-
-      $blur: 0.5em;
-      body.player1Dark & .ply.color1 .square,
-      body.player2Dark & .ply.color2 .square {
-        text-shadow: 0 0 $blur var(--q-color-textLight);
-      }
-      body:not(.player1Dark) & .ply.color1 .square,
-      body:not(.player2Dark) & .ply.color2 .square {
-        text-shadow: 0 0 $blur var(--q-color-textDark);
       }
     }
   }

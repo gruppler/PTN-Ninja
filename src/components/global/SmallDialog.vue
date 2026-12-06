@@ -498,6 +498,10 @@ export default {
     bottom: -0.5px;
     box-shadow: $shadow-up-3;
   }
+  // Filling the screen, the footer is at its bottom however short the content
+  .q-dialog__inner--maximized footer {
+    margin-top: auto;
+  }
   .dialog-content,
   footer {
     color: $dark;

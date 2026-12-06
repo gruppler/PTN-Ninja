@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "Interactive analysis locked to the last move of any line, in any game, follows that line as it grows, giving each new move its search before moving on, as it did for live games."
+    }
+  ]
+}
