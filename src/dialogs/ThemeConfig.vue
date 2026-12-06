@@ -62,6 +62,11 @@
         >
           <q-item-section avatar>
             <q-icon :name="section.icon" />
+            <q-icon
+              v-if="section.icon2"
+              :name="section.icon2"
+              class="absolute"
+            />
           </q-item-section>
           <q-item-section>
             <q-item-label>{{ section.label }}</q-item-label>
@@ -160,7 +165,7 @@
       <!-- Colors: the few the rest follow, or, in Manual Mode, every one in
            its group -->
       <div
-        v-for="group in colorGroups"
+        v-for="(group, index) in colorGroups"
         :key="group.id"
         class="settings-section"
         :data-section="group.id"
@@ -169,6 +174,32 @@
         <q-item-label class="settings-section-header" header>
           {{ group.label }}
         </q-item-label>
+        <!-- The relationships to the primary colour that the hues of the
+             colours left to the theme lean towards -->
+        <q-select
+          v-if="index === 0"
+          data-harmonies
+          :value="theme.harmonies || []"
+          @input="setHarmonies"
+          :options="harmonyOptions"
+          :label="$t('Color Harmony')"
+          :hint="$t('hint.colorHarmony')"
+          style="padding-bottom: 2.5em"
+          behavior="menu"
+          transition-show="none"
+          transition-hide="none"
+          emit-value
+          map-options
+          multiple
+          use-chips
+          clearable
+          item-aligned
+          filled
+        >
+          <template v-slot:prepend>
+            <q-icon name="color" />
+          </template>
+        </q-select>
         <q-input
           v-for="key in group.keys"
           :key="key"
@@ -301,31 +332,6 @@
           {{ $t("PTN") }}
         </q-item-label>
         <PtnPreview />
-        <!-- The relationships to the primary colour that the picked colours'
-             hues lean towards -->
-        <q-select
-          data-harmonies
-          :value="theme.harmonies || []"
-          @input="setHarmonies"
-          :options="harmonyOptions"
-          :label="$t('Color Harmony')"
-          :hint="$t('hint.colorHarmony')"
-          style="padding-bottom: 2.5em"
-          behavior="menu"
-          transition-show="none"
-          transition-hide="none"
-          emit-value
-          map-options
-          multiple
-          use-chips
-          clearable
-          item-aligned
-          filled
-        >
-          <template v-slot:prepend>
-            <q-icon name="color" />
-          </template>
-        </q-select>
         <q-item v-if="!advanced" dense>
           <q-item-section>
             <q-item-label caption>{{ $t("hint.ptnColors") }}</q-item-label>
@@ -430,8 +436,10 @@ import {
   BOARD_STYLES,
   PRIMARY_COLOR_IDS,
   HIDDEN_COLOR_IDS,
+  autoDerivedKeys,
   computeFrom,
   computeMissing,
+  deriveColors,
   stripAutoPtnColors,
   themeForExport,
 } from "../themes";
@@ -591,7 +599,12 @@ export default {
         { id: "theme", label: this.$t("Theme"), icon: "color" },
         { id: "style", label: this.$t("Style"), icon: "board_style" },
         ...this.colorGroups.map(({ id, label, icon }) => ({ id, label, icon })),
-        { id: "rings", label: this.$t("Rings"), icon: "ring1" },
+        {
+          id: "rings",
+          label: this.$t("Rings"),
+          icon: "ring1",
+          icon2: "ring2",
+        },
         { id: "ptn", label: this.$t("PTN"), icon: "text" },
       ];
     },
@@ -799,20 +812,44 @@ export default {
       // The PTN colours left to be picked follow the surfaces they're on;
       // one that's set stays as set
       const auto = autoPtnKeys(this.theme).filter((ptnKey) => ptnKey !== key);
+      const derived = this.derivedKeys().filter((k) => k !== key);
       this.theme.colors[key] = value;
       computeFrom(this.theme, key, false, this.advanced);
+      // With harmonies, the derived colours follow the primary colour's hue
+      if (this.theme.harmonies) {
+        deriveColors(this.theme, derived);
+      }
       pickPtnColors(this.theme, auto);
       this.updatePalette();
       this.preview();
     }, 100),
-    // The PTN colours left to be picked are picked again for the harmonies
+    // The derived colours that follow the theme: every one, or, in Manual
+    // Mode, where each can be set, those that are still as derived
+    derivedKeys() {
+      return this.advanced
+        ? autoDerivedKeys(this.theme)
+        : autoDerivedKeys({ ...this.theme, colors: this.primaryColors() });
+    },
+    primaryColors() {
+      const primary = {};
+      PRIMARY_COLOR_IDS.forEach((key) => {
+        if (key in this.theme.colors) {
+          primary[key] = this.theme.colors[key];
+        }
+      });
+      return primary;
+    },
+    // The colours left to the theme are derived and picked again for the
+    // harmonies
     setHarmonies(harmonies) {
       const auto = autoPtnKeys(this.theme);
+      const derived = this.derivedKeys();
       if (harmonies && harmonies.length) {
         this.$set(this.theme, "harmonies", harmonies);
       } else {
         this.$delete(this.theme, "harmonies");
       }
+      deriveColors(this.theme, derived);
       pickPtnColors(this.theme, auto);
       this.updatePalette();
       this.preview();
