@@ -4,6 +4,7 @@
 // caches defeated
 const { test, expect } = require("@playwright/test");
 const { openApp } = require("./helpers");
+const { seedSuggestions } = require("./analysis-helpers");
 const {
   useWebGLArgs,
   choose,
@@ -1305,6 +1306,98 @@ test.describe("what the first frame waits for", () => {
         .poll(async () => (await sceneStats(page)).moving, { timeout: 60000 })
         .toBe(0);
       expect((await sceneStats(page)).programs).toBe(done.programs);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+// Whatever a frame leaves out, shown for the first time while its program
+// is still being made, is drawn in a frame of its own once that is ready,
+// with nothing else asking for one; and the rest are made all the same
+test.describe("what a frame leaves out", () => {
+  // Polls until a frame has left something out since `before` (stats'),
+  // then until one has drawn it: → ms from `at` to that frame
+  const leftOutThenDrawn = async (page, before, at, drawn) => {
+    await expect
+      .poll(async () => (await sceneStats(page)).leftOutFrames, {
+        timeout: 60000,
+        message: "a frame left it out",
+      })
+      .toBeGreaterThan(before.leftOutFrames);
+    await expect
+      .poll(
+        () =>
+          page.evaluate((drawn) => {
+            const stats = window.__vm.BoardScene.scene.stats();
+            return stats.leftOut === 0 && new Function("stats", drawn)(stats);
+          }, drawn),
+        { timeout: 60000, message: "drawn with no input" }
+      )
+      .toBe(true);
+    return (await page.evaluate(() => performance.now())) - at;
+  };
+
+  test("a piece changed without animation appears once its program is ready", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "3"]\n\n1. a1 c3 2. b1 b3 3. b1< b3> 4. b1 b2 5. b1< b2> 6. b1 a2',
+      scene: { programDelay: 1500 },
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      await page.evaluate(() =>
+        window.app.$store.dispatch("ui/SET_UI", ["animateBoard", false])
+      );
+      const before = await sceneStats(page);
+      // (its bottom piece buried past the carry limit: the faded look)
+      const at = await page.evaluate(async () => {
+        const at = performance.now();
+        await window.app.$store.dispatch("game/INSERT_PLY", "b1<");
+        return at;
+      });
+      const ms = await leftOutThenDrawn(
+        page,
+        before,
+        at,
+        "return stats.faded > 0"
+      );
+      console.log(`the faded piece drawn ${Math.round(ms)} ms after the ply`);
+      await backgroundDone(page);
+      expect((await sceneStats(page)).framePrograms).toBe(0);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("suggestions given while the rest are made appear once theirs are", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const before = await sceneStats(page);
+      const at = await page.evaluate(() => performance.now());
+      await seedSuggestions(page, [
+        { ptn: "e1", evaluation: 30 },
+        { ptn: "Sb5", evaluation: 10 },
+      ]);
+      const ms = await leftOutThenDrawn(
+        page,
+        before,
+        at,
+        "return stats.suggestions.pieces > 0"
+      );
+      console.log(`the suggestions drawn ${Math.round(ms)} ms after given`);
+      await backgroundDone(page);
+      expect((await sceneStats(page)).framePrograms).toBe(0);
       expect(appErrors(page)).toEqual([]);
     } finally {
       await browser.close();

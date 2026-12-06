@@ -213,7 +213,8 @@ const MAX_AT_ONCE = 8;
 // draw with now are ready, and the rest are made behind it ("the
 // background"), in `rank(object)` order (lowest first, the variants last),
 // beginning none while `busy()` (the scene animates: a compile can hold up
-// the page's frames), until `settled`. `delay` (ms, for tests only) holds
+// the page's frames), until `settled`; and none while a frame waits for
+// what it asked for, which `wake()` asks for a frame for once it is made. `delay` (ms, for tests only) holds
 // each program "not ready" that long after it is first seen; `fail` (for
 // tests only), "first" or "background", throws there. Returns { ready (→
 // true, false once cancelled, or "failed"), settled (likewise, once the
@@ -233,6 +234,7 @@ export function prepareTier(
     onProgress = () => {},
     split = false,
     busy = () => false,
+    wake = () => {},
     rank = () => 0,
     delay = 0,
     fail = null,
@@ -391,11 +393,14 @@ export function prepareTier(
   const ready = new Promise((resolve) => (finish = resolve));
   const settled = new Promise((resolve) => (finishAll = resolve));
   // Whether the first set is ready (split), and whether `ready` has
-  // resolved; and whether a frame or a move waits for programs: no more are
-  // begun meanwhile
+  // resolved; whether the last frame was held, or left anything out, for
+  // want of programs (drawable); and whether a frame has been asked for
+  // (`wake`) now that they are made, and not yet drawn: no more are begun
+  // meanwhile, so that what it waits for is next
   let first = !split;
   let readied = false;
-  let waited = false;
+  let waiting = false;
+  let woken = false;
   // Whether any program behind the first set had to be made
   let fresh = false;
   const end = (done) => {
@@ -484,9 +489,16 @@ export function prepareTier(
           : 1;
         round.since = null;
       }
+      // A frame that waited has what it waited for: one more, to draw it
+      // (nothing else may ask for one, at rest)
+      if (waiting && !compiling()) {
+        waiting = false;
+        woken = true;
+        wake();
+      }
       // (behind the first frame, nothing new while the scene animates, nor
       // while a frame or a move waits for what it asked for)
-      const held = () => waited || (readied && busy());
+      const held = () => waiting || woken || (readied && busy());
       while (
         round.list.length &&
         round.pending.size < (readied ? 1 : limit) &&
@@ -620,7 +632,8 @@ export function prepareTier(
         hide.push(object);
       }
     });
-    waited = hold || hide.length > 0;
+    waiting = hold || hide.length > 0;
+    woken = false;
     return { hold, hide, drawing };
   };
   // Whether a move drawing `objects` (at any time on its way) may start:
@@ -630,7 +643,6 @@ export function prepareTier(
   const canStart = (objects) => {
     if (stopped) return true;
     const all = objects.every((object) => usable(need(object)));
-    waited = !all;
     return all && !compiling();
   };
   return {

@@ -1067,6 +1067,10 @@ export function createScene(
     moveStartedAt: null,
     // When the first frame was drawn (performance.now()), or null
     firstFrameAt: null,
+    // What the last frame drawn left out, shown for the first time while
+    // its programs were still being made, and how many frames left any out
+    leftOut: 0,
+    leftOutFrames: 0,
     shadowFrames: 0,
     // The frame whose shadows were drawn last
     lastShadowFrame: 0,
@@ -1289,6 +1293,8 @@ export function createScene(
       heldSince = null;
     }
     unready.forEach((object) => (object.visible = false));
+    counts.leftOut = unready.length;
+    if (unready.length) counts.leftOutFrames++;
     shownLast = drawing ? new Set(drawing) : new Set();
     if (shadowsDirty) {
       // In every frame anything has moved in, however slow the frames
@@ -4045,6 +4051,8 @@ export function createScene(
         // (behind the first frame: none begun before it is drawn, while
         // anything animates, or while a move waits)
         busy: () => counts.frames === 0 || busy() || waitingMove !== null,
+        // (a frame for what one left out, or held, once it can be drawn)
+        wake: invalidate,
         rank: backgroundRank,
         delay: programDelay,
         fail: prepareFails,
