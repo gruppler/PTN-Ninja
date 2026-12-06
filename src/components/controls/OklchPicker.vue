@@ -28,7 +28,7 @@
         :max="360"
         :step="1"
         :aria-label="$t('Hue')"
-        color="white"
+        :style="{ '--oklch-thumb': thumbColor }"
       />
     </div>
 
@@ -42,7 +42,7 @@
         :max="100"
         :step="1"
         :aria-label="$t('Opacity')"
-        color="white"
+        :style="{ '--oklch-thumb': thumbColor }"
       />
     </div>
 
@@ -167,6 +167,10 @@ export default {
     },
     hexError() {
       return this.typedHex !== null && !HEX.test(this.typedHex.trim());
+    },
+    // The sliders' thumbs are the colour picked, opaque
+    thumbColor() {
+      return opaque(this.hex);
     },
     thumbStyle() {
       return {
@@ -473,7 +477,6 @@ export default {
       right: 8px;
       width: auto;
       transform: translateY(-50%);
-      color: #fff;
     }
     .q-slider__track-container {
       background: transparent;
@@ -482,7 +485,11 @@ export default {
       background: transparent;
     }
     .q-slider__thumb {
-      filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+      // The slider's own colour: the one picked
+      color: var(--oklch-thumb, #fff);
+      // Ringed in white, then dark, to show on any colour under it
+      filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)
+        drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
     }
   }
 
