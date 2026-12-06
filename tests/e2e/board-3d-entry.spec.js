@@ -284,18 +284,18 @@ const firstEntry = async (browserType, baseURL, tier) => {
 
 // The bars: what the first entry compiles before its first frame, which
 // waits only for what it draws (the rest made behind it), at each tier
-// (ANGLE on the GPU, at Task 41's first fix round: low 16 programs, 339780
-// characters, 81 reads; medium 17, 373546, 93; high 17, 373542, 93), with
-// room for a little growth: two programs more, a tenth more source and
-// texture reads. (All of it before the first frame, at 251ab052, the
-// fragment shaders alone, as the vertex ones were not translated then:
-// low 31, 538990, 114; medium 36, 867141, 185; high 38, 993797, 343.)
-// 21fa8a43's shadow taps, a constant bound of 32 with a break, read 1819,
-// 2510 and 2978 then, and fail them.
+// (ANGLE on the GPU, at f49d6b8f: low 15 programs, 314025 characters, 74
+// reads; medium 16, 347791, 86; high 16, 347787, 86), with room for a
+// little growth: two programs more, a tenth more source and texture reads.
+// (All of it before the first frame, at 251ab052, the fragment shaders
+// alone, as the vertex ones were not translated then: low 31, 538990, 114;
+// medium 36, 867141, 185; high 38, 993797, 343.) 21fa8a43's shadow taps, a
+// constant bound of 32 with a break, read 1819, 2510 and 2978 then, and fail
+// them.
 const BARS = {
-  low: { programs: 18, length: 373800, reads: 90 },
-  medium: { programs: 19, length: 410900, reads: 103 },
-  high: { programs: 19, length: 410900, reads: 103 },
+  low: { programs: 17, length: 345400, reads: 81 },
+  medium: { programs: 18, length: 382600, reads: 95 },
+  high: { programs: 18, length: 382600, reads: 95 },
 };
 
 for (const tier of ["low", "medium", "high"]) {
