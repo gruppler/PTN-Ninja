@@ -388,7 +388,9 @@ export function createScene(
     onMoveCut,
     // Called when the clock stands still with a frame held for programs
     // still being made (true), and when it goes on (false, and how far, in
-    // seconds as they pass, it was set back to the picture as it stopped)
+    // seconds as they pass, it was set back to the picture as it stopped,
+    // and whether what it held is seen: not where the scene was left, its
+    // context lost, or it was let go)
     onClockHeld,
   } = {}
 ) {
@@ -955,19 +957,20 @@ export function createScene(
     if (onClockHeld) onClockHeld(true);
   };
   // The clock goes on from where it stands, `ahead` (in seconds as they
-  // pass) on from it
-  const goOn = (ahead = 0) => {
+  // pass) on from it; not `seen`, where what it held ended unseen (the scene
+  // left, its context lost, or let go: the landings it put off are not heard)
+  const goOn = (ahead = 0, seen = true) => {
     goOnNext = false;
     clockBase += ahead * timeScale;
     clockStart = performance.now();
     counts.clockHeld += clockStart - clockHeldAt + (clockBack - ahead) * 1000;
     clockHeldAt = null;
-    if (onClockHeld) onClockHeld(false, clockBack - ahead);
+    if (onClockHeld) onClockHeld(false, clockBack - ahead, seen);
     clockBack = 0;
   };
-  const resumeClock = () => {
+  const resumeClock = (seen = true) => {
     if (clockHeldAt === null) return;
-    goOn();
+    goOn(0, seen);
   };
   // Calls `then` once the clock has reached `at` (in seconds), timed in
   // real time as the clock runs now, and timed again if it has not by
@@ -1133,7 +1136,7 @@ export function createScene(
     const prepared = background;
     background = null;
     heldSince = null;
-    resumeClock();
+    resumeClock(seen);
     if (waitingMove) startWaiting(clock(), seen ? "started" : "dropped");
     if (prepared) prepared.dispose();
   };
@@ -4105,7 +4108,7 @@ export function createScene(
         animations = [];
         ended.forEach((animation) => animation.finish());
         if (waitingMove) startWaiting(clock(), "dropped");
-        resumeClock();
+        resumeClock(false);
         // Nothing is made behind the first frame while it is left
         if (background) background.pause();
       } else {

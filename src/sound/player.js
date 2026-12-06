@@ -47,7 +47,7 @@ let pending = [];
 // { context, samples, node, start, request }: what retime and hold move
 let upcoming = [];
 // The sounds being made, still to start, each { start, request,
-// move(start) }
+// move(start), cancel() }
 const making = new Set();
 // The plays held (play's `held`), each { seq, requests, volume, context,
 // asked (on the context's clock), claimed }, and the timer that releases
@@ -328,6 +328,28 @@ export const player = {
       sound.node = source(context, sound.samples);
       sound.node.start(start);
       upcoming.push(sound);
+    });
+  },
+
+  /**
+   * The landings `suspend` held are never heard: their pieces were put down
+   * unseen (the 3D board left, its context lost, or let go)
+   * @param {object[]} suspended
+   */
+  forget(suspended) {
+    suspended.forEach(({ slot }) => {
+      // (a sound started ahead was stopped as it was suspended)
+      if (!slot) return;
+      if (making.has(slot)) {
+        slot.cancel();
+        return;
+      }
+      // (made meanwhile: started where it was put, far off; stopped)
+      upcoming = upcoming.filter((up) => {
+        if (!slot.request || up.request !== slot.request) return true;
+        up.node.stop();
+        return false;
+      });
     });
   },
 
@@ -734,6 +756,8 @@ function makeInTime(context, sound, start, ahead, request = null) {
     fallbacks.delete(timer);
     making.delete(slot);
   };
+  // (never heard: player.forget's)
+  slot.cancel = finish;
   // Whether the sound is still wanted: not if its context is gone, nor if
   // its time has passed, when it is dropped
   const wanted = () => {

@@ -911,9 +911,11 @@ const moveJumps = (move) => {
 };
 
 // The player's context made a fake one, on the page's clock (window.__born,
-// its start)
-const fakeAudio = (page) =>
-  page.evaluate(() =>
+// its start); `started`: and every sound started, when it was
+// (window.__started, [{ at }], on performance.now()'s clock)
+const fakeAudio = (page, { started = false } = {}) =>
+  page.evaluate((started) => {
+    window.__started = [];
     window.app.$sound.player.setContextFactory(() => {
       const born = performance.now();
       window.__born = born;
@@ -929,12 +931,14 @@ const fakeAudio = (page) =>
         createGain: () => ({ gain: {}, connect() {} }),
         createBufferSource: () => ({
           connect() {},
-          start() {},
+          start() {
+            if (started) window.__started.push({ at: performance.now() });
+          },
           stop() {},
         }),
       };
-    })
-  );
+    });
+  }, started);
 // The last sound asked for: { played (scheduled), at (when it sounds, on
 // performance.now()'s clock, or null) }
 const lastSound = (page) =>
@@ -1717,6 +1721,80 @@ test.describe("what moves while the rest are made", () => {
       await browser.close();
     }
   });
+
+  // A landing put off with the clock (an edit's frame held for its
+  // programs) when 3D is left, or its context lost: its piece is put down
+  // unseen, and the landing is never heard
+  for (const how of ["3D left", "the context lost"]) {
+    test(`a landing held with the clock is dropped: ${how}`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      const { browser, page } = await enterFresh(playwright, baseURL, {
+        ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+        scene: { programDelay: 1500 },
+      });
+      try {
+        await fakeAudio(page, { started: true });
+        expect((await sceneStats(page)).background).toBe(true);
+        const held = await page.evaluate(async () => {
+          const { scene } = window.__vm.BoardScene;
+          const { $store } = window.app;
+          const frame = () =>
+            new Promise((then) => requestAnimationFrame(then));
+          const played = performance.now();
+          await $store.dispatch("game/INSERT_PLY", "e1");
+          // (on its way, three frames in, its landing ahead)
+          let onWay = 0;
+          while (onWay < 3) {
+            await frame();
+            const stats = scene.stats();
+            if (stats.moving && stats.moveStartedAt >= played) onWay++;
+          }
+          $store.dispatch("ui/SET_THEME", "bubbletron");
+          await frame();
+          await frame();
+          const from = scene.now();
+          const until = performance.now() + 30;
+          while (performance.now() < until);
+          return {
+            clock: scene.now() === from,
+            moving: scene.stats().moving,
+            suspended: (window.__vm.BoardScene.suspendedSounds || []).length,
+          };
+        });
+        // (the clock held, a piece in the air, its landing put off)
+        expect(held.clock, "the clock held").toBe(true);
+        expect(held.moving, "moving").toBeGreaterThan(0);
+        expect(held.suspended, "landings put off").toBeGreaterThan(0);
+        const left = await page.evaluate(() => performance.now());
+        if (how === "3D left") {
+          await choose(page, "2d");
+          await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+        } else {
+          const lose = await page.evaluate(() => {
+            const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+            window.__lose = gl.getExtension("WEBGL_lose_context");
+            if (window.__lose) window.__lose.loseContext();
+            return Boolean(window.__lose);
+          });
+          test.skip(!lose, "this browser can't lose a context on request");
+          await expect
+            .poll(() => page.evaluate(() => window.__vm.Board.sceneState))
+            .toBe("lost");
+        }
+        await frames(page, 60);
+        const heard = await page.evaluate(
+          (left) => window.__started.filter(({ at }) => at >= left),
+          left
+        );
+        expect(heard, "landings heard after").toEqual([]);
+        expect(appErrors(page)).toEqual([]);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
 
   test("a view dragged begins no compile under it", async ({
     playwright,

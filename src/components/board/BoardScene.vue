@@ -930,12 +930,17 @@ export default {
     },
     // The scene's clock stands still with a frame held (programs still being
     // made), and goes on (from `back` seconds before where it stopped): the
-    // landings ahead with it
-    onClockHeld(held, back = 0) {
+    // landings ahead with it; or, not `seen` (3D left, the context lost, the
+    // scene let go), their pieces put down unseen, and they are not heard
+    onClockHeld(held, back = 0, seen = true) {
       if (held) {
         this.suspendedSounds = player.suspend();
       } else if (this.suspendedSounds) {
-        player.resume(this.suspendedSounds, back);
+        if (seen) {
+          player.resume(this.suspendedSounds, back);
+        } else {
+          player.forget(this.suspendedSounds);
+        }
         this.suspendedSounds = null;
       }
     },
