@@ -680,8 +680,8 @@ When using engine analysis in interactive mode, you can "lock" the analysis engi
 - To lock the analysis to the current position, **click** the lock icon that appears in the Bot Suggestions panel when interactive mode is active.
 - To unlock and return to following your navigation, **click** the lock icon again.
 - When locked, the engine displays the locked ply information instead of the next played ply, but the displayed results continue to follow your navigation.
-- If the locked position is the last played position, and a new move is played, analysis will move to the new position.
-- In a live PlayTak game, a lock on the last played position treats the engine's limits as minimums. Each position is searched until it reaches its node limit, or at least 85% of its time limit (some engines stop a timed search slightly early), before analysis moves on, and moves played sooner are queued and analyzed in order. The lock's tooltip shows how many moves are waiting. Unlock to stop this.
+- If the locked position is the last move of its line (the main line or a branch), analysis follows that line as new moves are added to it, in any game.
+- A lock that follows a line treats the engine's limits as minimums. Each position is searched until it reaches its node limit, or at least 85% of its time limit (some engines stop a timed search slightly early), before analysis moves on, and moves played sooner are queued and analyzed in order. The lock's tooltip shows how many moves are waiting. Unlock to stop this.
 
 :::
 
@@ -727,3 +727,41 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 - **Import Theme**, in **Settings** under Board, Theme, loads a theme from JSON text on your clipboard without opening the theme editor. If the clipboard can't be read, a box opens to paste the text into. For a custom theme, **Copy Theme** beside it copies the current theme's text.
 
 :::
+
+## Color Picker
+
+**Click** the round swatch beside any color in the theme editor to pick it by lightness, chroma and hue.
+
+:::
+
+- **The big square** shows every version of the current hue. Drag up for lighter, down for darker, right for more vivid, left for greyer. The dark area is colors a screen can't show.
+- **The rainbow slider** changes the hue.
+- **The checkered slider** changes how see-through the color is.
+- **L, C, H, A** are the same four values as numbers: lightness, chroma, hue and opacity.
+- **The hex box** accepts a color code typed or pasted in.
+- **The round swatches** are the same color at each hue of the theme's Color Harmony.
+- **The small squares** are the theme's other colors. **Click** one to copy it.
+- The arrow in the title puts the color back to what it was when the theme editor opened.
+
+:::
+
+## Color Harmony
+
+**Color Harmony**, at the top of the theme editor's colors, chooses how the theme's colors relate to its Primary color. Colors you haven't set yourself shift toward the chosen hues, so the whole theme looks like it belongs together.
+
+:::
+
+- **Monochromatic**: the Primary color's own hue.
+- **Analogous**: its neighbors on the color wheel.
+- **Complementary**: its opposite.
+- **Split Complementary**: the two hues beside its opposite.
+- **Triadic**: three hues evenly spaced.
+- **Tetradic**: four hues evenly spaced.
+- Choose more than one to combine them, or none to leave colors as they are.
+- With **Manual Mode** off, every color that follows another is adjusted. With it on, colors you have set stay as you set them.
+
+:::
+
+## PTN Colors
+
+The colors of move notation (counts, stones, drops and results) are picked automatically so they read well on each player's color and on the panel. Turn on **Manual Mode** to set any of them yourself; the arrow beside a color you've set returns it to automatic.
