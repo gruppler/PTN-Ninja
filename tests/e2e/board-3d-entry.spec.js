@@ -670,12 +670,14 @@ const recordCompiles = () => {
     const behind = /\bat (look|need) \([^)]*tiers\.js/.test(stack);
     // (begun by the background in its own order, not for a frame or a move)
     const look = /\bat look \([^)]*tiers\.js/.test(stack);
-    // (how many pieces the scene was moving as it began, and how many
-    // frames it had drawn)
+    // (how many pieces the scene was moving as it began, how many frames
+    // it had drawn, and whether the view was being turned)
     let moving = null;
     let frames = null;
+    let turning = null;
     try {
       ({ moving, frames } = window.__vm.BoardScene.scene.stats());
+      turning = window.__vm.Board.viewGesture;
     } catch (error) {
       // (no scene yet)
     }
@@ -685,6 +687,7 @@ const recordCompiles = () => {
       look,
       moving,
       frames,
+      turning,
       // (where it was made, for the message of a test it fails)
       ...(behind
         ? {}
@@ -1341,9 +1344,10 @@ test.describe("what the first frame waits for", () => {
   });
 });
 
-// While the rest are made, what moves is never jumped: an edit's programs
-// hold the frame, and the scene's clock with it (and the sounds); a view
-// dragged begins no compile
+// While the rest are made, what moves is never jumped: an edit holds the
+// scene's clock from its commit, and its programs the frame, the clock with
+// it (and the sounds, however long the edit's own work); a view dragged
+// begins no compile, nor a return to 3D before its first frame
 test.describe("what moves while the rest are made", () => {
   test("an edit that holds the frame holds the clock, and the sounds", async ({
     playwright,
@@ -1356,6 +1360,15 @@ test.describe("what moves while the rest are made", () => {
     try {
       await fakeAudio(page);
       expect((await sceneStats(page)).background).toBe(true);
+      // (the edit's work holds the page up past the landing, as under load:
+      // 400 ms, from its commit)
+      await page.evaluate(() =>
+        window.app.$store.subscribe(({ type }) => {
+          if (type !== "ui/SET_THEME") return;
+          const until = performance.now() + 400;
+          while (performance.now() < until);
+        })
+      );
       const move = await followMove(page, "e1", { theme: "bubbletron" });
       const { stats, edited } = move;
       expect(edited, "the theme chosen on its way").not.toBeNull();
@@ -1374,6 +1387,10 @@ test.describe("what moves while the rest are made", () => {
       );
       expect(stats.heldFrames, "frames held").toBeGreaterThan(
         edited.heldFrames
+      );
+      // (from the edit's commit: through its 400 ms, then its programs)
+      expect(held, "the clock held through the edit").toBeGreaterThanOrEqual(
+        400
       );
       expect(moveJumps(move)).toEqual([]);
       // (and no program made in the frame it goes on in: the glass's
@@ -1409,10 +1426,13 @@ test.describe("what moves while the rest are made", () => {
       }
       const ended = await page.evaluate(() => performance.now());
       await page.mouse.up();
+      // (begun while Board had the view turning: a press not yet a drag
+      // turns nothing)
       const under = await page.evaluate(
         ([begun, ended]) =>
           window.__compiles.filter(
-            ({ at, look }) => look && at > begun && at < ended
+            ({ at, look, turning }) =>
+              look && turning && at > begun && at < ended
           ).length,
         [begun, ended]
       );

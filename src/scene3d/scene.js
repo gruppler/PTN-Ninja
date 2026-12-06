@@ -1339,8 +1339,9 @@ export function createScene(
       // (the held frames' wait isn't the frames' own: Auto leaves it out)
       frameTimer.skip(performance.now() - heldSince);
       heldSince = null;
-      resumeClock();
     }
+    // (held for a frame or an edit: on from here)
+    resumeClock();
     drawnClock = now;
     unready.forEach((object) => (object.visible = false));
     counts.leftOut = unready.length;
@@ -4175,6 +4176,19 @@ export function createScene(
 
     // Whether programs are still being made behind the first frame
     preparing: () => Boolean(background),
+
+    // An edit begins (a setting changed: its work, and the programs it may
+    // need, can hold up the next frame for longer than a landing is away).
+    // While anything moves with programs still made behind it, the clock
+    // stands still from here until a frame is drawn, and the landings ahead
+    // with it (onClockHeld), so that none is heard before its piece lands.
+    editing() {
+      if (disposed || lost || paused || !background || moving === 0) {
+        return;
+      }
+      holdClock();
+      invalidate();
+    },
 
     // Compiles every program a piece or surface can take at the tier in use
     // (tiers.js precompile), so that none is compiled while something moves:

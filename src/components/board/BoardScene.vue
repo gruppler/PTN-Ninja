@@ -1295,6 +1295,13 @@ export default {
     this.heldSounds = [];
     // The landings ahead while the scene's clock stands still, or null
     this.suspendedSounds = null;
+    // A setting changed (its commit, before the work it brings): the scene
+    // holds its clock, and the landings, until its next frame
+    this.stopEditing = this.$store.subscribe(({ type }) => {
+      if ((type === "ui/SET_UI" || type === "ui/SET_THEME") && this.scene) {
+        this.scene.editing();
+      }
+    });
     this.lost = false;
     // On in the flush that comes back to 3D
     this.entering = false;
@@ -1363,6 +1370,7 @@ export default {
     }
     setSceneShown(false);
     setScenePreparing(null);
+    this.stopEditing();
     this.dropOrigin();
     if (this.tuning) {
       this.tuning.$el.remove();
