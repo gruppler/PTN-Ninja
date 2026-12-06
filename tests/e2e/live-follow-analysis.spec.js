@@ -186,6 +186,27 @@ const lockState = (page) =>
     };
   });
 
+// The warning a sweep with nothing left to analyze shows
+const fullyAnalyzedWarning = (page) =>
+  page
+    .locator(".q-notification")
+    .filter({ hasText: "There's nothing left to analyze." });
+
+// What the sweep searched, where the lock is, and the game's positions
+const sweepState = (page) =>
+  page.evaluate(() => {
+    const plies = window.app.$game.plies;
+    return {
+      swept: window.__swept,
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      lastID: plies[plies.length - 1].id,
+      frontierTPS: plies[plies.length - 1].tpsAfter,
+      plies: [
+        ...new Set(plies.flatMap((ply) => [ply.tpsBefore, ply.tpsAfter])),
+      ],
+    };
+  });
+
 test.describe("Live-follow analysis", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/");
@@ -595,24 +616,85 @@ test.describe("Live-follow analysis", () => {
     expect(result.swept).not.toContain(result.savedTPS);
   });
 
-  test("fully analysed live game hands off immediately", async ({ page }) => {
-    const result = await page.evaluate(async () => {
-      const bot = window.__bot;
-      const plies = window.app.$game.plies;
-      bot.getSavedResultFilter = () => () => false; // everything saved
-      window.__warnings = [];
-      bot.onWarning = (w) => window.__warnings.push(w);
-      await bot.analyzeBranch();
-      return {
-        warnings: window.__warnings,
-        swept: window.__swept,
-        lockedPlyID: bot.state.lockedPlyID,
-        lastID: plies[plies.length - 1].id,
-      };
+  for (const sweep of ["analyzeBranch", "analyzeGame"]) {
+    test(`fully analysed live game asks before analysing again (${sweep})`, async ({
+      page,
+    }) => {
+      await page.evaluate((sweep) => {
+        const bot = window.__bot;
+        bot.getSavedResultFilter = () => () => false; // everything saved
+        bot[sweep]();
+      }, sweep);
+      // The warning, and nothing swept or locked until it's answered
+      await expect(
+        fullyAnalyzedWarning(page).getByRole("button", {
+          name: "Analyze Anyway",
+        })
+      ).toBeVisible();
+      expect(await sweepState(page)).toMatchObject({
+        swept: [],
+        lockedPlyID: null,
+      });
     });
-    expect(result.warnings).toEqual([]);
-    expect(result.swept).toEqual([]);
+  }
+
+  test("Analyze Anyway sweeps every saved position but the frontier, then hands off", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.getSavedResultFilter = () => () => false; // everything saved
+      bot.analyzeBranch();
+    });
+    await fullyAnalyzedWarning(page)
+      .getByRole("button", { name: "Analyze Anyway" })
+      .click();
+    await expect
+      .poll(async () => (await sweepState(page)).lockedPlyID)
+      .not.toBeNull();
+    const result = await sweepState(page);
     expect(result.lockedPlyID).toBe(result.lastID);
+    expect([...result.swept].sort()).toEqual(
+      result.plies.filter((tps) => tps !== result.frontierTPS).sort()
+    );
+  });
+
+  test("dismissing the fully analysed warning hands off without a sweep", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.getSavedResultFilter = () => () => false; // everything saved
+      bot.analyzeBranch();
+    });
+    // Its last button, the close icon
+    await fullyAnalyzedWarning(page).locator(".q-btn").last().click();
+    await expect
+      .poll(async () => (await sweepState(page)).lockedPlyID)
+      .not.toBeNull();
+    const result = await sweepState(page);
+    expect(result.lockedPlyID).toBe(result.lastID);
+    expect(result.swept).toEqual([]);
+  });
+
+  test("a live sweep with positions left sweeps them without a warning", async ({
+    page,
+  }) => {
+    const savedTPS = await page.evaluate(async () => {
+      const bot = window.__bot;
+      const savedTPS = window.app.$game.plies[3].tpsAfter;
+      bot.getSavedResultFilter =
+        () =>
+        ({ tps }) =>
+          tps !== savedTPS;
+      await bot.analyzeBranch();
+      return savedTPS;
+    });
+    const result = await sweepState(page);
+    expect(result.swept.length).toBeGreaterThan(0);
+    expect(result.swept).not.toContain(savedTPS);
+    expect(result.lockedPlyID).toBe(result.lastID);
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
   });
 
   test("sweep on a finished game ends as before", async ({ page }) => {
