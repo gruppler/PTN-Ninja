@@ -225,6 +225,13 @@ export function frameGeometry(layout) {
         vertical ? (hole.x1 - hole.x0) / 2 : (hole.z1 - hole.z0) / 2
       )
     : 0;
+  // Below its bevel, the frame's walls stand FRAME_BEVEL out from its
+  // outline (ExtrudeGeometry's bevelSize): into each hole. The reserve's
+  // piles reach the panel's edges, so round the panel the outline lies that
+  // much outside it (its top's edge that much back from the panel), and the
+  // walls stand at the panel's edges, never in a pile. Where the panel
+  // joins the board, its far edge; the piles keep clear of its sides.
+  const b = FRAME_BEVEL;
   if (layout.gap) {
     const half = layout.size / 2;
     shape.holes.push(
@@ -233,12 +240,27 @@ export function frameGeometry(layout) {
         { x0: -half, z0: -half, x1: half, z1: half },
         [0, 0, 0, 0]
       ),
-      outline(new Path(), panel, [r, r, r, r])
+      outline(
+        new Path(),
+        {
+          x0: panel.x0 - b,
+          z0: panel.z0 - b,
+          x1: panel.x1 + b,
+          z1: panel.z1 + b,
+        },
+        [r + b, r + b, r + b, r + b]
+      )
+    );
+  } else if (panel) {
+    shape.holes.push(
+      outline(
+        new Path(),
+        vertical ? { ...hole, z1: hole.z1 + b } : { ...hole, x1: hole.x1 + b },
+        vertical ? [0, 0, r + b, r + b] : [0, r + b, r + b, 0]
+      )
     );
   } else {
-    shape.holes.push(
-      outline(new Path(), hole, vertical ? [0, 0, r, r] : [0, r, r, 0])
-    );
+    shape.holes.push(outline(new Path(), hole, [0, 0, 0, 0]));
   }
   const geometry = new ExtrudeGeometry(shape, {
     depth: FRAME_DEPTH,

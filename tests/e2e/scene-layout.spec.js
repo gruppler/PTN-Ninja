@@ -22,6 +22,40 @@ test.afterEach(async ({ page }) => {
   await setUI(page, "unplayedPieces", true);
 });
 
+// Until the container is laid out as the store has it (in the vertical
+// layout or not, the large coordinates between the board and the panel or
+// not, a board of `size`), and measured the same twice running
+const layoutSettled = async (page, { vertical, between, size }, message) => {
+  let last = null;
+  await expect
+    .poll(
+      async () => {
+        const now = await page.evaluate(
+          async ([vertical, between, size]) => {
+            const { layout } = await window.app.$scene3d();
+            const c = document.querySelector(".board-container");
+            if (
+              c.classList.contains("vertical") !== vertical ||
+              c.classList.contains("labels-between") !== between ||
+              !c.classList.contains(`size-${size}`)
+            ) {
+              return null;
+            }
+            return JSON.stringify(
+              layout.measure(document.querySelector(".board-space"), c)
+            );
+          },
+          [vertical, between, size]
+        );
+        const same = now !== null && now === last;
+        last = now;
+        return same;
+      },
+      { message }
+    )
+    .toBe(true);
+};
+
 // Coordinates on the frame, and one with no panel, 4px from the top of the space
 const B = {
   space: { width: 1280, height: 502 },
@@ -2149,7 +2183,11 @@ test.describe("vertical layout", () => {
           const label = `${size}x${size} ${opening} small ${small}`;
           await setUI(page, "axisLabelsSmall", small);
           await loadPTN(page, `[Size "${size}"]\n[Opening "${opening}"]`);
-          await page.waitForTimeout(300);
+          await layoutSettled(
+            page,
+            { vertical: true, between: !small, size },
+            label
+          );
           const result = await page.evaluate(async () => {
             const { layout, dimensions } = await window.app.$scene3d();
             const { FLAT_SIZE, CAP_DIAMETER } = dimensions;
@@ -2185,12 +2223,15 @@ test.describe("vertical layout", () => {
             });
             const list = [...piles.values()];
             const P = L.panel;
+            // (a pile at the panel's edge is there to a float's rounding:
+            // the gap is a fraction of a square)
+            const e = 1e-9;
             const outside = list.filter(
               ({ x, z, half }) =>
-                x - half < P.x0 ||
-                x + half > P.x1 ||
-                z - half < P.z0 ||
-                z + half > P.z1
+                x - half < P.x0 - e ||
+                x + half > P.x1 + e ||
+                z - half < P.z0 - e ||
+                z + half > P.z1 + e
             );
             let overlaps = 0;
             list.forEach((a, i) =>
@@ -2319,4 +2360,130 @@ test("every lamp's shadow reaches as high as the key lamp's", async ({
     expect(raised.all, label).toBeGreaterThanOrEqual(raised.key - 0.01);
     expect(rest.key, label).toBeCloseTo(KEY_CEILINGS[size], 6);
   });
+});
+
+// Nothing of the frame reaches into the reserve's piles: beside the board,
+// under it joined to it, and under it below the large coordinates. Its
+// walls stand out from its outline below its bevel; where a pile reaches
+// the panel's edge, they may meet it there and no further. Each piece's
+// sides, a hair inside them, at its foot, its middle and up to the frame's
+// top, are tried against the frame as a solid (a ray straight up from a
+// point inside it leaves through its top once).
+test("nothing of the frame reaches into the reserve on the panel", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const cases = [
+    [1280, 720, true],
+    [390, 844, true],
+    [390, 844, false],
+  ];
+  try {
+    for (const [width, height, small] of cases) {
+      await page.setViewportSize({ width, height });
+      await setUI(page, "axisLabels", true);
+      await setUI(page, "axisLabelsSmall", small);
+      for (const size of [3, 6, 8]) {
+        await loadPTN(page, `[Size "${size}"]`);
+        const label = `${width}x${height} ${size}x${size} small ${small}`;
+        await layoutSettled(
+          page,
+          { vertical: width < height, between: width < height && !small, size },
+          label
+        );
+        const faults = await page.evaluate(async () => {
+          const { layout, geometry, dimensions } = await window.app.$scene3d();
+          const { FLAT_SIZE, CAP_DIAMETER, PIECE_HEIGHT, LIP } = dimensions;
+          const { state } = window.app.$store;
+          const { config } = state.game;
+          const m = layout.measure(
+            document.querySelector(".board-space"),
+            document.querySelector(".board-container")
+          );
+          const L = layout.boardLayout(m, { size: config.size });
+          const frame = geometry.frameGeometry(L);
+          const position = frame.getAttribute("position");
+          const tris = [];
+          for (let i = 0; i < position.count; i += 3) {
+            tris.push(
+              [0, 1, 2].map((k) => [
+                position.getX(i + k),
+                position.getY(i + k),
+                position.getZ(i + k),
+              ])
+            );
+          }
+          // Whether a point is inside the frame: how many of its faces lie
+          // over it, straight up
+          const inside = ([x, y, z]) => {
+            let crossings = 0;
+            tris.forEach(([a, b, c]) => {
+              const d =
+                (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+              if (Math.abs(d) < 1e-12) return;
+              const u = ((b[0] - x) * (c[2] - z) - (c[0] - x) * (b[2] - z)) / d;
+              const v = ((c[0] - x) * (a[2] - z) - (a[0] - x) * (c[2] - z)) / d;
+              const w = 1 - u - v;
+              if (u < 0 || v < 0 || w <= 0) return;
+              if (u * a[1] + v * b[1] + w * c[1] > y) crossings++;
+            });
+            return crossings % 2 === 1;
+          };
+          const placements = layout.pieceTransforms({
+            pieces: state.game.board.pieces,
+            config,
+            transform: [0, 0],
+            showUnplayed: true,
+            vertical: L.vertical,
+            reserveGap: L.gap,
+          });
+          const hair = 1e-4;
+          const found = [];
+          placements
+            .filter((p) => !p.square)
+            .forEach((p) => {
+              const half = (p.kind === "cap" ? CAP_DIAMETER : FLAT_SIZE) / 2;
+              const r = half - hair;
+              const top = Math.min(p.y + PIECE_HEIGHT[p.kind], LIP) - hair;
+              const ys = [p.y + hair, (p.y + hair + top) / 2, top];
+              const sides = [];
+              for (let i = 0; i < 64; i++) {
+                const a = (i / 64) * 2 * Math.PI;
+                const [cx, cz] = [Math.cos(a), Math.sin(a)];
+                // (a flat's square sides; a capstone's round one)
+                const s =
+                  p.kind === "cap"
+                    ? 1
+                    : 1 / Math.max(Math.abs(cx), Math.abs(cz));
+                sides.push([p.x + r * cx * s, p.z + r * cz * s]);
+              }
+              ys.forEach((y) =>
+                sides.forEach(([x, z]) => {
+                  if (inside([x, y, z])) {
+                    found.push(
+                      `${p.id} at ${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(
+                        3
+                      )}`
+                    );
+                  }
+                })
+              );
+            });
+          frame.dispose();
+          return {
+            panel: Boolean(L.panel),
+            reserve: placements.filter((p) => !p.square).length,
+            found: found.slice(0, 5),
+            count: found.length,
+          };
+        });
+        expect(faults.panel, label).toBe(true);
+        expect(faults.reserve, label).toBeGreaterThan(0);
+        expect(faults.found, `${label}: ${faults.count}`).toEqual([]);
+      }
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
 });
