@@ -227,10 +227,15 @@ In both modes:
 
 **Turning and zooming.**
 
-- Drag in the space around the board to turn it; drag with the middle mouse
-  button anywhere, on the board too. On a touchscreen, two fingers on the
-  board pinch or spread to zoom and move together to turn it _(Craig's
-  direction)_. A one-finger drag on the board does not turn it.
+- Drag with the left mouse button or one finger anywhere on the tilted
+  board or around it to turn it, once the press has moved past a small slop
+  (5 px for a mouse or pen, 10 for a finger); a press that stays within it
+  is a tap. Drag with the middle mouse button anywhere, on the board too,
+  from the first px. On a touchscreen, two fingers on the board pinch or
+  spread to zoom and move together to turn it _(Craig's direction)_. A drag
+  begun above the turn's axis on screen (the far side) turns the board the
+  other way, sideways and up and down, as a turntable turned by hand
+  _(Craig's direction, 2026-12-01 to 12-05)_.
 - Zoom is also set by Ctrl- or Cmd-scrolling (which is also how browsers
   deliver a trackpad pinch), so that the plain wheel still steps through the
   game, and by a **Zoom** slider in the 3D settings.
