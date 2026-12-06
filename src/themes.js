@@ -11,6 +11,7 @@ import {
 
 import {
   PTN_COLOR_KEYS,
+  harmonizeColor,
   pickPtnColors,
   withoutAutoPtnColors,
 } from "./utils/ptnColors";
@@ -158,6 +159,53 @@ export const COMPUTED = {
   },
 };
 
+// A colour derived from another. One the theme editor shows also leans
+// towards the theme's colour harmonies, if it has any (utils/ptnColors.js);
+// the hidden ones are their parents exactly, but for how opaque they are.
+const deriveColor = (theme, fromKey, toKey, toVar) => {
+  const value = COMPUTED[fromKey][toKey][toVar](theme.colors[fromKey], theme);
+  return toKey === "colors" && !HIDDEN_COLOR_IDS.includes(toVar)
+    ? harmonizeColor(theme, value)
+    : value;
+};
+
+// Each derived colour the theme editor shows, with the one it's derived from
+const DERIVED_COLORS = () => {
+  const derived = [];
+  forEach(COMPUTED, (computed, fromKey) => {
+    forEach(computed.colors, (compute, toVar) => {
+      if (!HIDDEN_COLOR_IDS.includes(toVar)) {
+        derived.push({ fromKey, toVar });
+      }
+    });
+  });
+  return derived;
+};
+
+// The keys of the derived colours that are as derived: not set to anything
+// else
+export const autoDerivedKeys = (theme) =>
+  DERIVED_COLORS()
+    .filter(
+      ({ fromKey, toVar }) =>
+        fromKey in theme.colors &&
+        (!theme.colors[toVar] ||
+          String(theme.colors[toVar]).toLowerCase() ===
+            String(deriveColor(theme, fromKey, "colors", toVar)).toLowerCase())
+    )
+    .map(({ toVar }) => toVar);
+
+// Derive the colours under `keys` again, for a theme whose harmonies or
+// primary colours have changed; every derived colour, by default
+export const deriveColors = (theme, keys = null) => {
+  DERIVED_COLORS().forEach(({ fromKey, toVar }) => {
+    if (fromKey in theme.colors && (!keys || keys.includes(toVar))) {
+      theme.colors[toVar] = deriveColor(theme, fromKey, "colors", toVar);
+    }
+  });
+  return theme;
+};
+
 export const computeFrom = (
   theme,
   fromKey,
@@ -177,7 +225,7 @@ export const computeFrom = (
             !missingOnly ||
             !(toVar in theme[toKey]))
         ) {
-          theme[toKey][toVar] = computeVar(theme.colors[fromKey], theme);
+          theme[toKey][toVar] = deriveColor(theme, fromKey, toKey, toVar);
         }
       });
     }

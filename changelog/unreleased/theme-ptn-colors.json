@@ -7,7 +7,7 @@
     },
     {
       "type": "added",
-      "description": "A theme's Color Harmony (complementary, triadic, and others) steers the hues of its automatic PTN colors."
+      "description": "A theme's Color Harmony (complementary, triadic, and others) steers the hues of the colors it derives from others, and of its automatic PTN colors."
     },
     {
       "type": "changed",

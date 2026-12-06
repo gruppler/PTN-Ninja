@@ -11,10 +11,18 @@
 //
 // A theme can name colour harmonies (`theme.harmonies`): the hues that stand
 // in those relationships to its primary colour. Each part's hue is then drawn
-// towards the nearest of them instead.
+// towards the nearest of them instead, as is the hue of every colour the
+// theme derives from another (themes.js).
 
 import { colors } from "quasar";
-import { composite, fromOklch, hueDelta, opaque, toOklch } from "./oklch";
+import {
+  alphaOf,
+  composite,
+  fromOklch,
+  hueDelta,
+  opaque,
+  toOklch,
+} from "./oklch";
 
 const { luminosity } = colors;
 
@@ -106,6 +114,34 @@ export const harmonyHues = (theme) => {
   return hues;
 };
 
+// A hue drawn towards the nearest of the theme's harmony hues
+const harmonizeHue = (h, anchors) => {
+  const delta = anchors
+    .map((anchor) => hueDelta(h, anchor))
+    .reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+  return { h: (h + delta * HARMONY_PULL + 360) % 360, delta };
+};
+
+// A colour the theme derives from another, with its hue drawn towards the
+// nearest of the theme's harmony hues: as light, as vivid (if a screen shows
+// it) and as opaque as it was. A grey is left as it is, as is every colour of
+// a theme without harmonies.
+export const harmonizeColor = (theme, hex) => {
+  const anchors = harmonyHues(theme);
+  if (!anchors.length || typeof hex !== "string") {
+    return hex;
+  }
+  const color = toOklch(opaque(hex));
+  if (color.c < 0.01) {
+    return hex;
+  }
+  const { h, delta } = harmonizeHue(color.h, anchors);
+  if (Math.abs(delta) < 0.5) {
+    return hex;
+  }
+  return fromOklch({ ...color, h }, alphaOf(hex));
+};
+
 export const contrast = (a, b) => {
   const [low, high] = [luminosity(a), luminosity(b)].sort((x, y) => x - y);
   return (high + 0.05) / (low + 0.05);
@@ -155,10 +191,7 @@ export const autoPtnColor = (theme, role, surface) => {
   let { h } = seed;
   const anchors = harmonyHues(theme);
   if (anchors.length) {
-    const delta = anchors
-      .map((anchor) => hueDelta(h, anchor))
-      .reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
-    h = (h + delta * HARMONY_PULL + 360) % 360;
+    ({ h } = harmonizeHue(h, anchors));
   } else {
     const primary = theme.colors.primary
       ? toOklch(opaque(theme.colors.primary))

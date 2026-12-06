@@ -291,6 +291,72 @@ test.describe("theme editor", () => {
       .toBe(before.ptnSpecial1);
   });
 
+  test("a colour harmony steers the colours derived from others, but not one that's set", async ({
+    page,
+  }) => {
+    const choose = async (name) => {
+      await page
+        .locator(".theme-config .q-field")
+        .filter({ has: page.locator("[data-harmonies]") })
+        .locator(".q-select__dropdown-icon")
+        .click();
+      await page.getByRole("option", { name, exact: true }).click();
+      await page.keyboard.press("Escape");
+    };
+    const hue = (hex) =>
+      page.evaluate((hex) => {
+        const [r, g, b] = [1, 3, 5].map(
+          (i) => parseInt(hex.slice(i, i + 2), 16) / 255
+        );
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const d = max - min || 1;
+        const h =
+          max === r
+            ? ((g - b) / d) % 6
+            : max === g
+            ? (b - r) / d + 2
+            : (r - g) / d + 4;
+        return (h * 60 + 360) % 360;
+      }, hex);
+    const apart = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
+    // Every derived colour follows, where only the few they follow show
+    await setManualMode(page, false);
+    await setColor(page, "primary", "#8bc34a");
+    await setColor(page, "secondary", "#607d8b");
+    await expect
+      .poll(async () => (await themeColors(page)).secondary)
+      .toBe("#607d8b");
+    await page.waitForTimeout(200);
+    const before = await themeColors(page);
+    await choose("Monochromatic");
+    await expect
+      .poll(async () => (await themeColors(page)).board1)
+      .not.toBe(before.board1);
+    const after = await themeColors(page);
+    // Nearer the primary colour's hue than it was; the colour it's derived
+    // from is as it was set
+    const primary = await hue(after.primary);
+    expect(apart(await hue(after.board1), primary)).toBeLessThan(
+      apart(await hue(before.board1), primary)
+    );
+    expect(after.secondary).toBe("#607d8b");
+    expect(after.panel).not.toBe(before.panel);
+
+    // In Manual Mode, one that's set stays; the rest follow
+    await setManualMode(page, true);
+    await setColor(page, "board1", "#123456");
+    await expect
+      .poll(async () => (await themeColors(page)).board1)
+      .toBe("#123456");
+    await choose("Complementary");
+    await expect
+      .poll(async () => (await themeColors(page)).board2)
+      .not.toBe(after.board2);
+    expect((await themeColors(page)).board1).toBe("#123456");
+  });
+
   test("colours are picked by lightness, chroma and hue", async ({ page }) => {
     await setManualMode(page, false);
     await page

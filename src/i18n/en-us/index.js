@@ -628,7 +628,7 @@ export default {
     autodetectScroll: "Scroll one mouse wheel tick here",
     checkingForUpdates: "Checking for updates...",
     colorHarmony:
-      "Automatic PTN colors lean toward hues in these relationships with the primary color",
+      "Colors left to the theme lean toward hues in these relationships with the primary color",
     exportSettings: "Save your settings and themes to a file",
     importSettings: "Load settings from a file",
     pasteCode: "Paste the code here",
