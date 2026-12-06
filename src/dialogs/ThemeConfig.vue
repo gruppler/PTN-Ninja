@@ -190,6 +190,7 @@
               :label="$t('theme.' + key)"
               :value="theme.colors[key]"
               :palette="palette"
+              :harmony-hues="harmonyHues"
               @input="setColor(key, $event)"
               @before-show="hide(true)"
               @before-hide="unhide"
@@ -272,6 +273,7 @@
                   :label="$t('theme.ring' + n)"
                   :value="theme.colors[`ring${n}`]"
                   :palette="palette"
+                  :harmony-hues="harmonyHues"
                   @input="setColor(`ring${n}`, $event)"
                   @before-show="hide(true)"
                   @before-hide="unhide"
@@ -299,6 +301,31 @@
           {{ $t("PTN") }}
         </q-item-label>
         <PtnPreview />
+        <!-- The relationships to the primary colour that the picked colours'
+             hues lean towards -->
+        <q-select
+          data-harmonies
+          :value="theme.harmonies || []"
+          @input="setHarmonies"
+          :options="harmonyOptions"
+          :label="$t('Color Harmony')"
+          :hint="$t('hint.colorHarmony')"
+          style="padding-bottom: 2.5em"
+          behavior="menu"
+          transition-show="none"
+          transition-hide="none"
+          emit-value
+          map-options
+          multiple
+          use-chips
+          clearable
+          item-aligned
+          filled
+        >
+          <template v-slot:prepend>
+            <q-icon name="color" />
+          </template>
+        </q-select>
         <q-item v-if="!advanced" dense>
           <q-item-section>
             <q-item-label caption>{{ $t("hint.ptnColors") }}</q-item-label>
@@ -356,6 +383,7 @@
                   :label="surface.label + ': ' + color.label"
                   :value="theme.colors[color.key]"
                   :palette="palette"
+                  :harmony-hues="harmonyHues"
                   @input="setColor(color.key, $event)"
                   @before-show="hide(true)"
                   @before-hide="unhide"
@@ -408,11 +436,13 @@ import {
   themeForExport,
 } from "../themes";
 import {
+  HARMONY_IDS,
   PTN_COLOR_KEYS,
   PTN_ROLE_IDS,
   PTN_SURFACE_IDS,
   autoPtnColors,
   autoPtnKeys,
+  harmonyHues,
   pickPtnColors,
   ptnColorKey,
   ptnSurfaceColor,
@@ -594,6 +624,16 @@ export default {
     isSaved() {
       return isEqual(this.theme, this.initialTheme);
     },
+    harmonyOptions() {
+      return HARMONY_IDS.map((value) => ({
+        value,
+        label: this.$t("harmony." + value),
+      }));
+    },
+    // The hues of the theme's harmonies, offered in each colour picker
+    harmonyHues() {
+      return harmonyHues(this.theme);
+    },
     canShare() {
       return this.$store.state.nativeSharing;
     },
@@ -765,6 +805,18 @@ export default {
       this.updatePalette();
       this.preview();
     }, 100),
+    // The PTN colours left to be picked are picked again for the harmonies
+    setHarmonies(harmonies) {
+      const auto = autoPtnKeys(this.theme);
+      if (harmonies && harmonies.length) {
+        this.$set(this.theme, "harmonies", harmonies);
+      } else {
+        this.$delete(this.theme, "harmonies");
+      }
+      pickPtnColors(this.theme, auto);
+      this.updatePalette();
+      this.preview();
+    },
     // Back to the colour picked for its surface
     resetPtnColor(key) {
       this.theme.colors[key] = autoPtnColors(this.theme)[key];

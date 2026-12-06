@@ -382,18 +382,6 @@ export default {
         }
       }
     }
-
-    &.q-chip--outline {
-      $blur: 0.5em;
-      body.player1Dark & .ply.color1 .square,
-      body.player2Dark & .ply.color2 .square {
-        text-shadow: 0 0 $blur var(--q-color-textLight);
-      }
-      body:not(.player1Dark) & .ply.color1 .square,
-      body:not(.player2Dark) & .ply.color2 .square {
-        text-shadow: 0 0 $blur var(--q-color-textDark);
-      }
-    }
   }
 }
 </style>

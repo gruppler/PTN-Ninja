@@ -8,10 +8,15 @@
 // sets it: the part's own hue, pulled a little towards the theme's primary
 // colour where they're close, as vivid as the theme's own colours, and as
 // light or as dark as it takes to read on that surface.
+//
+// A theme can name colour harmonies (`theme.harmonies`): the hues that stand
+// in those relationships to its primary colour. Each part's hue is then drawn
+// towards the nearest of them instead.
 
 import { colors } from "quasar";
+import { composite, fromOklch, hueDelta, opaque, toOklch } from "./oklch";
 
-const { hexToRgb, rgbToHex, luminosity } = colors;
+const { luminosity } = colors;
 
 // What each colour is for, with the colour it starts from on a light surface
 // and on a dark one
@@ -47,99 +52,64 @@ const VIVID_REFERENCE = 0.13;
 const HUE_REACH = 50;
 const HUE_PULL = 0.3;
 
-//#region colour spaces
-
-const toLinear = (c) => {
-  c /= 255;
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+// The hues of each harmony, as degrees round from the theme's own
+export const HARMONIES = {
+  monochromatic: [0],
+  analogous: [-30, 0, 30],
+  complementary: [0, 180],
+  splitComplementary: [0, 150, 210],
+  triadic: [0, 120, 240],
+  tetradic: [0, 90, 180, 270],
 };
-const fromLinear = (c) =>
-  255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
+export const HARMONY_IDS = Object.keys(HARMONIES);
+// How far a part's hue goes towards the nearest of them: not all the way,
+// so that parts stay apart, and a loss stays nearer red than a road
+const HARMONY_PULL = 0.65;
+// Less chroma than this has no hue to speak of
+const GREY = 0.04;
 
-// OKLCH: lightness 0 to 1, chroma from 0, hue in degrees
-const toOklch = (hex) => {
-  const { r, g, b } = hexToRgb(hex);
-  const [lr, lg, lb] = [r, g, b].map(toLinear);
-  const l = Math.cbrt(
-    0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb
-  );
-  const m = Math.cbrt(
-    0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb
-  );
-  const s = Math.cbrt(
-    0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb
-  );
-  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
-  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-  return {
-    l: L,
-    c: Math.sqrt(A * A + B * B),
-    h: ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360,
-  };
-};
-
-// Linear sRGB, which is outside 0 to 1 for a colour no screen shows
-const oklchToLinear = ({ l, c, h }) => {
-  const A = c * Math.cos((h * Math.PI) / 180);
-  const B = c * Math.sin((h * Math.PI) / 180);
-  const l_ = Math.pow(l + 0.3963377774 * A + 0.2158037573 * B, 3);
-  const m_ = Math.pow(l - 0.1055613458 * A - 0.0638541728 * B, 3);
-  const s_ = Math.pow(l - 0.0894841775 * A - 1.291485548 * B, 3);
-  return [
-    4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
-    -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
-    -0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_,
-  ];
-};
-
-const inGamut = (color) =>
-  oklchToLinear(color).every((c) => c >= -0.0005 && c <= 1.0005);
-
-// The colour as hex, as vivid as a screen can show it at its lightness
-const fromOklch = (color) => {
-  let { c } = color;
-  if (!inGamut(color)) {
-    let low = 0;
-    let high = c;
-    for (let i = 0; i < 16; i++) {
-      c = (low + high) / 2;
-      if (inGamut({ ...color, c })) {
-        low = c;
-      } else {
-        high = c;
-      }
-    }
-    c = low;
+// The hue the theme's harmonies turn on: its primary colour's, or, if that's
+// grey, its most vivid other colour's; null if they're all grey
+const themeHue = (theme) => {
+  const candidates = ["primary", "player1", "player2", "secondary"]
+    .filter((key) => theme.colors[key])
+    .map((key) => toOklch(opaque(theme.colors[key])));
+  if (!candidates.length) {
+    return null;
   }
-  const clamp = (v) => Math.min(1, Math.max(0, v));
-  const [r, g, b] = oklchToLinear({ ...color, c }).map((v) =>
-    Math.round(fromLinear(clamp(v)))
-  );
-  return rgbToHex({ r, g, b });
+  if (candidates[0].c > GREY && theme.colors.primary) {
+    return candidates[0].h;
+  }
+  const most = candidates.reduce((a, b) => (b.c > a.c ? b : a));
+  return most.c > GREY ? most.h : null;
 };
 
-const opaque = (hex) => rgbToHex({ ...hexToRgb(hex), a: undefined });
-
-// `over` drawn on `under`, as one opaque colour
-const composite = (under, over) => {
-  const top = hexToRgb(over);
-  const bottom = hexToRgb(under);
-  const a = top.a === undefined ? 1 : top.a / 100;
-  const mix = (channel) =>
-    Math.round(top[channel] * a + bottom[channel] * (1 - a));
-  return rgbToHex({ r: mix("r"), g: mix("g"), b: mix("b") });
+// The hues of the theme's harmonies, in degrees, each once
+export const harmonyHues = (theme) => {
+  const ids = (theme.harmonies || []).filter((id) => id in HARMONIES);
+  if (!ids.length) {
+    return [];
+  }
+  const base = themeHue(theme);
+  if (base === null) {
+    return [];
+  }
+  const hues = [];
+  ids.forEach((id) => {
+    HARMONIES[id].forEach((turn) => {
+      const hue = Math.round((base + turn + 360) % 360);
+      if (!hues.includes(hue)) {
+        hues.push(hue);
+      }
+    });
+  });
+  return hues;
 };
 
 export const contrast = (a, b) => {
   const [low, high] = [luminosity(a), luminosity(b)].sort((x, y) => x - y);
   return (high + 0.05) / (low + 0.05);
 };
-
-// The way from one hue to another, in degrees, the short way round
-const hueDelta = (from, to) => ((to - from + 540) % 360) - 180;
-
-//#endregion
 
 // The colour a surface is, opaque: the panel shows the background through it
 export const ptnSurfaceColor = (theme, surface) => {
@@ -180,15 +150,24 @@ export const autoPtnColor = (theme, role, surface) => {
   const seedHex = PTN_ROLES[role][lighter ? "onDark" : "onLight"];
   const seed = toOklch(seedHex);
 
-  // The theme's part in it: how vivid, and a lean towards its primary colour
+  // The theme's part in it: how vivid, and a lean towards the nearest hue of
+  // its harmonies, or, without any, towards its primary colour if that's near
   let { h } = seed;
-  const primary = theme.colors.primary
-    ? toOklch(opaque(theme.colors.primary))
-    : null;
-  if (primary && primary.c > 0.04) {
-    const delta = hueDelta(h, primary.h);
-    if (Math.abs(delta) <= HUE_REACH) {
-      h = (h + delta * HUE_PULL + 360) % 360;
+  const anchors = harmonyHues(theme);
+  if (anchors.length) {
+    const delta = anchors
+      .map((anchor) => hueDelta(h, anchor))
+      .reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+    h = (h + delta * HARMONY_PULL + 360) % 360;
+  } else {
+    const primary = theme.colors.primary
+      ? toOklch(opaque(theme.colors.primary))
+      : null;
+    if (primary && primary.c > GREY) {
+      const delta = hueDelta(h, primary.h);
+      if (Math.abs(delta) <= HUE_REACH) {
+        h = (h + delta * HUE_PULL + 360) % 360;
+      }
     }
   }
   const c = seed.c * vividness(theme);
