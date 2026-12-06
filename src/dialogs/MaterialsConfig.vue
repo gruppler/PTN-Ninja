@@ -13,24 +13,11 @@
     :no-backdrop-dismiss="themeUnsaved || seethrough"
     seamless
     ease-maximized
+    :hold-escape="contentsOpen"
     v-bind="$attrs"
   >
     <template v-slot:header>
       <dialog-header icon="materials" :title="page || $t('Materials')">
-        <!-- A part's page: the way back to the list -->
-        <template v-if="page" v-slot:avatar>
-          <q-btn
-            data-material-back
-            icon="arrow_back"
-            :aria-label="$t('Back')"
-            @click="back"
-            dense
-            flat
-            round
-          >
-            <hint>{{ $t("Back") }}</hint>
-          </q-btn>
-        </template>
         <template v-slot:buttons>
           <!-- The theme editor: opened beside this one on a wide
                screen, in its place on a narrow one; open, brought to the
@@ -58,6 +45,15 @@
             v-ripple="false"
             dense
             flat
+          />
+          <!-- In one column, the parts (the theme editor's place for its
+               Contents button) -->
+          <contents-button
+            v-if="oneColumn"
+            ref="contentsBtn"
+            :open="contentsOpen"
+            controls="materials-contents"
+            @click="toggleContents"
           />
         </template>
       </dialog-header>
@@ -95,8 +91,10 @@
       <MaterialEditor
         ref="editor"
         :part="part"
+        :last-part="lastPart"
         @open="openPart"
         @page="page = $event"
+        @layout="oneColumn = !$event"
         :value="materials"
         @input="setMaterials"
         :colors="theme.colors"
@@ -120,6 +118,49 @@
     </q-list>
 
     <template v-slot:footer>
+      <!-- In one column, the Contents: the list of parts, over everything
+           between the header and this footer (the dialog's height not
+           theirs: nothing moves as they open). Hung from the footer's top,
+           which stays put as the dialog scrolls under them -->
+      <div
+        v-if="oneColumn"
+        class="materials-contents"
+        :style="{ height: contentsHeight + 'px' }"
+      >
+        <q-layout container view="hHh Lpr fFf">
+          <contents-drawer
+            id="materials-contents"
+            ref="contents"
+            v-model="contentsOpen"
+            :width="contentsWidth"
+            @restore-focus="focusContentsButton"
+          >
+            <MaterialEditor
+              list
+              :part="part"
+              :last-part="lastPart"
+              @open="choosePart"
+              :value="materials"
+              @input="setMaterials"
+              :colors="theme.colors"
+              @colors="setColors"
+              :checker="Boolean(theme.boardChecker)"
+              :shaped="shaped"
+              :low-quality="lowQuality"
+            >
+              <template v-slot:parts-foot>
+                <q-separator />
+                <ImportButton
+                  data-material-import
+                  :label="$t('Import')"
+                  :placeholder="$t('hint.pasteMaterialsCode')"
+                  :handler="importMaterials"
+                />
+              </template>
+            </MaterialEditor>
+          </contents-drawer>
+        </q-layout>
+      </div>
       <!-- Glass on a built-in theme: its colours kept only as a theme of
            your own -->
       <smooth-reflow height-only>
@@ -250,10 +291,6 @@ export default {
   props: {
     // Whether the theme editor is open too
     otherOpen: Boolean,
-    // Whether the open part's page was pushed over the list's in the
-    // history (Editors.vue keeps it): Back, and the back arrow, return to
-    // the list
-    partPushed: Boolean,
   },
   data() {
     const { ui, themeEditor } = this.$store.state;
@@ -281,8 +318,14 @@ export default {
       ),
       theme,
       name: "",
-      // The part whose page is shown alone, by name, or null
+      // In one column, the part whose controls are shown, by name; or null
       page: null,
+      // One column (the editor's own width): the parts in the Contents,
+      // whether they are open, and their size
+      oneColumn: false,
+      contentsOpen: false,
+      contentsHeight: 0,
+      contentsWidth: 300,
       seethrough: false,
       disablePointerEvents: false,
     };
@@ -360,6 +403,10 @@ export default {
     // The part open, from the route ("flat", "flat:2", …), or null
     part() {
       return this.$route.params.part || null;
+    },
+    // The part last chosen: in one column, shown while none is open
+    lastPart() {
+      return this.$store.state.themeEditor.materialsPart;
     },
     themeHasMaterials() {
       return hasMaterials(this.theme.materials);
@@ -445,6 +492,20 @@ export default {
     },
   },
   watch: {
+    part: {
+      handler(part) {
+        this.$store.dispatch("themeEditor/PART", part);
+      },
+      immediate: true,
+    },
+    // In one column, the Contents fit between the header and the footer,
+    // as these change
+    oneColumn(oneColumn) {
+      this.unwatchSizes();
+      if (oneColumn) {
+        this.$nextTick(this.watchSizes);
+      }
+    },
     // The theme changed elsewhere (the theme editor, taken back, or saved):
     // this editor's copy follows
     "$store.state.ui.theme"(theme) {
@@ -488,35 +549,83 @@ export default {
     this.sendTheme = throttle(this.showTheme, THROTTLE);
   },
   beforeDestroy() {
+    this.unwatchSizes();
     this.restore();
     this.$store.dispatch("themeEditor/TARGET", null);
     this.$store.dispatch("themeEditor/CLOSE", "materials");
   },
   methods: {
-    // A part opened: on a page of its own, over the list in the history
-    // (Back returns to the list); beside the list or in its place
-    // (`replace`), in the list's place
-    openPart(part, replace) {
+    // A part opened, in the place of the one shown (Back closes the
+    // editor, whichever part it shows)
+    openPart(part) {
       if (part === this.part) {
         return;
       }
       // (the route showing this editor, alone or with the theme editor)
-      const route = {
+      this.$router.replace({
         name: this.$route.name,
         params: { part: part || undefined },
-      };
-      if (replace || !part) {
-        this.$router.replace(route);
-      } else {
-        this.$router.push(route);
+      });
+    },
+    // From the Contents, which close: the part's controls from their top
+    // (the one shown, too)
+    choosePart(part) {
+      this.openPart(part);
+      this.$refs.contents.close();
+      const card = this.card();
+      if (card) {
+        card.scrollTo({ top: 0 });
       }
     },
-    // From a part's page to the list, as Back does
-    back() {
-      if (this.partPushed) {
-        this.$router.back();
-      } else {
-        this.openPart(null, true);
+    toggleContents() {
+      this.sizeContents();
+      this.$refs.contents.toggle();
+    },
+    // The Contents closed, focus goes back to their button, if it's still
+    // there
+    focusContentsButton() {
+      const button = this.$refs.contentsBtn;
+      if (button) {
+        button.$el.focus();
+      }
+    },
+    // The Contents as tall as the space between the header and the footer,
+    // and most of the dialog's width, never all of it, so the scrim shows
+    // beside them (as the theme editor's)
+    sizeContents() {
+      const card = this.card();
+      const header = card && card.querySelector(":scope > header");
+      const footer = card && card.querySelector(":scope > footer");
+      // (not drawn yet)
+      if (!header || !footer || !card.offsetHeight) {
+        return;
+      }
+      // (and the half pixel the footer sits low by while the dialog
+      // scrolls, SmallDialog.vue: else they would start that far under the
+      // header)
+      this.contentsHeight = Math.max(
+        0,
+        card.clientHeight - header.offsetHeight - footer.offsetHeight + 0.5
+      );
+      this.contentsWidth = Math.round(Math.min(320, card.clientWidth * 0.85));
+    },
+    watchSizes() {
+      const card = this.card();
+      if (!this.oneColumn || !card || this.sized) {
+        return;
+      }
+      this.sized = card;
+      this.sizes = new ResizeObserver(this.sizeContents);
+      [
+        card,
+        ...card.querySelectorAll(":scope > header, :scope > footer"),
+      ].forEach((element) => this.sizes.observe(element));
+      this.sizeContents();
+    },
+    unwatchSizes() {
+      if (this.sized) {
+        this.sizes.disconnect();
+        this.sized = null;
       }
     },
     hide(disablePointerEvents) {
@@ -750,6 +859,19 @@ export default {
   // (a sheet across the foot of a phone's screen: its whole width)
   .q-dialog__inner--bottom & {
     width: 100%;
+  }
+}
+// In one column, the Contents: over the space above the footer, up to the
+// header. Only the drawer and its scrim take pointers
+.materials-contents {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  pointer-events: none;
+  .q-drawer,
+  .q-drawer__backdrop {
+    pointer-events: auto;
   }
 }
 // The save row is as wide as the card, and never widens it: its hint wraps

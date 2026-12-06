@@ -1,8 +1,10 @@
 // @ts-check
-// The materials editor's pages and the system's Back: on a phone, a part's
-// page is a route of its own, so Back returns to the list of parts, as the
-// header's back arrow does; beside the list (two panes), Back closes the
-// editor, as Settings' does when wide.
+// The materials editor and the system's Back: on a phone (one column), the
+// list of parts is the editor's Contents, and a part chosen there shows in
+// the place of the one shown, so Back closes the editor, as it does beside
+// the list (two panes), and as Settings' does when wide. (Task 53: before
+// it, a part's page was a route of its own over the list's, and Back
+// returned to the list.)
 const { test, expect, devices } = require("@playwright/test");
 
 test.use({ ...devices["Pixel 5"] });
@@ -10,8 +12,9 @@ test.use({ ...devices["Pixel 5"] });
 const path = (page) => page.evaluate(() => window.app.$route.path);
 const dialog = (page) => page.locator(".materials-config .dialog-content");
 const editing = (page) => dialog(page).locator("[data-material-editing]");
-const parts = (page) => dialog(page).locator(".material-parts");
 const backButton = (page) => dialog(page).locator("[data-material-back]");
+const contentsButton = (page) => dialog(page).locator("header .contents-btn");
+const contents = (page) => page.locator("#materials-contents .q-drawer");
 const partRow = (page, key) =>
   dialog(page).locator(`[data-material-part="${key}"]`);
 const flatColor = (page) =>
@@ -26,40 +29,26 @@ const openMaterials = async (page) => {
   });
   await expect(dialog(page)).toBeVisible();
 };
+const openContents = async (page) => {
+  await contentsButton(page).tap();
+  await expect(contents(page)).toBeInViewport();
+};
+// A part chosen in the Contents: its controls, the Contents closed
 const openPart = async (page, key) => {
-  await partRow(page, key).click();
+  await openContents(page);
+  await partRow(page, key).tap();
   await expect.poll(() => path(page)).toBe(`/materials/${key}`);
   await expect(editing(page)).toHaveAttribute("data-material-editing", key);
-  await expect(parts(page)).toHaveCount(0);
-};
-const atList = async (page) => {
-  await expect.poll(() => path(page)).toBe("/materials");
-  await expect(parts(page)).toBeVisible();
-  await expect(backButton(page)).toHaveCount(0);
-  await expect(dialog(page).locator("header")).toContainText("Materials");
+  await expect(contents(page)).not.toBeInViewport();
 };
 
-test("on a phone, Back from a part's page returns to the parts", async ({
+test("on a phone, Back from a part chosen in the Contents closes the editor", async ({
   page,
 }) => {
   await openMaterials(page);
+  await expect(backButton(page)).toHaveCount(0);
   await openPart(page, "flat");
-  // A built-in theme's colour changed, not saved: closing would put it back
-  const opaque = await flatColor(page);
-  await editing(page).locator('[data-texture="glass"]').click();
-  await expect.poll(() => flatColor(page)).not.toBe(opaque);
-  const glass = await flatColor(page);
-
-  await page.goBack();
-  await atList(page);
-  await expect(dialog(page)).toBeVisible();
-  // (the editor still open: nothing put back)
-  expect(await flatColor(page)).toBe(glass);
-
-  // The back arrow does the same, and then Back closes the editor
   await openPart(page, "cap");
-  await backButton(page).click();
-  await atList(page);
   await page.goBack();
   await expect(dialog(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toBe("/");
@@ -79,8 +68,8 @@ test("a part's route opens that part", async ({ page }) => {
   await page.goto("/materials/cap");
   await expect(editing(page)).toHaveAttribute("data-material-editing", "cap");
   await expect(dialog(page).locator("header")).toContainText("Capstones");
-  await backButton(page).click();
-  await atList(page);
+  await expect(backButton(page)).toHaveCount(0);
+  await expect(contentsButton(page)).toBeVisible();
 });
 
 test("beside the list, Back closes the editor", async ({ page }) => {
@@ -101,76 +90,37 @@ test("beside the list, Back closes the editor", async ({ page }) => {
   await expect.poll(() => path(page)).toBe("/");
 });
 
-test("on a phone, Back returns to the list where it was scrolled", async ({
-  page,
-}) => {
+// (task 53, where the list came back scrolled where it was) The Contents
+// open on the part shown, scrolled into view
+test("on a phone, the Contents open on the part shown", async ({ page }) => {
   await openMaterials(page);
-  const scroller = dialog(page);
-  await partRow(page, "frame").scrollIntoViewIfNeeded();
-  const top = await scroller.evaluate((el) => el.scrollTop);
-  expect(top).toBeGreaterThan(50);
   await openPart(page, "frame");
-  await page.goBack();
-  await atList(page);
-  await expect
-    .poll(() => scroller.evaluate((el) => el.scrollTop))
-    .toBeGreaterThan(top - 2);
+  await openContents(page);
+  await expect(partRow(page, "frame")).toHaveAttribute(
+    "aria-current",
+    "location"
+  );
   await expect(partRow(page, "frame")).toBeInViewport();
+  await expect(partRow(page, "frame")).toBeFocused();
 });
 
-// Focus stays in the editor as its page changes: from the keyboard, on the
-// part page's back arrow going in and on the part's row coming back; from a
-// tap, on the page itself
+// Focus stays in the editor as the part shown changes: from the keyboard,
+// on the part's entry as the Contents open and on their button as they
+// close; from a tap, on the button too
 test("a page change keeps focus in the editor", async ({ page }) => {
   await openMaterials(page);
-  const focusedIn = () =>
-    page.evaluate(() => {
-      const el = document.activeElement;
-      return Boolean(el && el.closest(".materials-config .dialog-content"));
-    });
+  await contentsButton(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(contents(page)).toBeInViewport();
+  await expect(
+    page.locator("#materials-contents [aria-current]")
+  ).toBeFocused();
   await partRow(page, "flat").focus();
   await page.keyboard.press("Enter");
   await expect(editing(page)).toHaveAttribute("data-material-editing", "flat");
-  await expect(backButton(page)).toBeFocused();
-  await page.keyboard.press("Enter");
-  await atList(page);
-  await expect(partRow(page, "flat")).toBeFocused();
+  await expect(contents(page)).not.toBeInViewport();
+  await expect(contentsButton(page)).toBeFocused();
 
-  await partRow(page, "cap").tap();
-  await expect(editing(page)).toHaveAttribute("data-material-editing", "cap");
-  await expect.poll(focusedIn).toBe(true);
-  await backButton(page).tap();
-  await atList(page);
-  await expect.poll(focusedIn).toBe(true);
-});
-
-// A flick of the list as it comes back is the user's: it is not pulled back
-// to where the list was
-test("on a phone, the list scrolled as it comes back stays scrolled", async ({
-  page,
-}) => {
-  await openMaterials(page);
-  const scroller = dialog(page);
-  await partRow(page, "frame").scrollIntoViewIfNeeded();
-  const top = await scroller.evaluate((el) => el.scrollTop);
-  expect(top).toBeGreaterThan(50);
-  await openPart(page, "frame");
-  await page.goBack();
-  await expect(parts(page)).toBeVisible();
-  const box = await scroller.boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.wheel(0, -top);
-  // Once the list is no longer kept in place (its follow loop over: ended
-  // by the wheel, or else by the page's easing), it goes where the wheel
-  // takes it
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () => document.querySelector(".material-editor").__vue__.followScroller
-      )
-    )
-    .toBeFalsy();
-  await expect
-    .poll(() => scroller.evaluate((el) => el.scrollTop))
-    .toBeLessThan(top / 2);
+  await openPart(page, "cap");
+  await expect(contentsButton(page)).toBeFocused();
 });

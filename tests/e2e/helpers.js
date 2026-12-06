@@ -803,8 +803,27 @@ const reveal = async (locator) => {
   return locator;
 };
 
+// The materials editor's list of parts (`card`, its .dialog-content)
+// shown: in one column, its Contents opened (task 53); beside the editor,
+// shown already
+const showParts = async (card) => {
+  // (a change of layout over: the list beside the editor faded out)
+  await expect(card.locator(".material-fade-leave-active")).toHaveCount(0);
+  const button = card.locator("header .contents-btn");
+  if (
+    (await button.count()) &&
+    (await button.getAttribute("aria-expanded")) !== "true"
+  ) {
+    await button.click();
+    await expect(
+      card.page().locator("#materials-contents .q-drawer")
+    ).toBeInViewport();
+  }
+};
+
 module.exports = {
   reveal,
+  showParts,
   clickBeside,
   SEP,
   PLAIN_THEMES,
