@@ -28,8 +28,10 @@ const outputProps = [
 // Remove any key:"..." attributes (e.g. name:"Tiltak 7s") from the message
 // before scanning for stats. Otherwise free-form names can collide with the
 // loose regexes used by getMS/getEvaluation/getDepth/getEvalMark/etc.
+const QUOTED_ATTRS = /[a-z][a-z0-9_]*:"(?:[^"\\]|\\.)*"/gi;
+
 export function stripQuotedAttrs(message) {
-  return message.replace(/[a-z][a-z0-9_]*:"(?:[^"\\]|\\.)*"/gi, "");
+  return message.replace(QUOTED_ATTRS, "");
 }
 
 export function getDepth(message) {
@@ -179,18 +181,20 @@ export function getPVAfter(message) {
 
 // Per-ply clock remaining, stored while spectating a PlayTak game as e.g.
 // "clock1:4:32" / "clock2:0:08.34" / "clock1:1:05:30". The final segment may
-// carry decimal seconds. Returns the remaining time in milliseconds.
-export function getClockMs(message, player) {
-  const matches = stripQuotedAttrs(message).match(
-    new RegExp(
-      `(?:\\W|^)clock${player}\\s*[:=]\\s*(\\d+(?::\\d{1,2})*(?:\\.\\d+)?)(?:\\W|$)`,
-      "i"
-    )
+// carry decimal seconds. One pattern for reading and for removing the tags.
+const clockTagPattern = (player, flags) =>
+  new RegExp(
+    `(\\W|^)clock${player}\\s*[:=]\\s*(\\d+(?::\\d{1,2})*(?:\\.\\d+)?)(?=\\W|$)`,
+    flags
   );
+
+// Returns the remaining time in milliseconds.
+export function getClockMs(message, player) {
+  const matches = stripQuotedAttrs(message).match(clockTagPattern(player, "i"));
   if (!matches) {
     return null;
   }
-  const parts = matches[1].split(":");
+  const parts = matches[2].split(":");
   let seconds = 0;
   for (let i = 0; i < parts.length; i++) {
     // Only the last segment may be fractional.
@@ -204,14 +208,25 @@ export function getClockMs(message, player) {
   return Math.round(seconds * 1000);
 }
 
-// The message without its clock tags, e.g. "clock1:4:32 #good" → "#good"
+// The message without the clock tags getClockMs reads, keeping the rest:
+// "clock1:4:32 #good" → "#good", "(clock1:4:32) good" → "good". Tags inside
+// a quoted attribute (name:"…") are text, as getClockMs treats them.
 export function stripClockTags(message) {
-  return message
-    .replace(
-      /(^|\s+)clock[12]\s*[:=]\s*\d+(?::\d{1,2})*(?:\.\d+)?(?=\s|$)/gi,
-      ""
-    )
-    .trim();
+  const strip = (text) =>
+    text
+      // With the space before it, but not other punctuation
+      .replace(clockTagPattern("[12]", "gi"), (match, before) =>
+        /\s/.test(before) ? "" : before
+      )
+      // A tag in brackets of its own goes with them
+      .replace(/\s*[([]\s*[)\]]/g, "");
+  let result = "";
+  let last = 0;
+  for (const quoted of message.matchAll(QUOTED_ATTRS)) {
+    result += strip(message.slice(last, quoted.index)) + quoted[0];
+    last = quoted.index + quoted[0].length;
+  }
+  return (result + strip(message.slice(last))).trim();
 }
 
 export function getVisits(message) {

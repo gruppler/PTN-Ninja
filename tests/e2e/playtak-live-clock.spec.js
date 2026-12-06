@@ -409,35 +409,43 @@ test.describe("PlayTak live clocks", () => {
     });
   }
 
-  test("a server undo keeps what else a hand-edited clock note says", async ({
-    page,
-  }) => {
-    const server = await mockPlaytakServer(page, OPENING_MOVES);
-    await startFollowing(page);
-    server.time(50000, 50000);
-    await expect.poll(() => clockNotes(page)).toEqual([["f5", 50000]]);
-    const f5Notes = () =>
-      page.evaluate(() => {
+  for (const [edited, kept] of [
+    [(clock) => `${clock} #good a strong move`, "#good a strong move"],
+    [(clock) => `(${clock}) a strong move`, "a strong move"],
+    [(clock) => `${clock} by:"clock2:0:50 fan"`, 'by:"clock2:0:50 fan"'],
+  ]) {
+    test(`a server undo keeps what else a hand-edited clock note says: ${kept}`, async ({
+      page,
+    }) => {
+      const server = await mockPlaytakServer(page, OPENING_MOVES);
+      await startFollowing(page);
+      server.time(50000, 50000);
+      await expect.poll(() => clockNotes(page)).toEqual([["f5", 50000]]);
+      const f5Notes = () =>
+        page.evaluate(() => {
+          const ply = window.app.$game.plies[3];
+          const notes = window.app.$store.state.game.comments.notes[ply.id];
+          return (notes || []).map((note) => note.message);
+        });
+      const [message] = await f5Notes();
+      await page.evaluate((message) => {
         const ply = window.app.$game.plies[3];
-        const notes = window.app.$store.state.game.comments.notes[ply.id];
-        return (notes || []).map((note) => note.message);
-      });
-    const [message] = await f5Notes();
-    await page.evaluate((message) => {
-      const ply = window.app.$game.plies[3];
-      return window.app.$store.dispatch("game/EDIT_NOTE", {
-        plyID: ply.id,
-        index: 0,
-        message: `${message} #good a strong move`,
-      });
-    }, message);
+        return window.app.$store.dispatch("game/EDIT_NOTE", {
+          plyID: ply.id,
+          index: 0,
+          message,
+        });
+      }, edited(message));
+      // Still read as the clock reading it was
+      await expect.poll(() => clockNotes(page)).toEqual([["f5", 50000]]);
 
-    await insert(page, ["c1"]);
-    server.undo();
-    await expect.poll(() => synced(page)).toBe(3);
-    await expect.poll(f5Notes).toEqual(["#good a strong move"]);
-    expect(await clockNotes(page)).toEqual([]);
-  });
+      await insert(page, ["c1"]);
+      server.undo();
+      await expect.poll(() => synced(page)).toBe(3);
+      await expect.poll(f5Notes).toEqual([kept]);
+      expect(await clockNotes(page)).toEqual([]);
+    });
+  }
 
   test("a server undo with nothing after it takes back the synced count", async ({
     page,
