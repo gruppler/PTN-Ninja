@@ -926,7 +926,12 @@ export function createScene(
   const rescale = () => {
     clockBase = clockNow();
     clockStart = performance.now();
+    const was = timeScale;
     timeScale = (askedScale * speed) / slowMotion;
+    // (held: as far set back on the clock, at the new rate)
+    if (clockHeldAt !== null && timeScale > 0) {
+      clockBack *= was / timeScale;
+    }
   };
   let clockBase = 0;
   let clockStart = performance.now();
@@ -1057,12 +1062,14 @@ export function createScene(
     if (onMoveWaits) onMoveWaits();
   };
   // Whether the waiting move may start at this frame: what it draws ready,
-  // nothing compiling under it, and nothing new the frame would show left
-  // out for want of its program
+  // nothing compiling under it, and nothing the frame would show held or
+  // left out for want of its program
   const mayStart = () => {
     if (!background) return true;
     if (!background.canStart(waitingMove.objects)) return false;
-    return background.drawable(shownLast).hide.length === 0;
+    // (nor in a frame that will be held: it starts in one that is drawn)
+    const { hold, hide } = background.drawable(shownLast);
+    return !hold && hide.length === 0;
   };
   // The waiting move starts from `now`, its landings' sounds with it
   // ("started"); or it ends where it is going, unseen, and they are not

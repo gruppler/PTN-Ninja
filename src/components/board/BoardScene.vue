@@ -554,13 +554,16 @@ export default {
         // Another game's pieces keep no yaw from this one's
         forget: !sameGame,
       });
+      const { animating, turning, moving } = this.scene.stats();
       if (this.pieceSounds) {
-        player.release(this.pieceSounds);
+        // (pieces that move set off now: timed from here, as the scene's
+        // landings are, not from when the sound was asked for, a commit's
+        // work earlier; else as they were asked)
+        player.release(this.pieceSounds, { late: moving > 0 && !turn });
         this.pieceSounds = null;
       }
 
       this.given("pieces");
-      const { animating, turning } = this.scene.stats();
       if (animating) {
         if (turn) {
           this.turning = true;

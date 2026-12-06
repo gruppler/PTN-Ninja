@@ -284,9 +284,10 @@ const firstEntry = async (browserType, baseURL, tier) => {
 
 // The bars: what the first entry compiles before its first frame, which
 // waits only for what it draws (the rest made behind it), at each tier
-// (ANGLE on the GPU, at f49d6b8f: low 15 programs, 314025 characters, 74
-// reads; medium 16, 347791, 86; high 16, 347787, 86), with room for a
-// little growth: two programs more, a tenth more source and texture reads.
+// (ANGLE on the GPU, measured at 62b2c603, whose counts are f49d6b8f's own:
+// low 15 programs, 314025 characters, 74 reads; medium 16, 347791, 86;
+// high 16, 347787, 86), with room for a little growth: two programs more, a
+// tenth more source and texture reads.
 // (All of it before the first frame, at 251ab052, the fragment shaders
 // alone, as the vertex ones were not translated then: low 31, 538990, 114;
 // medium 36, 867141, 185; high 38, 993797, 343.) 21fa8a43's shadow taps, a
@@ -798,7 +799,7 @@ const backgroundDone = (page) =>
 
 // Plays `ply` (at `timeScale`) and follows it to rest, frame drawn by
 // frame: { at (when played, performance.now()), before (each piece's place
-// then, by id), frames ([{ t, moving, pieces }] for each frame drawn, the
+// then, by id), frames ([{ t, moving, faded, pieces }] for each frame drawn, the
 // pieces' places as drawn in it), stats (the scene's then), landings,
 // compiles (window.__compiles since it was played) }. `speed`: Animation
 // Speed set to it once the ply is played (while the move waits, if it does).
@@ -838,6 +839,7 @@ const followMove = (
             frames.push({
               t: performance.now(),
               moving: stats.moving,
+              faded: stats.faded,
               pieces: place(),
             });
             if (stats.moveStartedAt !== null && stats.moveStartedAt >= at) {
@@ -1021,6 +1023,9 @@ test.describe("what the first frame waits for", () => {
   }) => {
     const { browser, page } = await enterFresh(playwright, baseURL, {
       ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      // (each program held back a second: the first move waits, however
+      // fast the GPU)
+      scene: { programDelay: 1000 },
     });
     try {
       const seen = [];
@@ -1109,6 +1114,40 @@ test.describe("what the first frame waits for", () => {
       expect(Math.abs(sound - lands)).toBeLessThan(40);
       expect(stats.framePrograms).toBe(0);
       expect(move.compiles.filter(({ behind }) => !behind)).toEqual([]);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  // A waiting move's own faded look (the stack's foot buried past the carry
+  // limit) is put off with it: drawn as its piece lands, not before
+  test("a waiting move's faded look comes as it lands", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "3"]\n\n1. a1 c3 2. b1 b3 3. b1< b3> 4. b1 b2 5. b1< b2> 6. b1 a2',
+      scene: { programDelay: 1500 },
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const move = await followMove(page, "b1<");
+      const started = move.stats.moveStartedAt;
+      const lands = started + move.landings[move.landings.length - 1] * 1000;
+      const early = move.frames.filter(
+        ({ t, faded }) => t < lands - 1000 / 60 && faded > 0
+      );
+      console.log(
+        `waited ${Math.round(
+          started - move.at
+        )} ms; faded first drawn ${Math.round(
+          (move.frames.find(({ faded }) => faded > 0) || { t: NaN }).t - lands
+        )} ms from its landing`
+      );
+      expect(move.stats.waitedMoves, "the move waited").toBe(1);
+      expect(early, "faded before it lands").toEqual([]);
+      expect(move.frames[move.frames.length - 1].faded).toBeGreaterThan(0);
       expect(appErrors(page)).toEqual([]);
     } finally {
       await browser.close();

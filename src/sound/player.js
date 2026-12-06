@@ -54,6 +54,9 @@ const making = new Set();
 // those not claimed
 let held = [];
 let heldTimer = null;
+// The landings suspend has held and resume or forget not yet taken (each
+// suspend's list), which retime moves with the rest
+const suspendedNow = new Set();
 // Landings waiting for a suspended context to start, each until the time, on
 // performance.now()'s clock, it would be too late to play
 let waiting = [];
@@ -212,6 +215,10 @@ export const player = {
         if (sound.request) sound.request.start = sound.start;
       }
     });
+    // (suspended: as far ahead as they were, at the new speed)
+    suspendedNow.forEach((suspended) =>
+      suspended.forEach((entry) => (entry.left *= stretch))
+    );
   },
 
   /**
@@ -271,6 +278,7 @@ export const player = {
    */
   suspend() {
     const suspended = [];
+    suspendedNow.add(suspended);
     const context = player.context;
     if (!context) return suspended;
     const now = context.currentTime;
@@ -303,6 +311,7 @@ export const player = {
    * @param {number} [back]
    */
   resume(suspended, back = 0) {
+    suspendedNow.delete(suspended);
     const context = player.context;
     suspended.forEach(({ sound, slot, left, context: was }) => {
       if (was !== context) return;
@@ -337,6 +346,7 @@ export const player = {
    * @param {object[]} suspended
    */
   forget(suspended) {
+    suspendedNow.delete(suspended);
     suspended.forEach(({ slot }) => {
       // (a sound started ahead was stopped as it was suspended)
       if (!slot) return;
@@ -487,6 +497,7 @@ export const player = {
     held = [];
     clearTimeout(heldTimer);
     heldTimer = null;
+    suspendedNow.clear();
     pools = new Map();
     epoch++;
     quietUntil = 0;
