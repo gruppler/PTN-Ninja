@@ -60,7 +60,7 @@
          inside it -->
     <q-layout
       class="theme-config-layout"
-      :style="{ width: layoutWidth + 'px' }"
+      :style="{ minWidth: layoutWidth + 'px' }"
       view="hHh Lpr fFf"
       container
     >
@@ -674,8 +674,8 @@ export default {
     docked() {
       return this.$q.screen.width >= DOCKED_MIN_WIDTH;
     },
-    // The sections, and the contents if docked beside them (a sheet, or
-    // maximized: the screen's width, CSS)
+    // The sections, and the contents if docked beside them: the layout's
+    // least width
     layoutWidth() {
       return SECTIONS_WIDTH + (this.docked ? CONTENTS_WIDTH : 0);
     },
@@ -1190,19 +1190,16 @@ export default {
 </script>
 
 <style lang="scss">
-// As tall as a large dialog, and as wide as its sections and their
-// contents docked beside them: shorter where the window (Quasar's cap on
-// a dialog) or the sheet is, its sections scrolling inside it
+// As tall as a large dialog, and at least as wide as its sections and
+// their contents docked beside them (wider with the header, maximized, or
+// as a sheet across the foot of a phone's screen): shorter where the
+// window (Quasar's cap on a dialog) or the sheet is, its sections
+// scrolling inside it
 .theme-config-layout {
   flex: 1 1 700px;
   height: 700px;
   min-height: 0;
   max-width: 100%;
-  // (maximized, or a sheet across the foot of a phone's screen)
-  .q-dialog__inner--maximized &,
-  .q-dialog__inner--bottom & {
-    width: 100% !important;
-  }
 }
 // At the foot of a phone's screen, no taller than the materials editor's
 // sheet: the board's top rows show above it, and take its taps (the dialog
