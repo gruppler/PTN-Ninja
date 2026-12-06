@@ -3,6 +3,7 @@ import { Loading } from "quasar";
 import Game from "../../Game";
 import { pliesEqual } from "../../Game/PTN/Ply";
 import Tag from "../../Game/PTN/Tag";
+import { getMainlinePlies } from "../../bots/liveFollow";
 
 const PLAYTAK_WS_HOST = process.env.PLAYTAK_BETA
   ? "beta.playtak.com"
@@ -890,7 +891,7 @@ const getPlaytakMainlinePlies = (game) => {
     return [];
   }
 
-  return game.plies.filter((ply) => ply && !ply.branch && ply.text !== "--");
+  return getMainlinePlies(game.plies);
 };
 
 const isPlaytakMainlineEnded = (game) => {
@@ -1914,9 +1915,10 @@ export const followPlaytakGame = ({
       ) {
         session.lastTimerTurn = session.lastTimerTurn === 1 ? 2 : 1;
         dispatch("SET_GAME_TIMER_TURN", session.lastTimerTurn);
-        // The undone ply (and its clock note) is removed; reset clock tracking
-        // so the next move records cleanly against the new last ply. Any
-        // deferred reading described the ply being removed, so drop it too.
+        // The undone ply is removed, or, with the spectator's moves after it,
+        // kept unplayed; either way its clock note goes. Reset clock tracking
+        // so the next move records cleanly against the new last synced ply.
+        // Any deferred reading described the undone ply, so drop it too.
         session.lastClockedPlyID = null;
         session.lastClockedMs = 0;
         session.pendingClock = null;
@@ -1928,9 +1930,7 @@ export const followPlaytakGame = ({
           // The undone ply is the last *synced* main-line ply, which is not
           // the last main-line ply when the user has scratch moves after the
           // live position.
-          const mainline = game.plies.filter(
-            (ply) => ply && !ply.branch && ply.text !== "--"
-          );
+          const mainline = getPlaytakMainlinePlies(game);
           const synced = Math.min(
             Math.max(0, parseInteger(session.syncedMainlineCount, 0)),
             mainline.length
@@ -1954,6 +1954,7 @@ export const followPlaytakGame = ({
                 playtakID: session.id,
                 syncedMainlineCount: session.syncedMainlineCount,
               });
+              dispatch("REMOVE_PLAYTAK_CLOCK_NOTES", undonePly.id);
             }
           }
         }

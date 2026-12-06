@@ -2258,6 +2258,26 @@ export const SET_PLAYTAK_CLOCK_NOTE = (
   dispatch("SAVE_CURRENT_GAME", true);
 };
 
+// Remove the clock notes on a ply, as for one the players have taken back
+export const REMOVE_PLAYTAK_CLOCK_NOTES = ({ commit, dispatch }, plyID) => {
+  const game = Vue.prototype.$game;
+  const notes = game && game.notes && game.notes[plyID];
+  if (!notes) {
+    return;
+  }
+  const indices = notes
+    .map((note, index) =>
+      note && (note.clock1 != null || note.clock2 != null) ? index : -1
+    )
+    .filter((index) => index >= 0);
+  if (!indices.length) {
+    return;
+  }
+  // From the last, so the earlier indices still hold
+  indices.reverse().forEach((index) => commit("REMOVE_NOTE", { plyID, index }));
+  dispatch("SAVE_CURRENT_GAME", true);
+};
+
 export const ADD_NOTES = ({ commit, dispatch }, payload) => {
   const messages =
     payload && payload.messages !== undefined ? payload.messages : payload;

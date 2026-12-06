@@ -3,6 +3,14 @@
 // store and bot references so the rules live in one place and the bot,
 // its store watcher and the sweep all agree on what "the live frontier" is.
 
+// The main line's plies, in the order the game holds them (by ID), without
+// a placeholder for a first move skipped. One rule for every reader of "the
+// main line" in a live game: the store's getters, the PlayTak sync and the
+// bot.
+export function getMainlinePlies(plies) {
+  return (plies || []).filter((p) => p && !p.branch && p.text !== "--");
+}
+
 // Main-line ply IDs in order. For live PlayTak games the main line is
 // capped to the server-synced count, so speculative spectator moves at the
 // tip are never treated as a player's move. Returns null when there is

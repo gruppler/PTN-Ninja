@@ -46,6 +46,10 @@ async function mockPlaytakServer(page, moves) {
     time(time1, time2) {
       send(`Game#${GAME_ID} Timems ${time1} ${time2}`);
     },
+    undo() {
+      state.moves.pop();
+      send(`Game#${GAME_ID} Undo`);
+    },
   };
 }
 
@@ -61,7 +65,7 @@ const synced = (page) =>
     () => window.app.$store.state.game.config.playtakSyncedMainline
   );
 
-async function startFollowing(page) {
+async function startFollowing(page, moves = OPENING_MOVES.length) {
   await page.goto("/");
   await page.waitForFunction(
     () =>
@@ -76,28 +80,34 @@ async function startFollowing(page) {
     window.app.$store.dispatch("game/FOLLOW_PLAYTAK_GAME", { id });
   }, GAME_ID);
   await expect
+    .poll(
+      () =>
+        page.evaluate(
+          (id) =>
+            String((window.app.$store.state.game.config || {}).playtakID) ===
+            String(id),
+          GAME_ID
+        ),
+      { timeout: 15000 }
+    )
+    .toBe(true);
+  await expect
     .poll(() => mainline(page), { timeout: 15000 })
-    .toHaveLength(OPENING_MOVES.length);
+    .toHaveLength(moves);
 }
 
-// What each player's clock shows, and whether it is counting down
+// What each player's clock shows
 const clocks = (page) =>
   page.evaluate(() => {
     const text = (player) => {
       const el = document.querySelector(`.game-time.player${player}`);
       return el ? el.textContent.replace(/\s+/g, "") : null;
     };
-    const timer = document.querySelector(".game-timer-container");
-    return {
-      ticking: timer ? timer.__vue__.shouldTick : null,
-      1: text(1),
-      2: text(2),
-    };
+    return { 1: text(1), 2: text(2) };
   });
 
 // One player's clock counts down: two readings differ. The other's holds.
 async function expectTicking(page, player) {
-  await expect.poll(async () => (await clocks(page)).ticking).toBe(true);
   const before = await clocks(page);
   await expect
     .poll(async () => (await clocks(page))[player])
@@ -106,8 +116,21 @@ async function expectTicking(page, player) {
   expect((await clocks(page))[other]).toBe(before[other]);
 }
 
+// Neither clock is counting down. A running clock shows its last reading
+// less the time since it came, so with that reading put 5 s further back it
+// would show 5 s less at once; a held one shows the same.
 async function expectStill(page, shown) {
-  await expect.poll(() => clocks(page)).toEqual({ ticking: false, ...shown });
+  await page.evaluate(() => {
+    const store = window.app.$store;
+    const config = store.state.game.config;
+    return store.dispatch("game/SET_GAME_TIME", {
+      time1: config.gameTime1,
+      time2: config.gameTime2,
+      lastTimeUpdate: config.gameLastTimeUpdate - 5000,
+      timerTurn: config.gameTimerTurn,
+    });
+  });
+  await expect.poll(() => clocks(page)).toEqual(shown);
 }
 
 // The move the board is on, and whether it's done
@@ -116,6 +139,15 @@ const at = (page) =>
     const { ply, plyIsDone } = window.app.$store.state.game.position;
     return ply ? ply.text + (plyIsDone ? "" : " (not done)") : null;
   });
+
+const insert = async (page, plies) => {
+  for (const ply of plies) {
+    await page.evaluate(
+      (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
+      ply
+    );
+  }
+};
 
 const goTo = (page, index, isDone = true) =>
   page.evaluate(
@@ -159,15 +191,16 @@ test.describe("PlayTak live clocks", () => {
     // White to move
     await expectTicking(page, 1);
 
-    // Back a move: the clocks as they were then
+    // Back a move: the clocks as they were then, the time control's start
     await goTo(page, 2);
-    await expect.poll(async () => (await clocks(page)).ticking).toBe(false);
+    await expectStill(page, { 1: "10:00", 2: "10:00" });
 
     // A move played while at the last move: the board follows, and the
     // other clock runs
     await goTo(page, 3);
     server.play("P C1", 48000, 50000);
     await expect.poll(() => synced(page)).toBe(5);
+    await expect.poll(() => at(page)).toBe("c1");
     await expectTicking(page, 2);
     expect(await clockNotes(page)).toEqual([
       ["f5", 50000],
@@ -184,12 +217,7 @@ test.describe("PlayTak live clocks", () => {
     await expectTicking(page, 1);
 
     // Three moves ahead, then back to the first of them
-    for (const ply of ["c1", "e6", "d1"]) {
-      await page.evaluate(
-        (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
-        ply
-      );
-    }
+    await insert(page, ["c1", "e6", "d1"]);
     expect(await mainline(page)).toHaveLength(7);
     await goTo(page, 4);
 
@@ -210,8 +238,7 @@ test.describe("PlayTak live clocks", () => {
 
     // 4. The tip of the spectator's line, not reached: held
     await goTo(page, 6);
-    await expect.poll(async () => (await clocks(page)).ticking).toBe(false);
-    expect((await clocks(page))[1]).toBe("48.0");
+    await expectStill(page, { 1: "48.0", 2: "47.0" });
 
     // 5. The players reach it: black's clock runs there
     server.play("P D1", 46000, 47000);
@@ -233,12 +260,7 @@ test.describe("PlayTak live clocks", () => {
     const server = await mockPlaytakServer(page, OPENING_MOVES);
     await startFollowing(page);
     server.time(50000, 50000);
-    for (const ply of ["c1", "e6"]) {
-      await page.evaluate(
-        (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
-        ply
-      );
-    }
+    await insert(page, ["c1", "e6"]);
     await goTo(page, 3);
     await expect.poll(() => at(page)).toBe("f5");
 
@@ -246,5 +268,44 @@ test.describe("PlayTak live clocks", () => {
     await expect.poll(() => synced(page)).toBe(5);
     await expect.poll(() => at(page)).toBe("d1");
     await expectTicking(page, 2);
+  });
+
+  test("before the first move, the clocks hold, whatever the spectator plays", async ({
+    page,
+  }) => {
+    const server = await mockPlaytakServer(page, []);
+    await startFollowing(page, 0);
+    await insert(page, ["a1"]);
+    // Back to the start, the position the players are at
+    await goTo(page, 0, false);
+    server.time(50000, 50000);
+    await expect.poll(async () => (await clocks(page))[1]).toBe("50.0");
+    await expectStill(page, { 1: "50.0", 2: "50.0" });
+  });
+
+  test("a server undo leaves no clock note on the move it takes back", async ({
+    page,
+  }) => {
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await startFollowing(page);
+    server.time(50000, 50000);
+    await expect.poll(() => clockNotes(page)).toEqual([["f5", 50000]]);
+
+    // With a move of the spectator's after it, the undone move stays, unplayed
+    await insert(page, ["c1"]);
+    server.undo();
+    await expect.poll(() => synced(page)).toBe(3);
+    expect(await mainline(page)).toHaveLength(5);
+    await expect.poll(() => clockNotes(page)).toEqual([]);
+  });
+
+  test("a server undo with nothing after it takes back the synced count", async ({
+    page,
+  }) => {
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await startFollowing(page);
+    server.undo();
+    await expect.poll(() => mainline(page)).toHaveLength(3);
+    expect(await synced(page)).toBe(3);
   });
 });

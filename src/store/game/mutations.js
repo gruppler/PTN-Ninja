@@ -14,6 +14,7 @@ import {
   TAK_SIZES,
 } from "../../bots/tak-annotator";
 import { isPlaytakGameMainlineEnded } from "./playtak";
+import { getMainlinePlies } from "../../bots/liveFollow";
 import { isResultInferredNote } from "../../Game/PTN/Comment";
 
 const parseInteger = (value, fallback = 0) => {
@@ -26,8 +27,7 @@ const isAtEndOfMainBranch = (game) =>
     ? !game.board.ply.branch && !game.board.nextPly && game.board.plyIsDone
     : game && game.plies.length === 0;
 
-const getPlaytakMainlinePlies = (game) =>
-  game.plies.filter((ply) => ply && !ply.branch && ply.text !== "--");
+const getPlaytakMainlinePlies = (game) => getMainlinePlies(game.plies);
 
 const restoreGamePosition = (
   game,
@@ -942,6 +942,13 @@ export const DELETE_PLY = (state, payload) => {
       playtakID: payload.playtakLive.playtakID,
       syncedMainlineCount: payload.playtakLive.syncedMainlineCount,
     });
+    // Keep the reactive config in step, as APPEND_PLY does, so what reads
+    // the synced count from the store sees it taken back
+    state.config = { ...state.config, ...game.config };
+    const stateGame = state.list.find((g) => g.name === game.name);
+    if (stateGame) {
+      stateGame.config = { ...game.config };
+    }
   }
 
   if (game) {

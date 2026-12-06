@@ -95,14 +95,19 @@ export default {
     },
     // The server holds both clocks fixed until the first move is played, but a
     // Time update arrives on Observe — so a spectator's active clock would tick
-    // down locally on a not-yet-started game. Freeze until at least one move
-    // exists. (Mirrors playtak-ui's move_count === 0 guard.)
+    // down locally on a not-yet-started game. Freeze until the players have
+    // made a move: a synced one, not one the spectator played ahead.
+    // (Mirrors playtak-ui's move_count === 0 guard.)
     hasStarted() {
       // Only PlayTak holds the clocks until the first move. A host page that
       // drives the timer through the embed API (SET_GAME_TIME/SET_TIMER_LIVE),
       // such as an engine tournament, runs the first player's clock at once.
-      if (this.$store.state.game.config?.playtakLive !== true) {
+      const config = this.$store.state.game.config;
+      if (config?.playtakLive !== true) {
         return true;
+      }
+      if (config.playtakSyncedMainline !== undefined) {
+        return Number(config.playtakSyncedMainline) > 0;
       }
       const plies = this.$store.state.game.ptn?.allPlies;
       return !!(plies && plies.length > 0);
