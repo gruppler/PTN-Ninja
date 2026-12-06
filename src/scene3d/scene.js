@@ -973,8 +973,9 @@ export function createScene(
     }
     waitingMove.clockAt = now;
   };
-  // The waiting move's owner hears that it waits (its landings' sounds
-  // wait with it), once
+  // The waiting move's owner hears that it may wait (its landings' sounds
+  // wait with it, until it starts), once, as the move is given: whether it
+  // waits is known only at a frame, by when another setPieces may have come
   const tellWaiting = () => {
     if (waitingMove.told) return;
     waitingMove.told = true;
@@ -991,15 +992,16 @@ export function createScene(
   // The waiting move starts from `now`: its landings' sounds with it
   const startWaiting = (now) => {
     holdWaiting(now);
-    const { since, told } = waitingMove;
+    const { since, told, delayed } = waitingMove;
     const waited = performance.now() - since;
     waitingMove = null;
     counts.moveStartedAt = performance.now();
-    if (!told) return;
-    counts.waitedMoves++;
-    counts.longestWait = Math.max(counts.longestWait, waited);
-    movesBegin();
-    if (onMoveStarts) onMoveStarts(waited);
+    if (delayed) {
+      counts.waitedMoves++;
+      counts.longestWait = Math.max(counts.longestWait, waited);
+      movesBegin();
+    }
+    if (told && onMoveStarts) onMoveStarts(waited);
   };
   // The order the background makes programs in, likeliest needed first
   // (prepareTier's rank): the pieces of every kind and colour and what a
@@ -1210,7 +1212,7 @@ export function createScene(
       if (mayStart()) {
         startWaiting(now);
       } else {
-        tellWaiting();
+        waitingMove.delayed = true;
         holdWaiting(now);
       }
     }
@@ -2882,8 +2884,10 @@ export function createScene(
       clockAt: now,
       since: waitingMove ? waitingMove.since : at,
       told: false,
+      delayed: waitingMove ? waitingMove.delayed : false,
     };
-    if (!background.canStart(objects)) tellWaiting();
+    if (!background.canStart(objects)) waitingMove.delayed = true;
+    tellWaiting();
   };
 
   // Lifts and turns the square part of the board for a `turn`, from now,
@@ -4033,9 +4037,9 @@ export function createScene(
           ? null
           : { make: draftEnvironment, then: makeEnvironment },
         onProgress,
-        // (behind the first frame: none begun while anything animates, or
-        // a move waits)
-        busy: () => busy() || waitingMove !== null,
+        // (behind the first frame: none begun before it is drawn, while
+        // anything animates, or while a move waits)
+        busy: () => counts.frames === 0 || busy() || waitingMove !== null,
         rank: backgroundRank,
         delay: programDelay,
         fail: prepareFails,
