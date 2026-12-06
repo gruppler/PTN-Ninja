@@ -837,12 +837,6 @@ export default {
       const body = this.$refs.body && this.$refs.body.$el;
       return body ? [...body.querySelectorAll("[data-section]")] : [];
     },
-    headerHeight(target) {
-      const header = target
-        .closest(".q-layout-container")
-        .querySelector(".q-header");
-      return header ? header.offsetHeight : 0;
-    },
     onShow() {
       const target = this.getScroller();
       if (target && !this.scrollTarget) {
@@ -860,8 +854,7 @@ export default {
       if (!target || !sections.length) {
         return;
       }
-      const line =
-        layoutTop(target) + target.scrollTop + this.headerHeight(target) + 16;
+      const line = layoutTop(target) + target.scrollTop + 16;
       let current = sections[0];
       // At the end, the last sections can't reach the top
       if (
@@ -884,12 +877,10 @@ export default {
       const sections = this.sectionElements();
       const section = sections.find((el) => el.dataset.section === id);
       if (target && section) {
-        // The header overlaps the scroll area, so stop below it
+        // The dialog's header is above the layout, so the top is the edge
         scroll.setScrollPosition(
           target,
-          section === sections[0]
-            ? 0
-            : layoutTop(section) - layoutTop(target) - this.headerHeight(target)
+          section === sections[0] ? 0 : layoutTop(section) - layoutTop(target)
         );
         this.currentSection = id;
       }
