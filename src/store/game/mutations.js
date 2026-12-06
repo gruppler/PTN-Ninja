@@ -14,6 +14,7 @@ import {
   TAK_SIZES,
 } from "../../bots/tak-annotator";
 import { isPlaytakGameMainlineEnded } from "./playtak";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 import { isResultInferredNote } from "../../Game/PTN/Comment";
 
 const parseInteger = (value, fallback = 0) => {
@@ -26,8 +27,7 @@ const isAtEndOfMainBranch = (game) =>
     ? !game.board.ply.branch && !game.board.nextPly && game.board.plyIsDone
     : game && game.plies.length === 0;
 
-const getPlaytakMainlinePlies = (game) =>
-  game.plies.filter((ply) => ply && !ply.branch && ply.text !== "--");
+const getPlaytakMainlinePlies = (game) => getMainlinePlies(game.plies);
 
 const restoreGamePosition = (
   game,
@@ -258,11 +258,16 @@ const appendPlaytakLivePly = (game, plyText, liveSync, takMark = false) => {
   const anchorPly = syncedBefore ? mainlineBefore[syncedBefore - 1] : null;
   let remappedTargetBranch = restoreTargetBranch;
 
-  const atEndOfMainline = isAtEndOfMainBranch(game);
-  const atSyncedFrontier = syncedBefore
-    ? currentPly === anchorPly && restorePlyIsDone
-    : !currentPly;
-  const shouldAutoFollow = atEndOfMainline && atSyncedFrontier;
+  // On the position the players have reached, the board follows their next
+  // move, whatever the spectator has played past it. Anywhere else it stays
+  // put.
+  const shouldAutoFollow =
+    getLiveFrontierPlace(
+      mainlineBefore,
+      syncedBefore,
+      currentPly && currentPly.id,
+      restorePlyIsDone
+    ) === "at";
 
   if (anchorPly) {
     game.board.goToPly(anchorPly.id, true);
@@ -316,8 +321,13 @@ const appendPlaytakLivePly = (game, plyText, liveSync, takMark = false) => {
     );
   }
 
-  if (remappedTargetBranch in game.branches) {
-    game.board.targetBranch = remappedTargetBranch;
+  // A board that followed stays on the main line; one left where it was
+  // keeps to the spectator's line, wherever that has moved
+  const targetBranch = shouldAutoFollow
+    ? restoreTargetBranch
+    : remappedTargetBranch;
+  if (targetBranch in game.branches) {
+    game.board.targetBranch = targetBranch;
   }
 };
 
@@ -933,6 +943,13 @@ export const DELETE_PLY = (state, payload) => {
       playtakID: payload.playtakLive.playtakID,
       syncedMainlineCount: payload.playtakLive.syncedMainlineCount,
     });
+    // Keep the reactive config in step, as APPEND_PLY does, so what reads
+    // the synced count from the store sees it taken back
+    state.config = { ...state.config, ...game.config };
+    const stateGame = state.list.find((g) => g.name === game.name);
+    if (stateGame) {
+      stateGame.config = { ...game.config };
+    }
   }
 
   if (game) {

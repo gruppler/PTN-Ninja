@@ -5,6 +5,7 @@ import { parsePV } from "../../utilities";
 import { normalizeWDL } from "../../bots/wdl";
 import { bothPlayersHaveFlats } from "../../Game/PTN/TPS";
 import { getLiveSuggestionInSavedMode } from "../../utils/evalDisplaySource";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 const hasProtectedMainlineInState = (state) =>
   Boolean(state.config && state.config.playtakLive && state.config.playtakID);
 
@@ -692,6 +693,31 @@ export const wdlForTps =
     }
     return null;
   };
+
+// Where the board is against the position the players of a live PlayTak game
+// have reached: "at" it (the last move played, done, or the start before any),
+// "ahead" on the main line among the spectator's own moves past it, "behind"
+// it on the main line, or "elsewhere" in a branch. Null for a game that isn't
+// live.
+// Reads the synced count from state, so it follows live moves as they arrive.
+export const liveFrontierPlace = (state) => {
+  if (!hasProtectedMainlineInState(state) || !state.position || !state.ptn) {
+    return null;
+  }
+  const mainline = getMainlinePlies(state.ptn.allPlies);
+  const configured = parseInt(state.config.playtakSyncedMainline, 10);
+  const synced = Number.isFinite(configured)
+    ? Math.min(Math.max(0, configured), mainline.length)
+    : mainline.length;
+  const { ply, plyIsDone } = state.position;
+  return getLiveFrontierPlace(mainline, synced, ply && ply.id, plyIsDone);
+};
+
+export const isAtLiveFrontier = (state, getters) =>
+  getters.liveFrontierPlace === "at";
+
+export const isAheadOfLiveFrontier = (state, getters) =>
+  getters.liveFrontierPlace === "ahead";
 
 // Whether the game carries any per-ply clock notes (stored while spectating a
 // PlayTak game). Used to decide whether to show the clock during review.

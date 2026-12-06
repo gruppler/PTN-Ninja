@@ -656,14 +656,17 @@ export default class Bot {
       }
 
       // Skip if position is in memory with matching settings (unsaved results)
-      return (
-        !(p.tps in this.positions) ||
-        this.positions[p.tps][0].hash !== hash ||
-        !this.meetsAnalysisBudget(this.positions[p.tps][0])
-      );
+      return !this.hasResultInMemory(p.tps, hash);
     });
 
     return positions;
+  }
+
+  // Whether an unsaved result for `tps`, searched with the current settings,
+  // is as deep as a fresh search would go.
+  hasResultInMemory(tps, hash = this.getSettingsHash()) {
+    const result = tps in this.positions ? this.positions[tps][0] : null;
+    return !!result && result.hash === hash && this.meetsAnalysisBudget(result);
   }
 
   //#region getSupportedHalfKomi
@@ -1856,29 +1859,51 @@ export default class Bot {
         // The live frontier is left for the interactive lock, so a sweep
         // doesn't spend a fixed-budget search on it first. Looked up afresh
         // on every queue refresh, so a new move turns the old frontier into
-        // an ordinary position.
+        // an ordinary position. A forced run takes every position but the
+        // frontier, saved results or not.
         const canFollowLive = isLive && this.meta.isInteractive && canHandOff;
-        const makePositionFilter = () => {
-          if (!canFollowLive) return savedFilter;
+        const makePositionFilter = (skipSaved = true) => {
+          const skip = skipSaved ? savedFilter : null;
+          if (!canFollowLive) return skip;
           const frontier = this.getLiveFollowTarget();
           const frontierTPS = frontier ? frontier.tpsAfter : null;
-          return (p) =>
-            p.tps !== frontierTPS && (!savedFilter || savedFilter(p));
+          return (p) => p.tps !== frontierTPS && (!skip || skip(p));
         };
 
         // Decided once, so the queue keeps its order (and the board keeps
         // following) if the setting changes mid-sweep.
         const backward = this.analyzesBackward();
 
-        const positions = this.getPositionsToAnalyze(all, analysisPlies, {
+        let positions = this.getPositionsToAnalyze(all, analysisPlies, {
           shouldAnalyzePosition: makePositionFilter(),
           force,
           backward,
         });
+        const forcedFilter = force && makePositionFilter(false);
+        if (forcedFilter) {
+          positions = positions.filter(forcedFilter);
+        }
         const total = analysisPlies.length;
 
         if (!total) {
           return;
+        }
+
+        // The frontier is always left out above, so a live game whose every
+        // other position is covered comes up empty even when the newest move
+        // was never searched. Hand off to it silently, as a sweep would.
+        if (!positions.length && !force) {
+          const ply = getHandoffPly();
+          const frontier = ply && { tps: ply.tpsAfter, plyID: ply.id };
+          if (
+            frontier &&
+            (!savedFilter || savedFilter(frontier)) &&
+            !this.hasResultInMemory(frontier.tps)
+          ) {
+            handoffPly = ply;
+            resolve();
+            return;
+          }
         }
 
         if (!positions.length) {
@@ -1886,11 +1911,17 @@ export default class Bot {
           // search would produce. Offer to run it regardless — clearing
           // unsaved results used to be the only way out of here, and it does
           // nothing at all when the results being skipped are saved ones.
-          handoffPly = getHandoffPly();
-          if (handoffPly) {
-            resolve();
-            return;
-          }
+          // On a live game, a warning answered any way but Analyze Anyway
+          // hands off to the frontier as the sweep would have, unless the
+          // person has since switched to another game. The store knows a game
+          // by its name, which a game opened later can take over once this
+          // one is closed; the PlayTak game ID tells those apart.
+          let analyzingAnyway = false;
+          const gameKey = () => {
+            const { name, config } = store.state.game;
+            return `${name}\n${(config && config.playtakID) || ""}`;
+          };
+          const warnedGame = gameKey();
           this.onWarning("fullyAnalyzed", {
             actions: [
               {
@@ -1898,12 +1929,27 @@ export default class Bot {
                 label: i18n.t("analysis.Analyze Anyway"),
                 color: "textDark",
                 handler: () => {
+                  analyzingAnyway = true;
                   this._analyze(all, { force: true });
                 },
               },
               { icon: "close", color: "textDark" },
             ],
+            onDismiss: () => {
+              if (
+                analyzingAnyway ||
+                this.state.isRunning ||
+                gameKey() !== warnedGame
+              ) {
+                return;
+              }
+              const ply = getHandoffPly();
+              if (ply) {
+                this.handOffToLiveFrontier(ply);
+              }
+            },
           });
+          resolve();
           return;
         }
 
@@ -2033,30 +2079,35 @@ export default class Bot {
         this._sweepShown = null;
         this.onSearchEnd({ isAnalyzingGame: false, isAnalyzingBranch: false });
         if (handoffPly) {
-          // The sweep's last position is the one before the frontier move,
-          // so a board that followed it is left on that move, undone. Show
-          // the position the lock is about to analyze instead.
-          const position = store.state.game.position;
-          if (
-            position.ply &&
-            position.ply.id === handoffPly.id &&
-            !position.plyIsDone
-          ) {
-            store.dispatch("game/GO_TO_PLY", {
-              plyID: handoffPly.id,
-              isDone: true,
-            });
-          }
-          this.setInteractiveEnabled(true, {
-            lock: {
-              tps: handoffPly.tpsAfter,
-              plyID: handoffPly.id,
-              plyIsDone: true,
-              followsMainline: true,
-            },
-          });
+          this.handOffToLiveFrontier(handoffPly);
         }
       }
+    });
+  }
+
+  // Keeps following a live game interactively from its frontier ply.
+  handOffToLiveFrontier(handoffPly) {
+    // The sweep's last position is the one before the frontier move, so a
+    // board that followed it is left on that move, undone. Show the position
+    // the lock is about to analyze instead.
+    const position = store.state.game.position;
+    if (
+      position.ply &&
+      position.ply.id === handoffPly.id &&
+      !position.plyIsDone
+    ) {
+      store.dispatch("game/GO_TO_PLY", {
+        plyID: handoffPly.id,
+        isDone: true,
+      });
+    }
+    this.setInteractiveEnabled(true, {
+      lock: {
+        tps: handoffPly.tpsAfter,
+        plyID: handoffPly.id,
+        plyIsDone: true,
+        followsMainline: true,
+      },
     });
   }
 

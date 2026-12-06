@@ -382,6 +382,21 @@ export default {
         }
       }
     }
+
+    // Not played yet, the square in its player's colour on the panel, with
+    // a glow of the other text colour so it reads on any panel; as wide as
+    // the theme has it, and none at 0
+    &.q-chip--outline {
+      $blur: calc(var(--ptn-shadow) * 1em);
+      body.ptnShadow.player1Dark & .ply.color1 .square,
+      body.ptnShadow.player2Dark & .ply.color2 .square {
+        text-shadow: 0 0 $blur var(--q-color-textLight);
+      }
+      body.ptnShadow:not(.player1Dark) & .ply.color1 .square,
+      body.ptnShadow:not(.player2Dark) & .ply.color2 .square {
+        text-shadow: 0 0 $blur var(--q-color-textDark);
+      }
+    }
   }
 }
 </style>

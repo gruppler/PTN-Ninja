@@ -11,7 +11,7 @@ import { openLocalDB } from "./db";
 import { ensureStoragePersistence } from "../../utils/storagePersistence";
 import Game from "../../Game";
 import TPS from "../../Game/PTN/TPS";
-import { sanitizeBotName } from "../../Game/PTN/Comment";
+import { sanitizeBotName, stripClockTags } from "../../Game/PTN/Comment";
 import Ply from "../../Game/PTN/Ply";
 import Linenum from "../../Game/PTN/Linenum";
 import Tag from "../../Game/PTN/Tag";
@@ -2255,6 +2255,34 @@ export const SET_PLAYTAK_CLOCK_NOTE = (
   } else {
     commit("ADD_NOTE", { message, plyID });
   }
+  dispatch("SAVE_CURRENT_GAME", true);
+};
+
+// Remove the clock readings on a ply, as for one the players have taken
+// back. A note that says anything else keeps the rest.
+export const REMOVE_PLAYTAK_CLOCK_NOTES = ({ commit, dispatch }, plyID) => {
+  const game = Vue.prototype.$game;
+  const notes = game && game.notes && game.notes[plyID];
+  if (!notes) {
+    return;
+  }
+  const indices = notes
+    .map((note, index) =>
+      note && (note.clock1 != null || note.clock2 != null) ? index : -1
+    )
+    .filter((index) => index >= 0);
+  if (!indices.length) {
+    return;
+  }
+  // From the last, so the earlier indices still hold
+  indices.reverse().forEach((index) => {
+    const message = stripClockTags(notes[index].message);
+    if (message) {
+      commit("EDIT_NOTE", { plyID, index, message });
+    } else {
+      commit("REMOVE_NOTE", { plyID, index });
+    }
+  });
   dispatch("SAVE_CURRENT_GAME", true);
 };
 

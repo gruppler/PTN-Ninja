@@ -281,7 +281,7 @@ export const computeMissing = (theme) => {
     boardChecker: false,
     fromCenter: false,
     rings: 0,
-    vars: { "piece-border-width": 1, "rings-opacity": 0.25 },
+    vars: { "piece-border-width": 1, "rings-opacity": 0.25, "ptn-shadow": 0.5 },
     colors: {
       ring1: theme.isDark ? "#ffffff44" : "#000000aa",
       ring2: theme.isDark ? "#ffffff88" : "#00000077",

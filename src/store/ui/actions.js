@@ -17,7 +17,7 @@ import {
   notifyWarning,
   notifyHint,
 } from "../../utilities";
-import { THEMES, parseImportedTheme } from "../../themes";
+import { THEMES, parseImportedTheme, stripAutoPtnColors } from "../../themes";
 import { storedUI } from "../../utils/materials";
 import { preload as preloadTakAnnotator } from "../../bots/tak-annotator";
 import { SHORTENER_SERVICE } from "../../constants";
@@ -160,7 +160,12 @@ export const SET_THEME = ({ state, getters, commit, rootState }, theme) => {
 // returns the new theme. Throws an Error if the code isn't a theme.
 export const IMPORT_THEME = ({ state, getters, dispatch }, json) => {
   const theme = parseImportedTheme(json, getters.themes);
-  dispatch("SET_UI", ["themes", [theme, ...cloneDeep(state.themes)]]);
+  // Saved without the PTN colours left to be picked, so they keep up with
+  // how they're picked, as the theme editor saves them
+  dispatch("SET_UI", [
+    "themes",
+    [stripAutoPtnColors(theme), ...cloneDeep(state.themes)],
+  ]);
   return theme;
 };
 

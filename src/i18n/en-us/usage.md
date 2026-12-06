@@ -845,3 +845,5 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 ## PTN Colors
 
 The colors of move notation (counts, pieces, drops and results) are picked automatically so they read well on each player's color and on the panel. Turn on **Manual Mode** to set any of them yourself; the arrow beside a color you've set returns it to automatic.
+
+**Text Shadow**, under the sample, sets how far the glow around the squares of moves not yet played spreads, so they read on any panel; at 0% there is none.

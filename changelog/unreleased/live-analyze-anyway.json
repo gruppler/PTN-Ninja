@@ -1,0 +1,13 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "On a live game, Analyze Branch and Analyze Game offer Analyze Anyway when every position already has results, instead of doing nothing."
+    },
+    {
+      "type": "fixed",
+      "description": "The analysis toolbar's save and clear buttons act on the engine whose results are shown."
+    }
+  ]
+}

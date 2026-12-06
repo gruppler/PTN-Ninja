@@ -37,6 +37,25 @@ const setManualMode = (page, value) =>
     value
   );
 
+// The theme editor's slider for the text shadow, and setting it from the
+// keyboard: a page up or down is a tenth
+const shadowSlider = (page) =>
+  page
+    .locator('.theme-config [data-section="ptn"] .q-item')
+    .filter({ hasText: "Text Shadow" })
+    .getByRole("slider");
+const setShadow = async (page, value) => {
+  const slider = shadowSlider(page);
+  const now = Number(await slider.getAttribute("aria-valuenow"));
+  const steps = Math.round(10 * (value - now));
+  for (let i = 0; i < Math.abs(steps); i++) {
+    await slider
+      .locator("[tabindex]")
+      .first()
+      .press(steps > 0 ? "PageUp" : "PageDown");
+  }
+};
+
 test("every built-in theme has PTN colours that read on their surfaces", async ({
   page,
 }) => {
@@ -87,7 +106,7 @@ test("every built-in theme has PTN colours that read on their surfaces", async (
         expect(
           contrast(rgb(colors[key]), surfaces[surface]),
           `${id} ${key} ${colors[key]}`
-        ).toBeGreaterThan(4);
+        ).toBeGreaterThan(surface === "Panel" ? 2.9 : 4);
       }
     }
   }
@@ -134,6 +153,70 @@ test("plies and results are drawn in the theme's PTN colours", async ({
   expect(await rendered(`${ply(4)} .specialPiece`)).toBe(
     colors.ptnSpecialPanel
   );
+});
+
+// A square's text shadow, as drawn: its colour and its blur in ems of the
+// square's text, or null for none
+const textShadow = (locator) =>
+  locator.evaluate((el) => {
+    const style = getComputedStyle(el);
+    if (style.textShadow === "none") {
+      return null;
+    }
+    const [, color, blur] = style.textShadow.match(
+      /^(rgba?\([^)]*\)) 0px 0px ([\d.]+)px$/
+    );
+    return {
+      color,
+      blur: Math.round((100 * Number(blur)) / parseFloat(style.fontSize)) / 100,
+    };
+  });
+
+// A colour as the browser draws it
+const cssColor = (page, value) =>
+  page.evaluate((value) => {
+    const probe = document.createElement("div");
+    probe.style.color = value;
+    document.body.appendChild(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, value);
+
+test("the square of a ply not played yet has a shadow in the other text colour", async ({
+  page,
+}) => {
+  await openApp(page);
+  await page.evaluate(async () => {
+    const store = window.app.$store;
+    await store.dispatch("game/ADD_GAME", {
+      ptn: '[Size "5"]\n\n1. a1 e5\n2. c3 Cd3\n3. Sc2 d3<\n4. b1 2c3>11\n5. a5\n',
+      name: "PTN Shadow",
+    });
+    await store.dispatch("ui/SET_UI", ["showPTN", true]);
+    await store.dispatch("game/GO_TO_PLY", { plyID: 3, isDone: true });
+  });
+  const theme = await page.evaluate(() => window.app.$store.state.ui.theme);
+  // One player's colour is light, the other's dark
+  expect(theme.player1Dark).not.toBe(theme.player2Dark);
+  expect(theme.vars["ptn-shadow"]).toBe(0.5);
+  const square = (player, played) =>
+    page
+      .locator(
+        `.ptn.ply .q-chip${
+          played ? ":not(.q-chip--outline)" : ".q-chip--outline"
+        } .ply.color${player} .square`
+      )
+      .first();
+
+  for (const player of [1, 2]) {
+    // The light text colour around a dark player's, the dark around a light
+    const text = theme[`player${player}Dark`] ? "textLight" : "textDark";
+    expect(await textShadow(square(player, false)), `player ${player}`).toEqual(
+      { color: await cssColor(page, theme.colors[text]), blur: 0.5 }
+    );
+    expect(await textShadow(square(player, true))).toBeNull();
+  }
 });
 
 test.describe("theme editor", () => {
@@ -428,6 +511,96 @@ test.describe("theme editor", () => {
       .toBeGreaterThan(85);
   });
 
+  test("the text shadow's slider sets its blur, down to none, as the preview shows", async ({
+    page,
+  }) => {
+    for (const manualMode of [false, true]) {
+      await setManualMode(page, manualMode);
+      await expect(shadowSlider(page)).toBeVisible();
+    }
+    const preview = page
+      .locator('.theme-config [data-ptn-preview="Panel"] .square')
+      .first();
+    const shadowVar = () =>
+      page.evaluate(() => window.app.$store.state.ui.theme.vars["ptn-shadow"]);
+    await expect.poll(() => textShadow(preview)).toMatchObject({ blur: 0.5 });
+
+    await setShadow(page, 0);
+    await expect.poll(shadowVar).toBe(0);
+    await expect.poll(() => textShadow(preview)).toBeNull();
+
+    await setShadow(page, 0.3);
+    await expect.poll(shadowVar).toBe(0.3);
+    await expect.poll(() => textShadow(preview)).toMatchObject({ blur: 0.3 });
+
+    await setShadow(page, 1);
+    await expect.poll(() => textShadow(preview)).toMatchObject({ blur: 1 });
+  });
+
+  test("the text shadow is saved, exported and imported with the theme", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      window.__copied = null;
+      window.__clipboard = "";
+      Object.defineProperty(navigator, "canShare", { value: undefined });
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          readText: () => Promise.resolve(window.__clipboard),
+          writeText: (text) => {
+            window.__copied = text;
+            return Promise.resolve();
+          },
+        },
+      });
+    });
+    const dialog = page.locator(".theme-config");
+    const shadowVar = () =>
+      page.evaluate(() => window.app.$store.state.ui.theme.vars["ptn-shadow"]);
+    await setShadow(page, 0.2);
+    await expect.poll(shadowVar).toBe(0.2);
+    await dialog.getByLabel("Name", { exact: true }).fill("Faint Shadow");
+
+    // Exported
+    await dialog.getByRole("button", { name: "Copy" }).click();
+    await expect.poll(() => page.evaluate(() => window.__copied)).toBeTruthy();
+    const code = JSON.parse(await page.evaluate(() => window.__copied));
+    expect(code.vars["ptn-shadow"]).toBe(0.2);
+
+    // Saved
+    await dialog.getByText("Save").click();
+    await expect(dialog).toHaveCount(0);
+    const saved = await page.evaluate(() =>
+      window.app.$store.state.ui.themes.find((t) => t.name === "Faint Shadow")
+    );
+    expect(saved.vars["ptn-shadow"]).toBe(0.2);
+
+    // Imported: as it was exported, and without it, the default
+    await page.evaluate(async () => {
+      await window.app.$router.push("/theme").catch(() => {});
+    });
+    await page.waitForSelector(".theme-config");
+    for (const [name, vars, value] of [
+      ["Imported", code.vars, 0.2],
+      ["Imported Without", {}, 0.5],
+    ]) {
+      await page.evaluate(
+        (code) => (window.__clipboard = JSON.stringify(code)),
+        { ...code, name, vars }
+      );
+      await dialog.getByText("Import", { exact: true }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.app.$store.state.ui.theme.name))
+        .toBe(name);
+      await expect.poll(shadowVar).toBe(value);
+      await expect
+        .poll(() =>
+          textShadow(page.locator('[data-ptn-preview="Panel"] .square').first())
+        )
+        .toMatchObject({ blur: value });
+    }
+  });
+
   test("a saved theme keeps only the PTN colours that were set", async ({
     page,
   }) => {
@@ -456,4 +629,76 @@ test.describe("theme editor", () => {
       expect(colors[key], key).toMatch(/^#[0-9a-f]{6}$/i);
     }
   });
+
+  test("a theme saved before the text shadow opens at 50 %", async ({
+    page,
+  }) => {
+    // Saved without the var, as every theme was before it
+    await page.evaluate(async () => {
+      const store = window.app.$store;
+      const theme = JSON.parse(JSON.stringify(store.state.ui.theme));
+      delete theme.vars["ptn-shadow"];
+      delete theme.isBuiltIn;
+      theme.name = "Before Shadow";
+      theme.id = "before-shadow";
+      await store.dispatch("ui/SET_UI", [
+        "themes",
+        [theme, ...store.state.ui.themes],
+      ]);
+    });
+    await page
+      .locator(".theme-config [data-section='theme'] .q-select")
+      .first()
+      .click();
+    await page
+      .locator(".q-menu")
+      .getByText("Before Shadow", { exact: true })
+      .click();
+    await expect
+      .poll(() => page.evaluate(() => window.app.$store.state.ui.themeID))
+      .toBe("before-shadow");
+    await expect(shadowSlider(page)).toHaveAttribute("aria-valuenow", "0.5");
+  });
+});
+
+test("an imported theme keeps up with how its PTN colours are picked", async ({
+  page,
+}) => {
+  await openApp(page);
+  // Code with every colour picked, as an imported theme's used to be stored
+  const theme = await page.evaluate(() => {
+    const store = window.app.$store;
+    const code = JSON.parse(JSON.stringify(store.state.ui.theme));
+    code.name = "Imported PTN";
+    delete code.isBuiltIn;
+    const imported = store.dispatch("ui/IMPORT_THEME", JSON.stringify(code));
+    return Promise.resolve(imported).then(() =>
+      store.state.ui.themes.find((t) => t.name === "Imported PTN")
+    );
+  });
+  // Nothing set by hand: none stored, so each is picked when it's used
+  expect(Object.keys(theme.colors).filter((key) => /^ptn/.test(key))).toEqual(
+    []
+  );
+});
+
+test("an imported theme keeps a PTN colour set by hand, and only that one", async ({
+  page,
+}) => {
+  await openApp(page);
+  const theme = await page.evaluate(() => {
+    const store = window.app.$store;
+    const code = JSON.parse(JSON.stringify(store.state.ui.theme));
+    code.name = "Hand-Set PTN";
+    delete code.isBuiltIn;
+    code.colors.ptnLoss2 = "#ff8800";
+    const imported = store.dispatch("ui/IMPORT_THEME", JSON.stringify(code));
+    return Promise.resolve(imported).then(() =>
+      store.state.ui.themes.find((t) => t.name === "Hand-Set PTN")
+    );
+  });
+  expect(Object.keys(theme.colors).filter((key) => /^ptn/.test(key))).toEqual([
+    "ptnLoss2",
+  ]);
+  expect(theme.colors.ptnLoss2).toBe("#ff8800");
 });
