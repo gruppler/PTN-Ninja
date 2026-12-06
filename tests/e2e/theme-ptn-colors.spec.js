@@ -87,7 +87,7 @@ test("every built-in theme has PTN colours that read on their surfaces", async (
         expect(
           contrast(rgb(colors[key]), surfaces[surface]),
           `${id} ${key} ${colors[key]}`
-        ).toBeGreaterThan(4);
+        ).toBeGreaterThan(surface === "Panel" ? 2.9 : 4);
       }
     }
   }

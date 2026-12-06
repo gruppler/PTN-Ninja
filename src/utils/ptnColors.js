@@ -49,8 +49,10 @@ export const PTN_COLOR_KEYS = PTN_SURFACE_IDS.flatMap((surface) =>
 );
 
 // The contrast with its surface a colour is given (WCAG; body text asks for
-// 4.5), and how far the theme may change how vivid it is or what hue it has
-const CONTRAST = 4.5;
+// 4.5), and how far the theme may change how vivid it is or what hue it has.
+// The panel is often a middle tone, where 4.5 leaves only colours near black
+// or white: there, what WCAG asks of bold text, which a ply is
+const CONTRAST = { 1: 4.5, 2: 4.5, Panel: 3 };
 // The luminance at which white and black read equally well on a surface.
 // Every colour on a surface goes the same way from it: lighter below this,
 // darker above, which leaves each the most room, and so the most colour.
@@ -215,7 +217,7 @@ export const autoPtnColor = (theme, role, surface) => {
     if (!best || ratio > best.contrast) {
       best = { hex, contrast: ratio };
     }
-    if (ratio >= CONTRAST) {
+    if (ratio >= CONTRAST[surface]) {
       break;
     }
   }
