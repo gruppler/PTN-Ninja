@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "added",
+      "description": "Settings: a Contents button in the header shows or hides the categories, and on a phone lists every section."
+    }
+  ]
+}

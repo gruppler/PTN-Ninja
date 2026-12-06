@@ -501,6 +501,54 @@ test.describe("settings dialog", () => {
     await expect(links).toHaveCount(0);
   });
 
+  test("the header's Contents button hides the categories and shows them again", async ({
+    page,
+  }) => {
+    await openSettings(page, "/settings/analysis");
+    const button = page.locator(".settings-dialog .contents-btn");
+    const contents = page.locator("#settings-contents .q-drawer");
+    const category = page.locator(".settings-dialog .settings-category");
+    // How far in from the dialog's edge the settings start
+    const inset = async () => {
+      const [settings, header] = await Promise.all([
+        category.boundingBox(),
+        page.locator(".settings-dialog .q-header").boundingBox(),
+      ]);
+      return Math.round(settings.x - header.x);
+    };
+    await expect(button).toHaveAttribute("aria-label", "Contents");
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    await expect(contents).toBeInViewport();
+    // Beside the settings, not over them
+    await expect.poll(inset).toBe(200);
+
+    // Hidden: the settings take the categories' room, and it's remembered
+    await button.click();
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+    await expect(contents).not.toBeInViewport();
+    await expect.poll(inset).toBe(0);
+    await page.evaluate(async () => {
+      await window.app.$router.push("/").catch(() => {});
+    });
+    await expect(page.locator(".settings-dialog")).toHaveCount(0);
+    await openSettings(page, "/settings/analysis");
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+    await expect(contents).not.toBeInViewport();
+
+    await button.click();
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    await expect(contents).toBeInViewport();
+    await expect.poll(inset).toBe(200);
+    expect(
+      await page.evaluate(() => localStorage.getItem("settingsContentsHidden"))
+    ).toBeNull();
+
+    // Search results have no contents
+    await page.locator(".settings-dialog input").first().fill("sound");
+    await expect(button).toHaveCount(0);
+    await expect(contents).toHaveCount(0);
+  });
+
   test("add engine scrolls the new slot into view", async ({ page }) => {
     // Every engine but one, in a short window, so the new slot starts
     // below the fold

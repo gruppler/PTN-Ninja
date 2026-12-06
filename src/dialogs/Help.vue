@@ -11,23 +11,16 @@
     <template v-slot:header>
       <dialog-header icon="help" :title="$t('Help')">
         <template v-slot:buttons>
-          <q-btn
+          <contents-button
             v-if="
               section === 'usage' && toc && tocEntries.length && layoutWidth
             "
             ref="contentsBtn"
             class="help-contents-btn"
-            :class="{ 'help-contents-btn--open': contentsOpen }"
-            icon="toc"
-            :aria-label="$t('Contents')"
-            :aria-expanded="contentsOpen ? 'true' : 'false'"
-            aria-controls="help-contents"
-            @click="toggleDrawer"
-            dense
-            flat
-          >
-            <hint>{{ $t("Contents") }}</hint>
-          </q-btn>
+            :open="contentsOpen"
+            controls="help-contents"
+            @click="$refs.drawer.toggle()"
+          />
         </template>
       </dialog-header>
       <q-tabs
@@ -63,28 +56,16 @@
       </smooth-reflow>
     </template>
 
-    <!-- The contents: docked beside the text when there's room for both,
-    otherwise over the text. The header's Contents button shows and hides
-    them either way. -->
-    <q-drawer
+    <contents-drawer
       v-if="section === 'usage' && toc"
       id="help-contents"
       ref="drawer"
-      :value="contentsOpen"
-      @input="onDrawerInput"
-      class="help-contents"
-      :class="{ 'help-contents--overlay': !docked }"
-      :style="{ '--help-contents-top': drawerTop + 'px' }"
-      side="left"
-      :behavior="docked ? 'desktop' : 'mobile'"
+      v-model="contentsOpen"
+      :docked="docked"
       :width="drawerWidth"
-      :persistent="docked"
-      no-swipe-open
-      :elevated="!docked"
-      :bordered="docked"
-      @before-show="beforeShowDrawer"
-      @show="focusDrawer"
-      @hide="afterHideDrawer"
+      :storage-key="CONTENTS_HIDDEN_KEY"
+      @before-dock-toggle="holdReading"
+      @restore-focus="focusContentsButton"
     >
       <q-list dense>
         <q-item
@@ -94,7 +75,6 @@
           :inset-level="entry.depth * 0.5"
           :active="entry.id === currentId"
           :aria-current="entry.id === currentId ? 'location' : null"
-          :data-toc-id="entry.id"
           @click="chooseFromDrawer(entry.id)"
           clickable
         >
@@ -103,7 +83,7 @@
           </q-item-section>
         </q-item>
       </q-list>
-    </q-drawer>
+    </contents-drawer>
 
     <q-resize-observer @resize="onLayoutResize" />
     <div ref="help" class="help">
@@ -145,14 +125,8 @@
 </template>
 
 <script>
-import { LocalStorage, scroll } from "quasar";
+import { scroll } from "quasar";
 import { debounce } from "lodash";
-// The stack Quasar's dialogs and menus share, so Escape closes the drawer
-// before the dialog under it. It must be the very module QDialog uses: it
-// is, with quasar.conf.js's importStrategy "auto", which builds Quasar from
-// quasar/src. With "all" (quasar/dist), there'd be two stacks, and Escape
-// would close the drawer and the dialog together.
-import EscapeKey from "quasar/src/utils/private/escape-key.js";
 import Hotkeys from "../components/general/Hotkeys.vue";
 import { APP_VERSION } from "../utils/changelog";
 import { searchSections } from "../utils/sectionSearch";
@@ -202,12 +176,9 @@ export default {
       // The heading being read: the last one at or above the top of the
       // scroll area
       currentId: null,
-      // Whether the contents drawer is open over the text, and how far down
-      // it starts, under the header
-      drawer: false,
-      drawerTop: 0,
-      // Whether the contents show while docked beside the text, as last left
-      dockedOpen: LocalStorage.getItem(CONTENTS_HIDDEN_KEY) !== true,
+      // Whether the contents are showing, docked or over the text
+      contentsOpen: false,
+      CONTENTS_HIDDEN_KEY,
     };
   },
   computed: {
@@ -261,15 +232,11 @@ export default {
       add(this.shownToc, 0);
       return entries;
     },
-    // Whether the contents fit beside the text: then they're docked there,
-    // and stay open until hidden with the button. Measured on the whole dialog, which docking doesn't
-    // change, so it can't go back and forth.
+    // Whether the contents fit beside the text: then they're docked there.
+    // Measured on the whole dialog, which docking doesn't change, so it
+    // can't go back and forth.
     docked() {
       return this.layoutWidth >= MIN_DOCKED_TEXT_WIDTH + DOCKED_WIDTH;
-    },
-    // Whether the contents are showing, docked or over the text
-    contentsOpen() {
-      return this.docked ? this.dockedOpen : this.drawer;
     },
     maximizedMaxWidth() {
       return MAXIMIZED_WIDTH;
@@ -387,26 +354,6 @@ export default {
       }
       this.currentId = current.id;
     },
-    // Scroll a list so its current entry is in view, without scrolling the
-    // page: centered, or only if it's out of view
-    showCurrentIn(list, center = true) {
-      const entry =
-        list && this.currentId
-          ? list.querySelector(`[data-toc-id="${this.currentId}"]`)
-          : null;
-      if (!entry || list.scrollHeight <= list.clientHeight) {
-        return;
-      }
-      const top = layoutTop(entry) - layoutTop(list);
-      const bottom = top + entry.offsetHeight;
-      if (
-        center ||
-        top < list.scrollTop ||
-        bottom > list.scrollTop + list.clientHeight
-      ) {
-        list.scrollTop = top - (list.clientHeight - entry.offsetHeight) / 2;
-      }
-    },
     // Show only the sections of Usage that match its query
     searchUsage() {
       const query = this.queries.usage.trim();
@@ -431,57 +378,11 @@ export default {
         }
       });
     },
-    // The drawer's own scroll area
-    drawerScroller() {
-      return this.$refs.drawer
-        ? this.$refs.drawer.$el.querySelector(".q-drawer__content")
-        : null;
-    },
-    onDrawerInput(open) {
-      if (!this.docked) {
-        this.drawer = open;
-      }
-    },
-    // Opening: scrolled to the current entry before it slides in, and, over
-    // the text, Escape closes it rather than the dialog
-    beforeShowDrawer() {
-      this.showCurrentIn(this.drawerScroller());
-      if (!this.docked) {
-        this.registerEscape();
-      }
-    },
-    registerEscape() {
-      EscapeKey.pop(this);
-      EscapeKey.register(this, () => {
-        this.drawer = false;
-      });
-    },
-    // Opened over the text, focus moves to its current entry
-    focusDrawer() {
-      // Docked, or closed again before it finished opening
-      if (this.docked || !this.drawer) {
-        return;
-      }
-      const scroller = this.drawerScroller();
-      const entry =
-        scroller &&
-        (scroller.querySelector("[aria-current]") ||
-          scroller.querySelector(".q-item"));
-      if (entry) {
-        entry.focus({ preventScroll: true });
-      }
-    },
-    // Closed, focus goes back to the button, if it's still there
-    afterHideDrawer() {
-      EscapeKey.pop(this);
+    // The contents closed, focus goes back to their button, if it's still
+    // there
+    focusContentsButton() {
       const button = this.$refs.contentsBtn;
-      const scroller = this.drawerScroller();
-      if (
-        button &&
-        (!document.activeElement ||
-          document.activeElement === document.body ||
-          (scroller && scroller.contains(document.activeElement)))
-      ) {
+      if (button) {
         button.$el.focus();
       }
     },
@@ -520,28 +421,6 @@ export default {
         this.query = "";
       }
     },
-    toggleDrawer() {
-      if (this.docked) {
-        this.holdReading();
-        this.dockedOpen = !this.dockedOpen;
-        // Remembered for the next time Help opens
-        try {
-          if (this.dockedOpen) {
-            LocalStorage.remove(CONTENTS_HIDDEN_KEY);
-          } else {
-            LocalStorage.set(CONTENTS_HIDDEN_KEY, true);
-          }
-        } catch (error) {
-          // Storage full or blocked: it's remembered until Help closes
-        }
-        return;
-      }
-      if (!this.drawer) {
-        const header = document.querySelector("#help-dialog .q-header");
-        this.drawerTop = header ? header.offsetHeight : 0;
-      }
-      this.drawer = !this.drawer;
-    },
     // The docked contents shown or hidden, the text gets wider or narrower
     // and wraps anew: keep what's being read where it is, by holding the
     // first block in view at its place as the text settles
@@ -579,9 +458,7 @@ export default {
     // Docked, it stays as it is
     chooseFromDrawer(id) {
       this.tocScroll(id);
-      if (!this.docked) {
-        this.drawer = false;
-      }
+      this.$refs.drawer.close();
     },
     // The dialog's scroll area. Not scroll.getScrollTarget, which finds the
     // tab panel (also a .scroll) instead.
@@ -631,25 +508,14 @@ export default {
         this.searchUsage();
       }
     },
-    // Another tab: no drawer, which goes without a hide event, so its
-    // Escape handler goes here; and no search of Usage still to come
+    // Another tab: no search of Usage still to come
     section() {
-      this.drawer = false;
-      EscapeKey.pop(this);
       this.debouncedSearchUsage.cancel();
     },
     // Nothing left to list: no drawer over the text
     "tocEntries.length"(length) {
-      if (!length) {
-        this.drawer = false;
-      }
-    },
-    // Docked, it's open until hidden with the button, and Escape is the
-    // dialog's again; undocked, it closes
-    docked(docked) {
-      this.drawer = false;
-      if (docked) {
-        EscapeKey.pop(this);
+      if (!length && this.$refs.drawer) {
+        this.$refs.drawer.close();
       }
     },
     "$q.screen.height"() {
@@ -658,13 +524,16 @@ export default {
     // Docked, the contents keep the current heading in view
     currentId() {
       if (this.docked) {
-        this.$nextTick(() => this.showCurrentIn(this.drawerScroller(), false));
+        this.$nextTick(() => {
+          if (this.$refs.drawer) {
+            this.$refs.drawer.showCurrent(false);
+          }
+        });
       }
     },
   },
   beforeDestroy() {
     cancelAnimationFrame(this.holdFrame);
-    EscapeKey.pop(this);
     this.unwatchScroll();
     this.debouncedSearchUsage.cancel();
   },
@@ -699,45 +568,6 @@ export default {
 </script>
 
 <style lang="scss">
-#help-dialog .help-contents-btn--open {
-  background-color: rgba(0, 0, 0, 0.15);
-  body.accentDark & {
-    background-color: rgba(255, 255, 255, 0.15);
-  }
-}
-
-// Under the header and tabs, over the text
-.help-contents--overlay .q-drawer,
-.help-contents--overlay .q-drawer__backdrop {
-  top: var(--help-contents-top, 0) !important;
-}
-
-// On the dialog's own `ui` colour, all the way down, not just behind its
-// entries: the app's drawers use `panel`, which themes make see-through
-.help-contents .q-drawer {
-  background: var(--q-color-ui);
-  @include surface-tint(isDark);
-  color: var(--q-color-textDark);
-  body.isDark & {
-    color: var(--q-color-textLight);
-  }
-
-  .q-list {
-    background: transparent;
-  }
-
-  .q-item {
-    min-height: 32px;
-    // The heading being read: tinted, with a bar in the primary colour, in
-    // the drawer's own text colour, which reads on it in every theme
-    &.q-item--active {
-      color: inherit;
-      background-color: var(--tint);
-      box-shadow: inset 3px 0 0 var(--q-color-primary);
-    }
-  }
-}
-
 .help {
   .search-hidden {
     display: none !important;

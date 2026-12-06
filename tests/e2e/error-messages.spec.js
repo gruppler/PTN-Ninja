@@ -54,6 +54,33 @@ test.describe("opening database", () => {
     await expect(notifications(page)).toHaveCount(0);
   });
 
+  test("its player filters show the error as their own, below them, without overlapping", async ({
+    page,
+  }) => {
+    await page.route(DB + "**", (route) => route.abort("failed"));
+    await page.goto("/settings/analysis/openingDatabase");
+    const fields = page.locator(
+      '[data-section="analysis/openingDatabase"] .q-field--error'
+    );
+    await expect(fields).toHaveCount(2);
+    await expect(fields.first().locator('[role="alert"]')).toHaveText(
+      "Couldn't reach the opening database. Check your connection, or try again later."
+    );
+    // Each message, however many lines, is within its own field
+    const overflows = await fields.evaluateAll((elements) =>
+      elements.map((element) => {
+        const message = element.querySelector(".q-field__bottom");
+        return (
+          message.getBoundingClientRect().bottom -
+          element.getBoundingClientRect().bottom
+        );
+      })
+    );
+    for (const overflow of overflows) {
+      expect(overflow).toBeLessThanOrEqual(0);
+    }
+  });
+
   test("a server error names its status", async ({ page }) => {
     await page.route(DB + "databases", (route) =>
       route.fulfill({ json: DATABASES })
