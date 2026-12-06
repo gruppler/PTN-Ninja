@@ -56,11 +56,18 @@ import {
 import { animationSpeedOf } from "../../utils/animationSpeed";
 import { autoQuality, measure, qualityTier } from "../../utils/quality";
 import { createTierChange } from "../../scene3d/tiers";
+import { player } from "../../sound";
 
 // For tests only: a spec that sets window.__sceneTest before the scene is
 // made has it drawn as cheaply as that says, where it measures nothing that
 // changes. Never set by the app.
-const TEST_OPTIONS = ["shadowSize", "antialias", "split"];
+const TEST_OPTIONS = [
+  "shadowSize",
+  "antialias",
+  "split",
+  "programDelay",
+  "prepareFails",
+];
 const testQuality = () => {
   const test = window.__sceneTest;
   const options = {};
@@ -68,6 +75,8 @@ const testQuality = () => {
     TEST_OPTIONS.forEach((key) => {
       if (key in test) options[key] = test[key];
     });
+    // (read at each frame)
+    options.holdFrames = () => Boolean(test.holdFrames);
   }
   return options;
 };
@@ -497,6 +506,10 @@ export default {
       this.piecesHand = hand;
       this.piecesFrom = hand ? selected.squares[0].static.coord : null;
       this.piecesPly = ply;
+      // The landings' sounds asked for since the last pieces given: this
+      // change's, which wait with its motions if they wait (onMoveWaits)
+      this.pieceSounds = { after: this.soundsGiven, upTo: player.played };
+      this.soundsGiven = player.played;
       this.scene.setPieces(pieces, config.pieceCounts, {
         turn,
         animate: this.animate && this.started && sameGame && sameLayout,
@@ -727,6 +740,8 @@ export default {
       prepared.ready.then((done) => {
         if (this.preparing !== prepared) return;
         this.preparing = null;
+        // (made, or failed: then the first frame's precompile makes them,
+        // on the page's thread, as without parallel compiles)
         if (done) {
           this.start();
         }
@@ -856,6 +871,21 @@ export default {
     isTurning() {
       return this.turning;
     },
+    // The pieces' motions just given wait for their programs (scene.js
+    // waitForPrograms): their landings' sounds wait with them, and sound
+    // when they land
+    onMoveWaits() {
+      if (this.pieceSounds) {
+        this.heldSounds.push(player.hold(this.pieceSounds));
+        this.pieceSounds = null;
+      }
+    },
+    // (each as long after the motions start as it was after its move)
+    onMoveStarts() {
+      const held = this.heldSounds;
+      this.heldSounds = [];
+      held.forEach((sounds) => player.release(sounds));
+    },
     onSettled() {
       this.turning = false;
       this.turnSettled = true;
@@ -964,6 +994,8 @@ export default {
           onContextLost: this.onContextLost,
           onContextRestored: this.onContextRestored,
           onSettled: this.onSettled,
+          onMoveWaits: this.onMoveWaits,
+          onMoveStarts: this.onMoveStarts,
         });
       } catch (error) {
         // A context was made, but the renderer couldn't be set up on it (a
@@ -1219,6 +1251,12 @@ export default {
     this.started = false;
     // The compile for the first frame under way (scene.prepare's), or null
     this.preparing = null;
+    // The landings' sounds (sound/player.js) asked for before the pieces
+    // were last given, those of the last change given, and those held while
+    // its motions wait
+    this.soundsGiven = player.played;
+    this.pieceSounds = null;
+    this.heldSounds = [];
     this.lost = false;
     // On in the flush that comes back to 3D
     this.entering = false;

@@ -31,6 +31,9 @@ const LATE_TOLERANCE = 0.005;
 // A sound due to start within this many seconds is left where it is when
 // its landing is retimed: the audio thread may have it under way already
 const RETIME_MARGIN = 0.01;
+// Where, in seconds from now, a sound being made is put while it is held
+// (hold): far past any landing
+const HOLD_FAR = 3600;
 
 const defaultFactory = () => new AudioContext({ sampleRate: SAMPLE_RATE });
 
@@ -41,9 +44,10 @@ let seed = 0;
 // Start times, on the context's clock, of the landings that may still be ahead
 let pending = [];
 // The sounds started ahead of their time, which may still be ahead, each
-// { context, samples, node, start }: what retime moves
+// { context, samples, node, start, request }: what retime and hold move
 let upcoming = [];
-// The sounds being made, still to start, each { start, move(start) }
+// The sounds being made, still to start, each { start, request,
+// move(start) }
 const making = new Set();
 // Landings waiting for a suspended context to start, each until the time, on
 // performance.now()'s clock, it would be too late to play
@@ -76,7 +80,12 @@ let forced = null;
 
 export const player = {
   context: null,
+  // Each request played: { name, material, at (s after it was asked),
+  // played, seq (play's count when it was asked), start (on the context's
+  // clock, once scheduled, moved with it) }
   history: [],
+  // How many times play has been asked (hold picks sounds by it)
+  played: 0,
   // How many sounds have been made, and where: `here` on the main thread
   // (`late` of them because the worker's wouldn't have come in time),
   // `worker` in the worker (those kept or played); and how many were
@@ -89,11 +98,13 @@ export const player = {
    * @param {{delay?: number, gap?: number, volume?: number}} [options]
    */
   play(sounds, { delay = 0, gap = 0, volume = 1 } = {}) {
+    const seq = ++player.played;
     const requests = sounds.map(({ name, material = "stone" }, i) => ({
       name,
       material: forced || material,
       at: delay + i * gap,
       played: false,
+      seq,
     }));
     player.history.push(...requests);
     player.history.splice(0, player.history.length - HISTORY_LENGTH);
@@ -162,11 +173,85 @@ export const player = {
       // Never heard where it was: started again where its landing is now
       sound.node.stop();
       sound.start = moved(sound.start);
+      if (sound.request) sound.request.start = sound.start;
       sound.node = source(context, sound.samples);
       sound.node.start(sound.start);
     });
     making.forEach((sound) => {
-      if (sound.start > due) sound.move(moved(sound.start));
+      if (sound.start > due) {
+        sound.move(moved(sound.start));
+        if (sound.request) sound.request.start = sound.start;
+      }
+    });
+  },
+
+  /**
+   * Holds the landings asked for by the plays numbered after `after` up to
+   * `upTo` (`played` then) that are still ahead: not heard until release.
+   * The 3D board's move that waits to start (its programs still being
+   * made) lands later than they were asked for.
+   * @param {{after: number, upTo: number}} plays
+   * @returns {object[]} what release takes
+   */
+  hold({ after, upTo }) {
+    const held = [];
+    const context = player.context;
+    if (!context) return held;
+    const now = context.currentTime;
+    const due = now + RETIME_MARGIN;
+    const ours = (request) =>
+      Boolean(request) && request.seq > after && request.seq <= upTo;
+    upcoming = upcoming.filter((sound) => {
+      if (
+        !ours(sound.request) ||
+        sound.start <= due ||
+        sound.context !== context ||
+        typeof sound.node.stop !== "function"
+      ) {
+        return true;
+      }
+      sound.node.stop();
+      held.push(sound);
+      return false;
+    });
+    making.forEach((slot) => {
+      if (!ours(slot.request) || slot.start <= due) return;
+      held.push({ slot, start: slot.start, request: slot.request, context });
+      slot.move(now + HOLD_FAR);
+    });
+    return held;
+  },
+
+  /**
+   * The landings `hold` held sound as long after now as they were asked
+   * for after their play: their move starts now.
+   * @param {object[]} held
+   */
+  release(held) {
+    const context = player.context;
+    held.forEach((sound) => {
+      if (sound.context !== context || !sound.request) return;
+      const start = context.currentTime + sound.request.at;
+      sound.request.start = start;
+      if (sound.slot) {
+        if (making.has(sound.slot)) {
+          sound.slot.move(start);
+          return;
+        }
+        // (made while held: started then, where it was held to)
+        upcoming.forEach((up) => {
+          if (up.request !== sound.request || up.context !== context) return;
+          up.node.stop();
+          up.start = start;
+          up.node = source(context, up.samples);
+          up.node.start(start);
+        });
+        return;
+      }
+      sound.start = start;
+      sound.node = source(context, sound.samples);
+      sound.node.start(Math.max(start, context.currentTime));
+      upcoming.push(sound);
     });
   },
 
@@ -489,13 +574,14 @@ function source(context, samples) {
 }
 
 // Starts `samples` at `start`, where retime can find it while it is ahead
-function startAt(context, samples, start) {
+// (`request`, the history's, as asked)
+function startAt(context, samples, start, request = null) {
   const node = source(context, samples);
   node.start(start);
   const now = context.currentTime;
   upcoming = upcoming.filter((sound) => sound.start > now);
   if (start > now) {
-    upcoming.push({ context, samples, node, start });
+    upcoming.push({ context, samples, node, start, request });
   }
 }
 
@@ -505,10 +591,17 @@ function schedule(context, requests, elapsed, volume) {
     const ahead = Math.max(0, request.at - elapsed);
     const start = context.currentTime + ahead;
     const samples = take(request.name, request.material);
+    request.start = start;
     if (samples) {
-      startAt(context, samples, start);
+      startAt(context, samples, start, request);
     } else {
-      makeInTime(context, recipe(request.name, request.material), start, ahead);
+      makeInTime(
+        context,
+        recipe(request.name, request.material),
+        start,
+        ahead,
+        request
+      );
     }
     pending.push(start);
     request.played = true;
@@ -522,7 +615,7 @@ function schedule(context, requests, elapsed, volume) {
 // too late for that (the main thread was held), the sound is left to the
 // worker's. It plays once whichever way, at `start`, and is dropped if it is
 // ready only after that.
-function makeInTime(context, sound, start, ahead) {
+function makeInTime(context, sound, start, ahead, request = null) {
   const key = poolKey(sound.name, sound.options.material);
   const here = expected("here", key) || expected("worker", key);
   const there = expected("worker", key) || here;
@@ -533,13 +626,14 @@ function makeInTime(context, sound, start, ahead) {
   // nothing on screen for the work to hold up
   const hidden = typeof document !== "undefined" && document.hidden;
   if (hidden || ahead < needs || !soundWorker()) {
-    startAt(context, makeHere(sound), start);
+    startAt(context, makeHere(sound), start, request);
     return;
   }
   let done = false;
   // Its start, which retime may move, and with it the fallback's timer
   const slot = {
     start,
+    request,
     move(next) {
       slot.start = next;
       clearTimeout(timer);
@@ -572,7 +666,7 @@ function makeInTime(context, sound, start, ahead) {
     // Outside the move's commit now, but reported as a failure there is
     // (boot/sound.js): logged, never thrown
     try {
-      startAt(context, samples, slot.start);
+      startAt(context, samples, slot.start, slot.request);
     } catch (error) {
       console.error(error);
     }

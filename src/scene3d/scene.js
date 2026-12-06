@@ -342,12 +342,6 @@ export function sceneContext(canvas, { antialias = true } = {}) {
   });
 }
 
-// A frame's time (ms) at 60 a second, and how much later than that a frame
-// may come, while programs are made behind the first frame, before the
-// scene's clock is held over the rest (createScene's draw)
-const FRAME_MS = 1000 / 60;
-const LATE_FRAME_MS = 100;
-
 // One scene per page: the lamps' uniforms (lights.js LAMP_UNIFORMS: their
 // softness and height) are shared by every scene on it, so a second scene
 // (an export render of another size, say) would take the last one's.
@@ -367,10 +361,23 @@ export function createScene(
     // For tests only, false: prepare makes every program before the first
     // frame, none behind it (as before the first frame was split off)
     split = true,
+    // For tests only: each program made behind the first frame is taken as
+    // not ready for this long (ms) after it is first seen; and "first" or
+    // "background", where making them fails (tiers.js prepareTier)
+    programDelay = 0,
+    prepareFails = null,
+    // For tests only: each frame is held (not drawn) while this says so, as
+    // one whose programs are not ready
+    holdFrames = () => false,
     onContextLost,
     onContextRestored,
     // Called when the last animation ends
     onSettled,
+    // Called when the pieces' motions just started wait for programs still
+    // being made behind the first frame (they stay where they are until
+    // then), and when they start, with how long (ms) they waited
+    onMoveWaits,
+    onMoveStarts,
   } = {}
 ) {
   // (the lamps' shadow test's taps: before anything is compiled)
@@ -922,17 +929,23 @@ export function createScene(
   let disposed = false;
   let shadowsDirty = true;
   // The programs past what the first frame drew, made behind it (prepare's,
-  // tiers.js prepareTier): each frame is held (not drawn, the clock held
-  // with it) until those it draws with are ready; precompile waits for them
+  // tiers.js prepareTier), none begun while anything animates. Until they
+  // are all made, a move whose pieces need one not ready waits for it
+  // (waitingMove); a frame leaves out what it would show for the first time
+  // until its programs are ready, and is held (not drawn) where what it
+  // showed before needs a new one; precompile waits for them.
   let background = null;
-  // When a frame was last held, or null
+  // When a frame was first held, of those held since the last drawn, or null
   let heldSince = null;
-  // When the frame loop's last frame began, while it runs, or null; and
-  // whether programs were being made behind the first frame then. (From
-  // its start: a frame can itself wait, for the browser's compiles.)
-  let drawnAt = null;
-  let loopedAt = null;
-  let lateHeld = false;
+  // What the last frame drawn drew (prepareTier's drawable)
+  let shownLast = new Set();
+  // The pieces' motions waiting for their programs: { motions, fades (ids
+  // of fadeLater's), objects (what they draw on their way), clockAt (the
+  // clock they were last moved on to), since (performance.now()) }, or null
+  let waitingMove = null;
+  // Whether precompile is owed once the scene is shown again (the
+  // background ended while it was paused)
+  let precompileOwed = false;
   // precompile's
   const precompileAll = () => {
     if (disposed || lost || !lights) {
@@ -941,15 +954,81 @@ export function createScene(
     if (!environment) {
       makeEnvironment();
     }
+    const before = programCount();
     precompileTier(renderer, scene, camera, standIns.variantsAt(tier));
     // (and the places of the nearest glass, from a scene of their own)
     glass.precompile(camera);
+    counts.precompiled += programCount() - before;
     shadowsDirty = true;
+  };
+  // The waiting move's motions moved on to start at `now` (the clock), so
+  // that its pieces stay where they are
+  const holdWaiting = (now) => {
+    const delta = now - waitingMove.clockAt;
+    if (delta !== 0) {
+      waitingMove.motions.forEach((motion) => (motion.start += delta));
+      waitingMove.fades.forEach((id) => {
+        if (fadeLater.has(id)) fadeLater.set(id, fadeLater.get(id) + delta);
+      });
+    }
+    waitingMove.clockAt = now;
+  };
+  // The waiting move's owner hears that it waits (its landings' sounds
+  // wait with it), once
+  const tellWaiting = () => {
+    if (waitingMove.told) return;
+    waitingMove.told = true;
+    if (onMoveWaits) onMoveWaits();
+  };
+  // Whether the waiting move may start at this frame: what it draws ready,
+  // nothing compiling under it, and nothing new the frame would show left
+  // out for want of its program
+  const mayStart = () => {
+    if (!background) return true;
+    if (!background.canStart(waitingMove.objects)) return false;
+    return background.drawable(shownLast).hide.length === 0;
+  };
+  // The waiting move starts from `now`: its landings' sounds with it
+  const startWaiting = (now) => {
+    holdWaiting(now);
+    const { since, told } = waitingMove;
+    const waited = performance.now() - since;
+    waitingMove = null;
+    counts.moveStartedAt = performance.now();
+    if (!told) return;
+    counts.waitedMoves++;
+    counts.longestWait = Math.max(counts.longestWait, waited);
+    movesBegin();
+    if (onMoveStarts) onMoveStarts(waited);
+  };
+  // The order the background makes programs in, likeliest needed first
+  // (prepareTier's rank): the pieces of every kind and colour and what a
+  // move shows (its squares' and outline's marks, the shades), then the
+  // see-through pieces' near and inner surfaces, then the faded pieces',
+  // then the suggestions' and the evaluation bar's
+  const backgroundRank = (object) => {
+    const within = (group) => {
+      for (let at = object; at; at = at.parent) {
+        if (at === group) return true;
+      }
+      return false;
+    };
+    if (within(suggestions.group) || within(evalBar.mesh)) return 3;
+    const key = Object.keys(meshes).find((name) => meshes[name] === object);
+    if (key !== undefined) return key.endsWith(FADED) ? 2 : 0;
+    if (
+      Object.values(nearMeshes).includes(object) ||
+      Object.values(innerMeshes).includes(object)
+    ) {
+      return 1;
+    }
+    return 0;
   };
   const dropBackground = () => {
     const prepared = background;
     background = null;
     heldSince = null;
+    if (waitingMove) startWaiting(clock());
     if (prepared) prepared.dispose();
   };
   const lightsState = () => {
@@ -971,6 +1050,16 @@ export function createScene(
     // held for programs being made behind it
     framePrograms: 0,
     heldFrames: 0,
+    // The programs precompile made (after the first frame's were made off
+    // the page's thread, it should find none)
+    precompiled: 0,
+    // The moves that waited for their programs, the longest wait (ms), and
+    // when the last move started (performance.now()), or null
+    waitedMoves: 0,
+    longestWait: 0,
+    moveStartedAt: null,
+    // When the first frame was drawn (performance.now()), or null
+    firstFrameAt: null,
     shadowFrames: 0,
     // The frame whose shadows were drawn last
     lastShadowFrame: 0,
@@ -1114,27 +1203,17 @@ export function createScene(
       return;
     }
     let settled = false;
-    drawnAt = performance.now();
-    // After a held frame, the clock goes on from where it was held
-    const resumed = heldSince !== null;
-    if (resumed) {
-      const held = performance.now() - heldSince;
-      heldSince = null;
-      clockStart += held;
-      frameTimer.skip(held);
-    }
-    // Likewise past a frame the browser was late with while programs are
-    // made behind the first frame (some put nothing on the screen while
-    // they compile): what moves goes on from where it was, not jumping
-    // over what wasn't seen
-    if (!resumed && looped && lateHeld && loopedAt !== null) {
-      const late = drawnAt - loopedAt - FRAME_MS;
-      if (late > LATE_FRAME_MS) {
-        clockStart += late;
-        frameTimer.skip(late);
+    const now = clock();
+    // A move waiting for its programs starts once they are ready, from
+    // where its pieces stand; until then they stand there
+    if (waitingMove) {
+      if (mayStart()) {
+        startWaiting(now);
+      } else {
+        tellWaiting();
+        holdWaiting(now);
       }
     }
-    const now = clock();
     if (driver) {
       stepping = true;
       try {
@@ -1161,8 +1240,8 @@ export function createScene(
     // drawn at once between two of them would add an interval of next to
     // nothing); and, with the developer's switch off, the fill lamps' maps
     // left as they are while pieces move, drawn again once they settle
-    if (looped && !resumed) {
-      frameTimer.frame(performance.now(), moving > 0);
+    if (looped && heldSince === null) {
+      frameTimer.frame(performance.now(), moving > 0 && !waitingMove);
     }
     if (freezeFillShadows(lights, !fillShadowsMoving && moving > 0)) {
       shadowsDirty = true;
@@ -1173,23 +1252,43 @@ export function createScene(
     // ANALYSIS-3D: nor the suggestions
     suggestions.setShown(!turning());
     // ANALYSIS-3D: end
+    showNear();
+    // Glass's shine, as much as the camera's tilt shows (glass.js)
+    glassShared.uGlassShine.value = tuning.glassShine * glassShine(camera);
+    // While programs are made behind the first frame: what this frame would
+    // show for the first time left out until its programs are ready; held
+    // (not drawn) where what was shown needs a new one, as after a material
+    // changed, or the first frame does. (The scene goes on: nothing that
+    // moves is held with it.)
+    const {
+      hold,
+      hide: unready,
+      drawing,
+    } = background
+      ? background.drawable(counts.frames > 0 ? shownLast : null)
+      : { hold: false, hide: [], drawing: null };
+    if (hold || holdFrames()) {
+      if (heldSince === null) heldSince = performance.now();
+      counts.heldFrames++;
+      invalidate();
+      if (settled && onSettled) {
+        onSettled();
+      }
+      return;
+    }
+    if (heldSince !== null) {
+      // (the held frames' wait isn't the frames' own: Auto leaves it out)
+      frameTimer.skip(performance.now() - heldSince);
+      heldSince = null;
+    }
+    unready.forEach((object) => (object.visible = false));
+    shownLast = drawing ? new Set(drawing) : new Set();
     if (shadowsDirty) {
       // In every frame anything has moved in, however slow the frames
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
       counts.shadowFrames++;
       counts.lastShadowFrame = counts.frames + 1;
-    }
-    showNear();
-    // Glass's shine, as much as the camera's tilt shows (glass.js)
-    glassShared.uGlassShine.value = tuning.glassShine * glassShine(camera);
-    // Held while what it draws with is still being made behind the first
-    // frame: drawn as soon as it is, from where it was held
-    if (background && !background.drawable()) {
-      heldSince = performance.now();
-      counts.heldFrames++;
-      invalidate();
-      return;
     }
     // The programs made in this frame, if pieces move in it
     const programsBefore = programCount();
@@ -1239,6 +1338,7 @@ export function createScene(
     } finally {
       glass.inFront(false);
       hidden.forEach((mesh) => (mesh.visible = true));
+      unready.forEach((object) => (object.visible = true));
     }
     if (moving > 0) {
       counts.movingPrograms += programCount() - programsBefore;
@@ -1246,6 +1346,8 @@ export function createScene(
     // (in a frame after the first, on the page's thread)
     if (counts.frames > 0) {
       counts.framePrograms += programCount() - programsBefore;
+    } else {
+      counts.firstFrameAt = performance.now();
     }
     counts.frames++;
     counts.pieces = Object.values(meshes).reduce(
@@ -1293,20 +1395,11 @@ export function createScene(
     if (paused || disposed || stepping || pending !== null) {
       return;
     }
-    // (a loop started now: what it shows was timed from now)
-    if (loopedAt === null) {
-      loopedAt = performance.now();
-      lateHeld = Boolean(background);
-    }
     pending = requestAnimationFrame(() => {
       pending = null;
       draw(true);
       if (busy()) {
-        loopedAt = drawnAt;
-        lateHeld = Boolean(background);
         invalidate();
-      } else {
-        loopedAt = null;
       }
     });
   };
@@ -1316,11 +1409,7 @@ export function createScene(
     cancel();
     draw();
     if (busy()) {
-      loopedAt = drawnAt;
-      lateHeld = Boolean(background);
       invalidate();
-    } else {
-      loopedAt = null;
     }
   };
 
@@ -2647,6 +2736,8 @@ export function createScene(
     Boolean(last.lifted) === Boolean(to.lifted) &&
     Boolean(last.faded) === Boolean(to.faded) &&
     Math.hypot(to.x - last.x, to.z - last.z) < 0.1;
+  // (the motions it started last)
+  let started = [];
   const startMotions = (before, was, running, jump, together, now) => {
     const drawn = [];
     const keep = new Map();
@@ -2695,16 +2786,19 @@ export function createScene(
       together,
     });
     const landings = [];
+    started = [];
     fresh.forEach((motion) => {
       const to = placed.find((piece) => piece.id === motion.id);
       const from = before.get(motion.id);
-      motions.set(motion.id, {
+      const set = {
         ...motion,
         from,
         to,
         rests: restsLeft(running.get(motion.id), from, now),
         start: now,
-      });
+      };
+      motions.set(motion.id, set);
+      started.push(set);
       if ((motion.kind === "arc" || motion.kind === "drop") && to.square) {
         landings.push(motion.delay + motion.duration);
       }
@@ -2738,6 +2832,58 @@ export function createScene(
     return [...new Set(landings.map((t) => Math.round(t * 1e9) / 1e9))].sort(
       (a, b) => a - b
     );
+  };
+
+  // While programs are made behind the first frame: whether the motions
+  // just started (`started`, at `now` on the clock) wait for theirs. The
+  // meshes the pieces as placed now are drawn with, on their way and once
+  // there (of each piece's kinds from and to, faded or not as placed), have
+  // their programs made first; until those are ready, and no compile under
+  // way would hold up the frames, the pieces stay where they are and the
+  // motions start no sooner (draw: startWaiting), whole. A motion going on
+  // with one it took over from (`prior`) never waits: that one moves.
+  const waitForPrograms = (now) => {
+    if (!started.length) return;
+    const at = performance.now();
+    if (!background || started.some((motion) => motion.prior)) {
+      if (waitingMove) startWaiting(now);
+      counts.moveStartedAt = at;
+      return;
+    }
+    const keys = new Set();
+    started.forEach(({ from, to }) => {
+      if (from) keys.add(from.color + from.kind + (to.faded ? FADED : ""));
+    });
+    placed.forEach((piece) =>
+      keys.add(piece.color + piece.kind + (piece.faded ? FADED : ""))
+    );
+    const objects = [];
+    keys.forEach((key) => {
+      const mesh = meshes[key];
+      if (!mesh) return;
+      objects.push(mesh);
+      if (mesh.material.transparent) {
+        [nearMeshes[key], innerMeshes[key]].forEach(
+          (more) => more && objects.push(more)
+        );
+      }
+    });
+    const earlier = waitingMove
+      ? waitingMove.motions.filter(
+          (motion) => motions.get(motion.id) === motion
+        )
+      : [];
+    // (to the next frame, which knows what else the move shows: its
+    // squares' marks, given after it)
+    waitingMove = {
+      motions: [...earlier, ...started],
+      fades: [...fadeLater.keys()],
+      objects,
+      clockAt: now,
+      since: waitingMove ? waitingMove.since : at,
+      told: false,
+    };
+    if (!background.canStart(objects)) tellWaiting();
   };
 
   // Lifts and turns the square part of the board for a `turn`, from now,
@@ -3670,6 +3816,7 @@ export function createScene(
           landingTimes =
             timeScale > 0 ? landings.map((t) => t / timeScale) : landings;
         }
+        waitForPrograms(now);
       } else if (changed) {
         landingTimes = [];
       }
@@ -3737,7 +3884,15 @@ export function createScene(
         const ended = animations;
         animations = [];
         ended.forEach((animation) => animation.finish());
+        if (waitingMove) startWaiting(clock());
+        // Nothing is made behind the first frame while it is left
+        if (background) background.pause();
       } else {
+        if (background) background.resume();
+        if (precompileOwed) {
+          precompileOwed = false;
+          precompileAll();
+        }
         invalidate();
       }
     },
@@ -3878,28 +4033,44 @@ export function createScene(
           ? null
           : { make: draftEnvironment, then: makeEnvironment },
         onProgress,
+        // (behind the first frame: none begun while anything animates, or
+        // a move waits)
+        busy: () => busy() || waitingMove !== null,
+        rank: backgroundRank,
+        delay: programDelay,
+        fail: prepareFails,
       });
       // Once the first frame's are ready, the rest are the scene's to wait
       // for; precompile follows them
       prepared.ready.then((done) => {
-        if (!done || !split || disposed || lost) {
+        if (done !== true || !split || disposed || lost) {
           return;
         }
         background = prepared;
+        if (paused) prepared.pause();
         prepared.settled.then((all) => {
           if (background !== prepared) {
             return;
           }
           background = null;
           heldSince = null;
+          if (waitingMove) startWaiting(clock());
           // Then precompile, where any had to be made (on a return to 3D
-          // none was, and it would only draw the shadows again): it may
-          // find one or two more, compiled at once
-          if (all && prepared.fresh() && !lost && !disposed) {
-            precompileAll();
-            if (!paused) drawNow();
+          // none was, and it would only draw the shadows again), which
+          // finds them all made; not while 3D is left, but once it is
+          // shown again. Where making them failed, what a frame needs is
+          // made as it needs it, as without the background.
+          if (all === true && prepared.fresh() && !lost && !disposed) {
+            if (paused) {
+              precompileOwed = true;
+            } else {
+              precompileAll();
+              drawNow();
+            }
           }
           prepared.dispose();
+          // (a frame, for what was left out)
+          invalidate();
         });
       });
       return {

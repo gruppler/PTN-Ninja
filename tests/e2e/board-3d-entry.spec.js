@@ -57,7 +57,10 @@ const recordPrograms = () => {
   const P = WebGL2RenderingContext.prototype;
   const shaderSource = P.shaderSource;
   P.shaderSource = function (shader, source) {
-    sources.set(shader, { source, type: null });
+    // (keeping the type createShader gave it: a vertex shader translated
+    // as a fragment one fails, and reads as not GLSL)
+    const made = sources.get(shader);
+    sources.set(shader, { source, type: made ? made.type : null });
     return shaderSource.call(this, shader, source);
   };
   const createShader = P.createShader;
@@ -278,18 +281,20 @@ const firstEntry = async (browserType, baseURL, tier) => {
   }
 };
 
-// The bars: what the first entry compiled at 251ab052, at each tier (ANGLE
-// on the GPU: low 31 programs, 538990 characters, 114 reads; medium 36,
-// 867141, 185; high 38, 993797, 343), with room for a little growth: two
-// programs more, a tenth more source and texture reads. 21fa8a43's shadow
-// taps, a constant bound of 32 with a break, read 1819, 2510 and 2978
-// (and took 9.1, 20.3 and 21.0 s against 6.2, 13.2 and 14.3), and fail them.
-// `split` (C): the first frame waiting only for what it draws, the rest
-// made behind it: 16 programs at Medium, and two more of room.
+// The bars: what the first entry compiles before its first frame, which
+// waits only for what it draws (the rest made behind it), at each tier
+// (ANGLE on the GPU, at Task 41's first fix round: low 16 programs, 339780
+// characters, 81 reads; medium 17, 373546, 93; high 17, 373542, 93), with
+// room for a little growth: two programs more, a tenth more source and
+// texture reads. (All of it before the first frame, at 251ab052, the
+// fragment shaders alone, as the vertex ones were not translated then:
+// low 31, 538990, 114; medium 36, 867141, 185; high 38, 993797, 343.)
+// 21fa8a43's shadow taps, a constant bound of 32 with a break, read 1819,
+// 2510 and 2978 then, and fail them.
 const BARS = {
-  low: { programs: 33, length: 593000, reads: 126 },
-  medium: { programs: 38, length: 954000, reads: 204, split: 18 },
-  high: { programs: 40, length: 1094000, reads: 378 },
+  low: { programs: 18, length: 373800, reads: 90 },
+  medium: { programs: 19, length: 410900, reads: 103 },
+  high: { programs: 19, length: 410900, reads: 103 },
 };
 
 for (const tier of ["low", "medium", "high"]) {
@@ -604,30 +609,37 @@ test("the first entry's compile doesn't hold the page up", async ({
     await page.evaluate(() => (window.__long = []));
     await chooseNoted(page, "3d");
     await expect(showing(page)).toHaveCount(1, { timeout: 240000 });
+    await find(page, "BoardScene");
     const seen = await page.evaluate(() => {
       const shown = performance.now();
       return {
         chosen: window.__chosenAt,
         made: window.__contexts.filter((t) => t >= window.__chosenAt)[0],
+        // (when the scene drew its first frame)
+        drawn: window.__vm.BoardScene.scene.stats().firstFrameAt,
         long: window.__long.filter(
           ([start]) => start >= window.__chosenAt && start <= shown
         ),
         shown,
       };
     });
-    const made = seen.long.filter(
-      ([start, duration]) => start <= seen.made && seen.made <= start + duration
+    const within =
+      (at) =>
+      ([start, duration]) =>
+        start <= at && at <= start + duration;
+    const made = seen.long.filter(within(seen.made));
+    // The first frame's, the one its draw lies in
+    const drawn = seen.long.filter(within(seen.drawn));
+    const during = seen.long.filter(
+      (task) => !made.includes(task) && !drawn.includes(task)
     );
-    const others = seen.long.filter((task) => !made.includes(task));
-    // The last: the first frame's
-    const during = others.slice(0, -1);
     console.log(
       `first entry, medium: shown ${Math.round(
         seen.shown - seen.chosen
       )} ms after choosing; making the scene ${made
         .map(([, d]) => Math.round(d))
         .join(", ")} ms; the first frame ${
-        others.length ? Math.round(others[others.length - 1][1]) : "-"
+        drawn.map(([, d]) => Math.round(d)).join(", ") || "under 50"
       } ms; long tasks while compiling: ${
         during.map(([, d]) => Math.round(d)).join(", ") || "none"
       }`
@@ -640,26 +652,89 @@ test("the first entry's compile doesn't hold the page up", async ({
   }
 });
 
+// In the page, before the app: every shader compiled (window.__compiles:
+// { at, behind, moving }), `behind` where the background made it (tiers.js
+// prepareTier's look, or need, for a frame or a move), off the page's
+// thread; any other is made where three.js waits for it
+const recordCompiles = () => {
+  window.__compiles = [];
+  const P = WebGL2RenderingContext.prototype;
+  const compileShader = P.compileShader;
+  P.compileShader = function (shader) {
+    // (the whole stack: the background's frames lie deep under three.js's)
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 60;
+    const stack = new Error().stack || "";
+    Error.stackTraceLimit = limit;
+    const behind = /\bat (look|need) \([^)]*tiers\.js/.test(stack);
+    // (how many pieces the scene was moving as it began)
+    let moving = null;
+    try {
+      moving = window.__vm.BoardScene.scene.stats().moving;
+    } catch (error) {
+      // (no scene yet)
+    }
+    window.__compiles.push({
+      at: performance.now(),
+      behind,
+      moving,
+      // (where it was made, for the message of a test it fails)
+      ...(behind
+        ? {}
+        : {
+            from: stack
+              .split("\n")
+              .slice(2, 12)
+              .map((line) => line.replace(/\(.*\/(src|node_modules)\//, "($1/"))
+              .join(" < "),
+          }),
+    });
+    return compileShader.call(this, shader);
+  };
+  // And every timer or frame the background asks for (window.__polls)
+  window.__polls = [];
+  const fromTiers = () => /tiers\.js/.test(new Error().stack || "");
+  const setTimer = window.setTimeout;
+  window.setTimeout = function (...args) {
+    if (fromTiers()) window.__polls.push(performance.now());
+    return setTimer.apply(this, args);
+  };
+  const askFrame = window.requestAnimationFrame;
+  window.requestAnimationFrame = function (...args) {
+    if (fromTiers()) window.__polls.push(performance.now());
+    return askFrame.apply(this, args);
+  };
+};
+
 // What the first frame waits for (C): only the programs it draws with; the
-// rest are made behind it, off the page's thread, each frame held (not
-// drawn, the scene's clock held with it) until those it draws with are
-// ready. In a fresh browser with the caches off, at `quality`, on `theme`
-// with `ptn`: { browser, page, programs (linked before the scene showed),
-// ms (choosing 3D to the scene shown) }. `split` false: every program
-// before the first frame, as before.
+// rest are made behind it, off the page's thread, none begun while anything
+// animates; a move that needs one not yet ready waits for it, and a frame
+// leaves out what would first show with one. In a fresh browser with the
+// caches off, at `quality`, on `theme` with `ptn`, the scene's test options
+// `scene` besides: { browser, page, programs (linked before the scene
+// showed), ms (choosing 3D to the scene shown) }. `split` false: every
+// program before the first frame, as before.
 const enterFresh = async (
   playwright,
   baseURL,
-  { quality = "medium", theme = null, ptn = null, split = true } = {}
+  {
+    quality = "medium",
+    theme = null,
+    ptn = null,
+    split = true,
+    scene = {},
+  } = {}
 ) => {
   const browser = await freshBrowser(playwright.chromium);
   const page = await browser.newPage({ baseURL });
   page.errors = [];
   page.on("pageerror", (error) => page.errors.push(error.message));
   await page.addInitScript(recordPrograms);
+  await page.addInitScript(recordCompiles);
   await page.addInitScript(
-    ([quality, split]) => (window.__sceneTest = { quality, split }),
-    [quality, split]
+    ([quality, split, scene]) =>
+      (window.__sceneTest = { quality, split, ...scene }),
+    [quality, split, scene]
   );
   await page.goto("/", { timeout: 120000 });
   await page.waitForFunction(
@@ -704,6 +779,98 @@ const backgroundDone = (page) =>
     })
     .toBe(false);
 
+// Plays `ply` (at `timeScale`) and follows it to rest, frame drawn by
+// frame: { at (when played, performance.now()), before (each piece's place
+// then, by id), frames ([{ t, moving, pieces }] for each frame drawn, the
+// pieces' places as drawn in it), stats (the scene's then), landings,
+// compiles (window.__compiles since it was played) }
+const followMove = (page, ply, { timeScale = 1 } = {}) =>
+  page.evaluate(
+    async ([ply, timeScale]) => {
+      const scene = window.__vm.BoardScene.scene;
+      scene.setTimeScale(timeScale);
+      const place = () =>
+        Object.fromEntries(
+          scene.snapshot().pieces.map(({ id, x, y, z }) => [id, [x, y, z]])
+        );
+      const before = place();
+      const compiles = window.__compiles.length;
+      let last = scene.stats().frames;
+      const frames = [];
+      const at = performance.now();
+      window.app.$store.dispatch("game/INSERT_PLY", ply);
+      await new Promise((resolve) => {
+        const step = () => {
+          const stats = scene.stats();
+          if (stats.frames !== last) {
+            last = stats.frames;
+            frames.push({
+              t: performance.now(),
+              moving: stats.moving,
+              pieces: place(),
+            });
+          }
+          if (frames.length && !stats.moving) {
+            resolve();
+          } else {
+            requestAnimationFrame(step);
+          }
+        };
+        requestAnimationFrame(step);
+      });
+      scene.setTimeScale(1);
+      return {
+        at,
+        before,
+        frames,
+        stats: scene.stats(),
+        landings: scene.landings(),
+        compiles: window.__compiles.slice(compiles),
+      };
+    },
+    [ply, timeScale]
+  );
+// How far (in squares) the pieces that moved went in each frame drawn, from
+// where they were before: [{ t, step }]
+const stepsOf = ({ before, frames }) => {
+  const ids = Object.keys(before).filter((id) =>
+    frames.some((frame) =>
+      frame.pieces[id].some((v, i) => Math.abs(v - before[id][i]) > 1e-6)
+    )
+  );
+  let last = before;
+  return frames.map(({ t, pieces }) => {
+    const step = Math.max(
+      0,
+      ...ids.map((id) =>
+        Math.hypot(...pieces[id].map((v, i) => v - last[id][i]))
+      )
+    );
+    last = pieces;
+    return { t, step };
+  });
+};
+// The steps that jump: more than JUMP times as far as both their neighbours
+// (the pieces' arcs ease in and out, frame to frame, over a few frames)
+const JUMP = 4;
+const jumpsOf = (steps) =>
+  steps.filter(
+    ({ step }, i) =>
+      step > 0.02 &&
+      step >
+        JUMP *
+          Math.max(
+            i > 0 ? steps[i - 1].step : 0,
+            i < steps.length - 1 ? steps[i + 1].step : 0
+          )
+  );
+// (a piece starts from rest: its first step is no jump either)
+const moveJumps = (move) => {
+  const steps = stepsOf(move);
+  const first = steps.findIndex(({ step }) => step > 0);
+  return jumpsOf(steps.slice(Math.max(0, first - 1)));
+};
+
 test.describe("what the first frame waits for", () => {
   test("only the programs it draws with, the rest made behind it", async ({
     playwright,
@@ -725,7 +892,7 @@ test.describe("what the first frame waits for", () => {
         } frames held, ${done.framePrograms} programs made in a frame`
       );
       expect(shown.background, "the rest still being made").toBe(true);
-      expect(programs).toBeLessThanOrEqual(BARS.medium.split);
+      expect(programs).toBeLessThanOrEqual(BARS.medium.programs);
       // None in a frame shown after the first, nor once all are made
       expect(done.framePrograms).toBe(0);
       expect(done.programs).toBeGreaterThan(programs);
@@ -750,56 +917,150 @@ test.describe("what the first frame waits for", () => {
       ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
     });
     try {
-      // Each move: from playing it to the frame that first draws it (held
-      // while its programs are made), and whether that frame drew its start
-      // (the piece still moving), not where the clock would have had it
-      const play = (ply) =>
-        page.evaluate(async (ply) => {
-          const scene = window.__vm.BoardScene.scene;
-          const before = scene.stats();
-          const at = performance.now();
-          window.app.$store.dispatch("game/INSERT_PLY", ply);
-          await new Promise((resolve) => {
-            const step = () =>
-              scene.stats().frames > before.frames
-                ? resolve()
-                : requestAnimationFrame(step);
-            step();
-          });
-          const after = scene.stats();
-          return {
-            ply,
-            ms: Math.round(performance.now() - at),
-            held: after.heldFrames - before.heldFrames,
-            moving: after.moving,
-            background: before.background,
-          };
-        }, ply);
       const seen = [];
       for (const ply of ["Sb2", "Cb3", "e1", "c4-"]) {
-        seen.push(await play(ply));
-        await expect
-          .poll(async () => (await sceneStats(page)).moving, {
-            timeout: 60000,
-          })
-          .toBe(0);
+        const move = await followMove(page, ply);
+        const started = move.stats.moveStartedAt;
+        seen.push({
+          ply,
+          background: move.frames.length > 0,
+          wait: Math.round(started - move.at),
+          frames: move.frames.length,
+          jumps: moveJumps(move),
+          compiles: move.compiles.filter(({ behind }) => !behind),
+        });
       }
       console.log(
         seen
           .map(
-            ({ ply, ms, held, background }) =>
-              `${ply}: drawn ${ms} ms after (${held} frames held${
-                background ? ", the rest still being made" : ""
-              })`
+            ({ ply, wait, frames }) =>
+              `${ply}: started ${wait} ms after it was played, ${frames} frames`
           )
           .join("; ")
       );
-      seen.forEach(({ ply, moving }) =>
-        expect(moving, `${ply} drawn from its start`).toBeGreaterThan(0)
-      );
+      seen.forEach(({ ply, jumps, compiles, frames }) => {
+        expect(frames, `${ply} drawn on its way`).toBeGreaterThan(3);
+        expect(jumps, `${ply}'s frame-to-frame jumps`).toEqual([]);
+        expect(compiles, `${ply}: compiles on the page's thread`).toEqual([]);
+      });
       expect((await sceneStats(page)).framePrograms).toBe(0);
       await backgroundDone(page);
       expect((await sceneStats(page)).framePrograms).toBe(0);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  // A move whose pieces need a program still being made (the faded look of
+  // a piece buried past the carry limit, never drawn before, its readiness
+  // held back `programDelay` ms): its pieces stay where they are until it
+  // is ready, then it runs from its start, whole, evenly, and its landing
+  // sounds as it lands
+  test("a move whose program is still being made starts late, whole, and lands with its sound", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "3"]\n\n1. a1 c3 2. b1 b3 3. b1< b3> 4. b1 b2 5. b1< b2> 6. b1 a2',
+      scene: { programDelay: 1500 },
+    });
+    try {
+      // The player's context, a fake one on the page's clock
+      await page.evaluate(() =>
+        window.app.$sound.player.setContextFactory(() => {
+          const born = performance.now();
+          window.__born = born;
+          return {
+            state: "running",
+            get currentTime() {
+              return (performance.now() - born) / 1000;
+            },
+            destination: {},
+            resume: () => Promise.resolve(),
+            close: () => Promise.resolve(),
+            createBuffer: () => ({ copyToChannel() {} }),
+            createGain: () => ({ gain: {}, connect() {} }),
+            createBufferSource: () => ({
+              connect() {},
+              start() {},
+              stop() {},
+            }),
+          };
+        })
+      );
+      expect((await sceneStats(page)).background).toBe(true);
+      const move = await followMove(page, "b1<");
+      const { stats } = move;
+      const started = stats.moveStartedAt;
+      const sound = await page.evaluate(() => {
+        const { history } = window.app.$sound.player;
+        const last = history[history.length - 1];
+        return last && last.start !== undefined
+          ? window.__born + last.start * 1000
+          : null;
+      });
+      const lands = started + move.landings[0] * 1000;
+      console.log(
+        `waited ${Math.round(started - move.at)} ms (longest ${Math.round(
+          stats.longestWait
+        )}); lands ${Math.round(lands - move.at)} ms after it was played, ` +
+          `sounds ${Math.round(sound - move.at)} ms after`
+      );
+      expect(stats.waitedMoves, "the move waited").toBe(1);
+      expect(started - move.at).toBeGreaterThan(1000);
+      // Nothing moved while it waited
+      const waiting = move.frames.filter(({ t }) => t < started);
+      expect(waiting.length, "frames drawn while it waited").toBeGreaterThan(0);
+      waiting.forEach(({ pieces }) => expect(pieces).toEqual(move.before));
+      // Then the whole of it, evenly
+      expect(moveJumps(move)).toEqual([]);
+      expect(
+        move.frames.filter(({ t }) => t >= started).length,
+        "frames on its way"
+      ).toBeGreaterThan(5);
+      // Its landing sounds as it lands
+      expect(sound).not.toBeNull();
+      expect(Math.abs(sound - lands)).toBeLessThan(40);
+      expect(stats.framePrograms).toBe(0);
+      expect(move.compiles.filter(({ behind }) => !behind)).toEqual([]);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  // A piece in flight while the rest are made: no compile is begun under
+  // it, and it moves on evenly, frame to frame
+  test("a piece in flight while the rest are made moves evenly, with no compile begun under it", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      // Slowed, for a move of seconds
+      const move = await followMove(page, "e1", { timeScale: 0.2 });
+      const started = move.stats.moveStartedAt;
+      // (begun while it moved: the scene's own count as each began, as a
+      // frame's time here is taken after the scene drew it, or a frame on)
+      const under = move.compiles.filter(
+        ({ at, moving }) => at >= started && moving > 0
+      );
+      const ended = move.frames[move.frames.length - 1].t;
+      console.log(
+        `in flight ${Math.round(ended - started)} ms, ${
+          move.frames.length
+        } frames; compiles begun under it: ${under.length}; the rest ${
+          move.stats.background ? "still being made" : "made"
+        }`
+      );
+      // (the rest still being made as it lands: else it was not under it)
+      expect(move.stats.background, "the rest still being made").toBe(true);
+      expect(under).toEqual([]);
+      expect(moveJumps(move)).toEqual([]);
       expect(appErrors(page)).toEqual([]);
     } finally {
       await browser.close();
@@ -860,4 +1121,216 @@ test.describe("what the first frame waits for", () => {
       await browser.close();
     }
   });
+});
+
+// Behind the first frame, the background stops when 3D is left and goes on
+// when it is shown again; failing or losing the context while it runs, 3D
+// still shows; and nothing is compiled on the page's thread after the first
+// frame
+test.describe("behind the first frame", () => {
+  test("leaving 3D stops it, coming back goes on", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL);
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      await choose(page, "2d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      const left = await page.evaluate(() => ({
+        compiles: window.__compiles.length,
+        polls: window.__polls.length,
+      }));
+      await frames(page, 120);
+      const later = await page.evaluate(() => ({
+        compiles: window.__compiles.length,
+        polls: window.__polls.length,
+      }));
+      console.log(
+        `in 2D for 120 frames: ${later.compiles - left.compiles} compiles, ${
+          later.polls - left.polls
+        } timers or frames asked for`
+      );
+      expect(later).toEqual(left);
+      expect((await sceneStats(page)).background).toBe(true);
+      await choose(page, "3d");
+      await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
+      await backgroundDone(page);
+      const done = await sceneStats(page);
+      expect(done.framePrograms).toBe(0);
+      expect(done.precompiled).toBe(0);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a failure making the rest: 3D still shows, and moves are drawn", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      scene: { prepareFails: "background" },
+    });
+    try {
+      await backgroundDone(page);
+      await expect(indication(page)).toHaveCount(0);
+      await expect(showing(page)).toHaveCount(1);
+      const move = await followMove(page, "e1");
+      expect(move.frames.length).toBeGreaterThan(1);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a failure making the first frame's: 3D shows all the same", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      scene: { prepareFails: "first" },
+    });
+    try {
+      await expect(indication(page)).toHaveCount(0, { timeout: 10000 });
+      expect((await sceneStats(page)).background).toBe(false);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a context lost while it runs: 3D shows again, nothing left waiting", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const lose = await page.evaluate(() => {
+        const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+        window.__lose = gl.getExtension("WEBGL_lose_context");
+        if (window.__lose) window.__lose.loseContext();
+        return Boolean(window.__lose);
+      });
+      test.skip(!lose, "this browser can't lose a context on request");
+      await expect
+        .poll(() => page.evaluate(() => window.__vm.Board.sceneState))
+        .toBe("lost");
+      expect((await sceneStats(page)).background).toBe(false);
+      await page.evaluate(() => window.__lose.restoreContext());
+      await expect(showing(page)).toHaveCount(1, { timeout: 120000 });
+      await expect(indication(page)).toHaveCount(0, { timeout: 10000 });
+      const move = await followMove(page, "e1");
+      expect(move.frames.length).toBeGreaterThan(1);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  for (const tier of ["low", "medium", "high"]) {
+    test(`nothing compiled on the page's thread after the first frame: ${tier}`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      const { browser, page } = await enterFresh(playwright, baseURL, {
+        quality: tier,
+      });
+      try {
+        await expect
+          .poll(async () => (await sceneStats(page)).frames)
+          .toBeGreaterThan(0);
+        const first = await page.evaluate(() => performance.now());
+        await backgroundDone(page);
+        await frames(page, 2);
+        const seen = await page.evaluate(
+          (first) => ({
+            behind: window.__compiles.filter(
+              ({ at, behind }) => at > first && behind
+            ).length,
+            here: window.__compiles.filter(
+              ({ at, behind }) => at > first && !behind
+            ).length,
+          }),
+          first
+        );
+        const done = await sceneStats(page);
+        console.log(
+          `${tier}: after the first frame, ${seen.behind} shaders compiled behind it, ${seen.here} on the page's thread; precompile made ${done.precompiled} programs`
+        );
+        expect(seen.here).toBe(0);
+        expect(done.precompiled).toBe(0);
+        expect(done.framePrograms).toBe(0);
+        expect(appErrors(page)).toEqual([]);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
+});
+
+// Whatever ends the last animation reaches onSettled (BoardScene's: the
+// turn over, the coordinates given again, a tier change waiting for rest
+// let go), a frame held (not drawn, as one whose programs are not ready)
+// as it ends too
+test("the last animation's end is heard in a held frame", async ({
+  page: shared,
+}) => {
+  test.skip(!(await hasWebGL(shared)), "no WebGL");
+  const page = await heldPage(shared.context(), { scene: CHEAP_SCENE });
+  try {
+    await chooseNoted(page, "3d");
+    await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+    await find(page, "BoardScene");
+    const state = () =>
+      page.evaluate(() => {
+        const vm = window.__vm.BoardScene;
+        const stats = vm.scene.stats();
+        return {
+          animating: stats.animating,
+          turning: vm.turning,
+          isTurning: vm.isTurning(),
+          turnSettled: vm.turnSettled,
+          heldFrames: stats.heldFrames,
+        };
+      });
+    for (const [what, act] of [
+      ["a turn", (store) => store.dispatch("ui/ROTATE_RIGHT")],
+      ["a move", (store) => store.dispatch("game/INSERT_PLY", "a1")],
+    ]) {
+      await expect.poll(async () => (await state()).animating).toBe(false);
+      const held = (await state()).heldFrames;
+      // Its frames held from just after it starts, till after it ends
+      await page.evaluate(
+        (act) =>
+          new Promise((resolve) => {
+            new Function("store", `return (${act})(store)`)(window.app.$store);
+            requestAnimationFrame(() => {
+              window.__sceneTest.holdFrames = true;
+              resolve();
+            });
+          }),
+        act.toString()
+      );
+      await expect
+        .poll(async () => (await state()).animating, { message: what })
+        .toBe(false);
+      const ended = await state();
+      await page.evaluate(() => (window.__sceneTest.holdFrames = false));
+      expect(ended.heldFrames, `${what}: frames held`).toBeGreaterThan(held);
+      expect(ended, what).toMatchObject({
+        turning: false,
+        isTurning: false,
+        turnSettled: true,
+      });
+    }
+    expect(appErrors(page)).toEqual([]);
+  } finally {
+    await page.evaluate(() => (window.__sceneTest.holdFrames = false));
+    await page.close();
+  }
 });

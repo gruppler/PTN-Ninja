@@ -209,9 +209,19 @@ const MAX_AT_ONCE = 8;
 // asks for nothing new. `onProgress(done, total)` is told the steps of
 // the set (the meshes and variants, their shadows, `extra`) whose
 // programs are ready, as that changes (while `before`'s compile, none done
-// of one). Returns { ready, cancel (stops
-// looking: `ready` resolves false), dispose (lets the stand-ins go; after
-// precompile, whose meshes then hold the programs, or after cancel) }.
+// of one). With `split`, `ready` resolves once the programs a frame would
+// draw with now are ready, and the rest are made behind it ("the
+// background"), in `rank(object)` order (lowest first, the variants last),
+// beginning none while `busy()` (the scene animates: a compile can hold up
+// the page's frames), until `settled`. `delay` (ms, for tests only) holds
+// each program "not ready" that long after it is first seen; `fail` (for
+// tests only), "first" or "background", throws there. Returns { ready (→
+// true, false once cancelled, or "failed"), settled (likewise, once the
+// background is done), drawable (shown) (each frame: → { hold, hide }),
+// canStart (objects) (whether a move drawing them may start),
+// pause (), resume (), pending (), fresh (), cancel (stops looking: `ready`
+// resolves false), dispose (lets the stand-ins go; after precompile, whose
+// meshes then hold the programs, or after cancel) }.
 export function prepareTier(
   renderer,
   scene,
@@ -222,6 +232,10 @@ export function prepareTier(
     before = null,
     onProgress = () => {},
     split = false,
+    busy = () => false,
+    rank = () => 0,
+    delay = 0,
+    fail = null,
   }
 ) {
   const made = [];
@@ -315,7 +329,7 @@ export function prepareTier(
     return true;
   };
   // The steps that make every program, each giving the materials it made
-  // them for
+  // them for: the likeliest needed first (`rank`), the variants last
   const steps = (drawnOnly = false) => {
     const list = [];
     scene.traverse((object) => {
@@ -324,9 +338,10 @@ export function prepareTier(
           ? drawn(object)
           : object.isMesh || object.isLine || object.isPoints
       ) {
-        list.push(() => compile(object));
+        const at = drawnOnly ? 0 : rank(object);
+        list.push({ at, run: () => compile(object) });
         if (object.isMesh && object.castShadow) {
-          list.push(() => shadowOf(object));
+          list.push({ at, run: () => shadowOf(object) });
         }
       }
     });
@@ -336,12 +351,17 @@ export function prepareTier(
         mesh.castShadow = Boolean(castShadow);
         castFront(mesh);
         if (depth) mesh.customDepthMaterial = depth;
-        list.push(() => compile(mesh));
-        if (castShadow) list.push(() => shadowOf(mesh));
+        list.push({ at: Infinity, run: () => compile(mesh) });
+        if (castShadow) {
+          list.push({ at: Infinity, run: () => shadowOf(mesh) });
+        }
       }
     );
-    list.push(extra);
-    return list;
+    list.push({ at: -Infinity, run: extra });
+    return list
+      .map((step, i) => ({ ...step, i }))
+      .sort((a, b) => (a.at === b.at ? a.i - b.i : a.at < b.at ? -1 : 1))
+      .map((step) => step.run);
   };
   const programsOf = (materials) => {
     const programs = new Set();
@@ -353,16 +373,28 @@ export function prepareTier(
     });
     return programs;
   };
+  // Whether `program` can be drawn with without waiting for its compile
+  // (and, for tests, `delay` has passed since it was first seen)
+  const seen = new Map();
+  const isReady = (program) => {
+    if (!program.isReady()) return false;
+    if (!delay) return true;
+    if (!seen.has(program)) seen.set(program, performance.now());
+    return performance.now() - seen.get(program) >= delay;
+  };
   let stopped = false;
+  let paused = false;
   let timer = null;
   let told = null;
   let finish;
   let finishAll;
   const ready = new Promise((resolve) => (finish = resolve));
   const settled = new Promise((resolve) => (finishAll = resolve));
-  // Whether the first set is ready (split), and whether a frame waits for
-  // programs (drawable): no more are begun meanwhile
+  // Whether the first set is ready (split), and whether `ready` has
+  // resolved; and whether a frame or a move waits for programs: no more are
+  // begun meanwhile
   let first = !split;
+  let readied = false;
   let waited = false;
   // Whether any program behind the first set had to be made
   let fresh = false;
@@ -407,6 +439,14 @@ export function prepareTier(
   let round = before
     ? roundOf([before.make], before.then)
     : roundOf(steps(split), null);
+  // The programs a frame or a move asked for (made by `need`), still
+  // compiling
+  const asked = new Set();
+  // Whether anything still compiles (reading a program waits for all of it)
+  const compiling = () => {
+    asked.forEach((program) => isReady(program) && asked.delete(program));
+    return round.pending.size + asked.size > 0;
+  };
   const tell = () => {
     if (round.again || (split && first)) return;
     // (the environment's, first, as none done of what is to come)
@@ -421,33 +461,42 @@ export function prepareTier(
   };
   const look = () => {
     timer = null;
-    if (stopped) return;
+    if (stopped || paused) return;
     try {
+      if (fail && fail === (readied ? "background" : "first")) {
+        throw new Error(`prepareTier: failed in the ${fail} set (a test's)`);
+      }
       const begun = performance.now();
       const left = () => performance.now() - begun < SLICE_MS;
       round.pending.forEach((program) => {
-        if (program.isReady()) round.pending.delete(program);
+        if (isReady(program)) round.pending.delete(program);
       });
       if (!round.pending.size && round.since !== null) {
-        // (no frame missed while they compiled: more at once)
-        limit =
-          gap < SLOW_FRAME_MS && performance.now() - round.since > SLOW_FRAME_MS
-            ? Math.min(limit * 2, MAX_AT_ONCE)
-            : gap < SLOW_FRAME_MS
-            ? limit
-            : 1;
+        // (no frame missed while they compiled: more at once; behind the
+        // first frame, one at a time, so that a move waits for one at most)
+        limit = readied
+          ? 1
+          : gap < SLOW_FRAME_MS &&
+            performance.now() - round.since > SLOW_FRAME_MS
+          ? Math.min(limit * 2, MAX_AT_ONCE)
+          : gap < SLOW_FRAME_MS
+          ? limit
+          : 1;
         round.since = null;
       }
+      // (behind the first frame, nothing new while the scene animates, nor
+      // while a frame or a move waits for what it asked for)
+      const held = () => waited || (readied && busy());
       while (
         round.list.length &&
-        round.pending.size < limit &&
-        !waited &&
+        round.pending.size < (readied ? 1 : limit) &&
+        !held() &&
         left()
       ) {
         programsOf(round.list.shift()()).forEach((program) => {
           if (round.programs.has(program)) return;
           round.programs.add(program);
-          if (!program.isReady()) {
+          if (!isReady(program)) {
             round.pending.add(program);
             if (first && split) fresh = true;
             if (round.since === null) {
@@ -459,13 +508,13 @@ export function prepareTier(
         });
       }
       tell();
-      if (!round.list.length && !round.pending.size) {
+      if (!round.list.length && !round.pending.size && !held()) {
         if (round.again && [...round.programs].every((p) => read.has(p))) {
           end(true);
           return;
         }
         const unread = [...round.programs].filter((p) => !read.has(p));
-        while (unread.length && left()) {
+        while (unread.length && !compiling() && left()) {
           const program = unread.shift();
           read.add(program);
           program.getUniforms();
@@ -478,6 +527,7 @@ export function prepareTier(
             // The first set ready: the first frame may be drawn; the rest
             // go on behind it
             first = true;
+            readied = true;
             finish(true);
             round = roundOf(steps(), null);
           } else {
@@ -489,66 +539,122 @@ export function prepareTier(
       }
     } catch (error) {
       console.warn(error);
-      end(false);
+      end("failed");
       return;
     }
     timer = setTimeout(look, READY_POLL_MS);
   };
   frame = requestAnimationFrame(tick);
   look();
-  // The programs pending or made for the frame about to be drawn: made now
-  // if they are new (a material changed, a mesh given its first instances),
-  // `drawable` → whether all are ready and read, read now where nothing
-  // else compiles (reading one waits for every compile under way)
-  const drawable = () => {
-    if (stopped) return true;
-    // (each material's program as it was last made or drawn with: the one
-    // this frame takes, not every one it has had)
+  // The programs `object` is drawn with, and its shadow: made now if they
+  // are new (a material changed, a mesh drawn for the first time; a mesh not
+  // shown yet, made as if it were)
+  const need = (object) => {
     const programs = new Set();
-    const need = (materials) =>
+    const take = (materials) =>
       materials.forEach((material) => {
         const properties = renderer.properties.get(material);
         if (properties && properties.currentProgram) {
           programs.add(properties.currentProgram);
         }
       });
-    scene.traverseVisible((object) => {
-      if (!drawn(object)) return;
-      const materials = Array.isArray(object.material)
-        ? object.material
-        : [object.material];
-      const fresh = materials.some((material) => {
-        const properties = renderer.properties.get(material);
-        return (
-          !properties.programs ||
-          !properties.programs.size ||
-          properties.version !== material.version
-        );
-      });
-      need(fresh ? compile(object) : materials);
-      if (object.isMesh && object.castShadow) need(shadowOf(object));
+    const materials = Array.isArray(object.material)
+      ? object.material
+      : [object.material];
+    const changed = materials.some((material) => {
+      const properties = renderer.properties.get(material);
+      return (
+        !properties.programs ||
+        !properties.programs.size ||
+        properties.version !== material.version
+      );
     });
+    if (changed) {
+      const visible = object.visible;
+      object.visible = true;
+      try {
+        take([...compile(object)]);
+      } finally {
+        object.visible = visible;
+      }
+    } else {
+      take(materials);
+    }
+    if (object.isMesh && object.castShadow) take([...shadowOf(object)]);
+    programs.forEach((program) => {
+      if (!isReady(program) && !round.pending.has(program)) asked.add(program);
+    });
+    return programs;
+  };
+  // Whether `programs` are all ready, and read: read now where nothing else
+  // compiles (reading one waits for every compile under way)
+  const usable = (programs) => {
     const list = [...programs];
-    if (list.some((program) => !program.isReady())) {
-      waited = true;
-      return false;
-    }
+    if (list.some((program) => !isReady(program))) return false;
     const unread = list.filter((program) => !read.has(program));
-    if (unread.length && round.pending.size) {
-      waited = true;
-      return false;
-    }
+    if (unread.length && compiling()) return false;
     unread.forEach((program) => {
       read.add(program);
       program.getUniforms();
     });
-    waited = false;
     return true;
+  };
+  // For the frame about to be drawn: whether to hold it (not drawn: what
+  // it draws with, shown in the last frame drawn (`shown`, a Set; null for
+  // the first frame, whose all counts as shown), has no program ready, as
+  // after a material changed), what to leave out of it (`hide`: what it
+  // would show for the first time, until it can be), and what it draws
+  // (`drawing`)
+  const drawable = (shown) => {
+    const hide = [];
+    const drawing = [];
+    let hold = false;
+    if (stopped) return { hold, hide, drawing };
+    scene.traverseVisible((object) => {
+      if (!drawn(object)) return;
+      if (usable(need(object))) {
+        drawing.push(object);
+      } else if (!shown || shown.has(object)) {
+        hold = true;
+      } else {
+        hide.push(object);
+      }
+    });
+    waited = hold || hide.length > 0;
+    return { hold, hide, drawing };
+  };
+  // Whether a move drawing `objects` (at any time on its way) may start:
+  // their programs ready and read, and no compile under way, which may hold
+  // up its frames (some browsers show none while one runs). Until then,
+  // theirs are made first.
+  const canStart = (objects) => {
+    if (stopped) return true;
+    const all = objects.every((object) => usable(need(object)));
+    waited = !all;
+    return all && !compiling();
   };
   return {
     ready,
     settled,
     drawable,
+    canStart,
+    // Stops making programs, and every timer, until resume: what is under
+    // way finishes in the browser
+    pause() {
+      if (stopped || paused) return;
+      paused = true;
+      clearTimeout(timer);
+      timer = null;
+      cancelAnimationFrame(frame);
+      frame = null;
+      lastFrame = null;
+    },
+    resume() {
+      if (stopped || !paused) return;
+      paused = false;
+      frame = requestAnimationFrame(tick);
+      look();
+    },
     // Whether the programs past the first set are still being made, and
     // whether any of them had to be
     pending: () => !stopped,
