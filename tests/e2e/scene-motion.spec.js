@@ -1954,7 +1954,9 @@ test("a flip is never shorter than a turn or longer than its cap", async ({
 // Nothing solid passes through anything. The placements after each of
 // `steps` (a PTN to load, or [type, payload] to dispatch), with Buried
 // Pieces `buried`, on the board as the store has it, reserve shown, beside
-// the board or, `vertical`, under it
+// the board or, `vertical`, under it: `vertical` true for the panel joined
+// to the board, or "between" for the large coordinates' line between them
+// (the frame, motionMetrics's gap, lying there)
 const stagesOf = async (
   page,
   steps,
@@ -1964,11 +1966,13 @@ const stagesOf = async (
 ) => {
   const take = () =>
     page.evaluate(
-      async ([buried, vertical, stacking]) => {
+      async ([buried, vertical, stacking, gaps]) => {
         const { layout } = await window.app.$scene3d();
         const { state } = window.app.$store;
+        const size = state.game.config.size;
+        const reserveGap = vertical === "between" ? gaps[size] : 0;
         return {
-          size: state.game.config.size,
+          size,
           ...(vertical ? { vertical } : {}),
           pieces: layout.pieceTransforms({
             pieces: state.game.board.pieces,
@@ -1976,12 +1980,13 @@ const stagesOf = async (
             transform: [0, 0],
             showUnplayed: true,
             buried,
-            vertical,
+            vertical: Boolean(vertical),
+            ...(reserveGap ? { reserveGap } : {}),
             ...(stacking ? { stacking } : {}),
           }),
         };
       },
-      [buried, vertical, stacking]
+      [buried, vertical, stacking, BETWEEN_GAPS]
     );
   const stages = [];
   for (const step of steps) {
@@ -2018,6 +2023,13 @@ const MOTION_METRICS = {
   rows: [0, 35.2, 360, 0, 0],
   em: 15.75,
 };
+// With the large coordinates in the vertical layout, their line (1.5 em)
+// lies between the board and the panel (measure()'s reserveGap): in
+// squares, for each size
+const BETWEEN_PX = 1.5 * 15.75;
+const BETWEEN_GAPS = Object.fromEntries(
+  [3, 4, 5, 6, 7, 8].map((size) => [size, BETWEEN_PX / (360 / size)])
+);
 const motionMetrics = (size, vertical) =>
   vertical
     ? {
@@ -2028,6 +2040,7 @@ const motionMetrics = (size, vertical) =>
         cols: [0, 360, 0],
         rows: [0, 35.2, 360, 360 / size, 0],
         em: 15.75,
+        ...(vertical === "between" ? { reserveGap: BETWEEN_PX } : {}),
       }
     : MOTION_METRICS;
 
@@ -2043,11 +2056,18 @@ const motionMetrics = (size, vertical) =>
 // (`capped`), which may not have cleared what it passes.
 const collisions = (page, stages, times = []) =>
   page.evaluate(
-    async ([stages, times, metrics]) => {
+    async ([stages, times, metrics, gaps]) => {
       const { motion, dimensions, layout, lights } =
         await window.app.$scene3d();
-      const { FLAT_RADIUS, FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } =
-        dimensions;
+      const {
+        FLAT_RADIUS,
+        FLAT_SIZE,
+        FLAT_THICKNESS,
+        PIECE_HEIGHT,
+        LIP,
+        FRAME_DEPTH,
+      } = dimensions;
+      const BETWEEN_GAPS = gaps;
       const STEP = 0.005;
       const DEPTH = 0.005;
       const scaleOf = (p) => (p.scale === undefined ? 1 : p.scale);
@@ -2207,6 +2227,19 @@ const collisions = (page, stages, times = []) =>
           const shown = drawnAt(t);
           const boxes = new Map();
           shown.forEach((p, id) => boxes.set(id, boxOf(p)));
+          // The frame between the board and the panel, still, with the
+          // large coordinates on it
+          if (stages[s].vertical === "between") {
+            const half = stages[s].size / 2;
+            boxes.set("the frame between", [
+              -half,
+              half,
+              -FRAME_DEPTH,
+              LIP,
+              half,
+              half + BETWEEN_GAPS[stages[s].size],
+            ]);
+          }
           const checked = new Set();
           moving.forEach((a) => {
             checked.add(a);
@@ -2229,7 +2262,8 @@ const collisions = (page, stages, times = []) =>
     [
       stages,
       times,
-      stages.map((stage) => motionMetrics(stage.size, Boolean(stage.vertical))),
+      stages.map((stage) => motionMetrics(stage.size, stage.vertical)),
+      BETWEEN_GAPS,
     ]
   );
 
@@ -2517,6 +2551,13 @@ for (const [name, steps, times = [], buried = "full", vertical = false] of [
     "full",
     true,
   ]),
+  ...VERTICAL_CASES.map(([name, steps]) => [
+    `${name} (vertical, large coordinates between)`,
+    steps,
+    [],
+    "full",
+    "between",
+  ]),
 ]) {
   test(`nothing passes through anything: ${name}`, async ({ page }) => {
     const stages = await stagesOf(page, steps, buried, vertical);
@@ -2561,6 +2602,13 @@ for (const [name, steps, times = [], buried = "full", vertical = false] of [
     [],
     "full",
     true,
+  ]),
+  ...VERTICAL_CASES.map(([name, steps]) => [
+    `${name} (vertical, large coordinates between)`,
+    steps,
+    [],
+    "full",
+    "between",
   ]),
 ]) {
   test(`nothing passes through anything at stacking 1: ${name}`, async ({

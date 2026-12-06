@@ -178,3 +178,72 @@ test("an image link leaves out what the renderer assumes", async ({ page }) => {
   expect(changed.axisLabels).toBe("false");
   expect(changed.imageSize).toBe("lg");
 });
+
+// Craig, 2026-12-05: in vertical layout, the large coordinates sit between
+// the board and the unplayed pieces, on the board and in the image alike.
+// The image comes from TPS-Ninja (its getReserveGap, from its branch
+// axis-between-reserves on): the export preview and the board on screen put
+// the file letters and the reserve in the same order, with and without the
+// image's padding.
+test("the image and the board put the letters and the reserve in the same order", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setUI(page, "verticalLayout", true);
+  await setUI(page, "unplayedPieces", true);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  // On the board: whether every letter's line box is above the panel
+  const onBoard = () =>
+    page.evaluate(() => {
+      const panel = document
+        .querySelector(".unplayed-bg")
+        .getBoundingClientRect();
+      const letters = [...document.querySelectorAll(".x-axis > div")];
+      return (
+        letters.length > 0 &&
+        letters.every((el) => el.getBoundingClientRect().bottom <= panel.top)
+      );
+    });
+  await expect.poll(onBoard, { timeout: 30000 }).toBe(true);
+  for (const padding of [true, false]) {
+    await setImageConfig(page, {
+      verticalLayout: true,
+      unplayedPieces: true,
+      axisLabels: true,
+      axisLabelsSmall: false,
+      padding,
+    });
+    const svg = await previewed(page);
+    // In the image: the same, the panel being the shape filled with the
+    // theme's board3, under the board
+    const inImage = await page.evaluate((svg) => {
+      const host = document.createElement("div");
+      host.style.position = "absolute";
+      host.innerHTML = svg;
+      document.body.appendChild(host);
+      try {
+        const board3 = window.app.$store.getters["ui/theme"]()
+          .colors.board3.slice(0, 7)
+          .toLowerCase();
+        const fill = (el) => (el.getAttribute("fill") || "").toLowerCase();
+        const panels = [...host.querySelectorAll("path, rect")]
+          .filter((el) => fill(el).startsWith(board3))
+          .map((el) => el.getBBox());
+        const files = "abcde".split("");
+        const letters = [...host.querySelectorAll("text")]
+          .filter((el) => files.includes(el.textContent.trim()))
+          .map((el) => el.getBBox());
+        if (!panels.length || letters.length !== files.length) {
+          return `panels ${panels.length}, letters ${letters.length}`;
+        }
+        const top = Math.max(...panels.map((b) => b.y));
+        return letters.every((b) => b.y + b.height <= top);
+      } finally {
+        host.remove();
+      }
+    }, svg);
+    expect(inImage, `padding ${padding}`).toBe(await onBoard());
+  }
+});

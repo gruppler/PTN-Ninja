@@ -203,7 +203,10 @@ function smoothBevels(geometry) {
   return geometry;
 }
 
-// The frame around board and panel, its top at y = LIP
+// The frame around board and panel, its top at y = LIP. With a gap between
+// the board and the panel under it (the layout's `gap`), the frame lies
+// there too: the board and the panel are holes of their own, the panel's
+// corners all rounded, as the 2D board's.
 export function frameGeometry(layout) {
   const { frame, hole } = layout;
   const corner = Math.min(
@@ -222,9 +225,21 @@ export function frameGeometry(layout) {
         vertical ? (hole.x1 - hole.x0) / 2 : (hole.z1 - hole.z0) / 2
       )
     : 0;
-  shape.holes.push(
-    outline(new Path(), hole, vertical ? [0, 0, r, r] : [0, r, r, 0])
-  );
+  if (layout.gap) {
+    const half = layout.size / 2;
+    shape.holes.push(
+      outline(
+        new Path(),
+        { x0: -half, z0: -half, x1: half, z1: half },
+        [0, 0, 0, 0]
+      ),
+      outline(new Path(), panel, [r, r, r, r])
+    );
+  } else {
+    shape.holes.push(
+      outline(new Path(), hole, vertical ? [0, 0, r, r] : [0, r, r, 0])
+    );
+  }
   const geometry = new ExtrudeGeometry(shape, {
     depth: FRAME_DEPTH,
     bevelEnabled: true,

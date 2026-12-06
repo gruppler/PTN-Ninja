@@ -68,6 +68,7 @@
           $store.state.ui.highlightSquares && !$store.state.ui.highlightPieces,
         highlighter: isHighlighting,
         'show-unplayed-pieces': $store.state.ui.unplayedPieces,
+        'labels-between': labelsBetween,
         eog: position.isGameEnd && !position.isGameEndDefault,
         flatwin: position.isGameEndFlats,
         'pieces-selected': selected.pieces.length > 0,
@@ -763,6 +764,10 @@ export default {
 
       const boardH = 1;
       const unplayedVH = showUnplayed && this.isVertical ? 1 / S : 0;
+      // With the reserve under the board, the large coordinates' row lies
+      // between the two (labelsBetween): the letters centred in it, as much
+      // space above them as below. The board has no padding of its own, so
+      // that gap is the row's height (axisH), counted once wherever it is.
       const totalH = row1H + row2H + boardH + unplayedVH + axisH;
 
       return totalW / totalH;
@@ -786,6 +791,18 @@ export default {
     },
     isPortrait() {
       return this.space && this.space.width - this.estimatedBoardWidth < 136;
+    },
+    // Whether the file letters lie between the board and the reserve under
+    // it: in vertical layout, with the reserve shown and the large
+    // coordinates (Craig, 2026-12-05), as TPS-Ninja's getReserveGap has it
+    labelsBetween() {
+      const { ui } = this.$store.state;
+      return (
+        this.isVertical &&
+        ui.unplayedPieces &&
+        ui.axisLabels &&
+        !ui.axisLabelsSmall
+      );
     },
     isVertical() {
       return (
@@ -3048,7 +3065,8 @@ export default {
 </script>
 
 <style lang="scss">
-$axis-size: 1.5em;
+$axis-rows: 1.5;
+$axis-size: $axis-rows * 1em;
 $radius: 0.35em;
 
 .board-space {
@@ -3077,14 +3095,25 @@ $radius: 0.35em;
 }
 
 .board-container {
-  font-size: min(
+  // The coordinates' em, in px
+  --label-em: min(
     30px,
     calc(var(--square-size) * 0.21875 * var(--board-size) / 5)
   );
+  font-size: var(--label-em);
+  // The space between the board and the reserve under it: the x-axis's row
+  // when the large coordinates lie there (labelsBetween), else none. The
+  // reserve's pieces (Piece.vue) are this much further down too.
+  --reserve-gap: 0px;
+  &.labels-between {
+    --reserve-gap: calc(#{$axis-rows} * var(--label-em));
+  }
   position: relative;
   z-index: 0;
+  // The gap eases as the reserve's pieces do, so that they keep to the panel
   transition: transform $generic-hover-transition,
-    width $generic-hover-transition;
+    width $generic-hover-transition,
+    grid-template-rows $board-transition-duration $transition-easing;
   text-align: center;
 
   display: grid;
@@ -3094,8 +3123,9 @@ $radius: 0.35em;
   &.show-unplayed-pieces.horizontal {
     grid-template-columns: auto var(--board-size-grid) 1.75fr;
   }
+  // The reserve under the board, below the gap (the x-axis's row)
   &.show-unplayed-pieces.vertical {
-    grid-template-rows: auto auto var(--board-size-grid) 1fr auto;
+    grid-template-rows: auto auto var(--board-size-grid) var(--reserve-gap) 1fr;
   }
 
   &.rotating,
@@ -3261,6 +3291,12 @@ $radius: 0.35em;
   z-index: 1;
   grid-column-start: 2;
   grid-row-start: 5;
+  // Between the board and the reserve under it, the letters centred in
+  // the gap by their line box
+  .board-container.show-unplayed-pieces.vertical & {
+    grid-row-start: 4;
+    align-items: center;
+  }
   align-items: flex-end;
   height: $axis-size;
   // An equal share of the row each, so a letter is centred on its column
@@ -3337,8 +3373,13 @@ $radius: 0.35em;
 
   &.vertical {
     grid-column-start: 2;
-    grid-row-start: 4;
+    grid-row-start: 5;
     border-radius: 0 0 $radius $radius;
+    transition: border-radius $board-transition-duration $transition-easing;
+    // Below the letters, a rounded rectangle of its own
+    .board-container.labels-between & {
+      border-radius: $radius;
+    }
     .evaluation {
       .segment {
         height: 100%;

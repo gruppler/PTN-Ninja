@@ -54,6 +54,19 @@ export function measure(space, container) {
     container.style.marginTop === "auto"
       ? Math.max(0, (rect.height - height) / 2)
       : parseFloat(style.marginTop) || 0;
+  // With the reserve under the board, the grid has a row between the two
+  // (Board.vue's --reserve-gap), where the large coordinates lie: `rows`
+  // leaves it out, the panel's row fourth as in any other layout, and
+  // `reserveGap` (px) gives it, where it is open
+  let rows = numbers(style.gridTemplateRows);
+  let reserveGap = 0;
+  if (
+    container.classList.contains("show-unplayed-pieces") &&
+    container.classList.contains("vertical")
+  ) {
+    reserveGap = rows[3] || 0;
+    rows = [rows[0], rows[1], rows[2], rows[4], 0];
+  }
   return {
     space: { width: rect.width, height: rect.height },
     width,
@@ -63,7 +76,8 @@ export function measure(space, container) {
       y: marginTop + height / 2,
     },
     cols: numbers(style.gridTemplateColumns),
-    rows: numbers(style.gridTemplateRows),
+    rows,
+    ...(reserveGap > 0 ? { reserveGap } : {}),
     em: parseFloat(style.fontSize),
     // The widest line box of the coordinates beside the board (.y-axis's,
     // each as wide as its text), or 0 where the 2D board has none there. Its
@@ -81,7 +95,11 @@ export function measure(space, container) {
 // The board, panel and frame in squares, or null while the board has no
 // width. The panel is where the 2D board has its unplayed pieces: beside the
 // board, in the grid's third column, or, in the vertical layout, under it,
-// in its fourth row (Board.vue); `vertical` says which.
+// in its fourth row (Board.vue); `vertical` says which. Under it, `gap`
+// squares lie between the board and the panel (measure()'s reserveGap: the
+// large coordinates' row, with the frame there), or none, where the panel
+// joins the board. `hole` holds the board and the panel, and the gap
+// between them.
 export function boardLayout(metrics, { size }) {
   const { cols, rows, em } = metrics;
   const w = metrics.width;
@@ -101,6 +119,7 @@ export function boardLayout(metrics, { size }) {
     z1: (h / 2 - board.y) / unit,
   };
   const vertical = !cols[2] && Boolean(rows[3]);
+  const below = vertical ? (metrics.reserveGap || 0) / unit : 0;
   let panel = null;
   if (cols[2]) {
     panel = {
@@ -116,9 +135,9 @@ export function boardLayout(metrics, { size }) {
     const depth = rows[3] / unit;
     panel = {
       x0: -size / 2,
-      z0: size / 2,
+      z0: size / 2 + below,
       x1: size / 2,
-      z1: size / 2 + (Math.abs(depth - 1) < 0.01 ? 1 : depth),
+      z1: size / 2 + below + (Math.abs(depth - 1) < 0.01 ? 1 : depth),
     };
   }
   const hole = {
@@ -156,7 +175,11 @@ export function boardLayout(metrics, { size }) {
     const left = hole.x0 - bounds.x0;
     const under = bounds.z1 - hole.z1;
     frame.x0 = bounds.x0 - even(left, left - metrics.rankWidth / unit);
-    frame.z1 = bounds.z1 + even(under, under - em / unit);
+    // The letters between the board and the panel (a gap) leave the band
+    // under the panel without labels, as every other edge
+    if (!below) {
+      frame.z1 = bounds.z1 + even(under, under - em / unit);
+    }
   }
   return {
     size,
@@ -165,6 +188,7 @@ export function boardLayout(metrics, { size }) {
     bounds,
     panel,
     vertical,
+    gap: below,
     hole,
     panelRadius: (0.35 * em) / unit,
     margin,
@@ -493,7 +517,9 @@ export function axisLabels({ size, transform }) {
 // Where each coordinate sits on the frame, in squares: `{ text, x, z, align }`.
 // A file's letter is centered on its column, in the middle of a line one em
 // high on the bottom of the band under the board, and under the panel in the
-// vertical layout (as .x-axis aligns it). A
+// vertical layout (as .x-axis aligns it); or, with a gap between the board
+// and the panel (the layout's `gap`), in the gap's middle, its line box
+// centred there as .x-axis centres it. A
 // rank's number starts at the band's left edge, centered on its row.
 export function frameLabels(layout, metrics, labels) {
   const { size, unit, bounds, hole } = layout;
@@ -503,7 +529,9 @@ export function frameLabels(layout, metrics, labels) {
     list.push({
       text,
       x: i - half,
-      z: hole.z1 + ((1.5 - 0.5) * metrics.em) / unit,
+      z: layout.gap
+        ? size / 2 + layout.gap / 2
+        : hole.z1 + ((1.5 - 0.5) * metrics.em) / unit,
       align: "center",
     });
   });
@@ -607,8 +635,9 @@ function stackIndex(piece, color, config) {
 // rows across the panel, each half its depth (the panel is a square deep):
 // player 1's by the board, from beside its right column to its capstones
 // beside its left; player 2's in front of it, from the left to its
-// capstones at the right.
-function unplayedPlace(piece, id, config, vertical) {
+// capstones at the right; `gap` squares further from the board where the
+// panel lies that far below it (the layout's `gap`).
+function unplayedPlace(piece, id, config, vertical, gap = 0) {
   const size = config.size;
   const dbs = config.openingDoubleBlackStack ? 1 : 0;
   const color = stackColor(piece, id, config);
@@ -638,7 +667,7 @@ function unplayedPlace(piece, id, config, vertical) {
   }
   return {
     col: (size - 1) * (color === 2 ? along : 1 - along),
-    row: color === 2 ? -1.25 : -0.75,
+    row: (color === 2 ? -1.25 : -0.75) - gap,
     y,
   };
 }
@@ -679,10 +708,10 @@ const SHOWN_PAST_SIZE = 10;
 // chosen, rises SELECTED_LIFT from where it would rest, `lifted: true`
 // (absent otherwise); the pieces left under it stay where they are. The
 // unplayed pieces wait in the panel beside the board, or, `vertical`, under
-// it (unplayedPlace). With `stacking` (0 to 1), each played piece but a
-// mini one sits askew on its stack, as if set down by hand: moved by
-// stacking.jitter(id, stacking) and turned by its yaw (added to its turnYaw
-// or its WALL_YAW), which it carries as `askew: { dx, dz, yaw }`; but, on a
+// it, `reserveGap` squares below it (the layout's `gap`; unplayedPlace).
+// With `stacking` (0 to 1), each played piece but a mini one sits askew on
+// its stack, as if set down by hand: moved by stacking.jitter(id,
+// stacking) and turned by its yaw (added to its turnYaw or its WALL_YAW), which it carries as `askew: { dx, dz, yaw }`; but, on a
 // square with a mini pile, never so far right as to reach into the pile
 // (its box's right side no further right than a flat sitting squarely
 // reaches, where the pile begins). Unplayed and mini pieces sit squarely, and nothing is
@@ -694,6 +723,7 @@ export function pieceTransforms({
   showUnplayed,
   buried = "full",
   vertical = false,
+  reserveGap = 0,
   stacking = 0,
 }) {
   const size = config.size;
@@ -743,7 +773,13 @@ export function pieceTransforms({
     } else if (!showUnplayed) {
       return;
     } else {
-      ({ col, row, y } = unplayedPlace(piece, id, config, vertical));
+      ({ col, row, y } = unplayedPlace(
+        piece,
+        id,
+        config,
+        vertical,
+        vertical ? reserveGap : 0
+      ));
     }
     const kind = pieceKind(piece);
     // The pieces in hand are the stack's top ones: never buried

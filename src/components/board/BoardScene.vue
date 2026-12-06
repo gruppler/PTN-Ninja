@@ -186,6 +186,9 @@ export default {
       // when it changes, so that the pieces follow a new layout only when it
       // moves them
       vertical: Boolean(this.layout && this.layout.vertical),
+      // How far below the board that panel lies (the layout's `gap`), so
+      // too
+      reserveGap: (this.layout && this.layout.gap) || 0,
     };
   },
   computed: {
@@ -237,6 +240,7 @@ export default {
         showUnplayed: state.ui.unplayedPieces,
         buried: state.ui.board3DBuried,
         vertical: this.vertical,
+        reserveGap: this.reserveGap,
         stacking: disorderOf(state.ui),
       });
     },
@@ -485,8 +489,11 @@ export default {
       this.piecesGame = game;
       // The reserve moved to the other layout's panel is there at once, as
       // the panel is
-      const sameLayout = this.vertical === this.piecesVertical;
+      const sameLayout =
+        this.vertical === this.piecesVertical &&
+        this.reserveGap === this.piecesGap;
       this.piecesVertical = this.vertical;
+      this.piecesGap = this.reserveGap;
       const ply = this.boardPly;
       const jump = !sameGame || !this.plyApart(this.piecesPly, ply);
       // A move made by taps that had left its own square, ended on the same
@@ -1186,6 +1193,10 @@ export default {
       if (vertical !== this.vertical) {
         this.vertical = vertical;
       }
+      const gap = (layout && layout.gap) || 0;
+      if (gap !== this.reserveGap) {
+        this.reserveGap = gap;
+      }
       if (!this.wanted) return;
       this.giveLayout(layout);
       this.giveCounts(this.counts);
@@ -1319,8 +1330,10 @@ export default {
     // ply (boardPly's), which follows the position
     this.piecesGame = null;
     this.piecesPly = null;
-    // Whether the pieces were last given for the vertical layout
+    // Whether the pieces were last given for the vertical layout, and for
+    // which gap under the board
     this.piecesVertical = null;
+    this.piecesGap = null;
     // How many squares the move being made by taps had reached, when the
     // pieces were last given
     this.piecesHand = 0;

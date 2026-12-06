@@ -3140,8 +3140,15 @@ export function createScene(
       counts.layouts++;
       frame = removeMesh(frame);
       frame = new Mesh(frameGeometry(layout), frameMaterial);
-      // Four rails round the hole, each with its grain along it
-      setSurfaceRails(frameMaterial, layout.hole, layout.frame);
+      // Four rails round the hole, each with its grain along it: round the
+      // board's, where the frame lies between it and the panel (the
+      // layout's gap), the near rail taking in the frame round the panel
+      const half = layout.size / 2;
+      setSurfaceRails(
+        frameMaterial,
+        layout.gap ? { x0: -half, z0: -half, x1: half, z1: half } : layout.hole,
+        layout.frame
+      );
       frame.castShadow = true;
       castFront(frame);
       frame.receiveShadow = true;

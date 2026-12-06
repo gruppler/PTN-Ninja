@@ -276,6 +276,18 @@ export default {
     isVertical() {
       return this.$store.state.ui.isVertical;
     },
+    // Whether the reserve under the board lies below the large coordinates'
+    // row (Board.vue's labelsBetween), that row's height (--reserve-gap)
+    // further down, as layout.js's unplayedPlace puts it
+    reserveGap() {
+      const { ui } = this.$store.state;
+      return (
+        this.isVertical &&
+        ui.unplayedPieces &&
+        ui.axisLabels &&
+        !ui.axisLabelsSmall
+      );
+    },
     transform() {
       return this.$store.state.ui.boardTransform;
     },
@@ -389,11 +401,17 @@ export default {
         // Vertical Layout, tilted: player 1's row by the board, player 2's
         // in front of it, each half a square deep
         y = this.stackColor === 1 ? 75 : 125;
+        if (this.reserveGap) {
+          return `calc(${y}% + var(--reserve-gap))`;
+        }
       } else if (this.isVertical) {
         // Vertical Layout
         y = 100;
         if (this.isSelected) {
           y -= SPACING * SELECTED_GAP;
+        }
+        if (this.reserveGap) {
+          return `calc(${y}% + var(--reserve-gap))`;
         }
       } else {
         // Horizontal Layout

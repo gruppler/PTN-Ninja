@@ -17,11 +17,14 @@ const PX_PER_UNIT = 256;
 const MAX_PX = 4096;
 
 // The bands of the frame under the board (under the panel in the vertical
-// layout) and beside it, as rects in squares
+// layout, or between the board and the panel where there is a gap between
+// them) and beside it, as rects in squares
 function bands(layout) {
   const half = layout.size / 2;
   return [
-    { x0: -half, z0: layout.hole.z1, x1: half, z1: layout.frame.z1 },
+    layout.gap
+      ? { x0: -half, z0: half, x1: half, z1: half + layout.gap }
+      : { x0: -half, z0: layout.hole.z1, x1: half, z1: layout.frame.z1 },
     { x0: layout.frame.x0, z0: -half, x1: -half, z1: half },
   ];
 }

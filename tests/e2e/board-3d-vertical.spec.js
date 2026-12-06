@@ -32,6 +32,7 @@ const MIDGAME =
 // The tests that compare pixels see the scene as the app draws it
 const FULL_QUALITY = [
   "from straight above, every square and the panel are the theme's colour",
+  "with the large coordinates, the letters lie between the board and the panel",
   "at the defaults, Turntable draws Tilt's picture, in either layout",
 ];
 
@@ -257,10 +258,13 @@ test("from straight above, the vertical board lines up with 2D", async ({
       );
       if (unplayed) {
         expect(worstOff(drawn.panel, flat.panel), label).toBeLessThan(0.5);
-        // The panel is under the board, as wide as it, as tall as a square
+        // The panel is under the board, as wide as it, as tall as a square:
+        // joined to it with small coordinates, below the large ones' line
+        // (the x-axis's row) with them
         expect(L.panel.x0, label).toBe(-3);
         expect(L.panel.x1, label).toBe(3);
-        expect(L.panel.z0, label).toBe(3);
+        expect(L.panel.z0, label).toBeCloseTo(3 + (small ? 0 : L.gap), 9);
+        expect(L.gap > 0, label).toBe(!small);
         expect(L.panel.z1 - L.panel.z0, label).toBeCloseTo(1, 2);
       }
       // The header, on the container the scene's transform moves, where 2D
@@ -273,6 +277,220 @@ test("from straight above, the vertical board lines up with 2D", async ({
     }
   }
   await setUI(page, "axisLabelsSmall", true);
+});
+
+// The 2D (or 2.5D) board's order down the page: its squares, the file
+// letters' line boxes, the panel and the reserve's stones, each a page rect
+// [left, top, right, bottom], and the panel's corner radii
+const flatOrder = (page) =>
+  page.evaluate(() => {
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.right, r.bottom];
+    };
+    const panel = document.querySelector(".unplayed-bg");
+    const style = getComputedStyle(panel);
+    return {
+      board: box(document.querySelector(".board")),
+      panel: box(panel),
+      radii: [
+        style.borderTopLeftRadius,
+        style.borderTopRightRadius,
+        style.borderBottomRightRadius,
+        style.borderBottomLeftRadius,
+      ].map(parseFloat),
+      letters: [...document.querySelectorAll(".x-axis > div")].map(box),
+      stones: [...document.querySelectorAll(".stone.unplayed:not(.ring)")].map(
+        box
+      ),
+    };
+  });
+
+// What is wrong with `order` (flatOrder's) for the large coordinates
+// between the board and the panel: each letter's line box under the board
+// and over the panel, centred between them, the panel its own rounded
+// rectangle, and every stone of the reserve in it
+const betweenFaults = ({ board, panel, radii, letters, stones }) => {
+  const faults = [];
+  if (!letters.length) faults.push("no letters");
+  if (!(panel[1] - board[3] > 1)) {
+    faults.push(`panel ${panel[1] - board[3]}px under the board`);
+  }
+  letters.forEach((l, i) => {
+    const above = l[1] - board[3];
+    const below = panel[1] - l[3];
+    if (above < -0.5 || below < -0.5 || Math.abs(above - below) > 0.5) {
+      faults.push(
+        `letter ${i}: ${above}px from the board, ${below}px above the panel`
+      );
+    }
+  });
+  if (!radii.every((r) => r > 0)) faults.push(`panel corners ${radii}`);
+  stones.forEach((s, i) => {
+    if (
+      s[0] < panel[0] - 0.5 ||
+      s[1] < panel[1] - 0.5 ||
+      s[2] > panel[2] + 0.5 ||
+      s[3] > panel[3] + 0.5
+    ) {
+      faults.push(`stone ${i} ${s} outside the panel ${panel}`);
+    }
+  });
+  return faults;
+};
+
+// What is wrong with `order` where the panel stays joined to the board, as
+// it was: the panel straight under it, its top corners square, and the
+// letters (when there are any) under the panel
+const joinedFaults = ({ board, panel, radii, letters }) => {
+  const faults = [];
+  if (Math.abs(panel[1] - board[3]) > 0.5) {
+    faults.push(`panel ${panel[1] - board[3]}px under the board`);
+  }
+  if (radii[0] !== 0 || radii[1] !== 0) faults.push(`panel corners ${radii}`);
+  letters.forEach((l, i) => {
+    if (l[1] < panel[3] - 0.5) faults.push(`letter ${i} over the panel`);
+  });
+  return faults;
+};
+
+// Craig, 2026-12-05: the large coordinates move between the unplayed pieces
+// and the board in vertical layout; 2026-12-06: as much space above the
+// letters as below. In 2D, in 2.5D seen from straight above and in 3D from
+// straight above, the file letters lie between the board's bottom edge and
+// the panel's top, centred between them, the panel is its own rounded
+// rectangle and the reserve lies in it. In 3D the panel, the letters and
+// the reserve are where 2D has them, and between the board and the panel
+// is the frame. With small coordinates the panel stays joined to the board.
+test("with the large coordinates, the letters lie between the board and the panel", async ({
+  page,
+}) => {
+  test.setTimeout(900000);
+  for (const [width, height] of [
+    [390, 844],
+    [700, 1000],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const size of [5, 8]) {
+      const label = `${width}x${height} ${size}x${size}`;
+      await loadPTN(
+        page,
+        `[Size "${size}"]\n\n1. a1 ${"abcdefgh"[size - 1]}${size}`
+      );
+      await setUI(page, "axisLabels", true);
+      await setUI(page, "axisLabelsSmall", false);
+      for (const view of ["2d", "2.5d"]) {
+        // 2.5D straight from above with no perspective, so that its tall
+        // piles' tops are drawn over their bases
+        await setUI(page, "perspective", view === "2.5d" ? 0 : 5);
+        await choose(page, view);
+        await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+        await expect
+          .poll(async () => betweenFaults(await flatOrder(page)), {
+            timeout: 30000,
+            message: `${label} ${view}`,
+          })
+          .toEqual([]);
+      }
+      await setUI(page, "perspective", 5);
+      // As it was with the small ones
+      await setUI(page, "axisLabelsSmall", true);
+      await expect
+        .poll(async () => joinedFaults(await flatOrder(page)), {
+          timeout: 30000,
+          message: `${label} small`,
+        })
+        .toEqual([]);
+      await setUI(page, "axisLabelsSmall", false);
+      await choose(page, "2d");
+      await expect
+        .poll(async () => betweenFaults(await flatOrder(page)), {
+          timeout: 30000,
+          message: `${label} 2d again`,
+        })
+        .toEqual([]);
+      const flat = await flatOrder(page);
+
+      await enter3D(page);
+      await expectFullQuality(page);
+      await setView(page, "tilt", [0, 0]);
+      await atRest(page);
+      const drawn = await page.evaluate(async () => {
+        const { camera, layout, theme, dimensions } =
+          await window.app.$scene3d();
+        const { LIP } = dimensions;
+        const { Board, BoardScene } = window.__vm;
+        const L = Board.sceneLayout;
+        const s = BoardScene.$el.getBoundingClientRect();
+        const at = (x, y, z) => {
+          const p = camera.project(BoardScene.camera, [x, y, z]);
+          return [s.left + p[0], s.top + p[1]];
+        };
+        const files = layout
+          .frameLabels(
+            L,
+            Board.sceneMetrics,
+            layout.axisLabels({ size: L.size, transform: [0, 0] })
+          )
+          .slice(0, L.size);
+        const colors = theme.sceneTheme(window.app.$store.state.ui.theme);
+        const rgb = (hex) =>
+          [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+        const half = L.size / 2;
+        const gapMiddle = (half + L.panel.z0) / 2;
+        return {
+          size: L.size,
+          panel: L.panel,
+          panelBox: [
+            ...at(L.panel.x0, 0, L.panel.z0),
+            ...at(L.panel.x1, 0, L.panel.z1),
+          ],
+          // Each letter's middle, where the layout puts it (the frame lifts
+          // it LIP, as it lifts the header)
+          files: files.map((f) => ({
+            z: f.z,
+            at: at(f.x, 0, f.z),
+          })),
+          reserve: BoardScene.pieces
+            .filter((p) => !p.square)
+            .map((p) => [p.x, p.z]),
+          // The frame between the board and the panel, between the letters
+          strip: [1, L.size - 1].map((x) => ({
+            shown: BoardScene.scene.readPixel(
+              ...camera.project(BoardScene.camera, [x - half, LIP, gapMiddle])
+            ),
+            wanted: rgb(colors.frame),
+          })),
+        };
+      });
+      // The panel, below the board by the letters' line, where 2D has it
+      expect(drawn.panel.z0, label).toBeGreaterThan(drawn.size / 2 + 0.1);
+      expect(worstOff(drawn.panelBox, flat.panel), label).toBeLessThan(0.5);
+      // Each letter on the frame between them, where 2D centres its line
+      drawn.files.forEach((f, i) => {
+        expect(f.z, label).toBeGreaterThan(drawn.size / 2);
+        expect(f.z, label).toBeLessThan(drawn.panel.z0);
+        const l = flat.letters[i];
+        expect(Math.abs(f.at[1] - (l[1] + l[3]) / 2), label).toBeLessThan(0.5);
+      });
+      // The reserve on the panel
+      drawn.reserve.forEach(([x, z]) => {
+        expect(x, label).toBeGreaterThan(drawn.panel.x0);
+        expect(x, label).toBeLessThan(drawn.panel.x1);
+        expect(z, label).toBeGreaterThan(drawn.panel.z0);
+        expect(z, label).toBeLessThan(drawn.panel.z1);
+      });
+      // The frame between the board and the panel
+      drawn.strip.forEach(({ shown, wanted }) =>
+        expect(
+          colorMatches(shown, wanted),
+          `${label}: ${shown} / ${wanted}`
+        ).toBe(true)
+      );
+      await choose(page, "2d");
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  }
 });
 
 test("from straight above, every square and the panel are the theme's colour", async ({
