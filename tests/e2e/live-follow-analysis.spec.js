@@ -677,6 +677,130 @@ test.describe("Live-follow analysis", () => {
     expect(result.swept).toEqual([]);
   });
 
+  test("dismissing the warning after switching to another live game doesn't lock on it", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.getSavedResultFilter = () => () => false; // everything saved
+      bot.analyzeBranch();
+    });
+    const close = fullyAnalyzedWarning(page).locator(".q-btn").last();
+    await expect(close).toBeVisible();
+    await page.evaluate(async (ptn) => {
+      await window.app.$store.dispatch("game/ADD_GAME", {
+        ptn,
+        name: "Other Live Game",
+        config: {
+          playtakID: "888888",
+          playtakLive: true,
+          playtakSyncedMainline: 8,
+        },
+      });
+    }, LIVE_PTN);
+    await page.waitForFunction(
+      () => window.app.$store.state.game.name === "Other Live Game"
+    );
+    await close.click();
+    // onDismiss runs as the warning is dismissed
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
+    expect(
+      await page.evaluate(() => ({
+        lockedPlyID: window.__bot.state.lockedPlyID,
+        isInteractiveEnabled: window.__bot.state.isInteractiveEnabled,
+      }))
+    ).toEqual({ lockedPlyID: null, isInteractiveEnabled: false });
+  });
+
+  test("a live game covered by unsaved results warns too", async ({ page }) => {
+    // Every position, the frontier included, has an unsaved result as deep
+    // as the sweep would go, and nothing is saved
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      const hash = bot.getSettingsHash();
+      const plies = window.app.$game.plies;
+      new Set(plies.flatMap((ply) => [ply.tpsBefore, ply.tpsAfter])).forEach(
+        (tps) => bot.setPosition(tps, [{ nodes: 1000, time: 10, pv: [], hash }])
+      );
+      bot.getSavedResultFilter = () => () => true; // nothing saved
+      bot.analyzeBranch();
+    });
+    await expect(
+      fullyAnalyzedWarning(page).getByRole("button", {
+        name: "Analyze Anyway",
+      })
+    ).toBeVisible();
+    expect(await sweepState(page)).toMatchObject({
+      swept: [],
+      lockedPlyID: null,
+    });
+  });
+
+  test("a live game covered by unsaved results but for its frontier locks on it", async ({
+    page,
+  }) => {
+    await page.evaluate(async () => {
+      const bot = window.__bot;
+      const hash = bot.getSettingsHash();
+      const plies = window.app.$game.plies;
+      const frontierTPS = plies[plies.length - 1].tpsAfter;
+      new Set(plies.flatMap((ply) => [ply.tpsBefore, ply.tpsAfter])).forEach(
+        (tps) =>
+          tps === frontierTPS ||
+          bot.setPosition(tps, [{ nodes: 1000, time: 10, pv: [], hash }])
+      );
+      bot.getSavedResultFilter = () => () => true; // nothing saved
+      await bot.analyzeBranch();
+    });
+    const result = await sweepState(page);
+    expect(result.swept).toEqual([]);
+    expect(result.lockedPlyID).toBe(result.lastID);
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
+  });
+
+  for (const answer of ["Analyze Anyway", "close"]) {
+    test(`a non-interactive engine on a live game never locks (${answer})`, async ({
+      page,
+    }) => {
+      // An engine that can't follow a game (Tiltak Cloud and Topaz, while
+      // they shipped): a forced run takes the frontier too, and dismissing
+      // the warning does nothing
+      await page.evaluate(() => {
+        const bot = window.__bot;
+        // Tiltak freezes setMeta, so through the store
+        window.app.$store.commit("analysis/SET_BOT_META", {
+          botID: bot.id,
+          changes: { isInteractive: false },
+        });
+        bot.getSavedResultFilter = () => () => false; // everything saved
+        bot.analyzeBranch();
+      });
+      const warning = fullyAnalyzedWarning(page);
+      if (answer === "close") {
+        await warning.locator(".q-btn").last().click();
+        await expect(warning).toHaveCount(0);
+        expect(await sweepState(page)).toMatchObject({
+          swept: [],
+          lockedPlyID: null,
+        });
+      } else {
+        await warning.getByRole("button", { name: "Analyze Anyway" }).click();
+        await expect
+          .poll(async () => (await sweepState(page)).swept.length)
+          .toBe((await sweepState(page)).plies.length);
+        const result = await sweepState(page);
+        expect([...result.swept].sort()).toEqual([...result.plies].sort());
+        await expect
+          .poll(() => page.evaluate(() => window.__bot.state.isRunning))
+          .toBe(false);
+        expect(result.lockedPlyID).toBeNull();
+      }
+      expect(
+        await page.evaluate(() => window.__bot.state.isInteractiveEnabled)
+      ).toBeFalsy();
+    });
+  }
+
   test("a sweep with only an unsearched frontier left locks on it without a warning", async ({
     page,
   }) => {

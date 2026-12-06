@@ -1912,8 +1912,10 @@ export default class Bot {
           // unsaved results used to be the only way out of here, and it does
           // nothing at all when the results being skipped are saved ones.
           // On a live game, a warning answered any way but Analyze Anyway
-          // hands off to the frontier as the sweep would have.
+          // hands off to the frontier as the sweep would have, unless the
+          // person has since switched to another game.
           let analyzingAnyway = false;
+          const gameName = store.state.game.name;
           this.onWarning("fullyAnalyzed", {
             actions: [
               {
@@ -1928,7 +1930,11 @@ export default class Bot {
               { icon: "close", color: "textDark" },
             ],
             onDismiss: () => {
-              if (analyzingAnyway || this.state.isRunning) {
+              if (
+                analyzingAnyway ||
+                this.state.isRunning ||
+                store.state.game.name !== gameName
+              ) {
                 return;
               }
               const ply = getHandoffPly();
