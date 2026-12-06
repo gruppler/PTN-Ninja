@@ -908,6 +908,13 @@ export function createScene(
   let clockHeldAt = null;
   let drawnClock = null;
   let clockBack = 0;
+  // Whether the clock goes on as the next frame begins: the frame the hold
+  // ended in was drawn at the held clock, its cost (the first in a new look)
+  // none of the clock's
+  let goOnNext = false;
+  // The latest clock anything moved has been stepped to: a hold never sets
+  // the clock back past it (a motion ended there is over)
+  let given = -Infinity;
   // The clock's rate changed from where it is now, so that nothing drawn
   // jumps
   const rescale = () => {
@@ -924,22 +931,32 @@ export function createScene(
   const holdClock = () => {
     if (clockHeldAt !== null) return;
     const at = clock();
-    // (a frame on from the picture)
+    // (a frame on from the picture, and never back past what was stepped)
     clockBase =
       drawnClock === null
         ? at
-        : Math.min(at, drawnClock + FRAME_SECONDS * timeScale);
+        : Math.max(
+            Math.min(given, at),
+            Math.min(at, drawnClock + FRAME_SECONDS * timeScale)
+          );
     clockBack = timeScale > 0 ? (at - clockBase) / timeScale : 0;
     clockHeldAt = performance.now();
     if (onClockHeld) onClockHeld(true);
   };
+  // The clock goes on from where it stands, `ahead` (in seconds as they
+  // pass) on from it
+  const goOn = (ahead = 0) => {
+    goOnNext = false;
+    clockBase += ahead * timeScale;
+    clockStart = performance.now();
+    counts.clockHeld += clockStart - clockHeldAt + (clockBack - ahead) * 1000;
+    clockHeldAt = null;
+    if (onClockHeld) onClockHeld(false, clockBack - ahead);
+    clockBack = 0;
+  };
   const resumeClock = () => {
     if (clockHeldAt === null) return;
-    clockStart = performance.now();
-    counts.clockHeld += clockStart - clockHeldAt + clockBack * 1000;
-    clockHeldAt = null;
-    if (onClockHeld) onClockHeld(false, clockBack);
-    clockBack = 0;
+    goOn();
   };
   // Calls `then` once the clock has reached `at` (in seconds), timed in
   // real time as the clock runs now, and timed again if it has not by
@@ -1259,7 +1276,10 @@ export function createScene(
       return;
     }
     let settled = false;
+    // (the frame after the one a hold ended in: a frame on from it)
+    if (goOnNext) goOn(FRAME_SECONDS);
     const now = clock();
+    given = Math.max(given, now);
     // A move waiting for its programs starts once they are ready, from
     // where its pieces stand; until then they stand there
     if (waitingMove) {
@@ -1340,8 +1360,9 @@ export function createScene(
       frameTimer.skip(performance.now() - heldSince);
       heldSince = null;
     }
-    // (held for a frame or an edit: on from here)
-    resumeClock();
+    // (held for a frame or an edit: drawn at the held clock, which goes on
+    // as the next frame begins)
+    if (clockHeldAt !== null) goOnNext = true;
     drawnClock = now;
     unready.forEach((object) => (object.visible = false));
     counts.leftOut = unready.length;
@@ -1435,6 +1456,8 @@ export function createScene(
     counts.outlines = outlines.count();
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
+    // (no next frame comes where nothing moves: on from here)
+    if (goOnNext && !busy()) resumeClock();
     if (settled && onSettled) {
       onSettled();
     }

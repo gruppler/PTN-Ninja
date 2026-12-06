@@ -1376,6 +1376,8 @@ test.describe("what moves while the rest are made", () => {
       const held = stats.clockHeld - edited.clockHeld;
       const sound = (await lastSound(page)).at;
       const lands = started + move.landings[0] * 1000 + held;
+      const steps = stepsOf(move).map(({ step }) => step);
+      const largest = steps.indexOf(Math.max(...steps));
       console.log(
         `${
           stats.heldFrames - edited.heldFrames
@@ -1383,7 +1385,14 @@ test.describe("what moves while the rest are made", () => {
           lands - move.at
         )} ms after it was played, sounds ${Math.round(
           sound - move.at
-        )} ms after`
+        )} ms after; largest step ${steps[largest].toFixed(2)} squares (${[
+          steps[largest - 1],
+          steps[largest + 1],
+        ]
+          .map((step) => (step === undefined ? "-" : step.toFixed(2)))
+          .join(" and ")} beside it, ${Math.round(
+          largest > 0 ? move.frames[largest].t - move.frames[largest - 1].t : 0
+        )} ms after the frame before)`
       );
       expect(stats.heldFrames, "frames held").toBeGreaterThan(
         edited.heldFrames
