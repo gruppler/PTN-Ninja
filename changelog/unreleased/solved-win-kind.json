@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "A forced win that ends in a road only because the flat win was unavoidable is now shown as a flat win, and isn't marked as Tinuë."
+    }
+  ]
+}

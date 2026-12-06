@@ -16,6 +16,7 @@
 
 import store from "../store";
 import Ply, { pliesEqual } from "../Game/PTN/Ply";
+import { lineWinKind } from "./winKind";
 
 const workerUrl = new URL(
   "/tak-checker/tak-checker.worker.js",
@@ -481,6 +482,14 @@ function isEngineRoadWin(tpsBefore, plyText, simulate, currentRoads = null) {
 
   // A move that wins on the spot is the win itself, not a way into one
   if (line.length < 2) return false;
+  // Nor is a road that only a flat win forces (a gaelet): an older result,
+  // or another engine's, can have such a line down as a road
+  const config = (store.state.game && store.state.game.config) || {};
+  const kind = lineWinKind(tpsBefore, line, {
+    komi: Number(config.komi) || 0,
+    pieceCounts: pieceCounts(),
+  });
+  if (kind && kind !== "R") return false;
   // Nor is one that ends the game by any road, which leaves nothing to force
   if (currentRoads) {
     const roads = currentRoads();
