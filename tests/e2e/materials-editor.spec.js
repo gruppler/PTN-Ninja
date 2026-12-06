@@ -12,6 +12,7 @@ const {
   openApp,
   PLAIN_THEMES,
   themeMaterials,
+  reveal,
 } = require("./helpers");
 const { pick } = require("lodash");
 const {
@@ -628,11 +629,12 @@ test("the theme editor's see-through colour makes the part Glass", async ({
   });
   const editor = page.locator(".theme-config .dialog-content");
   await expect(editor).toBeVisible();
-  await editor.getByText("Colors", { exact: true }).click();
-  const input = editor
-    .locator(".q-field")
-    .filter({ hasText: "Player 1 Flat" })
-    .locator("input");
+  const input = await reveal(
+    editor
+      .locator(".q-field")
+      .filter({ hasText: "Player 1 Flat" })
+      .locator("input")
+  );
   const flat = await input.inputValue();
   await input.fill(flat.slice(0, 7) + "80");
   await expect

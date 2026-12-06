@@ -3,7 +3,7 @@
 // each header opens the other, side by side; they edit one theme, so a
 // change in either shows in both; the address names both, and Back closes
 // the one opened last.
-const { test, expect, loadPTN, installProbe } = require("./helpers");
+const { test, expect, loadPTN, installProbe, reveal } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 const {
   emptyMaterialSet,
@@ -44,18 +44,12 @@ const go = async (page, route) => {
   await settledDialogs(page);
 };
 
-// The theme editor's field for a colour (Manual Mode, under Colors)
+// The theme editor's field for a colour (Manual Mode), scrolled into view
 const colorField = async (page, label) => {
   const card = themeCard(page);
-  const colors = card
-    .locator(".q-expansion-item")
-    .filter({ hasText: "Manual Mode" });
-  if (!(await colors.locator(".q-expansion-item__content").isVisible())) {
-    await card.getByText("Colors", { exact: true }).click();
-  }
   // (its label exactly: "Player 1 Capstone" is not "Player 1 Capstone
   // Border")
-  return card
+  const input = card
     .locator(".q-field")
     .filter({
       has: page.locator(".q-field__label", {
@@ -63,6 +57,7 @@ const colorField = async (page, label) => {
       }),
     })
     .locator("input");
+  return reveal(input);
 };
 // Opens a part in the materials editor and chooses a texture there
 const chooseTexture = async (page, part, texture) => {
@@ -1532,11 +1527,9 @@ test.describe("stacking", () => {
         .toBeGreaterThan(898);
       await expect.poll(() => onTop(themeCard(page))).toBe(true);
       // Its controls take clicks
-      const style = themeCard(page)
-        .locator(".q-expansion-item .q-item")
-        .filter({ hasText: "Style" });
+      const style = themeCard(page).locator('[data-section-link="style"]');
       await style.click();
-      await expect(style).toHaveAttribute("aria-expanded", "true");
+      await expect(style).toHaveAttribute("aria-current", "location");
       // Pressing Materials leaves the Theme card above it
       await pressTitle(materialsCard(page));
       await expect.poll(() => onTop(themeCard(page))).toBe(true);

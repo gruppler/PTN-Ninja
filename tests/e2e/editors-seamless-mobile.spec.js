@@ -3,6 +3,12 @@
 // foot of the screen, seamless, and the board above them stays playable.
 const { test, expect, devices } = require("@playwright/test");
 
+// The theme editor's Colors section, gone to through its Contents
+const toColors = async (card) => {
+  await card.locator(".contents-btn").tap();
+  await card.locator('[data-section-link="colors"]').tap();
+};
+
 test.use({ ...devices["Pixel 5"] });
 
 const lastPly = (page) =>
@@ -158,7 +164,7 @@ test("on a phone, the theme editor is a sheet with the board above it", async ({
   await expect.poll(() => lastPly(page)).toBe("a5");
 
   // Colors opened: no taller, its content scrolls inside
-  await card.getByText("Colors", { exact: true }).tap();
+  await toColors(card);
   await expect(card.locator(".q-slide-transition")).toHaveCount(0);
   const grown = await card.boundingBox();
   expect(grown.height).toBeLessThanOrEqual(viewport.height * 0.6 + 1);
@@ -317,7 +323,7 @@ test("on a phone, a sheet's header drags its height", async ({ page }) => {
   expect(sheet.height).toBeCloseTo(start.height + 150, 0);
   expect(sheet.y + sheet.height).toBeCloseTo(viewport.height, 0);
   // Its content scrolls inside
-  await page.locator(THEME).getByText("Colors", { exact: true }).tap();
+  await toColors(page.locator(THEME));
   await expect
     .poll(() =>
       page

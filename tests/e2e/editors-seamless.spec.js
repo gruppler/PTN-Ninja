@@ -3,7 +3,7 @@
 // seamless dialogs: the board, the toolbar and the game's hotkeys work
 // beside them as if no dialog were open. Keys go to the editor's own fields
 // and sliders while they have focus, and Escape there closes it.
-const { test, expect, loadPTN } = require("./helpers");
+const { test, expect, loadPTN, reveal } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 e4';
@@ -29,22 +29,22 @@ const EDITORS = {
     selector: ".theme-config .dialog-content",
     // A slider of its own, shown
     async slider(card) {
-      await card.getByText("Style", { exact: true }).click();
-      return card
-        .locator(".q-item")
-        .filter({ hasText: "Piece Border Width" })
-        .locator('[role="slider"]');
+      return reveal(
+        card
+          .locator(".q-item")
+          .filter({ hasText: "Piece Border Width" })
+          .locator('[role="slider"]')
+      );
     },
     // A field of its own
     field: (card) => card.getByLabel("Name"),
     // A control of its own, and whether Enter or Space has worked it
-    control: (card) =>
-      card.locator(".q-expansion-item .q-item").filter({ hasText: "Style" }),
+    // (the Contents' Style entry: Enter goes to the section)
+    control: (card) => card.locator('[data-section-link="style"]'),
     worked: async (card) =>
       (await card
-        .locator(".q-expansion-item .q-item")
-        .filter({ hasText: "Style" })
-        .getAttribute("aria-expanded")) === "true",
+        .locator('[data-section-link="style"]')
+        .getAttribute("aria-current")) === "location",
   },
   materials: {
     title: "materials",
@@ -352,11 +352,9 @@ test("Escape in the theme editor's colour picker is the picker's alone", async (
   await expect
     .poll(() => store(page, "state.game.selected.pieces.length"))
     .toBe(1);
-  await card.getByText("Colors", { exact: true }).click();
-  const colors = card
-    .locator(".q-expansion-item")
-    .filter({ hasText: "Manual Mode" });
-  await colors.locator(".q-field .q-btn").first().click();
+  const colorButton = card.locator(".q-field .q-btn").first();
+  await reveal(colorButton);
+  await colorButton.click();
   await expect(page.locator(".q-menu")).toBeVisible();
   await expect
     .poll(() =>

@@ -796,7 +796,15 @@ const clickBeside = async (page) => {
   return onPage;
 };
 
+// A control of the theme editor, scrolled into view in its sections (they
+// are all open; the editor scrolls inside, as a person would)
+const reveal = async (locator) => {
+  await locator.scrollIntoViewIfNeeded();
+  return locator;
+};
+
 module.exports = {
+  reveal,
   clickBeside,
   SEP,
   PLAIN_THEMES,

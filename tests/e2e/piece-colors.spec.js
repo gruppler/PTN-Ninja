@@ -4,7 +4,7 @@
 // walls on the 2D board and the narrow edges of flats and walls in 3D, the
 // Capstone Border (player{n}capborder) capstones' borders. A theme with
 // neither of the new ones draws as it did.
-const { test, expect, loadPTN } = require("./helpers");
+const { test, expect, loadPTN, reveal } = require("./helpers");
 const {
   setUI,
   saveTheme,
@@ -244,16 +244,11 @@ test.describe("Theme editor", () => {
       page.locator('.q-dialog [class*="-enter-active"]')
     ).toHaveCount(0);
   };
-  // The Colors section open, in Manual Mode
+  // The colour fields, in Manual Mode, scrolled into view
   const openColors = async (page) => {
     await go(page, "/theme");
     await expect(card(page)).toBeVisible();
-    const colors = card(page)
-      .locator(".q-expansion-item")
-      .filter({ hasText: "Manual Mode" });
-    if (!(await colors.locator(".q-expansion-item__content").isVisible())) {
-      await card(page).getByText("Colors", { exact: true }).click();
-    }
+    await reveal(field(page, "player1flat"));
     await expect(field(page, "player1flat")).toBeVisible();
   };
   const field = (page, key) =>
