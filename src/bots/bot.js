@@ -656,14 +656,17 @@ export default class Bot {
       }
 
       // Skip if position is in memory with matching settings (unsaved results)
-      return (
-        !(p.tps in this.positions) ||
-        this.positions[p.tps][0].hash !== hash ||
-        !this.meetsAnalysisBudget(this.positions[p.tps][0])
-      );
+      return !this.hasResultInMemory(p.tps, hash);
     });
 
     return positions;
+  }
+
+  // Whether an unsaved result for `tps`, searched with the current settings,
+  // is as deep as a fresh search would go.
+  hasResultInMemory(tps, hash = this.getSettingsHash()) {
+    const result = tps in this.positions ? this.positions[tps][0] : null;
+    return !!result && result.hash === hash && this.meetsAnalysisBudget(result);
   }
 
   //#region getSupportedHalfKomi
@@ -1884,6 +1887,23 @@ export default class Bot {
 
         if (!total) {
           return;
+        }
+
+        // The frontier is always left out above, so a live game whose every
+        // other position is covered comes up empty even when the newest move
+        // was never searched. Hand off to it silently, as a sweep would.
+        if (!positions.length && !force) {
+          const ply = getHandoffPly();
+          const frontier = ply && { tps: ply.tpsAfter, plyID: ply.id };
+          if (
+            frontier &&
+            (!savedFilter || savedFilter(frontier)) &&
+            !this.hasResultInMemory(frontier.tps)
+          ) {
+            handoffPly = ply;
+            resolve();
+            return;
+          }
         }
 
         if (!positions.length) {

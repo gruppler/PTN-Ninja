@@ -677,6 +677,47 @@ test.describe("Live-follow analysis", () => {
     expect(result.swept).toEqual([]);
   });
 
+  test("a sweep with only an unsearched frontier left locks on it without a warning", async ({
+    page,
+  }) => {
+    // The lock follows the game and keeps each frontier's result; the
+    // person turns interactive mode off, one more move arrives, and they
+    // click Analyze Branch. Everything before the new move is covered,
+    // the earlier positions by saved notes and the old frontier in memory.
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      const plies = window.app.$game.plies;
+      const frontierTPS = plies[plies.length - 1].tpsAfter;
+      const saved = new Set(
+        plies
+          .flatMap((ply) => [ply.tpsBefore, ply.tpsAfter])
+          .filter((tps) => tps !== frontierTPS)
+      );
+      bot.getSavedResultFilter =
+        () =>
+        ({ tps }) =>
+          !saved.has(tps);
+    });
+    await lockFrontier(page);
+    // A stored result carries the settings it was searched with
+    await page.evaluate(() => {
+      const bot = window.__bot;
+      bot.setPosition(bot.state.lockedTPS, [
+        { nodes: 1100, time: 10, pv: [], hash: bot.getSettingsHash() },
+      ]);
+    });
+    await page.evaluate(() => {
+      window.__bot.isInteractiveEnabled = false;
+      window.__bot.setState({ isRunning: false });
+    });
+    await appendLive(page, "e1");
+    await page.evaluate(() => window.__bot.analyzeBranch());
+    const result = await sweepState(page);
+    expect(result.swept).toEqual([]);
+    expect(result.lockedPlyID).toBe(result.lastID);
+    await expect(fullyAnalyzedWarning(page)).toHaveCount(0);
+  });
+
   test("a live sweep with positions left sweeps them without a warning", async ({
     page,
   }) => {
