@@ -258,11 +258,15 @@ const appendPlaytakLivePly = (game, plyText, liveSync, takMark = false) => {
   const anchorPly = syncedBefore ? mainlineBefore[syncedBefore - 1] : null;
   let remappedTargetBranch = restoreTargetBranch;
 
-  const atEndOfMainline = isAtEndOfMainBranch(game);
-  const atSyncedFrontier = syncedBefore
-    ? currentPly === anchorPly && restorePlyIsDone
-    : !currentPly;
-  const shouldAutoFollow = atEndOfMainline && atSyncedFrontier;
+  // On the position the players have reached, the board follows their next
+  // move, whatever the spectator has played past it: the last synced ply,
+  // done, or the next main-line ply not done (the same position), or the
+  // start before any move. Anywhere else it stays put.
+  const shouldAutoFollow =
+    (syncedBefore
+      ? currentPly === anchorPly && restorePlyIsDone
+      : !currentPly) ||
+    (!!displacedPly && currentPly === displacedPly && !restorePlyIsDone);
 
   if (anchorPly) {
     game.board.goToPly(anchorPly.id, true);
@@ -316,8 +320,13 @@ const appendPlaytakLivePly = (game, plyText, liveSync, takMark = false) => {
     );
   }
 
-  if (remappedTargetBranch in game.branches) {
-    game.board.targetBranch = remappedTargetBranch;
+  // A board that followed stays on the main line; one left where it was
+  // keeps to the spectator's line, wherever that has moved
+  const targetBranch = shouldAutoFollow
+    ? restoreTargetBranch
+    : remappedTargetBranch;
+  if (targetBranch in game.branches) {
+    game.board.targetBranch = targetBranch;
   }
 };
 

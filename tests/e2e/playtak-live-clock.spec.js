@@ -110,6 +110,13 @@ async function expectStill(page, shown) {
   await expect.poll(() => clocks(page)).toEqual({ ticking: false, ...shown });
 }
 
+// The move the board is on, and whether it's done
+const at = (page) =>
+  page.evaluate(() => {
+    const { ply, plyIsDone } = window.app.$store.state.game.position;
+    return ply ? ply.text + (plyIsDone ? "" : " (not done)") : null;
+  });
+
 const goTo = (page, index, isDone = true) =>
   page.evaluate(
     ({ index, isDone }) => {
@@ -195,25 +202,49 @@ test.describe("PlayTak live clocks", () => {
     await expectTicking(page, 2);
     expect((await clocks(page))[1]).toBe("48.0");
 
-    // 3. The tip of the spectator's line, not reached: held
+    // 3. And the next: the board keeps up with them, and white's clock runs
+    server.play("P E6", 48000, 47000);
+    await expect.poll(() => synced(page)).toBe(6);
+    await expect.poll(() => at(page)).toBe("e6");
+    await expectTicking(page, 1);
+
+    // 4. The tip of the spectator's line, not reached: held
     await goTo(page, 6);
     await expect.poll(async () => (await clocks(page)).ticking).toBe(false);
     expect((await clocks(page))[1]).toBe("48.0");
 
-    // 4. The players reach it: white's clock runs there
-    server.play("P E6", 48000, 47000);
-    await expect.poll(() => synced(page)).toBe(6);
-    await expect.poll(async () => (await clocks(page)).ticking).toBe(false);
+    // 5. The players reach it: black's clock runs there
     server.play("P D1", 46000, 47000);
     await expect.poll(() => synced(page)).toBe(7);
     await expectTicking(page, 2);
 
-    // 5. Each reading on the move just played
+    // 6. Each reading on the move just played
     expect(await clockNotes(page)).toEqual([
       ["f5", 50000],
       ["c1", 48000],
       ["e6", 47000],
       ["d1", 46000],
     ]);
+  });
+
+  test("at the live position, the board follows a move that leaves the spectator's line", async ({
+    page,
+  }) => {
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await startFollowing(page);
+    server.time(50000, 50000);
+    for (const ply of ["c1", "e6"]) {
+      await page.evaluate(
+        (ply) => window.app.$store.dispatch("game/INSERT_PLY", ply),
+        ply
+      );
+    }
+    await goTo(page, 3);
+    await expect.poll(() => at(page)).toBe("f5");
+
+    server.play("P D1", 48000, 50000);
+    await expect.poll(() => synced(page)).toBe(5);
+    await expect.poll(() => at(page)).toBe("d1");
+    await expectTicking(page, 2);
   });
 });
