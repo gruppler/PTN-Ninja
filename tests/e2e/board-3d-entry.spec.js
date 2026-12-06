@@ -668,6 +668,8 @@ const recordCompiles = () => {
     const stack = new Error().stack || "";
     Error.stackTraceLimit = limit;
     const behind = /\bat (look|need) \([^)]*tiers\.js/.test(stack);
+    // (begun by the background in its own order, not for a frame or a move)
+    const look = /\bat look \([^)]*tiers\.js/.test(stack);
     // (how many pieces the scene was moving as it began)
     let moving = null;
     try {
@@ -678,6 +680,7 @@ const recordCompiles = () => {
     window.__compiles.push({
       at: performance.now(),
       behind,
+      look,
       moving,
       // (where it was made, for the message of a test it fails)
       ...(behind
@@ -786,9 +789,15 @@ const backgroundDone = (page) =>
 // pieces' places as drawn in it), stats (the scene's then), landings,
 // compiles (window.__compiles since it was played) }. `speed`: Animation
 // Speed set to it once the ply is played (while the move waits, if it does).
-const followMove = (page, ply, { timeScale = 1, speed = null } = {}) =>
+// `theme`: that theme chosen three frames into the move's way (edited:
+// stats then).
+const followMove = (
+  page,
+  ply,
+  { timeScale = 1, speed = null, theme = null } = {}
+) =>
   page.evaluate(
-    async ([ply, timeScale, speed]) => {
+    async ([ply, timeScale, speed, theme]) => {
       const scene = window.__vm.BoardScene.scene;
       scene.setTimeScale(timeScale);
       const place = () =>
@@ -806,6 +815,8 @@ const followMove = (page, ply, { timeScale = 1, speed = null } = {}) =>
           window.app.$store.dispatch("ui/SET_UI", ["animationSpeed", speed])
         );
       }
+      let edited = null;
+      let onWay = 0;
       await new Promise((resolve) => {
         const step = () => {
           const stats = scene.stats();
@@ -816,6 +827,13 @@ const followMove = (page, ply, { timeScale = 1, speed = null } = {}) =>
               moving: stats.moving,
               pieces: place(),
             });
+            if (stats.moveStartedAt !== null && stats.moveStartedAt >= at) {
+              onWay++;
+            }
+            if (theme && !edited && onWay >= 3 && stats.moving) {
+              edited = stats;
+              window.app.$store.dispatch("ui/SET_THEME", theme);
+            }
           }
           if (frames.length && !stats.moving) {
             resolve();
@@ -831,11 +849,12 @@ const followMove = (page, ply, { timeScale = 1, speed = null } = {}) =>
         before,
         frames,
         stats: scene.stats(),
+        edited,
         landings: scene.landings(),
         compiles: window.__compiles.slice(compiles),
       };
     },
-    [ply, timeScale, speed]
+    [ply, timeScale, speed, theme]
   );
 // How far (in squares) the pieces that moved went in each frame drawn, from
 // where they were before: [{ t, step }]
@@ -1306,6 +1325,98 @@ test.describe("what the first frame waits for", () => {
         .poll(async () => (await sceneStats(page)).moving, { timeout: 60000 })
         .toBe(0);
       expect((await sceneStats(page)).programs).toBe(done.programs);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
+// While the rest are made, what moves is never jumped: an edit's programs
+// hold the frame, and the scene's clock with it (and the sounds); a view
+// dragged begins no compile
+test.describe("what moves while the rest are made", () => {
+  test("an edit that holds the frame holds the clock, and the sounds", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      scene: { programDelay: 1500 },
+    });
+    try {
+      await fakeAudio(page);
+      expect((await sceneStats(page)).background).toBe(true);
+      const move = await followMove(page, "e1", { theme: "bubbletron" });
+      const { stats, edited } = move;
+      expect(edited, "the theme chosen on its way").not.toBeNull();
+      const started = stats.moveStartedAt;
+      const held = stats.clockHeld - edited.clockHeld;
+      const sound = (await lastSound(page)).at;
+      const lands = started + move.landings[0] * 1000 + held;
+      console.log(
+        `${
+          stats.heldFrames - edited.heldFrames
+        } frames held, the clock ${Math.round(held)} ms; lands ${Math.round(
+          lands - move.at
+        )} ms after it was played, sounds ${Math.round(
+          sound - move.at
+        )} ms after`
+      );
+      expect(stats.heldFrames, "frames held").toBeGreaterThan(
+        edited.heldFrames
+      );
+      expect(moveJumps(move)).toEqual([]);
+      // (and no program made in the frame it goes on in: the glass's
+      // places are waited for as the scene is)
+      expect(stats.framePrograms, "programs made in a frame").toBe(0);
+      expect(sound).not.toBeNull();
+      expect(Math.abs(sound - lands)).toBeLessThan(40);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  test("a view dragged begins no compile under it", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL);
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const box = await page.locator(".board-space").boundingBox();
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      const begun = await page.evaluate(() => performance.now());
+      let rotating = false;
+      for (let i = 1; i <= 20; i++) {
+        await page.mouse.move(x + i * 6, y + i * 2);
+        await frames(page, 5);
+        rotating =
+          rotating || (await page.evaluate(() => window.__vm.Board.rotating));
+      }
+      const ended = await page.evaluate(() => performance.now());
+      await page.mouse.up();
+      const under = await page.evaluate(
+        ([begun, ended]) =>
+          window.__compiles.filter(
+            ({ at, look }) => look && at > begun && at < ended
+          ).length,
+        [begun, ended]
+      );
+      console.log(
+        `dragged ${Math.round(
+          ended - begun
+        )} ms; compiles begun by the rest under it: ${under}`
+      );
+      expect(rotating, "the view dragged").toBe(true);
+      expect((await sceneStats(page)).background, "the rest still made").toBe(
+        true
+      );
+      expect(under).toBe(0);
       expect(appErrors(page)).toEqual([]);
     } finally {
       await browser.close();

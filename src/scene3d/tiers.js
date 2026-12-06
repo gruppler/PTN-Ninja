@@ -214,9 +214,13 @@ const MAX_AT_ONCE = 8;
 // background"), in `rank(object)` order (lowest first, the variants last),
 // beginning none while `busy()` (the scene animates: a compile can hold up
 // the page's frames), until `settled`; and none while a frame waits for
-// what it asked for, which `wake()` asks for a frame for once it is made. `delay` (ms, for tests only) holds
-// each program "not ready" that long after it is first seen; `fail` (for
-// tests only), "first" or "background", throws there. Returns { ready (→
+// what it asked for, which `wake()` asks for a frame for once it is made.
+// `passes()` gives what a frame draws besides the scene, in a scene and
+// target of its own (glass.js's places), each `{ object, compile }` (its
+// programs made as that pass makes them): a frame waits for theirs too.
+// `delay` (ms, for tests only) holds each program "not ready" that long
+// after it is first seen; `fail` (for tests only), "first" or
+// "background", throws there. Returns { ready (→
 // true, false once cancelled, or "failed"), settled (likewise, once the
 // background is done), drawable (shown) (each frame: → { hold, hide }),
 // canStart (objects) (whether a move drawing them may start),
@@ -235,6 +239,7 @@ export function prepareTier(
     split = false,
     busy = () => false,
     wake = () => {},
+    passes = () => [],
     rank = () => 0,
     delay = 0,
     fail = null,
@@ -566,7 +571,7 @@ export function prepareTier(
   // The programs `object` is drawn with, and its shadow: made now if they
   // are new (a material changed, a mesh drawn for the first time; a mesh not
   // shown yet, made as if it were)
-  const need = (object) => {
+  const need = (object, make = (it) => compile(it)) => {
     const programs = new Set();
     const take = (materials) =>
       materials.forEach((material) => {
@@ -590,7 +595,7 @@ export function prepareTier(
       const visible = object.visible;
       object.visible = true;
       try {
-        take([...compile(object)]);
+        take([...make(object)]);
       } finally {
         object.visible = visible;
       }
@@ -636,6 +641,10 @@ export function prepareTier(
       } else {
         hide.push(object);
       }
+    });
+    // (a pass of its own is drawn whole, or the frame waits)
+    passes().forEach(({ object, compile }) => {
+      if (!usable(need(object, compile))) hold = true;
     });
     waiting = hold || hide.length > 0;
     woken = false;

@@ -31,6 +31,9 @@ const LATE_TOLERANCE = 0.005;
 // A sound due to start within this many seconds is left where it is when
 // its landing is retimed: the audio thread may have it under way already
 const RETIME_MARGIN = 0.01;
+// Where, in seconds from now, a sound being made is put while it is
+// suspended: far past any landing
+const SUSPEND_FAR = 3600;
 
 const defaultFactory = () => new AudioContext({ sampleRate: SAMPLE_RATE });
 
@@ -258,6 +261,74 @@ export const player = {
    */
   drop(plays = null) {
     held = plays ? held.filter((play) => !plays.includes(play)) : [];
+  },
+
+  /**
+   * Every landing still ahead waits, unheard, until resume: the 3D board's
+   * clock stands still (a frame held while programs are made), and its
+   * pieces in the air with it
+   * @returns {object[]} what resume takes
+   */
+  suspend() {
+    const suspended = [];
+    const context = player.context;
+    if (!context) return suspended;
+    const now = context.currentTime;
+    const due = now + RETIME_MARGIN;
+    upcoming = upcoming.filter((sound) => {
+      if (
+        sound.start <= due ||
+        sound.context !== context ||
+        typeof sound.node.stop !== "function"
+      ) {
+        return true;
+      }
+      sound.node.stop();
+      suspended.push({ sound, left: sound.start - now, context });
+      return false;
+    });
+    making.forEach((slot) => {
+      if (slot.start <= due) return;
+      suspended.push({ slot, left: slot.start - now, context });
+      slot.move(now + SUSPEND_FAR);
+    });
+    return suspended;
+  },
+
+  /**
+   * The landings `suspend` held sound as long from now as they were from
+   * then, and `back` seconds more: the clock goes on (from that much before
+   * where it stood still)
+   * @param {object[]} suspended
+   * @param {number} [back]
+   */
+  resume(suspended, back = 0) {
+    const context = player.context;
+    suspended.forEach(({ sound, slot, left, context: was }) => {
+      if (was !== context) return;
+      const start = context.currentTime + left + back;
+      if (slot) {
+        if (slot.request) slot.request.start = start;
+        if (making.has(slot)) {
+          slot.move(start);
+          return;
+        }
+        // (made meanwhile: started then, where it was put; started again)
+        upcoming.forEach((up) => {
+          if (!slot.request || up.request !== slot.request) return;
+          up.node.stop();
+          up.start = start;
+          up.node = source(context, up.samples);
+          up.node.start(start);
+        });
+        return;
+      }
+      if (sound.request) sound.request.start = start;
+      sound.start = start;
+      sound.node = source(context, sound.samples);
+      sound.node.start(start);
+      upcoming.push(sound);
+    });
   },
 
   /**

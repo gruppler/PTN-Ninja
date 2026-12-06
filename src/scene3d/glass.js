@@ -1657,6 +1657,15 @@ export function createGlassLayer(
     prepare(camera) {
       return mode !== "today" ? ids.prepare(camera) : new Set();
     },
+    // What drawIds will draw, as the last sync found it: the places'
+    // meshes of the glass in view, each with its program made as drawIds
+    // makes it (in the places' scene, into a target)
+    // (none at Low, which draws none)
+    passObjects: (camera) =>
+      (mode !== "today" ? shown : []).map((key) => ({
+        object: made[key].ids,
+        compile: () => ids.prepare(camera),
+      })),
     isGlass: (key) => glassy.has(key),
     hasGlass: () => glassy.size > 0,
     patchesShown: () =>

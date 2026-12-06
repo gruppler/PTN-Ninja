@@ -215,6 +215,9 @@ const TABLE_FADE = [40, TABLE_SIZE / 2 - 10];
 const TABLE_NEAR = 0.6;
 const TABLE_EDGE = 0.8;
 const KINDS = ["flat", "wall", "cap"];
+// A frame, in seconds, as the clock is held a frame on from the picture
+// (holdClock)
+const FRAME_SECONDS = 1 / 60;
 // (the faded pieces' meshes' keys end in FADED, glass.js's)
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
@@ -380,6 +383,10 @@ export function createScene(
     onMoveWaits,
     onMoveStarts,
     onMoveDropped,
+    // Called when the clock stands still with a frame held for programs
+    // still being made (true), and when it goes on (false, and how far, in
+    // seconds as they pass, it was set back to the picture as it stopped)
+    onClockHeld,
   } = {}
 ) {
   // (the lamps' shadow test's taps: before anything is compiled)
@@ -891,6 +898,16 @@ export function createScene(
   let speed = 1;
   let slowMotion = 1;
   let timeScale = 1;
+  // While a frame is held for programs still being made (an edit's: what it
+  // showed needs a new one), the clock stands still with the picture, so
+  // that nothing that moves jumps once it is drawn: when it stood still
+  // (performance.now()), or null; the clock as the last frame drawn had it
+  // (or null); and how far (s, as they pass) the clock was set back to it
+  // as it stood still (the edit's own work, and its compile, can keep the
+  // frame that holds from coming for a while)
+  let clockHeldAt = null;
+  let drawnClock = null;
+  let clockBack = 0;
   // The clock's rate changed from where it is now, so that nothing drawn
   // jumps
   const rescale = () => {
@@ -901,7 +918,29 @@ export function createScene(
   let clockBase = 0;
   let clockStart = performance.now();
   const clock = () =>
-    clockBase + ((performance.now() - clockStart) / 1000) * timeScale;
+    clockHeldAt !== null
+      ? clockBase
+      : clockBase + ((performance.now() - clockStart) / 1000) * timeScale;
+  const holdClock = () => {
+    if (clockHeldAt !== null) return;
+    const at = clock();
+    // (a frame on from the picture)
+    clockBase =
+      drawnClock === null
+        ? at
+        : Math.min(at, drawnClock + FRAME_SECONDS * timeScale);
+    clockBack = timeScale > 0 ? (at - clockBase) / timeScale : 0;
+    clockHeldAt = performance.now();
+    if (onClockHeld) onClockHeld(true);
+  };
+  const resumeClock = () => {
+    if (clockHeldAt === null) return;
+    clockStart = performance.now();
+    counts.clockHeld += clockStart - clockHeldAt + clockBack * 1000;
+    clockHeldAt = null;
+    if (onClockHeld) onClockHeld(false, clockBack);
+    clockBack = 0;
+  };
   // Calls `then` once the clock has reached `at` (in seconds), timed in
   // real time as the clock runs now, and timed again if it has not by
   // then; one at a time: the next takes its place, and null calls none.
@@ -1035,6 +1074,7 @@ export function createScene(
     const prepared = background;
     background = null;
     heldSince = null;
+    resumeClock();
     if (waitingMove) startWaiting(clock(), seen);
     if (prepared) prepared.dispose();
   };
@@ -1067,6 +1107,8 @@ export function createScene(
     moveStartedAt: null,
     // When the first frame was drawn (performance.now()), or null
     firstFrameAt: null,
+    // How long (ms) the clock has stood still with frames held
+    clockHeld: 0,
     // What the last frame drawn left out, shown for the first time while
     // its programs were still being made, and how many frames left any out
     leftOut: 0,
@@ -1280,6 +1322,9 @@ export function createScene(
       : { hold: false, hide: [], drawing: null };
     if (hold || holdFrames()) {
       if (heldSince === null) heldSince = performance.now();
+      // (the clock with it, where programs are made: not for the tests'
+      // holdFrames, which hold every frame)
+      if (hold) holdClock();
       counts.heldFrames++;
       invalidate();
       if (settled && onSettled) {
@@ -1291,7 +1336,9 @@ export function createScene(
       // (the held frames' wait isn't the frames' own: Auto leaves it out)
       frameTimer.skip(performance.now() - heldSince);
       heldSince = null;
+      resumeClock();
     }
+    drawnClock = now;
     unready.forEach((object) => (object.visible = false));
     counts.leftOut = unready.length;
     if (unready.length) counts.leftOutFrames++;
@@ -2854,11 +2901,11 @@ export function createScene(
   // their programs made first; until those are ready, and no compile under
   // way would hold up the frames, the pieces stay where they are and the
   // motions start no sooner (draw: startWaiting), whole. A motion going on
-  // with one it took over from (`prior`) never waits: that one moves.
+  // with one it took over from (`prior`) waits too, where that one has it.
   const waitForPrograms = (now) => {
     if (!started.length) return;
     const at = performance.now();
-    if (!background || started.some((motion) => motion.prior)) {
+    if (!background) {
       if (waitingMove) startWaiting(now);
       counts.moveStartedAt = at;
       return;
@@ -3900,6 +3947,7 @@ export function createScene(
         animations = [];
         ended.forEach((animation) => animation.finish());
         if (waitingMove) startWaiting(clock(), false);
+        resumeClock();
         // Nothing is made behind the first frame while it is left
         if (background) background.pause();
       } else {
@@ -4033,8 +4081,10 @@ export function createScene(
     // precompile and the frame after it to find ready: before the first
     // frame. Null without parallel compiles, while the context is lost or
     // before there are lamps (precompile then compiles them itself).
-    // `onProgress(done, total)` is told how many are ready.
-    prepare(onProgress) {
+    // `onProgress(done, total)` is told how many are ready; `busy()`, whether
+    // its owner's view is being moved (dragged, pinched): no compile is
+    // begun behind the first frame meanwhile, as while anything animates.
+    prepare(onProgress, { busy: moved = () => false } = {}) {
       if (disposed || lost || !lights || !parallel) {
         return null;
       }
@@ -4050,9 +4100,12 @@ export function createScene(
         onProgress,
         // (behind the first frame: none begun before it is drawn, while
         // anything animates, or while a move waits)
-        busy: () => counts.frames === 0 || busy() || waitingMove !== null,
+        busy: () =>
+          counts.frames === 0 || busy() || waitingMove !== null || moved(),
         // (a frame for what one left out, or held, once it can be drawn)
         wake: invalidate,
+        // (and the places of the nearest glass, drawn into their own target)
+        passes: () => glass.passObjects(camera),
         rank: backgroundRank,
         delay: programDelay,
         fail: prepareFails,
@@ -4071,6 +4124,7 @@ export function createScene(
           }
           background = null;
           heldSince = null;
+          resumeClock();
           if (waitingMove) startWaiting(clock());
           // Then precompile, where any had to be made (on a return to 3D
           // none was, and it would only draw the shadows again), which

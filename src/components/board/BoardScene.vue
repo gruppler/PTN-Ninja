@@ -739,8 +739,11 @@ export default {
       ) {
         return;
       }
-      const prepared = this.scene.prepare((done, total) =>
-        this.$emit("progress", total > 0 ? done / total : null)
+      const prepared = this.scene.prepare(
+        (done, total) =>
+          this.$emit("progress", total > 0 ? done / total : null),
+        // (a turn or zoom of the view under way, as Board has it)
+        { busy: () => this.busy() }
       );
       if (!prepared) {
         this.start();
@@ -896,6 +899,17 @@ export default {
       this.heldSounds = [];
       player.release(held, { late: true });
     },
+    // The scene's clock stands still with a frame held (programs still being
+    // made), and goes on (from `back` seconds before where it stopped): the
+    // landings ahead with it
+    onClockHeld(held, back = 0) {
+      if (held) {
+        this.suspendedSounds = player.suspend();
+      } else if (this.suspendedSounds) {
+        player.resume(this.suspendedSounds, back);
+        this.suspendedSounds = null;
+      }
+    },
     // The motions ended unseen (3D left, the context lost, the scene let
     // go): their landings are not heard
     onMoveDropped() {
@@ -1013,6 +1027,7 @@ export default {
           onMoveWaits: this.onMoveWaits,
           onMoveStarts: this.onMoveStarts,
           onMoveDropped: this.onMoveDropped,
+          onClockHeld: this.onClockHeld,
         });
       } catch (error) {
         // A context was made, but the renderer couldn't be set up on it (a
@@ -1278,6 +1293,8 @@ export default {
     this.soundsGiven = player.played;
     this.pieceSounds = null;
     this.heldSounds = [];
+    // The landings ahead while the scene's clock stands still, or null
+    this.suspendedSounds = null;
     this.lost = false;
     // On in the flush that comes back to 3D
     this.entering = false;
