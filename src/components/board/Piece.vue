@@ -280,13 +280,7 @@ export default {
     // row (Board.vue's labelsBetween), that row's height (--reserve-gap)
     // further down, as layout.js's unplayedPlace puts it
     reserveGap() {
-      const { ui } = this.$store.state;
-      return (
-        this.isVertical &&
-        ui.unplayedPieces &&
-        ui.axisLabels &&
-        !ui.axisLabelsSmall
-      );
+      return this.$store.getters["ui/labelsBetween"](this.isVertical);
     },
     transform() {
       return this.$store.state.ui.boardTransform;

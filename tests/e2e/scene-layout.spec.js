@@ -24,7 +24,8 @@ test.afterEach(async ({ page }) => {
 
 // Until the container is laid out as the store has it (in the vertical
 // layout or not, the large coordinates between the board and the panel or
-// not, a board of `size`), and measured the same twice running
+// not, a board of `size`), and measured the same twice running, its rows
+// too (the gap between the board and the panel eases to its size)
 const layoutSettled = async (page, { vertical, between, size }, message) => {
   let last = null;
   await expect
@@ -41,9 +42,11 @@ const layoutSettled = async (page, { vertical, between, size }, message) => {
             ) {
               return null;
             }
-            return JSON.stringify(
-              layout.measure(document.querySelector(".board-space"), c)
-            );
+            // (and its rows, the gap's easing too)
+            return JSON.stringify([
+              layout.measure(document.querySelector(".board-space"), c),
+              getComputedStyle(c).gridTemplateRows,
+            ]);
           },
           [vertical, between, size]
         );
@@ -1620,7 +1623,15 @@ test("the frame is as wide outside the coordinates as inside them", async ({
         for (const labels of ["large", "small", "off"]) {
           await setUI(page, "axisLabels", labels !== "off");
           await setUI(page, "axisLabelsSmall", labels !== "large");
-          await page.waitForTimeout(600); // the board's width transition
+          await layoutSettled(
+            page,
+            {
+              vertical: width < height,
+              between: width < height && labels === "large",
+              size,
+            },
+            `${width}px ${size}x${size} ${labels}`
+          );
           rows.push(
             await page.evaluate(
               async ([size, labels, width]) => {
@@ -1689,17 +1700,27 @@ test("the frame is as wide outside the coordinates as inside them", async ({
                           frameBottom - Math.max(...files.map((r) => r.bottom)),
                       }
                     : null,
+                  // The middle of the file letters' line boxes in 2D, in
+                  // squares down from the board's middle
+                  fileZ: files.length
+                    ? ((Math.min(...files.map((r) => r.top)) +
+                        Math.max(...files.map((r) => r.bottom))) /
+                        2 -
+                        s.top -
+                        m.origin.y -
+                        L.board.y) /
+                      L.unit
+                    : null,
                   // The labels on the frame, and where they were before
                   placed: layout.frameLabels(L, m, axes),
                   expected: [
-                    // Under the panel, or centred between the board and
-                    // the panel (the large coordinates in vertical layout)
+                    // Under the panel; or, with the large coordinates
+                    // between the board and the panel (vertical layout),
+                    // where 2D has them (fileZ, below)
                     ...axes.x.map((text, i) => ({
                       text,
                       x: i - half,
-                      z: L.gap
-                        ? size / 2 + L.gap / 2
-                        : L.hole.z1 + m.em / L.unit,
+                      z: L.gap ? null : L.hole.z1 + m.em / L.unit,
                       align: "center",
                     })),
                     ...axes.y.map((text, i) => ({
@@ -1727,7 +1748,19 @@ test("the frame is as wide outside the coordinates as inside them", async ({
     // The edges without labels, as they were
     expect(frame.x1, label).toBe(before.x1);
     expect(frame.z0, label).toBe(before.z0);
-    // The labels, where they were
+    // The labels, where they were; the letters between the board and the
+    // panel where 2D centres them, to half a pixel
+    if (row.gap) {
+      row.placed.forEach((placed, i) => {
+        if (row.expected[i].z === null) {
+          expect(
+            Math.abs(placed.z - row.fileZ) * row.unit,
+            `${label} ${placed.text}`
+          ).toBeLessThan(0.5);
+          placed.z = null;
+        }
+      });
+    }
     expect(row.placed, label).toEqual(row.expected);
     if (row.labels !== "large") {
       expect(frame, label).toEqual(before);

@@ -739,11 +739,12 @@ const SHOWN_PAST_SIZE = 10;
 // it, `reserveGap` squares below it (the layout's `gap`; unplayedPlace).
 // With `stacking` (0 to 1), each played piece but a mini one sits askew on
 // its stack, as if set down by hand: moved by stacking.jitter(id,
-// stacking) and turned by its yaw (added to its turnYaw or its WALL_YAW), which it carries as `askew: { dx, dz, yaw }`; but, on a
-// square with a mini pile, never so far right as to reach into the pile
-// (its box's right side no further right than a flat sitting squarely
-// reaches, where the pile begins). Unplayed and mini pieces sit squarely, and nothing is
-// added at stacking 0.
+// stacking) and turned by its yaw (added to its turnYaw or its WALL_YAW),
+// which it carries as `askew: { dx, dz, yaw }`; but, on a square with a
+// mini pile, never so far right as to reach into the pile (its box's right
+// side no further right than a flat sitting squarely reaches, where the
+// pile begins). Unplayed and mini pieces sit squarely, and nothing is added
+// at stacking 0.
 export function pieceTransforms({
   pieces,
   config,

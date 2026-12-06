@@ -277,3 +277,16 @@ export const urlUnshort = () => async (id) => {
 };
 
 export const boardView = (state) => getBoardView(state);
+
+// Whether the file letters lie between the board and the reserve under it,
+// for a board laid out vertically or not (`vertical`): with the reserve
+// shown and the large coordinates (Craig, 2026-12-05), as TPS-Ninja's
+// getReserveGap has it. Board.vue's container (labels-between) and
+// Piece.vue's reserve (--reserve-gap) both ask it.
+export const labelsBetween = (state) => (vertical) =>
+  Boolean(
+    vertical &&
+      state.unplayedPieces &&
+      state.axisLabels &&
+      !state.axisLabelsSmall
+  );

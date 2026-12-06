@@ -793,16 +793,9 @@ export default {
       return this.space && this.space.width - this.estimatedBoardWidth < 136;
     },
     // Whether the file letters lie between the board and the reserve under
-    // it: in vertical layout, with the reserve shown and the large
-    // coordinates (Craig, 2026-12-05), as TPS-Ninja's getReserveGap has it
+    // it, for this board's layout (the store's ui/labelsBetween)
     labelsBetween() {
-      const { ui } = this.$store.state;
-      return (
-        this.isVertical &&
-        ui.unplayedPieces &&
-        ui.axisLabels &&
-        !ui.axisLabelsSmall
-      );
+      return this.$store.getters["ui/labelsBetween"](this.isVertical);
     },
     isVertical() {
       return (
@@ -3164,10 +3157,14 @@ $radius: 0.35em;
     .turn-indicator .komi,
     .evaluation,
     .evaluation .segment,
+    .unplayed-bg,
     .square .hl,
     .square .numbers span,
     .square .road > div {
       transition: none !important;
+    }
+    .x-axis {
+      animation: none !important;
     }
   }
 
@@ -3315,6 +3312,13 @@ $radius: 0.35em;
   .board-container.show-unplayed-pieces.vertical & {
     grid-row-start: 4;
     align-items: center;
+    // (its line centred in its row as that eases, as at rest)
+    align-self: center;
+    // Shown as its row (the gap) eases open only once the letters' line
+    // fits in it, so never over the board or the panel: two thirds open
+    // (a 1em line in a 1.5em row) at 47% of the way by the board's easing,
+    // and later as the board's new size retargets it, nine tenths at 70%
+    animation: x-axis-between $board-transition-duration linear;
   }
   align-items: flex-end;
   height: $axis-size;
@@ -3323,6 +3327,16 @@ $radius: 0.35em;
   > div {
     flex: 1 1 0;
     text-align: center;
+  }
+}
+
+@keyframes x-axis-between {
+  0%,
+  70% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
   }
 }
 

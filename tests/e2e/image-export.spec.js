@@ -244,6 +244,6 @@ test("the image and the board put the letters and the reserve in the same order"
         host.remove();
       }
     }, svg);
-    expect(inImage, `padding ${padding}`).toBe(await onBoard());
+    expect(inImage, `padding ${padding}`).toBe(true);
   }
 });

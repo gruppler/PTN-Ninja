@@ -89,15 +89,29 @@ const setView = (page, mode, view) =>
   );
 
 // Once the view is drawn where it is going, in the space as it is, nothing
-// on the board moves, and a change of layout has settled (Board.jumpView)
+// on the board moves, and a change of layout has settled (Board.jumpView):
+// the board's observer has taken its size (within the pixel it lets go),
+// and the scene's measurements are the DOM's as it is now (a new board size
+// changes the coordinates' em, and so the gap under the board, once more)
 const atRest = (page) =>
   expect
     .poll(
       () =>
         page.evaluate(async () => {
-          const { camera } = await window.app.$scene3d();
+          const { camera, layout } = await window.app.$scene3d();
           const { Board, BoardScene } = window.__vm;
           if (!BoardScene.scene || !Board.sceneTarget) return false;
+          const board = document.querySelector(".board");
+          const measured = layout.measure(
+            document.querySelector(".board-space"),
+            document.querySelector(".board-container")
+          );
+          if (
+            Math.abs(board.offsetWidth - Board.squareSize) > 1 ||
+            JSON.stringify(measured) !== JSON.stringify(Board.sceneMetrics)
+          ) {
+            return false;
+          }
           const { width, height } = document
             .querySelector(".board-space")
             .getBoundingClientRect();
@@ -409,7 +423,18 @@ test("with the large coordinates, the letters lie between the board and the pane
           message: `${label} 2d again`,
         })
         .toEqual([]);
-      const flat = await flatOrder(page);
+      // Once the gap has eased open: the same twice running
+      let flat = null;
+      await expect
+        .poll(
+          async () => {
+            const was = JSON.stringify(flat);
+            flat = await flatOrder(page);
+            return JSON.stringify(flat) === was;
+          },
+          { timeout: 30000, message: `${label} 2d at rest` }
+        )
+        .toBe(true);
 
       await enter3D(page);
       await expectFullQuality(page);
@@ -703,6 +728,98 @@ test("in 2D the gap's row eases, and nothing else of the grid", async ({
       ).toBe(true)
     );
   } finally {
+    await setUI(page, "animationSpeed", 1);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// In 2D, each frame as the large coordinates are turned on: the file
+// letters are shown (not wholly see-through) only where their line boxes
+// lie between the board and the panel, never over either, as the gap eases
+// open; and with animations off the panel's corners are their new ones in
+// the first frame, as everything else is (their radius, in the panel's em:
+// the em itself follows the board's new size a frame or two later)
+test("in 2D the letters keep to the gap as it opens, and the corners keep to the rest", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await setUI(page, "animationSpeed", 0.5);
+  // Each frame from the change on, until the panel's top has stayed put
+  // for 20 frames: the letters' opacity and the top of the highest and the
+  // bottom of the lowest of their line boxes, the board's bottom, the
+  // panel's top and its top corners' radius in its em
+  const frames = (small) =>
+    page.evaluate(async (small) => {
+      const shot = () => {
+        const axis = document.querySelector(".x-axis");
+        const panel = document.querySelector(".unplayed-bg");
+        const letters = axis
+          ? [...axis.children].map((el) => el.getBoundingClientRect())
+          : [];
+        const style = getComputedStyle(panel);
+        return {
+          opacity: axis ? Number(getComputedStyle(axis).opacity) : 0,
+          letters: letters.length
+            ? [
+                Math.min(...letters.map((r) => r.top)),
+                Math.max(...letters.map((r) => r.bottom)),
+              ]
+            : null,
+          board: document.querySelector(".board").getBoundingClientRect()
+            .bottom,
+          panel: panel.getBoundingClientRect().top,
+          radius:
+            parseFloat(style.borderTopLeftRadius) / parseFloat(style.fontSize),
+        };
+      };
+      const list = [shot()];
+      await window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", small]);
+      for (let same = 0, i = 0; same < 20 && i < 600; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const next = shot();
+        same = next.panel === list[list.length - 1].panel ? same + 1 : 0;
+        list.push(next);
+      }
+      return list;
+    }, small);
+  try {
+    await expect(page.locator(".board-container.vertical")).toHaveCount(1);
+    const opening = await frames(false);
+    // (it eased open over several frames, and the letters were shown in
+    // some of them before it had)
+    const gaps = opening.map((f) => f.panel - f.board);
+    const open = gaps[gaps.length - 1];
+    expect(new Set(gaps).size).toBeGreaterThan(5);
+    expect(opening.some((f, i) => f.opacity > 0 && gaps[i] < open - 0.5)).toBe(
+      true
+    );
+    expect(opening[opening.length - 1].opacity).toBe(1);
+    opening.slice(1).forEach((f, i) => {
+      if (!f.letters || f.opacity === 0) return;
+      const label = `frame ${i + 1}: ${JSON.stringify(f)}`;
+      expect(f.letters[0], label).toBeGreaterThanOrEqual(f.board - 0.5);
+      expect(f.letters[1], label).toBeLessThanOrEqual(f.panel + 0.5);
+    });
+    await frames(true);
+    // Animations off: the corners round, and square again, at once
+    await setUI(page, "animateBoard", false);
+    for (const small of [false, true]) {
+      const list = await frames(small);
+      expect(list[0].radius > 0, `small ${small}`).toBe(small);
+      list
+        .slice(1)
+        .forEach((f, i) =>
+          expect(f.radius, `small ${small}, frame ${i + 1}`).toBeCloseTo(
+            small ? 0 : 0.35,
+            4
+          )
+        );
+    }
+  } finally {
+    await setUI(page, "animateBoard", true);
     await setUI(page, "animationSpeed", 1);
     await setUI(page, "axisLabelsSmall", true);
   }
