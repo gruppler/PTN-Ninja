@@ -1413,6 +1413,97 @@ test.describe("what moves while the rest are made", () => {
     }
   });
 
+  // A setting the scene draws, changed after a move is given from rest and
+  // before its first frame, holds the clock from the move's start, never
+  // from the last frame drawn before it (the time at rest, which would
+  // freeze the move as long); a setting it doesn't draw holds nothing
+  test("an edit holds the clock from no earlier than the move it holds", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      scene: { programDelay: 1500 },
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const edits = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        // Whether the scene's clock stands still over 30 ms
+        const held = () => {
+          const from = scene.now();
+          const until = performance.now() + 30;
+          while (performance.now() < until);
+          return scene.now() === from;
+        };
+        // At rest: no frame drawn for half a second
+        let rest = null;
+        while (rest === null || performance.now() - rest.at < 500) {
+          const { frames } = scene.stats();
+          if (!rest || rest.frames !== frames) {
+            rest = { frames, at: performance.now() };
+          }
+          await frame();
+        }
+        const before = scene.stats();
+        const played = performance.now();
+        await $store.dispatch("game/INSERT_PLY", "e1");
+        await window.app.$nextTick();
+        const moving = scene.stats().moving;
+        $store.commit("ui/SET_UI", [
+          "board3DFadeBuriedOpacity",
+          $store.state.ui.board3DFadeBuriedOpacity === 0.5 ? 0.6 : 0.5,
+        ]);
+        const drawn = {
+          moving,
+          held: held(),
+          setBack: scene.stats().clockSetBack - before.clockSetBack,
+        };
+        // Then, the move under way, a setting the scene doesn't draw
+        for (;;) {
+          await frame();
+          const stats = scene.stats();
+          if (stats.moving && stats.moveStartedAt >= played) break;
+        }
+        // (a frame or two on: the clock goes on a frame after any hold)
+        await frame();
+        await frame();
+        const was = scene.stats();
+        $store.commit("ui/SET_UI", [
+          "textTab",
+          $store.state.ui.textTab === "notes" ? "openings" : "notes",
+        ]);
+        const undrawn = {
+          moving: scene.stats().moving,
+          held: held(),
+          clockHeld: scene.stats().clockHeld - was.clockHeld,
+          setBack: scene.stats().clockSetBack - was.clockSetBack,
+        };
+        return { drawn, undrawn };
+      });
+      console.log(
+        `set back ${edits.drawn.setBack.toFixed(1)} ms by the edit drawn`
+      );
+      expect(edits.drawn.moving, "the move given").toBeGreaterThan(0);
+      expect(edits.drawn.held, "the clock held by an edit drawn").toBe(true);
+      // (no further back than the move's own start, not the half second
+      // at rest before it)
+      expect(edits.drawn.setBack).toBeLessThan(100);
+      expect(edits.undrawn.moving, "the move under way").toBeGreaterThan(0);
+      expect(edits.undrawn, "an edit not drawn").toEqual({
+        moving: edits.undrawn.moving,
+        held: false,
+        clockHeld: 0,
+        setBack: 0,
+      });
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
   test("a view dragged begins no compile under it", async ({
     playwright,
     baseURL,

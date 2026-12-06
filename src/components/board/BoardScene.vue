@@ -89,6 +89,28 @@ const testHook = () => {
   return test && typeof test === "object" ? test : null;
 };
 
+// Whether a setting (ui's, SET_UI's key) is one the scene draws with, whose
+// edit may need new programs for what it shows: the 3D looks (not the view's
+// zoom, rotation or turntable), the theme, and the in-board labels. Animation
+// Speed and the rest change nothing it draws.
+const VIEW_SETTINGS = new Set([
+  "board3DRotation",
+  "board3DTurntable",
+  "board3DZoom",
+]);
+const DRAWN_SETTINGS = new Set([
+  "axisLabels",
+  "axisLabelsSmall",
+  "theme",
+  "themeID",
+  "themes",
+]);
+const drawnSetting = (key) =>
+  DRAWN_SETTINGS.has(key) ||
+  (key.startsWith("board3D") && !VIEW_SETTINGS.has(key));
+const sameSetting = (a, b) =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
 // Disorder as drawn: within its range, 0 to 1, whatever was stored (old
 // storage, a backup, an embed's URL); 0 if it is not a number
 const disorderOf = (ui) => {
@@ -1306,12 +1328,26 @@ export default {
     this.heldSounds = [];
     // The landings ahead while the scene's clock stands still, or null
     this.suspendedSounds = null;
-    // A setting changed (its commit, before the work it brings): the scene
-    // holds its clock, and the landings, until its next frame
-    this.stopEditing = this.$store.subscribe(({ type }) => {
-      if ((type === "ui/SET_UI" || type === "ui/SET_THEME") && this.scene) {
-        this.scene.editing();
+    // A setting the scene draws changed (its commit, before the work it
+    // brings): the scene holds its clock, and the landings, until its next
+    // frame. A setting it doesn't draw, or set as it was, holds nothing.
+    const settings = (ui) =>
+      Object.fromEntries(
+        Object.keys(ui)
+          .filter(drawnSetting)
+          .map((key) => [key, ui[key]])
+      );
+    let drawn = settings(this.$store.state.ui);
+    this.stopEditing = this.$store.subscribe(({ type, payload }, state) => {
+      let edited = type === "ui/SET_THEME";
+      if (type === "ui/SET_UI" && Array.isArray(payload)) {
+        const key = payload[0];
+        if (drawnSetting(key) && !sameSetting(drawn[key], state.ui[key])) {
+          edited = true;
+        }
       }
+      if (type === "ui/SET_UI" || edited) drawn = settings(state.ui);
+      if (edited && this.scene) this.scene.editing();
     });
     this.lost = false;
     // On in the flush that comes back to 3D
