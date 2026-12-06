@@ -225,7 +225,14 @@ import {
   selectReservePiece,
   selectSquare,
 } from "./boardInput";
-import { dragRules, pressState, slopFor, turnSign } from "./dragTurn";
+import {
+  bandFor,
+  dragRules,
+  pressState,
+  slopFor,
+  turnOffset,
+  turnSign,
+} from "./dragTurn";
 import { wheelDeltaY } from "../../utilities";
 import { EMK, boardWidth } from "./boardSize";
 import { animationSpeedOf } from "../../utils/animationSpeed";
@@ -1824,13 +1831,13 @@ export default {
         this.prevTurntable = [this.turntable[0], this.turntable[1]];
         // In 3D with the turntable chosen, every tilt turns the turntable
         this.dragTurntable = Boolean(this.sceneShowing && this.sceneTurntable);
-        // Which way a sideways drag turns, by where it began (`start`)
+        // Which way a drag turns, by where it began (`start`)
         this.dragSign = this.turnSignAt(event.start);
       }
       if (event.isFinal) {
         this.rotating = false;
       }
-      const offset = { x: this.dragSign * event.offset.x, y: event.offset.y };
+      const offset = turnOffset(event.offset, this.dragSign);
 
       if (this.dragTurntable) {
         const view = this.turntableFrom(this.prevTurntable, offset);
@@ -1890,11 +1897,12 @@ export default {
       const rect = wrapper.getBoundingClientRect();
       return { x: rect.left + x, y: rect.top + y };
     },
-    // Which way a sideways drag begun at client point `start` turns the
-    // board (dragTurn.js's turnSign): against the near edge's way from
-    // above the axis, where the board has a far side, a turntable always,
-    // a tilt once tilted at all (from straight above a tilt's sideways drag
-    // tilts the board to the side, and turns it not at all)
+    // Which way a drag begun at client point `start` turns the board, both
+    // sideways and up and down (dragTurn.js's turnSign, turnOffset): against
+    // the near edge's way from above the axis, where the board has a far
+    // side, a turntable always, a tilt once tilted at all (from straight
+    // above a tilt's sideways drag tilts the board to the side, and turns
+    // it not at all)
     turnSignAt(start) {
       const farSide = this.dragTurntable || this.shownTilt()[1] > 0;
       return farSide && start ? turnSign(start, this.turnAxis(), true) : 1;
@@ -2154,12 +2162,16 @@ export default {
         this.viewInput();
         cancelAnimationFrame(this.pinchFrame);
         this.pinchFrame = null;
-        // A turn the first finger began goes on from where it is
+        // A turn the first finger began goes on from where it is, the way
+        // it was going: its side, not the two fingers' middle, says which
+        const handed = Boolean(this.dragPress && this.dragPress.turning);
         this.dragHandOver();
         this.pinching = true;
         this.zooming = true;
         this.dragTurntable = Boolean(this.sceneTurntable);
-        this.pinchSign = this.turnSignAt(touchMiddle(event.touches));
+        this.pinchSign = handed
+          ? this.dragSign
+          : this.turnSignAt(touchMiddle(event.touches));
       }
       // From here, with these two fingers: how far apart they are sets the
       // zoom, and where their middle is, the tilt
@@ -2181,10 +2193,13 @@ export default {
         (this.pinchZoom * touchDistance(event.touches)) / this.pinchDistance
       );
       const middle = touchMiddle(event.touches);
-      const offset = {
-        x: this.pinchSign * (middle.x - this.pinchMiddle.x),
-        y: middle.y - this.pinchMiddle.y,
-      };
+      const offset = turnOffset(
+        {
+          x: middle.x - this.pinchMiddle.x,
+          y: middle.y - this.pinchMiddle.y,
+        },
+        this.pinchSign
+      );
       if (this.dragTurntable) {
         this.turntable = this.turntableFrom(this.pinchTilt, offset);
       } else {
@@ -2292,6 +2307,7 @@ export default {
       window[method]("pointerup", this.dragUp, true);
       window[method]("pointercancel", this.dragCancel, true);
       window[method]("blur", this.dragCancel);
+      window[method]("contextmenu", this.dragMenu, true);
     },
     // Whether the press, moved to `point` at `time`, can no longer be a tap
     dragPassed(point, time) {
@@ -2306,12 +2322,19 @@ export default {
           elapsed: time - press.time,
           slop: slopFor(press.rules, press.pointerType),
           flick: press.rules.flick,
+          band: bandFor(press.rules, press.pointerType),
         }) === "turn"
       );
     },
     dragMove(event) {
       const press = this.dragPress;
       if (!press || event.pointerId !== press.pointerId) {
+        return;
+      }
+      // The left button let go where the page didn't see it (a context
+      // menu took its release): the press ends here, as a cancel ends it
+      if (press.pointerType !== "touch" && !(event.buttons & 1)) {
+        this.dragStop();
         return;
       }
       const point = { x: event.clientX, y: event.clientY };
@@ -2346,15 +2369,14 @@ export default {
       const point = { x: event.clientX, y: event.clientY };
       if (press.turning) {
         this.rotateBoard(this.dragPan(point, false, true));
-        this.dragSwallowClick();
+        this.dragSwallowClick(press.pointerId);
       } else if (this.dragPassed(point, event.timeStamp)) {
-        this.dragSwallowClick();
+        this.dragSwallowClick(press.pointerId);
       }
       this.dragEnd();
     },
     // The pointer taken by the browser, or the window losing focus: a turn
-    // ends where it is, as its release would end it there, and no click
-    // that may follow is a tap
+    // ends where it is (dragStop). No click follows either.
     dragCancel(event) {
       const press = this.dragPress;
       if (
@@ -2363,10 +2385,24 @@ export default {
       ) {
         return;
       }
+      this.dragStop();
+    },
+    // A context menu (the native one, or longPress.js's for a held finger)
+    // while the press may yet be a tap: the press is the menu's, and ends,
+    // never to turn the board
+    dragMenu() {
+      const press = this.dragPress;
+      if (press && !press.turning) {
+        this.dragEnd();
+      }
+    },
+    // Ends the press with no release of its own: a turn where it is, as
+    // its release would end it there; no click is swallowed, none coming
+    dragStop() {
+      const press = this.dragPress;
       if (press.turning) {
         this.rotateBoard(this.dragPan(press.point, false, true));
       }
-      this.dragSwallowClick();
       this.dragEnd();
     },
     // A second finger: the one-finger press ends, a turn under way left to
@@ -2384,7 +2420,6 @@ export default {
           this.rotateBoard(this.dragPan(press.point, false, true));
         }
       }
-      this.dragSwallowClick();
       this.dragEnd();
     },
     dragEnd() {
@@ -2422,25 +2457,64 @@ export default {
       press.lastX = point.x;
       return pan;
     },
-    // The click a turn, or a press past its slop, ends with (wherever it
-    // lands: the pointer was captured) is no tap. Waited for until the next
-    // press, or CLICK_WAIT.
-    dragSwallowClick() {
+    // The click the release of a turn, or of a press past its slop, by
+    // pointer `pointerId` ends with (wherever it lands: the pointer was
+    // captured) is no tap. Waited for until the next press, or CLICK_WAIT.
+    dragSwallowClick(pointerId) {
       this.dragClickDone();
+      this.dragClickPointer = pointerId;
       window.addEventListener("click", this.dragClick, true);
       window.addEventListener("pointerdown", this.dragClickDone, true);
       this.dragClickTimer = setTimeout(this.dragClickDone, CLICK_WAIT);
     },
     dragClick(event) {
+      // A key's click, or a script's: no pointer's, so not the turn's
+      if (!event.detail) {
+        return;
+      }
+      // Another pointer's: the turn's never came
+      if (
+        typeof event.pointerId === "number" &&
+        event.pointerId >= 0 &&
+        event.pointerId !== this.dragClickPointer
+      ) {
+        this.dragClickDone();
+        return;
+      }
       event.stopPropagation();
       event.preventDefault();
       this.dragClickDone();
+      this.dragDoubleWait(true);
     },
     dragClickDone() {
       window.removeEventListener("click", this.dragClick, true);
       window.removeEventListener("pointerdown", this.dragClickDone, true);
       clearTimeout(this.dragClickTimer);
       this.dragClickTimer = null;
+    },
+    // The browser counts a swallowed click toward a double-click: the next
+    // click, if it is the second of two (`detail` 2), is a tap, but the
+    // double-click that follows it is not (no zoom reset). Any other click
+    // ends the wait.
+    dragDoubleWait(wait) {
+      const method = wait ? "addEventListener" : "removeEventListener";
+      window[method]("click", this.dragDoubleClick, true);
+      window[method]("dblclick", this.dragDouble, true);
+      this.dragDoubleNext = false;
+    },
+    dragDoubleClick(event) {
+      if (event.detail === 2) {
+        this.dragDoubleNext = true;
+      } else if (event.detail) {
+        this.dragDoubleWait(false);
+      }
+    },
+    dragDouble(event) {
+      if (this.dragDoubleNext) {
+        event.stopPropagation();
+        event.preventDefault();
+      }
+      this.dragDoubleWait(false);
     },
     // The middle button tilts the board from anywhere in the space, as the
     // left one does (dragDown), but from the first px: without the browser's
@@ -2716,11 +2790,15 @@ export default {
     this.grabCursor = null;
     // The left button's or one finger's press on the tilted board, while it
     // lasts (dragDown); which way a sideways drag, and two fingers, turn the
-    // board (turnSignAt); and the wait for the click that ends a turn
+    // board (turnSignAt); the wait for the click that ends a turn, and the
+    // pointer whose it is; and whether the next double-click counts the
+    // click swallowed (dragDoubleWait)
     this.dragPress = null;
     this.dragSign = 1;
     this.pinchSign = 1;
     this.dragClickTimer = null;
+    this.dragClickPointer = null;
+    this.dragDoubleNext = false;
     // The space's observer, the frames that wait for it to settle and for
     // its update to have been drawn, and the container's size that its fit
     // was made for
@@ -2757,6 +2835,7 @@ export default {
     this.$refs.wrapper.removeEventListener("pointerdown", this.dragDown, true);
     this.dragEnd();
     this.dragClickDone();
+    this.dragDoubleWait(false);
   },
   watch: {
     // While the view turns or zooms, nothing on the 3D board is hovered:

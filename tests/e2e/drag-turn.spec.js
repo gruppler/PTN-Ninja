@@ -150,9 +150,10 @@ const squareAt = (page, coord) =>
   }, coord);
 
 // A client point on something of `kind` (square, piece: a reserve's, panel:
-// what holds the reserve, space: the space around it all), well inside it:
-// what is picked there in 3D, what is under the pointer in 2.5D, and the
-// same 12 px either side of it
+// what holds the reserve, space: the space around it all), well inside it,
+// on the near side (below the turn's axis, where a drag turns the board
+// as the near edge follows it): what is picked there in 3D, what is under
+// the pointer in 2.5D, and the same 12 px either side of it
 const pointOn = async (page, kind) => {
   const find = () =>
     page.evaluate((kind) => {
@@ -174,7 +175,11 @@ const pointOn = async (page, kind) => {
         if (el.classList.contains("unplayed")) return "piece";
         return el.classList.contains("unplayed-bg") ? "panel" : "other";
       };
-      for (let y = s.top + s.height * 0.3; y < s.bottom - 20; y += 7) {
+      const axis = Board.turnAxis();
+      // (from a whole px, as before the axis bounded it: a fractional one
+      // turns the board by a hundred thousandth of a px more or less)
+      const top = Math.ceil(Math.max(s.top + s.height * 0.3, axis.y + 13));
+      for (let y = top; y < s.bottom - 20; y += 7) {
         for (let x = s.left + 20; x < s.right - 20; x += 7) {
           if (
             kindAt(x, y) === kind &&
@@ -277,7 +282,9 @@ test("a press that drifts within the slop is a tap, and turns nothing", async ({
 test("a press that moves past the slop turns the board, from there, and chooses nothing", async ({
   page,
 }) => {
-  const squares = { tilt: "c3", turntable: "d3", "2.5d": "c4" };
+  // On the near side (below the turn's axis), where a drag up tips the
+  // board back
+  const squares = { tilt: "c3", turntable: "d3", "2.5d": "c2" };
   for (const view of VIEWS) {
     await enter(page, view);
     const before = await state(page);
@@ -537,8 +544,9 @@ test("by touch: a drifting tap taps, a drag turns, a second finger takes over, a
     ).toBe("auto");
 
     const squares = {
-      tilt: ["c3", "d3", "e3", "c4"],
-      "2.5d": ["c2", "d2", "e2", "d4"],
+      // All on the near side, where a drag up tips the board back
+      tilt: ["c3", "d3", "e3", "b3"],
+      "2.5d": ["c2", "d2", "e2", "b2"],
     };
     for (const view of ["tilt", "2.5d"]) {
       await enter(page, view);
@@ -660,6 +668,396 @@ test("by touch: a drifting tap taps, a drag turns, a second finger takes over, a
       expect(Math.sign(farTurn), view).toBe(-Math.sign(nearTurn));
       await home(page);
     }
+  } finally {
+    await context.close();
+  }
+});
+
+// Mouse events sent straight to the browser, timed by `timestamp` (s from
+// the last `restart`, which each press's events begin with, so that time
+// never runs back): a press's buttons as given, so that a release can go
+// unseen
+const cdpMouse = async (page) => {
+  const cdp = await page.context().newCDPSession(page);
+  let t;
+  const send = (type, { x, y }, s, extra = {}) =>
+    cdp.send("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      button: "left",
+      clickCount: 1,
+      timestamp: t + s,
+      ...extra,
+    });
+  send.restart = () => (t = Date.now() / 1000);
+  send.restart();
+  return send;
+};
+
+test("a press whose release goes unseen, or that a context menu ends, turns nothing, and the next tap chooses its square", async ({
+  page,
+}) => {
+  const send = await cdpMouse(page);
+  for (const view of ["tilt", "2.5d"]) {
+    await enter(page, view);
+    for (const menu of [true, false]) {
+      const label = `${view}${menu ? ", context menu" : ""}`;
+      const before = await state(page);
+      const at = await pointOn(page, "space");
+      send.restart();
+      await send("mouseMoved", at, 0, { button: "none", buttons: 0 });
+      await send("mousePressed", at, 0.01, { buttons: 1 });
+      if (menu) {
+        // As the native menu opens (on Linux, a right press while the left
+        // one is held), or longPress.js's
+        await page.evaluate(({ x, y }) => {
+          document.elementFromPoint(x, y).dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              clientX: x,
+              clientY: y,
+              button: 2,
+            })
+          );
+        }, at);
+      }
+      // The left button's release went to the menu, or nowhere: moves with
+      // no button down
+      for (let i = 1; i <= 5; i++) {
+        await send("mouseMoved", { x: at.x, y: at.y - 10 * i }, 0.5 + i / 100, {
+          button: "none",
+          buttons: 0,
+        });
+      }
+      let after = await state(page);
+      expect(after.rotating, label).toBe(false);
+      expect(turnOf(view, after), label).toEqual(turnOf(view, before));
+      // Put the browser's own button state back
+      await send("mouseReleased", { x: at.x, y: at.y - 50 }, 0.6, {
+        buttons: 0,
+      });
+      await atRest(page);
+      after = await state(page);
+      expect(turnOf(view, after), label).toEqual(turnOf(view, before));
+
+      // The next tap is a tap
+      const square = await squareAt(page, menu ? "c2" : "d2");
+      await page.mouse.click(square.x, square.y);
+      await expect
+        .poll(async () => (await state(page)).tps, { message: label })
+        .not.toBe(before.tps);
+      await atRest(page);
+      await loadPTN(page, GAME);
+      await enter(page, view);
+    }
+  }
+});
+
+test("only the turn's own click is swallowed, and it starts no double-click", async ({
+  page,
+}) => {
+  // 3D: turn, let go, and tap the space again at once, which the browser
+  // counts as the second click of two: the zoom stays as it is
+  await enter(page, "tilt");
+  await page.evaluate(() => window.__vm.Board.setZoom(1.5, true));
+  await atRest(page);
+  const send = await cdpMouse(page);
+  const space = await pointOn(page, "space");
+  await mouseDrag(page, space, upMoves(30));
+  await atRest(page);
+  const turned = await state(page);
+  expect(turned.rotation[1]).not.toBe(0.65);
+  send.restart();
+  await send("mouseMoved", space, 0, { button: "none", buttons: 0 });
+  await send("mousePressed", space, 0.01, { buttons: 1, clickCount: 2 });
+  await send("mouseReleased", space, 0.02, { buttons: 0, clickCount: 2 });
+  await atRest(page);
+  expect(
+    await page.evaluate(() => window.app.$store.state.ui.board3DZoom)
+  ).toBe(1.5);
+  // ... and a quick tap on a square after a turn chooses it
+  await home(page);
+  let before = await state(page);
+  let at = await squareAt(page, "c2");
+  await mouseDrag(page, at, upMoves(30));
+  await atRest(page);
+  at = await squareAt(page, "c2");
+  send.restart();
+  await send("mouseMoved", at, 0, { button: "none", buttons: 0 });
+  await send("mousePressed", at, 0.01, { buttons: 1, clickCount: 2 });
+  await send("mouseReleased", at, 0.02, { buttons: 0, clickCount: 2 });
+  await expect.poll(async () => (await state(page)).tps).not.toBe(before.tps);
+  await atRest(page);
+  expect(
+    await page.evaluate(() => window.app.$store.state.ui.board3DZoom)
+  ).toBe(1.5);
+
+  // 2.5D: a turn the window's blur ends brings no click; a click a script
+  // or a key makes just after it is no turn's
+  await loadPTN(page, GAME);
+  await enter(page, "2.5d");
+  before = await state(page);
+  at = await squareAt(page, "c2");
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x, at.y - 30);
+  expect((await state(page)).rotating).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.evaluate(() =>
+    document.querySelector('.square[data-coord="d2"]').click()
+  );
+  await expect.poll(async () => (await state(page)).tps).not.toBe(before.tps);
+  await page.mouse.up();
+  await atRest(page);
+});
+
+test("past the slop after the flick's time, a press turns from there, without a jump", async ({
+  page,
+}) => {
+  const send = await cdpMouse(page);
+  for (const view of VIEWS) {
+    await enter(page, view);
+    const before = await state(page);
+    const from = turnOf(view, before);
+    const at = await squareAt(page, view === "turntable" ? "d2" : "c2");
+    send.restart();
+    await send("mouseMoved", at, 0, { button: "none", buttons: 0 });
+    await send("mousePressed", at, 0.01, { buttons: 1 });
+    // 7 px: past the slop, within twice it, and after the flick's time
+    await send("mouseMoved", { x: at.x, y: at.y - 7 }, 0.01 + FLICK_MS / 500, {
+      buttons: 1,
+    });
+    let during = await state(page);
+    expect(during.rotating, view).toBe(true);
+    expect(turnOf(view, during), view).toEqual(from);
+    await send("mouseMoved", { x: at.x, y: at.y - 27 }, 0.5, { buttons: 1 });
+    during = await state(page);
+    near(
+      turnOf(view, during),
+      await dragged(page, view, from, { x: 0, y: -20 }),
+      view
+    );
+    await send("mouseReleased", { x: at.x, y: at.y - 27 }, 0.6, {
+      buttons: 0,
+    });
+    await atRest(page);
+    expect((await state(page)).tps, view).toBe(before.tps);
+    await home(page);
+  }
+});
+
+test("no text selection starts while a press is within its slop", async ({
+  page,
+}) => {
+  // Nothing in the tilted board's space can be selected (the layout is
+  // non-selectable, in the app and embedded), so a press there starts no
+  // selection, within its slop or past it
+  for (const view of ["tilt", "2.5d"]) {
+    await enter(page, view);
+    const at = await pointOn(page, "space");
+    const selectable = await page.evaluate(({ x, y }) => {
+      const space = document.querySelector(".board-space");
+      return [
+        ...space.querySelectorAll("*"),
+        space,
+        document.elementFromPoint(x, y),
+      ]
+        .filter((el) => getComputedStyle(el).userSelect !== "none")
+        .map((el) => el.className);
+    }, at);
+    expect(selectable, view).toEqual([]);
+  }
+});
+
+test("a drag begun above the middle turns the turntable the other way up and down too", async ({
+  page,
+}) => {
+  await enter(page, "turntable");
+  const down = async (coord) => {
+    await home(page);
+    const before = (await state(page)).turntable;
+    const at = await squareAt(page, coord);
+    await mouseDrag(page, at, [
+      [0, 12],
+      [0, 32],
+    ]);
+    await atRest(page);
+    const after = (await state(page)).turntable;
+    return { before, after, by: after[1] - before[1] };
+  };
+  // Below the middle: as before, the board tips toward the eye
+  const below = await down("c2");
+  near(
+    below.after,
+    await dragged(page, "turntable", below.before, { x: 0, y: 20 })
+  );
+  expect(below.by).toBeLessThan(0);
+  // Above it: the same drag tips it away, by the same amount
+  const above = await down("d5");
+  expect(above.by).toBeCloseTo(-below.by, 9);
+  expect(above.after[0]).toBe(above.before[0]);
+  await home(page);
+});
+
+// A touchscreen from the start, in a page of its own, the game loaded:
+// `touch` sends touches, timed by `timestamp` (s from the last `restart`,
+// which each press's touches begin with) or now
+const touchScreen = async (browser, baseURL) => {
+  const context = await browser.newContext({
+    ...devices["Desktop Chrome"],
+    hasTouch: true,
+    baseURL,
+  });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await openApp(page, { timeout: 120000 });
+  await page.evaluate((options) => (window.__sceneTest = options), CHEAP_SCENE);
+  await setUI(page, "showPTN", false);
+  await loadPTN(page, GAME);
+  let t = Date.now() / 1000;
+  const restart = () => (t = Date.now() / 1000);
+  const touch = (type, points, s) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+      ...(s === undefined ? {} : { timestamp: t + s }),
+    });
+  return { context, page, touch, restart };
+};
+
+test("by touch: a flick taps within 1.5 times the slop and turns past it, and a script's click after a turn is no turn's", async ({
+  browser,
+  baseURL,
+}) => {
+  const { context, page, touch, restart } = await touchScreen(browser, baseURL);
+  try {
+    for (const view of ["tilt", "2.5d"]) {
+      await enter(page, view);
+      // 12 px and let go at once: a tap, as the browser's own click is
+      let before = await state(page);
+      let at = await squareAt(page, "c2");
+      restart();
+      await touch("touchStart", [[at.x, at.y]], 0);
+      await touch("touchMove", [[at.x, at.y - 12]], 0.02);
+      await touch("touchEnd", [], 0.04);
+      await expect
+        .poll(async () => (await state(page)).tps, { message: view })
+        .not.toBe(before.tps);
+      await atRest(page);
+      let after = await state(page);
+      expect(after.rotation, view).toEqual(before.rotation);
+
+      // 18 px at once, past 1.5 times the slop, where the browser makes no
+      // click: a turn from there, however quick
+      before = after;
+      at = await squareAt(page, "d2");
+      restart();
+      await touch("touchStart", [[at.x, at.y]], 0);
+      await touch("touchMove", [[at.x, at.y - 18]], 0.02);
+      expect((await state(page)).rotating, view).toBe(true);
+      await touch("touchMove", [[at.x, at.y - 58]], 0.04);
+      near(
+        (await state(page)).rotation,
+        await dragged(page, view, before.rotation, { x: 0, y: -40 }),
+        view
+      );
+      await touch("touchEnd", [], 0.06);
+      // A click a script makes at once after a touch's turn is let go
+      // (which brings no click of its own) is no turn's: 2.5D's squares
+      // take a script's click, and this one chooses its square
+      if (view === "2.5d") {
+        await page.evaluate(() =>
+          document.querySelector('.square[data-coord="e2"]').click()
+        );
+        await expect
+          .poll(async () => (await state(page)).tps, { message: view })
+          .not.toBe(before.tps);
+      }
+      await atRest(page);
+      if (view !== "2.5d") {
+        expect((await state(page)).tps, view).toBe(before.tps);
+      }
+      await home(page);
+      await loadPTN(page, GAME);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("by touch: a long press, then a drag, turns nothing", async ({
+  browser,
+  baseURL,
+}) => {
+  const { context, page, touch } = await touchScreen(browser, baseURL);
+  try {
+    const lead = 2 * SLOP.touch + 5;
+    for (const view of ["tilt", "2.5d"]) {
+      await enter(page, view);
+      // A long press, whose context menu opens, then a drag: no turn
+      const before = await state(page);
+      const space = await pointOn(page, "space");
+      await touch("touchStart", [[space.x, space.y]]);
+      await page.evaluate(({ x, y }) => {
+        // As longPress.js sends it
+        document.elementFromPoint(x, y).dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: x,
+            clientY: y,
+          })
+        );
+      }, space);
+      await touch("touchMove", [[space.x, space.y - lead]]);
+      await touch("touchMove", [[space.x, space.y - lead - 40]]);
+      const after = await state(page);
+      expect(after.rotating, view).toBe(false);
+      expect(after.rotation, view).toEqual(before.rotation);
+      await touch("touchEnd", []);
+      await atRest(page);
+      expect((await state(page)).rotation, view).toEqual(before.rotation);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("by touch: a second finger goes on turning the way the first one did", async ({
+  browser,
+  baseURL,
+}) => {
+  const { context, page, touch } = await touchScreen(browser, baseURL);
+  try {
+    const lead = 2 * SLOP.touch + 5;
+    // In 3D, a second finger whose middle with the first is on the far side
+    // goes on turning the way the first finger did
+    await enter(page, "tilt");
+    const at = await squareAt(page, "c2");
+    const axis = await page.evaluate(() => window.__vm.Board.turnAxis());
+    await touch("touchStart", [[at.x, at.y]]);
+    await touch("touchMove", [[at.x + lead, at.y]]);
+    const begun = (await state(page)).rotation[0];
+    await touch("touchMove", [[at.x + lead + 40, at.y]]);
+    const one = (await state(page)).rotation[0] - begun;
+    expect(Math.abs(one)).toBeGreaterThan(0);
+    const first = [at.x + lead + 40, at.y];
+    const second = [at.x + lead + 40, 2 * axis.y - at.y - 40];
+    expect(second[1]).toBeGreaterThan(0);
+    await touch("touchStart", [first, second]);
+    const handed = (await state(page)).rotation[0];
+    for (let i = 1; i <= 4; i++) {
+      await touch("touchMove", [
+        [first[0] + 10 * i, first[1]],
+        [second[0] + 10 * i, second[1]],
+      ]);
+    }
+    const two = (await state(page)).rotation[0] - handed;
+    expect(Math.sign(two)).toBe(Math.sign(one));
+    await touch("touchEnd", []);
+    await atRest(page);
   } finally {
     await context.close();
   }
