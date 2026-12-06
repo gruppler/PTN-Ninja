@@ -14,7 +14,7 @@ import {
   TAK_SIZES,
 } from "../../bots/tak-annotator";
 import { isPlaytakGameMainlineEnded } from "./playtak";
-import { getMainlinePlies } from "../../bots/liveFollow";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 import { isResultInferredNote } from "../../Game/PTN/Comment";
 
 const parseInteger = (value, fallback = 0) => {
@@ -259,14 +259,15 @@ const appendPlaytakLivePly = (game, plyText, liveSync, takMark = false) => {
   let remappedTargetBranch = restoreTargetBranch;
 
   // On the position the players have reached, the board follows their next
-  // move, whatever the spectator has played past it: the last synced ply,
-  // done, or the next main-line ply not done (the same position), or the
-  // start before any move. Anywhere else it stays put.
+  // move, whatever the spectator has played past it. Anywhere else it stays
+  // put.
   const shouldAutoFollow =
-    (syncedBefore
-      ? currentPly === anchorPly && restorePlyIsDone
-      : !currentPly) ||
-    (!!displacedPly && currentPly === displacedPly && !restorePlyIsDone);
+    getLiveFrontierPlace(
+      mainlineBefore,
+      syncedBefore,
+      currentPly && currentPly.id,
+      restorePlyIsDone
+    ) === "at";
 
   if (anchorPly) {
     game.board.goToPly(anchorPly.id, true);

@@ -342,6 +342,73 @@ test.describe("PlayTak live clocks", () => {
     await expectTicking(page, 2);
   });
 
+  test("two server undos in a row keep the board on the live position", async ({
+    page,
+  }) => {
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await startFollowing(page);
+    server.time(50000, 50000);
+    await insert(page, ["c1"]);
+    await goTo(page, 3);
+    await expect.poll(() => at(page)).toBe("f5");
+
+    server.undo();
+    await expect.poll(() => synced(page)).toBe(3);
+    await expect.poll(() => at(page)).toBe("f5 (not done)");
+    await expectTicking(page, 2);
+
+    // b1 too: white is to play it again
+    server.undo();
+    await expect.poll(() => synced(page)).toBe(2);
+    await expect.poll(() => at(page)).toBe("b1 (not done)");
+    await expectTicking(page, 1);
+    // The spectator's moves are kept
+    expect(await mainline(page)).toHaveLength(5);
+
+    // Still following: the players' next move takes the board with it
+    server.play("P B1", 49000, 50000);
+    await expect.poll(() => synced(page)).toBe(3);
+    await expect.poll(() => at(page)).toBe("b1");
+    await expectTicking(page, 2);
+  });
+
+  test("a server undo with the board on the next move, not done, keeps it on the live position", async ({
+    page,
+  }) => {
+    const server = await mockPlaytakServer(page, OPENING_MOVES);
+    await startFollowing(page);
+    server.time(50000, 50000);
+    // c1 not done: the position after f5, the one the players are at
+    await insert(page, ["c1"]);
+    await goTo(page, 4, false);
+    await expect.poll(() => at(page)).toBe("c1 (not done)");
+
+    server.undo();
+    await expect.poll(() => synced(page)).toBe(3);
+    await expect.poll(() => at(page)).toBe("f5 (not done)");
+    await expectTicking(page, 2);
+  });
+
+  for (const [where, index, isDone, shown] of [
+    ["behind", 1, true, "f6"],
+    ["ahead of", 4, true, "c1"],
+  ]) {
+    test(`a server undo leaves a board ${where} the live position where it is`, async ({
+      page,
+    }) => {
+      const server = await mockPlaytakServer(page, OPENING_MOVES);
+      await startFollowing(page);
+      server.time(50000, 50000);
+      await insert(page, ["c1"]);
+      await goTo(page, index, isDone);
+      await expect.poll(() => at(page)).toBe(shown);
+
+      server.undo();
+      await expect.poll(() => synced(page)).toBe(3);
+      expect(await at(page)).toBe(shown);
+    });
+  }
+
   test("a server undo keeps what else a hand-edited clock note says", async ({
     page,
   }) => {

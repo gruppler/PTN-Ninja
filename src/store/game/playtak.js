@@ -3,7 +3,7 @@ import { Loading } from "quasar";
 import Game from "../../Game";
 import { pliesEqual } from "../../Game/PTN/Ply";
 import Tag from "../../Game/PTN/Tag";
-import { getMainlinePlies } from "../../bots/liveFollow";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 
 const PLAYTAK_WS_HOST = process.env.PLAYTAK_BETA
   ? "beta.playtak.com"
@@ -1953,7 +1953,12 @@ export const followPlaytakGame = ({
               // the live position stays there: on the undone ply, undone.
               const board = game.board;
               const wasAtLive =
-                board.ply && board.ply.id === undonePly.id && board.plyIsDone;
+                getLiveFrontierPlace(
+                  mainline,
+                  synced,
+                  board.ply && board.ply.id,
+                  board.plyIsDone
+                ) === "at";
               dispatch("SET_PLAYTAK_LIVE_CONFIG", {
                 playtakID: session.id,
                 syncedMainlineCount: session.syncedMainlineCount,

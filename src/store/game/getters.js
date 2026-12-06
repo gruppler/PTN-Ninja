@@ -5,7 +5,7 @@ import { parsePV } from "../../utilities";
 import { normalizeWDL } from "../../bots/wdl";
 import { bothPlayersHaveFlats } from "../../Game/PTN/TPS";
 import { getLiveSuggestionInSavedMode } from "../../utils/evalDisplaySource";
-import { getMainlinePlies } from "../../bots/liveFollow";
+import { getLiveFrontierPlace, getMainlinePlies } from "../../bots/liveFollow";
 const hasProtectedMainlineInState = (state) =>
   Boolean(state.config && state.config.playtakLive && state.config.playtakID);
 
@@ -710,16 +710,7 @@ export const liveFrontierPlace = (state) => {
     ? Math.min(Math.max(0, configured), mainline.length)
     : mainline.length;
   const { ply, plyIsDone } = state.position;
-  if (!ply) {
-    return synced ? "behind" : "at";
-  }
-  const index = mainline.findIndex((p) => p.id === ply.id);
-  if (index < 0) {
-    return "elsewhere";
-  }
-  // The position after a ply: done, the ply's own; not done, the one before
-  const reached = plyIsDone ? index + 1 : index;
-  return reached === synced ? "at" : reached > synced ? "ahead" : "behind";
+  return getLiveFrontierPlace(mainline, synced, ply && ply.id, plyIsDone);
 };
 
 export const isAtLiveFrontier = (state, getters) =>

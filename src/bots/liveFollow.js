@@ -11,6 +11,24 @@ export function getMainlinePlies(plies) {
   return (plies || []).filter((p) => p && !p.branch && p.text !== "--");
 }
 
+// Where a board stands against the position the players of a live game have
+// reached, given the main line and how many of its plies they have played:
+// "at" it, "ahead" among the spectator's own moves past it, "behind" it, or
+// "elsewhere" in a branch. The position after a ply is the ply, done, or the
+// next ply, not done, so either one is "at" the last synced ply; with no ply
+// (the start), the board is "at" it only before the first move.
+export function getLiveFrontierPlace(mainline, synced, plyID, plyIsDone) {
+  if (plyID === null || plyID === undefined) {
+    return synced ? "behind" : "at";
+  }
+  const index = mainline.findIndex((p) => p.id === plyID);
+  if (index < 0) {
+    return "elsewhere";
+  }
+  const reached = plyIsDone ? index + 1 : index;
+  return reached === synced ? "at" : reached > synced ? "ahead" : "behind";
+}
+
 // Main-line ply IDs in order. For live PlayTak games the main line is
 // capped to the server-synced count, so speculative spectator moves at the
 // tip are never treated as a player's move. Returns null when there is
