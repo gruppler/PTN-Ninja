@@ -221,7 +221,23 @@ const toLevel = (value) => {
   return Math.round(Math.min(Math.max(c, 0), 1) * 255);
 };
 
-// Waits until the scene has drawn nothing for a second
+// Waits until the scene has drawn its first frame, whatever is still made
+// behind it (for a test of what happens meanwhile; sceneAtRest waits for a
+// finished scene)
+const firstFrameDrawn = (page) =>
+  expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const vm = window.__vm && window.__vm.BoardScene;
+          return Boolean(vm && vm.scene && vm.scene.stats().frames > 0);
+        }),
+      { timeout: 60000 }
+    )
+    .toBe(true);
+
+// Waits until the scene has drawn nothing for a second, and nothing is
+// still made behind its first frame
 const sceneAtRest = async (page) => {
   let last = -1;
   let still = 0;
@@ -780,6 +796,7 @@ module.exports = {
   toLinear,
   toLevel,
   sceneAtRest,
+  firstFrameDrawn,
   topView,
   patches3D,
   setMaterials,

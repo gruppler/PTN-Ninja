@@ -22,6 +22,7 @@ const {
   toLinear,
   toLevel,
   sceneAtRest,
+  firstFrameDrawn,
   topView,
   holdWhen,
   shadeFrames,
@@ -4750,14 +4751,29 @@ test("the scene is kept a while after 3D is left, then let go", async ({
 // (KHR_parallel_shader_compile hidden: making the scene holds the page up,
 // and the spinner shows at once): records, on the page's clock, when the
 // spinner over the board is put in (window.__spinnerAt, each time), when
-// the scene's first shader is compiled (window.__compiledAt, again once set
-// to null) with the spinner's opacity then (window.__opacityAtCompile), and
-// every frame (window.__frames)
+// the scene starts to be made (window.__madeAt: the last WebGL context
+// asked for before its first shader is compiled, createScene's, again once
+// set to null) with the spinner's opacity then (window.__opacityAtMaking),
+// and every frame (window.__frames)
 const trackSpinner = () => {
   window.__spinnerAt = [];
-  window.__compiledAt = null;
-  window.__opacityAtCompile = [];
+  window.__madeAt = null;
+  window.__opacityAtMaking = [];
   window.__frames = [];
+  // Each context asked for since the scene was last made: [when, the
+  // spinner's opacity then]
+  let asked = [];
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    if (/webgl/.test(type)) {
+      const spinner = document.querySelector(".board-scene-loading");
+      asked.push([
+        performance.now(),
+        spinner ? getComputedStyle(spinner).opacity : null,
+      ]);
+    }
+    return getContext.call(this, type, ...rest);
+  };
   const proto = WebGL2RenderingContext.prototype;
   const getExtension = proto.getExtension;
   proto.getExtension = function (name) {
@@ -4767,13 +4783,11 @@ const trackSpinner = () => {
   };
   const compileShader = proto.compileShader;
   proto.compileShader = function (shader) {
-    if (window.__compiledAt === null) {
-      window.__compiledAt = performance.now();
-      // The spinner's opacity as the scene's programs start to compile
-      const spinner = document.querySelector(".board-scene-loading");
-      window.__opacityAtCompile.push(
-        spinner ? getComputedStyle(spinner).opacity : null
-      );
+    if (window.__madeAt === null && asked.length) {
+      const [at, opacity] = asked[asked.length - 1];
+      window.__madeAt = at;
+      window.__opacityAtMaking.push(opacity);
+      asked = [];
     }
     return compileShader.call(this, shader);
   };
@@ -4800,8 +4814,8 @@ const trackSpinner = () => {
 };
 
 // Where the browser compiles nothing in parallel, the spinner is fully
-// opaque when the scene's programs start to compile, also on an entry after
-// the scene was let go (the code cached): no fade-in under the blocking work
+// opaque when the scene starts to be made, also on an entry after the scene
+// was let go (the code cached): no fade-in under the blocking work
 test("the spinner is opaque as the scene is made again", async ({ page }) => {
   test.skip(!(await hasWebGL(page)), "no WebGL");
   const fresh = await page.context().newPage();
@@ -4823,12 +4837,12 @@ test("the spinner is opaque as the scene is made again", async ({ page }) => {
     timeout: 10000,
   });
   await fresh.evaluate(() => {
-    window.__compiledAt = null;
-    window.__opacityAtCompile = [];
+    window.__madeAt = null;
+    window.__opacityAtMaking = [];
   });
   await choose(fresh, "3d");
   await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
-  const opacities = await fresh.evaluate(() => window.__opacityAtCompile);
+  const opacities = await fresh.evaluate(() => window.__opacityAtMaking);
   expect(opacities).toEqual(["1"]);
   expect(errors.filter((message) => !/Game not found/.test(message))).toEqual(
     []
@@ -4838,9 +4852,8 @@ test("the spinner is opaque as the scene is made again", async ({ page }) => {
 });
 
 // Where the browser compiles nothing in parallel, from choosing 3D until the
-// first frame, a spinner over the board, painted before the scene's
-// programs compile (which holds the page up); none for a return to the
-// scene kept
+// first frame, a spinner over the board, painted before the scene is made
+// (which holds the page up); none for a return to the scene kept
 test("a spinner shows while the scene is made, not for a return to it", async ({
   page,
 }) => {
@@ -4861,16 +4874,16 @@ test("a spinner shows while the scene is made, not for a return to it", async ({
   await expect(showing(fresh)).toHaveCount(1, { timeout: 30000 });
   const first = await fresh.evaluate(() => ({
     spinnerAt: window.__spinnerAt,
-    compiledAt: window.__compiledAt,
+    madeAt: window.__madeAt,
     frames: window.__frames,
     loading: window.__vm.Board.sceneLoading,
   }));
   expect(first.spinnerAt).toHaveLength(1);
-  expect(first.compiledAt).not.toBeNull();
+  expect(first.madeAt).not.toBeNull();
   // Two frames, the first of them painting it, between the spinner and the
   // scene
   expect(
-    first.frames.filter((t) => t > first.spinnerAt[0] && t < first.compiledAt)
+    first.frames.filter((t) => t > first.spinnerAt[0] && t < first.madeAt)
       .length
   ).toBeGreaterThanOrEqual(2);
   // Gone with the first frame
@@ -6740,9 +6753,8 @@ test.describe("with WebGL", () => {
     await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b2 e5 3. Cc3 Sd4 4. c3> e4');
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     await find(page, "BoardScene");
-    // (with nothing still made behind the first frame, whose frames may be
-    // held, a frame then asked for)
-    await sceneAtRest(page);
+    // (from its first frame, whatever is still made behind it)
+    await firstFrameDrawn(page);
     const stats = () =>
       page.evaluate(() => window.__vm.BoardScene.scene.stats());
     const snapshot = () =>
