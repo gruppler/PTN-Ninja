@@ -479,9 +479,9 @@ export default {
     ptnRoad: "Road Win",
     ptnSpecial: "Stones & Marks",
     // Where PTN is drawn
-    ptnOn1: "On Player 1",
-    ptnOn2: "On Player 2",
-    ptnOnPanel: "On the Panel",
+    ptnOn1: "Player 1",
+    ptnOn2: "Player 2",
+    ptnOnPanel: "Panel",
   },
 
   confirm: {

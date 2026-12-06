@@ -126,6 +126,9 @@ export default {
 <style lang="scss">
 .color-picker {
   position: relative;
+  // As wide as the picker: a long title wraps
+  width: 280px;
+  max-width: 100%;
   .label {
     position: sticky;
     top: 0;

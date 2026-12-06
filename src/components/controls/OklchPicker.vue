@@ -483,9 +483,13 @@ export default {
     }
     .q-slider__track {
       background: transparent;
+      // The slider's own colour: the one picked
+      color: var(--oklch-thumb, #fff);
+    }
+    .q-slider__inner {
+      background: transparent;
     }
     .q-slider__thumb {
-      // The slider's own colour: the one picked
       color: var(--oklch-thumb, #fff);
       // Ringed in white, then dark, to show on any colour under it
       filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)
