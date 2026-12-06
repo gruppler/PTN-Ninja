@@ -6740,6 +6740,9 @@ test.describe("with WebGL", () => {
     await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. b2 e5 3. Cc3 Sd4 4. c3> e4');
     await expect(showing(page)).toHaveCount(1, { timeout: 30000 });
     await find(page, "BoardScene");
+    // (with nothing still made behind the first frame, whose frames may be
+    // held, a frame then asked for)
+    await sceneAtRest(page);
     const stats = () =>
       page.evaluate(() => window.__vm.BoardScene.scene.stats());
     const snapshot = () =>

@@ -342,6 +342,12 @@ export function sceneContext(canvas, { antialias = true } = {}) {
   });
 }
 
+// A frame's time (ms) at 60 a second, and how much later than that a frame
+// may come, while programs are made behind the first frame, before the
+// scene's clock is held over the rest (createScene's draw)
+const FRAME_MS = 1000 / 60;
+const LATE_FRAME_MS = 100;
+
 // One scene per page: the lamps' uniforms (lights.js LAMP_UNIFORMS: their
 // softness and height) are shared by every scene on it, so a second scene
 // (an export render of another size, say) would take the last one's.
@@ -921,6 +927,12 @@ export function createScene(
   let background = null;
   // When a frame was last held, or null
   let heldSince = null;
+  // When the frame loop's last frame began, while it runs, or null; and
+  // whether programs were being made behind the first frame then. (From
+  // its start: a frame can itself wait, for the browser's compiles.)
+  let drawnAt = null;
+  let loopedAt = null;
+  let lateHeld = false;
   // precompile's
   const precompileAll = () => {
     if (disposed || lost || !lights) {
@@ -1102,6 +1114,7 @@ export function createScene(
       return;
     }
     let settled = false;
+    drawnAt = performance.now();
     // After a held frame, the clock goes on from where it was held
     const resumed = heldSince !== null;
     if (resumed) {
@@ -1109,6 +1122,17 @@ export function createScene(
       heldSince = null;
       clockStart += held;
       frameTimer.skip(held);
+    }
+    // Likewise past a frame the browser was late with while programs are
+    // made behind the first frame (some put nothing on the screen while
+    // they compile): what moves goes on from where it was, not jumping
+    // over what wasn't seen
+    if (!resumed && looped && lateHeld && loopedAt !== null) {
+      const late = drawnAt - loopedAt - FRAME_MS;
+      if (late > LATE_FRAME_MS) {
+        clockStart += late;
+        frameTimer.skip(late);
+      }
     }
     const now = clock();
     if (driver) {
@@ -1269,11 +1293,20 @@ export function createScene(
     if (paused || disposed || stepping || pending !== null) {
       return;
     }
+    // (a loop started now: what it shows was timed from now)
+    if (loopedAt === null) {
+      loopedAt = performance.now();
+      lateHeld = Boolean(background);
+    }
     pending = requestAnimationFrame(() => {
       pending = null;
       draw(true);
       if (busy()) {
+        loopedAt = drawnAt;
+        lateHeld = Boolean(background);
         invalidate();
+      } else {
+        loopedAt = null;
       }
     });
   };
@@ -1283,7 +1316,11 @@ export function createScene(
     cancel();
     draw();
     if (busy()) {
+      loopedAt = drawnAt;
+      lateHeld = Boolean(background);
       invalidate();
+    } else {
+      loopedAt = null;
     }
   };
 
@@ -3843,8 +3880,7 @@ export function createScene(
         onProgress,
       });
       // Once the first frame's are ready, the rest are the scene's to wait
-      // for; once they are, precompile's, and the frame after it, compile
-      // nothing
+      // for; precompile follows them
       prepared.ready.then((done) => {
         if (!done || !split || disposed || lost) {
           return;
@@ -3856,8 +3892,9 @@ export function createScene(
           }
           background = null;
           heldSince = null;
-          // (where none was new, as on a return to 3D, precompile would
-          // find nothing to do but draw the shadows again)
+          // Then precompile, where any had to be made (on a return to 3D
+          // none was, and it would only draw the shadows again): it may
+          // find one or two more, compiled at once
           if (all && prepared.fresh() && !lost && !disposed) {
             precompileAll();
             if (!paused) drawNow();
