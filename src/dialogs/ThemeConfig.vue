@@ -332,6 +332,22 @@
           {{ $t("PTN") }}
         </q-item-label>
         <PtnPreview />
+        <q-item>
+          <q-item-section>
+            {{ $t("Text Shadow") }}
+            <q-slider
+              v-model="theme.vars['ptn-shadow']"
+              @input="preview()"
+              @pan="hideWhilePanning"
+              :min="0"
+              :max="1"
+              :step="0.01"
+              :label-value="Math.round(100 * theme.vars['ptn-shadow']) + '%'"
+              snap
+              label
+            />
+          </q-item-section>
+        </q-item>
         <q-item v-if="!advanced" dense>
           <q-item-section>
             <q-item-label caption>{{ $t("hint.ptnColors") }}</q-item-label>

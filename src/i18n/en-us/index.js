@@ -356,6 +356,7 @@ export default {
   "Switch Text Tab": "Switch Text Tab",
   TPS: "TPS", // Tak Positional System
   Tak: "Tak",
+  "Text Shadow": "Text Shadow",
   "Text Size": "Text Size",
   Theme: "Theme",
   Time: "Time",

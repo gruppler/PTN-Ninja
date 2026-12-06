@@ -16,6 +16,10 @@ export const SET_THEME = (state, theme) => {
   forEach(theme.vars, (value, key) => {
     document.body.style.setProperty("--" + key, value);
   });
+  // At 0, no text shadow at all on the squares of plies not played yet
+  document.body.classList[theme.vars["ptn-shadow"] > 0 ? "add" : "remove"](
+    "ptnShadow"
+  );
   forEach(theme, (value, key) => {
     if (isBoolean(value)) {
       document.body.classList[value ? "add" : "remove"](key);
