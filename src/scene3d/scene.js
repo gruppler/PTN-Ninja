@@ -1067,9 +1067,17 @@ export function createScene(
   // over before it started ("cut"), and they sound as an unanimated move's
   const startWaiting = (now, end = "started") => {
     holdWaiting(now);
-    const { since, told, delayed } = waitingMove;
+    const { since, told, delayed, deferred } = waitingMove;
     const waited = performance.now() - since;
     waitingMove = null;
+    if (deferred && end === "started") {
+      takeOver(now, deferred);
+    } else if (deferred && end === "dropped") {
+      // (where it was going, with nothing on the way)
+      stopMotions();
+      shown = new Map(placed.map((piece) => [piece.id, piece]));
+      piecesMoved = true;
+    }
     if (end === "cut") {
       if (told && onMoveCut) onMoveCut();
       return;
@@ -1084,11 +1092,15 @@ export function createScene(
     if (told && end === "dropped" && onMoveDropped) onMoveDropped();
   };
   // The waiting move, where none of its motions is still under way (a
-  // change ended them, or took their pieces over), is cut
+  // change ended them, or took their pieces over), or where it was put off
+  // whole (`deferred`) and a change other than a move came, is cut
   const cutWaiting = (now) => {
     if (
       waitingMove &&
-      !waitingMove.motions.some((motion) => motions.get(motion.id) === motion)
+      (waitingMove.deferred ||
+        !waitingMove.motions.some(
+          (motion) => motions.get(motion.id) === motion
+        ))
     ) {
       startWaiting(now, "cut");
     }
@@ -1333,7 +1345,7 @@ export function createScene(
       if (!animations.length && queued) {
         startQueued();
       }
-      settled = !animations.length;
+      settled = !animations.length && !waitingMove;
     }
     writeMoved();
     // ANALYSIS-3D
@@ -1499,7 +1511,8 @@ export function createScene(
   };
 
   // Whether the frame loop runs: while something animates or the view moves
-  const busy = () => (animations.length > 0 || driver !== null) && !lost;
+  const busy = () =>
+    (animations.length > 0 || driver !== null || waitingMove !== null) && !lost;
 
   // Whether nothing animates or waits to, and the view is not driven
   const atRest = () => !animations.length && driver === null && queued === null;
@@ -2851,11 +2864,14 @@ export function createScene(
     Boolean(last.lifted) === Boolean(to.lifted) &&
     Boolean(last.faded) === Boolean(to.faded) &&
     Math.hypot(to.x - last.x, to.z - last.z) < 0.1;
-  // (the motions it started last)
+  // (the motions it started last, and whether any of them took over a
+  // piece in flight)
   let started = [];
+  let tookFlight = false;
   // The faded looks (ids) the last setPieces put off until a landing
   let startedFades = [];
   const startMotions = (before, was, running, jump, together, now) => {
+    tookFlight = false;
     const drawn = [];
     const keep = new Map();
     placed.forEach((to) => {
@@ -2876,6 +2892,7 @@ export function createScene(
         // speed it had there, and may go on with that motion a while
         // (`prior`, as far as it has gone) before it sets off on the new one
         const velocity = old && !kept ? velocityOf(old, now) : null;
+        if (velocity) tookFlight = true;
         drawn.push(
           velocity
             ? {
@@ -2953,18 +2970,43 @@ export function createScene(
     );
   };
 
+  // The move put off (waitForPrograms's `deferred`) starts from `now`: from
+  // where its pieces are drawn, those still in flight at the speed they
+  // have, as setPieces would have started it then
+  const takeOver = (now, { was, jump, together }) => {
+    if (motions.size) placeMoving(now);
+    // (the faded looks put off for the motions it takes over, kept)
+    const fading = new Map(fadeLater);
+    const before = new Map(shown);
+    const running = stopMotions();
+    const landings = startMotions(before, was, running, jump, together, now);
+    fading.forEach((until, id) => {
+      if (!fadeLater.has(id)) fadeLater.set(id, until);
+    });
+    landingTimes =
+      timeScale > 0 ? landings.map((t) => t / timeScale) : landings;
+    piecesMoved = true;
+  };
+
   // While programs are made behind the first frame: whether the motions
   // just started (`started`, at `now` on the clock) wait for theirs. The
   // meshes the pieces as placed now are drawn with, on their way and once
   // there (of each piece's kinds from and to, faded or not as placed), have
   // their programs made first; until those are ready, and no compile under
   // way would hold up the frames, the pieces stay where they are and the
-  // motions start no sooner (draw: startWaiting), whole. A motion going on
-  // with one it took over from (`prior`) waits too, where that one has it.
-  const waitForPrograms = (now) => {
+  // motions start no sooner (draw: startWaiting), whole. A move that takes
+  // over a piece in flight (`velocity`, `prior` or not) is put off whole
+  // instead: nothing in the air stands still, so its pieces go on with the
+  // motions they had (`running`, by id, and the faded looks they put off,
+  // `fading`), from where they are drawn (`before`, by id), and it starts
+  // from wherever they are, or have landed, once its programs are ready
+  // (takeOver: `was`, `jump` and `together`, as setPieces had them).
+  const waitForPrograms = (now, deferral) => {
     if (!started.length) return;
     const at = performance.now();
     if (!background) {
+      // (a move put off is in what was just started)
+      if (waitingMove) waitingMove.deferred = null;
       if (waitingMove) startWaiting(now);
       counts.moveStartedAt = at;
       return;
@@ -2987,6 +3029,27 @@ export function createScene(
         );
       }
     });
+    let deferred = null;
+    if (tookFlight) {
+      stopMotions();
+      deferral.running.forEach((motion, id) => motions.set(id, motion));
+      deferral.fading.forEach((until, id) => fadeLater.set(id, until));
+      shown = new Map(
+        placed.map((piece) => [
+          piece.id,
+          deferral.before.get(piece.id) || piece,
+        ])
+      );
+      if (motions.size) {
+        animations.push(pieceMotion);
+        placeMoving(now);
+      }
+      landingTimes = [];
+      started = [];
+      startedFades = [];
+      const { was, jump, together } = deferral;
+      deferred = { was, jump, together };
+    }
     const earlier = waitingMove
       ? waitingMove.motions.filter(
           (motion) => motions.get(motion.id) === motion
@@ -3005,6 +3068,7 @@ export function createScene(
         ]),
       ],
       objects,
+      deferred,
       clockAt: now,
       since: waitingMove ? waitingMove.since : at,
       told: false,
@@ -3784,6 +3848,9 @@ export function createScene(
       } else if (motions.size) {
         placeMoving(now);
       }
+      // (and the faded looks put off until a landing, which a move put off
+      // whole keeps: waitForPrograms)
+      const fading = new Map(fadeLater);
       const running = stopMotions();
       const groups = {};
       pieces.forEach((piece) => {
@@ -3891,8 +3958,14 @@ export function createScene(
           ? startTurn(turn)
           : null;
       const before = shown;
-      // The pieces as they were last placed, by id
-      const was = new Map(placed.map((piece) => [piece.id, piece]));
+      // The pieces as they were last placed, by id: as they were before a
+      // move put off whole (waitForPrograms), whose motions this one starts
+      // with its own
+      const waited = waitingMove;
+      const was =
+        waited && waited.deferred
+          ? waited.deferred.was
+          : new Map(placed.map((piece) => [piece.id, piece]));
       placed = next;
       shown = new Map(placed.map((piece) => [piece.id, piece]));
       if (turned) {
@@ -3951,15 +4024,22 @@ export function createScene(
           landingTimes =
             timeScale > 0 ? landings.map((t) => t / timeScale) : landings;
         }
-        cutWaiting(now);
-        waitForPrograms(now);
+        if (waitingMove && !waitingMove.deferred) cutWaiting(now);
+        waitForPrograms(now, {
+          before,
+          was,
+          running,
+          fading,
+          jump,
+          together,
+        });
       } else if (changed) {
         landingTimes = [];
       }
       // (a move still waiting whose motions this change ended: a turn or a
       // flip lands them, as a step of the wheel does, and an unanimated
       // change, another game's too, puts the pieces where they are placed)
-      cutWaiting(now);
+      if (waitingMove === waited) cutWaiting(now);
       piecesMoved = true;
       writeMoved();
       if (cut && !animations.length && onSettled) {

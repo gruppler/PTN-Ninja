@@ -721,7 +721,7 @@ const recordCompiles = () => {
 // animates; a move that needs one not yet ready waits for it, and a frame
 // leaves out what would first show with one. In a fresh browser with the
 // caches off, at `quality`, on `theme` with `ptn`, the scene's test options
-// `scene` besides: { browser, page, programs (linked before the scene
+// `scene` besides, `back` plies back from the end of `ptn`: { browser, page, programs (linked before the scene
 // showed), ms (choosing 3D to the scene shown) }. `split` false: every
 // program before the first frame, as before.
 const enterFresh = async (
@@ -731,6 +731,7 @@ const enterFresh = async (
     quality = "medium",
     theme = null,
     ptn = null,
+    back = 0,
     split = true,
     scene = {},
   } = {}
@@ -756,6 +757,12 @@ const enterFresh = async (
     await page.evaluate(
       (ptn) => window.app.$store.dispatch("game/ADD_GAME", { ptn, name: "t" }),
       ptn
+    );
+  }
+  if (back) {
+    await page.evaluate(
+      (times) => window.app.$store.dispatch("game/PREV", { times }),
+      back
     );
   }
   if (theme) {
@@ -1326,6 +1333,137 @@ test.describe("what the first frame waits for", () => {
       }
     });
   }
+
+  // A move that takes over a piece in flight and must wait for a program:
+  // the piece never stands still in the air meanwhile. It flies on with
+  // the motion it had, lands, and the waiting move then runs whole from
+  // where it lies, evenly
+  test("a piece in flight taken over by a waiting move flies on, then the move runs whole", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "3"]\n\n1. a1 c3 2. b1 b3 3. b1< b3> 4. b1 b2 5. b1< b2> 6. b1 a2 7. b1<',
+      // (entered three plies back: before 6. b1, its faded foot never shown)
+      back: 3,
+      scene: { programDelay: 1500 },
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const run = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        const place = () =>
+          Object.fromEntries(
+            scene.snapshot().pieces.map(({ id, x, y, z }) => [id, [x, y, z]])
+          );
+        const compiles = window.__compiles.length;
+        const before = place();
+        const frames = [];
+        let last = scene.stats().frames;
+        const record = () => {
+          const stats = scene.stats();
+          if (stats.frames === last) return stats;
+          last = stats.frames;
+          frames.push({ t: performance.now(), pieces: place() });
+          return stats;
+        };
+        // A flat from the reserve onto b1, slowed to four times its length:
+        // three frames into its flight, two plies on take it over onto a1,
+        // burying the stack's foot past the carry limit (its faded look
+        // still being made)
+        scene.setTimeScale(0.25);
+        await $store.dispatch("game/NEXT", {});
+        // (three frames on its way: moved in each)
+        let flying = null;
+        let flown = 0;
+        while (flown < 3) {
+          await frame();
+          const count = frames.length;
+          record();
+          if (frames.length === count || count === 0) continue;
+          const was = frames[count - 1].pieces;
+          const now = frames[count].pieces;
+          const moved = Object.keys(now).find((id) =>
+            now[id].some((v, i) => Math.abs(v - was[id][i]) > 1e-6)
+          );
+          if (moved && (flying === null || moved === flying)) {
+            flying = moved;
+            flown++;
+          } else {
+            flown = 0;
+          }
+        }
+        const takenAt = performance.now();
+        const waited = scene.stats().waitedMoves;
+        await $store.dispatch("game/NEXT", { times: 2 });
+        await window.app.$nextTick();
+        const taken = frames.length;
+        for (;;) {
+          await frame();
+          const stats = record();
+          if (
+            stats.waitedMoves > waited &&
+            stats.moveStartedAt >= takenAt &&
+            !stats.moving
+          ) {
+            break;
+          }
+        }
+        scene.setTimeScale(1);
+        const stats = scene.stats();
+        return {
+          before,
+          frames,
+          flying,
+          taken,
+          takenAt,
+          startedAt: stats.moveStartedAt,
+          stats,
+          compiles: window.__compiles.slice(compiles),
+        };
+      });
+      const { frames, flying, taken, startedAt } = run;
+      // The piece taken over, frame by frame while the move waited
+      const waiting = [];
+      for (let i = taken; i < frames.length && frames[i].t < startedAt; i++) {
+        const from = frames[i - 1].pieces[flying];
+        const to = frames[i].pieces[flying];
+        waiting.push(Math.hypot(...to.map((v, k) => v - from[k])));
+      }
+      const landed = waiting.findIndex((step) => step < 1e-6);
+      console.log(
+        `waited ${Math.round(startedAt - run.takenAt)} ms; ${
+          waiting.length
+        } frames meanwhile, the piece taken over flying in ${
+          landed < 0 ? waiting.length : landed
+        } of them`
+      );
+      expect(startedAt - run.takenAt, "the move waited").toBeGreaterThan(500);
+      expect(waiting.length, "frames drawn while it waited").toBeGreaterThan(0);
+      // (flying on, the rest of its way, then down where it was going, and
+      // still there: it had flown three frames of a second or more)
+      expect(landed, "frames it flew on in").not.toBe(0);
+      expect(
+        landed < 0 ? waiting.length : landed,
+        "frames it flew on in"
+      ).toBeGreaterThan(10);
+      if (landed > 0) {
+        expect(waiting.slice(landed).every((step) => step < 1e-6)).toBe(true);
+      }
+      // Then the whole of the move, evenly
+      expect(
+        frames.filter(({ t }) => t >= startedAt).length,
+        "frames on its way"
+      ).toBeGreaterThan(5);
+      expect(moveJumps(run)).toEqual([]);
+      expect(run.compiles.filter(({ behind }) => !behind)).toEqual([]);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
 
   // A piece in flight while the rest are made: no compile is begun under
   // it, and it moves on evenly, frame to frame
