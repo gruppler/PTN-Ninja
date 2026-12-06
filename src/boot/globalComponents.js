@@ -1,3 +1,5 @@
+import ContentsButton from "../components/global/ContentsButton";
+import ContentsDrawer from "../components/global/ContentsDrawer";
 import DialogHeader from "../components/global/DialogHeader";
 import Hint from "../components/global/Hint";
 import LargeDialog from "../components/global/LargeDialog";
@@ -15,6 +17,8 @@ import * as settingsRegistry from "../settings/registry";
 import * as sound from "../sound";
 
 export default ({ Vue }) => {
+  Vue.component("contents-button", ContentsButton);
+  Vue.component("contents-drawer", ContentsDrawer);
   Vue.component("dialog-header", DialogHeader);
   Vue.component("hint", Hint);
   Vue.component("large-dialog", LargeDialog);

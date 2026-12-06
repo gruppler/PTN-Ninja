@@ -20,6 +20,55 @@ test("on a narrow screen, the header's back arrow returns to the categories", as
   await expect(page.locator('[data-category="board"]')).toBeVisible();
 });
 
+test("on a narrow screen, the header's Contents button opens every category's sections over the settings", async ({
+  page,
+}) => {
+  await page.goto("/settings");
+  await page.waitForSelector(".settings-dialog");
+  const button = page.locator(".settings-dialog .contents-btn");
+  const contents = page.locator("#settings-contents .q-drawer");
+  // The list of categories is its own contents
+  await expect(button).toHaveCount(0);
+
+  await page.locator('[data-category="board"]').click();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(contents).toBeInViewport();
+  // Under the header, leaving the scrim showing beside it
+  const [list, header] = await Promise.all([
+    contents.boundingBox(),
+    page.locator(".settings-dialog .q-header").boundingBox(),
+  ]);
+  expect(Math.round(list.y)).toBe(Math.round(header.y + header.height));
+  expect(list.width).toBeLessThan(header.width);
+  await expect(contents.locator('[data-category="board"]')).toHaveAttribute(
+    "aria-current",
+    "true"
+  );
+
+  // A section of another category: there, with the contents closed
+  await contents.locator('[data-section-link="analysis/saving"]').click();
+  await expect
+    .poll(() => page.evaluate(() => window.app.$route.path))
+    .toBe("/settings/analysis/saving");
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await expect(contents).not.toBeInViewport();
+  await expect(
+    page.locator('[data-section="analysis/saving"] .settings-section-header')
+  ).toBeInViewport();
+
+  // The scrim closes them
+  await button.click();
+  await expect(contents).toBeInViewport();
+  await page
+    .locator("#settings-contents .q-drawer__backdrop")
+    .click({ position: { x: 380, y: 300 } });
+  await expect(contents).not.toBeInViewport();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".settings-dialog")).toBeVisible();
+});
+
 test("on a narrow screen, rows of buttons fit their rows", async ({ page }) => {
   await page.goto("/settings/board/sound");
   await page.waitForSelector(".settings-dialog");

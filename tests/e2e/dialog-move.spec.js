@@ -327,24 +327,25 @@ test.describe("movable dialogs", () => {
       await expect(page.locator(".small-dialog")).toHaveCount(0);
     });
 
-    test("maximized Settings keeps its column separator to the bottom", async ({
+    test("maximized Settings keeps its contents down to the footer", async ({
       page,
     }) => {
       await forget(page);
-      // A short page, so the columns are stretched to fill the dialog
+      // A short page, shorter than the dialog
       await page.evaluate(async () => {
         await window.app.$router
           .push("/settings/notifications")
           .catch(() => {});
       });
       await settled(page);
-      const separator = page.locator(".settings-columns-separator");
+      const contents = page.locator("#settings-contents .q-drawer");
+      const footer = page.locator(".settings-dialog .q-footer");
       const reachesBottom = async () => {
-        const [line, dialog] = await Promise.all([
-          separator.boundingBox(),
-          box(page),
+        const [list, foot] = await Promise.all([
+          contents.boundingBox(),
+          footer.boundingBox(),
         ]);
-        return Math.round(dialog.y + dialog.height - (line.y + line.height));
+        return Math.round(foot.y - (list.y + list.height));
       };
       expect(await reachesBottom()).toBe(0);
       await maximize(page).click();

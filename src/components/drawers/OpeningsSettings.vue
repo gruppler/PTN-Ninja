@@ -22,8 +22,9 @@
       :options="player1Names"
       :loading="!player1Index"
       :label="$t('Player1')"
-      :hint="usernamesError"
-      :hide-bottom-space="!usernamesError"
+      :error="Boolean(usernamesError)"
+      :error-message="usernamesError"
+      hide-bottom-space
       behavior="menu"
       transition-show="none"
       transition-hide="none"
@@ -48,8 +49,9 @@
       v-model="dbSettings.player2"
       :options="player2Names"
       :loading="!player2Index"
-      :hint="usernamesError"
-      :hide-bottom-space="!usernamesError"
+      :error="Boolean(usernamesError)"
+      :error-message="usernamesError"
+      hide-bottom-space
       :label="$t('Player2')"
       behavior="menu"
       transition-show="none"
