@@ -150,7 +150,7 @@ export default {
       emitted: null,
       typedHex: null,
       planeWidth: 256,
-      planeHeight: 160,
+      planeHeight: 140,
       dragging: false,
       frame: null,
     };
@@ -413,7 +413,7 @@ export default {
 
   width: 280px;
   max-width: 100%;
-  padding: 12px;
+  padding: 10px 12px;
   box-sizing: border-box;
   color: var(--q-color-textDark);
   &.oklch-picker--dark {
@@ -421,12 +421,12 @@ export default {
   }
 
   > * + * {
-    margin-top: 10px;
+    margin-top: 8px;
   }
 
   .oklch-plane {
     position: relative;
-    height: 160px;
+    height: 140px;
     border-radius: $generic-border-radius;
     // What no screen shows is left dark
     background: #1a1a1a;
@@ -531,23 +531,19 @@ export default {
   .oklch-swatches {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
-    &.oklch-palette {
-      max-height: 76px;
-      overflow-y: auto;
-    }
+    gap: 3px;
   }
   .oklch-swatch-btn {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
     padding: 0;
     border: 1px solid rgba(128, 128, 128, 0.6);
     border-radius: 3px;
     cursor: pointer;
     background: linear-gradient(var(--swatch), var(--swatch)), $checker;
     &.oklch-swatch-btn--round {
-      width: 24px;
-      height: 24px;
+      width: 22px;
+      height: 22px;
       border-radius: 50%;
     }
     &.current {

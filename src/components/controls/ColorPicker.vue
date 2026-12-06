@@ -11,12 +11,15 @@
       ref="popup"
       transition-show="none"
       transition-hide="none"
+      anchor="center left"
+      self="center right"
+      max-height="calc(100vh - 16px)"
       v-on="popupListeners"
       v-bind="$attrs"
       @show="show"
     >
       <div class="color-picker bg-accent">
-        <q-item v-if="label" class="label bg-accent">
+        <q-item v-if="label" class="label bg-accent" dense>
           <q-item-section
             class="fg-inherit"
             v-touch-pan.prevent.mouse="move"
