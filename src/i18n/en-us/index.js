@@ -521,7 +521,7 @@ export default {
     ptnFlat: "Flat Win",
     ptnLoss: "Loss",
     ptnRoad: "Road Win",
-    ptnSpecial: "Stones & Marks",
+    ptnSpecial: "Pieces & Marks",
     // Where PTN is drawn
     ptnOn1: "Player 1",
     ptnOn2: "Player 2",
