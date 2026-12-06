@@ -48,10 +48,11 @@ export const PTN_COLOR_KEYS = PTN_SURFACE_IDS.flatMap((surface) =>
   PTN_ROLE_IDS.map((role) => ptnColorKey(role, surface))
 );
 
-// The contrast with its surface a colour is given (WCAG; body text asks for
-// 4.5), and how far the theme may change how vivid it is or what hue it has.
-// The panel is often a middle tone, where 4.5 leaves only colours near black
-// or white: there, what WCAG asks of bold text, which a ply is
+// The contrast with its surface a colour is given (WCAG's ratio; body text
+// asks for 4.5), and how far the theme may change how vivid it is or what hue
+// it has. The panel takes a lower target, by choice: it is often a middle
+// tone, where 4.5 leaves only colours near black or white. 3 is WCAG's bar
+// for large text, which a ply usually isn't.
 const CONTRAST = { 1: 4.5, 2: 4.5, Panel: 3 };
 // The luminance at which white and black read equally well on a surface.
 // Every colour on a surface goes the same way from it: lighter below this,

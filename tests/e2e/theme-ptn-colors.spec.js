@@ -597,3 +597,24 @@ test.describe("theme editor", () => {
     }
   });
 });
+
+test("an imported theme keeps up with how its PTN colours are picked", async ({
+  page,
+}) => {
+  await openApp(page);
+  // Code with every colour picked, as an imported theme's used to be stored
+  const theme = await page.evaluate(() => {
+    const store = window.app.$store;
+    const code = JSON.parse(JSON.stringify(store.state.ui.theme));
+    code.name = "Imported PTN";
+    delete code.isBuiltIn;
+    const imported = store.dispatch("ui/IMPORT_THEME", JSON.stringify(code));
+    return Promise.resolve(imported).then(() =>
+      store.state.ui.themes.find((t) => t.name === "Imported PTN")
+    );
+  });
+  // Nothing set by hand: none stored, so each is picked when it's used
+  expect(Object.keys(theme.colors).filter((key) => /^ptn/.test(key))).toEqual(
+    []
+  );
+});
