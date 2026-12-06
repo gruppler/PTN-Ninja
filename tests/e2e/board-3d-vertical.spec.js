@@ -665,6 +665,283 @@ test("the gap under the board eases in 3D as in 2D, the reserve with the panel",
   }
 });
 
+// Plays the scene on real frames, the app's flushes, observers and timers
+// running between them, the scene's clock held and moved on `step` seconds
+// as each frame comes: `acts` is [[frame, source]], each the source of a
+// function run (and awaited) before that frame. Each frame's gap and the
+// panel's near edge as drawn, and every piece as drawn, until nothing has
+// animated for 10 frames after the last act.
+const driveFrames = (page, acts, step = 1 / 60) =>
+  page.evaluate(
+    async ([acts, step]) => {
+      const { Board, BoardScene } = window.__vm;
+      const now = performance.now.bind(performance);
+      let t = now();
+      performance.now = () => t;
+      const last = Math.max(...acts.map(([at]) => at));
+      const frames = [];
+      try {
+        for (let i = 0, still = 0; i < 900 && still < 10; i++) {
+          for (const [at, act] of acts) {
+            if (at === i) await new Function(`return (${act})()`)();
+          }
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const scene = BoardScene.scene;
+          scene.drawNow();
+          const shot = scene.snapshot();
+          frames.push({
+            gap: shot.gap,
+            z0: shot.panel ? shot.panel.z0 : null,
+            pieces: Object.fromEntries(
+              shot.pieces.map((p) => [
+                p.id,
+                { square: p.square || null, x: p.x, y: p.y, z: p.z },
+              ])
+            ),
+          });
+          still =
+            i > last && !scene.stats().animating && !Board.resizing
+              ? still + 1
+              : 0;
+          t += step * 1000;
+        }
+      } finally {
+        performance.now = now;
+      }
+      return frames;
+    },
+    [acts, step]
+  );
+
+const LARGE_ON = `() => window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", false])`;
+const LARGE_OFF = `() => window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", true])`;
+const STEP_BACK = `() => window.app.$store.dispatch("game/PREV", { half: false, times: 1 })`;
+const STEP_ON = `() => window.app.$store.dispatch("game/NEXT", { half: false, times: 1 })`;
+const SELECT = `() => window.app.$store.dispatch("game/SELECT_PIECE", { type: "flat" })`;
+const CANCEL = `() => window.app.$store.dispatch("game/CANCEL_MOVE")`;
+
+// How far a piece (`id`) is drawn from one frame to the next, the largest
+const largestStep = (frames, id) =>
+  Math.max(
+    ...frames.slice(1).map((f, i) => {
+      const [a, b] = [frames[i].pieces[id], f.pieces[id]];
+      return Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    })
+  );
+
+// While the gap under the board eases, a piece flying into the reserve
+// lands on the panel where it is drawn then, and goes on with it; and a
+// reserve piece taken into the hand, or put back, lifts and settles on the
+// panel as it moves. On real frames at speed 0.5, nothing jumps, and each
+// ends where it rests.
+test("a piece moving into or in the reserve keeps to the panel as the gap eases", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await setUI(page, "animationSpeed", 0.5);
+  await enter3D(page);
+  await setView(page, "tilt", [0, 0]);
+  await atRest(page);
+  // Where every piece rests, as placed
+  const resting = () =>
+    page.evaluate(() =>
+      Object.fromEntries(
+        window.__vm.BoardScene.pieces.map((p) => [p.id, [p.x, p.y, p.z]])
+      )
+    );
+  const endsAtRest = async (frames, label) => {
+    const rest = await resting();
+    const end = frames[frames.length - 1].pieces;
+    Object.entries(rest).forEach(([id, [x, y, z]]) =>
+      expect(
+        Math.max(
+          Math.abs(end[id].x - x),
+          Math.abs(end[id].y - y),
+          Math.abs(end[id].z - z)
+        ),
+        `${label}: piece ${id} rests where it is placed`
+      ).toBeLessThan(1e-9)
+    );
+  };
+  try {
+    // The last piece placed, called back into the reserve: first with
+    // nothing else moving, for how long it flies and how far it goes a frame
+    const alone = await driveFrames(page, [[0, STEP_BACK]]);
+    const first = alone[0].pieces;
+    const last = alone[alone.length - 1].pieces;
+    const id = Object.keys(first).find(
+      (key) => first[key].square && !last[key].square
+    );
+    expect(id, "a piece called back into the reserve").toBeTruthy();
+    const landed = alone.findIndex((f) =>
+      ["x", "y", "z"].every((k) => f.pieces[id][k] === last[id][k])
+    );
+    const flight = largestStep(alone, id);
+    await atRest(page);
+    await driveFrames(page, [[0, STEP_ON]]);
+    await atRest(page);
+    // And with the gap open, into the panel's place there
+    await driveFrames(page, [[0, LARGE_ON]]);
+    await atRest(page);
+    const opened = await driveFrames(page, [[0, STEP_BACK]]);
+    const flightOpen = largestStep(opened, id);
+    await atRest(page);
+    await driveFrames(page, [
+      [0, STEP_ON],
+      [1, LARGE_OFF],
+    ]);
+    await atRest(page);
+    // The most a piece on its way may be drawn further in a frame than its
+    // path takes it (onPanel): the panel's step, and its share of the
+    // panel's offset growing evenly over its flight (no more than the gap)
+    const panelStep = (gaps, open) =>
+      Math.max(...gaps.slice(1).map((g, i) => Math.abs(g - gaps[i]))) +
+      open / (landed - 1);
+
+    // Again, with the gap opening part of the way before it lands: the
+    // panel's ease (0.3 s at speed 0.5) half done as it would have landed
+    const ease = Math.round((0.3 / 0.5) * 60);
+    const at = Math.max(1, landed - Math.round(ease / 2));
+    const frames = await driveFrames(page, [
+      [0, STEP_BACK],
+      [at, LARGE_ON],
+    ]);
+    const gaps = frames.map((f) => f.gap);
+    const open = gaps[gaps.length - 1];
+    expect(open, "the gap opened").toBeGreaterThan(0.1);
+    const down = frames.findIndex(
+      (f, i) =>
+        i >= at &&
+        f.pieces[id].y === frames[frames.length - 1].pieces[id].y &&
+        f.pieces[id].x === frames[frames.length - 1].pieces[id].x
+    );
+    expect(
+      gaps[down] > gaps[at] + 1e-6 && gaps[down] < open - 1e-6,
+      `it lands while the gap eases (frame ${down}, gap ${gaps[down]})`
+    ).toBe(true);
+    // From when it is down, it keeps its place on the panel
+    const offset = (f) => f.pieces[id].z - f.z0;
+    const rest = offset(frames[frames.length - 1]);
+    frames
+      .slice(down)
+      .forEach((f, i) =>
+        expect(
+          Math.abs(offset(f) - rest),
+          `landed piece off its place on the panel at frame ${down + i}`
+        ).toBeLessThan(1e-9)
+      );
+    // And it never goes further in a frame than its flight did, and the
+    // panel under it
+    expect(largestStep(frames, id), "the largest step").toBeLessThanOrEqual(
+      flight + panelStep(gaps, open) + 1e-9
+    );
+    await endsAtRest(frames, "called back");
+    await atRest(page);
+    await driveFrames(page, [
+      [0, STEP_ON],
+      [1, LARGE_OFF],
+    ]);
+    await atRest(page);
+
+    // Called back a few frames after the gap starts to open: it sets off
+    // from the board and comes down on the panel where it is drawn
+    const later = await driveFrames(page, [
+      [0, LARGE_ON],
+      [3, STEP_BACK],
+    ]);
+    const laterGaps = later.map((f) => f.gap);
+    expect(laterGaps[3] > 0 && laterGaps[3] < open).toBe(true);
+    expect(
+      largestStep(later, id),
+      "the largest step, later"
+    ).toBeLessThanOrEqual(flightOpen + panelStep(laterGaps, open) + 1e-9);
+    const laterRest = offset(later[later.length - 1]);
+    later.forEach((f, i) => {
+      const p = f.pieces[id];
+      const end = later[later.length - 1].pieces[id];
+      if (i > 3 && p.x === end.x && p.y === end.y) {
+        expect(
+          Math.abs(offset(f) - laterRest),
+          `later: landed piece off its place on the panel at frame ${i}`
+        ).toBeLessThan(1e-9);
+      }
+    });
+    await endsAtRest(later, "called back later");
+    await atRest(page);
+    await driveFrames(page, [
+      [0, STEP_ON],
+      [1, LARGE_OFF],
+    ]);
+    await atRest(page);
+
+    // A reserve piece taken into the hand as the gap opens, and put back
+    // as it closes: on the panel, where it is drawn, all the while
+    for (const [label, acts] of [
+      [
+        "lifted",
+        [
+          [0, LARGE_ON],
+          [6, SELECT],
+        ],
+      ],
+      [
+        "put back",
+        [
+          [0, LARGE_OFF],
+          [6, CANCEL],
+        ],
+      ],
+      [
+        "lifting",
+        [
+          [0, SELECT],
+          [2, LARGE_ON],
+        ],
+      ],
+      [
+        "putting back",
+        [
+          [0, CANCEL],
+          [2, LARGE_OFF],
+        ],
+      ],
+    ]) {
+      const frames = await driveFrames(page, acts);
+      const ys = (f) =>
+        Object.fromEntries(Object.entries(f.pieces).map(([k, p]) => [k, p.y]));
+      const [a, b] = [ys(frames[0]), ys(frames[frames.length - 1])];
+      const moved = Object.keys(a).filter((k) => a[k] !== b[k]);
+      expect(moved, `${label}: one piece lifts or settles`).toHaveLength(1);
+      const [lid] = moved;
+      const offsets = frames.map((f) => f.pieces[lid].z - f.z0);
+      offsets.forEach((o, i) =>
+        expect(
+          Math.abs(o - offsets[0]),
+          `${label}: off the panel by ${o - offsets[0]} at frame ${i}`
+        ).toBeLessThan(1e-9)
+      );
+      const gaps = frames.map((f) => f.gap);
+      expect(
+        gaps[6] !== gaps[0] && gaps[6] !== gaps[gaps.length - 1],
+        `${label}: while the gap eases`
+      ).toBe(true);
+      await endsAtRest(frames, label);
+      await atRest(page);
+    }
+  } finally {
+    await page.evaluate(() => window.app.$store.dispatch("game/CANCEL_MOVE"));
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/LAST", { half: false })
+    );
+    await setUI(page, "animationSpeed", 1);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // In 2D the gap's row alone eases, at Animation Speed; a board of another
 // size changes the board's and the panel's rows at once, as it always has
 test("in 2D the gap's row eases, and nothing else of the grid", async ({

@@ -1477,7 +1477,7 @@ export const motionEnd = (motion) =>
       );
 
 // Whether two placements are drawn alike
-const samePose = (a, b) =>
+export const samePose = (a, b) =>
   a.x === b.x &&
   a.y === b.y &&
   a.z === b.z &&
