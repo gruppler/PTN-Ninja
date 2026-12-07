@@ -1459,6 +1459,135 @@ test("the 2D board eases to its new size as the large coordinates are turned on 
   }
 });
 
+// The page's animations (CSS transitions, and what Board times by the
+// document's timeline) at `rate` times their speed, so that a frame is a
+// small part of an ease however long this machine takes to draw one; a
+// CDP session, to be set back to 1 by the caller
+const slowAnimations = async (page, rate) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
+  return cdp;
+};
+
+// Each real frame's measures from the large coordinates turned on (`small`
+// false) or off until nothing has changed for 30 frames: the coordinates'
+// em (the container's font size), a piece's width, and the letters' box
+// height (0 while they are not there)
+const labelFrames = (page, small) =>
+  page.evaluate(async (small) => {
+    const container = document.querySelector(".board-container");
+    const piece = container.querySelector(".piece");
+    const shot = () => {
+      const letters = container.querySelector(".x-axis");
+      return {
+        em: parseFloat(getComputedStyle(container).fontSize),
+        piece: piece.getBoundingClientRect().width,
+        letters: letters ? letters.getBoundingClientRect().height : 0,
+      };
+    };
+    const list = [shot()];
+    await window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", small]);
+    for (let same = 0, i = 0; same < 30 && i < 600; i++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const next = shot();
+      same =
+        JSON.stringify(next) === JSON.stringify(list[list.length - 1])
+          ? same + 1
+          : 0;
+      list.push(next);
+    }
+    return list;
+  }, small);
+
+// Whether a list of a measure's values, frame by frame, goes one way only
+// (within 0.01 px) and by no more than `share` of its whole change in one
+// frame, the whole change being more than `least`
+const expectEased = (values, label, least, share = 0.3) => {
+  const text = `${label}: ${values.join(", ")}`;
+  const total = values[values.length - 1] - values[0];
+  const way = Math.sign(total);
+  const steps = values.slice(1).map((v, i) => v - values[i]);
+  expect(Math.abs(total), text).toBeGreaterThan(least);
+  expect(Math.min(...steps.map((s) => s * way)), text).toBeGreaterThan(-0.01);
+  expect(Math.max(...steps.map(Math.abs)), text).toBeLessThanOrEqual(
+    share * Math.abs(total)
+  );
+};
+
+// Until the 2D board has settled in the layout given, in the space as it is
+const boardSettled = (page, vertical) =>
+  expect
+    .poll(() =>
+      page.evaluate((vertical) => {
+        const { Board } = window.__vm;
+        const board = document.querySelector(".board");
+        const space = document.querySelector(".board-space");
+        return (
+          Boolean(board) &&
+          window.app.$store.state.ui.isVertical === vertical &&
+          Boolean(Board.space) &&
+          Board.space.width === space.offsetWidth &&
+          Board.space.height === space.offsetHeight &&
+          !Board.spaceFrame &&
+          !Board.resizing &&
+          !Board.resizeTimer &&
+          !Board.settleTimer &&
+          !Board.gapEasing &&
+          !Board.sizeHeld &&
+          Math.abs(board.offsetWidth - Board.squareSize) <= 1
+        );
+      }, vertical)
+    )
+    .toBe(true);
+
+// What is sized from the board's square size (the coordinates' em, and so
+// the numbers and letters; the pieces' strokes and rings, the small
+// coordinates) eases with the board as the large coordinates are turned on
+// or off, never going to its end at once while the board's width eases.
+// (Animations at a fifth of their speed: the ease is the same, in more
+// frames.)
+test("the coordinates and the pieces ease with the 2D board as the large coordinates are turned on or off", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  const LAYOUTS = [
+    ["vertical, portrait", 390, 844, true],
+    ["vertical, landscape", 844, 390, true],
+    ["horizontal", 1280, 720, false],
+  ];
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  const cdp = await slowAnimations(page, 0.2);
+  try {
+    for (const [name, width, height, vertical] of LAYOUTS) {
+      await page.setViewportSize({ width, height });
+      await setUI(page, "verticalLayoutAuto", false);
+      await setUI(page, "verticalLayout", vertical);
+      await find(page, "Board");
+      for (const small of [false, true]) {
+        await boardSettled(page, vertical);
+        const list = await labelFrames(page, small);
+        const label = `${name}, ${small ? "off" : "on"}`;
+        expectEased(
+          list.map((f) => f.em),
+          `${label}, em`,
+          0.3
+        );
+        expectEased(
+          list.map((f) => f.piece),
+          `${label}, piece`,
+          1
+        );
+      }
+    }
+  } finally {
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await cdp.detach();
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // A 2D piece going between the reserve and the board eases its share of
 // the gap under the board with its move (Piece.vue's .crossing), and only
 // while that runs: with no transition to run (the board's animations off,

@@ -11,6 +11,9 @@
       perspective,
       '--board-size': config.size,
       '--square-size': `calc(${squareSize || 100}px / ${config.size})`,
+      '--square-size-end': `calc(${squareSizeEnd || squareSize || 100}px / ${
+        config.size
+      })`,
       '--board-size-grid': config.size + 'fr',
       '--frame-lip': frameLip,
       '--fade-buried-opacity': fadeBuriedOpacity,
@@ -72,6 +75,7 @@
         'show-unplayed-pieces': $store.state.ui.unplayedPieces,
         'labels-between': labelsBetween,
         'gap-easing': gapEasing,
+        'labels-easing': labelsEasing,
         eog: position.isGameEnd && !position.isGameEndDefault,
         flatwin: position.isGameEndFlats,
         'pieces-selected': selected.pieces.length > 0,
@@ -162,8 +166,9 @@
       </div>
 
       <!-- In 2D its column eases open or shut, and the board's size with it
-        (in 3D the scene is measured from it, and it comes and goes at once) -->
-      <transition name="y-axis" :css="!sceneShowing && !disableAnimations">
+        (Board's easeLabels; in 3D the scene is measured from it, and it
+        comes and goes at once) -->
+      <transition :css="false" @enter="axisEnter" @leave="axisLeave">
         <div
           v-if="$store.state.ui.axisLabels && !$store.state.ui.axisLabelsSmall"
           class="y-axis column reverse no-pointer-events"
@@ -244,6 +249,7 @@ import {
 import { wheelDeltaY } from "../../utilities";
 import { EMK, boardWidth } from "./boardSize";
 import { animationSpeedOf } from "../../utils/animationSpeed";
+import { HOVER_MS, easeHover } from "../../utils/easing";
 import {
   boardTogglesLength,
   fullscreenCapable,
@@ -278,10 +284,10 @@ const LAYOUT_SETTLE = 400;
 // How long after a size changes Quasar's QResizeObserver reports it, in ms
 // (its default debounce)
 const OBSERVER_DEBOUNCE = 100;
-// The longest the 2D board's square size is held at one taken ahead while
-// the container's width eases there ($generic-hover-transition's 0.3 s), in
-// ms, should its transition never end: that, and an observer's report
-const SIZE_EASE_MS = 300 + OBSERVER_DEBOUNCE + 100;
+// How long the 2D board's ease to a square size taken ahead
+// ($generic-hover-transition's 0.3 s) goes on with no frame drawn before it
+// is let go, in ms (Board's labelsEaseStale): that, and an observer's report
+const SIZE_EASE_MS = HOVER_MS + OBSERVER_DEBOUNCE + 100;
 // How long a turn or zoom of the view may go with no input of its own, in
 // ms, and still count as under way for a change of Quality tier (its end
 // may have gone unseen)
@@ -412,6 +418,12 @@ export default {
       size: null,
       space: null,
       squareSize: null,
+      // While the 2D board's square size eases to one taken ahead
+      // (easeLabels), that size; else null. What is sized for where the
+      // board is going (the gap under it) takes it, not the size on the way.
+      squareSizeEnd: null,
+      // While easeLabels eases
+      labelsEasing: false,
       // While the gap between the board and the reserve under it eases, as
       // the large coordinates are turned on or off (largeLabels)
       gapEasing: false,
@@ -530,6 +542,12 @@ export default {
         this.scrubbingBar ||
         this.skippingPlies
       );
+    },
+    // Whether the 2D board, its square size and the large coordinates ease
+    // to where a toggle of the coordinates takes them; else they go at once,
+    // as everything does in 3D, and with the board's animations off
+    labelsEase() {
+      return !this.sceneShowing && !this.disableAnimations;
     },
     // In an embed, Esc and Enter are left for the host when they would do
     // nothing here
@@ -1585,19 +1603,165 @@ export default {
         clearTimeout(this.gapEaseTimer);
         this.gapEasing = false;
       }
-      if (event && event.propertyName === "width") {
+    },
+    // The large coordinates turned on or off in 2D (largeLabels): the board
+    // eases to the square size `to` taken ahead (or, with none, keeps its
+    // own), and the coordinates' column (and row) open or shut, over the
+    // same time and curve as the container's width
+    // ($generic-hover-transition), frame by frame, from one clock: the
+    // square size, and with it the coordinates' em and the pieces' strokes
+    // and rings, and each coordinates' line's --axis-open (axisEnter,
+    // axisLeave). The board's observer's sizes on the way are not taken
+    // meanwhile (sizeHeld).
+    easeLabels(to) {
+      cancelAnimationFrame(this.labelEaseFrame);
+      // One cut short: what was leaving goes now, and what comes in its
+      // place starts from where it was
+      this.axisSeed = {};
+      this.axesEasing = this.axesEasing.filter((axis) => {
+        if (axis.to) {
+          return true;
+        }
+        this.axisSeed[axis.kind] = this.axisOpen(axis.el);
+        axis.done();
+        return false;
+      });
+      const from = this.squareSize;
+      // (timed by the document's timeline, as the container's width
+      // transition is, and from when that started; with none, from the
+      // frame after the one that draws the change, as one would)
+      this.labelEase = {
+        from,
+        to: to === null ? from : to,
+        drawn: false,
+        start: null,
+      };
+      this.labelsEasing = true;
+      if (to !== null) {
+        this.squareSizeEnd = to;
+        this.sizeHeld = true;
+      }
+      this.labelEaseAt = performance.now();
+      clearTimeout(this.sizeHoldTimer);
+      this.sizeHoldTimer = setTimeout(this.labelsEaseStale, SIZE_EASE_MS);
+      this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
+    },
+    // easeLabels's ease is let go once its frames have stopped coming for
+    // SIZE_EASE_MS (a hidden page draws none)
+    labelsEaseStale() {
+      const since = performance.now() - this.labelEaseAt;
+      if (since < SIZE_EASE_MS) {
+        this.sizeHoldTimer = setTimeout(
+          this.labelsEaseStale,
+          SIZE_EASE_MS - since
+        );
+      } else {
         this.sizeEased();
       }
     },
-    // The container's width has eased to the board's new size (or, with
-    // none run, the time it would take has gone by): the square size taken
-    // ahead is let go, and the board's own measure taken if it differs
+    // A frame of easeLabels's ease
+    labelsEaseStep() {
+      this.labelEaseFrame = null;
+      const ease = this.labelEase;
+      if (!ease) {
+        return;
+      }
+      this.labelEaseAt = performance.now();
+      const now = document.timeline.currentTime;
+      if (ease.start === null) {
+        const container = this.$refs.container;
+        const width = container
+          ? container
+              .getAnimations()
+              .find(
+                (animation) =>
+                  animation.transitionProperty === "width" &&
+                  animation.startTime !== null
+              )
+          : null;
+        if (width) {
+          ease.start = width.startTime;
+        } else if (ease.drawn) {
+          ease.start = now;
+        } else {
+          ease.drawn = true;
+          this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
+          return;
+        }
+      }
+      const t = (now - ease.start) / HOVER_MS;
+      if (t >= 1) {
+        this.sizeEased();
+        return;
+      }
+      const p = easeHover(t);
+      if (this.sizeHeld) {
+        this.squareSize = ease.from + (ease.to - ease.from) * p;
+      }
+      this.axesEasing.forEach(({ el, from, to }) =>
+        el.style.setProperty("--axis-open", from + (to - from) * p)
+      );
+      this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
+    },
+    // How far open a coordinates' line is, from 0 to 1
+    axisOpen(el) {
+      const open = el.style.getPropertyValue("--axis-open");
+      return open === "" ? 1 : parseFloat(open);
+    },
+    // A coordinates' line comes (Board's <transition>): it opens with the
+    // board's ease (easeLabels), or, with none, is there at once
+    axisEnter(el, done) {
+      const kind = el.classList.contains("y-axis") ? "y" : "x";
+      if (!this.labelEase) {
+        done();
+        return;
+      }
+      const from = kind in this.axisSeed ? this.axisSeed[kind] : 0;
+      el.style.setProperty("--axis-open", from);
+      el.classList.add("axis-easing");
+      this.axesEasing.push({ el, kind, from, to: 1, done });
+    },
+    // A coordinates' line goes: it shuts with the board's ease, or, with
+    // none, goes at once
+    axisLeave(el, done) {
+      const kind = el.classList.contains("y-axis") ? "y" : "x";
+      this.axesEasing = this.axesEasing.filter((axis) => axis.el !== el);
+      if (!this.labelEase) {
+        done();
+        return;
+      }
+      const from = this.axisOpen(el);
+      el.style.setProperty("--axis-open", from);
+      el.classList.add("axis-easing");
+      this.axesEasing.push({ el, kind, from, to: 0, done });
+    },
+    // The board has eased to its new size (or, with no frame drawn, the time
+    // it would take has gone by; or what it eases with went at once): the
+    // coordinates are open or gone, the square size goes to the one taken
+    // ahead and is let go, and the board's own measure taken if it differs
     sizeEased() {
+      clearTimeout(this.sizeHoldTimer);
+      cancelAnimationFrame(this.labelEaseFrame);
+      this.labelEaseFrame = null;
+      const ease = this.labelEase;
+      this.labelEase = null;
+      this.labelsEasing = false;
+      this.axisSeed = {};
+      const axes = this.axesEasing;
+      this.axesEasing = [];
+      axes.forEach(({ el, done }) => {
+        el.style.removeProperty("--axis-open");
+        el.classList.remove("axis-easing");
+        done();
+      });
       if (!this.sizeHeld) {
         return;
       }
-      clearTimeout(this.sizeHoldTimer);
       this.sizeHeld = false;
+      if (ease) {
+        this.squareSize = ease.to;
+      }
+      this.squareSizeEnd = null;
       const board = this.$refs.container
         ? this.$refs.container.querySelector(".board")
         : null;
@@ -1615,8 +1779,8 @@ export default {
       this.resizing = false;
     },
     resizeSquare(size) {
-      // Prevent jitter at some dimensions. (While the container's width
-      // eases to a size taken ahead, the sizes on the way are not taken.)
+      // Prevent jitter at some dimensions. (While the board eases to a size
+      // taken ahead, the sizes on the way are not taken.)
       if (!this.sizeHeld && Math.abs(size.width - this.squareSize) > 1) {
         this.squareSize = size.width;
       }
@@ -2889,9 +3053,17 @@ export default {
     this.spaceSince = null;
     // How often the board's square size wasn't boardSize.js's (development)
     this.squareSizeMisses = 0;
-    // While the 2D board eases to a square size taken ahead (largeLabels)
+    // While the 2D board eases to a square size taken ahead (largeLabels):
+    // whether it is, its timer, the ease (from, to, start) and its frame.
     this.sizeHeld = false;
     this.sizeHoldTimer = null;
+    this.labelEase = null;
+    this.labelEaseFrame = null;
+    this.labelEaseAt = 0;
+    // The coordinates' lines opening or shutting with it ({ el, kind, from,
+    // to, done }), and where those cut short had got to, by kind
+    this.axesEasing = [];
+    this.axisSeed = {};
   },
   mounted() {
     this.watchSpace(true);
@@ -2911,6 +3083,7 @@ export default {
     clearTimeout(this.zoomFitTimer);
     clearTimeout(this.gapEaseTimer);
     clearTimeout(this.sizeHoldTimer);
+    cancelAnimationFrame(this.labelEaseFrame);
     this.listenForPinch(false);
     this.listenForScene(false);
     this.$refs.wrapper.removeEventListener("pointerdown", this.dragDown, true);
@@ -2925,21 +3098,25 @@ export default {
     // gap (the reserve shown, the layout turned vertical) comes at once,
     // as the panel does, the letters shown all the while.
     largeLabels() {
-      // The board's size, and with it the coordinates' em and the gap
-      // under the board, taken at once, as resizeSpace does: the gap eases
-      // to where it ends in one motion, never first to the gap for the old
-      // size and then on once the board's observer (debounced) has measured
-      // the new one. (Only once the board has been measured: before, the
-      // container's width is no guide.) In 2D the board eases to that size
-      // with the container's width, in either layout, its observer's sizes
-      // on the way not taken (sizeEased)
-      const ahead = this.size ? this.squareSizeAhead : null;
-      if (ahead !== null && Math.abs(ahead - this.squareSize) > 1) {
-        this.squareSize = ahead;
-        if (!this.sceneShowing) {
-          this.sizeHeld = true;
-          clearTimeout(this.sizeHoldTimer);
-          this.sizeHoldTimer = setTimeout(this.sizeEased, SIZE_EASE_MS);
+      // The board's size taken ahead, as resizeSpace does, and with it the
+      // gap under the board (--square-size-end): the gap eases to where it
+      // ends in one motion, never first to the gap for the old size and then
+      // on once the board's observer (debounced) has measured the new one.
+      // (Only once the board has been measured: before, the container's
+      // width is no guide.) In 2D the board, and what is sized from it (the
+      // coordinates' em, the pieces' strokes), eases to that size with the
+      // container's width or the coordinates' column, in either layout
+      // (easeLabels); in 3D, or where nothing eases, it is there at once
+      let ahead = this.size ? this.squareSizeAhead : null;
+      if (ahead !== null && Math.abs(ahead - this.squareSize) <= 1) {
+        ahead = null;
+      }
+      if (this.labelsEase) {
+        this.easeLabels(ahead);
+      } else {
+        this.sizeEased();
+        if (ahead !== null) {
+          this.squareSize = ahead;
         }
       }
       if (!this.isVertical || !this.$store.state.ui.unplayedPieces) {
@@ -2960,6 +3137,13 @@ export default {
     squareSize() {
       if (this.sceneWanted) {
         this.$nextTick(this.measureScene);
+      }
+    },
+    // What the board's square size eases with goes at once from now: so
+    // does it
+    labelsEase(eases) {
+      if (!eases) {
+        this.sizeEased();
       }
     },
     // (the reserve shown or hidden: the gap at once)
@@ -3229,12 +3413,20 @@ $radius: 0.35em;
     calc(var(--square-size) * 0.21875 * var(--board-size) / 5)
   );
   font-size: var(--label-em);
+  // The same for the square size the board is going to, while it eases
+  // there (Board's easeLabels), else the same
+  --label-em-end: min(
+    30px,
+    calc(var(--square-size-end) * 0.21875 * var(--board-size) / 5)
+  );
   // The space between the board and the reserve under it: the x-axis's row
   // when the large coordinates lie there (labelsBetween), else none. The
-  // reserve's pieces (Piece.vue) are this much further down too.
+  // reserve's pieces (Piece.vue) are this much further down too. It is the
+  // gap for where the board is going, so that it, its row and the pieces
+  // ease there in one motion.
   --reserve-gap: 0px;
   &.labels-between {
-    --reserve-gap: calc(#{$axis-rows} * var(--label-em));
+    --reserve-gap: calc(#{$axis-rows} * var(--label-em-end));
   }
   // The gap's row: the gap, eased as the reserve's pieces are, so that they
   // keep to the panel, while the large coordinates are turned on or off
@@ -3277,6 +3469,17 @@ $radius: 0.35em;
   &.zooming,
   &.scene-switching {
     transition: none !important;
+  }
+  // While the square size eases (Board's easeLabels), what is sized in its
+  // em in the pieces and squares (the stones' outlines and shadows, the
+  // small coordinates) follows it frame by frame, not each frame's change
+  // eased after it. (The pieces themselves still move and keep to the gap
+  // as they would.)
+  &.labels-easing {
+    .piece *,
+    .square * {
+      transition: none !important;
+    }
   }
   &.scrubbing,
   &.resizing,
@@ -3480,16 +3683,11 @@ $radius: 0.35em;
   grid-column-start: 1;
   grid-row-start: 3;
   align-items: flex-start;
-  width: $axis-size;
-  // (shown or hidden in 2D: Board's <transition>)
-  &.y-axis-enter-active,
-  &.y-axis-leave-active {
+  // (opened or shut in 2D by Board's easeLabels, frame by frame: how far
+  // open it is, from 0 to 1, as the coordinates' em eases too)
+  width: calc(#{$axis-size} * var(--axis-open, 1));
+  &.axis-easing {
     overflow: hidden;
-    transition: width $generic-hover-transition;
-  }
-  &.y-axis-enter,
-  &.y-axis-leave-to {
-    width: 0;
   }
 }
 
