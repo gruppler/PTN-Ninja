@@ -1,6 +1,8 @@
 // @ts-check
 // The large coordinates round the 2D board (axisLabels on, axisLabelsSmall
-// off): the file letters never flicker while the board's space changes.
+// off): the file letters never flicker while the board's space changes, and
+// in the vertical layout the band that holds them is as tall as the column
+// of rank numbers is wide.
 const { test, expect, loadPTN } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
@@ -187,3 +189,50 @@ test("on a portrait phone, the file letters never flicker as the window is resiz
     expect(found, `to ${width}x${height}`).toEqual([]);
   }
 });
+
+// The band under the board that holds the file letters (between the board
+// and the reserve, or under the board without one), and the column beside
+// the board that holds the rank numbers, in px
+const bands = (page) =>
+  page.evaluate(() => {
+    const box = (selector) =>
+      document.querySelector(selector).getBoundingClientRect();
+    const container = box(".board-container");
+    const board = box(".board");
+    const reserveShown = window.app.$store.state.ui.unplayedPieces;
+    const under = reserveShown ? box(".unplayed-bg").top : container.bottom;
+    return {
+      column: under - board.bottom,
+      row: board.left - container.left,
+      vertical: window.app.$store.state.ui.isVertical,
+    };
+  });
+
+for (const [name, width, height] of [
+  ["a portrait phone", 390, 844],
+  ["a desktop", 1280, 720],
+]) {
+  test(`on ${name} in the vertical layout, the file letters' band is as tall as the rank numbers' is wide`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", false);
+    await setUI(page, "verticalLayout", true);
+    for (const reserve of [true, false]) {
+      await setUI(page, "unplayedPieces", reserve);
+      for (const size of [3, 4, 5, 6, 7, 8]) {
+        await loadPTN(page, `[Size "${size}"]\n\n1. a1 b2`);
+        await still(page);
+        const label = `${width}x${height}, ${size}x${size}, ${
+          reserve ? "with" : "without"
+        } the reserve`;
+        const measured = await bands(page);
+        expect(measured.vertical, label).toBe(true);
+        expect(measured.row, label).toBeGreaterThan(0);
+        expect(Math.abs(measured.column - measured.row), label).toBeLessThan(
+          0.5
+        );
+      }
+    }
+  });
+}
