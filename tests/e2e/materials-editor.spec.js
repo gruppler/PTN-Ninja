@@ -2151,6 +2151,101 @@ for (const end of ["Back", "Cancel"]) {
 // (I-3) Back twice while the question is open: one question; Discard
 // closes it, on the entry it opened from; Cancel leaves it as it was,
 // asking again on its next close
+// (fix round 2, N-1) Forward, from the editor back over another dialog,
+// asks as Back does. Cancel: the history as it was, and a close lands on
+// "/"; Discard: the dialog Forward went to, the changes taken back
+for (const answer of ["Cancel", "Discard"]) {
+  test(`Forward, then ${answer}`, async ({ page }) => {
+    const viewport = page.viewportSize();
+    // (the parts beside the editor: a part opened in the list's place, no
+    // page of its own in the history)
+    await page.setViewportSize({ width: 1440, height: 900 });
+    try {
+      const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+      const home = await historyAt(page);
+      await openMaterials(page);
+      // Another dialog over it (nothing unsaved yet), and Back to it
+      await page.evaluate(async () => {
+        await window.app.$router.push("/help").catch(() => {});
+      });
+      await expect(dialog(page)).toHaveCount(0);
+      await expect.poll(async () => (await historyAt(page)).path).toBe("/help");
+      const help = await historyAt(page);
+      await page.goBack();
+      await expect(dialog(page)).toBeVisible();
+      await expect(
+        page.locator('.materials-config [class*="-enter-active"]')
+      ).toHaveCount(0);
+      expect(await targetShown(page)).toBe("theme");
+      await partRow(page, "all").click();
+      await chooseTexture(page, "Stone");
+      await expect.poll(() => board1(page)).toBe("stone");
+      const opened = await historyAt(page);
+      // (Forward goes to the dialog)
+      expect(opened.length).toBe(help.length);
+      await page.goForward();
+      await expect(discardQuestion(page)).toBeVisible();
+      if (answer === "Cancel") {
+        await discardQuestion(page)
+          .getByRole("button", { name: "Cancel" })
+          .click();
+        await expect(discardQuestion(page)).toHaveCount(0);
+        await expect(dialog(page)).toBeVisible();
+        // The history as it was: the same entry, no longer
+        await expect.poll(() => historyAt(page)).toEqual(opened);
+        expect(await board1(page)).toBe("stone");
+        await closeMaterials(page, "/", { asks: true });
+        await closedAt(page, { id, home, opened });
+      } else {
+        await discard(page);
+        await expect(dialog(page)).toHaveCount(0);
+        await expect.poll(() => historyAt(page)).toEqual(help);
+        await expect.poll(() => board1(page)).toBe("wood");
+        expect((await savedTheme(page, id)).materials).toEqual(
+          normalizeMaterialSet(WOOD)
+        );
+        expect(await store(page, "state.themeEditor.editors")).toEqual([]);
+      }
+    } finally {
+      await page.setViewportSize(viewport);
+    }
+  });
+}
+
+// (fix round 2, N-1) A jump of two entries back (the history menu), from
+// a part's page over the list: Cancel puts the history back as it was, the
+// part's page shown; Back then returns to the list, unasked, and a close
+// lands on "/"
+test("A jump back two entries, then Cancel", async ({ page }) => {
+  const opened = await openChanged(page);
+  await page.evaluate(async () => {
+    await window.app.$router
+      .push({ name: "materials", params: { part: "cap" } })
+      .catch(() => {});
+  });
+  // (the page's slide over)
+  await expect(
+    dialog(page).locator(".material-forward-enter-active")
+  ).toHaveCount(0);
+  await expect(editing(page)).toHaveAttribute("data-material-editing", "cap");
+  const onPart = await historyAt(page);
+  await page.evaluate(() => window.history.go(-2));
+  await expect(discardQuestion(page)).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+  await expect.poll(() => historyAt(page)).toEqual(onPart);
+  await expect(editing(page)).toHaveAttribute("data-material-editing", "cap");
+  expect(await board1(page)).toBe("stone");
+  await page.goBack();
+  await expect
+    .poll(() => page.evaluate(() => window.app.$route.params.part || null))
+    .toBe(null);
+  await expect(discardQuestion(page)).toHaveCount(0);
+  await expect.poll(() => historyAt(page)).toEqual(opened.opened);
+  await closeMaterials(page, "/", { asks: true });
+  await closedAt(page, opened);
+});
+
 for (const answer of ["Discard", "Cancel"]) {
   test(`Back, Back, then ${answer}`, async ({ page }) => {
     const opened = await openChanged(page);

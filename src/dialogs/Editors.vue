@@ -75,6 +75,20 @@ const dropSession = (session) => {
   }
 };
 
+// The history entry shown: vue-router's key for it (each entry's own, and
+// later the higher it is), and its place in the history where the browser
+// says (the Navigation API)
+const entryNow = () => {
+  const { navigation } = window;
+  return {
+    key: (window.history.state || {}).key,
+    depth:
+      navigation && navigation.currentEntry
+        ? navigation.currentEntry.index
+        : null,
+  };
+};
+
 // The theme editor (/theme) and the materials editor (/materials), alone
 // or both at once on a wide screen (/theme/materials, /materials/theme: the
 // one opened last last). One component for every route that shows them, so
@@ -220,6 +234,9 @@ export default {
         );
         this.entries = [...this.entries, entry];
       }
+      // (the entry the editors are on: told apart from one Back or Forward
+      // goes to, leave)
+      this.here = entryNow();
       this.save();
     },
     // Editors hidden by a narrow screen that the address no longer names
@@ -239,25 +256,29 @@ export default {
         withPage: this.withPage,
       });
     },
-    // The entry now shown marked as the one the list ends on: after a way
-    // out is cancelled, vue-router pushes the editors' address again in
-    // place of the one Back went to, unmarked
-    mark() {
-      window.history.replaceState(
-        {
-          ...window.history.state,
-          [SESSION]: this.session,
-          [INDEX]: this.entries.length - 1,
-        },
-        ""
-      );
+    // The steps from the editors' entry to the one Back, Forward or a jump
+    // in the history went to (`target`, its state): told by the browser
+    // (the Navigation API); else by the editors' own marks, if it is one of
+    // theirs; else the one they opened from, if it is lower, or the next,
+    // if higher
+    stepsTo(target) {
+      const now = entryNow();
+      if (now.depth !== null && this.here.depth !== null) {
+        return now.depth - this.here.depth;
+      }
+      if (target[SESSION] === this.session && INDEX in target) {
+        return target[INDEX] - (this.entries.length - 1);
+      }
+      return Number(target.key) < Number(this.here.key)
+        ? -this.entries.length
+        : 1;
     },
     // An editor left by its route (Back, another dialog, a link) with
     // changes it would take back: the materials editor's unsaved changes to
     // the theme, shown or hidden by a narrow screen. The way out is
-    // cancelled at once (and the history entry marked again), and asked
-    // about; Discard takes it again (Back again, or the same route), Cancel
-    // leaves all as it is. One question at a time: another way out while
+    // cancelled at once, the history as it was, and asked about; Discard
+    // takes it again (the same steps through the history, or the same
+    // route), Cancel leaves all as it is. One question at a time: another way out while
     // it's open is cancelled too. (One closed by its own buttons has hidden
     // already, and doesn't ask again; the other, which stays as one closes,
     // isn't asked)
@@ -288,18 +309,34 @@ export default {
       if (!shown && !hidden) {
         return this.arrive(to, next);
       }
-      // (Back, or Forward: the address already the one gone to)
-      const popped =
-        window.location.pathname +
-          window.location.search +
-          window.location.hash !==
-        this.$router.resolve(from.fullPath).href;
-      next(false);
-      this.mark();
+      // Back, Forward or a jump in the history: the browser already on
+      // another entry
+      const target = window.history.state || {};
+      const popped = target.key !== this.here.key;
+      let steps = 0;
+      if (popped) {
+        // Cancelled with the history as it was: the entry gone to given
+        // the editors' address while vue-router checks it (so it pushes no
+        // entry of its own in its place), then its own again, and the
+        // history walked back to the editors' entry (vue-router takes
+        // that for the route it is on, and runs no guard)
+        steps = this.stepsTo(target);
+        const address = window.location.href;
+        window.history.replaceState(
+          target,
+          "",
+          this.$router.resolve(from.fullPath).href
+        );
+        next(false);
+        window.history.replaceState(target, "", address);
+        window.history.go(-steps);
+      } else {
+        next(false);
+      }
       const again = () => {
         this.discarding = true;
         if (popped) {
-          window.history.back();
+          window.history.go(steps);
         } else {
           this.$router.push(to).catch(() => (this.discarding = false));
         }
