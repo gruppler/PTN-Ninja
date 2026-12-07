@@ -1795,6 +1795,45 @@ test("the frame is as wide outside the coordinates as inside them", async ({
   }
 });
 
+// A window narrowed while a game loads (Quasar's Loading keeps the page from
+// scrolling, and its drawers then ignore the window's width) leaves no
+// drawer docked beside a page too narrow for it once the loading ends: the
+// board's space is the whole window's width again. (The test below, which
+// narrows the window as a game loads, found its board 10px wide in a 40px
+// space when this went wrong.)
+test("a window narrowed while a game loads leaves no drawer docked", async ({
+  page,
+}) => {
+  const drawer = () =>
+    page.evaluate(() => {
+      let vm = document.querySelector("#left-drawer").__vue__;
+      while (vm && vm.$options.name !== "QDrawer") vm = vm.$parent;
+      return {
+        width: vm.layout.totalWidth,
+        prevented: document.qScrollPrevented === true,
+        space: document.querySelector(".board-space").offsetWidth,
+      };
+    });
+  const showPTN = await page.evaluate(() => window.app.$store.state.ui.showPTN);
+  try {
+    await setUI(page, "showPTN", true);
+    await expect
+      .poll(async () => (await drawer()).space)
+      .toBeLessThan(1280 - 200);
+    await page.evaluate(() => window.app.$q.loading.show());
+    await expect.poll(async () => (await drawer()).prevented).toBe(true);
+    await page.setViewportSize({ width: 340, height: 800 });
+    await expect.poll(async () => (await drawer()).width).toBe(340);
+    await page.evaluate(() => window.app.$q.loading.hide());
+    await expect.poll(async () => (await drawer()).prevented).toBe(false);
+    await expect.poll(async () => (await drawer()).space).toBe(340);
+  } finally {
+    await page.evaluate(() => window.app.$q.loading.hide());
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await setUI(page, "showPTN", showPTN);
+  }
+});
+
 // Evening the coordinates' bands only ever trims the frame: on boards from
 // 320 to 1600px wide, in both layouts, no edge of it reaches past where it
 // was with the margin all round (the container and the margin)

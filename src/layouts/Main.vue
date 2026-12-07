@@ -113,6 +113,7 @@
 
     <q-drawer
       id="left-drawer"
+      ref="leftDrawer"
       v-model="showPTN"
       side="left"
       :width="panelWidth"
@@ -134,6 +135,7 @@
 
     <q-drawer
       id="right-drawer"
+      ref="rightDrawer"
       v-model="showText"
       side="right"
       :width="panelWidth"
@@ -624,6 +626,24 @@ export default {
     },
   },
   methods: {
+    // While Quasar keeps the page from scrolling (the Loading overlay, a
+    // dialog), its drawers ignore a change of the window's width: a window
+    // narrowed then (a game loading as the window is resized) left a drawer
+    // docked beside a page too narrow for it, until the next resize. Once
+    // the page may scroll again, each drawer goes to the width as it is.
+    drawersToWidth() {
+      const prevented = document.body.classList.contains(
+        "q-body--prevent-scroll"
+      );
+      if (this.scrollPrevented && !prevented) {
+        [this.$refs.leftDrawer, this.$refs.rightDrawer].forEach((drawer) => {
+          if (drawer && typeof drawer.__updateBelowBreakpoint === "function") {
+            drawer.__updateBelowBreakpoint();
+          }
+        });
+      }
+      this.scrollPrevented = prevented;
+    },
     // Right-clicking the tab's settings button opens its Settings section
     openTabSettings() {
       const sections = {
@@ -1204,6 +1224,13 @@ export default {
   mounted() {
     this.init();
 
+    this.scrollPrevented = false;
+    this.scrollObserver = new MutationObserver(this.drawersToWidth);
+    this.scrollObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+
     // Listen for dropped files
     if (window.File && window.FileReader && window.FileList && window.Blob) {
       window.addEventListener("drop", this.openFiles, true);
@@ -1212,6 +1239,7 @@ export default {
     }
   },
   beforeDestroy() {
+    this.scrollObserver.disconnect();
     window.removeEventListener("drop", this.openFiles);
     window.removeEventListener("dragover", this.nop);
     window.removeEventListener("dragleave", this.nop);
