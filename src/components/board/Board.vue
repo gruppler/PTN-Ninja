@@ -2888,6 +2888,16 @@ export default {
     // gap (the reserve shown, the layout turned vertical) comes at once,
     // as the panel does, the letters shown all the while.
     largeLabels() {
+      // The board's size, and with it the coordinates' em and the gap
+      // under the board, taken at once, as resizeSpace does: the gap eases
+      // to where it ends in one motion, never first to the gap for the old
+      // size and then on once the board's observer (debounced) has measured
+      // the new one. (Only once the board has been measured: before, the
+      // container's width is no guide.)
+      const ahead = this.size ? this.squareSizeAhead : null;
+      if (ahead !== null && Math.abs(ahead - this.squareSize) > 1) {
+        this.squareSize = ahead;
+      }
       if (!this.isVertical || !this.$store.state.ui.unplayedPieces) {
         return;
       }
@@ -2898,16 +2908,6 @@ export default {
         () => (this.gapEasing = false),
         (4 * ANIMATION_MS) / this.animationSpeed + 200
       );
-    },
-    // The board's size, and with it the coordinates' em and the gap under
-    // the board, taken as soon as the layout changes (the large coordinates
-    // turned on, say), as resizeSpace does: the gap eases to where it ends
-    // in one motion, never first to the gap for the old size and then on
-    // once the board's observer (debounced) has measured the new one
-    squareSizeAhead(size) {
-      if (size !== null && Math.abs(size - this.squareSize) > 1) {
-        this.squareSize = size;
-      }
     },
     // (the reserve shown or hidden: the gap at once)
     "$store.state.ui.unplayedPieces"() {
