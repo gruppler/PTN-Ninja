@@ -552,8 +552,10 @@ export default {
       }
     },
     // Between the reserve and the board, its share of the gap under the
-    // board (reserveY) eases with its move, until that ends (or, with none
-    // run, after this)
+    // board (reserveY) eases with its move, until that ends; with none run
+    // (the board's animations off, scrubbing, finishing), not at all, once
+    // the move has been rendered. (The timer is for a transition that ends
+    // without its end being reported.)
     onBoard() {
       this.crossing = true;
       clearTimeout(this.crossTimer);
@@ -561,6 +563,18 @@ export default {
         () => (this.crossing = false),
         Z_INDEX_HOLD / animationSpeedOf(this.$store.state.ui)
       );
+      this.$nextTick(() => {
+        if (
+          this.crossing &&
+          this.$el.getAnimations &&
+          !this.$el
+            .getAnimations()
+            .some((animation) => animation.transitionProperty === "translate")
+        ) {
+          clearTimeout(this.crossTimer);
+          this.crossing = false;
+        }
+      });
     },
     // A piece takes the ring's corners while it wears one. Those come and go
     // at once, as the ring does, rather than easing like a wall flattening,

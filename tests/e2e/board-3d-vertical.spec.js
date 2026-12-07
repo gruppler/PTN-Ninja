@@ -1384,6 +1384,63 @@ test("the gap under the board eases in one motion, to the board's new size", asy
   }
 });
 
+// A 2D piece going between the reserve and the board eases its share of
+// the gap under the board with its move (Piece.vue's .crossing), and only
+// while that runs: with no transition to run (the board's animations off,
+// as while scrubbing or finishing), it is not crossing by the second frame
+// after its move, so a change of the gap then is taken at once by it too
+test("a 2D piece is crossing between the reserve and the board only while its move runs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  await find(page, "Board");
+  const settled = () =>
+    expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            window.app.$store.state.ui.isVertical &&
+            !window.__vm.Board.gapEasing &&
+            !document.querySelector(".piece.crossing") &&
+            !document
+              .querySelector(".board-container")
+              .getAnimations({ subtree: true }).length
+        )
+      )
+      .toBe(true);
+  // A ply back (e4 to the reserve), once that has settled a ply on again
+  // (e4 from the reserve), and the pieces crossing two frames after that
+  const crossingAfter = async () => {
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/PREV", { half: false, times: 1 })
+    );
+    await settled();
+    return page.evaluate(async () => {
+      await window.app.$store.dispatch("game/NEXT", {
+        half: false,
+        times: 1,
+      });
+      for (let i = 0; i < 2; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      return document.querySelectorAll(".piece.crossing").length;
+    });
+  };
+  try {
+    await settled();
+    expect(await crossingAfter(), "with the move eased").toBeGreaterThan(0);
+    await settled();
+    await setUI(page, "animateBoard", false);
+    expect(await crossingAfter(), "with no transition run").toBe(0);
+  } finally {
+    await setUI(page, "animateBoard", true);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // A change of the gap under the board that is not the large coordinates
 // turned on or off (the board's size changing as the turn indicator comes
 // or goes, its coordinates' em with it) is taken at once, as 2D's row takes
