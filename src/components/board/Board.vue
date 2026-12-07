@@ -3187,7 +3187,10 @@ $radius: 0.35em;
   // keep to the panel, while the large coordinates are turned on or off
   // (.gap-easing); else at once, as the panel is. Only the gap eases, never
   // the rest of the rows (the board's and the panel's shares, which a board
-  // of another size changes at once).
+  // of another size changes at once), nor the container's width: the board
+  // takes its new size at once (Board's largeLabels), so that its observer
+  // never reports a size part of the way there, and the gap aims at one
+  // place only.
   --reserve-gap-row: var(--reserve-gap);
   position: relative;
   z-index: 0;
@@ -3195,7 +3198,6 @@ $radius: 0.35em;
     width $generic-hover-transition;
   &.gap-easing {
     transition: transform $generic-hover-transition,
-      width $generic-hover-transition,
       --reserve-gap-row $board-transition-duration $transition-easing;
   }
   text-align: center;

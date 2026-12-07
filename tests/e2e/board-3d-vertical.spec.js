@@ -1264,11 +1264,43 @@ test("a tap while the gap eases picks the reserve where it is drawn", async ({
 // and 3D: its target is the gap for the size the board will have, from
 // the first frame (never one for the old size, then another once the
 // board's observer has measured it), and it goes there one way, without
-// stopping on the way
+// stopping on the way. On a phone's portrait screen, where the board's
+// width is the space's, and in the vertical layout on a landscape one,
+// where the space's height sets it.
 test("the gap under the board eases in one motion, to the board's new size", async ({
   page,
 }) => {
   test.setTimeout(300000);
+  const VIEWPORTS = [
+    [390, 844],
+    [844, 390],
+  ];
+  // The viewport, the vertical layout on, and the 2D board settled there
+  const toViewport = async ([width, height]) => {
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", width < height);
+    await setUI(page, "verticalLayout", true);
+    await find(page, "Board");
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const { Board } = window.__vm;
+            const board = document.querySelector(".board");
+            return (
+              Boolean(board) &&
+              window.app.$store.state.ui.isVertical &&
+              !Board.resizing &&
+              !Board.resizeTimer &&
+              !Board.settleTimer &&
+              !Board.gapEasing &&
+              Math.abs(board.offsetWidth - Board.squareSize) <= 1
+            );
+          }),
+        { timeout: 60000 }
+      )
+      .toBe(true);
+  };
   await page.setViewportSize({ width: 390, height: 844 });
   await loadPTN(page, MIDGAME);
   await setUI(page, "axisLabels", true);
@@ -1328,16 +1360,23 @@ test("the gap under the board eases in one motion, to the board's new size", asy
     return out;
   };
   try {
-    for (const small of [false, true]) {
-      const label = `2d ${small ? "shut" : "open"}`;
-      expect(faults(await gapFrames(small, false), label)).toEqual([]);
+    for (const viewport of VIEWPORTS) {
+      await toViewport(viewport);
+      for (const small of [false, true]) {
+        const label = `${viewport.join("x")}, 2d ${small ? "shut" : "open"}`;
+        expect(faults(await gapFrames(small, false), label)).toEqual([]);
+        await toViewport(viewport);
+      }
     }
     await enter3D(page);
-    await atRest(page);
-    for (const small of [false, true]) {
-      const label = `3d ${small ? "shut" : "open"}`;
-      expect(faults(await gapFrames(small, true), label)).toEqual([]);
+    for (const viewport of VIEWPORTS) {
+      await toViewport(viewport);
       await atRest(page);
+      for (const small of [false, true]) {
+        const label = `${viewport.join("x")}, 3d ${small ? "shut" : "open"}`;
+        expect(faults(await gapFrames(small, true), label)).toEqual([]);
+        await atRest(page);
+      }
     }
   } finally {
     await setUI(page, "animationSpeed", 1);
