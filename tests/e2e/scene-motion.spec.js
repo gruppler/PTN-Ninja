@@ -3305,6 +3305,143 @@ for (const [size, row, rows, count, vertical] of [
   });
 }
 
+// The fastest flights there are, the jumps across a whole 8x8 game, sampled
+// every tenth of a ms (the planner checks every ARC_STEP, 5 ms): wherever a
+// flight's footprint is over a still column's by more than the planner's
+// TOUCH (0.004) both ways, its base is never lower than that column's top
+// by more than TOUCH, between two instants the planner checks as at them
+for (const vertical of [false, true]) {
+  test(`a jump across a whole game never dips into what stands still between two instants checked (8x8${
+    vertical ? ", vertical" : ""
+  })`, async ({ page }) => {
+    const size = 8;
+    const rows = 6;
+    const row = "12,21,12,21,1,2,x2";
+    const empty = Array(size - rows).fill(`x${size}`);
+    const stages = await stagesOf(
+      page,
+      [
+        `[Size "${size}"]\n[TPS "${[...empty, ...Array(rows).fill(row)].join(
+          "/"
+        )} 1 31"]`,
+        `[Size "${size}"]`,
+      ],
+      "full",
+      vertical
+    );
+    const result = await page.evaluate(
+      async ([end, start, size, metrics]) => {
+        const { layout, motion, lights, dimensions } =
+          await window.app.$scene3d();
+        const { FLAT_RADIUS, FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } =
+          dimensions;
+        const TOUCH = 0.004;
+        const scaleOf = (p) => (p.scale === undefined ? 1 : p.scale);
+        const standOf = (p) =>
+          p.stand !== undefined ? p.stand : p.kind === "wall" ? 1 : 0;
+        const boxOf = (p) => {
+          const k = scaleOf(p);
+          let hx = (FLAT_SIZE / 2) * k;
+          let hz = hx;
+          let tall = PIECE_HEIGHT.cap * k;
+          if (p.kind !== "cap") {
+            const a = (standOf(p) * Math.PI) / 2;
+            const across =
+              (FLAT_SIZE * Math.cos(a) + FLAT_THICKNESS * Math.sin(a)) / 2;
+            const c = Math.abs(Math.cos(p.yaw || 0));
+            const s = Math.abs(Math.sin(p.yaw || 0));
+            hx = (across * c + (FLAT_SIZE / 2) * s) * k;
+            hz = (across * s + (FLAT_SIZE / 2) * c) * k;
+            tall =
+              ((FLAT_THICKNESS - 2 * FLAT_RADIUS) * Math.cos(a) +
+                (FLAT_SIZE - 2 * FLAT_RADIUS) * Math.sin(a) +
+                2 * FLAT_RADIUS) *
+              k;
+          }
+          return [p.x - hx, p.x + hx, p.y, p.y + tall, p.z - hz, p.z + hz];
+        };
+        const ceiling =
+          lights.shadowCeilings(layout.boardLayout(metrics, { size })).key -
+          0.05;
+        const ids = new Set(start.map((p) => p.id));
+        const full = end.filter((p) => ids.has(p.id));
+        let deepest = { depth: -Infinity };
+        let arcs = 0;
+        let samples = 0;
+        for (const [name, from, to] of [
+          ["back", full, start],
+          ["forth", start, full],
+        ]) {
+          const list = motion.motionsFor(from, to, {
+            animate: true,
+            ceiling,
+            jump: true,
+          });
+          const moving = new Set(list.map(({ id }) => id));
+          // What stands still, as columns by place
+          const columns = new Map();
+          to.forEach((p) => {
+            if (moving.has(p.id)) {
+              return;
+            }
+            const box = boxOf(p);
+            const key = `${p.x.toFixed(4)},${p.z.toFixed(4)}`;
+            const column = columns.get(key);
+            if (!column) {
+              columns.set(key, box);
+            } else {
+              column[2] = Math.min(column[2], box[2]);
+              column[3] = Math.max(column[3], box[3]);
+            }
+          });
+          list
+            .filter((m) => m.kind === "arc")
+            .forEach((m) => {
+              arcs++;
+              const flight = {
+                ...m,
+                from: from.find((p) => p.id === m.id),
+                to: to.find((p) => p.id === m.id),
+              };
+              const last = (m.delay || 0) + m.duration;
+              for (let k = 0; k * 1e-4 <= last; k++) {
+                samples++;
+                const box = boxOf(motion.placementAt(flight, k * 1e-4));
+                columns.forEach((column) => {
+                  if (
+                    box[0] < column[1] - TOUCH &&
+                    box[1] > column[0] + TOUCH &&
+                    box[4] < column[5] - TOUCH &&
+                    box[5] > column[4] + TOUCH &&
+                    // (under it, it would be in it all the way down)
+                    box[3] > column[2]
+                  ) {
+                    const depth = column[3] - box[2];
+                    if (depth > deepest.depth) {
+                      deepest = {
+                        depth,
+                        at: `${name} ${m.id} at ${(k / 10).toFixed(1)} ms`,
+                      };
+                    }
+                  }
+                });
+              }
+            });
+        }
+        return { deepest, arcs, samples };
+      },
+      [stages[0].pieces, stages[1].pieces, size, motionMetrics(size, vertical)]
+    );
+    test.info().annotations.push({
+      type: "deepest",
+      description: JSON.stringify(result.deepest),
+    });
+    expect(result.arcs).toBe(120);
+    expect(result.samples).toBeGreaterThan(120 * 2000);
+    expect(result.deepest.depth, result.deepest.at).toBeLessThanOrEqual(0.004);
+  });
+}
+
 // An arc whose ends lie within its own floor of the ceiling (its floor is
 // ARC_FLOOR and ARC_PER_SQUARE more a square) has left the key lamp's shadow
 // camera already: the ceiling does not hold it. Here the top piece of a1's

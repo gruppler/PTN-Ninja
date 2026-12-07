@@ -1632,8 +1632,11 @@ export const planStats = { paths: 0 };
 // or down (the quick ARCH_FLAT; ARCH_FLAT 0.0065, ARCH_FLATTER 0.006, the
 // round arch 0.0036) and 0.004 across; rising straight off its square,
 // before its footprint moves, a quick arch bends up to about 0.055. So
-// what an arc only clears (an `end` column) it may reach into by up to
-// that much between two instants, for under ARC_STEP.
+// what stands still an arc clears at each instant by as much more as its
+// path, bent upward there, sags under the chord between two instants
+// (bendOf: an eighth of the second difference of its sampled heights),
+// and does not reach into what it only clears (an `end` column) between
+// them. (Not so for moving things, whose own paths bend too.)
 // A moving thing whose footprint the arc meets before its arch has risen
 // RISE_FLOOR of its height, not under the arc there (its base as high as
 // the arc's, or higher) and with its top higher than the arc's floor `low`
@@ -1773,7 +1776,24 @@ const bansOf = (
       tillLanding[i] = j;
     }
   }
+  // How far, at most, its base may sag under the chord between two instants
+  // checked next to step j, for a height h: (bend.line + h · bend.rise),
+  // an eighth of the second difference of its sampled heights where its
+  // path is bent upward (from the nearest step with a step on either side).
+  // What stands still it clears by that much more.
+  const bendOf = (j) => {
+    const n = Math.min(Math.max(j, 1), steps.length - 2);
+    if (n < 1) {
+      return { line: 0, rise: 0 };
+    }
+    const [a, b, c] = [steps[n - 1], steps[n], steps[n + 1]];
+    return {
+      line: Math.max(0, a.line - 2 * b.line + c.line) / 8,
+      rise: Math.max(0, a.rise - 2 * b.rise + c.rise) / 8,
+    };
+  };
   steps.forEach(({ k, line, tall, rise }, j) => {
+    const bend = bendOf(j);
     for (let i = 0; i < count && !(onlyStuck && bans.stuck); i++) {
       const meets = (n) => steps[n] && steps[n].meets[i];
       // OLD MOTION (temporary, for comparison; remove with the tuning switch)
@@ -1807,12 +1827,14 @@ const bansOf = (
       ) {
         continue;
       }
-      const top = box[3] + (still && !near[i].end ? keep : 0) - line;
+      // OLD MOTION (temporary, for comparison; remove with the tuning switch)
+      const sag = still && !oldMotion ? bend : { line: 0, rise: 0 };
+      const top = box[3] + (still && !near[i].end ? keep : 0) - line + sag.line;
       if (top > 1e-9) {
         // OLD MOTION (temporary, for comparison; remove with the tuning switch)
         const under =
           still || oldMotion ? -Infinity : (box[2] - line - tall) / rise;
-        bans.push([under, top / rise]);
+        bans.push([under, top / Math.max(rise - sag.rise, rise / 2)]);
       }
     }
   });
