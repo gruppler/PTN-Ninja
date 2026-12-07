@@ -484,14 +484,13 @@
                     >
                       <hint>{{ $t("Automatic") }}</hint>
                     </q-btn>
+                    <!-- (the editor stays in sight: it previews them) -->
                     <ColorPicker
                       :label="surface.label + ': ' + color.label"
                       :value="theme.colors[color.key]"
                       :palette="palette"
                       :harmony-hues="harmonyHues"
                       @input="setColor(color.key, $event)"
-                      @before-show="hide(true)"
-                      @before-hide="unhide"
                       round
                     />
                   </template>
