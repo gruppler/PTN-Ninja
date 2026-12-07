@@ -79,8 +79,12 @@ const testQuality = () => {
     });
     // (read at each frame)
     options.holdFrames = () => Boolean(test.holdFrames);
-    // (read as the pieces' motions start)
-    options.lateSetOff = () => Number(test.lateSetOff) || 0;
+    // (read as the pieces' motions start, from the hook as it is then: a
+    // spec may have set a new one since the scene was made)
+    options.lateSetOff = () => {
+      const now = window.__sceneTest;
+      return (now && Number(now.lateSetOff)) || 0;
+    };
   }
   return options;
 };
