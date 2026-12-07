@@ -139,13 +139,12 @@ const setDown = (before, after) => {
 
 // The pieces a move that never left its own square set down there as it
 // ended, by a tap, a move hotkey, Escape or choosing a piece from the
-// reserve, once it had set some down there before: all of them still on
-// that square, in the same game. Putting a whole hand back is silent.
+// reserve: all of them still on that square, in the same game. A whole hand
+// put back lands as the rest of one partly set down does.
 const settled = (state, before, after) => {
   if (
     before.squares !== 1 ||
     after.squares > 0 ||
-    !before.lowered ||
     !before.pieces.length ||
     before.game !== state.game.name
   ) {
@@ -263,8 +262,8 @@ export default ({ store }) => {
       });
     }
 
-    // A move that never left its own square ended there after setting some
-    // pieces down on it: the rest land too
+    // A move that never left its own square ended there: what was still in
+    // hand lands on it
     if (
       [
         "game/SELECT_SQUARE",

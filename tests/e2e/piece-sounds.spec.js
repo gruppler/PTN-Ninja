@@ -516,10 +516,10 @@ test.describe("playing on moves", () => {
   }) => {
     // c3: White, Black, White
     await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x2,121,x2/x5/x5 1 10"]');
-    // Nothing set down: a pick-up undone
+    // Nothing set down: all three put back onto the board
     await tap(page, "c3");
     expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
-      []
+      ["flat 0.30 true"]
     );
     // One set down, then the other two called back onto it
     await tap(page, "c3");
@@ -532,20 +532,27 @@ test.describe("playing on moves", () => {
     ).toEqual([]);
   });
 
-  test("picking up and putting back are silent", async ({ page }) => {
-    const quiet = async () => {
-      await tap(page, "c3"); // both pieces
-      await dispatch(page, "game/CANCEL_MOVE");
-      await tap(page, "e5"); // a single piece
-      await tap(page, "e5"); // put back by a tap
-      await tap(page, "c3");
-      await tap(page, "b3"); // one set down, which sounds
-    };
+  test("picking up is silent, and what is put back lands", async ({ page }) => {
+    // Both pieces of a stack, picked up
+    expect(await heard(page, () => tap(page, "c3"))).toEqual([]);
+    // and put back by Escape: named for the capstone on top, on the board
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      ["cap 0.30 true"]
+    );
+    // A single flat, picked up
+    expect(await heard(page, () => tap(page, "e5"))).toEqual([]);
+    // and put back by a tap
+    expect(await heard(page, () => tap(page, "e5"))).toEqual([
+      "flat 0.30 true",
+    ]);
     expect(
-      (await heard(page, quiet)).filter(
-        (request) => !/^flat 0.30/.test(request)
-      )
+      await page.evaluate(() => window.app.$store.state.game.selected.pieces)
     ).toEqual([]);
+    // and by Escape
+    await tap(page, "e5");
+    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
+      ["flat 0.30 true"]
+    );
   });
 
   // A move made by taps that has left its own square, called back: its
@@ -713,7 +720,9 @@ test.describe("playing on moves", () => {
     }) => {
       await loadPTN(page, '[Size "5"]\n[TPS "x5/x5/x2,121,x2/x5/x5 1 10"]');
       await key(page, "c3", "3");
-      expect(await heard(page, () => key(page, null, "Escape"))).toEqual([]);
+      expect(await heard(page, () => key(page, null, "Escape"))).toEqual([
+        "flat 0.30 false",
+      ]);
       await key(page, "c3", "3");
       await key(page, null, "1");
       expect(await heard(page, () => key(page, null, "Escape"))).toEqual([
@@ -777,14 +786,9 @@ test.describe("playing on moves", () => {
     ).toEqual([]);
   });
 
-  test("calling back what never left its square is silent", async ({
+  test("calling back a piece from the reserve, or a move in Live Games, is silent", async ({
     page,
   }) => {
-    // A stack picked up and put back
-    await tap(page, "c3");
-    expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
-      []
-    );
     // A piece chosen from the reserve
     await dispatch(page, "game/SELECT_PIECE", { type: "flat" });
     expect(await heard(page, () => dispatch(page, "game/CANCEL_MOVE"))).toEqual(
