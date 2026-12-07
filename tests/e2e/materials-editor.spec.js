@@ -6,6 +6,7 @@
 // live behind the dialog.
 const {
   clickBeside,
+  discard,
   discardQuestion,
   goHome,
   test,
@@ -1867,13 +1868,6 @@ const footer = (page) => dialog(page).locator(".q-card__actions");
 const saveButton = (page) => dialog(page).locator("[data-material-save-theme]");
 const footerButton = (page, name) =>
   footer(page).getByRole("button", { name, exact: true });
-// (task 63) The question asked before unsaved changes to the theme are
-// discarded: asked, and Discard
-const discard = async (page) => {
-  await expect(discardQuestion(page)).toBeVisible();
-  await discardQuestion(page).getByRole("button", { name: "Discard" }).click();
-  await expect(discardQuestion(page)).toHaveCount(0);
-};
 // Whether the footer's Save is off: disabled, and flat (not filled)
 const saveOff = (page) =>
   saveButton(page).evaluate(
@@ -2065,6 +2059,152 @@ test("This Theme's, left by a route change, asks first", async ({ page }) => {
   expect((await savedTheme(page, id)).materials).toEqual(
     normalizeMaterialSet(WOOD)
   );
+});
+
+// (task 63 fix round 1) The history through the question: where the page
+// is (its route, and the history entry, by vue-router's key), and how long
+// the history is
+const historyAt = (page) =>
+  page.evaluate(() => ({
+    path: window.app.$router.currentRoute.path,
+    key: window.history.state && window.history.state.key,
+    length: window.history.length,
+  }));
+// This Theme's on a theme of your own, opened from "/", Stone on
+// Everything: unsaved, the list shown. Where the history was at "/", and
+// then
+const openChanged = async (page) => {
+  const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+  const home = await historyAt(page);
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("theme");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Stone");
+  await expect.poll(() => board1(page)).toBe("stone");
+  // (back on the list: Back from a part's page pushed over it returns to it)
+  await toList(page);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$route.params.part || null))
+    .toBe(null);
+  const opened = await historyAt(page);
+  return { id, home, opened };
+};
+// Closed, its changes taken back, on the entry it opened from, the history
+// no longer than it was once it opened: nothing before "/", nothing left
+// to go forward to the editor by
+const closedAt = async (page, { id, home, opened }) => {
+  await expect(dialog(page)).toHaveCount(0);
+  await expect
+    .poll(() => historyAt(page))
+    .toMatchObject({
+      path: "/",
+      key: home.key,
+    });
+  expect((await historyAt(page)).length).toBeLessThanOrEqual(opened.length);
+  await expect.poll(() => board1(page)).toBe("wood");
+  expect((await savedTheme(page, id)).materials).toEqual(
+    normalizeMaterialSet(WOOD)
+  );
+  expect(await store(page, "state.themeEditor.editors")).toEqual([]);
+};
+
+// (I-1) Back answered Cancel leaves the editor on an entry of its own
+// still: a part page and Back, then a close (Back, or its Cancel) answered
+// Discard, return to "/", not before it
+for (const end of ["Back", "Cancel"]) {
+  test(`Back answered Cancel, then a part page and Back, then ${end} and Discard`, async ({
+    page,
+  }) => {
+    const opened = await openChanged(page);
+    const route = () =>
+      page.evaluate(() => window.app.$router.currentRoute.name);
+    await page.goBack();
+    await expect(discardQuestion(page)).toBeVisible();
+    await discardQuestion(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(discardQuestion(page)).toHaveCount(0);
+    await expect(dialog(page)).toBeVisible();
+    expect(await route()).toBe("materials");
+    expect(await board1(page)).toBe("stone");
+    // A part's page pushed, and Back to the list: not asked
+    await page.evaluate(async () => {
+      await window.app.$router
+        .push({ name: "materials", params: { part: "cap" } })
+        .catch(() => {});
+    });
+    await expect(editing(page)).toHaveAttribute("data-material-editing", "cap");
+    await page.goBack();
+    await expect
+      .poll(() => page.evaluate(() => window.app.$route.params.part || null))
+      .toBe(null);
+    await expect(discardQuestion(page)).toHaveCount(0);
+    // Closed, Discard
+    if (end === "Back") {
+      await page.goBack();
+    } else {
+      await footerButton(page, "Cancel").click();
+    }
+    await discard(page);
+    await closedAt(page, opened);
+  });
+}
+
+// (I-3) Back twice while the question is open: one question; Discard
+// closes it, on the entry it opened from; Cancel leaves it as it was,
+// asking again on its next close
+for (const answer of ["Discard", "Cancel"]) {
+  test(`Back, Back, then ${answer}`, async ({ page }) => {
+    const opened = await openChanged(page);
+    await page.goBack();
+    await expect(discardQuestion(page)).toBeVisible();
+    await page.goBack();
+    await expect(discardQuestion(page)).toHaveCount(1);
+    if (answer === "Discard") {
+      await discard(page);
+    } else {
+      await discardQuestion(page)
+        .getByRole("button", { name: "Cancel" })
+        .click();
+      await expect(discardQuestion(page)).toHaveCount(0);
+      await expect(dialog(page)).toBeVisible();
+      expect(
+        await page.evaluate(() => window.app.$router.currentRoute.name)
+      ).toBe("materials");
+      expect(await board1(page)).toBe("stone");
+      // (asked again: nothing left set by the question)
+      await closeMaterials(page, "/", { asks: true });
+    }
+    await closedAt(page, opened);
+  });
+}
+
+// (M-2) A way out while the question is open: Back while Cancel's question
+// is open asks nothing more, and Discard closes it as Cancel does
+test("Back while the question is open, then Discard", async ({ page }) => {
+  const opened = await openChanged(page);
+  await footerButton(page, "Cancel").click();
+  await expect(discardQuestion(page)).toBeVisible();
+  await page.goBack();
+  await expect(discardQuestion(page)).toHaveCount(1);
+  await expect(dialog(page)).toBeVisible();
+  await discard(page);
+  await closedAt(page, opened);
+});
+
+// (M-2) Shift+M closes it as its Cancel does: asked first
+test("Shift+M asks first", async ({ page }) => {
+  const opened = await openChanged(page);
+  await toList(page);
+  await targetButton(page, "theme").focus();
+  await page.keyboard.press("Shift+M");
+  await expect(discardQuestion(page)).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+  await expect(dialog(page)).toBeVisible();
+  expect(await board1(page)).toBe("stone");
+  await targetButton(page, "theme").focus();
+  await page.keyboard.press("Shift+M");
+  await discard(page);
+  await closedAt(page, opened);
 });
 
 // (task 39 fix 1, c) Reset to the Saved Materials, and Save, are off while

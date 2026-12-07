@@ -161,6 +161,11 @@ export default {
     },
   },
   created() {
+    // Not reactive, nothing drawn from them (leave):
+    // `confirming`: the question about a hidden editor's changes is open
+    this.confirming = false;
+    // `discarding`: a way out asked about, answered Discard, taken again
+    this.discarding = false;
     // On an entry of a session kept: that session, its list as far as here
     const state = window.history.state || {};
     const kept = state[SESSION] && loadSession(state[SESSION]);
@@ -191,10 +196,10 @@ export default {
   // was pushed since the second opened, arriving at the one left as it is
   // now, in its own route
   beforeRouteUpdate(to, from, next) {
-    this.leave(to, next);
+    this.leave(to, from, next);
   },
   beforeRouteLeave(to, from, next) {
-    this.leave(to, next);
+    this.leave(to, from, next);
   },
   methods: {
     // The history entry now shown, listed: one of ours (Back to it, or
@@ -234,28 +239,88 @@ export default {
         withPage: this.withPage,
       });
     },
-    // An editor shown, left by its route (Back, another dialog, a link):
-    // asked first, if it asks (the materials editor's unsaved changes to
-    // the theme), and declined, the way out is cancelled. (One closed by
-    // its own buttons has hidden already, and doesn't ask again; the
-    // other, which stays as one closes, isn't asked)
-    leave(to, next) {
+    // The entry now shown marked as the one the list ends on: after a way
+    // out is cancelled, vue-router pushes the editors' address again in
+    // place of the one Back went to, unmarked
+    mark() {
+      window.history.replaceState(
+        {
+          ...window.history.state,
+          [SESSION]: this.session,
+          [INDEX]: this.entries.length - 1,
+        },
+        ""
+      );
+    },
+    // An editor left by its route (Back, another dialog, a link) with
+    // changes it would take back: the materials editor's unsaved changes to
+    // the theme, shown or hidden by a narrow screen. The way out is
+    // cancelled at once (and the history entry marked again), and asked
+    // about; Discard takes it again (Back again, or the same route), Cancel
+    // leaves all as it is. One question at a time: another way out while
+    // it's open is cancelled too. (One closed by its own buttons has hidden
+    // already, and doesn't ask again; the other, which stays as one closes,
+    // isn't asked)
+    leave(to, from, next) {
+      if (this.discarding) {
+        // (the way out taken again, its changes discarded)
+        this.discarding = false;
+        return this.arrive(to, next);
+      }
       // (back through the history to arrive at `redirect`: the editors it
       // shows stay)
       const staying = editorsOf(
         this.redirect ? this.$router.resolve(this.redirect).route : to
       );
-      const asking = this.shown
-        .filter((editor) => !staying.includes(editor))
+      const going = this.opened.filter((editor) => !staying.includes(editor));
+      const shown = going
+        .filter((editor) => this.shown.includes(editor))
         .map((editor) => this.editorVm(editor))
-        .find((vm) => vm && vm.confirmDiscard);
-      if (asking) {
-        asking.confirmDiscard(
-          () => this.arrive(to, next),
-          () => next(false)
-        );
-      } else {
-        this.arrive(to, next);
+        .find((vm) => vm && vm.wouldAsk && vm.wouldAsk());
+      const { sessions } = this.$store.state.themeEditor;
+      const hidden = going.find(
+        (editor) =>
+          !this.shown.includes(editor) &&
+          sessions[editor] &&
+          sessions[editor].hidden &&
+          this.$store.getters["themeEditor/unsaved"](editor)
+      );
+      if (!shown && !hidden) {
+        return this.arrive(to, next);
+      }
+      // (Back, or Forward: the address already the one gone to)
+      const popped =
+        window.location.pathname +
+          window.location.search +
+          window.location.hash !==
+        this.$router.resolve(from.fullPath).href;
+      next(false);
+      this.mark();
+      const again = () => {
+        this.discarding = true;
+        if (popped) {
+          window.history.back();
+        } else {
+          this.$router.push(to).catch(() => (this.discarding = false));
+        }
+      };
+      if (shown) {
+        shown.confirmDiscard(again);
+      } else if (!this.confirming) {
+        // (the hidden editor has no dialog to ask from)
+        this.confirming = true;
+        this.prompt({
+          title: this.$t("Confirm"),
+          message: this.$t("confirm.discardThemeChanges"),
+          ok: this.$t("Discard"),
+          success: () => {
+            this.confirming = false;
+            again();
+          },
+          failure: () => {
+            this.confirming = false;
+          },
+        });
       }
     },
     arrive(to, next) {

@@ -4,6 +4,7 @@
 // header's back arrow does; beside the list (two panes), Back closes the
 // editor, as Settings' does when wide.
 const { test, expect, devices } = require("@playwright/test");
+const { discard } = require("./helpers");
 
 test.use({ ...devices["Pixel 5"] });
 
@@ -62,12 +63,7 @@ test("on a phone, Back from a part's page returns to the parts", async ({
   await backButton(page).click();
   await atList(page);
   await page.goBack();
-  const question = page.locator(".q-dialog .q-card", {
-    hasText: "Discard your changes to the theme?",
-  });
-  await expect(question).toBeVisible();
-  await question.getByRole("button", { name: "Discard" }).click();
-  await expect(question).toHaveCount(0);
+  await discard(page);
   await expect(dialog(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toBe("/");
 });

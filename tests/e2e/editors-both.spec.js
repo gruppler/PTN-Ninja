@@ -6,6 +6,7 @@
 const {
   test,
   expect,
+  discard,
   discardQuestion,
   goHome,
   loadPTN,
@@ -109,13 +110,6 @@ const closeMaterials = (page) =>
     .locator(".q-card__actions")
     .getByRole("button", { name: /^(Close|Cancel)$/ })
     .click();
-// (task 63) The question the materials editor asks before its unsaved
-// changes to the theme are discarded: asked, and Discard
-const discard = async (page) => {
-  await expect(discardQuestion(page)).toBeVisible();
-  await discardQuestion(page).getByRole("button", { name: "Discard" }).click();
-  await expect(discardQuestion(page)).toHaveCount(0);
-};
 const saveMaterials = (page) =>
   materialsCard(page).locator("[data-material-save-theme]").click();
 const cancelTheme = (page) =>
@@ -504,6 +498,45 @@ test("Cancel on a narrow screen leaves the hidden editor's changes", async ({
 
 // (F2) The hidden editor is still open: another dialog then closes it
 // too, and a built-in theme is left as it was
+// (task 63 fix round 1, I-2) The materials editor hidden by a narrow
+// screen, its changes unsaved, left by its route: asked as when shown;
+// Cancel keeps it, hidden, with its changes, on its route; Discard drops it
+test("a hidden materials editor with unsaved changes asks before it goes", async ({
+  page,
+}) => {
+  const classic = await color(page, "player1special");
+  await openBoth(page);
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+  const glass = await color(page, "player1special");
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect(themeCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  // The Theme editor shown in its place: Materials hidden, still open
+  await otherButton(materialsCard(page)).click();
+  await expect(themeCard(page)).toBeVisible();
+  await expect(materialsCard(page)).toHaveCount(0);
+  await settledDialogs(page);
+  expect(await store(page, "state.themeEditor.sessions.materials.hidden")).toBe(
+    true
+  );
+  const there = await path(page);
+  // Back, to the Theme editor alone: asked; Cancel keeps it all
+  await page.goBack();
+  await expect(discardQuestion(page)).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+  expect(await path(page)).toBe(there);
+  await expect(themeCard(page)).toBeVisible();
+  expect(await color(page, "player1special")).toBe(glass);
+  expect(await store(page, "state.themeEditor.editors")).toContain("materials");
+  // Another dialog: asked; Discard drops it, its Glass taken back
+  await go(page, "/help", { asks: true });
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect.poll(() => color(page, "player1special")).toBe(classic);
+  expect(await store(page, "state.themeEditor.editors")).toEqual([]);
+});
+
 test("another dialog on a narrow screen closes the hidden editor too", async ({
   page,
 }) => {

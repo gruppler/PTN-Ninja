@@ -3,14 +3,7 @@
 // seamless dialogs: the board, the toolbar and the game's hotkeys work
 // beside them as if no dialog were open. Keys go to the editor's own fields
 // and sliders while they have focus, and Escape there closes it.
-const {
-  test,
-  expect,
-  discardQuestion,
-  goHome,
-  loadPTN,
-  reveal,
-} = require("./helpers");
+const { test, expect, discard, goHome, loadPTN, reveal } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 e4';
@@ -255,11 +248,7 @@ for (const editor of Object.values(EDITORS)) {
       });
       if (editor.title === "materials") {
         // (its change to the theme unsaved: asked first, task 63)
-        await expect(discardQuestion(page)).toBeVisible();
-        await discardQuestion(page)
-          .getByRole("button", { name: "Discard" })
-          .click();
-        await expect(discardQuestion(page)).toHaveCount(0);
+        await discard(page);
       }
       await going;
       await expect(page.locator(editor.selector)).toHaveCount(0);

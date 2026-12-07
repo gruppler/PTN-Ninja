@@ -810,6 +810,13 @@ const discardQuestion = (page) =>
     hasText: "Discard your changes to the theme?",
   });
 
+// The question asked, and answered Discard
+const discard = async (page) => {
+  await expect(discardQuestion(page)).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Discard" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+};
+
 /**
  * Back to the app's own route from any dialog (pushed, or with `replace`,
  * replacing the dialog's), as a test's cleanup: an editor's unsaved
@@ -840,6 +847,7 @@ const goHome = async (page, { replace = false } = {}) => {
 module.exports = {
   reveal,
   clickBeside,
+  discard,
   discardQuestion,
   goHome,
   SEP,

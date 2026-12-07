@@ -221,7 +221,14 @@
             :flat="!themeUnsaved"
           />
         </template>
-        <q-btn v-else :label="$t('Close')" color="primary" flat v-close-popup />
+        <!-- (asked first too, should a change to the theme be on its way) -->
+        <q-btn
+          v-else
+          :label="$t('Close')"
+          color="primary"
+          flat
+          @click="close"
+        />
       </q-card-actions>
     </template>
   </small-dialog>
@@ -489,8 +496,8 @@ export default {
     // `confirming`: the question about unsaved changes is open
     // (confirmDiscard), and another way out meanwhile stays
     this.confirming = false;
-    // `leaving`: on its way out (its changes discarded, or hiding), which
-    // then needs no second question (its route left after it has hidden)
+    // `leaving`: hiding, on its way out, which then needs no question (its
+    // route left after it has hidden)
     this.leaving = false;
     this.sendMaterials = throttle(() => {
       this.sent = cloneDeep(this.materials);
@@ -738,9 +745,7 @@ export default {
     // (themeEditor/LEAVE, CLOSE); declined, the editor as it is, and
     // `stay`. (One question at a time: another way out meanwhile stays.)
     confirmDiscard(proceed, stay) {
-      // (what is on its way counted)
-      this.flush();
-      if (this.leaving || this.saving || !this.themeUnsaved) {
+      if (!this.wouldAsk()) {
         proceed();
         return;
       }
@@ -757,7 +762,6 @@ export default {
         ok: this.$t("Discard"),
         success: () => {
           this.confirming = false;
-          this.leaving = true;
           proceed();
         },
         failure: () => {
@@ -768,7 +772,13 @@ export default {
         },
       });
     },
-    // Closed without saving (Cancel, the header's X, Escape, Shift+M),
+    // Whether closing now asks first: changes to the theme unsaved (what is
+    // on its way counted), and not on its way out or saving
+    wouldAsk() {
+      this.flush();
+      return !this.leaving && !this.saving && this.themeUnsaved;
+    },
+    // Closed without saving (Cancel, Close, the header's X, Escape, Shift+M),
     // asked first if there are changes to the theme
     close() {
       this.confirmDiscard(this.dismiss);
