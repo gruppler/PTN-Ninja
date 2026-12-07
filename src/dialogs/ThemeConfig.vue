@@ -116,54 +116,8 @@
         />
       </div>
 
-      <!-- Style -->
-      <div class="settings-section" data-section="style">
-        <q-separator class="settings-section-separator" />
-        <q-item-label class="settings-section-header" header>
-          {{ $t("Style") }}
-        </q-item-label>
-        <q-select
-          :label="$t('Board Style')"
-          v-model="theme.boardStyle"
-          @input="preview"
-          :options="boardStyles"
-          behavior="menu"
-          :option-label="getText"
-          transition-show="none"
-          transition-hide="none"
-          item-aligned
-          filled
-        />
-
-        <q-item tag="label" v-ripple>
-          <q-item-section>
-            <q-item-label>{{ $t("Checker") }}</q-item-label>
-          </q-item-section>
-          <q-item-section side>
-            <q-toggle v-model="theme.boardChecker" @input="preview" />
-          </q-item-section>
-        </q-item>
-
-        <q-item>
-          <q-item-section>
-            {{ $t("Stone Border Width") }}
-            <q-slider
-              v-model="theme.vars['piece-border-width']"
-              @input="preview"
-              @pan="hideWhilePanning"
-              :min="0"
-              :max="4"
-              :step="1"
-              markers
-              snap
-              label
-            />
-          </q-item-section>
-        </q-item>
-      </div>
-
       <!-- Colors: the few the rest follow, or, in Manual Mode, every one in
-           its group -->
+           its group; the pieces and the board have sections either way -->
       <div
         v-for="(group, index) in colorGroups"
         :key="group.id"
@@ -174,6 +128,48 @@
         <q-item-label class="settings-section-header" header>
           {{ group.label }}
         </q-item-label>
+        <!-- What shapes the board and the pieces, with their colours -->
+        <template v-if="group.id === 'board'">
+          <q-select
+            :label="$t('Board Style')"
+            v-model="theme.boardStyle"
+            @input="preview"
+            :options="boardStyles"
+            behavior="menu"
+            :option-label="getText"
+            transition-show="none"
+            transition-hide="none"
+            item-aligned
+            filled
+          />
+
+          <q-item tag="label" v-ripple>
+            <q-item-section>
+              <q-item-label>{{ $t("Checker") }}</q-item-label>
+            </q-item-section>
+            <q-item-section side>
+              <q-toggle v-model="theme.boardChecker" @input="preview" />
+            </q-item-section>
+          </q-item>
+        </template>
+        <template v-if="group.id === 'pieces'">
+          <q-item>
+            <q-item-section>
+              {{ $t("Stone Border Width") }}
+              <q-slider
+                v-model="theme.vars['piece-border-width']"
+                @input="preview"
+                @pan="hideWhilePanning"
+                :min="0"
+                :max="4"
+                :step="1"
+                markers
+                snap
+                label
+              />
+            </q-item-section>
+          </q-item>
+        </template>
         <!-- The relationships to the primary colour that the hues of the
              colours left to the theme lean towards -->
         <q-select
@@ -490,12 +486,6 @@ const COLOR_GROUPS = [
     ],
   },
   {
-    id: "board",
-    label: "Board",
-    icon: "board",
-    keys: ["board1", "board2", "board3"],
-  },
-  {
     id: "pieces",
     label: "Pieces",
     icon: "flats1",
@@ -504,6 +494,12 @@ const COLOR_GROUPS = [
         (part) => `player${player}${part}`
       )
     ),
+  },
+  {
+    id: "board",
+    label: "Board",
+    icon: "board",
+    keys: ["board1", "board2", "board3"],
   },
 ];
 const RING_COLOR_IDS = ["ring1", "ring2", "ring3", "ring4"];
@@ -589,6 +585,10 @@ export default {
             icon: "color",
             keys: PRIMARY_COLOR_IDS.filter(has),
           },
+          // The pieces' and the board's sections, for what shapes them
+          ...COLOR_GROUPS.filter(({ id }) => id !== "interface").map(
+            (group) => ({ ...group, label: this.$t(group.label), keys: [] })
+          ),
         ];
       }
       const elsewhere = [
@@ -610,7 +610,6 @@ export default {
     sections() {
       return [
         { id: "theme", label: this.$t("Theme"), icon: "color" },
-        { id: "style", label: this.$t("Style"), icon: "board_style" },
         ...this.colorGroups.map(({ id, label, icon }) => ({ id, label, icon })),
         {
           id: "rings",

@@ -237,22 +237,38 @@ test.describe("theme editor", () => {
     const links = page.locator("#theme-contents [data-section-link]");
     await expect(links).toHaveText([
       "Theme",
-      "Style",
       "Colors",
+      "Pieces",
+      "Board",
       "Rings",
       "PTN",
     ]);
+    // What shapes the pieces and the board is with them
+    const within = (section, text) =>
+      page
+        .locator(
+          `.theme-config [data-section="${section}"] .q-field__label, .theme-config [data-section="${section}"] .q-item__section`
+        )
+        .filter({ hasText: text });
+    await expect(within("board", "Board Style")).toHaveCount(1);
+    await expect(within("board", "Checker")).not.toHaveCount(0);
+    await expect(within("pieces", "Stone Border Width")).toHaveCount(1);
+    await expect(
+      page.locator('.theme-config [data-section="style"]')
+    ).toHaveCount(0);
     // Manual Mode has every colour, in sections of their own
     await setManualMode(page, true);
     await expect(links).toHaveText([
       "Theme",
-      "Style",
       "Interface",
-      "Board",
       "Pieces",
+      "Board",
       "Rings",
       "PTN",
     ]);
+    await expect(within("board", "Board Style")).toHaveCount(1);
+    await expect(within("board", "Checker")).not.toHaveCount(0);
+    await expect(within("pieces", "Stone Border Width")).toHaveCount(1);
 
     // A section chosen is scrolled to, under the header, and marked
     await page.locator('#theme-contents [data-section-link="rings"]').click();
