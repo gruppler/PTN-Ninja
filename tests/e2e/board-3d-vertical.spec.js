@@ -1491,22 +1491,34 @@ test("a change of the gap other than a toggle of the large coordinates is taken 
       await toViewport(1280, 720);
     }
     // 3D, where the em is at its most (30px), so that the gap in squares
-    // changes with the board's size
+    // changes with the board's size; and where it is just under its most,
+    // so that the coordinates' column changes by a fraction of a pixel,
+    // which the board's observer does not report (the scene is measured
+    // again once the new em is rendered: Board's squareSize watcher), and
+    // the gap in squares by a fraction of a thousandth only (about 1.5e-4),
+    // there for the scene to settle on the DOM as it is (atRest)
     await enter3D(page);
-    await toViewport(2560, 1440);
-    await atRest(page);
-    for (const shown of [false, true]) {
-      const label = `3d, turn indicator ${shown ? "on" : "off"}`;
-      const list = await turnFrames(shown, true);
-      const [first, last] = [list[0][0], list[list.length - 1][0]];
-      expect(
-        Math.abs(last - first),
-        `${label}: the gap changes`
-      ).toBeGreaterThan(1e-3);
-      list.forEach(([target, drawn], i) =>
-        expect(drawn, `${label}: the gap drawn at frame ${i}`).toBe(target)
-      );
+    for (const [width, height, changes] of [
+      [2560, 1440, 1e-3],
+      [1920, 1200, 0],
+    ]) {
+      await toViewport(width, height);
       await atRest(page);
+      for (const shown of [false, true]) {
+        const label = `3d at ${width}x${height}, turn indicator ${
+          shown ? "on" : "off"
+        }`;
+        const list = await turnFrames(shown, true);
+        const [first, last] = [list[0][0], list[list.length - 1][0]];
+        expect(
+          Math.abs(last - first),
+          `${label}: the gap changes`
+        ).toBeGreaterThan(changes);
+        list.forEach(([target, drawn], i) =>
+          expect(drawn, `${label}: the gap drawn at frame ${i}`).toBe(target)
+        );
+        await atRest(page);
+      }
     }
   } finally {
     await setUI(page, "turnIndicator", true);

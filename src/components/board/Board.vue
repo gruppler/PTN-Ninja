@@ -2910,6 +2910,15 @@ export default {
         (4 * ANIMATION_MS) / this.animationSpeed + 200
       );
     },
+    // A new square size changes the coordinates' em, and with it the
+    // y-axis's column and the board's place by what may be a fraction of a
+    // pixel, which the board's observer does not report: the scene is
+    // measured again once that is rendered
+    squareSize() {
+      if (this.sceneWanted) {
+        this.$nextTick(this.measureScene);
+      }
+    },
     // (the reserve shown or hidden: the gap at once)
     "$store.state.ui.unplayedPieces"() {
       this.gapEased();
