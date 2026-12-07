@@ -1834,6 +1834,55 @@ test("a window narrowed while a game loads leaves no drawer docked", async ({
   }
 });
 
+// The same in an embed, whose size follows the host page's
+test("an embed narrowed while a game loads leaves no drawer docked", async ({
+  page,
+}) => {
+  await page.route("**/embed-host", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body:
+        "<style>body{margin:0}iframe{display:block;width:100vw;" +
+        'height:100vh;border:0}</style><iframe id="embed" src="/">' +
+        "</iframe>",
+    })
+  );
+  try {
+    await page.goto("/embed-host");
+    await page.frameLocator("#embed").locator(".board-space").waitFor();
+    const frame = await (
+      await page.locator("#embed").elementHandle()
+    ).contentFrame();
+    const drawer = () =>
+      frame.evaluate(() => {
+        let vm = document.querySelector("#left-drawer").__vue__;
+        while (vm && vm.$options.name !== "QDrawer") vm = vm.$parent;
+        return {
+          width: vm.layout.totalWidth,
+          prevented: document.qScrollPrevented === true,
+          space: document.querySelector(".board-space").offsetWidth,
+        };
+      });
+    await frame.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["showPTN", true])
+    );
+    await expect
+      .poll(async () => (await drawer()).space)
+      .toBeLessThan(1280 - 200);
+    await frame.evaluate(() => window.app.$q.loading.show());
+    await expect.poll(async () => (await drawer()).prevented).toBe(true);
+    await page.setViewportSize({ width: 340, height: 800 });
+    await expect.poll(async () => (await drawer()).width).toBe(340);
+    await frame.evaluate(() => window.app.$q.loading.hide());
+    await expect.poll(async () => (await drawer()).prevented).toBe(false);
+    await expect.poll(async () => (await drawer()).space).toBe(340);
+  } finally {
+    await page.unroute("**/embed-host");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openApp(page);
+  }
+});
+
 // Evening the coordinates' bands only ever trims the frame: on boards from
 // 320 to 1600px wide, in both layouts, no edge of it reaches past where it
 // was with the margin all round (the container and the margin)

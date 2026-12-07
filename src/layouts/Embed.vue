@@ -95,6 +95,7 @@
     <q-drawer
       v-if="!$store.state.ui.disablePTN"
       id="left-drawer"
+      ref="leftDrawer"
       v-model="showPTN"
       side="left"
       :width="panelWidth"
@@ -121,6 +122,7 @@
     <q-drawer
       v-if="!$store.state.ui.disableText"
       id="right-drawer"
+      ref="rightDrawer"
       v-model="showText"
       side="right"
       :width="panelWidth"
@@ -187,10 +189,12 @@ import { postMessage, withoutEcho } from "../utilities";
 import { isModalRoute } from "../utils/seamlessDialogs";
 
 import { Platform } from "quasar";
+import drawersToWidth from "./drawersToWidth";
 import { forEach, isEqual, pick } from "lodash";
 
 export default {
   name: "EmbedLayout",
+  mixins: [drawersToWidth],
   components: {
     Board,
     CurrentMove,
