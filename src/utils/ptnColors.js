@@ -12,7 +12,9 @@
 // A theme can name colour harmonies (`theme.harmonies`): the hues that stand
 // in those relationships to its primary colour. Each part's hue is then drawn
 // towards the nearest of them instead, as is the hue of every colour the
-// theme derives from another (themes.js).
+// theme derives from another (themes.js). A section of the theme editor can
+// name harmonies of its own (`theme.sectionHarmonies`), which stand in for
+// the theme's for the colours of that section left to the theme.
 
 import { colors } from "quasar";
 import {
@@ -73,6 +75,14 @@ export const HARMONIES = {
   tetradic: [0, 90, 180, 270],
 };
 export const HARMONY_IDS = Object.keys(HARMONIES);
+// The theme editor's sections with harmonies of their own
+export const THEME_SECTION_IDS = [
+  "interface",
+  "pieces",
+  "board",
+  "rings",
+  "ptn",
+];
 // How far a part's hue goes towards the nearest of them: not all the way,
 // so that parts stay apart, and a loss stays nearer red than a road
 const HARMONY_PULL = 0.65;
@@ -95,9 +105,47 @@ const themeHue = (theme) => {
   return most.c > GREY ? most.h : null;
 };
 
-// The hues of the theme's harmonies, in degrees, each once
-export const harmonyHues = (theme) => {
-  const ids = (theme.harmonies || []).filter((id) => id in HARMONIES);
+const harmonyList = (ids) =>
+  Array.isArray(ids) ? ids.filter((id) => id in HARMONIES) : [];
+
+// The sections whose colours follow only harmonies of their own, never the
+// theme's: the rings, which a theme's harmonies left as they were
+const OWN_HARMONY_SECTIONS = ["rings"];
+
+// The harmonies a section's colours follow: its own, or, without any, the
+// theme's (but for the rings)
+export const sectionHarmonyIds = (theme, section = null) => {
+  const own =
+    section && theme.sectionHarmonies
+      ? harmonyList(theme.sectionHarmonies[section])
+      : [];
+  return own.length || OWN_HARMONY_SECTIONS.includes(section)
+    ? own
+    : harmonyList(theme.harmonies);
+};
+
+// A theme's section harmonies with only the sections and harmonies there are,
+// each once; null if that leaves none
+export const cleanSectionHarmonies = (sectionHarmonies) => {
+  if (!sectionHarmonies || typeof sectionHarmonies !== "object") {
+    return null;
+  }
+  const clean = {};
+  THEME_SECTION_IDS.forEach((section) => {
+    const ids = harmonyList(sectionHarmonies[section]).filter(
+      (id, index, all) => all.indexOf(id) === index
+    );
+    if (ids.length) {
+      clean[section] = ids;
+    }
+  });
+  return Object.keys(clean).length ? clean : null;
+};
+
+// The hues of the harmonies a section's colours follow (sectionHarmonyIds),
+// in degrees, each once
+export const harmonyHues = (theme, section = null) => {
+  const ids = sectionHarmonyIds(theme, section);
   if (!ids.length) {
     return [];
   }
@@ -117,6 +165,24 @@ export const harmonyHues = (theme) => {
   return hues;
 };
 
+// The colours a harmony offers a theme: its primary colour turned to each of
+// the harmony's hues, to show what choosing it would bring
+export const harmonyPreview = (theme, id) => {
+  const base = themeHue(theme);
+  const primary = theme.colors && theme.colors.primary;
+  if (base === null || typeof primary !== "string" || !(id in HARMONIES)) {
+    return [];
+  }
+  const color = toOklch(opaque(primary));
+  // A grey primary colour has no hue to show: the previews are vivid instead
+  if (color.c <= GREY) {
+    color.c = VIVID_REFERENCE;
+  }
+  return HARMONIES[id].map((turn) =>
+    fromOklch({ ...color, h: (base + turn + 360) % 360 })
+  );
+};
+
 // A hue drawn towards the nearest of the theme's harmony hues
 const harmonizeHue = (h, anchors) => {
   const delta = anchors
@@ -126,11 +192,11 @@ const harmonizeHue = (h, anchors) => {
 };
 
 // A colour the theme derives from another, with its hue drawn towards the
-// nearest of the theme's harmony hues: as light, as vivid (if a screen shows
-// it) and as opaque as it was. A grey is left as it is, as is every colour of
-// a theme without harmonies.
-export const harmonizeColor = (theme, hex) => {
-  const anchors = harmonyHues(theme);
+// nearest of the hues of the harmonies its section follows: as light, as
+// vivid (if a screen shows it) and as opaque as it was. A grey is left as it
+// is, as is every colour without harmonies to follow.
+export const harmonizeColor = (theme, hex, section = null) => {
+  const anchors = harmonyHues(theme, section);
   if (!anchors.length || typeof hex !== "string") {
     return hex;
   }
@@ -192,7 +258,7 @@ export const autoPtnColor = (theme, role, surface) => {
   // The theme's part in it: how vivid, and a lean towards the nearest hue of
   // its harmonies, or, without any, towards its primary colour if that's near
   let { h } = seed;
-  const anchors = harmonyHues(theme);
+  const anchors = harmonyHues(theme, "ptn");
   if (anchors.length) {
     ({ h } = harmonizeHue(h, anchors));
   } else {
@@ -240,15 +306,6 @@ const sameColor = (a, b) =>
   typeof a === "string" &&
   typeof b === "string" &&
   a.toLowerCase() === b.toLowerCase();
-
-// The keys of the PTN colours the theme leaves to be picked: those it doesn't
-// set, or sets to what would be picked anyway
-export const autoPtnKeys = (theme) => {
-  const picked = autoPtnColors(theme);
-  return PTN_COLOR_KEYS.filter(
-    (key) => !theme.colors[key] || sameColor(theme.colors[key], picked[key])
-  );
-};
 
 // Pick the PTN colours under `keys` again, for a theme whose other colours
 // have changed; every one the theme doesn't have, by default

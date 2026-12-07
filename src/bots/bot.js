@@ -1090,6 +1090,13 @@ export default class Bot {
         this.setState({ lockedQueue: rest });
         return false;
       }
+      if (nextPly.result && nextPly.result.type !== "1") {
+        // The line has reached its end: there is nothing to search there,
+        // so the lock lets go and the search follows the board again
+        this.clearInteractiveLock();
+        this.analyzeInteractive();
+        return true;
+      }
       this._liveMinimumSavedTPS = null;
       this._softLimitDepth = null;
       this.setInteractiveLock({

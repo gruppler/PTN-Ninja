@@ -320,8 +320,8 @@ export default {
         (ply) =>
           ply.text + (options.evalText && getSuffix ? getSuffix(ply) : "")
       );
-      options.hlSquares = options.highlightSquares;
-      options.hlPieces = options.highlightPieces;
+      options.hlSquares = Boolean(options.highlightSquares);
+      options.hlPieces = Boolean(options.highlightPieces);
       options.hideFlatWinHighlights = !options.flatWinHighlights;
       options.transform = this.$store.state.ui.boardTransform;
 

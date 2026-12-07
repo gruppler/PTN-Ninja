@@ -6,6 +6,7 @@
 // live behind the dialog.
 const {
   clickBeside,
+  customSections,
   discard,
   discardQuestion,
   goHome,
@@ -266,9 +267,10 @@ test.afterEach(async ({ page }) => {
             !theme.id.startsWith(saved) && ![glassy, woody].includes(theme.id)
         ),
       ]);
-      for (const key of ["board3DQuality", "themeManualMode"]) {
-        await dispatch("ui/SET_UI", [key, state.ui.defaults[key]]);
-      }
+      await dispatch("ui/SET_UI", [
+        "board3DQuality",
+        state.ui.defaults.board3DQuality,
+      ]);
     },
     { saved: SAVED, glassy: GLASSY, woody: WOODY, empty: emptyMaterialSet() }
   );
@@ -620,14 +622,14 @@ test("the theme editor's see-through colour makes the part Glass", async ({
   page,
 }) => {
   await saveCopy(page, "classic");
-  // Player 1's flat colour given an alpha of 80 in the theme editor, in
-  // Manual Mode, and saved
-  await setUI(page, "themeManualMode", true);
+  // Player 1's flat colour given an alpha of 80 in the theme editor, its
+  // Pieces section set to Custom, and saved
   await page.evaluate(async () => {
     await window.app.$router.push("/theme").catch(() => {});
   });
   const editor = page.locator(".theme-config .dialog-content");
   await expect(editor).toBeVisible();
+  await customSections(page, ["pieces"]);
   const input = await reveal(
     editor
       .locator(".q-field")

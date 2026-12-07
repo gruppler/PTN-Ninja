@@ -127,7 +127,7 @@ test("an image link carries the position the image is drawn from", async ({
   expect(params.hl).toBeUndefined();
   expect(params.plyIsDone).toBeUndefined();
 
-  // Outlining the pieces takes the place of highlighting the squares
+  // The pieces outlined and the squares not highlighted
   await setImageConfig(page, {
     highlightPieces: true,
     highlightSquares: false,
@@ -135,6 +135,20 @@ test("an image link carries the position the image is drawn from", async ({
   params = await linkParams(page);
   expect(params.hlPieces).toBe("true");
   expect(params.hlSquares).toBe("false");
+
+  // Both: the link asks for the pieces, and leaves out the squares, which
+  // the renderer highlights unless told not to
+  await setImageConfig(page, {
+    highlightPieces: true,
+    highlightSquares: true,
+  });
+  params = await linkParams(page);
+  expect(params.hlPieces).toBe("true");
+  expect(params.hlSquares).toBeUndefined();
+  await setImageConfig(page, {
+    highlightPieces: true,
+    highlightSquares: false,
+  });
 
   // A ply not yet played: the position as it stands, and the ply to mark
   await undoPly(page);

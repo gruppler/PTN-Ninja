@@ -210,11 +210,8 @@ const setDown = (before, after) => {
 
 // The pieces a move that never left its own square set down there as it
 // ended, by a tap, a move hotkey, Escape or choosing a piece from the
-// reserve: all of them still on that square, in the same game. It sounds
-// when the hand set some down there before (`lowered`: the last piece of a
-// whole stack lowered piece by piece), or when every piece in it lands back
-// on the rest of its own stack (each above the board, z > 0). Putting back
-// a whole stack, or a lone piece, onto the bare square is silent.
+// reserve: all of them still on that square, in the same game. A whole hand
+// put back lands as the rest of one partly set down does.
 const settled = (state, before, after) => {
   if (
     before.squares !== 1 ||
@@ -225,15 +222,11 @@ const settled = (state, before, after) => {
     return [];
   }
   const pieces = state.game.board.pieces;
-  if (
-    !before.pieces.every(
-      (id) => pieces[id] && pieces[id].square === before.origin
-    )
-  ) {
-    return [];
-  }
-  const onStack = before.pieces.every((id) => pieces[id].z > 0);
-  return before.lowered || onStack ? before.pieces : [];
+  return before.pieces.every(
+    (id) => pieces[id] && pieces[id].square === before.origin
+  )
+    ? before.pieces
+    : [];
 };
 
 // The pieces a move made by taps returned to its own square: it had left it,
@@ -381,8 +374,8 @@ export default ({ store }) => {
       });
     }
 
-    // A move that never left its own square ended there after setting some
-    // pieces down on it: the rest land too
+    // A move that never left its own square ended there: what was still in
+    // hand lands on it
     if (
       [
         "game/SELECT_SQUARE",

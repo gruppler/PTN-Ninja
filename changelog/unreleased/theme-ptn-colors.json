@@ -3,11 +3,15 @@
   "changes": [
     {
       "type": "added",
-      "description": "Themes have PTN colors, picked automatically to read well on each theme's pieces and panel. The theme editor's Manual Mode sets them by hand."
+      "description": "Themes have PTN colors, picked automatically to read well on each theme's pieces and panel."
     },
     {
       "type": "added",
-      "description": "A theme's Color Harmony (complementary, triadic, and others) steers the hues of the colors it derives from others, and of its automatic PTN colors."
+      "description": "A theme's Color Harmony (complementary, triadic, and others) steers the hues of the colors it derives from others, and of its automatic PTN colors. Each section can have a harmony of its own."
+    },
+    {
+      "type": "changed",
+      "description": "The theme editor's Manual Mode is replaced by an Automatic or Custom choice for each section: Interface, Pieces, Board, Rings and PTN."
     },
     {
       "type": "changed",

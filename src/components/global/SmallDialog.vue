@@ -49,6 +49,21 @@ import maximizableDialog from "./maximizableDialog";
 
 // Marks the control whose Enter or Space is its own (src/boot/shortkey.js)
 const OWN_KEYS = "data-own-keys";
+// Keys a menu of its own (a colour picker, a select), open, takes from the
+// game: its sliders, its lightness and chroma square, its options
+const MENU_KEYS = [
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "Enter",
+  " ",
+  "Escape",
+];
 
 // How a sheet at the foot of the screen eases to its new height, maximized
 // or restored ($generic-hover-transition)
@@ -95,7 +110,7 @@ export default {
     // dialog leaves the key to it, and the game doesn't get it
     holdEscape: Boolean,
     // Called in place of closing it on Escape, so it can ask first (the
-    // materials editor's unsaved changes to the theme)
+    // editors' unsaved changes to the theme)
     requestClose: Function,
   },
   data() {
@@ -170,14 +185,25 @@ export default {
     },
   },
   watch: {
-    // Moved (beside another dialog, or by the user): it opens and closes
-    // (Quasar's scale) about its own middle, not the window's, so it never
-    // sweeps across what is beside it
+    // Seamless and moved (beside another dialog, or by the user): it opens
+    // and closes (Quasar's scale) about its own middle, not the window's,
+    // so it never sweeps across what is beside it. (A modal dialog keeps
+    // Quasar's own.)
     moveOffset({ x, y }) {
-      const inner = this.$refs.content && this.$refs.content.parentElement;
+      if (!this.seamless) {
+        return;
+      }
+      const card = this.$refs.content;
+      const inner = card && card.parentElement;
       if (inner) {
+        // (from where it rests unmoved: the window's middle, or, the theme
+        // editor's, against its right edge)
+        const homeX =
+          card.offsetLeft + card.offsetWidth / 2 - inner.clientWidth / 2;
+        const homeY =
+          card.offsetTop + card.offsetHeight / 2 - inner.clientHeight / 2;
         inner.style.transformOrigin =
-          x || y ? `calc(50% + ${x}px) calc(50% + ${y}px)` : "";
+          x || y ? `calc(50% + ${homeX + x}px) calc(50% + ${homeY + y}px)` : "";
       }
     },
     // A sheet at the foot of the screen (position "bottom"), or a dialog
@@ -288,6 +314,24 @@ export default {
     window.removeEventListener("keyup", this.keyup, true);
   },
   methods: {
+    // Its own menus (colour pickers, selects) open now, not on their way
+    // out: the elements Quasar draws them in, outside the dialog. Any other
+    // menu (the game's) is not its own.
+    openMenus() {
+      const menus = [];
+      const walk = (vm) =>
+        vm.$children.forEach((child) => {
+          if (child.$options.name === "QMenu" && child.showing === true) {
+            const element = child.__portal && child.__portal.$el;
+            if (element && element.nodeType === Node.ELEMENT_NODE) {
+              menus.push(element);
+            }
+          }
+          walk(child);
+        });
+      walk(this);
+      return menus;
+    },
     // Focus inside it: on the dialog (as it opens) or one of its controls
     hasFocus() {
       const content = this.$refs.content;
@@ -298,11 +342,22 @@ export default {
     },
     keydown(event) {
       const focused = document.activeElement;
-      if (event.key === "Escape" && focused && focused.closest(".q-menu")) {
-        // Escape in a menu (one of its own, portalled out of it: a colour
-        // picker, a select) closes the menu, and is not the game's too
-        focused.setAttribute(OWN_KEYS, "");
-        return;
+      const menus = MENU_KEYS.includes(event.key) ? this.openMenus() : [];
+      if (menus.length) {
+        if (focused && menus.some((menu) => menu.contains(focused))) {
+          // In a menu of its own (portalled out of it: a colour picker's
+          // sliders and square, a select's options), these keys are the
+          // menu's, Escape closing it, and never the game's
+          focused.setAttribute(OWN_KEYS, "");
+          return;
+        }
+        if (event.key === "Escape") {
+          // A menu of its own open, focus not yet moved into it (on the
+          // control that opened it, or the page): Escape closes the menu,
+          // and is not the game's too
+          (focused || document.body).setAttribute(OWN_KEYS, "");
+          return;
+        }
       }
       if (!this.hasFocus()) {
         return;
@@ -312,16 +367,14 @@ export default {
         return;
       }
       if (event.key === "Escape") {
-        // Escape closes it, as Close does; not while a menu or popup of
-        // its own is open, which Escape closes first
-        if (!document.querySelector(".q-menu")) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (this.requestClose) {
-            this.requestClose();
-          } else {
-            this.$refs.dialog.hide();
-          }
+        // Escape closes it, as Close does (an open menu of its own has
+        // had it above)
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.requestClose) {
+          this.requestClose();
+        } else {
+          this.$refs.dialog.hide();
         }
       } else if (
         (event.key === "Enter" || event.key === " ") &&
@@ -337,7 +390,7 @@ export default {
       }
     },
     keyup(event) {
-      if (["Enter", " ", "Escape"].includes(event.key)) {
+      if (MENU_KEYS.includes(event.key)) {
         const marked = document.querySelectorAll(`[${OWN_KEYS}]`);
         // (after vue-shortkey's own keyup listener has let it pass)
         setTimeout(() =>
@@ -468,7 +521,7 @@ export default {
     },
     hide() {
       if (this.goBack) {
-        this.$router.go(-1);
+        this.$router.back();
       }
     },
   },

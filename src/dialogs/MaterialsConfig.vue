@@ -578,9 +578,9 @@ export default {
         this.sendMaterials();
       }
     },
-    // Colour writes (Glass and Opacity), as Manual Mode makes them; null
-    // takes a Wall or Capstone Border's own colour away, to follow its
-    // fallback again
+    // Colour writes (Glass and Opacity), as the theme editor's Custom makes
+    // them; null takes a Wall or Capstone Border's own colour away, to
+    // follow its fallback again
     setColors(changes) {
       Object.entries(changes).forEach(([key, value]) => {
         if (value === null) {

@@ -4,7 +4,14 @@
 // walls on the 2D board and the narrow edges of flats and walls in 3D, the
 // Capstone Border (player{n}capborder) capstones' borders. A theme with
 // neither of the new ones draws as it did.
-const { test, expect, loadPTN, reveal } = require("./helpers");
+const {
+  test,
+  expect,
+  customSections,
+  goHome,
+  loadPTN,
+  reveal,
+} = require("./helpers");
 const {
   setUI,
   saveTheme,
@@ -244,10 +251,12 @@ test.describe("Theme editor", () => {
       page.locator('.q-dialog [class*="-enter-active"]')
     ).toHaveCount(0);
   };
-  // The colour fields, in Manual Mode, scrolled into view
+  // The pieces' colour fields (the section set to Custom), scrolled into
+  // view
   const openColors = async (page) => {
     await go(page, "/theme");
     await expect(card(page)).toBeVisible();
+    await customSections(page, ["pieces"]);
     await reveal(field(page, "player1flat"));
     await expect(field(page, "player1flat")).toBeVisible();
   };
@@ -260,22 +269,13 @@ test.describe("Theme editor", () => {
   const stored = (page, key) =>
     page.evaluate((key) => window.app.$store.state.ui.theme.colors[key], key);
 
-  let manual;
   test.beforeEach(async ({ page }) => {
-    manual = await page.evaluate(
-      () => window.app.$store.state.ui.themeManualMode
-    );
-    await setUI(page, "themeManualMode", true);
     await page.setViewportSize({ width: 1280, height: 900 });
   });
   test.afterEach(async ({ page }) => {
-    await page.evaluate(async () => {
-      if (!["local", "game"].includes(window.app.$route.name)) {
-        await window.app.$router.replace("/").catch(() => {});
-      }
-    });
+    // (the theme editor's unsaved changes discarded, if it asks)
+    await goHome(page, { replace: true });
     await expect(page.locator(".q-dialog")).toHaveCount(0);
-    await setUI(page, "themeManualMode", manual);
   });
 
   test("each player's piece colours read Flat, Wall, Capstone, Border, Capstone Border", async ({

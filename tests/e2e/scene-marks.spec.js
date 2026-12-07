@@ -143,11 +143,12 @@ test("square marks follow the 2D board's styles", async ({ page }) => {
     await dispatch("game/LAST");
     expect(await squareMarks(page)).toEqual({ b2: { current: 0.75 } });
 
-    // (c) Highlight Last Move: Pieces
+    // (c) Highlight Pieces on too: the squares stay marked, as on the 2D
+    // board, where the two are each their own
     await setUI(page, "highlightPieces", true);
-    expect(anyCurrent(await squareMarks(page))).toBe(false);
+    expect(await squareMarks(page)).toEqual({ b2: { current: 0.75 } });
     await setUI(page, "highlightPieces", false);
-    // (d) None
+    // (d) Highlight Squares off
     await setUI(page, "highlightSquares", false);
     expect(anyCurrent(await squareMarks(page))).toBe(false);
     await setUI(page, "highlightSquares", true);

@@ -152,7 +152,7 @@ To **right-click** on a touchscreen device, try **long-pressing**.
 
 :::
 
-The last move is highlighted on the board. Choose how in **Highlight Last Move**, in the **Board Preferences** menu or in **Settings** under Board, On the Board: by its **Squares**, by outlining its **Pieces**, or **None**.
+The last move is highlighted on the board. **Highlight Squares** highlights the squares it touched, and **Highlight Pieces** outlines the pieces it moved. Turn on either, both or neither, in the **Board Preferences** menu or in **Settings** under Board, On the Board.
 
 ## Move Pieces
 
@@ -802,7 +802,7 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 
 - Access the theme editor directly using <kbd>Shift</kbd><kbd>T</kbd>.
 - Themes can be exported as JSON text, enabling you to share your theme with others.
-- In **Manual Mode**, each player's piece colours are Flat, Wall, Capstone, Border and Capstone Border. Walls take the Wall colour (in 3D, so do the narrow edges of flats and walls), and capstones the Capstone colour with the Capstone Border round them. Until you give it a colour of its own, the Wall follows the Capstone colour and the Capstone Border follows the Border, and their fields show a link; a see-through Capstone colour makes a following Wall see-through too. The link button beside a Wall or Capstone Border of its own makes it follow again.
+- With the Pieces section set to **Custom**, each player's piece colours are Road, Flat, Wall, Capstone, Border and Capstone Border. Walls take the Wall colour (in 3D, so do the narrow edges of flats and walls), and capstones the Capstone colour with the Capstone Border round them. Until you give it a colour of its own, the Wall follows the Capstone colour and the Capstone Border follows the Border, and their fields show a link; a see-through Capstone colour makes a following Wall see-through too. The link button beside a Wall or Capstone Border of its own makes it follow again.
 - A theme of your own can carry 3D materials, which go with it in its code when you share it. Edit them in the materials editor under **This Theme's** (its button is in the theme editor's header); **Use My Materials** there gives the theme a copy of yours, and **Remove Materials** takes them away. **Show My Materials**, in Settings, decides which show. Glass is the theme's colours either way.
 - **Import Theme**, in **Settings** under Board, Theme, loads a theme from JSON text on your clipboard without opening the theme editor. If the clipboard can't be read, a box opens to paste the text into. For a custom theme, **Copy Theme** beside it copies the current theme's text.
 
@@ -814,14 +814,27 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 
 :::
 
-- **The big square** shows every version of the current hue. Drag up for lighter, down for darker, right for more vivid, left for greyer. The dark area is colors a screen can't show.
+- **The big square** shows every version of the current hue. Drag up for lighter, down for darker, right for more vivid, left for greyer. Colors a screen can't show are darkened.
 - **The rainbow slider** changes the hue.
-- **The checkered slider** changes how see-through the color is.
+- **The checkered slider** changes how transparent the color is.
 - **L, C, H, A** are the same four values as numbers: lightness, chroma, hue and opacity.
 - **The hex box** accepts a color code typed or pasted in.
-- **The round swatches** are the same color at each hue of the theme's Color Harmony.
+- **The round swatches** are the same color at each hue of the Color Harmony, or of its section's Harmony.
 - **The small squares** are the theme's other colors. **Click** one to copy it.
 - The arrow in the title puts the color back to what it was when the theme editor opened.
+
+:::
+
+## Automatic and Custom
+
+**Colors**, the theme editor's first section of colors, has the five the rest follow. Each section after it (Interface, Pieces, Board, Rings and PTN) is **Automatic** or **Custom**, chosen by the buttons beside its name.
+
+:::
+
+- **Automatic** hides the section's colors and works each one out from the theme's colors.
+- **Custom** shows every color of the section. Each stays automatic until you set it; the arrow beside a color you've set returns it to automatic.
+- A section opens as Custom if the theme sets any of its colors.
+- Choosing Automatic for a section with colors you've set asks first, then returns them all to automatic.
 
 :::
 
@@ -838,12 +851,13 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 - **Triadic**: three hues evenly spaced.
 - **Tetradic**: four hues evenly spaced.
 - Choose more than one to combine them, or none to leave colors as they are.
-- With **Manual Mode** off, every color that follows another is adjusted. With it on, colors you have set stay as you set them.
+- Colors you have set stay as you set them.
+- Each section has a **Harmony** of its own, which its automatic colors follow instead. With none chosen, they follow the theme's, except the rings: the theme's harmony leaves them as they are, and only the Rings section's own harmony tints them, each ring taking its hues in turn.
 
 :::
 
 ## PTN Colors
 
-The colors of move notation (counts, pieces, drops and results) are picked automatically so they read well on each player's color and on the panel. Turn on **Manual Mode** to set any of them yourself; the arrow beside a color you've set returns it to automatic.
+The colors of move notation (counts, pieces, drops and results) are picked automatically so they read well on each player's color and on the panel. Choose **Custom** in the PTN section to set any of them yourself.
 
 **Text Shadow**, under the sample, sets how far the glow around the squares of moves not yet played spreads, so they read on any panel; at 0% there is none.

@@ -5,7 +5,8 @@ const { test, expect } = require("@playwright/test");
  * A theme's PTN colours: one for each part of a ply or result that has a
  * colour of its own, on each surface PTN is drawn on (a played ply's chip in
  * either player's colour, and the panel). Each is picked to read on its
- * surface unless the theme sets it, in the theme editor's Manual Mode.
+ * surface unless the theme sets it, in the theme editor's PTN section, in
+ * Custom.
  */
 
 const ROLES = ["Count", "Special", "Drops", "Road", "Flat", "Loss"];
@@ -27,15 +28,34 @@ const themeColors = (page) =>
 // The editor's field for a colour, and what it says of a PTN colour
 const field = (page, key) =>
   page.locator(`.theme-config input[data-color="${key}"]`);
-const source = (page, key) => field(page, key).getAttribute("data-ptn-source");
+const source = (page, key) =>
+  field(page, key).getAttribute("data-color-source");
 const setColor = (page, key, value) => field(page, key).fill(value);
 
-const setManualMode = (page, value) =>
-  page.evaluate(
-    (value) =>
-      window.app.$store.dispatch("ui/SET_UI", ["themeManualMode", value]),
-    value
-  );
+// A section of the theme editor, Automatic ("auto") or Custom ("custom"),
+// its colours left to the theme where it asks
+const setSectionMode = async (page, section, mode) => {
+  const element = page.locator(`.theme-config [data-section="${section}"]`);
+  if ((await element.getAttribute("data-mode")) === mode) {
+    return;
+  }
+  await element
+    .locator("[data-section-mode]")
+    .getByRole("button", { name: mode === "auto" ? "Automatic" : "Custom" })
+    .click();
+  const confirm = page.locator(".q-dialog:not(.theme-config)");
+  await expect
+    .poll(async () =>
+      (await confirm.count())
+        ? "asked"
+        : await element.getAttribute("data-mode")
+    )
+    .toMatch(new RegExp(`asked|${mode}`));
+  if (await confirm.count()) {
+    await confirm.getByRole("button", { name: "OK" }).click();
+  }
+  await expect(element).toHaveAttribute("data-mode", mode);
+};
 
 // The theme editor's slider for the text shadow, and setting it from the
 // keyboard: a page up or down is a tenth
@@ -233,26 +253,35 @@ test.describe("theme editor", () => {
   test("its sections are listed in the contents, which the header's button hides", async ({
     page,
   }) => {
-    await setManualMode(page, false);
     const links = page.locator("#theme-contents [data-section-link]");
     await expect(links).toHaveText([
       "Theme",
-      "Style",
       "Colors",
-      "Rings",
-      "PTN",
-    ]);
-    // Manual Mode has every colour, in sections of their own
-    await setManualMode(page, true);
-    await expect(links).toHaveText([
-      "Theme",
-      "Style",
       "Interface",
-      "Board",
       "Pieces",
+      "Board",
       "Rings",
       "PTN",
     ]);
+    // What shapes the pieces and the board is with them
+    const within = (section, text) =>
+      page
+        .locator(
+          `.theme-config [data-section="${section}"] .q-field__label, .theme-config [data-section="${section}"] .q-item__section`
+        )
+        .filter({ hasText: text });
+    await expect(within("board", "Board Style")).toHaveCount(1);
+    await expect(within("board", "Checker")).not.toHaveCount(0);
+    await expect(within("pieces", "Piece Border Width")).toHaveCount(1);
+    await expect(
+      page.locator('.theme-config [data-section="style"]')
+    ).toHaveCount(0);
+    // In Custom, as in Automatic
+    await setSectionMode(page, "board", "custom");
+    await setSectionMode(page, "pieces", "custom");
+    await expect(within("board", "Board Style")).toHaveCount(1);
+    await expect(within("board", "Checker")).not.toHaveCount(0);
+    await expect(within("pieces", "Piece Border Width")).toHaveCount(1);
 
     // A section chosen is scrolled to, under the header, and marked
     await page.locator('#theme-contents [data-section-link="rings"]').click();
@@ -283,7 +312,6 @@ test.describe("theme editor", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 800, height: 600 });
-    await setManualMode(page, false);
     await expect(page.locator("#theme-contents")).toHaveClass(
       /contents-drawer--overlay/
     );
@@ -312,32 +340,30 @@ test.describe("theme editor", () => {
     await expect(page.locator(".theme-config")).toHaveCount(0);
   });
 
-  test("shows sample PTN, and each PTN colour in Manual Mode only", async ({
+  test("shows sample PTN, and each PTN colour in Custom only", async ({
     page,
   }) => {
-    await setManualMode(page, false);
+    const ptn = page.locator('.theme-config [data-section="ptn"]');
+    await expect(ptn).toHaveAttribute("data-mode", "auto");
     await expect(page.locator(".theme-config .ptn-preview")).toHaveCount(1);
-    await expect(page.locator(".theme-config [data-ptn-source]")).toHaveCount(
-      0
-    );
-    await expect(
-      page.locator('.theme-config [data-section="ptn"]')
-    ).toContainText("Turn on Manual Mode");
+    await expect(ptn.locator("[data-color-source]")).toHaveCount(0);
+    await expect(ptn).toContainText("Choose Custom");
 
-    await setManualMode(page, true);
-    const fields = page.locator(".theme-config [data-ptn-source]");
+    await setSectionMode(page, "ptn", "custom");
+    await expect(page.locator(".theme-config .ptn-preview")).toHaveCount(1);
+    const fields = ptn.locator("[data-color-source]");
     await expect(fields).toHaveCount(KEYS.length);
     // Every one picked, until one is set
     expect(
-      await fields.evaluateAll((els) => els.map((el) => el.dataset.ptnSource))
+      await fields.evaluateAll((els) => els.map((el) => el.dataset.colorSource))
     ).toEqual(KEYS.map(() => "auto"));
-    await expect(page.locator(".theme-config [data-ptn-auto]")).toHaveCount(0);
+    await expect(ptn.locator("[data-auto-color]")).toHaveCount(0);
   });
 
   test("a picked PTN colour follows its surface; one that's set stays, until it's put back", async ({
     page,
   }) => {
-    await setManualMode(page, true);
+    await setSectionMode(page, "ptn", "custom");
     const before = await themeColors(page);
 
     // Player 1 from light to dark: its PTN colours are picked again
@@ -367,7 +393,7 @@ test.describe("theme editor", () => {
     expect((await themeColors(page)).ptnCount1).toBe("#ff00ff");
 
     // Put back
-    await page.locator('.theme-config [data-ptn-auto="ptnCount1"]').click();
+    await page.locator('.theme-config [data-auto-color="ptnCount1"]').click();
     await expect.poll(() => source(page, "ptnCount1")).toBe("auto");
     expect((await themeColors(page)).ptnCount1).not.toBe("#ff00ff");
   });
@@ -375,14 +401,14 @@ test.describe("theme editor", () => {
   test("a colour harmony steers the picked PTN colours, and is kept with the theme", async ({
     page,
   }) => {
-    await setManualMode(page, true);
+    await setSectionMode(page, "ptn", "custom");
     await setColor(page, "ptnCount1", "#ff00ff");
     await expect
       .poll(async () => (await themeColors(page)).ptnCount1)
       .toBe("#ff00ff");
     const before = await themeColors(page);
 
-    await page.locator(".theme-config [data-harmonies]").first().click();
+    await page.locator('.theme-config [data-harmonies="theme"]').click();
     await page.getByRole("option", { name: "Triadic" }).click();
     await page.keyboard.press("Escape");
     await expect
@@ -399,7 +425,7 @@ test.describe("theme editor", () => {
     // Without it, they're as they were
     await page
       .locator(".theme-config .q-field")
-      .filter({ has: page.locator("[data-harmonies]") })
+      .filter({ has: page.locator('[data-harmonies="theme"]') })
       .locator(".q-field__focusable-action")
       .click();
     await expect
@@ -413,7 +439,7 @@ test.describe("theme editor", () => {
     const choose = async (name) => {
       await page
         .locator(".theme-config .q-field")
-        .filter({ has: page.locator("[data-harmonies]") })
+        .filter({ has: page.locator('[data-harmonies="theme"]') })
         .locator(".q-select__dropdown-icon")
         .click();
       await page.getByRole("option", { name, exact: true }).click();
@@ -437,14 +463,30 @@ test.describe("theme editor", () => {
       }, hex);
     const apart = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 
-    // Every derived colour follows, where only the few they follow show
-    await setManualMode(page, false);
+    // Every derived colour follows, where their sections are Automatic
+    await setSectionMode(page, "interface", "auto");
+    await setSectionMode(page, "board", "auto");
     await setColor(page, "primary", "#8bc34a");
     await setColor(page, "secondary", "#607d8b");
     await expect
       .poll(async () => (await themeColors(page)).secondary)
       .toBe("#607d8b");
-    await page.waitForTimeout(200);
+    // The colours set have all been applied: the theme shown is the one
+    // being edited, with nothing still to come
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          let vm = document.querySelector(".theme-config").__vue__;
+          while (vm && vm.$options.name !== "ThemeConfig") {
+            vm = vm.$parent;
+          }
+          const shown = window.app.$store.state.ui.theme.colors;
+          return Object.keys(vm.theme.colors).every(
+            (key) => vm.theme.colors[key] === shown[key]
+          );
+        })
+      )
+      .toBe(true);
     const before = await themeColors(page);
     await choose("Monochromatic");
     await expect
@@ -460,8 +502,8 @@ test.describe("theme editor", () => {
     expect(after.secondary).toBe("#607d8b");
     expect(after.panel).not.toBe(before.panel);
 
-    // In Manual Mode, one that's set stays; the rest follow
-    await setManualMode(page, true);
+    // In Custom, one that's set stays; the rest follow
+    await setSectionMode(page, "board", "custom");
     await setColor(page, "board1", "#123456");
     await expect
       .poll(async () => (await themeColors(page)).board1)
@@ -474,7 +516,6 @@ test.describe("theme editor", () => {
   });
 
   test("colours are picked by lightness, chroma and hue", async ({ page }) => {
-    await setManualMode(page, false);
     await page
       .locator(".theme-config .q-field")
       .filter({ has: page.locator('input[data-color="primary"]') })
@@ -514,8 +555,8 @@ test.describe("theme editor", () => {
   test("the text shadow's slider sets its blur, down to none, as the preview shows", async ({
     page,
   }) => {
-    for (const manualMode of [false, true]) {
-      await setManualMode(page, manualMode);
+    for (const mode of ["custom", "auto"]) {
+      await setSectionMode(page, "ptn", mode);
       await expect(shadowSlider(page)).toBeVisible();
     }
     const preview = page
@@ -535,6 +576,55 @@ test.describe("theme editor", () => {
 
     await setShadow(page, 1);
     await expect.poll(() => textShadow(preview)).toMatchObject({ blur: 1 });
+  });
+
+  test("a PTN colour or the text shadow is edited with the editor in sight, a board colour with it hidden", async ({
+    page,
+  }) => {
+    await setSectionMode(page, "ptn", "custom");
+    await setSectionMode(page, "board", "custom");
+    const dialog = page.locator(".q-dialog.theme-config");
+    const card = dialog.locator(".q-dialog__inner > *").first();
+    const opacity = () => card.evaluate((el) => getComputedStyle(el).opacity);
+    const openPicker = (fields) =>
+      fields.first().locator(".q-field__append .q-btn").last().click();
+    const picker = page.locator(".oklch-picker");
+
+    // A PTN colour: its sample is in the editor, which stays
+    await openPicker(
+      page
+        .locator('.theme-config [data-section="ptn"] .q-field')
+        .filter({ has: page.locator("input[data-color]") })
+    );
+    await expect(picker).toBeVisible();
+    await expect(dialog).not.toHaveClass(/seethrough/);
+    expect(await opacity()).toBe("1");
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+
+    // The text shadow, dragged
+    const thumb = await shadowSlider(page)
+      .locator(".q-slider__thumb")
+      .boundingBox();
+    await page.mouse.move(
+      thumb.x + thumb.width / 2,
+      thumb.y + thumb.height / 2
+    );
+    await page.mouse.down();
+    await page.mouse.move(thumb.x - 30, thumb.y + thumb.height / 2, {
+      steps: 5,
+    });
+    await expect(dialog).not.toHaveClass(/seethrough/);
+    await page.mouse.up();
+
+    // A board colour: the board is behind the editor, which hides
+    await openPicker(
+      page
+        .locator(".theme-config .q-field")
+        .filter({ has: page.locator('input[data-color="board1"]') })
+    );
+    await expect(picker).toBeVisible();
+    await expect(dialog).toHaveClass(/seethrough/);
   });
 
   test("the text shadow is saved, exported and imported with the theme", async ({
@@ -604,7 +694,7 @@ test.describe("theme editor", () => {
   test("a saved theme keeps only the PTN colours that were set", async ({
     page,
   }) => {
-    await setManualMode(page, true);
+    await setSectionMode(page, "ptn", "custom");
     await setColor(page, "ptnLoss2", "#ff8800");
     await expect
       .poll(async () => (await themeColors(page)).ptnLoss2)
@@ -666,7 +756,8 @@ test.describe("theme editor", () => {
   test("a PTN colour's picker leaves the editor in sight; a board colour's hides it", async ({
     page,
   }) => {
-    await setManualMode(page, true);
+    await setSectionMode(page, "ptn", "custom");
+    await setSectionMode(page, "board", "custom");
     const content = page.locator(".theme-config .dialog-content");
     const opacity = () =>
       content.evaluate((el) => getComputedStyle(el).opacity);
@@ -700,7 +791,7 @@ test.describe("theme editor", () => {
   // (task 63, C) A PTN colour's hint (Automatic or Custom) under its field
   // leaves room before the next field
   test("each PTN colour's hint clears the next field", async ({ page }) => {
-    await setManualMode(page, true);
+    await setSectionMode(page, "ptn", "custom");
     const fields = page.locator(
       '.theme-config [data-section="ptn"] .q-field:has(input[data-color])'
     );

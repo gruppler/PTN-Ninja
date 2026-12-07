@@ -380,6 +380,50 @@ test.describe("Live-follow analysis", () => {
     expect(s.queue).toEqual([]);
   });
 
+  test("a lock lets go once its line ends the game", async ({ page }) => {
+    // Black holds d5, e5 and f5: three more make a road along rank 5
+    await page.evaluate(() =>
+      window.app.$store.commit("game/MARK_PLAYTAK_ENDED")
+    );
+    for (const ply of ["a2", "c5", "b2", "b5", "e1"]) {
+      await page.evaluate(
+        (ply) => window.app.$store.dispatch("game/APPEND_PLY", ply),
+        ply
+      );
+    }
+    await lockFrontier(page);
+    await reportNodes(page, 100);
+    // The move that completes the road
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/APPEND_PLY", "a5")
+    );
+    const result = await page.evaluate(() => {
+      const plies = window.app.$game.plies;
+      const last = plies[plies.length - 1];
+      return last.result && last.result.text;
+    });
+    expect(result).toBe("0-R");
+    // The position before it still gets its search
+    let s = await lockState(page);
+    expect(s.lockedPlyID).toBe(s.ids[s.ids.length - 2]);
+    expect(s.queue).toEqual([s.lastID]);
+    const started = await page.evaluate(() => window.__interactive.length);
+    await reportNodes(page, 1000);
+    // then the lock is released, and interactive analysis stays on
+    const after = await page.evaluate(() => ({
+      lockedTPS: window.__bot.state.lockedTPS,
+      lockedPlyID: window.__bot.state.lockedPlyID,
+      queue: [...window.__bot.state.lockedQueue],
+      enabled: window.__bot.isInteractiveEnabled,
+      started: window.__interactive.length,
+    }));
+    expect(after.lockedTPS).toBeNull();
+    expect(after.lockedPlyID).toBeNull();
+    expect(after.queue).toEqual([]);
+    expect(after.enabled).toBe(true);
+    expect(after.started).toBe(started + 1);
+  });
+
   test("lock on the end of a branch follows that branch, and only it", async ({
     page,
   }) => {

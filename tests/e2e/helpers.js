@@ -796,11 +796,29 @@ const clickBeside = async (page) => {
   return onPage;
 };
 
-// A control of the theme editor, scrolled into view in its sections (they
-// are all open; the editor scrolls inside, as a person would)
+// A control of the theme editor, scrolled into view in its sections (the
+// editor scrolls inside, as a person would)
 const reveal = async (locator) => {
   await locator.scrollIntoViewIfNeeded();
   return locator;
+};
+
+// Sections of the open theme editor set to Custom, each of their colours
+// shown (every section after Colors, by default): no colour changes
+const customSections = async (
+  page,
+  sections = ["interface", "pieces", "board", "rings", "ptn"]
+) => {
+  for (const section of sections) {
+    const element = page.locator(`.theme-config [data-section="${section}"]`);
+    if ((await element.getAttribute("data-mode")) !== "custom") {
+      await element
+        .locator("[data-section-mode]")
+        .getByRole("button", { name: "Custom" })
+        .click();
+      await expect(element).toHaveAttribute("data-mode", "custom");
+    }
+  }
 };
 
 // The question an editor asks before its unsaved changes to the theme are
@@ -847,6 +865,7 @@ const goHome = async (page, { replace = false } = {}) => {
 module.exports = {
   reveal,
   clickBeside,
+  customSections,
   discard,
   discardQuestion,
   goHome,

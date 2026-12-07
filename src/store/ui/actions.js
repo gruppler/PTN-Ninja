@@ -503,10 +503,10 @@ export const GET_THUMBNAIL = ({ commit, state }, rawOptions) => {
       theme: state.theme,
       showRoads: state.showRoads,
       stackCounts: state.stackCounts,
-      // The last move highlighted as on the board: by its squares, its
-      // pieces, or not at all
-      hlSquares: state.highlightSquares,
-      hlPieces: state.highlightPieces,
+      // The last move highlighted as on the board: its squares, its
+      // pieces, both or neither
+      hlSquares: Boolean(state.highlightSquares),
+      hlPieces: Boolean(state.highlightPieces),
       hideFlatWinHighlights: !state.flatWinHighlights,
       transform: state.boardTransform,
       ...THUMBNAIL_CONFIG,

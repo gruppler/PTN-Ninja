@@ -51,11 +51,6 @@ import {
   boardViewFlags,
   getBoardView,
 } from "../utils/boardView";
-import {
-  MOVE_HIGHLIGHT_OPTIONS,
-  getMoveHighlight,
-  moveHighlightFlags,
-} from "../utils/moveHighlight";
 
 export { HOTKEYS };
 
@@ -163,20 +158,18 @@ export const SETTINGS = [
   }),
 
   // Board / On the board
-  // One choice for two stored flags: highlightPieces, listed with the unlisted
-  // keys below, takes the place of highlightSquares
   ui("highlightSquares", {
-    label: "Highlight Last Move",
-    keywords: ["squares", "pieces", "outline"],
-    control: "select",
-    options: MOVE_HIGHLIGHT_OPTIONS,
+    label: "Highlight Squares",
+    keywords: ["last move"],
     category: "board",
     section: "onBoard",
-    get: (rootState) => getMoveHighlight(rootState.ui),
-    set: (dispatch, value) =>
-      Object.entries(moveHighlightFlags(value)).forEach((flag) =>
-        dispatch("ui/SET_UI", flag)
-      ),
+    sync: "always",
+  }),
+  ui("highlightPieces", {
+    label: "Highlight Pieces",
+    keywords: ["last move", "outline"],
+    category: "board",
+    section: "onBoard",
     sync: "always",
   }),
   ui("flatWinHighlights", {
@@ -839,7 +832,6 @@ export const UNLISTED = {
   "ui:gifConfig": "always",
   "ui:highlighterColor": "always",
   "ui:highlighterCustomColor": "always",
-  "ui:highlightPieces": "always",
   "ui:inlineBranches": "always",
   "ui:isPortrait": "never",
   "ui:isSmallToggles": "layout",
@@ -866,7 +858,6 @@ export const UNLISTED = {
   "ui:size": "always",
   "ui:textTab": "never",
   "ui:theme": "never",
-  "ui:themeManualMode": "always",
   "ui:themes": "always",
   "ui:toggleLayout": "layout",
   "analysis:analysisSource": "never",

@@ -274,14 +274,15 @@ export default {
         : 1;
     },
     // An editor left by its route (Back, another dialog, a link) with
-    // changes it would take back: the materials editor's unsaved changes to
-    // the theme, shown or hidden by a narrow screen. The way out is
-    // cancelled at once, the history as it was, and asked about; Discard
-    // takes it again (the same steps through the history, or the same
-    // route), Cancel leaves all as it is. One question at a time: another way out while
-    // it's open is cancelled too. (One closed by its own buttons has hidden
-    // already, and doesn't ask again; the other, which stays as one closes,
-    // isn't asked)
+    // changes it would take back: either editor's unsaved changes to the
+    // theme, shown or hidden by a narrow screen. The way out is cancelled
+    // at once, the history as it was, and asked about, once, whichever of
+    // the editors going have changes (the first shown that would ask does
+    // the asking); Discard takes it again (the same steps through the
+    // history, or the same route), Cancel leaves all as it is. One question
+    // at a time: another way out while it's open is cancelled too. (One
+    // closed by its own buttons has hidden already, and doesn't ask again;
+    // the other, which stays as one closes, isn't asked)
     leave(to, from, next) {
       if (this.discarding) {
         // (the way out taken again, its changes discarded)
@@ -523,8 +524,10 @@ export default {
       const width = window.innerWidth;
       const widthA = cardA.offsetWidth;
       const widthB = cardB.offsetWidth;
-      const homeA = (width - widthA) / 2;
-      const homeB = (width - widthB) / 2;
+      // (where each rests unmoved: the window's middle, or, the theme
+      // editor's, its right edge)
+      const homeA = cardA.offsetLeft;
+      const homeB = cardB.offsetLeft;
       const dialogA = a.$refs.dialog;
       const { x, y } = dialogA.moveOffset;
       let left;

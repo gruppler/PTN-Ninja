@@ -75,7 +75,6 @@ test("on a narrow screen, rows of buttons fit their rows", async ({ page }) => {
   // Every row of buttons, in each category that has them
   const seen = [];
   for (const path of [
-    "/settings/board/onBoard",
     "/settings/board/scene3d",
     "/settings/board/sound",
     "/settings/general",
@@ -125,7 +124,6 @@ test("on a narrow screen, rows of buttons fit their rows", async ({ page }) => {
   }
   expect(seen).toEqual(
     expect.arrayContaining([
-      "ui:highlightSquares",
       "ui:board3D",
       "ui:board3DRotation",
       "ui:board3DBuried",

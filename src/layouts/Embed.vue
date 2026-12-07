@@ -183,10 +183,10 @@ import ToolbarAnalysis from "../components/board/ToolbarAnalysis";
 
 import Game from "../Game";
 import { HOTKEYS } from "../keymap";
+import { isModalRoute } from "../utils/seamlessDialogs";
 import { embedUIOptions } from "../store/ui/state";
 import { APP_VERSION } from "../utils/changelog";
 import { postMessage, withoutEcho } from "../utilities";
-import { isModalRoute } from "../utils/seamlessDialogs";
 
 import { Platform } from "quasar";
 import drawersToWidth from "./drawersToWidth";

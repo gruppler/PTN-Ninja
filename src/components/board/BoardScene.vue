@@ -277,8 +277,9 @@ export default {
         stacking: disorderOf(state.ui),
       });
     },
-    // The pieces the last move is shown on, outlined, with Highlight Last
-    // Move set to Pieces: those the 2D board rings (Piece.vue's isPlyPiece),
+    // The pieces the last move is shown on, outlined, with Highlight
+    // Pieces on (its squares are marked or not on their own, by Highlight
+    // Squares: marks.js): those the 2D board rings (Piece.vue's isPlyPiece),
     // the next in a reserve for a placement not yet done among them while
     // the reserves show
     outlined() {

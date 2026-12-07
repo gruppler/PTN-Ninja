@@ -2,7 +2,9 @@
 // The theme editor (/theme) and the materials editor (/materials) are
 // seamless dialogs: the board, the toolbar and the game's hotkeys work
 // beside them as if no dialog were open. Keys go to the editor's own fields
-// and sliders while they have focus, and Escape there closes it.
+// and sliders while they have focus, and Escape there closes it. The theme
+// editor opens against the window's right edge, the board beside it in
+// sight. Closed without saving with changes, each asks first.
 const { test, expect, discard, goHome, loadPTN, reveal } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
@@ -39,11 +41,11 @@ const EDITORS = {
     // A field of its own
     field: (card) => card.getByLabel("Name"),
     // A control of its own, and whether Enter or Space has worked it
-    // (the Contents' Style entry: Enter goes to the section)
-    control: (card) => card.locator('[data-section-link="style"]'),
+    // (the Contents' Board entry: Enter goes to the section)
+    control: (card) => card.locator('[data-section-link="board"]'),
     worked: async (card) =>
       (await card
-        .locator('[data-section-link="style"]')
+        .locator('[data-section-link="board"]')
         .getAttribute("aria-current")) === "location",
   },
   materials: {
@@ -68,7 +70,11 @@ const EDITORS = {
   },
 };
 
+// (the board clear of the card: beside the theme editor, against the right
+// edge, with the PTN panel shut; beside the materials editor, in the
+// middle, with it open)
 const open = async (page, editor) => {
+  await setUI(page, "showPTN", editor.title === "materials");
   await page.evaluate(async (route) => {
     await window.app.$router.push(route).catch(() => {});
   }, editor.route);
@@ -86,8 +92,18 @@ let saved;
 test.beforeEach(async ({ page }) => {
   saved = await store(
     page,
-    "JSON.parse(JSON.stringify({ themeID: state.ui.themeID, themes: state.ui.themes, materials: state.ui.board3DMaterials, board3D: state.ui.board3D, board25D: state.ui.board25D }))"
+    "JSON.parse(JSON.stringify({ themeID: state.ui.themeID, themes: state.ui.themes, materials: state.ui.board3DMaterials, board3D: state.ui.board3D, board25D: state.ui.board25D, showPTN: state.ui.showPTN, showText: state.ui.showText }))"
   );
+  // (the window, and the theme editor neither maximized nor restored by
+  // hand, as a spec before may have left them; the PTN panel as each
+  // editor needs it: open)
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.evaluate(() => {
+    localStorage.removeItem("dialogMaximized:ThemeConfig");
+    localStorage.removeItem("themeContentsHidden");
+  });
+  await setUI(page, "showText", false);
+  await setUI(page, "themeID", "classic");
   await setUI(page, "board3D", false);
   await setUI(page, "board25D", false);
   await loadPTN(page, PTN);
@@ -98,8 +114,18 @@ test.afterEach(async ({ page }) => {
   await goHome(page, { replace: true });
   await expect(page.locator(".q-dialog")).toHaveCount(0);
   await page.evaluate(
-    async ({ themeID, themes, materials, board3D, board25D }) => {
+    async ({
+      themeID,
+      themes,
+      materials,
+      board3D,
+      board25D,
+      showPTN,
+      showText,
+    }) => {
       const { dispatch } = window.app.$store;
+      await dispatch("ui/SET_UI", ["showPTN", showPTN]);
+      await dispatch("ui/SET_UI", ["showText", showText]);
       await dispatch("ui/SET_UI", ["board3D", board3D]);
       await dispatch("ui/SET_UI", ["board25D", board25D]);
       await dispatch("ui/SET_UI", ["boardTransform", [0, 0]]);
@@ -109,6 +135,7 @@ test.afterEach(async ({ page }) => {
     },
     saved
   );
+  await page.setViewportSize({ width: 1280, height: 720 });
 });
 
 for (const editor of Object.values(EDITORS)) {
@@ -173,11 +200,12 @@ for (const editor of Object.values(EDITORS)) {
       await page.keyboard.press("Enter");
       await expect.poll(() => editor.worked(card)).toBe(true);
       if (editor.title === "theme") {
-        // Space on a toggle of its own: Checker, under Style
+        // Space on a toggle of its own: Checker, under Board
         const toggle = card
           .locator(".q-item")
           .filter({ hasText: "Checker" })
           .locator('[role="switch"]');
+        await reveal(toggle);
         const checked = await toggle.getAttribute("aria-checked");
         await toggle.focus();
         await page.keyboard.press(" ");
@@ -246,10 +274,8 @@ for (const editor of Object.values(EDITORS)) {
       const going = page.evaluate(async () => {
         await window.app.$router.push("/help").catch(() => {});
       });
-      if (editor.title === "materials") {
-        // (its change to the theme unsaved: asked first, task 63)
-        await discard(page);
-      }
+      // (its change to the theme unsaved: asked first)
+      await discard(page);
       await going;
       await expect(page.locator(editor.selector)).toHaveCount(0);
       await expect(page.locator(".q-dialog")).toHaveCount(1);
@@ -373,4 +399,229 @@ test("Escape in the theme editor's colour picker is the picker's alone", async (
   await expect
     .poll(() => store(page, "state.game.selected.pieces.length"))
     .toBe(0);
+});
+
+// The theme editor's own, as on dev (where it is the only seamless dialog)
+const position = (page) =>
+  store(page, "[state.game.position.ply.id, state.game.position.plyIsDone]");
+
+// The board's squares no card covers, by their centres
+const reachable = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".board-container .square[data-coord]")]
+      .filter((square) => {
+        const rect = square.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2
+        );
+        return hit && !hit.closest(".q-dialog");
+      })
+      .map((square) => square.dataset.coord)
+      .sort()
+  );
+
+// The confirmation asked before unsaved changes go
+const question = (page) => page.locator(".q-dialog-plugin");
+const answer = async (page, ok) => {
+  await expect(question(page)).toContainText(
+    "Discard your changes to the theme?"
+  );
+  await question(page)
+    .getByRole("button", { name: ok ? "Discard" : "Cancel" })
+    .click();
+  await expect(question(page)).toHaveCount(0);
+};
+
+test.describe("the theme editor, alone", () => {
+  for (const [width, height] of [
+    [1280, 720],
+    [1920, 1080],
+    // (narrower than 1200: the Contents behind their button, the card
+    // the sections alone)
+    [1024, 768],
+  ]) {
+    test(`opens against the right edge, the board in sight, at ${width}x${height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      const card = await open(page, EDITORS.theme);
+      // Quasar's margin on the right, top and bottom: as tall as it can be
+      // (once its opening scale has settled)
+      await expect
+        .poll(async () => {
+          const box = await card.boundingBox();
+          return [box.x + box.width, box.y, box.height].map(Math.round);
+        })
+        .toEqual([width - 24, 24, height - 48]);
+      // Every square of the board beside it
+      const squares = await page
+        .locator(".board-container .square[data-coord]")
+        .count();
+      expect(squares).toBe(25);
+      expect(await reachable(page)).toHaveLength(squares);
+      // Its sections scroll inside it
+      const scroller = card.locator(".theme-config-layout .scroll").first();
+      expect(
+        await scroller.evaluate((el) => el.scrollHeight > el.clientHeight)
+      ).toBe(true);
+    });
+  }
+
+  test("moves by its header", async ({ page }) => {
+    const card = await open(page, EDITORS.theme);
+    const before = await card.boundingBox();
+    const title = await card
+      .locator("header .q-item__label")
+      .first()
+      .boundingBox();
+    const x = title.x + 10;
+    const y = title.y + title.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 200, y, { steps: 8 });
+    await page.mouse.up();
+    const after = await card.boundingBox();
+    expect(after.x).toBeCloseTo(before.x - 200, 0);
+    await expect(card).toBeVisible();
+  });
+
+  // The arrow keys on its colour picker's controls (drawn outside the
+  // dialog) are the picker's, never the game's
+  test("gives the arrow keys to its colour picker's slider and square", async ({
+    page,
+  }) => {
+    const card = await open(page, EDITORS.theme);
+    const colorButton = await reveal(
+      card.locator('[data-section="colors"] .q-field .q-btn').first()
+    );
+    await colorButton.click();
+    const picker = page.locator(".oklch-picker");
+    await expect(picker).toBeVisible();
+    const before = await position(page);
+
+    // The hue slider
+    const hue = picker
+      .locator('.oklch-hue[role="slider"], .oklch-hue [role="slider"]')
+      .first();
+    const hueValue = async () =>
+      Number(await hue.getAttribute("aria-valuenow"));
+    const startHue = await hueValue();
+    const hueTrack = hue.locator(".q-slider__track-container");
+    await hueTrack.focus();
+    await expect(hueTrack).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(hueValue).not.toBe(startHue);
+    expect(await position(page)).toEqual(before);
+
+    // The lightness and chroma square
+    const primary = () => store(page, "state.ui.theme.colors.primary");
+    const startColor = await primary();
+    const plane = picker.locator(".oklch-plane");
+    await plane.focus();
+    await expect(plane).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(primary).not.toBe(startColor);
+    expect(await position(page)).toEqual(before);
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+  });
+});
+
+// Every way of closing it without saving asks first while there are
+// changes: OK puts the theme back and closes it, Cancel keeps the editor
+// open with its changes, on /theme. Save, or nothing changed, never asks.
+test.describe("the theme editor's unsaved changes", () => {
+  const RED = "#ff0000";
+  const primary = (page) => store(page, "state.ui.theme.colors.primary");
+  const edit = async (page, card) => {
+    const field = await reveal(card.locator('input[data-color="primary"]'));
+    await field.fill(RED);
+    await expect.poll(() => primary(page)).toBe(RED);
+  };
+
+  const WAYS = {
+    Escape: async (page, card) => {
+      await card.getByLabel("Name").focus();
+      await page.keyboard.press("Escape");
+    },
+    "the header's Close": async (page, card) => {
+      await card
+        .locator("header .q-btn")
+        .filter({ has: page.locator("i.mdi-close") })
+        .click();
+    },
+    Cancel: async (page, card) => {
+      await card.getByRole("button", { name: "Cancel" }).click();
+    },
+    "Shift+T": async (page) => {
+      await page.evaluate(() => document.activeElement.blur());
+      await page.keyboard.press("Shift+T");
+    },
+    Back: async (page) => {
+      await page.goBack();
+    },
+    // (not waited for: it waits on the question)
+    "another dialog": async (page) => {
+      await page.evaluate(() => {
+        window.app.$router.push("/help").catch(() => {});
+      });
+    },
+  };
+
+  for (const [way, close] of Object.entries(WAYS)) {
+    test(`${way} asks first; Cancel keeps them, OK discards them`, async ({
+      page,
+    }) => {
+      const original = await primary(page);
+      expect(original).not.toBe(RED);
+      const theme = () =>
+        store(page, "JSON.parse(JSON.stringify(state.ui.theme))");
+      const originalTheme = await theme();
+      const card = await open(page, EDITORS.theme);
+      await edit(page, card);
+
+      // Declined: the editor open, its changes kept, on /theme
+      await close(page, card);
+      await answer(page, false);
+      await expect(card).toBeVisible();
+      expect(await path(page)).toBe("/theme");
+      expect(await primary(page)).toBe(RED);
+      await expect(card.locator('input[data-color="primary"]')).toHaveValue(
+        RED
+      );
+
+      // Confirmed: the theme as it was, the editor gone
+      await close(page, card);
+      await answer(page, true);
+      await expect(card).toHaveCount(0);
+      await expect.poll(() => path(page)).not.toBe("/theme");
+      expect(await theme()).toEqual(originalTheme);
+      if (way === "another dialog") {
+        await expect(page.locator(".q-dialog")).toHaveCount(1);
+      }
+    });
+
+    test(`${way} with nothing changed closes without asking`, async ({
+      page,
+    }) => {
+      const card = await open(page, EDITORS.theme);
+      await close(page, card);
+      await expect(card).toHaveCount(0);
+      await expect.poll(() => path(page)).not.toBe("/theme");
+      await expect(question(page)).toHaveCount(0);
+    });
+  }
+
+  test("Save closes without asking", async ({ page }) => {
+    const card = await open(page, EDITORS.theme);
+    await edit(page, card);
+    await card.getByLabel("Name").fill("Seamless Test");
+    await card.getByRole("button", { name: "Save" }).click();
+    await expect(card).toHaveCount(0);
+    await expect(question(page)).toHaveCount(0);
+    await expect.poll(() => path(page)).toBe("/");
+    expect(await primary(page)).toBe(RED);
+    expect(await store(page, "state.ui.themeID")).toBe("seamless-test");
+  });
 });

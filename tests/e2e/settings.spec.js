@@ -1494,15 +1494,13 @@ test.describe("board menu", () => {
     await setUI(page, { board3D: true, board25D: false });
     await openMenu(page);
     const seen = [];
-    // On the Board starts open; opening another closes it
+    // 3D and Sound are the sections with rows of buttons; opening one
+    // closes the one open
     for (const [title, id] of [
-      ["On the Board", "board/onBoard"],
       ["3D", "board/scene3d"],
       ["Sound", "board/sound"],
     ]) {
-      if (title !== "On the Board") {
-        await header(page, title).click();
-      }
+      await header(page, title).click();
       await expect(
         section(page, id).locator(".setting-buttons").first()
       ).toBeVisible();
@@ -1520,7 +1518,6 @@ test.describe("board menu", () => {
     }
     expect(seen).toEqual(
       expect.arrayContaining([
-        "ui:highlightSquares",
         "ui:board3D",
         "ui:board3DRotation",
         "ui:board3DBuried",

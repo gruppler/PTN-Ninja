@@ -19,8 +19,7 @@ const PTN = `[Date "2024.01.02"]
 // `nested`: the board options sit in config.ui
 // `bare`: the keys of the config that no row of the dialog edits (a
 // slider, the theme selector or the embed's size fields edit some; the
-// Highlight Last Move row writes highlightPieces with highlightSquares, and
-// the Board View row board25D with board3D; the rest the dialog keeps as
+// Board View row writes board25D with board3D; the rest the dialog keeps as
 // they are), and for the embed, `bareUI` those of
 // config.ui
 const DIALOGS = [
@@ -28,20 +27,13 @@ const DIALOGS = [
     route: "image",
     config: "pngConfig",
     nested: false,
-    bare: ["bgAlpha", "highlightPieces", "imageSize", "textSize", "themeID"],
+    bare: ["bgAlpha", "imageSize", "textSize", "themeID"],
   },
   {
     route: "gif",
     config: "gifConfig",
     nested: false,
-    bare: [
-      "highlightPieces",
-      "imageSize",
-      "playSpeed",
-      "plyRange",
-      "textSize",
-      "themeID",
-    ],
+    bare: ["imageSize", "playSpeed", "plyRange", "textSize", "themeID"],
   },
   {
     route: "embed",
@@ -52,7 +44,6 @@ const DIALOGS = [
       "board25D",
       "boardEvalBar",
       "gameTimer",
-      "highlightPieces",
       "inlineBranches",
       "showAnalysisBoard",
       "showEval",
@@ -98,21 +89,6 @@ const toggle = async (page, label) => {
   const before = await box.getAttribute("aria-checked");
   await box.click();
   await expect(box).not.toHaveAttribute("aria-checked", String(before));
-};
-
-// Highlight Last Move: a row of buttons, or (before) a select
-const chooseHighlight = async (page, option) => {
-  const dialog = page.locator(".q-dialog");
-  const name = new RegExp(`^${option}$`);
-  const buttons = dialog.locator(
-    '[data-setting="ui:highlightSquares"] .setting-buttons button'
-  );
-  if (await buttons.count()) {
-    await buttons.filter({ hasText: name }).click();
-    return;
-  }
-  await dialog.locator(".q-select", { hasText: "Highlight Last Move" }).click();
-  await page.locator(".q-menu .q-item", { hasText: name }).click();
 };
 
 const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
@@ -175,7 +151,9 @@ test.describe("export results", () => {
     await toggle(page, "Player Names");
     await toggle(page, "Padding");
     await toggle(page, "Evaluation Text");
-    await chooseHighlight(page, "Pieces");
+    // Pieces outlined in place of squares highlighted, as the choice was then
+    await toggle(page, "Highlight Pieces");
+    await toggle(page, "Highlight Squares");
     await expect
       .poll(() => stored(page, "pngConfig").then((c) => c.highlightPieces))
       .toBe(true);
@@ -197,7 +175,8 @@ test.describe("export results", () => {
     await toggle(page, "Transparent Background");
     await toggle(page, "Player Names");
     await toggle(page, "Vertical Layout");
-    await chooseHighlight(page, "None");
+    // No highlight, as the choice was then
+    await toggle(page, "Highlight Squares");
     await expect
       .poll(() => stored(page, "gifConfig").then((c) => c.highlightSquares))
       .toBe(false);
@@ -220,7 +199,9 @@ test.describe("export results", () => {
     await toggle(page, "Move Number");
     await toggle(page, "Auto Layout");
     await toggle(page, "Board Transform Button");
-    await chooseHighlight(page, "Pieces");
+    // Pieces outlined in place of squares highlighted, as the choice was then
+    await toggle(page, "Highlight Pieces");
+    await toggle(page, "Highlight Squares");
     await expect
       .poll(() => stored(page, "embedConfig").then((c) => c.ui.highlightPieces))
       .toBe(true);
@@ -397,34 +378,21 @@ for (const dialog of DIALOGS) {
       await expect
         .poll(() => values(page, dialog, "stackCounts"))
         .toEqual({ own: !before.own, live: before.live });
-      // Highlight Last Move too, which writes two keys
-      const live = await page.evaluate(() => {
-        const { highlightSquares, highlightPieces } =
-          window.app.$store.state.ui;
-        return { highlightSquares, highlightPieces };
-      });
-      const squares = await values(page, dialog, "highlightSquares");
-      const pieces = await values(page, dialog, "highlightPieces");
-      const unpressed = page.locator(
-        '.q-dialog [data-setting="ui:highlightSquares"] .setting-buttons button[aria-pressed="false"]'
-      );
-      await unpressed.first().click();
-      await expect
-        .poll(async () => {
-          const [s, p] = await Promise.all([
-            values(page, dialog, "highlightSquares"),
-            values(page, dialog, "highlightPieces"),
-          ]);
-          return s.own !== squares.own || p.own !== pieces.own;
-        })
-        .toBe(true);
-      expect(
-        await page.evaluate(() => {
-          const { highlightSquares, highlightPieces } =
-            window.app.$store.state.ui;
-          return { highlightSquares, highlightPieces };
-        })
-      ).toEqual(live);
+      // Each highlight toggle too, which writes its own key alone
+      for (const [key, other] of [
+        ["highlightSquares", "highlightPieces"],
+        ["highlightPieces", "highlightSquares"],
+      ]) {
+        const own = await values(page, dialog, key);
+        const otherBefore = await values(page, dialog, other);
+        await page
+          .locator(`.q-dialog [data-setting="ui:${key}"] .q-toggle`)
+          .click();
+        await expect
+          .poll(() => values(page, dialog, key))
+          .toEqual({ own: !own.own, live: own.live });
+        expect(await values(page, dialog, other)).toEqual(otherBefore);
+      }
     });
 
     test("a row follows the dialog's value of the row it depends on", async ({
@@ -447,7 +415,7 @@ for (const dialog of DIALOGS) {
         .toEqual({ own: false, live: true });
     });
 
-    test("no row shows a hotkey, and Highlight Last Move is a row of buttons", async ({
+    test("no row shows a hotkey, and the last move's highlights are two toggles", async ({
       page,
     }) => {
       await openDialog(page, dialog.route);
@@ -455,11 +423,14 @@ for (const dialog of DIALOGS) {
         page.locator('.q-dialog [data-setting="ui:stackCounts"]')
       ).toBeVisible();
       await expect(page.locator(".q-dialog .setting-hotkey")).toHaveCount(0);
-      await expect(
-        page.locator(
-          '.q-dialog [data-setting="ui:highlightSquares"] .setting-buttons button'
-        )
-      ).toHaveCount(3);
+      for (const key of ["highlightSquares", "highlightPieces"]) {
+        await expect(
+          page.locator(`.q-dialog [data-setting="ui:${key}"] .q-toggle`)
+        ).toHaveCount(1);
+        await expect(
+          page.locator(`.q-dialog [data-setting="ui:${key}"] .setting-buttons`)
+        ).toHaveCount(0);
+      }
     });
 
     test("nothing is wider than the dialog at a phone's width", async ({

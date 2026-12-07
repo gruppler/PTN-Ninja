@@ -111,10 +111,7 @@ export default {
       return this.isHighlighted && isDark(this.highlighterColor);
     },
     highlightSquares() {
-      return (
-        this.$store.state.ui.highlightSquares &&
-        !this.$store.state.ui.highlightPieces
-      );
+      return this.$store.state.ui.highlightSquares;
     },
     numbersTextColor() {
       const theme = this.$store.state.ui.theme;

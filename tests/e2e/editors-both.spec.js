@@ -6,6 +6,7 @@
 const {
   test,
   expect,
+  customSections,
   discard,
   discardQuestion,
   goHome,
@@ -59,9 +60,11 @@ const go = async (page, route, { asks = false } = {}) => {
   await settledDialogs(page);
 };
 
-// The theme editor's field for a colour (Manual Mode), scrolled into view
+// The theme editor's field for a colour (its sections set to Custom),
+// scrolled into view
 const colorField = async (page, label) => {
   const card = themeCard(page);
+  await customSections(page);
   // (its label exactly: "Player 1 Capstone" is not "Player 1 Capstone
   // Border")
   const input = card
@@ -112,17 +115,38 @@ const closeMaterials = (page) =>
     .click();
 const saveMaterials = (page) =>
   materialsCard(page).locator("[data-material-save-theme]").click();
-const cancelTheme = (page) =>
-  themeCard(page).getByRole("button", { name: "Cancel" }).click();
+// Whether the theme editor would ask before closing now: changes of its own
+// unsaved
+const themeAsks = (page) =>
+  page.evaluate(() => {
+    const vm = (function find(vm) {
+      if (vm.$options.name === "ThemeConfig") {
+        return vm;
+      }
+      for (const child of vm.$children) {
+        const found = find(child);
+        if (found) return found;
+      }
+    })(window.app);
+    return Boolean(vm && vm.wouldAsk());
+  });
+// The theme editor's Cancel: with changes of its own unsaved it asks first,
+// and they're discarded
+const cancelTheme = async (page) => {
+  const asks = await themeAsks(page);
+  await themeCard(page).getByRole("button", { name: "Cancel" }).click();
+  if (asks) {
+    await discard(page);
+  }
+};
 
 let saved;
 test.beforeEach(async ({ page }) => {
   saved = await store(
     page,
-    "JSON.parse(JSON.stringify({ themeID: state.ui.themeID, themes: state.ui.themes, materials: state.ui.board3DMaterials, manual: state.ui.themeManualMode }))"
+    "JSON.parse(JSON.stringify({ themeID: state.ui.themeID, themes: state.ui.themes, materials: state.ui.board3DMaterials }))"
   );
   await page.setViewportSize({ width: 1600, height: 900 });
-  await setUI(page, "themeManualMode", true);
   await setUI(page, "board3DMaterials", emptyMaterialSet());
   await setUI(page, "themeID", "classic");
   await loadPTN(page, '[Size "5"]\n\n1. a1 e5');
@@ -132,12 +156,11 @@ test.afterEach(async ({ page }) => {
   // (an editor's unsaved changes discarded, if it asks)
   await goHome(page, { replace: true });
   await expect(page.locator(".q-dialog")).toHaveCount(0);
-  await page.evaluate(async ({ themeID, themes, materials, manual }) => {
+  await page.evaluate(async ({ themeID, themes, materials }) => {
     const { dispatch } = window.app.$store;
     await dispatch("ui/SET_UI", ["themes", themes]);
     await dispatch("ui/SET_UI", ["themeID", themeID]);
     await dispatch("ui/SET_UI", ["board3DMaterials", materials]);
-    await dispatch("ui/SET_UI", ["themeManualMode", manual]);
   }, saved);
   await page.setViewportSize({ width: 1280, height: 720 });
 });
@@ -219,6 +242,57 @@ test("closing one leaves the other with its unsaved changes", async ({
   await expect(
     materialsCard(page).locator("[data-material-save]")
   ).toBeVisible();
+});
+
+// Both with unsaved changes, and one way out that closes both (another
+// dialog): one question, never two. Cancel keeps both as they are; Discard
+// takes both editors' changes back.
+test("a way out that closes both, each with unsaved changes, asks once", async ({
+  page,
+}) => {
+  const classic = await color(page, "player1flat");
+  const special = await color(page, "player1special");
+  await openBoth(page);
+  // (my materials: Glass there is the materials editor's own change)
+  await chooseTarget(page, "mine");
+  const field = await colorField(page, "Player 1 Flat");
+  await field.fill("#336699");
+  await expect.poll(() => color(page, "player1flat")).toBe("#336699");
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+  const glass = await color(page, "player1special");
+  expect(await themeAsks(page)).toBe(true);
+  expect(await store(page, "getters['themeEditor/unsaved']('materials')")).toBe(
+    true
+  );
+  const there = await path(page);
+  // (not waited for: it waits on the question)
+  const leave = () =>
+    page.evaluate(() => {
+      window.app.$router.push("/help").catch(() => {});
+    });
+
+  await leave();
+  await expect(discardQuestion(page)).toHaveCount(1);
+  await discardQuestion(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+  await expect(themeCard(page)).toBeVisible();
+  await expect(materialsCard(page)).toBeVisible();
+  expect(await path(page)).toBe(there);
+  expect(await color(page, "player1flat")).toBe("#336699");
+  expect(await color(page, "player1special")).toBe(glass);
+
+  await leave();
+  await expect(discardQuestion(page)).toHaveCount(1);
+  await discardQuestion(page).getByRole("button", { name: "Discard" }).click();
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect(materialsCard(page)).toHaveCount(0);
+  await expect.poll(() => path(page)).toBe("/help");
+  // (answered once: nothing more is asked)
+  await expect(discardQuestion(page)).toHaveCount(0);
+  await expect.poll(() => color(page, "player1flat")).toBe(classic);
+  expect(await color(page, "player1special")).toBe(special);
+  expect(await store(page, "state.themeEditor.editors")).toEqual([]);
 });
 
 test("Back closes the editor opened last; reload opens what the address says", async ({
@@ -1097,6 +1171,13 @@ for (const button of ["Save", "Cancel"]) {
     ).toBeEnabled();
     // Pressed, and the press handled, the card still closing
     await editThenPress(page, [], button);
+    if (button === "Cancel") {
+      // (asked first, its change unsaved; answered, it starts to close)
+      await expect(discardQuestion(page)).toBeVisible();
+      await discardQuestion(page)
+        .getByRole("button", { name: "Discard" })
+        .evaluate((node) => node.click());
+    }
     await expect(themeCard(page)).toHaveCount(1);
     await editThenPress(page, [WOOD_SET]);
     await expect(themeCard(page)).toHaveCount(0);
@@ -1593,9 +1674,9 @@ test.describe("stacking", () => {
         .toBeGreaterThan(898);
       await expect.poll(() => onTop(themeCard(page))).toBe(true);
       // Its controls take clicks
-      const style = themeCard(page).locator('[data-section-link="style"]');
-      await style.click();
-      await expect(style).toHaveAttribute("aria-current", "location");
+      const link = themeCard(page).locator('[data-section-link="board"]');
+      await link.click();
+      await expect(link).toHaveAttribute("aria-current", "location");
       // Pressing Materials leaves the Theme card above it
       await pressTitle(materialsCard(page));
       await expect.poll(() => onTop(themeCard(page))).toBe(true);

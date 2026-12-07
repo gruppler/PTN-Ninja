@@ -91,7 +91,7 @@ export function squareMarks({ ui, game, hover }) {
   const { board, position } = game;
   const ply = position.ply;
   // The board container's classes
-  const highlightSquares = Boolean(ui.highlightSquares && !ui.highlightPieces);
+  const highlightSquares = Boolean(ui.highlightSquares);
   const highlighter = Boolean(game.highlighterEnabled);
   const turn =
     game.editingTPS !== undefined ? ui.selectedPiece.color : position.turn;

@@ -1,4 +1,4 @@
-// three.js: the last move's outline, with Highlight Last Move set to Pieces.
+// three.js: the last move's outline, with Highlight Pieces on.
 // Each outlined piece is drawn again as an inverted hull: its own shape,
 // pushed OUTLINE_WIDTH out along its normals, back faces only, unlit, in the
 // theme's primary colour. The piece hides the hull's far side wherever it
