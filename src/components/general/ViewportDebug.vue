@@ -24,6 +24,15 @@ export default {
     return { rows: [] };
   },
   mounted() {
+    // ?vvdebug=resize tries the other way of meeting the keyboard: the
+    // browser resizes the page itself, rather than reporting what it covers
+    this.mode = new URLSearchParams(window.location.search).get("vvdebug");
+    if (this.mode === "resize") {
+      const meta = document.querySelector('meta[name="viewport"]');
+      if (meta && !meta.content.includes("interactive-widget")) {
+        meta.content += ", interactive-widget=resizes-content";
+      }
+    }
     this.update = this.update.bind(this);
     this.targets = [
       [window.visualViewport, "resize"],
@@ -58,6 +67,9 @@ export default {
         return `${px(rect.top)} / ${px(rect.bottom)}`;
       };
       this.rows = [
+        ["keyboard", this.mode === "resize" ? "resizes page" : "default"],
+        ["screen.height", px(window.screen.height)],
+        ["outerHeight", px(window.outerHeight)],
         ["innerHeight", px(window.innerHeight)],
         ["clientHeight", px(document.documentElement.clientHeight)],
         ["vv.height", vv ? px(vv.height) : "none"],
