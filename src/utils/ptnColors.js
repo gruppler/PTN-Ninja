@@ -165,6 +165,24 @@ export const harmonyHues = (theme, section = null) => {
   return hues;
 };
 
+// The colours a harmony offers a theme: its primary colour turned to each of
+// the harmony's hues, to show what choosing it would bring
+export const harmonyPreview = (theme, id) => {
+  const base = themeHue(theme);
+  const primary = theme.colors && theme.colors.primary;
+  if (base === null || typeof primary !== "string" || !(id in HARMONIES)) {
+    return [];
+  }
+  const color = toOklch(opaque(primary));
+  // A grey primary colour has no hue to show: the previews are vivid instead
+  if (color.c <= GREY) {
+    color.c = VIVID_REFERENCE;
+  }
+  return HARMONIES[id].map((turn) =>
+    fromOklch({ ...color, h: (base + turn + 360) % 360 })
+  );
+};
+
 // A hue drawn towards the nearest of the theme's harmony hues
 const harmonizeHue = (h, anchors) => {
   const delta = anchors

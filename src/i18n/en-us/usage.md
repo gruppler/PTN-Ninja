@@ -734,9 +734,9 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 
 :::
 
-- **The big square** shows every version of the current hue. Drag up for lighter, down for darker, right for more vivid, left for greyer. The dark area is colors a screen can't show.
+- **The big square** shows every version of the current hue. Drag up for lighter, down for darker, right for more vivid, left for greyer. Colors a screen can't show are darkened.
 - **The rainbow slider** changes the hue.
-- **The checkered slider** changes how see-through the color is.
+- **The checkered slider** changes how transparent the color is.
 - **L, C, H, A** are the same four values as numbers: lightness, chroma, hue and opacity.
 - **The hex box** accepts a color code typed or pasted in.
 - **The round swatches** are the same color at each hue of the Color Harmony, or of its section's Harmony.

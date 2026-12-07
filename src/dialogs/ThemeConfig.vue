@@ -137,6 +137,28 @@
           <template v-slot:prepend>
             <q-icon name="color" />
           </template>
+          <!-- Each harmony with the colours it would bring -->
+          <template v-slot:option="scope">
+            <q-item
+              v-bind="scope.itemProps"
+              v-on="scope.itemEvents"
+              role="option"
+              :aria-selected="scope.selected ? 'true' : 'false'"
+            >
+              <q-item-section>
+                <q-item-label>{{ scope.opt.label }}</q-item-label>
+              </q-item-section>
+              <q-item-section side>
+                <div class="harmony-preview row no-wrap">
+                  <span
+                    v-for="(hex, i) in scope.opt.preview"
+                    :key="i"
+                    :style="{ background: hex }"
+                  />
+                </div>
+              </q-item-section>
+            </q-item>
+          </template>
         </q-select>
         <q-input
           v-for="key in primaryKeys"
@@ -335,6 +357,28 @@
         >
           <template v-slot:prepend>
             <q-icon name="color" />
+          </template>
+          <!-- Each harmony with the colours it would bring -->
+          <template v-slot:option="scope">
+            <q-item
+              v-bind="scope.itemProps"
+              v-on="scope.itemEvents"
+              role="option"
+              :aria-selected="scope.selected ? 'true' : 'false'"
+            >
+              <q-item-section>
+                <q-item-label>{{ scope.opt.label }}</q-item-label>
+              </q-item-section>
+              <q-item-section side>
+                <div class="harmony-preview row no-wrap">
+                  <span
+                    v-for="(hex, i) in scope.opt.preview"
+                    :key="i"
+                    :style="{ background: hex }"
+                  />
+                </div>
+              </q-item-section>
+            </q-item>
           </template>
         </q-select>
 
@@ -561,6 +605,7 @@ import {
 } from "../themes";
 import {
   HARMONY_IDS,
+  harmonyPreview,
   PTN_ROLE_IDS,
   PTN_SURFACE_IDS,
   THEME_SECTION_IDS,
@@ -719,6 +764,7 @@ export default {
       return HARMONY_IDS.map((value) => ({
         value,
         label: this.$t("harmony." + value),
+        preview: harmonyPreview(this.theme, value),
       }));
     },
     sectionHarmonies() {
@@ -1091,6 +1137,15 @@ export default {
 </script>
 
 <style lang="scss">
+// In a harmony menu, which is outside the dialog: the colours an option brings
+.harmony-preview span {
+  width: 1.25em;
+  height: 1.25em;
+  border-radius: 50%;
+  margin-left: 0.25em;
+  box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.5);
+}
+
 .q-dialog.theme-config {
   // Held, the button in the header shows the app behind the dialog
   &.seethrough {
