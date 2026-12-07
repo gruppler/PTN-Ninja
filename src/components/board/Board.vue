@@ -838,6 +838,11 @@ export default {
           (this.space && this.space.width < this.space.height))
       );
     },
+    // The buttons are sm only where md cannot fit: a row of them at md wider
+    // than the space, or a column beside the board too tall for it at md but
+    // not at sm. Never merely because the board leaves no gap above it: the
+    // 2D board makes room for the row (topDeadSpace), and the 3D scene fills
+    // the space behind them whatever their size.
     isSmallToggles() {
       if (
         this.$q.screen.height >= this.$q.screen.sizes.sm &&
@@ -845,23 +850,19 @@ export default {
       ) {
         return false;
       }
-      // Small screen — check if md toggles still fit
-      if (!this.space) return true;
-      const vGap = this.space.height - this.estimatedBoardHeight;
+      const rowMD = boardTogglesLength(this.toggleCount, false);
+      if (!this.space) return rowMD > this.$q.screen.width;
       const hGap = (this.space.width - this.estimatedBoardWidth) / 2;
       // A column beside the board that is too tall for the space in md, but
       // not in sm: sm, rather than a row that takes room from the board
       if (
         hGap >= BOARD_TOGGLES_HEIGHT_MD &&
-        boardTogglesLength(this.toggleCount, false) > this.space.height &&
+        rowMD > this.space.height &&
         boardTogglesLength(this.toggleCount, true) <= this.space.height
       ) {
         return true;
       }
-      return (
-        vGap < BOARD_TOGGLES_HEIGHT_MD &&
-        hGap < boardTogglesLength(this.toggleCount, false)
-      );
+      return rowMD > this.space.width;
     },
     // How many buttons BoardToggles shows over the board
     toggleCount() {
