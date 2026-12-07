@@ -1,6 +1,7 @@
 <template>
   <div id="q-app" class="absolute-fit no-scroll">
     <router-view ref="layout" />
+    <ViewportDebug v-if="viewportDebug" />
   </div>
 </template>
 
@@ -28,6 +29,15 @@ const NOTHING_SELECTED = {
 
 export default {
   name: "App",
+  components: {
+    // The keyboard's measures, with ?vvdebug only (loaded only then)
+    ViewportDebug: () => import("./components/general/ViewportDebug.vue"),
+  },
+  data() {
+    return {
+      viewportDebug: new URLSearchParams(window.location.search).has("vvdebug"),
+    };
+  },
   created() {
     if (process.env.DEV) {
       window.app = this;
