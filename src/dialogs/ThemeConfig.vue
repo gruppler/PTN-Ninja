@@ -338,7 +338,6 @@
             <q-slider
               v-model="theme.vars['ptn-shadow']"
               @input="preview()"
-              @pan="hideWhilePanning"
               :min="0"
               :max="1"
               :step="0.01"
@@ -407,8 +406,6 @@
                   :palette="palette"
                   :harmony-hues="harmonyHues"
                   @input="setColor(color.key, $event)"
-                  @before-show="hide(true)"
-                  @before-hide="unhide"
                   round
                 />
               </template>

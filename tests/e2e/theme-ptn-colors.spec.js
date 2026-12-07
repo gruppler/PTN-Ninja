@@ -504,6 +504,52 @@ test.describe("theme editor", () => {
     await expect.poll(() => textShadow(preview)).toMatchObject({ blur: 1 });
   });
 
+  test("a PTN colour or the text shadow is edited with the editor in sight, a board colour with it hidden", async ({
+    page,
+  }) => {
+    await setManualMode(page, true);
+    const dialog = page.locator(".q-dialog.theme-config");
+    const card = dialog.locator(".q-dialog__inner > *").first();
+    const opacity = () => card.evaluate((el) => getComputedStyle(el).opacity);
+    const openPicker = (fields) =>
+      fields.first().locator(".q-field__append .q-btn").last().click();
+    const picker = page.locator(".oklch-picker");
+
+    // A PTN colour: its sample is in the editor, which stays
+    await openPicker(
+      page.locator('.theme-config [data-section="ptn"] .q-field')
+    );
+    await expect(picker).toBeVisible();
+    await expect(dialog).not.toHaveClass(/seethrough/);
+    expect(await opacity()).toBe("1");
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+
+    // The text shadow, dragged
+    const thumb = await shadowSlider(page)
+      .locator(".q-slider__thumb")
+      .boundingBox();
+    await page.mouse.move(
+      thumb.x + thumb.width / 2,
+      thumb.y + thumb.height / 2
+    );
+    await page.mouse.down();
+    await page.mouse.move(thumb.x - 30, thumb.y + thumb.height / 2, {
+      steps: 5,
+    });
+    await expect(dialog).not.toHaveClass(/seethrough/);
+    await page.mouse.up();
+
+    // A board colour: the board is behind the editor, which hides
+    await openPicker(
+      page
+        .locator(".theme-config .q-field")
+        .filter({ has: page.locator('input[data-color="board1"]') })
+    );
+    await expect(picker).toBeVisible();
+    await expect(dialog).toHaveClass(/seethrough/);
+  });
+
   test("the text shadow is saved, exported and imported with the theme", async ({
     page,
   }) => {
