@@ -588,6 +588,12 @@ export default class GameBase {
     return this.tag("opening") !== "no-swap";
   }
 
+  // A swap opening in which player 1 may not place the opponent's first
+  // flat on an edge of the board
+  get openingNoEdge() {
+    return this.tag("opening") === "no-edge swap";
+  }
+
   get openingDoubleBlackStack() {
     return this.tag("opening") === "double black stack";
   }
@@ -877,6 +883,7 @@ export default class GameBase {
       "komi",
       "openingSwap",
       "openingDoubleBlackStack",
+      "openingNoEdge",
     ];
     const old = pick(this.config, requireBoardUpdate);
     const config = {
@@ -885,6 +892,7 @@ export default class GameBase {
       opening: this.tag("opening"),
       openingSwap: this.openingSwap,
       openingDoubleBlackStack: this.openingDoubleBlackStack,
+      openingNoEdge: this.openingNoEdge,
       pieceCounts: this.pieceCounts,
       isOnline: false,
       hasCustomPieceCount: !(

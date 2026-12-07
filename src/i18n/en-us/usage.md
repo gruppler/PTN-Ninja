@@ -59,6 +59,15 @@ Press <kbd>E</kbd> to edit the game metadata directly.
 
 :::
 
+### Openings
+
+A game's **Opening**, set when you create or edit it, decides how its first moves are played:
+
+- **Swap**: each player's first move places one of the opponent's flats.
+- **No-Edge Swap**: the same, but the first player can't place that flat on an edge of the board. The second player can place anywhere.
+- **Double Black Stack**: the first player places two of the opponent's flats as one stack.
+- **No Swap**: players place their own pieces from the start.
+
 :::
 
 - To load an existing game, press <kbd>L</kbd>, or **click** the **+** button in the lower-right corner, to open the Load Game dialog.
@@ -470,6 +479,7 @@ Once connected, any options reported by a TEI engine are listed in its settings.
 - **Click** the menu icon beside an option and select "Reset" to restore the engine's default value.
 - For a saved custom engine, select "Save as Preset" to always use the current value. The option is then applied automatically on every connection, and its field is hidden from the engine's settings. Once every option is preset, the engine initializes as soon as it connects.
 - To show a preset option again, open the engine's menu, select "Edit," and toggle the option off under "Preset Engine Options."
+- The `DoubleBlackStack` and `NoEdge` options aren't listed: they're set automatically from the opening of the game you have open.
 
 :::
 

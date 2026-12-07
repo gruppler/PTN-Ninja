@@ -74,7 +74,9 @@ export function imageOptions(store, config = store.state.ui.pngConfig) {
     ...cloneDeep(config),
     font: "Roboto",
     komi: game.config.komi,
-    opening: game.config.opening,
+    // No-edge swap is drawn as any swap opening is: the renderer knows the
+    // openings only by the colour of the first pieces
+    opening: game.config.openingNoEdge ? "swap" : game.config.opening,
     tps: game.position.tps,
     theme: getters["ui/theme"](config.themeID),
     hlSquares: Boolean(config.highlightSquares && !game.highlighterEnabled),

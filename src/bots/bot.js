@@ -694,6 +694,10 @@ export default class Bot {
     return this.game.config.openingDoubleBlackStack;
   }
 
+  get openingNoEdge() {
+    return this.game.config.openingNoEdge;
+  }
+
   get tps() {
     return this.game.position.tps;
   }
@@ -1351,7 +1355,9 @@ export default class Bot {
         this.state.halfKomi !== halfKomi ||
         (this.meta.doubleBlackStackOption &&
           !!this.state.openingDoubleBlackStack !==
-            !!this.openingDoubleBlackStack)
+            !!this.openingDoubleBlackStack) ||
+        (this.meta.noEdgeOption &&
+          !!this.state.openingNoEdge !== !!this.openingNoEdge)
       ) {
         // This is a new game
         init.isNewGame = true;
@@ -1360,6 +1366,7 @@ export default class Bot {
           size: this.size,
           halfKomi: halfKomi,
           openingDoubleBlackStack: !!this.openingDoubleBlackStack,
+          openingNoEdge: !!this.openingNoEdge,
         });
 
         if (halfKomi !== usingHalfKomi) {
