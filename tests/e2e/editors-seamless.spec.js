@@ -353,6 +353,7 @@ test.describe("the materials editor's pages", () => {
       "data-material-editing",
       "cap"
     );
+    await expect(page.locator(".material-fade-enter-active")).toHaveCount(0);
     expect(await inCard(page)).toBe(false);
   });
 });
