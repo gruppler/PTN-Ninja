@@ -63,7 +63,7 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { SELECTED_LIFT } from "./dimensions";
-import { STACK_OUTLINES } from "./materials";
+import { STACK_OUTLINES, STACK_SOLID } from "./materials";
 import {
   GLASS_FROST_COVER,
   GLASS_FROST_ROUGHNESS,
@@ -184,6 +184,7 @@ export function glassUniforms() {
     uGlassIds: { value: null },
     uGlassSides: { value: GLASS_SIDES_ALL },
     uGlassMarked: { value: 0 },
+    uGlassSolid: { value: 0 },
   };
 }
 
@@ -309,6 +310,8 @@ const FAR = /* glsl */ `
       : gl_FrontFacing
       ? ${glsl(GLASS_FAR)}
       : ${glsl(GLASS_FAR_SIDE)};
+    // (the far glass's solid surfaces, uGlassSolid: its front faces alone)
+    if (uGlassSolid > 0.5 && glassPass > 1.5) discard;
     if (
       glassPass > 1.5
       && (vGlassUp < -0.5 || vGlassAbove < ${glsl(GLASS_FAR_LIFT)})
@@ -316,7 +319,9 @@ const FAR = /* glsl */ `
     if (glassPass > 0.5 && glassPass < 1.5) {
       vec4 glassNearest = texelFetch(uGlassIds, ivec2(gl_FragCoord.xy), 0);
       if (glassNearest == vec4(0.0)) discard;
-      glassKeep = 1.0 - glassMate(glassNearest);
+      // (a solid surface is drawn whatever glass is nearest: it is no
+      // glass, even where it lies in the nearest's stack)
+      glassKeep = uGlassSolid > 0.5 ? 1.0 : 1.0 - glassMate(glassNearest);
       #ifdef USE_COLOR
         // (the kind of what lies on it, its outline's shape)
         float glassOn = floor(vColor.r + 0.5);
@@ -335,7 +340,17 @@ const FAR = /* glsl */ `
             glassRel.x * glassSin + glassRel.y * glassCos
           );
           if (rimInset(abs(glassP), glassShape.xy, glassShape.z) > 0.0) {
-            glassKeep *= 1.0 - vGlassStack.y;
+            if (uGlassSolid > 0.5) {
+              // (a solid top is hidden only by a piece whose base is
+              // solid lying on it: how solid that is, the instance colour's
+              // solidity, materials.js STACK_SOLID, less the contact)
+              float glassUpper = (
+                1.0 - (glassOn - vColor.r) / ${glsl(STACK_SOLID)}
+              ) / max(vGlassStack.y, 1e-3);
+              if (vGlassStack.y > 1e-3 && glassUpper > 0.999) discard;
+            } else {
+              glassKeep *= 1.0 - vGlassStack.y;
+            }
           }
         }
       #endif
@@ -357,6 +372,9 @@ const FRAGMENT_HEAD = /* glsl */ `
   #endif
   uniform float uGlassReflection;
   uniform float uGlassShine;
+  // Whether this draws the far glass's solid surfaces alone
+  // (createGlassLayer's SOLID_ORDER)
+  uniform float uGlassSolid;
   // Which glass this draws (GLASS_TWIN, 0 the nearest), and the places of
   // the nearest glass (createGlassIds)
   uniform float uGlassPass;
@@ -487,6 +505,9 @@ const FRAGMENT_HEAD = /* glsl */ `
 // whitened by frost as lowFrost does, in sRGB
 const FROST = /* glsl */ `
   float glassAlpha = clamp(diffuseColor.a, 0.0, 1.0);
+  #ifndef GLASS_SCREEN
+    if (uGlassSolid > 0.5 && glassAlpha < 1.0) discard;
+  #endif
   float glassFrost = texKind == 4
     ? clamp((matB.x - ${glsl(GLASS_ROUGHNESS)}) / ${glsl(
   GLASS_FROST_ROUGHNESS
@@ -1296,6 +1317,19 @@ const MARK_SIDES = 0.79;
 const FAR_SIDES = 0.805;
 const MARKED_PATCH = 0.865;
 const DRAW_SIDES = 0.87;
+// At Medium, in the pass with the glass, before the far glass: its solid
+// surfaces (a glass piece's opaque faces or border), opaque, writing their
+// depth, so that, as an opaque piece's, they hide what lies behind them
+// (the far glass after them, the far side of their own piece) and show
+// through the nearest glass even where it lies on them (a glass capstone
+// on a flat whose faces are opaque). Drawn only among the far glass, the
+// far glass composites in its meshes' order, writing no depth: an opaque
+// face hid nothing behind it and was painted over by what was drawn after
+// it, and the stack's rule (FAR's glassMate: a glass stack reads as one
+// block) left out what lies under the nearest glass. (High leaves them to
+// the far glass as before: drawn here they would be in its copies, under
+// their own piece's patch.)
+const SOLID_ORDER = 0.807;
 
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
 // use. `materials` are the solid pieces' materials, keyed as their meshes are
@@ -1439,6 +1473,7 @@ export function createGlassLayer(
       });
       uniforms.uGlassSides.value = GLASS_SIDES_ALL;
       uniforms.uGlassMarked.value = 0;
+      uniforms.uGlassSolid.value = 0;
     };
     scene.add(hook);
     return hook;
@@ -1484,6 +1519,17 @@ export function createGlassLayer(
     { uGlassSides: GLASS_SIDES_OWN }
   );
   const sideHooks = [markSides, farSides, markedPatches, drawSides];
+  // (Medium: the far glass's solid surfaces, SOLID_ORDER, drawn by their
+  // twins writing depth, as uGlassSolid has them; not `fresh`: what is
+  // drawn before them, the opaque things and the contact shades, is never
+  // a twin, so three.js uploads each twin's uniforms)
+  const solidGlass = drawHook(
+    SOLID_ORDER,
+    () => layer.frontOnly(),
+    { depthWrite: true },
+    { uGlassSolid: 1 }
+  );
+  const ownHooks = [...sideHooks, solidGlass];
   // By key: the mesh its twins were made for, and they: its far glass and
   // far side (one twin), its patch and its places (createGlassIds)
   const made = {};
@@ -1685,6 +1731,8 @@ export function createGlassLayer(
       withGlass = on;
       sides = on && shown ? opaque : [];
       sideHooks.forEach((hook) => (hook.visible = sides.length > 0));
+      solidGlass.visible =
+        on && mode === "fake" && layer.frontOnly().length > 0;
       mainHook.visible = !on && shown;
       frontHook.visible = on && shown;
       farHook.visible = on && shown;
@@ -1722,8 +1770,8 @@ export function createGlassLayer(
     dispose() {
       stopKeep();
       Object.keys(made).forEach(drop);
-      scene.remove(...hooks, ...sideHooks);
-      sideHooks.forEach((hook) => {
+      scene.remove(...hooks, ...ownHooks);
+      ownHooks.forEach((hook) => {
         hook.geometry.dispose();
         hook.material.dispose();
       });
