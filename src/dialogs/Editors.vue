@@ -191,10 +191,10 @@ export default {
   // was pushed since the second opened, arriving at the one left as it is
   // now, in its own route
   beforeRouteUpdate(to, from, next) {
-    this.arrive(to, next);
+    this.leave(to, next);
   },
   beforeRouteLeave(to, from, next) {
-    this.arrive(to, next);
+    this.leave(to, next);
   },
   methods: {
     // The history entry now shown, listed: one of ours (Back to it, or
@@ -233,6 +233,30 @@ export default {
         entries: this.entries,
         withPage: this.withPage,
       });
+    },
+    // An editor shown, left by its route (Back, another dialog, a link):
+    // asked first, if it asks (the materials editor's unsaved changes to
+    // the theme), and declined, the way out is cancelled. (One closed by
+    // its own buttons has hidden already, and doesn't ask again; the
+    // other, which stays as one closes, isn't asked)
+    leave(to, next) {
+      // (back through the history to arrive at `redirect`: the editors it
+      // shows stay)
+      const staying = editorsOf(
+        this.redirect ? this.$router.resolve(this.redirect).route : to
+      );
+      const asking = this.shown
+        .filter((editor) => !staying.includes(editor))
+        .map((editor) => this.editorVm(editor))
+        .find((vm) => vm && vm.confirmDiscard);
+      if (asking) {
+        asking.confirmDiscard(
+          () => this.arrive(to, next),
+          () => next(false)
+        );
+      } else {
+        this.arrive(to, next);
+      }
     },
     arrive(to, next) {
       const target = this.redirect;
@@ -366,7 +390,8 @@ export default {
         const current = this.shown[0];
         const vm = this.editorVm(current);
         this.swapping = current;
-        this.$nextTick(() => vm && vm.close());
+        // (its changes kept as its own, not discarded: not asked)
+        this.$nextTick(() => vm && (vm.dismiss ? vm.dismiss() : vm.close()));
       }
     },
     // The card coming into view (`coming`) put beside the other

@@ -803,9 +803,45 @@ const reveal = async (locator) => {
   return locator;
 };
 
+// The question an editor asks before its unsaved changes to the theme are
+// discarded
+const discardQuestion = (page) =>
+  page.locator(".q-dialog .q-card", {
+    hasText: "Discard your changes to the theme?",
+  });
+
+/**
+ * Back to the app's own route from any dialog (pushed, or with `replace`,
+ * replacing the dialog's), as a test's cleanup: an editor's unsaved
+ * changes to the theme, if it asks, discarded
+ */
+const goHome = async (page, { replace = false } = {}) => {
+  const home = () =>
+    page.evaluate(() => ["local", "game"].includes(window.app.$route.name));
+  await page.evaluate((replace) => {
+    const router = window.app.$router;
+    if (!["local", "game"].includes(router.currentRoute.name)) {
+      router[replace ? "replace" : "push"]("/").catch(() => {});
+    }
+  }, replace);
+  // (home already, a question answered before may still be on its way out)
+  await expect
+    .poll(async () => (await home()) || (await discardQuestion(page).count()))
+    .toBeTruthy();
+  if (!(await home())) {
+    await discardQuestion(page)
+      .getByRole("button", { name: "Discard" })
+      .click();
+    await expect.poll(home).toBe(true);
+  }
+  await expect(discardQuestion(page)).toHaveCount(0);
+};
+
 module.exports = {
   reveal,
   clickBeside,
+  discardQuestion,
+  goHome,
   SEP,
   PLAIN_THEMES,
   plainThemes,

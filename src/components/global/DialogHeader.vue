@@ -24,7 +24,16 @@
     <q-item-section class="fg-inherit" side top>
       <!-- Reversed: the dialog's own buttons, then Maximize, then Close -->
       <div class="row reverse items-center q-gutter-sm">
-        <q-btn v-close-popup v-if="!noCloseBtn" icon="close" dense flat>
+        <!-- (a `close` listener closes the dialog in its place: to ask
+             first) -->
+        <q-btn
+          v-close-popup="!$listeners.close"
+          v-if="!noCloseBtn"
+          @click="$emit('close')"
+          icon="close"
+          dense
+          flat
+        >
           <hint>{{ $t("Close") }}</hint>
         </q-btn>
         <q-btn

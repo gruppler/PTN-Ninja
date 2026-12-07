@@ -6,6 +6,8 @@
 // live behind the dialog.
 const {
   clickBeside,
+  discardQuestion,
+  goHome,
   test,
   expect,
   loadPTN,
@@ -95,12 +97,17 @@ const openMaterials = async (page) => {
     page.locator('.materials-config [class*="-enter-active"]')
   ).toHaveCount(0);
 };
-// (its footer's Close; Cancel, while it edits the theme: task 39 fix 1)
-const closeMaterials = async (page, back = "/") => {
+// (its footer's Close; Cancel, while it edits the theme: task 39 fix 1.
+// `asks`: its changes to the theme unsaved, it asks first, and they're
+// discarded: task 63)
+const closeMaterials = async (page, back = "/", { asks = false } = {}) => {
   await dialog(page)
     .locator(".q-card__actions")
     .getByRole("button", { name: /^(Close|Cancel)$/ })
     .click();
+  if (asks) {
+    await discard(page);
+  }
   await expect(dialog(page)).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => window.app.$router.currentRoute.path))
@@ -238,22 +245,13 @@ const toggleRow = (page, id) =>
   dialog(page).locator(`[data-setting="${id}"] [role="switch"]`).first();
 
 test.beforeEach(async ({ page }) => {
-  await page.evaluate(async () => {
-    const router = window.app.$router;
-    if (router.currentRoute.path !== "/") {
-      await router.push("/").catch(() => {});
-    }
-  });
+  await goHome(page);
   await expect(page.locator(".materials-config")).toHaveCount(0);
 });
 
 test.afterEach(async ({ page }) => {
-  await page.evaluate(async () => {
-    const router = window.app.$router;
-    if (router.currentRoute.path !== "/") {
-      await router.push("/").catch(() => {});
-    }
-  });
+  // (an editor's unsaved changes discarded, if it asks)
+  await goHome(page);
   await page.evaluate(
     async ({ saved, glassy, woody, empty }) => {
       const { state, dispatch } = window.app.$store;
@@ -568,7 +566,7 @@ test("Glass on a built-in theme makes a theme of your own only on Save", async (
   await expect
     .poll(() => store(page, "state.ui.theme.colors.player1flat"))
     .toBe(classic + "80");
-  await closeMaterials(page);
+  await closeMaterials(page, "/", { asks: true });
   expect(await store(page, "state.ui.theme.colors.player1flat")).toBe(classic);
   expect(await store(page, "state.ui.themeID")).toBe("classic");
   expect(await store(page, "state.ui.themes")).toEqual(before);
@@ -614,7 +612,7 @@ test("a click beside the editor leaves it open, changed", async ({ page }) => {
   expect(await clickBeside(page)).toBe(true);
   await stillOpen(page);
   // (Cancel: classic's colours back)
-  await closeMaterials(page);
+  await closeMaterials(page, "/", { asks: true });
 });
 
 test("the theme editor's see-through colour makes the part Glass", async ({
@@ -661,7 +659,7 @@ test("the theme editor's see-through colour makes the part Glass", async ({
       )
     )
     .toEqual([expect.stringMatching(/8c$/), expect.stringMatching(/8c$/)]);
-  await closeMaterials(page);
+  await closeMaterials(page, "/", { asks: true });
 });
 
 test("a shared colour is named", async ({ page }) => {
@@ -686,7 +684,7 @@ test("a shared colour is named", async ({ page }) => {
   await expect(dialog(page)).toContainText(
     "Glass on Everything is for the pieces"
   );
-  await closeMaterials(page);
+  await closeMaterials(page, "/", { asks: true });
 });
 
 test("Glass on Everything writes the six piece colours only", async ({
@@ -865,7 +863,7 @@ test("a border's glass takes its piece's frost", async ({ page }) => {
   await expect
     .poll(async () => (await materials(page)).players[1].flat)
     .toMatchObject({ frost: 0.2, texture: "none" });
-  await closeMaterials(page);
+  await closeMaterials(page, "/", { asks: true });
 });
 
 test("the players can share, copy, or differ", async ({ page }) => {
@@ -1869,6 +1867,13 @@ const footer = (page) => dialog(page).locator(".q-card__actions");
 const saveButton = (page) => dialog(page).locator("[data-material-save-theme]");
 const footerButton = (page, name) =>
   footer(page).getByRole("button", { name, exact: true });
+// (task 63) The question asked before unsaved changes to the theme are
+// discarded: asked, and Discard
+const discard = async (page) => {
+  await expect(discardQuestion(page)).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Discard" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+};
 // Whether the footer's Save is off: disabled, and flat (not filled)
 const saveOff = (page) =>
   saveButton(page).evaluate(
@@ -1922,6 +1927,8 @@ test("This Theme's, on a theme of your own, is kept on Save", async ({
   expect(await saveOff(page)).toBe(false);
   await saveButton(page).click();
   await expect(dialog(page)).toHaveCount(0);
+  // (Save never asks)
+  await expect(discardQuestion(page)).toHaveCount(0);
   await expect
     .poll(async () => (await savedTheme(page, id)).materials)
     .toEqual(normalizeMaterialSet(WOOD));
@@ -1932,10 +1939,32 @@ test("This Theme's, on a theme of your own, is kept on Save", async ({
   expect(await store(page, "state.themeEditor.editors")).toEqual([]);
 });
 
-// (task 39 fix 1, b) Any close but Save takes back the theme's materials
-// and the colours Glass wrote: the board and the stored theme as saved
+// The editor closed `way`: its footer's Cancel, its header's X, or Escape
+// from inside it
+const closeBy = async (page, way) => {
+  if (way === "Cancel") {
+    await footerButton(page, "Cancel").click();
+  } else if (way === "Escape") {
+    await toList(page);
+    await targetButton(page, "theme").focus();
+    await page.keyboard.press("Escape");
+  } else {
+    // (first in the header's reversed row of buttons: DialogHeader.vue)
+    await dialog(page)
+      .locator("header .q-item__section--top .q-btn")
+      .first()
+      .click();
+  }
+};
+
+// (task 39 fix 1, b; task 63) Any close but Save, with the theme's
+// materials or the colours Glass wrote unsaved, asks first. Cancel in the
+// question: the editor open, its changes drawn. Discard: the board and
+// the stored theme as saved
 for (const way of ["Cancel", "the close button", "Escape"]) {
-  test(`This Theme's, closed by ${way}, is put back`, async ({ page }) => {
+  test(`This Theme's, closed by ${way}, asks, then is put back`, async ({
+    page,
+  }) => {
     const id = await saveCopy(page, "classic", {}, { materials: WOOD });
     const special = await store(page, "state.ui.theme.colors.player1special");
     await openMaterials(page);
@@ -1948,20 +1977,30 @@ for (const way of ["Cancel", "the close button", "Escape"]) {
       .poll(() => store(page, "state.ui.theme.colors.player1special"))
       .toMatch(/80$/);
     await expect.poll(() => board1(page)).toBe("stone");
-    if (way === "Cancel") {
-      await footerButton(page, "Cancel").click();
-    } else if (way === "Escape") {
-      await toList(page);
-      await targetButton(page, "theme").focus();
-      await page.keyboard.press("Escape");
-    } else {
-      // (first in the header's reversed row of buttons: DialogHeader.vue)
-      await dialog(page)
-        .locator("header .q-item__section--top .q-btn")
-        .first()
-        .click();
-    }
+    const glass = await store(page, "state.ui.theme.colors.player1special");
+    // Asked; Cancel in the question leaves the editor open, as it was
+    await closeBy(page, way);
+    await expect(discardQuestion(page)).toBeVisible();
+    await expect(discardQuestion(page)).toContainText("Confirm");
+    await discardQuestion(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(discardQuestion(page)).toHaveCount(0);
+    await expect(dialog(page)).toBeVisible();
+    expect(await board1(page)).toBe("stone");
+    expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
+      glass
+    );
+    expect(await saveOff(page)).toBe(false);
+    // Asked again; Discard closes it, its changes taken back
+    await closeBy(page, way);
+    await expect(discardQuestion(page)).toBeVisible();
+    await discardQuestion(page)
+      .getByRole("button", { name: "Discard" })
+      .click();
+    await expect(discardQuestion(page)).toHaveCount(0);
     await expect(dialog(page)).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => window.app.$router.currentRoute.path))
+      .toBe("/");
     await expect.poll(() => board1(page)).toBe("wood");
     expect(await store(page, "state.ui.theme.materials")).toEqual(
       normalizeMaterialSet(WOOD)
@@ -1973,7 +2012,60 @@ for (const way of ["Cancel", "the close button", "Escape"]) {
     expect(saved.materials).toEqual(normalizeMaterialSet(WOOD));
     expect(saved.colors.player1special).toBe(special);
   });
+
+  // (task 63) Nothing unsaved: closed at once
+  test(`This Theme's, unchanged, closed by ${way}, closes at once`, async ({
+    page,
+  }) => {
+    await saveCopy(page, "classic", {}, { materials: WOOD });
+    await openMaterials(page);
+    expect(await targetShown(page)).toBe("theme");
+    await chooseSlot(page, "all");
+    await closeBy(page, way);
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(discardQuestion(page)).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => window.app.$router.currentRoute.path))
+      .toBe("/");
+  });
 }
+
+// (task 63) Leaving its route (Back, another dialog, a link) with unsaved
+// changes asks too: Cancel in the question keeps the editor and its route;
+// Discard goes, its changes taken back
+test("This Theme's, left by a route change, asks first", async ({ page }) => {
+  const id = await saveCopy(page, "classic", {}, { materials: WOOD });
+  await openMaterials(page);
+  expect(await targetShown(page)).toBe("theme");
+  await chooseSlot(page, "all");
+  await chooseTexture(page, "Stone");
+  await expect.poll(() => board1(page)).toBe("stone");
+  const leave = () =>
+    page.evaluate(() => {
+      window.app.$router.push("/").catch(() => {});
+    });
+  await leave();
+  await expect(discardQuestion(page)).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+  await expect(dialog(page)).toBeVisible();
+  expect(await page.evaluate(() => window.app.$router.currentRoute.name)).toBe(
+    "materials"
+  );
+  expect(await board1(page)).toBe("stone");
+  await leave();
+  await expect(discardQuestion(page)).toBeVisible();
+  await discardQuestion(page).getByRole("button", { name: "Discard" }).click();
+  await expect(discardQuestion(page)).toHaveCount(0);
+  await expect(dialog(page)).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.app.$router.currentRoute.path))
+    .toBe("/");
+  await expect.poll(() => board1(page)).toBe("wood");
+  expect((await savedTheme(page, id)).materials).toEqual(
+    normalizeMaterialSet(WOOD)
+  );
+});
 
 // (task 39 fix 1, c) Reset to the Saved Materials, and Save, are off while
 // nothing differs from the theme as saved; on after an edit; off again once
@@ -2100,7 +2192,9 @@ for (const end of ["Cancel", "Save"]) {
     await expect.poll(() => saveOff(page)).toBe(false);
     expect((await savedTheme(page, id)).colors.player1special).toBe(special);
     if (end === "Cancel") {
+      // (asked first, with changes to the theme unsaved: task 63)
       await footerButton(page, "Cancel").click();
+      await discard(page);
       await expect(dialog(page)).toHaveCount(0);
       expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
         special
@@ -2159,7 +2253,9 @@ for (const end of ["Cancel", "Save"]) {
     expect(saved.materials).toEqual(normalizeMaterialSet(WOOD));
     await expect(footerButton(page, "Cancel")).toBeVisible();
     if (end === "Cancel") {
+      // (asked first, with changes to the theme unsaved: task 63)
       await footerButton(page, "Cancel").click();
+      await discard(page);
       await expect(dialog(page)).toHaveCount(0);
       expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
         special
@@ -2200,7 +2296,9 @@ test("Glass on My Materials, on a built-in theme, waits for the name bar", async
     .toMatch(/80$/);
   await expect(dialog(page).locator("[data-material-save]")).toBeVisible();
   await expect(saveButton(page)).toHaveCount(0);
+  // (asked first, with changes to the theme unsaved: task 63)
   await footerButton(page, "Cancel").click();
+  await discard(page);
   await expect(dialog(page)).toHaveCount(0);
   expect(await store(page, "state.ui.theme.colors.player1special")).toBe(
     special
@@ -2407,7 +2505,7 @@ test("This Theme's, on a built-in theme, is kept only on Save", async ({
   await expect(saveButton(page)).toHaveCount(0);
   await expect(footerButton(page, "Cancel")).toBeVisible();
   // Closed without saving: classic as it was
-  await closeMaterials(page);
+  await closeMaterials(page, "/", { asks: true });
   expect(await store(page, "state.ui.theme.materials")).toBeUndefined();
   expect(await store(page, "state.ui.themeID")).toBe("classic");
   expect(await store(page, "state.ui.themes")).toEqual(themes);
@@ -2505,7 +2603,7 @@ test("Reset on This Theme's: to the saved, to mine, or to none", async ({
     .filter({ hasText: "Confirm" })
     .getByRole("button", { name: "Cancel" })
     .click();
-  await closeMaterials(page);
+  await closeMaterials(page, "/", { asks: true });
 });
 
 // (task 39) Reset to the Saved Materials puts back the theme's materials as
@@ -3892,7 +3990,7 @@ test("Border is offered on Everything, Flats and Capstones, for every texture", 
   await expect
     .poll(async () => (await materials(page)).all)
     .toEqual({ texture: "stone", border: "edge" });
-  await closeMaterials(page);
+  await closeMaterials(page, "/", { asks: true });
 });
 
 // Where a piece's border is None, its border's part is not offered (each
@@ -4273,7 +4371,7 @@ test("Copy gives the set viewed, which Import in a fresh page puts back exactly"
     await chooseTarget(page, "mine");
     codes.mine = await copied(page);
     expect(codes.mine).toEqual(minimizeMaterialSet(METAL));
-    await closeMaterials(page);
+    await closeMaterials(page, "/", { asks: true });
   } finally {
     await unstubClipboard(page);
   }
@@ -4366,7 +4464,7 @@ test("Import takes a whole theme's materials alone, and refuses anything else", 
     expect((await savedTheme(page, id)).materials).toEqual(
       normalizeMaterialSet(WOOD)
     );
-    await closeMaterials(page);
+    await closeMaterials(page, "/", { asks: true });
   } finally {
     await unstubClipboard(page);
   }
@@ -4392,7 +4490,9 @@ test("Import into This Theme's waits for Save; into My Materials it is kept at o
     await expect.poll(() => board1(page)).toBe("wood");
     await importCode(page, JSON.stringify(normalizeMaterialSet(METAL)));
     await expect.poll(() => board1(page)).toBe("metal");
+    // (asked first, with changes to the theme unsaved: task 63)
     await footerButton(page, "Cancel").click();
+    await discard(page);
     await expect(dialog(page)).toHaveCount(0);
     await expect.poll(() => board1(page)).toBe("wood");
     // Saved: kept
@@ -4474,7 +4574,7 @@ test("the footer fits at 360px wide", async ({ page }) => {
         apart: true,
         width: true,
       });
-      await closeMaterials(page);
+      await closeMaterials(page, "/", { asks: true });
     }
     await setUI(page, "nativeSharing", sharing);
     await setUI(page, "themeID", "classic");
@@ -4504,7 +4604,7 @@ test("the footer fits at 360px wide", async ({ page }) => {
         return b.left >= c.left - 0.5 && b.right <= c.right + 0.5;
       });
     expect(bar).toBe(true);
-    await closeMaterials(page);
+    await closeMaterials(page, "/", { asks: true });
   } finally {
     await setUI(page, "nativeSharing", sharing);
     await page.setViewportSize(viewport);

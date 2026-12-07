@@ -13,10 +13,15 @@
     :no-backdrop-dismiss="themeUnsaved || seethrough"
     seamless
     ease-maximized
+    :request-close="close"
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="materials" :title="page || $t('Materials')">
+      <dialog-header
+        icon="materials"
+        :title="page || $t('Materials')"
+        @close="close"
+      >
         <!-- A part's page: the way back to the list -->
         <template v-if="page" v-slot:avatar>
           <q-btn
@@ -194,11 +199,11 @@
         <div class="col-grow" />
         <!-- Editing the theme (its materials, or Glass's colours): any close
              but Save takes this editor's changes back, as the theme
-             editor's Cancel does; Save keeps them in a theme of your own
-             (a built-in theme's: the name bar). My Materials alone: kept
-             as they change, Close -->
+             editor's Cancel does, asked first while there are any; Save
+             keeps them in a theme of your own (a built-in theme's: the
+             name bar). My Materials alone: kept as they change, Close -->
         <template v-if="editsTheme">
-          <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
+          <q-btn :label="$t('Cancel')" color="primary" flat @click="close" />
           <q-btn
             v-if="!theme.isBuiltIn"
             data-material-save-theme
@@ -481,6 +486,12 @@ export default {
     this.$store.dispatch("themeEditor/TARGET", this.target);
     this.sent = this.stored;
     this.restored = false;
+    // `confirming`: the question about unsaved changes is open
+    // (confirmDiscard), and another way out meanwhile stays
+    this.confirming = false;
+    // `leaving`: on its way out (its changes discarded, or hiding), which
+    // then needs no second question (its route left after it has hidden)
+    this.leaving = false;
     this.sendMaterials = throttle(() => {
       this.sent = cloneDeep(this.materials);
       this.$store.dispatch("ui/SET_UI", ["board3DMaterials", this.sent]);
@@ -610,7 +621,7 @@ export default {
         .dispatch("themeEditor/SAVE_OWN", "materials")
         // (closing: nothing of its own left to take back)
         .then(() => this.$store.dispatch("themeEditor/LEAVE", "materials"));
-      this.close();
+      this.dismiss();
     },
     // The built-in theme's changes saved as a theme of your own, and chosen
     save() {
@@ -703,6 +714,7 @@ export default {
     // Closing: every change sent, then (`closing`) this editor's own
     // changes taken back, unless saved (themeEditor/LEAVE)
     beforeHide() {
+      this.leaving = true;
       this.restore();
       if (!this.saving) {
         this.$emit("closing");
@@ -720,8 +732,51 @@ export default {
       this.sendMaterials.flush();
       this.sendTheme.flush();
     },
-    // Closed as its Close closes it
+    // Closing without saving, with changes to the theme unsaved (not My
+    // Materials alone, kept as they change): asked first. Confirmed,
+    // `proceed`, and the changes are taken back as it goes
+    // (themeEditor/LEAVE, CLOSE); declined, the editor as it is, and
+    // `stay`. (One question at a time: another way out meanwhile stays.)
+    confirmDiscard(proceed, stay) {
+      // (what is on its way counted)
+      this.flush();
+      if (this.leaving || this.saving || !this.themeUnsaved) {
+        proceed();
+        return;
+      }
+      if (this.confirming) {
+        if (stay) {
+          stay();
+        }
+        return;
+      }
+      this.confirming = true;
+      this.prompt({
+        title: this.$t("Confirm"),
+        message: this.$t("confirm.discardThemeChanges"),
+        ok: this.$t("Discard"),
+        success: () => {
+          this.confirming = false;
+          this.leaving = true;
+          proceed();
+        },
+        failure: () => {
+          this.confirming = false;
+          if (stay) {
+            stay();
+          }
+        },
+      });
+    },
+    // Closed without saving (Cancel, the header's X, Escape, Shift+M),
+    // asked first if there are changes to the theme
     close() {
+      this.confirmDiscard(this.dismiss);
+    },
+    // Closed, not asked: saved, or closed in the theme editor's place on a
+    // narrow screen, which keeps its changes as its own (Editors.vue
+    // toggleEditor, themeEditor/KEEP)
+    dismiss() {
       this.$refs.dialog.$refs.dialog.hide();
     },
     card() {

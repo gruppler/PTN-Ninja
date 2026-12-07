@@ -94,6 +94,9 @@ export default {
     // Something of its own over it (a drawer) closes on Escape first: the
     // dialog leaves the key to it, and the game doesn't get it
     holdEscape: Boolean,
+    // Called in place of closing it on Escape, so it can ask first (the
+    // materials editor's unsaved changes to the theme)
+    requestClose: Function,
   },
   data() {
     return {
@@ -314,7 +317,11 @@ export default {
         if (!document.querySelector(".q-menu")) {
           event.preventDefault();
           event.stopPropagation();
-          this.$refs.dialog.hide();
+          if (this.requestClose) {
+            this.requestClose();
+          } else {
+            this.$refs.dialog.hide();
+          }
         }
       } else if (
         (event.key === "Enter" || event.key === " ") &&

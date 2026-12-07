@@ -3,7 +3,14 @@
 // seamless dialogs: the board, the toolbar and the game's hotkeys work
 // beside them as if no dialog were open. Keys go to the editor's own fields
 // and sliders while they have focus, and Escape there closes it.
-const { test, expect, loadPTN, reveal } = require("./helpers");
+const {
+  test,
+  expect,
+  discardQuestion,
+  goHome,
+  loadPTN,
+  reveal,
+} = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 e4';
@@ -94,11 +101,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  await page.evaluate(async () => {
-    if (!["local", "game"].includes(window.app.$route.name)) {
-      await window.app.$router.replace("/").catch(() => {});
-    }
-  });
+  // (an editor's unsaved changes discarded, if it asks)
+  await goHome(page, { replace: true });
   await expect(page.locator(".q-dialog")).toHaveCount(0);
   await page.evaluate(
     async ({ themeID, themes, materials, board3D, board25D }) => {
@@ -246,9 +250,18 @@ for (const editor of Object.values(EDITORS)) {
       await expect
         .poll(() => store(page, "state.ui.theme.colors.player1flat"))
         .toBe("#ff000080");
-      await page.evaluate(async () => {
+      const going = page.evaluate(async () => {
         await window.app.$router.push("/help").catch(() => {});
       });
+      if (editor.title === "materials") {
+        // (its change to the theme unsaved: asked first, task 63)
+        await expect(discardQuestion(page)).toBeVisible();
+        await discardQuestion(page)
+          .getByRole("button", { name: "Discard" })
+          .click();
+        await expect(discardQuestion(page)).toHaveCount(0);
+      }
+      await going;
       await expect(page.locator(editor.selector)).toHaveCount(0);
       await expect(page.locator(".q-dialog")).toHaveCount(1);
       expect(await store(page, "state.ui.theme.colors.player1flat")).toBe(

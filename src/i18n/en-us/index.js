@@ -100,6 +100,7 @@ export default {
   "Disable PTN": "Disable PTN",
   "Disable PTN Tools": "Disable PTN Tools",
   "Disable Undo": "Disable Undo",
+  Discard: "Discard",
   Dismiss: "Dismiss",
   Disorder: "Disorder",
   Download: "Download",
@@ -597,6 +598,7 @@ export default {
   confirm: {
     abandonChanges: "Abandon unsaved changes?",
     deleteEngine: "Are you sure you want to delete this engine?",
+    discardThemeChanges: "Discard your changes to the theme?",
     downloadMultipleGames: "Download 1 game? | Download {count} games?",
     importSettings:
       "Replace your settings with the file's and reload? Scrolling, layout, 3D and engine settings you've set on this device are kept.",

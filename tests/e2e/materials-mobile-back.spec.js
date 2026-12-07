@@ -56,11 +56,18 @@ test("on a phone, Back from a part's page returns to the parts", async ({
   // (the editor still open: nothing put back)
   expect(await flatColor(page)).toBe(glass);
 
-  // The back arrow does the same, and then Back closes the editor
+  // The back arrow does the same, and then Back closes the editor, asked
+  // first with the Glass unsaved (task 63)
   await openPart(page, "cap");
   await backButton(page).click();
   await atList(page);
   await page.goBack();
+  const question = page.locator(".q-dialog .q-card", {
+    hasText: "Discard your changes to the theme?",
+  });
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Discard" }).click();
+  await expect(question).toHaveCount(0);
   await expect(dialog(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toBe("/");
 });
