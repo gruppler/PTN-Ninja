@@ -10,6 +10,7 @@ import { localEntry } from "./scope";
 // The board options an image or a GIF draws
 export const IMAGE_IDS = [
   "ui:highlightSquares",
+  "ui:highlightPieces",
   "ui:flatWinHighlights",
   "ui:showRoads",
   "ui:stackCounts",
@@ -55,6 +56,7 @@ export const playerNames = localEntry("export:includeNames", {
 // The board and app options an embed takes
 export const EMBED_IDS = [
   "ui:highlightSquares",
+  "ui:highlightPieces",
   "ui:flatWinHighlights",
   "ui:showRoads",
   "ui:stackCounts",

@@ -74,11 +74,7 @@ test("on a narrow screen, rows of buttons fit their rows", async ({ page }) => {
   await page.waitForSelector(".settings-dialog");
   // Every row of buttons, in each category that has them
   const seen = [];
-  for (const path of [
-    "/settings/board/onBoard",
-    "/settings/board/sound",
-    "/settings/general",
-  ]) {
+  for (const path of ["/settings/board/sound", "/settings/general"]) {
     await page.evaluate(async (path) => {
       await window.app.$router.push(path).catch(() => {});
     }, path);
@@ -123,10 +119,6 @@ test("on a narrow screen, rows of buttons fit their rows", async ({ page }) => {
     }
   }
   expect(seen).toEqual(
-    expect.arrayContaining([
-      "ui:highlightSquares",
-      "ui:sound",
-      "ui:openDuplicate",
-    ])
+    expect.arrayContaining(["ui:sound", "ui:openDuplicate"])
   );
 });

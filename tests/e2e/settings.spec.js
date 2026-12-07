@@ -586,11 +586,7 @@ test.describe("settings dialog", () => {
     const entries = await selectEntries(page);
     const short = entries.filter((e) => e.count <= 3 && !e.dropdown);
     expect(short.map((e) => e.id)).toEqual(
-      expect.arrayContaining([
-        "ui:highlightSquares",
-        "ui:sound",
-        "ui:openDuplicate",
-      ])
+      expect.arrayContaining(["ui:sound", "ui:openDuplicate"])
     );
     for (const { id, path, count } of short) {
       await openSettings(page, path);
@@ -970,14 +966,10 @@ test.describe("board menu", () => {
   test("rows of buttons fit the menu", async ({ page }) => {
     await openMenu(page);
     const seen = [];
-    // On the Board starts open; opening another closes it
-    for (const [title, id] of [
-      ["On the Board", "board/onBoard"],
-      ["Sound", "board/sound"],
-    ]) {
-      if (title !== "On the Board") {
-        await header(page, title).click();
-      }
+    // Sound is the section with rows of buttons; opening it closes On the
+    // Board
+    for (const [title, id] of [["Sound", "board/sound"]]) {
+      await header(page, title).click();
       await expect(
         section(page, id).locator(".setting-buttons").first()
       ).toBeVisible();
@@ -993,9 +985,7 @@ test.describe("board menu", () => {
         });
       }
     }
-    expect(seen).toEqual(
-      expect.arrayContaining(["ui:highlightSquares", "ui:sound"])
-    );
+    expect(seen).toEqual(expect.arrayContaining(["ui:sound"]));
   });
 
   test("the theme selector spans the menu from edge to edge", async ({

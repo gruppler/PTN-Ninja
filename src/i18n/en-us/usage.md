@@ -151,7 +151,7 @@ To **right-click** on a touchscreen device, try **long-pressing**.
 
 :::
 
-The last move is highlighted on the board. Choose how in **Highlight Last Move**, in the **Board Preferences** menu or in **Settings** under Board, On the Board: by its **Squares**, by outlining its **Pieces**, or **None**.
+The last move is highlighted on the board. **Highlight Squares** highlights the squares it touched, and **Highlight Pieces** outlines the pieces it moved. Turn on either, both or neither, in the **Board Preferences** menu or in **Settings** under Board, On the Board.
 
 ## Move Stones
 

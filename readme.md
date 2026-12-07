@@ -443,9 +443,13 @@ To get a shortened URL, send a POST request to `https://url.ptn.ninja/short` wit
 
 - Show the player clocks when clock data is available. When `turnIndicator` is enabled and `flatCounts` is disabled, the clocks render inline inside the player bars; otherwise they render in their own row above the board. Set this to `false` to hide the clocks entirely.
 
+#### `highlightPieces` (default: `false`)
+
+- Outline the pieces of the last move
+
 #### `highlightSquares` (default: `true`)
 
-- Show square highlights
+- Highlight the squares of the last move
 
 #### `inlineBranches` (default: `true`)
 

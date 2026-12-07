@@ -165,6 +165,15 @@ const squaresAreHighlighted = (page) =>
       .classList.contains("highlight-squares")
   );
 
+// The squares of the last move whose highlight shows
+const litSquares = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".square.current .hl.current")]
+      .filter((el) => parseFloat(getComputedStyle(el).opacity) > 0)
+      .map((el) => el.closest(".square").__vue__.coord)
+      .sort()
+  );
+
 test.beforeEach(async ({ page }) => {
   await page.goto("/" + compress(PTN));
   await page.waitForFunction(() => window.app && window.app.$store, null, {
@@ -400,13 +409,30 @@ test("a standing stone's ring leaves a third of it unringed", async ({
   );
 });
 
-test("takes the place of square highlights", async ({ page }) => {
-  await setUI(page, "highlightSquares", true);
-  await setUI(page, "highlightPieces", true);
-  await expect.poll(() => squaresAreHighlighted(page)).toBe(false);
-  await setUI(page, "highlightPieces", false);
-  await expect.poll(() => squaresAreHighlighted(page)).toBe(true);
-});
+// The squares 5c3+113 touched
+const MOVE_SQUARES = ["c3", "c4", "c5", "c6"];
+const MOVE_PIECES = ["c4 z3", "c5 z0", "c6 z1", "c6 z2", "c6 z3"];
+
+for (const [squares, pieces] of [
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+]) {
+  test(`highlights the squares ${
+    squares ? "on" : "off"
+  } and outlines the pieces ${pieces ? "on" : "off"}, each on its own`, async ({
+    page,
+  }) => {
+    await setUI(page, "highlightSquares", squares);
+    await setUI(page, "highlightPieces", pieces);
+    await expect.poll(() => squaresAreHighlighted(page)).toBe(squares);
+    await expect
+      .poll(() => litSquares(page))
+      .toEqual(squares ? MOVE_SQUARES : []);
+    await expect.poll(() => ringed(page)).toEqual(pieces ? MOVE_PIECES : []);
+  });
+}
 
 test("outlines the pieces about to move when the ply is undone", async ({
   page,
@@ -520,33 +546,58 @@ test("rings each piece the ply moved on the 3D board", async ({ page }) => {
     .toEqual(["c4 z3", "c5 z0", "c6 z1", "c6 z2", "c6 z3"]);
 });
 
-// Pick an option of Highlight Last Move within `root`: a row of buttons in
-// Settings and in the image and GIF dialogs, or else a select
-const chooseHighlight = async (page, root, option) => {
-  const name = new RegExp(`^${option}$`);
-  const buttons = root.locator(
-    '[data-setting="ui:highlightSquares"] .setting-buttons button'
+// The Highlight Squares and Highlight Pieces toggles within `root`
+const highlightToggle = (root, key) =>
+  root.locator(`[data-setting="ui:${key}"] .q-toggle`).first();
+
+const flags = (page, config, nested) =>
+  page.evaluate(
+    ([config, nested]) => {
+      const ui = window.app.$store.state.ui;
+      const own = config ? (nested ? ui[config].ui : ui[config]) : ui;
+      const { highlightPieces, highlightSquares } = own;
+      return { highlightPieces, highlightSquares };
+    },
+    [config, nested]
   );
-  if (await buttons.count()) {
-    await buttons.filter({ hasText: name }).click();
-    await expect(buttons.filter({ hasText: name })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    return;
-  }
-  await root.locator(".q-select", { hasText: "Highlight Last Move" }).click();
-  await page.locator(".q-menu .q-item", { hasText: name }).click();
+
+// Each toggle writes its own key and leaves the other alone, both on
+// together included
+const expectTwoToggles = async (page, root, config, nested) => {
+  const squares = highlightToggle(root, "highlightSquares");
+  const pieces = highlightToggle(root, "highlightPieces");
+  await expect(squares).toBeVisible();
+  await expect(pieces).toBeVisible();
+  await expect(
+    root.locator('[data-setting="ui:highlightSquares"] .setting-buttons')
+  ).toHaveCount(0);
+  const start = await flags(page, config, nested);
+  expect(start).toEqual({ highlightPieces: false, highlightSquares: true });
+
+  await pieces.click();
+  await expect
+    .poll(() => flags(page, config, nested))
+    .toEqual({ highlightPieces: true, highlightSquares: true });
+  await expect(pieces).toHaveAttribute("aria-checked", "true");
+  await expect(squares).toHaveAttribute("aria-checked", "true");
+
+  await squares.click();
+  await expect
+    .poll(() => flags(page, config, nested))
+    .toEqual({ highlightPieces: true, highlightSquares: false });
+
+  await pieces.click();
+  await expect
+    .poll(() => flags(page, config, nested))
+    .toEqual({ highlightPieces: false, highlightSquares: false });
+
+  await squares.click();
+  await expect
+    .poll(() => flags(page, config, nested))
+    .toEqual({ highlightPieces: false, highlightSquares: true });
 };
 
-const flags = (page, config) =>
-  page.evaluate((config) => {
-    const ui = window.app.$store.state.ui;
-    const { highlightPieces, highlightSquares } = config ? ui[config] : ui;
-    return { highlightPieces, highlightSquares };
-  }, config);
-
-test("Settings offers squares, pieces or none as one choice", async ({
+test("Settings offers Highlight Squares and Highlight Pieces as two toggles", async ({
   page,
 }) => {
   await setUI(page, "highlightPieces", false);
@@ -555,58 +606,59 @@ test("Settings offers squares, pieces or none as one choice", async ({
     window.app.$router.push("/settings/board");
   });
   const dialog = page.locator(".q-dialog");
-  const chosen = dialog.locator(
-    '[data-setting="ui:highlightSquares"] .setting-buttons [aria-pressed="true"]'
+  await expect(dialog).toContainText("Highlight Squares");
+  await expect(dialog).toContainText("Highlight Pieces");
+  await expect(dialog).not.toContainText("Highlight Last Move");
+  // Next to each other
+  const ids = await dialog
+    .locator("[data-setting]")
+    .evaluateAll((rows) => rows.map((row) => row.dataset.setting));
+  expect(ids.indexOf("ui:highlightPieces")).toBe(
+    ids.indexOf("ui:highlightSquares") + 1
   );
-  await expect(dialog).toContainText("Highlight Last Move");
-  await expect(chosen).toHaveText("Squares");
-
-  await chooseHighlight(page, dialog, "Pieces");
-  await expect
-    .poll(() => flags(page))
-    .toEqual({ highlightPieces: true, highlightSquares: false });
-  await expect(chosen).toHaveText("Pieces");
-
-  await chooseHighlight(page, dialog, "None");
-  await expect
-    .poll(() => flags(page))
-    .toEqual({ highlightPieces: false, highlightSquares: false });
-
-  await chooseHighlight(page, dialog, "Squares");
-  await expect
-    .poll(() => flags(page))
-    .toEqual({ highlightPieces: false, highlightSquares: true });
+  await expectTwoToggles(page, dialog);
 });
 
-for (const [route, config] of [
-  ["image", "pngConfig"],
-  ["gif", "gifConfig"],
+test("the Board Preferences menu offers the two toggles", async ({ page }) => {
+  await setUI(page, "highlightPieces", false);
+  await setUI(page, "highlightSquares", true);
+  await page.locator(".board-toggles .board-prefs-btn").click();
+  // On the Board starts open
+  const menu = page.locator(".q-menu");
+  await expect(menu).toContainText("Highlight Squares");
+  await expectTwoToggles(page, menu);
+});
+
+for (const [route, config, nested] of [
+  ["image", "pngConfig", false],
+  ["gif", "gifConfig", false],
+  ["embed", "embedConfig", true],
 ]) {
-  test(`${route} dialog offers squares, pieces or none as one choice`, async ({
+  test(`${route} dialog offers Highlight Squares and Highlight Pieces as two toggles`, async ({
     page,
   }) => {
+    await page.evaluate(
+      ([config, nested]) => {
+        const { state, dispatch } = window.app.$store;
+        const value = JSON.parse(JSON.stringify(state.ui[config]));
+        const own = nested ? value.ui : value;
+        own.highlightSquares = true;
+        own.highlightPieces = false;
+        return dispatch("ui/SET_UI", [config, value]);
+      },
+      [config, nested]
+    );
+    const live = await flags(page);
     await page.evaluate((route) => {
       window.app.$router.push("/" + route);
     }, route);
     const dialog = page.locator(".q-dialog");
-    await dialog.locator(".q-select").first().waitFor();
+    await dialog.locator(".q-item").first().waitFor();
     // The groups start closed
     await dialog.locator(".expand-all").click();
-
-    await chooseHighlight(page, dialog, "Pieces");
-    await expect
-      .poll(() => flags(page, config))
-      .toEqual({ highlightPieces: true, highlightSquares: false });
-
-    await chooseHighlight(page, dialog, "None");
-    await expect
-      .poll(() => flags(page, config))
-      .toEqual({ highlightPieces: false, highlightSquares: false });
-
-    await chooseHighlight(page, dialog, "Squares");
-    await expect
-      .poll(() => flags(page, config))
-      .toEqual({ highlightPieces: false, highlightSquares: true });
+    await expectTwoToggles(page, dialog, config, nested);
+    // The live settings stay as they were
+    expect(await flags(page)).toEqual(live);
   });
 }
 

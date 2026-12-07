@@ -77,8 +77,8 @@ export function imageOptions(store, config = store.state.ui.pngConfig) {
     opening: game.config.opening,
     tps: game.position.tps,
     theme: getters["ui/theme"](config.themeID),
-    hlSquares: config.highlightSquares && !game.highlighterEnabled,
-    hlPieces: config.highlightPieces,
+    hlSquares: Boolean(config.highlightSquares && !game.highlighterEnabled),
+    hlPieces: Boolean(config.highlightPieces),
     // Inverted, since the renderer draws them unless told not to
     hideFlatWinHighlights: !config.flatWinHighlights,
     transform: state.ui.boardTransform,
