@@ -550,9 +550,17 @@ export default {
     },
     // Whether the 2D board, its square size and the large coordinates ease
     // to where a toggle of the coordinates takes them; else they go at once,
-    // as everything does in 3D, and with the board's animations off
+    // as everything does in 3D, with the board's animations off, and while
+    // the container goes without a transition (resizing, rotating,
+    // switching to or from the scene; finishing: finishAnimations)
     labelsEase() {
-      return !this.sceneShowing && !this.disableAnimations;
+      return (
+        !this.sceneShowing &&
+        !this.disableAnimations &&
+        !this.resizing &&
+        !this.rotating &&
+        !this.sceneSwitching
+      );
     },
     // In an embed, Esc and Enter are left for the host when they would do
     // nothing here
@@ -1185,6 +1193,8 @@ export default {
         container.classList.add("finishing");
         void container.offsetWidth;
         container.classList.remove("finishing");
+        // (and the board's size, with the coordinates)
+        this.sizeEased();
       }
       this.animatedAt = now;
     },

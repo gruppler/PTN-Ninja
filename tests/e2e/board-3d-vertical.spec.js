@@ -1425,23 +1425,9 @@ test("the 2D board eases to its new size as the large coordinates are turned on 
       await setUI(page, "verticalLayout", vertical);
       await find(page, "Board");
       for (const small of [false, true]) {
-        await expect
-          .poll(() =>
-            page.evaluate((vertical) => {
-              const { Board } = window.__vm;
-              const board = document.querySelector(".board");
-              return (
-                Boolean(board) &&
-                window.app.$store.state.ui.isVertical === vertical &&
-                !Board.resizing &&
-                !Board.resizeTimer &&
-                !Board.settleTimer &&
-                !Board.gapEasing &&
-                Math.abs(board.offsetWidth - Board.squareSize) <= 1
-              );
-            }, vertical)
-          )
-          .toBe(true);
+        // (settled in the space as it is: a change of the window's size
+        // still waiting to be taken would take the board there at once)
+        await boardSettled(page, vertical);
         const list = await widthFrames(small);
         const label = `${name}, ${small ? "off" : "on"}`;
         const total = Math.abs(list[list.length - 1] - list[0]);
@@ -1630,6 +1616,83 @@ test("the 2D letters under the board ease in and out as the large coordinates ar
     await cdp.detach();
     await setUI(page, "axisLabelsSmall", true);
     await setUI(page, "unplayedPieces", true);
+  }
+});
+
+// While the board goes without a transition (resizing, rotating, switching
+// to or from the scene, scrubbing) or its moves are finished at once, a
+// toggle of the large coordinates takes the board, its square size and the
+// rank numbers to their ends at once too, not easing beside what jumps
+test("the large coordinates come and go at once while the 2D board goes at once", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await find(page, "Board");
+  const STATES = [
+    "resizing",
+    "rotating",
+    "sceneSwitching",
+    "scrubbing",
+    "finishing",
+  ];
+  try {
+    for (const state of STATES) {
+      for (const small of [false, true]) {
+        await boardSettled(page, true);
+        const after = await page.evaluate(
+          async ([state, small]) => {
+            const { Board } = window.__vm;
+            const frame = () =>
+              new Promise((resolve) => requestAnimationFrame(resolve));
+            // (scrubbing: the store's, as the scrub bar sets it)
+            const set = (on) =>
+              state === "scrubbing"
+                ? window.app.$store.commit(
+                    "ui/SET_SCRUBBING",
+                    on ? "start" : "end"
+                  )
+                : (Board[state] = on);
+            if (state !== "finishing") {
+              await set(true);
+            }
+            try {
+              await window.app.$store.dispatch("ui/SET_UI", [
+                "axisLabelsSmall",
+                small,
+              ]);
+              if (state === "finishing") {
+                await frame();
+                Board.animatedAt = performance.now();
+                Board.finishAnimations(true);
+              }
+              await frame();
+              await frame();
+              const container = document.querySelector(".board-container");
+              const numbers = container.querySelector(".y-axis");
+              return {
+                easing: Boolean(Board.labelEase),
+                numbers: numbers ? numbers.getBoundingClientRect().width : 0,
+                full: 1.5 * parseFloat(getComputedStyle(container).fontSize),
+              };
+            } finally {
+              if (state !== "finishing") {
+                await set(false);
+              }
+            }
+          },
+          [state, small]
+        );
+        const label = `${state}, ${small ? "off" : "on"}`;
+        expect(after.easing, label).toBe(false);
+        expect(after.numbers, label).toBeCloseTo(small ? 0 : after.full, 0);
+      }
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
   }
 });
 
