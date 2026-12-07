@@ -100,7 +100,7 @@ export default class SyntaksWasm extends TeiBot {
     this.disconnect = null;
   }
 
-  // The engine is a 13 MB download and runs a search thread pool, so it
+  // The engine is a 28 MB download and runs a search thread pool, so it
   // starts when it's first selected rather than with the app
   activate() {
     this.init();
