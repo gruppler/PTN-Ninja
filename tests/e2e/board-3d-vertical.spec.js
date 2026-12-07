@@ -1801,6 +1801,78 @@ test("the 2D coordinates' shadow is never clipped as they ease in or out", async
   }
 });
 
+// A new space while the 2D board eases to the size the large coordinates
+// give it (the window resized mid-toggle) is taken as it comes: from the
+// frame after the board has the new space on, its square size is its
+// width's, never the ease's for the space it had. Animations at a tenth of
+// their speed, as above, so the space changes well inside the ease.
+test("a space that changes as the 2D board eases is taken at once", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "verticalLayoutAuto", false);
+  await setUI(page, "verticalLayout", false);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await find(page, "Board");
+  const cdp = await slowAnimations(page, 0.1);
+  try {
+    for (const small of [false, true]) {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await boardSettled(page, false);
+      const before = await page.evaluate(() => window.__vm.Board.space.width);
+      await page.evaluate(async (small) => {
+        await window.app.$store.dispatch("ui/SET_UI", [
+          "axisLabelsSmall",
+          small,
+        ]);
+        // (well inside the ease)
+        for (let i = 0; i < 2; i++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+      }, small);
+      expect(
+        await page.evaluate(() => Boolean(window.__vm.Board.labelEase))
+      ).toBe(true);
+      await page.setViewportSize({ width: 1000, height: 720 });
+      const { frames, easing } = await page.evaluate(async (before) => {
+        const { Board } = window.__vm;
+        const board = document.querySelector(".board");
+        const list = [];
+        // (whether the board still eased on the frame before the new space)
+        let easing = false;
+        for (let since = -1, i = 0; since < 40 && i < 600; i++) {
+          if (since < 0) easing = Boolean(Board.labelEase);
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          if (since < 0 && Board.space.width !== before) since = 0;
+          if (since >= 0) {
+            since++;
+            list.push([board.offsetWidth, Board.squareSize]);
+          }
+        }
+        return { frames: list, easing };
+      }, before);
+      const label = small ? "off" : "on";
+      expect(easing, label).toBe(true);
+      expect(frames.length, label).toBeGreaterThan(30);
+      // (the first frame drawn with the new space, then every one after)
+      const off = frames
+        .slice(1)
+        .filter(([width, square]) => Math.abs(width - square) > 1);
+      expect(off, `${label}: ${JSON.stringify(frames)}`).toEqual([]);
+    }
+  } finally {
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await cdp.detach();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await setUI(page, "axisLabelsSmall", true);
+    await setUI(page, "verticalLayoutAuto", true);
+    await setUI(page, "verticalLayout", true);
+  }
+});
+
 // A 2D piece going between the reserve and the board eases its share of
 // the gap under the board with its move (Piece.vue's .crossing), and only
 // while that runs: with no transition to run (the board's animations off,

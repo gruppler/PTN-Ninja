@@ -1781,8 +1781,15 @@ export default {
         return;
       }
       this.sizeHeld = false;
+      const reported = this.sizeReported;
+      this.sizeReported = null;
       if (ease) {
         this.squareSize = ease.to;
+      }
+      // The last size the board's observer reported meanwhile, and then the
+      // board's own measure, if that differs still
+      if (reported !== null && Math.abs(reported - this.squareSize) > 1) {
+        this.squareSize = reported;
       }
       this.squareSizeEnd = null;
       const board = this.$refs.container
@@ -1803,8 +1810,11 @@ export default {
     },
     resizeSquare(size) {
       // Prevent jitter at some dimensions. (While the board eases to a size
-      // taken ahead, the sizes on the way are not taken.)
-      if (!this.sizeHeld && Math.abs(size.width - this.squareSize) > 1) {
+      // taken ahead, the sizes on the way are not taken, only kept: the last
+      // one is the board's size when the ease ends.)
+      if (this.sizeHeld) {
+        this.sizeReported = size.width;
+      } else if (Math.abs(size.width - this.squareSize) > 1) {
         this.squareSize = size.width;
       }
       this.measureScene();
@@ -1885,6 +1895,9 @@ export default {
         return;
       }
       this.jumpView();
+      // (an ease of the board's size for the space it had ends here, before
+      // the size for this one is taken, never after it)
+      this.sizeEased();
       // The square size the board will have: its width, as the observer on
       // it would find it
       const width = /px$/.test(this.width) ? parseFloat(this.width) : 0;
@@ -3077,8 +3090,10 @@ export default {
     // How often the board's square size wasn't boardSize.js's (development)
     this.squareSizeMisses = 0;
     // While the 2D board eases to a square size taken ahead (largeLabels):
-    // whether it is, its timer, the ease (from, to, start) and its frame.
+    // whether it is, its timer, the ease (from, to, start) and its frame,
+    // and the last size the board's observer reported meanwhile.
     this.sizeHeld = false;
+    this.sizeReported = null;
     this.sizeHoldTimer = null;
     this.labelEase = null;
     this.labelEaseFrame = null;
