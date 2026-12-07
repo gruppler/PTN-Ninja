@@ -680,7 +680,7 @@ export default {
   position: absolute;
   bottom: 0;
   left: 0;
-  will-change: transform;
+  will-change: transform, translate;
   // A 2D translate except on the 3D board, which needs the height. Firefox
   // splits a 3D-transformed piece where its render tiles meet and snaps each
   // part on its own, so redrawing one tile (a square's highlight fading
