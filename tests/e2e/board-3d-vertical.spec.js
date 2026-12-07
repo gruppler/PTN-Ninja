@@ -1384,6 +1384,136 @@ test("the gap under the board eases in one motion, to the board's new size", asy
   }
 });
 
+// A change of the gap under the board that is not the large coordinates
+// turned on or off (the board's size changing as the turn indicator comes
+// or goes, its coordinates' em with it) is taken at once, as 2D's row takes
+// it: in 2D, the reserve's pieces go with their row, never easing after it;
+// in 3D, the gap drawn is the layout's in every frame, as 2D's is
+test("a change of the gap other than a toggle of the large coordinates is taken at once", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  // The vertical layout on a landscape screen: the board's height sets its
+  // size, and the turn indicator's row changes it
+  const toViewport = async (width, height) => {
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", false);
+    await setUI(page, "verticalLayout", true);
+    await find(page, "Board");
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const { Board } = window.__vm;
+            const board = document.querySelector(".board");
+            return (
+              Boolean(board) &&
+              window.app.$store.state.ui.isVertical &&
+              !Board.resizing &&
+              !Board.resizeTimer &&
+              !Board.settleTimer &&
+              !Board.gapEasing &&
+              Math.abs(board.offsetWidth - Board.squareSize) <= 1
+            );
+          }),
+        { timeout: 60000 }
+      )
+      .toBe(true);
+  };
+  // The turn indicator turned on or off, and each real frame from then
+  // until what is drawn has stayed put for 30 frames: in 2D, the gap's
+  // row and how far each reserve piece is below the board (its own share
+  // of the gap: its box's top less its box's container's bottom, as it lies
+  // one box down and then the gap); in 3D, the layout's gap and the gap
+  // drawn
+  const turnFrames = (shown, scene) =>
+    page.evaluate(
+      async ([shown, scene]) => {
+        const container = document.querySelector(".board-container");
+        const shot = () => {
+          if (scene) {
+            const { BoardScene } = window.__vm;
+            return [BoardScene.layout.gap, BoardScene.scene.snapshot().gap];
+          }
+          const row = parseFloat(
+            getComputedStyle(container).getPropertyValue("--reserve-gap-row")
+          );
+          const pieces = [...document.querySelectorAll(".stone.unplayed")]
+            .map((stone) => stone.parentElement)
+            .map(
+              (piece) =>
+                piece.getBoundingClientRect().top -
+                piece.offsetParent.getBoundingClientRect().bottom
+            );
+          return [row, pieces];
+        };
+        const list = [shot()];
+        await window.app.$store.dispatch("ui/SET_UI", ["turnIndicator", shown]);
+        for (let same = 0, i = 0; same < 30 && i < 600; i++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const next = shot();
+          same =
+            JSON.stringify(next) === JSON.stringify(list[list.length - 1])
+              ? same + 1
+              : 0;
+          list.push(next);
+        }
+        return list;
+      },
+      [shown, scene]
+    );
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  try {
+    // 2D, where the coordinates' em is the board's share (not at its most)
+    await toViewport(1280, 720);
+    for (const shown of [false, true]) {
+      const label = `2d, turn indicator ${shown ? "on" : "off"}`;
+      const list = await turnFrames(shown, false);
+      const [first, last] = [list[0][0], list[list.length - 1][0]];
+      expect(
+        Math.abs(last - first),
+        `${label}: the gap changes`
+      ).toBeGreaterThan(0.5);
+      expect(list[0][1].length, label).toBeGreaterThan(0);
+      list.forEach(([row, pieces], i) =>
+        pieces.forEach((gap, j) =>
+          expect(
+            Math.abs(gap - row),
+            `${label}: reserve piece ${j} ${
+              gap - row
+            }px off its row at frame ${i}`
+          ).toBeLessThan(0.5)
+        )
+      );
+      await toViewport(1280, 720);
+    }
+    // 3D, where the em is at its most (30px), so that the gap in squares
+    // changes with the board's size
+    await enter3D(page);
+    await toViewport(2560, 1440);
+    await atRest(page);
+    for (const shown of [false, true]) {
+      const label = `3d, turn indicator ${shown ? "on" : "off"}`;
+      const list = await turnFrames(shown, true);
+      const [first, last] = [list[0][0], list[list.length - 1][0]];
+      expect(
+        Math.abs(last - first),
+        `${label}: the gap changes`
+      ).toBeGreaterThan(1e-3);
+      list.forEach(([target, drawn], i) =>
+        expect(drawn, `${label}: the gap drawn at frame ${i}`).toBe(target)
+      );
+      await atRest(page);
+    }
+  } finally {
+    await setUI(page, "turnIndicator", true);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // In 3D, as the large coordinates are turned on, the letters between the
 // board and the panel fade in as 2D's do: unseen until the gap has room
 // for their line (a 1 em line in a 1.5 em gap), whole (never cut to the

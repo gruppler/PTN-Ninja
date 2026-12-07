@@ -1,12 +1,14 @@
 <template>
   <div
     class="piece"
-    @transitionend="releaseZIndex"
+    :class="{ crossing }"
+    @transitionend="transitionEnded"
     @transitioncancel="releaseCancelled"
     :style="{
       '--x': x,
       '--y': y,
       '--z': z,
+      '--reserve-y': reserveY,
       zIndex: board3D ? null : shownZIndex,
     }"
   >
@@ -86,6 +88,8 @@ export default {
     return {
       instantRadius: false,
       heldZIndex: null,
+      // On its way between the reserve and the board (see reserveY)
+      crossing: false,
     };
   },
   computed: {
@@ -282,6 +286,20 @@ export default {
     reserveGap() {
       return this.$store.getters["ui/labelsBetween"](this.isVertical);
     },
+    // How much further down than its place (y) a reserve piece under the
+    // board lies: the gap (its `translate`, apart from its transform). It
+    // goes with the gap's row: easing with it while the large coordinates
+    // are turned on or off (Board.vue's .gap-easing), else at once, never
+    // easing after a row that has jumped; and on its way between the
+    // reserve and the board (`crossing`), with its move.
+    reserveY() {
+      return this.isVertical && this.reserveGap && !this.square
+        ? "var(--reserve-gap)"
+        : "0px";
+    },
+    onBoard() {
+      return Boolean(this.square);
+    },
     transform() {
       return this.$store.state.ui.boardTransform;
     },
@@ -394,18 +412,13 @@ export default {
       if (this.isVertical && this.board3D) {
         // Vertical Layout, tilted: player 1's row by the board, player 2's
         // in front of it, each half a square deep
+        // (and the gap, reserveY)
         y = this.stackColor === 1 ? 75 : 125;
-        if (this.reserveGap) {
-          return `calc(${y}% + var(--reserve-gap))`;
-        }
       } else if (this.isVertical) {
-        // Vertical Layout
+        // Vertical Layout (and the gap, reserveY)
         y = 100;
         if (this.isSelected) {
           y -= SPACING * SELECTED_GAP;
-        }
-        if (this.reserveGap) {
-          return `calc(${y}% + var(--reserve-gap))`;
         }
       } else {
         // Horizontal Layout
@@ -538,6 +551,17 @@ export default {
         );
       }
     },
+    // Between the reserve and the board, its share of the gap under the
+    // board (reserveY) eases with its move, until that ends (or, with none
+    // run, after this)
+    onBoard() {
+      this.crossing = true;
+      clearTimeout(this.crossTimer);
+      this.crossTimer = setTimeout(
+        () => (this.crossing = false),
+        Z_INDEX_HOLD / animationSpeedOf(this.$store.state.ui)
+      );
+    },
     // A piece takes the ring's corners while it wears one. Those come and go
     // at once, as the ring does, rather than easing like a wall flattening,
     // so the corners skip their transition unless the piece changes shape.
@@ -556,6 +580,7 @@ export default {
   },
   beforeDestroy() {
     clearTimeout(this.zIndexTimer);
+    clearTimeout(this.crossTimer);
   },
   methods: {
     // A slide cut short by the next position (Board's finishAnimations)
@@ -578,6 +603,13 @@ export default {
         return;
       }
       this.releaseZIndex();
+    },
+    transitionEnded(event) {
+      this.releaseZIndex(event);
+      if (event.target === this.$el && event.propertyName === "translate") {
+        clearTimeout(this.crossTimer);
+        this.crossing = false;
+      }
     },
     releaseZIndex(event) {
       if (
@@ -643,9 +675,15 @@ export default {
   .board-space.board-3D & {
     transform: translate3d(var(--x), var(--y), var(--z));
   }
+  // (a reserve piece's share of the gap under the board: see reserveY)
+  translate: 0 var(--reserve-y);
   transition-duration: $board-transition-duration;
   transition-timing-function: $transition-easing;
   transition-property: transform, opacity;
+  &.crossing,
+  .board-container.gap-easing & {
+    transition-property: transform, opacity, translate;
+  }
 
   .stone {
     --stroke-width: calc(var(--piece-border-width) * 0.013em);

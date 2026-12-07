@@ -170,6 +170,10 @@ export default {
     front: Function,
     // Whether a rotation or flip of the board, and a move, animates
     animate: Boolean,
+    // Whether the gap under the board eases (Board's gapEasing: the large
+    // coordinates turned on or off), as 2D's row does then; any other change
+    // of it is taken at once, as 2D's is
+    gapEasing: Boolean,
     // Whether the position steps by the scroll wheel (Board's
     // isWheelScrubbing), whose new positions finish what still moves
     scrolling: Boolean,
@@ -470,10 +474,13 @@ export default {
       canvas.style.height = this.metrics.space.height + "px";
     },
     // A change of the gap alone between the board and the panel under it
-    // eases, as the 2D board's does (scene.setLayout)
+    // eases as the 2D board's does: as the large coordinates are turned on
+    // or off (gapEasing), else at once (scene.setLayout)
     giveLayout(layout) {
       if (!this.scene || this.lost || !this.wanted || !layout) return;
-      this.scene.setLayout(layout, { animate: this.animate && this.started });
+      this.scene.setLayout(layout, {
+        animate: this.animate && this.started && this.gapEasing,
+      });
       this.given("layout");
     },
     giveTheme(colors) {

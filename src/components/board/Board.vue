@@ -37,6 +37,7 @@
       :container="() => $refs.container"
       :front="() => $refs.sceneFront || null"
       :animate="!disableAnimations"
+      :gap-easing="gapEasing"
       :scrolling="isWheelScrubbing"
       :hover="sceneHoverState"
       :evaluation="sceneEvaluation"
