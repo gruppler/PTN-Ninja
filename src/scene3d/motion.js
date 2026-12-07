@@ -1834,6 +1834,11 @@ const bansOf = (
         // OLD MOTION (temporary, for comparison; remove with the tuning switch)
         const under =
           still || oldMotion ? -Infinity : (box[2] - line - tall) / rise;
+        // (The floor of rise / 2 keeps a small rise from dividing by about
+        // nothing, or less. It covers the rise's bend only where that is at
+        // most half the rise: not always near take-off, where a quick arch
+        // bends up to about 0.055 while its rise is still small, so the
+        // margin there can fall short of the bend.)
         bans.push([under, top / Math.max(rise - sag.rise, rise / 2)]);
       }
     }

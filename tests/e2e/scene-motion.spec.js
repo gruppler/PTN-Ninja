@@ -3309,7 +3309,10 @@ for (const [size, row, rows, count, vertical] of [
 // every tenth of a ms (the planner checks every ARC_STEP, 5 ms): wherever a
 // flight's footprint is over a still column's by more than the planner's
 // TOUCH (0.004) both ways, its base is never lower than that column's top
-// by more than TOUCH, between two instants the planner checks as at them
+// by more than TOUCH, between two instants the planner checks as at them.
+// This guards the rule, not the margin (motion.js bendOf): on these games
+// no arc comes within 0.013 square of a still column it is not landing on,
+// so it passes with the margin taken out too.
 for (const vertical of [false, true]) {
   test(`a jump across a whole game never dips into what stands still between two instants checked (8x8${
     vertical ? ", vertical" : ""
