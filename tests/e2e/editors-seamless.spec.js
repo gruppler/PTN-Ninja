@@ -3,7 +3,7 @@
 // seamless dialogs: the board, the toolbar and the game's hotkeys work
 // beside them as if no dialog were open. Keys go to the editor's own fields
 // and sliders while they have focus, and Escape there closes it.
-const { test, expect, loadPTN, reveal, showParts } = require("./helpers");
+const { test, expect, loadPTN, reveal } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 e4';
@@ -51,7 +51,6 @@ const EDITORS = {
     route: "/materials",
     selector: ".materials-config .dialog-content",
     async slider(card) {
-      await showParts(card);
       await card.locator('[data-material-part="all"]').click();
       await expect(card.locator("[data-material-editing]")).toHaveAttribute(
         "data-material-editing",
@@ -62,13 +61,8 @@ const EDITORS = {
         .first()
         .locator('[role="slider"]');
     },
-    // (task 53: in one column the parts are in the Contents, opened for
-    // the control, and no field of its own while closed: its set's toggle)
-    field: (card) => card.locator('[data-material-target="mine"]'),
-    async control(card) {
-      await showParts(card);
-      return card.locator('[data-material-part="flat"]');
-    },
+    field: (card) => card.locator('[data-material-part="all"]'),
+    control: (card) => card.locator('[data-material-part="flat"]'),
     worked: async (card) =>
       (await card.locator('[data-material-editing="flat"]').count()) > 0,
   },
@@ -177,7 +171,7 @@ for (const editor of Object.values(EDITORS)) {
 
     test("gives Enter and Space to its own controls", async ({ page }) => {
       const card = await open(page, editor);
-      const control = await editor.control(card);
+      const control = editor.control(card);
       await control.focus();
       await page.keyboard.press("Enter");
       await expect.poll(() => editor.worked(card)).toBe(true);
@@ -307,15 +301,12 @@ test.describe("the materials editor's pages", () => {
     page,
   }) => {
     const card = await open(page, EDITORS.materials);
-    await showParts(card);
     await card.locator('[data-material-part="flat"]').click();
     await expect(card.locator("[data-material-editing]")).toHaveAttribute(
       "data-material-editing",
       "flat"
     );
-    // (focus on the page itself; task 53: a part chosen in the Contents
-    // leaves it on their button, so it is put there)
-    await card.locator(".material-part").focus();
+    // (focus on the page itself, as a tap leaves it)
     await expect.poll(() => inCard(page)).toBe(true);
     expect(
       await page.evaluate(() =>
@@ -324,36 +315,29 @@ test.describe("the materials editor's pages", () => {
     ).toBe(true);
     expect(await ownedKey(page, " ")).toBe(false);
     expect(await ownedKey(page, "Enter")).toBe(false);
-    // While on a control of its own they are its (task 53: the Contents
-    // button, where the back arrow was)
-    await card.locator("header .contents-btn").focus();
+    // While on a control of its own they are its
+    await card.locator("[data-material-back]").focus();
     expect(await ownedKey(page, "Enter")).toBe(true);
   });
 
-  // (task 53: a part is no page of its own, and Back closes the editor;
-  // the page changed from outside it, by its address, instead)
-  test("a page change with focus outside the editor leaves focus outside", async ({
+  test("Back with focus outside the editor leaves focus outside", async ({
     page,
   }) => {
     const card = await open(page, EDITORS.materials);
-    await showParts(card);
     await card.locator('[data-material-part="flat"]').click();
     await expect(card.locator("[data-material-editing]")).toHaveAttribute(
       "data-material-editing",
       "flat"
     );
-    // (the Contents closed, focus back on their button)
-    await expect(card.locator("header .contents-btn")).toBeFocused();
     await page.evaluate(() => document.activeElement.blur());
     expect(await inCard(page)).toBe(false);
-    await page.evaluate(async () => {
-      await window.app.$router.replace("/materials/cap").catch(() => {});
-    });
-    await expect(card.locator("[data-material-editing]")).toHaveAttribute(
-      "data-material-editing",
-      "cap"
-    );
-    await expect(page.locator(".material-fade-enter-active")).toHaveCount(0);
+    await page.goBack();
+    await expect(card.locator(".material-parts")).toBeVisible();
+    await expect(
+      page.locator(
+        ".material-forward-leave-active, .material-back-enter-active"
+      )
+    ).toHaveCount(0);
     expect(await inCard(page)).toBe(false);
   });
 });

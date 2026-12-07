@@ -4,7 +4,7 @@
 // walls on the 2D board and the narrow edges of flats and walls in 3D, the
 // Capstone Border (player{n}capborder) capstones' borders. A theme with
 // neither of the new ones draws as it did.
-const { test, expect, loadPTN, reveal, showParts } = require("./helpers");
+const { test, expect, loadPTN, reveal } = require("./helpers");
 const {
   setUI,
   saveTheme,
@@ -343,7 +343,6 @@ test.describe("Theme editor", () => {
     await card(page).locator("[data-editor-other]").click();
     const materials = page.locator(".materials-config .dialog-content");
     await expect(materials).toBeVisible();
-    await showParts(materials);
     await materials.locator('[data-material-part="flat"]').click();
     await expect(materials.locator("[data-material-editing]")).toHaveAttribute(
       "data-material-editing",
@@ -664,7 +663,6 @@ test.describe("3D", () => {
     });
     const card = page.locator(".materials-config .dialog-content");
     await expect(card).toBeVisible();
-    await showParts(card);
     await card.locator('[data-material-part="flatEdge"]').click();
     await expect(card.locator("[data-material-editing]")).toHaveAttribute(
       "data-material-editing",
@@ -690,7 +688,10 @@ test.describe("3D", () => {
     expect(shown["2cap"].glass.face).toBe(false);
     // Glass on Capstones now: the edges stay as they are, the capstones
     // glass
-    await showParts(card);
+    const back = card.locator("[data-material-back]");
+    if (await back.count()) {
+      await back.click();
+    }
     await card.locator('[data-material-part="cap"]').click();
     await expect(card.locator("[data-material-editing]")).toHaveAttribute(
       "data-material-editing",

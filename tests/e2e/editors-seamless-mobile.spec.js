@@ -400,9 +400,7 @@ test("on a phone, a dragged height stays across a page and the other editor", as
   await open(page, "/materials", MATERIALS);
   await drag(page, MATERIALS, -(300 - (await box(page, MATERIALS)).height));
   expect((await box(page, MATERIALS)).height).toBeCloseTo(300, 0);
-  // Another part's controls (task 53: chosen in the Contents)
-  await page.locator(`${MATERIALS} header .contents-btn`).tap();
-  await expect(page.locator("#materials-contents .q-drawer")).toBeInViewport();
+  // A part's page, and back
   await page.locator(`${MATERIALS} [data-material-part="flat"]`).tap();
   await expect(
     page.locator(`${MATERIALS} [data-material-editing]`)

@@ -83,10 +83,6 @@ export default {
     // The set it last edited, kept while it is hidden by a narrow screen or
     // closed in the theme editor's place, and shown again on that set
     materialsChoice: null,
-    // The part the materials editor last showed by choice ("flat",
-    // "flat:2", …), or null: in one column, it opens on that part's
-    // controls (Everything's at first). Kept while the app is open
-    materialsPart: null,
   }),
   getters: {
     // The keys `editor` changed and has not saved
@@ -213,9 +209,6 @@ export default {
     SET_MATERIALS_CHOICE(state, target) {
       state.materialsChoice = target || null;
     },
-    SET_MATERIALS_PART(state, part) {
-      state.materialsPart = part || null;
-    },
     MARK_SESSION(state, { editor, ...marks }) {
       if (state.sessions[editor]) {
         state.sessions = {
@@ -323,13 +316,6 @@ export default {
       commit("SET_MATERIALS_TARGET", target);
       if (target) {
         commit("SET_MATERIALS_CHOICE", target);
-      }
-    },
-    // The part the materials editor shows, chosen (the route's): where it
-    // opens next time in one column
-    PART({ commit }, part) {
-      if (part) {
-        commit("SET_MATERIALS_PART", part);
       }
     },
     // A change drawn, by `editor`, unsaved till its Save

@@ -1,22 +1,18 @@
 <template>
   <div
-    :class="
-      list
-        ? 'material-editor-list'
-        : { 'material-editor': true, 'material-editor--wide': wide }
-    "
-    :data-material-layout="list ? null : wide ? 'wide' : 'narrow'"
+    class="material-editor"
+    :class="{ 'material-editor--wide': wide }"
+    :data-material-layout="wide ? 'wide' : 'narrow'"
   >
     <q-resize-observer @resize="resize" />
     <!-- One reflow for every change of height: the page's and the
          fields' (nested, two would fight) -->
     <smooth-reflow class="material-pages" height-only>
       <div class="material-columns">
-        <!-- The parts, each with its material: tapped, its editor. Beside
-             it; in one column, alone (`list`), in the dialog's Contents -->
+        <!-- The parts, each with its material: tapped, its editor -->
         <transition :name="transition">
           <q-list
-            v-if="wide || list"
+            v-if="wide || !chosen"
             key="parts"
             class="material-parts"
             tabindex="-1"
@@ -60,8 +56,7 @@
                 v-else
                 :key="item.key"
                 :data-material-part="item.key"
-                :active="shown === item.key"
-                :aria-current="list && shown === item.key ? 'location' : null"
+                :active="wide && shown === item.key"
                 active-class="material-part--active"
                 :dark="dark"
                 @click="open(item.key)"
@@ -86,6 +81,9 @@
                     >
                   </q-item-label>
                 </q-item-section>
+                <q-item-section v-if="!wide" side>
+                  <q-icon name="forward" />
+                </q-item-section>
               </q-item>
             </template>
             <!-- (under the parts: what the dialog adds there, its Import) -->
@@ -96,8 +94,8 @@
         <!-- The part's material -->
         <transition :name="transition">
           <div
-            v-if="!list"
-            key="part"
+            v-if="shown"
+            :key="wide ? 'part' : shown"
             class="material-part"
             tabindex="-1"
             :data-material-editing="shown"
@@ -350,13 +348,15 @@ const NEED_TEXTURE = ["uniqueness", "bump"];
 const LAYERS = ["sheen", "clearcoat"];
 // The border parts
 const BORDER_SLOTS = ["flatBorder", "capBorder"];
-// The editor beside the parts, at least this wide (px): else one column,
-// the part's controls, with the parts in the dialog's Contents
+// The editor beside the parts, at least this wide (px): else one page at a
+// time
 const WIDE = 600;
 const round = (value) => Math.round(value * 100) / 100;
 // How a page change eases the dialog's height: as smooth-reflow does
 const PAGE_MS = 300;
 const PAGE_EASE = `${PAGE_MS}ms cubic-bezier(0.25, 0.8, 0.5, 1)`;
+// The user's own scrolling, which ends the list's being kept in place
+const FOLLOW_ENDS = ["wheel", "touchstart", "pointerdown", "keydown"];
 
 export default {
   name: "MaterialEditor",
@@ -390,20 +390,15 @@ export default {
     dark: { type: Boolean, default: null },
     lowQuality: Boolean,
     // The part open ("flat", "flat:2" while the players differ, …), or
-    // null: the route's. A row tapped emits `open` with its part.
+    // null for the list of parts: the route's. A row tapped emits `open`
+    // (the part, and whether it replaces what is shown rather than going
+    // over it).
     part: String,
-    // In one column, the part shown while none is open: the one last
-    // chosen (Everything's while there is none)
-    lastPart: String,
-    // Only the list of parts, as beside the editor, the part shown marked
-    // (aria-current) as in a dialog's Contents: the parts of an editor in
-    // one column, with the same props
-    list: Boolean,
   },
   data() {
     return {
       width: 0,
-      transition: "material-fade",
+      transition: "material-forward",
       // Whether an edit changes the other parts with the same material
       // too (on each time the dialog opens), and which they are: decided
       // when a part is opened or the toggle turned on, never mid-drag
@@ -422,17 +417,14 @@ export default {
     sync() {
       return this.set.players.sync;
     },
-    // The parts beside the editor
     wide() {
-      return !this.list && this.width >= WIDE;
+      return this.width >= WIDE;
     },
-    // The part asked for, if there is one (in one column, the one last
-    // chosen while none is open): a piece's for both players while they
-    // are the same, player 1's while they differ
+    // The part asked for, if there is one: a piece's for both players
+    // while they are the same, player 1's while they differ
     // (a border's part where the piece's border is None: the piece's)
     chosen() {
-      const part = this.part || (this.wide ? null : this.lastPart);
-      let [slot, player] = (part || "").split(":");
+      let [slot, player] = (this.part || "").split(":");
       if (PIECE_SLOTS.includes(slot)) {
         player = player === "2" ? 2 : 1;
         if (!this.offered(slot, player)) {
@@ -448,20 +440,21 @@ export default {
         (slot) => slot !== "board2" || this.checker || this.shaped
       );
     },
-    // The part whose editor shows: Everything until one is chosen
+    // The part whose editor shows: beside the list, Everything until one
+    // is chosen
     shown() {
-      return this.chosen || "all";
+      return this.chosen || (this.wide ? "all" : null);
     },
     // Its slot and player (1 with sync on, or for none)
     slot() {
-      return this.shown.split(":")[0];
+      return (this.shown || "all").split(":")[0];
     },
     player() {
-      return Number(this.shown.split(":")[1]) || 1;
+      return Number((this.shown || "all").split(":")[1]) || 1;
     },
-    // In the dialog's header while the part is shown alone (one column)
+    // In the dialog's header while a part's page is shown alone
     title() {
-      return this.list || this.wide ? null : this.partLabel(this.shown);
+      return this.chosen && !this.wide ? this.partLabel(this.chosen) : null;
     },
     linkedNames() {
       return this.linked.map((part) => this.partLabel(part)).join(", ");
@@ -794,42 +787,29 @@ export default {
     },
   },
   mounted() {
-    // (its width known: whether the parts are beside it, or in the
-    // dialog's Contents)
-    if (!this.list) {
-      this.$emit("layout", this.wide);
-    }
+    // Whether a page change came from the keyboard, for where focus goes
+    window.addEventListener("keydown", this.keyed, true);
+    window.addEventListener("pointerdown", this.pointed, true);
   },
   beforeDestroy() {
     clearTimeout(this.easing);
+    cancelAnimationFrame(this.scrolling);
+    this.stopFollowing();
+    window.removeEventListener("keydown", this.keyed, true);
+    window.removeEventListener("pointerdown", this.pointed, true);
   },
   watch: {
-    wide(wide) {
-      if (!this.list) {
-        this.$emit("layout", wide);
-      }
-    },
     // A piece's part is the players' together, or player 1's: the route
-    // asking for a part follows what is shown (as it is asked for, and as
-    // the set changes). One shown while none is asked for, the last chosen,
-    // is left out of the route. In one column, one part's controls for
-    // another's, the dialog easing to its new height
-    part(part) {
-      if (!this.list && part && this.chosen && part !== this.chosen) {
-        this.$emit("open", this.chosen);
-      }
-    },
+    // follows what is shown
     chosen(chosen, was) {
-      if (this.list) {
-        return;
-      }
-      if (this.part && chosen && this.part !== chosen) {
-        this.$emit("open", chosen);
+      if (chosen && this.part !== chosen) {
+        this.$emit("open", chosen, true);
       }
       if (this.wide) {
         this.transition = "material-fade";
-      } else if ((chosen || "all") !== (was || "all")) {
-        this.turnPage();
+      } else if (Boolean(chosen) !== Boolean(was)) {
+        this.turnPage(chosen ? "material-forward" : "material-back");
+        this.focusPage(chosen ? null : was);
       }
     },
     title: {
@@ -969,28 +949,105 @@ export default {
       }
       this.width = width;
     },
-    // A part's controls; beside the list or in one column, in the place
-    // of what was shown
-    open(part) {
-      this.$emit("open", part);
+    keyed() {
+      this.byKeyboard = true;
     },
-    // In one column, one part's controls for another's (the route's part
-    // changed, before it is drawn), the dialog easing to its new height,
-    // scrolled to its top. The dialog scrolls controls taller than it may
-    // be, and the reflow inside would then change its height only in the
-    // last few frames: so its own height is eased, from what it shows to
-    // what it will.
-    turnPage() {
+    pointed() {
+      this.byKeyboard = false;
+    },
+    // Focus on the page that turned in, never lost to the page's body: from
+    // the keyboard, on the back arrow going in and on the part's row coming
+    // back (`from`), where the next key is wanted; else on the page itself,
+    // which shows no ring. Only when focus was in the editor already: a
+    // page turned by Back, with focus on the board, leaves it there.
+    focusPage(from) {
+      // (as the page turns, before what had focus may be gone with it)
+      const focused = document.activeElement;
+      const had = Boolean(
+        this.$el &&
+          focused &&
+          focused.closest(".q-dialog") === this.$el.closest(".q-dialog")
+      );
+      this.$nextTick(() => {
+        if (!this.$el || !had) {
+          return;
+        }
+        const card = this.$el.closest(".dialog-content");
+        let target = null;
+        if (this.byKeyboard && card) {
+          target = from
+            ? this.$el.querySelector(`[data-material-part="${from}"]`)
+            : card.querySelector("[data-material-back]");
+        }
+        if (!target) {
+          target = this.$el.querySelector(
+            from ? ".material-parts" : ".material-part"
+          );
+        }
+        if (target) {
+          target.focus({ preventScroll: true });
+        }
+      });
+    },
+    // The list's scroll, kept where it was as the dialog eases, till the
+    // user scrolls it
+    stopFollowing() {
+      cancelAnimationFrame(this.scrolling);
+      if (this.followScroller) {
+        FOLLOW_ENDS.forEach((type) =>
+          this.followScroller.removeEventListener(type, this.stopFollowing)
+        );
+        this.followScroller = null;
+      }
+    },
+    // A part's page; or, beside the list, its editor
+    open(part) {
+      this.$emit("open", part, this.wide);
+    },
+    // One page for the other (the route's part changed, before it is
+    // drawn), the dialog easing to its new height. The dialog scrolls a
+    // page taller than it may be, and the reflow inside would then change
+    // its height only in the last few frames: so its own height is eased,
+    // from what it shows to what it will. Back on the list, it is scrolled
+    // where it was.
+    turnPage(transition) {
       const scroller = this.$el && this.$el.closest(".dialog-content");
       const pages = this.$el && this.$el.querySelector(".material-pages");
       const from = scroller ? scroller.offsetHeight : 0;
-      this.transition = "material-fade";
+      this.transition = transition;
       if (!scroller || !pages) {
         return;
       }
+      const back = transition === "material-back";
+      if (!back) {
+        this.listTop = scroller.scrollTop;
+      }
       scroller.scrollTo({ top: 0 });
       clearTimeout(this.easing);
+      cancelAnimationFrame(this.scrolling);
       this.$nextTick(() => {
+        if (back && this.listTop) {
+          // (in each frame while the dialog's height eases to the list's,
+          // as far as it lets it scroll)
+          const top = this.listTop;
+          const end = performance.now() + PAGE_MS + 100;
+          const follow = () => {
+            scroller.scrollTop = top;
+            if (performance.now() < end) {
+              this.scrolling = requestAnimationFrame(follow);
+            } else {
+              this.stopFollowing();
+            }
+          };
+          this.stopFollowing();
+          this.followScroller = scroller;
+          FOLLOW_ENDS.forEach((type) =>
+            scroller.addEventListener(type, this.stopFollowing, {
+              passive: true,
+            })
+          );
+          follow();
+        }
         // (a sheet whose header was dragged to a height keeps it)
         if (scroller.hasAttribute("data-sheet-sized")) {
           return;
@@ -1275,17 +1332,15 @@ export default {
 </script>
 
 <style lang="scss">
-// (the list alone, in a dialog's Contents, as beside the editor)
-.material-editor,
-.material-editor-list {
-  // (a pane, focused itself rather than a control in it: no ring for that)
+.material-editor {
+  // (focus is put on a page as it turns in: no ring for that)
   .material-parts:focus,
   .material-part:focus {
     outline: none;
   }
   .material-columns {
     position: relative;
-    // (controls fading out never scroll the dialog sideways)
+    // (a page sliding in or out never scrolls the dialog sideways)
     overflow-x: clip;
   }
   .material-part-name {
@@ -1469,11 +1524,18 @@ export default {
   }
 }
 
-// One part's controls for another's
+// The pages' slide, one way and back
+.material-forward-enter-active,
+.material-forward-leave-active,
+.material-back-enter-active,
+.material-back-leave-active,
 .material-fade-enter-active,
 .material-fade-leave-active {
-  transition: opacity 0.3s cubic-bezier(0.25, 0.8, 0.5, 1);
+  transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.5, 1),
+    opacity 0.3s cubic-bezier(0.25, 0.8, 0.5, 1);
 }
+.material-forward-leave-active,
+.material-back-leave-active,
 .material-fade-leave-active {
   position: absolute;
   top: 0;
@@ -1484,6 +1546,16 @@ export default {
   left: auto;
   width: 0;
   overflow: hidden;
+}
+.material-forward-enter,
+.material-back-leave-to {
+  transform: translateX(48px);
+  opacity: 0;
+}
+.material-forward-leave-to,
+.material-back-enter {
+  transform: translateX(-48px);
+  opacity: 0;
 }
 .material-fade-enter,
 .material-fade-leave-to {

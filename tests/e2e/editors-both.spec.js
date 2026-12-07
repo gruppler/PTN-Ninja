@@ -3,14 +3,7 @@
 // each header opens the other, side by side; they edit one theme, so a
 // change in either shows in both; the address names both, and Back closes
 // the one opened last.
-const {
-  test,
-  expect,
-  loadPTN,
-  installProbe,
-  reveal,
-  showParts,
-} = require("./helpers");
+const { test, expect, loadPTN, installProbe, reveal } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 const {
   emptyMaterialSet,
@@ -69,7 +62,10 @@ const colorField = async (page, label) => {
 // Opens a part in the materials editor and chooses a texture there
 const chooseTexture = async (page, part, texture) => {
   const card = materialsCard(page);
-  await showParts(materialsCard(page));
+  const back = card.locator("[data-material-back]");
+  if (await back.count()) {
+    await back.click();
+  }
   await card.locator(`[data-material-part="${part}"]`).click();
   await expect(card.locator("[data-material-editing]")).toHaveAttribute(
     "data-material-editing",
@@ -220,20 +216,18 @@ test("Back closes the editor opened last; reload opens what the address says", a
   await expect(materialsCard(page)).toHaveCount(0);
   await expect(themeCard(page)).toBeVisible();
   await expect.poll(() => path(page)).toBe("/theme");
-  // A part chosen with both open (in one column: narrower than the
-  // screen that puts the parts beside the editor) is no page of its own
-  // (task 53: chosen in the Contents, in the place of the one shown):
-  // Back closes the editor opened last
+  // A part's page with both open: Back returns to the parts, then closes
+  // (a page at a time: narrower than the screen that puts the parts beside
+  // the editor)
   await page.setViewportSize({ width: 1360, height: 900 });
   await otherButton(themeCard(page)).click();
   await expect(materialsCard(page)).toBeVisible();
   await settledDialogs(page);
-  await showParts(materialsCard(page));
   await materialsCard(page).locator('[data-material-part="frame"]').click();
   await expect.poll(() => path(page)).toBe("/theme/materials/frame");
   await page.goBack();
-  await expect.poll(() => path(page)).toBe("/theme");
-  await expect(materialsCard(page)).toHaveCount(0);
+  await expect.poll(() => path(page)).toBe("/theme/materials");
+  await expect(materialsCard(page).locator(".material-parts")).toBeVisible();
   await expect(themeCard(page)).toBeVisible();
 
   await page.goto("/materials/cap/theme");
@@ -253,7 +247,6 @@ test("closing the editor opened first leaves the other at its own address", asyn
   page,
 }) => {
   await openBoth(page);
-  await showParts(materialsCard(page));
   await materialsCard(page).locator('[data-material-part="frame"]').click();
   await expect.poll(() => path(page)).toBe("/theme/materials/frame");
   await cancelTheme(page);
@@ -605,7 +598,6 @@ const allClosed = async (page) => {
   await expect(page.locator(".q-dialog")).toHaveCount(0);
 };
 const openPartPage = async (page, part) => {
-  await showParts(materialsCard(page));
   await materialsCard(page).locator(`[data-material-part="${part}"]`).click();
   await expect(
     materialsCard(page).locator("[data-material-editing]")
