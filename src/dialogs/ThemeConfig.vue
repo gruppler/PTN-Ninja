@@ -1238,6 +1238,13 @@ body
     padding-bottom: 0;
   }
 
+  // A hint under an item-aligned field: Quasar's 20px for the hint row
+  // takes the place of the item's own 8px, so the hint touches the next
+  // field. Both
+  .q-field--item-aligned.q-field--with-bottom {
+    padding-bottom: 28px;
+  }
+
   // A PTN colour on its surface
   .theme-ptn-swatch {
     min-width: 2.2em;

@@ -696,6 +696,33 @@ test.describe("theme editor", () => {
     await expect(menu).toHaveCount(0);
     await expect(page.locator(".theme-config.seethrough")).toHaveCount(0);
   });
+
+  // (task 63, C) A PTN colour's hint (Automatic or Custom) under its field
+  // leaves room before the next field
+  test("each PTN colour's hint clears the next field", async ({ page }) => {
+    await setManualMode(page, true);
+    const fields = page.locator(
+      '.theme-config [data-section="ptn"] .q-field:has(input[data-color])'
+    );
+    await expect(fields).toHaveCount(KEYS.length);
+    const gaps = await fields.evaluateAll((els) =>
+      els.slice(0, -1).map((el, i) => {
+        const hint = el.querySelector(".q-field__messages > div");
+        const next = els[i + 1].querySelector(".q-field__control");
+        return {
+          key: el.querySelector("input").dataset.color,
+          hint: hint ? hint.textContent.trim() : null,
+          gap:
+            next.getBoundingClientRect().top -
+            hint.getBoundingClientRect().bottom,
+        };
+      })
+    );
+    for (const { key, hint, gap } of gaps) {
+      expect(hint, key).toMatch(/^(Automatic|Custom)$/);
+      expect(gap, key).toBeGreaterThanOrEqual(8);
+    }
+  });
 });
 
 test("an imported theme keeps up with how its PTN colours are picked", async ({
