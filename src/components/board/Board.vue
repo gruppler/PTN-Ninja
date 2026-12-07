@@ -179,13 +179,18 @@
         </div>
       </transition>
 
-      <div
-        v-if="$store.state.ui.axisLabels && !$store.state.ui.axisLabelsSmall"
-        class="x-axis row items-end no-pointer-events"
-        @click.right.prevent
-      >
-        <div v-for="x in xAxis" :key="x">{{ x }}</div>
-      </div>
+      <!-- In 2D its row eases open or shut as the rank numbers' column does,
+        but between the board and the reserve under it, where the gap eases
+        and the letters fade in (.gap-easing) -->
+      <transition :css="false" @enter="axisEnter" @leave="axisLeave">
+        <div
+          v-if="$store.state.ui.axisLabels && !$store.state.ui.axisLabelsSmall"
+          class="x-axis row items-end no-pointer-events"
+          @click.right.prevent
+        >
+          <div v-for="x in xAxis" :key="x">{{ x }}</div>
+        </div>
+      </transition>
 
       <q-resize-observer class="absolute-fit" @resize="resizeBoard" />
     </div>
@@ -1708,11 +1713,19 @@ export default {
       const open = el.style.getPropertyValue("--axis-open");
       return open === "" ? 1 : parseFloat(open);
     },
+    // Whether a coordinates' line (of `kind`) is the letters' between the
+    // board and the reserve under it: their place is the gap, which eases
+    // as they fade (.gap-easing), not their own row
+    axisInGap(kind) {
+      return (
+        kind === "x" && this.isVertical && this.$store.state.ui.unplayedPieces
+      );
+    },
     // A coordinates' line comes (Board's <transition>): it opens with the
     // board's ease (easeLabels), or, with none, is there at once
     axisEnter(el, done) {
       const kind = el.classList.contains("y-axis") ? "y" : "x";
-      if (!this.labelEase) {
+      if (!this.labelEase || this.axisInGap(kind)) {
         done();
         return;
       }
@@ -1726,7 +1739,7 @@ export default {
     axisLeave(el, done) {
       const kind = el.classList.contains("y-axis") ? "y" : "x";
       this.axesEasing = this.axesEasing.filter((axis) => axis.el !== el);
-      if (!this.labelEase) {
+      if (!this.labelEase || this.axisInGap(kind)) {
         done();
         return;
       }
@@ -3660,7 +3673,8 @@ $radius: 0.35em;
     animation: x-axis-between $board-transition-duration linear;
   }
   align-items: flex-end;
-  height: $axis-size;
+  // (opened or shut in 2D by Board's easeLabels, but in the gap)
+  height: calc(#{$axis-size} * var(--axis-open, 1));
   // An equal share of the row each, so a letter is centred on its column
   // whatever its width
   > div {
@@ -3686,6 +3700,9 @@ $radius: 0.35em;
   // (opened or shut in 2D by Board's easeLabels, frame by frame: how far
   // open it is, from 0 to 1, as the coordinates' em eases too)
   width: calc(#{$axis-size} * var(--axis-open, 1));
+}
+.x-axis,
+.y-axis {
   &.axis-easing {
     overflow: hidden;
   }

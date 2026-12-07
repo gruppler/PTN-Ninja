@@ -1544,7 +1544,7 @@ const boardSettled = (page, vertical) =>
 // the numbers and letters; the pieces' strokes and rings, the small
 // coordinates) eases with the board as the large coordinates are turned on
 // or off, never going to its end at once while the board's width eases.
-// (Animations at a fifth of their speed: the ease is the same, in more
+// (Animations at a tenth of their speed: the ease is the same, in more
 // frames.)
 test("the coordinates and the pieces ease with the 2D board as the large coordinates are turned on or off", async ({
   page,
@@ -1558,7 +1558,7 @@ test("the coordinates and the pieces ease with the 2D board as the large coordin
   await loadPTN(page, MIDGAME);
   await setUI(page, "axisLabels", true);
   await setUI(page, "axisLabelsSmall", true);
-  const cdp = await slowAnimations(page, 0.2);
+  const cdp = await slowAnimations(page, 0.1);
   try {
     for (const [name, width, height, vertical] of LAYOUTS) {
       await page.setViewportSize({ width, height });
@@ -1585,6 +1585,51 @@ test("the coordinates and the pieces ease with the 2D board as the large coordin
     await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
     await cdp.detach();
     await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// The file letters, where they do not lie between the board and the
+// reserve (the horizontal layout, or the vertical one without the reserve),
+// ease in or out as the rank numbers do, and the board's height with them,
+// never coming or going at once. (Animations at a tenth of their speed, as
+// above.)
+test("the 2D letters under the board ease in and out as the large coordinates are turned on or off", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  const LAYOUTS = [
+    ["vertical, no reserve", 390, 844, true, false],
+    ["horizontal", 1280, 720, false, true],
+    ["horizontal, no reserve", 1280, 720, false, false],
+  ];
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  const cdp = await slowAnimations(page, 0.1);
+  try {
+    for (const [name, width, height, vertical, reserve] of LAYOUTS) {
+      await page.setViewportSize({ width, height });
+      await setUI(page, "verticalLayoutAuto", false);
+      await setUI(page, "verticalLayout", vertical);
+      await setUI(page, "unplayedPieces", reserve);
+      await find(page, "Board");
+      for (const small of [false, true]) {
+        await boardSettled(page, vertical);
+        const list = await labelFrames(page, small);
+        const label = `${name}, ${small ? "off" : "on"}`;
+        // (their row is as tall as they are)
+        expectEased(
+          list.map((f) => f.letters),
+          `${label}, letters`,
+          4
+        );
+      }
+    }
+  } finally {
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await cdp.detach();
+    await setUI(page, "axisLabelsSmall", true);
+    await setUI(page, "unplayedPieces", true);
   }
 });
 
