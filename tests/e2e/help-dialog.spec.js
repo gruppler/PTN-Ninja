@@ -727,7 +727,7 @@ test.describe("Help dialog", () => {
           await header(page).locator(".dialog-maximize").click();
         }
         await search(page).fill("opening");
-        await expect.poll(() => entries(page).count()).toBeLessThan(8);
+        await expect.poll(() => entries(page).count()).toBeLessThan(10);
         if (!maximize) {
           await contentsButton(page).click();
         }

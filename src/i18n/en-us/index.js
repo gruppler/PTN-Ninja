@@ -410,6 +410,7 @@ export default {
 
   openings: {
     "double black stack": "Double Black Stack",
+    "no-edge swap": "No-Edge Swap",
     "no-swap": "No Swap",
     swap: "Swap",
   },

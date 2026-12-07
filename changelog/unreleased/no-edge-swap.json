@@ -1,0 +1,13 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "added",
+      "description": "The No-Edge Swap opening: a swap opening where the first player can't place the opponent's first flat on an edge of the board."
+    },
+    {
+      "type": "added",
+      "description": "Engines with a NoEdge option are told automatically whether the game uses the No-Edge Swap opening."
+    }
+  ]
+}

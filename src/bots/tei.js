@@ -183,6 +183,7 @@ export default class TeiBot extends Bot {
         teiVersion: 0,
         pieceCountOptions: {},
         doubleBlackStackOption: null,
+        noEdgeOption: null,
       },
       ...options,
     });
@@ -392,6 +393,7 @@ export default class TeiBot extends Bot {
       options: {},
       pieceCountOptions: {},
       doubleBlackStackOption: null,
+      noEdgeOption: null,
     };
     const state = {
       isTeiOk: false,
@@ -462,6 +464,16 @@ export default class TeiBot extends Bot {
       !!this.openingDoubleBlackStack,
       option
     );
+    this.send(`setoption name ${option.name} value ${value}`);
+  }
+
+  // Tell an engine that supports it whether this game is a no-edge swap
+  // opening, in which player 1's first placement keeps off the edges. Always
+  // sent, so a previous game's setting can't linger.
+  applyNoEdgeOption() {
+    const option = this.meta.noEdgeOption;
+    if (!option) return;
+    const value = formatCheckOptionValue(!!this.openingNoEdge, option);
     this.send(`setoption name ${option.name} value ${value}`);
   }
 
@@ -583,6 +595,7 @@ export default class TeiBot extends Bot {
           }
           this.applyPieceCountOptions();
           this.applyDoubleBlackStackOption();
+          this.applyNoEdgeOption();
           this.setState({ isReadying: true, isReady: false });
           this.send("isready");
           this.onReady = () => {
@@ -836,6 +849,9 @@ export default class TeiBot extends Bot {
       } else if (name.toLowerCase() === "doubleblackstack") {
         // Set per game from the Opening tag - hide from user
         this.setMeta({ doubleBlackStackOption: { ...option, name } });
+      } else if (name.toLowerCase() === "noedge") {
+        // Set per game from the Opening tag - hide from user
+        this.setMeta({ noEdgeOption: { ...option, name } });
       } else if (
         ["flats", "caps", "flats1", "flats2", "caps1", "caps2"].includes(
           name.toLowerCase()

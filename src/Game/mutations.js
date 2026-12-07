@@ -1071,6 +1071,17 @@ export default class GameMutations {
     ) {
       throw new Error("Invalid first move");
     }
+    // No-edge swap: player 1's first placement keeps off the edges
+    if (
+      !isAlreadyDone &&
+      this.board.isNoEdgePlacement &&
+      (ply.x === 0 ||
+        ply.y === 0 ||
+        ply.x === this.size - 1 ||
+        ply.y === this.size - 1)
+    ) {
+      throw new Error("Invalid first move");
+    }
     if (!isAlreadyDone) {
       if (replaceCurrent && this.board.plyIsDone) {
         this.board._undoMoveset(boardPly.toMoveset(), boardPly.color, boardPly);
