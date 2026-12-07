@@ -1790,14 +1790,16 @@ export default {
       const board = this.$refs.container
         ? this.$refs.container.querySelector(".board")
         : null;
-      // The last size the board's observer reported meanwhile, where the
-      // board's own measure agrees with it (one reported on the way, short
-      // of the size eased to, does not), and then that measure, if it
-      // differs still
+      // Where the board's own measure is not the size eased to, the last
+      // size the board's observer reported meanwhile, if that measure agrees
+      // with it (one reported on the way, short of the size eased to, does
+      // not), and then that measure, if it differs still. (With the board
+      // at the size eased to, that size is kept, to the fraction.)
       if (
         reported !== null &&
-        Math.abs(reported - this.squareSize) > 1 &&
-        (!board || Math.abs(board.offsetWidth - reported) <= 1)
+        board &&
+        Math.abs(board.offsetWidth - this.squareSize) > 1 &&
+        Math.abs(board.offsetWidth - reported) <= 1
       ) {
         this.squareSize = reported;
       }
