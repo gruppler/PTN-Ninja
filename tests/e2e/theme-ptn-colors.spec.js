@@ -289,7 +289,7 @@ test.describe("theme editor", () => {
       .poll(async () => {
         const [section, header] = await Promise.all([
           page.locator('.theme-config [data-section="rings"]').boundingBox(),
-          page.locator(".theme-config .q-header").boundingBox(),
+          page.locator(".theme-config header").boundingBox(),
         ]);
         return Math.abs(Math.round(section.y - (header.y + header.height)));
       })

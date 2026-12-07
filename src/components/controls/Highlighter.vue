@@ -42,6 +42,7 @@
 import ColorPicker from "./ColorPicker";
 import { colors } from "quasar";
 import { HOTKEYS, HOTKEY_NAMES } from "../../keymap";
+import { isModalRoute } from "../../utils/seamlessDialogs";
 import { compact, isEmpty, omit, uniq } from "lodash";
 
 export default {
@@ -92,7 +93,7 @@ export default {
       return isEmpty(this.$store.state.game.highlighterSquares);
     },
     isDialogOpen() {
-      return !["local", "game"].includes(this.$route.name);
+      return isModalRoute(this.$route);
     },
   },
   methods: {

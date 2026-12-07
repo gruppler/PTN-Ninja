@@ -1,5 +1,8 @@
 <template>
-  <large-dialog
+  <!-- Seamless: no backdrop, the board beside it shows the theme as it's
+  edited and takes moves and clicks (src/utils/seamlessDialogs.js). Against
+  the window's right edge, or a sheet at the foot of a phone's screen. -->
+  <small-dialog
     ref="dialog"
     :value="true"
     @before-hide="restore"
@@ -9,12 +12,15 @@
       disablePointerEvents,
       'theme-config non-selectable': true,
     }"
+    :position="bottom ? 'bottom' : 'standard'"
     :no-backdrop-dismiss="!isSaved || seethrough"
-    view="hHh Lpr fFf"
+    seamless
+    :hold-escape="contentsOpen && !docked"
+    :request-close="close"
     v-bind="$attrs"
   >
     <template v-slot:header>
-      <dialog-header icon="color" :title="$t('Theme')">
+      <dialog-header icon="color" :title="$t('Theme')" @close="close">
         <template v-slot:buttons>
           <q-btn
             icon="visibility_off"
@@ -38,480 +44,141 @@
       </dialog-header>
     </template>
 
-    <!-- The sections: beside them on a wide screen, over them on a narrow
-    one -->
-    <contents-drawer
-      id="theme-contents"
-      ref="contents"
-      v-model="contentsOpen"
-      :docked="!narrow"
-      :width="contentsWidth"
-      storage-key="themeContentsHidden"
-      @restore-focus="focusContentsButton"
+    <!-- A layout of its own, for the contents: as tall as the window lets
+         the dialog be, or the sheet is, its sections scrolling inside it -->
+    <q-layout
+      class="theme-config-layout"
+      :style="{ minWidth: layoutWidth + 'px' }"
+      view="hHh Lpr fFf"
+      container
     >
-      <q-list>
-        <q-item
-          v-for="section in sections"
-          :key="section.id"
-          :data-section-link="section.id"
-          :active="section.id === currentSection"
-          :aria-current="section.id === currentSection ? 'location' : null"
-          @click="chooseSection(section.id)"
-          clickable
-          v-ripple
-        >
-          <q-item-section avatar>
-            <q-icon :name="section.icon" />
-            <q-icon
-              v-if="section.icon2"
-              :name="section.icon2"
-              class="absolute"
-            />
-          </q-item-section>
-          <q-item-section>
-            <q-item-label>{{ section.label }}</q-item-label>
-          </q-item-section>
-        </q-item>
-      </q-list>
-    </contents-drawer>
-
-    <q-list ref="body" class="theme-sections">
-      <!-- Theme -->
-      <div class="settings-section" data-section="theme">
-        <ThemeSelector
-          :value="initialThemeID"
-          @input="selectTheme"
-          filled
-          square
-        />
-
-        <q-input
-          :label="$t('Name')"
-          :error="!isValid"
-          v-model.trim="theme.name"
-          :maxlength="maxNameLength"
-          hide-bottom-space
-          item-aligned
-          clearable
-          filled
-        >
-          <template v-slot:prepend>
-            <q-icon name="file" />
-          </template>
-        </q-input>
-
-        <ImportButton
-          :label="$t('Import')"
-          :placeholder="$t('hint.pasteThemeCode')"
-          :handler="importTheme"
-        />
-      </div>
-
-      <!-- Colors: the few the rest follow, and the theme's harmony -->
-      <div class="settings-section" data-section="colors">
-        <q-separator class="settings-section-separator" />
-        <q-item-label class="settings-section-header" header>
-          {{ $t("Colors") }}
-        </q-item-label>
-        <!-- The relationships to the primary colour that the hues of the
-             colours left to the theme lean towards -->
-        <q-select
-          data-harmonies="theme"
-          :value="theme.harmonies || []"
-          @input="setHarmonies"
-          :options="harmonyOptions"
-          :label="$t('Color Harmony')"
-          :hint="$t('hint.colorHarmony')"
-          style="padding-bottom: 2.5em"
-          behavior="menu"
-          transition-show="none"
-          transition-hide="none"
-          emit-value
-          map-options
-          multiple
-          use-chips
-          clearable
-          item-aligned
-          filled
-        >
-          <template v-slot:prepend>
-            <q-icon name="color" />
-          </template>
-          <!-- Each harmony with the colours it would bring -->
-          <template v-slot:option="scope">
-            <q-item
-              v-bind="scope.itemProps"
-              v-on="scope.itemEvents"
-              role="option"
-              :aria-selected="scope.selected ? 'true' : 'false'"
-            >
-              <q-item-section>
-                <q-item-label>{{ scope.opt.label }}</q-item-label>
-              </q-item-section>
-              <q-item-section side>
-                <div class="harmony-preview row no-wrap">
-                  <span
-                    v-for="(hex, i) in scope.opt.preview"
-                    :key="i"
-                    :style="{ background: hex }"
-                  />
-                </div>
-              </q-item-section>
-            </q-item>
-          </template>
-        </q-select>
-        <q-input
-          v-for="key in primaryKeys"
-          :key="key"
-          :data-color="key"
-          :label="$t('theme.' + key)"
-          :value="theme.colors[key]"
-          :rules="['anyColor']"
-          @input="setColor(key, $event)"
-          hide-bottom-space
-          item-aligned
-          filled
-        >
-          <template v-slot:prepend>
-            <q-icon name="color" />
-          </template>
-
-          <template v-slot:append>
-            <ColorPicker
-              :label="$t('theme.' + key)"
-              :value="theme.colors[key]"
-              :palette="palette"
-              :harmony-hues="themeHues"
-              @input="setColor(key, $event)"
-              @before-show="hide(true)"
-              @before-hide="unhide"
-              round
-            />
-          </template>
-        </q-input>
-      </div>
-
-      <!-- The rest, by section: each Automatic, its colours left to the
-           theme, or Custom, each shown, and left to the theme until it's
-           set -->
-      <div
-        v-for="section in colorSections"
-        :key="section.id"
-        class="settings-section"
-        :data-section="section.id"
-        :data-mode="sectionModes[section.id]"
+      <!-- The sections: beside them on a wide screen, over them on a narrow
+    one -->
+      <contents-drawer
+        id="theme-contents"
+        ref="contents"
+        v-model="contentsOpen"
+        :docked="docked"
+        :width="contentsWidth"
+        storage-key="themeContentsHidden"
+        @restore-focus="focusContentsButton"
       >
-        <q-separator class="settings-section-separator" />
-        <div class="row items-center no-wrap">
-          <q-item-label class="settings-section-header col" header>
-            {{ section.label }}
-          </q-item-label>
-          <q-btn-toggle
-            :data-section-mode="section.id"
-            :value="sectionModes[section.id]"
-            @input="setSectionMode(section.id, $event)"
-            :options="modeOptions"
-            class="theme-section-mode q-mr-md"
-            toggle-color="primary"
-            unelevated
-            no-caps
-            dense
-          />
-        </div>
+        <q-list>
+          <q-item
+            v-for="section in sections"
+            :key="section.id"
+            :data-section-link="section.id"
+            :active="section.id === currentSection"
+            :aria-current="section.id === currentSection ? 'location' : null"
+            @click="chooseSection(section.id)"
+            clickable
+            v-ripple
+          >
+            <q-item-section avatar>
+              <q-icon :name="section.icon" />
+              <q-icon
+                v-if="section.icon2"
+                :name="section.icon2"
+                class="absolute"
+              />
+            </q-item-section>
+            <q-item-section>
+              <q-item-label>{{ section.label }}</q-item-label>
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </contents-drawer>
 
-        <!-- What shapes the board, the pieces and the rings, in either mode -->
-        <template v-if="section.id === 'board'">
-          <q-select
-            :label="$t('Board Style')"
-            v-model="theme.boardStyle"
-            @input="preview"
-            :options="boardStyles"
-            behavior="menu"
-            :option-label="getText"
-            transition-show="none"
-            transition-hide="none"
-            item-aligned
-            filled
-          />
+      <q-page-container>
+        <q-list ref="body" class="theme-config-list theme-sections">
+          <!-- Theme -->
+          <div class="settings-section" data-section="theme">
+            <ThemeSelector
+              :value="initialThemeID"
+              @input="selectTheme"
+              filled
+              square
+            />
 
-          <q-item tag="label" v-ripple>
-            <q-item-section>
-              <q-item-label>{{ $t("Checker") }}</q-item-label>
-            </q-item-section>
-            <q-item-section side>
-              <q-toggle v-model="theme.boardChecker" @input="preview" />
-            </q-item-section>
-          </q-item>
-        </template>
-        <template v-else-if="section.id === 'pieces'">
-          <q-item>
-            <q-item-section>
-              {{ $t("Stone Border Width") }}
-              <q-slider
-                v-model="theme.vars['piece-border-width']"
-                @input="preview"
-                @pan="hideWhilePanning"
-                :min="0"
-                :max="4"
-                :step="1"
-                markers
-                snap
-                label
-              />
-            </q-item-section>
-          </q-item>
-        </template>
-        <template v-else-if="section.id === 'rings'">
-          <q-item tag="label" v-ripple>
-            <q-item-section>
-              <q-item-label>{{ $t("From Center") }}</q-item-label>
-            </q-item-section>
-            <q-item-section side>
-              <q-toggle v-model="theme.fromCenter" @input="preview" />
-            </q-item-section>
-          </q-item>
-          <q-item>
-            <q-item-section>
-              {{ $t("Rings") }}
-              <q-slider
-                :value="theme.rings"
-                @input="
-                  theme.rings = $event;
-                  preview();
-                "
-                @pan="hideWhilePanning"
-                :min="0"
-                :max="4"
-                :step="1"
-                markers
-                snap
-                label
-              />
-            </q-item-section>
-          </q-item>
-          <q-item v-show="theme.rings > 0">
-            <q-item-section>
-              {{ $t("Opacity") }}
-              <q-slider
-                v-model="theme.vars['rings-opacity']"
-                @input="preview()"
-                @pan="hideWhilePanning"
-                :min="0"
-                :max="1"
-                :step="0.01"
-                :label-value="
-                  Math.round(100 * theme.vars['rings-opacity']) + '%'
-                "
-                snap
-                label
-              />
-            </q-item-section>
-          </q-item>
-        </template>
-        <!-- PTN: a sample on each surface -->
-        <template v-else-if="section.id === 'ptn'">
-          <PtnPreview />
-          <q-item>
-            <q-item-section>
-              {{ $t("Text Shadow") }}
-              <q-slider
-                v-model="theme.vars['ptn-shadow']"
-                @input="preview()"
-                :min="0"
-                :max="1"
-                :step="0.01"
-                :label-value="Math.round(100 * theme.vars['ptn-shadow']) + '%'"
-                snap
-                label
-              />
-            </q-item-section>
-          </q-item>
-        </template>
-
-        <!-- The harmonies its colours left to the theme follow, in place of
-             the theme's -->
-        <q-select
-          :data-harmonies="section.id"
-          :value="sectionHarmonies[section.id] || []"
-          @input="setSectionHarmonies(section.id, $event)"
-          :options="harmonyOptions"
-          :label="$t('Harmony')"
-          :hint="
-            $t(
-              section.id === 'rings'
-                ? 'hint.ringHarmony'
-                : 'hint.sectionHarmony'
-            )
-          "
-          style="padding-bottom: 2.5em"
-          behavior="menu"
-          transition-show="none"
-          transition-hide="none"
-          emit-value
-          map-options
-          multiple
-          use-chips
-          clearable
-          item-aligned
-          filled
-        >
-          <template v-slot:prepend>
-            <q-icon name="color" />
-          </template>
-          <!-- Each harmony with the colours it would bring -->
-          <template v-slot:option="scope">
-            <q-item
-              v-bind="scope.itemProps"
-              v-on="scope.itemEvents"
-              role="option"
-              :aria-selected="scope.selected ? 'true' : 'false'"
+            <q-input
+              :label="$t('Name')"
+              :error="!isValid"
+              v-model.trim="theme.name"
+              :maxlength="maxNameLength"
+              hide-bottom-space
+              item-aligned
+              clearable
+              filled
             >
-              <q-item-section>
-                <q-item-label>{{ scope.opt.label }}</q-item-label>
-              </q-item-section>
-              <q-item-section side>
-                <div class="harmony-preview row no-wrap">
-                  <span
-                    v-for="(hex, i) in scope.opt.preview"
-                    :key="i"
-                    :style="{ background: hex }"
-                  />
-                </div>
-              </q-item-section>
-            </q-item>
-          </template>
-        </q-select>
+              <template v-slot:prepend>
+                <q-icon name="file" />
+              </template>
+            </q-input>
 
-        <template v-if="sectionModes[section.id] === 'custom'">
-          <!-- The rings: as many as there are, and a way to turn them
-               round -->
-          <div v-if="section.id === 'rings'" class="row">
-            <div class="col">
-              <q-input
-                v-for="key in section.keys"
-                :key="key"
-                v-show="theme.rings >= ringNumber(key)"
-                :class="{ 'q-pr-none': theme.rings > 1 }"
-                :data-color="key"
-                :data-color-source="colorSource(key)"
-                :label="$t('theme.' + key)"
-                :value="theme.colors[key]"
-                :rules="['anyColor']"
-                @input="setColor(key, $event)"
-                hide-bottom-space
-                item-aligned
-                filled
-              >
-                <template v-slot:prepend>
-                  <q-icon name="color" />
-                </template>
-
-                <template v-slot:append>
-                  <q-btn
-                    v-if="colorSource(key) === 'custom'"
-                    :data-auto-color="key"
-                    icon="undo"
-                    :aria-label="$t('Automatic')"
-                    @click="resetColor(key)"
-                    dense
-                    flat
-                    round
-                  >
-                    <hint>{{ $t("Automatic") }}</hint>
-                  </q-btn>
-                  <ColorPicker
-                    :label="$t('theme.' + key)"
-                    :value="theme.colors[key]"
-                    :palette="palette"
-                    :harmony-hues="sectionHues.rings"
-                    @input="setColor(key, $event)"
-                    @before-show="hide(true)"
-                    @before-hide="unhide"
-                    round
-                  />
-                </template>
-              </q-input>
-            </div>
-            <q-btn
-              v-show="theme.rings > 1"
-              @click="invertRings"
-              icon="swap_vert"
-              stretch
-              dense
-              flat
+            <ImportButton
+              :label="$t('Import')"
+              :placeholder="$t('hint.pasteThemeCode')"
+              :handler="importTheme"
             />
           </div>
 
-          <!-- PTN: each colour, on each surface, as it reads there -->
-          <template v-else-if="section.id === 'ptn'">
-            <div
-              v-for="surface in ptnSurfaces"
-              :key="surface.id"
-              :data-ptn-surface="surface.id"
+          <!-- Colors: the few the rest follow, and the theme's harmony -->
+          <div class="settings-section" data-section="colors">
+            <q-separator class="settings-section-separator" />
+            <q-item-label class="settings-section-header" header>
+              {{ $t("Colors") }}
+            </q-item-label>
+            <!-- The relationships to the primary colour that the hues of the
+             colours left to the theme lean towards -->
+            <q-select
+              data-harmonies="theme"
+              :value="theme.harmonies || []"
+              @input="setHarmonies"
+              :options="harmonyOptions"
+              :label="$t('Color Harmony')"
+              :hint="$t('hint.colorHarmony')"
+              style="padding-bottom: 2.5em"
+              behavior="menu"
+              transition-show="none"
+              transition-hide="none"
+              emit-value
+              map-options
+              multiple
+              use-chips
+              clearable
+              item-aligned
+              filled
             >
-              <q-item-label class="theme-subheader" header>
-                {{ surface.label }}
-              </q-item-label>
-              <q-input
-                v-for="color in surface.colors"
-                :key="color.key"
-                :data-color="color.key"
-                :data-color-source="colorSource(color.key)"
-                :label="color.label"
-                :value="theme.colors[color.key]"
-                :rules="['anyColor']"
-                :hint="
-                  $t(colorSource(color.key) === 'auto' ? 'Automatic' : 'Custom')
-                "
-                @input="setColor(color.key, $event)"
-                item-aligned
-                filled
-              >
-                <template v-slot:prepend>
-                  <div
-                    class="theme-ptn-swatch"
-                    :style="{
-                      backgroundColor: surface.color,
-                      color: theme.colors[color.key],
-                    }"
-                  >
-                    {{ color.sample }}
-                  </div>
-                </template>
-
-                <template v-slot:append>
-                  <q-btn
-                    v-if="colorSource(color.key) === 'custom'"
-                    :data-auto-color="color.key"
-                    icon="undo"
-                    :aria-label="$t('Automatic')"
-                    @click="resetColor(color.key)"
-                    dense
-                    flat
-                    round
-                  >
-                    <hint>{{ $t("Automatic") }}</hint>
-                  </q-btn>
-                  <ColorPicker
-                    :label="surface.label + ': ' + color.label"
-                    :value="theme.colors[color.key]"
-                    :palette="palette"
-                    :harmony-hues="sectionHues.ptn"
-                    @input="setColor(color.key, $event)"
-                    round
-                  />
-                </template>
-              </q-input>
-            </div>
-          </template>
-
-          <!-- The interface, the pieces, the board -->
-          <template v-else>
+              <template v-slot:prepend>
+                <q-icon name="color" />
+              </template>
+              <!-- Each harmony with the colours it would bring -->
+              <template v-slot:option="scope">
+                <q-item
+                  v-bind="scope.itemProps"
+                  v-on="scope.itemEvents"
+                  role="option"
+                  :aria-selected="scope.selected ? 'true' : 'false'"
+                >
+                  <q-item-section>
+                    <q-item-label>{{ scope.opt.label }}</q-item-label>
+                  </q-item-section>
+                  <q-item-section side>
+                    <div class="harmony-preview row no-wrap">
+                      <span
+                        v-for="(hex, i) in scope.opt.preview"
+                        :key="i"
+                        :style="{ background: hex }"
+                      />
+                    </div>
+                  </q-item-section>
+                </q-item>
+              </template>
+            </q-select>
             <q-input
-              v-for="key in section.keys"
+              v-for="key in primaryKeys"
               :key="key"
               :data-color="key"
-              :data-color-source="colorSource(key)"
               :label="$t('theme.' + key)"
               :value="theme.colors[key]"
               :rules="['anyColor']"
@@ -525,23 +192,11 @@
               </template>
 
               <template v-slot:append>
-                <q-btn
-                  v-if="colorSource(key) === 'custom'"
-                  :data-auto-color="key"
-                  icon="undo"
-                  :aria-label="$t('Automatic')"
-                  @click="resetColor(key)"
-                  dense
-                  flat
-                  round
-                >
-                  <hint>{{ $t("Automatic") }}</hint>
-                </q-btn>
                 <ColorPicker
                   :label="$t('theme.' + key)"
                   :value="theme.colors[key]"
                   :palette="palette"
-                  :harmony-hues="sectionHues[section.id]"
+                  :harmony-hues="themeHues"
                   @input="setColor(key, $event)"
                   @before-show="hide(true)"
                   @before-hide="unhide"
@@ -549,22 +204,390 @@
                 />
               </template>
             </q-input>
-          </template>
-        </template>
-        <q-item v-else-if="section.id === 'ptn'" dense>
-          <q-item-section>
-            <q-item-label caption>{{ $t("hint.ptnColors") }}</q-item-label>
-          </q-item-section>
-        </q-item>
-      </div>
-    </q-list>
+          </div>
+
+          <!-- The rest, by section: each Automatic, its colours left to the
+           theme, or Custom, each shown, and left to the theme until it's
+           set -->
+          <div
+            v-for="section in colorSections"
+            :key="section.id"
+            class="settings-section"
+            :data-section="section.id"
+            :data-mode="sectionModes[section.id]"
+          >
+            <q-separator class="settings-section-separator" />
+            <div class="row items-center no-wrap">
+              <q-item-label class="settings-section-header col" header>
+                {{ section.label }}
+              </q-item-label>
+              <q-btn-toggle
+                :data-section-mode="section.id"
+                :value="sectionModes[section.id]"
+                @input="setSectionMode(section.id, $event)"
+                :options="modeOptions"
+                class="theme-section-mode q-mr-md"
+                toggle-color="primary"
+                unelevated
+                no-caps
+                dense
+              />
+            </div>
+
+            <!-- What shapes the board, the pieces and the rings, in either mode -->
+            <template v-if="section.id === 'board'">
+              <q-select
+                :label="$t('Board Style')"
+                v-model="theme.boardStyle"
+                @input="preview"
+                :options="boardStyles"
+                behavior="menu"
+                :option-label="getText"
+                transition-show="none"
+                transition-hide="none"
+                item-aligned
+                filled
+              />
+
+              <q-item tag="label" v-ripple>
+                <q-item-section>
+                  <q-item-label>{{ $t("Checker") }}</q-item-label>
+                </q-item-section>
+                <q-item-section side>
+                  <q-toggle v-model="theme.boardChecker" @input="preview" />
+                </q-item-section>
+              </q-item>
+            </template>
+            <template v-else-if="section.id === 'pieces'">
+              <q-item>
+                <q-item-section>
+                  {{ $t("Stone Border Width") }}
+                  <q-slider
+                    v-model="theme.vars['piece-border-width']"
+                    @input="preview"
+                    @pan="hideWhilePanning"
+                    :min="0"
+                    :max="4"
+                    :step="1"
+                    markers
+                    snap
+                    label
+                  />
+                </q-item-section>
+              </q-item>
+            </template>
+            <template v-else-if="section.id === 'rings'">
+              <q-item tag="label" v-ripple>
+                <q-item-section>
+                  <q-item-label>{{ $t("From Center") }}</q-item-label>
+                </q-item-section>
+                <q-item-section side>
+                  <q-toggle v-model="theme.fromCenter" @input="preview" />
+                </q-item-section>
+              </q-item>
+              <q-item>
+                <q-item-section>
+                  {{ $t("Rings") }}
+                  <q-slider
+                    :value="theme.rings"
+                    @input="
+                      theme.rings = $event;
+                      preview();
+                    "
+                    @pan="hideWhilePanning"
+                    :min="0"
+                    :max="4"
+                    :step="1"
+                    markers
+                    snap
+                    label
+                  />
+                </q-item-section>
+              </q-item>
+              <q-item v-show="theme.rings > 0">
+                <q-item-section>
+                  {{ $t("Opacity") }}
+                  <q-slider
+                    v-model="theme.vars['rings-opacity']"
+                    @input="preview()"
+                    @pan="hideWhilePanning"
+                    :min="0"
+                    :max="1"
+                    :step="0.01"
+                    :label-value="
+                      Math.round(100 * theme.vars['rings-opacity']) + '%'
+                    "
+                    snap
+                    label
+                  />
+                </q-item-section>
+              </q-item>
+            </template>
+            <!-- PTN: a sample on each surface -->
+            <template v-else-if="section.id === 'ptn'">
+              <PtnPreview />
+              <q-item>
+                <q-item-section>
+                  {{ $t("Text Shadow") }}
+                  <q-slider
+                    v-model="theme.vars['ptn-shadow']"
+                    @input="preview()"
+                    :min="0"
+                    :max="1"
+                    :step="0.01"
+                    :label-value="
+                      Math.round(100 * theme.vars['ptn-shadow']) + '%'
+                    "
+                    snap
+                    label
+                  />
+                </q-item-section>
+              </q-item>
+            </template>
+
+            <!-- The harmonies its colours left to the theme follow, in place of
+             the theme's -->
+            <q-select
+              :data-harmonies="section.id"
+              :value="sectionHarmonies[section.id] || []"
+              @input="setSectionHarmonies(section.id, $event)"
+              :options="harmonyOptions"
+              :label="$t('Harmony')"
+              :hint="
+                $t(
+                  section.id === 'rings'
+                    ? 'hint.ringHarmony'
+                    : 'hint.sectionHarmony'
+                )
+              "
+              style="padding-bottom: 2.5em"
+              behavior="menu"
+              transition-show="none"
+              transition-hide="none"
+              emit-value
+              map-options
+              multiple
+              use-chips
+              clearable
+              item-aligned
+              filled
+            >
+              <template v-slot:prepend>
+                <q-icon name="color" />
+              </template>
+              <!-- Each harmony with the colours it would bring -->
+              <template v-slot:option="scope">
+                <q-item
+                  v-bind="scope.itemProps"
+                  v-on="scope.itemEvents"
+                  role="option"
+                  :aria-selected="scope.selected ? 'true' : 'false'"
+                >
+                  <q-item-section>
+                    <q-item-label>{{ scope.opt.label }}</q-item-label>
+                  </q-item-section>
+                  <q-item-section side>
+                    <div class="harmony-preview row no-wrap">
+                      <span
+                        v-for="(hex, i) in scope.opt.preview"
+                        :key="i"
+                        :style="{ background: hex }"
+                      />
+                    </div>
+                  </q-item-section>
+                </q-item>
+              </template>
+            </q-select>
+
+            <template v-if="sectionModes[section.id] === 'custom'">
+              <!-- The rings: as many as there are, and a way to turn them
+               round -->
+              <div v-if="section.id === 'rings'" class="row">
+                <div class="col">
+                  <q-input
+                    v-for="key in section.keys"
+                    :key="key"
+                    v-show="theme.rings >= ringNumber(key)"
+                    :class="{ 'q-pr-none': theme.rings > 1 }"
+                    :data-color="key"
+                    :data-color-source="colorSource(key)"
+                    :label="$t('theme.' + key)"
+                    :value="theme.colors[key]"
+                    :rules="['anyColor']"
+                    @input="setColor(key, $event)"
+                    hide-bottom-space
+                    item-aligned
+                    filled
+                  >
+                    <template v-slot:prepend>
+                      <q-icon name="color" />
+                    </template>
+
+                    <template v-slot:append>
+                      <q-btn
+                        v-if="colorSource(key) === 'custom'"
+                        :data-auto-color="key"
+                        icon="undo"
+                        :aria-label="$t('Automatic')"
+                        @click="resetColor(key)"
+                        dense
+                        flat
+                        round
+                      >
+                        <hint>{{ $t("Automatic") }}</hint>
+                      </q-btn>
+                      <ColorPicker
+                        :label="$t('theme.' + key)"
+                        :value="theme.colors[key]"
+                        :palette="palette"
+                        :harmony-hues="sectionHues.rings"
+                        @input="setColor(key, $event)"
+                        @before-show="hide(true)"
+                        @before-hide="unhide"
+                        round
+                      />
+                    </template>
+                  </q-input>
+                </div>
+                <q-btn
+                  v-show="theme.rings > 1"
+                  @click="invertRings"
+                  icon="swap_vert"
+                  stretch
+                  dense
+                  flat
+                />
+              </div>
+
+              <!-- PTN: each colour, on each surface, as it reads there -->
+              <template v-else-if="section.id === 'ptn'">
+                <div
+                  v-for="surface in ptnSurfaces"
+                  :key="surface.id"
+                  :data-ptn-surface="surface.id"
+                >
+                  <q-item-label class="theme-subheader" header>
+                    {{ surface.label }}
+                  </q-item-label>
+                  <q-input
+                    v-for="color in surface.colors"
+                    :key="color.key"
+                    :data-color="color.key"
+                    :data-color-source="colorSource(color.key)"
+                    :label="color.label"
+                    :value="theme.colors[color.key]"
+                    :rules="['anyColor']"
+                    :hint="
+                      $t(
+                        colorSource(color.key) === 'auto'
+                          ? 'Automatic'
+                          : 'Custom'
+                      )
+                    "
+                    @input="setColor(color.key, $event)"
+                    item-aligned
+                    filled
+                  >
+                    <template v-slot:prepend>
+                      <div
+                        class="theme-ptn-swatch"
+                        :style="{
+                          backgroundColor: surface.color,
+                          color: theme.colors[color.key],
+                        }"
+                      >
+                        {{ color.sample }}
+                      </div>
+                    </template>
+
+                    <template v-slot:append>
+                      <q-btn
+                        v-if="colorSource(color.key) === 'custom'"
+                        :data-auto-color="color.key"
+                        icon="undo"
+                        :aria-label="$t('Automatic')"
+                        @click="resetColor(color.key)"
+                        dense
+                        flat
+                        round
+                      >
+                        <hint>{{ $t("Automatic") }}</hint>
+                      </q-btn>
+                      <ColorPicker
+                        :label="surface.label + ': ' + color.label"
+                        :value="theme.colors[color.key]"
+                        :palette="palette"
+                        :harmony-hues="sectionHues.ptn"
+                        @input="setColor(color.key, $event)"
+                        round
+                      />
+                    </template>
+                  </q-input>
+                </div>
+              </template>
+
+              <!-- The interface, the pieces, the board -->
+              <template v-else>
+                <q-input
+                  v-for="key in section.keys"
+                  :key="key"
+                  :data-color="key"
+                  :data-color-source="colorSource(key)"
+                  :label="$t('theme.' + key)"
+                  :value="theme.colors[key]"
+                  :rules="['anyColor']"
+                  @input="setColor(key, $event)"
+                  hide-bottom-space
+                  item-aligned
+                  filled
+                >
+                  <template v-slot:prepend>
+                    <q-icon name="color" />
+                  </template>
+
+                  <template v-slot:append>
+                    <q-btn
+                      v-if="colorSource(key) === 'custom'"
+                      :data-auto-color="key"
+                      icon="undo"
+                      :aria-label="$t('Automatic')"
+                      @click="resetColor(key)"
+                      dense
+                      flat
+                      round
+                    >
+                      <hint>{{ $t("Automatic") }}</hint>
+                    </q-btn>
+                    <ColorPicker
+                      :label="$t('theme.' + key)"
+                      :value="theme.colors[key]"
+                      :palette="palette"
+                      :harmony-hues="sectionHues[section.id]"
+                      @input="setColor(key, $event)"
+                      @before-show="hide(true)"
+                      @before-hide="unhide"
+                      round
+                    />
+                  </template>
+                </q-input>
+              </template>
+            </template>
+            <q-item v-else-if="section.id === 'ptn'" dense>
+              <q-item-section>
+                <q-item-label caption>{{ $t("hint.ptnColors") }}</q-item-label>
+              </q-item-section>
+            </q-item>
+          </div>
+        </q-list>
+      </q-page-container>
+    </q-layout>
 
     <template v-slot:footer>
       <q-card-actions align="right">
         <q-btn @click="reset" :label="$t('Reset')" :disable="isSaved" flat />
         <q-btn @click="share" :label="$t(canShare ? 'Share' : 'Copy')" flat />
         <div class="col-grow" />
-        <q-btn :label="$t('Cancel')" color="primary" flat v-close-popup />
+        <q-btn :label="$t('Cancel')" color="primary" flat @click="close" />
         <q-btn
           @click="save"
           :label="$t('Save')"
@@ -578,7 +601,7 @@
         />
       </q-card-actions>
     </template>
-  </large-dialog>
+  </small-dialog>
 </template>
 
 <script>
@@ -615,6 +638,13 @@ import {
 } from "../utils/ptnColors";
 
 const MAX_NAME_LENGTH = 16;
+
+// The sections' width, the contents' docked beside them, and the narrowest
+// window they're docked in: narrower, the card is the sections alone (the
+// contents behind their button), so it leaves the board in sight beside it
+const SECTIONS_WIDTH = 320;
+const CONTENTS_WIDTH = 180;
+const DOCKED_WINDOW_WIDTH = 1200;
 
 // The sections after Colors, in the order shown, each Automatic or Custom
 const COLOR_SECTIONS = [
@@ -677,15 +707,29 @@ export default {
         ? this.theme.id
         : this.getID(this.theme.name || "");
     },
-    narrow() {
-      return this.$q.screen.lt.sm;
+    // On a phone held upright, the editor at the foot of the screen, the
+    // board above it
+    bottom() {
+      return this.$q.screen.width < this.$q.screen.sizes.sm;
+    },
+    // The contents docked beside the sections where the window is wide
+    // enough for both and the board (DOCKED_WINDOW_WIDTH)
+    docked() {
+      return this.$q.screen.width >= DOCKED_WINDOW_WIDTH;
+    },
+    // The sections, and the contents if docked beside them: the layout's
+    // least width
+    layoutWidth() {
+      return SECTIONS_WIDTH + (this.docked ? CONTENTS_WIDTH : 0);
     },
     // Beside the sections, as wide as their names need; over them, most of
     // a phone's width, never all of it, so the scrim shows beside it
     contentsWidth() {
-      return this.narrow
-        ? Math.round(Math.min(320, this.$q.screen.width * 0.85))
-        : 180;
+      if (this.docked) {
+        return CONTENTS_WIDTH;
+      }
+      const width = this.bottom ? this.$q.screen.width : SECTIONS_WIDTH;
+      return Math.round(Math.min(320, width * 0.85));
     },
     // The few colours the rest follow
     primaryKeys() {
@@ -851,12 +895,6 @@ export default {
       const body = this.$refs.body && this.$refs.body.$el;
       return body ? [...body.querySelectorAll("[data-section]")] : [];
     },
-    headerHeight(target) {
-      const header = target
-        .closest(".q-layout-container")
-        .querySelector(".q-header");
-      return header ? header.offsetHeight : 0;
-    },
     onShow() {
       const target = this.getScroller();
       if (target && !this.scrollTarget) {
@@ -874,8 +912,7 @@ export default {
       if (!target || !sections.length) {
         return;
       }
-      const line =
-        layoutTop(target) + target.scrollTop + this.headerHeight(target) + 16;
+      const line = layoutTop(target) + target.scrollTop + 16;
       let current = sections[0];
       // At the end, the last sections can't reach the top
       if (
@@ -898,12 +935,10 @@ export default {
       const sections = this.sectionElements();
       const section = sections.find((el) => el.dataset.section === id);
       if (target && section) {
-        // The header overlaps the scroll area, so stop below it
+        // The dialog's header is above the layout, so the top is the edge
         scroll.setScrollPosition(
           target,
-          section === sections[0]
-            ? 0
-            : layoutTop(section) - layoutTop(target) - this.headerHeight(target)
+          section === sections[0] ? 0 : layoutTop(section) - layoutTop(target)
         );
         this.currentSection = id;
       }
@@ -1108,21 +1143,87 @@ export default {
     preview: throttle(function () {
       this.$store.commit("ui/SET_THEME", this.theme);
     }, 10),
+    // Closing without saving, with changes: asked first. Confirmed, the
+    // theme as it was, then `proceed`; declined, the editor as it is, and
+    // `stay`. (One question at a time: another way out meanwhile stays.)
+    confirmDiscard(proceed, stay) {
+      if (this.leaving || this.isSaved) {
+        proceed();
+        return;
+      }
+      if (this.confirming) {
+        if (stay) {
+          stay();
+        }
+        return;
+      }
+      this.confirming = true;
+      this.prompt({
+        title: this.$t("Confirm"),
+        message: this.$t("confirm.discardThemeChanges"),
+        ok: this.$t("Discard"),
+        success: () => {
+          this.confirming = false;
+          this.leaving = true;
+          this.restore();
+          proceed();
+        },
+        failure: () => {
+          this.confirming = false;
+          if (stay) {
+            stay();
+          }
+        },
+      });
+    },
+    // Closed without saving (Cancel, Escape, Shift+T), asked first if
+    // there are changes
+    close() {
+      this.confirmDiscard(() => this.$refs.dialog.$refs.dialog.hide());
+    },
+    // On the way out, however it goes (Cancel, Escape, Shift+T, or another
+    // dialog opened in its place): the theme as it was, unless saved
     restore() {
+      if (this.restored) {
+        return;
+      }
+      this.restored = true;
+      this.preview.cancel();
       this.$store.commit("ui/SET_THEME", this.initialTheme);
     },
   },
   created() {
+    // Not reactive, nothing drawn from them:
+    // `restored`: the theme put back on the way out (restore), after which
+    // nothing more is previewed
+    this.restored = false;
+    // `confirming`: the question about unsaved changes is open
+    // (confirmDiscard), and another way out meanwhile stays
+    this.confirming = false;
+    // `leaving`: its changes discarded on the way out, which then needs no
+    // second question (its route left after it has hidden)
+    this.leaving = false;
     this.init();
-    this.preview = debounce(this.preview, 50);
+    // (nothing drawn once it has put the theme back on its way out)
+    const preview = this.preview;
+    this.preview = debounce(() => this.restored || preview(), 50);
   },
   mounted() {
     this.init();
+  },
+  // Leaving its route (Back, another dialog, a link) with changes: asked
+  // first, and declined, the way out is cancelled
+  beforeRouteLeave(to, from, next) {
+    this.confirmDiscard(
+      () => next(),
+      () => next(false)
+    );
   },
   beforeDestroy() {
     if (this.scrollTarget) {
       this.scrollTarget.removeEventListener("scroll", this.onScroll);
     }
+    this.restore();
   },
   watch: {
     // A section's mode changes how tall it is
@@ -1137,6 +1238,32 @@ export default {
 </script>
 
 <style lang="scss">
+// As tall as the dialog may be (the window's height, less Quasar's margin),
+// or the sheet is, and at least as wide as its sections and their contents
+// docked beside them (wider maximized, or as a sheet across the foot of a
+// phone's screen): its sections scroll inside it
+.theme-config-layout {
+  flex: 1 1 100vh;
+  height: 100vh;
+  min-height: 0;
+  max-width: 100%;
+}
+// Against the window's right edge, with Quasar's margin, so the board
+// stays in sight beside it; still moved by its header
+.q-dialog.theme-config .q-dialog__inner--minimized.q-dialog__inner--standard {
+  justify-content: flex-end;
+}
+// At the foot of a phone's screen, no taller than 60% of it: the board's
+// top rows show above it, and take its taps (the dialog is seamless). Over
+// Quasar's own cap for a phone's browser
+// (body.platform-android .q-dialog__inner--minimized > div)
+body
+  .q-dialog.theme-config
+  .q-dialog__inner--minimized.q-dialog__inner--bottom
+  > .dialog-content {
+  max-height: 60vh;
+}
+
 // In a harmony menu, which is outside the dialog: the colours an option brings
 .harmony-preview span {
   width: 1.25em;
@@ -1149,19 +1276,26 @@ export default {
 .q-dialog.theme-config {
   // Held, the button in the header shows the app behind the dialog
   &.seethrough {
-    .q-dialog__inner > *,
+    .dialog-content,
     .q-dialog__backdrop {
       opacity: 0;
     }
   }
   &.seethrough.disablePointerEvents {
-    .q-dialog__inner > * {
+    .dialog-content {
       pointer-events: none;
     }
   }
 
   .theme-subheader {
     padding-bottom: 0;
+  }
+
+  // A hint under an item-aligned field: Quasar's 20px for the hint row
+  // takes the place of the item's own 8px, so the hint touches the next
+  // field. Both
+  .q-field--item-aligned.q-field--with-bottom {
+    padding-bottom: 28px;
   }
 
   // A section's mode, beside its name

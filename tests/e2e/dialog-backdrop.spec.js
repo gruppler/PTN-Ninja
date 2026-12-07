@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require("./helpers");
+const { clickBeside, test, expect } = require("./helpers");
 
 /**
  * A click on the background closes a dialog, unless it's an edit dialog with
@@ -62,21 +62,47 @@ test.describe("clicking a dialog's background", () => {
     await expect(dialog(page)).toHaveCount(1);
   });
 
-  test("closes the theme editor until the theme is changed", async ({
+  // The theme editor is seamless: it has no backdrop, and a click beside it
+  // is the page's, as with no dialog open (src/utils/seamlessDialogs.js).
+  // So it stays open, its theme changed or not.
+  const stillOpen = async (page) => {
+    // (a close would have begun on the click: two frames on, none has)
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        )
+    );
+    await expect(dialog(page)).toHaveCount(1);
+    await expect(
+      page.locator('.q-dialog [class*="-leave-active"]')
+    ).toHaveCount(0);
+    expect(await page.evaluate(() => window.app.$route.path)).toBe("/theme");
+  };
+
+  test("leaves the theme editor open on a click beside it, unchanged", async ({
     page,
   }) => {
     await open(page, "/theme");
-    await clickBackground(page);
-    await expect(dialog(page)).toHaveCount(0);
+    expect(await clickBeside(page)).toBe(true);
+    await stillOpen(page);
+  });
 
+  test("leaves the theme editor open on a click beside it, changed", async ({
+    page,
+  }) => {
     await open(page, "/theme");
+    const editor = page.locator(".theme-config");
+    await editor.getByLabel("Name", { exact: true }).fill("Changed Theme");
+    expect(await clickBeside(page)).toBe(true);
+    await stillOpen(page);
+    // (closed, its changes discarded, for the next test)
+    await editor.getByRole("button", { name: "Cancel" }).click();
     await page
-      .locator(".theme-config")
-      .getByLabel("Name", { exact: true })
-      .fill("Changed Theme");
-    await clickBackground(page);
-    await page.waitForTimeout(400);
-    await expect(dialog(page)).toHaveCount(1);
+      .locator(".q-dialog-plugin")
+      .getByRole("button", { name: "Discard" })
+      .click();
+    await expect(dialog(page)).toHaveCount(0);
   });
 
   test("closes an engine's editor until something is changed", async ({

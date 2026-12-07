@@ -144,6 +144,7 @@ import Square from "./Square";
 import TurnIndicator from "./TurnIndicator";
 import WdlBar from "../WdlBar";
 import { HOTKEYS } from "../../keymap";
+import { isModalRoute } from "../../utils/seamlessDialogs";
 import { normalizeWDL } from "../../bots/wdl";
 import {
   computePlyEvalSuffix,
@@ -641,7 +642,7 @@ export default {
         : "";
     },
     isDialogOpen() {
-      return !["local", "game"].includes(this.$route.name);
+      return isModalRoute(this.$route);
     },
     isHighlighting() {
       return this.$store.state.game.highlighterEnabled;

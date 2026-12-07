@@ -88,6 +88,7 @@ export default {
   "Disable PTN Tools": "Disable PTN Tools",
   "Disable Stone Cycling": "Disable Stone Cycling",
   "Disable Undo": "Disable Undo",
+  Discard: "Discard",
   Dismiss: "Dismiss",
   Download: "Download",
   Duplicate: "Duplicate",
@@ -488,6 +489,7 @@ export default {
     abandonChanges: "Abandon unsaved changes?",
     automaticColors: "Return the {section} colors you've set to automatic?",
     deleteEngine: "Are you sure you want to delete this engine?",
+    discardThemeChanges: "Discard your changes to the theme?",
     downloadMultipleGames: "Download 1 game? | Download {count} games?",
     importSettings:
       "Replace your settings with the file's and reload? Scrolling, layout, 3D and engine settings you've set on this device are kept.",
