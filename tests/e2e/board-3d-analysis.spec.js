@@ -1043,6 +1043,281 @@ test("a faint arrow is one shape where its ribbon lies over its head", async ({
   }
 });
 
+// Five stack moves from b4, strongest first, their drops' discs piling up
+// on c4 and d4: seen from the far side and low (the turntable turned
+// round), the arrows run right to left and the stronger ones, nearer the
+// eye, rise across the weaker ones' discs
+const PILE_PTN =
+  '[Size "6"]\n[TPS "2,1,2,2,x2/221S,x,2211112S,1,x2/1112S,211221121S,22,x,2,2/12,x,1121212C,1,1C,1/x,1,21S,2,1,x/x,1,2,2112S,1,x 1 53"]\n\n';
+const PILE_MOVES = [
+  "6b4>312",
+  "6b4>3111",
+  "6b4>2112",
+  "6b4>1212",
+  "6b4>33",
+].map((ptn, i) => ({ ptn, evaluation: 40 - i * 10 }));
+// The view the owner saw them from (a turntable's), and the tilt's
+const PILE_VIEW = { turntable: [180, 55] };
+const PILE_TILT = { tilt: [0, 0.65] };
+
+const enterPile = async (page, view = PILE_VIEW) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, PILE_PTN);
+  await sceneQuality(page, { tier: "high" });
+  await setUI(page, "board3DRotation", view.tilt ? "tilt" : "turntable");
+  await choose(page, "3d");
+  await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+  await find(page, "Board");
+  await find(page, "BoardScene");
+  await expect
+    .poll(() => page.evaluate(() => Boolean(window.__vm.BoardScene.scene)), {
+      timeout: 60000,
+    })
+    .toBe(true);
+  await page.evaluate((view) => {
+    if (view.tilt) {
+      window.__vm.Board.boardRotation = view.tilt;
+    } else {
+      window.__vm.Board.turntable = view.turntable;
+    }
+  }, view);
+  await sceneAtRest(page);
+};
+
+// Each arrow as the eye sees it, strongest first: its opacity, its discs
+// (`r` the radius, in pixels), points along its line, how far its line's
+// outline reaches from its middle (pixels), and its heads' middle lines
+const seen = (page) =>
+  page.evaluate(async () => {
+    const { camera, suggestionShapes } = await window.app.$scene3d();
+    const { scene, camera: cam } = window.__vm.BoardScene;
+    const shot = scene.snapshot();
+    const opacities = {};
+    shot.suggestionState.forEach(({ key, opacity }) => {
+      opacities[key] = opacity;
+    });
+    const at = (p) => {
+      const [x, y] = camera.project(cam, [p.x, p.y, p.z]);
+      return { x, y, world: { x: p.x, y: p.y, z: p.z } };
+    };
+    const half = suggestionShapes.BADGE_SIZE / 2;
+    return shot.suggestions.arrows.map((arrow) => {
+      const discs = arrow.badges.map((badge) => {
+        const centre = at(badge);
+        const edge = at({ ...badge, x: badge.x + half });
+        return {
+          ...centre,
+          r: Math.abs(edge.x - centre.x),
+          bare: Boolean(badge.inHead),
+          color: badge.color,
+          text: badge.text,
+        };
+      });
+      const line = [];
+      arrow.arcs.forEach((arc) => {
+        for (let i = 0; i <= 100; i++) {
+          line.push(at(suggestionShapes.arcAt(arc, i / 100)));
+        }
+      });
+      const perSquare = discs[0].r / half;
+      const heads = [arrow.head, arrow.tail].filter(Boolean).map((end) =>
+        [0, 0.25, 0.5, 0.65, 0.75, 1].map((t) =>
+          at({
+            x: end.base.x + (end.tip.x - end.base.x) * t,
+            y: end.base.y + (end.tip.y - end.base.y) * t,
+            z: end.base.z + (end.tip.z - end.base.z) * t,
+          })
+        )
+      );
+      return {
+        key: arrow.key,
+        color: arrow.color,
+        opacity: opacities[arrow.key],
+        discs,
+        line,
+        reach: (arrow.width / 2) * perSquare + 1,
+        heads,
+      };
+    });
+  });
+
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// How far `point` is from the nearest of `arrow`'s parts as the eye sees
+// them, past their edges (below nothing within one)
+const clearOf = (point, arrow) =>
+  Math.min(
+    ...arrow.discs.map((disc) => apart(point, disc) - disc.r),
+    ...arrow.line.map((p) => apart(point, p) - arrow.reach),
+    ...arrow.heads.flat().map((p) => apart(point, p) - arrow.reach * 2.5)
+  );
+
+test("a weaker arrow's disc does not cut a stronger arrow's line", async ({
+  page,
+}) => {
+  await enterPile(page);
+  await seedSuggestions(page, PILE_MOVES);
+  await settled(page);
+  const arrows = await seen(page);
+  expect(arrows.map(({ key }) => key)).toEqual(
+    PILE_MOVES.map(({ ptn }) => ptn)
+  );
+  const [strongest, ...weaker] = arrows;
+  expect(strongest.opacity).toBe(1);
+  // Points of the strongest's line, across its middle, within the discs of
+  // weaker arrows on d4, where they pile up in sight, and clear of the
+  // strongest's own discs
+  const under = [];
+  const { line } = strongest;
+  const half = strongest.reach - 1;
+  weaker.forEach((arrow) =>
+    arrow.discs
+      .filter(({ bare, world }) => !bare && Math.abs(world.x - 0.5) < 0.01)
+      .forEach((disc) =>
+        line.forEach((point, i) => {
+          const before = line[Math.max(i - 1, 0)];
+          const after = line[Math.min(i + 1, line.length - 1)];
+          const along = apart(before, after);
+          if (!along) return;
+          // across the line, as the eye sees it
+          const nx = -(after.y - before.y) / along;
+          const ny = (after.x - before.x) / along;
+          [-0.6, -0.3, 0, 0.3, 0.6].forEach((f) => {
+            const offset = [nx * f * half, ny * f * half];
+            const at = { x: point.x + offset[0], y: point.y + offset[1] };
+            const own = Math.min(
+              ...strongest.discs.map((d) => apart(at, d) - d.r)
+            );
+            if (apart(at, disc) < disc.r * 0.9 && own > 2) {
+              under.push({ point, offset, at, key: arrow.key });
+            }
+          });
+        })
+      )
+  );
+  expect(
+    under.length,
+    "the strongest line passes under a weaker disc"
+  ).toBeGreaterThan(0);
+  const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+  // The strongest's line shows there, whole
+  for (const { point, offset, at, key } of under) {
+    const shown = await shownAt(page, point.world, offset);
+    expect(
+      colorMatches(shown, fill),
+      `under ${key}'s disc at ${Math.round(at.x)},${Math.round(at.y)}: ` +
+        `${shown}, the line's ${fill}`
+    ).toBe(true);
+  }
+});
+
+test("a faint arrow's disc is as faint as its head", async ({ page }) => {
+  // From the front, where 6b4>1212's drop of 2 on d4 lies clear of the
+  // other arrows and in sight
+  await enterPile(page, PILE_TILT);
+  await seedSuggestions(page, PILE_MOVES);
+  await settled(page);
+  const arrows = await seen(page);
+  const faint = arrows.find(({ key }) => key === "6b4>1212");
+  expect(faint.opacity).toBeLessThan(0.6);
+  const others = arrows.filter((arrow) => arrow !== faint);
+  const clearOfOthers = (point) =>
+    Math.min(...others.map((arrow) => clearOf(point, arrow)));
+  const disc = faint.discs.find(({ bare, text }) => !bare && text === "2");
+  expect(disc.color).toBe(faint.color);
+  // Beside its digit, and a head's middle line past its count, where
+  // nothing of the other arrows lies
+  const offset = [-0.6 * disc.r, 0];
+  expect(
+    clearOfOthers({ x: disc.x + offset[0], y: disc.y }),
+    "the disc lies clear of the others"
+  ).toBeGreaterThan(2);
+  const head = faint.heads
+    .flatMap((points) => points.slice(3, 5))
+    .map((point) => ({ point, clear: clearOfOthers(point) }))
+    .sort((a, b) => b.clear - a.clear)[0];
+  expect(head.clear, "a head lies clear of the others").toBeGreaterThan(2);
+  const discShown = await shownAt(page, disc.world, offset);
+  const headShown = await shownAt(page, head.point.world);
+  const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
+  await seedSuggestions(page, []);
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+  const discUnder = await shownAt(page, disc.world, offset);
+  const headUnder = await shownAt(page, head.point.world);
+  // How much of the flat's colour is over the board at each
+  const share = (shown, under) => {
+    const c = [0, 1, 2].sort(
+      (a, b) => Math.abs(fill[b] - under[b]) - Math.abs(fill[a] - under[a])
+    )[0];
+    expect(Math.abs(fill[c] - under[c])).toBeGreaterThan(40);
+    return (shown[c] - under[c]) / (fill[c] - under[c]);
+  };
+  const ofDisc = share(discShown, discUnder);
+  const ofHead = share(headShown, headUnder);
+  expect(
+    Math.abs(ofDisc - ofHead),
+    `${faint.key}'s disc ${discShown} over ${discUnder}: ${ofDisc}; its ` +
+      `head ${headShown} over ${headUnder}: ${ofHead}; opacity ` +
+      `${faint.opacity}`
+  ).toBeLessThan(0.06);
+});
+
+test("an arrow's own disc covers its line", async ({ page }) => {
+  await enterPile(page, PILE_TILT);
+  const hover = (text) =>
+    page.evaluate(
+      (text) =>
+        window.app.$store.commit("analysis/SET_HOVERED_OVERLAY_PLY_TEXT", text),
+      text
+    );
+  try {
+    await seedSuggestions(page, PILE_MOVES);
+    // 6b4>2112 first of all, the others dimmed: its first drop's disc is
+    // black's, on its own white line
+    await hover("6b4>2112");
+    await expect.poll(async () => (await drawn(page)).state.length).toBe(5);
+    await settled(page);
+    const [first, ...others] = await seen(page);
+    expect(first.key).toBe("6b4>2112");
+    const disc = first.discs.find(({ bare, color }) => !bare && color === 2);
+    const clearOfOthers = (point) =>
+      Math.min(...others.map((arrow) => clearOf(point, arrow)));
+    // Points of its line in the disc, inside its border and clear of its
+    // digit, each with a point as far from the disc's middle and off the
+    // line: the disc is the same at both, the line not seen through it
+    const pairs = [];
+    first.line.forEach((point) => {
+      const k = apart(point, disc) / disc.r;
+      if (k < 0.55 || k > 0.75) return;
+      [-1, 1].forEach((turn) => {
+        const off = {
+          x: disc.x - (point.y - disc.y) * turn,
+          y: disc.y + (point.x - disc.x) * turn,
+        };
+        const offLine = Math.min(
+          ...first.line.map((p) => apart(off, p) - first.reach)
+        );
+        if (offLine > 2 && clearOfOthers(off) > 2 && clearOfOthers(point) > 2) {
+          pairs.push({ point, offset: [off.x - disc.x, off.y - disc.y] });
+        }
+      });
+    });
+    expect(pairs.length).toBeGreaterThan(0);
+    const black = rgbOf(await themeColor(page, "player2flatOpaque"));
+    const white = rgbOf(await themeColor(page, "player1flatOpaque"));
+    for (const { point, offset } of pairs) {
+      const onLine = await shownAt(page, point.world);
+      const offLine = await shownAt(page, disc.world, offset);
+      expect(
+        colorMatches(onLine, offLine),
+        `on its line at ${Math.round(point.x)},${Math.round(point.y)} ` +
+          `${onLine}, off it ${offLine}; black ${black}, white ${white}`
+      ).toBe(true);
+    }
+  } finally {
+    await hover(null);
+  }
+});
+
 test("suggestions draw among glass pieces", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   // Classic with white's flats see-through, which High draws as glass

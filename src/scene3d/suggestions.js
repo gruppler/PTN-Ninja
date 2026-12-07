@@ -8,15 +8,19 @@
 // colours with the pieces' border colour round them, casting and taking no
 // shadow. A piece nearer the eye hides them as it hides anything behind it.
 //
-// The meshes are there from the start with nothing to draw, so that the
-// scene's precompile compiles their programs and no suggestion ever does:
-//   - the shapes: the small pieces and the arrows' tubes, their near sides
-//     only, in one flat colour; the heads, the border drawn in the shader
-//     from how far a point is from the head's edges; and the solids'
-//     inverted hulls in the border colour, their outline. One mesh, drawn a
-//     suggestion at a time, its depth before its colour, so that each is
-//     one shape however its parts overlap;
-//   - the badges: discs that turn to face the eye, each with its digit.
+// One mesh, there from the start with nothing to draw, so that the scene's
+// precompile compiles its programs and no suggestion ever does. Its parts:
+//   - the small pieces and the arrows' tubes, their near sides only, in one
+//     flat colour;
+//   - the heads, the border drawn in the shader from how far a point is
+//     from the head's edges;
+//   - the solids' inverted hulls in the border colour, their outline;
+//   - the badges: discs that turn to face the eye, each with its digit (or
+//     a bare digit, in a head).
+// It is drawn a suggestion at a time, each its depth before its colour, so
+// that each is one shape however its parts overlap: a faint arrow's line
+// under its own badge is not seen through it, nor is the badge doubled
+// over it.
 //
 // They are blended by their alpha over everything of the board, the pieces
 // and the last move's outline, by render order. Unlike the squares' marks
@@ -26,16 +30,19 @@
 // cross the stronger shows, and a faint one fades as one shape, its far
 // side never showing through its near side.
 //
-// No arrow covers or cuts a badge, and a stack in front still hides it: the
-// badges are first drawn into the stencil alone, where the pieces leave them
-// in sight; the strokes are not drawn where that mark is; and the badges are
-// then drawn there, taking their mark away again (it is a bit of its own,
-// BADGE_MARK, which High's glass, the stencil's other user, never sets and
-// never finds set). A head is no line, though: one nearer the eye than a
-// badge covers it as a piece would, so the heads take the mark away where
-// they lie before it, ahead of the strokes. With no stencil buffer, an
-// arrow nearer the eye may cover a badge. A badge's depth is pulled BADGE_PULL toward the eye, so
-// that the stack or the head it lies on does not cut it.
+// A badge is part of its arrow, as its head is. Its depth is pulled
+// BADGE_PULL toward the eye, so that the stack or the head it lies on does
+// not cut it, while a stack in front still hides it; and its own arrow's
+// line is kept off it in the stencil, so that the line never crosses its
+// digit. Pulled so far, it would lie over a stronger arrow drawn before
+// it, though: so each suggestion marks in the stencil where its colour is
+// drawn, and a badge is neither drawn nor its depth written where a
+// stronger one has marked. Against every other arrow it so follows the
+// heads' rule. The marks are bits of their own (DRAWN_MARK, BADGE_MARK),
+// which High's glass, the stencil's other user, never sets and never finds
+// set: a last pass over everything drawn takes them away again. With no
+// stencil buffer, a weaker arrow's badge may lie over a stronger arrow,
+// and an arrow's line nearer the eye than its badge may cross it.
 //
 // A change fades over the squares' marks' FADE_DURATION: a suggestion that
 // stays eases to its new strength, one that goes eases out and is then
@@ -49,7 +56,6 @@ import {
   CustomBlending,
   DoubleSide,
   FrontSide,
-  EqualStencilFunc,
   Float32BufferAttribute,
   Group,
   AlwaysStencilFunc,
@@ -81,7 +87,8 @@ import { DIMMED, PLACEMENT_OUTLINE } from "../utils/suggestions";
 // every opaque thing), after the glass (to 0.95, glass.js), the see-through
 // pieces (1) and the last move's outline (1.2, outline.js), which a faint
 // arrow then shows through as it shows the piece; before the faded pieces
-// (1.5) and the stack counts (2). The five meshes take 1.21 to 1.235.
+// (1.5) and the stack counts (2). The mesh takes 1.22, and the pass that
+// takes its stencil mark away 1.235.
 export const SUGGESTION_ORDER = 1.22;
 // How far a hovered suggestion's fellows fade (utils/suggestions.js, which
 // the 2D overlay shares)
@@ -103,36 +110,27 @@ const CUT_STEPS = 4;
 const CUT_SINK = 0.75;
 // How far toward the eye a badge's depth is pulled, in squares
 export const BADGE_PULL = 0.15;
-// The stencil's bit that marks where a badge shows
-const BADGE_MARK = 0x80;
-// How a material uses that bit: the badges' mask sets it ("mark"), the
-// heads take it away where they are nearer the eye ("unmark"), the strokes
-// are kept off it ("avoid"), the badges are drawn on it ("on": all of them,
-// so that where two overlap their depths settle which shows), and a last
-// pass over the badges takes it away again ("clear")
-const stencil = (material, use) => {
+// The stencil's bits: where a stronger suggestion is drawn, and where the
+// one being drawn has a badge in sight
+const DRAWN_MARK = 0x80;
+const BADGE_MARK = 0x40;
+// How a material uses them (three.js tests and writes the stencil only
+// where `stencilWrite` is set): it is kept off where the bit `avoid` is
+// set, sets the bit `mark` where it is drawn, or takes the bits `unmark`
+// away where it is drawn
+const stencil = (material, { avoid = 0, mark = 0, unmark = 0 }) => {
   material.stencilWrite = true;
-  material.stencilRef = BADGE_MARK;
-  material.stencilFuncMask = BADGE_MARK;
-  material.stencilWriteMask = use === "avoid" || use === "on" ? 0 : BADGE_MARK;
-  material.stencilFunc = {
-    mark: AlwaysStencilFunc,
-    avoid: NotEqualStencilFunc,
-    on: EqualStencilFunc,
-    clear: AlwaysStencilFunc,
-    unmark: AlwaysStencilFunc,
-  }[use];
-  const op = {
-    mark: KeepStencilOp,
-    avoid: KeepStencilOp,
-    on: KeepStencilOp,
-    clear: ZeroStencilOp,
-    unmark: KeepStencilOp,
-  }[use];
-  material.stencilFail = op;
-  material.stencilZFail = op;
-  material.stencilZPass =
-    use === "mark" ? ReplaceStencilOp : use === "unmark" ? ZeroStencilOp : op;
+  material.stencilRef = DRAWN_MARK | BADGE_MARK;
+  material.stencilFuncMask = avoid;
+  material.stencilFunc = avoid ? NotEqualStencilFunc : AlwaysStencilFunc;
+  material.stencilWriteMask = mark | unmark;
+  material.stencilFail = KeepStencilOp;
+  material.stencilZFail = KeepStencilOp;
+  material.stencilZPass = mark
+    ? ReplaceStencilOp
+    : unmark
+    ? ZeroStencilOp
+    : KeepStencilOp;
   return material;
 };
 // A badge's border, as a share of its radius, and the digits' atlas: ten
@@ -178,12 +176,11 @@ const blended = (material) => {
 // within `rim` of the nearest of up to three edges (`edges`: how far from
 // each)
 const strokeMaterial = (side) =>
-  stencil(
-    blended(
-      new ShaderMaterial({
-        side,
-        depthFunc: LessDepth,
-        vertexShader: `
+  blended(
+    new ShaderMaterial({
+      side,
+      depthFunc: LessDepth,
+      vertexShader: `
         attribute vec3 fill;
         attribute vec3 border;
         attribute vec3 edges;
@@ -269,7 +266,7 @@ const strokeMaterial = (side) =>
           }
         }
       `,
-        fragmentShader: `
+      fragmentShader: `
         varying vec3 vFill;
         varying vec3 vBorder;
         varying vec3 vEdges;
@@ -292,25 +289,27 @@ const strokeMaterial = (side) =>
           #include <colorspace_fragment>
         }
       `,
-      })
-    ),
-    "avoid"
+    })
   );
 
 // The badges: a disc about `position` that faces the eye, `corner` its
-// corner in [-1, 1]², `size` its radius in squares. As the `mask`, the discs
-// alone into the stencil (a bare count's digit).
-const badgeMaterial = (atlas, pass = "on") => {
-  const mask = pass !== "on";
+// corner in [-1, 1]², `size` its radius in squares; a bare count its digit
+// alone, where it is more than half ink. Drawn in a suggestion's `depth`
+// pass, its `colour` pass, the pass that takes its BADGE_MARK away
+// (`release`), or the pass that `clear`s the stencil's marks.
+const BADGE_STENCIL = {
+  depth: { avoid: DRAWN_MARK, mark: BADGE_MARK },
+  colour: { avoid: DRAWN_MARK, mark: DRAWN_MARK },
+  release: { unmark: BADGE_MARK },
+  clear: { unmark: DRAWN_MARK | BADGE_MARK },
+};
+const badgeMaterial = (atlas, pass) => {
   const material = stencil(
     blended(
       new ShaderMaterial({
-        uniforms: { atlas: { value: atlas }, mask: { value: mask ? 1 : 0 } },
-        // (the mask writes the badges' depth, so that of two that overlap
-        // the nearer alone is drawn, whichever comes first, and a faint
-        // arrow's badges are one layer as its shapes are)
-        depthWrite: pass === "mark",
-        colorWrite: !mask,
+        uniforms: { atlas: { value: atlas } },
+        depthWrite: pass === "depth",
+        colorWrite: pass === "colour",
         vertexShader: `
         attribute vec2 corner;
         attribute float size;
@@ -347,7 +346,6 @@ const badgeMaterial = (atlas, pass = "on") => {
       `,
         fragmentShader: `
         uniform sampler2D atlas;
-        uniform float mask;
         varying vec2 vCorner;
         varying float vCell;
         varying float vBare;
@@ -370,18 +368,21 @@ const badgeMaterial = (atlas, pass = "on") => {
           float text = texture2D(atlas, uv).a * inside;
           vec3 color = mix(mix(vBorder, vFill, inside), vInk, max(text, vBare));
           float shown = mix(disc, text, vBare);
-          if (vAlpha * shown < 0.004) discard;
-          if (mask > 0.5 && (vBare > 0.5 ? text < 0.5 : r > 1.0)) discard;
+          if (vAlpha * shown < 0.004 || (vBare > 0.5 && text < 0.5)) discard;
           gl_FragColor = vec4(color, vAlpha * shown);
           #include <colorspace_fragment>
         }
       `,
       })
     ),
-    pass
+    BADGE_STENCIL[pass]
   );
-  // (the pass that takes the mark away reaches every badge, in sight or not)
-  material.depthTest = pass !== "clear";
+  if (pass === "depth") {
+    material.depthFunc = LessDepth;
+  }
+  // (the passes that take the marks away reach every badge, in sight or
+  // not)
+  material.depthTest = pass === "depth" || pass === "colour";
   return material;
 };
 
@@ -463,126 +464,118 @@ export function createSuggestions(parent, invalidate = () => {}) {
     group.add(mesh);
     return mesh;
   };
-  const masks = make(badgeMaterial(atlas, "mark"), SUGGESTION_ORDER - 0.01);
-  // The solids (near sides), the ribbons (both) and the hulls (far sides)
-  // are one mesh, drawn a suggestion at a time: first its depth alone, then
-  // its colour where that depth is its own, so that each is blended over
-  // what is behind it once, as one shape, however its parts overlap (a
-  // faint arrow's ribbon over its own head)
+  // The solids (near sides), the heads ("strokes", both sides), the hulls
+  // (far sides) and the badges are one mesh, drawn a suggestion at a time:
+  // first its depth alone, then its colour where that depth is its own, so
+  // that each is blended over what is behind it once, as one shape, however
+  // its parts overlap (a faint arrow's line over its own head, its badge
+  // over its line). Its colour marks where it is drawn (DRAWN_MARK), and a
+  // weaker one's badges are kept off that mark.
+  //
+  // Its badges' depth comes first, marking where they are in sight
+  // (BADGE_MARK); its heads' depth takes that mark away where a head is
+  // nearer the eye than a badge, which it then covers as a piece would; and
+  // its line and hulls are kept off the mark, depth and colour, so that its
+  // line never crosses its badge, however near the eye it passes. Its
+  // badges' mark is taken away again once it is drawn.
   const SIDES = [FrontSide, DoubleSide, BackSide];
-  const PARTS = ["pieces", "strokes", "hulls"];
-  const drawn = make(
-    [
-      ...SIDES.map((side) => {
-        const material = strokeMaterial(side);
-        material.colorWrite = false;
-        return material;
-      }),
-      ...SIDES.map((side) => {
-        const material = strokeMaterial(side);
-        material.depthFunc = LessEqualDepth;
-        return material;
-      }),
-    ],
-    SUGGESTION_ORDER
-  );
-  // The heads alone (the strokes' part of that mesh's geometry, which this
-  // one draws too), into the stencil alone, after the badges' masks and
-  // their depth: where a head is nearer the eye than a badge, the badge's
-  // mark goes, and the head is then drawn there
-  const unmarks = make(
-    PARTS.flatMap(() => PARTS).map((part) => {
-      const material = stencil(strokeMaterial(DoubleSide), "unmark");
-      material.colorWrite = false;
-      material.depthWrite = false;
-      material.visible = part === "strokes";
-      return material;
-    }),
-    SUGGESTION_ORDER - 0.005
-  );
-  const badges = make(badgeMaterial(atlas), SUGGESTION_ORDER + 0.015);
-  const clears = make(badgeMaterial(atlas, "clear"), SUGGESTION_ORDER + 0.018);
-  const EMPTY = {
-    strokes: [
-      "fill",
-      "border",
-      "edges",
-      "rim",
-      "alpha",
-      "along",
-      "across",
-      "pull",
-      "head",
-      "foot",
-      "clip",
-    ],
-    badges: [
-      "corner",
-      "size",
-      "cell",
-      "bare",
-      "fill",
-      "border",
-      "ink",
-      "alpha",
-    ],
+  const PARTS = ["pieces", "strokes", "hulls", "badges"];
+  const PASSES = ["depth", "colour", "release"];
+  // The parts each pass draws, in order
+  const ORDER = {
+    depth: ["badges", "strokes", "pieces", "hulls"],
+    colour: ["badges", "pieces", "strokes", "hulls"],
+    release: ["badges"],
   };
-  // A build writes straight into the geometries' arrays. Each geometry
-  // (a sheet) holds its parts one after another, each with room of its own:
-  // `base` its first vertex in the geometry, `room` how many it has room
-  // for, `count` how many this build has written; per attribute a view of
-  // its stretch of the geometry's array, and the vertices whose numbers this
-  // build changed ([first, last], none where first > last), which alone are
-  // sent to the GPU.
+  // Each part's material in each pass, and in the pass that takes the marks
+  // away again (`clear`); a part a pass does not draw has a material that
+  // is never shown
+  const material = (pass, name, i) => {
+    if (name === "badges") {
+      return badgeMaterial(atlas, pass);
+    }
+    const shape = strokeMaterial(SIDES[i]);
+    const head = name === "strokes";
+    if (pass === "depth") {
+      shape.colorWrite = false;
+      stencil(shape, head ? { unmark: BADGE_MARK } : { avoid: BADGE_MARK });
+    } else if (pass === "colour") {
+      shape.depthFunc = LessEqualDepth;
+      stencil(
+        shape,
+        head ? { mark: DRAWN_MARK } : { avoid: BADGE_MARK, mark: DRAWN_MARK }
+      );
+    } else {
+      shape.colorWrite = false;
+      shape.depthWrite = false;
+      shape.depthTest = false;
+      shape.visible = pass === "clear";
+      stencil(shape, { unmark: DRAWN_MARK | BADGE_MARK });
+    }
+    return shape;
+  };
+  const materials = (pass) => PARTS.map((name, i) => material(pass, name, i));
+  const drawn = make(PASSES.flatMap(materials), SUGGESTION_ORDER);
+  // (the same groups: the colour passes' take the marks away, the others
+  // not drawn)
+  const clears = make(
+    PASSES.flatMap((pass) =>
+      PARTS.map((name, i) => {
+        const shown = material(pass === "colour" ? "clear" : pass, name, i);
+        shown.visible = pass === "colour";
+        return shown;
+      })
+    ),
+    SUGGESTION_ORDER + 0.015
+  );
+  const ATTRIBUTES = [
+    "fill",
+    "border",
+    "alpha",
+    // the strokes'
+    "edges",
+    "rim",
+    "along",
+    "across",
+    "pull",
+    "head",
+    "foot",
+    "clip",
+    // the badges'
+    "corner",
+    "size",
+    "cell",
+    "bare",
+    "ink",
+  ];
+  // A build writes straight into the geometry's arrays. The geometry holds
+  // its parts one after another, each with room of its own: `base` its
+  // first vertex in the geometry, `room` how many it has room for, `count`
+  // how many this build has written; per attribute a view of its stretch of
+  // the geometry's array, and the vertices whose numbers this build changed
+  // ([first, last], none where first > last), which alone are sent to the
+  // GPU. (A part leaves the attributes it has no use for as they are.)
   const part = (min) => ({ min, base: 0, room: 0, count: 0, dirty: {} });
   const stroke = part(64);
   const solid = part(ROOM);
   const outline = part(ROOM);
   const badge = part(64);
-  // The badges' index, as a part of its own
-  const badgeIndex = { ...part(ROOM), index: true };
-  // The parts in the drawn geometry's order (PARTS), and the badges'
-  const sheets = {
-    drawn: {
-      names: ["position", ...EMPTY.strokes],
-      parts: [solid, stroke, outline],
-      index: null,
-      geometry: null,
-      fresh: false,
-      adopt(geometry) {
-        new Set([drawn.geometry, unmarks.geometry]).forEach((old) =>
-          old.dispose()
-        );
-        drawn.geometry = geometry;
-        unmarks.geometry = geometry;
-      },
-    },
-    badges: {
-      names: ["position", ...EMPTY.badges],
-      parts: [badge],
-      index: badgeIndex,
-      geometry: null,
-      fresh: false,
-      adopt(geometry) {
-        new Set([badges.geometry, masks.geometry, clears.geometry]).forEach(
-          (old) => old.dispose()
-        );
-        badges.geometry = geometry;
-        // (the mask draws the badges' own geometry)
-        masks.geometry = geometry;
-        clears.geometry = geometry;
-      },
-    },
+  // The parts in the geometry's order (PARTS)
+  const sheet = {
+    names: ["position", ...ATTRIBUTES],
+    parts: [solid, stroke, outline, badge],
+    geometry: null,
+    fresh: false,
   };
   const NONE = () => [Infinity, -Infinity];
   const clean = (data, names) =>
     names.forEach((name) => (data.dirty[name] = NONE()));
-  // How many BufferGeometries this has made, the first, empty ones too
+  // How many BufferGeometries this has made, the first, empty one too
   let geometriesMade = 0;
-  // A new geometry for `sheet`, its parts with room for `rooms` vertices
-  // (and its index for `indices`), what this build has written of each
-  // kept: sent whole on its first use, nothing in it drawn yet
-  const layOut = (sheet, rooms, indices = 0) => {
+  // A new geometry, its parts with room for `rooms` vertices, what this
+  // build has written of each kept: sent whole on its first use, nothing in
+  // it drawn yet
+  const layOut = (rooms) => {
     geometriesMade++;
     const total = Math.max(
       rooms.reduce((sum, room) => sum + room, 0),
@@ -610,49 +603,24 @@ export function createSuggestions(parent, invalidate = () => {}) {
       base += rooms[i];
       clean(data, sheet.names);
     });
-    if (sheet.index) {
-      const data = sheet.index;
-      const array = new Uint32Array(Math.max(indices, 1));
-      if (data.array && data.count) {
-        array.set(data.array.subarray(0, data.count));
-      }
-      geometry.setIndex(new BufferAttribute(array, 1));
-      data.array = array;
-      data.room = indices;
-      clean(data, ["array"]);
-    }
     geometry.setDrawRange(0, 0);
-    sheet.adopt(geometry);
+    new Set([drawn.geometry, clears.geometry]).forEach((old) => old.dispose());
+    drawn.geometry = geometry;
+    clears.geometry = geometry;
     sheet.geometry = geometry;
     sheet.fresh = true;
   };
   // Room for at least `n`, in steps that each double it
   const roomFor = (data, n) =>
     Math.max(data.min, 2 ** Math.ceil(Math.log2(n || 1)));
-  // Room in `data` (of `sheet`) for `n` vertices (or indices) at least
-  const roomUp = (sheet, data, n) => {
-    if (data.index) {
-      layOut(
-        sheet,
-        sheet.parts.map((p) => p.room),
-        roomFor(data, n)
-      );
-    } else {
-      layOut(
-        sheet,
-        sheet.parts.map((p) => (p === data ? roomFor(p, n) : p.room)),
-        sheet.index ? sheet.index.room : 0
-      );
-    }
-  };
-  // The parts' first geometries, nothing to draw, but there to be compiled
-  layOut(sheets.drawn, [1, 1, 1]);
-  layOut(sheets.badges, [1], 1);
-  stroke.sheet = solid.sheet = outline.sheet = sheets.drawn;
-  badge.sheet = badgeIndex.sheet = sheets.badges;
+  // Room in `data` for `n` vertices at least
+  const roomUp = (data, n) =>
+    layOut(sheet.parts.map((p) => (p === data ? roomFor(p, n) : p.room)));
+  // The first geometry, nothing to draw, but there to be compiled
+  layOut([1, 1, 1, 1]);
   // Has what each attribute's stretch changed sent, unless the geometry is
   // new this build (sent whole)
-  const send = (sheet) => {
+  const send = () => {
     const { geometry } = sheet;
     sheet.names.forEach((name) => {
       const attribute = geometry.getAttribute(name);
@@ -668,14 +636,6 @@ export function createSuggestions(parent, invalidate = () => {}) {
         }
       });
     });
-    if (sheet.index) {
-      const [first, last] = sheet.index.dirty.array;
-      if (first <= last && !sheet.fresh) {
-        geometry.index.addUpdateRange(first, last - first + 1);
-        geometry.index.needsUpdate = true;
-      }
-      clean(sheet.index, ["array"]);
-    }
     sheet.parts.forEach((data) => clean(data, sheet.names));
     sheet.fresh = false;
   };
@@ -714,25 +674,11 @@ export function createSuggestions(parent, invalidate = () => {}) {
   // The next vertex of `data`, room made for it
   const next = (data) => {
     if (data.count >= data.room) {
-      roomUp(data.sheet, data, data.count + 1);
+      roomUp(data, data.count + 1);
     }
     return data.count++;
   };
-  // The next index of the badges
-  const putIndex = (value) => {
-    const data = badgeIndex;
-    if (data.count >= data.room) {
-      roomUp(data.sheet, data, data.count + 1);
-    }
-    const i = data.count++;
-    if (data.array[i] !== value) {
-      data.array[i] = value;
-      touch(data.dirty.array, i);
-    }
-  };
-  [masks, unmarks, drawn, badges, clears].forEach(
-    (mesh) => (mesh.visible = false)
-  );
+  [drawn, clears].forEach((mesh) => (mesh.visible = false));
 
   // The small pieces' shapes, and their hulls' pushes
   const plain = (geometry) =>
@@ -762,9 +708,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
 
   // The meshes' geometry, from the shapes given and those leaving
   const build = () => {
-    [stroke, solid, outline, badge, badgeIndex].forEach(
-      (data) => (data.count = 0)
-    );
+    [stroke, solid, outline, badge].forEach((data) => (data.count = 0));
     ranges = new Map();
     const count = { arrows: 0, pieces: 0, badges: 0 };
     const vertex = (
@@ -1006,10 +950,12 @@ export function createSuggestions(parent, invalidate = () => {}) {
         const edge = colorOf(of.border);
         const ink = colorOf(of.text);
         const cell = Math.max(0, DIGITS.indexOf(String(text).slice(-1)));
-        const at = badge.count;
+        // (two triangles)
         [
           [-1, -1],
           [1, -1],
+          [1, 1],
+          [-1, -1],
           [1, 1],
           [-1, 1],
         ].forEach(([cx, cy]) => {
@@ -1030,7 +976,6 @@ export function createSuggestions(parent, invalidate = () => {}) {
           if (set3(badge.ink, i, ink.r, ink.g, ink.b)) touch(changed.ink, i);
           if (set1(badge.alpha, i, alpha)) touch(changed.alpha, i);
         });
-        [at, at + 1, at + 2, at, at + 2, at + 3].forEach(putIndex);
         count.badges += arrow.gone ? 0 : 1;
       });
       span(arrow.key, "badges", badge, first);
@@ -1135,47 +1080,49 @@ export function createSuggestions(parent, invalidate = () => {}) {
         count.pieces += piece.gone ? 0 : 1;
       });
 
-    // The three parts in one geometry, one after another, each in its
+    // The four parts in one geometry, one after another, each in its
     // stretch, and each suggestion's stretches of them as groups: its
-    // depth, then its colour. Only what changed is sent on (an engine's
-    // next update moves its arrows' and pieces' sizes, not what they are).
-    offsets = { pieces: solid.base, strokes: stroke.base, hulls: outline.base };
-    const parts = { pieces: solid, strokes: stroke, hulls: outline };
+    // depth, its colour and its badges' release, each part in that pass's
+    // ORDER. Only what changed is sent on (an engine's next update moves its
+    // arrows' and pieces' sizes, not what they are).
+    const parts = {
+      pieces: solid,
+      strokes: stroke,
+      hulls: outline,
+      badges: badge,
+    };
+    offsets = {};
+    PARTS.forEach((name) => (offsets[name] = parts[name].base));
     const geometry = drawn.geometry;
-    send(sheets.drawn);
-    geometry.setDrawRange(0, outline.base + outline.count);
+    send();
+    geometry.setDrawRange(0, badge.base + badge.count);
     geometry.clearGroups();
     all.forEach((shape) => {
       const range = ranges.get(shape.key) || {};
-      [0, PARTS.length].forEach((pass) =>
-        PARTS.forEach((part, i) => {
-          if (range[part] && range[part][1]) {
+      PASSES.forEach((pass, p) =>
+        ORDER[pass].forEach((name) => {
+          if (range[name] && range[name][1]) {
             geometry.addGroup(
-              parts[part].base + range[part][0],
-              range[part][1],
-              pass + i
+              parts[name].base + range[name][0],
+              range[name][1],
+              p * PARTS.length + PARTS.indexOf(name)
             );
           }
         })
       );
     });
-    send(sheets.badges);
-    badges.geometry.setDrawRange(0, badgeIndex.count);
-    const before = solid.count + stroke.count + outline.count;
     // With nothing to draw, not drawn at all (no draw call), though still
     // compiled with the scene
-    drawn.visible = before > 0;
-    badges.visible = masks.visible = clears.visible = badge.count > 0;
-    unmarks.visible = drawn.visible && badges.visible;
+    drawn.visible = clears.visible =
+      solid.count + stroke.count + outline.count + badge.count > 0;
     shownCount = count;
   };
   let shownCount = { arrows: 0, pieces: 0, badges: 0 };
   // Where each part begins in the one geometry
-  let offsets = { pieces: 0, strokes: 0, hulls: 0 };
+  let offsets = { pieces: 0, strokes: 0, hulls: 0, badges: 0 };
 
   // Writes each key's opacity into its vertices
   const writeAlphas = () => {
-    const meshes = { pieces: drawn, strokes: drawn, hulls: drawn, badges };
     ranges.forEach((range, key) => {
       const fade = fades.get(key);
       if (!fade) {
@@ -1185,7 +1132,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       Object.keys(range).forEach((name) => {
         const [first, count] = range[name];
         const from = first + (offsets[name] || 0);
-        const attribute = meshes[name].geometry.getAttribute("alpha");
+        const attribute = drawn.geometry.getAttribute("alpha");
         // (only those that changed sent on)
         if (count && attribute.array[from] !== opacity) {
           attribute.array.fill(opacity, from, from + count);
@@ -1325,11 +1272,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       parent.remove(group);
       drawn.geometry.dispose();
       drawn.material.forEach((material) => material.dispose());
-      unmarks.material.forEach((material) => material.dispose());
-      badges.geometry.dispose();
-      badges.material.dispose();
-      masks.material.dispose();
-      clears.material.dispose();
+      clears.material.forEach((material) => material.dispose());
       atlas.dispose();
       base.flat.dispose();
       base.cap.dispose();
