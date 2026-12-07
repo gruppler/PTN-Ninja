@@ -8,6 +8,10 @@
     {
       "type": "added",
       "description": "Engines with a NoEdge option are told automatically whether the game uses the No-Edge Swap opening."
+    },
+    {
+      "type": "changed",
+      "description": "The built-in Syntaks engine is updated and supports the No-Edge Swap opening; its download is now about 28 MB uncompressed."
     }
   ]
 }
