@@ -1625,7 +1625,15 @@ export const planStats = { paths: 0 };
 // the arc is still lower than it is at the next: so wherever they meet at
 // an instant, the arc must be over (or under) the other at the instants on
 // either side too, and any gap between them can close only by the bend of
-// their paths over half a step (under 0.001 square at these speeds).
+// their paths between two instants. On the fastest flights there are, the
+// jumps across a whole 8x8 game (vertical: 0.3 s, arches up to about 4.3
+// squares high), where a footprint has moved a fifth of a square or more
+// from either end of its way, that bend is at most about 0.008 square up
+// or down (the quick ARCH_FLAT; ARCH_FLAT 0.0065, ARCH_FLATTER 0.006, the
+// round arch 0.0036) and 0.004 across; rising straight off its square,
+// before its footprint moves, a quick arch bends up to about 0.055. So
+// what an arc only clears (an `end` column) it may reach into by up to
+// that much between two instants, for under ARC_STEP.
 // A moving thing whose footprint the arc meets before its arch has risen
 // RISE_FLOOR of its height, not under the arc there (its base as high as
 // the arc's, or higher) and with its top higher than the arc's floor `low`
