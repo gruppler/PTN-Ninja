@@ -2163,9 +2163,10 @@ test.describe("vertical layout", () => {
           const [x, y, z] = ["--x", "--y", "--z"].map((name) =>
             parseFloat(style.getPropertyValue(name).replace(/^calc\(/, ""))
           );
-          const gapped = style
-            .getPropertyValue("--y")
-            .includes("var(--reserve-gap)");
+          // (the gap in its place, --y, or in its own translate, --reserve-y)
+          const gapped = ["--y", "--reserve-y"].some((name) =>
+            style.getPropertyValue(name).includes("var(--reserve-gap)")
+          );
           if (gapped && (piece.square || !gap)) {
             wrong.push({ ...p, gapped });
           }
