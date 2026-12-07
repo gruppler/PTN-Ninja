@@ -8,7 +8,6 @@
       :key="editor"
       v-bind="attrsOf(editor)"
       :other-open="shown.length > 1"
-      :part-pushed="partPushed"
       @other="showOther(otherOf(editor))"
       @flush="flush(otherOf(editor))"
       @closing="closing(editor)"
@@ -21,7 +20,7 @@
 import ThemeConfig from "./ThemeConfig";
 import MaterialsConfig from "./MaterialsConfig";
 
-import { findLastIndex, isEqual } from "lodash";
+import { findLastIndex } from "lodash";
 import { onScreen } from "../components/global/movableDialog";
 
 // The editors a route opens, in the order they opened
@@ -125,18 +124,6 @@ export default {
     },
     part() {
       return this.$route.params.part;
-    },
-    // The part's page was pushed over the list: Back returns to the list
-    partPushed() {
-      const count = this.entries.length;
-      if (count < 2) {
-        return false;
-      }
-      const top = this.entries[count - 1];
-      const below = this.entries[count - 2];
-      return (
-        Boolean(top.part) && !below.part && isEqual(top.editors, below.editors)
-      );
     },
   },
   watch: {

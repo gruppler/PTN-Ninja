@@ -855,12 +855,11 @@ test("Dark Squares is offered where it draws something", async ({ page }) => {
   expect(parts).not.toContain("board2");
   expect(parts).toContain("board1");
   await closeMaterials(page);
-  // and the route to it shows the list instead (in one column, in the
-  // Contents)
+  // and the route to it shows Everything's controls instead
   await page.evaluate(async () => {
     await window.app.$router.push("/materials/board2").catch(() => {});
   });
-  await toList(page);
+  await expect(editing(page)).toHaveAttribute("data-material-editing", "all");
   await expect(
     dialog(page).locator('[data-material-editing="board2"]')
   ).toHaveCount(0);
@@ -2462,6 +2461,22 @@ test("in one column, the Contents button opens the parts over the controls", asy
     ]);
     expect(Math.round(drawer.y)).toBe(Math.round(header.y + header.height));
     expect(drawer.width).toBeLessThan(card.width);
+    // Its rows span the drawer's width
+    const rows = await page
+      .locator("#materials-contents [data-material-part]")
+      .evaluateAll((els) =>
+        els.map((el) => {
+          const box = el.getBoundingClientRect();
+          return [box.left, box.right];
+        })
+      );
+    expect(rows.length).toBeGreaterThan(0);
+    for (const [left, right] of rows) {
+      expect(left, "a row's left").toBeLessThanOrEqual(drawer.x + 1);
+      expect(right, "a row's right").toBeGreaterThanOrEqual(
+        drawer.x + drawer.width - 1
+      );
+    }
 
     // The list exactly as the wide one shows it
     expect(await partsShape(page)).toEqual(wide);
@@ -3126,8 +3141,8 @@ test("maximized, the parts stay beside the editor, which fills the rest", async 
 // of parts or of a part's page. Each control on a part's page (its texture
 // tiles, its sliders, its rows and its reset) reaches the card's right edge
 // but for its pane's padding; one pane on a narrow card (the parts in the
-// Contents: task 53), and on a wide one the parts at their own width with the part's page taking all the
-// rest.
+// Contents: task 53), and on a wide one the parts at their own width with the
+// part's page taking all the rest.
 const MAXIMIZED_SIZES = [
   [375, 812],
   [812, 375],
