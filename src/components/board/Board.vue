@@ -1786,15 +1786,21 @@ export default {
       if (ease) {
         this.squareSize = ease.to;
       }
-      // The last size the board's observer reported meanwhile, and then the
-      // board's own measure, if that differs still
-      if (reported !== null && Math.abs(reported - this.squareSize) > 1) {
-        this.squareSize = reported;
-      }
       this.squareSizeEnd = null;
       const board = this.$refs.container
         ? this.$refs.container.querySelector(".board")
         : null;
+      // The last size the board's observer reported meanwhile, where the
+      // board's own measure agrees with it (one reported on the way, short
+      // of the size eased to, does not), and then that measure, if it
+      // differs still
+      if (
+        reported !== null &&
+        Math.abs(reported - this.squareSize) > 1 &&
+        (!board || Math.abs(board.offsetWidth - reported) <= 1)
+      ) {
+        this.squareSize = reported;
+      }
       if (board && Math.abs(board.offsetWidth - this.squareSize) > 1) {
         this.squareSize = board.offsetWidth;
       }
