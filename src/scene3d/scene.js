@@ -187,6 +187,7 @@ import {
   motionEnd,
   motionsFor,
   nudgeOf,
+  panelShare,
   placementAt,
   planFlip,
   planTurn,
@@ -378,6 +379,10 @@ export function createScene(
     // For tests only: each frame is held (not drawn) while this says so, as
     // one whose programs are not ready
     holdFrames = () => false,
+    // For tests only: how late (seconds) each arc that takes over a piece in
+    // flight sets off, where it can (motion.js motionsFor's `late`); read
+    // as motions start
+    lateSetOff = () => 0,
     onContextLost,
     onContextRestored,
     // Called when the last animation ends
@@ -2759,26 +2764,20 @@ export function createScene(
   // While the gap under the board eases (easeGap), the panel is drawn off
   // where the layout has it, and so is what lies on it: by panelShift(),
   // in z. A piece at rest in the reserve takes all of it (shiftReserve).
-  // A motion's piece takes its `panel` share (panelShare): what it took
-  // where it set off (`panel.from`: all of it from the reserve, none from
-  // the board), going over to all of it if it ends in the reserve, or to
-  // none if it ends on the board, by the share of its time gone by. A
-  // motion going on in the reserve as the layout's gap changed (startMotions)
-  // goes on to where it was going, `panel.lead` past its new place, taking
-  // that off with its share. So each sets off from where it is drawn and
-  // lands where the panel has it then, never off it.
+  // A motion's piece takes its `panel` share (motion.js panelShare): what
+  // it took where it set off (`panel.from`: all of it from the reserve,
+  // none from the board), going over to all of it if it ends in the
+  // reserve, or to none if it ends on the board, by the share of its time
+  // gone by. A motion going on in the reserve as the layout's gap changed
+  // (startMotions) is placed anew, its path moved over by that share of the
+  // change (motion.js nudgeOf, `panel`), so that it is drawn where it was
+  // and lands on its new place; a motion that takes it over goes on with
+  // that path (`prior`). So each sets off from where it is drawn and lands
+  // where the panel has it then, never off it.
   const panelShift = () => (layout && gapEase ? gapShown - layout.gap : 0);
-  const panelShare = (motion, elapsed) => {
-    const from = motion.panel ? motion.panel.from : 0;
-    const delay = motion.prior ? 0 : motion.delay || 0;
-    const span = motionEnd(motion) - delay;
-    const s = span > 0 ? Math.min(Math.max((elapsed - delay) / span, 0), 1) : 1;
-    return motion.to.square ? from * (1 - s) : from + (1 - from) * s;
-  };
   // The placement on `motion`'s path at `elapsed`, as drawn on the panel
   const onPanel = (motion, placement, elapsed) => {
-    const lead = motion.panel ? motion.panel.lead : 0;
-    const shift = (panelShift() - lead) * panelShare(motion, elapsed);
+    const shift = panelShift() * panelShare(motion, elapsed);
     return shift ? { ...placement, z: placement.z + shift } : placement;
   };
   // Each motion's piece on its path as placeMoving last found it, by id:
@@ -2934,8 +2933,9 @@ export function createScene(
       const last = was.get(to.id);
       // A motion going on in the reserve, or into it, whose piece is
       // placed only as far off as the layout's gap has changed since: it
-      // goes on to where it was going, that far past its new place, and
-      // takes that off on the way (onPanel)
+      // goes on as it was, moved over to its new place by its share of the
+      // panel's offset (motion.js nudgeOf, `panel`), and is drawn where it
+      // was (onPanel)
       const gapMoved =
         old &&
         last &&
@@ -2945,21 +2945,18 @@ export function createScene(
         piecesGap !== null &&
         Math.abs(to.z - last.z - ((layout.gap || 0) - piecesGap)) < 1e-9 &&
         sameList([{ ...last, z: 0 }], [{ ...to, z: 0 }]);
-      if (gapMoved && to.z !== last.z) {
-        old.panel = {
-          from: old.panel ? old.panel.from : 0,
-          lead: (old.panel ? old.panel.lead : 0) + last.z - to.z,
-        };
-      }
-      const same = old && last && (gapMoved || sameList([last], [to]));
+      const moved = gapMoved && to.z !== last.z;
+      const same =
+        old && last && !moved && (gapMoved || sameList([last], [to]));
       // A piece landing with its sound, set down a hair off where it was
       // going (Stacking changed while it flies), goes on as it was and
       // lands when it would have, moved over on the way (motion.js nudgeOf;
       // one already down goes over as any piece at rest does)
-      const nudged =
-        old && last && !same && nudges(old, last, to)
-          ? nudgeOf(old, to, now - old.start)
-          : null;
+      const nudged = moved
+        ? nudgeOf(old, to, now - old.start, true)
+        : old && last && !same && nudges(old, last, to)
+        ? nudgeOf(old, to, now - old.start)
+        : null;
       const kept = same || Boolean(nudged);
       if (before.has(to.id)) {
         // Where it is drawn, less what the panel's shift adds there: where
@@ -2996,10 +2993,8 @@ export function createScene(
             : from
         );
       }
-      if (same && !gapMoved) {
-        old.to = to;
-      }
       if (same) {
+        old.to = to;
         keep.set(to.id, { ...old, elapsed: now - old.start });
         motions.set(to.id, old);
       } else if (nudged) {
@@ -3013,6 +3008,7 @@ export function createScene(
       ceiling,
       jump,
       together,
+      late: lateSetOff(),
     });
     const landings = [];
     started = [];
@@ -3024,7 +3020,7 @@ export function createScene(
         ...motion,
         from,
         to,
-        panel: { from: share, lead: 0 },
+        panel: { from: share },
         rests: restsLeft(running.get(motion.id), from, now),
         start: now,
       };
@@ -4759,6 +4755,14 @@ export function createScene(
           ])
         ),
         moving,
+        // The motions the last change of the pieces started: { id, kind,
+        // delay, prior } (`prior`: whether it took over a piece in flight)
+        started: started.map(({ id, kind, delay, prior }) => ({
+          id,
+          kind,
+          delay: delay || 0,
+          prior: Boolean(prior),
+        })),
         // The gap between the board and the panel under it as drawn (the
         // layout's but while it eases to it), and the panel as drawn there
         // (null with none), in squares

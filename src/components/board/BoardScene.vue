@@ -79,6 +79,8 @@ const testQuality = () => {
     });
     // (read at each frame)
     options.holdFrames = () => Boolean(test.holdFrames);
+    // (read as the pieces' motions start)
+    options.lateSetOff = () => Number(test.lateSetOff) || 0;
   }
   return options;
 };

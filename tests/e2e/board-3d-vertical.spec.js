@@ -879,6 +879,87 @@ test("a piece moving into or in the reserve keeps to the panel as the gap eases"
     ]);
     await atRest(page);
 
+    // Called back, the gap opening as it flies, and put on again before it
+    // lands, its new flight set off late (as one that would meet a moving
+    // thing): it goes on meanwhile with the flight it had, as it is drawn
+    // on the panel's way, and never jumps. On frames a 240th of a second
+    // apart, so that a frame's step on the way is well under the gap's
+    // change; the bar is the same as above, on such frames: the same
+    // flights' largest step with the gap shut, first, and the panel's.
+    const fine = 1 / 240;
+    const k = Math.round((landed - 1) * 4 * 0.7);
+    const LATE_STEP_ON = `async () => {
+      const test = window.__sceneTest;
+      test.lateSetOff = 0.1;
+      try {
+        await window.app.$store.dispatch("game/NEXT", { half: false, times: 1 });
+        // (the app's own flushes, until the scene has started its motion)
+        const scene = window.__vm.BoardScene.scene;
+        let started = [];
+        for (let i = 0; i < 200 && !started.some((m) => m.prior); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          started = scene.snapshot().started;
+        }
+        window.__lateStarted = started;
+      } finally {
+        delete test.lateSetOff;
+      }
+    }`;
+    const lateStarted = async (label) => {
+      const started = await page.evaluate(() => {
+        const list = window.__lateStarted;
+        delete window.__lateStarted;
+        return list;
+      });
+      const late = started.find((m) => m.id === id);
+      expect(
+        late && late.prior && late.delay > 0,
+        `${label}: taken over in flight and set off late: ${JSON.stringify(
+          started
+        )}`
+      ).toBe(true);
+    };
+    const dryTaken = await driveFrames(
+      page,
+      [
+        [0, STEP_BACK],
+        [k + 8, LATE_STEP_ON],
+      ],
+      fine
+    );
+    await lateStarted("gap shut");
+    await endsAtRest(dryTaken, "taken over, gap shut");
+    await atRest(page);
+    const taken = await driveFrames(
+      page,
+      [
+        [0, STEP_BACK],
+        [k, LARGE_ON],
+        [k + 8, LATE_STEP_ON],
+      ],
+      fine
+    );
+    await lateStarted("gap opening");
+    const takenGaps = taken.map((f) => f.gap);
+    const takenOpen = takenGaps[takenGaps.length - 1];
+    expect(
+      takenGaps[k + 8] > 0 && takenGaps[k + 8] < takenOpen,
+      "taken over while the gap eases"
+    ).toBe(true);
+    const fineStep =
+      Math.max(
+        ...takenGaps.slice(1).map((g, i) => Math.abs(g - takenGaps[i]))
+      ) +
+      takenOpen / ((landed - 1) * 4);
+    expect(
+      largestStep(taken, id),
+      "the largest step, taken over"
+    ).toBeLessThanOrEqual(largestStep(dryTaken, id) + fineStep + 1e-9);
+    await endsAtRest(taken, "taken over");
+    await atRest(page);
+    await driveFrames(page, [[0, LARGE_OFF]]);
+    await atRest(page);
+
     // A reserve piece taken into the hand as the gap opens, and put back
     // as it closes: on the panel, where it is drawn, all the while
     for (const [label, acts] of [

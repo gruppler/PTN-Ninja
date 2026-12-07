@@ -1372,6 +1372,21 @@ const tuckAt = (from, to, t, duration = PIECE_TRANSITION) => {
 // or up with its stack on that clock, and changes stance on its own. One
 // placed anew a hair off where it was going (`nudge`) lands there in time.
 export function placementAt(motion, elapsed) {
+  if (motion.nudge && motion.nudge.panel) {
+    // Placed anew only as far off as the gap under the board changed, on
+    // the way to the reserve (`nudge.panel`): on that one's way, moved over
+    // by its share of the panel's offset (panelShare), so that it is drawn
+    // where it was as the panel's offset changes with the gap, and lands
+    // on its new place
+    const { base } = motion.nudge;
+    const { to } = motion;
+    if (elapsed >= motionEnd(base)) {
+      return to;
+    }
+    const placed = placementAt(base, elapsed);
+    const s = panelShare(base, elapsed);
+    return s ? { ...placed, z: placed.z + (to.z - base.to.z) * s } : placed;
+  }
   if (motion.nudge) {
     // Placed anew a hair off where it was going before it landed (`nudge`,
     // { base, at }: the motion as it was, and when, in seconds of it): on
@@ -1470,11 +1485,31 @@ export function placementAt(motion, elapsed) {
 }
 
 // The motion `motion` placed anew at `to`, a hair off where it was going,
-// `at` seconds into it (see placementAt), or null if it has already landed
-export const nudgeOf = (motion, to, at) =>
+// `at` seconds into it (see placementAt), or null if it has already landed.
+// With `panel`, placed anew only as far off as the gap under the board
+// changed, moved over by its share of the panel's offset (panelShare).
+export const nudgeOf = (motion, to, at, panel = false) =>
   at < motionEnd(motion)
-    ? { ...motion, to, nudge: { base: motion, at } }
+    ? {
+        ...motion,
+        to,
+        nudge: panel ? { base: motion, at, panel } : { base: motion, at },
+      }
     : null;
+
+// The share of the panel's offset from where the layout has it (while the
+// gap under the board eases) that a motion's piece takes, `elapsed` seconds
+// into it: what it took where it set off (`panel.from`: all of it from the
+// reserve, none from the board), going over to all of it if it ends in the
+// reserve, or to none if it ends on the board, by the share of its time
+// gone by
+export const panelShare = (motion, elapsed) => {
+  const from = motion.panel ? motion.panel.from : 0;
+  const delay = motion.prior ? 0 : motion.delay || 0;
+  const span = motionEnd(motion) - delay;
+  const s = span > 0 ? Math.min(Math.max((elapsed - delay) / span, 0), 1) : 1;
+  return motion.to.square ? from * (1 - s) : from + (1 - from) * s;
+};
 
 // When a motion ends, in seconds from its start
 export const motionEnd = (motion) =>
@@ -2168,10 +2203,20 @@ const setOff = (motion, d, leaving) => {
 //          stood up, at `perchStand`) and rides it down. A wall
 //          that is in the air as it is flattened lands standing (`stood`) by
 //          then, and falls at `fallAt`.
+// For tests only: with `late` (seconds), every arc that takes over a motion
+// in flight (its piece's `prior`) and could set off late sets off that late,
+// as one that meets a moving thing does.
 export function motionsFor(
   shown,
   targets,
-  { animate, keep, ceiling = Infinity, jump = false, together = false } = {}
+  {
+    animate,
+    keep,
+    ceiling = Infinity,
+    jump = false,
+    together = false,
+    late = 0,
+  } = {}
 ) {
   if (!animate) {
     return [];
@@ -2906,6 +2951,21 @@ export function motionsFor(
       return chosen;
     };
     let chosen = choose();
+    // (for tests: set off `late`, as below)
+    if (
+      late > 0 &&
+      !jump &&
+      group.motions.every(
+        (motion) =>
+          motion.from.prior &&
+          !motion.stood &&
+          !clockOf.has(motion) &&
+          late < motion.duration
+      )
+    ) {
+      group.motions.forEach((motion) => setOff(motion, late, leaving));
+      chosen = choose();
+    }
     // One that meets a moving thing no height clears (one setting off from
     // under or beside a piece in flight, bansOf's RISE_FLOOR) sets off late
     // instead (lateOf): by the least delay by which its round arch meets
