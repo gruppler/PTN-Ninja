@@ -1384,6 +1384,81 @@ test("the gap under the board eases in one motion, to the board's new size", asy
   }
 });
 
+// The large coordinates turned on or off: the 2D board eases to its new
+// size in either layout, beside the reserve or over it, never jumping
+// there in a frame. Each real frame's board width, from the change until it
+// has stayed put for 30 frames: it moves by more than 4 px in all, and by
+// no more than 60% of that in any one frame.
+test("the 2D board eases to its new size as the large coordinates are turned on or off, in either layout", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  // (in the vertical layout, on a portrait screen the coordinates' column
+  // takes the board's share of the width, and on a landscape one the
+  // container's width changes, as in the horizontal layout)
+  const LAYOUTS = [
+    ["vertical, portrait", 390, 844, true],
+    ["vertical, landscape", 844, 390, true],
+    ["horizontal", 1280, 720, false],
+  ];
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  const widthFrames = (small) =>
+    page.evaluate(async (small) => {
+      const board = document.querySelector(".board");
+      const shot = () => board.getBoundingClientRect().width;
+      const list = [shot()];
+      await window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", small]);
+      for (let same = 0, i = 0; same < 30 && i < 600; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const next = shot();
+        same = next === list[list.length - 1] ? same + 1 : 0;
+        list.push(next);
+      }
+      return list;
+    }, small);
+  try {
+    for (const [name, width, height, vertical] of LAYOUTS) {
+      await page.setViewportSize({ width, height });
+      await setUI(page, "verticalLayoutAuto", false);
+      await setUI(page, "verticalLayout", vertical);
+      await find(page, "Board");
+      for (const small of [false, true]) {
+        await expect
+          .poll(() =>
+            page.evaluate((vertical) => {
+              const { Board } = window.__vm;
+              const board = document.querySelector(".board");
+              return (
+                Boolean(board) &&
+                window.app.$store.state.ui.isVertical === vertical &&
+                !Board.resizing &&
+                !Board.resizeTimer &&
+                !Board.settleTimer &&
+                !Board.gapEasing &&
+                Math.abs(board.offsetWidth - Board.squareSize) <= 1
+              );
+            }, vertical)
+          )
+          .toBe(true);
+        const list = await widthFrames(small);
+        const label = `${name}, ${small ? "off" : "on"}`;
+        const total = Math.abs(list[list.length - 1] - list[0]);
+        const step = Math.max(
+          ...list.slice(1).map((w, i) => Math.abs(w - list[i]))
+        );
+        expect(total, `${label}: ${list.join(", ")}`).toBeGreaterThan(4);
+        expect(step, `${label}: ${list.join(", ")}`).toBeLessThanOrEqual(
+          0.6 * total
+        );
+      }
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // A 2D piece going between the reserve and the board eases its share of
 // the gap under the board with its move (Piece.vue's .crossing), and only
 // while that runs: with no transition to run (the board's animations off,

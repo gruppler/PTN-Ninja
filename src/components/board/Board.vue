@@ -161,14 +161,18 @@
         <q-resize-observer class="absolute-fit" @resize="resizeSquare" />
       </div>
 
-      <div
-        v-if="$store.state.ui.axisLabels && !$store.state.ui.axisLabelsSmall"
-        class="y-axis column reverse no-pointer-events"
-      >
-        <div v-for="y in yAxis" :key="y">
-          {{ y }}
+      <!-- In 2D its column eases open or shut, and the board's size with it
+        (in 3D the scene is measured from it, and it comes and goes at once) -->
+      <transition name="y-axis" :css="!sceneShowing && !disableAnimations">
+        <div
+          v-if="$store.state.ui.axisLabels && !$store.state.ui.axisLabelsSmall"
+          class="y-axis column reverse no-pointer-events"
+        >
+          <div v-for="y in yAxis" :key="y">
+            {{ y }}
+          </div>
         </div>
-      </div>
+      </transition>
 
       <div
         v-if="$store.state.ui.axisLabels && !$store.state.ui.axisLabelsSmall"
@@ -274,6 +278,10 @@ const LAYOUT_SETTLE = 400;
 // How long after a size changes Quasar's QResizeObserver reports it, in ms
 // (its default debounce)
 const OBSERVER_DEBOUNCE = 100;
+// The longest the 2D board's square size is held at one taken ahead while
+// the container's width eases there ($generic-hover-transition's 0.3 s), in
+// ms, should its transition never end: that, and an observer's report
+const SIZE_EASE_MS = 300 + OBSERVER_DEBOUNCE + 100;
 // How long a turn or zoom of the view may go with no input of its own, in
 // ms, and still count as under way for a change of Quality tier (its end
 // may have gone unseen)
@@ -1573,6 +1581,25 @@ export default {
         clearTimeout(this.gapEaseTimer);
         this.gapEasing = false;
       }
+      if (event && event.propertyName === "width") {
+        this.sizeEased();
+      }
+    },
+    // The container's width has eased to the board's new size (or, with
+    // none run, the time it would take has gone by): the square size taken
+    // ahead is let go, and the board's own measure taken if it differs
+    sizeEased() {
+      if (!this.sizeHeld) {
+        return;
+      }
+      clearTimeout(this.sizeHoldTimer);
+      this.sizeHeld = false;
+      const board = this.$refs.container
+        ? this.$refs.container.querySelector(".board")
+        : null;
+      if (board && Math.abs(board.offsetWidth - this.squareSize) > 1) {
+        this.squareSize = board.offsetWidth;
+      }
     },
     endJump() {
       cancelAnimationFrame(this.resizeFrame);
@@ -1584,8 +1611,9 @@ export default {
       this.resizing = false;
     },
     resizeSquare(size) {
-      // Prevent jitter at some dimensions
-      if (Math.abs(size.width - this.squareSize) > 1) {
+      // Prevent jitter at some dimensions. (While the container's width
+      // eases to a size taken ahead, the sizes on the way are not taken.)
+      if (!this.sizeHeld && Math.abs(size.width - this.squareSize) > 1) {
         this.squareSize = size.width;
       }
       this.measureScene();
@@ -2857,6 +2885,9 @@ export default {
     this.spaceSince = null;
     // How often the board's square size wasn't boardSize.js's (development)
     this.squareSizeMisses = 0;
+    // While the 2D board eases to a square size taken ahead (largeLabels)
+    this.sizeHeld = false;
+    this.sizeHoldTimer = null;
   },
   mounted() {
     this.watchSpace(true);
@@ -2875,6 +2906,7 @@ export default {
     clearTimeout(this.wheelZoomTimer);
     clearTimeout(this.zoomFitTimer);
     clearTimeout(this.gapEaseTimer);
+    clearTimeout(this.sizeHoldTimer);
     this.listenForPinch(false);
     this.listenForScene(false);
     this.$refs.wrapper.removeEventListener("pointerdown", this.dragDown, true);
@@ -2894,10 +2926,17 @@ export default {
       // to where it ends in one motion, never first to the gap for the old
       // size and then on once the board's observer (debounced) has measured
       // the new one. (Only once the board has been measured: before, the
-      // container's width is no guide.)
+      // container's width is no guide.) In 2D the board eases to that size
+      // with the container's width, in either layout, its observer's sizes
+      // on the way not taken (sizeEased)
       const ahead = this.size ? this.squareSizeAhead : null;
       if (ahead !== null && Math.abs(ahead - this.squareSize) > 1) {
         this.squareSize = ahead;
+        if (!this.sceneShowing) {
+          this.sizeHeld = true;
+          clearTimeout(this.sizeHoldTimer);
+          this.sizeHoldTimer = setTimeout(this.sizeEased, SIZE_EASE_MS);
+        }
       }
       if (!this.isVertical || !this.$store.state.ui.unplayedPieces) {
         return;
@@ -3197,16 +3236,22 @@ $radius: 0.35em;
   // keep to the panel, while the large coordinates are turned on or off
   // (.gap-easing); else at once, as the panel is. Only the gap eases, never
   // the rest of the rows (the board's and the panel's shares, which a board
-  // of another size changes at once), nor the container's width: the board
-  // takes its new size at once (Board's largeLabels), so that its observer
-  // never reports a size part of the way there, and the gap aims at one
-  // place only.
+  // of another size changes at once). The gap aims at one place only: the
+  // board's square size is taken ahead (Board's largeLabels), and the sizes
+  // its observer reports as the container's width eases there are not
+  // taken (sizeEased). In 3D, where the scene is measured from the
+  // container, its width is taken at once.
   --reserve-gap-row: var(--reserve-gap);
   position: relative;
   z-index: 0;
   transition: transform $generic-hover-transition,
     width $generic-hover-transition;
   &.gap-easing {
+    transition: transform $generic-hover-transition,
+      width $generic-hover-transition,
+      --reserve-gap-row $board-transition-duration $transition-easing;
+  }
+  .board-scene > &.gap-easing {
     transition: transform $generic-hover-transition,
       --reserve-gap-row $board-transition-duration $transition-easing;
   }
@@ -3432,6 +3477,16 @@ $radius: 0.35em;
   grid-row-start: 3;
   align-items: flex-start;
   width: $axis-size;
+  // (shown or hidden in 2D: Board's <transition>)
+  &.y-axis-enter-active,
+  &.y-axis-leave-active {
+    overflow: hidden;
+    transition: width $generic-hover-transition;
+  }
+  &.y-axis-enter,
+  &.y-axis-leave-to {
+    width: 0;
+  }
 }
 
 .board {
