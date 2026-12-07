@@ -132,7 +132,7 @@ module.exports = function (ctx) {
         // Workbox leaves a file of more than 2 MB out of the precache unless
         // told otherwise, and the vendor script is bigger than that. The
         // page can't start without it (see the check below). The Syntaks
-        // engines, at 17.6 MB each, stay out and are fetched when used.
+        // engines, at 27.8 MB each, stay out and are fetched when used.
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         // Worker scripts must carry the COEP header once the page is
         // cross-origin isolated, or the browser blocks them. Copies cached
