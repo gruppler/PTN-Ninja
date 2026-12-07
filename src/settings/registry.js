@@ -649,7 +649,6 @@ export const UNLISTED = {
   "ui:size": "always",
   "ui:textTab": "never",
   "ui:theme": "never",
-  "ui:themeManualMode": "always",
   "ui:themes": "always",
   "ui:toggleLayout": "layout",
   "analysis:analysisSource": "never",

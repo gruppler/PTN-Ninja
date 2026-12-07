@@ -11,10 +11,14 @@ import {
 
 import {
   PTN_COLOR_KEYS,
+  autoPtnColors,
+  cleanSectionHarmonies,
   harmonizeColor,
+  harmonyHues,
   pickPtnColors,
   withoutAutoPtnColors,
 } from "./utils/ptnColors";
+import { fromOklch, opaque, toOklch } from "./utils/oklch";
 
 export const PRIMARY_COLOR_IDS = [
   "primary",
@@ -34,6 +38,30 @@ export const HIDDEN_COLOR_IDS = [
   "panelClear",
   "panelClearHover",
 ];
+
+export const RING_COLOR_IDS = ["ring1", "ring2", "ring3", "ring4"];
+
+// The theme editor's sections of colours, other than the few the rest follow
+// (PRIMARY_COLOR_IDS), with the colours each shows. Each colour but the text
+// colours and the shadow is left to the theme until it's set: derived from
+// another, or picked.
+export const SECTION_COLOR_KEYS = {
+  interface: ["accent", "panel", "textLight", "textDark", "umbra"],
+  pieces: [1, 2].flatMap((player) =>
+    ["road", "flat", "special", "border"].map(
+      (part) => `player${player}${part}`
+    )
+  ),
+  board: ["board1", "board2", "board3"],
+  rings: RING_COLOR_IDS,
+  ptn: PTN_COLOR_KEYS,
+};
+
+// The section a colour is shown in
+export const colorSection = (key) =>
+  Object.keys(SECTION_COLOR_KEYS).find((section) =>
+    SECTION_COLOR_KEYS[section].includes(key)
+  ) || null;
 
 const LIGHT = 0.6;
 const MED = 0.4;
@@ -160,12 +188,13 @@ export const COMPUTED = {
 };
 
 // A colour derived from another. One the theme editor shows also leans
-// towards the theme's colour harmonies, if it has any (utils/ptnColors.js);
-// the hidden ones are their parents exactly, but for how opaque they are.
+// towards the colour harmonies its section follows, if there are any
+// (utils/ptnColors.js); the hidden ones are their parents exactly, but for
+// how opaque they are.
 const deriveColor = (theme, fromKey, toKey, toVar) => {
   const value = COMPUTED[fromKey][toKey][toVar](theme.colors[fromKey], theme);
   return toKey === "colors" && !HIDDEN_COLOR_IDS.includes(toVar)
-    ? harmonizeColor(theme, value)
+    ? harmonizeColor(theme, value, colorSection(toVar))
     : value;
 };
 
@@ -182,19 +211,6 @@ const DERIVED_COLORS = () => {
   return derived;
 };
 
-// The keys of the derived colours that are as derived: not set to anything
-// else
-export const autoDerivedKeys = (theme) =>
-  DERIVED_COLORS()
-    .filter(
-      ({ fromKey, toVar }) =>
-        fromKey in theme.colors &&
-        (!theme.colors[toVar] ||
-          String(theme.colors[toVar]).toLowerCase() ===
-            String(deriveColor(theme, fromKey, "colors", toVar)).toLowerCase())
-    )
-    .map(({ toVar }) => toVar);
-
 // Derive the colours under `keys` again, for a theme whose harmonies or
 // primary colours have changed; every derived colour, by default
 export const deriveColors = (theme, keys = null) => {
@@ -203,6 +219,98 @@ export const deriveColors = (theme, keys = null) => {
       theme.colors[toVar] = deriveColor(theme, fromKey, "colors", toVar);
     }
   });
+  return theme;
+};
+
+// The rings left to the theme: white over a dark theme, black over a light
+// one, each more opaque than the last (or less, over a light one)
+const RING_DEFAULTS = {
+  dark: ["#ffffff44", "#ffffff88", "#ffffffcc", "#ffffffff"],
+  light: ["#000000aa", "#00000077", "#00000044", "#00000011"],
+};
+// How vivid a ring is tinted: enough to read as its hue, over a board, at the
+// rings' opacity
+const RING_CHROMA = 0.08;
+
+// A ring tinted the hue: as light as it was, or, where a screen can't show the
+// hue that vividly that light (as at white or black), as near to it as one
+// can; as opaque as it was. How vivid it comes out is measured, as the gamut
+// check lets through near-black colours with no chroma left.
+const tintRing = (hex, h) => {
+  let { l } = toOklch(opaque(hex));
+  const step = l > 0.5 ? -0.01 : 0.01;
+  let tint = fromOklch({ l, c: RING_CHROMA, h });
+  while (toOklch(tint).c < RING_CHROMA * 0.95 && Math.abs(l - 0.5) > 0.01) {
+    l += step;
+    tint = fromOklch({ l, c: RING_CHROMA, h });
+  }
+  return tint + hex.slice(7);
+};
+
+// The rings left to the theme, by key: without harmonies of the Rings
+// section's own (a theme's harmonies leave them be), the defaults; with them,
+// each tinted the harmonies' hues in turn
+export const autoRingColors = (theme) => {
+  const hues = harmonyHues(theme, "rings");
+  const rings = {};
+  RING_DEFAULTS[theme.isDark ? "dark" : "light"].forEach((hex, index) => {
+    rings[RING_COLOR_IDS[index]] = hues.length
+      ? tintRing(hex, hues[index % hues.length])
+      : hex;
+  });
+  return rings;
+};
+
+// Every colour the theme editor shows that's left to the theme until it's
+// set, by key, as the theme would have it: derived, or picked
+export const autoColors = (theme) => {
+  const auto = {};
+  DERIVED_COLORS().forEach(({ fromKey, toVar }) => {
+    if (fromKey in theme.colors) {
+      auto[toVar] = deriveColor(theme, fromKey, "colors", toVar);
+    }
+  });
+  return { ...auto, ...autoRingColors(theme), ...autoPtnColors(theme) };
+};
+
+const sameColor = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+
+// The keys of the colours that are as the theme would have them: not set to
+// anything else
+export const autoColorKeys = (theme, auto = autoColors(theme)) => {
+  return Object.keys(auto).filter(
+    (key) => !theme.colors[key] || sameColor(theme.colors[key], auto[key])
+  );
+};
+
+// Whether a ring is one of those the theme draws
+const isDrawnRing = (theme, key) =>
+  !RING_COLOR_IDS.includes(key) || Number(key.slice(4)) <= (theme.rings || 0);
+
+// The keys of a section's colours that are set to something other than what
+// the theme would have. Rings it doesn't draw don't count.
+export const customColorKeys = (theme, section) => {
+  const auto = autoColors(theme);
+  return SECTION_COLOR_KEYS[section].filter(
+    (key) =>
+      key in auto &&
+      theme.colors[key] &&
+      isDrawnRing(theme, key) &&
+      !sameColor(theme.colors[key], auto[key])
+  );
+};
+
+// Set the colours under `keys` to what the theme would have them, for a
+// theme whose colours or harmonies have changed; every one, by default
+export const applyAutoColors = (theme, keys = null) => {
+  const wanted = (key) => !keys || keys.includes(key);
+  deriveColors(theme, keys);
+  const rings = autoRingColors(theme);
+  RING_COLOR_IDS.filter(wanted).forEach(
+    (key) => (theme.colors[key] = rings[key])
+  );
+  // Last, as they're picked for surfaces derived above
+  pickPtnColors(theme, PTN_COLOR_KEYS.filter(wanted));
   return theme;
 };
 
@@ -233,6 +341,13 @@ export const computeFrom = (
 };
 
 export const computeMissing = (theme) => {
+  // Only the sections and harmonies there are
+  const sectionHarmonies = cleanSectionHarmonies(theme.sectionHarmonies);
+  if (sectionHarmonies) {
+    theme.sectionHarmonies = sectionHarmonies;
+  } else {
+    delete theme.sectionHarmonies;
+  }
   Object.keys(COMPUTED).forEach((fromKey) => {
     computeFrom(theme, fromKey, true);
   });
@@ -241,12 +356,7 @@ export const computeMissing = (theme) => {
     fromCenter: false,
     rings: 0,
     vars: { "piece-border-width": 1, "rings-opacity": 0.25, "ptn-shadow": 0.5 },
-    colors: {
-      ring1: theme.isDark ? "#ffffff44" : "#000000aa",
-      ring2: theme.isDark ? "#ffffff88" : "#00000077",
-      ring3: theme.isDark ? "#ffffffcc" : "#00000044",
-      ring4: theme.isDark ? "#ffffffff" : "#00000011",
-    },
+    colors: autoRingColors(theme),
   });
   // The PTN colours it doesn't set, picked for its surfaces
   pickPtnColors(theme);

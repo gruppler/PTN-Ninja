@@ -135,6 +135,7 @@ export default {
   "Game x closed": 'Closed "{game}"',
   Generate: "Generate",
   "Haptic Nav Controls": "Haptic Navigation Controls",
+  Harmony: "Harmony",
   Height: "Height",
   Help: "Help",
   "Hide Analysis": "Hide Analysis",
@@ -179,7 +180,6 @@ export default {
   "Log Out": "Log Out",
   "Make Main": "Make Main",
   "Manage Games": "Manage Games",
-  "Manual Mode": "Manual Mode",
   Maximize: "Maximize",
   Message: "Message",
   "Minimum Rating": "Minimum Rating",
@@ -486,6 +486,7 @@ export default {
 
   confirm: {
     abandonChanges: "Abandon unsaved changes?",
+    automaticColors: "Return the {section} colors you've set to automatic?",
     deleteEngine: "Are you sure you want to delete this engine?",
     downloadMultipleGames: "Download 1 game? | Download {count} games?",
     importSettings:
@@ -637,7 +638,10 @@ export default {
     playerNamePublic: "Your unique name",
     privateGame: "This game will not be listed",
     ptnColors:
-      "Picked to read well on each background. Turn on Manual Mode to set your own.",
+      "Picked to read well on each background. Choose Custom to set your own.",
+    ringHarmony:
+      "Tints the rings, which the theme's harmony leaves as they are",
+    sectionHarmony: "Same as theme, unless any are chosen here",
     spectate: "Share this with other spectators",
     tpsEditMode: "Edit in TPS Mode",
     url: "Share this with your opponent and spectators",

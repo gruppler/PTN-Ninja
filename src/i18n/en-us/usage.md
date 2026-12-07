@@ -739,9 +739,22 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 - **The checkered slider** changes how see-through the color is.
 - **L, C, H, A** are the same four values as numbers: lightness, chroma, hue and opacity.
 - **The hex box** accepts a color code typed or pasted in.
-- **The round swatches** are the same color at each hue of the theme's Color Harmony.
+- **The round swatches** are the same color at each hue of the Color Harmony, or of its section's Harmony.
 - **The small squares** are the theme's other colors. **Click** one to copy it.
 - The arrow in the title puts the color back to what it was when the theme editor opened.
+
+:::
+
+## Automatic and Custom
+
+**Colors**, the theme editor's first section of colors, has the five the rest follow. Each section after it (Interface, Pieces, Board, Rings and PTN) is **Automatic** or **Custom**, chosen by the buttons beside its name.
+
+:::
+
+- **Automatic** hides the section's colors and works each one out from the theme's colors.
+- **Custom** shows every color of the section. Each stays automatic until you set it; the arrow beside a color you've set returns it to automatic.
+- A section opens as Custom if the theme sets any of its colors.
+- Choosing Automatic for a section with colors you've set asks first, then returns them all to automatic.
 
 :::
 
@@ -758,12 +771,13 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 - **Triadic**: three hues evenly spaced.
 - **Tetradic**: four hues evenly spaced.
 - Choose more than one to combine them, or none to leave colors as they are.
-- With **Manual Mode** off, every color that follows another is adjusted. With it on, colors you have set stay as you set them.
+- Colors you have set stay as you set them.
+- Each section has a **Harmony** of its own, which its automatic colors follow instead. With none chosen, they follow the theme's, except the rings: the theme's harmony leaves them as they are, and only the Rings section's own harmony tints them, each ring taking its hues in turn.
 
 :::
 
 ## PTN Colors
 
-The colors of move notation (counts, stones, drops and results) are picked automatically so they read well on each player's color and on the panel. Turn on **Manual Mode** to set any of them yourself; the arrow beside a color you've set returns it to automatic.
+The colors of move notation (counts, stones, drops and results) are picked automatically so they read well on each player's color and on the panel. Choose **Custom** in the PTN section to set any of them yourself.
 
 **Text Shadow**, under the sample, sets how far the glow around the squares of moves not yet played spreads, so they read on any panel; at 0% there is none.
