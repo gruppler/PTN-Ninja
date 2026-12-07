@@ -1696,6 +1696,111 @@ test("the large coordinates come and go at once while the 2D board goes at once"
   }
 });
 
+// While the rank numbers' column (or the letters' row) eases open or shut,
+// what is clipped of it is only what lies past its edge by the board: the
+// numbers' and letters' text shadow, past their other edges, is never cut
+// off, so no edge of it appears as the ease ends. Every frame of a toggle
+// on and off, in either layout; animations at a tenth of their speed, as
+// above.
+test("the 2D coordinates' shadow is never clipped as they ease in or out", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  const LAYOUTS = [
+    ["vertical, no reserve", 390, 844, true, false],
+    ["horizontal", 1280, 720, false, true],
+  ];
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  const cdp = await slowAnimations(page, 0.1);
+  // Each frame's coordinates' lines, from the toggle on (`small` false) or
+  // off until none eases for 30 frames: those clipped on a side away from
+  // the board by less than their shadow reaches (0.15 em: 0.05 down, 0.1
+  // blurred), and how many frames had one easing
+  const clipFrames = (small) =>
+    page.evaluate(async (small) => {
+      const SHADOW = 0.15;
+      // A side clipped by less than the shadow reaches past it
+      const clipped = (axis) => {
+        const style = getComputedStyle(axis);
+        const em = parseFloat(style.fontSize);
+        const away = axis.classList.contains("y-axis")
+          ? ["top", "bottom", "left"]
+          : ["bottom", "left", "right"];
+        const cut = [];
+        if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+          cut.push(`overflow ${style.overflowX} ${style.overflowY}`);
+        }
+        const inset = /^inset\((.*)\)$/.exec(style.clipPath);
+        if (inset) {
+          const values = inset[1]
+            .split(" round ")[0]
+            .trim()
+            .split(/\s+/)
+            .map((value) =>
+              value.endsWith("em")
+                ? parseFloat(value) * em
+                : parseFloat(value) || 0
+            );
+          const [top, right = top, bottom = top, left = right] = values;
+          const sides = { top, right, bottom, left };
+          away.forEach((side) => {
+            if (sides[side] > -SHADOW * em) {
+              cut.push(`${side} ${sides[side]}`);
+            }
+          });
+        } else if (style.clipPath !== "none") {
+          cut.push(style.clipPath);
+        }
+        return cut;
+      };
+      const faults = [];
+      let easing = 0;
+      await window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", small]);
+      for (let still = 0, i = 0; still < 30 && i < 900; i++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const axes = [
+          ...document.querySelectorAll(
+            ".board-container > .x-axis, .board-container > .y-axis"
+          ),
+        ];
+        const moving = axes.filter((axis) =>
+          axis.style.getPropertyValue("--axis-open")
+        );
+        still = moving.length ? 0 : still + 1;
+        easing += moving.length ? 1 : 0;
+        axes.forEach((axis) =>
+          clipped(axis).forEach((cut) =>
+            faults.push(`frame ${i}, ${axis.classList[0]}: ${cut}`)
+          )
+        );
+      }
+      return { faults, easing };
+    }, small);
+  try {
+    for (const [name, width, height, vertical, reserve] of LAYOUTS) {
+      await page.setViewportSize({ width, height });
+      await setUI(page, "verticalLayoutAuto", false);
+      await setUI(page, "verticalLayout", vertical);
+      await setUI(page, "unplayedPieces", reserve);
+      await find(page, "Board");
+      for (const small of [false, true]) {
+        await boardSettled(page, vertical);
+        const { faults, easing } = await clipFrames(small);
+        const label = `${name}, ${small ? "off" : "on"}`;
+        expect(easing, label).toBeGreaterThan(5);
+        expect(faults.slice(0, 5), label).toEqual([]);
+      }
+    }
+  } finally {
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await cdp.detach();
+    await setUI(page, "axisLabelsSmall", true);
+    await setUI(page, "unplayedPieces", true);
+  }
+});
+
 // A 2D piece going between the reserve and the board eases its share of
 // the gap under the board with its move (Piece.vue's .crossing), and only
 // while that runs: with no transition to run (the board's animations off,

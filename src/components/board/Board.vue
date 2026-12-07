@@ -3711,11 +3711,15 @@ $radius: 0.35em;
   // open it is, from 0 to 1, as the coordinates' em eases too)
   width: calc(#{$axis-size} * var(--axis-open, 1));
 }
-.x-axis,
-.y-axis {
-  &.axis-easing {
-    overflow: hidden;
-  }
+// While a line eases, its text runs past it only on the side by the board
+// (the numbers hang from the column's left, the letters stand on the row's
+// foot): that side alone is clipped, so their shadow, past the other sides,
+// is never cut off and no edge of it appears as the ease ends
+.y-axis.axis-easing {
+  clip-path: inset(-0.5em 0 -0.5em -0.5em);
+}
+.x-axis.axis-easing {
+  clip-path: inset(0 -0.5em -0.5em -0.5em);
 }
 
 .board {
