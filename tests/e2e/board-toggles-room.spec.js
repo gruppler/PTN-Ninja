@@ -313,8 +313,8 @@ test("narrow portrait: a centered board that clears the row stays put", async ({
     [360, 752, 534, "md row", [99.7, 324, 434.7]],
     [360, 768, 550, "md row", [107.7, 324, 434.7]],
     [360, 784, 566, "md row", [115.7, 324, 434.7]],
-    [390, 764, 546, "sm row", [87.5, 351, 470.9]],
-    [390, 784, 566, "sm row", [97.5, 351, 470.9]],
+    [390, 764, 546, "md row", [94, 336.7, 451.8]],
+    [390, 784, 566, "md row", [97.5, 351, 470.9]],
     [390, 800, 582, "md row", [105.5, 351, 470.9]],
   ]) {
     await page.setViewportSize({ width, height });
