@@ -3319,8 +3319,8 @@ export function createScene(
   };
 
   // The gap between the board and the panel under it as drawn (the
-  // layout's `gap` but while it eases to it), and its easing: { from, start,
-  // animation } or null
+  // layout's `gap` but while it eases to it), and its easing: { from, to,
+  // start, animation, t, floor } or null
   let gapShown = 0;
   let gapEase = null;
 
@@ -3421,11 +3421,12 @@ export function createScene(
   };
 
   // How much the letters between the board and the panel are shown: as the
-  // gap eases open, none until LETTERS_FADE of its time, then more evenly
-  // to all of it at the end, as Board.vue's x-axis-between has them; else
-  // all
+  // gap eases open (to the `to` it eases to), none until LETTERS_FADE of
+  // its time, then more evenly to all of it at the end, as Board.vue's
+  // x-axis-between has them, never less than they showed as it set off
+  // (`floor`); else all
   const lettersOpacity = () => {
-    if (!gapEase || !layout || !(layout.gap > gapEase.from)) {
+    if (!gapEase || !(gapEase.to > gapEase.from)) {
       return 1;
     }
     const t = (gapEase.t - LETTERS_FADE) / (1 - LETTERS_FADE);
@@ -3453,9 +3454,17 @@ export function createScene(
           },
           finish: () => endGapEase(),
         };
-    // (letters partly faded in stay so: retargeted, it fades on from there)
-    const floor = gapEase ? lettersOpacity() : 0;
-    gapEase = { from: gapShown, start: clock(), animation, t: 0, floor };
+    // (letters partly faded in as it opened stay so: retargeted, it fades
+    // on from there; as it shut, there were none, and it fades in from none)
+    const floor = gapEase && gapEase.to > gapEase.from ? lettersOpacity() : 0;
+    gapEase = {
+      from: gapShown,
+      to: layout.gap,
+      start: clock(),
+      animation,
+      t: 0,
+      floor,
+    };
     if (!animations.includes(animation)) {
       animations.push(animation);
     }

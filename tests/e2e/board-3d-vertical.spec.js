@@ -670,8 +670,9 @@ test("the gap under the board eases in 3D as in 2D, the reserve with the panel",
 // running between them, the scene's clock held and moved on `step` seconds
 // as each frame comes: `acts` is [[frame, source]], each the source of a
 // function run (and awaited) before that frame. Each frame's gap and the
-// panel's near edge as drawn, and every piece as drawn, until nothing has
-// animated for 10 frames after the last act.
+// panel's near edge as drawn, the letters' band in the gap (labels.js
+// gapBand), and every piece as drawn, until nothing has animated for 10
+// frames after the last act.
 const driveFrames = (page, acts, step = 1 / 60) =>
   page.evaluate(
     async ([acts, step]) => {
@@ -693,6 +694,7 @@ const driveFrames = (page, acts, step = 1 / 60) =>
           frames.push({
             gap: shot.gap,
             z0: shot.panel ? shot.panel.z0 : null,
+            letters: shot.letters,
             pieces: Object.fromEntries(
               shot.pieces.map((p) => [
                 p.id,
@@ -1405,6 +1407,50 @@ test("in 3D the letters fade in whole as the gap opens, as in 2D", async ({
     await toggleFrames(page, true);
   } finally {
     await setUI(page, "animateBoard", true);
+    await setUI(page, "animationSpeed", 1);
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// In 3D, the large coordinates turned on, off and on again while the gap
+// still eases: the letters go on from what they show (none, as the gap
+// shuts), never shown at once over the board and the panel; they are seen
+// only once the gap drawn has room for their line, and end wholly shown
+test("in 3D the letters fade in again from none as the gap opens again mid-shut", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await setUI(page, "animationSpeed", 0.5);
+  await enter3D(page);
+  await setView(page, "tilt", [0, 0]);
+  await atRest(page);
+  try {
+    const k = 6;
+    const frames = await driveFrames(page, [
+      [0, LARGE_ON],
+      [k, LARGE_OFF],
+      [k + 2, LARGE_ON],
+    ]);
+    const gaps = frames.map((f) => f.gap);
+    const open = gaps[gaps.length - 1];
+    expect(open, "the gap opened").toBeGreaterThan(0.1);
+    // (opened again before it had room for the line)
+    expect(gaps[k + 2], "opened again").toBeGreaterThan(0);
+    expect(gaps[k + 2], "opened again").toBeLessThan((open * 2) / 3);
+    frames.forEach((f, i) => {
+      if (!f.letters || !(f.letters.opacity > 0)) return;
+      expect(
+        f.gap,
+        `letters shown at frame ${i}: ${JSON.stringify(f.letters)}`
+      ).toBeGreaterThanOrEqual((open * 2) / 3 - 1e-9);
+    });
+    const end = frames[frames.length - 1].letters;
+    expect(end && end.opacity, "wholly shown at the end").toBe(1);
+  } finally {
     await setUI(page, "animationSpeed", 1);
     await setUI(page, "axisLabelsSmall", true);
   }
