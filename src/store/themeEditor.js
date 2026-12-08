@@ -18,7 +18,13 @@
 //   to what it was when it opened, or to what the other editor has since
 //   made it.
 // - One closed in the other's place (a narrow screen), or hidden by one,
-//   keeps its changes as its own, unsaved, till it opens again.
+//   keeps its changes as its own, unsaved, till it opens again: through the
+//   other's Save too, after which it is shown again in the saver's place
+//   (Editors.vue hidden). Only the question answered Discard drops them
+//   (DROP_PARKED).
+// - A theme's name is never a preview: the name typed in the theme editor
+//   reaches the theme drawn only with that editor's Save, and the materials
+//   editor's name bar saves under its own.
 // - The last editor closed puts back what was not kept, as it starts to
 //   close.
 // - A slider dragged: each step drawn, nothing kept till Save.
@@ -154,6 +160,17 @@ export default {
     PARK_EDITOR(state, editor) {
       state.editors = state.editors.filter((other) => other !== editor);
     },
+    // The question about unsaved changes answered Discard: those of an
+    // editor closed in the other's place go too
+    DROP_PARKED(state) {
+      const sessions = {};
+      state.editors.forEach((editor) => {
+        if (state.sessions[editor]) {
+          sessions[editor] = state.sessions[editor];
+        }
+      });
+      state.sessions = sessions;
+    },
     // Every editor closed: no session kept
     CLEAR_SESSIONS(state) {
       state.sessions = {};
@@ -249,15 +266,20 @@ export default {
       });
     },
     // What a closing editor takes back, at once. The last one: whatever
-    // was not kept. One beside the other: its own changes, each key as it
+    // was not kept. One beside the other, or with the other closed in its
+    // place and its changes unsaved (a Save: asked about, and answered
+    // Discard, they are dropped first): its own changes, each key as it
     // was when it opened, or as the other has made it since.
-    TAKE_BACK({ state, commit, rootState }, editor) {
+    TAKE_BACK({ state, commit, getters, rootState }, editor) {
       const session = state.sessions[editor];
       if (!session || session.keep || session.done) {
         return;
       }
       commit("MARK_SESSION", { editor, done: true });
-      if (!state.editors.some((other) => other !== editor)) {
+      if (
+        !state.editors.some((other) => other !== editor) &&
+        !getters.parkedUnsaved
+      ) {
         if (
           state.initialTheme &&
           !isEqual(rootState.ui.theme, state.initialTheme)
@@ -334,8 +356,16 @@ export default {
         commit("SET_MATERIALS_CHOICE", target);
       }
     },
-    // A change drawn, by `editor`, unsaved till its Save
+    // A change drawn, by `editor`, unsaved till its Save. Never the theme's
+    // name: the one typed in the theme editor is its own till its Save
+    // (NAME), so the other editor never saves it, or loses its own to it
     PREVIEW({ commit, rootState }, { editor, theme }) {
+      theme = { ...theme };
+      if ("name" in rootState.ui.theme) {
+        theme.name = rootState.ui.theme.name;
+      } else {
+        delete theme.name;
+      }
       const keys = changedKeys(rootState.ui.theme, theme);
       if (!keys.length) {
         return;
@@ -375,6 +405,12 @@ export default {
       const other = state.sessions[otherEditor];
       const keys = other ? Object.keys(other.touched) : [];
       const drawn = cloneDeep(rootState.ui.theme);
+      // (the name typed in the theme editor: the materials editor's save
+      // leaves it typed)
+      const typed =
+        editor === "materials" && state.sessions.theme
+          ? state.sessions.theme.name
+          : undefined;
       theme = cloneDeep(theme);
       keys.forEach((key) => setKey(theme, key, baseOf(other, key)));
       // (without the PTN colours left to be picked, so they keep up with
@@ -387,6 +423,9 @@ export default {
       await dispatch("ui/SET_UI", ["themeID", themes[0].id], { root: true });
       commit("SET_INITIAL_THEME", rootState.ui.theme);
       commit("RESTART_SESSIONS", rootState.ui.theme);
+      if (typed !== undefined) {
+        commit("MARK_SESSION", { editor: "theme", name: typed });
+      }
       if (keys.length) {
         const unsaved = withKeys(cloneDeep(rootState.ui.theme), keys, drawn);
         commit("TOUCH", { editor: otherEditor, keys, theme: unsaved });

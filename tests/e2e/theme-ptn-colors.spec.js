@@ -679,9 +679,8 @@ test.describe("theme editor", () => {
         { ...code, name, vars }
       );
       await dialog.getByText("Import", { exact: true }).click();
-      await expect
-        .poll(() => page.evaluate(() => window.app.$store.state.ui.theme.name))
-        .toBe(name);
+      // (in the editor's field: the theme drawn keeps its name till Save)
+      await expect(dialog.getByLabel("Name")).toHaveValue(name);
       await expect.poll(shadowVar).toBe(value);
       await expect
         .poll(() =>

@@ -762,6 +762,8 @@ export default {
         ok: this.$t("Discard"),
         success: () => {
           this.confirming = false;
+          // (those of the other, closed in this one's place, too)
+          this.$store.commit("themeEditor/DROP_PARKED");
           proceed();
         },
         failure: () => {

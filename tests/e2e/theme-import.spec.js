@@ -182,9 +182,19 @@ test.describe("theme import", () => {
     await expect(
       page.locator('input[aria-label="Name"], input').first()
     ).toBeVisible();
+    // (its name in the editor's field, the theme drawn keeping its own
+    // till Save; its colours drawn)
+    await expect(page.locator(".theme-config").getByLabel("Name")).toHaveValue(
+      "Edited"
+    );
     await expect
-      .poll(() => page.evaluate(() => window.app.$store.state.ui.theme.name))
-      .toBe("Edited");
+      .poll(() =>
+        page.evaluate(() => window.app.$store.state.ui.theme.colors.primary)
+      )
+      .toBe("#336699");
+    expect(
+      await page.evaluate(() => window.app.$store.state.ui.theme.name)
+    ).not.toBe("Edited");
   });
 
   // A theme's 3D materials: in its code, and back from it as they were
@@ -321,9 +331,10 @@ test.describe("theme import", () => {
           materials,
         })
       );
-      await expect
-        .poll(() => page.evaluate(() => window.app.$store.state.ui.theme.name))
-        .toBe("Edited");
+      // (in the editor's field: the theme drawn keeps its name till Save)
+      await expect(
+        page.locator(".theme-config").getByLabel("Name")
+      ).toHaveValue("Edited");
     };
     await paste({ all: { texture: "plastic", roughness: 3 }, extra: 1 });
     await expect

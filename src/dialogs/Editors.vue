@@ -368,6 +368,7 @@ export default {
           ok: this.$t("Discard"),
           success: () => {
             this.confirming = false;
+            this.$store.commit("themeEditor/DROP_PARKED");
             again();
           },
           failure: () => {
@@ -442,9 +443,15 @@ export default {
       }
       const swapped = this.swapping === editor;
       this.swapping = null;
-      const rest = swapped
+      let rest = swapped
         ? [this.otherOf(editor)]
         : this.opened.filter((other) => other !== editor);
+      // Saved, with the other closed in its place before and its changes
+      // unsaved: the other shown again in its place, its changes still its
+      // own (a question answered Discard has dropped them by now)
+      if (!rest.length && this.$store.getters["themeEditor/parkedUnsaved"]) {
+        rest = [this.otherOf(editor)];
+      }
       const count = this.entries.length;
       if (!rest.length) {
         dropSession(this.session);
@@ -607,9 +614,11 @@ export default {
     // The window resized with both shown. The theme editor rests at the
     // window's right edge and the materials editor at its middle, so left
     // alone they'd close up or part as the window changes. A pair placed
-    // here is placed again, centred; cards the user moved each keep their
-    // middle as far from the window's middle as it was (as two centred
-    // dialogs would), on screen. At once, as a dialog follows the window.
+    // here is placed again, centred; of cards the user moved, the first
+    // keeps its middle as far from the window's middle as it was (as a
+    // centred dialog would) and the other its gap from it, both on screen.
+    // At once, as a dialog follows the window. (movableDialog's own
+    // keeping on screen comes after, once this is drawn.)
     settle() {
       const pair = this.pair;
       if (!pair || this.shown.length < 2) {
@@ -652,25 +661,26 @@ export default {
           width: cardWidth,
         };
       });
-      // Side by side before, and one wider or narrower now (the theme
-      // editor's contents docked or not): the gap between them as it was
+      // Side by side before: the gap between them as it was, though either
+      // is wider or narrower now, or held by the window's edge
       const [first, second] =
         was[still].left <= was[coming].left ? [still, coming] : [coming, still];
       const gap = was[second].left - was[first].left - was[first].width;
-      const resized = [still, coming].some(
-        (editor) => now[editor].width !== was[editor].width
-      );
-      if (gap >= 0 && resized) {
+      // (from the first where it is kept on screen; and the first given
+      // way, if the window's right edge holds the other nearer)
+      const keepGap = gap >= 0;
+      now[first].left = onScreen(now[first].left, now[first].width, width);
+      if (keepGap) {
         now[second].left = now[first].left + now[first].width + gap;
       }
       now[second].left = onScreen(now[second].left, now[second].width, width);
-      if (gap >= 0 && resized) {
-        now[first].left = Math.min(
-          now[first].left,
-          now[second].left - gap - now[first].width
+      if (keepGap) {
+        now[first].left = onScreen(
+          Math.min(now[first].left, now[second].left - gap - now[first].width),
+          now[first].width,
+          width
         );
       }
-      now[first].left = onScreen(now[first].left, now[first].width, width);
       [still, coming].forEach((editor) => {
         const dialog = this.editorVm(editor).$refs.dialog;
         dialog.moveTo({

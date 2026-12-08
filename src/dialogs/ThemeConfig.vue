@@ -1080,13 +1080,17 @@ export default {
       this.initialThemeID = this.theme.id;
       // (back from the materials editor's place, or from hiding: the name
       // typed before)
+      this.typed();
+    },
+    // The name typed and kept with this editor's changes, in its field
+    typed() {
       const { name } = this.$store.state.themeEditor.sessions.theme || {};
       if (name !== undefined) {
         this.theme.name = name;
       }
     },
-    // A name typed: not drawn (the theme keeps its own till Save), but kept
-    // with this editor's changes, so that it is still here, and asked
+    // A name typed: never drawn (the theme keeps its own till this editor's
+    // Save: themeEditor/PREVIEW), but kept with this editor's changes, so that it is still here, and asked
     // about, after the materials editor takes this one's place
     named(name) {
       // (as the field keeps it: trimmed)
@@ -1277,6 +1281,8 @@ export default {
       // (its 3D materials repaired, or dropped, as any import does; the
       // colours it leaves out, PTN colours too, filled in)
       this.load(computeMissing(normalizeThemeMaterials(theme)));
+      // (its name, in place of any typed before)
+      this.named(this.theme.name);
       this.preview();
     },
     // The theme's materials: a copy of mine
@@ -1306,6 +1312,8 @@ export default {
               this.theme
             )
           );
+          // (no name typed any more)
+          this.named(this.theme.name);
           this.preview();
         },
       });
@@ -1351,6 +1359,9 @@ export default {
           this.updatePalette();
         } else {
           this.load(cloneDeep(theme));
+          // (saved by the materials editor's name bar: the name typed
+          // here still typed)
+          this.typed();
         }
         this.sent = cloneDeep(theme);
         this.initialThemeID = theme.id;
@@ -1410,6 +1421,8 @@ export default {
         ok: this.$t("Discard"),
         success: () => {
           this.confirming = false;
+          // (those of the other, closed in this one's place, too)
+          this.$store.commit("themeEditor/DROP_PARKED");
           proceed();
         },
         failure: () => {
@@ -1475,6 +1488,9 @@ export default {
   watch: {
     // The theme changed elsewhere (follow)
     "$store.state.ui.theme": "follow",
+    // The name typed here, kept through the materials editor's save
+    // (themeEditor/SAVE), which this editor's copy has followed by then
+    "$store.state.themeEditor.sessions.theme.name": "typed",
     // A section's mode changes how tall it is
     sectionModes: {
       handler() {
