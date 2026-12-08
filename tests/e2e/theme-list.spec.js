@@ -158,6 +158,37 @@ test("a theme of your own names its materials too", async ({ page }) => {
   );
 });
 
+// (task 30) A theme that names a lighting preset (utils/lighting.js) shows
+// it after its textures, Indoor too; alone where it has no materials
+test("a theme with lighting names it after its textures", async ({ page }) => {
+  await saveOwn(page, {
+    lighting: "spot",
+    materials: { board: { texture: "wood" }, all: { texture: "stone" } },
+  });
+  await openSelector(page);
+  await expect(subtitle(await row(page, "My Own"))).toHaveText(
+    "Wood, Stone · Spot"
+  );
+  // A theme without lighting: its textures alone, as before
+  await expect(subtitle(await row(page, "Zen"))).toHaveText("Wood, Stone");
+  await closeSelector(page);
+  // Lighting and no materials: the preset alone, Indoor too
+  await page.evaluate(async (id) => {
+    const { state, dispatch } = window.app.$store;
+    await dispatch("ui/SET_UI", [
+      "themes",
+      state.ui.themes.map((theme) => {
+        if (theme.id !== id) return theme;
+        const { materials, ...rest } = theme;
+        return { ...rest, lighting: "indoor" };
+      }),
+    ]);
+  }, OWN);
+  await openSelector(page);
+  await expect(subtitle(await row(page, "My Own"))).toHaveText("Indoor");
+  await expect(subtitle(await row(page, "Classic"))).toHaveCount(0);
+});
+
 // (task 39) Painted is named for the board, or the pieces, only where all
 // of it is Painted: a board all Painted beside stone pieces reads "Painted,
 // Stone"; a stone board with a Painted frame, and stone pieces with Painted

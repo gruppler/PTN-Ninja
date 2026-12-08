@@ -18,12 +18,12 @@
     <q-item-section>
       <q-item-label class="theme-selector-name">{{ theme.name }}</q-item-label>
       <q-item-label
-        v-if="materials"
+        v-if="details"
         class="theme-selector-materials"
         caption
         lines="2"
       >
-        {{ materials }}
+        {{ details }}
       </q-item-label>
     </q-item-section>
     <q-item-section class="fg-inherit" side>
@@ -43,6 +43,7 @@ import GameThumbnail from "./GameThumbnail";
 
 import { BOARD_STYLES } from "../../themes";
 import { themeTextures } from "../../utils/materials";
+import { LIGHTING_LABELS, lightingPreset } from "../../utils/lighting";
 
 const width = 85;
 export const heights = {
@@ -98,6 +99,19 @@ export default {
       })
         .map((texture) => this.$t("materials.textures." + texture))
         .join(", ");
+    },
+    // The theme's own lighting preset's name (utils/lighting.js), Indoor too
+    // where it names it; none for a theme that names none. The theme on the
+    // board as it is drawn, as `materials`.
+    lighting() {
+      const { ui } = this.$store.state;
+      const current = Boolean(ui.theme) && ui.theme.id === this.theme.id;
+      const preset = lightingPreset((current ? ui.theme : this.theme).lighting);
+      return preset ? this.$t(LIGHTING_LABELS[preset]) : "";
+    },
+    // Under the name: the textures, then the lighting
+    details() {
+      return [this.materials, this.lighting].filter(Boolean).join(" · ");
     },
     config() {
       return { ...this.game.config, ...thumbnailConfig, theme: this.theme };
