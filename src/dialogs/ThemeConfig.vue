@@ -1101,13 +1101,15 @@ export default {
       );
     },
     // (the theme chosen is drawn, and so has every colour: ui/SET_THEME's
-    // computeMissing)
+    // computeMissing). Asked first with changes unsaved: this editor's, or
+    // the materials editor's, closed in this one's place on a narrow
+    // screen (every editor starts again from the theme chosen)
     selectTheme(themeID) {
       const success = () => {
         this.initialThemeID = themeID;
         this.$store.dispatch("themeEditor/SELECT", themeID);
       };
-      if (!this.isSaved) {
+      if (!this.isSaved || this.$store.getters["themeEditor/parkedUnsaved"]) {
         this.prompt({
           title: this.$t("Confirm"),
           message: this.$t("confirm.abandonChanges"),

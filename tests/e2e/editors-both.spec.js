@@ -136,6 +136,9 @@ const cancelTheme = async (page, expected) => {
 
 let saved;
 test.beforeEach(async ({ page }) => {
+  // (wherever the spec before left the shared page: a dialog's route
+  // there would be what Back comes to)
+  await goHome(page, { replace: true });
   saved = await store(
     page,
     "JSON.parse(JSON.stringify({ themeID: state.ui.themeID, themes: state.ui.themes, materials: state.ui.board3DMaterials }))"
@@ -644,6 +647,57 @@ test.describe("an editor closed in the other's place, with unsaved changes", () 
     );
     expect(await color(page, "player1flat")).toBe("#336699");
     await cancelTheme(page, "asks");
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+  });
+
+  // (merge-dev-3 re-review M10) Another theme chosen starts every editor
+  // again from it: with the materials editor's changes unsaved, closed in
+  // the theme editor's place, the selector asks first
+  test("another theme chosen in the theme editor asks about the materials editor's", async ({
+    page,
+  }) => {
+    await page.setViewportSize(PHONE);
+    await go(page, "/materials");
+    await chooseTarget(page, "theme");
+    await chooseTexture(page, "cap", "glass");
+    await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+    const glass = await color(page, "player1special");
+    await otherButton(materialsCard(page)).click();
+    await expect(themeCard(page)).toBeVisible();
+    await expect(materialsCard(page)).toHaveCount(0);
+    await settledDialogs(page);
+    const question = page.locator(".q-dialog .q-card", {
+      hasText: "Abandon unsaved changes?",
+    });
+    const choose = async () => {
+      await reveal(themeCard(page).locator(".q-select").first());
+      await themeCard(page).locator(".q-select").first().click();
+      await page
+        .locator(".theme-selector-option", { hasText: "Aaron" })
+        .first()
+        .click();
+    };
+
+    await choose();
+    await expect(question).toHaveCount(1);
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(question).toHaveCount(0);
+    expect(await store(page, "state.ui.themeID")).toBe("classic");
+    expect(await color(page, "player1special")).toBe(glass);
+    expect(await store(page, "getters['themeEditor/parkedUnsaved']")).toBe(
+      true
+    );
+
+    await choose();
+    await expect(question).toHaveCount(1);
+    await question.getByRole("button", { name: "OK" }).click();
+    await expect(question).toHaveCount(0);
+    await expect.poll(() => store(page, "state.ui.themeID")).toBe("aaron");
+    expect(await store(page, "getters['themeEditor/parkedUnsaved']")).toBe(
+      false
+    );
+    // (nothing left to ask about)
+    await cancelTheme(page, "closes");
     await expect(page.locator(".q-dialog")).toHaveCount(0);
   });
 
