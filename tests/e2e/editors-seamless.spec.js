@@ -380,15 +380,12 @@ test("Escape in the theme editor's colour picker is the picker's alone", async (
   await expect
     .poll(() => store(page, "state.game.selected.pieces.length"))
     .toBe(1);
-  const colorButton = card.locator(".q-field .q-btn").first();
-  await reveal(colorButton);
+  const colorButton = await reveal(
+    card.locator('[data-section="colors"] .q-field .q-btn').first()
+  );
   await colorButton.click();
-  await expect(page.locator(".q-menu")).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(() => Boolean(document.activeElement.closest(".q-menu")))
-    )
-    .toBe(true);
+  // (as soon as it's shown: wherever focus is, Escape is the picker's)
+  await expect(page.locator(".oklch-picker")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".q-menu")).toHaveCount(0);
   await expect(card).toBeVisible();

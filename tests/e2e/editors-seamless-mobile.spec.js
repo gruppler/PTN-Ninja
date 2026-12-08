@@ -11,6 +11,14 @@ const toColors = async (card) => {
 
 test.use({ ...devices["Pixel 5"] });
 
+// The theme editor's sections scroll inside it: in its own layout's scroll
+// area (as on dev)
+const scrollsInside = (card) =>
+  card
+    .locator(".theme-config-layout .scroll")
+    .first()
+    .evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+
 const lastPly = (page) =>
   page.evaluate(() => {
     const { position } = window.app.$store.state.game;
@@ -168,9 +176,7 @@ test("on a phone, the theme editor is a sheet with the board above it", async ({
   await expect(card.locator(".q-slide-transition")).toHaveCount(0);
   const grown = await card.boundingBox();
   expect(grown.height).toBeLessThanOrEqual(viewport.height * 0.6 + 1);
-  expect(
-    await card.evaluate((el) => el.scrollHeight > el.clientHeight + 1)
-  ).toBe(true);
+  expect(await scrollsInside(card)).toBe(true);
 
   // Maximized: the whole screen, eased there; restored, eased back
   let stop = await watchHeader(page, selector);
@@ -324,13 +330,7 @@ test("on a phone, a sheet's header drags its height", async ({ page }) => {
   expect(sheet.y + sheet.height).toBeCloseTo(viewport.height, 0);
   // Its content scrolls inside
   await toColors(page.locator(THEME));
-  await expect
-    .poll(() =>
-      page
-        .locator(THEME)
-        .evaluate((el) => el.scrollHeight > el.clientHeight + 1)
-    )
-    .toBe(true);
+  await expect.poll(() => scrollsInside(page.locator(THEME))).toBe(true);
   expect((await box(page, THEME)).height).toBeCloseTo(sheet.height, 0);
 
   // Down as far as it goes: the header alone, and dragged back up
