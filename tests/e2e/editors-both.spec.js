@@ -947,6 +947,69 @@ test("Use My Materials and Remove Materials", async ({ page }) => {
   expect(await store(page, "'materials' in state.ui.theme")).toBe(false);
 });
 
+// (task 30) The theme's own 3D lighting (utils/lighting.js), with its
+// materials: None, or a preset, drawn as it is chosen and kept when saved
+test("the theme's Lighting: a preset or none, kept when saved", async ({
+  page,
+}) => {
+  const kept = () =>
+    store(
+      page,
+      'state.ui.themes.find((theme) => theme.id === "both-editors").lighting'
+    );
+  await ownTheme(page);
+  await go(page, "/theme");
+  await expect(themeCard(page)).toBeVisible();
+  const lighting = themeCard(page)
+    .locator(".q-select")
+    .filter({ hasText: "Lighting" });
+  const shown = () =>
+    lighting
+      .locator(".q-field__native")
+      .innerText()
+      .then((text) => text.trim());
+  await expect.poll(shown).toBe("None");
+  await lighting.click();
+  await expect(page.getByRole("option")).toHaveText([
+    "None",
+    "Outdoor",
+    "Indoor",
+    "Spot",
+  ]);
+  await page.getByRole("option", { name: "Spot" }).click();
+  await expect.poll(shown).toBe("Spot");
+  await expect.poll(() => store(page, "state.ui.theme.lighting")).toBe("spot");
+  // Not kept till saved: Cancel puts the theme back as saved
+  expect(await kept()).toBeUndefined();
+  await cancelTheme(page);
+  await expect(page.locator(".q-dialog")).toHaveCount(0);
+  expect(await store(page, "'lighting' in state.ui.theme")).toBe(false);
+  // Chosen again and saved: the stored theme's
+  await go(page, "/theme");
+  await expect(themeCard(page)).toBeVisible();
+  await lighting.click();
+  await page.getByRole("option", { name: "Outdoor" }).click();
+  await expect
+    .poll(() => store(page, "state.ui.theme.lighting"))
+    .toBe("outdoor");
+  await themeCard(page).getByRole("button", { name: "Save" }).click();
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect.poll(kept).toBe("outdoor");
+  expect(await store(page, "state.ui.theme.lighting")).toBe("outdoor");
+  // None again: the theme names no lighting
+  await go(page, "/theme");
+  await expect(themeCard(page)).toBeVisible();
+  await expect.poll(shown).toBe("Outdoor");
+  await lighting.click();
+  await page.getByRole("option", { name: "None" }).click();
+  await expect
+    .poll(() => store(page, "'lighting' in state.ui.theme"))
+    .toBe(false);
+  await themeCard(page).getByRole("button", { name: "Save" }).click();
+  await expect(themeCard(page)).toHaveCount(0);
+  await expect.poll(kept).toBeUndefined();
+});
+
 // (final I1) Another theme chosen as the board's menu chooses it
 // (ui/SET_UI themeID) while an editor is open: closing the editor leaves it
 // chosen, and the editor's changes to it from then on are its own
