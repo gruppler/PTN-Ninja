@@ -44,6 +44,9 @@ const storedFor = (state, rootState, theme) =>
 // that, with what the other editor's Save has kept since; `touched`, the keys it
 // changed since and has not saved; and `others`, the keys the other editor
 // changed since, as it left them.
+// `name`: the name typed in the theme editor and not saved (the theme drawn
+// keeps its own till Save), kept so that it is there again, and counts as a
+// change, when the editor comes back from the other's place;
 // `keep`: it is closing in the other's place, or hidden, and takes nothing
 // back; `hidden`: unmounted by a narrow screen while the address still
 // names it, so still open (the other is not the last); `done`: it has
@@ -101,21 +104,29 @@ export default {
       return theme;
     },
     // Whether `editor` has changes drawn that differ from the theme as
-    // saved
+    // saved, or a name typed for it
     unsaved: (state, getters, rootState) => (editor) => {
       const session = state.sessions[editor];
       return Boolean(
         session &&
-          Object.keys(session.touched).some(
-            (key) =>
-              !sameValue(
-                key,
-                getKey(rootState.ui.theme, key),
-                getKey(session.snapshot, key)
-              )
-          )
+          (session.name !== undefined ||
+            Object.keys(session.touched).some(
+              (key) =>
+                !sameValue(
+                  key,
+                  getKey(rootState.ui.theme, key),
+                  getKey(session.snapshot, key)
+                )
+            ))
       );
     },
+    // Whether an editor closed in the other's place (a narrow screen), its
+    // session kept, has unsaved changes: lost with the last editor open, so
+    // that one's way out asks about them too
+    parkedUnsaved: (state, getters) =>
+      Object.keys(state.sessions).some(
+        (editor) => !state.editors.includes(editor) && getters.unsaved(editor)
+      ),
   },
   mutations: {
     // (one closed in the other's place, and opened again: its session as
@@ -262,6 +273,11 @@ export default {
       if (!isEqual(theme, rootState.ui.theme)) {
         commit("ui/SET_THEME", theme, { root: true });
       }
+    },
+    // The name typed in the theme editor, not the theme's own (`undefined`:
+    // its own again)
+    NAME({ commit }, name) {
+      commit("MARK_SESSION", { editor: "theme", name });
     },
     // Closing in the other's place, or hidden: nothing taken back
     KEEP({ commit }, editor) {

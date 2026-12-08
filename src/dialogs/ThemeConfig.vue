@@ -121,6 +121,7 @@
               :label="$t('Name')"
               :error="!isValid"
               v-model.trim="theme.name"
+              @input="named"
               :maxlength="maxNameLength"
               hide-bottom-space
               item-aligned
@@ -1077,6 +1078,23 @@ export default {
       // (the theme as this editor last saw it drawn)
       this.sent = cloneDeep(this.theme);
       this.initialThemeID = this.theme.id;
+      // (back from the materials editor's place, or from hiding: the name
+      // typed before)
+      const { name } = this.$store.state.themeEditor.sessions.theme || {};
+      if (name !== undefined) {
+        this.theme.name = name;
+      }
+    },
+    // A name typed: not drawn (the theme keeps its own till Save), but kept
+    // with this editor's changes, so that it is still here, and asked
+    // about, after the materials editor takes this one's place
+    named(name) {
+      // (as the field keeps it: trimmed)
+      name = typeof name === "string" ? name.trim() : name;
+      this.$store.dispatch(
+        "themeEditor/NAME",
+        name === this.initialTheme.name ? undefined : name
+      );
     },
     // (the theme chosen is drawn, and so has every colour: ui/SET_THEME's
     // computeMissing)
@@ -1367,7 +1385,8 @@ export default {
       this.restored = true;
     },
     // Closing without saving, with changes of its own (the materials
-    // editor's are that editor's to ask about): asked first. Confirmed,
+    // editor's are that editor's to ask about, while it is open): asked
+    // first. Confirmed,
     // `proceed`, and the changes are taken back as it goes
     // (themeEditor/LEAVE, CLOSE); declined, the editor as it is, and
     // `stay`. (One question at a time: another way out meanwhile stays.
@@ -1401,10 +1420,15 @@ export default {
         },
       });
     },
-    // Whether closing now asks first: changes of its own unsaved, and not
-    // on its way out or saving
+    // Whether closing now asks first: changes of its own unsaved, or the
+    // materials editor's, closed in this one's place on a narrow screen
+    // (they go with the last editor open); and not on its way out or saving
     wouldAsk() {
-      return !this.leaving && !this.saving && !this.isSaved;
+      return (
+        !this.leaving &&
+        !this.saving &&
+        (!this.isSaved || this.$store.getters["themeEditor/parkedUnsaved"])
+      );
     },
     // Closed without saving (Cancel, the header's X, Escape, Shift+T),
     // asked first if there are changes

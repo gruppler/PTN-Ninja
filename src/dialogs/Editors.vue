@@ -168,10 +168,18 @@ export default {
         .filter((editor) => !shown.includes(editor))
         .filter((editor) => this.opened.includes(editor))
         .forEach((editor) => this.$store.dispatch("themeEditor/HIDE", editor));
+      if (shown.length < 2) {
+        this.unpair();
+      }
       if (shown.length > 1 && was.length === 1) {
         const still = was[0];
         this.$nextTick(() => this.place(still, this.otherOf(still), true));
       }
+    },
+    // The window resized (as Quasar has it, a moment after the event, when
+    // the theme editor's width follows it): the pair kept together
+    "$q.screen.width"() {
+      this.$nextTick(this.settle);
     },
   },
   created() {
@@ -180,6 +188,8 @@ export default {
     this.confirming = false;
     // `discarding`: a way out asked about, answered Discard, taken again
     this.discarding = false;
+    // `pair`: the two cards as last placed side by side (place, settle)
+    this.pair = null;
     // On an entry of a session kept: that session, its list as far as here
     const state = window.history.state || {};
     const kept = state[SESSION] && loadSession(state[SESSION]);
@@ -202,8 +212,11 @@ export default {
     if (this.shown.length > 1) {
       this.$nextTick(() => this.place(this.shown[0], this.shown[1], false));
     }
+    window.addEventListener("resize", this.settle);
   },
   beforeDestroy() {
+    window.removeEventListener("resize", this.settle);
+    this.unpair();
     this.dropHidden(true);
   },
   // Back (or Close) from both to one: the history walked back past what
@@ -275,7 +288,9 @@ export default {
     },
     // An editor left by its route (Back, another dialog, a link) with
     // changes it would take back: either editor's unsaved changes to the
-    // theme, shown or hidden by a narrow screen. The way out is cancelled
+    // theme, shown, hidden by a narrow screen, or closed in the other's
+    // place on one (which the one shown asks about, as the last to go: its
+    // wouldAsk). The way out is cancelled
     // at once, the history as it was, and asked about, once, whichever of
     // the editors going have changes (the first shown that would ask does
     // the asking); Discard takes it again (the same steps through the
@@ -503,7 +518,10 @@ export default {
     // where there is more room, `still` left where the user put it. Placed
     // by where each card's layout puts it, not where it is drawn, which
     // its opening transition may still be scaling.
-    place(still, coming, glide, tries = 0) {
+    // `again`: the pair placed here before and left there, placed again for
+    // a window of another size (settle), `still` as if it were where it
+    // opened.
+    place(still, coming, glide, tries = 0, again = false) {
       const a = this.editorVm(still);
       const b = this.editorVm(coming);
       const cardA = a && a.card();
@@ -512,7 +530,8 @@ export default {
         // (its dialog not drawn yet: drawn in a tick or two, before the
         // frame is painted, else in a frame or two)
         if (tries < 20) {
-          const retry = () => this.place(still, coming, glide, tries + 1);
+          const retry = () =>
+            this.place(still, coming, glide, tries + 1, again);
           if (tries < 10) {
             this.$nextTick(retry);
           } else {
@@ -529,9 +548,11 @@ export default {
       const homeA = cardA.offsetLeft;
       const homeB = cardB.offsetLeft;
       const dialogA = a.$refs.dialog;
-      const { x, y } = dialogA.moveOffset;
+      const { y } = dialogA.moveOffset;
+      const x = again ? 0 : dialogA.moveOffset.x;
+      const centred = (again || (!x && !y)) && widthA + GAP + widthB <= width;
       let left;
-      if (!x && !y && widthA + GAP + widthB <= width) {
+      if (centred) {
         const start = (width - widthA - GAP - widthB) / 2;
         const firstA = this.opened.indexOf(still) < this.opened.indexOf(coming);
         dialogA.moveTo(
@@ -546,6 +567,119 @@ export default {
         left = onScreen(left, widthB, width);
       }
       b.$refs.dialog.moveTo({ x: left - homeB, y: 0 });
+      this.paired(still, coming, centred);
+    },
+    // The pair as placed: where each card rests and how wide it and the
+    // window are, to keep the two together as the window is resized
+    // (settle). `ours`: placed here, centred, and so placed again as a
+    // pair, till the user moves either card
+    paired(still, coming, ours) {
+      this.unpair();
+      const sizes = {};
+      const watching = [];
+      [still, coming].forEach((editor) => {
+        const vm = this.editorVm(editor);
+        const card = vm.card();
+        sizes[editor] = { home: card.offsetLeft, width: card.offsetWidth };
+        watching.push(
+          vm.$refs.dialog.$watch("isMoving", (moving) => {
+            if (moving && this.pair) {
+              this.pair.ours = false;
+            }
+          })
+        );
+      });
+      this.pair = {
+        still,
+        coming,
+        ours,
+        sizes,
+        width: window.innerWidth,
+        watching,
+      };
+    },
+    unpair() {
+      if (this.pair) {
+        this.pair.watching.forEach((unwatch) => unwatch());
+        this.pair = null;
+      }
+    },
+    // The window resized with both shown. The theme editor rests at the
+    // window's right edge and the materials editor at its middle, so left
+    // alone they'd close up or part as the window changes. A pair placed
+    // here is placed again, centred; cards the user moved each keep their
+    // middle as far from the window's middle as it was (as two centred
+    // dialogs would), on screen. At once, as a dialog follows the window.
+    settle() {
+      const pair = this.pair;
+      if (!pair || this.shown.length < 2) {
+        return;
+      }
+      const { still, coming } = pair;
+      const cards = {};
+      for (const editor of [still, coming]) {
+        const vm = this.editorVm(editor);
+        cards[editor] = vm && vm.card();
+        if (!cards[editor]) {
+          return;
+        }
+      }
+      const width = window.innerWidth;
+      if (
+        pair.ours &&
+        cards[still].offsetWidth + GAP + cards[coming].offsetWidth <= width
+      ) {
+        // (drawn already: placed now, or not at all)
+        this.place(still, coming, false, 20, true);
+        return;
+      }
+      // Where each was, and is now with its middle kept
+      const was = {};
+      const now = {};
+      [still, coming].forEach((editor) => {
+        const size = pair.sizes[editor];
+        const { x } = this.editorVm(editor).$refs.dialog.moveOffset;
+        const cardWidth = cards[editor].offsetWidth;
+        was[editor] = { left: size.home + x, width: size.width };
+        now[editor] = {
+          left:
+            size.home +
+            x +
+            size.width / 2 -
+            pair.width / 2 +
+            width / 2 -
+            cardWidth / 2,
+          width: cardWidth,
+        };
+      });
+      // Side by side before, and one wider or narrower now (the theme
+      // editor's contents docked or not): the gap between them as it was
+      const [first, second] =
+        was[still].left <= was[coming].left ? [still, coming] : [coming, still];
+      const gap = was[second].left - was[first].left - was[first].width;
+      const resized = [still, coming].some(
+        (editor) => now[editor].width !== was[editor].width
+      );
+      if (gap >= 0 && resized) {
+        now[second].left = now[first].left + now[first].width + gap;
+      }
+      now[second].left = onScreen(now[second].left, now[second].width, width);
+      if (gap >= 0 && resized) {
+        now[first].left = Math.min(
+          now[first].left,
+          now[second].left - gap - now[first].width
+        );
+      }
+      now[first].left = onScreen(now[first].left, now[first].width, width);
+      [still, coming].forEach((editor) => {
+        const dialog = this.editorVm(editor).$refs.dialog;
+        dialog.moveTo({
+          x: now[editor].left - cards[editor].offsetLeft,
+          y: dialog.moveOffset.y,
+        });
+      });
+      // (a pair of ours too wide for this window: ours still, for a wider)
+      this.paired(still, coming, pair.ours);
     },
   },
 };

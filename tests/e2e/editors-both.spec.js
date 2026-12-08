@@ -115,28 +115,22 @@ const closeMaterials = (page) =>
     .click();
 const saveMaterials = (page) =>
   materialsCard(page).locator("[data-material-save-theme]").click();
-// Whether the theme editor would ask before closing now: changes of its own
-// unsaved
-const themeAsks = (page) =>
-  page.evaluate(() => {
-    const vm = (function find(vm) {
-      if (vm.$options.name === "ThemeConfig") {
-        return vm;
-      }
-      for (const child of vm.$children) {
-        const found = find(child);
-        if (found) return found;
-      }
-    })(window.app);
-    return Boolean(vm && vm.wouldAsk());
-  });
-// The theme editor's Cancel: with changes of its own unsaved it asks first,
-// and they're discarded
-const cancelTheme = async (page) => {
-  const asks = await themeAsks(page);
+// The theme editor's Cancel, and what the caller expects of it: "asks" (it
+// has changes of its own unsaved, or the materials editor closed in its
+// place has: the question, answered Discard) or "closes" (at once, nothing
+// asked: the materials editor's changes beside it are that editor's)
+const cancelTheme = async (page, expected) => {
+  if (!["asks", "closes"].includes(expected)) {
+    throw new Error('cancelTheme: "asks" or "closes"');
+  }
   await themeCard(page).getByRole("button", { name: "Cancel" }).click();
-  if (asks) {
+  if (expected === "asks") {
+    await expect(discardQuestion(page)).toBeVisible();
     await discard(page);
+  } else {
+    // (a question would keep it open)
+    await expect(themeCard(page)).toHaveCount(0);
+    await expect(discardQuestion(page)).toHaveCount(0);
   }
 };
 
@@ -233,7 +227,7 @@ test("closing one leaves the other with its unsaved changes", async ({
   await settledDialogs(page);
   await chooseTexture(page, "cap", "glass");
   await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(themeCard(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toMatch(/^\/materials/);
   await expect(materialsCard(page)).toBeVisible();
@@ -261,7 +255,6 @@ test("a way out that closes both, each with unsaved changes, asks once", async (
   await chooseTexture(page, "cap", "glass");
   await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
   const glass = await color(page, "player1special");
-  expect(await themeAsks(page)).toBe(true);
   expect(await store(page, "getters['themeEditor/unsaved']('materials')")).toBe(
     true
   );
@@ -293,6 +286,166 @@ test("a way out that closes both, each with unsaved changes, asks once", async (
   await expect.poll(() => color(page, "player1flat")).toBe(classic);
   expect(await color(page, "player1special")).toBe(special);
   expect(await store(page, "state.themeEditor.editors")).toEqual([]);
+});
+
+// (merge-dev-3 review M2) Beside the materials editor, whose changes alone
+// are unsaved, the theme editor's Cancel closes at once: they are the
+// materials editor's to ask about, and stay drawn
+test("the theme editor's Cancel does not ask about the materials editor's changes beside it", async ({
+  page,
+}) => {
+  await openBoth(page);
+  await chooseTexture(page, "cap", "glass");
+  await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+  const glass = await color(page, "player1special");
+  expect(await store(page, "getters['themeEditor/unsaved']('materials')")).toBe(
+    true
+  );
+  await cancelTheme(page, "closes");
+  await expect(materialsCard(page)).toBeVisible();
+  expect(await color(page, "player1special")).toBe(glass);
+});
+
+// (merge-dev-3 review I1) On a phone one editor opens in the other's place,
+// which closes with its changes kept as its own. They go with the last
+// editor open, so its way out asks about them too: once; Cancel keeps both
+// as they were, Discard drops both.
+test.describe("an editor closed in the other's place, with unsaved changes", () => {
+  const PHONE = { width: 400, height: 800 };
+  const cancelQuestion = async (page) => {
+    await expect(discardQuestion(page)).toHaveCount(1);
+    await discardQuestion(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(discardQuestion(page)).toHaveCount(0);
+  };
+  // The theme editor's colour changed, then Materials opened in its place
+  const themeEdited = async (page) => {
+    await page.setViewportSize(PHONE);
+    await go(page, "/theme");
+    await expect(themeCard(page)).toBeVisible();
+    const field = await colorField(page, "Player 1 Flat");
+    await field.fill("#336699");
+    await expect.poll(() => color(page, "player1flat")).toBe("#336699");
+    await otherButton(themeCard(page)).click();
+    await expect(materialsCard(page)).toBeVisible();
+    await expect(themeCard(page)).toHaveCount(0);
+    await settledDialogs(page);
+    await expect.poll(() => path(page)).toBe("/materials");
+    expect(await color(page, "player1flat")).toBe("#336699");
+  };
+
+  const WAYS_OUT = {
+    Close: (page) => closeMaterials(page),
+    Escape: async (page) => {
+      await materialsCard(page).locator("[data-editor-other]").focus();
+      await page.keyboard.press("Escape");
+    },
+    Back: (page) => page.goBack(),
+    "another dialog": (page) =>
+      page.evaluate(() => {
+        window.app.$router.push("/help").catch(() => {});
+      }),
+  };
+  for (const [way, leave] of Object.entries(WAYS_OUT)) {
+    test(`the theme editor's, as Materials goes by ${way}`, async ({
+      page,
+    }) => {
+      const flat = await color(page, "player1flat");
+      await themeEdited(page);
+      const there = await path(page);
+
+      await leave(page);
+      await cancelQuestion(page);
+      await expect(materialsCard(page)).toBeVisible();
+      expect(await path(page)).toBe(there);
+      expect(await color(page, "player1flat")).toBe("#336699");
+      expect(await store(page, "getters['themeEditor/parkedUnsaved']")).toBe(
+        true
+      );
+
+      await leave(page);
+      await expect(discardQuestion(page)).toHaveCount(1);
+      await discard(page);
+      await expect(materialsCard(page)).toHaveCount(0);
+      await expect(themeCard(page)).toHaveCount(0);
+      await expect.poll(() => color(page, "player1flat")).toBe(flat);
+      await expect
+        .poll(() => store(page, "state.themeEditor.editors"))
+        .toEqual([]);
+      expect(await store(page, "state.themeEditor.sessions")).toEqual({});
+      await expect(discardQuestion(page)).toHaveCount(0);
+    });
+  }
+
+  test("the theme editor's are there again when it is shown again", async ({
+    page,
+  }) => {
+    await themeEdited(page);
+    await otherButton(materialsCard(page)).click();
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    expect(await color(page, "player1flat")).toBe("#336699");
+    // (its own again: its Cancel asks, and takes them back)
+    const flat = await store(
+      page,
+      "state.themeEditor.initialTheme.colors.player1flat"
+    );
+    await cancelTheme(page, "asks");
+    await expect.poll(() => color(page, "player1flat")).toBe(flat);
+  });
+
+  test("the materials editor's, as the theme editor goes by Cancel", async ({
+    page,
+  }) => {
+    const special = await color(page, "player1special");
+    await page.setViewportSize(PHONE);
+    await go(page, "/materials");
+    await chooseTarget(page, "theme");
+    await chooseTexture(page, "cap", "glass");
+    await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
+    const glass = await color(page, "player1special");
+    await otherButton(materialsCard(page)).click();
+    await expect(themeCard(page)).toBeVisible();
+    await expect(materialsCard(page)).toHaveCount(0);
+    await settledDialogs(page);
+
+    await themeCard(page).getByRole("button", { name: "Cancel" }).click();
+    await cancelQuestion(page);
+    await expect(themeCard(page)).toBeVisible();
+    expect(await color(page, "player1special")).toBe(glass);
+
+    await cancelTheme(page, "asks");
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+    await expect.poll(() => color(page, "player1special")).toBe(special);
+    await expect
+      .poll(() => store(page, "state.themeEditor.editors"))
+      .toEqual([]);
+  });
+
+  // (merge-dev-3 review M6) A name typed and nothing else: kept with the
+  // editor's changes, so asked about, and there again
+  test("a name typed for the theme is asked about, and there again", async ({
+    page,
+  }) => {
+    await page.setViewportSize(PHONE);
+    await go(page, "/theme");
+    const name = themeCard(page).getByLabel("Name");
+    await name.fill("Parked Name");
+    await otherButton(themeCard(page)).click();
+    await expect(materialsCard(page)).toBeVisible();
+    await expect(themeCard(page)).toHaveCount(0);
+    await settledDialogs(page);
+
+    await closeMaterials(page);
+    await cancelQuestion(page);
+    await expect(materialsCard(page)).toBeVisible();
+
+    await otherButton(materialsCard(page)).click();
+    await expect(themeCard(page)).toBeVisible();
+    await settledDialogs(page);
+    await expect(themeCard(page).getByLabel("Name")).toHaveValue("Parked Name");
+    await cancelTheme(page, "asks");
+    await expect(page.locator(".q-dialog")).toHaveCount(0);
+  });
 });
 
 test("Back closes the editor opened last; reload opens what the address says", async ({
@@ -336,7 +489,7 @@ test("closing the editor opened first leaves the other at its own address", asyn
   await openBoth(page);
   await materialsCard(page).locator('[data-material-part="frame"]').click();
   await expect.poll(() => path(page)).toBe("/theme/materials/frame");
-  await cancelTheme(page);
+  await cancelTheme(page, "closes");
   await expect(themeCard(page)).toHaveCount(0);
   await expect.poll(() => path(page)).toBe("/materials/frame");
   await expect(materialsCard(page)).toBeVisible();
@@ -361,7 +514,7 @@ test("a built-in theme is left as it was when both close", async ({ page }) => {
   await closeMaterials(page);
   await discard(page);
   await expect(materialsCard(page)).toHaveCount(0);
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(page.locator(".q-dialog")).toHaveCount(0);
   await expect
     .poll(() => store(page, "state.ui.theme.colors"))
@@ -421,7 +574,7 @@ for (const custom of [false, true]) {
         themeCard(page).getByRole("button", { name: "Reset" })
       ).toBeEnabled();
     }
-    await cancelTheme(page);
+    await cancelTheme(page, "asks");
     await expect(themeCard(page)).toHaveCount(0);
     await expect(materialsCard(page)).toBeVisible();
     // The colour back, the part still glass
@@ -458,7 +611,7 @@ test("a colour both editors changed goes back to the materials editor's", async 
   await expect.poll(() => color(page, "player1special")).toBe("#112233");
   await chooseTexture(page, "cap", "glass");
   await expect.poll(() => color(page, "player1special")).toBe("#11223380");
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(themeCard(page)).toHaveCount(0);
   await settledDialogs(page);
   expect(await color(page, "player1special")).toBe("#11223380");
@@ -469,7 +622,7 @@ test("a colour both editors changed goes back to the materials editor's", async 
   const again = await colorField(page, "Player 1 Capstone");
   await again.fill("#445566");
   await expect.poll(() => color(page, "player1special")).toBe("#445566");
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(themeCard(page)).toHaveCount(0);
   await expect.poll(() => color(page, "player1special")).toBe("#11223380");
 });
@@ -486,7 +639,7 @@ test("a theme of your own keeps the materials editor's changes, not the cancelle
   await expect.poll(() => color(page, "player1flat")).toBe("#336699");
   await chooseTexture(page, "cap", "glass");
   await expect.poll(() => color(page, "player1special")).toMatch(/80$/);
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(themeCard(page)).toHaveCount(0);
   // (its Glass kept by its Save: task 39 fix 2)
   await saveMaterials(page);
@@ -523,7 +676,7 @@ test("Cancel puts the board's theme back as the editor starts to close", async (
     };
     step();
   });
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(page.locator(".q-dialog")).toHaveCount(0);
   const frames = await page.evaluate(() => {
     const frames = window.__frames;
@@ -560,7 +713,7 @@ test("Cancel on a narrow screen leaves the hidden editor's changes", async ({
   await expect(materialsCard(page)).toHaveCount(0);
   await expect(themeCard(page)).toBeVisible();
   await settledDialogs(page);
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(themeCard(page)).toHaveCount(0);
   await expect(materialsCard(page)).toBeVisible();
   await expect.poll(() => color(page, "player1flat")).toBe(flat);
@@ -768,7 +921,7 @@ const WAYS = {
       .first()
       .click(),
   footer: (page, editor) =>
-    (editor === "theme" ? cancelTheme : closeMaterials)(page),
+    editor === "theme" ? cancelTheme(page, "closes") : closeMaterials(page),
   escape: async (page, editor) => {
     await CARDS[editor](page).locator("[data-editor-other]").focus();
     await page.keyboard.press("Escape");
@@ -798,7 +951,7 @@ test("Materials opened from the Theme editor edits the theme's", async ({
     "true"
   );
   // (from Materials the other way round: mine, as the theme has none)
-  await cancelTheme(page);
+  await cancelTheme(page, "closes");
   await expect(themeCard(page)).toHaveCount(0);
   await closeMaterials(page);
   await expect(page.locator(".q-dialog")).toHaveCount(0);
@@ -918,7 +1071,7 @@ for (const first of ["theme", "materials"]) {
       await expect(
         themeCard(page).getByRole("button", { name: "Save" })
       ).toBeEnabled();
-      await cancelTheme(page);
+      await cancelTheme(page, "asks");
       await expect(page.locator(".q-dialog")).toHaveCount(0);
       expect(await color(page, "player1flat")).toBe(flat);
       expect(await color(page, "player1special")).toBe(glass);
@@ -975,7 +1128,7 @@ for (const first of ["theme", "materials"]) {
       await expect(materialsCard(page)).toHaveCount(0);
       await expect.poll(() => storedColor(page, "player1special")).toBe(glass);
       expect(await storedColor(page, "player1flat")).toBe(flat);
-      await cancelTheme(page);
+      await cancelTheme(page, "asks");
       await expect(page.locator(".q-dialog")).toHaveCount(0);
       expect(await color(page, "player1flat")).toBe(flat);
       expect(await color(page, "player1special")).toBe(glass);
@@ -1016,7 +1169,7 @@ test("Use My Materials and Remove Materials", async ({ page }) => {
       'state.ui.themes.find((theme) => theme.id === "both-editors").materials'
     )
   ).toBeUndefined();
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(page.locator(".q-dialog")).toHaveCount(0);
   expect(await store(page, "'materials' in state.ui.theme")).toBe(false);
 });
@@ -1067,7 +1220,7 @@ test("a theme chosen from the board's menu with the Theme editor open stays chos
   await expect(themeCard(page)).toBeVisible();
   await chooseTheme(page, "zen");
   await expect.poll(() => store(page, "state.ui.theme.id")).toBe("zen");
-  await cancelTheme(page);
+  await cancelTheme(page, "closes");
   await expect(page.locator(".q-dialog")).toHaveCount(0);
   expect(await store(page, "state.ui.theme.id")).toBe("zen");
   expect(await store(page, "state.ui.themeID")).toBe("zen");
@@ -1218,7 +1371,7 @@ test("on a narrow screen, Materials keeps its set across the Theme editor", asyn
   await closeMaterials(page);
   await expect(materialsCard(page)).toHaveCount(0);
   await settledDialogs(page);
-  await cancelTheme(page);
+  await cancelTheme(page, "closes");
   await expect(page.locator(".q-dialog")).toHaveCount(0);
 
   // Closed in the Theme editor's place (Materials alone)
@@ -1274,7 +1427,7 @@ test("Reset to the Saved Materials puts back the theme's as saved", async ({
   await expect(page.locator(".q-menu")).toHaveCount(0);
   await closeMaterials(page);
   await expect(materialsCard(page)).toHaveCount(0);
-  await cancelTheme(page);
+  await cancelTheme(page, "asks");
   await expect(page.locator(".q-dialog")).toHaveCount(0);
 
   // Saved with wood; Remove Materials in the Theme editor: wood put back
@@ -1365,7 +1518,7 @@ test.describe("history", () => {
     await otherButton(materialsCard(page)).click();
     await expect(themeCard(page)).toBeVisible();
     await settledDialogs(page);
-    await cancelTheme(page);
+    await cancelTheme(page, "closes");
     await expect(themeCard(page)).toHaveCount(0);
     await expect.poll(() => path(page)).toBe("/materials/cap");
     await settledDialogs(page);
@@ -1447,7 +1600,7 @@ test.describe("history", () => {
     await expect(themeCard(page)).toBeVisible();
     await expect(materialsCard(page)).toBeVisible();
     await settledDialogs(page);
-    await cancelTheme(page);
+    await cancelTheme(page, "closes");
     await expect(themeCard(page)).toHaveCount(0);
     await expect.poll(() => path(page)).toBe("/materials/frame");
     await settledDialogs(page);
@@ -1468,7 +1621,7 @@ test.describe("history", () => {
     await installProbe(page);
     await expect(themeCard(page)).toBeVisible();
     await settledDialogs(page);
-    await cancelTheme(page);
+    await cancelTheme(page, "closes");
     await allClosed(page);
   });
 
@@ -1484,7 +1637,7 @@ test.describe("history", () => {
     await expect(themeCard(page)).toBeVisible();
     await expect(materialsCard(page)).toBeVisible();
     await settledDialogs(page);
-    await cancelTheme(page);
+    await cancelTheme(page, "closes");
     await expect(themeCard(page)).toHaveCount(0);
     await expect.poll(() => path(page)).toBe("/materials");
     await settledDialogs(page);
@@ -1504,7 +1657,7 @@ test.describe("history", () => {
     await expect(themeCard(page)).toBeVisible();
     await expect.poll(() => path(page)).toBe("/theme");
     await settledDialogs(page);
-    await cancelTheme(page);
+    await cancelTheme(page, "closes");
     await allClosed(page);
   });
 });
@@ -1620,6 +1773,70 @@ test.describe("placement", () => {
       shown.map(({ theme }) => (theme.left + theme.right) / 2),
       "theme"
     );
+  });
+
+  // (merge-dev-3 review I2) The theme editor rests at the window's right
+  // edge and the materials editor at its middle: as the window is resized
+  // the pair is placed again, side by side with the same gap, centred
+  test("resizing the window with both shown keeps them side by side", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1300, height: 900 });
+    await openBoth(page);
+    await expect.poll(() => apart(page)).toBe(true);
+    const pair = async () => {
+      const a = await themeCard(page).boundingBox();
+      const b = await materialsCard(page).boundingBox();
+      const [first, second] = a.x <= b.x ? [a, b] : [b, a];
+      return {
+        gap: Math.round(second.x - (first.x + first.width)),
+        // (how far the pair's middle is from the window's)
+        off: Math.abs(
+          Math.round((first.x + second.x + second.width) / 2 - view.width / 2)
+        ),
+        themeFirst: a.x <= b.x,
+      };
+    };
+    const view = { width: 1300 };
+    const start = await pair();
+    expect(start.gap).toBeGreaterThan(0);
+    expect(start.off).toBe(0);
+    for (const width of [1600, 1100, 1300]) {
+      await page.setViewportSize({ width, height: 900 });
+      view.width = width;
+      await expect.poll(pair, `at ${width}`).toEqual(start);
+    }
+  });
+
+  // Cards the user moved are not centred again: the first keeps its middle
+  // as far from the window's as it was (as a centred dialog does), and the
+  // other its gap from it, though either is wider or narrower in a window
+  // of another size
+  test("resizing the window keeps cards the user moved as far apart as they were", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1300, height: 900 });
+    await openBoth(page);
+    await expect.poll(() => apart(page)).toBe(true);
+    await dragHeader(page, materialsCard(page), 40, 60);
+    const view = { width: 1300 };
+    const pair = async () => {
+      const a = await themeCard(page).boundingBox();
+      const b = await materialsCard(page).boundingBox();
+      return {
+        gap: Math.round(b.x - (a.x + a.width)),
+        theme: Math.round(a.x + a.width / 2 - view.width / 2),
+        top: Math.round(b.y),
+      };
+    };
+    const start = await pair();
+    // (further apart than the pair is placed: moved)
+    expect(start.gap).toBeGreaterThan(40);
+    for (const width of [1600, 1100, 1300]) {
+      await page.setViewportSize({ width, height: 900 });
+      view.width = width;
+      await expect.poll(pair, `at ${width}`).toEqual(start);
+    }
   });
 
   test("a card the user moved stays as the other comes back beside it", async ({

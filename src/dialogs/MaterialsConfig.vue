@@ -773,10 +773,16 @@ export default {
       });
     },
     // Whether closing now asks first: changes to the theme unsaved (what is
-    // on its way counted), and not on its way out or saving
+    // on its way counted), its own or the theme editor's, closed in this
+    // one's place on a narrow screen (they go with the last editor open);
+    // and not on its way out or saving
     wouldAsk() {
       this.flush();
-      return !this.leaving && !this.saving && this.themeUnsaved;
+      return (
+        !this.leaving &&
+        !this.saving &&
+        (this.themeUnsaved || this.$store.getters["themeEditor/parkedUnsaved"])
+      );
     },
     // Closed without saving (Cancel, Close, the header's X, Escape, Shift+M),
     // asked first if there are changes to the theme
