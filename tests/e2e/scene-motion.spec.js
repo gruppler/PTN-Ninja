@@ -2037,9 +2037,9 @@ const stagesOf = async (
 };
 
 // The board laid out as board-3d.spec's buildScene lays one out (the reserve
-// beside it), or, `vertical`, as a portrait screen lays one out, its panel a
-// square high under it: the metrics the motion tests take the key lamp's
-// ceiling from
+// beside it), or, `vertical`, as a portrait screen lays one out, its panel
+// under it as deep as the one beside a board is wide (RESERVE_DEPTH
+// squares): the metrics the motion tests take the key lamp's ceiling from
 const MOTION_METRICS = {
   space: { width: 800, height: 500 },
   origin: { x: 400, y: 250 },
@@ -2056,6 +2056,9 @@ const BETWEEN_PX = 1.5 * 15.75;
 const BETWEEN_GAPS = Object.fromEntries(
   [3, 4, 5, 6, 7, 8].map((size) => [size, BETWEEN_PX / (360 / size)])
 );
+// The panel's depth under the board, in squares: the width of the one
+// beside the 6x6 board of MOTION_METRICS (105 px by its 60 px squares)
+const RESERVE_DEPTH = MOTION_METRICS.cols[2] / (MOTION_METRICS.cols[1] / 6);
 const motionMetrics = (size, vertical) =>
   vertical
     ? {
@@ -2064,9 +2067,12 @@ const motionMetrics = (size, vertical) =>
         width: 360,
         // (the gap's row too, between the board's and the panel's, with
         // the large coordinates between them)
-        height: 395.2 + (vertical === "between" ? BETWEEN_PX : 0) + 360 / size,
+        height:
+          395.2 +
+          (vertical === "between" ? BETWEEN_PX : 0) +
+          (RESERVE_DEPTH * 360) / size,
         cols: [0, 360, 0],
-        rows: [0, 35.2, 360, 360 / size, 0],
+        rows: [0, 35.2, 360, (RESERVE_DEPTH * 360) / size, 0],
         em: 15.75,
         ...(vertical === "between" ? { reserveGap: BETWEEN_PX } : {}),
       }

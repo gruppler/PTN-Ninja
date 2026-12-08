@@ -130,15 +130,14 @@ export function boardLayout(metrics, { size }) {
       z1: size / 2,
     };
   } else if (vertical) {
-    // Its row is 1fr against the board's `size`fr: a square deep, which the
-    // grid's rounding to its layout units can miss by a hair. Its two rows
-    // of piles (unplayedPlace) fill that square exactly.
-    const depth = rows[3] / unit;
+    // As deep as its row: in the tilted views, as the panel beside the
+    // board is wide (Board.vue's grid), its two rows of piles
+    // (unplayedPlace) clear of its edges, as the two columns are there
     panel = {
       x0: -size / 2,
       z0: size / 2 + below,
       x1: size / 2,
-      z1: size / 2 + below + (Math.abs(depth - 1) < 0.01 ? 1 : depth),
+      z1: size / 2 + below + rows[3] / unit,
     };
   }
   const hole = {
@@ -659,12 +658,16 @@ function stackIndex(piece, color, config) {
 // capstones standing on each other at the far end. Beside the board
 // (horizontal) the two players' columns stand side by side, player 1's
 // nearer the board, the piles up the panel from beside the board's bottom
-// row to beside its top row. Under it (vertical) the same columns lie as two
-// rows across the panel, each half its depth (the panel is a square deep):
-// player 1's by the board, from beside its right column to its capstones
-// beside its left; player 2's in front of it, from the left to its
-// capstones at the right; `gap` squares further from the board where the
-// panel lies that far below it (the layout's `gap`).
+// row to beside its top row: a quarter of a square between the panel's edge
+// and a column, and between the two. Under it (vertical) the panel is as
+// deep as the one beside the board is wide (Board.vue's grid), and the
+// reserve is the one beside the board laid over the diagonal through the
+// board's near right corner: the two columns lie as two rows across it, as
+// far apart and as far from its edges, player 1's by the board and player
+// 2's in front of it, both from beside the board's right column (the
+// panel's near end, beside it) to their capstones beside its left (its far
+// end), where the 2D board has player 1's; `gap` squares further from the
+// board where the panel lies that far below it (the layout's `gap`).
 function unplayedPlace(piece, id, config, vertical, gap = 0) {
   const size = config.size;
   const dbs = config.openingDoubleBlackStack ? 1 : 0;
@@ -686,18 +689,16 @@ function unplayedPlace(piece, id, config, vertical, gap = 0) {
     along = Math.floor(slot / pile) / (groups || 1);
     y = (slot % pile) * FLAT_THICKNESS;
   }
+  // Beside the board: how far past its last column the piece's own column
+  // is, and how far up the panel from beside the board's bottom row
+  const across = 1 + (color === 2 ? 0.75 : 0);
+  const up = (size - 1) * along;
   if (!vertical) {
-    return {
-      col: size + (color === 2 ? 0.75 : 0),
-      row: (size - 1) * along,
-      y,
-    };
+    return { col: size - 1 + across, row: up, y };
   }
-  return {
-    col: (size - 1) * (color === 2 ? along : 1 - along),
-    row: (color === 2 ? -1.25 : -0.75) - gap,
-    y,
-  };
+  // Under it, the same laid over the board's diagonal: as far below the
+  // board's bottom row (and the gap), as far along it from its right column
+  return { col: size - 1 - up, row: -across - gap, y };
 }
 
 // A piece's kind: "flat", "wall" or "cap"

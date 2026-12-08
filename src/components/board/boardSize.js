@@ -11,9 +11,11 @@
 // The container's font size per px of the board's width, and its largest
 export const EMK = 0.04375;
 const MAX_EM = 30;
-// The y axis's width in em, and the unplayed pieces' column in squares
+// The y axis's width in em, and the unplayed pieces' column in squares:
+// how wide their panel is beside the board, and, in the tilted views (2.5D
+// and 3D), how deep under it (Board.vue's grid)
 const AXIS = 1.5;
-const UNPLAYED = 1.75;
+export const UNPLAYED = 1.75;
 
 // `width` is the container's in px; `axisLabels` whether the coordinates
 // are on the frame (not in the board, and not off); `unplayed` whether the

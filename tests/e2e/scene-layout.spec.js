@@ -2292,11 +2292,16 @@ test.describe("vertical layout", () => {
 
   // Full reserves under boards of every size, laid out as this screen
   // measures them: every pile in the panel, clear of its edges (the frame's
-  // inner edge) and of every other pile, and each pile's pick box its own
+  // inner edge) and of every other pile, and each pile's pick box its own.
+  // Measured on the tilted board (2.5D, whose container the scene's is):
+  // its panel under the board is deeper than 2D's, for its two rows of
+  // piles.
   test("the reserve's piles keep clear of each other and the panel's edges", async ({
     page,
   }) => {
     test.setTimeout(120000);
+    await setUI(page, "board25D", true);
+    await setUI(page, "board3D", true);
     // With the small coordinates, and with the large ones between the
     // board and the panel
     for (const small of [true, false])
@@ -2490,11 +2495,15 @@ test("every lamp's shadow reaches as high as the key lamp's", async ({
 // the panel's edge, they may meet it there and no further. Each piece's
 // sides, a hair inside them, at its foot, its middle and up to the frame's
 // top, are tried against the frame as a solid (a ray straight up from a
-// point inside it leaves through its top once).
+// point inside it leaves through its top once). Measured on the tilted
+// board (2.5D, whose container the scene's is): its panel under the board
+// is deeper than 2D's, for its two rows of piles.
 test("nothing of the frame reaches into the reserve on the panel", async ({
   page,
 }) => {
   test.setTimeout(240000);
+  await setUI(page, "board25D", true);
+  await setUI(page, "board3D", true);
   const cases = [
     [1280, 720, true],
     [1280, 720, false],

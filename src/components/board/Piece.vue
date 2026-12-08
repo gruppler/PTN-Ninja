@@ -358,12 +358,10 @@ export default {
     unplayedX() {
       let x;
       if (this.isVertical && this.board3D) {
-        // Vertical Layout, tilted: each player's piles in a row across the
-        // panel, player 1's from the right to its capstones at the left,
-        // player 2's from the left to its capstones at the right
-        const along =
-          this.stackColor === 1 ? 1 - this.pileAlong : this.pileAlong;
-        x = 100 * (this.config.size - 1) * along;
+        // Vertical Layout, tilted: the horizontal layout's two columns
+        // laid as two rows across the panel, each player's piles from the
+        // right to its capstones at the left
+        x = 100 * (this.config.size - 1) * (1 - this.pileAlong);
       } else if (this.isVertical) {
         // Vertical Layout
         const spacing = -0.125;
@@ -411,9 +409,9 @@ export default {
       let y;
       if (this.isVertical && this.board3D) {
         // Vertical Layout, tilted: player 1's row by the board, player 2's
-        // in front of it, each half a square deep
-        // (and the gap, reserveY)
-        y = this.stackColor === 1 ? 75 : 125;
+        // in front of it, as far apart and as far from the panel's edges
+        // as the horizontal layout's columns (and the gap, reserveY)
+        y = 100 + 75 * (this.stackColor === 2);
       } else if (this.isVertical) {
         // Vertical Layout (and the gap, reserveY)
         y = 100;

@@ -15,6 +15,7 @@
         config.size
       })`,
       '--board-size-grid': config.size + 'fr',
+      '--reserve-depth-grid': reserveDepth + 'fr',
       '--frame-lip': frameLip,
       '--fade-buried-opacity': fadeBuriedOpacity,
       '--animation-speed': animationSpeed,
@@ -251,7 +252,7 @@ import {
   turnSign,
 } from "./dragTurn";
 import { wheelDeltaY } from "../../utilities";
-import { EMK, boardWidth } from "./boardSize";
+import { EMK, UNPLAYED, boardWidth } from "./boardSize";
 import { animationSpeedOf } from "../../utils/animationSpeed";
 import { HOVER_MS, easeHover } from "../../utils/easing";
 import {
@@ -807,7 +808,8 @@ export default {
       }
 
       const boardH = 1;
-      const unplayedVH = showUnplayed && this.isVertical ? 1 / S : 0;
+      const unplayedVH =
+        showUnplayed && this.isVertical ? this.reserveDepth / S : 0;
       // With the reserve under the board, the large coordinates' row lies
       // between the two (labelsBetween): the letters centred in it, as much
       // space above them as below. The board has no padding of its own, so
@@ -835,6 +837,14 @@ export default {
     },
     isPortrait() {
       return this.space && this.space.width - this.estimatedBoardWidth < 136;
+    },
+    // How deep the panel under the board is (Vertical Layout), in squares:
+    // one in 2D, where each unplayed piece lies on its own; in the tilted
+    // views, as deep as the panel beside the board is wide, the same two
+    // lines of piles standing in it, laid across it (Piece.vue,
+    // scene3d/layout.js unplayedPlace)
+    reserveDepth() {
+      return this.board3D ? UNPLAYED : 1;
     },
     // Whether the file letters lie between the board and the reserve under
     // it, for this board's layout (the store's ui/labelsBetween)
@@ -3507,7 +3517,9 @@ $radius: 0.35em;
   }
   // The reserve under the board, below the gap (the x-axis's row)
   &.show-unplayed-pieces.vertical {
-    grid-template-rows: auto auto var(--board-size-grid) var(--reserve-gap-row) 1fr;
+    grid-template-rows:
+      auto auto var(--board-size-grid) var(--reserve-gap-row)
+      var(--reserve-depth-grid);
   }
 
   &.rotating,
