@@ -20,8 +20,10 @@ import {
   Scene,
   ShaderChunk,
   SpotLight,
+  Vector4,
   WebGLRenderTarget,
 } from "three";
+import { isEqual } from "lodash";
 
 const MAPS_INCLUDE = "#include <lights_fragment_maps>";
 const ROOM_DIFFUSE = "iblIrradiance += getIBLIrradiance( geometryNormal );";
@@ -81,6 +83,37 @@ export const LAMP_GAIN = 2;
 // lamps are three.js's points
 export const LAMP_SOFTNESS = 1;
 
+// The lamps' cone: its half-angle, which also sets the field of each lamp's
+// shadow camera, and how far inside its edge the squares must lie, so that
+// every square is in each lamp's full light (see updateLights)
+const LAMP_ANGLE = 0.62;
+const LAMP_EDGE = 0.02;
+// Its tangent, as the shadow test's reach has always had it (to six places)
+const LAMP_TAN = Number(Math.tan(LAMP_ANGLE).toFixed(6));
+
+// The pool of light (the Spot lighting, lighting.js): everything a lit
+// material shows, its own light (emissive) too, is dimmed by its distance r
+// from the middle of the squares in the board's plane, whatever its height,
+// so that a piece is as bright as the square it stands on:
+//   1 − FALLOFF × (1 − (floor + (1 − floor) × exp(−(r / R)^power)))
+// R is FALLOFF_RADIUS of half the board's width (so the pool is as wide on
+// a board of any size), `power` FALLOFF_POWER and `floor` FALLOFF_FLOOR,
+// what is left far out. Fitted to Craig's Playtak board renders
+// (task-30-vignette-reference.jpg) against the Aaron theme from above:
+// their squares' brightness over the scene's, by r, on boards of 3 to 8. At
+// FALLOFF 0 (the default) the factor is 1 exactly, and nothing changes.
+// Uniforms: the same programs at any value. A piece in flight or a board in
+// its turn passes through the pool as it moves; nothing else moves it.
+export const FALLOFF = 0;
+export const FALLOFF_RADIUS = 1;
+export const FALLOFF_POWER = 3;
+export const FALLOFF_FLOOR = 0.1;
+// How much of the pool the table takes (litTableShader): the page's own
+// controls and text lie over it, in colours picked for the page's
+// background, so it is dimmed less than the board (at 1, with a light
+// theme, dark controls lay on a table nearly as dark)
+export const FALLOFF_TABLE = 0.4;
+
 // The uniforms softLamps gives every lit material: the lamps' spread and
 // gain at the softness in use (setLightLook), and H (lampScale) of the layout
 // the lamps hang over (updateLights). One set for the page, which has one
@@ -90,6 +123,15 @@ const LAMP_UNIFORMS = {
   uLampSpread: { value: LAMP_SPREAD * LAMP_SOFTNESS },
   uLampGain: { value: LAMP_GAIN },
   uLampHeight: { value: 1 },
+  // The tangent of the key lamp's cone's half-angle (pcfShadows's
+  // shadowReach): LAMP_TAN where it hangs in its rig's place, less as it
+  // is taken farther off (keyPlace)
+  uKeyTan: { value: LAMP_TAN },
+  // The pool of light (FALLOFF): how much of it there is, 1 over its
+  // radius in squares, its power and its floor
+  uLampFall: { value: new Vector4(0, 1, FALLOFF_POWER, FALLOFF_FLOOR) },
+  // (and how much of it the table takes: FALLOFF_TABLE)
+  uTableFall: { value: FALLOFF_TABLE },
 };
 let softness = LAMP_SOFTNESS;
 const setLampSoftness = (value) => {
@@ -201,12 +243,59 @@ export function softLamps(shader) {
     );
 }
 
-// withoutRoomLight(shader) then softLamps(shader): every lit material's
-// onBeforeCompile calls it (pieces, surfaces, the table, highlights through
-// surfaceMaterial, counts, labels)
+const OPAQUE_INCLUDE = "#include <opaque_fragment>";
+// Before <opaque_fragment> (or what a material puts in its place: glass):
+// the pool of light (FALLOFF), on all the light the fragment gives off. The
+// fragment's place in the world is worked out from its place in the view
+// (no varying of its own): arithmetic only, no texture read.
+const POOL = /* glsl */ `
+  {
+    vec3 lampFallAt = cameraPosition - vViewPosition * mat3( viewMatrix );
+    outgoingLight *= mix( 1.0, uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) ), POOL_AMOUNT );
+  }
+`;
+// How much of the pool a material takes: all of it, or the table's share
+const POOL_WHOLE = "uLampFall.x";
+const POOL_TABLE = "uLampFall.x * uTableFall";
+// A lit material's shader (onBeforeCompile's) in the pool of light. Throws
+// if three.js no longer has the code this changes, which would leave a part
+// of the scene out of the pool unseen.
+export function pooledLight(shader, amount = POOL_WHOLE) {
+  if (!shader.fragmentShader.includes(OPAQUE_INCLUDE)) {
+    throw new Error(
+      `scene3d: the lit material's shader has no ${OPAQUE_INCLUDE} to put the pool of light before`
+    );
+  }
+  if (!shader.fragmentShader.includes("varying vec3 vViewPosition;")) {
+    throw new Error(
+      "scene3d: the lit material's shader has no vViewPosition to place the pool of light by"
+    );
+  }
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      PARS_INCLUDE,
+      () =>
+        `${PARS_INCLUDE}\nuniform vec4 uLampFall;\nuniform float uTableFall;`
+    )
+    .replace(
+      OPAQUE_INCLUDE,
+      () => `${POOL.replace("POOL_AMOUNT", amount)}\n${OPAQUE_INCLUDE}`
+    );
+}
+
+// withoutRoomLight(shader), softLamps(shader), then pooledLight(shader):
+// every lit material's onBeforeCompile calls it (pieces, surfaces, the
+// table, highlights through surfaceMaterial, counts, labels)
 export function litShader(shader) {
   withoutRoomLight(shader);
   softLamps(shader);
+  pooledLight(shader);
+}
+// litShader for the table, which takes FALLOFF_TABLE of the pool
+export function litTableShader(shader) {
+  withoutRoomLight(shader);
+  softLamps(shader);
+  pooledLight(shader, POOL_TABLE);
 }
 
 // The lamps' softness in use (LAMP_SOFTNESS by default; setLightLook sets it)
@@ -348,8 +437,11 @@ const PCF_TAPS = /* glsl */ `
 // shader), as pcfShadows adds shadowReach to it
 const REACH_BIAS =
   "shadowWorldPosition.xyz += shadowWorldNormal * spotLightShadows[ i ].shadowNormalBias;";
-const REACH_BIAS_WITH =
-  "shadowWorldPosition.xyz += shadowWorldNormal * ( spotLightShadows[ i ].shadowNormalBias + shadowReach( spotLightMatrix[ i ], worldPosition.xyz, shadowWorldNormal, spotLightShadows[ i ].shadowRadius, spotLightShadows[ i ].shadowMapSize.x ) );";
+// (the first lamp is the key lamp, whose cone narrows as it is taken
+// farther off: uKeyTan; the others keep LAMP_TAN)
+const REACH_BIAS_WITH = `shadowWorldPosition.xyz += shadowWorldNormal * ( spotLightShadows[ i ].shadowNormalBias + shadowReach( spotLightMatrix[ i ], worldPosition.xyz, shadowWorldNormal, spotLightShadows[ i ].shadowRadius, spotLightShadows[ i ].shadowMapSize.x, ( UNROLLED_LOOP_INDEX == 0 ? uKeyTan : ${LAMP_TAN.toFixed(
+  6
+)} ) ) );`;
 const REACH_PARS_AFTER =
   "uniform SpotLightShadow spotLightShadows[ NUM_SPOT_LIGHT_SHADOWS ];";
 // How far out along its normal `n` a point `p` is taken for its lamp (whose
@@ -360,11 +452,12 @@ const REACH_PARS_AFTER =
 // `across`, and their ratio is that sine (at most 1: off the lamp's axis
 // `across` is a little under its value there).
 const reachFunction = () => /* glsl */ `
-		float shadowReach( mat4 m, vec3 p, vec3 n, float radius, float mapSize ) {
+		uniform float uKeyTan;
+		float shadowReach( mat4 m, vec3 p, vec3 n, float radius, float mapSize, float lampTan ) {
 			vec4 at = m * vec4( p, 1.0 );
 			vec4 step = m * vec4( n, 0.0 );
 			vec2 along = ( step.xy - at.xy / at.w * step.w ) / at.w;
-			float across = 0.5 / ( ${Math.tan(LAMP_ANGLE).toFixed(6)} * at.w );
+			float across = 0.5 / ( lampTan * at.w );
 			float reach = ( abs( radius ) * ${SHADOW_SPREAD.toFixed(
         4
       )} + ${SHADOW_FOOT.toFixed(1)} ) / mapSize / across;
@@ -462,12 +555,6 @@ export const castFront = (mesh) => {
 // lamp's light that a shadow takes away
 export const SHADOW_STRENGTH = 1;
 
-// The lamps' cone: its half-angle, which also sets the field of each lamp's
-// shadow camera, and how far inside its edge the squares must lie, so that
-// every square is in each lamp's full light (see updateLights)
-const LAMP_ANGLE = 0.62;
-const LAMP_EDGE = 0.02;
-
 // Each lamp, as fractions of the lamp height H and the power: where it hangs
 // (x and z off the squares' center, and its height) and how bright it is
 const RIGS = {
@@ -515,18 +602,74 @@ const lookValue = (look, key, fallback) =>
 // (see updateLights): each gives every face looking up what it gives the
 // middle, by the cosine of its angle, so the middle stands for the board.
 export function lightLevel(look = {}, rig = "soft") {
+  const { key, fill, hemisphere } = lightLevels(look, rig);
+  return key + fill + hemisphere;
+}
+// lightLevel's parts: the key lamp's, the fill lamps' and the hemisphere's
+// (with the room's light from above). A key lamp taken from its rig's place
+// (keyPlace) gives a face looking up the cosine of its own angle.
+function lightLevels(look = {}, rig = "soft") {
   const key = lookValue(look, "keyLamp", KEY_LAMP) / KEY_LAMP;
   const fill = lookValue(look, "fillLamps", FILL_LAMPS) / FILL_LAMPS;
-  const lamps = (RIGS[rig] || RIGS.soft).reduce((sum, lamp) => {
+  const place = keyPlace(look);
+  const levels = { key: 0, fill: 0 };
+  (RIGS[rig] || RIGS.soft).forEach((lamp) => {
     const d2 = lamp.dx * lamp.dx + lamp.dz * lamp.dz + lamp.height ** 2;
-    const reach = (LIGHT_SCALE * lamp.height) / Math.pow(d2, 1.5);
-    return sum + lamp.intensity * (lamp.full ? key : fill) * reach;
-  }, 0);
-  return (
-    lamps +
-    lookValue(look, "ambient", AMBIENT) +
-    lookValue(look, "environment", 0) * ROOM_UP
+    const reach =
+      lamp.full && place
+        ? LIGHT_SCALE * place.direction[1]
+        : (LIGHT_SCALE * lamp.height) / Math.pow(d2, 1.5);
+    levels[lamp.full ? "key" : "fill"] +=
+      lamp.intensity * (lamp.full ? key : fill) * reach;
+  });
+  return {
+    ...levels,
+    hemisphere:
+      lookValue(look, "ambient", AMBIENT) +
+      lookValue(look, "environment", 0) * ROOM_UP,
+  };
+}
+
+// Where the key lamp is, as a look gives it (keyElevation, keyAzimuth,
+// keyDistance: the Outdoor lighting's sun, lighting.js): `direction`, a unit
+// vector from the squares' middle toward it, KEY_ELEVATION degrees over the
+// board and KEY_AZIMUTH degrees round from the front (+z) toward the left
+// (−x), as the relief light's are (textures.js), and `distance`, in the
+// rig's own (H, lampScale); or null where it hangs in its rig's place,
+// overhead at distance 1, as it always has. Farther off, its rays are nearer
+// parallel and its cone narrower by as much (its light and its shadow map
+// reach as far across the board as before), so its shadows lie the same
+// way all over the board: at KEY_DISTANCE 6 its rays' directions differ by
+// at most 5 degrees across a board (33 as it hangs in its rig).
+export const KEY_ELEVATION = 90;
+export const KEY_AZIMUTH = 0;
+export const KEY_DISTANCE = 1;
+// How warm the key lamp's light is, 0 (white) to 1 (KEY_WARM): the
+// hemisphere's sky turns as much cooler as keeps a face looking up, lit by
+// both, the white it was (setLightLook), so a shadow is cooler and the
+// theme's colours from above are their own
+export const KEY_WARMTH = 0;
+const KEY_WARM = [1, 0.9, 0.74];
+const KEY_ELEVATION_MIN = 10;
+function keyPlace(look) {
+  const elevation = Math.min(
+    90,
+    Math.max(KEY_ELEVATION_MIN, lookValue(look, "keyElevation", KEY_ELEVATION))
   );
+  const distance = Math.max(1, lookValue(look, "keyDistance", KEY_DISTANCE));
+  if (elevation === 90 && distance === 1) {
+    return null;
+  }
+  const tilt = ((90 - elevation) * Math.PI) / 180;
+  const azimuth = (lookValue(look, "keyAzimuth", KEY_AZIMUTH) * Math.PI) / 180;
+  return {
+    direction: [
+      -Math.sin(azimuth) * Math.sin(tilt),
+      Math.cos(tilt),
+      Math.cos(azimuth) * Math.sin(tilt),
+    ],
+    distance,
+  };
 }
 
 // What every light of `look` is scaled by, so that a face looking up and
@@ -544,9 +687,11 @@ export function lightNormal(look = {}, rig = "soft") {
 // their targets and the fill light; `updateLights` hangs them over `layout`.
 // `look` may override AMBIENT, KEY_LAMP, FILL_LAMPS, SHADOW_STRENGTH,
 // SHADOW_RADIUS and LAMP_SOFTNESS (as ambient, keyLamp, fillLamps,
-// shadowStrength, shadowRadius and lampSoftness), and give the
-// environment's intensity (environment), which the level counts: see
-// setLightLook. `radiusScale` scales every lamp's softness
+// shadowStrength, shadowRadius and lampSoftness), where the key lamp is and
+// how warm (keyElevation, keyAzimuth, keyDistance, keyWarmth: keyPlace) and
+// the pool of light (falloff, falloffRadius, falloffPower, falloffFloor:
+// FALLOFF), and give the environment's intensity (environment), which the
+// level counts: see setLightLook. `radiusScale` scales every lamp's softness
 // (setShadowSize).
 export function createLights(
   layout,
@@ -583,6 +728,34 @@ export function setLightLook(group, look = {}) {
   const normal = lightNormal(look, group.userData.rig);
   group.userData.scale = { key, fill, normal };
   setLampSoftness(value("lampSoftness", LAMP_SOFTNESS));
+  LAMP_UNIFORMS.uTableFall.value = Math.min(
+    1,
+    value("falloffTable", FALLOFF_TABLE)
+  );
+  group.userData.fall = {
+    amount: Math.min(1, value("falloff", FALLOFF)),
+    radius: Math.max(0.05, value("falloffRadius", FALLOFF_RADIUS)),
+    power: Math.max(0.1, value("falloffPower", FALLOFF_POWER)),
+    floor: Math.min(1, value("falloffFloor", FALLOFF_FLOOR)),
+  };
+  setFalloff(group);
+  // The key lamp's warmth, and the sky's coolness that makes up for it on a
+  // face looking up: (key × its colour + fill + hemisphere × the sky's) is
+  // (key + fill + hemisphere) of white
+  const warmth = Math.min(1, value("keyWarmth", KEY_WARMTH));
+  const levels = lightLevels(look, group.userData.rig);
+  const keyColor = KEY_WARM.map((c) => 1 + (c - 1) * warmth);
+  const skyColor = keyColor.map((c) =>
+    warmth > 0 && levels.hemisphere > 0
+      ? 1 + (levels.key * (1 - c)) / levels.hemisphere
+      : 1
+  );
+  const place = keyPlace(look);
+  const moved = !isEqual(place, group.userData.place || null);
+  group.userData.place = place;
+  // A fill lamp that gives no light has no shadow to draw
+  group.userData.fillOff = fill === 0;
+  stillLamps(group);
   group.children.forEach((light) => {
     if (light.userData.ambient) {
       // With what the environment no longer lights (see above)
@@ -590,7 +763,11 @@ export function setLightLook(group, look = {}) {
         (value("ambient", AMBIENT) + value("environment", 0) * ROOM_UP) *
         normal;
       group.userData.ambient = value("ambient", AMBIENT);
+      light.color.setRGB(...skyColor);
     } else if (light.userData.lamp) {
+      if (light.userData.lamp.full) {
+        light.color.setRGB(...keyColor);
+      }
       light.shadow.intensity = value("shadowStrength", SHADOW_STRENGTH);
       group.userData.softness = Math.min(
         value("shadowRadius", SHADOW_RADIUS),
@@ -602,7 +779,31 @@ export function setLightLook(group, look = {}) {
       }
     }
   });
+  // The key lamp hung in its new place
+  if (moved && group.userData.layout) {
+    updateLights(group, group.userData.layout);
+  }
 }
+
+// The pool of light's uniforms, for the look and the board's size in use
+const setFalloff = (group) => {
+  const { amount, radius, power, floor } = group.userData.fall || {
+    amount: FALLOFF,
+    radius: FALLOFF_RADIUS,
+    power: FALLOFF_POWER,
+    floor: FALLOFF_FLOOR,
+  };
+  const half = (group.userData.layout ? group.userData.layout.size : 2) / 2;
+  LAMP_UNIFORMS.uLampFall.value.set(amount, 1 / (radius * half), power, floor);
+};
+// What the pool of light leaves of the table far out (1 with no pool)
+export const falloffFar = (group) => {
+  const { amount, floor } = (group && group.userData.fall) || {
+    amount: 0,
+    floor: 1,
+  };
+  return 1 - amount * LAMP_UNIFORMS.uTableFall.value * (1 - floor);
+};
 
 // A fill lamp's shadow test takes FILL_TAP_DENSITY taps a texel where the
 // key lamp's takes SHADOW_TAP_DENSITY: it is told so by its radius, given
@@ -666,13 +867,21 @@ export const lampShadows = (group) =>
 // any thawed. The key lamp's are left alone. Never touches castShadow (a
 // change of castShadow recompiles every lit program).
 export function freezeLamps(group, frozen) {
+  group.userData.frozen = Boolean(frozen);
+  return stillLamps(group);
+}
+// The fill lamps' maps left as they are while frozen (freezeLamps) or while
+// the fill lamps give no light (setLightLook: the Outdoor lighting), and
+// drawn again once neither; returns whether any was
+function stillLamps(group) {
+  const still = group.userData.frozen || group.userData.fillOff;
   let thawed = false;
   group.children.forEach((light) => {
     const { lamp } = light.userData;
     if (!lamp || lamp.full) {
       return;
     }
-    if (frozen) {
+    if (still) {
       light.shadow.autoUpdate = false;
     } else if (!light.shadow.autoUpdate) {
       light.shadow.autoUpdate = true;
@@ -832,27 +1041,80 @@ export function updateLights(group, layout) {
   const { size } = layout;
   const H = lampScale(layout);
   const raise = group.userData.raise || 0;
+  group.userData.layout = layout;
   LAMP_UNIFORMS.uLampHeight.value = H;
+  setFalloff(group);
   group.children.forEach((light) => {
     const lamp = light.userData.lamp;
     if (!lamp) {
       return;
     }
-    const position = lampPosition(lamp, H);
+    // The key lamp taken from its rig's place (keyPlace), or null
+    const place = (lamp.full && group.userData.place) || null;
+    const position = place
+      ? place.direction.map((v) => v * place.distance * H)
+      : lampPosition(lamp, H);
     light.position.set(...position);
     light.target.position.set(0, 0, 0);
+    light.angle = place
+      ? Math.atan(Math.tan(LAMP_ANGLE) / place.distance)
+      : LAMP_ANGLE;
+    if (lamp.full) {
+      LAMP_UNIFORMS.uKeyTan.value = place ? Math.tan(light.angle) : LAMP_TAN;
+    }
     light.penumbra = Math.min(
       1,
       Math.max(0, 1 - (widestAngle(position, size) + LAMP_EDGE) / light.angle)
     );
-    light.userData.power =
-      LIGHT_SCALE / (lamp.dx * lamp.dx + lamp.dz * lamp.dz + lamp.height ** 2);
+    light.userData.power = place
+      ? LIGHT_SCALE
+      : LIGHT_SCALE /
+        (lamp.dx * lamp.dx + lamp.dz * lamp.dz + lamp.height ** 2);
     light.intensity = lampIntensity(group, light);
-    light.shadow.camera.near = nearFor(lamp, layout, raise);
-    light.shadow.camera.far = SHADOW_FAR * H;
+    const range = place ? placedRange(lamp, position, layout, raise) : null;
+    light.shadow.camera.near = range
+      ? range.near
+      : nearFor(lamp, layout, raise);
+    light.shadow.camera.far = range ? range.far : SHADOW_FAR * H;
     light.shadow.camera.updateProjectionMatrix();
     softenLamp(group, light);
   });
+}
+
+// How far past the layout, in squares, and how far under the board, a key
+// lamp taken from its rig's place still draws shadows: on the table round
+// the frame
+const PLACED_REACH = 3;
+const PLACED_DEPTH = 1.5;
+// The shadow camera's depth range for a key lamp at `position`, taken from
+// its rig's place (keyPlace): near enough to hold everything over the
+// squares and reserve up to the ceiling the key lamp has in its rig's
+// place (so shadowCeilings holds wherever it is), and far enough for the
+// table PLACED_REACH round the layout
+function placedRange(lamp, position, layout, raise) {
+  const H = lampScale(layout);
+  const top = ceilingUnder(lamp, layout, keyNear(lamp, H, raise));
+  const length = Math.hypot(...position);
+  const a = position.map((v) => -v / length);
+  const along = (x, y, z) =>
+    (x - position[0]) * a[0] +
+    (y - position[1]) * a[1] +
+    (z - position[2]) * a[2];
+  const { bounds } = layout;
+  return {
+    near: Math.max(
+      0.05 * H,
+      Math.min(...holeCorners(layout.hole).map(([x, z]) => along(x, top, z)))
+    ),
+    far: Math.max(
+      ...holeCorners({
+        x0: bounds.x0 - PLACED_REACH,
+        z0: bounds.z0 - PLACED_REACH,
+        x1: bounds.x1 + PLACED_REACH,
+        z1: bounds.z1 + PLACED_REACH,
+      }).map(([x, z]) => along(x, -PLACED_DEPTH, z))
+    ),
+  };
 }
 
 // The height, in squares, under which anything over `layout`'s squares and

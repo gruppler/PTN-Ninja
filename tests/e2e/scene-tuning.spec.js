@@ -58,6 +58,17 @@ const TUNED = {
   // Task 21's sky light, off
   skyLight: 0,
   skyFocus: 2,
+  // (task 30) Where the key lamp is, and the pool of light: Indoor's, the
+  // lamp overhead and no pool (utils/lighting.js holds the other presets)
+  keyElevation: 90,
+  keyAzimuth: 0,
+  keyDistance: 1,
+  keyWarmth: 0,
+  falloff: 0,
+  falloffRadius: 1,
+  falloffPower: 3,
+  falloffFloor: 0.1,
+  falloffTable: 0.4,
 };
 // The scene's tuning is TUNED, key for key (environment is read back through
 // the lights' scale, so to 5 places)

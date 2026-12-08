@@ -144,12 +144,23 @@ import {
   measureRoomUp,
   ROOM_UP,
   setLightLook,
+  falloffFar,
+  KEY_ELEVATION,
+  KEY_AZIMUTH,
+  KEY_DISTANCE,
+  KEY_WARMTH,
+  FALLOFF,
+  FALLOFF_RADIUS,
+  FALLOFF_POWER,
+  FALLOFF_FLOOR,
+  FALLOFF_TABLE,
   raiseKeyShadow,
   shadowCeilings,
   updateLights,
   pcfShadows,
   LAMP_SOFTNESS,
   litShader,
+  litTableShader,
 } from "./lights";
 import {
   EDGE_BAND,
@@ -197,6 +208,7 @@ import {
   turnAt,
 } from "./motion";
 import { stackKey } from "./stacking";
+import { DEFAULT_LIGHTING, LIGHTING, lightingPreset } from "../utils/lighting";
 import {
   SOFTNESS_SIZE,
   applyTier,
@@ -281,7 +293,10 @@ const LETTERS_FADE = 0.7;
 // variation and its colour variation at Contrast 1 (textures.js WOOD_SHADE
 // and WOOD_CONTRAST_MAX), for Craig to tune. And a prototype again, off:
 // the sky light's radiance and how tight its lobe is (SKY_LIGHT,
-// SKY_FOCUS).
+// SKY_FOCUS). Then what the lighting presets (lighting.js) set besides:
+// where the key lamp is and how warm (lights.js KEY_ELEVATION, KEY_AZIMUTH,
+// KEY_DISTANCE, KEY_WARMTH), and the pool of light (lights.js FALLOFF and
+// its radius, power and floor, and the table's share of it). These are the Indoor lighting.
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -311,7 +326,19 @@ export const TUNING_DEFAULTS = Object.freeze({
   woodContrastMax: WOOD_CONTRAST_MAX,
   skyLight: SKY_LIGHT,
   skyFocus: SKY_FOCUS,
+  keyElevation: KEY_ELEVATION,
+  keyAzimuth: KEY_AZIMUTH,
+  keyDistance: KEY_DISTANCE,
+  keyWarmth: KEY_WARMTH,
+  falloff: FALLOFF,
+  falloffRadius: FALLOFF_RADIUS,
+  falloffPower: FALLOFF_POWER,
+  falloffFloor: FALLOFF_FLOOR,
+  falloffTable: FALLOFF_TABLE,
 });
+// How long the lighting takes to ease from one preset to another
+// (setLighting), in seconds
+const LIGHTING_EASE = 0.6;
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
 // (so from above a flat shows the flat color and a wall its edge in the wall
@@ -562,7 +589,7 @@ export function createScene(
   // a program of its own, not shared with the frame and the other surfaces
   // (compiled once; it costs no draw calls).
   tableMaterial.onBeforeCompile = (shader) => {
-    litShader(shader);
+    litTableShader(shader);
     shader.uniforms.tableFadeColor = { value: clearColor };
     shader.vertexShader = afterChunk(
       afterChunk(shader.vertexShader, "common", "varying vec2 vTableOffset;"),
@@ -717,12 +744,27 @@ export function createScene(
     }
     tableMaterial.color.copy(tableColor).multiplyScalar(lit);
     tableMaterial.emissive.copy(tableColor).multiplyScalar(own);
-    clearColor.copy(tableColor).multiplyScalar(edge);
+    // (far out, in the pool of light, the table is as dark as the pool
+    // leaves it, and so is what it fades into)
+    clearColor.copy(tableColor).multiplyScalar(edge * falloffFar(lights));
     renderer.setClearColor(clearColor, 1);
   };
 
-  // The light and shade as last given to setTuning
+  // The light and shade in use: the lighting preset's (setLighting) with
+  // what setTuning last gave over it, or on its way there (lightingEase)
   let tuning = { ...TUNING_DEFAULTS };
+  // The lighting preset chosen (lighting.js LIGHTING), what setTuning last
+  // gave (only what it named), and the ease from one lighting to another:
+  // { from, to, start, animation } or null
+  let lighting = DEFAULT_LIGHTING;
+  let tuned = {};
+  let lightingEase = null;
+  // The light and shade the preset and setTuning's values ask for
+  const tuningWanted = () => ({
+    ...TUNING_DEFAULTS,
+    ...LIGHTING[lighting],
+    ...tuned,
+  });
   // The environment's intensity, scaled as the lights are (lights.js's
   // lightNormal), which count it in the level
   const lightEnvironment = () => {
@@ -3487,6 +3529,74 @@ export function createScene(
     }
   };
 
+  // Lights and shades the scene with `next` (a whole set, as TUNING_DEFAULTS
+  // has them), and draws a frame, the shadows too where what casts or
+  // softens them changed
+  const SHADOW_KEYS = [
+    "shadowRadius",
+    "keyElevation",
+    "keyAzimuth",
+    "keyDistance",
+    "fillLamps",
+  ];
+  const showTuning = (next) => {
+    // Another softness: a frame, with the shadow maps drawn again as
+    // before (the maps are the same under PCF; only the test reads them
+    // wider). The key lamp elsewhere, or the fill lamps lit again: new maps.
+    if (SHADOW_KEYS.some((key) => next[key] !== tuning[key])) {
+      shadowsDirty = true;
+    }
+    tuning = next;
+    if (lights) {
+      setLightLook(lights, tuning);
+    }
+    lightEnvironment();
+    lightTable();
+    contact.setLook({
+      strength: tuning.contactStrength,
+      spread: tuning.contactSpread,
+      feather: tuning.contactFeather,
+      cap: tuning.capBoardShade,
+    });
+    setStackContact(stack, {
+      strength: tuning.stackStrength,
+      reach: tuning.stackReach,
+      feather: tuning.stackFeather,
+      soften: tuning.stackSoften,
+      fade: tuning.stackFade,
+    });
+    edgeBand.value = tuning.edgeBand;
+    glassShared.uGlassReflection.value = tuning.glassReflection;
+    setLookTuning(look, tuning);
+    invalidate();
+  };
+  // The light and shade `t` of the way (0 to 1) from `from` to `to`. A key
+  // lamp straight overhead has no azimuth of its own: it takes the other
+  // end's, so that it leans straight toward where it is going.
+  const tuningBetween = (from, to, t) => {
+    const between = {};
+    const overhead = (look) => look.keyElevation >= 90;
+    Object.keys(to).forEach((key) => {
+      let a = from[key];
+      let b = to[key];
+      if (key === "keyAzimuth") {
+        if (overhead(from)) a = b;
+        else if (overhead(to)) b = a;
+      }
+      between[key] = a + (b - a) * t;
+    });
+    return between;
+  };
+  // The lighting is the one chosen, at once (not drawn: what ends it shows
+  // its own)
+  const endLightingEase = () => {
+    const easing = lightingEase;
+    lightingEase = null;
+    if (easing) {
+      animations = animations.filter((a) => a !== easing.animation);
+    }
+  };
+
   const api = {
     // Sizes the drawing buffer for a canvas of this CSS size, but leaves the
     // canvas's style alone: its owner sizes it. readPixel takes CSS px, so it
@@ -3758,48 +3868,74 @@ export function createScene(
     },
 
     // The light and shade: `values` as TUNING_DEFAULTS has them, any left
-    // out at its default. Draws one frame.
+    // out as the lighting preset in use has it (lighting.js). Draws one
+    // frame.
     setTuning(values = {}) {
       if (disposed) {
         return;
       }
-      const next = { ...TUNING_DEFAULTS };
-      Object.keys(next).forEach((key) => {
+      tuned = {};
+      Object.keys(TUNING_DEFAULTS).forEach((key) => {
         const value = values && values[key];
         if (typeof value === "number" && Number.isFinite(value)) {
-          next[key] = Math.max(0, value);
+          tuned[key] = Math.max(0, value);
         }
       });
-      // Another softness: a frame, with the shadow maps drawn again as
-      // before (the maps are the same under PCF; only the test reads them
-      // wider)
-      if (next.shadowRadius !== tuning.shadowRadius) {
-        shadowsDirty = true;
+      endLightingEase();
+      showTuning(tuningWanted());
+    },
+
+    // The lighting preset (lighting.js LIGHTING: "outdoor", "indoor" or
+    // "spot"; anything else is Indoor), with setTuning's values over it.
+    // Eased to from the lighting in use, over LIGHTING_EASE and the board's
+    // easing, unless `animate` is false or there is nothing to see it by.
+    // Uniforms and the lamps' own values only: no program is compiled and
+    // no shadow map made again; the shadows are drawn in each frame of it.
+    setLighting(name, { animate = true } = {}) {
+      if (disposed) {
+        return;
       }
-      tuning = next;
-      if (lights) {
-        setLightLook(lights, tuning);
+      const next = lightingPreset(name, DEFAULT_LIGHTING);
+      if (next === lighting) {
+        return;
       }
-      lightEnvironment();
-      lightTable();
-      contact.setLook({
-        strength: tuning.contactStrength,
-        spread: tuning.contactSpread,
-        feather: tuning.contactFeather,
-        cap: tuning.capBoardShade,
-      });
-      setStackContact(stack, {
-        strength: tuning.stackStrength,
-        reach: tuning.stackReach,
-        feather: tuning.stackFeather,
-        soften: tuning.stackSoften,
-        fade: tuning.stackFade,
-      });
-      edgeBand.value = tuning.edgeBand;
-      glassShared.uGlassReflection.value = tuning.glassReflection;
-      setLookTuning(look, tuning);
+      lighting = next;
+      const to = tuningWanted();
+      if (!animate || paused || lost || !lights || isEqual(to, tuning)) {
+        endLightingEase();
+        showTuning(to);
+        return;
+      }
+      const animation = lightingEase
+        ? lightingEase.animation
+        : {
+            lighting: true,
+            step(now) {
+              const { from, to, start } = lightingEase;
+              const t = (now - start) / LIGHTING_EASE;
+              if (t >= 1) {
+                lightingEase = null;
+                showTuning(to);
+                return true;
+              }
+              showTuning(tuningBetween(from, to, ease(t)));
+              return false;
+            },
+            finish() {
+              const easing = lightingEase;
+              lightingEase = null;
+              if (easing) showTuning(easing.to);
+            },
+          };
+      lightingEase = { from: { ...tuning }, to, start: clock(), animation };
+      if (!animations.includes(animation)) {
+        animations.push(animation);
+      }
       invalidate();
     },
+
+    // The lighting preset chosen (setLighting's)
+    lighting: () => lighting,
 
     // For a test: draws the stack contact with its overhang (materials.js
     // STACK_FRAGMENT) or, `on` false, as it was without it. Draws one frame.
