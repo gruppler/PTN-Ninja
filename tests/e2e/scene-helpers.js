@@ -120,6 +120,7 @@ async function resetView3D(page) {
       "board3DBuried",
       "board3DFadeBuriedOpacity",
       "board3DStacking",
+      "board3DLighting",
       "board3DQuality",
       "board3DAutoQuality",
     ]) {

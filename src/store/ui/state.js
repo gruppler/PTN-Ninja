@@ -9,6 +9,7 @@ import {
 } from "../../utils/materials";
 import { migratePieceBorders } from "../../utils/pieceBorders";
 import { TIERS } from "../../utils/quality";
+import { LIGHTING_PRESETS } from "../../utils/lighting";
 
 const defaultState = {
   offline: !navigator.onLine,
@@ -31,6 +32,10 @@ const defaultState = {
   board3DBuried: "fade",
   // How much of a faded buried piece shows
   board3DFadeBuriedOpacity: 0.6,
+  // The 3D view's lighting (scene3d/lighting.js): "theme", the shown
+  // theme's own preset (Indoor where it names none), or "outdoor",
+  // "indoor" or "spot", whatever the theme
+  board3DLighting: "theme",
   // The 3D view's materials (see utils/materials.js), and where they show:
   // "never", "unset" (on a theme without materials of its own) or
   // "always" (utils/materials.js MY_MATERIALS)
@@ -297,6 +302,10 @@ if (!["auto", ...TIERS].includes(state.board3DQuality)) {
 }
 if (!TIERS.includes(state.board3DAutoQuality)) {
   state.board3DAutoQuality = null;
+}
+// Lighting is the theme's or a preset
+if (!["theme", ...LIGHTING_PRESETS].includes(state.board3DLighting)) {
+  state.board3DLighting = defaultState.board3DLighting;
 }
 
 // Orthographic was a switch of its own, and is now a perspective of 0

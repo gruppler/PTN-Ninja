@@ -44,6 +44,11 @@
  * children (and their children) between them.
  */
 
+import {
+  LIGHTING_LABELS,
+  LIGHTING_PRESETS,
+  lightingInUse,
+} from "../utils/lighting";
 import { HOTKEYS } from "../keymap";
 import { formatSpeed } from "../utils/animationSpeed";
 import {
@@ -454,6 +459,44 @@ export const SETTINGS = [
     min: 0,
     max: 1,
     step: 0.1,
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "always",
+  }),
+  // The scene's lighting (scene3d/lighting.js): the shown theme's own
+  // preset, or one that overrides every theme
+  ui("board3DLighting", {
+    label: "Lighting",
+    keywords: [
+      "daylight",
+      "lamp",
+      "light",
+      "shadows",
+      "spotlight",
+      "sun",
+      "vignette",
+    ],
+    control: "select",
+    options: [
+      { label: "Theme's", value: "theme" },
+      ...LIGHTING_PRESETS.map((value) => ({
+        label: LIGHTING_LABELS[value],
+        value,
+      })),
+    ],
+    // Theme's names the preset in use: the shown theme's, or Indoor
+    optionLabel: (value, rootState) =>
+      value === "theme"
+        ? [
+            "settings.themeLighting",
+            {
+              preset:
+                LIGHTING_LABELS[lightingInUse("theme", rootState.ui.theme)],
+            },
+          ]
+        : null,
     category: "board",
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",

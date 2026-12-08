@@ -48,6 +48,7 @@ import {
 } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
+import { LIGHTING, lightingInUse } from "../../utils/lighting";
 import {
   motionFactor,
   onSlowMotion,
@@ -206,6 +207,9 @@ export default {
       // What the tuning panel shows of the quality: the tier asked for and
       // the tier applied, and Auto's last check (the moving frames' median,
       // 75th percentile and period, in ms, and its verdict)
+      // The lighting preset's light and shade (TUNING_DEFAULTS with the
+      // preset's own over them), which the tuning panel's edits lie over
+      tuningBase: { ...TUNING_DEFAULTS },
       qualityReadout: {
         tier: null,
         applied: null,
@@ -306,6 +310,12 @@ export default {
     },
     colors() {
       return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
+    },
+    // The lighting preset in use (utils/lighting.js): the Lighting setting's,
+    // or under Theme's the shown theme's own
+    lighting() {
+      const { ui } = this.$store.state;
+      return this.wanted ? lightingInUse(ui.board3DLighting, ui.theme) : null;
     },
     // What each part is made of (utils/materials.js resolveMaterials's)
     materials() {
@@ -493,6 +503,12 @@ export default {
       // (its programs perhaps made anew: no tier counts as compiled)
       this.tierChange.forget();
       this.given("theme");
+    },
+    // Eased from the lighting shown, once the scene has drawn
+    giveLighting(lighting) {
+      if (!this.scene || this.lost || !lighting) return;
+      this.scene.setLighting(lighting, { animate: this.started });
+      this.tuningBase = { ...TUNING_DEFAULTS, ...LIGHTING[lighting] };
     },
     giveMaterials(materials) {
       if (!this.scene || this.lost || !materials) return;
@@ -751,6 +767,7 @@ export default {
       this.giveSize(this.metrics);
       this.giveLayout(this.layout);
       this.giveTheme(this.colors);
+      this.giveLighting(this.lighting);
       this.giveMaterials(this.materials);
       this.giveFadedOpacity(this.$store.state.ui.board3DFadeBuriedOpacity);
       this.giveSquares(this.squares);
@@ -1157,7 +1174,9 @@ export default {
             render: (h) =>
               h(SceneTuning, {
                 props: {
-                  defaults: TUNING_DEFAULTS,
+                  // (the lighting preset's values: what the panel's
+                  // edits lie over)
+                  defaults: this.tuningBase,
                   initial: values,
                   apply: (next) => scene.setTuning(next),
                   slow: motionFactor() !== 1,
@@ -1270,6 +1289,9 @@ export default {
       this.giveOutlined(this.outlined);
       this.giveSuggestions(this.suggestions);
       this.giveEvalBar(this.evalBar);
+    },
+    lighting(lighting, previous) {
+      if (!this.justGiven(previous)) this.giveLighting(lighting);
     },
     materials(materials, previous) {
       if (!this.justGiven(previous)) this.giveMaterials(materials);
