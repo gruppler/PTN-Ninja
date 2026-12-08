@@ -3063,6 +3063,72 @@ test("the reserve under the board is the one beside it, laid under it", async ({
   }
 });
 
+// The panel under the board is deeper in 3D than in 2D, so where the space
+// bounds the board's height (a wide window with Vertical Layout always on)
+// the container is narrower in 3D. Coming into 3D from 2D, the scene (kept
+// from before, so shown at once) is laid out for that container from its
+// first layout: never for the 2D board's width, read as the container's
+// began to ease from it.
+test("coming into 3D from 2D, the scene is laid out for its deeper panel at once", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setUI(page, "verticalLayoutAuto", false);
+  try {
+    await loadPTN(page, '[Size "5"]');
+    await enter3D(page);
+    await atRest(page);
+    await choose(page, "2d");
+    await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+    // The 2D board at rest: its container's width the same twice running
+    const widthOf = () =>
+      page.evaluate(() =>
+        parseFloat(
+          getComputedStyle(document.querySelector(".board-container")).width
+        )
+      );
+    let flat = null;
+    await expect
+      .poll(
+        async () => {
+          const was = flat;
+          flat = await widthOf();
+          return flat === was;
+        },
+        { timeout: 30000 }
+      )
+      .toBe(true);
+    // Every width the scene is measured at from here on
+    await page.evaluate(() => {
+      const widths = [];
+      const stop = window.__vm.Board.$watch("sceneMetrics", (metrics) => {
+        if (metrics) {
+          widths.push(metrics.width);
+        }
+      });
+      window.__entry = { widths, stop };
+    });
+    await enter3D(page);
+    await atRest(page);
+    const measured = await page.evaluate(() => {
+      const { widths, stop } = window.__entry;
+      stop();
+      delete window.__entry;
+      return [...widths];
+    });
+    const width = await widthOf();
+    expect(flat - width).toBeGreaterThan(5);
+    expect(Array.isArray(measured), JSON.stringify(measured)).toBe(true);
+    expect(measured.length).toBeGreaterThan(0);
+    measured.forEach((w) =>
+      expect(Math.abs(w - width), `${measured} / ${width}`).toBeLessThan(0.5)
+    );
+  } finally {
+    await setUI(page, "verticalLayoutAuto", true);
+    await choose(page, "2d");
+  }
+});
+
 // Out of 3D and back within the keep-alive, in vertical layout: the same
 // scene shows again at once, laid out as it was, with the position as it is
 test("leaving and coming back to 3D within the keep-alive keeps the scene", async ({

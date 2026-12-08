@@ -3280,6 +3280,19 @@ export default {
     boardRotation: "zoomFitNextTick",
     transform: "zoomFitAfterDelay",
     board3D: "zoomFitAfterTransition",
+    // The panel under the board is deeper in the tilted views than in 2D,
+    // so the container changes shape between 2D and 3D: the scene takes
+    // its new size at once, as on a change of layout, never measured while
+    // the container's width eases there
+    reserveDepth() {
+      if (
+        this.sceneWanted &&
+        this.isVertical &&
+        this.$store.state.ui.unplayedPieces
+      ) {
+        this.jumpView(true);
+      }
+    },
     orthographic: "zoomFitNextTick",
     sceneWanted: {
       immediate: true,
