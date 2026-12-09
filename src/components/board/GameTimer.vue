@@ -244,7 +244,9 @@ export default {
     // Same pill treatment as the inline variant inside the turn indicator —
     // a subtle themed wash behind the digits. Here the clocks sit above the
     // board rather than on a player-colored bar, so the wash flips with
-    // body.secondaryDark instead of body.playerNDark.
+    // body.overSceneDark (the theme's secondaryDark, or the 3D lighting's
+    // where it dims the table; Board's) instead of body.playerNDark, fading
+    // as the lighting does.
     display: inline-flex;
     align-items: center;
     align-self: center;
@@ -257,8 +259,9 @@ export default {
     text-shadow: 0 0.05em 0.1em var(--q-color-textLight);
     border-radius: 0.2em;
     background-color: rgba(0, 0, 0, 0.13);
+    transition: color 0.3s, text-shadow 0.3s, background-color 0.3s;
 
-    body.secondaryDark & {
+    body.overSceneDark & {
       color: var(--q-color-textLight);
       text-shadow: 0 0.05em 0.1em var(--q-color-textDark);
       background-color: rgba(255, 255, 255, 0.15);
@@ -276,10 +279,10 @@ export default {
   // container that inherits sizing from its parent (e.g. the turn indicator).
   // Inherits color from the parent so the player bars' player1Dark /
   // player2Dark contrast logic applies. These rules come last so they win
-  // over the default + secondaryDark rules above regardless of source
+  // over the default + overSceneDark rules above regardless of source
   // order/specificity ties.
   &.inline .game-time,
-  body.secondaryDark &.inline .game-time {
+  body.overSceneDark &.inline .game-time {
     // Pill hugs the text on all sides (padding gives visible space around
     // the digits horizontally and leaves a neat gap above/below inside the
     // player bar). `align-self: center` overrides the parent flex's

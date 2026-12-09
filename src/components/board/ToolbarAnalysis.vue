@@ -120,7 +120,7 @@
         <q-separator
           v-if="showInlineEngineAnalysisButton"
           vertical
-          :dark="$store.state.ui.theme.secondaryDark"
+          :dark="$store.getters['ui/overSceneDark']"
         />
 
         <!-- Save -->
@@ -635,9 +635,7 @@ export default {
       return this.btnColor;
     },
     btnColor() {
-      return this.$store.state.ui.theme.secondaryDark
-        ? "textLight"
-        : "textDark";
+      return this.$store.getters["ui/overSceneDark"] ? "textLight" : "textDark";
     },
     showAnalysisBoard() {
       return this.$store.state.ui.showAnalysisBoard;

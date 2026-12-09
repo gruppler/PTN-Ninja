@@ -145,6 +145,7 @@ import {
   ROOM_UP,
   setLightLook,
   falloffFar,
+  poolUniforms,
   KEY_ELEVATION,
   KEY_AZIMUTH,
   KEY_DISTANCE,
@@ -296,7 +297,8 @@ const LETTERS_FADE = 0.7;
 // SKY_FOCUS). Then what the lighting presets (lighting.js) set besides:
 // where the key lamp is and how warm (lights.js KEY_ELEVATION, KEY_AZIMUTH,
 // KEY_DISTANCE, KEY_WARMTH), and the pool of light (lights.js FALLOFF and
-// its radius, power and floor, and the table's share of it). These are the Indoor lighting.
+// its radius, power and floor, and the table's share of it). These are the
+// Indoor lighting.
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -752,18 +754,23 @@ export function createScene(
 
   // The light and shade in use: the lighting preset's (setLighting) with
   // what setTuning last gave over it, or on its way there (lightingEase)
-  let tuning = { ...TUNING_DEFAULTS };
+  let tuning = { ...TUNING_DEFAULTS, tableDim: 1 };
   // The lighting preset chosen (lighting.js LIGHTING), what setTuning last
   // gave (only what it named), and the ease from one lighting to another:
   // { from, to, start, animation } or null
   let lighting = DEFAULT_LIGHTING;
   let tuned = {};
+  // How much further than the pool of light the table is dimmed for the
+  // theme (setLighting's; utils/lighting.js surroundings): eased with the
+  // lighting, as one of its values, but not one of the tuning's
+  let tableDim = 1;
   let lightingEase = null;
   // The light and shade the preset and setTuning's values ask for
   const tuningWanted = () => ({
     ...TUNING_DEFAULTS,
     ...LIGHTING[lighting],
     ...tuned,
+    tableDim,
   });
   // The environment's intensity, scaled as the lights are (lights.js's
   // lightNormal), which count it in the level
@@ -3891,15 +3898,17 @@ export function createScene(
     // easing, unless `animate` is false or there is nothing to see it by.
     // Uniforms and the lamps' own values only: no program is compiled and
     // no shadow map made again; the shadows are drawn in each frame of it.
-    setLighting(name, { animate = true } = {}) {
+    setLighting(name, { animate = true, tableDim: dim = 1 } = {}) {
       if (disposed) {
         return;
       }
       const next = lightingPreset(name, DEFAULT_LIGHTING);
-      if (next === lighting) {
+      const nextDim = Number.isFinite(dim) ? Math.min(1, Math.max(0, dim)) : 1;
+      if (next === lighting && nextDim === tableDim) {
         return;
       }
       lighting = next;
+      tableDim = nextDim;
       const to = tuningWanted();
       if (!animate || paused || lost || !lights || isEqual(to, tuning)) {
         endLightingEase();
@@ -3936,6 +3945,8 @@ export function createScene(
 
     // The lighting preset chosen (setLighting's)
     lighting: () => lighting,
+    // How much further than the pool the table is dimmed, as drawn
+    tableDim: () => tuning.tableDim,
 
     // For a test: draws the stack contact with its overhang (materials.js
     // STACK_FRAGMENT) or, `on` false, as it was without it. Draws one frame.
@@ -3951,8 +3962,9 @@ export function createScene(
     // scene's lights and materials
     tuning() {
       const shade = contact.look();
+      const { tableDim: dim, ...values } = tuning;
       return {
-        ...tuning,
+        ...values,
         ...(lights ? lightLook(lights) : {}),
         environment:
           scene.environmentIntensity /
@@ -4952,6 +4964,8 @@ export function createScene(
         // Each lamp's shadow map size, softness, and whether its map is drawn
         // with the shadows, the key lamp first
         lamps: lights ? lampShadows(lights) : [],
+        // The pool of light's uniforms (lights.js poolUniforms)
+        pool: poolUniforms(),
         moving,
         animating: animations.length > 0,
         // The last tier setQuality applied: { tier, frame (the frame drawn

@@ -44,9 +44,7 @@ export default {
       return this.collapsed ? "forward" : "backward";
     },
     btnColor() {
-      return this.$store.state.ui.theme.secondaryDark
-        ? "textLight"
-        : "textDark";
+      return this.$store.getters["ui/overSceneDark"] ? "textLight" : "textDark";
     },
   },
   methods: {

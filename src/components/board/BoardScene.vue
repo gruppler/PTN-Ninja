@@ -204,12 +204,12 @@ export default {
       autoAllowed: !test || test.autoQuality === true,
       // The tier Auto has chosen for the session
       autoTier: autoSession.tier,
-      // What the tuning panel shows of the quality: the tier asked for and
-      // the tier applied, and Auto's last check (the moving frames' median,
-      // 75th percentile and period, in ms, and its verdict)
       // The lighting preset's light and shade (TUNING_DEFAULTS with the
       // preset's own over them), which the tuning panel's edits lie over
       tuningBase: { ...TUNING_DEFAULTS },
+      // What the tuning panel shows of the quality: the tier asked for and
+      // the tier applied, and Auto's last check (the moving frames' median,
+      // 75th percentile and period, in ms, and its verdict)
       qualityReadout: {
         tier: null,
         applied: null,
@@ -316,6 +316,12 @@ export default {
     lighting() {
       const { ui } = this.$store.state;
       return this.wanted ? lightingInUse(ui.board3DLighting, ui.theme) : null;
+    },
+    // How much further than the lighting's pool the table is dimmed, so
+    // that what the page lays over it can be read (utils/lighting.js
+    // surroundings)
+    tableDim() {
+      return this.wanted ? this.$store.getters["ui/sceneSurround"].dim : 1;
     },
     // What each part is made of (utils/materials.js resolveMaterials's)
     materials() {
@@ -504,10 +510,15 @@ export default {
       this.tierChange.forget();
       this.given("theme");
     },
-    // Eased from the lighting shown, once the scene has drawn
+    // Eased from the lighting shown, once the scene has drawn and where the
+    // board animates; with it, how much further the table is dimmed for the
+    // theme (the store's ui/sceneSurround)
     giveLighting(lighting) {
       if (!this.scene || this.lost || !lighting) return;
-      this.scene.setLighting(lighting, { animate: this.started });
+      this.scene.setLighting(lighting, {
+        animate: this.animate && this.started,
+        tableDim: this.tableDim,
+      });
       this.tuningBase = { ...TUNING_DEFAULTS, ...LIGHTING[lighting] };
     },
     giveMaterials(materials) {
@@ -1292,6 +1303,9 @@ export default {
     },
     lighting(lighting, previous) {
       if (!this.justGiven(previous)) this.giveLighting(lighting);
+    },
+    tableDim() {
+      this.giveLighting(this.lighting);
     },
     materials(materials, previous) {
       if (!this.justGiven(previous)) this.giveMaterials(materials);
