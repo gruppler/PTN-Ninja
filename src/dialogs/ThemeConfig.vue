@@ -556,7 +556,7 @@ import {
   computeFrom,
   computeMissing,
   deriveColors,
-  normalizeThemeMaterials,
+  normalizeThemeScene,
   themeForExport,
 } from "../themes";
 import { hasMaterials, normalizeMaterialSet } from "../utils/materials";
@@ -1083,7 +1083,7 @@ export default {
       }
       // (its 3D materials repaired, or dropped, as any import does; the
       // colours it leaves out, PTN colours too, filled in)
-      this.theme = computeMissing(normalizeThemeMaterials(theme));
+      this.theme = computeMissing(normalizeThemeScene(theme));
       this.preview();
     },
     // The theme's materials: a copy of mine

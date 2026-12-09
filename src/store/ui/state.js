@@ -1,6 +1,6 @@
 import { LocalStorage, Platform } from "quasar";
 import { cloneDeep, defaultsDeep, isEqual, pick } from "lodash";
-import { THEMES, normalizeThemeMaterials } from "../../themes";
+import { THEMES, normalizeThemeScene } from "../../themes";
 import {
   emptyMaterialSet,
   myMaterialsSetting,
@@ -32,7 +32,7 @@ const defaultState = {
   board3DBuried: "fade",
   // How much of a faded buried piece shows
   board3DFadeBuriedOpacity: 0.6,
-  // The 3D view's lighting (scene3d/lighting.js): "theme", the shown
+  // The 3D view's lighting (utils/lighting.js): "theme", the shown
   // theme's own preset (Indoor where it names none), or "outdoor",
   // "indoor" or "spot", whatever the theme
   board3DLighting: "theme",
@@ -384,11 +384,11 @@ if (
 state.board3DMaterials = normalizeMaterialSet(state.board3DMaterials);
 if (Array.isArray(state.themes)) {
   state.themes = state.themes.map((theme) =>
-    theme && typeof theme === "object" ? normalizeThemeMaterials(theme) : theme
+    theme && typeof theme === "object" ? normalizeThemeScene(theme) : theme
   );
 }
 if (state.theme && typeof state.theme === "object") {
-  normalizeThemeMaterials(state.theme);
+  normalizeThemeScene(state.theme);
 }
 if (!state.embed) {
   ["board3DMaterials", "themes", "theme"].forEach((key) => {

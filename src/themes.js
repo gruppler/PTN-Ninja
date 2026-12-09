@@ -310,11 +310,11 @@ export const normalizeThemeLighting = (theme) => {
   return theme;
 };
 
-// Theme code's 3D materials repaired, or dropped if they are not a set, and
-// its lighting kept or dropped (normalizeThemeLighting): every import, every
-// theme read from storage, and the theme editor's own import. Returns the
-// theme.
-export const normalizeThemeMaterials = (theme) => {
+// Theme code's own 3D look made sound: its materials repaired, or dropped if
+// they are not a set, and its lighting kept or dropped
+// (normalizeThemeLighting). Every import, every theme read from storage, and
+// the theme editor's own import. Returns the theme.
+export const normalizeThemeScene = (theme) => {
   if (isPlainObject(theme.materials)) {
     theme.materials = normalizeMaterialSet(theme.materials);
   } else {
@@ -348,7 +348,7 @@ export const parseImportedTheme = (json, existing = []) => {
     name = base.slice(0, MAX_THEME_NAME_LENGTH - suffix.length) + suffix;
   }
   delete theme.isBuiltIn;
-  normalizeThemeMaterials(theme);
+  normalizeThemeScene(theme);
   theme.name = name;
   theme.id = kebabCase(name);
   return computeMissing(theme);

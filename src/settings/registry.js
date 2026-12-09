@@ -465,7 +465,7 @@ export const SETTINGS = [
     disabledHint: "settings.requires3D",
     sync: "always",
   }),
-  // The scene's lighting (scene3d/lighting.js): the shown theme's own
+  // The scene's lighting (utils/lighting.js): the shown theme's own
   // preset, or one that overrides every theme
   ui("board3DLighting", {
     label: "Lighting",
