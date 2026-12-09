@@ -146,6 +146,7 @@ import {
   setLightLook,
   falloffFar,
   poolUniforms,
+  setPoolTurn,
   KEY_ELEVATION,
   KEY_AZIMUTH,
   KEY_DISTANCE,
@@ -623,6 +624,7 @@ export function createScene(
   // of the well it lies in. They are drawn only while it turns.
   const body = new Group();
   scene.add(body);
+  setPoolTurn(0);
   let slab = null;
   let well = null;
   let wellSize = 0;
@@ -3275,6 +3277,8 @@ export function createScene(
       // [x, z] turned by a is three.js's yaw of −a
       body.rotation.y = done ? 0 : plan.angle - angle;
       body.position.y = done ? 0 : lift;
+      // (the lighting's pool knows the squares' edge by it)
+      setPoolTurn(body.rotation.y);
       // While it is up, it casts its shadow on what is below it
       if (board) {
         board.castShadow = !done;
@@ -4865,6 +4869,9 @@ export function createScene(
         outlined: placed
           .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)
           .map((piece) => piece.id),
+        // The square part of the board as it lies: its turn about y and
+        // its lift (0 and 0 at rest)
+        bodyLies: { yaw: body.rotation.y, lift: body.position.y },
         // The panel's pattern frame: its turn about y (PANEL_TURN under
         // the board, 0 beside it), and its rails' inside and outside
         // (materials.js setSurfaceRails), in its own position; null with

@@ -20,6 +20,7 @@ import {
   Scene,
   ShaderChunk,
   SpotLight,
+  Vector2,
   Vector3,
   Vector4,
   WebGLRenderTarget,
@@ -121,6 +122,9 @@ const LAMP_TAN = Number(Math.tan(LAMP_ANGLE).toFixed(6));
 // pool, from the squares' edge outward over SURROUND_BAND of a square, so
 // that the squares and the pieces on them are as the pool alone leaves
 // them, and a piece on its way to or from the panel passes through it.
+// The squares' edge is the square part of the board's as it lies now: it
+// turns with it (setPoolTurn), so that a turning board's corners, and the
+// pieces riding on them, keep their light over the frame.
 export { FALLOFF, FALLOFF_RADIUS, FALLOFF_POWER, FALLOFF_FLOOR, FALLOFF_TABLE };
 
 // The uniforms softLamps gives every lit material: the lamps' spread and
@@ -143,6 +147,9 @@ const LAMP_UNIFORMS = {
   // all that lies outside the squares is dimmed, a look's tableDim, and
   // half the squares' width, where that begins)
   uTableFall: { value: new Vector3(FALLOFF_TABLE, 1, 1) },
+  // The square part of the board's turn about y now, as [cos, sin]: where
+  // the surroundings' further dimming begins turns with it
+  uBodyTurn: { value: new Vector2(1, 0) },
 };
 let softness = LAMP_SOFTNESS;
 const setLampSoftness = (value) => {
@@ -262,7 +269,8 @@ const OPAQUE_INCLUDE = "#include <opaque_fragment>";
 const POOL = /* glsl */ `
   {
     vec3 lampFallAt = cameraPosition - vViewPosition * mat3( viewMatrix );
-    float lampFallOut = smoothstep( uTableFall.z, uTableFall.z + SURROUND_BAND, max( abs( lampFallAt.x ), abs( lampFallAt.z ) ) );
+    vec2 lampFallOn = vec2( uBodyTurn.x * lampFallAt.x - uBodyTurn.y * lampFallAt.z, uBodyTurn.y * lampFallAt.x + uBodyTurn.x * lampFallAt.z );
+    float lampFallOut = smoothstep( uTableFall.z, uTableFall.z + SURROUND_BAND, max( abs( lampFallOn.x ), abs( lampFallOn.y ) ) );
     outgoingLight *= mix( 1.0, ( uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) ) ) * mix( 1.0, uTableFall.y, lampFallOut ), POOL_AMOUNT );
   }
 `;
@@ -289,7 +297,8 @@ export function pooledLight(shader, amount = POOL_WHOLE) {
   shader.fragmentShader = shader.fragmentShader
     .replace(
       PARS_INCLUDE,
-      () => `${PARS_INCLUDE}\nuniform vec4 uLampFall;\nuniform vec3 uTableFall;`
+      () =>
+        `${PARS_INCLUDE}\nuniform vec4 uLampFall;\nuniform vec3 uTableFall;\nuniform vec2 uBodyTurn;`
     )
     .replace(
       OPAQUE_INCLUDE,
@@ -819,7 +828,13 @@ const setFalloff = (group) => {
 // The pool of light's uniforms and the key lamp's cone, as the shaders have
 // them now: [amount, 1 / radius, power, floor], [the table's share, the
 // surroundings' further dimming, half the squares' width], the tangent
+// The square part of the board turned by `yaw` about y (its rotation.y; 0
+// at rest): the surroundings' further dimming begins at its edge as it lies
+export const setPoolTurn = (yaw) => {
+  LAMP_UNIFORMS.uBodyTurn.value.set(Math.cos(yaw), Math.sin(yaw));
+};
 export const poolUniforms = () => ({
+  turn: LAMP_UNIFORMS.uBodyTurn.value.toArray(),
   fall: LAMP_UNIFORMS.uLampFall.value.toArray(),
   table: LAMP_UNIFORMS.uTableFall.value.toArray(),
   keyTan: LAMP_UNIFORMS.uKeyTan.value,
