@@ -1273,8 +1273,9 @@ export default {
         this.forgetTurn();
         this.stopView();
         // Back in 3D, every part is given again before the first frame and
-        // `ready`
+        // `ready` (and no tier is drawn until then: tellTierDrawn)
         this.started = false;
+        this.tellTierDrawn();
         this.parts = {};
       } else {
         this.giveAll();

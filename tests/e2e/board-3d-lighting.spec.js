@@ -1319,6 +1319,78 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await sceneAtRest(page);
   });
 
+  test("Zen under Spot, back from 2D to the scene kept: nothing light, and no shadow, before its first frame", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]');
+    await setTheme(page, "zen");
+    await topView(page).enter3D();
+    await light(page, "spot");
+    const colors = await inks(page);
+    await expect.poll(() => ink(page)).toBe(colors.light);
+    // Out to 2D: the theme's own
+    await setUI(page, "board3D", false);
+    await expect.poll(() => ink(page)).toBe(colors.dark);
+    expect(
+      await page.evaluate(() => window.app.$store.state.ui.tierDrawn)
+    ).toBe(null);
+    // Back, to the same scene (kept, its context never lost), watching for
+    // a light class, a shadow or a tier drawn while it has not started
+    const kept = await page.evaluate((selector) => {
+      const vm = window.__vm.BoardScene;
+      window.__kept = vm;
+      window.__early = [];
+      const check = () => {
+        if (vm.started) return;
+        const classes = [...document.body.classList].filter((name) =>
+          name.startsWith("overScene")
+        );
+        const filter = getComputedStyle(
+          document.querySelector(`${selector} .q-icon`)
+        ).filter;
+        if (classes.length || filter !== "none") {
+          window.__early.push([...classes, filter]);
+        }
+      };
+      window.__watch = new MutationObserver(check);
+      window.__watch.observe(document.body, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+      window.__unwatch = window.app.$store.watch(
+        (state) => state.ui.tierDrawn,
+        (tier) => {
+          if (tier && !vm.started) window.__early.push(`tier ${tier}`);
+        },
+        { sync: true }
+      );
+      return Boolean(vm.scene) && !vm.started;
+    }, BUTTON);
+    expect(kept).toBe(true);
+    await setUI(page, "board3D", true);
+    await expect.poll(() => ink(page), { timeout: 30000 }).toBe(colors.light);
+    expect(
+      await page.evaluate(() => {
+        window.__watch.disconnect();
+        window.__unwatch();
+        const { BoardScene } = window.__vm;
+        return {
+          early: window.__early,
+          same: BoardScene === window.__kept,
+          started: BoardScene.started,
+          classes: [...document.body.classList]
+            .filter((name) => name.startsWith("overScene"))
+            .sort(),
+        };
+      })
+    ).toEqual({
+      early: [],
+      same: true,
+      started: true,
+      classes: ["overSceneDark", "overSceneShade"],
+    });
+  });
+
   test("Zen under Spot, the board turning: its squares keep their light to the corners", async ({
     page,
   }) => {
