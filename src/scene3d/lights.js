@@ -20,8 +20,15 @@ import {
   Scene,
   ShaderChunk,
   SpotLight,
+  Vector4,
   WebGLRenderTarget,
 } from "three";
+import {
+  FALLOFF,
+  FALLOFF_RADIUS,
+  FALLOFF_POWER,
+  FALLOFF_FLOOR,
+} from "../utils/lighting";
 
 const MAPS_INCLUDE = "#include <lights_fragment_maps>";
 const ROOM_DIFFUSE = "iblIrradiance += getIBLIrradiance( geometryNormal );";
@@ -81,6 +88,24 @@ export const LAMP_GAIN = 2;
 // lamps are three.js's points
 export const LAMP_SOFTNESS = 1;
 
+// The pool of light (the Spotlight setting, utils/lighting.js): everything a lit
+// material shows, its own light (emissive) too, is dimmed by its distance r
+// from the middle of the squares in the board's plane, whatever its height,
+// so that a piece is as bright as the square it stands on:
+//   1 − FALLOFF × (1 − (floor + (1 − floor) × exp(−(r / R)^power)))
+// R is FALLOFF_RADIUS of half the board's width (so the pool is as wide on
+// a board of any size), `power` FALLOFF_POWER and `floor` FALLOFF_FLOOR,
+// what is left far out. Fitted to Craig's Playtak board renders
+// (task-30-vignette-reference.jpg) against the Aaron theme from above:
+// their squares' brightness over the scene's, by r, on boards of 3 to 8. At
+// FALLOFF 0 (the default) the factor is 1 exactly, and nothing changes.
+// Uniforms: the same programs at any value. A piece in flight or a board in
+// its turn passes through the pool as it moves; nothing else moves it.
+// (the values are utils/lighting.js's, which the page reads without three.js)
+// The table takes the pool as everything on it does: it goes on dimming
+// outward from the board. The pool is round, and the same for every theme.
+export { FALLOFF, FALLOFF_RADIUS, FALLOFF_POWER, FALLOFF_FLOOR };
+
 // The uniforms softLamps gives every lit material: the lamps' spread and
 // gain at the softness in use (setLightLook), and H (lampScale) of the layout
 // the lamps hang over (updateLights). One set for the page, which has one
@@ -90,6 +115,9 @@ const LAMP_UNIFORMS = {
   uLampSpread: { value: LAMP_SPREAD * LAMP_SOFTNESS },
   uLampGain: { value: LAMP_GAIN },
   uLampHeight: { value: 1 },
+  // The pool of light (FALLOFF): how much of it there is, 1 over its
+  // radius in squares, its power and its floor
+  uLampFall: { value: new Vector4(0, 1, FALLOFF_POWER, FALLOFF_FLOOR) },
 };
 let softness = LAMP_SOFTNESS;
 const setLampSoftness = (value) => {
@@ -201,14 +229,44 @@ export function softLamps(shader) {
     );
 }
 
-// withoutRoomLight(shader) then softLamps(shader): every lit material's
-// onBeforeCompile calls it (pieces, surfaces, the table, highlights through
-// surfaceMaterial, counts, labels)
+const OPAQUE_INCLUDE = "#include <opaque_fragment>";
+// Before <opaque_fragment> (or what a material puts in its place: glass):
+// the pool of light (FALLOFF), on all the light the fragment gives off. The
+// fragment's place in the world is worked out from its place in the view
+// (no varying of its own): arithmetic only, no texture read.
+const POOL = /* glsl */ `
+  {
+    vec3 lampFallAt = cameraPosition - vViewPosition * mat3( viewMatrix );
+    outgoingLight *= mix( 1.0, uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) ), uLampFall.x );
+  }
+`;
+// A lit material's shader (onBeforeCompile's) in the pool of light. Throws
+// if three.js no longer has the code this changes, which would leave a part
+// of the scene out of the pool unseen.
+export function pooledLight(shader) {
+  if (!shader.fragmentShader.includes(OPAQUE_INCLUDE)) {
+    throw new Error(
+      `scene3d: the lit material's shader has no ${OPAQUE_INCLUDE} to put the pool of light before`
+    );
+  }
+  if (!shader.fragmentShader.includes("varying vec3 vViewPosition;")) {
+    throw new Error(
+      "scene3d: the lit material's shader has no vViewPosition to place the pool of light by"
+    );
+  }
+  shader.fragmentShader = shader.fragmentShader
+    .replace(PARS_INCLUDE, () => `${PARS_INCLUDE}\nuniform vec4 uLampFall;`)
+    .replace(OPAQUE_INCLUDE, () => `${POOL}\n${OPAQUE_INCLUDE}`);
+}
+
+// withoutRoomLight(shader), softLamps(shader), then pooledLight(shader):
+// every lit material's onBeforeCompile calls it (pieces, surfaces, the
+// table, highlights through surfaceMaterial, counts, labels)
 export function litShader(shader) {
   withoutRoomLight(shader);
   softLamps(shader);
+  pooledLight(shader);
 }
-
 // The lamps' softness in use (LAMP_SOFTNESS by default; setLightLook sets it)
 export const lampSoftness = () => softness;
 
@@ -546,7 +604,8 @@ export function lightNormal(look = {}, rig = "soft") {
 // SHADOW_RADIUS and LAMP_SOFTNESS (as ambient, keyLamp, fillLamps,
 // shadowStrength, shadowRadius and lampSoftness), and give the
 // environment's intensity (environment), which the level counts: see
-// setLightLook. `radiusScale` scales every lamp's softness
+// setLightLook. It may also give the pool of light (falloff, falloffRadius,
+// falloffPower, falloffFloor: FALLOFF). `radiusScale` scales every lamp's softness
 // (setShadowSize).
 export function createLights(
   layout,
@@ -583,6 +642,13 @@ export function setLightLook(group, look = {}) {
   const normal = lightNormal(look, group.userData.rig);
   group.userData.scale = { key, fill, normal };
   setLampSoftness(value("lampSoftness", LAMP_SOFTNESS));
+  group.userData.fall = {
+    amount: Math.min(1, value("falloff", FALLOFF)),
+    radius: Math.max(0.05, value("falloffRadius", FALLOFF_RADIUS)),
+    power: Math.max(0.1, value("falloffPower", FALLOFF_POWER)),
+    floor: Math.min(1, value("falloffFloor", FALLOFF_FLOOR)),
+  };
+  setFalloff(group);
   group.children.forEach((light) => {
     if (light.userData.ambient) {
       // With what the environment no longer lights (see above)
@@ -603,6 +669,32 @@ export function setLightLook(group, look = {}) {
     }
   });
 }
+
+// The pool of light's uniforms, for the look and the board's size in use
+const setFalloff = (group) => {
+  const { amount, radius, power, floor } = group.userData.fall || {
+    amount: FALLOFF,
+    radius: FALLOFF_RADIUS,
+    power: FALLOFF_POWER,
+    floor: FALLOFF_FLOOR,
+  };
+  const { layout } = group.userData;
+  const half = (layout ? layout.size : 2) / 2;
+  LAMP_UNIFORMS.uLampFall.value.set(amount, 1 / (radius * half), power, floor);
+};
+// The pool of light's uniforms, as the shaders have them now: [amount, 1 /
+// radius, power, floor]
+export const poolUniforms = () => ({
+  fall: LAMP_UNIFORMS.uLampFall.value.toArray(),
+});
+// What the pool of light leaves of the table far out (1 with no pool)
+export const falloffFar = (group) => {
+  const { amount, floor } = (group && group.userData.fall) || {
+    amount: 0,
+    floor: 1,
+  };
+  return 1 - amount * (1 - floor);
+};
 
 // A fill lamp's shadow test takes FILL_TAP_DENSITY taps a texel where the
 // key lamp's takes SHADOW_TAP_DENSITY: it is told so by its radius, given
@@ -832,7 +924,9 @@ export function updateLights(group, layout) {
   const { size } = layout;
   const H = lampScale(layout);
   const raise = group.userData.raise || 0;
+  group.userData.layout = layout;
   LAMP_UNIFORMS.uLampHeight.value = H;
+  setFalloff(group);
   group.children.forEach((light) => {
     const lamp = light.userData.lamp;
     if (!lamp) {

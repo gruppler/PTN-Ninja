@@ -423,6 +423,16 @@ kbd,
   }
 }
 
+// The controls the page floats over the board's space (the board's buttons,
+// the current move's, the analysis toolbar's) fade between their dark and
+// light colours as the 3D spotlight darkens the table under them (the
+// store's ui/overSceneDark), or as the theme changes
+.board-toggles .q-btn,
+.board-move .q-btn,
+.toolbar-analysis-container .button-container .q-btn {
+  transition: color 0.3s;
+}
+
 // The page extends under the system bars (viewport-fit=cover). Keep the footer
 // above the navigation bar, and the bar the theme's colour rather than the
 // manifest's.

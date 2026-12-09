@@ -58,6 +58,12 @@ const TUNED = {
   // Task 21's sky light, off
   skyLight: 0,
   skyFocus: 2,
+  // (task 30) The pool of light: none (the Spotlight setting is its amount,
+  // utils/lighting.js)
+  falloff: 0,
+  falloffRadius: 1,
+  falloffPower: 3,
+  falloffFloor: 0.2,
 };
 // The scene's tuning is TUNED, key for key (environment is read back through
 // the lights' scale, so to 5 places)

@@ -378,6 +378,7 @@ export default {
   "Skip to End on Load": "Skip to End on Load",
   Spectate: "Spectate",
   Spectator: "Spectator",
+  Spotlight: "Spotlight",
   "Stack Counts": "Stack Counts",
   "Start from Current Position": "Start from Current Position",
   "Starting Position": "Starting Position",

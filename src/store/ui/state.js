@@ -9,6 +9,7 @@ import {
 } from "../../utils/materials";
 import { migratePieceBorders } from "../../utils/pieceBorders";
 import { TIERS } from "../../utils/quality";
+import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../../utils/lighting";
 
 const defaultState = {
   offline: !navigator.onLine,
@@ -31,6 +32,9 @@ const defaultState = {
   board3DBuried: "fade",
   // How much of a faded buried piece shows
   board3DFadeBuriedOpacity: 0.6,
+  // How much the 3D view's lamps are gathered into a spotlight over the
+  // board (utils/lighting.js): 0, none, to 1
+  board3DSpotlight: DEFAULT_SPOTLIGHT,
   // The 3D view's materials (see utils/materials.js), and where they show:
   // "never", "unset" (on a theme without materials of its own) or
   // "always" (utils/materials.js MY_MATERIALS)
@@ -297,6 +301,8 @@ if (!["auto", ...TIERS].includes(state.board3DQuality)) {
 if (!TIERS.includes(state.board3DAutoQuality)) {
   state.board3DAutoQuality = null;
 }
+// Spotlight is an amount in its range
+state.board3DSpotlight = spotlightAmount(state.board3DSpotlight);
 
 // Orthographic was a switch of its own, and is now a perspective of 0
 if (!state.embed && LocalStorage.getItem("orthographic") === true) {

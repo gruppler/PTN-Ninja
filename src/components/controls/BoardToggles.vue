@@ -362,9 +362,7 @@ export default {
       return this.$store.state.ui.boardMenuSections;
     },
     fg() {
-      return this.$store.state.ui.theme.secondaryDark
-        ? "textLight"
-        : "textDark";
+      return this.$store.getters["ui/overSceneDark"] ? "textLight" : "textDark";
     },
     size() {
       return this.$store.state.ui.isSmallToggles ? "sm" : "md";

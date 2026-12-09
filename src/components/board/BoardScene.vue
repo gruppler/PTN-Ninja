@@ -48,6 +48,7 @@ import {
 } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
+import { spotlightAmount } from "../../utils/lighting";
 import {
   motionFactor,
   onSlowMotion,
@@ -203,6 +204,9 @@ export default {
       autoAllowed: !test || test.autoQuality === true,
       // The tier Auto has chosen for the session
       autoTier: autoSession.tier,
+      // The light and shade under the spotlight in use (TUNING_DEFAULTS
+      // with its amount of the pool), which the tuning panel's edits lie over
+      tuningBase: { ...TUNING_DEFAULTS },
       // What the tuning panel shows of the quality: the tier asked for and
       // the tier applied, and Auto's last check (the moving frames' median,
       // 75th percentile and period, in ms, and its verdict)
@@ -307,6 +311,12 @@ export default {
     },
     colors() {
       return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
+    },
+    // How much spotlight (utils/lighting.js): the Spotlight setting's
+    spotlight() {
+      return this.wanted
+        ? spotlightAmount(this.$store.state.ui.board3DSpotlight)
+        : null;
     },
     // What each part is made of (utils/materials.js resolveMaterials's)
     materials() {
@@ -494,6 +504,12 @@ export default {
       // (its programs perhaps made anew: no tier counts as compiled)
       this.tierChange.forget();
       this.given("theme");
+    },
+    // The spotlight's amount, shown at once
+    giveSpotlight(spotlight) {
+      if (!this.scene || this.lost || spotlight === null) return;
+      this.scene.setSpotlight(spotlight);
+      this.tuningBase = { ...TUNING_DEFAULTS, falloff: spotlight };
     },
     giveMaterials(materials) {
       if (!this.scene || this.lost || !materials) return;
@@ -752,6 +768,7 @@ export default {
       this.giveSize(this.metrics);
       this.giveLayout(this.layout);
       this.giveTheme(this.colors);
+      this.giveSpotlight(this.spotlight);
       this.giveMaterials(this.materials);
       this.giveFadedOpacity(this.$store.state.ui.board3DFadeBuriedOpacity);
       this.giveSquares(this.squares);
@@ -830,6 +847,9 @@ export default {
       this.scene.precompile();
       this.scene.setPaused(false);
       this.scene.render();
+      // (a frame drawn: the first, or the first after a lost context's
+      // restoration)
+      this.tellTierDrawn();
       this.$emit("ready");
     },
     // Sets the camera for `view`, and, while the scene shows, the DOM board's
@@ -1059,8 +1079,21 @@ export default {
       this.squaresTurn = null;
       this.piecesTurn = null;
     },
+    // (No tier is drawn while the context is lost: the board is drawn
+    // without the scene then, and what the page lays over it goes by the
+    // theme again, the store's ui/sceneSurround)
+    // The tier the scene draws at, for the store: none until it has drawn a
+    // frame (start), nor while its context is lost or restored and not yet
+    // drawn again, whatever tier is set meanwhile
+    tellTierDrawn() {
+      this.$store.commit(
+        "ui/SET_TIER_DRAWN",
+        this.started && !this.lost ? this.qualityReadout.applied : null
+      );
+    },
     onContextLost() {
       this.lost = true;
+      this.tellTierDrawn();
       this.stopPreparing();
       this.tierChange.cancel();
       this.forgetTurn();
@@ -1070,6 +1103,7 @@ export default {
     onContextRestored() {
       this.lost = false;
       this.started = false;
+      this.tellTierDrawn();
       this.parts = {};
       // Paused till its first frame, as when it was made: what it is given
       // again draws no frame into the hidden canvas, which would make every
@@ -1163,7 +1197,9 @@ export default {
             render: (h) =>
               h(SceneTuning, {
                 props: {
-                  defaults: TUNING_DEFAULTS,
+                  // (the values under the spotlight in use: what the
+                  // panel's edits lie over)
+                  defaults: this.tuningBase,
                   initial: values,
                   apply: (next) => scene.setTuning(next),
                   slow: motionFactor() !== 1,
@@ -1187,10 +1223,9 @@ export default {
   watch: {
     qualityInUse: "giveQuality",
     // The tier drawn, for what the Materials editor says of Low
+    // (none until a frame is drawn at it: tellTierDrawn)
     "qualityReadout.applied": {
-      handler(tier) {
-        this.$store.commit("ui/SET_TIER_DRAWN", tier);
-      },
+      handler: "tellTierDrawn",
       immediate: true,
     },
     // Auto chosen again after a tier chosen by hand starts afresh from the
@@ -1232,8 +1267,9 @@ export default {
         this.forgetTurn();
         this.stopView();
         // Back in 3D, every part is given again before the first frame and
-        // `ready`
+        // `ready` (and no tier is drawn until then: tellTierDrawn)
         this.started = false;
+        this.tellTierDrawn();
         this.parts = {};
       } else {
         this.giveAll();
@@ -1276,6 +1312,9 @@ export default {
       this.giveOutlined(this.outlined);
       this.giveSuggestions(this.suggestions);
       this.giveEvalBar(this.evalBar);
+    },
+    spotlight(spotlight, previous) {
+      if (!this.justGiven(previous)) this.giveSpotlight(spotlight);
     },
     materials(materials, previous) {
       if (!this.justGiven(previous)) this.giveMaterials(materials);

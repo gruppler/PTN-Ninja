@@ -3739,6 +3739,12 @@ $radius: 0.35em;
     color: var(--q-color-textLight);
     text-shadow: 0 0.05em 0.1em var(--q-color-textDark);
   }
+  // Over the 3D board it has no shadow, as the coordinates drawn on the
+  // 3D frame have none (Craig, 2026-12-09)
+  .board-scene &,
+  body.secondaryDark .board-scene & {
+    text-shadow: none;
+  }
 }
 .x-axis {
   z-index: 1;

@@ -44,6 +44,11 @@
  * children (and their children) between them.
  */
 
+import {
+  SPOTLIGHT_MAX,
+  SPOTLIGHT_MIN,
+  SPOTLIGHT_STEP,
+} from "../utils/lighting";
 import { HOTKEYS } from "../keymap";
 import { formatSpeed } from "../utils/animationSpeed";
 import {
@@ -447,6 +452,21 @@ export const SETTINGS = [
     min: 0,
     max: 1,
     step: 0.1,
+    category: "board",
+    section: "scene3d",
+    disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",
+    disabledHint: "settings.requires3D",
+    sync: "always",
+  }),
+  // How much the scene's lamps are gathered into a spotlight over the
+  // board (utils/lighting.js): none, the lighting as it is without, to all
+  ui("board3DSpotlight", {
+    label: "Spotlight",
+    keywords: ["dim", "lamp", "light", "lighting", "pool", "spot", "vignette"],
+    control: "slider",
+    min: SPOTLIGHT_MIN,
+    max: SPOTLIGHT_MAX,
+    step: SPOTLIGHT_STEP,
     category: "board",
     section: "scene3d",
     disabledWhen: (rootState) => getBoardView(rootState.ui) !== "3d",

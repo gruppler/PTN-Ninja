@@ -215,6 +215,13 @@ const SLIDERS = [
   // colour from above; its radiance and how tight its lobe is
   { key: "skyLight", label: "Sky light", max: 3, step: 0.05 },
   { key: "skyFocus", label: "Sky light focus", min: 0.5, max: 16, step: 0.5 },
+  // The pool of light (lights.js FALLOFF): how much of it, its radius as a
+  // share of half the board's width, how sharply it falls, and what is
+  // left far out
+  { key: "falloff", label: "Pool of light", max: 1, step: 0.05 },
+  { key: "falloffRadius", label: "Pool radius", min: 0.3, max: 3, step: 0.05 },
+  { key: "falloffPower", label: "Pool power", min: 0.5, max: 6, step: 0.1 },
+  { key: "falloffFloor", label: "Pool floor", max: 1, step: 0.01 },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would
@@ -236,10 +243,12 @@ const BLOCKED = [
 export default {
   name: "SceneTuning",
   props: {
-    // The scene's TUNING_DEFAULTS, and the values it starts with
+    // The light and shade under the spotlight in use (the scene's
+    // TUNING_DEFAULTS with the Spotlight setting's amount of the pool), and
+    // the values that differ from it to start with
     defaults: Object,
     initial: Object,
-    // Gives the scene a full set of values
+    // Gives the scene the values that differ from those
     apply: Function,
     // Whether every 3D animation takes twice as long (scene3d/slowMotion.js),
     // and what turns that on or off: for the page, not saved
@@ -288,6 +297,13 @@ export default {
       }`;
     },
   },
+  watch: {
+    // Another amount of spotlight: its values, with what was changed kept
+    // over them (the scene keeps those too)
+    defaults(defaults, previous) {
+      this.values = { ...defaults, ...this.changed(previous) };
+    },
+  },
   mounted() {
     this.block = (event) => {
       if (this.$el.contains(event.target)) {
@@ -329,22 +345,28 @@ export default {
     set(key, value) {
       this.setAll({ ...this.values, [key]: Number(value) });
     },
-    // Applies and saves a full set of values
-    setAll(values) {
-      this.values = values;
-      this.apply(this.values);
-      // Only what differs from the defaults is kept
+    // What differs from `defaults` in the values shown
+    changed(defaults = this.defaults) {
       const changed = {};
       Object.keys(this.values).forEach((name) => {
-        if (this.values[name] !== this.defaults[name]) {
+        if (this.values[name] !== defaults[name]) {
           changed[name] = this.values[name];
         }
       });
+      return changed;
+    },
+    // Applies and saves a full set of values: only what differs from the
+    // defaults is given and kept, so that it lies over whatever the
+    // Spotlight setting is
+    setAll(values) {
+      this.values = values;
+      const changed = this.changed();
+      this.apply(changed);
       storeTuning(Object.keys(changed).length ? changed : null);
     },
     reset() {
       this.values = { ...this.defaults };
-      this.apply(this.values);
+      this.apply({});
       storeTuning(null);
       this.message = "";
     },

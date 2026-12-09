@@ -144,6 +144,12 @@ import {
   measureRoomUp,
   ROOM_UP,
   setLightLook,
+  falloffFar,
+  poolUniforms,
+  FALLOFF,
+  FALLOFF_RADIUS,
+  FALLOFF_POWER,
+  FALLOFF_FLOOR,
   raiseKeyShadow,
   shadowCeilings,
   updateLights,
@@ -197,6 +203,7 @@ import {
   turnAt,
 } from "./motion";
 import { stackKey } from "./stacking";
+import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../utils/lighting";
 import {
   SOFTNESS_SIZE,
   applyTier,
@@ -285,7 +292,9 @@ const LETTERS_FADE = 0.7;
 // variation and its colour variation at Contrast 1 (textures.js WOOD_SHADE
 // and WOOD_CONTRAST_MAX), for Craig to tune. And a prototype again, off:
 // the sky light's radiance and how tight its lobe is (SKY_LIGHT,
-// SKY_FOCUS).
+// SKY_FOCUS). Then the pool of light (lights.js FALLOFF and its radius,
+// power and floor): none of it here; the
+// Spotlight setting is its amount (setSpotlight).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -315,6 +324,10 @@ export const TUNING_DEFAULTS = Object.freeze({
   woodContrastMax: WOOD_CONTRAST_MAX,
   skyLight: SKY_LIGHT,
   skyFocus: SKY_FOCUS,
+  falloff: FALLOFF,
+  falloffRadius: FALLOFF_RADIUS,
+  falloffPower: FALLOFF_POWER,
+  falloffFloor: FALLOFF_FLOOR,
 });
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
@@ -721,12 +734,25 @@ export function createScene(
     }
     tableMaterial.color.copy(tableColor).multiplyScalar(lit);
     tableMaterial.emissive.copy(tableColor).multiplyScalar(own);
-    clearColor.copy(tableColor).multiplyScalar(edge);
+    // (far out, in the pool of light, the table is as dark as the pool
+    // leaves it, and so is what it fades into)
+    clearColor.copy(tableColor).multiplyScalar(edge * falloffFar(lights));
     renderer.setClearColor(clearColor, 1);
   };
 
-  // The light and shade as last given to setTuning
+  // The light and shade in use: the defaults with the spotlight's amount
+  // (setSpotlight), and what setTuning last gave over them
   let tuning = { ...TUNING_DEFAULTS };
+  // How much spotlight (lighting.js: the pool of light's amount, 0 to 1),
+  // and what setTuning last gave (only what it named)
+  let spotlight = DEFAULT_SPOTLIGHT;
+  let tuned = {};
+  // The light and shade the spotlight and setTuning's values ask for
+  const tuningWanted = () => ({
+    ...TUNING_DEFAULTS,
+    falloff: spotlight,
+    ...tuned,
+  });
   // The environment's intensity, scaled as the lights are (lights.js's
   // lightNormal), which count it in the level
   const lightEnvironment = () => {
@@ -3505,6 +3531,40 @@ export function createScene(
     }
   };
 
+  // Lights and shades the scene with `next` (a whole set, as TUNING_DEFAULTS
+  // has them), and draws a frame, the shadows too where their softness
+  // changed
+  const showTuning = (next) => {
+    // Another softness: a frame, with the shadow maps drawn again as
+    // before (the maps are the same under PCF; only the test reads them
+    // wider)
+    if (next.shadowRadius !== tuning.shadowRadius) {
+      shadowsDirty = true;
+    }
+    tuning = next;
+    if (lights) {
+      setLightLook(lights, tuning);
+    }
+    lightEnvironment();
+    lightTable();
+    contact.setLook({
+      strength: tuning.contactStrength,
+      spread: tuning.contactSpread,
+      feather: tuning.contactFeather,
+      cap: tuning.capBoardShade,
+    });
+    setStackContact(stack, {
+      strength: tuning.stackStrength,
+      reach: tuning.stackReach,
+      feather: tuning.stackFeather,
+      soften: tuning.stackSoften,
+      fade: tuning.stackFade,
+    });
+    edgeBand.value = tuning.edgeBand;
+    glassShared.uGlassReflection.value = tuning.glassReflection;
+    setLookTuning(look, tuning);
+    invalidate();
+  };
   const api = {
     // Sizes the drawing buffer for a canvas of this CSS size, but leaves the
     // canvas's style alone: its owner sizes it. readPixel takes CSS px, so it
@@ -3781,48 +3841,40 @@ export function createScene(
     },
 
     // The light and shade: `values` as TUNING_DEFAULTS has them, any left
-    // out at its default. Draws one frame.
+    // out at its default (the pool's amount: the spotlight's). Draws one
+    // frame.
     setTuning(values = {}) {
       if (disposed) {
         return;
       }
-      const next = { ...TUNING_DEFAULTS };
-      Object.keys(next).forEach((key) => {
+      tuned = {};
+      Object.keys(TUNING_DEFAULTS).forEach((key) => {
         const value = values && values[key];
         if (typeof value === "number" && Number.isFinite(value)) {
-          next[key] = Math.max(0, value);
+          tuned[key] = Math.max(0, value);
         }
       });
-      // Another softness: a frame, with the shadow maps drawn again as
-      // before (the maps are the same under PCF; only the test reads them
-      // wider)
-      if (next.shadowRadius !== tuning.shadowRadius) {
-        shadowsDirty = true;
-      }
-      tuning = next;
-      if (lights) {
-        setLightLook(lights, tuning);
-      }
-      lightEnvironment();
-      lightTable();
-      contact.setLook({
-        strength: tuning.contactStrength,
-        spread: tuning.contactSpread,
-        feather: tuning.contactFeather,
-        cap: tuning.capBoardShade,
-      });
-      setStackContact(stack, {
-        strength: tuning.stackStrength,
-        reach: tuning.stackReach,
-        feather: tuning.stackFeather,
-        soften: tuning.stackSoften,
-        fade: tuning.stackFade,
-      });
-      edgeBand.value = tuning.edgeBand;
-      glassShared.uGlassReflection.value = tuning.glassReflection;
-      setLookTuning(look, tuning);
-      invalidate();
+      showTuning(tuningWanted());
     },
+
+    // How much spotlight (lighting.js: 0, none, the lighting as it is
+    // without, to 1), with setTuning's values over it. Shown at once: it
+    // follows the hand on the slider. Uniforms only: no program is compiled
+    // and no shadow map made again.
+    setSpotlight(amount) {
+      if (disposed) {
+        return;
+      }
+      const next = spotlightAmount(amount);
+      if (next === spotlight) {
+        return;
+      }
+      spotlight = next;
+      showTuning(tuningWanted());
+    },
+
+    // How much spotlight (setSpotlight's)
+    spotlight: () => spotlight,
 
     // For a test: draws the stack contact with its overhang (materials.js
     // STACK_FRAGMENT) or, `on` false, as it was without it. Draws one frame.
@@ -4740,6 +4792,9 @@ export function createScene(
         outlined: placed
           .filter((piece) => outlinedIds.has(piece.id) && !piece.faded)
           .map((piece) => piece.id),
+        // The square part of the board as it lies: its turn about y and
+        // its lift (0 and 0 at rest)
+        bodyLies: { yaw: body.rotation.y, lift: body.position.y },
         // The panel's pattern frame: its turn about y (PANEL_TURN under
         // the board, 0 beside it), and its rails' inside and outside
         // (materials.js setSurfaceRails), in its own position; null with
@@ -4839,6 +4894,8 @@ export function createScene(
         // Each lamp's shadow map size, softness, and whether its map is drawn
         // with the shadows, the key lamp first
         lamps: lights ? lampShadows(lights) : [],
+        // The pool of light's uniforms (lights.js poolUniforms)
+        pool: poolUniforms(),
         moving,
         animating: animations.length > 0,
         // The last tier setQuality applied: { tier, frame (the frame drawn

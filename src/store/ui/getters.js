@@ -8,6 +8,7 @@ import { GIF_URL, PNG_URL, SHORTENER_SERVICE } from "../../constants";
 import { getBoardView } from "../../utils/boardView";
 import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
 import { resolveMaterials, shownMaterialSet } from "../../utils/materials";
+import { spotlightAmount, surroundings } from "../../utils/lighting";
 
 THEMES.forEach((theme) => {
   theme.name = i18n.t("theme." + theme.id);
@@ -277,6 +278,24 @@ export const urlUnshort = () => async (id) => {
 };
 
 export const boardView = (state) => getBoardView(state);
+
+// The table in the 3D scene under the Spotlight setting's amount
+// (utils/lighting.js surroundings): whether the controls the page floats
+// over it are light, as on a dark background (`dark`), and its colour as
+// drawn under them (`table`). The theme's own outside the 3D view, and
+// until a scene draws.
+export const sceneSurround = (state) =>
+  surroundings(
+    state.theme,
+    getBoardView(state) === "3d" && state.tierDrawn
+      ? spotlightAmount(state.board3DSpotlight)
+      : null
+  );
+// Whether the controls floated over the board's space (the board's buttons,
+// the current move's, the analysis toolbar's) are light: the one answer
+// they all read. What lies on the board's own frame (the move number, the
+// clocks) keeps the theme's own (secondaryDark).
+export const overSceneDark = (state, getters) => getters.sceneSurround.dark;
 
 // Whether the file letters lie between the board and the reserve under it,
 // for a board laid out vertically or not (`vertical`): with the reserve
