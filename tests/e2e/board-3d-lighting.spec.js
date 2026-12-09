@@ -24,7 +24,6 @@ const {
   LIGHTING,
   LIGHTING_PRESETS,
   OVERLAY_CONTRAST,
-  contrastOver,
   lightingInUse,
   lightingPreset,
 } = require("../../src/utils/lighting.js");
@@ -290,12 +289,13 @@ test.describe("the scene's lighting", () => {
     Object.entries(INDOOR).forEach(([key, value]) =>
       expect(state.tuning[key], key).toBeCloseTo(value, 5)
     );
-    // The uniforms the shaders read: no pool at all, the table dimmed no
-    // further, and the key lamp's cone the literal the shadows' reach had
+    // The uniforms the shaders read: no pool at all, the surroundings
+    // dimmed no further (from half the 6x6 squares' width outward, were
+    // they), and the key lamp's cone the literal the shadows' reach had
     // (tan 0.62 to six places). With the amount 0 the pool's factor,
     // mix(1, x, 0), is 1 exactly for any finite x: nothing is multiplied.
     expect(state.pool.fall[0]).toBe(0);
-    expect(state.pool.table).toEqual([1, 1]);
+    expect(state.pool.table).toEqual([1, 1, 3]);
     expect(state.pool.keyTan).toBe(0.713909);
     const [amount, inverseRadius, power, floor] = state.pool.fall;
     [0, 1, 3, 40].forEach((r) => {
@@ -820,42 +820,211 @@ test.describe("Spot's table, and what the page lays over it", () => {
     expect(await surround(page)).toMatchObject({ dark: true, dim: 1 });
   });
 
-  test("every built-in theme under Spot: what lies over the table reads against it", async ({
+  // What the page lays over the scene, by who reads the store for its
+  // colour: the board's buttons, the current move's button, the analysis
+  // toolbar's, the move number and the clocks
+  const OVERLAYS = {
+    "board buttons": ".board-toggles .q-btn",
+    "current move": ".board-move .q-btn",
+    "analysis toolbar": ".toolbar-analysis-container .button-container .q-btn",
+    "move number": ".move-number",
+    clocks: ".game-time",
+  };
+  // Each of those drawn over the scene now: its colour as drawn at full
+  // opacity ([r, g, b]; the analysis toolbar's idle icons are at 35%
+  // opacity under every lighting, by design, and are judged by their colour
+  // at 100%), and the mean colour of the scene's pixels behind its box.
+  // One with a ground of its own (a chip, a disc) is not over the scene
+  // and is left out.
+  const overlaid = (page) =>
+    page.evaluate((overlays) => {
+      const vm = window.__vm.BoardScene;
+      const canvas = vm.$el;
+      const area = canvas.getBoundingClientRect();
+      const ratio = canvas.width / area.width;
+      vm.scene.readPixel(0, 0);
+      const gl = vm.$el.getContext("webgl2");
+      const numbers = (color) => color.match(/[\d.]+/g).map(Number);
+      const behind = (box) => {
+        const x0 = Math.max(0, Math.round((box.left - area.left) * ratio));
+        const y0 = Math.max(0, Math.round((box.top - area.top) * ratio));
+        const x1 = Math.min(
+          gl.drawingBufferWidth,
+          Math.round((box.right - area.left) * ratio)
+        );
+        const y1 = Math.min(
+          gl.drawingBufferHeight,
+          Math.round((box.bottom - area.top) * ratio)
+        );
+        const w = x1 - x0;
+        const h = y1 - y0;
+        if (w < 2 || h < 2) return null;
+        const data = new Uint8Array(w * h * 4);
+        gl.readPixels(
+          x0,
+          gl.drawingBufferHeight - y1,
+          w,
+          h,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          data
+        );
+        const sum = [0, 0, 0];
+        for (let i = 0; i < data.length; i += 4) {
+          sum[0] += data[i];
+          sum[1] += data[i + 1];
+          sum[2] += data[i + 2];
+        }
+        return sum.map((value) => value / (w * h));
+      };
+      const ownGround = (el, box) => {
+        const x = (box.left + box.right) / 2;
+        const y = (box.top + box.bottom) / 2;
+        for (let at = el; at && at !== document.body; at = at.parentElement) {
+          if (at.contains(canvas)) return false;
+          const ground = numbers(getComputedStyle(at).backgroundColor);
+          const within = at.getBoundingClientRect();
+          if (
+            (ground.length < 4 || ground[3] > 0.5) &&
+            x >= within.left &&
+            x <= within.right &&
+            y >= within.top &&
+            y <= within.bottom
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+      const out = [];
+      Object.entries(overlays).forEach(([reader, selector]) => {
+        document.querySelectorAll(selector).forEach((el) => {
+          const box = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          if (!box.width || !box.height || style.visibility === "hidden") {
+            return;
+          }
+          if (ownGround(el, box)) return;
+          const ground = behind(box);
+          if (!ground) return;
+          out.push({
+            reader,
+            ink: numbers(style.color).slice(0, 3),
+            ground,
+            at: [Math.round(box.left), Math.round(box.top)],
+          });
+        });
+      });
+      return out;
+    }, OVERLAYS);
+  const contrast = (a, b) => {
+    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    return (high + 0.05) / (low + 0.05);
+  };
+
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 390, height: 844 },
+  ]) {
+    const named = `${viewport.width}x${viewport.height}`;
+    test(`every built-in theme under Spot, ${named}: all that lies over the scene reads against the pixels behind it`, async ({
+      page,
+    }) => {
+      test.setTimeout(480000);
+      await page.setViewportSize(viewport);
+      await loadPTN(
+        page,
+        '[Size "6"]\n\n1. a1 {clock1:4:32} f6 {clock2:4:30}\n2. c3 {clock1:4:20} d4 {clock2:4:11}'
+      );
+      await setUI(page, "showPTN", false);
+      await setUI(page, "showText", false);
+      await setUI(page, "gameTimer", true);
+      await setUI(page, "board3DLighting", "spot");
+      await topView(page).enter3D();
+      // (the tilt a fresh user has)
+      await page.evaluate(() => {
+        window.__vm.Board.boardRotation =
+          window.app.$store.state.ui.defaults.boardRotation;
+      });
+      await sceneAtRest(page);
+      const ids = await page.evaluate(() =>
+        window.app.$store.getters["ui/themes"]
+          .filter((theme) => theme.isBuiltIn)
+          .map(({ id }) => id)
+      );
+      expect(ids.length).toBeGreaterThan(10);
+      const dimmed = [];
+      for (const id of ids) {
+        await setTheme(page, id);
+        const { dark, dim } = await surround(page);
+        if (dim < 1) dimmed.push([id, dim]);
+        const colors = await inks(page);
+        await expect
+          .poll(() => ink(page), { message: id })
+          .toBe(dark ? colors.light : colors.dark);
+        await sceneAtRest(page);
+        const seen = await overlaid(page);
+        // Every reader has something over the scene to judge
+        expect(
+          [...new Set(seen.map(({ reader }) => reader))].sort(),
+          id
+        ).toEqual(Object.keys(OVERLAYS).sort());
+        seen.forEach(({ reader, ink, ground, at }) => {
+          expect(
+            contrast(ink, ground),
+            `${id}, ${named}: ${reader} at ${at}, ${ink} over ${ground.map(
+              Math.round
+            )}`
+          ).toBeGreaterThanOrEqual(OVERLAY_CONTRAST);
+        });
+      }
+      // The themes whose surroundings are dimmed further than the pool
+      expect(dimmed).toEqual([
+        ["aer", 0.56],
+        ["atlas", 0.98],
+        ["paper", 0.38],
+        ["zen", 0.54],
+      ]);
+    });
+  }
+
+  test("Zen under Spot, the scene's context lost: the theme's dark buttons over the board that shows instead", async ({
     page,
   }) => {
     await loadPTN(page, '[Size "6"]');
+    await setTheme(page, "zen");
     await topView(page).enter3D();
-    await setUI(page, "board3DLighting", "spot");
-    const themes = await page.evaluate(async () => {
-      const { state, getters, dispatch } = window.app.$store;
-      const out = [];
-      for (const { id } of getters["ui/themes"].filter(
-        (theme) => theme.isBuiltIn
-      )) {
-        await dispatch("ui/SET_THEME", id);
-        const { dark, dim, table } = getters["ui/sceneSurround"];
-        const { textLight, textDark } = state.ui.theme.colors;
-        out.push({ id, dark, dim, table, ink: dark ? textLight : textDark });
-      }
-      return out;
+    await light(page, "spot");
+    const colors = await inks(page);
+    await expect.poll(() => ink(page)).toBe(colors.light);
+    expect(await surround(page)).toMatchObject({ dark: true });
+    const lose = await page.evaluate(() => {
+      const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+      window.__lose = gl.getExtension("WEBGL_lose_context");
+      if (window.__lose) window.__lose.loseContext();
+      return Boolean(window.__lose);
     });
-    expect(themes.length).toBeGreaterThan(10);
-    themes.forEach(({ id, dim, table, ink }) => {
-      expect(
-        contrastOver(ink, table),
-        `${id}: ${ink} over ${table}`
-      ).toBeGreaterThanOrEqual(OVERLAY_CONTRAST);
-      expect(dim, id).toBeGreaterThan(0);
-    });
-    // The themes whose table is dimmed further than the pool, for that
+    test.skip(!lose, "this browser can't lose a context on request");
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.sceneState))
+      .toBe("lost");
+    // The theme's own answer, for the light board drawn without the scene
+    expect(await surround(page)).toMatchObject({ dark: false, dim: 1 });
+    await expect.poll(() => ink(page)).toBe(colors.dark);
     expect(
-      themes.filter(({ dim }) => dim < 1).map(({ id, dim }) => [id, dim])
-    ).toEqual([
-      ["aer", 0.56],
-      ["atlas", 0.98],
-      ["paper", 0.38],
-      ["zen", 0.54],
-    ]);
+      await page.evaluate(() =>
+        document.body.classList.contains("overSceneDark")
+      )
+    ).toBe(false);
+    // The scene back: the dimmed surroundings' again
+    await page.evaluate(() => window.__lose.restoreContext());
+    await expect
+      .poll(() => page.evaluate(() => window.__vm.Board.sceneState), {
+        timeout: 120000,
+      })
+      .toBe("ready");
+    expect(await surround(page)).toMatchObject({ dark: true });
+    await expect.poll(() => ink(page)).toBe(colors.light);
   });
 });
 

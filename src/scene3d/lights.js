@@ -20,7 +20,7 @@ import {
   Scene,
   ShaderChunk,
   SpotLight,
-  Vector2,
+  Vector3,
   Vector4,
   WebGLRenderTarget,
 } from "three";
@@ -114,9 +114,13 @@ const LAMP_TAN = Number(Math.tan(LAMP_ANGLE).toFixed(6));
 // its turn passes through the pool as it moves; nothing else moves it.
 // (the values are utils/lighting.js's, which the page reads without three.js)
 // The table takes FALLOFF_TABLE of the pool (all of it: it goes on dimming
-// outward from the board), and may be dimmed further for the theme (a
-// look's tableDim, utils/lighting.js surroundings's `dim`), so that what
-// the page lays over it can be read.
+// outward from the board). Everything outside the squares (the frame, the
+// panel and the unplayed pieces on it, the table) may be dimmed further for
+// the theme (a look's tableDim, utils/lighting.js surroundings's `dim`), so
+// that what the page lays over it can be read: by plan position, like the
+// pool, from the squares' edge outward over SURROUND_BAND of a square, so
+// that the squares and the pieces on them are as the pool alone leaves
+// them, and a piece on its way to or from the panel passes through it.
 export { FALLOFF, FALLOFF_RADIUS, FALLOFF_POWER, FALLOFF_FLOOR, FALLOFF_TABLE };
 
 // The uniforms softLamps gives every lit material: the lamps' spread and
@@ -135,9 +139,10 @@ const LAMP_UNIFORMS = {
   // The pool of light (FALLOFF): how much of it there is, 1 over its
   // radius in squares, its power and its floor
   uLampFall: { value: new Vector4(0, 1, FALLOFF_POWER, FALLOFF_FLOOR) },
-  // (and how much of it the table takes, FALLOFF_TABLE, and how much
-  // further the table is dimmed: a look's tableDim)
-  uTableFall: { value: new Vector2(FALLOFF_TABLE, 1) },
+  // (and how much of it the table takes, FALLOFF_TABLE, how much further
+  // all that lies outside the squares is dimmed, a look's tableDim, and
+  // half the squares' width, where that begins)
+  uTableFall: { value: new Vector3(FALLOFF_TABLE, 1, 1) },
 };
 let softness = LAMP_SOFTNESS;
 const setLampSoftness = (value) => {
@@ -257,18 +262,20 @@ const OPAQUE_INCLUDE = "#include <opaque_fragment>";
 const POOL = /* glsl */ `
   {
     vec3 lampFallAt = cameraPosition - vViewPosition * mat3( viewMatrix );
-    outgoingLight *= mix( 1.0, ( uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) ) )POOL_DIM, POOL_AMOUNT );
+    float lampFallOut = smoothstep( uTableFall.z, uTableFall.z + SURROUND_BAND, max( abs( lampFallAt.x ), abs( lampFallAt.z ) ) );
+    outgoingLight *= mix( 1.0, ( uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) ) ) * mix( 1.0, uTableFall.y, lampFallOut ), POOL_AMOUNT );
   }
 `;
-// How much of the pool a material takes: all of it, or the table's share,
-// and the table's further dimming
+// How wide the step from the squares' light to their surroundings' is, in
+// squares (the frame's inner edge)
+const SURROUND_BAND = 0.15;
+// How much of the pool a material takes: all of it, or the table's share
 const POOL_WHOLE = "uLampFall.x";
 const POOL_TABLE = "uLampFall.x * uTableFall.x";
-const POOL_TABLE_DIM = " * uTableFall.y";
 // A lit material's shader (onBeforeCompile's) in the pool of light. Throws
 // if three.js no longer has the code this changes, which would leave a part
 // of the scene out of the pool unseen.
-export function pooledLight(shader, amount = POOL_WHOLE, dim = "") {
+export function pooledLight(shader, amount = POOL_WHOLE) {
   if (!shader.fragmentShader.includes(OPAQUE_INCLUDE)) {
     throw new Error(
       `scene3d: the lit material's shader has no ${OPAQUE_INCLUDE} to put the pool of light before`
@@ -282,14 +289,14 @@ export function pooledLight(shader, amount = POOL_WHOLE, dim = "") {
   shader.fragmentShader = shader.fragmentShader
     .replace(
       PARS_INCLUDE,
-      () => `${PARS_INCLUDE}\nuniform vec4 uLampFall;\nuniform vec2 uTableFall;`
+      () => `${PARS_INCLUDE}\nuniform vec4 uLampFall;\nuniform vec3 uTableFall;`
     )
     .replace(
       OPAQUE_INCLUDE,
       () =>
         `${POOL.replace("POOL_AMOUNT", amount).replace(
-          "POOL_DIM",
-          dim
+          /SURROUND_BAND/g,
+          SURROUND_BAND.toFixed(2)
         )}\n${OPAQUE_INCLUDE}`
     );
 }
@@ -302,12 +309,11 @@ export function litShader(shader) {
   softLamps(shader);
   pooledLight(shader);
 }
-// litShader for the table, which takes FALLOFF_TABLE of the pool, dimmed
-// further by a look's tableDim
+// litShader for the table, which takes FALLOFF_TABLE of the pool
 export function litTableShader(shader) {
   withoutRoomLight(shader);
   softLamps(shader);
-  pooledLight(shader, POOL_TABLE, POOL_TABLE_DIM);
+  pooledLight(shader, POOL_TABLE);
 }
 
 // The lamps' softness in use (LAMP_SOFTNESS by default; setLightLook sets it)
@@ -740,10 +746,11 @@ export function setLightLook(group, look = {}) {
   const normal = lightNormal(look, group.userData.rig);
   group.userData.scale = { key, fill, normal };
   setLampSoftness(value("lampSoftness", LAMP_SOFTNESS));
-  LAMP_UNIFORMS.uTableFall.value.set(
-    Math.min(1, value("falloffTable", FALLOFF_TABLE)),
-    Math.min(1, value("tableDim", 1))
+  LAMP_UNIFORMS.uTableFall.value.x = Math.min(
+    1,
+    value("falloffTable", FALLOFF_TABLE)
   );
+  LAMP_UNIFORMS.uTableFall.value.y = Math.min(1, value("tableDim", 1));
   group.userData.fall = {
     amount: Math.min(1, value("falloff", FALLOFF)),
     radius: Math.max(0.05, value("falloffRadius", FALLOFF_RADIUS)),
@@ -807,10 +814,11 @@ const setFalloff = (group) => {
   };
   const half = (group.userData.layout ? group.userData.layout.size : 2) / 2;
   LAMP_UNIFORMS.uLampFall.value.set(amount, 1 / (radius * half), power, floor);
+  LAMP_UNIFORMS.uTableFall.value.z = half;
 };
 // The pool of light's uniforms and the key lamp's cone, as the shaders have
-// them now: [amount, 1 / radius, power, floor], [the table's share, its
-// further dimming], the tangent
+// them now: [amount, 1 / radius, power, floor], [the table's share, the
+// surroundings' further dimming, half the squares' width], the tangent
 export const poolUniforms = () => ({
   fall: LAMP_UNIFORMS.uLampFall.value.toArray(),
   table: LAMP_UNIFORMS.uTableFall.value.toArray(),
