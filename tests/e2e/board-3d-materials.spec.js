@@ -276,6 +276,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
+  // (the page is the worker's, shared with the specs after this one: the
+  // explorer answers them again)
+  await page.unroute(/takexplorer/);
   // (the specs' baseline back: helpers.js PLAIN_THEMES without their
   // materials)
   for (const id of PLAIN_THEMES) {
