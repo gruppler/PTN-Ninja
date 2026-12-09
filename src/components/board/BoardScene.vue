@@ -846,6 +846,8 @@ export default {
     },
     start() {
       this.started = true;
+      // (Again after a lost context's restoration: onContextLost)
+      this.$store.commit("ui/SET_TIER_DRAWN", this.qualityReadout.applied);
       // The first frame shows the view as it is, eased from nothing. Until
       // now the scene was paused, so that nothing it was given drew a frame
       // into the hidden canvas.
@@ -1086,8 +1088,12 @@ export default {
       this.squaresTurn = null;
       this.piecesTurn = null;
     },
+    // (No tier is drawn while the context is lost: the board is drawn
+    // without the scene then, and what the page lays over it goes by the
+    // theme again, the store's ui/sceneSurround)
     onContextLost() {
       this.lost = true;
+      this.$store.commit("ui/SET_TIER_DRAWN", null);
       this.stopPreparing();
       this.tierChange.cancel();
       this.forgetTurn();
@@ -1211,6 +1217,7 @@ export default {
   watch: {
     qualityInUse: "giveQuality",
     // The tier drawn, for what the Materials editor says of Low
+    // (none while the scene's context is lost: onContextLost)
     "qualityReadout.applied": {
       handler(tier) {
         this.$store.commit("ui/SET_TIER_DRAWN", tier);
