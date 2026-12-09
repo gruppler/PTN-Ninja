@@ -989,12 +989,18 @@ test.describe("Spot's table, and what the page lays over it", () => {
   }
 
   // The glyphs of the buttons laid over the scene (those without a ground
-  // of their own)
+  // of their own: the flat ones, and the analysis source's with its
+  // visuals off)
   const GLYPHS = [
-    ".board-toggles .q-btn--flat .q-icon",
-    ".board-move .q-btn--flat .q-icon",
-    ".toolbar-analysis-container .button-container .q-btn--flat .q-icon",
-  ].join(", ");
+    ".board-toggles",
+    ".board-move",
+    ".toolbar-analysis-container .button-container",
+  ]
+    .flatMap((within) => [
+      `${within} .q-btn--flat .q-icon`,
+      `${within} .q-btn.dimmed-btn .q-icon`,
+    ])
+    .join(", ");
   // Each of those as the page shows it now: the contrast of its colour (at
   // full opacity, as OVERLAYS' are judged) against the mean of the pixels
   // immediately around its glyph, within 2 px of it, where its shadow is.
@@ -1108,6 +1114,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
           );
           out.push({
             icon: el.className.replace("q-icon mdi ", ""),
+            source: Boolean(el.closest(".bot-selector-toggle")),
             contrast: (high + 0.05) / (low + 0.05),
             ring: ring.map(Math.round),
           });
@@ -1138,6 +1145,13 @@ test.describe("Spot's table, and what the page lays over it", () => {
       await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. c3 d4');
       await setUI(page, "showPTN", false);
       await setUI(page, "showText", false);
+      // (the analysis visuals off: its source's button has no disc then)
+      for (const key of ["showAnalysisBoard", "showEval"]) {
+        await setUI(page, key, false);
+      }
+      await page.evaluate(() =>
+        window.app.$store.dispatch("analysis/SET", ["showEvalMarks", false])
+      );
       await setTheme(page, "zen");
       await topView(page).enter3D();
       // Indoor: dark buttons, no shadow, no class for one
@@ -1166,6 +1180,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
         await page.mouse.move(viewport.width / 2, viewport.height / 2);
         const seen = await ringed(page);
         expect(seen.length, view).toBeGreaterThan(5);
+        expect(seen.filter(({ source }) => source).length, view).toBe(1);
         // (measured 2026-12-09, GPU: from 3.16, the phone from above, to
         // 3.9 at the least; without the shadow 1.79 to 2.19)
         seen.forEach(({ icon, contrast, ring }) => {
@@ -1232,7 +1247,56 @@ test.describe("Spot's table, and what the page lays over it", () => {
         document.body.classList.contains("overSceneShade")
       )
     ).toBe(false);
-    // The scene back: the dimmed surroundings' again
+    // A Quality chosen while it is lost changes nothing of that: no frame
+    // is drawn at it yet
+    const overlay = () =>
+      page.evaluate(() => ({
+        tier: window.app.$store.state.ui.tierDrawn,
+        classes: [...document.body.classList].filter((name) =>
+          name.startsWith("overScene")
+        ),
+      }));
+    // (through the tier a test pins, which stands in for the setting)
+    const pinned = await page.evaluate(() => {
+      const was = window.__vm.BoardScene.pinnedQuality;
+      window.__vm.BoardScene.pinnedQuality = "low";
+      return was;
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__vm.BoardScene.qualityReadout.applied)
+      )
+      .toBe("low");
+    expect(await overlay()).toEqual({ tier: null, classes: [] });
+    expect(await surround(page)).toMatchObject({ dark: false, dim: 1 });
+    expect(await ink(page)).toBe(colors.dark);
+    // The scene back, at the other tier: light again only once it has
+    // drawn a frame (never while the scene has not started)
+    await page.evaluate(() => {
+      window.__early = [];
+      const check = () => {
+        if (
+          document.body.classList.contains("overSceneDark") &&
+          !window.__vm.BoardScene.started
+        ) {
+          window.__early.push(window.__vm.Board.sceneState);
+        }
+      };
+      window.__watch = new MutationObserver(check);
+      window.__watch.observe(document.body, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+      window.__unwatch = window.app.$store.watch(
+        (state) => state.ui.tierDrawn,
+        (tier) => {
+          if (tier && !window.__vm.BoardScene.started) {
+            window.__early.push(`tier ${tier}`);
+          }
+        },
+        { sync: true }
+      );
+    });
     await page.evaluate(() => window.__lose.restoreContext());
     await expect
       .poll(() => page.evaluate(() => window.__vm.Board.sceneState), {
@@ -1241,6 +1305,115 @@ test.describe("Spot's table, and what the page lays over it", () => {
       .toBe("ready");
     expect(await surround(page)).toMatchObject({ dark: true });
     await expect.poll(() => ink(page)).toBe(colors.light);
+    expect((await overlay()).tier).toBe("low");
+    expect(
+      await page.evaluate(() => {
+        window.__watch.disconnect();
+        window.__unwatch();
+        return window.__early;
+      })
+    ).toEqual([]);
+    await page.evaluate((pinned) => {
+      window.__vm.BoardScene.pinnedQuality = pinned;
+    }, pinned);
+    await sceneAtRest(page);
+  });
+
+  test("Zen under Spot, the board turning: its squares keep their light to the corners", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]');
+    await setTheme(page, "zen");
+    await topView(page).enter3D();
+    // (zoomed out, so that the turning board's corners stay in the picture)
+    await page.evaluate(() => {
+      window.__vm.Board.zoom = 0.65;
+    });
+    await light(page, "spot");
+    expect((await surround(page)).dim).toBeLessThan(1);
+    // Places on the squares, in the board's own frame: its corners' and
+    // its edges' outermost, and the corner squares' middles
+    const places = [];
+    for (const x of [-2.8, 0, 2.8]) {
+      for (const z of [-2.8, 0, 2.8]) {
+        if (x || z) places.push([x, z]);
+      }
+    }
+    for (const x of [-2.5, 2.5]) {
+      for (const z of [-2.5, 2.5]) places.push([x, z]);
+    }
+    // Each place as shown, the board lying as it does now (held still
+    // while it is read)
+    const read = async () => {
+      const lies = await page.evaluate(() => {
+        const { scene } = window.__vm.BoardScene;
+        scene.setTimeScale(0);
+        const stats = scene.stats();
+        return {
+          ...scene.snapshot().bodyLies,
+          turning: stats.turning,
+          frames: stats.frames,
+        };
+      });
+      const cos = Math.cos(lies.yaw);
+      const sin = Math.sin(lies.yaw);
+      const patches = await patches3D(
+        page,
+        places.map(([x, z]) => ({
+          x: x * cos + z * sin,
+          y: lies.lift,
+          z: -x * sin + z * cos,
+          half: 0.08,
+        }))
+      );
+      return { ...lies, light: patches.map(({ mean }) => luminance(mean)) };
+    };
+    const rest = await read();
+    expect(rest.yaw).toBe(0);
+    // A turn, slowed, read again and again until it ends
+    await page.evaluate(() => {
+      window.__vm.BoardScene.scene.setTimeScale(0.12);
+      return window.app.$store.dispatch("ui/ROTATE_LEFT");
+    });
+    const seen = [];
+    for (let i = 0; i < 200; i++) {
+      await page.waitForFunction(
+        (frames) => {
+          const stats = window.__vm.BoardScene.scene.stats();
+          return !stats.turning || stats.frames >= frames + 3;
+        },
+        seen.length ? seen[seen.length - 1].frames : rest.frames,
+        { timeout: 30000 }
+      );
+      const now = await read();
+      if (!now.turning) break;
+      seen.push(now);
+      await page.evaluate(() =>
+        window.__vm.BoardScene.scene.setTimeScale(0.12)
+      );
+    }
+    await page.evaluate(() => {
+      window.__vm.BoardScene.scene.setTimeScale(1);
+      window.__vm.Board.zoom = 1;
+    });
+    await sceneAtRest(page);
+    const turned = seen.filter(({ yaw }) => Math.abs(Math.sin(2 * yaw)) > 0.5);
+    expect(
+      turned.length,
+      JSON.stringify(seen.map(({ yaw }) => yaw))
+    ).toBeGreaterThanOrEqual(3);
+    // No place on the squares below its resting light at any of them (the
+    // theme's further dimming would take it to 0.54 of it)
+    seen.forEach(({ yaw, light }) => {
+      light.forEach((value, i) => {
+        expect(
+          value,
+          `turned ${yaw.toFixed(2)}, place ${places[i]}: ${value} against ${
+            rest.light[i]
+          } at rest`
+        ).toBeGreaterThanOrEqual(rest.light[i] * 0.9);
+      });
+    });
   });
 });
 

@@ -79,7 +79,12 @@ export default {
     }
     .collapse {
       left: 0;
-      transition: left $generic-hover-transition;
+      // (and its colour, as the other buttons over the board: app.scss)
+      transition: left $generic-hover-transition, color 0.3s;
+      // (app.scss, body.overSceneShade)
+      body.overSceneShade & {
+        transition: left $generic-hover-transition, color 0.3s, opacity 0.3s;
+      }
     }
   }
 
