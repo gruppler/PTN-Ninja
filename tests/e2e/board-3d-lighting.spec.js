@@ -338,10 +338,9 @@ test.describe("the scene's lighting", () => {
 
   // What Spot leaves of Indoor's light on a square (its luminance in linear
   // light over Indoor's), from above. Expected, from the pool's own curve
-  // (0.1 + 0.9 × exp(−(r / half)³), r the square's middle from the board's):
-  // 6x6 c3 0.988, c1 0.587, a1 0.275; 3x3 b2 1, b1 0.769, a1 0.489. Measured
-  // over each square's patch on the GPU (2026-12-07): 6x6 0.986, 0.585,
-  // 0.277; 3x3 0.990, 0.751, 0.486.
+  // (0.2 + 0.8 × exp(−(r / half)³), r the square's middle from the board's;
+  // the floor 0.1 until 2026-12-09, when Craig asked for more fill):
+  // 6x6 c3 0.989, c1 0.633, a1 0.356; 3x3 b2 1, b1 0.795, a1 0.546.
   [
     {
       size: 6,
@@ -350,8 +349,8 @@ test.describe("the scene's lighting", () => {
       corner: "a1",
       bounds: {
         centre: [0.96, 1.01],
-        edge: [0.53, 0.65],
-        corner: [0.22, 0.33],
+        edge: [0.58, 0.69],
+        corner: [0.3, 0.41],
       },
     },
     {
@@ -359,7 +358,7 @@ test.describe("the scene's lighting", () => {
       centre: "b2",
       edge: "b1",
       corner: "a1",
-      bounds: { centre: [0.98, 1.01], edge: [0.7, 0.83], corner: [0.43, 0.55] },
+      bounds: { centre: [0.98, 1.01], edge: [0.73, 0.86], corner: [0.49, 0.6] },
     },
   ].forEach(({ size, centre, edge, corner, bounds }) =>
     test(`Spot: a pool of light over the middle of a ${size}x${size} board`, async ({
@@ -429,7 +428,7 @@ test.describe("the scene's lighting", () => {
       ])
     );
     const report = JSON.stringify(left);
-    // (measured 2026-12-07, GPU, square / top: a1 0.277 / 0.276, f6 0.277 /
+    // (measured 2026-12-07 at the floor 0.1, GPU, square / top: a1 0.277 / 0.276, f6 0.277 /
     // 0.275 on a stack 1.9 squares high, c3 0.986 / 0.988)
     coords.forEach((coord) =>
       expect(
@@ -980,10 +979,10 @@ test.describe("Spot's table, and what the page lays over it", () => {
       }
       // The themes whose surroundings are dimmed further than the pool
       expect(dimmed).toEqual([
-        ["aer", 0.56],
-        ["atlas", 0.98],
-        ["paper", 0.38],
-        ["zen", 0.54],
+        ["aer", 0.44],
+        ["atlas", 0.78],
+        ["paper", 0.3],
+        ["zen", 0.42],
       ]);
     });
   }
@@ -1475,7 +1474,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
       JSON.stringify(seen.map(({ yaw }) => yaw))
     ).toBeGreaterThanOrEqual(3);
     // No place on the squares below its resting light at any of them (the
-    // theme's further dimming would take it to 0.54 of it)
+    // theme's further dimming would take it to 0.42 of it)
     seen.forEach(({ yaw, light }) => {
       light.forEach((value, i) => {
         expect(
@@ -1519,7 +1518,7 @@ test.describe("a theme's lighting", () => {
     ).toBe("spot");
     expect((await sceneState(page)).lighting).toBe("spot");
     const spot = await squaresShown(page, coords);
-    expect(spot.a1.lum / indoor.a1.lum).toBeLessThan(0.33);
+    expect(spot.a1.lum / indoor.a1.lum).toBeLessThan(0.41);
     expect(spot.c3.lum / indoor.c3.lum).toBeGreaterThan(0.96);
     // Indoor chosen: Indoor's picture, whatever the theme names
     await light(page, "indoor");

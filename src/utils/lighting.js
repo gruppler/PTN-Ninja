@@ -76,8 +76,11 @@ export const LIGHTING = Object.freeze({
   // the table darker still (scene3d/lights.js FALLOFF): the look of Craig's
   // Playtak board renders. A lit board in a dim room, whatever the theme:
   // what the page lays over the scene is light or dark by `surroundings`.
+  // Its floor is the room's fill light: at the fit's 0.1 the dark pieces
+  // waiting in the reserves sank into the panel (Craig, 2026-12-09)
   spot: Object.freeze({
     falloff: 1,
+    falloffFloor: 0.2,
   }),
 });
 
