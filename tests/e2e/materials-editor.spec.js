@@ -3017,7 +3017,7 @@ test("the 3D section shows the rows", async ({ page }) => {
     "ui:board3DMaterials",
     "ui:board3DMyMaterials",
     "ui:board3DStacking",
-    "ui:board3DLighting",
+    "ui:board3DSpotlight",
     "ui:board3DQuality",
   ]);
   const materialsRow = settings.locator('[data-setting="ui:board3DMaterials"]');

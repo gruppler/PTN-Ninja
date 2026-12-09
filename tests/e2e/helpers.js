@@ -48,11 +48,6 @@ async function pinQuality(page) {
  * plain board, so it keeps them. Aer, Aether, Aqua, Atlas, Ignis and Terra
  * gained theirs in task 47, and are plain here as the first three are;
  * Discord's changed then, and the specs expect its new ones.)
- *
- * A theme's own lighting (task 30: Aaron's "spot") is taken out with its
- * materials, for the same baseline: every spec written before measures
- * under Indoor. It is kept on window.__plainLighting; themeLighting(page,
- * id, true) puts it back.
  */
 const PLAIN_THEMES = [
   "stealth",
@@ -78,20 +73,13 @@ async function plainThemes(page) {
             theme &&
             theme.isBuiltIn &&
             ids.includes(theme.id) &&
-            (theme.materials || theme.lighting)
+            theme.materials
         );
         if (themes.length) {
           window.__plainMaterials = window.__plainMaterials || {};
-          window.__plainLighting = window.__plainLighting || {};
           themes.forEach((theme) => {
-            if (theme.materials) {
-              window.__plainMaterials[theme.id] = theme.materials;
-              delete theme.materials;
-            }
-            if (theme.lighting) {
-              window.__plainLighting[theme.id] = theme.lighting;
-              delete theme.lighting;
-            }
+            window.__plainMaterials[theme.id] = theme.materials;
+            delete theme.materials;
           });
           Object.freeze = freeze;
         }
@@ -117,30 +105,6 @@ const themeMaterials = (page, id, on) =>
       } else if (!on && theme.materials) {
         kept[id] = theme.materials;
         app.$delete(theme, "materials");
-      }
-      if (app.$store.state.ui.themeID === id) {
-        await app.$store.dispatch("ui/SET_THEME", id);
-      }
-      await new Promise((resolve) => app.$nextTick(resolve));
-    },
-    [id, on]
-  );
-
-/**
- * Built-in theme `id`'s own lighting on (as a fresh user has it) or off
- * (the specs' baseline, plainThemes)
- */
-const themeLighting = (page, id, on) =>
-  page.evaluate(
-    async ([id, on]) => {
-      const app = window.app;
-      const kept = (window.__plainLighting = window.__plainLighting || {});
-      const theme = app.$store.getters["ui/theme"](id);
-      if (on && !theme.lighting && kept[id]) {
-        app.$set(theme, "lighting", kept[id]);
-      } else if (!on && theme.lighting) {
-        kept[id] = theme.lighting;
-        app.$delete(theme, "lighting");
       }
       if (app.$store.state.ui.themeID === id) {
         await app.$store.dispatch("ui/SET_THEME", id);
@@ -890,7 +854,6 @@ module.exports = {
   PLAIN_THEMES,
   plainThemes,
   themeMaterials,
-  themeLighting,
   test,
   expect,
   openApp,

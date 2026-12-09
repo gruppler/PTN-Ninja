@@ -146,11 +146,6 @@ import {
   setLightLook,
   falloffFar,
   poolUniforms,
-  setPoolTurn,
-  KEY_ELEVATION,
-  KEY_AZIMUTH,
-  KEY_DISTANCE,
-  KEY_WARMTH,
   FALLOFF,
   FALLOFF_RADIUS,
   FALLOFF_POWER,
@@ -210,7 +205,7 @@ import {
   turnAt,
 } from "./motion";
 import { stackKey } from "./stacking";
-import { DEFAULT_LIGHTING, LIGHTING, lightingPreset } from "../utils/lighting";
+import { DEFAULT_SPOTLIGHT, spotlightAmount } from "../utils/lighting";
 import {
   SOFTNESS_SIZE,
   applyTier,
@@ -295,11 +290,9 @@ const LETTERS_FADE = 0.7;
 // variation and its colour variation at Contrast 1 (textures.js WOOD_SHADE
 // and WOOD_CONTRAST_MAX), for Craig to tune. And a prototype again, off:
 // the sky light's radiance and how tight its lobe is (SKY_LIGHT,
-// SKY_FOCUS). Then what the lighting presets (lighting.js) set besides:
-// where the key lamp is and how warm (lights.js KEY_ELEVATION, KEY_AZIMUTH,
-// KEY_DISTANCE, KEY_WARMTH), and the pool of light (lights.js FALLOFF and
-// its radius, power and floor, and the table's share of it). These are the
-// Indoor lighting.
+// SKY_FOCUS). Then the pool of light (lights.js FALLOFF and its radius,
+// power and floor, and the table's share of it): none of it here; the
+// Spotlight setting is its amount (setSpotlight).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
   environment: ENVIRONMENT,
@@ -329,19 +322,15 @@ export const TUNING_DEFAULTS = Object.freeze({
   woodContrastMax: WOOD_CONTRAST_MAX,
   skyLight: SKY_LIGHT,
   skyFocus: SKY_FOCUS,
-  keyElevation: KEY_ELEVATION,
-  keyAzimuth: KEY_AZIMUTH,
-  keyDistance: KEY_DISTANCE,
-  keyWarmth: KEY_WARMTH,
   falloff: FALLOFF,
   falloffRadius: FALLOFF_RADIUS,
   falloffPower: FALLOFF_POWER,
   falloffFloor: FALLOFF_FLOOR,
   falloffTable: FALLOFF_TABLE,
 });
-// How long the lighting takes to ease from one preset to another
-// (setLighting), in seconds
-const LIGHTING_EASE = 0.6;
+// How long the table's further dimming takes to ease from one value
+// to another (setSpotlight), in seconds
+const DIM_EASE = 0.6;
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
 // (so from above a flat shows the flat color and a wall its edge in the wall
@@ -624,7 +613,6 @@ export function createScene(
   // of the well it lies in. They are drawn only while it turns.
   const body = new Group();
   scene.add(body);
-  setPoolTurn(0);
   let slab = null;
   let well = null;
   let wellSize = 0;
@@ -754,25 +742,28 @@ export function createScene(
     renderer.setClearColor(clearColor, 1);
   };
 
-  // The light and shade in use: the lighting preset's (setLighting) with
-  // what setTuning last gave over it, or on its way there (lightingEase)
+  // The light and shade in use: the defaults with the spotlight's amount
+  // (setSpotlight), what setTuning last gave over them, and the
+  // table's further dimming as shown
   let tuning = { ...TUNING_DEFAULTS, tableDim: 1 };
-  // The lighting preset chosen (lighting.js LIGHTING), what setTuning last
-  // gave (only what it named), and the ease from one lighting to another:
-  // { from, to, start, animation } or null
-  let lighting = DEFAULT_LIGHTING;
+  // How much spotlight (lighting.js: the pool of light's amount, 0 to 1),
+  // and what setTuning last gave (only what it named)
+  let spotlight = DEFAULT_SPOTLIGHT;
   let tuned = {};
-  // How much further than the pool of light the table, and all else
-  // outside the squares, is dimmed for the theme (setLighting's; utils/lighting.js surroundings): eased with the
-  // lighting, as one of its values, but not one of the tuning's
+  // How much of the pool's light the table is left
+  // with for the theme (setSpotlight's; utils/lighting.js surroundings): as
+  // asked for, as shown, and the ease from one to another, { from, to,
+  // start, animation } or null. Not one of the tuning's values.
   let tableDim = 1;
-  let lightingEase = null;
-  // The light and shade the preset and setTuning's values ask for
+  let dimShown = 1;
+  let dimEase = null;
+  // The light and shade the spotlight and setTuning's values ask for, with
+  // the table's dimming as shown now
   const tuningWanted = () => ({
     ...TUNING_DEFAULTS,
-    ...LIGHTING[lighting],
+    falloff: spotlight,
     ...tuned,
-    tableDim,
+    tableDim: dimShown,
   });
   // The environment's intensity, scaled as the lights are (lights.js's
   // lightNormal), which count it in the level
@@ -3277,8 +3268,6 @@ export function createScene(
       // [x, z] turned by a is three.js's yaw of −a
       body.rotation.y = done ? 0 : plan.angle - angle;
       body.position.y = done ? 0 : lift;
-      // (the lighting's pool knows the squares' edge by it)
-      setPoolTurn(body.rotation.y);
       // While it is up, it casts its shadow on what is below it
       if (board) {
         board.castShadow = !done;
@@ -3541,20 +3530,13 @@ export function createScene(
   };
 
   // Lights and shades the scene with `next` (a whole set, as TUNING_DEFAULTS
-  // has them), and draws a frame, the shadows too where what casts or
-  // softens them changed
-  const SHADOW_KEYS = [
-    "shadowRadius",
-    "keyElevation",
-    "keyAzimuth",
-    "keyDistance",
-    "fillLamps",
-  ];
+  // has them), and draws a frame, the shadows too where their softness
+  // changed
   const showTuning = (next) => {
     // Another softness: a frame, with the shadow maps drawn again as
     // before (the maps are the same under PCF; only the test reads them
-    // wider). The key lamp elsewhere, or the fill lamps lit again: new maps.
-    if (SHADOW_KEYS.some((key) => next[key] !== tuning[key])) {
+    // wider)
+    if (next.shadowRadius !== tuning.shadowRadius) {
       shadowsDirty = true;
     }
     tuning = next;
@@ -3581,28 +3563,12 @@ export function createScene(
     setLookTuning(look, tuning);
     invalidate();
   };
-  // The light and shade `t` of the way (0 to 1) from `from` to `to`. A key
-  // lamp straight overhead has no azimuth of its own: it takes the other
-  // end's, so that it leans straight toward where it is going.
-  const tuningBetween = (from, to, t) => {
-    const between = {};
-    const overhead = (look) => look.keyElevation >= 90;
-    Object.keys(to).forEach((key) => {
-      let a = from[key];
-      let b = to[key];
-      if (key === "keyAzimuth") {
-        if (overhead(from)) a = b;
-        else if (overhead(to)) b = a;
-      }
-      between[key] = a + (b - a) * t;
-    });
-    return between;
-  };
-  // The lighting is the one chosen, at once (not drawn: what ends it shows
-  // its own)
-  const endLightingEase = () => {
-    const easing = lightingEase;
-    lightingEase = null;
+  // The table's dimming is the one asked for, at once (not drawn: what
+  // ends it shows its own)
+  const endDimEase = () => {
+    const easing = dimEase;
+    dimEase = null;
+    dimShown = tableDim;
     if (easing) {
       animations = animations.filter((a) => a !== easing.animation);
     }
@@ -3879,7 +3845,7 @@ export function createScene(
     },
 
     // The light and shade: `values` as TUNING_DEFAULTS has them, any left
-    // out as the lighting preset in use has it (lighting.js). Draws one
+    // out at its default (the pool's amount: the spotlight's). Draws one
     // frame.
     setTuning(values = {}) {
       if (disposed) {
@@ -3892,63 +3858,69 @@ export function createScene(
           tuned[key] = Math.max(0, value);
         }
       });
-      endLightingEase();
       showTuning(tuningWanted());
     },
 
-    // The lighting preset (lighting.js LIGHTING: "outdoor", "indoor" or
-    // "spot"; anything else is Indoor), with setTuning's values over it.
-    // Eased to from the lighting in use, over LIGHTING_EASE and the board's
-    // easing, unless `animate` is false or there is nothing to see it by.
-    // Uniforms and the lamps' own values only: no program is compiled and
-    // no shadow map made again; the shadows are drawn in each frame of it.
-    setLighting(name, { animate = true, tableDim: dim = 1 } = {}) {
+    // How much spotlight (lighting.js: 0, none, the lighting as it is
+    // without, to 1), with setTuning's values over it, and how much of the
+    // pool's light the table is left with for the theme (`tableDim`).
+    // The amount is shown at once: it follows the hand on the slider. The
+    // table's dimming is eased to, over DIM_EASE and the board's
+    // easing, unless `animate` is false or there is nothing to see it by:
+    // it steps where what the page lays over the scene changes between
+    // dark and light. Uniforms only: no program is compiled and no shadow
+    // map made again.
+    setSpotlight(amount, { animate = true, tableDim: dim = 1 } = {}) {
       if (disposed) {
         return;
       }
-      const next = lightingPreset(name, DEFAULT_LIGHTING);
+      const next = spotlightAmount(amount);
       const nextDim = Number.isFinite(dim) ? Math.min(1, Math.max(0, dim)) : 1;
-      if (next === lighting && nextDim === tableDim) {
+      if (next === spotlight && nextDim === tableDim) {
         return;
       }
-      lighting = next;
-      tableDim = nextDim;
-      const to = tuningWanted();
-      if (!animate || paused || lost || !lights || isEqual(to, tuning)) {
-        endLightingEase();
-        showTuning(to);
-        return;
+      spotlight = next;
+      if (nextDim !== tableDim) {
+        tableDim = nextDim;
+        if (!animate || paused || lost || !lights) {
+          endDimEase();
+        } else {
+          const animation = dimEase
+            ? dimEase.animation
+            : {
+                step(now) {
+                  const { from, to, start } = dimEase;
+                  const t = (now - start) / DIM_EASE;
+                  if (t >= 1) {
+                    dimEase = null;
+                    dimShown = to;
+                    showTuning(tuningWanted());
+                    return true;
+                  }
+                  dimShown = from + (to - from) * ease(t);
+                  showTuning(tuningWanted());
+                  return false;
+                },
+                finish() {
+                  const easing = dimEase;
+                  dimEase = null;
+                  if (easing) {
+                    dimShown = easing.to;
+                    showTuning(tuningWanted());
+                  }
+                },
+              };
+          dimEase = { from: dimShown, to: nextDim, start: clock(), animation };
+          if (!animations.includes(animation)) {
+            animations.push(animation);
+          }
+        }
       }
-      const animation = lightingEase
-        ? lightingEase.animation
-        : {
-            lighting: true,
-            step(now) {
-              const { from, to, start } = lightingEase;
-              const t = (now - start) / LIGHTING_EASE;
-              if (t >= 1) {
-                lightingEase = null;
-                showTuning(to);
-                return true;
-              }
-              showTuning(tuningBetween(from, to, ease(t)));
-              return false;
-            },
-            finish() {
-              const easing = lightingEase;
-              lightingEase = null;
-              if (easing) showTuning(easing.to);
-            },
-          };
-      lightingEase = { from: { ...tuning }, to, start: clock(), animation };
-      if (!animations.includes(animation)) {
-        animations.push(animation);
-      }
-      invalidate();
+      showTuning(tuningWanted());
     },
 
-    // The lighting preset chosen (setLighting's)
-    lighting: () => lighting,
+    // How much spotlight (setSpotlight's)
+    spotlight: () => spotlight,
     // How much further than the pool the table is dimmed, as drawn
     tableDim: () => tuning.tableDim,
 

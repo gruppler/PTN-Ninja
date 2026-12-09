@@ -15,7 +15,6 @@ import {
   normalizeMaterialSet,
 } from "./utils/materials";
 import { COLOR_FALLBACKS, pieceColor } from "./utils/pieceColors";
-import { lightingPreset } from "./utils/lighting";
 
 import {
   PTN_COLOR_KEYS,
@@ -300,27 +299,15 @@ export const MAX_THEME_NAME_LENGTH = 16;
 // Reads theme code (JSON) into a complete theme with a name and ID that
 // don't collide with `existing`. Throws an Error on anything that isn't a
 // theme.
-// Theme code's lighting kept if it names a preset (utils/lighting.js:
-// "outdoor", "indoor" or "spot"), else dropped: a theme without one has no
-// preference. Returns the theme.
-export const normalizeThemeLighting = (theme) => {
-  if (!lightingPreset(theme.lighting)) {
-    delete theme.lighting;
-  }
-  return theme;
-};
-
-// Theme code's own 3D look made sound: its materials repaired, or dropped if
-// they are not a set, and its lighting kept or dropped
-// (normalizeThemeLighting). Every import, every theme read from storage, and
-// the theme editor's own import. Returns the theme.
-export const normalizeThemeScene = (theme) => {
+// Theme code's 3D materials repaired, or dropped if they are not a set
+// (every import); returns the theme
+export const normalizeThemeMaterials = (theme) => {
   if (isPlainObject(theme.materials)) {
     theme.materials = normalizeMaterialSet(theme.materials);
   } else {
     delete theme.materials;
   }
-  return normalizeThemeLighting(theme);
+  return theme;
 };
 
 export const parseImportedTheme = (json, existing = []) => {
@@ -348,7 +335,7 @@ export const parseImportedTheme = (json, existing = []) => {
     name = base.slice(0, MAX_THEME_NAME_LENGTH - suffix.length) + suffix;
   }
   delete theme.isBuiltIn;
-  normalizeThemeScene(theme);
+  normalizeThemeMaterials(theme);
   theme.name = name;
   theme.id = kebabCase(name);
   return computeMissing(theme);
@@ -486,9 +473,6 @@ export const THEMES = [
     boardChecker: false,
     fromCenter: true,
     rings: 4,
-    // Its lighting (utils/lighting.js): the pool of light of the Playtak
-    // boards it imitates
-    lighting: "spot",
     vars: {
       "piece-border-width": 1,
       "rings-opacity": 0.42,

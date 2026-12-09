@@ -220,7 +220,7 @@ test.describe("settings registry", () => {
       "ui:board3DMaterials",
       "ui:board3DMyMaterials",
       "ui:board3DStacking",
-      "ui:board3DLighting",
+      "ui:board3DSpotlight",
       "ui:board3DQuality",
     ]);
     expect(result.inView).toEqual([

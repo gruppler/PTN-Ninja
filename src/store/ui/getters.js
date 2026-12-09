@@ -8,7 +8,7 @@ import { GIF_URL, PNG_URL, SHORTENER_SERVICE } from "../../constants";
 import { getBoardView } from "../../utils/boardView";
 import { imageLinkQuery, imageOptions } from "../../utils/imageExport";
 import { resolveMaterials, shownMaterialSet } from "../../utils/materials";
-import { lightingInUse, surroundings } from "../../utils/lighting";
+import { spotlightAmount, surroundings } from "../../utils/lighting";
 
 THEMES.forEach((theme) => {
   theme.name = i18n.t("theme." + theme.id);
@@ -279,17 +279,17 @@ export const urlUnshort = () => async (id) => {
 
 export const boardView = (state) => getBoardView(state);
 
-// The page's surroundings in the 3D scene under the lighting in use
-// (utils/lighting.js surroundings): whether what the page lays over the
-// scene is light, as on a dark background (`dark`), how much further than
-// the lighting's pool the table is dimmed for that (`dim`), and the table's
+// The page's surroundings in the 3D scene under the Spotlight setting's
+// amount (utils/lighting.js surroundings): whether what the page lays over
+// the scene is light, as on a dark background (`dark`), how much of the
+// spotlight's pool the table is left with for that (`dim`), and the table's
 // colour as drawn under them (`table`). The theme's own outside the 3D view,
 // and until a scene draws.
 export const sceneSurround = (state) =>
   surroundings(
     state.theme,
     getBoardView(state) === "3d" && state.tierDrawn
-      ? lightingInUse(state.board3DLighting, state.theme)
+      ? spotlightAmount(state.board3DSpotlight)
       : null
   );
 // Whether what is laid over the board's space (the board's buttons, the

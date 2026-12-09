@@ -215,27 +215,6 @@ const SLIDERS = [
   // colour from above; its radiance and how tight its lobe is
   { key: "skyLight", label: "Sky light", max: 3, step: 0.05 },
   { key: "skyFocus", label: "Sky light focus", min: 0.5, max: 16, step: 0.5 },
-  // What the lighting presets set besides (utils/lighting.js). The key
-  // lamp's place (lights.js keyPlace): degrees over the board (90 overhead),
-  // degrees round from the front toward the left, and how far off, in its
-  // rig's own height (1 as it hangs indoors; a sun far off); and how warm
-  // its light is, the sky as much cooler (lights.js KEY_WARMTH)
-  {
-    key: "keyElevation",
-    label: "Key lamp elevation",
-    min: 10,
-    max: 90,
-    step: 1,
-  },
-  { key: "keyAzimuth", label: "Key lamp azimuth", max: 360, step: 5 },
-  {
-    key: "keyDistance",
-    label: "Key lamp distance",
-    min: 1,
-    max: 12,
-    step: 0.25,
-  },
-  { key: "keyWarmth", label: "Key lamp warmth", max: 1, step: 0.05 },
   // The pool of light (lights.js FALLOFF): how much of it, its radius as a
   // share of half the board's width, how sharply it falls, what is left
   // far out, and how much of it the table takes
@@ -265,12 +244,12 @@ const BLOCKED = [
 export default {
   name: "SceneTuning",
   props: {
-    // The light and shade of the lighting preset in use (the scene's
-    // TUNING_DEFAULTS with the preset's own, utils/lighting.js), and the
-    // values that differ from it to start with
+    // The light and shade under the spotlight in use (the scene's
+    // TUNING_DEFAULTS with the Spotlight setting's amount of the pool), and
+    // the values that differ from it to start with
     defaults: Object,
     initial: Object,
-    // Gives the scene the values that differ from the preset's
+    // Gives the scene the values that differ from those
     apply: Function,
     // Whether every 3D animation takes twice as long (scene3d/slowMotion.js),
     // and what turns that on or off: for the page, not saved
@@ -320,8 +299,8 @@ export default {
     },
   },
   watch: {
-    // Another lighting preset: its values, with what was changed kept over
-    // them (the scene keeps those too)
+    // Another amount of spotlight: its values, with what was changed kept
+    // over them (the scene keeps those too)
     defaults(defaults, previous) {
       this.values = { ...defaults, ...this.changed(previous) };
     },
@@ -378,8 +357,8 @@ export default {
       return changed;
     },
     // Applies and saves a full set of values: only what differs from the
-    // lighting preset's is given and kept, so that it lies over whichever
-    // preset is chosen
+    // defaults is given and kept, so that it lies over whatever the
+    // Spotlight setting is
     setAll(values) {
       this.values = values;
       const changed = this.changed();

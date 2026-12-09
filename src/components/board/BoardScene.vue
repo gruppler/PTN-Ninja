@@ -48,7 +48,7 @@ import {
 } from "../../scene3d/scene";
 import { sceneTheme } from "../../scene3d/theme";
 import { storedTuning, tuningEnabled } from "../../scene3d/tuning";
-import { LIGHTING, lightingInUse } from "../../utils/lighting";
+import { spotlightAmount } from "../../utils/lighting";
 import {
   motionFactor,
   onSlowMotion,
@@ -204,8 +204,8 @@ export default {
       autoAllowed: !test || test.autoQuality === true,
       // The tier Auto has chosen for the session
       autoTier: autoSession.tier,
-      // The lighting preset's light and shade (TUNING_DEFAULTS with the
-      // preset's own over them), which the tuning panel's edits lie over
+      // The light and shade under the spotlight in use (TUNING_DEFAULTS
+      // with its amount of the pool), which the tuning panel's edits lie over
       tuningBase: { ...TUNING_DEFAULTS },
       // What the tuning panel shows of the quality: the tier asked for and
       // the tier applied, and Auto's last check (the moving frames' median,
@@ -311,16 +311,15 @@ export default {
     colors() {
       return this.wanted ? sceneTheme(this.$store.state.ui.theme) : null;
     },
-    // The lighting preset in use (utils/lighting.js): the Lighting setting's,
-    // or under Theme's the shown theme's own
-    lighting() {
-      const { ui } = this.$store.state;
-      return this.wanted ? lightingInUse(ui.board3DLighting, ui.theme) : null;
+    // How much spotlight (utils/lighting.js): the Spotlight setting's
+    spotlight() {
+      return this.wanted
+        ? spotlightAmount(this.$store.state.ui.board3DSpotlight)
+        : null;
     },
-    // How much further than the lighting's pool the table is dimmed (and
-    // the rest of the squares' surroundings with it), so
-    // that what the page lays over it can be read (utils/lighting.js
-    // surroundings)
+    // How much of the spotlight's pool the table is left with (and the rest
+    // of the squares' surroundings with it), so that what the page lays
+    // over it can be read (utils/lighting.js surroundings)
     tableDim() {
       return this.wanted ? this.$store.getters["ui/sceneSurround"].dim : 1;
     },
@@ -511,16 +510,16 @@ export default {
       this.tierChange.forget();
       this.given("theme");
     },
-    // Eased from the lighting shown, once the scene has drawn and where the
-    // board animates; with it, how much further the table is dimmed for the
-    // theme (the store's ui/sceneSurround)
-    giveLighting(lighting) {
-      if (!this.scene || this.lost || !lighting) return;
-      this.scene.setLighting(lighting, {
+    // The spotlight's amount, shown at once; with it, how much the
+    // surroundings are dimmed for the theme (the store's ui/sceneSurround),
+    // eased once the scene has drawn and where the board animates
+    giveSpotlight(spotlight) {
+      if (!this.scene || this.lost || spotlight === null) return;
+      this.scene.setSpotlight(spotlight, {
         animate: this.animate && this.started,
         tableDim: this.tableDim,
       });
-      this.tuningBase = { ...TUNING_DEFAULTS, ...LIGHTING[lighting] };
+      this.tuningBase = { ...TUNING_DEFAULTS, falloff: spotlight };
     },
     giveMaterials(materials) {
       if (!this.scene || this.lost || !materials) return;
@@ -779,7 +778,7 @@ export default {
       this.giveSize(this.metrics);
       this.giveLayout(this.layout);
       this.giveTheme(this.colors);
-      this.giveLighting(this.lighting);
+      this.giveSpotlight(this.spotlight);
       this.giveMaterials(this.materials);
       this.giveFadedOpacity(this.$store.state.ui.board3DFadeBuriedOpacity);
       this.giveSquares(this.squares);
@@ -1203,8 +1202,8 @@ export default {
             render: (h) =>
               h(SceneTuning, {
                 props: {
-                  // (the lighting preset's values: what the panel's
-                  // edits lie over)
+                  // (the values under the spotlight in use: what the
+                  // panel's edits lie over)
                   defaults: this.tuningBase,
                   initial: values,
                   apply: (next) => scene.setTuning(next),
@@ -1319,11 +1318,11 @@ export default {
       this.giveSuggestions(this.suggestions);
       this.giveEvalBar(this.evalBar);
     },
-    lighting(lighting, previous) {
-      if (!this.justGiven(previous)) this.giveLighting(lighting);
+    spotlight(spotlight, previous) {
+      if (!this.justGiven(previous)) this.giveSpotlight(spotlight);
     },
     tableDim() {
-      this.giveLighting(this.lighting);
+      this.giveSpotlight(this.spotlight);
     },
     materials(materials, previous) {
       if (!this.justGiven(previous)) this.giveMaterials(materials);

@@ -173,21 +173,6 @@
                 <q-item-label>{{ $t("Remove Materials") }}</q-item-label>
               </q-item-section>
             </q-item>
-
-            <!-- The theme's own 3D lighting (utils/lighting.js), or none -->
-            <q-select
-              :label="$t('Lighting')"
-              :value="theme.lighting || null"
-              @input="setLighting"
-              :options="lightingOptions"
-              behavior="menu"
-              transition-show="none"
-              transition-hide="none"
-              map-options
-              emit-value
-              item-aligned
-              filled
-            />
           </div>
 
           <!-- Style -->
@@ -556,11 +541,10 @@ import {
   computeFrom,
   computeMissing,
   deriveColors,
-  normalizeThemeScene,
+  normalizeThemeMaterials,
   themeForExport,
 } from "../themes";
 import { hasMaterials, normalizeMaterialSet } from "../utils/materials";
-import { LIGHTING_LABELS, LIGHTING_PRESETS } from "../utils/lighting";
 import {
   COLOR_FALLBACKS,
   followsFallback,
@@ -826,15 +810,6 @@ export default {
     hasThemeMaterials() {
       return hasMaterials(this.theme.materials);
     },
-    lightingOptions() {
-      return [
-        { label: this.$t("None"), value: null },
-        ...LIGHTING_PRESETS.map((value) => ({
-          label: this.$t(LIGHTING_LABELS[value]),
-          value,
-        })),
-      ];
-    },
   },
   methods: {
     hide(disablePointerEvents) {
@@ -1083,7 +1058,7 @@ export default {
       }
       // (its 3D materials repaired, or dropped, as any import does; the
       // colours it leaves out, PTN colours too, filled in)
-      this.theme = computeMissing(normalizeThemeScene(theme));
+      this.theme = computeMissing(normalizeThemeMaterials(theme));
       this.preview();
     },
     // The theme's materials: a copy of mine
@@ -1098,16 +1073,6 @@ export default {
     // The theme's materials gone: mine show
     removeMaterials() {
       this.$delete(this.theme, "materials");
-      this.preview();
-    },
-    // The theme's lighting: a preset, or none (the Lighting setting's
-    // Theme's then draws Indoor)
-    setLighting(lighting) {
-      if (lighting) {
-        this.$set(this.theme, "lighting", lighting);
-      } else {
-        this.$delete(this.theme, "lighting");
-      }
       this.preview();
     },
     reset() {

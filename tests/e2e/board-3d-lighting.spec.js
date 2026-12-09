@@ -1,12 +1,12 @@
 // @ts-check
-// Lighting (ui.board3DLighting, utils/lighting.js): the 3D board's lighting
-// presets. Indoor is the lighting as it was; Spot is Indoor in a pool of
-// light that falls off toward the board's edges (scene3d/lights.js FALLOFF);
-// Outdoor is one sun far off with a strong sky. A theme may name one
-// (`lighting`), which the setting's Theme's draws; a preset chosen in the
-// setting overrides every theme. Changing lighting eases, and compiles
-// nothing.
-const { test, expect, loadPTN, openApp, themeLighting } = require("./helpers");
+// Spotlight (ui.board3DSpotlight, utils/lighting.js): how much the 3D
+// board's lamps are gathered into a pool of light that falls off toward the
+// board's edges (scene3d/lights.js FALLOFF). 0 is the lighting as it was
+// before there was one ("Indoor" in what follows); 1 is a lit board in a
+// dim room ("Spot"). The scene follows the setting directly, and no value
+// compiles anything. What the page lays over the scene stays readable at
+// every value.
+const { test, expect, loadPTN, openApp } = require("./helpers");
 const {
   setUI,
   sceneQuality,
@@ -17,21 +17,14 @@ const {
   sceneAtRest,
   topView,
   patches3D,
-  saveTheme,
   toLinear,
 } = require("./scene-helpers");
 const {
-  LIGHTING,
-  LIGHTING_PRESETS,
+  FALLOFF_FLOOR,
   OVERLAY_CONTRAST,
-  lightingInUse,
-  lightingPreset,
+  spotlightAmount,
+  surroundings,
 } = require("../../src/utils/lighting.js");
-const {
-  normalizeThemeLighting,
-  normalizeThemeScene,
-  themeForExport,
-} = require("../../src/themes.js");
 
 useWebGLArgs(test);
 
@@ -63,7 +56,10 @@ test.afterEach(async ({ page }) => {
       vm.scene.setTimeScale(1);
       vm.scene.setTuning({});
     }
-    await dispatch("ui/SET_UI", ["board3DLighting", "theme"]);
+    if (window.__vm && window.__vm.Board) {
+      window.__vm.Board.zoom = 1;
+    }
+    await dispatch("ui/SET_UI", ["board3DSpotlight", 0]);
     await dispatch("ui/SET_UI", ["board3DBuried", "fade"]);
     await dispatch("ui/SET_UI", ["animateBoard", true]);
     await dispatch("ui/SET_UI", ["perspective", state.ui.defaults.perspective]);
@@ -77,7 +73,6 @@ test.afterEach(async ({ page }) => {
     await dispatch("ui/SET_UI", ["board3D", false]);
     await dispatch("ui/SET_UI", ["board25D", false]);
   }, OWN);
-  await themeLighting(page, "aaron", false);
   if (viewport) {
     await page.setViewportSize(viewport);
   }
@@ -86,13 +81,13 @@ test.afterEach(async ({ page }) => {
 const luminance = ([r, g, b]) =>
   0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
 
-// The scene's lighting preset, its light and shade, and what it has made
+// The scene's spotlight, its light and shade, and what it has made
 const sceneState = (page) =>
   page.evaluate(() => {
     const { scene } = window.__vm.BoardScene;
     const stats = scene.stats();
     return {
-      lighting: scene.lighting(),
+      spotlight: scene.spotlight(),
       tuning: scene.tuning(),
       programs: stats.programs,
       lightsState: stats.lightsState,
@@ -101,9 +96,10 @@ const sceneState = (page) =>
     };
   });
 
-// The Lighting setting chosen, and the scene at rest in it
-const light = async (page, lighting) => {
-  await setUI(page, "board3DLighting", lighting);
+// The Spotlight setting at `amount` (0, none: "Indoor", the lighting as it
+// was; 1, all: "Spot"), and the scene at rest in it
+const light = async (page, amount) => {
+  await setUI(page, "board3DSpotlight", amount);
   await sceneAtRest(page);
 };
 
@@ -150,65 +146,76 @@ const topShown = async (page, coord) => {
   return { mean: patch.mean, lum: luminance(patch.mean) };
 };
 
-test.describe("the lighting presets", () => {
-  test("a preset is named, and a theme's is used only under Theme's", () => {
-    expect(LIGHTING_PRESETS).toEqual(["outdoor", "indoor", "spot"]);
-    expect(Object.keys(LIGHTING).sort()).toEqual([...LIGHTING_PRESETS].sort());
-    // Indoor is the scene's own values: it sets nothing
-    expect(LIGHTING.indoor).toEqual({});
-    expect(lightingPreset("spot")).toBe("spot");
-    expect(lightingPreset("disco")).toBeNull();
-    expect(lightingPreset(undefined, "indoor")).toBe("indoor");
-    // Theme's: the theme's own, or Indoor where it names none (or nonsense)
-    expect(lightingInUse("theme", { lighting: "spot" })).toBe("spot");
-    expect(lightingInUse("theme", {})).toBe("indoor");
-    expect(lightingInUse("theme", { lighting: "disco" })).toBe("indoor");
-    expect(lightingInUse("theme", null)).toBe("indoor");
-    // A preset chosen overrides every theme
-    expect(lightingInUse("indoor", { lighting: "spot" })).toBe("indoor");
-    expect(lightingInUse("outdoor", {})).toBe("outdoor");
-    expect(lightingInUse("nonsense", { lighting: "spot" })).toBe("spot");
+test.describe("the spotlight's amount", () => {
+  test("is a number from 0 to 1, and anything else none", () => {
+    expect(spotlightAmount(0)).toBe(0);
+    expect(spotlightAmount(0.35)).toBe(0.35);
+    expect(spotlightAmount(1)).toBe(1);
+    expect(spotlightAmount(7)).toBe(1);
+    expect(spotlightAmount(-1)).toBe(0);
+    ["spot", "theme", null, undefined, NaN, Infinity, {}, true].forEach(
+      (value) => expect(spotlightAmount(value)).toBe(0)
+    );
   });
 
-  test("a theme's lighting is kept if it names a preset, else dropped", () => {
-    LIGHTING_PRESETS.forEach((lighting) => {
-      expect(normalizeThemeLighting({ lighting })).toEqual({ lighting });
-      // (every import and every theme read from storage goes through this)
-      expect(normalizeThemeScene({ lighting })).toEqual({ lighting });
+  test("with no spotlight, the surroundings are the theme's own", () => {
+    const theme = (secondaryDark) => ({
+      secondaryDark,
+      colors: {
+        secondary: secondaryDark ? "#303030" : "#e0e0e0",
+        textLight: "#fafafacd",
+        textDark: "#212121cd",
+      },
     });
-    ["disco", "", "theme", 1, null, {}, ["spot"]].forEach((lighting) => {
-      expect(normalizeThemeLighting({ name: "A", lighting })).toEqual({
-        name: "A",
+    [0, null, undefined].forEach((amount) => {
+      expect(surroundings(theme(false), amount)).toMatchObject({
+        dark: false,
+        dim: 1,
       });
-      expect(normalizeThemeScene({ name: "A", lighting })).toEqual({
-        name: "A",
+      expect(surroundings(theme(true), amount)).toMatchObject({
+        dark: true,
+        dim: 1,
       });
     });
-    expect(normalizeThemeLighting({ name: "A" })).toEqual({ name: "A" });
-    // Written out with the theme
-    expect(
-      themeForExport({ name: "A", colors: {}, lighting: "spot" }).lighting
-    ).toBe("spot");
-    expect("lighting" in themeForExport({ name: "A", colors: {} })).toBe(false);
+    // A dark theme's things are light at every amount, and nothing is
+    // dimmed for them: the spotlight only darkens what is under them
+    for (let step = 1; step <= 20; step += 1) {
+      expect(surroundings(theme(true), step / 20)).toMatchObject({
+        dark: true,
+        dim: 1,
+      });
+    }
+    // A light theme's change once, from dark to light, as the amount
+    // rises; the surroundings are dimmed only where they are light
+    let flips = 0;
+    let before = false;
+    for (let step = 1; step <= 20; step += 1) {
+      const { dark, dim } = surroundings(theme(false), step / 20);
+      if (dark !== before) flips += 1;
+      before = dark;
+      if (!dark) expect(dim).toBe(1);
+    }
+    expect(flips).toBe(1);
+    expect(before).toBe(true);
   });
 });
 
 test.describe("the scene's lighting", () => {
-  test("Indoor is the lighting as it was, and a fresh user's", async ({
+  test("with no spotlight the lighting is as it was, and a fresh user's", async ({
     page,
   }) => {
     await loadPTN(page, '[Size "6"]');
     await topView(page).enter3D();
     await expectFullQuality(page);
-    // A fresh user: Classic, which names no lighting, under Theme's
+    // A fresh user: no spotlight
     expect(
       await page.evaluate(() => {
         const { ui } = window.app.$store.state;
-        return [ui.board3DLighting, ui.themeID, ui.theme.lighting];
+        return [ui.board3DSpotlight, ui.defaults.board3DSpotlight, ui.themeID];
       })
-    ).toEqual(["theme", "classic", undefined]);
+    ).toEqual([0, 0, "classic"]);
     const state = await sceneState(page);
-    expect(state.lighting).toBe("indoor");
+    expect(state.spotlight).toBe(0);
     // The lamps as they hung, and no pool: the scene's own values (the
     // constants every lighting test before this measured under)
     const defaults = await page.evaluate(async () => {
@@ -230,20 +237,16 @@ test.describe("the scene's lighting", () => {
     });
     Object.entries({
       ...defaults,
-      keyElevation: 90,
-      keyAzimuth: 0,
-      keyDistance: 1,
-      keyWarmth: 0,
       falloff: 0,
       skyLight: 0,
     }).forEach(([key, value]) =>
       expect(state.tuning[key], key).toBeCloseTo(value, 6)
     );
-    // Every value of Indoor's light and shade is the constant it was before
-    // there were presets (scene-tuning.spec.js's TUNED as it stood then,
-    // which the tuning panel copied 2026-11-25), and each new one is the
-    // value that changes nothing: the key lamp overhead in its rig's place,
-    // no warmth, no pool
+    // Every value of the light and shade is the constant it was before
+    // there was a spotlight (scene-tuning.spec.js's TUNED as it stood then,
+    // which the tuning panel copied 2026-11-25), and the pool's are new: no
+    // pool (its floor 0.2, the Spot preset's since 2026-12-09, and the one
+    // floor there is now; with no pool it changes nothing)
     const INDOOR = {
       ambient: 0.7,
       environment: 0.3,
@@ -273,14 +276,10 @@ test.describe("the scene's lighting", () => {
       woodContrastMax: 2.5,
       skyLight: 0,
       skyFocus: 2,
-      keyElevation: 90,
-      keyAzimuth: 0,
-      keyDistance: 1,
-      keyWarmth: 0,
       falloff: 0,
       falloffRadius: 1,
       falloffPower: 3,
-      falloffFloor: 0.1,
+      falloffFloor: 0.2,
       falloffTable: 1,
     };
     expect(Object.keys(state.tuning).sort()).toEqual(
@@ -289,20 +288,22 @@ test.describe("the scene's lighting", () => {
     Object.entries(INDOOR).forEach(([key, value]) =>
       expect(state.tuning[key], key).toBeCloseTo(value, 5)
     );
-    // The uniforms the shaders read: no pool at all, the surroundings
-    // dimmed no further (from half the 6x6 squares' width outward, were
-    // they), and the key lamp's cone the literal the shadows' reach had
-    // (tan 0.62 to six places). With the amount 0 the pool's factor,
-    // mix(1, x, 0), is 1 exactly for any finite x: nothing is multiplied.
+    // The uniforms the shaders read: no pool at all, the table dimmed no
+    // further. With the amount 0 the pool's factor, mix(1, x, 0), is 1
+    // exactly for any finite x, and the surroundings' own, 1 − out × (1 −
+    // 1), is 1 exactly: nothing is multiplied.
     expect(state.pool.fall[0]).toBe(0);
-    expect(state.pool.table).toEqual([1, 1, 3]);
-    expect(state.pool.keyTan).toBe(0.713909);
+    expect(state.pool.table).toEqual([1, 1]);
+    expect(FALLOFF_FLOOR).toBe(0.2);
     const [amount, inverseRadius, power, floor] = state.pool.fall;
+    const dim = state.pool.table[1];
     [0, 1, 3, 40].forEach((r) => {
       const x =
         floor + (1 - floor) * Math.exp(-Math.pow(r * inverseRadius, power));
       expect(Number.isFinite(x)).toBe(true);
-      expect(1 * (1 - amount) + x * amount).toBe(1);
+      [0, 0.5, 1].forEach((out) =>
+        expect((1 * (1 - amount) + x * amount) * (1 - out * (1 - dim))).toBe(1)
+      );
     });
     // With no pool (falloff 0), nothing of the pool's shape reaches the
     // picture: the squares read the same whatever its radius, power and
@@ -328,12 +329,12 @@ test.describe("the scene's lighting", () => {
       )
     );
     await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
-    // Indoor chosen outright is the same lighting: nothing to ease to
-    await setUI(page, "board3DLighting", "indoor");
+    // The setting given 0 again changes nothing: nothing to draw
+    await setUI(page, "board3DSpotlight", 0);
     expect(
       await page.evaluate(() => window.__vm.BoardScene.scene.stats().animating)
     ).toBe(false);
-    expect((await sceneState(page)).lighting).toBe("indoor");
+    expect((await sceneState(page)).spotlight).toBe(0);
   });
 
   // What Spot leaves of Indoor's light on a square (its luminance in linear
@@ -369,8 +370,8 @@ test.describe("the scene's lighting", () => {
       await expectFullQuality(page);
       const coords = [centre, edge, corner];
       const indoor = await squaresShown(page, coords);
-      await light(page, "spot");
-      expect((await sceneState(page)).lighting).toBe("spot");
+      await light(page, 1);
+      expect((await sceneState(page)).spotlight).toBe(1);
       const spot = await squaresShown(page, coords);
       const left = Object.fromEntries(
         coords.map((coord) => [coord, spot[coord].lum / indoor[coord].lum])
@@ -402,9 +403,9 @@ test.describe("the scene's lighting", () => {
     await expectFullQuality(page);
     const coords = ["a1", "f6", "c3"];
     const bare = { indoor: await squaresShown(page, coords) };
-    await light(page, "spot");
+    await light(page, 1);
     bare.spot = await squaresShown(page, coords);
-    await light(page, "indoor");
+    await light(page, 0);
     await loadPTN(
       page,
       '[Size "6"]\n[TPS "x5,2121212121/x6/x6/x2,1,x3/x6/1,x5 1 20"]'
@@ -414,7 +415,7 @@ test.describe("the scene's lighting", () => {
     for (const coord of coords) {
       tops.indoor[coord] = await topShown(page, coord);
     }
-    await light(page, "spot");
+    await light(page, 1);
     for (const coord of coords) {
       tops.spot[coord] = await topShown(page, coord);
     }
@@ -441,125 +442,45 @@ test.describe("the scene's lighting", () => {
     expect(left.f6.top, report).toBeLessThan(left.c3.top - 0.5);
   });
 
-  test("Outdoor: the board's colours from above, a crisp shadow, an open one", async ({
+  test("half the spotlight: a corner square between none and all of it", async ({
     page,
   }) => {
-    // A stack of ten under a capstone on b5, buried pieces drawn whole;
-    // from straight above, orthographic, so that the stack hides only its
-    // own square. The shadow alone: each pixel round the stack (the three
-    // squares each way, but the stack's own square and its contact shade),
-    // with the lamps' shadows over the same pixel with none (shadow
-    // strength 0), in linear light. No contact shade (the same under both).
-    await setUI(page, "board3DBuried", "full");
-    await setUI(page, "perspective", 0);
-    await loadPTN(
-      page,
-      '[Size "6"]\n[TPS "x6/x,1111111112C,x4/x6/x6/x6/x6 1 20"]'
-    );
+    await loadPTN(page, '[Size "6"]');
     await topView(page).enter3D();
     await expectFullQuality(page);
-    const far = ["d1", "e2", "f1", "c2"];
-    const shadow = async () => {
-      const read = async (tuning) => {
-        await page.evaluate(
-          (tuning) => window.__vm.BoardScene.scene.setTuning(tuning),
-          tuning
-        );
-        await sceneAtRest(page);
-        const [patch] = await patches3D(page, [
-          { x: -1.5, y: 0, z: -1.5, half: 1.45, grid: true },
-        ]);
-        return patch.grid;
-      };
-      const lit = await read({ contactStrength: 0, shadowStrength: 0 });
-      const shaded = await read({ contactStrength: 0 });
-      await page.evaluate(() => window.__vm.BoardScene.scene.setTuning({}));
-      await sceneAtRest(page);
-      const rows = lit.length;
-      const cols = lit[0].length;
-      const left = [];
-      for (let row = 0; row < rows; row++) {
-        for (let col = 0; col < cols; col++) {
-          const dx = ((col - cols / 2) / (cols / 2)) * 1.45;
-          const dz = ((row - rows / 2) / (rows / 2)) * 1.45;
-          if (
-            (Math.abs(dx) < 0.56 && Math.abs(dz) < 0.56) ||
-            lit[row][col] === null
-          ) {
-            continue;
-          }
-          left.push(toLinear(shaded[row][col]) / toLinear(lit[row][col]));
-        }
-      }
-      left.sort((a, b) => a - b);
-      // The darkest the shadow gets (its 0.5th percentile), the pixels in
-      // shadow (past a tenth of the way there), and the share of those in
-      // its soft edge (not yet nine tenths of the way)
-      const darkest = left[Math.floor(left.length * 0.005)];
-      const depth = (value) => (1 - value) / (1 - darkest);
-      const inShadow = left.filter((value) => depth(value) > 0.1);
-      return {
-        darkest,
-        pixels: inShadow.length,
-        soft:
-          inShadow.filter((value) => depth(value) < 0.9).length /
-          inShadow.length,
-      };
-    };
-    const indoor = { squares: await squaresShown(page, far) };
-    indoor.shadow = await shadow();
-    await light(page, "outdoor");
+    const coords = ["c3", "a1"];
+    const none = await squaresShown(page, coords);
+    await light(page, 0.5);
     const state = await sceneState(page);
-    expect(state.lighting).toBe("outdoor");
-    const outdoor = { squares: await squaresShown(page, far) };
-    outdoor.shadow = await shadow();
-    const report = JSON.stringify({
-      indoor: indoor.shadow,
-      outdoor: outdoor.shadow,
-    });
-    // From above, in the sun, a bare square is the colour it was (the
-    // lights are levelled for a face looking up, the warm sun and the
-    // cool sky together white): within the top view's 6 levels
-    far.forEach((coord) =>
-      outdoor.squares[coord].mean.forEach((level, c) =>
-        expect(
-          Math.abs(level - indoor.squares[coord].mean[c]),
-          `${coord} channel ${c}: ${outdoor.squares[coord].mean} outdoors, ${indoor.squares[coord].mean} indoors`
-        ).toBeLessThanOrEqual(6)
-      )
-    );
-    // Crisper: nearly all of Indoor's shadow is soft edge, little of
-    // Outdoor's (measured 2026-12-07, GPU: 0.96 and 0.13 of the pixels in
-    // shadow)
-    expect(indoor.shadow.soft, report).toBeGreaterThan(0.8);
-    expect(outdoor.shadow.soft, report).toBeLessThan(0.3);
-    // (of a shadow large enough to measure: 12983 pixels)
-    expect(outdoor.shadow.pixels, report).toBeGreaterThan(3000);
-    // One sun and no fill lamps: their maps are no longer drawn
-    expect(state.tuning.fillLamps).toBe(0);
-    expect(state.lamps.map((lamp) => lamp.autoUpdate)).toEqual([
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
-    // Open: the same stack's shadow, in the same view, is lighter beside
-    // the lit board under Outdoor than under Indoor, where it is darkest
-    // (measured 2026-12-09, GPU: 0.652 of the lit board's light outdoors,
-    // 0.593 indoors; with the sky at 2.1 it was 0.609, at 1.3 0.549)
-    expect(outdoor.shadow.darkest, report).toBeGreaterThan(
-      indoor.shadow.darkest + 0.04
-    );
-    expect(outdoor.shadow.darkest, report).toBeLessThan(0.8);
-    // Back indoors, the fill lamps' maps are drawn again
-    await light(page, "indoor");
-    expect(
-      (await sceneState(page)).lamps.map((lamp) => lamp.autoUpdate)
-    ).toEqual([true, true, true, true, true]);
+    expect(state.spotlight).toBe(0.5);
+    // The pool's amount is the setting's value
+    expect(state.pool.fall[0]).toBe(0.5);
+    expect(state.tuning.falloff).toBe(0.5);
+    const half = await squaresShown(page, coords);
+    await light(page, 1);
+    const all = await squaresShown(page, coords);
+    const left = {
+      half: half.a1.lum / none.a1.lum,
+      all: all.a1.lum / none.a1.lum,
+      middle: half.c3.lum / none.c3.lum,
+    };
+    const report = JSON.stringify(left);
+    // Half the pool leaves the corner half way between all its light and
+    // what all the pool leaves (the pool's curve: 1 − 0.5 × (1 − 0.356) =
+    // 0.678)
+    expect(left.half, report).toBeGreaterThan(0.62);
+    expect(left.half, report).toBeLessThan(0.74);
+    expect(left.half, report).toBeGreaterThan(left.all + 0.2);
+    expect(left.half, report).toBeLessThan(1 - 0.2);
+    expect(Math.abs(left.half - (1 + left.all) / 2), report).toBeLessThan(0.03);
+    // And the middle of the board as it was
+    expect(left.middle, report).toBeGreaterThan(0.96);
+    expect(left.middle, report).toBeLessThan(1.01);
   });
 
-  test("changing lighting eases, and compiles nothing", async ({ page }) => {
+  test("drawn from none to all and back: the scene follows, and compiles nothing", async ({
+    page,
+  }) => {
     await loadPTN(
       page,
       '[Size "6"]\n[TPS "x6/x4,2S,x/x2,121C,x3/x,1,212,x3/x,2,x,1S,x2/1,x4,2C 1 10"]'
@@ -567,31 +488,157 @@ test.describe("the scene's lighting", () => {
     await topView(page).enter3D();
     await expectFullQuality(page);
     const before = await sceneState(page);
-    // Each frame of a change of lighting, the scene's clock slowed to a
-    // quarter: the light and shade in use, and the corner square a1's
-    // pixel, until the scene is at rest again
-    const change = (lighting) =>
-      page.evaluate(async (lighting) => {
+    const made = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats().framePrograms);
+    const madeBefore = await made();
+    // The setting stepped through every value it has, as a hand on the
+    // slider gives them, a frame each: the pool's amount as the scene has
+    // it in that frame, and the corner square a1's pixel
+    const draw = (values) =>
+      page.evaluate(async (values) => {
         const { camera } = await window.app.$scene3d();
         const { scene, camera: cam } = window.__vm.BoardScene;
         const a1 = scene.snapshot().squares.find((q) => q.coord === "a1");
         const at = camera.project(cam, [a1.x - 0.3, 0, a1.z + 0.3]);
+        const frames = [];
+        for (const value of values) {
+          await window.app.$store.dispatch("ui/SET_UI", [
+            "board3DSpotlight",
+            value,
+          ]);
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          frames.push({
+            value,
+            falloff: scene.tuning().falloff,
+            uniform: scene.stats().pool.fall[0],
+            animating: scene.stats().animating,
+            pixel: scene.readPixel(at[0], at[1]),
+          });
+        }
+        return frames;
+      }, values);
+    const level = (frame) =>
+      (frame.pixel[0] + frame.pixel[1] + frame.pixel[2]) / 3;
+    const up = Array.from({ length: 20 }, (_, i) => (i + 1) / 20);
+    const rising = await draw(up);
+    rising.forEach(({ value, falloff, uniform, animating }) => {
+      // In the very frame: nothing eased, nothing left running (a dark
+      // theme: its surroundings are dimmed no further at any value)
+      expect(falloff).toBe(value);
+      expect(uniform).toBeCloseTo(value, 6);
+      expect(animating).toBe(false);
+    });
+    // The corner darkens with it, a little at each step
+    const levels = rising.map(level);
+    expect(levels[levels.length - 1]).toBeLessThan(levels[0] - 30);
+    levels.slice(1).forEach((value, i) => {
+      expect(value).toBeLessThanOrEqual(levels[i] + 1);
+      expect(levels[i] - value).toBeLessThan(25);
+    });
+    const falling = await draw([...up].reverse().slice(1).concat(0));
+    expect(falling[falling.length - 1].falloff).toBe(0);
+    await sceneAtRest(page);
+    const after = await sceneState(page);
+    // No program compiled, in a frame or out of one, the lamps the same
+    // to three.js (it sets every lit program up again where that
+    // changes), no shadow map made again
+    expect(await made()).toBe(madeBefore);
+    expect(after.programs).toBe(before.programs);
+    expect(after.lightsState).toEqual(before.lightsState);
+    expect(after.lamps).toEqual(before.lamps);
+    // The light and shade as they were
+    expect(after.tuning).toEqual(before.tuning);
+  });
+});
+
+// The spotlight's amount is shown at once. What is eased is the further
+// dimming of a light theme's surroundings, which steps where what the page
+// lays over the scene changes from dark to light: over the scene's own
+// time, and only where the board animates, as every other eased change.
+test.describe("a light theme's surroundings, as its overlays change", () => {
+  const setTheme = (page, id) =>
+    page.evaluate((id) => window.app.$store.dispatch("ui/SET_THEME", id), id);
+  // The amounts either side of where Zen's overlays change
+  const flip = () => {
+    let dark = 0;
+    while (dark < 20 && !surroundings(ZEN, (dark + 1) / 20).dark) dark += 1;
+    return { below: dark / 20, above: (dark + 1) / 20 };
+  };
+  // (Zen's colours as the page has them: read once)
+  let ZEN = null;
+  test.beforeEach(async ({ page }) => {
+    await loadPTN(page, '[Size "6"]');
+    await setTheme(page, "zen");
+    await topView(page).enter3D();
+    // (zoomed out, so that the table past the band is in the picture)
+    await page.evaluate(() => {
+      window.__vm.Board.zoom = 0.65;
+    });
+    await sceneAtRest(page);
+    ZEN = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.app.$store.state.ui.theme))
+    );
+  });
+
+  test("with the board's animation off, they are dimmed at once", async ({
+    page,
+  }) => {
+    await setUI(page, "animateBoard", false);
+    const applied = await page.evaluate(async () => {
+      const { scene } = window.__vm.BoardScene;
+      await window.app.$store.dispatch("ui/SET_UI", ["board3DSpotlight", 1]);
+      await window.app.$nextTick();
+      return {
+        animating: scene.stats().animating,
+        falloff: scene.tuning().falloff,
+        spotlight: scene.spotlight(),
+        dim: scene.tableDim(),
+        wanted: window.app.$store.getters["ui/sceneSurround"].dim,
+      };
+    });
+    expect(applied.wanted).toBeLessThan(1);
+    expect(applied).toEqual({
+      animating: false,
+      falloff: 1,
+      spotlight: 1,
+      dim: applied.wanted,
+      wanted: applied.wanted,
+    });
+  });
+
+  test("they ease darker, and lighter again, never by much in a frame", async ({
+    page,
+  }) => {
+    const { below, above } = flip();
+    expect(below).toBeGreaterThan(0);
+    expect(above).toBeLessThan(1);
+    expect(surroundings(ZEN, below)).toMatchObject({ dark: false, dim: 1 });
+    const stepped = surroundings(ZEN, above);
+    expect(stepped.dark).toBe(true);
+    expect(stepped.dim).toBeLessThan(1);
+    await setUI(page, "board3DSpotlight", below);
+    await sceneAtRest(page);
+    const programs = (await sceneState(page)).programs;
+    // Each frame of the step across, the scene's clock slowed to a
+    // quarter: the pool's amount, the surroundings' dimming as drawn, and
+    // the table's pixel out from the frame (past where the dimming comes in)
+    const cross = (amount) =>
+      page.evaluate(async (amount) => {
+        const { camera } = await window.app.$scene3d();
+        const { scene, camera: cam } = window.__vm.BoardScene;
+        const at = camera.project(cam, [-5.05, 0, 0]);
         scene.setTimeScale(0.25);
         await window.app.$store.dispatch("ui/SET_UI", [
-          "board3DLighting",
-          lighting,
+          "board3DSpotlight",
+          amount,
         ]);
         const frames = [];
         await new Promise((resolve) => {
           const frame = () => {
-            const { falloff, keyDistance, keyElevation, fillLamps } =
-              scene.tuning();
             const animating = scene.stats().animating;
             frames.push({
-              falloff,
-              keyDistance,
-              keyElevation,
-              fillLamps,
+              falloff: scene.tuning().falloff,
+              dim: scene.tableDim(),
               pixel: scene.readPixel(at[0], at[1]),
             });
             if (animating) {
@@ -604,93 +651,35 @@ test.describe("the scene's lighting", () => {
         });
         scene.setTimeScale(1);
         return frames;
-      }, lighting);
-    const steps = (frames, key) =>
-      frames.slice(1).map((frame, i) => frame[key] - frames[i][key]);
+      }, amount);
     const level = (frame) =>
       (frame.pixel[0] + frame.pixel[1] + frame.pixel[2]) / 3;
-
-    // Indoor to Spot: the pool comes on little by little, and the corner
-    // darkens with it, never by much in a frame
-    const toSpot = await change("spot");
-    expect(toSpot.length).toBeGreaterThan(20);
-    expect(toSpot[0].falloff).toBeLessThan(0.2);
-    expect(toSpot[toSpot.length - 1].falloff).toBe(1);
-    steps(toSpot, "falloff").forEach((step) => {
-      expect(step).toBeGreaterThanOrEqual(0);
-      expect(step).toBeLessThan(0.25);
+    const darker = await cross(above);
+    expect(darker.length).toBeGreaterThan(20);
+    // The amount is the setting's from the first frame
+    darker.forEach(({ falloff }) => expect(falloff).toBe(above));
+    expect(darker[0].dim).toBeGreaterThan(stepped.dim + 0.2);
+    expect(darker[darker.length - 1].dim).toBe(stepped.dim);
+    darker.slice(1).forEach((frame, i) => {
+      expect(frame.dim).toBeLessThanOrEqual(darker[i].dim);
+      expect(darker[i].dim - frame.dim).toBeLessThan(0.25);
+      // (the table's pixel with it: darker or the same, never a jump)
+      expect(level(frame)).toBeLessThanOrEqual(level(darker[i]) + 1);
+      expect(level(darker[i]) - level(frame)).toBeLessThan(25);
     });
     expect(
-      toSpot.filter(({ falloff }) => falloff > 0.05 && falloff < 0.95).length
+      darker.filter(({ dim }) => dim > stepped.dim + 0.03 && dim < 0.97).length
     ).toBeGreaterThan(10);
-    const levels = toSpot.map(level);
-    expect(levels[levels.length - 1]).toBeLessThan(levels[0] - 30);
-    levels.slice(1).forEach((value, i) => {
-      // (darker or the same, a level's rounding aside; never a jump)
-      expect(value).toBeLessThanOrEqual(levels[i] + 1);
-      expect(levels[i] - value).toBeLessThan(25);
+    // And back across
+    const lighter = await cross(below);
+    expect(lighter.length).toBeGreaterThan(20);
+    expect(lighter[lighter.length - 1].dim).toBe(1);
+    lighter.slice(1).forEach((frame, i) => {
+      expect(frame.dim).toBeGreaterThanOrEqual(lighter[i].dim);
+      expect(frame.dim - lighter[i].dim).toBeLessThan(0.25);
     });
-
-    // Spot to Outdoor: the key lamp travels out to where the sun is, the
-    // fill lamps go down and the pool goes, all together
-    const toOutdoor = await change("outdoor");
-    expect(toOutdoor.length).toBeGreaterThan(20);
-    const last = toOutdoor[toOutdoor.length - 1];
-    expect(last.keyDistance).toBe(LIGHTING.outdoor.keyDistance);
-    expect(last.keyElevation).toBe(LIGHTING.outdoor.keyElevation);
-    expect(last.fillLamps).toBe(0);
-    expect(last.falloff).toBe(0);
-    steps(toOutdoor, "keyDistance").forEach((step) => {
-      expect(step).toBeGreaterThanOrEqual(0);
-      expect(step).toBeLessThan(1.5);
-    });
-    steps(toOutdoor, "keyElevation").forEach((step) => {
-      expect(step).toBeLessThanOrEqual(0);
-      expect(step).toBeGreaterThan(-9);
-    });
-    steps(toOutdoor, "falloff").forEach((step) =>
-      expect(step).toBeLessThanOrEqual(0)
-    );
-    expect(
-      toOutdoor.filter(
-        ({ keyDistance }) => keyDistance > 1.2 && keyDistance < 5.8
-      ).length
-    ).toBeGreaterThan(10);
-
-    // And back to Indoor
-    const toIndoor = await change("indoor");
-    expect(toIndoor.length).toBeGreaterThan(20);
-    await sceneAtRest(page);
-    const after = await sceneState(page);
-    // No program compiled, the lamps the same to three.js (it sets every
-    // lit program up again where that changes), no shadow map made again
-    expect(after.programs).toBe(before.programs);
-    expect(after.lightsState).toEqual(before.lightsState);
-    expect(after.lamps).toEqual(before.lamps);
-    // The light and shade as they were
-    expect(after.tuning).toEqual(before.tuning);
+    expect((await sceneState(page)).programs).toBe(programs);
   });
-});
-
-// (fix round 1, I3) A change of lighting eases only where the board
-// animates, as every other eased change does
-test("with the board's animation off, a lighting applies at once", async ({
-  page,
-}) => {
-  await loadPTN(page, '[Size "6"]');
-  await topView(page).enter3D();
-  await setUI(page, "animateBoard", false);
-  const applied = await page.evaluate(async () => {
-    const { scene } = window.__vm.BoardScene;
-    await window.app.$store.dispatch("ui/SET_UI", ["board3DLighting", "spot"]);
-    await window.app.$nextTick();
-    return {
-      animating: scene.stats().animating,
-      falloff: scene.tuning().falloff,
-      lighting: scene.lighting(),
-    };
-  });
-  expect(applied).toEqual({ animating: false, falloff: 1, lighting: "spot" });
 });
 
 // (fix round 1) Spot dims the table as it dims the board, on outward: a lit
@@ -712,12 +701,16 @@ test.describe("Spot's table, and what the page lays over it", () => {
     page.evaluate(() => window.app.$store.getters["ui/sceneSurround"]);
   const setTheme = (page, id) =>
     page.evaluate((id) => window.app.$store.dispatch("ui/SET_THEME", id), id);
-  // The middle of the squares, and the table beside the frame at the
-  // middle of the board's left side, from above
+  // Left of a 6x6 board from above: the frame's outer edge is 3.3 from the
+  // middle, and the table's further dimming comes in over 1.5 squares from
+  // there (lights.js TABLE_BAND). The table past that.
+  const TABLE_X = -5.05;
+  // The middle of the squares, and the table out from the middle of the
+  // board's left side (past where its further dimming comes in), from above
   const shown = async (page) => {
     const [centre, table] = await patches3D(page, [
       { x: 0.5, y: 0, z: 0.5, half: 0.2 },
-      { x: -3.6, y: 0, z: 0, half: 0.2 },
+      { x: TABLE_X, y: 0, z: 0, half: 0.15 },
     ]);
     return { centre: luminance(centre.mean), table: luminance(table.mean) };
   };
@@ -741,6 +734,11 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await loadPTN(page, '[Size "6"]');
     await setTheme(page, "zen");
     await topView(page).enter3D();
+    // (zoomed out, so that the table past the band is in the picture)
+    await page.evaluate(() => {
+      window.__vm.Board.zoom = 0.65;
+    });
+    await sceneAtRest(page);
     await expectFullQuality(page);
     const colors = await inks(page);
     const programs = (await sceneState(page)).programs;
@@ -752,10 +750,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     const inked = await page.evaluate(async (selector) => {
       const button = document.querySelector(selector);
       const seen = [getComputedStyle(button).color];
-      await window.app.$store.dispatch("ui/SET_UI", [
-        "board3DLighting",
-        "spot",
-      ]);
+      await window.app.$store.dispatch("ui/SET_UI", ["board3DSpotlight", 1]);
       const start = performance.now();
       await new Promise((resolve) => {
         const frame = () => {
@@ -806,6 +801,111 @@ test.describe("Spot's table, and what the page lays over it", () => {
     expect(await surround(page)).toMatchObject({ dark: false, dim: 1 });
   });
 
+  // (2026-12-09, Craig: "Light themes with spotlight set to 1 are broken":
+  // all outside the squares was dimmed with the table, to a hard edge at
+  // the squares'.) The frame, the panel and the unplayed pieces take the
+  // pool alone, as the squares beside them do; only the table is dimmed
+  // further, from the frame's outer edge outward.
+  test("a light theme under Spot: the frame, the panel and the unplayed pieces keep the pool's own light", async ({
+    page,
+  }) => {
+    await loadPTN(page, '[Size "6"]');
+    await setTheme(page, "zen");
+    await topView(page).enter3D();
+    // (zoomed out, so that the table past the band is in the picture)
+    await page.evaluate(() => {
+      window.__vm.Board.zoom = 0.65;
+    });
+    await sceneAtRest(page);
+    await expectFullQuality(page);
+    // What the pool leaves `r` squares from the middle of a 6x6 board
+    const pool = (x, z) =>
+      FALLOFF_FLOOR +
+      (1 - FALLOFF_FLOOR) * Math.exp(-Math.pow(Math.hypot(x, z) / 3, 3));
+    // The frame beside the mid-edge square a3/a4, the panel beside f3/f4
+    // (bare, short of its first piles), the table just off the frame's
+    // outer edge, and the table past where its dimming has come in
+    const places = {
+      frame: { x: -3.15, y: 0, z: 0, half: 0.05 },
+      panel: { x: 3.13, y: 0, z: 0, half: 0.05 },
+      square: { x: -2.5, y: 0, z: 0.5, half: 0.2 },
+      near: { x: -3.45, y: 0, z: 0, half: 0.05 },
+      far: { x: TABLE_X, y: 0, z: 0, half: 0.15 },
+    };
+    // The top of each of the dark player's piles of unplayed pieces
+    const piles = await page.evaluate(async () => {
+      const { dimensions } = await window.app.$scene3d();
+      const tops = {};
+      window.__vm.BoardScene.scene
+        .snapshot()
+        .pieces.filter((piece) => !piece.square && piece.color === 2)
+        .forEach((piece) => {
+          const key = `${piece.x.toFixed(2)},${piece.z.toFixed(2)}`;
+          if (!tops[key] || piece.y > tops[key].y) tops[key] = piece;
+        });
+      return Object.values(tops).map(({ x, y, z }) => ({
+        x,
+        y: y + dimensions.FLAT_THICKNESS,
+        z,
+        half: 0.1,
+      }));
+    });
+    expect(piles.length).toBeGreaterThanOrEqual(2);
+    const read = async () => {
+      const names = Object.keys(places);
+      const patches = await patches3D(page, [
+        ...names.map((name) => places[name]),
+        ...piles,
+      ]);
+      const lum = patches.map(({ mean }) => luminance(mean));
+      return {
+        ...Object.fromEntries(names.map((name, i) => [name, lum[i]])),
+        piles: lum.slice(names.length),
+      };
+    };
+    const indoor = await read();
+    await light(page, 1);
+    const { dim } = await surround(page);
+    expect(dim).toBeLessThan(0.6);
+    const spot = await read();
+    const left = Object.fromEntries(
+      Object.keys(places).map((name) => [name, spot[name] / indoor[name]])
+    );
+    const report = JSON.stringify({ left, dim });
+    // The frame and the panel: the pool's own value for their place (0.45
+    // and 0.46), none of the table's further dimming (which would leave
+    // 0.19 of their light)
+    for (const name of ["frame", "panel", "square"]) {
+      const { x, z } = places[name];
+      expect(
+        Math.abs(left[name] - pool(x, z)),
+        `${name}: ${report}`
+      ).toBeLessThan(0.04);
+    }
+    // The dark player's unplayed pieces: their Indoor light times the
+    // pool's value where each pile stands
+    piles.forEach(({ x, z }, i) => {
+      const kept = spot.piles[i] / indoor.piles[i];
+      expect(
+        Math.abs(kept - pool(x, z)),
+        `pile at ${x.toFixed(2)}, ${z.toFixed(2)}: ${kept} against ${pool(
+          x,
+          z
+        )}`
+      ).toBeLessThan(0.04);
+    });
+    // The table: hardly dimmed further at the frame's outer edge (no line
+    // there), and all of its further dimming past the band
+    expect(left.near, report).toBeGreaterThan(
+      pool(places.near.x, 0) * (1 - 0.15 * (1 - dim))
+    );
+    expect(left.near, report).toBeLessThan(pool(places.near.x, 0) + 0.04);
+    expect(
+      Math.abs(left.far - pool(places.far.x, 0) * dim),
+      report
+    ).toBeLessThan(0.03);
+  });
+
   test("a dark theme's buttons are the same under Spot and Indoor", async ({
     page,
   }) => {
@@ -814,7 +914,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await topView(page).enter3D();
     const colors = await inks(page);
     await expect.poll(() => ink(page)).toBe(colors.light);
-    await light(page, "spot");
+    await light(page, 1);
     expect(await ink(page)).toBe(colors.light);
     expect(await surround(page)).toMatchObject({ dark: true, dim: 1 });
   });
@@ -926,10 +1026,10 @@ test.describe("Spot's table, and what the page lays over it", () => {
     { width: 390, height: 844 },
   ]) {
     const named = `${viewport.width}x${viewport.height}`;
-    test(`every built-in theme under Spot, ${named}: all that lies over the scene reads against the pixels behind it`, async ({
+    test(`every built-in theme at a quarter, half, three quarters and all of the spotlight, ${named}: all that lies over the scene reads against the pixels behind it`, async ({
       page,
     }) => {
-      test.setTimeout(480000);
+      test.setTimeout(1800000);
       await page.setViewportSize(viewport);
       await loadPTN(
         page,
@@ -938,7 +1038,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
       await setUI(page, "showPTN", false);
       await setUI(page, "showText", false);
       await setUI(page, "gameTimer", true);
-      await setUI(page, "board3DLighting", "spot");
+      await setUI(page, "board3DSpotlight", 1);
       await topView(page).enter3D();
       // (the tilt a fresh user has)
       await page.evaluate(() => {
@@ -952,33 +1052,75 @@ test.describe("Spot's table, and what the page lays over it", () => {
           .map(({ id }) => id)
       );
       expect(ids.length).toBeGreaterThan(10);
-      const dimmed = [];
-      for (const id of ids) {
-        await setTheme(page, id);
-        const { dark, dim } = await surround(page);
-        if (dim < 1) dimmed.push([id, dim]);
-        const colors = await inks(page);
-        await expect
-          .poll(() => ink(page), { message: id })
-          .toBe(dark ? colors.light : colors.dark);
-        await sceneAtRest(page);
-        const seen = await overlaid(page);
-        // Every reader has something over the scene to judge
-        expect(
-          [...new Set(seen.map(({ reader }) => reader))].sort(),
-          id
-        ).toEqual(Object.keys(OVERLAYS).sort());
-        seen.forEach(({ reader, ink, ground, at }) => {
+      const dimmed = {};
+      const failures = [];
+      const lower = {};
+      const under = [];
+      for (const amount of [1, 0.75, 0.5, 0.25]) {
+        await setUI(page, "board3DSpotlight", amount);
+        dimmed[amount] = [];
+        for (const id of ids) {
+          await setTheme(page, id);
+          const { dark, dim } = await surround(page);
+          if (dim < 1) dimmed[amount].push([id, dim]);
+          // The bar: OVERLAY_CONTRAST. A dark theme whose own light text
+          // has less than that against its own background before any
+          // spotlight (Fresh: 2.7) is held to its own, short of all the
+          // spotlight: the spotlight only darkens what is under it, and
+          // dimming its surroundings further at the first step of the
+          // slider would be a jump.
+          // (the text's colour at full opacity, as the overlays are judged)
+          const own = await page.evaluate(() => {
+            const { secondaryDark, colors } = window.app.$store.state.ui.theme;
+            const rgb = (hex) =>
+              [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+            return {
+              secondaryDark,
+              contrast: [rgb(colors.textLight), rgb(colors.secondary)],
+            };
+          });
+          const bar =
+            own.secondaryDark && amount < 1
+              ? Math.min(OVERLAY_CONTRAST, contrast(...own.contrast))
+              : OVERLAY_CONTRAST;
+          if (bar < OVERLAY_CONTRAST) lower[id] = bar;
+          const colors = await inks(page);
+          await expect
+            .poll(() => ink(page), { message: `${id} at ${amount}` })
+            .toBe(dark ? colors.light : colors.dark);
+          await sceneAtRest(page);
+          const seen = await overlaid(page);
+          // Every reader has something over the scene to judge
           expect(
-            contrast(ink, ground),
-            `${id}, ${named}: ${reader} at ${at}, ${ink} over ${ground.map(
-              Math.round
-            )}`
-          ).toBeGreaterThanOrEqual(OVERLAY_CONTRAST);
-        });
+            [...new Set(seen.map(({ reader }) => reader))].sort(),
+            `${id} at ${amount}`
+          ).toEqual(Object.keys(OVERLAYS).sort());
+          seen.forEach(({ reader, ink, ground, at }) => {
+            const value = contrast(ink, ground);
+            if (value < OVERLAY_CONTRAST) {
+              under.push(`${id} at ${amount}: ${value.toFixed(2)}`);
+            }
+            if (value < bar) {
+              failures.push(
+                `${id} at ${amount}, ${named}: ${reader} at ${at}, ${ink} over ${ground.map(
+                  Math.round
+                )}: ${value.toFixed(2)}`
+              );
+            }
+          });
+        }
       }
-      // The themes whose surroundings are dimmed further than the pool
-      expect(dimmed).toEqual([
+      expect(failures).toEqual([]);
+      console.log(
+        `AUDIT ${named} lower bars ${JSON.stringify(
+          lower
+        )} under ${OVERLAY_CONTRAST}: ${JSON.stringify(
+          under
+        )} dimmed ${JSON.stringify(dimmed)}`
+      );
+      // The themes whose surroundings are dimmed further than the pool,
+      // with all of the spotlight
+      expect(dimmed[1]).toEqual([
         ["aer", 0.44],
         ["atlas", 0.78],
         ["paper", 0.3],
@@ -1159,7 +1301,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
       const plain = await shadows(page);
       expect(plain.length).toBeGreaterThan(5);
       expect([...new Set(plain)]).toEqual(["none"]);
-      await light(page, "spot");
+      await light(page, 1);
       await expect.poll(() => ink(page)).toBe(colors.light);
       expect(
         (await shadows(page)).filter((filter) => filter === "none")
@@ -1190,7 +1332,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
         });
       }
       // Back under Indoor: none again, and none over the 2D board
-      await light(page, "indoor");
+      await light(page, 0);
       await expect
         .poll(async () => [...new Set(await shadows(page))])
         .toEqual(["none"]);
@@ -1209,7 +1351,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await loadPTN(page, '[Size "6"]');
     await setTheme(page, "stealth");
     await topView(page).enter3D();
-    await light(page, "spot");
+    await light(page, 1);
     expect([...new Set(await shadows(page))]).toEqual(["none"]);
   });
 
@@ -1219,7 +1361,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await loadPTN(page, '[Size "6"]');
     await setTheme(page, "zen");
     await topView(page).enter3D();
-    await light(page, "spot");
+    await light(page, 1);
     const colors = await inks(page);
     await expect.poll(() => ink(page)).toBe(colors.light);
     expect(await surround(page)).toMatchObject({ dark: true });
@@ -1324,7 +1466,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await loadPTN(page, '[Size "6"]');
     await setTheme(page, "zen");
     await topView(page).enter3D();
-    await light(page, "spot");
+    await light(page, 1);
     const colors = await inks(page);
     await expect.poll(() => ink(page)).toBe(colors.light);
     // Out to 2D: the theme's own
@@ -1400,7 +1542,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await page.evaluate(() => {
       window.__vm.Board.zoom = 0.65;
     });
-    await light(page, "spot");
+    await light(page, 1);
     expect((await surround(page)).dim).toBeLessThan(1);
     // Places on the squares, in the board's own frame: its corners' and
     // its edges' outermost, and the corner squares' middles
@@ -1488,302 +1630,131 @@ test.describe("Spot's table, and what the page lays over it", () => {
   });
 });
 
-test.describe("a theme's lighting", () => {
-  // A copy of Classic as a theme of your own that names `lighting`
-  const ownTheme = (page, lighting) =>
-    page.evaluate(
-      ([id, lighting]) => {
-        const theme = JSON.parse(
-          JSON.stringify(window.app.$store.getters["ui/theme"]("classic"))
-        );
-        delete theme.isBuiltIn;
-        return { ...theme, id, name: "Lit Theme", lighting };
-      },
-      [OWN, lighting]
-    );
-
-  test("draws under Theme's, and a preset chosen overrides it", async ({
-    page,
-  }) => {
-    await loadPTN(page, '[Size "6"]');
-    await topView(page).enter3D();
-    await expectFullQuality(page);
-    const coords = ["a1", "c3"];
-    const indoor = await squaresShown(page, coords);
-    // A theme that names Spot, under Theme's (the default): Spot, eased to
-    await saveTheme(page, await ownTheme(page, "spot"));
-    await sceneAtRest(page);
-    expect(
-      await page.evaluate(() => window.app.$store.state.ui.theme.lighting)
-    ).toBe("spot");
-    expect((await sceneState(page)).lighting).toBe("spot");
-    const spot = await squaresShown(page, coords);
-    expect(spot.a1.lum / indoor.a1.lum).toBeLessThan(0.41);
-    expect(spot.c3.lum / indoor.c3.lum).toBeGreaterThan(0.96);
-    // Indoor chosen: Indoor's picture, whatever the theme names
-    await light(page, "indoor");
-    expect((await sceneState(page)).lighting).toBe("indoor");
-    const chosen = await squaresShown(page, coords);
-    coords.forEach((coord) =>
-      chosen[coord].mean.forEach((level, c) =>
-        expect(
-          Math.abs(level - indoor[coord].mean[c]),
-          `${coord} channel ${c}`
-        ).toBeLessThan(0.5)
-      )
-    );
-    // Theme's again: the theme's Spot; then Classic, which names none: Indoor
-    await light(page, "theme");
-    expect((await sceneState(page)).lighting).toBe("spot");
-    await setUI(page, "themeID", "classic");
-    await sceneAtRest(page);
-    expect((await sceneState(page)).lighting).toBe("indoor");
-    const classic = await squaresShown(page, coords);
-    coords.forEach((coord) =>
-      classic[coord].mean.forEach((level, c) =>
-        expect(
-          Math.abs(level - indoor[coord].mean[c]),
-          `${coord} channel ${c}`
-        ).toBeLessThan(0.5)
-      )
-    );
-  });
-
-  test("changing theme under Theme's eases to its lighting", async ({
-    page,
-  }) => {
-    await loadPTN(page, '[Size "6"]');
-    await topView(page).enter3D();
-    const before = await sceneState(page);
-    const frames = await page.evaluate(async (theme) => {
-      const { state, dispatch } = window.app.$store;
-      const { scene } = window.__vm.BoardScene;
-      scene.setTimeScale(0.25);
-      await dispatch("ui/SET_UI", ["themes", [...state.ui.themes, theme]]);
-      await dispatch("ui/SET_UI", ["themeID", theme.id]);
-      const frames = [];
-      await new Promise((resolve) => {
-        const frame = () => {
-          frames.push(scene.tuning().falloff);
-          if (scene.stats().animating) {
-            requestAnimationFrame(frame);
-          } else {
-            resolve();
-          }
-        };
-        requestAnimationFrame(frame);
-      });
-      scene.setTimeScale(1);
-      return frames;
-    }, await ownTheme(page, "spot"));
-    expect(frames[frames.length - 1]).toBe(1);
-    expect(
-      frames.filter((falloff) => falloff > 0.05 && falloff < 0.95).length
-    ).toBeGreaterThan(10);
-    await sceneAtRest(page);
-    const after = await sceneState(page);
-    expect(after.lighting).toBe("spot");
-    expect(after.lightsState).toEqual(before.lightsState);
-  });
-
-  test("Aaron names Spot", async ({ page }) => {
-    // (the specs' pages open with it taken out: helpers.js plainThemes)
-    await themeLighting(page, "aaron", true);
-    expect(
-      await page.evaluate(
-        () => window.app.$store.getters["ui/theme"]("aaron").lighting
-      )
-    ).toBe("spot");
-    await loadPTN(page, '[Size "6"]');
-    await topView(page).enter3D();
-    expect((await sceneState(page)).lighting).toBe("indoor");
-    await setUI(page, "themeID", "aaron");
-    await sceneAtRest(page);
-    expect((await sceneState(page)).lighting).toBe("spot");
-    // No other built-in theme names a lighting yet
-    expect(
-      await page.evaluate(() =>
-        window.app.$store.getters["ui/themes"]
-          .filter((theme) => theme.isBuiltIn && theme.lighting)
-          .map((theme) => theme.id)
-      )
-    ).toEqual(["aaron"]);
-  });
-
-  test("travels with the theme's code, and nonsense is dropped", async ({
-    page,
-  }) => {
-    const theme = await ownTheme(page, "spot");
-    const names = [];
-    try {
-      const code = themeForExport(theme);
-      expect(code.lighting).toBe("spot");
-      const imported = await page.evaluate(
-        (json) => window.app.$store.dispatch("ui/IMPORT_THEME", json),
-        JSON.stringify(code)
-      );
-      names.push(imported.id);
-      expect(imported.lighting).toBe("spot");
-      // Kept among the saved themes, and written out again
-      const saved = await page.evaluate(
-        (id) => window.app.$store.state.ui.themes.find((t) => t.id === id),
-        imported.id
-      );
-      expect(saved.lighting).toBe("spot");
-      expect(themeForExport(saved).lighting).toBe("spot");
-      // A lighting that names no preset is dropped as the code is read
-      const odd = await page.evaluate(
-        (json) => window.app.$store.dispatch("ui/IMPORT_THEME", json),
-        JSON.stringify({ ...code, name: "Odd Light", lighting: "disco" })
-      );
-      names.push(odd.id);
-      expect("lighting" in odd).toBe(false);
-      // A theme with none stays without
-      const { lighting, ...bare } = code;
-      const plain = await page.evaluate(
-        (json) => window.app.$store.dispatch("ui/IMPORT_THEME", json),
-        JSON.stringify({ ...bare, name: "No Light" })
-      );
-      names.push(plain.id);
-      expect("lighting" in plain).toBe(false);
-    } finally {
-      await page.evaluate(
-        (names) =>
-          window.app.$store.dispatch("ui/SET_UI", [
-            "themes",
-            window.app.$store.state.ui.themes.filter(
-              (theme) => !names.includes(theme.id)
-            ),
-          ]),
-        names
-      );
-    }
-  });
-});
-
-test.describe("the Lighting setting", () => {
+test.describe("the Spotlight setting", () => {
   const route = (page, path) =>
     page.evaluate(async (path) => {
       await window.app.$router.push(path).catch(() => {});
     }, path);
+  const stored = (page) =>
+    page.evaluate(() => window.app.$store.state.ui.board3DSpotlight);
 
-  test("is in the 3D section, Theme's by default, and carried by a backup", async ({
+  test("is a slider in the 3D section, none by default, and carried by a backup", async ({
     page,
   }) => {
     const entry = await page.evaluate(() => {
       const { byId, SETTINGS } = window.app.$settingsRegistry;
-      const lighting = byId("ui:board3DLighting");
+      const spotlight = byId("ui:board3DSpotlight");
       const scene3d = SETTINGS.filter(
         (entry) => entry.section === "scene3d"
       ).map((entry) => entry.id);
       const view = (board3D, board25D) => ({ ui: { board3D, board25D } });
       return {
-        label: lighting.label,
-        control: lighting.control,
-        category: lighting.category,
-        section: lighting.section,
-        options: lighting.options,
-        keywords: lighting.keywords,
-        sync: lighting.sync,
-        default: window.app.$store.state.ui.defaults.board3DLighting,
-        // (between Disorder and Quality)
-        after: scene3d[scene3d.indexOf("ui:board3DLighting") - 1],
-        before: scene3d[scene3d.indexOf("ui:board3DLighting") + 1],
-        in2D: lighting.disabledWhen(view(false, false)),
-        in25D: lighting.disabledWhen(view(true, true)),
-        in3D: lighting.disabledWhen(view(true, false)),
+        label: spotlight.label,
+        control: spotlight.control,
+        min: spotlight.min,
+        max: spotlight.max,
+        step: spotlight.step,
+        category: spotlight.category,
+        section: spotlight.section,
+        keywords: spotlight.keywords,
+        disabledHint: spotlight.disabledHint,
+        sync: spotlight.sync,
+        default: window.app.$store.state.ui.defaults.board3DSpotlight,
+        // (between Disorder and Quality, where Lighting was)
+        after: scene3d[scene3d.indexOf("ui:board3DSpotlight") - 1],
+        before: scene3d[scene3d.indexOf("ui:board3DSpotlight") + 1],
+        in2D: spotlight.disabledWhen(view(false, false)),
+        in25D: spotlight.disabledWhen(view(true, true)),
+        in3D: spotlight.disabledWhen(view(true, false)),
       };
     });
     expect(entry).toMatchObject({
-      label: "Lighting",
-      control: "select",
+      label: "Spotlight",
+      control: "slider",
+      min: 0,
+      max: 1,
+      step: 0.05,
       category: "board",
       section: "scene3d",
-      options: [
-        { label: "Theme's", value: "theme" },
-        { label: "Outdoor", value: "outdoor" },
-        { label: "Indoor", value: "indoor" },
-        { label: "Spot", value: "spot" },
-      ],
+      disabledHint: "settings.requires3D",
       sync: "always",
-      default: "theme",
+      default: 0,
       after: "ui:board3DStacking",
       before: "ui:board3DQuality",
       in2D: true,
       in25D: true,
       in3D: false,
     });
-    ["vignette", "sun", "daylight", "lamp"].forEach((keyword) =>
+    ["vignette", "lighting", "lamp", "spot"].forEach((keyword) =>
       expect(entry.keywords).toContain(keyword)
     );
   });
 
-  test("names the preset in effect under Theme's", async ({ page }) => {
+  test("its slider in Settings, taken from none to all, moves the store and the scene", async ({
+    page,
+  }) => {
     await loadPTN(page, '[Size "6"]');
     await topView(page).enter3D();
+    const made = () =>
+      page.evaluate(() => window.__vm.BoardScene.scene.stats().framePrograms);
+    const madeBefore = await made();
+    const programs = (await sceneState(page)).programs;
     await route(page, "/settings/board/scene3d");
-    const lighting = page.locator('[data-setting="ui:board3DLighting"]');
-    await expect(lighting).toBeVisible();
-    const shown = () =>
-      lighting
-        .locator(".q-field__native")
-        .innerText()
-        .then((text) => text.trim());
-    // Classic names none: Indoor
-    await expect.poll(shown).toBe("Theme's (Indoor)");
-    // Four choices: a select, not buttons, Theme's first
-    await lighting.locator(".q-select").click();
-    await expect(page.getByRole("option")).toHaveText([
-      "Theme's (Indoor)",
-      "Outdoor",
-      "Indoor",
-      "Spot",
-    ]);
-    // Chosen there, it is the store's and the scene's
-    await page.getByRole("option", { name: "Spot" }).click();
-    await expect(page.locator(".q-menu")).toHaveCount(0);
-    await expect.poll(shown).toBe("Spot");
-    expect(
-      await page.evaluate(() => window.app.$store.state.ui.board3DLighting)
-    ).toBe("spot");
+    const row = page.locator('[data-setting="ui:board3DSpotlight"]');
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("Spotlight");
+    const slider = row.locator(".q-slider");
+    await expect(slider).toHaveAttribute("aria-valuenow", "0");
+    await expect(slider).toHaveAttribute("aria-valuemin", "0");
+    await expect(slider).toHaveAttribute("aria-valuemax", "1");
+    // The whole of its travel by the keyboard, a step (0.05) a press: the
+    // store's and the scene's at each
+    const track = row.locator(".q-slider__track-container");
+    await track.focus();
+    await expect(track).toBeFocused();
+    for (let step = 1; step <= 20; step += 1) {
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => stored(page)).toBeCloseTo(step / 20, 6);
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.__vm.BoardScene.scene.tuning().falloff)
+        )
+        .toBeCloseTo(step / 20, 6);
+    }
+    expect(await stored(page)).toBe(1);
     await sceneAtRest(page);
-    expect((await sceneState(page)).lighting).toBe("spot");
-    // Theme's again, with a theme that names Outdoor
-    await setUI(page, "board3DLighting", "theme");
-    await expect.poll(shown).toBe("Theme's (Indoor)");
-    const theme = await page.evaluate((id) => {
-      const theme = JSON.parse(
-        JSON.stringify(window.app.$store.getters["ui/theme"]("classic"))
-      );
-      delete theme.isBuiltIn;
-      return { ...theme, id, name: "Lit Theme", lighting: "outdoor" };
-    }, OWN);
-    await saveTheme(page, theme);
-    await expect.poll(shown).toBe("Theme's (Outdoor)");
-    await sceneAtRest(page);
-    expect((await sceneState(page)).lighting).toBe("outdoor");
+    expect((await sceneState(page)).spotlight).toBe(1);
+    // No program compiled across the whole of it
+    expect(await made()).toBe(madeBefore);
+    expect((await sceneState(page)).programs).toBe(programs);
+    // Outside the 3D view it is off, with its neighbours' hint
+    await setUI(page, "board3D", false);
+    await expect(slider).toHaveAttribute("aria-disabled", "true");
+    await expect(row).toContainText("Requires the 3D View");
   });
 
-  test("is kept across a reload, and nonsense stored is Theme's", async ({
+  test("is kept across a reload, and nonsense stored is none", async ({
     page,
   }) => {
     try {
-      await setUI(page, "board3DLighting", "spot");
+      await setUI(page, "board3DSpotlight", 0.35);
       await openApp(page, { timeout: 120000 });
-      expect(
-        await page.evaluate(() => window.app.$store.state.ui.board3DLighting)
-      ).toBe("spot");
-      // Stored as something that names no choice (an older or a later
-      // version's): Theme's
-      await page.evaluate(() =>
-        localStorage.setItem("board3DLighting", "__q_strn|disco")
-      );
-      await openApp(page, { timeout: 120000 });
-      expect(
-        await page.evaluate(() => window.app.$store.state.ui.board3DLighting)
-      ).toBe("theme");
+      expect(await stored(page)).toBe(0.35);
+      // Stored as something that is no amount, or one out of range
+      for (const [value, amount] of [
+        ["__q_strn|disco", 0],
+        ["__q_numb|7", 1],
+        ["__q_numb|-2", 0],
+      ]) {
+        await page.evaluate(
+          (value) => localStorage.setItem("board3DSpotlight", value),
+          value
+        );
+        await openApp(page, { timeout: 120000 });
+        expect(await stored(page), value).toBe(amount);
+      }
     } finally {
-      await setUI(page, "board3DLighting", "theme");
+      await setUI(page, "board3DSpotlight", 0);
     }
   });
 });
