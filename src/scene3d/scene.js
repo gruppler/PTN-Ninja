@@ -2154,6 +2154,20 @@ export function createScene(
         );
       }
       aGlassStack.needsUpdate = true;
+      // (whether any of them, a face or a border of its own opaque,
+      // carries a piece whose base is glass, lying on it or near to:
+      // glass.js draws their tops under it, GLASS_SOLID_UNDER)
+      const { uFaceAlpha, uEdgeAlpha } = materials[key].userData.uniforms;
+      mesh.userData.glassUnder =
+        (uFaceAlpha.value >= 1 || uEdgeAlpha.value >= 1) &&
+        list.slice(0, count).some((piece) => {
+          const upper = stackedOn(piece.id);
+          return (
+            Boolean(upper) &&
+            solidity(upper) < 0.999 &&
+            (above.has(piece.id) || contactOf.get(piece.id) > 0)
+          );
+        });
     }
     if (mesh.instanceColor) {
       for (let i = 0; i < count; i++) {

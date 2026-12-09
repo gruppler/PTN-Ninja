@@ -34,7 +34,7 @@
 // another glass surface are drawn before the far glass, hiding what lies
 // behind them (SOLID_ORDER; at High in the copy after the far glass, bent
 // by the nearest glass, and the top a glass piece lies on in the copy
-// before it too: SOLID_UNDER_ORDER); faded pieces are drawn as they are at
+// before it too: GLASS_SOLID_UNDER); faded pieces are drawn as they are at
 // every tier. Ported from the spike (712d470b),
 // without its URL options, bench, transmission or debug paths.
 import {
@@ -1393,15 +1393,17 @@ const DRAW_SIDES = 0.87;
 // flat's rim under the flat on it). As at Medium the far glass after them
 // composites a top a piece is coming down on, till it lies there.
 const SOLID_ORDER = 0.807;
-// And at High, before both of the pass's copies: the top under a piece
-// whose base is glass (GLASS_SOLID_UNDER: the top of the flat a glass
-// capstone stands on), blended, writing no depth, as much as the piece is
-// near to lying on it. A ray through that piece's base reads the copy
-// before the far glass, which would hold none of it. Nothing else is drawn
-// so early: that copy is read by every patch whose ray leaves through its
-// base or lands where another piece is the nearest glass, a piece's own
-// among them, which would bend its own faces from it.
-const SOLID_UNDER_ORDER = 0.785;
+// And at High, before both of the pass's copies (at MARK_SIDES, through
+// its hook, before the sides are marked): the top under a piece whose base
+// is glass (GLASS_SOLID_UNDER: the top of the flat a glass capstone stands
+// on), blended, writing no depth, as much as the piece is near to lying on
+// it. A ray through that piece's base reads the copy before the far glass,
+// which would hold none of it. Nothing else is drawn so early: that copy
+// is read by every patch whose ray leaves through its base or lands where
+// another piece is the nearest glass, a piece's own among them, which
+// would bend its own faces from it. Only the flats' meshes that carry such
+// a piece are drawn (their `userData.glassUnder`, as the scene writes its
+// pieces): none where no glass lies on a flat.
 
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
 // use. `materials` are the solid pieces' materials, keyed as their meshes are
@@ -1497,29 +1499,20 @@ export function createGlassLayer(
   // (a hook mesh, drawn among the transparent things at `order`, which
   // draws `meshes` () as `state` has them, with `values` of the glass
   // uniforms, then puts their materials and the uniforms back)
-  const drawHook = (order, meshes, state, values, fresh = false) => {
+  const drawHook = (order, meshes, state, values, fresh = false, first) => {
     const hook = new InstancedMesh(hookGeometry(), hookMaterial(), 1);
     hook.frustumCulled = false;
     hook.visible = false;
     hook.renderOrder = order;
-    hook.onBeforeRender = (renderer, scene, camera) => {
+    const reset = () => {
+      uniforms.uGlassSides.value = GLASS_SIDES_ALL;
+      uniforms.uGlassMarked.value = 0;
+      uniforms.uGlassSolid.value = 0;
+    };
+    const draw = (renderer, scene, camera, list, state, values) => {
       Object.entries(values).forEach(
         ([name, value]) => (uniforms[name].value = value)
       );
-      const list = meshes();
-      // (`fresh`: the hook's own material drawn first, as nothing, so that
-      // three.js uploads the uniforms of a material it drew last, which it
-      // skips while one material follows itself)
-      if (fresh && list.length) {
-        renderer.renderBufferDirect(
-          camera,
-          scene,
-          hook.geometry,
-          hook.material,
-          hook,
-          null
-        );
-      }
       list.forEach((mesh) => {
         const { material } = mesh;
         const saved = {};
@@ -1543,9 +1536,37 @@ export function createGlassLayer(
           Object.assign(material, saved);
         }
       });
-      uniforms.uGlassSides.value = GLASS_SIDES_ALL;
-      uniforms.uGlassMarked.value = 0;
-      uniforms.uGlassSolid.value = 0;
+      reset();
+    };
+    hook.onBeforeRender = (renderer, scene, camera) => {
+      // (`first`: { meshes, state, values }, drawn before the hook's own,
+      // where two draws lie next to each other in the order: one hook, and
+      // so one draw of nothing, for both)
+      if (first) {
+        draw(
+          renderer,
+          scene,
+          camera,
+          first.meshes(),
+          first.state,
+          first.values
+        );
+      }
+      const list = meshes();
+      // (`fresh`: the hook's own material drawn first, as nothing, so that
+      // three.js uploads the uniforms of a material it drew last, which it
+      // skips while one material follows itself)
+      if (fresh && list.length) {
+        renderer.renderBufferDirect(
+          camera,
+          scene,
+          hook.geometry,
+          hook.material,
+          hook,
+          null
+        );
+      }
+      draw(renderer, scene, camera, list, state, values);
     };
     scene.add(hook);
     return hook;
@@ -1555,6 +1576,18 @@ export function createGlassLayer(
   // `transparent` only as it makes one, and makes the sides' among the
   // opaque things, where they are drawn first in each frame)
   const sidesOf = () => sides;
+  // (and before the marks, the tops under glass, GLASS_SOLID_UNDER: the
+  // far glass of the flats that carry a piece whose base is glass; nothing
+  // lies on a wall or a capstone)
+  const underShown = () =>
+    Object.keys(made)
+      .filter(
+        (key) =>
+          key.endsWith("flat") &&
+          made[key].far.visible &&
+          made[key].mesh.userData.glassUnder
+      )
+      .map((key) => made[key].far);
   const markSides = drawHook(
     MARK_SIDES,
     sidesOf,
@@ -1566,7 +1599,13 @@ export function createGlassLayer(
       stencilRef: MARK,
       stencilZPass: ReplaceStencilOp,
     },
-    { uGlassSides: GLASS_SIDES_OWN }
+    { uGlassSides: GLASS_SIDES_OWN },
+    false,
+    {
+      meshes: underShown,
+      state: {},
+      values: { uGlassSolid: GLASS_SOLID_UNDER },
+    }
   );
   const drawn = { colorWrite: true, depthWrite: true, stencilWrite: false };
   const farSides = drawHook(
@@ -1601,26 +1640,14 @@ export function createGlassLayer(
     { depthWrite: true },
     { uGlassSolid: GLASS_SOLID }
   );
-  // (High: those behind another glass surface, there too; and the tops
-  // under glass, SOLID_UNDER_ORDER, the flats' alone: nothing lies on a
-  // wall or a capstone)
+  // (High: those behind another glass surface, there too)
   const solidBehind = drawHook(
     SOLID_ORDER,
     () => layer.frontOnly(),
     { depthWrite: true },
     { uGlassSolid: GLASS_SOLID_BEHIND }
   );
-  const flatsShown = () =>
-    Object.keys(made)
-      .filter((key) => key.endsWith("flat") && made[key].far.visible)
-      .map((key) => made[key].far);
-  const solidUnder = drawHook(
-    SOLID_UNDER_ORDER,
-    flatsShown,
-    {},
-    { uGlassSolid: GLASS_SOLID_UNDER }
-  );
-  const ownHooks = [...sideHooks, solidGlass, solidBehind, solidUnder];
+  const ownHooks = [...sideHooks, solidGlass, solidBehind];
   // By key: the mesh its twins were made for, and they: its far glass and
   // far side (one twin), its patch and its places (createGlassIds)
   const made = {};
@@ -1840,10 +1867,13 @@ export function createGlassLayer(
       withGlass = on;
       sides = on && shown ? opaque : [];
       sideHooks.forEach((hook) => (hook.visible = sides.length > 0));
+      // (the marks' hook draws the tops under glass too, at High)
+      markSides.visible =
+        sides.length > 0 ||
+        (on && shown && mode === "screen" && underShown().length > 0);
       solidGlass.visible =
         on && mode === "fake" && layer.frontOnly().length > 0;
       solidBehind.visible = on && shown && layer.frontOnly().length > 0;
-      solidUnder.visible = on && shown && flatsShown().length > 0;
       mainHook.visible = !on && shown;
       frontHook.visible = on && shown;
       farHook.visible = on && shown;
