@@ -95,6 +95,7 @@
         :options="options"
         :label="$t(entry.label)"
         :hint="hintText"
+        :class="{ 'setting-field--hinted': !!hintText }"
         :disable="state.disabled"
         :dark="dark"
         behavior="menu"
@@ -170,6 +171,7 @@
         type="number"
         :label="$t(entry.label)"
         :hint="hintText"
+        :class="{ 'setting-field--hinted': !!hintText }"
         :min="entry.min"
         :max="entry.max"
         :disable="state.disabled"
@@ -552,6 +554,12 @@ export default {
     outline: 2px solid currentColor !important;
     outline-offset: -2px;
   }
+}
+
+// A hint under an item-aligned field: Quasar's 20px for the hint row takes
+// the place of the item's own 8px, so the hint touches the next row. Both
+.setting-row .q-field--item-aligned.setting-field--hinted {
+  padding-bottom: 28px;
 }
 
 // A select's hint sits to the right of the field
