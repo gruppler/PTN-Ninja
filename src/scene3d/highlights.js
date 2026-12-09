@@ -525,6 +525,24 @@ export function createRoads(parent) {
   const noShadow = noShadowMaterial();
   const plane = flatPlane(1, 1);
   let mesh = null;
+  // The roads' program, there to be made with the scene's others: the mesh
+  // itself is made at the first road, and a program first met in a frame is
+  // compiled in it. One like it, with nothing to draw, for as long as the
+  // layer lasts
+  const keeper = new InstancedMesh(plane.clone(), material, 1);
+  keeper.geometry.setAttribute(
+    "instanceOpacity",
+    new InstancedBufferAttribute(new Float32Array(1), 1)
+  );
+  keeper.instanceColor = new InstancedBufferAttribute(new Float32Array(3), 3);
+  keeper.renderOrder = ROAD_ORDER;
+  keeper.receiveShadow = true;
+  keeper.castShadow = false;
+  keeper.customDepthMaterial = noShadow;
+  keeper.frustumCulled = false;
+  keeper.count = 0;
+  keeper.visible = false;
+  parent.add(keeper);
   // The segments (segmentsOf) and, per segment, what is shown now, what it
   // fades from and to, by which curve, from when; and what `write` last drew
   let segments = [];
@@ -802,6 +820,9 @@ export function createRoads(parent) {
 
     dispose() {
       removeMesh();
+      parent.remove(keeper);
+      keeper.geometry.dispose();
+      keeper.dispose();
       plane.dispose();
       material.dispose();
       noShadow.dispose();

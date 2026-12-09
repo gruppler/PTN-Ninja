@@ -1824,20 +1824,20 @@ export function createGlassLayer(
     // one would make it. (With no glass, it is made with the rest of the
     // scene's, behind the first frame.)
     prepare(camera) {
-      const made = mode !== "today" ? ids.prepare(camera) : new Set();
-      if (mode === "today" || !glassy.size) return made;
+      const prepared = mode !== "today" ? ids.prepare(camera) : new Set();
+      if (mode === "today" || !glassy.size) return prepared;
       const target = renderer.getRenderTarget();
       try {
         renderer.setRenderTarget(null);
         [...hooks, ...ownHooks].forEach((hook) =>
           renderer
             .compile(hook, camera, scene)
-            .forEach((material) => made.add(material))
+            .forEach((material) => prepared.add(material))
         );
       } finally {
         renderer.setRenderTarget(target);
       }
-      return made;
+      return prepared;
     },
     // What drawIds will draw, as the last sync found it: the places'
     // meshes of the glass in view, each with its program made as drawIds

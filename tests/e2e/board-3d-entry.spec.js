@@ -2294,6 +2294,10 @@ test.describe("what is first shown later", () => {
     ["axis labels", (page) => set(page, "axisLabels", true)],
     ["large axis labels", (page) => set(page, "axisLabelsSmall", false)],
     ["small axis labels", (page) => set(page, "axisLabelsSmall", true)],
+    // (shown a second time: the planes of the first showing are gone, and
+    // their program must not have gone with them)
+    ["large axis labels again", (page) => set(page, "axisLabelsSmall", false)],
+    ["small axis labels again", (page) => set(page, "axisLabelsSmall", true)],
     ["no squares highlighted", (page) => set(page, "highlightSquares", false)],
     ["squares highlighted", (page) => set(page, "highlightSquares", true)],
     ["no unplayed pieces", (page) => set(page, "unplayedPieces", false)],
@@ -2371,7 +2375,7 @@ test.describe("what is first shown later", () => {
           if (window.__lose) window.__lose.loseContext();
           return Boolean(window.__lose);
         });
-        if (!lose) return;
+        expect(lose, "WEBGL_lose_context is there to lose it with").toBe(true);
         await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
         await page.evaluate(() => window.__lose.restoreContext());
         await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
@@ -2467,7 +2471,6 @@ test.describe("what is first shown later", () => {
             await step(page);
             await note(name);
           }
-          console.log(`FIRSTUSE ${tier}, ${entry}\n  ` + made.join("\n  "));
           expect(
             made.filter((step) => !/: 0 in a frame, 0 moving/.test(step)),
             made.join("\n")
