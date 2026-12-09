@@ -986,6 +986,11 @@ export default {
     overSceneDark() {
       return this.$store.getters["ui/overSceneDark"];
     },
+    // Whether they are light over a light theme, by the lighting alone, and
+    // so shadowed (the store's ui/overSceneShade): body.overSceneShade
+    overSceneShade() {
+      return this.$store.getters["ui/overSceneShade"];
+    },
     sceneShowing() {
       return (
         this.sceneWanted &&
@@ -3144,11 +3149,18 @@ export default {
     this.dragClickDone();
     this.dragDoubleWait(false);
     document.body.classList.remove("overSceneDark");
+    document.body.classList.remove("overSceneShade");
   },
   watch: {
     overSceneDark: {
       handler(dark) {
         document.body.classList[dark ? "add" : "remove"]("overSceneDark");
+      },
+      immediate: true,
+    },
+    overSceneShade: {
+      handler(shade) {
+        document.body.classList[shade ? "add" : "remove"]("overSceneShade");
       },
       immediate: true,
     },
@@ -3700,6 +3712,12 @@ $radius: 0.35em;
     color: var(--q-color-textLight);
     text-shadow: 0 0.05em 0.1em var(--q-color-textDark);
   }
+}
+// (and a soft dark shadow about it where it is light over a light theme's
+// board: app.scss, body.overSceneShade)
+body.overSceneShade .move-number {
+  text-shadow: 0 0.05em 0.1em var(--q-color-textDark),
+    0 0 0.25em rgba(0, 0, 0, 0.7);
 }
 // The move number lies over the 3D scene too: it fades from dark to light
 // as the lighting dims what is under it

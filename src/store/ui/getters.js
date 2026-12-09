@@ -296,6 +296,12 @@ export const sceneSurround = (state) =>
 // current move, the analysis toolbar, the move number, the clocks) is light:
 // the one answer they all read
 export const overSceneDark = (state, getters) => getters.sceneSurround.dark;
+// Whether those are light only because the 3D lighting dims a light theme's
+// surroundings. The board's lit squares are still light then, and reach
+// under them when the board is zoomed in: they carry a soft dark shadow
+// for that (body.overSceneShade).
+export const overSceneShade = (state, getters) =>
+  getters.sceneSurround.dark && !state.theme.secondaryDark;
 
 // Whether the file letters lie between the board and the reserve under it,
 // for a board laid out vertically or not (`vertical`): with the reserve

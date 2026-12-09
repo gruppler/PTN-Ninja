@@ -988,6 +988,217 @@ test.describe("Spot's table, and what the page lays over it", () => {
     });
   }
 
+  // The glyphs of the buttons laid over the scene (those without a ground
+  // of their own)
+  const GLYPHS = [
+    ".board-toggles .q-btn--flat .q-icon",
+    ".board-move .q-btn--flat .q-icon",
+    ".toolbar-analysis-container .button-container .q-btn--flat .q-icon",
+  ].join(", ");
+  // Each of those as the page shows it now: the contrast of its colour (at
+  // full opacity, as OVERLAYS' are judged) against the mean of the pixels
+  // immediately around its glyph, within 2 px of it, where its shadow is.
+  // From three pictures of the page: as it is, with the glyphs' shadows
+  // off, and with the glyphs hidden (the glyph is where the last two
+  // differ).
+  const ringed = async (page) => {
+    const styled = (css) =>
+      page.evaluate((css) => {
+        let el = document.getElementById("zz-glyphs");
+        if (!el) {
+          el = document.createElement("style");
+          el.id = "zz-glyphs";
+          document.head.appendChild(el);
+        }
+        el.textContent = css;
+      }, css);
+    const shot = async () => (await page.screenshot()).toString("base64");
+    await styled(`${GLYPHS} { transition: none !important; }`);
+    const shown = await shot();
+    await styled(
+      `${GLYPHS} { transition: none !important; filter: none !important; }`
+    );
+    const bare = await shot();
+    await styled(
+      `${GLYPHS} { transition: none !important; visibility: hidden !important; }`
+    );
+    const hidden = await shot();
+    await styled("");
+    return page.evaluate(
+      async ({ shots, selector }) => {
+        const load = async (data) => {
+          const blob = await (
+            await fetch(`data:image/png;base64,${data}`)
+          ).blob();
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const context = canvas.getContext("2d");
+          context.drawImage(bitmap, 0, 0);
+          return context.getImageData(0, 0, canvas.width, canvas.height);
+        };
+        const [shown, bare, hidden] = await Promise.all(shots.map(load));
+        const { width, height } = shown;
+        const linear = (level) => {
+          const c = level / 255;
+          return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        };
+        const luminance = ([r, g, b]) =>
+          0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+        const out = [];
+        document.querySelectorAll(selector).forEach((el) => {
+          const box = el.getBoundingClientRect();
+          if (!box.width || !box.height) return;
+          const x0 = Math.max(0, Math.floor(box.left) - 4);
+          const y0 = Math.max(0, Math.floor(box.top) - 4);
+          const w = Math.min(width - x0, Math.ceil(box.width) + 8);
+          const h = Math.min(height - y0, Math.ceil(box.height) + 8);
+          const at = (image, x, y) => {
+            const i = ((y0 + y) * width + x0 + x) * 4;
+            return [image.data[i], image.data[i + 1], image.data[i + 2]];
+          };
+          const glyph = new Uint8Array(w * h);
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const a = at(bare, x, y);
+              const b = at(hidden, x, y);
+              if (
+                Math.max(...a.map((value, k) => Math.abs(value - b[k]))) > 6
+              ) {
+                glyph[y * w + x] = 1;
+              }
+            }
+          }
+          const near = (x, y) => {
+            for (let j = -2; j <= 2; j++) {
+              for (let i = -2; i <= 2; i++) {
+                const xx = x + i;
+                const yy = y + j;
+                if (
+                  xx >= 0 &&
+                  yy >= 0 &&
+                  xx < w &&
+                  yy < h &&
+                  glyph[yy * w + xx]
+                ) {
+                  return true;
+                }
+              }
+            }
+            return false;
+          };
+          const sum = [0, 0, 0];
+          let count = 0;
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              if (glyph[y * w + x] || !near(x, y)) continue;
+              at(shown, x, y).forEach((value, k) => (sum[k] += value));
+              count++;
+            }
+          }
+          if (!count) return;
+          const ink = getComputedStyle(el)
+            .color.match(/[\d.]+/g)
+            .map(Number)
+            .slice(0, 3);
+          const ring = sum.map((value) => value / count);
+          const [low, high] = [luminance(ink), luminance(ring)].sort(
+            (a, b) => a - b
+          );
+          out.push({
+            icon: el.className.replace("q-icon mdi ", ""),
+            contrast: (high + 0.05) / (low + 0.05),
+            ring: ring.map(Math.round),
+          });
+        });
+        return out;
+      },
+      { shots: [shown, bare, hidden], selector: GLYPHS }
+    );
+  };
+  const shadows = (page) =>
+    page.evaluate(
+      (selector) =>
+        [...document.querySelectorAll(selector)].map(
+          (el) => getComputedStyle(el).filter
+        ),
+      GLYPHS
+    );
+
+  for (const viewport of [
+    { width: 1280, height: 720 },
+    { width: 390, height: 844 },
+  ]) {
+    const named = `${viewport.width}x${viewport.height}`;
+    test(`Zen under Spot, zoomed in, ${named}: each light button reads against what is about its glyph, by a shadow Indoor has none of`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await loadPTN(page, '[Size "6"]\n\n1. a1 f6 2. c3 d4');
+      await setUI(page, "showPTN", false);
+      await setUI(page, "showText", false);
+      await setTheme(page, "zen");
+      await topView(page).enter3D();
+      // Indoor: dark buttons, no shadow, no class for one
+      const colors = await inks(page);
+      await expect.poll(() => ink(page)).toBe(colors.dark);
+      const plain = await shadows(page);
+      expect(plain.length).toBeGreaterThan(5);
+      expect([...new Set(plain)]).toEqual(["none"]);
+      await light(page, "spot");
+      await expect.poll(() => ink(page)).toBe(colors.light);
+      expect(
+        (await shadows(page)).filter((filter) => filter === "none")
+      ).toEqual([]);
+      // The closest zoom: the lit squares under every button
+      await page.evaluate(() => {
+        window.__vm.Board.zoom = 3;
+      });
+      for (const view of ["from above", "tilted"]) {
+        if (view === "tilted") {
+          await page.evaluate(() => {
+            window.__vm.Board.boardRotation =
+              window.app.$store.state.ui.defaults.boardRotation;
+          });
+        }
+        await sceneAtRest(page);
+        await page.mouse.move(viewport.width / 2, viewport.height / 2);
+        const seen = await ringed(page);
+        expect(seen.length, view).toBeGreaterThan(5);
+        // (measured 2026-12-09, GPU: from 3.16, the phone from above, to
+        // 3.9 at the least; without the shadow 1.79 to 2.19)
+        seen.forEach(({ icon, contrast, ring }) => {
+          expect(
+            contrast,
+            `${named}, ${view}: ${icon} against ${ring}`
+          ).toBeGreaterThanOrEqual(3);
+        });
+      }
+      // Back under Indoor: none again, and none over the 2D board
+      await light(page, "indoor");
+      await expect
+        .poll(async () => [...new Set(await shadows(page))])
+        .toEqual(["none"]);
+      expect(
+        await page.evaluate(() =>
+          document.body.classList.contains("overSceneShade")
+        )
+      ).toBe(false);
+      await page.evaluate(() => {
+        window.__vm.Board.zoom = 1;
+      });
+    });
+  }
+
+  test("a dark theme's buttons have no shadow under Spot", async ({ page }) => {
+    await loadPTN(page, '[Size "6"]');
+    await setTheme(page, "stealth");
+    await topView(page).enter3D();
+    await light(page, "spot");
+    expect([...new Set(await shadows(page))]).toEqual(["none"]);
+  });
+
   test("Zen under Spot, the scene's context lost: the theme's dark buttons over the board that shows instead", async ({
     page,
   }) => {
@@ -1014,6 +1225,11 @@ test.describe("Spot's table, and what the page lays over it", () => {
     expect(
       await page.evaluate(() =>
         document.body.classList.contains("overSceneDark")
+      )
+    ).toBe(false);
+    expect(
+      await page.evaluate(() =>
+        document.body.classList.contains("overSceneShade")
       )
     ).toBe(false);
     // The scene back: the dimmed surroundings' again

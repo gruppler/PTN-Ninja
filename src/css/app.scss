@@ -433,6 +433,43 @@ kbd,
   transition: color 0.3s;
 }
 
+// Where they are light only because the 3D lighting dims a light theme's
+// surroundings (the store's ui/overSceneShade; Board's body class), the
+// board's lit squares can still lie under them, with the board zoomed in:
+// a soft dark shadow about each glyph, in its shape, fading in and out with
+// the colour. A faint button's (.dimmed-btn) is drawn as faintly as its
+// glyph, so it is the strongest; a full one's is lighter. The same number
+// of shadows in each, so that one eases into another.
+@mixin over-scene-shade($alpha) {
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, $alpha))
+    drop-shadow(0 0 1px rgba(0, 0, 0, $alpha))
+    drop-shadow(0 0 1px rgba(0, 0, 0, $alpha))
+    drop-shadow(0 0 2px rgba(0, 0, 0, $alpha))
+    drop-shadow(0 0 4px rgba(0, 0, 0, $alpha));
+}
+.board-toggles .q-btn--flat .q-icon,
+.board-move .q-btn--flat .q-icon,
+.toolbar-analysis-container .button-container .q-btn--flat .q-icon {
+  transition: filter 0.3s;
+  body.overSceneShade & {
+    @include over-scene-shade(0.3);
+  }
+}
+body.overSceneShade {
+  .board-toggles,
+  .board-move,
+  .toolbar-analysis-container .button-container {
+    .q-btn--flat.dimmed-btn .q-icon {
+      @include over-scene-shade(1);
+    }
+    @media (hover) {
+      .q-btn--flat.dimmed-btn:hover .q-icon {
+        @include over-scene-shade(0.3);
+      }
+    }
+  }
+}
+
 // The page extends under the system bars (viewport-fit=cover). Keep the footer
 // above the navigation bar, and the bar the theme's colour rather than the
 // manifest's.

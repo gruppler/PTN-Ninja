@@ -266,6 +266,11 @@ export default {
       text-shadow: 0 0.05em 0.1em var(--q-color-textDark);
       background-color: rgba(255, 255, 255, 0.15);
     }
+    // (app.scss, body.overSceneShade)
+    body.overSceneShade & {
+      text-shadow: 0 0.05em 0.1em var(--q-color-textDark),
+        0 0 0.25em rgba(0, 0, 0, 0.7);
+    }
 
     &.hurrytime {
       color: var(--q-color-negative);
