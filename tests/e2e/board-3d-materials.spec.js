@@ -263,6 +263,9 @@ const snapshot = (page) =>
 
 let viewport = null;
 test.beforeEach(async ({ page }) => {
+  // The opening explorer never answers: its suggestions, live data from a
+  // service, would be drawn on the squares these tests measure
+  await page.route(/takexplorer/, (route) => route.abort());
   test.skip(!(await hasWebGL(page)), "no WebGL");
   await sceneQuality(page, { full: true });
   await resetView3D(page);
