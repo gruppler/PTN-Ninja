@@ -30,8 +30,11 @@
 // composites the front's glass and patch over the main pass's patch; over
 // the interface the DOM covers the main pass's patch, and the glass shows
 // the DOM through it as at Medium, and the pieces behind it bent, with no
-// seam. Opaque surfaces of a glass piece draw opaque; faded pieces are
-// drawn as they are at every tier. Ported from the spike (712d470b),
+// seam. Opaque surfaces of a glass piece draw opaque, and those behind
+// another glass surface are drawn before the far glass, hiding what lies
+// behind them (SOLID_ORDER; at High in both of the pass's copies, bent by
+// the nearest glass: SOLID_BEHIND_ORDER); faded pieces are drawn as they
+// are at every tier. Ported from the spike (712d470b),
 // without its URL options, bench, transmission or debug paths.
 import {
   BufferGeometry,
@@ -47,6 +50,7 @@ import {
   MeshPhysicalMaterial,
   AlwaysStencilFunc,
   Color,
+  DepthTexture,
   DoubleSide,
   EqualStencilFunc,
   FrontSide,
@@ -182,11 +186,23 @@ export function glassUniforms() {
     uGlassRes: { value: new Vector2(1, 1) },
     uGlassUv: { value: new Vector2(1, 1) },
     uGlassIds: { value: null },
+    uGlassDepth: { value: null },
     uGlassSides: { value: GLASS_SIDES_ALL },
     uGlassMarked: { value: 0 },
     uGlassSolid: { value: 0 },
   };
 }
+
+// Which of the far glass's solid surfaces (a glass piece's opaque faces
+// and border) a draw of them draws (uGlassSolid; 0: none, the twin drawn as
+// the far glass): all of them (Medium), or only those that lie behind the
+// nearest glass surface on the pixel (High, GLASS_SOLID_BEHIND), by more
+// than SOLID_BEHIND squares in the view's depth: the places' depth and the
+// twin's are not the same to the last bit, and one piece's surfaces meet
+// along its edges
+const GLASS_SOLID = 1;
+const GLASS_SOLID_BEHIND = 2;
+const SOLID_BEHIND = 0.004;
 
 const VERTEX_HEAD = /* glsl */ `
   // The air under the piece, and how near what lies on it is to lying on
@@ -312,6 +328,18 @@ const FAR = /* glsl */ `
       : ${glsl(GLASS_FAR_SIDE)};
     // (the far glass's solid surfaces, uGlassSolid: its front faces alone)
     if (uGlassSolid > 0.5 && glassPass > 1.5) discard;
+    // (GLASS_SOLID_BEHIND: only those behind the nearest glass surface on
+    // the pixel, by more than SOLID_BEHIND in the view's depth; so never a
+    // piece's own nearest surface, a piece being convex: none of a piece
+    // seen straight)
+    if (uGlassSolid > 1.5) {
+      float glassNdc = 2.0
+        * texelFetch(uGlassDepth, ivec2(gl_FragCoord.xy), 0).r - 1.0;
+      float glassFront = (projectionMatrix[3][2]
+        - glassNdc * projectionMatrix[3][3])
+        / (glassNdc * projectionMatrix[2][3] - projectionMatrix[2][2]);
+      if (vViewPosition.z < -glassFront + ${glsl(SOLID_BEHIND)}) discard;
+    }
     if (
       glassPass > 1.5
       && (vGlassUp < -0.5 || vGlassAbove < ${glsl(GLASS_FAR_LIFT)})
@@ -361,8 +389,8 @@ const FAR = /* glsl */ `
 
 // After the fragment's last declarations (uRimSize is declared before)
 const FRAGMENT_HEAD = /* glsl */ `
+  uniform mat4 projectionMatrix;
   #ifdef GLASS_SCREEN
-    uniform mat4 projectionMatrix;
     uniform sampler2D uGlassCopy;
     uniform sampler2D uGlassFarCopy;
     uniform float uGlassFarOn;
@@ -373,12 +401,13 @@ const FRAGMENT_HEAD = /* glsl */ `
   uniform float uGlassReflection;
   uniform float uGlassShine;
   // Whether this draws the far glass's solid surfaces alone
-  // (createGlassLayer's SOLID_ORDER)
+  // (createGlassLayer's SOLID_ORDER: GLASS_SOLID, or GLASS_SOLID_BEHIND)
   uniform float uGlassSolid;
   // Which glass this draws (GLASS_TWIN, 0 the nearest), and the places of
-  // the nearest glass (createGlassIds)
+  // the nearest glass and its depth (createGlassIds)
   uniform float uGlassPass;
   uniform sampler2D uGlassIds;
+  uniform sampler2D uGlassDepth;
   varying vec3 vGlassDir;
   varying vec2 vGlassAt;
   varying vec2 vGlassStack;
@@ -1074,8 +1103,9 @@ export function createFrameCopy(
 // each piece stands in the room (x and z, GLASS_IDS_RANGE) and the air
 // under it, the nearest winning, over nothing (0: a place far off the
 // board). The far glass (GLASS_TWIN) reads it, shared through `uniforms`
-// (glassUniforms'). The twins are drawn from a scene of their own, with no
-// lamps: so their program is the one `compile` makes, and three.js's state
+// (glassUniforms'), and its depth buffer, a texture (uGlassDepth: the
+// nearest glass surface's depth, for GLASS_SOLID_BEHIND). The twins are
+// drawn from a scene of their own, with no lamps: so their program is the one `compile` makes, and three.js's state
 // of the lamps, which it keeps for each scene, is the scene's own (drawn
 // through the scene with no lamps, it changed twice a frame, and every lit
 // material's program was set up again with it). Returns { material, add
@@ -1138,6 +1168,7 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
       target.dispose();
       target = null;
       uniforms.uGlassIds.value = null;
+      uniforms.uGlassDepth.value = null;
     }
   };
   // `render` into `made`, the clear colour none, the shadow maps left
@@ -1176,8 +1207,13 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
           generateMipmaps: false,
           depthBuffer: true,
           stencilBuffer: false,
+          // (its depth a texture: the nearest glass surface's, which the
+          // far glass's solid surfaces are tested against at High,
+          // GLASS_SOLID_BEHIND; the depth buffer it would have anyway)
+          depthTexture: new DepthTexture(w, h),
         });
         uniforms.uGlassIds.value = target.texture;
+        uniforms.uGlassDepth.value = target.depthTexture;
       }
       return into(target, () => {
         renderer.clear();
@@ -1326,10 +1362,17 @@ const DRAW_SIDES = 0.87;
 // far glass composites in its meshes' order, writing no depth: an opaque
 // face hid nothing behind it and was painted over by what was drawn after
 // it, and the stack's rule (FAR's glassMate: a glass stack reads as one
-// block) left out what lies under the nearest glass. (High leaves them to
-// the far glass as before: drawn here they would be in its copies, under
-// their own piece's patch.)
+// block) left out what lies under the nearest glass.
 const SOLID_ORDER = 0.807;
+// At High, the same, before both of the pass's copies and the marking of
+// the opaque sides (which lie behind them where they fail their depth), so
+// that each copy holds them and the nearest glass's patch bends them,
+// whichever copy its ray reads (through its base, the copy before the far
+// glass: the top of the flat a glass capstone stands on); but only those
+// behind another glass surface (GLASS_SOLID_BEHIND). A piece's own nearest
+// surfaces are so in no copy, and its patch bends none of them: a glass
+// piece seen straight, with no glass before it, is drawn as it was.
+const SOLID_BEHIND_ORDER = 0.785;
 
 // The glass of a scene's pieces: what draws each piece mesh at the mode in
 // use. `materials` are the solid pieces' materials, keyed as their meshes are
@@ -1527,9 +1570,16 @@ export function createGlassLayer(
     SOLID_ORDER,
     () => layer.frontOnly(),
     { depthWrite: true },
-    { uGlassSolid: 1 }
+    { uGlassSolid: GLASS_SOLID }
   );
-  const ownHooks = [...sideHooks, solidGlass];
+  // (High: those behind another glass surface, SOLID_BEHIND_ORDER)
+  const solidBehind = drawHook(
+    SOLID_BEHIND_ORDER,
+    () => layer.frontOnly(),
+    { depthWrite: true },
+    { uGlassSolid: GLASS_SOLID_BEHIND }
+  );
+  const ownHooks = [...sideHooks, solidGlass, solidBehind];
   // By key: the mesh its twins were made for, and they: its far glass and
   // far side (one twin), its patch and its places (createGlassIds)
   const made = {};
@@ -1733,6 +1783,7 @@ export function createGlassLayer(
       sideHooks.forEach((hook) => (hook.visible = sides.length > 0));
       solidGlass.visible =
         on && mode === "fake" && layer.frontOnly().length > 0;
+      solidBehind.visible = on && shown && layer.frontOnly().length > 0;
       mainHook.visible = !on && shown;
       frontHook.visible = on && shown;
       farHook.visible = on && shown;
