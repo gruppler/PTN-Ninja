@@ -4037,12 +4037,12 @@ test("the copy every patch reads holds no opaque face of a glass piece behind ot
   await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,2,x3/x2,1C,x3/x6 1 3"]');
   await turntable(page, [0, 78], 2.6);
   const found = [];
-  // (the programs made in a frame by each step from here: none. Those
-  // made before it, on the way into the scene, are not this test's)
-  const before = (await stats(page)).framePrograms;
+  // (the programs made in a frame since the scene was made, after each
+  // step: none, in this test or in any the worker's page ran before it)
   const made = [];
   const programs = async (step) =>
-    made.push(`${step}: ${(await stats(page)).framePrograms - before}`);
+    made.push(`${step}: ${(await stats(page)).framePrograms}`);
+  await programs("shown");
   for (const lower of ["#000000", "#ffffff"]) {
     await saveCopy(page, "classic", {
       ...SOLID_FACES,
