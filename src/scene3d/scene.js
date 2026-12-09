@@ -3853,6 +3853,16 @@ export function createScene(
     // How much spotlight (setSpotlight's)
     spotlight: () => spotlight,
 
+    // For a test: draws the stack contact with its overhang (materials.js
+    // STACK_FRAGMENT) or, `on` false, as it was without it. Draws one frame.
+    setStackOverhang(on) {
+      if (disposed) {
+        return;
+      }
+      stack.uStackOverhang.value = on ? 1 : 0;
+      invalidate();
+    },
+
     // The light and shade in use, as setTuning takes them, read from the
     // scene's lights and materials
     tuning() {

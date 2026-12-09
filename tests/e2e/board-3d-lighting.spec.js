@@ -237,7 +237,7 @@ test.describe("the scene's lighting", () => {
     // Every value of the light and shade is the constant it was before
     // there was a spotlight (scene-tuning.spec.js's TUNED as it stood then,
     // which the tuning panel copied 2026-11-25), and the pool's are new: no
-    // pool (its floor 0.2, the Spot preset's since 2026-12-09, and the one
+    // pool (its floor 0.2 since 2026-12-09, and the one
     // floor there is now; with no pool it changes nothing)
     const INDOOR = {
       ambient: 0.7,
@@ -508,8 +508,7 @@ test.describe("the scene's lighting", () => {
     const up = Array.from({ length: 20 }, (_, i) => (i + 1) / 20);
     const rising = await draw(up);
     rising.forEach(({ value, falloff, uniform, animating }) => {
-      // In the very frame: nothing eased, nothing left running (a dark
-      // theme: its surroundings are dimmed no further at any value)
+      // In the very frame: nothing eased, nothing left running
       expect(falloff).toBe(value);
       expect(uniform).toBeCloseTo(value, 6);
       expect(animating).toBe(false);
@@ -587,7 +586,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await loadPTN(page, '[Size "6"]');
     await setTheme(page, "zen");
     await topView(page).enter3D();
-    // (zoomed out, so that the table past the band is in the picture)
+    // (zoomed out, so that the table past the frame is in the picture)
     await page.evaluate(() => {
       window.__vm.Board.zoom = 0.65;
     });
@@ -623,7 +622,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     const report = JSON.stringify({ indoor, spot });
     // The table beside the board: far below the board's middle, and far
     // below what it was (measured 2026-12-09, GPU, linear luminance: the
-    // table 0.73 under Indoor and 0.095 under Spot; the middle 0.59 under
+    // table 0.73 with no spotlight and about 0.21 at 1; the middle 0.59 under
     // both)
     expect(spot.table, report).toBeLessThan(spot.centre * 0.4);
     expect(spot.table, report).toBeLessThan(indoor.table * 0.3);
@@ -661,7 +660,7 @@ test.describe("Spot's table, and what the page lays over it", () => {
     await loadPTN(page, '[Size "6"]');
     await setTheme(page, "zen");
     await topView(page).enter3D();
-    // (zoomed out, so that the table past the band is in the picture)
+    // (zoomed out, so that the table past the frame is in the picture)
     await page.evaluate(() => {
       window.__vm.Board.zoom = 0.65;
     });
@@ -991,7 +990,8 @@ test.describe("Spot's table, and what the page lays over it", () => {
             // (with no spotlight the ink is the theme's own, as on the
             // 2D board, whatever the table: checked above)
             // (and at a theme's one switch point the two inks read alike:
-            // the better by more than a tenth is what is held to. Measured
+            // the better by more than a tenth is what is held to, for every
+            // theme at every amount, though only one needs it. Measured
             // 2026-12-09: Atlas at a half, the desktop, 2.80 against 3.00)
             if (amount > 0 && has < could * 0.9) {
               worse.push(
