@@ -253,6 +253,10 @@ const SHADOW_ROOM = 0.05;
 // beside the board (its own -x) to the side under it (the room's -z), and
 // its far side to the far side
 const PANEL_TURN = -Math.PI / 2;
+// Gaps under the board no further apart than this, in px, are one gap
+// measured twice (layout.js settled's, then the board's own)
+const GAP_SAME_PX = 0.05;
+
 // The share of the gap's easing open (easeGap) before the letters in it
 // start to fade in: Board.vue's x-axis-between keyframes
 const LETTERS_FADE = 0.7;
@@ -3543,7 +3547,12 @@ export function createScene(
         was.size === next.size;
       if (!gapOnly || !animate || paused || lost || gapShown === next.gap) {
         endGapEase(false);
-      } else if (!gapEase || was.gap !== next.gap) {
+      } else if (
+        !gapEase ||
+        Math.abs(was.gap - next.gap) * next.unit > GAP_SAME_PX
+      ) {
+        // (the same gap measured again, as the board under the canvas
+        // takes it, is no new ease: the one under way goes on to it)
         easeGap();
       }
       shapeLayout(withGap(layout, gapShown));

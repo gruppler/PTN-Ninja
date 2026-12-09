@@ -59,26 +59,43 @@ export function measure(space, container) {
   // fourth as in any other layout, and `reserveGap` (px) gives the gap,
   // where it is open. The gap is read as it is going to be (Board.vue's
   // --reserve-gap), never from its row, which eases to it in 2D.
+  // In 3D that gap is as tall as the rank numbers' band on the frame is
+  // wide (settled): `reserveExtra` px of it are what the board was given
+  // past the 2D board's gap (Board.vue's --reserve-gap-frame), and
+  // `gapRow` is its row as it is now.
   let rows = numbers(style.gridTemplateRows);
   let reserveGap = 0;
-  if (
-    container.classList.contains("show-unplayed-pieces") &&
-    container.classList.contains("vertical")
-  ) {
+  let reserveExtra = 0;
+  let gapRow = 0;
+  const vertical = container.classList.contains("vertical");
+  if (container.classList.contains("show-unplayed-pieces") && vertical) {
     reserveGap = parseFloat(style.getPropertyValue("--reserve-gap")) || 0;
+    if (reserveGap > 0) {
+      reserveExtra =
+        parseFloat(container.style.getPropertyValue("--reserve-gap-frame")) ||
+        0;
+      gapRow = rows[3];
+    }
     rows = [rows[0], rows[1], rows[2], rows[4], 0];
   }
+  // A centred board given more gap keeps its top where it was (Board.vue's
+  // containerStyle moves it down by half of it)
+  const centred = container.style.marginTop === "auto";
+  const top = parseFloat(style.top) || 0;
   return {
     space: { width: rect.width, height: rect.height },
     width,
     height,
     origin: {
       x: rect.width / 2,
-      y: marginTop + height / 2,
+      y: marginTop + top + height / 2,
     },
     cols: numbers(style.gridTemplateColumns),
     rows,
-    ...(reserveGap > 0 ? { reserveGap } : {}),
+    // Whether the layout is the vertical one, with the reserve or without
+    vertical,
+    ...(reserveGap > 0 ? { reserveGap, gapRow, centred } : {}),
+    ...(reserveExtra > 0 ? { reserveExtra } : {}),
     em: parseFloat(style.fontSize),
     // The widest line box of the coordinates beside the board (.y-axis's,
     // each as wide as its text), or 0 where the 2D board has none there. Its
@@ -90,6 +107,96 @@ export function measure(space, container) {
         (el) => parseFloat(getComputedStyle(el).width) || 0
       )
     ),
+  };
+}
+
+// How far past the container the frame reaches, in squares of `unit` px:
+// FRAME_MARGIN of a square, or what the space leaves round the container
+// less FRAME_GAP_PX, if that is less
+const frameMargin = (metrics, unit) => {
+  const w = metrics.width;
+  const h = metrics.height;
+  // The smallest distance from the container's box to an edge of the space
+  const gap = Math.min(
+    metrics.origin.x - w / 2,
+    metrics.space.width - (metrics.origin.x + w / 2),
+    metrics.origin.y - h / 2,
+    metrics.space.height - (metrics.origin.y + h / 2)
+  );
+  return Math.max(0, Math.min(FRAME_MARGIN * unit, gap - FRAME_GAP_PX)) / unit;
+};
+
+// With the coordinates on the frame (frameLabels), the bands that hold
+// them have as much frame outside each label's line box as between it
+// and the squares (or the panel under them): the rank numbers', left
+// in their band, across it; the file letters', one em high on the
+// band's bottom, down it. Only ever trimmed: never more than the margin
+// outside the container, as every other edge has, and no band narrower
+// than one with no labels (the margin past what it holds). The labels
+// keep their place.
+const even = (margin, band, inside) =>
+  Math.max(Math.min(inside, margin), margin - band);
+
+// How far past the container the frame reaches beside the rank numbers, in
+// squares: their band is the container's column for them, `left` squares
+// wide, and this
+const rankMargin = (metrics, unit, margin, left) =>
+  even(margin, left, left - metrics.rankWidth / unit);
+
+// `metrics` (measure's) with the gap between the board and the reserve
+// under it as tall as the rank numbers' band on the frame is wide (Craig,
+// 2026-12-07: "Grow letters' gap"). The band is the 2D board's column for
+// the numbers and the frame past it (rankMargin); the gap, the 2D board's
+// and `reserveExtra` px more, which Board.vue gives the board under the
+// canvas (--reserve-gap-frame), so that it and the scene agree. The frame
+// past the column depends on the room the taller board leaves under it, so
+// the two are found together: the extra that is the frame's reach beside
+// the numbers once the board has it. The board's top stays where it is,
+// and what lies under the gap moves down. Measured with that extra
+// already (to a fiftieth of a px), `metrics` itself.
+export function settled(metrics, { size }) {
+  const { cols } = metrics;
+  if (!cols[1] || !(metrics.reserveGap > 0) || !(metrics.rankWidth > 0)) {
+    return metrics;
+  }
+  const unit = cols[1] / size;
+  const left = cols[0] / unit;
+  const applied = metrics.reserveExtra || 0;
+  // The gap's row eases to its height (Board.vue's --reserve-gap-row): the
+  // board as it will be with `extra`, its row there
+  const rest = metrics.height - metrics.gapRow;
+  const top = metrics.origin.y - metrics.height / 2;
+  const reach = (extra) => {
+    const height = rest + metrics.reserveGap - applied + extra;
+    const y = metrics.centred
+      ? metrics.space.height / 2 + extra / 2
+      : top + height / 2;
+    const then = { ...metrics, height, origin: { ...metrics.origin, y } };
+    return rankMargin(then, unit, frameMargin(then, unit), left) * unit;
+  };
+  // (the reach only shrinks as the extra grows)
+  let low = 0;
+  let high = Math.max(0, reach(0));
+  for (let i = 0; i < 40; i++) {
+    const middle = (low + high) / 2;
+    if (reach(middle) > middle) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+  const extra = Math.round(50 * (low + high)) / 100;
+  const by = extra - applied;
+  if (Math.abs(by) < 0.02) {
+    return metrics;
+  }
+  const { reserveExtra, ...rest0 } = metrics;
+  return {
+    ...rest0,
+    height: metrics.height + by,
+    origin: { ...metrics.origin, y: metrics.origin.y + by / 2 },
+    reserveGap: metrics.reserveGap + by,
+    ...(extra > 0 ? { reserveExtra: extra } : {}),
   };
 }
 
@@ -146,15 +253,7 @@ export function boardLayout(metrics, { size }) {
     x1: panel && !vertical ? panel.x1 : size / 2,
     z1: panel && vertical ? panel.z1 : size / 2,
   };
-  // The smallest distance from the container's box to an edge of the space
-  const gap = Math.min(
-    metrics.origin.x - w / 2,
-    metrics.space.width - (metrics.origin.x + w / 2),
-    metrics.origin.y - h / 2,
-    metrics.space.height - (metrics.origin.y + h / 2)
-  );
-  const margin =
-    Math.max(0, Math.min(FRAME_MARGIN * unit, gap - FRAME_GAP_PX)) / unit;
+  const margin = frameMargin(metrics, unit);
   const frame = {
     x0: bounds.x0 - margin,
     z0: bounds.z0 - margin,
@@ -162,23 +261,22 @@ export function boardLayout(metrics, { size }) {
     z1: bounds.z1 + margin,
   };
   if (metrics.rankWidth > 0) {
-    // With the coordinates on the frame (frameLabels), the bands that hold
-    // them have as much frame outside each label's line box as between it
-    // and the squares (or the panel under them): the rank numbers', left
-    // in their band, across it; the file letters', one em high on the
-    // band's bottom, down it. Only ever trimmed: never more than the margin
-    // outside the container, as every other edge has, and no band narrower
-    // than one with no labels (the margin past what it holds). The labels
-    // keep their place.
-    const even = (band, inside) =>
-      Math.max(Math.min(inside, margin), margin - band);
+    // The bands that hold the coordinates on the frame (even)
     const left = hole.x0 - bounds.x0;
     const under = bounds.z1 - hole.z1;
-    frame.x0 = bounds.x0 - even(left, left - metrics.rankWidth / unit);
+    const beside = rankMargin(metrics, unit, margin, left);
+    frame.x0 = bounds.x0 - beside;
     // The letters between the board and the panel (a gap) leave the band
-    // under the panel without labels, as every other edge
+    // under the panel without labels, as every other edge. Under the board
+    // in the vertical layout (no reserve), their band is as tall as the
+    // numbers' is wide, as the gap is (settled); in the horizontal one, as
+    // it was
     if (!below) {
-      frame.z1 = bounds.z1 + even(under, under - em / unit);
+      frame.z1 =
+        bounds.z1 +
+        (metrics.vertical
+          ? Math.min(margin, Math.max(margin - under, left + beside - under))
+          : even(margin, under, under - em / unit));
     }
   }
   return {

@@ -1135,12 +1135,29 @@ export default {
     },
     // While the scene shows, BoardScene sets the container's transform, and
     // the transform has no key here, so that no update clears it
+    // In 3D, how much taller than the 2D board's the gap between the board
+    // and the reserve under it is, in px: with it, the gap is as tall as
+    // the rank numbers' band on the scene's frame is wide (layout.js
+    // settled, which finds it; measure reads it back from the container)
+    reserveGapFrame() {
+      return (
+        (this.sceneWanted &&
+          this.sceneMetrics &&
+          this.sceneMetrics.reserveExtra) ||
+        0
+      );
+    },
     containerStyle() {
       const style = {
         width: this.width,
         "margin-top": this.topDeadSpace ? this.topDeadSpace + "px" : "auto",
         "margin-bottom": "auto",
+        "--reserve-gap-frame": this.reserveGapFrame + "px",
       };
+      // A centred board grows down only, its top where the 2D board's is
+      if (this.reserveGapFrame && !this.topDeadSpace) {
+        style.top = this.reserveGapFrame / 2 + "px";
+      }
       if (!this.sceneShowing) {
         style.transform = this.CSS3DTransform;
       }
@@ -2025,9 +2042,11 @@ export default {
       if (!this.sceneWanted || !this.scene3d || this.spaceFrame !== null) {
         return;
       }
-      const metrics = this.scene3d.layout.measure(
-        this.$refs.wrapper,
-        this.$refs.container
+      // (with the gap under the board as the scene's frame makes it:
+      // reserveGapFrame)
+      const metrics = this.scene3d.layout.settled(
+        this.scene3d.layout.measure(this.$refs.wrapper, this.$refs.container),
+        { size: this.config.size }
       );
       // The same measurements again would only rebuild the scene's frame
       if (!isEqual(metrics, this.sceneMetrics)) {
@@ -3194,6 +3213,14 @@ export default {
         this.$nextTick(this.measureScene);
       }
     },
+    // The gap under the board given to the container: the scene is
+    // measured again once that is rendered, the board as it then is (what
+    // settled foresaw, to the fraction of a pixel no observer reports)
+    reserveGapFrame() {
+      if (this.sceneWanted) {
+        this.$nextTick(this.measureScene);
+      }
+    },
     // What the board's square size eases with goes at once from now: so
     // does it
     labelsEase(eases) {
@@ -3491,10 +3518,14 @@ $radius: 0.35em;
   // when the large coordinates lie there (labelsBetween), else none. The
   // reserve's pieces (Piece.vue) are this much further down too. It is the
   // gap for where the board is going, so that it, its row and the pieces
-  // ease there in one motion.
+  // ease there in one motion. In 3D it is taller by --reserve-gap-frame
+  // (Board's reserveGapFrame): as tall as the rank numbers' band on the
+  // scene's frame is wide.
   --reserve-gap: 0px;
   &.labels-between {
-    --reserve-gap: calc(#{$axis-rows} * var(--label-em-end));
+    --reserve-gap: calc(
+      #{$axis-rows} * var(--label-em-end) + var(--reserve-gap-frame, 0px)
+    );
   }
   // The gap's row: the gap, eased as the reserve's pieces are, so that they
   // keep to the panel, while the large coordinates are turned on or off

@@ -293,6 +293,99 @@ test("from straight above, the vertical board lines up with 2D", async ({
   await setUI(page, "axisLabelsSmall", true);
 });
 
+// Craig, 2026-12-07: in the 3D board's vertical layout, the large column
+// letters' gap is as tall as the row numbers' band is wide ("Grow letters'
+// gap"). The numbers' band is the frame from its left edge to the squares;
+// the letters' is the gap between the board and the panel under it, or,
+// with no reserve, the frame from the squares to its near edge. Both in the
+// scene's squares times its px per square, and the gap again as the DOM
+// under the canvas has it, seen from straight above.
+const bands3D = (page) =>
+  page.evaluate(() => {
+    const { Board } = window.__vm;
+    const L = Board.sceneLayout;
+    const box = (selector) => {
+      const el = document.querySelector(selector);
+      return el ? el.getBoundingClientRect() : null;
+    };
+    const panel = L.panel ? box(".unplayed-bg") : null;
+    return {
+      vertical: window.app.$store.state.ui.isVertical,
+      numbers: (L.hole.x0 - L.frame.x0) * L.unit,
+      letters: (L.panel ? L.gap : L.frame.z1 - L.hole.z1) * L.unit,
+      dom: panel ? panel.top - box(".board").bottom : null,
+      // The frame's edges, in px from the space's
+      frame: (() => {
+        const { space, origin } = Board.sceneMetrics;
+        const y = (z) => origin.y + L.board.y + z * L.unit;
+        const x = (v) => origin.x + L.board.x + v * L.unit;
+        return [
+          x(L.frame.x0),
+          y(L.frame.z0),
+          space.width - x(L.frame.x1),
+          space.height - y(L.frame.z1),
+        ];
+      })(),
+    };
+  });
+
+for (const [name, width, height] of [
+  ["a portrait phone", 390, 844],
+  ["a desktop", 1280, 720],
+]) {
+  test(`in 3D on ${name}, the letters' gap is as tall as the numbers' band is wide`, async ({
+    page,
+  }) => {
+    test.setTimeout(900000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", false);
+    await setUI(page, "verticalLayout", true);
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", false);
+    try {
+      await loadPTN(page, MIDGAME);
+      await enter3D(page);
+      await setView(page, "tilt", [0, 0]);
+      const found = [];
+      for (const reserve of [true, false]) {
+        await setUI(page, "unplayedPieces", reserve);
+        for (const size of [3, 4, 5, 6, 7, 8]) {
+          await loadPTN(page, `[Size "${size}"]\n\n1. a1 b2`);
+          await atRest(page);
+          const label = `${width}x${height}, ${size}x${size}, ${
+            reserve ? "with" : "without"
+          } the reserve`;
+          const measured = await bands3D(page);
+          found.push(
+            `${label}: numbers ${measured.numbers.toFixed(
+              2
+            )}, letters ${measured.letters.toFixed(2)}${
+              reserve ? `, DOM ${measured.dom.toFixed(2)}` : ""
+            }`
+          );
+          expect(measured.vertical, label).toBe(true);
+          expect(measured.numbers, label).toBeGreaterThan(0);
+          expect(
+            Math.abs(measured.letters - measured.numbers),
+            found.join("\n")
+          ).toBeLessThan(0.5);
+          if (reserve) {
+            // The board under the canvas has the same gap
+            expect(
+              Math.abs(measured.dom - measured.letters),
+              found.join("\n")
+            ).toBeLessThan(0.5);
+          }
+          // The frame keeps inside the space
+          expect(Math.min(...measured.frame), label).toBeGreaterThan(0);
+        }
+      }
+    } finally {
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}
+
 // The 2D (or 2.5D) board's order down the page: its squares, the file
 // letters' line boxes, the panel and the reserve's stones, each a page rect
 // [left, top, right, bottom], and the panel's corner radii
