@@ -105,6 +105,19 @@ export function createLabels(parent, invalidate) {
   let generation = 0;
   // The layout the planes were made for
   let shownLayout = null;
+  // A plane of one pixel, never drawn, there as long as the layer is: its
+  // material holds the planes' program (theirs are alike, so three.js makes
+  // one for all), which is so made with the scene's others (precompile,
+  // and behind the first frame), and kept while no plane is shown; else
+  // the frame that first showed the labels, or showed them again, made it
+  const keeper = makePlane({
+    x0: 0,
+    z0: 0,
+    x1: 1 / PX_PER_UNIT,
+    z1: 1 / PX_PER_UNIT,
+  });
+  keeper.visible = false;
+  parent.add(keeper);
 
   const clear = () => {
     planes.forEach((mesh) => {
@@ -214,6 +227,8 @@ export function createLabels(parent, invalidate) {
     dispose() {
       disposed = true;
       clear();
+      parent.remove(keeper);
+      disposePlane(keeper);
     },
   };
 }

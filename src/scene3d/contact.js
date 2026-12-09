@@ -227,6 +227,12 @@ export function createContactShade(parent) {
     mesh.renderOrder = 0.75;
     parent.add(mesh);
   };
+  // There from the first, with nothing to draw, so that its program is
+  // made with the scene's others (precompile, and behind the first frame)
+  // and not in the frame that first shows a piece
+  reserve(1);
+  mesh.count = 0;
+  mesh.visible = false;
 
   return {
     // `shades` from layout.contactShades

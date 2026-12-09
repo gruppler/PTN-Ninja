@@ -1790,9 +1790,27 @@ export function createGlassLayer(
       if (mode !== "today") ids.compile(camera);
     },
     // The same program, made but not waited for (createGlassIds prepare):
-    // the materials it was made for, none at Low
+    // the materials it was made for, none at Low. And, where a part is glass,
+    // the hooks' own (one program, hookMaterial's): a hook shows only
+    // within the frame that draws through it, so nothing that looks for
+    // what a frame will draw finds it, and the first frame to draw through
+    // one would make it. (With no glass, it is made with the rest of the
+    // scene's, behind the first frame.)
     prepare(camera) {
-      return mode !== "today" ? ids.prepare(camera) : new Set();
+      const made = mode !== "today" ? ids.prepare(camera) : new Set();
+      if (mode === "today" || !glassy.size) return made;
+      const target = renderer.getRenderTarget();
+      try {
+        renderer.setRenderTarget(null);
+        [...hooks, ...ownHooks].forEach((hook) =>
+          renderer
+            .compile(hook, camera, scene)
+            .forEach((material) => made.add(material))
+        );
+      } finally {
+        renderer.setRenderTarget(target);
+      }
+      return made;
     },
     // What drawIds will draw, as the last sync found it: the places'
     // meshes of the glass in view, each with its program made as drawIds

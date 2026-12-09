@@ -735,6 +735,7 @@ const enterFresh = async (
     back = 0,
     split = true,
     scene = {},
+    ui = {},
   } = {}
 ) => {
   const browser = await freshBrowser(playwright.chromium);
@@ -770,6 +771,13 @@ const enterFresh = async (
     await page.evaluate(
       (theme) => window.app.$store.dispatch("ui/SET_THEME", theme),
       theme
+    );
+  }
+  // (settings, before 3D is chosen)
+  for (const [key, value] of Object.entries(ui)) {
+    await page.evaluate(
+      (pair) => window.app.$store.dispatch("ui/SET_UI", pair),
+      [key, value]
     );
   }
   await page.evaluate(() => (window.__programs.chosen = performance.now()));
@@ -2230,5 +2238,245 @@ test("the last animation's end is heard in a held frame", async ({
   } finally {
     await page.evaluate(() => (window.__sceneTest.holdFrames = false));
     await page.close();
+  }
+});
+
+// What a scene shows for the first time after its first frame: every
+// program it needs was made before it (precompile, and the programs made
+// behind the first frame), so none is made in a frame. In a browser of its
+// own at each tier: the scene's counts are its own from its first frame.
+test.describe("what is first shown later", () => {
+  const dispatch = (page, action, payload) =>
+    page.evaluate(
+      ([action, payload]) => window.app.$store.dispatch(action, payload),
+      [action, payload]
+    );
+  const set = (page, key, value) => dispatch(page, "ui/SET_UI", [key, value]);
+  // Nothing moving, nothing made behind, two polls with no new frame
+  const rested = async (page) => {
+    let last = -1;
+    let still = 0;
+    await expect
+      .poll(
+        async () => {
+          const { frames, background, moving } = await sceneStats(page);
+          still = frames === last && !background && !moving ? still + 1 : 0;
+          last = frames;
+          return still >= 2;
+        },
+        { timeout: 120000, intervals: [300] }
+      )
+      .toBe(true);
+  };
+  const STEPS = [
+    [
+      "a piece selected",
+      async (page) => {
+        await dispatch(page, "game/SELECT_SQUARE", { square: "c3" });
+        await rested(page);
+        await dispatch(page, "game/CANCEL_MOVE");
+      },
+    ],
+    [
+      "a ply, its piece highlighted",
+      async (page) => {
+        await set(page, "highlightPieces", true);
+        await dispatch(page, "game/INSERT_PLY", "a1");
+      },
+    ],
+    ["a ply", (page) => dispatch(page, "game/INSERT_PLY", "b1")],
+    ["a stack made", (page) => dispatch(page, "game/INSERT_PLY", "a1>")],
+    ["a wall", (page) => dispatch(page, "game/INSERT_PLY", "Sb2")],
+    ["a capstone", (page) => dispatch(page, "game/INSERT_PLY", "Cc2")],
+    ["stack counts", (page) => set(page, "stackCounts", true)],
+    ["roads", (page) => set(page, "showRoads", true)],
+    ["no axis labels", (page) => set(page, "axisLabels", false)],
+    ["axis labels", (page) => set(page, "axisLabels", true)],
+    ["large axis labels", (page) => set(page, "axisLabelsSmall", false)],
+    ["small axis labels", (page) => set(page, "axisLabelsSmall", true)],
+    ["no squares highlighted", (page) => set(page, "highlightSquares", false)],
+    ["squares highlighted", (page) => set(page, "highlightSquares", true)],
+    ["no unplayed pieces", (page) => set(page, "unplayedPieces", false)],
+    ["unplayed pieces", (page) => set(page, "unplayedPieces", true)],
+    ["no turn indicator", (page) => set(page, "turnIndicator", false)],
+    ["turn indicator", (page) => set(page, "turnIndicator", true)],
+    ["no flat counts", (page) => set(page, "flatCounts", false)],
+    ["flat counts", (page) => set(page, "flatCounts", true)],
+    ["no move number", (page) => set(page, "moveNumber", false)],
+    ["move number", (page) => set(page, "moveNumber", true)],
+    [
+      "suggestions",
+      (page) =>
+        seedSuggestions(page, [
+          { ptn: "e1", evaluation: 30 },
+          { ptn: "Sb5", evaluation: 10 },
+          { ptn: "b1>", evaluation: 5 },
+        ]),
+    ],
+    ["a step back", (page) => dispatch(page, "game/PREV", { times: 1 })],
+    ["a step forward", (page) => dispatch(page, "game/NEXT", { times: 1 })],
+    [
+      "tall stacks and a road",
+      (page) =>
+        dispatch(page, "game/ADD_GAME", {
+          ptn: '[Size "6"]\n[TPS "x6/x6/2,x5/1212121212,x2,2C,x2/1,1,1,1,1,x/x6 1 20"]\n\n20. f2',
+          name: "tall",
+        }),
+    ],
+    ["buried pieces small", (page) => set(page, "board3DBuried", "mini")],
+    ["buried pieces faded", (page) => set(page, "board3DBuried", "fade")],
+    [
+      "a tall stack selected",
+      async (page) => {
+        await dispatch(page, "game/PREV", { times: 1 });
+        await rested(page);
+        await dispatch(page, "game/SELECT_SQUARE", { square: "a3" });
+        await rested(page);
+        await dispatch(page, "game/CANCEL_MOVE");
+      },
+    ],
+    ["orthographic", (page) => set(page, "perspective", 0)],
+    ["a see-through theme", (page) => dispatch(page, "ui/SET_THEME", "aether")],
+    [
+      "its first theme again",
+      (page) => dispatch(page, "ui/SET_THEME", "classic"),
+    ],
+    [
+      "glass materials",
+      (page) =>
+        page.evaluate(async () => {
+          const { state, getters, dispatch } = window.app.$store;
+          const theme = JSON.parse(
+            JSON.stringify(getters["ui/theme"](state.ui.themeID))
+          );
+          await dispatch("ui/SET_THEME", {
+            ...theme,
+            id: "first-use-test",
+            name: "First use test",
+            isBuiltIn: false,
+            colors: {
+              ...theme.colors,
+              player1flat: "#cfd8dc4d",
+              player2special: "#455a644d",
+            },
+          });
+        }),
+    ],
+    [
+      "the context lost and restored",
+      async (page) => {
+        const lose = await page.evaluate(() => {
+          const gl = window.__vm.BoardScene.$el.getContext("webgl2");
+          window.__lose = gl.getExtension("WEBGL_lose_context");
+          if (window.__lose) window.__lose.loseContext();
+          return Boolean(window.__lose);
+        });
+        if (!lose) return;
+        await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+        await page.evaluate(() => window.__lose.restoreContext());
+        await expect(showing(page)).toHaveCount(1, { timeout: 60000 });
+      },
+    ],
+  ];
+  // Entered with a piece on the board and the settings as they come; or
+  // with nothing on it and everything that can be off, off, each then
+  // turned on in turn
+  const POSITION = '[Size "6"]\n[TPS "x6/x6/x6/x2,1,x3/x6/x6 1 2"]';
+  const OFF = [
+    "axisLabels",
+    "highlightSquares",
+    "unplayedPieces",
+    "turnIndicator",
+    "flatCounts",
+    "moveNumber",
+    "showEval",
+  ];
+  const ENTRIES = {
+    "a piece on the board": { ptn: POSITION, first: [] },
+    "a bare board": {
+      ptn: '[Size "6"]',
+      ui: Object.fromEntries(OFF.map((key) => [key, false])),
+      first: [
+        ...OFF.map((key) => [`${key} on`, (page) => set(page, key, true)]),
+        [
+          "a position",
+          (page) =>
+            dispatch(page, "game/ADD_GAME", { ptn: POSITION, name: "one" }),
+        ],
+      ],
+    },
+  };
+  for (const tier of ["low", "medium", "high"]) {
+    for (const [entry, { ptn, ui, first }] of Object.entries(ENTRIES)) {
+      test(`no program is made in a frame: ${tier}, ${entry}`, async ({
+        playwright,
+        baseURL,
+      }) => {
+        const { browser, page } = await enterFresh(playwright, baseURL, {
+          quality: tier,
+          ptn,
+          ui,
+        });
+        try {
+          await backgroundDone(page);
+          const made = [];
+          let links = await page.evaluate(() => window.__programs.links.length);
+          const note = async (step) => {
+            await rested(page);
+            const stats = await sceneStats(page);
+            const fresh = await page.evaluate((from) => {
+              const all = window.__programs.links;
+              return all.slice(from).map(({ shaders }) => {
+                const fragment = shaders.find((shader) => !shader.vertex) || {
+                  source: "",
+                };
+                return fragment.source
+                  .split("\n")
+                  .filter((line) =>
+                    /^#define (SHADER_TYPE|USE_MAP|USE_COLOR|FLIP_SIDED|USE_SHADOWMAP|GLASS)/.test(
+                      line
+                    )
+                  )
+                  .map((line) => line.slice(8))
+                  .join(" ");
+              });
+            }, links);
+            links += fresh.length;
+            made.push(
+              `${step}: ${stats.framePrograms} in a frame, ${
+                stats.movingPrograms
+              } moving${
+                fresh.length ? ` (linked: ${fresh.join("; ")})` : ""
+              } [${[
+                "counts",
+                "marks",
+                "highlights",
+                "roads",
+                "outlines",
+                "contacts",
+                "labels",
+                "pieces",
+                "calls",
+              ]
+                .map((key) => `${key} ${stats[key]}`)
+                .join(", ")}, suggestions ${JSON.stringify(stats.suggestions)}]`
+            );
+          };
+          await note("entered");
+          for (const [name, step] of [...first, ...STEPS]) {
+            await step(page);
+            await note(name);
+          }
+          console.log(`FIRSTUSE ${tier}, ${entry}\n  ` + made.join("\n  "));
+          expect(
+            made.filter((step) => !/: 0 in a frame, 0 moving/.test(step)),
+            made.join("\n")
+          ).toEqual([]);
+          expect(appErrors(page)).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      });
+    }
   }
 });

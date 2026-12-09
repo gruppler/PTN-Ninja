@@ -251,6 +251,12 @@ export function createOutlines(scene, { flat, cap }) {
     scene.add(mesh);
     return mesh;
   };
+  // Both there from the first, with nothing to draw, so that their program
+  // is made with the scene's others (precompile, and behind the first
+  // frame) and not in the frame that first outlines a piece
+  Object.keys(geometries).forEach((shape) => {
+    meshFor(shape, 0).count = 0;
+  });
 
   return {
     setColor(hex) {

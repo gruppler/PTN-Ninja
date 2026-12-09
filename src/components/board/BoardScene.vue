@@ -1071,6 +1071,11 @@ export default {
       this.lost = false;
       this.started = false;
       this.parts = {};
+      // Paused till its first frame, as when it was made: what it is given
+      // again draws no frame into the hidden canvas, which would make every
+      // program it draws with on the page's thread, before `prepare` can
+      // make them off it
+      this.scene.setPaused(true);
       // (a change of tier dropped as it was lost; and only the tier in use
       // compiled again)
       this.tierChange.forget();

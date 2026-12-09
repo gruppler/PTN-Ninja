@@ -209,6 +209,12 @@ function glyphLayer(parent, invalidate, { lit, renderOrder }) {
     mesh.renderOrder = renderOrder;
     parent.add(mesh);
   };
+  // There from the first, with nothing to draw, so that its program is
+  // made with the scene's others (precompile, and behind the first frame)
+  // and not in the frame that first shows a text
+  reserve(1);
+  mesh.count = 0;
+  mesh.visible = false;
 
   return {
     // The font, `family` a CSS font-family. A new one draws the atlas
