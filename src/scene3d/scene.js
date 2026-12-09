@@ -760,8 +760,8 @@ export function createScene(
   // { from, to, start, animation } or null
   let lighting = DEFAULT_LIGHTING;
   let tuned = {};
-  // How much further than the pool of light the table is dimmed for the
-  // theme (setLighting's; utils/lighting.js surroundings): eased with the
+  // How much further than the pool of light the table, and all else
+  // outside the squares, is dimmed for the theme (setLighting's; utils/lighting.js surroundings): eased with the
   // lighting, as one of its values, but not one of the tuning's
   let tableDim = 1;
   let lightingEase = null;

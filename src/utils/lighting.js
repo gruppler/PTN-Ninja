@@ -140,7 +140,8 @@ export const OVERLAY_CONTRAST = 4.5;
 //   stay only if they keep OVERLAY_CONTRAST against it even where it is
 //   darkest (far out); otherwise light ones take their place.
 // - `dim`: how much further than the pool the table is dimmed (1: no
-//   further), so that it never rests at a brightness in between, where
+//   further; and with it all else outside the squares: the frame, the
+//   panel and the unplayed pieces, scene3d/lights.js), so that it never rests at a brightness in between, where
 //   neither would do: if light things lack OVERLAY_CONTRAST against the
 //   table where it is brightest under them (OVERLAY_NEAR), it is dimmed, by
 //   hundredths of its light there, until they have it.

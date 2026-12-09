@@ -317,7 +317,8 @@ export default {
       const { ui } = this.$store.state;
       return this.wanted ? lightingInUse(ui.board3DLighting, ui.theme) : null;
     },
-    // How much further than the lighting's pool the table is dimmed, so
+    // How much further than the lighting's pool the table is dimmed (and
+    // the rest of the squares' surroundings with it), so
     // that what the page lays over it can be read (utils/lighting.js
     // surroundings)
     tableDim() {
