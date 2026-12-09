@@ -3939,6 +3939,135 @@ test("glass with opaque edges changes nothing at once as a piece lands on it", a
   }
 });
 
+// The same at High of an opaque face seen through other glass, from low
+// down: black's flat on c3, its faces opaque and its edge glass, with a
+// piece played from b3 onto it, stepped back off it and forward onto it
+// again. White's flat (its base opaque), with the flat behind white's
+// glass capstone on c2, and behind two of them (c2 and c1: the nearer
+// one's patch reads the copy before the far glass where the farther one
+// is the nearest glass); and white's glass capstone itself, through whose
+// base the top it comes to stand on shows. The top a piece comes to cover,
+// or to stand on, goes from or comes into what the glass bends as the
+// piece comes to lie there, never in one frame while it is in the air.
+const SOLID_FACES = {
+  player1special: "#eceff14d",
+  player2special: "#455a644d",
+};
+const LANDINGS = [
+  ["a flat, behind a capstone", "x6/x6/x6/x,1,2,x3/x2,1C,x3/x6 1 5"],
+  ["a flat, behind two capstones", "x6/x6/x6/x,1,2,x3/x2,1C,x3/x2,1C,x3 1 5"],
+  ["a capstone", "x6/x6/x6/x,1C,2,x3/x6/x6 1 5"],
+];
+test("an opaque face seen through glass changes nothing at once as a piece lands on it", async ({
+  page,
+}) => {
+  test.setTimeout(1500000);
+  await show(page, "classic", '[Size "6"]');
+  await setUI(page, "unplayedPieces", false);
+  const STEPS = [
+    ["played", ["game/INSERT_PLY", "b3>"]],
+    ["stepped back", ["game/PREV", { half: false, times: 1 }]],
+    ["stepped forward", ["game/NEXT", { half: false, times: 1 }]],
+  ];
+  const solid = Object.fromEntries(
+    Object.entries(SOLID_FACES).map(([key, value]) => [key, value.slice(0, 7)])
+  );
+  const worst = (found) => Math.max(...found);
+  const failed = [];
+  const all = [];
+  for (const [landing, tps] of LANDINGS) {
+    const most = {};
+    for (const look of ["opaque", "glass"]) {
+      await saveCopy(page, "classic", look === "glass" ? SOLID_FACES : solid);
+      await atTier(page, "high");
+      await loadPTN(page, `[Size "6"]\n[TPS "${tps}"]`);
+      await turntable(page, [0, 76], 2.6);
+      const box = await boxAround(page, ["b3", "c3", "c2", "c1"], 1.4);
+      if (look === "glass") {
+        // (two frames with nothing moving)
+        const last = await compositeLum(page, box);
+        await page.evaluate(() => window.__vm.BoardScene.scene.drawNow());
+        expect(
+          jumps(last, await compositeLum(page, box), 24),
+          `${landing}: two frames with nothing moving`
+        ).toBe(0);
+      }
+      for (const [name, action] of STEPS) {
+        most[look + name] = await motionJumps(page, action, box, 0.0005);
+        await sceneAtRest(page);
+      }
+    }
+    for (const [name] of STEPS) {
+      const glass = most["glass" + name];
+      const opaque = most["opaque" + name];
+      const frames = popBounds(glass, opaque);
+      const tightest = frames.reduce((a, b) =>
+        b.bound - b.jump < a.bound - a.jump ? b : a
+      );
+      const what = `${landing}, ${name}: ${
+        opaque.length
+      } frames; opaque ${worst(opaque)}, glass ${worst(
+        glass
+      )} (frame ${glass.indexOf(worst(glass))}); nearest its bound: frame ${
+        tightest.frame
+      }, ${tightest.jump} of ${tightest.bound}`;
+      all.push(what);
+      expect(opaque.length, what).toBeGreaterThan(20);
+      if (frames.some(({ jump, bound }) => jump > bound)) failed.push(what);
+    }
+  }
+  expect(failed, all.join("\n")).toEqual([]);
+});
+
+// A glass piece's patch bends none of its own opaque faces, with other
+// glass before part of it too: black's flat on c3, its faces opaque and its
+// edge glass, behind white's glass capstone on c2, from low down, its faces
+// black, then white. The copy before the far glass, which every patch
+// reads where its ray leaves through its base or lands where another piece
+// is the nearest glass (the flat's own, beside the capstone), holds none of
+// the flat's top where the capstone covers it: it is the same whichever
+// the faces' colour. The copy after the far glass, which only the capstone
+// and its stack read there, holds it: the capstone bends it.
+test("the copy every patch reads holds no opaque face of a glass piece behind other glass", async ({
+  page,
+}) => {
+  await show(page, "classic", '[Size "6"]');
+  await setUI(page, "unplayedPieces", false);
+  await atTier(page, "high");
+  await loadPTN(page, '[Size "6"]\n[TPS "x6/x6/x6/x2,2,x3/x2,1C,x3/x6 1 3"]');
+  await turntable(page, [0, 78], 2.6);
+  const found = [];
+  // (the programs made in a frame by each step from here: none. Those
+  // made before it, on the way into the scene, are not this test's)
+  const before = (await stats(page)).framePrograms;
+  const made = [];
+  const programs = async (step) =>
+    made.push(`${step}: ${(await stats(page)).framePrograms - before}`);
+  for (const lower of ["#000000", "#ffffff"]) {
+    await saveCopy(page, "classic", {
+      ...SOLID_FACES,
+      player2flat: lower,
+      player2border: "#888888",
+    });
+    await atTier(page, "high");
+    await programs(`faces ${lower}`);
+    const [frame] = await copiesOn(page, { coord: "c3", r: 6 });
+    // (the pass with the glass's copy before the far glass and after it,
+    // then the main pass's)
+    expect(frame.copies.length).toBe(3);
+    found.push(frame.copies);
+    await programs(`faces ${lower}, drawn`);
+  }
+  const most = (c) =>
+    Math.max(...found[0][c].map((v, k) => Math.abs(found[1][c][k] - v)));
+  expect(most(0), "before the far glass: the faces black, then white").toBe(0);
+  expect(most(1), "after the far glass").toBeGreaterThan(100);
+  expect(
+    made.filter((step) => !step.endsWith(": 0")),
+    made.join("; ")
+  ).toEqual([]);
+});
+
 // The same of pieces that fly (arcs: every played move, and every step
 // back and forward through the game; Undo and Redo themselves set the board
 // at once), which keep only a little air over a stack they pass or land on:
