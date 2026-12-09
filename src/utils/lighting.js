@@ -21,27 +21,25 @@ export const spotlightAmount = (value) =>
 
 // The pool of light (scene3d/lights.js, which says what it is): how much of
 // it there is (none by default; the Spotlight setting is this), its radius
-// as a share of half the board's width, its power, what is left of the
-// light far out, and how much of it the table takes (all: the table goes on
-// dimming outward from the board as the board does toward its edges).
+// as a share of half the board's width, its power, and what is left of the
+// light far out. Round, and the same for every theme; the table takes it as
+// the board does.
 // The floor is the room's fill light: at the fit's 0.1 the dark pieces
 // waiting in the reserves sank into the panel (Craig, 2026-12-09).
 export const FALLOFF = 0;
 export const FALLOFF_RADIUS = 1;
 export const FALLOFF_POWER = 3;
 export const FALLOFF_FLOOR = 0.2;
-export const FALLOFF_TABLE = 1;
 
-// What `amount` of the pool of light leaves of the table's light `r` from
-// the middle of the squares (in half board widths; Infinity: far out),
-// dimmed to `dim` of that: the scene's own arithmetic (lights.js
-// pooledLight)
-export const poolOnTable = (amount, r, dim = 1) => {
+// What `amount` of the pool of light leaves of the light `r` from the
+// middle of the squares (in half board widths; Infinity: far out): the
+// scene's own arithmetic (lights.js POOL)
+export const poolAt = (amount, r) => {
   const left =
     FALLOFF_FLOOR +
     (1 - FALLOFF_FLOOR) *
       Math.exp(-Math.pow(r / FALLOFF_RADIUS, FALLOFF_POWER));
-  return (1 - Math.min(1, amount * FALLOFF_TABLE) * (1 - left)) * dim;
+  return 1 - Math.min(1, Math.max(0, amount)) * (1 - left);
 };
 
 // `hex` with `share` of its light (of its linear value, as the scene dims)
@@ -64,53 +62,35 @@ export const contrastOver = (ink, ground) => {
   return (high + 0.05) / (low + 0.05);
 };
 
-// The nearest the middle of the squares that anything the page lays over
-// the table is taken to lie, in half board widths: just outside the frame,
-// at the middle of a side, where the table in the pool is brightest
-export const OVERLAY_NEAR = 1.15;
-// The contrast what is laid over the scene must have against the table
-export const OVERLAY_CONTRAST = 4.5;
-
-// How the page's surroundings in the 3D scene are under `amount` of
-// spotlight (null or 0: none, or no scene shown), for `theme`:
-// - `dark`: whether what the page lays over the scene (the board's buttons,
-//   the move's chip, the move number, the clocks) is light, as on a dark
-//   background. The theme's own answer (secondaryDark) with no spotlight,
-//   and always for a theme whose own answer is light things: the spotlight
-//   only darkens what is under them. For a light theme, dark things stay
-//   only while they keep OVERLAY_CONTRAST against the table even where the
-//   pool leaves it darkest (far out); past that, light ones take their
-//   place.
-// - `dim`: how much of the pool's light the table is left with (1: all of
-//   it), so that it never rests at a brightness in between, where neither
-//   light nor dark things would do: where light things take a light theme's
-//   dark ones' place and lack OVERLAY_CONTRAST against the table where it
-//   is brightest under them (OVERLAY_NEAR), it is dimmed, by hundredths,
-//   until they have it. The table alone, and from the frame's outer edge
-//   outward as a falling off (scene3d/lights.js TABLE_BAND): the frame,
-//   the panel and the unplayed pieces keep the pool's own light. So at the
-//   amount where a light theme's overlays change, its table steps darker
-//   (the scene eases it: scene.js setSpotlight).
-// - `table`: the table's colour as drawn at OVERLAY_NEAR.
+// How the table in the 3D scene is under `amount` of spotlight (null or 0:
+// none, or no scene shown), for `theme`:
+// - `dark`: whether the controls the page floats over the table are light,
+//   as on a dark background. The theme's own answer (secondaryDark) with no
+//   spotlight, and always for a theme whose own answer is light things: the
+//   spotlight only darkens what is under them. For a light theme, whichever
+//   of its two inks has the higher contrast against the table as drawn
+//   under them: dark while the table is light, light from the one amount
+//   where the pool has darkened it enough. They lie out where the pool has
+//   all but reached its floor, on any screen (measured: the table behind
+//   them is at the floor's share of its light, beside a phone's board
+//   too), so the table is taken there.
+// - `table`: the table's colour as drawn there.
+// What lies on the board's own frame (the move number, the clocks) is not
+// this: it keeps the theme's own colours at any amount.
 export const surroundings = (theme, amount) => {
   const ground = opaque(theme.colors.secondary);
-  if (!amount || amount * FALLOFF_TABLE <= 0) {
-    return { dark: Boolean(theme.secondaryDark), dim: 1, table: ground };
+  if (!amount || amount <= 0) {
+    return { dark: Boolean(theme.secondaryDark), table: ground };
+  }
+  const table = dimmed(ground, poolAt(amount, Infinity));
+  if (theme.secondaryDark) {
+    return { dark: true, table };
   }
   const { textLight, textDark } = theme.colors;
-  const at = (dim) => dimmed(ground, poolOnTable(amount, OVERLAY_NEAR, dim));
-  if (theme.secondaryDark) {
-    return { dark: true, dim: 1, table: at(1) };
-  }
-  if (
-    contrastOver(textDark, dimmed(ground, poolOnTable(amount, Infinity))) >=
-    OVERLAY_CONTRAST
-  ) {
-    return { dark: false, dim: 1, table: at(1) };
-  }
-  let dim = 100;
-  while (dim > 0 && contrastOver(textLight, at(dim / 100)) < OVERLAY_CONTRAST) {
-    dim -= 2;
-  }
-  return { dark: true, dim: dim / 100, table: at(dim / 100) };
+  return {
+    dark:
+      contrastOver(opaque(textLight), table) >
+      contrastOver(opaque(textDark), table),
+    table,
+  };
 };

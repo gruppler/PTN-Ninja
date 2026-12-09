@@ -423,65 +423,14 @@ kbd,
   }
 }
 
-// What the page lays over the board's space (the board's buttons, the
-// current move's, the analysis toolbar's) fades between its dark and light
-// colours as the 3D lighting dims the table under it (the store's
-// ui/overSceneDark), or as the theme changes
+// The controls the page floats over the board's space (the board's buttons,
+// the current move's, the analysis toolbar's) fade between their dark and
+// light colours as the 3D spotlight darkens the table under them (the
+// store's ui/overSceneDark), or as the theme changes
 .board-toggles .q-btn,
 .board-move .q-btn,
 .toolbar-analysis-container .button-container .q-btn {
   transition: color 0.3s;
-}
-
-// Where they are light only because the 3D lighting dims a light theme's
-// surroundings (the store's ui/overSceneShade; Board's body class), the
-// board's lit squares can still lie under them, with the board zoomed in:
-// a soft dark shadow about each glyph, in its shape, fading in and out with
-// the colour. A faint button's (.dimmed-btn) is drawn as faintly as its
-// glyph, so it is the strongest; a full one's is lighter. The same number
-// of shadows in each, so that one eases into another: a faint button
-// hovered eases to the lighter one as its opacity eases up (here only), so
-// that the strong one is never drawn at full opacity.
-@mixin over-scene-shade($alpha) {
-  filter: drop-shadow(0 0 1px rgba(0, 0, 0, $alpha))
-    drop-shadow(0 0 1px rgba(0, 0, 0, $alpha))
-    drop-shadow(0 0 1px rgba(0, 0, 0, $alpha))
-    drop-shadow(0 0 2px rgba(0, 0, 0, $alpha))
-    drop-shadow(0 0 4px rgba(0, 0, 0, $alpha));
-}
-.board-toggles,
-.board-move,
-.toolbar-analysis-container .button-container {
-  // (a button with no ground of its own: flat, or the analysis source's
-  // with its visuals off)
-  .q-btn--flat .q-icon,
-  .q-btn.dimmed-btn .q-icon {
-    transition: filter 0.3s;
-  }
-}
-.board-toggles .q-btn--flat .q-icon,
-.board-move .q-btn--flat .q-icon,
-.toolbar-analysis-container .button-container .q-btn--flat .q-icon {
-  body.overSceneShade & {
-    @include over-scene-shade(0.3);
-  }
-}
-body.overSceneShade {
-  .board-toggles,
-  .board-move,
-  .toolbar-analysis-container .button-container {
-    .q-btn.dimmed-btn {
-      transition: color 0.3s, opacity 0.3s;
-    }
-    .q-btn.dimmed-btn .q-icon {
-      @include over-scene-shade(1);
-    }
-    @media (hover) {
-      .q-btn.dimmed-btn:hover .q-icon {
-        @include over-scene-shade(0.3);
-      }
-    }
-  }
 }
 
 // The page extends under the system bars (viewport-fit=cover). Keep the footer

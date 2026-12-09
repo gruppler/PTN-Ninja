@@ -64,7 +64,6 @@ const TUNED = {
   falloffRadius: 1,
   falloffPower: 3,
   falloffFloor: 0.2,
-  falloffTable: 1,
 };
 // The scene's tuning is TUNED, key for key (environment is read back through
 // the lights' scale, so to 5 places)

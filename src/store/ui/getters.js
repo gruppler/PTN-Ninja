@@ -279,12 +279,11 @@ export const urlUnshort = () => async (id) => {
 
 export const boardView = (state) => getBoardView(state);
 
-// The page's surroundings in the 3D scene under the Spotlight setting's
-// amount (utils/lighting.js surroundings): whether what the page lays over
-// the scene is light, as on a dark background (`dark`), how much of the
-// spotlight's pool the table is left with for that (`dim`), and the table's
-// colour as drawn under them (`table`). The theme's own outside the 3D view,
-// and until a scene draws.
+// The table in the 3D scene under the Spotlight setting's amount
+// (utils/lighting.js surroundings): whether the controls the page floats
+// over it are light, as on a dark background (`dark`), and its colour as
+// drawn under them (`table`). The theme's own outside the 3D view, and
+// until a scene draws.
 export const sceneSurround = (state) =>
   surroundings(
     state.theme,
@@ -292,16 +291,11 @@ export const sceneSurround = (state) =>
       ? spotlightAmount(state.board3DSpotlight)
       : null
   );
-// Whether what is laid over the board's space (the board's buttons, the
-// current move, the analysis toolbar, the move number, the clocks) is light:
-// the one answer they all read
+// Whether the controls floated over the board's space (the board's buttons,
+// the current move's, the analysis toolbar's) are light: the one answer
+// they all read. What lies on the board's own frame (the move number, the
+// clocks) keeps the theme's own (secondaryDark).
 export const overSceneDark = (state, getters) => getters.sceneSurround.dark;
-// Whether those are light only because the 3D lighting dims a light theme's
-// surroundings. The board's lit squares are still light then, and reach
-// under them when the board is zoomed in: they carry a soft dark shadow
-// for that (body.overSceneShade).
-export const overSceneShade = (state, getters) =>
-  getters.sceneSurround.dark && !state.theme.secondaryDark;
 
 // Whether the file letters lie between the board and the reserve under it,
 // for a board laid out vertically or not (`vertical`): with the reserve

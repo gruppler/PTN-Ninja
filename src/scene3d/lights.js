@@ -20,7 +20,6 @@ import {
   Scene,
   ShaderChunk,
   SpotLight,
-  Vector2,
   Vector4,
   WebGLRenderTarget,
 } from "three";
@@ -29,7 +28,6 @@ import {
   FALLOFF_RADIUS,
   FALLOFF_POWER,
   FALLOFF_FLOOR,
-  FALLOFF_TABLE,
 } from "../utils/lighting";
 
 const MAPS_INCLUDE = "#include <lights_fragment_maps>";
@@ -104,17 +102,9 @@ export const LAMP_SOFTNESS = 1;
 // Uniforms: the same programs at any value. A piece in flight or a board in
 // its turn passes through the pool as it moves; nothing else moves it.
 // (the values are utils/lighting.js's, which the page reads without three.js)
-// The table takes FALLOFF_TABLE of the pool (all of it: it goes on dimming
-// outward from the board). The frame, the panel and the unplayed pieces on
-// it take the pool alone, as the squares beside them do: nothing steps at
-// the squares' edge. The table alone may be dimmed further for the theme
-// (a look's tableDim, utils/lighting.js surroundings's `dim`), so that
-// what the page lays over it can be read: a factor of its own, whatever
-// the pool's amount, and 1 exactly at tableDim 1, that comes in from the
-// frame's outer edge outward over TABLE_BAND squares, as a falling off and
-// not as a line. The frame does not turn with the squares: its outer edge
-// is the layout's.
-export { FALLOFF, FALLOFF_RADIUS, FALLOFF_POWER, FALLOFF_FLOOR, FALLOFF_TABLE };
+// The table takes the pool as everything on it does: it goes on dimming
+// outward from the board. The pool is round, and the same for every theme.
+export { FALLOFF, FALLOFF_RADIUS, FALLOFF_POWER, FALLOFF_FLOOR };
 
 // The uniforms softLamps gives every lit material: the lamps' spread and
 // gain at the softness in use (setLightLook), and H (lampScale) of the layout
@@ -128,12 +118,6 @@ const LAMP_UNIFORMS = {
   // The pool of light (FALLOFF): how much of it there is, 1 over its
   // radius in squares, its power and its floor
   uLampFall: { value: new Vector4(0, 1, FALLOFF_POWER, FALLOFF_FLOOR) },
-  // (and how much of it the table takes, FALLOFF_TABLE, and how much
-  // further the table is dimmed, a look's tableDim)
-  uTableFall: { value: new Vector2(FALLOFF_TABLE, 1) },
-  // The frame's outer edge in plan, as [its middle's x and z, half its
-  // width and depth]: where the table's further dimming begins
-  uTableEdge: { value: new Vector4(0, 0, 1, 1) },
 };
 let softness = LAMP_SOFTNESS;
 const setLampSoftness = (value) => {
@@ -253,22 +237,13 @@ const OPAQUE_INCLUDE = "#include <opaque_fragment>";
 const POOL = /* glsl */ `
   {
     vec3 lampFallAt = cameraPosition - vViewPosition * mat3( viewMatrix );
-    outgoingLight *= mix( 1.0, uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) ), POOL_AMOUNT )POOL_DIM;
+    outgoingLight *= mix( 1.0, uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) ), uLampFall.x );
   }
 `;
-// The table's further dimming, by how far outside the frame's outer edge
-// the fragment lies in plan
-const TABLE_DIM = /* glsl */ ` * ( 1.0 - smoothstep( 0.0, TABLE_BAND, length( max( abs( lampFallAt.xz - uTableEdge.xy ) - uTableEdge.zw, 0.0 ) ) ) * ( 1.0 - uTableFall.y ) )`;
-// How far out from the frame's outer edge the table's further dimming comes
-// in over, in squares
-export const TABLE_BAND = 1.5;
-// How much of the pool a material takes: all of it, or the table's share
-const POOL_WHOLE = "uLampFall.x";
-const POOL_TABLE = "uLampFall.x * uTableFall.x";
 // A lit material's shader (onBeforeCompile's) in the pool of light. Throws
 // if three.js no longer has the code this changes, which would leave a part
 // of the scene out of the pool unseen.
-export function pooledLight(shader, amount = POOL_WHOLE, dim = "") {
+export function pooledLight(shader) {
   if (!shader.fragmentShader.includes(OPAQUE_INCLUDE)) {
     throw new Error(
       `scene3d: the lit material's shader has no ${OPAQUE_INCLUDE} to put the pool of light before`
@@ -280,19 +255,8 @@ export function pooledLight(shader, amount = POOL_WHOLE, dim = "") {
     );
   }
   shader.fragmentShader = shader.fragmentShader
-    .replace(
-      PARS_INCLUDE,
-      () =>
-        `${PARS_INCLUDE}\nuniform vec4 uLampFall;\nuniform vec2 uTableFall;\nuniform vec4 uTableEdge;`
-    )
-    .replace(
-      OPAQUE_INCLUDE,
-      () =>
-        `${POOL.replace("POOL_AMOUNT", amount).replace(
-          "POOL_DIM",
-          dim.replace("TABLE_BAND", TABLE_BAND.toFixed(2))
-        )}\n${OPAQUE_INCLUDE}`
-    );
+    .replace(PARS_INCLUDE, () => `${PARS_INCLUDE}\nuniform vec4 uLampFall;`)
+    .replace(OPAQUE_INCLUDE, () => `${POOL}\n${OPAQUE_INCLUDE}`);
 }
 
 // withoutRoomLight(shader), softLamps(shader), then pooledLight(shader):
@@ -303,14 +267,6 @@ export function litShader(shader) {
   softLamps(shader);
   pooledLight(shader);
 }
-// litShader for the table, which takes FALLOFF_TABLE of the pool, and the
-// further dimming
-export function litTableShader(shader) {
-  withoutRoomLight(shader);
-  softLamps(shader);
-  pooledLight(shader, POOL_TABLE, TABLE_DIM);
-}
-
 // The lamps' softness in use (LAMP_SOFTNESS by default; setLightLook sets it)
 export const lampSoftness = () => softness;
 
@@ -649,8 +605,7 @@ export function lightNormal(look = {}, rig = "soft") {
 // shadowStrength, shadowRadius and lampSoftness), and give the
 // environment's intensity (environment), which the level counts: see
 // setLightLook. It may also give the pool of light (falloff, falloffRadius,
-// falloffPower, falloffFloor, falloffTable: FALLOFF) and the table's
-// further dimming (tableDim). `radiusScale` scales every lamp's softness
+// falloffPower, falloffFloor: FALLOFF). `radiusScale` scales every lamp's softness
 // (setShadowSize).
 export function createLights(
   layout,
@@ -687,11 +642,6 @@ export function setLightLook(group, look = {}) {
   const normal = lightNormal(look, group.userData.rig);
   group.userData.scale = { key, fill, normal };
   setLampSoftness(value("lampSoftness", LAMP_SOFTNESS));
-  LAMP_UNIFORMS.uTableFall.value.x = Math.min(
-    1,
-    value("falloffTable", FALLOFF_TABLE)
-  );
-  LAMP_UNIFORMS.uTableFall.value.y = Math.min(1, value("tableDim", 1));
   group.userData.fall = {
     amount: Math.min(1, value("falloff", FALLOFF)),
     radius: Math.max(0.05, value("falloffRadius", FALLOFF_RADIUS)),
@@ -731,23 +681,11 @@ const setFalloff = (group) => {
   const { layout } = group.userData;
   const half = (layout ? layout.size : 2) / 2;
   LAMP_UNIFORMS.uLampFall.value.set(amount, 1 / (radius * half), power, floor);
-  const edge = layout
-    ? layout.frame
-    : { x0: -half, z0: -half, x1: half, z1: half };
-  LAMP_UNIFORMS.uTableEdge.value.set(
-    (edge.x0 + edge.x1) / 2,
-    (edge.z0 + edge.z1) / 2,
-    (edge.x1 - edge.x0) / 2,
-    (edge.z1 - edge.z0) / 2
-  );
 };
 // The pool of light's uniforms, as the shaders have them now: [amount, 1 /
-// radius, power, floor], [the table's share, its further dimming], and the
-// frame's outer edge as [its middle's x and z, half its width and depth]
+// radius, power, floor]
 export const poolUniforms = () => ({
   fall: LAMP_UNIFORMS.uLampFall.value.toArray(),
-  table: LAMP_UNIFORMS.uTableFall.value.toArray(),
-  edge: LAMP_UNIFORMS.uTableEdge.value.toArray(),
 });
 // What the pool of light leaves of the table far out (1 with no pool)
 export const falloffFar = (group) => {
@@ -755,8 +693,7 @@ export const falloffFar = (group) => {
     amount: 0,
     floor: 1,
   };
-  const { x: share, y: dim } = LAMP_UNIFORMS.uTableFall.value;
-  return (1 - amount * share * (1 - floor)) * dim;
+  return 1 - amount * (1 - floor);
 };
 
 // A fill lamp's shadow test takes FILL_TAP_DENSITY taps a texel where the

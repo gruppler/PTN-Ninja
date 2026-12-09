@@ -979,18 +979,6 @@ export default {
     sceneWanted() {
       return this.$store.getters["ui/boardView"] === "3d";
     },
-    // Whether what is laid over the board's space is light, as on a dark
-    // background: the theme's own answer, or the 3D lighting's where it
-    // dims the table (the store's ui/overSceneDark). The page's styles read
-    // it as body.overSceneDark.
-    overSceneDark() {
-      return this.$store.getters["ui/overSceneDark"];
-    },
-    // Whether they are light over a light theme, by the lighting alone, and
-    // so shadowed (the store's ui/overSceneShade): body.overSceneShade
-    overSceneShade() {
-      return this.$store.getters["ui/overSceneShade"];
-    },
     sceneShowing() {
       return (
         this.sceneWanted &&
@@ -3148,22 +3136,8 @@ export default {
     this.dragEnd();
     this.dragClickDone();
     this.dragDoubleWait(false);
-    document.body.classList.remove("overSceneDark");
-    document.body.classList.remove("overSceneShade");
   },
   watch: {
-    overSceneDark: {
-      handler(dark) {
-        document.body.classList[dark ? "add" : "remove"]("overSceneDark");
-      },
-      immediate: true,
-    },
-    overSceneShade: {
-      handler(shade) {
-        document.body.classList[shade ? "add" : "remove"]("overSceneShade");
-      },
-      immediate: true,
-    },
     // The large coordinates turned on or off with the reserve under the
     // board: the gap between them (their row) eases open or shut, the
     // letters fading in as it opens (.gap-easing). Any other change of the
@@ -3706,23 +3680,16 @@ $radius: 0.35em;
   text-shadow: 0 0.05em 0.1em var(--q-color-textLight);
   justify-content: space-around;
   line-height: 1em;
-  // (light where the board's surroundings are dark: the theme's own, or
-  // dimmed by the 3D lighting; Board's overSceneDark)
-  body.overSceneDark & {
+  body.secondaryDark & {
     color: var(--q-color-textLight);
     text-shadow: 0 0.05em 0.1em var(--q-color-textDark);
   }
-}
-// (and a soft dark shadow about it where it is light over a light theme's
-// board: app.scss, body.overSceneShade)
-body.overSceneShade .move-number {
-  text-shadow: 0 0.05em 0.1em var(--q-color-textDark),
-    0 0 0.25em rgba(0, 0, 0, 0.7);
-}
-// The move number lies over the 3D scene too: it fades from dark to light
-// as the lighting dims what is under it
-.move-number {
-  transition: color 0.3s, text-shadow 0.3s;
+  // Over the 3D board it has no shadow, as the coordinates drawn on the
+  // 3D frame have none (Craig, 2026-12-09)
+  .board-scene &,
+  body.secondaryDark .board-scene & {
+    text-shadow: none;
+  }
 }
 .x-axis {
   z-index: 1;

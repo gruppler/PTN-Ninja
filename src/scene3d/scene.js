@@ -150,14 +150,12 @@ import {
   FALLOFF_RADIUS,
   FALLOFF_POWER,
   FALLOFF_FLOOR,
-  FALLOFF_TABLE,
   raiseKeyShadow,
   shadowCeilings,
   updateLights,
   pcfShadows,
   LAMP_SOFTNESS,
   litShader,
-  litTableShader,
 } from "./lights";
 import {
   EDGE_BAND,
@@ -291,7 +289,7 @@ const LETTERS_FADE = 0.7;
 // and WOOD_CONTRAST_MAX), for Craig to tune. And a prototype again, off:
 // the sky light's radiance and how tight its lobe is (SKY_LIGHT,
 // SKY_FOCUS). Then the pool of light (lights.js FALLOFF and its radius,
-// power and floor, and the table's share of it): none of it here; the
+// power and floor): none of it here; the
 // Spotlight setting is its amount (setSpotlight).
 export const TUNING_DEFAULTS = Object.freeze({
   ambient: AMBIENT,
@@ -326,11 +324,7 @@ export const TUNING_DEFAULTS = Object.freeze({
   falloffRadius: FALLOFF_RADIUS,
   falloffPower: FALLOFF_POWER,
   falloffFloor: FALLOFF_FLOOR,
-  falloffTable: FALLOFF_TABLE,
 });
-// How long the table's further dimming takes to ease from one value
-// to another (setSpotlight), in seconds
-const DIM_EASE = 0.6;
 // A flat and a wall are the same piece, lying or standing: both have the
 // player's flat color on their broad faces and the wall color on their edges
 // (so from above a flat shows the flat color and a wall its edge in the wall
@@ -581,7 +575,7 @@ export function createScene(
   // a program of its own, not shared with the frame and the other surfaces
   // (compiled once; it costs no draw calls).
   tableMaterial.onBeforeCompile = (shader) => {
-    litTableShader(shader);
+    litShader(shader);
     shader.uniforms.tableFadeColor = { value: clearColor };
     shader.vertexShader = afterChunk(
       afterChunk(shader.vertexShader, "common", "varying vec2 vTableOffset;"),
@@ -743,27 +737,17 @@ export function createScene(
   };
 
   // The light and shade in use: the defaults with the spotlight's amount
-  // (setSpotlight), what setTuning last gave over them, and the
-  // table's further dimming as shown
-  let tuning = { ...TUNING_DEFAULTS, tableDim: 1 };
+  // (setSpotlight), and what setTuning last gave over them
+  let tuning = { ...TUNING_DEFAULTS };
   // How much spotlight (lighting.js: the pool of light's amount, 0 to 1),
   // and what setTuning last gave (only what it named)
   let spotlight = DEFAULT_SPOTLIGHT;
   let tuned = {};
-  // How much of the pool's light the table is left
-  // with for the theme (setSpotlight's; utils/lighting.js surroundings): as
-  // asked for, as shown, and the ease from one to another, { from, to,
-  // start, animation } or null. Not one of the tuning's values.
-  let tableDim = 1;
-  let dimShown = 1;
-  let dimEase = null;
-  // The light and shade the spotlight and setTuning's values ask for, with
-  // the table's dimming as shown now
+  // The light and shade the spotlight and setTuning's values ask for
   const tuningWanted = () => ({
     ...TUNING_DEFAULTS,
     falloff: spotlight,
     ...tuned,
-    tableDim: dimShown,
   });
   // The environment's intensity, scaled as the lights are (lights.js's
   // lightNormal), which count it in the level
@@ -3563,17 +3547,6 @@ export function createScene(
     setLookTuning(look, tuning);
     invalidate();
   };
-  // The table's dimming is the one asked for, at once (not drawn: what
-  // ends it shows its own)
-  const endDimEase = () => {
-    const easing = dimEase;
-    dimEase = null;
-    dimShown = tableDim;
-    if (easing) {
-      animations = animations.filter((a) => a !== easing.animation);
-    }
-  };
-
   const api = {
     // Sizes the drawing buffer for a canvas of this CSS size, but leaves the
     // canvas's style alone: its owner sizes it. readPixel takes CSS px, so it
@@ -3862,85 +3835,30 @@ export function createScene(
     },
 
     // How much spotlight (lighting.js: 0, none, the lighting as it is
-    // without, to 1), with setTuning's values over it, and how much of the
-    // pool's light the table is left with for the theme (`tableDim`).
-    // The amount is shown at once: it follows the hand on the slider. The
-    // table's dimming is eased to, over DIM_EASE and the board's
-    // easing, unless `animate` is false or there is nothing to see it by:
-    // it steps where what the page lays over the scene changes between
-    // dark and light. Uniforms only: no program is compiled and no shadow
-    // map made again.
-    setSpotlight(amount, { animate = true, tableDim: dim = 1 } = {}) {
+    // without, to 1), with setTuning's values over it. Shown at once: it
+    // follows the hand on the slider. Uniforms only: no program is compiled
+    // and no shadow map made again.
+    setSpotlight(amount) {
       if (disposed) {
         return;
       }
       const next = spotlightAmount(amount);
-      const nextDim = Number.isFinite(dim) ? Math.min(1, Math.max(0, dim)) : 1;
-      if (next === spotlight && nextDim === tableDim) {
+      if (next === spotlight) {
         return;
       }
       spotlight = next;
-      if (nextDim !== tableDim) {
-        tableDim = nextDim;
-        if (!animate || paused || lost || !lights) {
-          endDimEase();
-        } else {
-          const animation = dimEase
-            ? dimEase.animation
-            : {
-                step(now) {
-                  const { from, to, start } = dimEase;
-                  const t = (now - start) / DIM_EASE;
-                  if (t >= 1) {
-                    dimEase = null;
-                    dimShown = to;
-                    showTuning(tuningWanted());
-                    return true;
-                  }
-                  dimShown = from + (to - from) * ease(t);
-                  showTuning(tuningWanted());
-                  return false;
-                },
-                finish() {
-                  const easing = dimEase;
-                  dimEase = null;
-                  if (easing) {
-                    dimShown = easing.to;
-                    showTuning(tuningWanted());
-                  }
-                },
-              };
-          dimEase = { from: dimShown, to: nextDim, start: clock(), animation };
-          if (!animations.includes(animation)) {
-            animations.push(animation);
-          }
-        }
-      }
       showTuning(tuningWanted());
     },
 
     // How much spotlight (setSpotlight's)
     spotlight: () => spotlight,
-    // How much further than the pool the table is dimmed, as drawn
-    tableDim: () => tuning.tableDim,
-
-    // For a test: draws the stack contact with its overhang (materials.js
-    // STACK_FRAGMENT) or, `on` false, as it was without it. Draws one frame.
-    setStackOverhang(on) {
-      if (disposed) {
-        return;
-      }
-      stack.uStackOverhang.value = on ? 1 : 0;
-      invalidate();
-    },
 
     // The light and shade in use, as setTuning takes them, read from the
     // scene's lights and materials
     tuning() {
       const shade = contact.look();
-      const { tableDim: dim, ...values } = tuning;
       return {
-        ...values,
+        ...tuning,
         ...(lights ? lightLook(lights) : {}),
         environment:
           scene.environmentIntensity /

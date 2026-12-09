@@ -317,12 +317,6 @@ export default {
         ? spotlightAmount(this.$store.state.ui.board3DSpotlight)
         : null;
     },
-    // How much of the spotlight's pool the table is left with (and the rest
-    // of the squares' surroundings with it), so that what the page lays
-    // over it can be read (utils/lighting.js surroundings)
-    tableDim() {
-      return this.wanted ? this.$store.getters["ui/sceneSurround"].dim : 1;
-    },
     // What each part is made of (utils/materials.js resolveMaterials's)
     materials() {
       return this.wanted ? this.$store.getters["ui/materials"] : null;
@@ -510,15 +504,10 @@ export default {
       this.tierChange.forget();
       this.given("theme");
     },
-    // The spotlight's amount, shown at once; with it, how much the
-    // surroundings are dimmed for the theme (the store's ui/sceneSurround),
-    // eased once the scene has drawn and where the board animates
+    // The spotlight's amount, shown at once
     giveSpotlight(spotlight) {
       if (!this.scene || this.lost || spotlight === null) return;
-      this.scene.setSpotlight(spotlight, {
-        animate: this.animate && this.started,
-        tableDim: this.tableDim,
-      });
+      this.scene.setSpotlight(spotlight);
       this.tuningBase = { ...TUNING_DEFAULTS, falloff: spotlight };
     },
     giveMaterials(materials) {
@@ -1320,9 +1309,6 @@ export default {
     },
     spotlight(spotlight, previous) {
       if (!this.justGiven(previous)) this.giveSpotlight(spotlight);
-    },
-    tableDim() {
-      this.giveSpotlight(this.spotlight);
     },
     materials(materials, previous) {
       if (!this.justGiven(previous)) this.giveMaterials(materials);

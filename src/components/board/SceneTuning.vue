@@ -216,13 +216,12 @@ const SLIDERS = [
   { key: "skyLight", label: "Sky light", max: 3, step: 0.05 },
   { key: "skyFocus", label: "Sky light focus", min: 0.5, max: 16, step: 0.5 },
   // The pool of light (lights.js FALLOFF): how much of it, its radius as a
-  // share of half the board's width, how sharply it falls, what is left
-  // far out, and how much of it the table takes
+  // share of half the board's width, how sharply it falls, and what is
+  // left far out
   { key: "falloff", label: "Pool of light", max: 1, step: 0.05 },
   { key: "falloffRadius", label: "Pool radius", min: 0.3, max: 3, step: 0.05 },
   { key: "falloffPower", label: "Pool power", min: 0.5, max: 6, step: 0.1 },
   { key: "falloffFloor", label: "Pool floor", max: 1, step: 0.01 },
-  { key: "falloffTable", label: "Pool on the table", max: 1, step: 0.05 },
 ].map((slider) => ({ min: 0, ...slider }));
 
 // What the panel keeps from the board: everything the board or the app would
