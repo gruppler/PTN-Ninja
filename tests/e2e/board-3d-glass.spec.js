@@ -264,10 +264,12 @@ test("glass draws by tier", async ({ page }) => {
   expect(medium.glass.copyBytes).toBe(0);
   // No more calls but the glass behind glass and the far side of each
   // glass piece (glass.js GLASS_TWIN), both in one twin of each glass mesh,
-  // drawn once; and before the front pass, the places of the nearest
-  // glass, one call each glass mesh (createGlassIds)
+  // drawn once; the far glass's solid surfaces (its opaque faces and
+  // borders), each twin drawn once more for them by one hook, itself a
+  // call (glass.js SOLID_ORDER); and before the front pass, the places of
+  // the nearest glass, one call each glass mesh (createGlassIds)
   expect(medium.glass.twins).toBe(6);
-  expect(medium.calls).toBe(low.calls + 6);
+  expect(medium.calls).toBe(low.calls + 6 + 6 + 1);
   expect(medium.glass.idCalls).toBe(6);
   const pixels = await page.evaluate(() => {
     const gl = window.__vm.BoardScene.$el.getContext("webgl2");
