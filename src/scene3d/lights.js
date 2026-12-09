@@ -271,8 +271,7 @@ const POOL = /* glsl */ `
     vec3 lampFallAt = cameraPosition - vViewPosition * mat3( viewMatrix );
     vec2 lampFallOn = vec2( uBodyTurn.x * lampFallAt.x - uBodyTurn.y * lampFallAt.z, uBodyTurn.y * lampFallAt.x + uBodyTurn.x * lampFallAt.z );
     float lampFallOut = smoothstep( uTableFall.z, uTableFall.z + SURROUND_BAND, max( abs( lampFallOn.x ), abs( lampFallOn.y ) ) );
-    float lampFallPool = uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) );
-    outgoingLight *= mix( 1.0, POOL_FLOORED * mix( 1.0, uTableFall.y, lampFallOut ), POOL_AMOUNT );
+    outgoingLight *= mix( 1.0, ( uLampFall.w + ( 1.0 - uLampFall.w ) * exp( - pow( length( lampFallAt.xz ) * uLampFall.y, uLampFall.z ) ) ) * mix( 1.0, uTableFall.y, lampFallOut ), POOL_AMOUNT );
   }
 `;
 // How wide the step from the squares' light to their surroundings' is, in
@@ -281,19 +280,6 @@ const SURROUND_BAND = 0.15;
 // How much of the pool a material takes: all of it, or the table's share
 const POOL_WHOLE = "uLampFall.x";
 const POOL_TABLE = "uLampFall.x * uTableFall.x";
-// What stands outside the squares (the frame, the panel and the unplayed
-// pieces on it) keeps at least SURROUND_FLOOR of its light, so that the dark
-// pieces in the panel's outer row can still be told from the panel: the pool
-// alone left them 0.10 to 0.13 on a 6x6. Less than the pool leaves the
-// middle of a corner square (0.27), so the frame is never brighter than the
-// squares beside it. It comes in with the surroundings' band, so a piece on
-// its way to the panel passes through it. Not the table, which goes on
-// dimming outward.
-export const SURROUND_FLOOR = 0.2;
-const POOL_LIFTED = `mix( lampFallPool, max( lampFallPool, ${SURROUND_FLOOR.toFixed(
-  2
-)} ), lampFallOut )`;
-const POOL_PLAIN = "lampFallPool";
 // A lit material's shader (onBeforeCompile's) in the pool of light. Throws
 // if three.js no longer has the code this changes, which would leave a part
 // of the scene out of the pool unseen.
@@ -317,15 +303,10 @@ export function pooledLight(shader, amount = POOL_WHOLE) {
     .replace(
       OPAQUE_INCLUDE,
       () =>
-        `${POOL.replace("POOL_AMOUNT", amount)
-          .replace(
-            "POOL_FLOORED",
-            amount === POOL_TABLE ? POOL_PLAIN : POOL_LIFTED
-          )
-          .replace(
-            /SURROUND_BAND/g,
-            SURROUND_BAND.toFixed(2)
-          )}\n${OPAQUE_INCLUDE}`
+        `${POOL.replace("POOL_AMOUNT", amount).replace(
+          /SURROUND_BAND/g,
+          SURROUND_BAND.toFixed(2)
+        )}\n${OPAQUE_INCLUDE}`
     );
 }
 
