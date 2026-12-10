@@ -326,13 +326,23 @@ export default {
       options.transform = this.$store.state.ui.boardTransform;
 
       // The temporary layer belongs to the current position only, so a
-      // multi-ply GIF only carries the persistent highlights, and only while
-      // they're on screen.
-      if (
-        this.$store.getters["game/isAnnotating"] &&
-        Object.keys(this.$store.state.game.highlighterSquares).length
-      ) {
-        options.highlighter = this.$store.state.game.highlighterSquares;
+      // multi-ply GIF only carries the persistent highlights and arrows, and
+      // only while they're on screen.
+      if (this.$store.getters["game/isAnnotating"]) {
+        const game = this.$store.state.game;
+        if (Object.keys(game.highlighterSquares).length) {
+          options.highlighter = game.highlighterSquares;
+        }
+        if (game.highlighterArrows.length) {
+          options.arrows = game.highlighterArrows.map(
+            ({ from, to, color }) => ({
+              from,
+              to,
+              color,
+            })
+          );
+          options.arrowOpacity = this.$store.state.ui.arrowOpacity;
+        }
       }
 
       if (options.plyRange.min > 0) {

@@ -95,6 +95,13 @@ export function imageOptions(store, config = store.state.ui.pngConfig) {
     options.highlighter = highlighter;
   }
 
+  // The drawn arrows that are on screen, by the same rule
+  const arrows = getters["game/visibleHighlighterArrows"];
+  if (arrows && arrows.length) {
+    options.arrows = arrows.map(({ from, to, color }) => ({ from, to, color }));
+    options.arrowOpacity = state.ui.arrowOpacity;
+  }
+
   if (options.showAnalysisBoard) {
     const suggestions = getters["analysis/pngSuggestions"];
     if (suggestions) {
@@ -135,7 +142,8 @@ export function imageOptions(store, config = store.state.ui.pngConfig) {
 
 // The options a link carries. The server draws a link's image with the same
 // renderer, from these options as a query string. What isn't listed doesn't
-// travel in a link: the board's rotation, highlighter squares and analysis.
+// travel in a link: the board's rotation, highlighter squares, drawn arrows
+// and analysis.
 const LINK_OPTIONS = [
   "tps",
   "ply",

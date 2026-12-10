@@ -78,6 +78,10 @@ export const gif_url = () => (options) => {
     options.suggestionsByFrame = JSON.stringify(options.suggestionsByFrame);
   }
 
+  if (options.arrows && !isString(options.arrows)) {
+    options.arrows = JSON.stringify(options.arrows);
+  }
+
   const params = [];
   Object.keys(options).forEach((key) =>
     params.push(`${key}=${encodeURIComponent(options[key])}`)
