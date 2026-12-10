@@ -14,6 +14,7 @@ const {
   sceneAtRest,
   colorMatches,
   rgbOf,
+  letClockGo,
 } = require("./scene-helpers");
 const { seedSuggestions, STACKS_PTN } = require("./analysis-helpers");
 
@@ -1096,9 +1097,21 @@ const seen = (page) =>
     shot.suggestionState.forEach(({ key, opacity }) => {
       opacities[key] = opacity;
     });
+    // The way the eye looks: (0, 0, -1) turned by the camera's quaternion
+    const [qx, qy, qz, qw] = cam.quaternion;
+    const forward = [
+      -(2 * (qx * qz + qw * qy)),
+      -(2 * (qy * qz - qw * qx)),
+      -(1 - 2 * (qx * qx + qy * qy)),
+    ];
     const at = (p) => {
       const [x, y] = camera.project(cam, [p.x, p.y, p.z]);
-      return { x, y, world: { x: p.x, y: p.y, z: p.z } };
+      // (how far ahead of the eye, in squares)
+      const deep =
+        (p.x - cam.position[0]) * forward[0] +
+        (p.y - cam.position[1]) * forward[1] +
+        (p.z - cam.position[2]) * forward[2];
+      return { x, y, deep, world: { x: p.x, y: p.y, z: p.z } };
     };
     const half = suggestionShapes.BADGE_SIZE / 2;
     return shot.suggestions.arrows.map((arrow) => {
@@ -1119,7 +1132,11 @@ const seen = (page) =>
           line.push(at(suggestionShapes.arcAt(arc, i / 100)));
         }
       });
-      const perSquare = discs[0].r / half;
+      // (pixels to a square there: by its first disc, or its head)
+      const base = arrow.head.base;
+      const perSquare = discs.length
+        ? discs[0].r / half
+        : Math.abs(at({ ...base, x: base.x + half }).x - at(base).x) / half;
       const heads = [arrow.head, arrow.tail].filter(Boolean).map((end) =>
         [0, 0.25, 0.5, 0.65, 0.75, 1].map((t) =>
           at({
@@ -1236,13 +1253,32 @@ test("a faint arrow's disc is as faint as its head", async ({ page }) => {
     .map((point) => ({ point, clear: clearOfOthers(point) }))
     .sort((a, b) => b.clear - a.clear)[0];
   expect(head.clear, "a head lies clear of the others").toBeGreaterThan(2);
+  // And on its own line, under the disc, clear of the digit: the line and
+  // the disc one layer there, its alpha not doubled
+  const onLine = faint.line
+    .map((point) => ({
+      point,
+      k: apart(point, disc) / disc.r,
+      clear: clearOfOthers(point),
+    }))
+    .filter(({ k, clear }) => k > 0.55 && k < 0.75 && clear > 2)
+    .map(({ point }) => [point.x - disc.x, point.y - disc.y]);
+  expect(onLine.length, "its line runs under the disc").toBeGreaterThan(0);
   const discShown = await shownAt(page, disc.world, offset);
   const headShown = await shownAt(page, head.point.world);
+  const lineShown = [];
+  for (const at of onLine) {
+    lineShown.push(await shownAt(page, disc.world, at));
+  }
   const fill = rgbOf(await themeColor(page, "player1flatOpaque"));
   await seedSuggestions(page, []);
   await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
   const discUnder = await shownAt(page, disc.world, offset);
   const headUnder = await shownAt(page, head.point.world);
+  const lineUnder = [];
+  for (const at of onLine) {
+    lineUnder.push(await shownAt(page, disc.world, at));
+  }
   // How much of the flat's colour is over the board at each
   const share = (shown, under) => {
     const c = [0, 1, 2].sort(
@@ -1259,6 +1295,15 @@ test("a faint arrow's disc is as faint as its head", async ({ page }) => {
       `head ${headShown} over ${headUnder}: ${ofHead}; opacity ` +
       `${faint.opacity}`
   ).toBeLessThan(0.06);
+  onLine.forEach((at, i) => {
+    const ofLine = share(lineShown[i], lineUnder[i]);
+    expect(
+      Math.abs(ofLine - ofHead),
+      `${faint.key}'s disc on its line at ${Math.round(disc.x + at[0])},` +
+        `${Math.round(disc.y + at[1])}: ${lineShown[i]} over ${lineUnder[i]}` +
+        `: ${ofLine}; its head's ${ofHead}`
+    ).toBeLessThan(0.06);
+  });
 });
 
 test("an arrow's own disc covers its line", async ({ page }) => {
@@ -1316,6 +1361,427 @@ test("an arrow's own disc covers its line", async ({ page }) => {
   } finally {
     await hover(null);
   }
+});
+
+// The pile seen from the near side (the turntable as it starts, turned no
+// way): the weaker arrows, in lanes nearer the eye, lie in front of the
+// stronger ones
+const PILE_MIRRORED = { turntable: [0, 55] };
+// How far from the eye (squares) each part of `arrow` is that the eye sees
+// at `point` (pixels), its outline `pad` pixels wider (or narrower)
+const coveringAt = (point, arrow, pad) => [
+  ...arrow.discs.filter((d) => apart(point, d) < d.r + pad).map((d) => d.deep),
+  ...arrow.line
+    .filter((p) => apart(point, p) < arrow.reach + pad)
+    .map((p) => p.deep),
+  ...arrow.heads
+    .flat()
+    .filter((p) => apart(point, p) < arrow.reach * 2.5 + pad)
+    .map((p) => p.deep),
+];
+// Points of a disc, clear of its digit and inside its border, clear of its
+// arrow's other discs: { point, offset } (offset from its middle, pixels)
+const ringOf = (disc, arrow) => {
+  const points = [];
+  for (let turn = 0; turn < 360; turn += 15) {
+    for (const k of [0.6, 0.7]) {
+      const a = (turn * Math.PI) / 180;
+      const offset = [Math.cos(a) * k * disc.r, Math.sin(a) * k * disc.r];
+      const point = { x: disc.x + offset[0], y: disc.y + offset[1] };
+      const others = arrow.discs.filter((d) => d !== disc);
+      if (others.every((d) => apart(point, d) > d.r + 2)) {
+        points.push({ point, offset });
+      }
+    }
+  }
+  return points;
+};
+// The pixels of a disc inside its border, its digit too, clear of its
+// arrow's other discs: { x, y, digit } (CSS pixels of the scene)
+const discPixels = (disc, arrow) => {
+  const pixels = [];
+  const reach = Math.floor(disc.r * 0.85);
+  for (let dx = -reach; dx <= reach; dx++) {
+    for (let dy = -reach; dy <= reach; dy++) {
+      const point = { x: disc.x + dx, y: disc.y + dy };
+      if (apart(point, disc) > disc.r * 0.85) continue;
+      if (arrow.discs.some((d) => d !== disc && apart(point, d) < d.r + 2)) {
+        continue;
+      }
+      pixels.push({ ...point, digit: apart(point, disc) < disc.r * 0.45 });
+    }
+  }
+  return pixels;
+};
+// The page's colour at each of `points` (CSS pixels of the scene), as
+// shownAt reads it: run in the page
+const PIXELS_AT = `(points) => {
+  const { scene } = window.__vm.BoardScene;
+  const front = window.__vm.BoardScene.front();
+  const ratio = front.width / front.getBoundingClientRect().width;
+  // (one frame drawn, the box about them all read from it)
+  const x0 = Math.floor(Math.min(...points.map(({ x }) => x)));
+  const y0 = Math.floor(Math.min(...points.map(({ y }) => y)));
+  const width = Math.floor(Math.max(...points.map(({ x }) => x))) - x0 + 1;
+  const height = Math.floor(Math.max(...points.map(({ y }) => y))) - y0 + 1;
+  const backs = scene.readPixels(x0, y0, width, height);
+  const scale = Math.sqrt(backs.length / (width * height));
+  const columns = Math.round(width * scale);
+  const context = front.getContext("2d");
+  return points.map(({ x, y }) => {
+    const col = Math.floor(x * scale) - Math.floor(x0 * scale);
+    const row = Math.floor(y * scale) - Math.floor(y0 * scale);
+    const back = backs[row * columns + col];
+    const f = context.getImageData(
+      Math.floor(x * ratio),
+      Math.floor(y * ratio),
+      1,
+      1
+    ).data;
+    const a = f[3] / 255;
+    return [0, 1, 2].map((c) => Math.round(f[c] * a + back[c] * (1 - a)));
+  });
+}`;
+// Holds the scene's clock still (performance.now as it is now), then
+// gives `suggestions` and draws a frame each 1/60 s of the clock, reading
+// `points` and the suggestions' state in each, until `done(state)` holds
+// (and one frame more), at most `most` frames
+const framesOf = async (page, suggestions, points, done, most = 200) => {
+  await page.evaluate(() => {
+    if (!window.__realNow) {
+      window.__realNow = performance.now.bind(performance);
+    }
+    window.__heldNow = window.__realNow();
+    performance.now = () => window.__heldNow;
+    window.__vm.BoardScene.scene.setTimeScale(1);
+  });
+  await seedSuggestions(page, suggestions);
+  return page.evaluate(
+    ({ points, done, most, pixelsAt }) => {
+      const read = new Function(`return ${pixelsAt}`)();
+      const finished = new Function("state", `return ${done}`);
+      const { scene } = window.__vm.BoardScene;
+      const frames = [];
+      for (let i = 0; i < most; i++) {
+        const pixels = read(points);
+        const state = scene.snapshot().suggestionState.map((s) => ({ ...s }));
+        frames.push({ pixels, state });
+        if (finished(state) && frames.length > 1) {
+          if (frames[frames.length - 2].last) break;
+          frames[frames.length - 1].last = true;
+        }
+        window.__heldNow += 1000 / 60;
+      }
+      return frames;
+    },
+    { points, done, most, pixelsAt: PIXELS_AT }
+  );
+};
+const settledWith = async (page, count) => {
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(count);
+  return settled(page);
+};
+
+test("a weaker arrow's disc in front of a stronger arrow is whole", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  await enterPile(page, PILE_MIRRORED);
+  // All as strong as the best, so that each disc is opaque: the later of
+  // two still the weaker, a little farther in depth where they lie together
+  const moves = PILE_MOVES.map(({ ptn }) => ({ ptn, evaluation: 40 }));
+  await seedSuggestions(page, moves);
+  await settledWith(page, 5);
+  const arrows = await seen(page);
+  arrows.forEach(({ opacity }) => expect(opacity).toBe(1));
+  // The pixels of a weaker arrow's disc (inside its border, its digit too)
+  // where stronger arrows, and no others, lie behind it: farther from the
+  // eye than the disc by more than the stack it may lie on
+  const MARGIN = 0.05;
+  const spots = [];
+  arrows.forEach((arrow, rank) =>
+    arrow.discs
+      .filter(({ bare }) => !bare)
+      .forEach((disc) => {
+        if (
+          arrow.heads
+            .flat()
+            .some((p) => apart(disc, p) < arrow.reach * 3 + disc.r)
+        ) {
+          return;
+        }
+        discPixels(disc, arrow).forEach((point) => {
+          const near = arrows.filter(
+            (a) => a !== arrow && coveringAt(point, a, 2).length
+          );
+          if (!near.length) return;
+          if (near.some((a) => arrows.indexOf(a) > rank)) return;
+          if (!near.some((a) => coveringAt(point, a, -1).length)) return;
+          const behind = near.flatMap((a) => coveringAt(point, a, 2));
+          if (behind.some((deep) => deep - disc.deep < MARGIN)) return;
+          spots.push({ ...point, key: arrow.key, text: disc.text });
+        });
+      })
+  );
+  const pixelsAt = (points) =>
+    page.evaluate(
+      ({ points, pixelsAt }) => new Function(`return ${pixelsAt}`)()(points),
+      { points, pixelsAt: PIXELS_AT }
+    );
+  const shown = await pixelsAt(spots);
+  // Each disc whole, as it is with its arrow hovered, drawn first of all
+  const hover = (text) =>
+    page.evaluate(
+      (text) =>
+        window.app.$store.commit("analysis/SET_HOVERED_OVERLAY_PLY_TEXT", text),
+      text
+    );
+  const whole = new Array(spots.length);
+  try {
+    for (const key of new Set(spots.map((spot) => spot.key))) {
+      await hover(key);
+      await expect
+        .poll(async () => (await drawn(page)).shapes.arrows[0].key)
+        .toBe(key);
+      await settled(page);
+      const mine = spots.filter((spot) => spot.key === key);
+      const pixels = await pixelsAt(mine);
+      mine.forEach((spot, i) => (whole[spots.indexOf(spot)] = pixels[i]));
+    }
+  } finally {
+    await hover(null);
+  }
+  // Those in sight: no piece nearer the eye covers them (the page shows
+  // something else there with no suggestions)
+  await seedSuggestions(page, []);
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+  const bare = await pixelsAt(spots);
+  const inSight = spots
+    .map((spot, i) => ({ ...spot, at: shown[i], whole: whole[i] }))
+    .filter((_, i) =>
+      [0, 1, 2].some((c) => Math.abs(bare[i][c] - shown[i][c]) > 20)
+    );
+  expect(
+    inSight.length,
+    "a weaker disc lies in front of a stronger arrow, in sight"
+  ).toBeGreaterThan(20);
+  // As it is whole: not cut by the stronger one behind it, and its own line
+  // not seen through it, nor over its digit
+  const wrong = inSight.filter(({ at, whole }) => !colorMatches(at, whole));
+  expect(
+    wrong.length,
+    wrong
+      .slice(0, 10)
+      .map(
+        ({ key, text, x, y, at, whole, digit }) =>
+          `${key}'s disc (${text}) at ${Math.round(x)},${Math.round(y)}` +
+          `${digit ? " (its digit)" : ""}: ${at}, whole ${whole}`
+      )
+      .join("; ")
+  ).toBe(0);
+});
+
+test("a suggestion fading out fades its discs, never cut", async ({ page }) => {
+  test.setTimeout(120000);
+  await enterPile(page, PILE_MIRRORED);
+  await seedSuggestions(page, PILE_MOVES);
+  await settledWith(page, 5);
+  const before = await seen(page);
+  // 6b4>3111 goes; the weaker ones then move into the lanes it leaves, and
+  // in front of its discs
+  const going = before[1];
+  expect(going.key).toBe("6b4>3111");
+  const staying = PILE_MOVES.filter(({ ptn }) => ptn !== going.key);
+  await seedSuggestions(page, staying);
+  await settledWith(page, 4);
+  const after = await seen(page);
+  // Points of its discs, clear of their digits, where those that stay all
+  // lie nearer the eye than the disc (blended over it as it fades), and at
+  // least one of the weaker ones does
+  const weaker = after.filter(({ key }) =>
+    before.slice(2).some((b) => b.key === key)
+  );
+  const points = [];
+  going.discs
+    .filter(({ bare }) => !bare)
+    .forEach((disc) =>
+      ringOf(disc, going).forEach(({ point }) => {
+        const wide = after.flatMap((a) => coveringAt(point, a, 2));
+        if (wide.some((deep) => disc.deep - deep < 0.05)) return;
+        const over = weaker.some((a) => coveringAt(point, a, -1.5).length);
+        if (over) points.push({ x: point.x, y: point.y });
+      })
+    );
+  // Those in sight, its disc there before it goes: no piece nearer the
+  // eye covers them (the page shows something else there with no
+  // suggestions)
+  const pixelsAt = (points) =>
+    page.evaluate(
+      ({ points, pixelsAt }) => new Function(`return ${pixelsAt}`)()(points),
+      { points, pixelsAt: PIXELS_AT }
+    );
+  await seedSuggestions(page, PILE_MOVES);
+  await settledWith(page, 5);
+  const shown = await pixelsAt(points);
+  await seedSuggestions(page, []);
+  await expect.poll(async () => (await drawn(page)).state.length).toBe(0);
+  const bare = await pixelsAt(points);
+  const sampled = points
+    .filter((_, i) =>
+      [0, 1, 2].some((c) => Math.abs(bare[i][c] - shown[i][c]) > 20)
+    )
+    .slice(0, 8);
+  expect(
+    sampled.length,
+    "a weaker arrow lies over its disc, in sight"
+  ).toBeGreaterThan(0);
+  await seedSuggestions(page, PILE_MOVES);
+  await settledWith(page, 5);
+  let frames;
+  try {
+    frames = await framesOf(
+      page,
+      staying,
+      sampled,
+      `!state.some(({ key }) => key === ${JSON.stringify(going.key)})`
+    );
+  } finally {
+    await letClockGo(page, 1, "window.__vm.BoardScene.scene");
+  }
+  // Its opacity in each frame, from where it was as it began to go
+  const opacities = frames.map(({ state }) => {
+    const s = state.find(({ key }) => key === going.key);
+    return s ? s.opacity : 0;
+  });
+  expect(opacities[0]).toBeCloseTo(going.opacity, 3);
+  expect(opacities[opacities.length - 1]).toBe(0);
+  const most = Math.max(...opacities.slice(1).map((o, i) => opacities[i] - o));
+  // How far each point's colour moves over the fade, on the channel that
+  // moves most: the disc must show as it begins to go, at some point by
+  // more than a little
+  const spans = sampled.map((_, n) => {
+    const values = frames.map(({ pixels }) => pixels[n]);
+    const end = values[values.length - 1];
+    const c = [0, 1, 2].sort(
+      (a, b) =>
+        Math.abs(values[0][b] - end[b]) - Math.abs(values[0][a] - end[a])
+    )[0];
+    return { values, end, c, span: values[0][c] - end[c] };
+  });
+  expect(
+    Math.max(...spans.map(({ span }) => Math.abs(span))),
+    "the disc shows as it begins to go: " +
+      spans.map(({ values, end }) => `${values[0]} (gone ${end})`).join("; ")
+  ).toBeGreaterThan(12);
+  sampled.forEach((point, n) => {
+    const { values, end, c, span } = spans[n];
+    const where = `at ${Math.round(point.x)},${Math.round(point.y)}`;
+    if (Math.abs(span) < 8) return;
+    // How much of it shows, in its opacity: the slack of two blends'
+    // rounding to whole levels
+    const slack = (2.5 / Math.abs(span)) * opacities[0];
+    const shown = values.map((v) => ((v[c] - end[c]) / span) * opacities[0]);
+    shown.slice(1).forEach((s, i) => {
+      const step = shown[i] - s;
+      expect(
+        step,
+        `${where}, frame ${i + 1}: ${shown[i]} → ${s} (opacity ` +
+          `${opacities[i]} → ${opacities[i + 1]})`
+      ).toBeGreaterThan(-slack);
+      expect(
+        step,
+        `${where}, frame ${i + 1}: ${shown[i]} → ${s}, the fade's step ${most}`
+      ).toBeLessThan(most + slack);
+    });
+  });
+});
+
+// A capstone's move of the other axis, which, seen as the owner saw the
+// pile, runs behind some of its discs
+const NEW_MOVE = "e3+";
+
+test("a new stronger arrow behind a weaker disc leaves it as it was", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await enterPile(page, PILE_VIEW);
+  // All as strong as the best, so that each disc hides what lies behind it
+  // and the new one changes no other's strength; the new one, a move of
+  // the other axis, takes no other's lane
+  const moves = PILE_MOVES.map(({ ptn }) => ({ ptn, evaluation: 40 }));
+  const withNew = [...moves];
+  withNew.splice(1, 0, { ptn: NEW_MOVE, evaluation: 40 });
+  await seedSuggestions(page, withNew);
+  await settledWith(page, 6);
+  const all = await seen(page);
+  const fresh = all[1];
+  expect(fresh.key).toContain(NEW_MOVE.slice(-2));
+  await seedSuggestions(page, moves);
+  await settledWith(page, 5);
+  const others = await seen(page);
+  // The others where they were with it
+  others.forEach((arrow) => {
+    const there = all.find(({ key }) => key === arrow.key);
+    arrow.discs.forEach((disc, i) => {
+      expect(apart(disc, there.discs[i])).toBeLessThan(0.5);
+    });
+  });
+  // The pixels of a weaker disc (inside its border, its digit too) where
+  // the new arrow, its outline too, lies behind it and no other arrow does
+  const points = [];
+  others.slice(1).forEach((arrow) =>
+    arrow.discs
+      .filter(({ bare }) => !bare)
+      .forEach((disc) =>
+        discPixels(disc, arrow).forEach((point) => {
+          if (
+            others
+              .filter((a) => a !== arrow)
+              .some((a) => coveringAt(point, a, 2).length)
+          ) {
+            return;
+          }
+          const wide = coveringAt(point, fresh, 2);
+          if (!coveringAt(point, fresh, 1).length) return;
+          if (wide.some((deep) => deep - disc.deep < 0.05)) return;
+          points.push({ ...point, key: arrow.key });
+        })
+      )
+  );
+  expect(points.length, "the new arrow lies behind a disc").toBeGreaterThan(20);
+  const was = await page.evaluate(
+    ({ points, pixelsAt }) => new Function(`return ${pixelsAt}`)()(points),
+    { points, pixelsAt: PIXELS_AT }
+  );
+  let frames;
+  try {
+    frames = await framesOf(
+      page,
+      withNew,
+      points,
+      `state.length === 6 && state.every((s) => s.opacity === s.target)`
+    );
+  } finally {
+    await letClockGo(page, 1, "window.__vm.BoardScene.scene");
+  }
+  expect(frames.length).toBeGreaterThan(5);
+  frames.forEach(({ pixels, state }, i) => {
+    const opacity = (state.find(({ key }) => key === fresh.key) || {}).opacity;
+    const wrong = points.filter((_, n) => !colorMatches(pixels[n], was[n]));
+    expect(
+      wrong.length,
+      `frame ${i} (the new one at ${opacity}): ` +
+        wrong
+          .slice(0, 6)
+          .map(
+            (point) =>
+              `${point.key}'s disc at ${Math.round(point.x)},` +
+              `${Math.round(point.y)}: ${pixels[points.indexOf(point)]}, ` +
+              `was ${was[points.indexOf(point)]}`
+          )
+          .join("; ")
+    ).toBe(0);
+  });
 });
 
 test("suggestions draw among glass pieces", async ({ page }) => {

@@ -30,19 +30,24 @@
 // cross the stronger shows, and a faint one fades as one shape, its far
 // side never showing through its near side.
 //
-// A badge is part of its arrow, as its head is. Its depth is pulled
-// BADGE_PULL toward the eye, so that the stack or the head it lies on does
-// not cut it, while a stack in front still hides it; and its own arrow's
-// line is kept off it in the stencil, so that the line never crosses its
-// digit. Pulled so far, it would lie over a stronger arrow drawn before
-// it, though: so each suggestion marks in the stencil where its colour is
-// drawn, and a badge is neither drawn nor its depth written where a
-// stronger one has marked. Against every other arrow it so follows the
-// heads' rule. The marks are bits of their own (DRAWN_MARK, BADGE_MARK),
-// which High's glass, the stencil's other user, never sets and never finds
-// set: a last pass over everything drawn takes them away again. With no
-// stencil buffer, a weaker arrow's badge may lie over a stronger arrow,
-// and an arrow's line nearer the eye than its badge may cross it.
+// A badge is part of its arrow, as its head is. Against the board and the
+// pieces its depth is pulled BADGE_PULL toward the eye, so that the stack
+// or the head it lies on does not cut it, while a stack in front still
+// hides it; and its own arrow's line is kept off it in the stencil, so
+// that the line never crosses its digit. Against every other arrow its
+// depth is its own, as its heads' is: where an earlier suggestion has
+// marked its colour in the stencil, the badge is in sight only where it is
+// nearer the eye than that; and once its arrow is drawn, its own depth is
+// written in place of the pulled, for the later ones. So depth decides
+// between arrows, the stronger winning only where two lie within RANK_PULL,
+// exactly as for heads. The marks are bits of their own (EARLIER_MARK,
+// BADGE_MARK, DISC_MARK), which High's glass, the stencil's other user,
+// never sets and never finds set: a last pass over everything drawn takes
+// them away again, and puts the badges' pulled depth back where they are
+// drawn, for what is drawn after. With no stencil buffer, a badge lies
+// over any arrow within BADGE_PULL behind it, an arrow's line nearer the
+// eye than its badge may cross it, and a later arrow may show through a
+// stack where a hidden badge lies.
 //
 // A change fades over the squares' marks' FADE_DURATION: a suggestion that
 // stays eases to its new strength, one that goes eases out and is then
@@ -58,7 +63,9 @@ import {
   FrontSide,
   Float32BufferAttribute,
   Group,
+  AlwaysDepth,
   AlwaysStencilFunc,
+  EqualStencilFunc,
   KeepStencilOp,
   NotEqualStencilFunc,
   ReplaceStencilOp,
@@ -108,29 +115,41 @@ const CUT_STEPS = 4;
 // and the arc's bulge over the head's length up to 0.006 more, which is a
 // quarter of the radius of the narrowest arrow's hull
 const CUT_SINK = 0.75;
-// How far toward the eye a badge's depth is pulled, in squares
+// How far toward the eye a badge's depth is pulled, in squares, against
+// the stack or the head it lies on and its own arrow
 export const BADGE_PULL = 0.15;
-// The stencil's bits: where a stronger suggestion is drawn, and where the
-// one being drawn has a badge in sight
-const DRAWN_MARK = 0x80;
+// The stencil's bits: where a suggestion drawn before has its depth
+// (EARLIER_MARK), where the one being drawn has a badge in sight
+// (BADGE_MARK), and where any badge is drawn (DISC_MARK)
+const EARLIER_MARK = 0x80;
 const BADGE_MARK = 0x40;
+const DISC_MARK = 0x20;
+const MARKS = EARLIER_MARK | BADGE_MARK | DISC_MARK;
 // How a material uses them (three.js tests and writes the stencil only
-// where `stencilWrite` is set): it is kept off where the bit `avoid` is
-// set, sets the bit `mark` where it is drawn, or takes the bits `unmark`
-// away where it is drawn
-const stencil = (material, { avoid = 0, mark = 0, unmark = 0 }) => {
+// where `stencilWrite` is set): drawn where (stencil & `mask`) compares by
+// `func` with (`ref` & `mask`); where drawn, `op` on the bits `write`
+// (Replace sets them as `ref` has them); `fail` where the stencil's test
+// fails, `zfail` where the depth's does
+const stencil = (
+  material,
+  {
+    func = AlwaysStencilFunc,
+    ref = 0,
+    mask = 0,
+    write = 0,
+    op = KeepStencilOp,
+    fail = KeepStencilOp,
+    zfail = KeepStencilOp,
+  } = {}
+) => {
   material.stencilWrite = true;
-  material.stencilRef = DRAWN_MARK | BADGE_MARK;
-  material.stencilFuncMask = avoid;
-  material.stencilFunc = avoid ? NotEqualStencilFunc : AlwaysStencilFunc;
-  material.stencilWriteMask = mark | unmark;
-  material.stencilFail = KeepStencilOp;
-  material.stencilZFail = KeepStencilOp;
-  material.stencilZPass = mark
-    ? ReplaceStencilOp
-    : unmark
-    ? ZeroStencilOp
-    : KeepStencilOp;
+  material.stencilRef = ref;
+  material.stencilFuncMask = mask;
+  material.stencilFunc = func;
+  material.stencilWriteMask = write;
+  material.stencilFail = fail;
+  material.stencilZFail = zfail;
+  material.stencilZPass = op;
   return material;
 };
 // A badge's border, as a share of its radius, and the digits' atlas: ten
@@ -294,23 +313,102 @@ const strokeMaterial = (side) =>
 
 // The badges: a disc about `position` that faces the eye, `corner` its
 // corner in [-1, 1]², `size` its radius in squares; a bare count its digit
-// alone, where it is more than half ink. Drawn in a suggestion's `depth`
-// pass, its `colour` pass, the pass that takes its BADGE_MARK away
-// (`release`), or the pass that `clear`s the stencil's marks.
-const BADGE_STENCIL = {
-  depth: { avoid: DRAWN_MARK, mark: BADGE_MARK },
-  colour: { avoid: DRAWN_MARK, mark: DRAWN_MARK },
-  release: { unmark: BADGE_MARK },
-  clear: { unmark: DRAWN_MARK | BADGE_MARK },
+// alone, where it is more than half ink. Each step draws them at their own
+// depth (`pull` nearer the eye, their arrow's, as its line and heads are)
+// or `pulled` BADGE_PULL nearer:
+//   - `ahead`: where an earlier suggestion has its depth, in front of it at
+//     their own: marked in sight, and the earlier one's mark taken off, so
+//     that `depth` reaches them there too;
+//   - `depth`: where no earlier one has its depth (or `ahead` took its mark
+//     off), pulled, in front of what is there (the stack or head it lies
+//     on, if no nearer than that): marked in sight, and pulled depth
+//     written, which its own heads and line are then drawn against;
+//   - `colour`: where marked in sight, its colour, marking that it is
+//     drawn;
+//   - `settle`, `nearest`: where marked in sight, its own depth written
+//     instead of the pulled, the nearest's of its arrow's: so the later
+//     suggestions find it where it is, as they find a head;
+//   - `release`: its mark taken off again, wherever it is;
+//   - `restore`: once all are drawn, its pulled depth again where a badge is
+//     drawn (what is drawn after the suggestions finds it as before), and
+//     every mark taken off.
+const BADGE_STEPS = {
+  ahead: {
+    depthFunc: LessDepth,
+    stencil: {
+      func: NotEqualStencilFunc,
+      ref: BADGE_MARK,
+      mask: EARLIER_MARK,
+      write: EARLIER_MARK | BADGE_MARK,
+      op: ReplaceStencilOp,
+    },
+  },
+  depth: {
+    pulled: true,
+    depthWrite: true,
+    depthFunc: LessDepth,
+    stencil: {
+      func: EqualStencilFunc,
+      ref: BADGE_MARK,
+      mask: EARLIER_MARK,
+      write: BADGE_MARK,
+      op: ReplaceStencilOp,
+    },
+  },
+  colour: {
+    pulled: true,
+    colour: true,
+    depthFunc: LessEqualDepth,
+    stencil: {
+      func: EqualStencilFunc,
+      ref: MARKS,
+      mask: BADGE_MARK,
+      write: EARLIER_MARK | DISC_MARK,
+      op: ReplaceStencilOp,
+    },
+  },
+  settle: {
+    depthWrite: true,
+    depthFunc: AlwaysDepth,
+    stencil: { func: EqualStencilFunc, ref: BADGE_MARK, mask: BADGE_MARK },
+  },
+  nearest: {
+    depthWrite: true,
+    depthFunc: LessDepth,
+    stencil: { func: EqualStencilFunc, ref: BADGE_MARK, mask: BADGE_MARK },
+  },
+  release: {
+    depthTest: false,
+    stencil: { write: BADGE_MARK, op: ZeroStencilOp },
+  },
+  restore: {
+    pulled: true,
+    depthWrite: true,
+    depthFunc: LessDepth,
+    stencil: {
+      func: EqualStencilFunc,
+      ref: DISC_MARK,
+      mask: DISC_MARK,
+      write: MARKS,
+      op: ZeroStencilOp,
+      fail: ZeroStencilOp,
+      zfail: ZeroStencilOp,
+    },
+  },
 };
-const badgeMaterial = (atlas, pass) => {
+const badgeMaterial = (atlas, step) => {
+  const how = BADGE_STEPS[step];
   const material = stencil(
     blended(
       new ShaderMaterial({
-        uniforms: { atlas: { value: atlas } },
-        depthWrite: pass === "depth",
-        colorWrite: pass === "colour",
+        uniforms: {
+          atlas: { value: atlas },
+          pulled: { value: how.pulled ? 1 : 0 },
+        },
+        depthWrite: Boolean(how.depthWrite),
+        colorWrite: Boolean(how.colour),
         vertexShader: `
+        uniform float pulled;
         attribute vec2 corner;
         attribute float size;
         attribute float cell;
@@ -319,6 +417,7 @@ const badgeMaterial = (atlas, pass) => {
         attribute vec3 border;
         attribute vec3 ink;
         attribute float alpha;
+        attribute float pull;
         varying vec2 vCorner;
         varying float vCell;
         varying float vBare;
@@ -337,10 +436,10 @@ const badgeMaterial = (atlas, pass) => {
           vec4 eye = modelViewMatrix * vec4(position, 1.0);
           eye.xy += corner * size;
           gl_Position = projectionMatrix * eye;
-          // Its depth, as if it were nearer the eye
-          vec4 near = projectionMatrix * (eye + vec4(0.0, 0.0, ${BADGE_PULL.toFixed(
-            3
-          )}, 0.0));
+          // Its depth, as if it were nearer the eye: pulled, or as its
+          // arrow's line and heads are
+          float by = pulled > 0.5 ? ${BADGE_PULL.toFixed(3)} : pull;
+          vec4 near = projectionMatrix * (eye + vec4(0.0, 0.0, by, 0.0));
           gl_Position.z = near.z / near.w * gl_Position.w;
         }
       `,
@@ -375,14 +474,11 @@ const badgeMaterial = (atlas, pass) => {
       `,
       })
     ),
-    BADGE_STENCIL[pass]
+    how.stencil
   );
-  if (pass === "depth") {
-    material.depthFunc = LessDepth;
-  }
-  // (the passes that take the marks away reach every badge, in sight or
-  // not)
-  material.depthTest = pass === "depth" || pass === "colour";
+  material.depthFunc = how.depthFunc || LessEqualDepth;
+  // (`release` reaches every badge, in sight or not)
+  material.depthTest = how.depthTest !== false;
   return material;
 };
 
@@ -465,67 +561,80 @@ export function createSuggestions(parent, invalidate = () => {}) {
     return mesh;
   };
   // The solids (near sides), the heads ("strokes", both sides), the hulls
-  // (far sides) and the badges are one mesh, drawn a suggestion at a time:
-  // first its depth alone, then its colour where that depth is its own, so
-  // that each is blended over what is behind it once, as one shape, however
-  // its parts overlap (a faint arrow's line over its own head, its badge
-  // over its line). Its colour marks where it is drawn (DRAWN_MARK), and a
-  // weaker one's badges are kept off that mark.
+  // (far sides) and the badges are one mesh, drawn a suggestion at a time,
+  // strongest first (one that goes keeps its place until it is gone): first
+  // its depth alone, then its colour where that depth is its own, so that
+  // each is blended over what is behind it once, as one shape, however its
+  // parts overlap (a faint arrow's line over its own head, its badge over
+  // its line). Its colour marks where it is drawn (EARLIER_MARK), so that
+  // a later one's badges know whose depth they find there.
   //
   // Its badges' depth comes first, marking where they are in sight
-  // (BADGE_MARK); its heads' depth takes that mark away where a head is
-  // nearer the eye than a badge, which it then covers as a piece would; and
-  // its line and hulls are kept off the mark, depth and colour, so that its
-  // line never crosses its badge, however near the eye it passes. Its
-  // badges' mark is taken away again once it is drawn.
-  const SIDES = [FrontSide, DoubleSide, BackSide];
+  // (BADGE_MARK): against an earlier suggestion at their own depth, as its
+  // heads are; against the board and the pieces pulled. Its heads' depth
+  // takes that mark away where a head is nearer the eye than a badge, which
+  // it then covers as a piece would; and its line and hulls are kept off
+  // the mark, depth and colour, so that its line never crosses its badge,
+  // however near the eye it passes. Once it is drawn, its badges' depth is
+  // their own again (`settle`, `nearest`) and their mark taken away.
+  const SIDES = { pieces: FrontSide, strokes: DoubleSide, hulls: BackSide };
   const PARTS = ["pieces", "strokes", "hulls", "badges"];
-  const PASSES = ["depth", "colour", "release"];
-  // The parts each pass draws, in order
-  const ORDER = {
-    depth: ["badges", "strokes", "pieces", "hulls"],
-    colour: ["badges", "pieces", "strokes", "hulls"],
-    release: ["badges"],
-  };
-  // Each part's material in each pass, and in the pass that takes the marks
-  // away again (`clear`); a part a pass does not draw has a material that
-  // is never shown
-  const material = (pass, name, i) => {
+  // What a suggestion's group draws, in order: [part, step]
+  const STEPS = [
+    ["badges", "ahead"],
+    ["badges", "depth"],
+    ["strokes", "depth"],
+    ["pieces", "depth"],
+    ["hulls", "depth"],
+    ["badges", "colour"],
+    ["pieces", "colour"],
+    ["strokes", "colour"],
+    ["hulls", "colour"],
+    ["badges", "settle"],
+    ["badges", "nearest"],
+    ["badges", "release"],
+  ];
+  // A part's material in a step, or in the pass after them all that takes
+  // the marks away again (`clear`)
+  const material = (name, step) => {
     if (name === "badges") {
-      return badgeMaterial(atlas, pass);
+      return badgeMaterial(atlas, step === "clear" ? "restore" : step);
     }
-    const shape = strokeMaterial(SIDES[i]);
+    const shape = strokeMaterial(SIDES[name]);
     const head = name === "strokes";
-    if (pass === "depth") {
+    if (step === "depth") {
       shape.colorWrite = false;
-      stencil(shape, head ? { unmark: BADGE_MARK } : { avoid: BADGE_MARK });
-    } else if (pass === "colour") {
-      shape.depthFunc = LessEqualDepth;
       stencil(
         shape,
-        head ? { mark: DRAWN_MARK } : { avoid: BADGE_MARK, mark: DRAWN_MARK }
+        head
+          ? { write: BADGE_MARK, op: ZeroStencilOp }
+          : { func: EqualStencilFunc, mask: BADGE_MARK }
       );
+    } else if (step === "colour") {
+      shape.depthFunc = LessEqualDepth;
+      const mark = { ref: EARLIER_MARK, write: EARLIER_MARK };
+      stencil(shape, {
+        ...mark,
+        op: ReplaceStencilOp,
+        ...(head ? {} : { func: EqualStencilFunc, mask: BADGE_MARK }),
+      });
     } else {
       shape.colorWrite = false;
       shape.depthWrite = false;
       shape.depthTest = false;
-      shape.visible = pass === "clear";
-      stencil(shape, { unmark: DRAWN_MARK | BADGE_MARK });
+      stencil(shape, { write: MARKS, op: ZeroStencilOp });
     }
     return shape;
   };
-  const materials = (pass) => PARTS.map((name, i) => material(pass, name, i));
-  const drawn = make(PASSES.flatMap(materials), SUGGESTION_ORDER);
-  // (the same groups: the colour passes' take the marks away, the others
-  // not drawn)
+  const drawn = make(
+    STEPS.map(([name, step]) => material(name, step)),
+    SUGGESTION_ORDER
+  );
+  // Everything drawn again, each part as one, taking the marks away (and
+  // the badges' depth pulled again): a geometry of its own, sharing the
+  // drawn one's attributes, for its own groups
   const clears = make(
-    PASSES.flatMap((pass) =>
-      PARTS.map((name, i) => {
-        const shown = material(pass === "colour" ? "clear" : pass, name, i);
-        shown.visible = pass === "colour";
-        return shown;
-      })
-    ),
+    PARTS.map((name) => material(name, "clear")),
     SUGGESTION_ORDER + 0.015
   );
   const ATTRIBUTES = [
@@ -604,9 +713,15 @@ export function createSuggestions(parent, invalidate = () => {}) {
       clean(data, sheet.names);
     });
     geometry.setDrawRange(0, 0);
-    new Set([drawn.geometry, clears.geometry]).forEach((old) => old.dispose());
+    const shared = new BufferGeometry();
+    sheet.names.forEach((name) =>
+      shared.setAttribute(name, geometry.getAttribute(name))
+    );
+    shared.setDrawRange(0, 0);
+    drawn.geometry.dispose();
+    clears.geometry.dispose();
     drawn.geometry = geometry;
-    clears.geometry = geometry;
+    clears.geometry = shared;
     sheet.geometry = geometry;
     sheet.fresh = true;
   };
@@ -695,6 +810,26 @@ export function createSuggestions(parent, invalidate = () => {}) {
   // The shapes last given, and those on their way out, by key
   let shapes = { arrows: [], pieces: [] };
   let leaving = [];
+  // All of them in the order they are drawn: those given in theirs, each
+  // that goes where it was, after the one drawn before it then
+  let sequence = [];
+  const ordered = (before) => {
+    const order = [...keysOf(shapes)];
+    leaving
+      .map((shape) => ({
+        shape,
+        at: before.findIndex((b) => b.key === shape.key),
+      }))
+      .sort((a, b) => a.at - b.at)
+      .forEach(({ shape, at }) => {
+        let after = -1;
+        for (let i = at - 1; i >= 0 && after < 0; i--) {
+          after = order.findIndex((o) => o.key === before[i].key);
+        }
+        order.splice(after + 1, 0, shape);
+      });
+    return order;
+  };
   let colors = { 1: PLACEHOLDER, 2: PLACEHOLDER };
   let rim = 0.0065;
   // Each key's fade: { opacity, to, at (when it was last moved on) }
@@ -751,7 +886,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       range[name] = [from, data.count - from];
       ranges.set(key, range);
     };
-    const all = [...shapes.arrows, ...shapes.pieces, ...leaving];
+    const all = sequence;
 
     const arrowsDrawn = all.filter((shape) => shape.arcs);
     arrowsDrawn.forEach((arrow, rank) => {
@@ -975,6 +1110,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
           }
           if (set3(badge.ink, i, ink.r, ink.g, ink.b)) touch(changed.ink, i);
           if (set1(badge.alpha, i, alpha)) touch(changed.alpha, i);
+          if (set1(badge.pull, i, pull)) touch(changed.pull, i);
         });
         count.badges += arrow.gone ? 0 : 1;
       });
@@ -1081,9 +1217,9 @@ export function createSuggestions(parent, invalidate = () => {}) {
       });
 
     // The four parts in one geometry, one after another, each in its
-    // stretch, and each suggestion's stretches of them as groups: its
-    // depth, its colour and its badges' release, each part in that pass's
-    // ORDER. Only what changed is sent on (an engine's next update moves its
+    // stretch, and each suggestion's stretches of them as groups, in the
+    // order of STEPS; the marks' clearing each part's whole stretch at once.
+    // Only what changed is sent on (an engine's next update moves its
     // arrows' and pieces' sizes, not what they are).
     const parts = {
       pieces: solid,
@@ -1099,17 +1235,23 @@ export function createSuggestions(parent, invalidate = () => {}) {
     geometry.clearGroups();
     all.forEach((shape) => {
       const range = ranges.get(shape.key) || {};
-      PASSES.forEach((pass, p) =>
-        ORDER[pass].forEach((name) => {
-          if (range[name] && range[name][1]) {
-            geometry.addGroup(
-              parts[name].base + range[name][0],
-              range[name][1],
-              p * PARTS.length + PARTS.indexOf(name)
-            );
-          }
-        })
-      );
+      STEPS.forEach(([name], i) => {
+        if (range[name] && range[name][1]) {
+          geometry.addGroup(
+            parts[name].base + range[name][0],
+            range[name][1],
+            i
+          );
+        }
+      });
+    });
+    const shared = clears.geometry;
+    shared.setDrawRange(0, badge.base + badge.count);
+    shared.clearGroups();
+    PARTS.forEach((name, i) => {
+      if (parts[name].count) {
+        shared.addGroup(parts[name].base, parts[name].count, i);
+      }
     });
     // With nothing to draw, not drawn at all (no draw call), though still
     // compiled with the scene
@@ -1173,7 +1315,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       };
       const staying = new Set(keysOf(given).map((shape) => shape.key));
       // Those shown that are not given go, as they were last shown
-      const before = [...keysOf(shapes), ...leaving];
+      const before = sequence;
       leaving = [];
       before.forEach((shape) => {
         if (
@@ -1207,6 +1349,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
         leaving.forEach((shape) => fades.delete(shape.key));
         leaving = [];
       }
+      sequence = ordered(before);
       build();
       invalidate();
       return fading;
@@ -1236,6 +1379,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
       );
       if (gone.length) {
         leaving = leaving.filter((shape) => !gone.includes(shape));
+        sequence = sequence.filter((shape) => !gone.includes(shape));
         gone.forEach((shape) => fades.delete(shape.key));
         build();
       } else {
@@ -1271,6 +1415,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
     dispose() {
       parent.remove(group);
       drawn.geometry.dispose();
+      clears.geometry.dispose();
       drawn.material.forEach((material) => material.dispose());
       clears.material.forEach((material) => material.dispose());
       atlas.dispose();
