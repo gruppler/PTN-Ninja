@@ -48,6 +48,7 @@ test.afterEach(async ({ page }) => {
   await setUI(page, "board25D", false);
   await setUI(page, "verticalLayout", true);
   await setUI(page, "verticalLayoutAuto", true);
+  await setUI(page, "verticalLayoutStyle", "compact");
   await setUI(page, "unplayedPieces", true);
   await setUI(page, "perspective", 5);
   await setUI(page, "themeID", "classic");
@@ -233,9 +234,12 @@ test("in a vertical layout, 3D draws the scene, not 2.5D", async ({ page }) => {
   ).toBe(true);
 });
 
+// (Under Vertical Layout Style: Full, where the 2D board is laid out as the
+// 3D one; under Compact the two differ by design: Craig, 2026-12-09)
 test("from straight above, the vertical board lines up with 2D", async ({
   page,
 }) => {
+  await setUI(page, "verticalLayoutStyle", "full");
   for (const [width, height] of PORTRAITS) {
     for (const [small, unplayed] of [
       [true, true],
@@ -1338,6 +1342,9 @@ test("with the large coordinates, the letters lie between the board and the pane
   page,
 }) => {
   test.setTimeout(900000);
+  // (Under Vertical Layout Style: Full, where the 2D board is laid out as
+  // the 3D one; under Compact the two differ by design: Craig, 2026-12-09)
+  await setUI(page, "verticalLayoutStyle", "full");
   for (const [width, height] of [
     [390, 844],
     [700, 1000],
@@ -5189,3 +5196,524 @@ test("a tall stack keeps its shadow while the board turns", async ({
   await setUI(page, "boardTransform", [0, 0]);
   await atRest(page);
 });
+
+// Craig, 2026-12-09: the 2D board's vertical layout comes in two styles
+// (Vertical Layout Style). Compact, the default, is the 2D board as it was:
+// its panel one square deep, the reserve in one line, a 2 em gap for the
+// large coordinates. Full lays the 2D board out as the 3D one, so that
+// nothing moves between the two: the panel as deep as the tilted views'
+// (1.75 squares), the gap as tall as the scene's (as the rank numbers' band
+// on its frame is wide), each player's reserve in a line of its own.
+
+// The 2D board at rest: its squares, panel and container, the first file
+// letter's and the top rank number's line boxes, each a page rect [left,
+// top, right, bottom] (null where there is none); what its container was
+// given for the gap; and each reserve stone's box, by player
+const flatRest = async (page) => {
+  await flatStill(page);
+  return page.evaluate(() => {
+    const rect = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return [r.left, r.top, r.right, r.bottom];
+    };
+    const one = (selector) => rect(document.querySelector(selector));
+    const container = document.querySelector(".board-container");
+    const stones = (player) =>
+      [
+        ...document.querySelectorAll(`.stone.unplayed.p${player}:not(.ring)`),
+      ].map(rect);
+    return {
+      board: one(".board"),
+      panel: container.classList.contains("show-unplayed-pieces")
+        ? one(".unplayed-bg")
+        : null,
+      container: one(".board-container"),
+      header: one(".turn-indicator"),
+      letter: one(".x-axis > div"),
+      number: one(".y-axis > div"),
+      em: parseFloat(getComputedStyle(container).fontSize),
+      frame: container.style.getPropertyValue("--reserve-gap-frame"),
+      top: container.style.top,
+      stones: [stones(1), stones(2)],
+    };
+  });
+};
+const rectsOff = (a, b) =>
+  !a || !b ? (a === b ? 0 : Infinity) : worstOff(a, b);
+
+// Compact is what the app has unless Full is chosen, and is the 2D board
+// as it was before there was a choice: on the phone and the desktop's
+// windows these tests use, its squares and its panel are where they were
+// (measured at 6d56d00a, the commit before the setting, to the hundredth
+// of a px), the panel is a square deep, the gap 2 em with nothing added,
+// and the reserve lies in one line.
+test("Compact, the default Vertical Layout Style, is the 2D board as it was", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  expect(
+    await page.evaluate(() => {
+      const { defaults, verticalLayoutStyle } = window.app.$store.state.ui;
+      return [defaults.verticalLayoutStyle, verticalLayoutStyle];
+    })
+  ).toEqual(["compact", "compact"]);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "verticalLayoutAuto", false);
+  await setUI(page, "verticalLayout", true);
+  try {
+    for (const [width, height, was] of [
+      [
+        390,
+        844,
+        {
+          board: [41.11, 185.25, 370.5, 514.64],
+          panel: [41.11, 543.45, 370.5, 598.34],
+        },
+      ],
+      [
+        1280,
+        720,
+        {
+          board: [492.3, 130.42, 808.42, 446.55],
+          panel: [492.3, 474.2, 808.42, 526.89],
+        },
+      ],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await loadPTN(page, MIDGAME);
+      for (const small of [false, true]) {
+        const label = `${width}x${height}, small coordinates ${small}`;
+        await setUI(page, "axisLabelsSmall", small);
+        const flat = await flatRest(page);
+        const list = `${label}: ${JSON.stringify(flat)}`;
+        const square = (flat.board[2] - flat.board[0]) / 6;
+        expect(flat.panel[3] - flat.panel[1], list).toBeCloseTo(square, 1);
+        expect(flat.panel[1] - flat.board[3], list).toBeCloseTo(
+          small ? 0 : 2 * flat.em,
+          1
+        );
+        expect(flat.frame, list).toBe("0px");
+        expect(flat.top, list).toBe("");
+        // One line: every stone as far down the panel
+        const tops = flat.stones.flat().map((s) => (s[1] + s[3]) / 2);
+        expect(tops.length, list).toBeGreaterThan(40);
+        expect(Math.max(...tops) - Math.min(...tops), list).toBeLessThan(0.5);
+        if (!small) {
+          expect(worstOff(flat.board, was.board), list).toBeLessThan(0.02);
+          expect(worstOff(flat.panel, was.panel), list).toBeLessThan(0.02);
+        }
+      }
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// Full, from straight above: the 2D board has its squares, its panel, its
+// container, its header and its coordinates' lines where the board under
+// the 3D scene has them, and where the scene draws its own; its panel is
+// as deep as the scene's, and each player's reserve lies in the panel
+// along the line of that player's piles in the scene. With and without the
+// reserve, with the large coordinates and the small, with Auto Layout
+// choosing the vertical layout (the phone) and without it (the desktop's
+// window, made vertical). Without the reserve the style changes nothing.
+for (const [name, width, height, auto] of [
+  ["a portrait phone, by Auto Layout", 390, 844, true],
+  ["a desktop", 1280, 720, false],
+]) {
+  test(`on ${name}, Full lays the 2D board out as the 3D one from straight above`, async ({
+    page,
+  }) => {
+    test.setTimeout(600000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", auto);
+    await setUI(page, "verticalLayout", true);
+    await setUI(page, "axisLabels", true);
+    const found = [];
+    try {
+      for (const reserve of [true, false]) {
+        await setUI(page, "unplayedPieces", reserve);
+        for (const small of [false, true]) {
+          for (const size of reserve ? [6, 5, 8] : [6]) {
+            const label = `${width}x${height} ${size}x${size}, ${
+              reserve ? "with" : "without"
+            } the reserve, small coordinates ${small}`;
+            await setUI(page, "axisLabelsSmall", small);
+            await loadPTN(
+              page,
+              size === 6
+                ? MIDGAME
+                : `[Size "${size}"]\n\n1. a1 ${"abcdefgh"[size - 1]}${size}`
+            );
+            await choose(page, "2d");
+            await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+            await find(page, "Board");
+            await setUI(page, "verticalLayoutStyle", "compact");
+            const compact = await flatRest(page);
+            await setUI(page, "verticalLayoutStyle", "full");
+            const full = await flatRest(page);
+            expect(
+              await page.evaluate(() => window.app.$store.state.ui.isVertical),
+              label
+            ).toBe(true);
+            if (!reserve) {
+              // No panel: the same board in either style
+              ["board", "container", "header", "letter", "number"].forEach(
+                (key) =>
+                  expect(
+                    rectsOff(full[key], compact[key]),
+                    `${label}, ${key}`
+                  ).toBeLessThan(0.01)
+              );
+              expect(full.frame, label).toBe("0px");
+              continue;
+            }
+            await enter3D(page);
+            await setView(page, "tilt", [0, 0]);
+            await atRest(page);
+            const drawn = await sceneRects(page);
+            const under = await page.evaluate(() => {
+              const rect = (selector) => {
+                const el = document.querySelector(selector);
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                return [r.left, r.top, r.right, r.bottom];
+              };
+              const { Board, BoardScene } = window.__vm;
+              const L = Board.sceneLayout;
+              const s = BoardScene.$el.getBoundingClientRect();
+              return {
+                board: rect(".board"),
+                panel: rect(".unplayed-bg"),
+                container: rect(".board-container"),
+                letter: rect(".x-axis > div"),
+                number: rect(".y-axis > div"),
+                extra: Board.sceneMetrics.reserveExtra || 0,
+                depth: L.panel.z1 - L.panel.z0,
+                unit: L.unit,
+                // Where each player's piles stand, down the page
+                piles: [1, 2]
+                  .map((player) => [
+                    ...new Set(
+                      BoardScene.pieces
+                        .filter((p) => !p.square && p.color === player)
+                        .map((p) => Math.round(1e4 * p.z))
+                    ),
+                  ])
+                  .map((zs) =>
+                    zs.map(
+                      (z) =>
+                        s.top +
+                        Board.sceneMetrics.origin.y +
+                        L.board.y +
+                        (z / 1e4) * L.unit
+                    )
+                  ),
+              };
+            });
+            found.push(
+              `${label}: board ${full.board.map((v) =>
+                v.toFixed(2)
+              )} / ${under.board.map((v) =>
+                v.toFixed(2)
+              )}, panel ${full.panel.map((v) =>
+                v.toFixed(2)
+              )} / ${under.panel.map((v) => v.toFixed(2))} / ${drawn.panel.map(
+                (v) => v.toFixed(2)
+              )}, gap more ${full.frame} / ${under.extra}`
+            );
+            const list = found[found.length - 1];
+            // Where the board under the scene is, and where the scene draws
+            ["board", "panel", "container", "letter", "number"].forEach((key) =>
+              expect(
+                rectsOff(full[key], under[key]),
+                `${list}, ${key}`
+              ).toBeLessThan(0.5)
+            );
+            ["board", "panel", "container"].forEach((key) =>
+              expect(
+                worstOff(drawn[key], full[key]),
+                `${list}, ${key} drawn`
+              ).toBeLessThan(0.5)
+            );
+            // The panel as deep as the scene's, in squares
+            const square = (full.board[2] - full.board[0]) / size;
+            expect(under.depth, list).toBeCloseTo(1.75, 2);
+            expect((full.panel[3] - full.panel[1]) / square, list).toBeCloseTo(
+              1.75,
+              2
+            );
+            // The gap: nothing more than 2 em with the panel joined to the
+            // board, else what the scene's frame adds
+            expect(Boolean(parseFloat(full.frame)), list).toBe(!small);
+            expect(
+              Math.abs(parseFloat(full.frame) - under.extra),
+              list
+            ).toBeLessThan(0.2);
+            if (!small) {
+              expect(under.extra, list).toBeGreaterThan(1);
+              // (and Compact's is 2 em alone, its panel a square deep)
+              expect(compact.frame, list).toBe("0px");
+            }
+            expect(
+              (compact.panel[3] - compact.panel[1]) /
+                ((compact.board[2] - compact.board[0]) / size),
+              list
+            ).toBeCloseTo(1, 2);
+            // Each player's reserve in the panel, along its piles' line
+            full.stones.forEach((stones, player) => {
+              expect(stones.length, list).toBeGreaterThan(10);
+              expect(under.piles[player].length, list).toBe(1);
+              stones.forEach((s) => {
+                expect(
+                  Math.abs((s[1] + s[3]) / 2 - under.piles[player][0]),
+                  `${list}, player ${player + 1}`
+                ).toBeLessThan(1);
+                expect(s[0], list).toBeGreaterThan(full.panel[0] - 0.5);
+                expect(s[2], list).toBeLessThan(full.panel[2] + 0.5);
+                expect(s[1], list).toBeGreaterThan(full.panel[1] - 0.5);
+                expect(s[3], list).toBeLessThan(full.panel[3] + 0.5);
+              });
+            });
+            await choose(page, "2d");
+            await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+          }
+        }
+      }
+    } finally {
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}
+
+// Under Full the two boards have one gap, so going into 3D and out of it
+// there is nothing to hand over: the gap under the board is where it was in
+// every frame, whichever board draws it (viewFrames, as the test of the
+// hand-over under Compact, "the panel under the board never jumps going
+// into 3D or out of it", which Compact keeps), the letters are shown all
+// the while, the 2D board's reserve keeps to its panel, and the 2D board
+// comes back exactly where it was.
+test("under Full, going into 3D and out of it moves nothing", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  await setUI(page, "verticalLayoutStyle", "full");
+  try {
+    // (once, so that the scene's module is loaded and the view set)
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    await atRest(page);
+    await choose(page, "2d");
+    await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+    const before = await flatRest(page);
+    expect(parseFloat(before.frame)).toBeGreaterThan(1);
+    for (const round of ["kept", "again"]) {
+      for (const value of ["3d", "2d"]) {
+        const label = `${round}, to ${value}`;
+        const run = await viewFrames(page, [[value, null]]);
+        const gaps = run.frames.map((f) => f.gap);
+        const list = `${label}: ${run.frames
+          .map((f) => `${f.showing ? "3D" : "2D"} ${f.gap.toFixed(2)}`)
+          .join(", ")}`;
+        expect(run.rested, list).toBe(true);
+        expect(
+          run.frames.some((f) => f.showing === (value === "3d")),
+          list
+        ).toBe(true);
+        expect(Math.max(...gaps) - Math.min(...gaps), list).toBeLessThan(0.3);
+        run.frames.forEach((f) =>
+          expect(f.letters, list).toBeGreaterThan(0.99)
+        );
+        // No ease of the gap was begun for the 2D board to settle with
+        expect(
+          await page.evaluate(() => {
+            const { gapSettling, gapSettleOwed, gapHeld } = window.__vm.Board;
+            return [gapSettling, gapSettleOwed, gapHeld];
+          }),
+          list
+        ).toEqual([false, false, false]);
+        if (value === "3d") await atRest(page);
+      }
+      const after = await flatRest(page);
+      ["board", "panel", "container", "letter", "number"].forEach((key) =>
+        expect(
+          rectsOff(after[key], before[key]),
+          `${round}, ${key}`
+        ).toBeLessThan(0.05)
+      );
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// The 2D board frame by frame as the Vertical Layout Style is set to
+// `style`, until nothing of it has moved for 20 frames: the board's place
+// and width, the gap under it, the panel's depth, the container's foot,
+// how much the letters show, and how far the reserve's stones reach out of
+// the panel (0 where none does), each with the time its frame was drawn for
+const styleFrames = (page, style) =>
+  page.evaluate(async (style) => {
+    const frame = () =>
+      new Promise((resolve) =>
+        requestAnimationFrame((time) => setTimeout(() => resolve(time), 0))
+      );
+    const shot = () => {
+      const rect = (selector) =>
+        document.querySelector(selector).getBoundingClientRect();
+      const space = rect(".board-space");
+      const board = rect(".board");
+      const panel = rect(".unplayed-bg");
+      const x = document.querySelector(".x-axis");
+      return {
+        top: board.top - space.top,
+        left: board.left - space.left,
+        width: board.width,
+        gap: panel.top - board.bottom,
+        depth: panel.height,
+        foot: rect(".board-container").bottom - space.top,
+        letters: x ? Number(getComputedStyle(x).opacity) : null,
+        out: Math.max(
+          0,
+          ...[...document.querySelectorAll(".stone.unplayed:not(.ring)")]
+            .map((el) => el.getBoundingClientRect())
+            .map((s) =>
+              Math.max(
+                panel.top - s.top,
+                s.bottom - panel.bottom,
+                panel.left - s.left,
+                s.right - panel.right
+              )
+            )
+        ),
+      };
+    };
+    const frames = [{ ...shot(), t: await frame() }];
+    await window.app.$store.dispatch("ui/SET_UI", [
+      "verticalLayoutStyle",
+      style,
+    ]);
+    for (let still = 0, i = 0; i < 900 && still < 20; i++) {
+      const time = await frame();
+      const next = shot();
+      const last = frames[frames.length - 1];
+      still =
+        JSON.stringify(next) === JSON.stringify({ ...last, t: undefined })
+          ? still + 1
+          : 0;
+      next.t = time;
+      frames.push(next);
+    }
+    return frames;
+  }, style);
+
+// Craig's binding rule, nothing pops: changing the style in 2D eases the
+// board from one layout to the other. The panel's depth, the gap, the
+// board's place and width and the container's foot each go one way, no
+// further in a frame than the ease allows in the time that frame took
+// (easeAllows), and are not there before four tenths of the ease's time;
+// the letters are shown all the while, and the reserve's stones keep to
+// the panel. With the board's animations off, it is there in one frame.
+for (const [name, width, height] of [
+  ["a portrait phone", 390, 844],
+  ["a desktop", 1280, 720],
+]) {
+  test(`on ${name}, a change of the Vertical Layout Style eases the 2D board`, async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", false);
+    await setUI(page, "verticalLayout", true);
+    await loadPTN(page, MIDGAME);
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", false);
+    await find(page, "Board");
+    const KEYS = ["top", "left", "width", "gap", "depth", "foot"];
+    const EASE = 300;
+    try {
+      await flatStill(page);
+      const rests = {};
+      for (const style of ["full", "compact", "full"]) {
+        const frames = await styleFrames(page, style);
+        const [start, end] = [frames[0], frames[frames.length - 1]];
+        rests[style] = end;
+        const list = `${name}, to ${style}\n${frames
+          .map(
+            (f, i) =>
+              `${i} ${KEYS.map((key) => `${key} ${f[key].toFixed(1)}`).join(
+                " "
+              )} letters ${f.letters} out ${f.out.toFixed(1)} +${Math.round(
+                f.t - frames[0].t
+              )} ms`
+          )
+          .join("\n")}`;
+        // (the panel is three quarters of a square deeper with Full, and
+        // the gap taller)
+        const square = end.width / 6;
+        expect(end.depth / square, list).toBeCloseTo(
+          style === "full" ? 1.75 : 1,
+          2
+        );
+        expect(
+          (end.depth - start.depth) * (style === "full" ? 1 : -1),
+          list
+        ).toBeGreaterThan(0.5 * square);
+        expect(
+          (end.gap - start.gap) * (style === "full" ? 1 : -1),
+          list
+        ).toBeGreaterThan(1);
+        const moved = frames.findIndex((f) =>
+          KEYS.some((key) => Math.abs(f[key] - start[key]) > 0.01)
+        );
+        expect(moved, list).toBeGreaterThan(0);
+        KEYS.forEach((key) => {
+          const way = end[key] - start[key];
+          frames.forEach((f, i) => {
+            if (!i) return;
+            const last = frames[i - 1];
+            const label = `${list}\nframe ${i}, ${key}`;
+            // One way
+            expect(
+              (f[key] - last[key]) * Math.sign(way),
+              label
+            ).toBeGreaterThan(-0.5);
+            // No further than the ease goes in the time the frame took
+            expect(Math.abs(f[key] - last[key]), label).toBeLessThan(
+              Math.abs(way) * easeAllows(f.t - last.t, EASE) + 0.75
+            );
+          });
+        });
+        // Not there before four tenths of the ease's time have gone by
+        const there = frames.find((f) => Math.abs(f.depth - end.depth) <= 0.5);
+        expect(there.t - frames[moved - 1].t, list).toBeGreaterThan(0.4 * EASE);
+        frames.forEach((f, i) => {
+          expect(f.letters, `${list}\nframe ${i}`).toBeGreaterThan(0.99);
+          expect(f.out, `${list}\nframe ${i}`).toBeLessThan(1.5);
+        });
+      }
+      // With the board's animations off: there in the frame after
+      await setUI(page, "animateBoard", false);
+      for (const style of ["compact", "full"]) {
+        const frames = await styleFrames(page, style);
+        const list = `${name}, to ${style}, animations off\n${JSON.stringify(
+          frames.slice(0, 4)
+        )}`;
+        KEYS.forEach((key) =>
+          expect(
+            Math.abs(frames[1][key] - rests[style][key]),
+            `${list}, ${key}`
+          ).toBeLessThan(0.5)
+        );
+      }
+    } finally {
+      await setUI(page, "animateBoard", true);
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}

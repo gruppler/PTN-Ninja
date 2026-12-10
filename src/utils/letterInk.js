@@ -12,3 +12,25 @@ export function letterInk(family, weight = 400) {
   inkContext.font = `${weight} 100px ${family}`;
   return inkContext.measureText("b").actualBoundingBoxAscent / 100;
 }
+
+// How wide the line of `text` is as the page lays it out in `host`'s font
+// at `px` a em, in px (a rank number's line box on the 2D board is as wide
+// as its text): measured in the page, since a platform that sets glyphs on
+// whole pixels lays a line out wider or narrower than its font's own
+// measure. Kept per text and size until `forgetLines` (a font loaded).
+const lines = new Map();
+export function lineWidth(text, host, px) {
+  const key = `${text}|${px.toFixed(3)}`;
+  if (!lines.has(key)) {
+    const probe = document.createElement("div");
+    probe.textContent = text;
+    probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;white-space:nowrap;line-height:1em;font-size:${px}px`;
+    host.appendChild(probe);
+    lines.set(key, parseFloat(getComputedStyle(probe).width) || 0);
+    host.removeChild(probe);
+  }
+  return lines.get(key);
+}
+export function forgetLines() {
+  lines.clear();
+}

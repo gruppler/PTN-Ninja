@@ -487,6 +487,67 @@ test.describe("rules of the dialogs' own", () => {
     });
   }
 
+  // Craig, 2026-12-09: the vertical layout comes in two styles (Vertical
+  // Layout Style). Each dialog offers the row under Vertical Layout, a
+  // child of it, writing its own config and not the live setting; an
+  // image's and a GIF's renderer are given it as verticalLayoutStyle.
+  for (const dialog of DIALOGS) {
+    test(`${dialog.route}: Vertical Layout Style follows Vertical Layout, and the config carries it`, async ({
+      page,
+    }) => {
+      await setLive(page, "unplayedPieces", true);
+      await openDialog(page, dialog.route);
+      const ids = (await dialogRows(page)).map(({ id }) => id);
+      const at = ids.indexOf("ui:verticalLayout");
+      expect(ids.slice(at, at + (dialog.nested ? 3 : 2))).toEqual(
+        dialog.nested
+          ? [
+              "ui:verticalLayout",
+              "ui:verticalLayoutAuto",
+              "ui:verticalLayoutStyle",
+            ]
+          : ["ui:verticalLayout", "ui:verticalLayoutStyle"]
+      );
+      expect(await values(page, dialog, "verticalLayoutStyle")).toEqual({
+        own: "compact",
+        live: "compact",
+      });
+      const vertical = page.locator(
+        '.q-dialog [data-setting="ui:verticalLayout"]'
+      );
+      const buttons = page.locator(
+        '.q-dialog [data-setting="ui:verticalLayoutStyle"] .setting-buttons button'
+      );
+      await expect(buttons).toHaveText(["Compact", "Full"]);
+      // Its parent's child: disabled while Vertical Layout is off
+      if (!(await values(page, dialog, "verticalLayout")).own) {
+        await expect(buttons.nth(1)).toBeDisabled();
+        await vertical.locator(".q-toggle").first().click();
+      }
+      await expect(buttons.nth(1)).toBeEnabled();
+      await buttons.nth(1).click();
+      await expect
+        .poll(() => values(page, dialog, "verticalLayoutStyle"))
+        .toEqual({ own: "full", live: "compact" });
+      if (!dialog.nested) {
+        // What each hands its renderer
+        expect(
+          await (dialog.route === "image"
+            ? fromDialog(
+                page,
+                "PNGConfig",
+                "vm.getExportConfig().verticalLayoutStyle"
+              )
+            : fromDialog(page, "GIFConfig", "vm.options.verticalLayoutStyle"))
+        ).toBe("full");
+      }
+      await buttons.nth(0).click();
+      await expect
+        .poll(() => values(page, dialog, "verticalLayoutStyle"))
+        .toEqual({ own: "compact", live: "compact" });
+    });
+  }
+
   test("gif: Delay Analysis sits under Visualize Suggestions", async ({
     page,
   }) => {

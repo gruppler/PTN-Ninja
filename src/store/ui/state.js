@@ -151,6 +151,10 @@ const defaultState = {
   unplayedPieces: true,
   verticalLayout: true,
   verticalLayoutAuto: true,
+  // How the 2D board lays the reserve under it (Vertical Layout):
+  // "compact", its panel one square deep, or "full", as the 3D board has
+  // it (Board.vue's fullLayout). The tilted views are always laid out so.
+  verticalLayoutStyle: "compact",
 };
 
 export const embedUIOptions = [
@@ -201,6 +205,7 @@ export const embedUIOptions = [
   "unplayedPieces",
   "verticalLayout",
   "verticalLayoutAuto",
+  "verticalLayoutStyle",
 ];
 
 defaultState.embedConfig = {
@@ -240,6 +245,7 @@ defaultState.gifConfig = {
   padding: true,
   transparent: false,
   verticalLayout: false,
+  verticalLayoutStyle: "compact",
   ...pick(defaultState, imgUIOptions),
 };
 defaultState.pngConfig = {
@@ -250,6 +256,7 @@ defaultState.pngConfig = {
   bgAlpha: 1,
   svgFormat: false,
   verticalLayout: false,
+  verticalLayoutStyle: "compact",
   ...pick(defaultState, imgUIOptions),
 };
 

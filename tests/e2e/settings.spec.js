@@ -842,6 +842,84 @@ test.describe("settings dialog", () => {
     await setUI(page, { unplayedPieces: true });
   });
 
+  // Craig, 2026-12-09: the 2D board's vertical layout is Compact (as it
+  // was, the default) or Full (laid out as the 3D board's). The row sits
+  // right under Vertical Layout and Auto Layout, two buttons; it follows
+  // Vertical Layout, and the tilted views, laid out one way only, lock it
+  // on Full and say so, whatever is stored.
+  test("Vertical Layout Style is a row of two buttons under Auto Layout", async ({
+    page,
+  }) => {
+    await setUI(page, {
+      board3D: false,
+      board25D: false,
+      unplayedPieces: true,
+      verticalLayout: true,
+      verticalLayoutStyle: "compact",
+    });
+    try {
+      await openSettings(page, "/settings/board/view");
+      const style = row(page, "ui:verticalLayoutStyle");
+      const buttons = buttonsOf(style);
+      await expect(style).toContainText("Vertical Layout Style");
+      await expect(buttons).toHaveText(["Compact", "Full"]);
+      await expect(style.locator(".q-select")).toHaveCount(0);
+      // Straight after Vertical Layout and Auto Layout
+      const order = await page
+        .locator(".settings-dialog [data-setting]")
+        .evaluateAll((rows) => rows.map((el) => el.dataset.setting));
+      const at = order.indexOf("ui:verticalLayout");
+      expect(order.slice(at, at + 3)).toEqual([
+        "ui:verticalLayout",
+        "ui:verticalLayoutAuto",
+        "ui:verticalLayoutStyle",
+      ]);
+      // Compact unless chosen; a button stores its value
+      await expect(buttons.nth(0)).toHaveAttribute("aria-pressed", "true");
+      await expect(buttons.nth(0)).toBeEnabled();
+      await buttons.nth(1).click();
+      await expect.poll(() => getUI(page, "verticalLayoutStyle")).toBe("full");
+      await expect(buttons.nth(1)).toHaveAttribute("aria-pressed", "true");
+      await buttons.nth(0).click();
+      await expect
+        .poll(() => getUI(page, "verticalLayoutStyle"))
+        .toBe("compact");
+      // In the tilted views: disabled, on Full, with the reason; what is
+      // stored stays
+      for (const [flags, why] of [
+        [{ board25D: false, board3D: true }, /always full in the 3D view/i],
+        [{ board25D: true, board3D: true }, /always full in the 2\.5D view/i],
+      ]) {
+        await setUI(page, flags);
+        await expect(buttons.nth(0)).toBeDisabled();
+        await expect(buttons.nth(1)).toBeDisabled();
+        await expect(buttons.nth(1)).toHaveAttribute("aria-pressed", "true");
+        await expect(buttons.nth(0)).toHaveAttribute("aria-pressed", "false");
+        await expect(style).toContainText(why);
+        expect(await getUI(page, "verticalLayoutStyle")).toBe("compact");
+      }
+      await setUI(page, { board3D: false, board25D: false });
+      await expect(buttons.nth(0)).toBeEnabled();
+      await expect(buttons.nth(0)).toHaveAttribute("aria-pressed", "true");
+      await expect(style).not.toContainText(/always full/i);
+      // With Vertical Layout off, or locked: disabled with it
+      await setUI(page, { verticalLayout: false });
+      await expect(buttons.nth(0)).toBeDisabled();
+      await setUI(page, { verticalLayout: true });
+      await expect(buttons.nth(0)).toBeEnabled();
+      await setUI(page, { unplayedPieces: false });
+      await expect(buttons.nth(0)).toBeDisabled();
+    } finally {
+      await setUI(page, {
+        board3D: false,
+        board25D: false,
+        unplayedPieces: true,
+        verticalLayout: true,
+        verticalLayoutStyle: "compact",
+      });
+    }
+  });
+
   // Engines are added from the Engines tab, not from Settings
   test("the engines list has no Add Engine row", async ({ page }) => {
     await openSettings(page, "/settings/analysis/engines");
@@ -1526,6 +1604,55 @@ test.describe("board menu", () => {
       ])
     );
     await setUI(page, { board3D: false });
+  });
+
+  // The board menu's View section has Vertical Layout Style right under
+  // Vertical Layout and Auto Layout, its two buttons fitting the menu
+  test("the View section has Vertical Layout Style, its buttons fitting the menu", async ({
+    page,
+  }) => {
+    await setUI(page, {
+      boardMenuSections: { ...DEFAULT_SECTIONS, onBoard: false, view: true },
+      unplayedPieces: true,
+      verticalLayout: true,
+      verticalLayoutStyle: "compact",
+    });
+    try {
+      await openMenu(page);
+      const view = section(page, "board/view");
+      const style = view.locator('[data-setting="ui:verticalLayoutStyle"]');
+      await expect(buttonsOf(style)).toHaveText(["Compact", "Full"]);
+      const order = await view
+        .locator("[data-setting]")
+        .evaluateAll((rows) => rows.map((el) => el.dataset.setting));
+      const at = order.indexOf("ui:verticalLayout");
+      expect(order.slice(at, at + 3)).toEqual([
+        "ui:verticalLayout",
+        "ui:verticalLayoutAuto",
+        "ui:verticalLayoutStyle",
+      ]);
+      // (once the menu's width has eased to the section's: the same fit
+      // twice running)
+      let fits = null;
+      await expect
+        .poll(async () => {
+          const was = JSON.stringify(fits);
+          fits = await buttonRowsFit(page.locator(".q-menu"));
+          return JSON.stringify(fits) === was;
+        })
+        .toBe(true);
+      const fit = fits.find((f) => f.id === "ui:verticalLayoutStyle");
+      expect(fit).toEqual({
+        id: "ui:verticalLayoutStyle",
+        overflows: false,
+        wraps: false,
+        cut: [],
+      });
+      await buttonsOf(style).nth(1).click();
+      await expect.poll(() => getUI(page, "verticalLayoutStyle")).toBe("full");
+    } finally {
+      await setUI(page, { verticalLayoutStyle: "compact" });
+    }
   });
 
   test("All settings opens the Board category", async ({ page }) => {

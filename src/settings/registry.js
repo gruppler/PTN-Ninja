@@ -294,6 +294,27 @@ export const SETTINGS = [
     dependsOn: "ui:verticalLayout",
     sync: "layout",
   }),
+  // The tilted views lay the reserve under the board one way only, as
+  // "full" has it in 2D (Board.vue's fullLayout)
+  ui("verticalLayoutStyle", {
+    label: "Vertical Layout Style",
+    keywords: ["compact", "full", "reserve", "panel"],
+    control: "select",
+    options: [
+      { label: "Compact", value: "compact" },
+      { label: "Full", value: "full" },
+    ],
+    category: "board",
+    section: "view",
+    dependsOn: "ui:verticalLayout",
+    disabledWhen: (rootState) => Boolean(rootState.ui.board3D),
+    forcedValue: "full",
+    disabledHint: (rootState) =>
+      getBoardView(rootState.ui) === "3d"
+        ? "settings.alwaysFullIn3D"
+        : "settings.alwaysFullIn25D",
+    sync: "layout",
+  }),
 
   // Board / 3D: every setting of the tilted views. Perspective and Buried
   // Pieces apply to 2.5D as well; the rest only to the 3D view. Which view a

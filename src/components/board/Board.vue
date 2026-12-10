@@ -15,7 +15,8 @@
         config.size
       })`,
       '--board-size-grid': config.size + 'fr',
-      '--reserve-depth-grid': reserveDepth + 'fr',
+      '--reserve-depth-grid':
+        (depthShown === null ? reserveDepth : depthShown) + 'fr',
       '--frame-lip': frameLip,
       '--fade-buried-opacity': fadeBuriedOpacity,
       '--animation-speed': animationSpeed,
@@ -77,6 +78,7 @@
         'show-unplayed-pieces': $store.state.ui.unplayedPieces,
         'labels-between': labelsBetween,
         'large-labels': largeLabels,
+        'layout-full': fullLayout,
         'labels-held': labelsHeld !== null,
         'gap-easing': gapEasing,
         'gap-settling': gapSettling,
@@ -257,8 +259,9 @@ import {
   turnSign,
 } from "./dragTurn";
 import { wheelDeltaY } from "../../utilities";
-import { EMK, UNPLAYED, boardWidth } from "./boardSize";
-import { letterInk } from "../../utils/letterInk";
+import { AXIS, EMK, MAX_EM, UNPLAYED, boardWidth } from "./boardSize";
+import { forgetLines, letterInk, lineWidth } from "../../utils/letterInk";
+import { gapExtra } from "../../utils/frameBands";
 import { animationSpeedOf } from "../../utils/animationSpeed";
 import {
   boardTogglesLength,
@@ -348,6 +351,13 @@ const BOARD_DEAD_SPACE_MD = 36;
 const BOARD_DEAD_SPACE_SM = 28;
 const BOARD_TOGGLES_HEIGHT_MD = 44;
 const BOARD_TOGGLES_HEIGHT_SM = 34;
+// The gap between the board and the reserve under it with the large
+// coordinates in it, in em ($gap-rows)
+const GAP_EM = 2;
+// Two extras of that gap (reserveGapFrame) no further apart than this, in
+// px, are the same gap: the 2D board's own, laid out as the 3D one (Vertical
+// Layout Style: Full), and the scene's, which measures the board
+const GAP_SAME_PX = 0.05;
 
 // 1em ≈ EMK * boardTrackWidth (derived from font-size formula)
 // font-size = min(30px, squareSize * 0.21875 * boardSize / 5)
@@ -460,6 +470,14 @@ export default {
       // em (utils/letterInk.js; measureInk): the letters between the
       // board and the reserve under it are centred by it (.x-axis)
       axisInk: 0.75,
+      // How many times that font has been measured (measureInk): the rank
+      // numbers' lines, which the 2D board laid out as the 3D one works its
+      // gap out from (ownGapFrame), are measured again after each
+      axisFont: 0,
+      // While the panel under the board eases between the two Vertical
+      // Layout Styles' depths (easeStyle), how deep it is drawn, in
+      // squares; else null (reserveDepth)
+      depthShown: null,
       scale: 1,
       x: 0,
       y: 0,
@@ -801,9 +819,6 @@ export default {
         this.$store.state.ui.axisLabels &&
         !this.$store.state.ui.axisLabelsSmall;
       const showUnplayed = this.$store.state.ui.unplayedPieces;
-      const showTurn = this.$store.state.ui.turnIndicator;
-      const showMoveNum = this.showMoveNumber;
-      const showTimer = this.showGameTimer;
 
       // Width components (in units of B)
       const yAxisW = axisLabels ? 1.5 * EMK : 0;
@@ -812,14 +827,34 @@ export default {
       const totalW = yAxisW + boardW + unplayedHW;
 
       // Height components (in units of B)
-      const timerH = showTimer ? 1.75 * EMK : 0;
-      const turnH = showTurn ? 2.25 * EMK : 0;
-      const moveNumH = showMoveNum ? 1.75 * EMK : 0;
       // (2 em between the board and the reserve under it: .board-container's
       // --reserve-gap)
       const axisH = axisLabels
-        ? (showUnplayed && this.isVertical ? 2 : 1.5) * EMK
+        ? (showUnplayed && this.isVertical ? GAP_EM : AXIS) * EMK
         : 0;
+      const headerH = this.headerEm * EMK;
+
+      const boardH = 1;
+      const unplayedVH =
+        showUnplayed && this.isVertical ? this.reserveDepth / S : 0;
+      // With the reserve under the board, the large coordinates' row lies
+      // between the two (labelsBetween): the letters centred in it, as much
+      // space above them as below. The board has no padding of its own, so
+      // that gap is the row's height (axisH), counted once wherever it is.
+      const totalH = headerH + boardH + unplayedVH + axisH;
+
+      return totalW / totalH;
+    },
+    // How tall the two rows over the board are together (the clocks, the
+    // move number, the turn indicator), in em
+    headerEm() {
+      const showUnplayed = this.$store.state.ui.unplayedPieces;
+      const showTurn = this.$store.state.ui.turnIndicator;
+      const showMoveNum = this.showMoveNumber;
+      const showTimer = this.showGameTimer;
+      const timerH = showTimer ? 1.75 : 0;
+      const turnH = showTurn ? 2.25 : 0;
+      const moveNumH = showMoveNum ? 1.75 : 0;
 
       let row1H, row2H;
       if (this.isVertical || !showUnplayed) {
@@ -838,17 +873,7 @@ export default {
           row2H = Math.max(turnH, moveNumH);
         }
       }
-
-      const boardH = 1;
-      const unplayedVH =
-        showUnplayed && this.isVertical ? this.reserveDepth / S : 0;
-      // With the reserve under the board, the large coordinates' row lies
-      // between the two (labelsBetween): the letters centred in it, as much
-      // space above them as below. The board has no padding of its own, so
-      // that gap is the row's height (axisH), counted once wherever it is.
-      const totalH = row1H + row2H + boardH + unplayedVH + axisH;
-
-      return totalW / totalH;
+      return row1H + row2H;
     },
     // Estimated board dimensions from space and staticRatio only.
     // Uses raw space (no topDeadSpace subtraction) to avoid circular deps.
@@ -870,13 +895,75 @@ export default {
     isPortrait() {
       return this.space && this.space.width - this.estimatedBoardWidth < 136;
     },
+    // Whether the 2D board lays the reserve under it as the 3D board does
+    // (Vertical Layout Style: Full), so that nothing moves between the two:
+    // the panel as deep, the gap between the board and the panel as tall
+    // (ownGapFrame), each player's pieces in a line of their own (Piece.vue)
+    fullLayout() {
+      return this.$store.state.ui.verticalLayoutStyle === "full";
+    },
     // How deep the panel under the board is (Vertical Layout), in squares:
-    // one in 2D, where each unplayed piece lies on its own; in the tilted
-    // views, as deep as the panel beside the board is wide, the same two
+    // one in 2D (Vertical Layout Style: Compact), where each unplayed piece
+    // lies on its own in one line; in the tilted views, and in 2D with
+    // Full, as deep as the panel beside the board is wide, the same two
     // lines of piles standing in it, laid across it (Piece.vue,
     // scene3d/layout.js unplayedPlace)
     reserveDepth() {
-      return this.board3D ? UNPLAYED : 1;
+      return this.board3D || this.fullLayout ? UNPLAYED : 1;
+    },
+    // How much taller than its own 2 em the 2D board's gap between the
+    // board and the reserve under it is, in px, when it is laid out as the
+    // 3D board (fullLayout): what the scene's frame adds there
+    // (utils/frameBands.js settled), worked out from the size the container
+    // is going to have, never from one on its way. None in 2.5D, which has
+    // no frame; kept while 3D is wanted, for the board shown until the
+    // scene is, and the one shown again as it is left.
+    ownGapFrame() {
+      if (
+        !this.fullLayout ||
+        (this.board3D && !this.sceneWanted) ||
+        !this.isVertical ||
+        !this.labelsBetween ||
+        !this.space ||
+        !this.size
+      ) {
+        return 0;
+      }
+      const width = /px$/.test(this.width) ? parseFloat(this.width) : 0;
+      const size = this.config.size;
+      if (!width) {
+        return 0;
+      }
+      const board = boardWidth({
+        width,
+        size,
+        axisLabels: true,
+        unplayed: false,
+      });
+      // (the coordinates' em as the container has it, from the square size
+      // the board keeps, which may be a fraction of a px off its width)
+      const kept = this.squareSizeEnd || this.squareSize;
+      const em = Math.min(
+        MAX_EM,
+        EMK * (kept && Math.abs(kept - board) <= 1 ? kept : board)
+      );
+      // (measured again once the font has loaded: axisFont)
+      const rank = this.axisFont >= 0 ? this.rankLine(size, em) : 0;
+      if (!rank) {
+        return 0;
+      }
+      return gapExtra({
+        space: this.space,
+        width,
+        height:
+          this.headerEm * em + board + (UNPLAYED * board) / size + GAP_EM * em,
+        top: this.topDeadSpace || null,
+        board,
+        column: AXIS * em,
+        gap: GAP_EM * em,
+        rank,
+        size,
+      });
     },
     // Whether the file letters lie between the board and the reserve under
     // it, for this board's layout (the store's ui/labelsBetween)
@@ -1202,8 +1289,13 @@ export default {
         this.$store.state.ui.unplayedPieces
       ) {
         if (this.gapSettling) {
-          // (as its row eases back to the 2D board's)
-          style.top = "calc((var(--reserve-gap-row) - var(--reserve-gap)) / 2)";
+          // (as its row eases back to the 2D board's, which the board has
+          // already: its own more, ownGapFrame, in --reserve-gap)
+          style.top = this.ownGapFrame
+            ? `calc((var(--reserve-gap-row) - var(--reserve-gap)) / 2 + ${
+                this.ownGapFrame / 2
+              }px)`
+            : "calc((var(--reserve-gap-row) - var(--reserve-gap)) / 2)";
         } else if (this.reserveGapFrame) {
           style.top = this.reserveGapFrame / 2 + "px";
         }
@@ -1693,6 +1785,19 @@ export default {
       if (!container) return;
       const ink = letterInk(getComputedStyle(container).fontFamily);
       if (ink > 0) this.axisInk = ink;
+      forgetLines();
+      this.axisFont++;
+    },
+    // The widest rank number's line on a board of `size`, in px, with the
+    // coordinates' em `em` px (as scene3d/layout.js measure reads it from
+    // the board: rankWidth)
+    rankLine(size, em) {
+      const container = this.$refs.container;
+      let widest = 0;
+      for (let n = 1; container && n <= size; n++) {
+        widest = Math.max(widest, lineWidth(String(n), container, em));
+      }
+      return widest;
     },
     // The gap's row has eased, or (no `event`) is there at once from now.
     // (One cut short goes on to a new value, or ends with the timer.)
@@ -1726,7 +1831,7 @@ export default {
         if (!event && this.gapSettleOwed) {
           // (a settle not yet begun: there at once too)
           this.gapSettleOwed = false;
-          if (!this.sceneShowing) this.reserveGapFrame = 0;
+          if (!this.sceneShowing) this.reserveGapFrame = this.ownGapFrame;
         }
       }
     },
@@ -1768,9 +1873,11 @@ export default {
             getComputedStyle(container).getPropertyValue("--reserve-gap")
           )
         : NaN;
+      // (what the row has more than the 2D board's gap, and what that gap
+      // has of its own more than 2 em: ownGapFrame)
       const held =
         this.gapSettling && row !== null && isFinite(own)
-          ? Math.max(row - own, 0)
+          ? Math.max(row - own, 0) + this.ownGapFrame
           : this.reserveGapFrame;
       this.gapSettleOwed = false;
       this.gapEased();
@@ -1802,9 +1909,116 @@ export default {
         return;
       }
       this.gapSettleOwed = false;
-      if (this.reserveGapFrame) {
+      // (to the 2D board's own: none, or, laid out as the 3D board, the
+      // same as the scene's, with nothing to ease)
+      const own = this.ownGapFrame;
+      if (
+        own
+          ? Math.abs(this.reserveGapFrame - own) > GAP_SAME_PX
+          : this.reserveGapFrame
+      ) {
         this.easeGap(true);
-        this.reserveGapFrame = 0;
+      }
+      this.reserveGapFrame = own;
+    },
+    // Vertical Layout Style turned to Full or to Compact in 2D, with the
+    // reserve under the board: the panel eases to its new depth, the gap
+    // to its new height and the container to its new width and place on
+    // one clock and one curve, the gap's (.gap-easing, where the
+    // container's --layout-full eases from 0, Compact, to 1, Full); the
+    // panel's depth and the board's size, taken ahead, follow it frame by
+    // frame (styleStep), and the reserve's pieces go to their new places
+    // as pieces do. Where nothing eases (the board's animations off, the
+    // layout jumping), or in the tilted views, which are laid out one way
+    // only, it is there at once.
+    easeStyle() {
+      const was = this.depthShown;
+      this.endStyle(true);
+      if (
+        this.board3D ||
+        !this.size ||
+        !this.isVertical ||
+        !this.$store.state.ui.unplayedPieces
+      ) {
+        return;
+      }
+      // The board's size as it will be, taken ahead as a toggle of the
+      // large coordinates takes it (the largeLabels watcher): its em, and
+      // with it the gap, are for that size from the start. (Not while such
+      // a toggle eases it, which goes on to its own.)
+      let ahead = this.labelEase ? null : this.squareSizeAhead;
+      if (ahead !== null && Math.abs(ahead - this.squareSize) <= 1) {
+        ahead = null;
+      }
+      if (!this.labelsEase) {
+        if (ahead !== null) this.squareSize = ahead;
+        return;
+      }
+      this.depthShown = was === null ? (this.fullLayout ? 1 : UNPLAYED) : was;
+      if (ahead !== null) {
+        this.styleSize = { from: this.squareSize, to: ahead };
+        this.squareSizeEnd = ahead;
+        this.sizeHeld = true;
+      }
+      this.easeGap();
+      this.styleFrame = requestAnimationFrame(this.styleStep);
+    },
+    // A frame of easeStyle's ease: the panel's depth and the board's size
+    // as far on their way as the container's --layout-full is on its own
+    styleStep() {
+      this.styleFrame = null;
+      const container = this.$refs.container;
+      const share = container
+        ? parseFloat(
+            getComputedStyle(container).getPropertyValue("--layout-full")
+          )
+        : NaN;
+      const end = this.fullLayout ? 1 : 0;
+      if (
+        !isFinite(share) ||
+        Math.abs(share - end) < 1e-4 ||
+        !this.gapEasing ||
+        this.board3D
+      ) {
+        this.endStyle();
+        // (the gap's own ease is over with it, unless its row goes on: a
+        // toggle of the large coordinates begun meanwhile)
+        const row = this.gapRowNow();
+        const to = parseFloat(
+          getComputedStyle(container).getPropertyValue("--reserve-gap")
+        );
+        if (row === null || !isFinite(to) || Math.abs(row - to) <= 0.05) {
+          this.gapEased();
+        }
+        return;
+      }
+      this.depthShown = 1 + (UNPLAYED - 1) * share;
+      const size = this.styleSize;
+      if (size && this.labelEase) {
+        // (a toggle of the large coordinates has taken the size over)
+        this.styleSize = null;
+      } else if (size) {
+        if (size.share === undefined) size.share = share;
+        const way = end - size.share;
+        const p = way
+          ? Math.min(Math.max((share - size.share) / way, 0), 1)
+          : 1;
+        this.squareSize = size.from + (size.to - size.from) * p;
+      }
+      this.styleFrame = requestAnimationFrame(this.styleStep);
+    },
+    // easeStyle's ease is over: the panel as deep as its style has it, and
+    // the board's size the one taken ahead; or, `cut` short by another, the
+    // size where it is
+    endStyle(cut = false) {
+      cancelAnimationFrame(this.styleFrame);
+      this.styleFrame = null;
+      this.depthShown = null;
+      const size = this.styleSize;
+      this.styleSize = null;
+      if (size && !this.labelEase) {
+        if (!cut) this.squareSize = size.to;
+        this.sizeEased();
       }
     },
     // The gap under the board eases from now (.gap-easing), or, with
@@ -1875,7 +2089,7 @@ export default {
       this.sizeEased();
       this.gapEased();
       this.gapSettleOwed = false;
-      this.reserveGapFrame = 0;
+      this.reserveGapFrame = this.ownGapFrame;
       this.labelsHeld = { open: left.open, gap: left.gap, width: left.width };
       this.labelsOwed = true;
       if (ahead !== null) {
@@ -3474,6 +3688,10 @@ export default {
     // The coordinates' lines opening or shutting with it ({ el, kind, from,
     // to, done }), and where those cut short had got to, by kind
     this.axesEasing = [];
+    // easeStyle's frame, and the board's size it eases ({ from, to }), if
+    // that changes
+    this.styleFrame = null;
+    this.styleSize = null;
   },
   mounted() {
     this.watchSpace(true);
@@ -3502,6 +3720,7 @@ export default {
     cancelAnimationFrame(this.labelsReleaseFrame);
     clearTimeout(this.sizeHoldTimer);
     cancelAnimationFrame(this.labelEaseFrame);
+    cancelAnimationFrame(this.styleFrame);
     this.listenForPinch(false);
     this.listenForScene(false);
     this.$refs.wrapper.removeEventListener("pointerdown", this.dragDown, true);
@@ -3579,6 +3798,17 @@ export default {
       if (extra !== null) {
         this.reserveGapFrame = extra;
       }
+    },
+    // The 2D board has its own (Vertical Layout Style: Full), except while
+    // it takes the scene's over or holds it (settleGap, holdGap)
+    ownGapFrame(own) {
+      if (!this.sceneShowing && !this.gapSettleOwed && !this.gapHeld) {
+        this.reserveGapFrame = own;
+      }
+    },
+    // Vertical Layout Style changed
+    fullLayout() {
+      this.easeStyle();
     },
     // (a settle that waited for the layout's jump to end: a frame on, with
     // the board drawn where it is and its transitions on again)
@@ -3892,7 +4122,7 @@ export default {
         this.sceneLabelsLeft = null;
       } else if (this.reserveGapFrame) {
         if (this.disableAnimations) {
-          this.reserveGapFrame = 0;
+          this.reserveGapFrame = this.ownGapFrame;
         } else {
           if (this.sceneGapLeft !== null) {
             this.reserveGapFrame = this.sceneGapLeft;
@@ -3969,6 +4199,15 @@ $radius: 0.35em;
   inherits: false;
   initial-value: 0;
 }
+// Which Vertical Layout Style the 2D board has, from 0 (Compact) to 1
+// (Full): registered so that it eases as the style is changed, with the
+// gap's row and the container's width; the panel's depth follows it
+// (Board's styleStep)
+@property --layout-full {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
 
 .board-space {
   display: flex;
@@ -4039,7 +4278,15 @@ $radius: 0.35em;
   &.large-labels {
     --labels-open: 1;
   }
+  --layout-full: 0;
+  &.layout-full {
+    --layout-full: 1;
+  }
   position: relative;
+  // (a length, so that it eases: a centred board laid out as the 3D one
+  // lies lower by half of what its gap has more than 2 em, Board's
+  // containerStyle)
+  top: 0;
   z-index: 0;
   transition: transform $generic-hover-transition,
     width $generic-hover-transition;
@@ -4047,13 +4294,17 @@ $radius: 0.35em;
   // them has one clock and one curve, the board's: the container's width,
   // the gap's row, and how far open the coordinates are (--labels-open),
   // which the square size and the coordinates' lines follow frame by frame
-  // (Board's labelsEaseStep)
+  // (Board's labelsEaseStep); and as the Vertical Layout Style is changed
+  // (Board's easeStyle), which of the two it has (--layout-full), and how
+  // far down a centred board lies for its taller gap (top)
   &.gap-easing,
   &.labels-easing {
     transition: transform $generic-hover-transition,
       width $board-transition-duration $transition-easing,
+      top $board-transition-duration $transition-easing,
       --reserve-gap-row $board-transition-duration $transition-easing,
-      --labels-open $board-transition-duration $transition-easing;
+      --labels-open $board-transition-duration $transition-easing,
+      --layout-full $board-transition-duration $transition-easing;
   }
   .board-scene > &.gap-easing {
     transition: transform $generic-hover-transition,

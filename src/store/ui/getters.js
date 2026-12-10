@@ -234,12 +234,14 @@ export const url =
       if (!options.unplayedPieces) {
         delete options.verticalLayout;
         delete options.verticalLayoutAuto;
+        delete options.verticalLayoutStyle;
       }
       if (!options.moveNumber) {
         delete options.evalText;
       }
       if (!options.verticalLayout) {
         delete options.verticalLayoutAuto;
+        delete options.verticalLayoutStyle;
       }
       Object.keys(options.ui).forEach((key) => {
         const value = options.ui[key];

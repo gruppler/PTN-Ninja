@@ -70,6 +70,7 @@ export default {
   "Color Harmony": "Color Harmony",
   Colors: "Colors",
   "Coming soon": "Coming soon!",
+  Compact: "Compact",
   "Configure GIF": "Configure GIF",
   "Configure PNG": "Configure PNG",
   "Image Export": "Image Export",
@@ -143,6 +144,7 @@ export default {
   "Forward Half-Step": "Forward Half-Step",
   FPM: "FPM", // Frames Per Minute
   "From Center": "From Center",
+  Full: "Full",
   "Full Link": "Full Link",
   "Full Size": "Full Size",
   Fullscreen: "Fullscreen",
@@ -429,6 +431,7 @@ export default {
   "Version {version}": "Version {version}",
   "Vertical Layout": "Vertical Layout",
   "Vertical Layout Auto": "Auto Layout",
+  "Vertical Layout Style": "Vertical Layout Style",
   "View Game Info": "View Game Info",
   "Visualize Suggestions": "Visualize Suggestions",
   Volume: "Volume",
@@ -952,6 +955,8 @@ export default {
 
   settings: {
     "All Settings": "All Settings",
+    alwaysFullIn25D: "Always Full in the 2.5D View",
+    alwaysFullIn3D: "Always Full in the 3D View",
     autoTier: "Auto ({tier})",
     categories: {
       account: "Account and Sync",

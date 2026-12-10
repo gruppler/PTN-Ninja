@@ -355,6 +355,20 @@ export default {
         1 * !this.pieceCounts.cap;
       return groupIndex / (totalGroups || 1);
     },
+    // Whether the 2D board lays the reserve under it as the 3D board does
+    // (Vertical Layout Style: Full; Board.vue's fullLayout)
+    fullLayout() {
+      return this.$store.state.ui.verticalLayoutStyle === "full";
+    },
+    // On the 2D board, how far along its player's line the piece lies, from
+    // 0 (the first to be played) to 1 (its last capstone)
+    lineAlong() {
+      let n = this.pieceCounts.total - this.stackIndex - 1 + this.dbsExtra;
+      if (!this.piece.isCapstone) {
+        n -= this.pieceCounts.cap;
+      }
+      return n / (this.pieceCounts.total - 1 + this.dbsExtra);
+    },
     unplayedX() {
       let x;
       if (this.isVertical && this.board3D) {
@@ -362,6 +376,12 @@ export default {
         // laid as two rows across the panel, each player's piles from the
         // right to its capstones at the left
         x = 100 * (this.config.size - 1) * (1 - this.pileAlong);
+      } else if (this.isVertical && this.fullLayout) {
+        // Vertical Layout, Full: the horizontal layout's two columns laid
+        // as two rows across the panel, where the tilted views have their
+        // piles, each player's pieces from the right to its capstones at
+        // the left
+        x = 100 * (this.config.size - 1) * (1 - this.lineAlong);
       } else if (this.isVertical) {
         // Vertical Layout
         const spacing = -0.125;
@@ -412,6 +432,12 @@ export default {
         // in front of it, as far apart and as far from the panel's edges
         // as the horizontal layout's columns (and the gap, reserveY)
         y = 100 + 75 * (this.stackColor === 2);
+      } else if (this.isVertical && this.fullLayout) {
+        // Vertical Layout, Full: the same two rows (and the gap, reserveY)
+        y = 100 + 75 * (this.stackColor === 2);
+        if (this.isSelected) {
+          y -= SPACING * SELECTED_GAP;
+        }
       } else if (this.isVertical) {
         // Vertical Layout (and the gap, reserveY)
         y = 100;
