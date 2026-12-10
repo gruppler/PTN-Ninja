@@ -179,6 +179,9 @@ export default {
     // coordinates turned on or off), as 2D's row does then; any other change
     // of it is taken at once, as 2D's is
     gapEasing: Boolean,
+    // Whether the layout eases whole as it changes (Board's
+    // sceneLabelsEasing: the large coordinates turned on or off)
+    labelsEasing: Boolean,
     // Whether the position steps by the scroll wheel (Board's
     // isWheelScrubbing), whose new positions finish what still moves
     scrolling: Boolean,
@@ -503,14 +506,25 @@ export default {
       this.scene.easeGapFrom(px / this.layout.unit);
       this.scene.drawNow();
     },
-    // A change of the gap alone between the board and the panel under it
-    // eases as the 2D board's does: as the large coordinates are turned on
-    // or off (gapEasing), else at once (scene.setLayout)
+    // A change of the gap between the board and the panel under it eases
+    // as the 2D board's does, and the rest of the layout with it: as the
+    // large coordinates are turned on or off (gapEasing, labelsEasing),
+    // else at once (scene.setLayout). The px the layout is drawn in ease
+    // with it, from where they are drawn now (placeFrom; showView).
     giveLayout(layout) {
       if (!this.scene || this.lost || !this.wanted || !layout) return;
       this.scene.setLayout(layout, {
-        animate: this.animate && this.started && this.gapEasing,
+        animate:
+          this.animate && this.started && (this.gapEasing || this.labelsEasing),
       });
+      const easing = this.scene.layoutEase();
+      if (!easing) {
+        this.placeEase = null;
+        this.placeFrom = null;
+      } else if (easing.id !== this.placeEase) {
+        this.placeEase = easing.id;
+        this.placeFrom = this.placeShown;
+      }
       this.given("layout");
     },
     giveTheme(colors) {
@@ -669,6 +683,9 @@ export default {
         color: this.colors.text,
         font: container ? getComputedStyle(container).fontFamily : "sans-serif",
         em: this.metrics.em / this.layout.unit,
+        // (turned on or off: they come or go with the layout's ease)
+        fade:
+          this.animate && this.started && (this.gapEasing || this.labelsEasing),
       });
     },
     // The marks on the squares, fading as the 2D board's do when the
@@ -871,19 +888,58 @@ export default {
     // transform and the point it is about (set nowhere else, and taken off
     // when the scene stops showing): all from the same values, so that
     // whatever frame shows one shows the others
-    showView(view) {
+    // While the layout eases (scene.layoutEase: the large coordinates
+    // turned on or off), the px it is drawn in ease with it, from where
+    // they were drawn as it began (placeFrom): the px per square, the
+    // board's place in the container and the container's in the space, so
+    // that the scene is drawn smaller or larger as a whole, as on a resize.
+    // The DOM board under the canvas is laid out as it is going to be: it
+    // is drawn where the scene is by its transform, scaled about the board
+    // and moved, inside the view's own.
+    showView(view, now = undefined) {
       const container = this.container();
       if (!view || !this.metrics || !this.layout) {
         return;
       }
+      const { origin } = this.metrics;
+      const { unit, board } = this.layout;
+      const to = { x: origin.x, y: origin.y, unit, bx: board.x, by: board.y };
+      const from = this.placeFrom;
+      const easing = from ? this.scene.layoutEase(now) : null;
+      let place = to;
+      if (easing && easing.id === this.placeEase && easing.share < 1) {
+        place = {};
+        Object.keys(to).forEach((key) => {
+          place[key] = from[key] + (to[key] - from[key]) * easing.share;
+        });
+      }
+      this.placeShown = place;
+      const eased = place !== to;
       if (this.showing && container) {
         container.style.transformOrigin = transformOrigin(this.metrics);
-        container.style.transform = cssTransform(view);
+        if (eased) {
+          const scale = place.unit / to.unit;
+          container.style.transform = `translate(${place.x - to.x}px, ${
+            place.y - to.y
+          }px) ${cssTransform(view)} translate(${place.bx - scale * to.bx}px, ${
+            place.by - scale * to.by
+          }px) scale(${scale})`;
+        } else {
+          container.style.transform = cssTransform(view);
+        }
       }
       this.camera = cameraFor({
         matrix: cssMatrix(view),
-        metrics: this.metrics,
-        layout: this.layout,
+        metrics: eased
+          ? { ...this.metrics, origin: { x: place.x, y: place.y } }
+          : this.metrics,
+        layout: eased
+          ? {
+              ...this.layout,
+              unit: place.unit,
+              board: { x: place.bx, y: place.by },
+            }
+          : this.layout,
         perspective: this.perspective,
       });
       this.scene.setCamera(this.camera);
@@ -909,8 +965,9 @@ export default {
       } else {
         this.shown = this.view;
       }
-      this.showView(this.shown);
-      return !this.easing;
+      this.showView(this.shown, now);
+      // (on while the layout eases: its px ease with it)
+      return !this.easing && !(this.placeFrom && this.scene.layoutEase(now));
     },
     // Moves the view toward `view`: eased from where it is shown if `ease`,
     // from now, as a CSS transition starts when it is asked for; else at
@@ -1411,6 +1468,11 @@ export default {
   mounted() {
     // Plain properties, not data: Vue must not walk three.js
     this.camera = null;
+    // The px the layout was last drawn in (showView), and, while the
+    // layout eases, those it began from and the ease's id
+    this.placeShown = null;
+    this.placeFrom = null;
+    this.placeEase = null;
     this.parts = {};
     this.started = false;
     // The compile for the first frame under way (scene.prepare's), or null

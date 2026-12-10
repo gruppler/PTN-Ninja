@@ -1690,6 +1690,228 @@ const largestStep = (frames, id) =>
     })
   );
 
+// Plays the scene on real frames as driveFrames does (`acts`, `step`), and
+// gives of each frame what the whole layout is drawn as: the board on
+// screen as the scene draws it ([left, top, width, height] in px from the
+// space's corner, through the camera) and as the DOM board under the canvas
+// lies, the gap, and how much each band of coordinates on the frame is
+// shown (labels.js shown: the letters' first)
+const layoutFrames = (page, acts, step = 1 / 60) =>
+  page.evaluate(
+    async ([acts, step]) => {
+      const { camera } = await window.app.$scene3d();
+      const { Board, BoardScene } = window.__vm;
+      const now = performance.now.bind(performance);
+      let t = now();
+      performance.now = () => t;
+      const last = Math.max(...acts.map(([at]) => at));
+      const frames = [];
+      try {
+        for (let i = 0, still = 0; i < 900 && still < 10; i++) {
+          for (const [at, act] of acts) {
+            if (at === i) await new Function(`return (${act})()`)();
+          }
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const scene = BoardScene.scene;
+          scene.drawNow();
+          const shot = scene.snapshot();
+          const half = BoardScene.layout.size / 2;
+          const a = camera.project(BoardScene.camera, [-half, 0, -half]);
+          const b = camera.project(BoardScene.camera, [half, 0, half]);
+          const space = document
+            .querySelector(".board-space")
+            .getBoundingClientRect();
+          const dom = document.querySelector(".board").getBoundingClientRect();
+          frames.push({
+            board: [a[0], a[1], b[0] - a[0], b[1] - a[1]],
+            dom: [
+              dom.left - space.left,
+              dom.top - space.top,
+              dom.width,
+              dom.height,
+            ],
+            gap: shot.gap,
+            labels: (shot.labelBands || []).map((band) => band.opacity),
+          });
+          const stats = scene.stats();
+          still =
+            i > last && !stats.animating && !stats.driving && !Board.resizing
+              ? still + 1
+              : 0;
+          t += step * 1000;
+        }
+      } finally {
+        performance.now = now;
+      }
+      return frames;
+    },
+    [acts, step]
+  );
+
+// What is wrong with `frames` (layoutFrames's) for a layout that eases
+// whole: no part of the board's box on screen, and no band of coordinates'
+// opacity, goes more than WHOLE_STEP of its way in one frame; the two bands
+// of coordinates are shown as much as each other; and the DOM board under
+// the canvas lies where the scene draws the board, at every frame. With
+// `one` (a toggle not cut short), each also goes one way only, and is seen
+// on its way in several frames.
+const WHOLE_STEP = 0.25;
+const wholeFaults = (frames, one = true) => {
+  const faults = [];
+  const parts = ["left", "top", "width", "height"];
+  parts.forEach((part, c) => {
+    const values = frames.map((f) => f.board[c]);
+    const way = one
+      ? values[values.length - 1] - values[0]
+      : Math.max(...values) - Math.min(...values);
+    if (Math.abs(way) < 1) return;
+    let between = 0;
+    values.slice(1).forEach((v, i) => {
+      const d = v - values[i];
+      if (Math.abs(d) > WHOLE_STEP * Math.abs(way) + 0.05) {
+        faults.push(
+          `${part} goes ${d.toFixed(2)} of ${way.toFixed(2)} at ${i + 1}`
+        );
+      }
+      if (one && d * Math.sign(way) < -0.05) {
+        faults.push(`${part} goes back ${d.toFixed(2)} at ${i + 1}`);
+      }
+      if (
+        Math.abs(v - values[0]) > 0.05 &&
+        Math.abs(v - values[values.length - 1]) > 0.05
+      ) {
+        between++;
+      }
+    });
+    if (one && between < 5)
+      faults.push(`${part}: ${between} frames on its way`);
+  });
+  frames.forEach((f, i) => {
+    const off = Math.max(...f.board.map((v, c) => Math.abs(v - f.dom[c])));
+    if (off > 0.6)
+      faults.push(`the DOM board ${off.toFixed(2)} px off at ${i}`);
+    if (f.labels.some((o) => Math.abs(o - f.labels[0]) > 1e-9)) {
+      faults.push(`coordinates shown ${f.labels} at ${i}`);
+    }
+  });
+  const shown = frames.map((f) => (f.labels.length ? f.labels[0] : 0));
+  shown.slice(1).forEach((o, i) => {
+    if (Math.abs(o - shown[i]) > WHOLE_STEP) {
+      faults.push(`coordinates go from ${shown[i]} to ${o} at ${i + 1}`);
+    }
+    if (one && (o - shown[i]) * (shown[shown.length - 1] - shown[0]) < -1e-9) {
+      faults.push(`coordinates go back from ${shown[i]} to ${o} at ${i + 1}`);
+    }
+  });
+  return faults;
+};
+
+// Craig, 2026-12-09: in 3D the whole layout eases as the large coordinates
+// are turned on or off, not the gap alone: the board's size on screen and
+// its place, the frame, the gap and the coordinates, over the same time,
+// the coordinates' opacity following it from its first frame (off: from
+// all to none; on: from none to all); cut short, it carries on from what
+// is on screen; and it ends where a toggle with animations off ends, which
+// is there at once. In the vertical layout (the reserve under the board,
+// top-anchored on a phone and centred on a desktop) and the horizontal.
+for (const [name, width, height, vertical] of [
+  ["a portrait phone", 390, 844, true],
+  ["a desktop, vertical", 1280, 720, true],
+  ["a desktop, horizontal", 1280, 720, false],
+]) {
+  test(`on ${name}, the whole 3D layout eases as the large coordinates are turned on or off`, async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", false);
+    await setUI(page, "verticalLayout", vertical);
+    await loadPTN(page, MIDGAME);
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", true);
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    await atRest(page);
+    const list = (frames) =>
+      frames
+        .map(
+          (f) =>
+            `${f.board.map((v) => v.toFixed(1)).join(" ")} / ${f.labels
+              .map((o) => o.toFixed(2))
+              .join(" ")}`
+        )
+        .join("\n");
+    try {
+      const rests = {};
+      for (const [on, act] of [
+        [true, LARGE_ON],
+        [false, LARGE_OFF],
+      ]) {
+        const label = `${name}, ${on ? "on" : "off"}`;
+        const frames = await layoutFrames(page, [[1, act]]);
+        const end = frames[frames.length - 1];
+        rests[on] = end.board;
+        expect(wholeFaults(frames), `${label}\n${list(frames)}`).toEqual([]);
+        // (the board is drawn another size with them than without)
+        expect(
+          Math.abs(end.board[2] - frames[0].board[2]),
+          `${label}\n${list(frames)}`
+        ).toBeGreaterThan(2);
+        // All the coordinates, from the first frame on; or none at the end
+        const shown = frames.map((f) => f.labels);
+        expect(shown[0].length, label).toBe(on ? 0 : 2);
+        expect(end.labels.length, label).toBe(on ? 2 : 0);
+        expect((on ? end : frames[0]).labels, label).toEqual([1, 1]);
+        const changed = frames.findIndex(
+          (f, i) => i && f.board[2] !== frames[0].board[2]
+        );
+        expect(shown[changed].length, `${label}\n${list(frames)}`).toBe(2);
+        expect(shown[changed][0], `${label}\n${list(frames)}`).toBeGreaterThan(
+          0
+        );
+        expect(shown[changed][0], `${label}\n${list(frames)}`).toBeLessThan(1);
+        await atRest(page);
+      }
+      // Cut short: on, off 6 frames later, and on again 4 frames after
+      const cut = await layoutFrames(page, [
+        [1, LARGE_ON],
+        [7, LARGE_OFF],
+        [11, LARGE_ON],
+      ]);
+      expect(wholeFaults(cut, false), `cut short\n${list(cut)}`).toEqual([]);
+      const cutEnd = cut[cut.length - 1];
+      cutEnd.board.forEach((v, c) =>
+        expect(v, `cut short\n${list(cut)}`).toBeCloseTo(rests[true][c], 1)
+      );
+      expect(cutEnd.labels, `cut short\n${list(cut)}`).toEqual([1, 1]);
+      await atRest(page);
+      // Animations off: there at once, and where the eased toggles ended
+      await setUI(page, "animateBoard", false);
+      for (const [on, act] of [
+        [false, LARGE_OFF],
+        [true, LARGE_ON],
+      ]) {
+        const label = `${name}, at once, ${on ? "on" : "off"}`;
+        const frames = await layoutFrames(page, [[1, act]]);
+        const end = frames[frames.length - 1];
+        end.board.forEach((v, c) =>
+          expect(v, `${label}\n${list(frames)}`).toBeCloseTo(rests[on][c], 1)
+        );
+        const sizes = [...new Set(frames.map((f) => f.board[2].toFixed(2)))];
+        expect(sizes.length, `${label}\n${list(frames)}`).toBe(2);
+        expect(
+          new Set(frames.map((f) => (f.labels.length ? f.labels[0] : 0))).size,
+          `${label}\n${list(frames)}`
+        ).toBe(2);
+        await atRest(page);
+      }
+    } finally {
+      await setUI(page, "animateBoard", true);
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}
+
 // While the gap under the board eases, a piece flying into the reserve
 // lands on the panel where it is drawn then, and goes on with it; and a
 // reserve piece taken into the hand, or put back, lifts and settles on the
@@ -2052,10 +2274,12 @@ test("in 2D the gap's row eases, and nothing else of the grid", async ({
   }
 });
 
-// In 2D, each frame as the large coordinates are turned on: the file
-// letters are shown (not wholly see-through) only where their line boxes
-// lie between the board and the panel, never over either, as the gap eases
-// open; and with animations off the panel's corners are their new ones in
+// In 2D, each frame as the large coordinates are turned on or off: the
+// file letters come and go with the gap between the board and the panel
+// (Craig, 2026-12-09), shown from its first frame, their opacity following
+// its ease (on: from none to all; off: from all to none, there until it
+// has shut), and only between the board and the panel, never over either
+// (their line is cut to the gap); and with animations off the panel's corners are their new ones in
 // the first frame, as everything else is (their radius, in the panel's em:
 // the em itself follows the board's new size a frame or two later)
 test("in 2D the letters keep to the gap as it opens, and the corners keep to the rest", async ({
@@ -2075,8 +2299,17 @@ test("in 2D the letters keep to the gap as it opens, and the corners keep to the
       const shot = () => {
         const axis = document.querySelector(".x-axis");
         const panel = document.querySelector(".unplayed-bg");
+        // (what shows of each letter's line: cut to their row where that
+        // clips them)
+        const row = axis ? axis.getBoundingClientRect() : null;
+        const cut = axis && getComputedStyle(axis).clipPath !== "none";
         const letters = axis
-          ? [...axis.children].map((el) => el.getBoundingClientRect())
+          ? [...axis.children]
+              .map((el) => el.getBoundingClientRect())
+              .map((r) => ({
+                top: cut ? Math.max(r.top, row.top) : r.top,
+                bottom: cut ? Math.min(r.bottom, row.bottom) : r.bottom,
+              }))
           : [];
         const style = getComputedStyle(panel);
         return {
@@ -2106,23 +2339,36 @@ test("in 2D the letters keep to the gap as it opens, and the corners keep to the
     }, small);
   try {
     await expect(page.locator(".board-container.vertical")).toHaveCount(1);
-    const opening = await frames(false);
-    // (it eased open over several frames, and the letters were shown in
-    // some of them before it had)
-    const gaps = opening.map((f) => f.panel - f.board);
-    const open = gaps[gaps.length - 1];
-    expect(new Set(gaps).size).toBeGreaterThan(5);
-    expect(opening.some((f, i) => f.opacity > 0 && gaps[i] < open - 0.5)).toBe(
-      true
-    );
-    expect(opening[opening.length - 1].opacity).toBe(1);
-    opening.slice(1).forEach((f, i) => {
-      if (!f.letters || f.opacity === 0) return;
-      const label = `frame ${i + 1}: ${JSON.stringify(f)}`;
-      expect(f.letters[0], label).toBeGreaterThanOrEqual(f.board - 0.5);
-      expect(f.letters[1], label).toBeLessThanOrEqual(f.panel + 0.5);
-    });
-    await frames(true);
+    for (const small of [false, true]) {
+      const list = await frames(small);
+      const gaps = list.map((f) => f.panel - f.board);
+      const open = Math.max(gaps[0], gaps[gaps.length - 1]);
+      const opacities = list.map((f) => f.opacity);
+      const all = `${small ? "off" : "on"}: ${opacities.map((o) =>
+        o.toFixed(2)
+      )} / ${gaps.map((g) => g.toFixed(1))}`;
+      // (it eased over several frames)
+      expect(new Set(gaps).size, all).toBeGreaterThan(5);
+      expect(opacities[0], all).toBe(small ? 1 : 0);
+      expect(opacities[opacities.length - 1], all).toBe(small ? 0 : 1);
+      list.slice(1).forEach((f, i) => {
+        const label = `${all}, frame ${i + 1}: ${JSON.stringify(f)}`;
+        // Shown wherever the gap is on its way, more (or less) each frame,
+        // never by much at once
+        if (gaps[i + 1] > 0.5 && gaps[i + 1] < open - 0.5) {
+          expect(f.opacity, label).toBeGreaterThan(0);
+          expect(f.opacity, label).toBeLessThan(1);
+        }
+        expect(
+          (f.opacity - opacities[i]) * (small ? -1 : 1),
+          label
+        ).toBeGreaterThanOrEqual(-1e-6);
+        expect(Math.abs(f.opacity - opacities[i]), label).toBeLessThan(0.25);
+        if (!f.letters || f.opacity === 0) return;
+        expect(f.letters[0], label).toBeGreaterThanOrEqual(f.board - 0.5);
+        expect(f.letters[1], label).toBeLessThanOrEqual(f.panel + 0.5);
+      });
+    }
     // Animations off: the corners round, and square again, at once
     await setUI(page, "animateBoard", false);
     for (const small of [false, true]) {
@@ -3030,12 +3276,37 @@ test("a change of the gap other than a toggle of the large coordinates is taken 
   }
 });
 
-// In 3D, as the large coordinates are turned on, the letters between the
-// board and the panel fade in as 2D's do: unseen until the gap has room
-// for their line (a 1 em line in a 1.5 em gap), whole (never cut to the
-// gap) and in its middle, fading over the last of its ease; with
+// What is wrong with the letters' band in `frames` (toggleFrames's or
+// driveFrames's) on a 6x6 board: wherever they show, they are cut to the
+// gap as drawn (never over the board or the panel) and lie in its middle;
+// and they never come or go by more than a quarter in one frame
+const lettersFaults = (frames) => {
+  const half = 6 / 2;
+  const faults = [];
+  const opacities = frames.map((f) => (f.letters ? f.letters.opacity : 0));
+  frames.forEach((f, i) => {
+    if (i && Math.abs(opacities[i] - opacities[i - 1]) > 0.25) {
+      faults.push(`from ${opacities[i - 1]} to ${opacities[i]} at ${i}`);
+    }
+    if (!(opacities[i] > 0)) return;
+    const { z0, z1 } = f.letters;
+    if (z0 < half - 1e-9 || z1 > half + f.gap + 1e-9) {
+      faults.push(`past the gap at ${i}: ${JSON.stringify(f)}`);
+    }
+    if (Math.abs((z0 + z1) / 2 - (half + f.gap / 2)) > 1e-9) {
+      faults.push(`off the gap's middle at ${i}: ${JSON.stringify(f)}`);
+    }
+  });
+  return faults;
+};
+
+// In 3D, as the large coordinates are turned on or off, the letters between
+// the board and the panel come and go with the gap (Craig, 2026-12-09):
+// shown from its first frame, their opacity following its ease (on: from
+// none to all; off: from all to none, there until it has shut), in its
+// middle and cut to it, so never over the board or the panel; with
 // animations off, there at once
-test("in 3D the letters fade in whole as the gap opens, as in 2D", async ({
+test("in 3D the letters come and go with the gap from its first frame, cut to it", async ({
   page,
 }) => {
   test.setTimeout(300000);
@@ -3049,41 +3320,42 @@ test("in 3D the letters fade in whole as the gap opens, as in 2D", async ({
   try {
     for (const speed of [0.5, 1]) {
       await setUI(page, "animationSpeed", speed);
-      const label = `speed ${speed}`;
-      const { frames, gap } = await toggleFrames(page, false);
-      const half = 6 / 2;
-      expect(frames[0].letters, label).toBeNull();
-      const shown = frames.filter((f) => f.letters && f.letters.opacity > 0);
-      expect(shown.length, label).toBeGreaterThan(0);
-      frames.forEach((f, i) => {
-        if (!f.letters || !(f.letters.opacity > 0)) return;
-        const at = `${label}, frame ${i}: ${JSON.stringify(f)}`;
-        // Shown only once the gap has room for the line
-        expect(f.gap, at).toBeGreaterThanOrEqual((gap * 2) / 3 - 1e-9);
-        // Whole, in the gap's middle as drawn
-        expect(f.letters.z1 - f.letters.z0, at).toBeCloseTo(gap, 9);
-        expect((f.letters.z0 + f.letters.z1) / 2, at).toBeCloseTo(
-          half + f.gap / 2,
-          9
+      for (const small of [false, true]) {
+        const label = `speed ${speed}, ${small ? "off" : "on"}`;
+        const { frames } = await toggleFrames(page, small);
+        const opacities = frames.map((f) =>
+          f.letters ? f.letters.opacity : 0
         );
-      });
-      // Fading in, never back, over several frames, to wholly shown
-      const opacities = frames.map((f) => (f.letters ? f.letters.opacity : 0));
-      opacities
-        .slice(1)
-        .forEach((o, i) =>
-          expect(o, `${label}, frame ${i + 1}`).toBeGreaterThanOrEqual(
-            opacities[i]
-          )
-        );
-      expect(
-        opacities.filter((o) => o > 0 && o < 1).length,
-        label
-      ).toBeGreaterThan(1);
-      expect(opacities[opacities.length - 1], label).toBe(1);
-      await atRest(page);
-      await toggleFrames(page, true);
-      await atRest(page);
+        const list = `${label}: ${opacities.map((o) => o.toFixed(2))}`;
+        expect(lettersFaults(frames), list).toEqual([]);
+        expect(opacities[0], list).toBe(small ? 1 : 0);
+        expect(opacities[opacities.length - 1], list).toBe(small ? 0 : 1);
+        // Shown, and not as before, in the first frame the gap has moved,
+        // and wherever the gap is on its way
+        const open = Math.max(frames[0].gap, frames[frames.length - 1].gap);
+        const moved = frames.findIndex((f) => f.gap !== frames[0].gap);
+        expect(opacities[moved], list).toBeGreaterThan(0);
+        expect(opacities[moved], list).toBeLessThan(1);
+        frames.forEach((f, i) => {
+          if (f.gap > 1e-6 && f.gap < open - 1e-6) {
+            expect(opacities[i], `${list}, frame ${i}`).toBeGreaterThan(0);
+          }
+        });
+        // One way only, over several frames
+        opacities
+          .slice(1)
+          .forEach((o, i) =>
+            expect(
+              (o - opacities[i]) * (small ? -1 : 1),
+              `${list}, frame ${i + 1}`
+            ).toBeGreaterThanOrEqual(0)
+          );
+        expect(
+          opacities.filter((o) => o > 0 && o < 1).length,
+          list
+        ).toBeGreaterThan(4);
+        await atRest(page);
+      }
     }
     await setUI(page, "animateBoard", false);
     const { frames } = await toggleFrames(page, false);
@@ -3098,10 +3370,10 @@ test("in 3D the letters fade in whole as the gap opens, as in 2D", async ({
 });
 
 // In 3D, the large coordinates turned on, off and on again while the gap
-// still eases: the letters go on from what they show (none, as the gap
-// shuts), never shown at once over the board and the panel; they are seen
-// only once the gap drawn has room for their line, and end wholly shown
-test("in 3D the letters fade in again from none as the gap opens again mid-shut", async ({
+// still eases: the letters go on from what they show, never gone or whole
+// in one frame, never shown over the board or the panel (cut to the gap as
+// drawn), and end wholly shown
+test("in 3D the letters go on from what they show as the gap opens again mid-shut", async ({
   page,
 }) => {
   test.setTimeout(300000);
@@ -3123,18 +3395,18 @@ test("in 3D the letters fade in again from none as the gap opens again mid-shut"
     const gaps = frames.map((f) => f.gap);
     const open = gaps[gaps.length - 1];
     expect(open, "the gap opened").toBeGreaterThan(0.1);
-    // (opened again before it had room for the line)
+    // (opened again part of the way open)
     expect(gaps[k + 2], "opened again").toBeGreaterThan(0);
     expect(gaps[k + 2], "opened again").toBeLessThan((open * 2) / 3);
-    frames.forEach((f, i) => {
-      if (!f.letters || !(f.letters.opacity > 0)) return;
-      expect(
-        f.gap,
-        `letters shown at frame ${i}: ${JSON.stringify(f.letters)}`
-      ).toBeGreaterThanOrEqual((open * 2) / 3 - 1e-9);
-    });
-    const end = frames[frames.length - 1].letters;
-    expect(end && end.opacity, "wholly shown at the end").toBe(1);
+    const opacities = frames.map((f) => (f.letters ? f.letters.opacity : 0));
+    const list = `${opacities.map((o) => o.toFixed(2))}`;
+    expect(lettersFaults(frames), list).toEqual([]);
+    // (shown, in part, where it was cut short and where it went on)
+    for (const at of [k, k + 2]) {
+      expect(opacities[at], list).toBeGreaterThan(0);
+      expect(opacities[at], list).toBeLessThan(1);
+    }
+    expect(opacities[opacities.length - 1], list).toBe(1);
   } finally {
     await setUI(page, "animationSpeed", 1);
     await setUI(page, "axisLabelsSmall", true);

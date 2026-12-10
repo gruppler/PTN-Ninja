@@ -8263,27 +8263,30 @@ test.describe("with WebGL", () => {
           const start = inner.findIndex((v) => v >= strongest / 2);
           let end = inner.length - 1;
           while (inner[end] < strongest / 2) end--;
-          // How far the label's line box (as the 2D board lays it out: the
-          // rank's as wide as its text, from the band's left; the file's
-          // one em high, about its middle) lies past its ink, outward and
-          // inward, in px: from the glyph's own measures in the font it is
-          // drawn in
+          // How far the label's box lies past its ink, outward and inward,
+          // in px, from the glyph's own measures in the font it is drawn
+          // in: the rank's line box, as the 2D board lays it out (as wide
+          // as its text, from the band's left); the file's, the ink of a
+          // letter with an ascender on its line ("b": from its top to the
+          // baseline), which is what is centred in the band (Craig,
+          // 2026-12-09)
           const em = window.__vm.Board.sceneMetrics.em;
           const ctx = document.createElement("canvas").getContext("2d");
           ctx.font = `400 ${em}px ${
             getComputedStyle(document.querySelector(".board-container"))
               .fontFamily
           }`;
-          ctx.textBaseline = "middle";
+          ctx.textBaseline = "alphabetic";
           const glyph = ctx.measureText(rank ? "1" : "a");
+          const tall = ctx.measureText("b");
           const box = rank
             ? [
                 -glyph.actualBoundingBoxLeft,
                 glyph.width - glyph.actualBoundingBoxRight,
               ]
             : [
-                em / 2 - glyph.actualBoundingBoxDescent,
-                em / 2 - glyph.actualBoundingBoxAscent,
+                -glyph.actualBoundingBoxDescent,
+                tall.actualBoundingBoxAscent - glyph.actualBoundingBoxAscent,
               ];
           // Outward first: the rank's ink runs left to right, the file's
           // top to bottom
@@ -8297,12 +8300,12 @@ test.describe("with WebGL", () => {
         }, which);
       for (const which of ["rank", "file"]) {
         const { ink, box } = await across(which);
-        // The line box's: the ink's less what the box takes of it
+        // The box's: the ink's less what the box takes of it
         const inside = ink[0] - box[1];
         const outside = ink[1] - box[0];
         expect(
           Math.abs(outside - inside),
-          `${which}: line box ${inside.toFixed(1)}px inside, ${outside.toFixed(
+          `${which}: box ${inside.toFixed(1)}px inside, ${outside.toFixed(
             1
           )}px outside; ink ${ink[0].toFixed(1)}px inside, ${ink[1].toFixed(
             1

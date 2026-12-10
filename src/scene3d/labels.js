@@ -20,10 +20,10 @@ const MAX_PX = 4096;
 // The bands of the frame under the board (under the panel in the vertical
 // layout, or between the board and the panel where there is a gap between
 // them) and beside it, as rects in squares
-function bands(layout) {
+function bands(layout, between = Boolean(layout.gap)) {
   const half = layout.size / 2;
   return [
-    layout.gap
+    between
       ? { x0: -half, z0: half, x1: half, z1: half + layout.gap }
       : { x0: -half, z0: layout.hole.z1, x1: half, z1: layout.frame.z1 },
     { x0: layout.frame.x0, z0: -half, x1: -half, z1: half },
@@ -197,22 +197,57 @@ export function createLabels(parent, invalidate) {
       }
     },
 
-    // The letters between the board and the panel (the layout's `gap`) as
-    // they are while that gap is `gap` squares, easing to the layout's, and
-    // `opacity` shown: whole, in its middle, as the 2D board's x-axis is
-    // centred in its row (Board.vue), and fading in as that one does while
-    // the gap opens. Only uniforms and the plane's transform change: no
-    // program is made.
-    between(gap, opacity = 1) {
+    // The coordinates as they are while the layout they were made for is
+    // drawn as `drawn` (the gap between the board and the panel, the frame
+    // beside the board and under it, easing to the layout's or away from
+    // it), `opacity` shown: each band's labels in the middle of the band as
+    // drawn, as the 2D board's x-axis is centred in its row (Board.vue),
+    // and cut to it, so that none is ever drawn past the frame's edge, or
+    // over the board and the panel. Only uniforms, the planes' transforms
+    // and their maps' change: no program is made.
+    show(drawn, opacity = 1) {
       const layout = shownLayout;
-      if (!layout || !layout.gap || !planes.length) {
+      if (!layout || !drawn || !planes.length) {
         return;
       }
-      const mesh = planes[0];
-      mesh.position.z = layout.size / 2 + gap / 2;
-      mesh.material.opacity = opacity;
-      mesh.visible = opacity > 0;
+      const now = bands(drawn, Boolean(layout.gap));
+      planes.forEach((mesh, i) => {
+        const { rect } = mesh.userData;
+        const band = now[i];
+        // The letters' band opens down the frame (z), the numbers' across
+        // it (x); a plane's map runs up its v as the plane runs down z
+        const [lo, hi, along, turn] =
+          i === 0 ? ["z0", "z1", "z", "y"] : ["x0", "x1", "x", "x"];
+        const whole = rect[hi] - rect[lo];
+        const open = Math.max(0, band[hi] - band[lo]);
+        const share = whole > 0 ? Math.min(1, open / whole) : 1;
+        const { map } = mesh.material;
+        mesh.position[along] = (band[lo] + band[hi]) / 2;
+        mesh.scale[along] = Math.max(share, 1e-6);
+        map.repeat[turn] = share;
+        map.offset[turn] = (1 - share) / 2;
+        mesh.material.opacity = opacity;
+        mesh.visible = opacity > 0 && share > 0;
+        mesh.userData.shown = share;
+      });
       invalidate();
+    },
+
+    // Each band of coordinates as drawn: [{ opacity, x0, z0, x1, z1 }],
+    // the letters' first
+    shown() {
+      return planes.map((mesh) => {
+        const { rect } = mesh.userData;
+        const w = ((rect.x1 - rect.x0) * mesh.scale.x) / 2;
+        const d = ((rect.z1 - rect.z0) * mesh.scale.z) / 2;
+        return {
+          opacity: mesh.visible ? mesh.material.opacity : 0,
+          x0: mesh.position.x - w,
+          z0: mesh.position.z - d,
+          x1: mesh.position.x + w,
+          z1: mesh.position.z + d,
+        };
+      });
     },
 
     // The letters' band between the board and the panel as drawn, or null:
@@ -224,7 +259,7 @@ export function createLabels(parent, invalidate) {
       }
       const mesh = planes[0];
       const { rect } = mesh.userData;
-      const depth = rect.z1 - rect.z0;
+      const depth = (rect.z1 - rect.z0) * mesh.scale.z;
       return {
         opacity: mesh.visible ? mesh.material.opacity : 0,
         z0: mesh.position.z - depth / 2,
@@ -232,10 +267,10 @@ export function createLabels(parent, invalidate) {
       };
     },
 
-    // What is painted of each label, as drawn now: [{ text, x0, z0, x1,
-    // z1 }], the box of its ink in squares (the pixels at least half
-    // covered), read from the planes' canvases (for the tests: it reads
-    // pixels back)
+    // What is painted of each label, as drawn now (at rest: its band whole):
+    // [{ text, x0, z0, x1, z1 }], the box of its ink in squares (the pixels
+    // at least half covered), read from the planes' canvases (for the
+    // tests: it reads pixels back)
     ink() {
       const list = [];
       planes.forEach((mesh) => {

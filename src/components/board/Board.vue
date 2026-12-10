@@ -42,6 +42,7 @@
       :front="() => $refs.sceneFront || null"
       :animate="!disableAnimations"
       :gap-easing="gapEasing"
+      :labels-easing="sceneLabelsEasing"
       :scrolling="isWheelScrubbing"
       :hover="sceneHoverState"
       :evaluation="sceneEvaluation"
@@ -445,6 +446,10 @@ export default {
       // Whether the 2D board, shown again, has yet to ease back from what
       // the scene last drew of the taller gap (settleGap)
       gapSettleOwed: false,
+      // While the 3D scene's layout eases whole to where a toggle of the
+      // large coordinates takes it (largeLabels): the px per square, the
+      // board's place, the frame, the gap and the coordinates, together
+      sceneLabelsEasing: false,
       // How tall a letter with an ascender is in the coordinates' font, in
       // em (boardSize.js letterInk; measureInk): the letters between the
       // board and the reserve under it are centred by it (.x-axis)
@@ -1696,12 +1701,19 @@ export default {
         clearTimeout(this.gapEaseTimer);
         this.gapEasing = false;
         this.gapSettling = false;
+        this.gapLettersGone();
         if (!event && this.gapSettleOwed) {
           // (a settle not yet begun: there at once too)
           this.gapSettleOwed = false;
           if (!this.sceneShowing) this.reserveGapFrame = 0;
         }
       }
+    },
+    // The letters that stayed as the gap shut (axisLeave) go
+    gapLettersGone() {
+      const gone = this.gapLetters;
+      this.gapLetters = [];
+      gone.forEach((done) => done());
     },
     // The gap under the board as the board under the canvas has it now, in
     // its own px (its row, wherever a transition has it); null with none
@@ -1894,6 +1906,11 @@ export default {
     // board's ease (easeLabels), or, with none, is there at once
     axisEnter(el, done) {
       const kind = el.classList.contains("y-axis") ? "y" : "x";
+      if (this.axisInGap(kind)) {
+        // (letters still going with the gap go now: these take their place,
+        // as much shown)
+        this.gapLettersGone();
+      }
       if (!this.labelEase || this.axisInGap(kind)) {
         done();
         return;
@@ -1908,6 +1925,12 @@ export default {
     axisLeave(el, done) {
       const kind = el.classList.contains("y-axis") ? "y" : "x";
       this.axesEasing = this.axesEasing.filter((axis) => axis.el !== el);
+      if (this.axisInGap(kind) && this.gapEasing && !this.sceneShowing) {
+        // The letters in the gap stay till it has shut, shown as far as it
+        // is open (--gap-letters)
+        this.gapLetters.push(done);
+        return;
+      }
       if (!this.labelEase || this.axisInGap(kind)) {
         done();
         return;
@@ -3268,6 +3291,8 @@ export default {
     this.sizeReported = null;
     this.sizeHoldTimer = null;
     this.labelEase = null;
+    // The ends of the letters' leaving, kept till the gap has shut
+    this.gapLetters = [];
     this.labelEaseFrame = null;
     this.labelEaseAt = 0;
     // The coordinates' lines opening or shutting with it ({ el, kind, from,
@@ -3297,6 +3322,7 @@ export default {
     clearTimeout(this.wheelZoomTimer);
     clearTimeout(this.zoomFitTimer);
     clearTimeout(this.gapEaseTimer);
+    clearTimeout(this.sceneLabelsTimer);
     clearTimeout(this.sizeHoldTimer);
     cancelAnimationFrame(this.labelEaseFrame);
     this.listenForPinch(false);
@@ -3322,6 +3348,15 @@ export default {
       // coordinates' em, the pieces' strokes), eases to that size with the
       // container's width or the coordinates' column, in either layout
       // (easeLabels); in 3D, or where nothing eases, it is there at once
+      clearTimeout(this.sceneLabelsTimer);
+      this.sceneLabelsEasing = this.sceneShowing && this.sceneEases;
+      if (this.sceneLabelsEasing) {
+        // (until the scene has been measured with them, and again by the
+        // board's observers)
+        this.sceneLabelsTimer = setTimeout(() => {
+          this.sceneLabelsEasing = false;
+        }, ANIMATION_MS / this.animationSpeed + 2 * OBSERVER_DEBOUNCE);
+      }
       let ahead = this.size ? this.squareSizeAhead : null;
       if (ahead !== null && Math.abs(ahead - this.squareSize) <= 1) {
         ahead = null;
@@ -3669,6 +3704,13 @@ $radius: 0.35em;
   inherits: false;
   initial-value: 0px;
 }
+// How much the letters between the board and the reserve under it are
+// shown, from 0 to 1: registered so that it eases with the gap's row
+@property --gap-letters {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 
 .board-space {
   display: flex;
@@ -3731,6 +3773,14 @@ $radius: 0.35em;
   // taken (sizeEased). In 3D, where the scene is measured from the
   // container, its width is taken at once.
   --reserve-gap-row: var(--reserve-gap);
+  // The letters in that gap are shown as far as it has eased open (all
+  // with it open, none with it shut): their opacity follows its ease from
+  // its first frame, either way, and one cut short goes on from what is
+  // on screen (Craig, 2026-12-09)
+  --gap-letters: 0;
+  &.labels-between {
+    --gap-letters: 1;
+  }
   position: relative;
   z-index: 0;
   transition: transform $generic-hover-transition,
@@ -3738,11 +3788,13 @@ $radius: 0.35em;
   &.gap-easing {
     transition: transform $generic-hover-transition,
       width $generic-hover-transition,
-      --reserve-gap-row $board-transition-duration $transition-easing;
+      --reserve-gap-row $board-transition-duration $transition-easing,
+      --gap-letters $board-transition-duration $transition-easing;
   }
   .board-scene > &.gap-easing {
     transition: transform $generic-hover-transition,
-      --reserve-gap-row $board-transition-duration $transition-easing;
+      --reserve-gap-row $board-transition-duration $transition-easing,
+      --gap-letters $board-transition-duration $transition-easing;
   }
   // The gap easing back from the 3D scene's to the 2D board's own, once
   // the 2D board shows again (Board's gapSettling): the row and the
@@ -3801,9 +3853,6 @@ $radius: 0.35em;
     .square .numbers span,
     .square .road > div {
       transition: none !important;
-    }
-    .x-axis {
-      animation: none !important;
     }
   }
 
@@ -3978,13 +4027,13 @@ $radius: 0.35em;
       }
     }
   }
-  // Shown as its row (the gap) eases open only once the letters' line fits
-  // in it, so never over the board or the panel: two thirds open (a 1em
-  // line in a 1.5em row) at 47% of the way by the board's easing, nine
-  // tenths at 70%. Only as the large coordinates are turned on: with the
-  // gap there at once, so are they.
+  // As its row (the gap) eases open or shut, they are shown as far as it
+  // has gone (--gap-letters), and cut to it, so never over the board or
+  // the panel. Only as the large coordinates are turned on or off: with
+  // the gap there at once, so are they.
   .board-container.gap-easing.show-unplayed-pieces.vertical & {
-    animation: x-axis-between $board-transition-duration linear;
+    opacity: var(--gap-letters);
+    clip-path: inset(0 -0.5em);
   }
   align-items: flex-end;
   // (opened or shut in 2D by Board's easeLabels, but in the gap)
@@ -3994,16 +4043,6 @@ $radius: 0.35em;
   > div {
     flex: 1 1 0;
     text-align: center;
-  }
-}
-
-@keyframes x-axis-between {
-  0%,
-  70% {
-    opacity: 0;
-  }
-  100% {
-    opacity: 1;
   }
 }
 

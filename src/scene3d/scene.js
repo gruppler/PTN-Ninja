@@ -97,6 +97,10 @@ import {
   squares as boardSquares,
   turnLift,
   turnNeed,
+  layoutForm,
+  layoutsApart,
+  mixForms,
+  withForm,
   withGap,
 } from "./layout";
 import { applyLooks, squareLaying, squareSlot } from "./looks";
@@ -264,9 +268,11 @@ const PANEL_TURN = -Math.PI / 2;
 // measured twice (layout.js settled's, then the board's own)
 const GAP_SAME_PX = 0.05;
 
-// The share of the gap's easing open (easeGap) before the letters in it
-// start to fade in: Board.vue's x-axis-between keyframes
-const LETTERS_FADE = 0.7;
+// Layouts drawn no further apart than this, in px (layout.js
+// layoutsApart), are one layout measured twice: as the large coordinates
+// are turned on or off, with the board's size taken ahead, and again once
+// the board under the canvas has been measured with it
+const LAYOUT_SAME_PX = 1.5;
 
 // The scene's light and shade, as the tuning panel (SceneTuning.vue, for the
 // developer only) sets them with setTuning: Craig's tuning of 2026-11-25,
@@ -3367,6 +3373,55 @@ export function createScene(
   // start, animation, t, floor } or null
   let gapShown = 0;
   let gapEase = null;
+  // The rest of the layout as drawn while it eases to the layout's, as the
+  // large coordinates are turned on or off (setLayout's `animate`): how far
+  // the frame and the container reach past the hole (layout.js layoutForm),
+  // from where they were drawn as it began (`from`) to the layout's, over
+  // PIECE_TRANSITION and the board's easing, as the gap. { from, start, t,
+  // id, animation } or null. Nothing solid changes size: the board, the
+  // panel and the pieces are so many squares all the while, and the px a
+  // square is drawn in ease with it (BoardScene's camera, by layoutEase).
+  let formEase = null;
+  let formEases = 0;
+  // The coordinates on the frame coming or going with that ease (setLabels'
+  // `fade`): { from, to, waiting }, their opacity going from `from` to `to`
+  // as the ease goes, `waiting` until it has begun; or null, and they are
+  // shown. `labelsGone` is what they are cleared with once they have gone.
+  let labelFade = null;
+  let labelsGone = null;
+
+  // The frame's and the container's reach as drawn
+  const formShown = () =>
+    formEase
+      ? mixForms(formEase.from, layoutForm(layout), ease(formEase.t))
+      : layoutForm(layout);
+  // The layout as drawn: the gap as it is drawn, and the rest of it
+  const shownLayout = () => {
+    const drawn = withGap(layout, gapShown);
+    return formEase ? withForm(drawn, formShown()) : drawn;
+  };
+  // How far a toggle of the large coordinates has eased, from 0 to 1 by the
+  // board's easing, or null with none under way (the gap taken over from
+  // the 2D board, easeGapFrom's, is none)
+  const easeShare = () =>
+    formEase
+      ? ease(formEase.t)
+      : gapEase && !gapEase.takeover
+      ? ease(gapEase.t)
+      : null;
+  // How much the coordinates on the frame are shown
+  const labelsOpacity = () => {
+    if (!labelFade) {
+      return 1;
+    }
+    if (labelFade.waiting) {
+      return labelFade.from;
+    }
+    const share = easeShare();
+    return share === null
+      ? labelFade.to
+      : labelFade.from + (labelFade.to - labelFade.from) * share;
+  };
 
   // The frame, the panel, the evaluation bar on it, the table and the lamps
   // for `shown`, the layout as drawn
@@ -3433,7 +3488,7 @@ export function createScene(
       lightEnvironment();
     }
     lightTable(shown);
-    labels.between(gapShown, lettersOpacity());
+    labels.show(shown, labelsOpacity());
     shadowsDirty = true;
   };
 
@@ -3464,22 +3519,80 @@ export function createScene(
     });
   };
 
-  // How much the letters between the board and the panel are shown: as the
-  // gap eases open (to the `to` it eases to), none until LETTERS_FADE of
-  // its time, then more evenly to all of it at the end, as Board.vue's
-  // x-axis-between has them, never less than they showed as it set off
-  // (`floor`); else all
-  const lettersOpacity = () => {
-    if (!gapEase || !(gapEase.to > gapEase.from)) {
-      return 1;
+  // The coordinates that came or went with an ease are there, or gone,
+  // once none is under way; a fade that waited for one that never began
+  // (`waited`) ends so too
+  const settleLabels = (waited = false) => {
+    if (!labelFade || (labelFade.waiting && !waited) || easeShare() !== null) {
+      return;
     }
-    const t = (gapEase.t - LETTERS_FADE) / (1 - LETTERS_FADE);
-    return Math.max(gapEase.floor, Math.min(Math.max(t, 0), 1));
+    const gone = labelFade.to === 0;
+    labelFade = null;
+    if (gone && labelsGone) {
+      const { color, font, em } = labelsGone;
+      labelsGone = null;
+      labels.set(layout, [], { color, font, em });
+    } else if (layout) {
+      labels.show(shownLayout(), 1);
+    }
+  };
+
+  // The rest of the layout's ease is `now` on its way (the gap's ease
+  // shapes the layout with it, whichever steps first)
+  const tickForm = (now) => {
+    if (formEase) {
+      formEase.t = Math.min((now - formEase.start) / PIECE_TRANSITION, 1);
+    }
+  };
+
+  // The frame and the container ease from `from` (their reach as drawn) to
+  // the layout's, over PIECE_TRANSITION and the board's easing, from now
+  const easeForm = (from) => {
+    const animation = formEase
+      ? formEase.animation
+      : {
+          gap: true,
+          step(now) {
+            if ((now - formEase.start) / PIECE_TRANSITION >= 1) {
+              endFormEase();
+              return true;
+            }
+            tickForm(now);
+            // (with the gap easing too, its step shapes the layout)
+            if (!gapEase) {
+              shapeLayout(shownLayout());
+            }
+            return false;
+          },
+          finish: () => endFormEase(),
+        };
+    formEase = { from, start: clock(), t: 0, id: ++formEases, animation };
+    if (labelFade) {
+      labelFade.waiting = false;
+    }
+    if (!animations.includes(animation)) {
+      animations.push(animation);
+    }
+  };
+
+  // The frame and the container are the layout's, at once; and drawn so,
+  // unless `reshape` is false (setLayout's, which shapes it itself)
+  const endFormEase = (reshape = true) => {
+    const easing = formEase;
+    formEase = null;
+    if (easing) {
+      animations = animations.filter((a) => a !== easing.animation);
+      if (layout && reshape) shapeLayout(shownLayout());
+      settleLabels();
+      invalidate();
+    }
   };
 
   // The gap drawn eases from where it is drawn to the layout's, over
-  // PIECE_TRANSITION and the board's easing, from now
-  const easeGap = (shown = null) => {
+  // PIECE_TRANSITION and the board's easing, from now. With `takeover`, it
+  // is the scene taking the gap over from the 2D board (easeGapFrom), no
+  // toggle of the coordinates: they stay shown all the while.
+  const easeGap = (takeover = false) => {
     const animation = gapEase
       ? gapEase.animation
       : {
@@ -3491,31 +3604,25 @@ export function createScene(
               return true;
             }
             gapEase.t = t;
+            tickForm(now);
             gapShown = gapEase.from + (layout.gap - gapEase.from) * ease(t);
-            shapeLayout(withGap(layout, gapShown));
+            shapeLayout(shownLayout());
             shiftReserve();
             return false;
           },
           finish: () => endGapEase(),
         };
-    // (letters partly faded in as it opened stay so: retargeted, it fades
-    // on from there; as it shut, there were none, and it fades in from none;
-    // or as much as `shown` says: they were on screen before this ease)
-    const floor =
-      shown !== null
-        ? shown
-        : gapEase && gapEase.to > gapEase.from
-        ? lettersOpacity()
-        : 0;
     gapEase = {
       from: gapShown,
       to: layout.gap,
       start: clock(),
       animation,
       t: 0,
-      floor,
-      takeover: shown !== null,
+      takeover,
     };
+    if (labelFade && !takeover) {
+      labelFade.waiting = false;
+    }
     if (!animations.includes(animation)) {
       animations.push(animation);
     }
@@ -3532,8 +3639,9 @@ export function createScene(
     const was = gapShown;
     gapShown = layout ? layout.gap || 0 : 0;
     if (easing || was !== gapShown) {
-      if (layout && reshape) shapeLayout(layout);
+      if (layout && reshape) shapeLayout(shownLayout());
       shiftReserve();
+      settleLabels();
       invalidate();
     }
   };
@@ -3589,8 +3697,11 @@ export function createScene(
     // panel under it (the layout's `gap`, the large coordinates' row) eases
     // over PIECE_TRANSITION, as the 2D board's row does (Board.vue's
     // --reserve-gap-row): the panel, the reserve on it, the frame, the
-    // letters between them and what lies under them (easeGap). Any other
-    // change, or none animated, is there at once.
+    // letters between them and what lies under them (easeGap). So does the
+    // rest of a layout of the same shape (the board's size, the panel where
+    // it was), with it: the frame's and the container's reach (easeForm),
+    // and, by layoutEase, the px it is drawn in. Any other change, or none
+    // animated, is there at once.
     setLayout(next, { animate = false } = {}) {
       if (disposed) {
         return;
@@ -3604,8 +3715,29 @@ export function createScene(
         finishTurnsAndSettle();
       }
       const was = layout;
+      // (the frame's and the container's reach as drawn till now)
+      const reach = was ? formShown() : null;
       layout = next;
       counts.layouts++;
+      const sameShape =
+        was &&
+        was.size === next.size &&
+        Boolean(was.vertical) === Boolean(next.vertical) &&
+        Boolean(was.panel) === Boolean(next.panel);
+      const apart = sameShape ? layoutsApart(was, next) : Infinity;
+      if (formEase && apart <= LAYOUT_SAME_PX && !paused && !lost) {
+        // (the same layout measured again: the ease under way goes on to it)
+      } else if (
+        animate &&
+        sameShape &&
+        apart > LAYOUT_SAME_PX &&
+        !paused &&
+        !lost
+      ) {
+        easeForm(reach);
+      } else {
+        endFormEase(false);
+      }
       const gapOnly =
         was &&
         was.vertical &&
@@ -3638,7 +3770,9 @@ export function createScene(
         // takes it, is no new ease: the one under way goes on to it)
         easeGap();
       }
-      shapeLayout(withGap(layout, gapShown));
+      // (coordinates told to come or go with an ease that has not begun)
+      settleLabels(true);
+      shapeLayout(shownLayout());
       ceiling = shadowCeilings(layout, rig).key - SHADOW_ROOM;
 
       // The coordinates wait for setLabels: the list they have was made for
@@ -3651,12 +3785,41 @@ export function createScene(
     // the layout last given, `font` a CSS font-family, `em` in squares. A new
     // layout leaves them for this to draw, with a list made for it. They cast
     // no shadow, so the shadow maps are left alone.
-    setLabels(list, { color, font, em }) {
+    // With `fade`, they come or go with the ease of the layout that a
+    // toggle of them begins (setLayout's `animate`), their opacity following
+    // it from its first frame, from what they show now: turned off, they
+    // stay till it ends; turned on again meanwhile, they go on from there.
+    setLabels(list, { color, font, em, fade = false }) {
       if (disposed) {
         return;
       }
-      labels.set(layout, list || [], { color, font, em });
-      labels.between(gapShown, lettersOpacity());
+      const style = { color, font, em };
+      const there = labels.count() > 0;
+      const going = Boolean(labelFade) && labelFade.to === 0;
+      if (!list || !list.length) {
+        if (fade && !paused && there) {
+          if (!going) {
+            labelFade = { from: labelsOpacity(), to: 0, waiting: true };
+          }
+          labelsGone = style;
+        } else {
+          labelFade = null;
+          labelsGone = null;
+          labels.set(layout, [], style);
+        }
+      } else {
+        const from = there ? labelsOpacity() : 0;
+        labelsGone = null;
+        labels.set(layout, list, style);
+        if (!fade || paused) {
+          labelFade = null;
+        } else if (going || !there) {
+          labelFade = { from, to: 1, waiting: true };
+        }
+      }
+      if (layout) {
+        labels.show(shownLayout(), labelsOpacity());
+      }
     },
 
     // The stack counts that lie on their stacks: `list` is [{ pieceId, text,
@@ -4463,6 +4626,26 @@ export function createScene(
     // The gap drawn under the board, in squares
     gapShown: () => gapShown,
 
+    // The ease of the layout under way at `now` (the animations' clock), as
+    // the large coordinates are turned on or off: { id, share }, `share`
+    // how far it has gone, from 0 to 1 by the board's easing, and `id`
+    // another for each ease begun; or null. What is drawn in px (the
+    // camera, the DOM over the canvas) eases by it, from where it was
+    // drawn as the ease began.
+    layoutEase(now = clock()) {
+      return formEase
+        ? {
+            id: formEase.id,
+            share: ease(
+              Math.min(
+                Math.max((now - formEase.start) / PIECE_TRANSITION, 0),
+                1
+              )
+            ),
+          }
+        : null;
+    },
+
     // The gap under the board is drawn as `from` (squares) from now, and
     // eases to the layout's from there, the letters in it shown all the
     // while: the scene taking over from a board that showed the gap so, with
@@ -4475,9 +4658,9 @@ export function createScene(
       endGapEase(false);
       if (!paused && Math.abs(from - layout.gap) * layout.unit > GAP_SAME_PX) {
         gapShown = from;
-        easeGap(1);
+        easeGap(true);
       }
-      shapeLayout(withGap(layout, gapShown));
+      shapeLayout(shownLayout());
       shiftReserve();
       shadowsDirty = true;
       invalidate();
@@ -4910,6 +5093,9 @@ export function createScene(
         // The letters' band in that gap as drawn (labels.js gapBand): {
         // opacity, z0, z1 }, or null with none
         letters: labels.gapBand(),
+        // Each band of coordinates on the frame as drawn (labels.js shown),
+        // the letters' first
+        labelBands: labels.shown(),
         // While the board turns, how far it has turned and how high it is
         ...(ride ? { body: { angle: ride.angle, lift: ride.lift } } : {}),
       };

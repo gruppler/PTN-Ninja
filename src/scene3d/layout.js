@@ -332,6 +332,70 @@ export function withGap(layout, gap) {
   };
 }
 
+// What of `layout`, in squares, differs with the large coordinates on the
+// frame or off it, besides the gap: how far its frame and its container
+// reach past its hole on each side ([left, top, right, under]), and its
+// margin. The hole, the board and the panel are the same squares either way.
+export function layoutForm(layout) {
+  const past = (rect) => [
+    layout.hole.x0 - rect.x0,
+    layout.hole.z0 - rect.z0,
+    rect.x1 - layout.hole.x1,
+    rect.z1 - layout.hole.z1,
+  ];
+  return {
+    frame: past(layout.frame),
+    bounds: past(layout.bounds),
+    margin: layout.margin,
+  };
+}
+
+// The form `share` of the way from `from` to `to` (layoutForm's)
+export function mixForms(from, to, share) {
+  const mix = (a, b) => a + (b - a) * share;
+  return {
+    frame: from.frame.map((v, i) => mix(v, to.frame[i])),
+    bounds: from.bounds.map((v, i) => mix(v, to.bounds[i])),
+    margin: mix(from.margin, to.margin),
+  };
+}
+
+// `layout` with `form` (layoutForm's) instead of its own: its frame and its
+// container that far past its hole, as it is (withGap's too). Nothing
+// changes size.
+export function withForm(layout, form) {
+  const { hole } = layout;
+  const round = ([left, top, right, under]) => ({
+    x0: hole.x0 - left,
+    z0: hole.z0 - top,
+    x1: hole.x1 + right,
+    z1: hole.z1 + under,
+  });
+  const bounds = round(form.bounds);
+  return {
+    ...layout,
+    margin: form.margin,
+    frame: round(form.frame),
+    bounds,
+    center: { x: (bounds.x0 + bounds.x1) / 2, z: (bounds.z0 + bounds.z1) / 2 },
+  };
+}
+
+// How far apart two layouts of one shape are drawn, in px, the gap between
+// the board and the panel aside: the most that an edge of the frame or the
+// container, the board's place in the container or the board's width
+// differs
+export function layoutsApart(a, b) {
+  const [fa, fb] = [layoutForm(a), layoutForm(b)];
+  return Math.max(
+    ...fa.frame.map((v, i) => Math.abs(v * a.unit - fb.frame[i] * b.unit)),
+    ...fa.bounds.map((v, i) => Math.abs(v * a.unit - fb.bounds[i] * b.unit)),
+    Math.abs(a.unit - b.unit) * a.size,
+    Math.abs(a.board.x - b.board.x),
+    Math.abs(a.board.y - b.board.y)
+  );
+}
+
 // A square's ring, as the game numbers it (Game/Board/Square.js): 1 on the
 // edge, counting inward
 export const ringOf = (file, rank, size) => {
@@ -669,7 +733,7 @@ export function frameLabels(layout, metrics, labels) {
       x: i - half,
       z: layout.gap
         ? size / 2 + layout.gap / 2
-        : metrics.vertical
+        : metrics.vertical && !layout.panel
         ? (hole.z1 + frame.z1) / 2
         : hole.z1 + ((1.5 - 0.5) * metrics.em) / unit,
       align: "center",
@@ -678,8 +742,9 @@ export function frameLabels(layout, metrics, labels) {
   // (how much less frame the numbers have outside them than inside)
   const short =
     hole.x0 - bounds.x0 - metrics.rankWidth / unit - (bounds.x0 - frame.x0);
+  // (up to 2 px short, they keep their place)
   const left =
-    metrics.vertical && short > 0 ? bounds.x0 - short / 2 : bounds.x0;
+    metrics.vertical && short * unit > 2 ? bounds.x0 - short / 2 : bounds.x0;
   labels.y.forEach((text, i) => {
     list.push({ text, x: left, z: half - i, align: "left" });
   });
