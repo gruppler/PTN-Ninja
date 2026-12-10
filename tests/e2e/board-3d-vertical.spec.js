@@ -3566,6 +3566,136 @@ test("everything on the 2D board keeps to the board's width as it eases with the
   }
 });
 
+// A change of the Vertical Layout Style on a desktop, where the board's
+// height sets its size, eases the board's size as a toggle of the large
+// coordinates does: the board drawn at the size it goes to from the start
+// (every piece's em, Piece.vue's font-size, the same in every frame, so
+// that no piece's style is worked out anew in a frame, and no outline's
+// shadow eased after it), and scaled to the board's width in each frame,
+// what is on the board keeping to it. Frames are judged by the time from
+// the change (the ease was there to be looked at for at least half its
+// time, slowed to a quarter), never by how many there were.
+test("a change of the Vertical Layout Style draws the 2D board at its new size, scaled", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await loadPTN(page, FULL_8X8);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  await setUI(page, "verticalLayoutAuto", false);
+  await setUI(page, "verticalLayout", true);
+  await setUI(page, "verticalLayoutStyle", "compact");
+  await find(page, "Board");
+  try {
+    for (const style of ["full", "compact"]) {
+      await boardSettled(page, true);
+      const cdp = await slowAnimations(page, 0.25);
+      let frames;
+      try {
+        frames = await page.evaluate(async (style) => {
+          const { Board } = window.__vm;
+          const container = document.querySelector(".board-container");
+          const board = container.querySelector(".board");
+          const size = window.app.$store.state.game.config.size;
+          const rect = (el) => el.getBoundingClientRect();
+          const stroke = (stone) => {
+            const spread = /([\d.]+)px inset/.exec(
+              getComputedStyle(stone).boxShadow
+            );
+            return spread
+              ? (parseFloat(spread[1]) * rect(stone).width) / stone.offsetWidth
+              : null;
+          };
+          const shot = () => {
+            const b = rect(board);
+            const stones = [
+              ...board.querySelectorAll(
+                ".piece > .stone:not(.ring):not(.unplayed)"
+              ),
+            ];
+            return {
+              unit: b.width / size,
+              em: parseFloat(
+                getComputedStyle(board.querySelector(".piece")).fontSize
+              ),
+              squares: [...board.querySelectorAll(".square")].map((el) => {
+                const r = rect(el);
+                return [r.left - b.left, r.top - b.top];
+              }),
+              stones: stones.map((el) => {
+                const r = rect(el);
+                return [r.left - b.left, r.top - b.top, r.width];
+              }),
+              strokes: stones.slice(0, 16).map(stroke),
+              shadows: board
+                .getAnimations({ subtree: true })
+                .filter((a) => a.transitionProperty === "box-shadow").length,
+            };
+          };
+          const list = [];
+          const start = performance.now();
+          await window.app.$store.dispatch("ui/SET_UI", [
+            "verticalLayoutStyle",
+            style,
+          ]);
+          for (let i = 0; i < 600; i++) {
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            list.push({
+              easing: Boolean(Board.styleSize),
+              t: performance.now() - start,
+              ...shot(),
+            });
+            if (!Board.styleSize && Board.styleFrame === null && i > 2) break;
+          }
+          return list;
+        }, style);
+      } finally {
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        await cdp.detach();
+      }
+      const rest = frames[frames.length - 1];
+      const easing = frames.filter((f) => f.easing);
+      expect(easing.length, style).toBeGreaterThan(0);
+      expect(easing[easing.length - 1].t, style).toBeGreaterThan(
+        0.5 * (300 / 0.25)
+      );
+      // (the board's size changes by more than a few px)
+      expect(Math.abs(easing[0].unit - rest.unit) * 8, style).toBeGreaterThan(
+        5
+      );
+      const faults = [];
+      easing.forEach((f, i) => {
+        if (Math.abs(f.em - rest.em) > 0.01) {
+          faults.push(`frame ${i}, em ${f.em} (at rest ${rest.em})`);
+        }
+        if (f.shadows) {
+          faults.push(`frame ${i}, ${f.shadows} outlines eased after`);
+        }
+        const k = f.unit / rest.unit;
+        const off = (kind, values, ends, bar) =>
+          values.forEach((v, j) =>
+            [].concat(v).forEach((x, n) => {
+              const end = [].concat(ends[j])[n];
+              if (x === null || end === null) return;
+              const by = Math.abs(x - end * k);
+              if (by > bar) {
+                faults.push(`frame ${i}, ${kind} ${j}: ${by.toFixed(2)}`);
+              }
+            })
+          );
+        off("square", f.squares, rest.squares, 0.5);
+        off("stone", f.stones, rest.stones, 0.5);
+        off("stroke", f.strokes, rest.strokes, 0.1);
+      });
+      expect(faults.slice(0, 5), style).toEqual([]);
+    }
+  } finally {
+    await setUI(page, "verticalLayoutStyle", "compact");
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // A toggle of the large coordinates in 2D is let go early only once the
 // ease's time is over by the document's clock, which its transitions run
 // by: frames that stop coming for longer than the ease would take at real

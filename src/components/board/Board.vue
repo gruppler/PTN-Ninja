@@ -459,9 +459,9 @@ export default {
       squareSizeEnd: null,
       // While easeLabels eases
       labelsEasing: false,
-      // While easeLabels eases the board's size: the board is drawn at the
-      // size it is going to (squareSizeEnd) from the start, scaled to the
-      // size it has on the way (scaleLabels)
+      // While easeLabels, or easeStyle (scaleStyle), eases the board's size:
+      // the board is drawn at the size it is going to (squareSizeEnd) from
+      // the start, scaled to the size it has on the way (scaleLabels)
       labelScaling: false,
       // While the gap between the board and the reserve under it eases, as
       // the large coordinates are turned on or off (largeLabels)
@@ -2017,6 +2017,7 @@ export default {
         this.styleSize = { from: this.squareSize, to: ahead };
         this.squareSizeEnd = ahead;
         this.sizeHeld = true;
+        this.scaleStyle();
       }
       this.easeGap();
       this.styleFrame = requestAnimationFrame(this.styleStep);
@@ -2066,8 +2067,19 @@ export default {
           ? Math.min(Math.max((share - size.share) / way, 0), 1)
           : 1;
         this.squareSize = size.from + (size.to - size.from) * p;
+        if (this.labelScaling) {
+          this.scaleLabels(this.squareSize);
+        }
       }
       this.styleFrame = requestAnimationFrame(this.styleStep);
+    },
+    // easeStyle's ease of the board's size (styleSize), as a toggle of the
+    // large coordinates eases it: the board drawn at the size it goes to
+    // from the start, scaled each frame to the size it has on the way
+    // (scaleLabels), so that no piece's style is worked out anew in a frame
+    scaleStyle() {
+      this.labelScaling = true;
+      this.scaleLabels(this.squareSize);
     },
     // easeStyle's ease is over: the panel as deep as its style has it, and
     // the board's size the one taken ahead; or, `cut` short by another, the
@@ -2410,6 +2422,7 @@ export default {
         this.styleSize = { from: this.squareSize, to: ahead };
         this.squareSizeEnd = ahead;
         this.sizeHeld = true;
+        this.scaleStyle();
       }
       this.depthEasing = true;
       cancelAnimationFrame(this.styleFrame);
@@ -2493,7 +2506,8 @@ export default {
       }
       this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
     },
-    // A frame of easeLabels's ease of the board's size, `size` on the way:
+    // A frame of easeLabels's (or easeStyle's) ease of the board's size,
+    // `size` on the way:
     // all that is sized from the board's square size (the pieces and their
     // strokes, the squares and what is on them, the analysis drawn over
     // them) is laid out at the size it is going to, and scaled to the
@@ -4757,9 +4771,12 @@ $radius: 0.35em;
   // While the square size eases (Board's easeLabels), what is sized in its
   // em and would ease after it (the stones' and rings' outlines and
   // shadows, Piece.vue's box-shadow) follows it frame by frame, not each
-  // frame's change eased after it. All else runs as it would: a move,
-  // a selection or a road played meanwhile still eases. (Piece.vue's lists
-  // without box-shadow.)
+  // frame's change eased after it; so too while it is scaled there
+  // (.labels-scaling, as easeStyle has it too), where it is drawn at the
+  // size it goes to from the start, never eased there, which would run a
+  // transition on every piece each frame. All else runs as it would: a
+  // move, a selection or a road played meanwhile still eases. (Piece.vue's
+  // lists without box-shadow.)
   // While the board's size eases by scaling it (Board's scaleLabels): the
   // board's em, which nothing in it sizes by, held, so that a frame's new
   // em for the coordinates and the header is not passed on into every
@@ -4778,7 +4795,8 @@ $radius: 0.35em;
       transition-property: transform, opacity;
     }
   }
-  &.labels-easing .piece .stone {
+  &.labels-easing .piece .stone,
+  &.labels-scaling .piece .stone {
     transition-property: opacity, transform, width, height, left, border-radius,
       --stone-fill, --stone-stroke;
     &.instant-radius {
