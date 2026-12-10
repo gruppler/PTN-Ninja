@@ -1591,10 +1591,18 @@ export function createScene(
     });
   };
 
-  // Draws a frame now
+  // Draws a frame now. (An ease taken over from the 2D board, which starts
+  // with the first frame of the loop that draws it, does not start here:
+  // startOf.)
+  let drawingNow = false;
   const drawNow = () => {
     cancel();
-    draw();
+    drawingNow = true;
+    try {
+      draw();
+    } finally {
+      drawingNow = false;
+    }
     if (busy()) {
       invalidate();
     }
@@ -3537,23 +3545,43 @@ export function createScene(
     }
   };
 
+  // When an ease of the layout (formEase, gapEase) started: for one taken
+  // over from the 2D board (its `start` null), the first frame of the loop
+  // that steps it, so that it goes on from the 2D board's last frame
+  // however long the scene took to show; a frame drawn at once before that
+  // (drawNow) draws it where it starts
+  const startOf = (easing, now) => {
+    if (easing.start === null) {
+      if (drawingNow) {
+        return now;
+      }
+      easing.start = now;
+    }
+    return easing.start;
+  };
+
   // The rest of the layout's ease is `now` on its way (the gap's ease
   // shapes the layout with it, whichever steps first)
   const tickForm = (now) => {
     if (formEase) {
-      formEase.t = Math.min((now - formEase.start) / PIECE_TRANSITION, 1);
+      formEase.t = Math.min(
+        (now - startOf(formEase, now)) / PIECE_TRANSITION,
+        1
+      );
     }
   };
 
   // The frame and the container ease from `from` (their reach as drawn) to
   // the layout's, over PIECE_TRANSITION and the board's easing, from now
-  const easeForm = (from) => {
+  // (`held`: from the first frame drawn with it, not from now: taken over
+  // from the 2D board, whose last frame it goes on from)
+  const easeForm = (from, held = false) => {
     const animation = formEase
       ? formEase.animation
       : {
           gap: true,
           step(now) {
-            if ((now - formEase.start) / PIECE_TRANSITION >= 1) {
+            if ((now - startOf(formEase, now)) / PIECE_TRANSITION >= 1) {
               endFormEase();
               return true;
             }
@@ -3566,7 +3594,18 @@ export function createScene(
           },
           finish: () => endFormEase(),
         };
-    formEase = { from, start: clock(), t: 0, id: ++formEases, animation };
+    // (coordinates coming or going with one cut short go on from what
+    // they show)
+    if (labelFade && !labelFade.waiting) {
+      labelFade.from = labelsOpacity();
+    }
+    formEase = {
+      from,
+      start: held ? null : clock(),
+      t: 0,
+      id: ++formEases,
+      animation,
+    };
     if (labelFade) {
       labelFade.waiting = false;
     }
@@ -3598,7 +3637,7 @@ export function createScene(
       : {
           gap: true,
           step(now) {
-            const t = (now - gapEase.start) / PIECE_TRANSITION;
+            const t = (now - startOf(gapEase, now)) / PIECE_TRANSITION;
             if (t >= 1) {
               endGapEase();
               return true;
@@ -3615,7 +3654,8 @@ export function createScene(
     gapEase = {
       from: gapShown,
       to: layout.gap,
-      start: clock(),
+      // (taken over: from the first frame drawn with it)
+      start: takeover ? null : clock(),
       animation,
       t: 0,
       takeover,
@@ -4626,6 +4666,14 @@ export function createScene(
     // The gap drawn under the board, in squares
     gapShown: () => gapShown,
 
+    // How far a toggle of the large coordinates has eased, from 0 to 1, or
+    // null with none under way; how much the coordinates on the frame are
+    // shown meanwhile; and the layout as drawn (its frame's and
+    // container's reach, and its gap, on their way)
+    easeShare: () => easeShare(),
+    labelsOpacity: () => labelsOpacity(),
+    layoutShown: () => (layout ? shownLayout() : null),
+
     // The ease of the layout under way at `now` (the animations' clock), as
     // the large coordinates are turned on or off: { id, share }, `share`
     // how far it has gone, from 0 to 1 by the board's easing, and `id`
@@ -4638,7 +4686,12 @@ export function createScene(
             id: formEase.id,
             share: ease(
               Math.min(
-                Math.max((now - formEase.start) / PIECE_TRANSITION, 0),
+                Math.max(
+                  formEase.start === null
+                    ? 0
+                    : (now - formEase.start) / PIECE_TRANSITION,
+                  0
+                ),
                 1
               )
             ),
@@ -4664,6 +4717,25 @@ export function createScene(
       shiftReserve();
       shadowsDirty = true;
       invalidate();
+    },
+
+    // The scene, just shown, takes a toggle of the large coordinates over
+    // from the 2D board, which was easing with it: an ease of the layout
+    // begins from now (layoutEase), for what is drawn in px to ease by from
+    // where the 2D board had it, the layout itself as it is; and the
+    // coordinates on the frame, if any, go on to all from `open` shown.
+    // Its id, or null with none begun.
+    easeLayoutFrom({ open }) {
+      if (disposed || lost || paused || !layout) {
+        return null;
+      }
+      easeForm(formShown(), true);
+      if (labels.count() > 0 && open !== null && open < 1) {
+        labelFade = { from: open, to: 1, waiting: false };
+      }
+      labels.show(shownLayout(), labelsOpacity());
+      invalidate();
+      return formEase.id;
     },
 
     // The animations' clock now, in seconds, as `drive`'s step is given it

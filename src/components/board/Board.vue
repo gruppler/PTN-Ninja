@@ -50,6 +50,7 @@
       ref="scene"
       @ready="sceneReady"
       @settled="sceneRehover"
+      @layout-eased="sceneLabelsEasing = false"
       @targets="sceneRehover"
       @lost="sceneLost"
       @unavailable="sceneUnavailable"
@@ -75,6 +76,8 @@
         highlighter: isHighlighting,
         'show-unplayed-pieces': $store.state.ui.unplayedPieces,
         'labels-between': labelsBetween,
+        'large-labels': largeLabels,
+        'labels-held': labelsHeld !== null,
         'gap-easing': gapEasing,
         'gap-settling': gapSettling,
         'labels-easing': labelsEasing,
@@ -254,9 +257,9 @@ import {
   turnSign,
 } from "./dragTurn";
 import { wheelDeltaY } from "../../utilities";
-import { EMK, UNPLAYED, boardWidth, letterInk } from "./boardSize";
+import { EMK, UNPLAYED, boardWidth } from "./boardSize";
+import { letterInk } from "../../utils/letterInk";
 import { animationSpeedOf } from "../../utils/animationSpeed";
-import { HOVER_MS, easeHover } from "../../utils/easing";
 import {
   boardTogglesLength,
   fullscreenCapable,
@@ -294,7 +297,7 @@ const OBSERVER_DEBOUNCE = 100;
 // How long the 2D board's ease to a square size taken ahead
 // ($generic-hover-transition's 0.3 s) goes on with no frame drawn before it
 // is let go, in ms (Board's labelsEaseStale): that, and an observer's report
-const SIZE_EASE_MS = HOVER_MS + OBSERVER_DEBOUNCE + 100;
+const SIZE_EASE_MS = ANIMATION_MS + OBSERVER_DEBOUNCE + 100;
 // How long a turn or zoom of the view may go with no input of its own, in
 // ms, and still count as under way for a change of Quality tier (its end
 // may have gone unseen)
@@ -450,8 +453,11 @@ export default {
       // large coordinates takes it (largeLabels): the px per square, the
       // board's place, the frame, the gap and the coordinates, together
       sceneLabelsEasing: false,
+      // The scene's state mid-toggle, held by the 2D board (takeLabels):
+      // { open, gap, width }, or null
+      labelsHeld: null,
       // How tall a letter with an ascender is in the coordinates' font, in
-      // em (boardSize.js letterInk; measureInk): the letters between the
+      // em (utils/letterInk.js; measureInk): the letters between the
       // board and the reserve under it are centred by it (.x-axis)
       axisInk: 0.75,
       scale: 1,
@@ -1176,6 +1182,14 @@ export default {
         "--reserve-gap-frame": this.reserveGapFrame + "px",
         "--axis-ink": this.axisInk,
       };
+      // What the scene had on screen of a toggle of the large coordinates
+      // as it was left (takeLabels), held until the 2D board eases on from
+      // there: its width, its gap's row, and how far open they are
+      if (this.labelsHeld) {
+        style.width = this.labelsHeld.width + "px";
+        style["--labels-open"] = this.labelsHeld.open;
+        style["--reserve-gap-row"] = this.labelsHeld.gap + "px";
+      }
       // A centred board with the taller gap grows down only, its top where
       // the 2D board's is: down by half of what its gap has more than the
       // 2D board's. Only where there is that gap (the reserve under the
@@ -1715,6 +1729,14 @@ export default {
       this.gapLetters = [];
       gone.forEach((done) => done());
     },
+    // A toggle of the large coordinates in 3D that the scene has found
+    // nothing to ease for is over
+    sceneLabelsStale() {
+      const scene = this.$refs.scene;
+      if (!scene || !scene.layoutEasing()) {
+        this.sceneLabelsEasing = false;
+      }
+    },
     // The gap under the board as the board under the canvas has it now, in
     // its own px (its row, wherever a transition has it); null with none
     gapRowNow() {
@@ -1799,28 +1821,30 @@ export default {
     // and rings, and each coordinates' line's --axis-open (axisEnter,
     // axisLeave). The board's observer's sizes on the way are not taken
     // meanwhile (sizeHeld).
-    easeLabels(to) {
+    easeLabels(to, taken = false) {
       cancelAnimationFrame(this.labelEaseFrame);
       // One cut short: what was leaving goes now, and what comes in its
-      // place starts from where it was
-      this.axisSeed = {};
-      this.axesEasing = this.axesEasing.filter((axis) => {
-        if (axis.to) {
-          return true;
-        }
-        this.axisSeed[axis.kind] = this.axisOpen(axis.el);
-        axis.done();
-        return false;
-      });
+      // place starts from where it was. (Not what was taken over from the
+      // scene as it left: that goes on.)
+      if (!taken) {
+        this.axesEasing = this.axesEasing.filter((axis) => {
+          if (axis.to) {
+            return true;
+          }
+          axis.done();
+          return false;
+        });
+      }
       const from = this.squareSize;
-      // (timed by the document's timeline, as the container's width
-      // transition is, and from when that started; with none, from the
-      // frame after the one that draws the change, as one would)
+      // How far open the coordinates are on screen (--labels-open), and
+      // where that goes
+      const open = this.labelsOpenNow();
+      const end = this.largeLabels ? 1 : 0;
       this.labelEase = {
         from,
         to: to === null ? from : to,
-        drawn: false,
-        start: null,
+        open: open === null ? 1 - end : open,
+        end,
       };
       this.labelsEasing = true;
       if (to !== null) {
@@ -1831,6 +1855,117 @@ export default {
       clearTimeout(this.sizeHoldTimer);
       this.sizeHoldTimer = setTimeout(this.labelsEaseStale, SIZE_EASE_MS);
       this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
+    },
+    // The 2D board, shown again while the scene's layout eased with a
+    // toggle of the large coordinates, takes what the scene had on screen
+    // (`left`: BoardScene's labelsShown) and holds it, to ease on from
+    // there once its transitions are on again (releaseLabels): the board's
+    // width, the container's, the gap's row and how far open the
+    // coordinates are; their lines as far open, those that were going
+    // (kept by axisLeave) too.
+    takeLabels(left) {
+      const ahead = this.squareSizeAhead;
+      this.sizeEased();
+      this.gapEased();
+      this.gapSettleOwed = false;
+      this.reserveGapFrame = 0;
+      this.labelsHeld = { open: left.open, gap: left.gap, width: left.width };
+      this.labelsOwed = true;
+      if (ahead !== null) {
+        this.squareSize = left.board;
+        this.squareSizeEnd = ahead;
+        this.sizeHeld = true;
+      }
+      const hold = (el, kind, to, done) => {
+        if (this.axisInGap(kind)) {
+          // (shown as far as --labels-open, with the gap)
+          if (!to) this.gapLetters.push(done);
+          return;
+        }
+        el.style.setProperty("--axis-open", left.open);
+        el.classList.add("axis-easing");
+        this.axesEasing.push({ el, kind, to, done });
+      };
+      const going = this.sceneAxes;
+      this.sceneAxes = [];
+      going.forEach(({ el, kind, done }) => hold(el, kind, 0, done));
+      const container = this.$refs.container;
+      if (container && this.largeLabels) {
+        [
+          ["x", ".x-axis"],
+          ["y", ".y-axis"],
+        ].forEach(([kind, selector]) => {
+          const el = container.querySelector(selector);
+          if (el && !going.some((axis) => axis.el === el)) {
+            hold(el, kind, 1, () => {});
+          }
+        });
+      }
+    },
+    // What a toggle of the large coordinates has on screen on the 2D board
+    // as it eases, for the scene to carry on from (BoardScene's
+    // easeLabelsFrom): { open, gap, unit, centre }, how far open they are,
+    // and in px the gap under the board, a square, and the board's middle
+    // across the space (null where the board is turned or tilted)
+    labelsShown() {
+      const container = this.$refs.container;
+      const wrapper = this.$refs.wrapper;
+      const board = container ? container.querySelector(".board") : null;
+      const open = this.labelsOpenNow();
+      if (!board || !wrapper || open === null) return null;
+      const flat = /^(none|matrix\(1, 0, 0, 1, )/.test(
+        getComputedStyle(container).transform
+      );
+      const rect = board.getBoundingClientRect();
+      return {
+        open,
+        // (the gap under the board, as its row has it)
+        gap: this.gapRowNow(),
+        unit: (flat ? rect.width : this.squareSize) / this.config.size,
+        centre: flat
+          ? rect.left + rect.width / 2 - wrapper.getBoundingClientRect().left
+          : null,
+      };
+    },
+    // What takeLabels holds eases on to the 2D board's own, from now
+    releaseLabels() {
+      if (!this.labelsOwed) return;
+      this.labelsOwed = false;
+      this.easeLabels(this.sizeHeld ? this.squareSizeEnd : null, true);
+      if (this.isVertical && this.$store.state.ui.unplayedPieces) {
+        this.easeGap();
+      }
+      this.labelsHeld = null;
+    },
+    // What takeLabels holds is let go: the 2D board is as it ends, at once
+    dropLabels() {
+      if (!this.labelsOwed && !this.labelsHeld) return;
+      this.labelsOwed = false;
+      this.labelsHeld = null;
+      this.sizeEased();
+      this.gapEased();
+    },
+    // The coordinates' lines that stayed, shut, while the scene's layout
+    // eased as they were turned off (axisLeave) go
+    sceneAxesGone() {
+      const gone = this.sceneAxes;
+      this.sceneAxes = [];
+      gone.forEach(({ done }) => done());
+      // (the scene's measurements are of the board without them)
+      if (gone.length && this.sceneWanted) {
+        this.$nextTick(this.measureScene);
+      }
+    },
+    // How far open the large coordinates are, from 0 to 1, wherever the
+    // container's transition has it (--labels-open); null with none
+    labelsOpenNow() {
+      const container = this.$refs.container;
+      const open = container
+        ? parseFloat(
+            getComputedStyle(container).getPropertyValue("--labels-open")
+          )
+        : NaN;
+      return isFinite(open) ? open : null;
     },
     // easeLabels's ease is let go once its frames have stopped coming for
     // SIZE_EASE_MS (a hidden page draws none)
@@ -1845,7 +1980,11 @@ export default {
         this.sizeEased();
       }
     },
-    // A frame of easeLabels's ease
+    // A frame of easeLabels's ease: the square size and the coordinates'
+    // lines are as far on their way as the container's --labels-open is on
+    // its own (one clock and one curve for them, the container's width,
+    // the gap and the letters in it; cut short, each goes on from where it
+    // is, as that transition does)
     labelsEaseStep() {
       this.labelEaseFrame = null;
       const ease = this.labelEase;
@@ -1853,46 +1992,20 @@ export default {
         return;
       }
       this.labelEaseAt = performance.now();
-      const now = document.timeline.currentTime;
-      if (ease.start === null) {
-        const container = this.$refs.container;
-        const width = container
-          ? container
-              .getAnimations()
-              .find(
-                (animation) =>
-                  animation.transitionProperty === "width" &&
-                  animation.startTime !== null
-              )
-          : null;
-        if (width) {
-          ease.start = width.startTime;
-        } else if (ease.drawn) {
-          ease.start = now;
-        } else {
-          ease.drawn = true;
-          this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
-          return;
-        }
-      }
-      const t = (now - ease.start) / HOVER_MS;
-      if (t >= 1) {
+      const open = this.labelsOpenNow();
+      if (open === null || Math.abs(open - ease.end) < 1e-4) {
         this.sizeEased();
         return;
       }
-      const p = easeHover(t);
+      const way = ease.end - ease.open;
+      const p = way ? Math.min(Math.max((open - ease.open) / way, 0), 1) : 1;
       if (this.sizeHeld) {
         this.squareSize = ease.from + (ease.to - ease.from) * p;
       }
-      this.axesEasing.forEach(({ el, from, to }) =>
-        el.style.setProperty("--axis-open", from + (to - from) * p)
+      this.axesEasing.forEach(({ el }) =>
+        el.style.setProperty("--axis-open", open)
       );
       this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
-    },
-    // How far open a coordinates' line is, from 0 to 1
-    axisOpen(el) {
-      const open = el.style.getPropertyValue("--axis-open");
-      return open === "" ? 1 : parseFloat(open);
     },
     // Whether a coordinates' line (of `kind`) is the letters' between the
     // board and the reserve under it: their place is the gap, which eases
@@ -1915,19 +2028,27 @@ export default {
         done();
         return;
       }
-      const from = kind in this.axisSeed ? this.axisSeed[kind] : 0;
-      el.style.setProperty("--axis-open", from);
+      el.style.setProperty("--axis-open", this.labelEase.open);
       el.classList.add("axis-easing");
-      this.axesEasing.push({ el, kind, from, to: 1, done });
+      this.axesEasing.push({ el, kind, to: 1, done });
     },
     // A coordinates' line goes: it shuts with the board's ease, or, with
     // none, goes at once
     axisLeave(el, done) {
       const kind = el.classList.contains("y-axis") ? "y" : "x";
       this.axesEasing = this.axesEasing.filter((axis) => axis.el !== el);
+      if (this.sceneShowing && this.sceneLabelsEasing) {
+        // In 3D, while the scene's layout eases with them, the line stays,
+        // shut (it takes no room: the scene is measured without it), for
+        // the 2D board to carry on with if the scene is left meanwhile
+        // (takeLabels); else it goes as that ease ends
+        el.style.setProperty("--axis-open", 0);
+        this.sceneAxes.push({ el, kind, done });
+        return;
+      }
       if (this.axisInGap(kind) && this.gapEasing && !this.sceneShowing) {
         // The letters in the gap stay till it has shut, shown as far as it
-        // is open (--gap-letters)
+        // is open (--labels-open)
         this.gapLetters.push(done);
         return;
       }
@@ -1935,10 +2056,9 @@ export default {
         done();
         return;
       }
-      const from = this.axisOpen(el);
-      el.style.setProperty("--axis-open", from);
+      el.style.setProperty("--axis-open", this.labelEase.open);
       el.classList.add("axis-easing");
-      this.axesEasing.push({ el, kind, from, to: 0, done });
+      this.axesEasing.push({ el, kind, to: 0, done });
     },
     // The board has eased to its new size (or, with no frame drawn, the time
     // it would take has gone by; or what it eases with went at once): the
@@ -1951,7 +2071,6 @@ export default {
       const ease = this.labelEase;
       this.labelEase = null;
       this.labelsEasing = false;
-      this.axisSeed = {};
       const axes = this.axesEasing;
       this.axesEasing = [];
       axes.forEach(({ el, done }) => {
@@ -3223,6 +3342,17 @@ export default {
     this.sceneSwitchFrame = null;
     this.gapSettleFrame = null;
     this.sceneGapLeft = null;
+    // What the scene had on screen of a toggle of the large coordinates as
+    // it was left (BoardScene's labelsShown), or null
+    this.sceneLabelsLeft = null;
+    // What the 2D board had on screen of one as the scene showed
+    // (labelsShown), or null
+    this.labelsLeft = null;
+    // The coordinates' lines kept while the scene's layout eases as they
+    // are turned off: [{ el, kind, done }]
+    this.sceneAxes = [];
+    // Whether what takeLabels holds has yet to ease on (releaseLabels)
+    this.labelsOwed = false;
     this.gapHeld = false;
     this.sceneReleaseTimer = null;
     // When the view's turn or zoom last had input (sceneUserBusy); and
@@ -3298,7 +3428,6 @@ export default {
     // The coordinates' lines opening or shutting with it ({ el, kind, from,
     // to, done }), and where those cut short had got to, by kind
     this.axesEasing = [];
-    this.axisSeed = {};
   },
   mounted() {
     this.watchSpace(true);
@@ -3323,6 +3452,7 @@ export default {
     clearTimeout(this.zoomFitTimer);
     clearTimeout(this.gapEaseTimer);
     clearTimeout(this.sceneLabelsTimer);
+    cancelAnimationFrame(this.labelsLeftFrame);
     clearTimeout(this.sizeHoldTimer);
     cancelAnimationFrame(this.labelEaseFrame);
     this.listenForPinch(false);
@@ -3348,14 +3478,20 @@ export default {
       // coordinates' em, the pieces' strokes), eases to that size with the
       // container's width or the coordinates' column, in either layout
       // (easeLabels); in 3D, or where nothing eases, it is there at once
+      // (In 3D the scene's layout eases whole with them, from now until
+      // that ease has ended, as the scene tells (layout-eased), or the
+      // layout jumps (resizing) or the scene is left. Where the scene finds
+      // nothing to ease, that is told by none being under way once it has
+      // been measured with them, and again by the board's observers.)
+      this.dropLabels();
+      this.sceneAxesGone();
       clearTimeout(this.sceneLabelsTimer);
       this.sceneLabelsEasing = this.sceneShowing && this.sceneEases;
       if (this.sceneLabelsEasing) {
-        // (until the scene has been measured with them, and again by the
-        // board's observers)
-        this.sceneLabelsTimer = setTimeout(() => {
-          this.sceneLabelsEasing = false;
-        }, ANIMATION_MS / this.animationSpeed + 2 * OBSERVER_DEBOUNCE);
+        this.sceneLabelsTimer = setTimeout(
+          this.sceneLabelsStale,
+          3 * OBSERVER_DEBOUNCE
+        );
       }
       let ahead = this.size ? this.squareSizeAhead : null;
       if (ahead !== null && Math.abs(ahead - this.squareSize) <= 1) {
@@ -3400,6 +3536,9 @@ export default {
     // (a settle that waited for the layout's jump to end: a frame on, with
     // the board drawn where it is and its transitions on again)
     resizing(resizing) {
+      if (resizing) {
+        this.sceneLabelsEasing = false;
+      }
       if (!resizing && this.gapSettleOwed) {
         cancelAnimationFrame(this.gapSettleFrame);
         this.gapSettleFrame = requestAnimationFrame(() => this.settleGap());
@@ -3408,8 +3547,38 @@ export default {
     // What the board's square size eases with goes at once from now: so
     // does it
     labelsEase(eases) {
-      if (!eases) {
+      if (this.labelsOwed) {
+        // (what was taken over from the scene eases on once it can; with
+        // the board's animations off, it is there at once)
+        if (eases) {
+          this.releaseLabels();
+        } else if (this.disableAnimations) {
+          this.dropLabels();
+        }
+      } else if (!eases) {
+        // (cut short for the scene, which shows now or is about to: what
+        // is on screen of it, for the scene to carry on from if it shows
+        // at once; the sceneShowing watcher gives it)
+        this.labelsLeft =
+          this.sceneWanted && this.labelEase && !this.disableAnimations
+            ? this.labelsShown()
+            : null;
+        // (not once a frame has been drawn without it)
+        cancelAnimationFrame(this.labelsLeftFrame);
+        this.labelsLeftFrame = requestAnimationFrame(() => {
+          this.labelsLeftFrame = requestAnimationFrame(() => {
+            this.labelsLeft = null;
+          });
+        });
         this.sizeEased();
+      }
+    },
+    // (the scene's layout has eased, or goes at once: the lines kept for
+    // it go)
+    sceneLabelsEasing(easing) {
+      if (!easing) {
+        clearTimeout(this.sceneLabelsTimer);
+        this.sceneAxesGone();
       }
     },
     // (the reserve shown or hidden: the gap at once)
@@ -3514,6 +3683,11 @@ export default {
           // (what the scene draws of its taller gap as it is left, for the
           // 2D board to take over: the sceneShowing watcher)
           this.sceneGapLeft = this.sceneGapDrawn();
+          // (and of a toggle of the large coordinates its layout eases with)
+          this.sceneLabelsLeft =
+            this.$refs.scene && !this.disableAnimations
+              ? this.$refs.scene.labelsShown()
+              : null;
           // A gap held for the scene to take over (holdGap), and the scene
           // has not shown: the 2D board eases on to its own from there
           if (this.gapHeld && !this.sceneShowing) {
@@ -3538,6 +3712,7 @@ export default {
           }
           return;
         }
+        this.dropLabels();
         this.holdGap();
         // A scene whose context was lost while out of sight is made again,
         // behind the spinner, not waited for
@@ -3645,8 +3820,18 @@ export default {
       this.gapHeld = false;
       if (showing) {
         if (extra && !this.disableAnimations) gapFrom = this.gapRowNow();
+        // (the gap of a toggle of the large coordinates cut short for the
+        // scene, as it was on screen: labelsShown)
+        if (this.labelsLeft && this.labelsLeft.gap !== null) {
+          gapFrom = this.labelsLeft.gap;
+        }
         this.gapSettleOwed = false;
         this.gapEased();
+      } else if (this.sceneLabelsLeft && this.size) {
+        // (mid-toggle of the large coordinates: the 2D board takes all of
+        // it over, the gap too)
+        this.takeLabels(this.sceneLabelsLeft);
+        this.sceneLabelsLeft = null;
       } else if (this.reserveGapFrame) {
         if (this.disableAnimations) {
           this.reserveGapFrame = 0;
@@ -3657,11 +3842,21 @@ export default {
           this.gapSettleOwed = true;
         }
       }
+      if (!showing) {
+        this.sceneLabelsEasing = false;
+      }
       this.sceneSwitching = true;
       this.$nextTick(() => {
         if (gapFrom !== null && this.sceneShowing && this.$refs.scene) {
           this.$refs.scene.easeGapFrom(gapFrom);
         }
+        // (and a toggle of the large coordinates the 2D board was easing
+        // with: the scene's layout eases on with it)
+        if (this.labelsLeft && this.sceneShowing && this.$refs.scene) {
+          this.sceneLabelsEasing = true;
+          this.$refs.scene.easeLabelsFrom(this.labelsLeft);
+        }
+        this.labelsLeft = null;
         if (this.$refs.container) {
           getComputedStyle(this.$refs.container).transform;
         }
@@ -3704,11 +3899,16 @@ $radius: 0.35em;
   inherits: false;
   initial-value: 0px;
 }
-// How much the letters between the board and the reserve under it are
-// shown, from 0 to 1: registered so that it eases with the gap's row
-@property --gap-letters {
+// How far open the large coordinates are, from 0 (off) to 1 (on):
+// registered so that it eases, with the gap's row and the container's
+// width, as they are turned on or off. The letters between the board and
+// the reserve under it are shown that much; the square size and the
+// coordinates' lines follow it (Board's labelsEaseStep).
+// (Not inherited, so that easing it restyles the container alone: the
+// letters' line takes it by name.)
+@property --labels-open {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 0;
 }
 
@@ -3777,24 +3977,30 @@ $radius: 0.35em;
   // with it open, none with it shut): their opacity follows its ease from
   // its first frame, either way, and one cut short goes on from what is
   // on screen (Craig, 2026-12-09)
-  --gap-letters: 0;
-  &.labels-between {
-    --gap-letters: 1;
+  --labels-open: 0;
+  &.large-labels {
+    --labels-open: 1;
   }
   position: relative;
   z-index: 0;
   transition: transform $generic-hover-transition,
     width $generic-hover-transition;
-  &.gap-easing {
+  // As the large coordinates are turned on or off, all that eases with
+  // them has one clock and one curve, the board's: the container's width,
+  // the gap's row, and how far open the coordinates are (--labels-open),
+  // which the square size and the coordinates' lines follow frame by frame
+  // (Board's labelsEaseStep)
+  &.gap-easing,
+  &.labels-easing {
     transition: transform $generic-hover-transition,
-      width $generic-hover-transition,
+      width $board-transition-duration $transition-easing,
       --reserve-gap-row $board-transition-duration $transition-easing,
-      --gap-letters $board-transition-duration $transition-easing;
+      --labels-open $board-transition-duration $transition-easing;
   }
   .board-scene > &.gap-easing {
     transition: transform $generic-hover-transition,
       --reserve-gap-row $board-transition-duration $transition-easing,
-      --gap-letters $board-transition-duration $transition-easing;
+      --labels-open $board-transition-duration $transition-easing;
   }
   // The gap easing back from the 3D scene's to the 2D board's own, once
   // the 2D board shows again (Board's gapSettling): the row and the
@@ -4028,11 +4234,13 @@ $radius: 0.35em;
     }
   }
   // As its row (the gap) eases open or shut, they are shown as far as it
-  // has gone (--gap-letters), and cut to it, so never over the board or
+  // has gone (--labels-open), and cut to it, so never over the board or
   // the panel. Only as the large coordinates are turned on or off: with
   // the gap there at once, so are they.
-  .board-container.gap-easing.show-unplayed-pieces.vertical & {
-    opacity: var(--gap-letters);
+  .board-container.gap-easing.show-unplayed-pieces.vertical &,
+  .board-container.labels-held.show-unplayed-pieces.vertical & {
+    --labels-open: inherit;
+    opacity: var(--labels-open);
     clip-path: inset(0 -0.5em);
   }
   align-items: flex-end;

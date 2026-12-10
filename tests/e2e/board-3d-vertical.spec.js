@@ -1716,8 +1716,15 @@ const layoutFrames = (page, acts, step = 1 / 60) =>
           scene.drawNow();
           const shot = scene.snapshot();
           const half = BoardScene.layout.size / 2;
-          const a = camera.project(BoardScene.camera, [-half, 0, -half]);
-          const b = camera.project(BoardScene.camera, [half, 0, half]);
+          // (the box round its four corners: its own, from straight above)
+          const corners = [
+            [-half, -half],
+            [half, -half],
+            [-half, half],
+            [half, half],
+          ].map(([x, z]) => camera.project(BoardScene.camera, [x, 0, z]));
+          const a = [0, 1].map((c) => Math.min(...corners.map((p) => p[c])));
+          const b = [0, 1].map((c) => Math.max(...corners.map((p) => p[c])));
           const space = document
             .querySelector(".board-space")
             .getBoundingClientRect();
@@ -1814,10 +1821,14 @@ const wholeFaults = (frames, one = true) => {
 // is on screen; and it ends where a toggle with animations off ends, which
 // is there at once. In the vertical layout (the reserve under the board,
 // top-anchored on a phone and centred on a desktop) and the horizontal.
-for (const [name, width, height, vertical] of [
+// And from a tilted view, where the DOM board under the canvas is scaled
+// and moved inside the view's own transform.
+for (const [name, width, height, vertical, tilt = [0, 0]] of [
   ["a portrait phone", 390, 844, true],
   ["a desktop, vertical", 1280, 720, true],
   ["a desktop, horizontal", 1280, 720, false],
+  ["a portrait phone, tilted", 390, 844, true, [0.4, 0.65]],
+  ["a desktop, horizontal, tilted", 1280, 720, false, [0.4, 0.65]],
 ]) {
   test(`on ${name}, the whole 3D layout eases as the large coordinates are turned on or off`, async ({
     page,
@@ -1830,7 +1841,7 @@ for (const [name, width, height, vertical] of [
     await setUI(page, "axisLabels", true);
     await setUI(page, "axisLabelsSmall", true);
     await enter3D(page);
-    await setView(page, "tilt", [0, 0]);
+    await setView(page, "tilt", tilt);
     await atRest(page);
     const list = (frames) =>
       frames
@@ -1907,6 +1918,344 @@ for (const [name, width, height, vertical] of [
       }
     } finally {
       await setUI(page, "animateBoard", true);
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}
+
+// Plays real frames, `acts` as layoutFrames has them, and gives of each
+// frame what a toggle of the large coordinates has on screen, whichever
+// board shows it, sampled once the app's own frame callbacks have run: the
+// board's width and its left edge in the space, in px, the gap under it,
+// and how much the coordinates are shown (the scene's bands; the 2D
+// letters' opacity or, where they open by their line, how far open that
+// is, and the numbers' line)
+const VIEW_2D = `() => { const r = window.app.$settingsRegistry; return r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), "2d"); }`;
+const VIEW_3D = `() => { const r = window.app.$settingsRegistry; return r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), "3d"); }`;
+const switchFrames = (page, acts) =>
+  page.evaluate(async (acts) => {
+    const { camera } = await window.app.$scene3d();
+    const { Board } = window.__vm;
+    const frame = () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => setTimeout(resolve, 0))
+      );
+    const last = Math.max(...acts.map(([at]) => at));
+    const frames = [];
+    const openOf = (el) => {
+      if (!el) return 0;
+      const open = el.style.getPropertyValue("--axis-open");
+      return open === "" ? 1 : Number(open);
+    };
+    for (let i = 0, still = 0, was = ""; i < 900 && still < 20; i++) {
+      for (const [at, act] of acts) {
+        if (at === i) await new Function(`return (${act})()`)();
+      }
+      await frame();
+      const BoardScene = Board.$refs.scene;
+      const scene =
+        Board.sceneShowing && BoardScene && BoardScene.scene
+          ? BoardScene.scene
+          : null;
+      const space = document
+        .querySelector(".board-space")
+        .getBoundingClientRect();
+      const container = document.querySelector(".board-container");
+      let shot;
+      if (scene) {
+        const snap = scene.snapshot();
+        const half = BoardScene.layout.size / 2;
+        const a = camera.project(BoardScene.camera, [-half, 0, -half]);
+        const b = camera.project(BoardScene.camera, [half, 0, half]);
+        const unit = (b[0] - a[0]) / BoardScene.layout.size;
+        const bands = (snap.labelBands || []).map((band) => band.opacity);
+        shot = {
+          view: "3d",
+          left: a[0],
+          width: b[0] - a[0],
+          gap: snap.gap * unit,
+          letters: bands.length ? bands[0] : 0,
+          numbers: bands.length ? bands[1] : 0,
+        };
+      } else {
+        const board = document.querySelector(".board").getBoundingClientRect();
+        const panel = document.querySelector(".unplayed-bg");
+        const x = document.querySelector(".x-axis");
+        const y = document.querySelector(".y-axis");
+        const between =
+          container.classList.contains("vertical") &&
+          container.classList.contains("show-unplayed-pieces");
+        shot = {
+          view: "2d",
+          left: board.left - space.left,
+          top: board.top - space.top,
+          width: board.width,
+          gap: between ? panel.getBoundingClientRect().top - board.bottom : 0,
+          letters: !x
+            ? 0
+            : between
+            ? Number(getComputedStyle(x).opacity)
+            : openOf(x),
+          numbers: openOf(y),
+        };
+      }
+      frames.push(shot);
+      const stats = scene ? scene.stats() : null;
+      const key = JSON.stringify(shot);
+      still =
+        i > last &&
+        key === was &&
+        !Board.resizing &&
+        !(stats && (stats.animating || stats.driving))
+          ? still + 1
+          : 0;
+      was = key;
+    }
+    return frames;
+  }, acts);
+const listSwitch = (frames) =>
+  frames
+    .map(
+      (f, i) =>
+        `${i} ${f.view} ${f.left.toFixed(1)} ${f.width.toFixed(
+          1
+        )} gap ${f.gap.toFixed(1)} ${f.letters.toFixed(2)} ${f.numbers.toFixed(
+          2
+        )}`
+    )
+    .join("\n");
+
+// Craig, 2026-12-09 (review I-1): the board changed (2D for 3D, or back)
+// while a toggle of the large coordinates eases, the board that shows next
+// carries on from what was on screen, as the gap is handed over at rest:
+// the board's width and its left edge, the gap under it and how much the
+// coordinates are shown are in the first frame of the new board where the
+// last frame of the old one had them, on their way, and ease on to where
+// that board has them at rest. (The board's top is the scene's own: the
+// two boards' differ at rest.) Coordinates turned off in 2D are not drawn
+// by the scene that takes over: it has none.
+for (const [name, from, on] of [
+  ["leaving 3D as the large coordinates come", "3d", true],
+  ["leaving 3D as the large coordinates go", "3d", false],
+  ["coming into 3D as the large coordinates come", "2d", true],
+  ["coming into 3D as the large coordinates go", "2d", false],
+]) {
+  test(`${name}, the board that shows carries on from what was on screen`, async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loadPTN(page, MIDGAME);
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", on);
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    await atRest(page);
+    try {
+      if (from === "2d") {
+        await choose(page, "2d");
+        await switchFrames(page, [[0, "() => 0"]]);
+      }
+      const frames = await switchFrames(page, [
+        [1, on ? LARGE_ON : LARGE_OFF],
+        [5, from === "3d" ? VIEW_2D : VIEW_3D],
+      ]);
+      const list = listSwitch(frames);
+      const at = frames.findIndex((f) => f.view !== from);
+      expect(at, list).toBeGreaterThan(1);
+      const [before, after, end] = [
+        frames[at - 1],
+        frames[at],
+        frames[frames.length - 1],
+      ];
+      // (cut short on its way)
+      expect(Math.abs(before.width - frames[0].width), list).toBeGreaterThan(1);
+      expect(Math.abs(before.width - end.width), list).toBeGreaterThan(1);
+      // Where it was, in the first frame of the other board. (The scene's
+      // first frame is drawn a frame's ease on from what it took over, and
+      // the 2D board eased on until it was taken: a few px of a way of 22
+      // for the width and 35 for the gap.)
+      const [near, nearGap] = from === "3d" ? [1.5, 3] : [3, 5];
+      expect(Math.abs(after.width - before.width), list).toBeLessThan(near);
+      expect(Math.abs(after.left - before.left), list).toBeLessThan(near);
+      expect(Math.abs(after.gap - before.gap), list).toBeLessThan(nearGap);
+      if (from === "3d" || on) {
+        expect(Math.abs(after.letters - before.letters), list).toBeLessThan(
+          0.15
+        );
+        expect(Math.abs(after.numbers - before.numbers), list).toBeLessThan(
+          0.15
+        );
+      }
+      // On from there, one way, to the rest
+      const way = end.width - before.width;
+      frames.slice(at).forEach((f, i) => {
+        if (!i) return;
+        const step = f.width - frames[at + i - 1].width;
+        expect(
+          step * Math.sign(way),
+          `${list}\nframe ${at + i}`
+        ).toBeGreaterThan(-0.3);
+      });
+      expect(
+        frames.slice(at).filter((f) => Math.abs(f.width - end.width) > 0.5)
+          .length,
+        list
+      ).toBeGreaterThan(2);
+      expect(end.letters, list).toBe(on ? 1 : 0);
+      expect(end.numbers, list).toBe(on ? 1 : 0);
+      // (where that board has it with no toggle under way)
+      await setUI(page, "axisLabelsSmall", !on);
+      const rest = await switchFrames(page, [[0, on ? LARGE_ON : LARGE_OFF]]);
+      const settled = rest[rest.length - 1];
+      expect(end.width, list).toBeCloseTo(settled.width, 0);
+      expect(end.gap, list).toBeCloseTo(settled.gap, 0);
+    } finally {
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}
+
+// Craig, 2026-12-09 (review I-2): in 2D the large coordinates, turned on or
+// off, have one clock and one curve with all that eases with them: in
+// every frame the letters and the numbers are as far on their way as each
+// other, and the board's width, its top and the gap under it are where
+// that share of the way puts them between their two rests; turned off and
+// on again on the way, each turns back in the next frame from where it is
+// (no standing, no step), and it ends where it rests with them on. In the
+// vertical layout (the letters between the board and the reserve, fading)
+// and the horizontal (their line opening under the board).
+for (const [name, width, height, vertical] of [
+  ["a portrait phone", 390, 844, true],
+  ["a desktop, horizontal", 1280, 720, false],
+]) {
+  test(`on ${name}, a 2D toggle of the large coordinates cut short goes on as one`, async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", false);
+    await setUI(page, "verticalLayout", vertical);
+    await loadPTN(page, MIDGAME);
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", true);
+    await setUI(page, "animationSpeed", 0.25);
+    await find(page, "Board");
+    try {
+      await boardSettled(page, vertical);
+      const off = (await switchFrames(page, [[0, "() => 0"]])).pop();
+      const whole = await switchFrames(page, [[1, LARGE_ON]]);
+      const on = whole[whole.length - 1];
+      await switchFrames(page, [[1, LARGE_OFF]]);
+      // On; off once the numbers are four tenths open; on again once they
+      // are a quarter open
+      const { frames, offAt, onAt } = await page.evaluate(async () => {
+        const frame = () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => setTimeout(resolve, 0))
+          );
+        const set = (small) =>
+          window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", small]);
+        const openOf = (el) => {
+          if (!el) return 0;
+          const open = el.style.getPropertyValue("--axis-open");
+          return open === "" ? 1 : Number(open);
+        };
+        const shot = () => {
+          const container = document.querySelector(".board-container");
+          const space = document
+            .querySelector(".board-space")
+            .getBoundingClientRect();
+          const board = document
+            .querySelector(".board")
+            .getBoundingClientRect();
+          const x = document.querySelector(".x-axis");
+          const between =
+            container.classList.contains("vertical") &&
+            container.classList.contains("show-unplayed-pieces");
+          return {
+            view: "2d",
+            left: board.left - space.left,
+            top: board.top - space.top,
+            width: board.width,
+            gap: between
+              ? document.querySelector(".unplayed-bg").getBoundingClientRect()
+                  .top - board.bottom
+              : 0,
+            letters: !x
+              ? 0
+              : between
+              ? Number(getComputedStyle(x).opacity)
+              : openOf(x),
+            numbers: openOf(document.querySelector(".y-axis")),
+          };
+        };
+        const frames = [shot()];
+        let [offAt, onAt, still] = [null, null, 0];
+        await set(false);
+        for (let i = 1; i < 900 && still < 20; i++) {
+          await frame();
+          const next = shot();
+          still =
+            onAt !== null &&
+            JSON.stringify(next) === JSON.stringify(frames[frames.length - 1])
+              ? still + 1
+              : 0;
+          frames.push(next);
+          if (offAt === null && next.numbers > 0.4) {
+            offAt = i;
+            await set(true);
+          } else if (offAt !== null && onAt === null && next.numbers < 0.25) {
+            onAt = i;
+            await set(false);
+          }
+        }
+        return { frames, offAt, onAt };
+      });
+      const list = `${name}: off at ${offAt}, on at ${onAt}\n${listSwitch(
+        frames
+      )}`;
+      const lerp = (key, share) => off[key] + (on[key] - off[key]) * share;
+      // (the board is another size with them, and it was cut short on its
+      // way, both times)
+      expect(Math.abs(on.width - off.width), list).toBeGreaterThan(5);
+      for (const at of [offAt, onAt]) {
+        expect(frames[at].numbers, list).toBeGreaterThan(0.02);
+        expect(frames[at].numbers, list).toBeLessThan(0.98);
+      }
+      frames.forEach((f, i) => {
+        const label = `${list}\nframe ${i}`;
+        // Together
+        expect(Math.abs(f.letters - f.numbers), label).toBeLessThan(0.03);
+        // All of it as far on its way
+        expect(
+          Math.abs(f.width - lerp("width", f.numbers)),
+          label
+        ).toBeLessThan(1);
+        expect(Math.abs(f.top - lerp("top", f.numbers)), label).toBeLessThan(
+          1.5
+        );
+        expect(Math.abs(f.gap - lerp("gap", f.numbers)), label).toBeLessThan(
+          1.5
+        );
+        if (!i) return;
+        // Coming until it is turned off, going from the next frame until
+        // it is turned on, coming again from the next
+        const step = f.numbers - frames[i - 1].numbers;
+        const going = i > offAt && i <= onAt;
+        // (the frame after it is turned is that turn's first: where it was)
+        if (i === offAt + 1 || i === onAt + 1) {
+          expect(Math.abs(step), label).toBeLessThan(0.02);
+        } else if (frames[i - 1].numbers > 0 && frames[i - 1].numbers < 1) {
+          expect(step * (going ? -1 : 1), label).toBeGreaterThan(0);
+        }
+      });
+      const end = frames[frames.length - 1];
+      expect(end.numbers, list).toBe(1);
+      expect(end.width, list).toBeCloseTo(on.width, 1);
+      expect(end.top, list).toBeCloseTo(on.top, 1);
+    } finally {
+      await setUI(page, "animationSpeed", 1);
       await setUI(page, "axisLabelsSmall", true);
     }
   });

@@ -9,7 +9,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace,
 } from "three";
-import { letterInk } from "../components/board/boardSize";
+import { letterInk } from "../utils/letterInk";
 import { LIP } from "./dimensions";
 import { litShader } from "./lights";
 
@@ -79,7 +79,7 @@ function disposePlane(mesh) {
 
 // A label that is centred on its column (a file's letter under the board)
 // is painted with its ink's middle on its `z`: its baseline half the height
-// of a letter with an ascender under it (boardSize.js letterInk), as
+// of a letter with an ascender under it (utils/letterInk.js), as
 // Board.vue's .x-axis sets the letters between the board and the reserve.
 // One beside the board, with the middle of its em on its `z`.
 function paint(mesh, labels, { color, family, em }) {

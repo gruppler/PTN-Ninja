@@ -498,6 +498,55 @@ export default {
         ? (this.layout.gap - this.scene.gapShown()) * this.layout.unit
         : null;
     },
+    // What a toggle of the large coordinates has on screen while the layout
+    // eases with it, for the 2D board to carry on from (Board's takeLabels):
+    // { open, board, width, gap }, how much the coordinates are shown, from
+    // 0 to 1, and in px the board's width, the container's and the gap
+    // under the board; null with no such ease under way
+    labelsShown() {
+      if (!this.scene || this.lost || !this.layout || !this.placeShown) {
+        return null;
+      }
+      if (this.scene.easeShare() === null) return null;
+      const drawn = this.scene.layoutShown();
+      const { unit } = this.placeShown;
+      return {
+        open: this.scene.labelsOpacity(),
+        board: unit * this.layout.size,
+        width: (drawn.bounds.x1 - drawn.bounds.x0) * unit,
+        gap: this.scene.gapShown() * unit,
+      };
+    },
+    // The scene, just shown, takes a toggle of the large coordinates over
+    // from the 2D board, which was easing with it (`from`: Board's
+    // labelsLeft): the board is drawn `unit` px a square at once (this
+    // frame), its top edge where the scene has it and its middle `centre`
+    // px across the space (or where the scene has it), the coordinates
+    // `open` shown, and all of it eases to the scene's own from there
+    easeLabelsFrom({ open, unit, centre }) {
+      if (!this.scene || this.lost || !this.layout || !this.started) return;
+      if (!this.metrics || !this.shown) return;
+      const id = this.scene.easeLayoutFrom({ open });
+      if (id === null) return;
+      const { origin } = this.metrics;
+      const { board, size } = this.layout;
+      this.placeEase = id;
+      this.placeFrom = {
+        x: origin.x,
+        y: origin.y,
+        unit,
+        bx: centre === null ? board.x : centre - origin.x,
+        by: board.y - ((this.layout.unit - unit) * size) / 2,
+      };
+      this.scene.drive(this.stepView);
+      this.scene.drawNow();
+    },
+    // Whether the layout eases now (scene.layoutEase, or its gap alone)
+    layoutEasing() {
+      return Boolean(
+        this.scene && !this.lost && this.scene.easeShare() !== null
+      );
+    },
     // The scene, just shown, takes the gap under the board over from the
     // board that showed till now: drawn `px` tall at once (this frame), and
     // eased to its own from there (scene.easeGapFrom)
@@ -967,7 +1016,15 @@ export default {
       }
       this.showView(this.shown, now);
       // (on while the layout eases: its px ease with it)
-      return !this.easing && !(this.placeFrom && this.scene.layoutEase(now));
+      const layoutEasing = Boolean(
+        this.placeFrom && this.scene.layoutEase(now)
+      );
+      if (this.placeFrom && !layoutEasing) {
+        this.placeFrom = null;
+        this.placeEase = null;
+        this.$emit("layout-eased");
+      }
+      return !this.easing && !layoutEasing;
     },
     // Moves the view toward `view`: eased from where it is shown if `ease`,
     // from now, as a CSS transition starts when it is asked for; else at
