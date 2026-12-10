@@ -10,7 +10,9 @@
     :style="{
       perspective,
       '--board-size': config.size,
-      '--square-size': `calc(${squareSize || 100}px / ${config.size})`,
+      '--square-size': `calc(${
+        (labelScaling && squareSizeEnd) || squareSize || 100
+      }px / ${config.size})`,
       '--square-size-end': `calc(${squareSizeEnd || squareSize || 100}px / ${
         config.size
       })`,
@@ -83,6 +85,7 @@
         'gap-settling': gapSettling,
         'depth-easing': depthEasing,
         'labels-easing': labelsEasing,
+        'labels-scaling': labelScaling,
         eog: position.isGameEnd && !position.isGameEndDefault,
         flatwin: position.isGameEndFlats,
         'pieces-selected': selected.pieces.length > 0,
@@ -302,6 +305,10 @@ const OBSERVER_DEBOUNCE = 100;
 // its frames stop, in ms (Board's labelsEaseStale): that, and an observer's
 // report
 const SIZE_EASE_MS = ANIMATION_MS + OBSERVER_DEBOUNCE + 100;
+// What a 2D toggle of the large coordinates scales with the board (Board's
+// scaleLabels): the layers in it sized from its square size
+const LABEL_LAYERS =
+  ":scope > .squares, :scope > .pieces, :scope > .analysis-overlay-wrap";
 // The document's clock, which transitions run by, in ms (the page's own
 // where there is none)
 const timelineNow = () =>
@@ -451,6 +458,10 @@ export default {
       squareSizeEnd: null,
       // While easeLabels eases
       labelsEasing: false,
+      // While easeLabels eases the board's size: the board is drawn at the
+      // size it is going to (squareSizeEnd) from the start, scaled to the
+      // size it has on the way (scaleLabels)
+      labelScaling: false,
       // While the gap between the board and the reserve under it eases, as
       // the large coordinates are turned on or off (largeLabels)
       gapEasing: false,
@@ -2112,6 +2123,15 @@ export default {
       if (to !== null) {
         this.squareSizeEnd = to;
         this.sizeHeld = true;
+      } else if (this.labelScaling) {
+        this.unscaleLabels();
+      }
+      this.labelScaling = to !== null;
+      if (this.labelScaling) {
+        // (from now: the board is drawn at the size it goes to as soon as
+        // this is rendered, which, begun in a frame's own turn as a
+        // takeover from the scene is, may be before the next frame's)
+        this.scaleLabels(from);
       }
       this.labelEaseAt = timelineNow();
       clearTimeout(this.sizeHoldTimer);
@@ -2447,13 +2467,97 @@ export default {
       }
       const way = ease.end - ease.open;
       const p = way ? Math.min(Math.max((open - ease.open) / way, 0), 1) : 1;
+      const size = ease.from + (ease.to - ease.from) * p;
       if (this.sizeHeld) {
-        this.squareSize = ease.from + (ease.to - ease.from) * p;
+        this.squareSize = size;
       }
       this.axesEasing.forEach(({ el }) =>
         el.style.setProperty("--axis-open", open)
       );
+      if (this.labelScaling) {
+        this.scaleLabels(size);
+      }
       this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
+    },
+    // A frame of easeLabels's ease of the board's size, `size` on the way:
+    // all that is sized from the board's square size (the pieces and their
+    // strokes, the squares and what is on them, the analysis drawn over
+    // them) is laid out at the size it is going to, and scaled to the
+    // board's width as the grid lays it out in this frame. Only the
+    // coordinates and the header, which take the container's em, are laid
+    // out at the size on the way. So no piece's style is worked out anew
+    // in a frame: that, for every piece, each frame, was what made the ease
+    // slow. (A reserve piece's share of the gap under the board, in px, is
+    // scaled back: it eases with the gap's row, as its translate.)
+    scaleLabels(size) {
+      const container = this.$refs.container;
+      const board = container ? container.querySelector(".board") : null;
+      const end = this.squareSizeEnd;
+      if (!board || !end) {
+        return;
+      }
+      container.style.fontSize = Math.min(MAX_EM, EMK * size) + "px";
+      // (its width as laid out, whatever the 2.5D board's transform)
+      const width = parseFloat(getComputedStyle(board).width);
+      if (!(width > 0)) {
+        return;
+      }
+      // (a square as the browser lays it out at either size, in 64ths of
+      // a px, so that each is drawn at the width it has at the board's:
+      // the layers laid out at a whole 64th, scaled about their middle)
+      const snap = (length) => Math.floor(length * 64) / 64;
+      const laid = snap(end);
+      const squares = this.config.size;
+      const scale = snap(width / squares) / snap(laid / squares);
+      const shift = ((scale - 1) * laid) / 2;
+      board.querySelectorAll(LABEL_LAYERS).forEach(({ style }) => {
+        style.width = laid + "px";
+        style.height = laid + "px";
+        style.right = "auto";
+        style.bottom = "auto";
+        style.translate = `${shift}px ${shift}px`;
+        style.scale = `${scale} ${scale} ${scale}`;
+      });
+      const row =
+        this.isVertical && this.$store.state.ui.unplayedPieces
+          ? this.gapRowNow()
+          : null;
+      board.querySelectorAll(":scope > .pieces > .piece").forEach((el) => {
+        if (
+          row !== null &&
+          !el.classList.contains("crossing") &&
+          el.firstElementChild &&
+          el.firstElementChild.classList.contains("unplayed")
+        ) {
+          el.style.translate = `0 ${row / scale}px`;
+        } else if (el.style.translate) {
+          el.style.removeProperty("translate");
+        }
+      });
+    },
+    // The board's size is no longer eased by scaling it (scaleLabels): what
+    // was laid out at the size it was going to is laid out at its own
+    unscaleLabels() {
+      this.labelScaling = false;
+      const container = this.$refs.container;
+      if (!container) {
+        return;
+      }
+      container.style.removeProperty("font-size");
+      const board = container.querySelector(".board");
+      if (!board) {
+        return;
+      }
+      board
+        .querySelectorAll(":scope > .pieces > .piece")
+        .forEach(({ style }) => style.removeProperty("translate"));
+      board
+        .querySelectorAll(LABEL_LAYERS)
+        .forEach(({ style }) =>
+          ["width", "height", "right", "bottom", "translate", "scale"].forEach(
+            (name) => style.removeProperty(name)
+          )
+        );
     },
     // Whether a coordinates' line (of `kind`) is the letters' between the
     // board and the reserve under it: their place is the gap, which eases
@@ -2519,6 +2623,9 @@ export default {
       const ease = this.labelEase;
       this.labelEase = null;
       this.labelsEasing = false;
+      if (this.labelScaling) {
+        this.unscaleLabels();
+      }
       const axes = this.axesEasing;
       this.axesEasing = [];
       axes.forEach(({ el, done }) => {
@@ -4635,6 +4742,24 @@ $radius: 0.35em;
   // frame's change eased after it. All else runs as it would: a move,
   // a selection or a road played meanwhile still eases. (Piece.vue's lists
   // without box-shadow.)
+  // While the board's size eases by scaling it (Board's scaleLabels): the
+  // board's em, which nothing in it sizes by, held, so that a frame's new
+  // em for the coordinates and the header is not passed on into every
+  // piece; the scaled layers composited as such; and a reserve piece's
+  // share of the gap set frame by frame, not eased after
+  &.labels-scaling {
+    .board {
+      font-size: var(--label-em);
+    }
+    .board > .squares,
+    .board > .pieces,
+    .board > .analysis-overlay-wrap {
+      will-change: transform, translate, scale;
+    }
+    .piece:not(.crossing) {
+      transition-property: transform, opacity;
+    }
+  }
   &.labels-easing .piece .stone {
     transition-property: opacity, transform, width, height, left, border-radius,
       --stone-fill, --stone-stroke;

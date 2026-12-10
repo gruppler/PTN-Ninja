@@ -3425,6 +3425,137 @@ test("the large coordinates come and go at once while the 2D board goes at once"
   }
 });
 
+// As the 2D board eases to its new size with a toggle of the large
+// coordinates, everything on it is where the board's width in that frame
+// puts it: the squares and the pieces on the board in their columns and
+// rows, the reserve's pieces where they lie in the panel, and the stones'
+// outlines as wide, each in squares of that width (to within 0.5 px, the
+// outlines 0.1 px). Every frame of a toggle on and off at a quarter of the
+// speed, on a phone (Compact and Full) and a desktop window (horizontal),
+// on a full 8x8 board and a game with a reserve.
+const FULL_8X8 = `[Size "8"]\n[TPS "${[...Array(8)]
+  .map((_, i) =>
+    (i % 2 ? [2, 1, 2, 1, 2, 1, 2, 1] : [1, 2, 1, 2, 1, 2, 1, 2]).join(",")
+  )
+  .join("/")} 1 33"]\n\n`;
+test("everything on the 2D board keeps to the board's width as it eases with the large coordinates", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  const LAYOUTS = [
+    ["phone, Compact", 390, 844, true, "compact", MIDGAME],
+    ["phone, Full", 390, 844, true, "full", MIDGAME],
+    ["phone, Compact, 8x8", 390, 844, true, "compact", FULL_8X8],
+    ["desktop, horizontal", 1280, 720, false, "compact", MIDGAME],
+    ["desktop, horizontal, 8x8", 1280, 720, false, "compact", FULL_8X8],
+  ];
+  try {
+    for (const [name, width, height, vertical, style, ptn] of LAYOUTS) {
+      await page.setViewportSize({ width, height });
+      await loadPTN(page, ptn);
+      await setUI(page, "axisLabels", true);
+      await setUI(page, "axisLabelsSmall", true);
+      await setUI(page, "verticalLayoutAuto", false);
+      await setUI(page, "verticalLayout", vertical);
+      await setUI(page, "verticalLayoutStyle", style);
+      await find(page, "Board");
+      for (const small of [false, true]) {
+        await boardSettled(page, vertical);
+        const cdp = await slowAnimations(page, 0.25);
+        let frames;
+        try {
+          frames = await page.evaluate(async (small) => {
+            const { Board } = window.__vm;
+            const container = document.querySelector(".board-container");
+            const board = container.querySelector(".board");
+            const size = window.app.$store.state.game.config.size;
+            const rect = (el) => el.getBoundingClientRect();
+            // An outline's width as drawn: its inset shadow's spread, by
+            // how much larger than laid out the stone is drawn
+            const stroke = (stone) => {
+              const spread = /([\d.]+)px inset/.exec(
+                getComputedStyle(stone).boxShadow
+              );
+              return spread
+                ? (parseFloat(spread[1]) * rect(stone).width) /
+                    stone.offsetWidth
+                : null;
+            };
+            const shot = () => {
+              const b = rect(board);
+              const panel = container.querySelector(".unplayed-bg");
+              const p = panel ? rect(panel) : null;
+              const stones = [
+                ...board.querySelectorAll(".piece > .stone:not(.ring)"),
+              ];
+              return {
+                unit: b.width / size,
+                squares: [...board.querySelectorAll(".square")].map((el) => {
+                  const r = rect(el);
+                  return [r.left - b.left, r.top - b.top];
+                }),
+                stones: stones.map((el) => {
+                  const r = rect(el);
+                  // (on the board from its corner; in the reserve, under
+                  // the board, from the panel's)
+                  const under =
+                    el.classList.contains("unplayed") && p && p.top > b.top;
+                  return [
+                    r.left - b.left,
+                    r.top - (under ? p.top : b.top),
+                    r.width,
+                  ];
+                }),
+                strokes: stones.slice(0, 16).map(stroke),
+              };
+            };
+            const list = [];
+            await window.app.$store.dispatch("ui/SET_UI", [
+              "axisLabelsSmall",
+              small,
+            ]);
+            for (let i = 0; i < 600; i++) {
+              await new Promise((resolve) => requestAnimationFrame(resolve));
+              list.push({ easing: Boolean(Board.labelEase), ...shot() });
+              if (!Board.labelEase && i > 2) break;
+            }
+            return list;
+          }, small);
+        } finally {
+          await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+          await cdp.detach();
+        }
+        const label = `${name}, ${small ? "off" : "on"}`;
+        const rest = frames[frames.length - 1];
+        const easing = frames.filter((f) => f.easing);
+        expect(easing.length, label).toBeGreaterThan(5);
+        const faults = [];
+        easing.forEach((f, i) => {
+          const k = f.unit / rest.unit;
+          const off = (kind, values, ends, bar) =>
+            values.forEach((v, j) =>
+              [].concat(v).forEach((x, n) => {
+                const end = [].concat(ends[j])[n];
+                if (x === null || end === null) return;
+                const by = Math.abs(x - end * k);
+                if (by > bar) {
+                  faults.push(`frame ${i}, ${kind} ${j}: ${by.toFixed(2)}`);
+                }
+              })
+            );
+          off("square", f.squares, rest.squares, 0.5);
+          off("stone", f.stones, rest.stones, 0.5);
+          off("stroke", f.strokes, rest.strokes, 0.1);
+        });
+        expect(faults.slice(0, 5), label).toEqual([]);
+      }
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+    await setUI(page, "verticalLayoutStyle", "compact");
+  }
+});
+
 // A toggle of the large coordinates in 2D is let go early only once the
 // ease's time is over by the document's clock, which its transitions run
 // by: frames that stop coming for longer than the ease would take at real
