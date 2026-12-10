@@ -386,74 +386,134 @@ for (const [name, width, height] of [
   });
 }
 
-// The gap between the board and the panel as the page shows it, a frame at
-// a time, while `act` runs and until `showingAtEnd` and the scene and the
-// board under it have both come to rest: the scene's while it shows, else
-// the 2D (or 2.5D) board's own, in px. Seen from straight above.
-const gapThrough = (page, value, showingAtEnd) =>
-  page.evaluate(
-    async ([value, showingAtEnd]) => {
-      const { Board } = window.__vm;
-      const frame = () => new Promise((then) => requestAnimationFrame(then));
-      const shown = () => {
-        const board = document.querySelector(".board");
-        const panel = document.querySelector(".unplayed-bg");
-        const dom =
-          panel.getBoundingClientRect().top -
-          board.getBoundingClientRect().bottom;
-        const scene =
-          Board.sceneShowing && Board.$refs.scene && Board.$refs.scene.scene
-            ? Board.$refs.scene.scene
-            : null;
-        const stone = document.querySelector(".stone.unplayed:not(.ring)");
-        return {
-          showing: Boolean(scene),
-          at: performance.now(),
-          dom,
-          // A reserve piece of the board under the canvas, from its panel
-          stone: stone
-            ? stone.getBoundingClientRect().top -
-              panel.getBoundingClientRect().top
-            : null,
-          gap: scene ? scene.snapshot().gap * Board.sceneLayout.unit : dom,
-          extra: parseFloat(
-            document
-              .querySelector(".board-container")
-              .style.getPropertyValue("--reserve-gap-frame")
-          ),
-        };
+// The gap under the board and the letters in it, as they are on screen,
+// frame by frame through a run of changes of the view: `steps` is a list of
+// [view, frames], each view chosen once the one before has shown for that
+// many frames; after the last, the frames go on until the gap has been at
+// rest for 30 of them (`rested`: false if it never was, in a minute). The
+// gap is the scene's while the scene shows, else the board's in the page;
+// the letters' opacity likewise.
+const viewFrames = (page, steps) =>
+  page.evaluate(async (steps) => {
+    const { Board } = window.__vm;
+    const frame = () => new Promise((then) => requestAnimationFrame(then));
+    const shown = (step) => {
+      const board = document.querySelector(".board");
+      const panel = document.querySelector(".unplayed-bg");
+      const dom =
+        panel.getBoundingClientRect().top -
+        board.getBoundingClientRect().bottom;
+      const scene =
+        Board.sceneShowing && Board.$refs.scene && Board.$refs.scene.scene
+          ? Board.$refs.scene.scene
+          : null;
+      const shot = scene ? scene.snapshot() : null;
+      const stone = document.querySelector(".stone.unplayed:not(.ring)");
+      const axis = document.querySelector(".x-axis");
+      return {
+        step,
+        showing: Boolean(scene),
+        at: performance.now(),
+        dom,
+        // A reserve piece of the board under the canvas, from its panel
+        stone: stone
+          ? stone.getBoundingClientRect().top -
+            panel.getBoundingClientRect().top
+          : null,
+        gap: shot ? shot.gap * Board.sceneLayout.unit : dom,
+        letters: shot
+          ? shot.letters
+            ? shot.letters.opacity
+            : null
+          : axis
+          ? Number(getComputedStyle(axis).opacity)
+          : null,
       };
-      const frames = [shown()];
-      const r = window.app.$settingsRegistry;
+    };
+    const r = window.app.$settingsRegistry;
+    const frames = [shown(-1)];
+    let rested = true;
+    for (let step = 0; step < steps.length; step++) {
+      const [value, count] = steps[step];
+      const showing = value === "3d";
       r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
-      let still = 0;
       const start = performance.now();
+      if (step < steps.length - 1) {
+        for (let n = 0; n < count && performance.now() - start < 60000; ) {
+          await frame();
+          frames.push(shown(step));
+          if (frames[frames.length - 1].showing === showing) n++;
+        }
+        continue;
+      }
+      let still = 0;
       while (still < 30 && performance.now() - start < 60000) {
         await frame();
-        frames.push(shown());
+        frames.push(shown(step));
         const [a, b] = frames.slice(-2);
         still =
-          b.showing === showingAtEnd &&
+          b.showing === showing &&
           a.showing === b.showing &&
           Math.abs(a.gap - b.gap) < 1e-6 &&
           Math.abs(a.dom - b.dom) < 1e-6
             ? still + 1
             : 0;
       }
-      return frames;
-    },
-    [value, showingAtEnd]
-  );
+      rested = still >= 30;
+    }
+    return { frames, rested };
+  }, steps);
 
 // Craig's binding rule, nothing pops: the 3D gap under the board is taller
 // than the 2D board's (the test above), so going into 3D and coming out of
 // it, the panel is never shown in one place in one frame and in the other
-// in the next. The gap eases between the two: it is seen on its way, and
-// goes no more than a part of it in a frame. (A frame that took over
-// SLOW_FRAME_MS is not held to that: the ease goes by the clock, and the
-// scene's first frames back in 3D can be that long where its programs are
-// still being made.)
+// in the next, and the letters in the gap never go. Of the frames of
+// viewFrames (`steps` its, `tall` how much taller the 3D gap is):
+// - the gap came to rest;
+// - the letters show at every frame, whichever board draws them;
+// - where one board takes over from the other, the gap is where it was
+//   (no more than SWITCH_STEP of `tall` from it: a frame of its ease);
+// - between two frames of one board, it goes no more than FRAME_STEP of
+//   `tall` (a frame that took over SLOW_FRAME_MS, or follows one, is not
+//   held to that: the ease goes by the clock, and frames are that long
+//   where the scene's programs are still being made; the takeover's own
+//   step is held to SWITCH_STEP whatever the frame took);
+// - it only ever goes towards the gap of the view last chosen.
 const SLOW_FRAME_MS = 50;
+const SWITCH_STEP = 0.25;
+const FRAME_STEP = 0.6;
+const expectNoPop = ({ frames, rested }, steps, tall, label) => {
+  const list = `${label}: ${frames
+    .map(
+      (f, i) =>
+        `${f.showing ? "3D" : "2D"} ${f.gap.toFixed(1)}/${f.letters}${
+          i ? ` +${Math.round(f.at - frames[i - 1].at)}ms` : ""
+        }`
+    )
+    .join(", ")}`;
+  expect(rested, list).toBe(true);
+  frames.slice(1).forEach((f, i) => {
+    const was = frames[i];
+    const step = Math.abs(f.gap - was.gap);
+    if (f.showing !== was.showing) {
+      expect(step, list).toBeLessThanOrEqual(SWITCH_STEP * tall);
+    } else if (f.at - frames[Math.max(0, i - 1)].at <= SLOW_FRAME_MS + 20) {
+      expect(step, list).toBeLessThanOrEqual(FRAME_STEP * tall);
+    }
+    // (the frames of the last step chosen, and of each before it once its
+    // view shows: before that, the board on screen is still the other's)
+    const [value] = steps[f.step];
+    if (was.step === f.step && was.showing === (value === "3d")) {
+      expect(
+        (f.gap - was.gap) * (value === "3d" ? 1 : -1),
+        list
+      ).toBeGreaterThan(-0.05);
+    }
+  });
+  frames.forEach((f) => expect(f.letters, list).toBeGreaterThan(0.99));
+  return list;
+};
+
 test("the panel under the board never jumps going into 3D or out of it", async ({
   page,
 }) => {
@@ -468,54 +528,100 @@ test("the panel under the board never jumps going into 3D or out of it", async (
     await setView(page, "tilt", [0, 0]);
     await atRest(page);
     for (const round of ["kept", "again"]) {
-      for (const [value, showingAtEnd] of [
-        ["2d", false],
-        ["3d", true],
-      ]) {
+      for (const value of ["2d", "3d"]) {
         const label = `${round}, to ${value}`;
-        const frames = await gapThrough(page, value, showingAtEnd);
-        const gaps = frames.map((f) => f.gap);
-        const total = Math.abs(gaps[gaps.length - 1] - gaps[0]);
-        const steps = gaps.slice(1).map((g, i) =>
-          // (this frame, or the one before it, whose step the sampler
-          // may see only now: it can run ahead of the scene's own frame)
-          frames[i + 1].at - frames[Math.max(0, i - 1)].at > SLOW_FRAME_MS + 20
-            ? 0
-            : Math.abs(g - gaps[i])
-        );
-        const list = `${label}: ${frames
-          .map(
-            (f, i) =>
-              `${f.showing ? "3D" : "2D"} ${f.gap.toFixed(1)}${
-                i ? ` +${Math.round(f.at - frames[i - 1].at)}ms` : ""
-              }`
-          )
-          .join(", ")}`;
-        // The two gaps differ, by the frame's reach beside the numbers
-        expect(total, list).toBeGreaterThan(5);
-        expect(Math.max(...steps), list).toBeLessThanOrEqual(0.6 * total);
+        const steps = [[value, null]];
+        const run = await viewFrames(page, steps);
+        const gaps = run.frames.map((f) => f.gap);
+        const tall = Math.abs(gaps[gaps.length - 1] - gaps[0]);
+        // The two gaps differ, by the frame's reach beside the numbers,
+        // and the gap is seen on its way from one to the other
         const low = Math.min(gaps[0], gaps[gaps.length - 1]);
+        expect(tall, label).toBeGreaterThan(5);
         expect(
-          gaps.filter((g) => g > low + 0.5 && g < low + total - 0.5).length,
-          list
+          gaps.filter((g) => g > low + 0.5 && g < low + tall - 0.5).length,
+          `${label}: ${gaps.map((g) => g.toFixed(1)).join(", ")}`
         ).toBeGreaterThanOrEqual(3);
-        // And only one way
-        const sign = Math.sign(gaps[gaps.length - 1] - gaps[0]);
-        gaps
-          .slice(1)
-          .forEach((g, i) =>
-            expect((g - gaps[i]) * sign, list).toBeGreaterThan(-1e-6)
-          );
+        const list = expectNoPop(run, steps, tall, label);
         // The 2D board's reserve keeps to its panel while it is what shows
-        const stones = frames.filter((f) => !f.showing).map((f) => f.stone);
+        const stones = run.frames.filter((f) => !f.showing).map((f) => f.stone);
         expect(stones.length, list).toBeGreaterThan(0);
         expect(
           stones.every((v) => v !== null),
           list
         ).toBe(true);
         expect(Math.max(...stones) - Math.min(...stones), list).toBeLessThan(1);
-        if (showingAtEnd) await atRest(page);
+        if (value === "3d") await atRest(page);
       }
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// The same, with the view switched back while the gap is still on its way:
+// whichever board shows next starts from the gap on screen, and eases to
+// its own from there.
+test("the panel never jumps when the view is switched back before the gap has eased", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  try {
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    await atRest(page);
+    const gapShown = () =>
+      page.evaluate(() => {
+        const { Board } = window.__vm;
+        return Board.sceneShowing
+          ? Board.$refs.scene.scene.snapshot().gap * Board.sceneLayout.unit
+          : document.querySelector(".unplayed-bg").getBoundingClientRect().top -
+              document.querySelector(".board").getBoundingClientRect().bottom;
+      });
+    const in3D = await gapShown();
+    const out = await viewFrames(page, [["2d", null]]);
+    expect(out.rested).toBe(true);
+    const in2D = await gapShown();
+    const tall = in3D - in2D;
+    expect(tall).toBeGreaterThan(5);
+    for (const steps of [
+      // Out of 3D again 6, then 12, frames after it shows
+      [
+        ["3d", 6],
+        ["2d", null],
+      ],
+      [
+        ["3d", 12],
+        ["2d", null],
+      ],
+      // Back into 3D 8 frames after leaving it
+      [
+        ["2d", 8],
+        ["3d", null],
+      ],
+    ]) {
+      const label = steps.map(([value, n]) => `${value} ${n || ""}`).join("→");
+      if (steps[0][0] === "2d") {
+        expect((await viewFrames(page, [["3d", null]])).rested).toBe(true);
+        await atRest(page);
+      }
+      const run = await viewFrames(page, steps);
+      const list = expectNoPop(run, steps, tall, label);
+      // (switched back with the gap on its way: neither board's own)
+      const last = steps.length - 1;
+      const turned = run.frames.filter((f) => f.step === last - 1).pop();
+      expect(turned.gap, list).toBeGreaterThan(in2D + 0.5);
+      expect(turned.gap, list).toBeLessThan(in3D - 0.5);
+      const end = run.frames[run.frames.length - 1];
+      expect(end.gap, list).toBeCloseTo(
+        steps[last][0] === "3d" ? in3D : in2D,
+        1
+      );
+      if (steps[last][0] === "3d") await atRest(page);
     }
   } finally {
     await setUI(page, "axisLabelsSmall", true);

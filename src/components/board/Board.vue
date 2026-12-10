@@ -33,7 +33,7 @@
       v-show="sceneShowing"
       :wanted="sceneWanted"
       :metrics="sceneMetrics"
-      :layout="sceneLayoutShown"
+      :layout="sceneLayout"
       :perspective="scenePerspective"
       :view="sceneTarget"
       :showing="sceneShowing"
@@ -442,10 +442,9 @@ export default {
       // gap eases back from it (gapSettling).
       reserveGapFrame: 0,
       gapSettling: false,
-      // Until the scene shows, it is given the 2D board's gap, which the
-      // board on screen has: once it shows, its gap eases from that to its
-      // own (sceneLayoutShown)
-      sceneGapHeld: true,
+      // Whether the 2D board, shown again, has yet to ease back from what
+      // the scene last drew of the taller gap (settleGap)
+      gapSettleOwed: false,
       scale: 1,
       x: 0,
       y: 0,
@@ -1154,22 +1153,6 @@ export default {
         ? (this.sceneMetrics && this.sceneMetrics.reserveExtra) || 0
         : null;
     },
-    // The layout the scene is given: sceneLayout, but with the 2D board's
-    // gap under the board until the scene shows (sceneGapHeld), so that the
-    // panel is first drawn where the board on screen has it, and eases
-    // down from there. (The view is fitted to sceneLayout throughout.)
-    sceneLayoutShown() {
-      const layout = this.sceneLayout;
-      const extra =
-        (this.sceneGapHeld &&
-          layout &&
-          this.sceneMetrics &&
-          this.sceneMetrics.reserveExtra) ||
-        0;
-      return extra
-        ? this.scene3d.layout.withGap(layout, layout.gap - extra / layout.unit)
-        : layout;
-    },
     // While the scene shows, BoardScene sets the container's transform, and
     // the transform has no key here, so that no update clears it
     containerStyle() {
@@ -1683,6 +1666,72 @@ export default {
         clearTimeout(this.gapEaseTimer);
         this.gapEasing = false;
         this.gapSettling = false;
+        if (!event && this.gapSettleOwed) {
+          // (a settle not yet begun: there at once too)
+          this.gapSettleOwed = false;
+          if (!this.sceneShowing) this.reserveGapFrame = 0;
+        }
+      }
+    },
+    // The gap under the board as the board under the canvas has it now, in
+    // its own px (its row, wherever a transition has it); null with none
+    gapRowNow() {
+      const container = this.$refs.container;
+      const row = container
+        ? parseFloat(
+            getComputedStyle(container).getPropertyValue("--reserve-gap-row")
+          )
+        : NaN;
+      return isFinite(row) ? row : null;
+    },
+    // The 2D board's gap, easing back from the scene's (gapSettling, or
+    // about to: gapSettleOwed), stays where it is from now: 3D is wanted
+    // again, and the scene will take it over from there once it shows.
+    // (Left to ease on, it would be cut short by the layout's jump for 3D.)
+    holdGap() {
+      if (!this.gapSettling && !this.gapSettleOwed) return;
+      const container = this.$refs.container;
+      const row = this.gapRowNow();
+      const own = container
+        ? parseFloat(
+            getComputedStyle(container).getPropertyValue("--reserve-gap")
+          )
+        : NaN;
+      const held =
+        this.gapSettling && row !== null && isFinite(own)
+          ? Math.max(row - own, 0)
+          : this.reserveGapFrame;
+      this.gapSettleOwed = false;
+      this.gapEased();
+      this.reserveGapFrame = held;
+    },
+    // How much of the scene's taller gap (reserveGapFrame) the scene draws
+    // now, in px, its own ease wherever it is; null where it draws none
+    sceneGapDrawn() {
+      const scene = this.$refs.scene;
+      const extra = (this.sceneMetrics && this.sceneMetrics.reserveExtra) || 0;
+      const short = scene && extra ? scene.gapShortPx() : null;
+      return short === null
+        ? null
+        : Math.min(Math.max(extra - short, 0), extra);
+    },
+    // The 2D board, shown again with what the scene last drew of its taller
+    // gap, eases back to its own (gapSettleOwed): once it is drawn so with
+    // its transitions on, which a jump of the layout (resizing) or the
+    // switch (sceneSwitching) turns off; the `resizing` watcher asks again
+    settleGap() {
+      if (
+        !this.gapSettleOwed ||
+        this.sceneShowing ||
+        this.sceneSwitching ||
+        this.resizing
+      ) {
+        return;
+      }
+      this.gapSettleOwed = false;
+      if (this.reserveGapFrame) {
+        this.easeGap(true);
+        this.reserveGapFrame = 0;
       }
     },
     // The gap under the board eases from now (.gap-easing), or, with
@@ -3117,6 +3166,8 @@ export default {
     // Not data: the frame that turns sceneSwitching off, and the zoom's
     // gestures as they go
     this.sceneSwitchFrame = null;
+    this.gapSettleFrame = null;
+    this.sceneGapLeft = null;
     this.sceneReleaseTimer = null;
     // When the view's turn or zoom last had input (sceneUserBusy); and
     // whether the left button's drag was ended for it (endViewGesture), so
@@ -3202,6 +3253,7 @@ export default {
     clearTimeout(this.resizeTimer);
     clearTimeout(this.settleTimer);
     cancelAnimationFrame(this.sceneSwitchFrame);
+    cancelAnimationFrame(this.gapSettleFrame);
     clearTimeout(this.sceneLateTimer);
     clearTimeout(this.sceneReleaseTimer);
     cancelAnimationFrame(this.pinchFrame);
@@ -3271,6 +3323,14 @@ export default {
     sceneGapExtra(extra) {
       if (extra !== null) {
         this.reserveGapFrame = extra;
+      }
+    },
+    // (a settle that waited for the layout's jump to end: a frame on, with
+    // the board drawn where it is and its transitions on again)
+    resizing(resizing) {
+      if (!resizing && this.gapSettleOwed) {
+        cancelAnimationFrame(this.gapSettleFrame);
+        this.gapSettleFrame = requestAnimationFrame(() => this.settleGap());
       }
     },
     // What the board's square size eases with goes at once from now: so
@@ -3379,6 +3439,9 @@ export default {
         clearTimeout(this.sceneReleaseTimer);
         this.sceneReleaseTimer = null;
         if (!wanted) {
+          // (what the scene draws of its taller gap as it is left, for the
+          // 2D board to take over: the sceneShowing watcher)
+          this.sceneGapLeft = this.sceneGapDrawn();
           // Back in 3D, the scene shows once it has been measured again and
           // has drawn what is current, as the first time
           this.sceneMetrics = null;
@@ -3396,6 +3459,7 @@ export default {
           }
           return;
         }
+        this.holdGap();
         // A scene whose context was lost while out of sight is made again,
         // behind the spinner, not waited for
         if (this.sceneState === "lost" && this.sceneKept) {
@@ -3489,8 +3553,35 @@ export default {
       }
       // No transition between the 2.5D board's transform and the scene's:
       // the class is on for this update, and off once its style has applied
+      // The gap under the board is taken over as it is on screen now,
+      // whichever board shows it and wherever its own ease has it: nothing
+      // pops. Into 3D, the scene first draws the gap the 2D board has (its
+      // row, read here before this update changes it) and eases to its own
+      // taller one, its letters shown all the while, as the 2D board showed
+      // them. Out of 3D, the 2D board takes what the scene last drew of
+      // the taller gap, in this update, and eases back to its own from
+      // there (settleGap).
+      const extra = (this.sceneMetrics && this.sceneMetrics.reserveExtra) || 0;
+      let gapFrom = null;
+      if (showing) {
+        if (extra && !this.disableAnimations) gapFrom = this.gapRowNow();
+        this.gapSettleOwed = false;
+        this.gapEased();
+      } else if (this.reserveGapFrame) {
+        if (this.disableAnimations) {
+          this.reserveGapFrame = 0;
+        } else {
+          if (this.sceneGapLeft !== null) {
+            this.reserveGapFrame = this.sceneGapLeft;
+          }
+          this.gapSettleOwed = true;
+        }
+      }
       this.sceneSwitching = true;
       this.$nextTick(() => {
+        if (gapFrom !== null && this.sceneShowing && this.$refs.scene) {
+          this.$refs.scene.easeGapFrom(gapFrom);
+        }
         if (this.$refs.container) {
           getComputedStyle(this.$refs.container).transform;
         }
@@ -3498,28 +3589,9 @@ export default {
         this.sceneSwitchFrame = requestAnimationFrame(() => {
           this.sceneSwitchFrame = null;
           this.sceneSwitching = false;
-          // The 2D board, shown again with the scene's taller gap under
-          // it, eases back to its own from here: nothing pops
-          if (!this.sceneShowing && this.reserveGapFrame) {
-            this.easeGap(true);
-            this.reserveGapFrame = 0;
-          }
+          this.$nextTick(() => this.settleGap());
         });
       });
-      // The scene, first drawn with the 2D board's gap, eases to its own
-      // (sceneLayoutShown), as on a toggle of the large coordinates
-      if (showing) {
-        if (
-          this.sceneGapHeld &&
-          this.sceneMetrics &&
-          this.sceneMetrics.reserveExtra
-        ) {
-          this.easeGap();
-        }
-        this.sceneGapHeld = false;
-      } else {
-        this.sceneGapHeld = true;
-      }
       if (!showing) {
         this.zoomFitAfterDelay();
       }

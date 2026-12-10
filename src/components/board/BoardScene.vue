@@ -488,6 +488,21 @@ export default {
       canvas.style.width = this.metrics.space.width + "px";
       canvas.style.height = this.metrics.space.height + "px";
     },
+    // How much short of its layout's the gap under the board is drawn now,
+    // in px (its ease still on the way); null with no scene
+    gapShortPx() {
+      return this.scene && !this.lost && this.layout
+        ? (this.layout.gap - this.scene.gapShown()) * this.layout.unit
+        : null;
+    },
+    // The scene, just shown, takes the gap under the board over from the
+    // board that showed till now: drawn `px` tall at once (this frame), and
+    // eased to its own from there (scene.easeGapFrom)
+    easeGapFrom(px) {
+      if (!this.scene || this.lost || !this.layout || !this.started) return;
+      this.scene.easeGapFrom(px / this.layout.unit);
+      this.scene.drawNow();
+    },
     // A change of the gap alone between the board and the panel under it
     // eases as the 2D board's does: as the large coordinates are turned on
     // or off (gapEasing), else at once (scene.setLayout)

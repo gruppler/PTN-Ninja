@@ -3479,7 +3479,7 @@ export function createScene(
 
   // The gap drawn eases from where it is drawn to the layout's, over
   // PIECE_TRANSITION and the board's easing, from now
-  const easeGap = () => {
+  const easeGap = (shown = null) => {
     const animation = gapEase
       ? gapEase.animation
       : {
@@ -3499,8 +3499,14 @@ export function createScene(
           finish: () => endGapEase(),
         };
     // (letters partly faded in as it opened stay so: retargeted, it fades
-    // on from there; as it shut, there were none, and it fades in from none)
-    const floor = gapEase && gapEase.to > gapEase.from ? lettersOpacity() : 0;
+    // on from there; as it shut, there were none, and it fades in from none;
+    // or as much as `shown` says: they were on screen before this ease)
+    const floor =
+      shown !== null
+        ? shown
+        : gapEase && gapEase.to > gapEase.from
+        ? lettersOpacity()
+        : 0;
     gapEase = {
       from: gapShown,
       to: layout.gap,
@@ -3508,6 +3514,7 @@ export function createScene(
       animation,
       t: 0,
       floor,
+      takeover: shown !== null,
     };
     if (!animations.includes(animation)) {
       animations.push(animation);
@@ -3605,7 +3612,23 @@ export function createScene(
         next.vertical &&
         Boolean(was.panel && next.panel) &&
         was.size === next.size;
-      if (!gapOnly || !animate || paused || lost || gapShown === next.gap) {
+      const goesOn =
+        gapOnly &&
+        gapEase &&
+        (Math.abs(was.gap - next.gap) * next.unit <= GAP_SAME_PX ||
+          (gapEase.takeover && !animate));
+      if (goesOn && !paused && !lost) {
+        // (the same gap measured again, as the board under the canvas
+        // takes it, eased or not: the ease under way goes on to it; so
+        // does one that took the gap over from the 2D board, easeGapFrom's,
+        // while that board is measured with what it is given)
+      } else if (
+        !gapOnly ||
+        !animate ||
+        paused ||
+        lost ||
+        gapShown === next.gap
+      ) {
         endGapEase(false);
       } else if (
         !gapEase ||
@@ -4436,6 +4459,29 @@ export function createScene(
     render,
     // Draws a frame now, whatever is under way: the view's step included
     drawNow,
+
+    // The gap drawn under the board, in squares
+    gapShown: () => gapShown,
+
+    // The gap under the board is drawn as `from` (squares) from now, and
+    // eases to the layout's from there, the letters in it shown all the
+    // while: the scene taking over from a board that showed the gap so, with
+    // its letters. Paused (not shown), or where the two are the same, the
+    // layout's at once.
+    easeGapFrom(from) {
+      if (disposed || lost || !layout || !layout.vertical || !layout.panel) {
+        return;
+      }
+      endGapEase(false);
+      if (!paused && Math.abs(from - layout.gap) * layout.unit > GAP_SAME_PX) {
+        gapShown = from;
+        easeGap(1);
+      }
+      shapeLayout(withGap(layout, gapShown));
+      shiftReserve();
+      shadowsDirty = true;
+      invalidate();
+    },
 
     // The animations' clock now, in seconds, as `drive`'s step is given it
     now: clock,
