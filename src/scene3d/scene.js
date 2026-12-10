@@ -1389,6 +1389,12 @@ export function createScene(
         holdWaiting(now);
       }
     }
+    // (an ease of the layout taken over from the 2D board starts by the
+    // loop's frames, startOf: before the view's step reads how far it is)
+    if (looped) {
+      if (formEase) startOf(formEase, now);
+      if (gapEase) startOf(gapEase, now);
+    }
     if (driver) {
       stepping = true;
       try {
@@ -3546,16 +3552,25 @@ export function createScene(
   };
 
   // When an ease of the layout (formEase, gapEase) started: for one taken
-  // over from the 2D board (its `start` null), the first frame of the loop
-  // that steps it, so that it goes on from the 2D board's last frame
-  // however long the scene took to show; a frame drawn at once before that
-  // (drawNow) draws it where it starts
+  // over from the 2D board (its `start` null), a frame before the second
+  // frame of the loop that steps it, so that it goes on from the 2D board's
+  // last frame however long the scene took to show. The loop's first frame
+  // draws it where it starts, as does a frame drawn at once before that
+  // (drawNow): that first frame is the one the scene is shown again in,
+  // and can take a few frames' time to reach the screen after its step
+  // (some 60 to 370 ms, measured), which a clock started in it would have
+  // run through by the next.
   const startOf = (easing, now) => {
     if (easing.start === null) {
       if (drawingNow) {
         return now;
       }
-      easing.start = now;
+      if (easing.first === undefined || now <= easing.first) {
+        easing.first = now;
+        return now;
+      }
+      easing.start =
+        now - Math.min(now - easing.first, FRAME_SECONDS * timeScale);
     }
     return easing.start;
   };
@@ -4724,13 +4739,30 @@ export function createScene(
     // begins from now (layoutEase), for what is drawn in px to ease by from
     // where the 2D board had it, the layout itself as it is; and the
     // coordinates on the frame, if any, go on to all from `open` shown.
+    // Coordinates that were going in 2D (`leaving`: { layout, list, color,
+    // font, em }, the layout as it is with them, layout.withLabels, and
+    // setLabels' list and style for it) are made here, `open` shown on a
+    // frame as far on its way from that layout's, and go on to none with
+    // the ease, as those turned off in 3D do; their planes' program is the
+    // labels' own (labels.js's keeper), so none is made.
     // Its id, or null with none begun.
-    easeLayoutFrom({ open }) {
+    easeLayoutFrom({ open, leaving = null }) {
       if (disposed || lost || paused || !layout) {
         return null;
       }
-      easeForm(formShown(), true);
-      if (labels.count() > 0 && open !== null && open < 1) {
+      const going = Boolean(leaving) && leaving.list.length > 0 && open > 0;
+      easeForm(
+        going
+          ? mixForms(layoutForm(layout), layoutForm(leaving.layout), open)
+          : formShown(),
+        true
+      );
+      if (going) {
+        const { layout: made, list, ...style } = leaving;
+        labels.set(made, list, style);
+        labelFade = { from: Math.min(open, 1), to: 0, waiting: false };
+        labelsGone = style;
+      } else if (labels.count() > 0 && open !== null && open < 1) {
         labelFade = { from: open, to: 1, waiting: false };
       }
       labels.show(shownLayout(), labelsOpacity());

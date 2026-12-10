@@ -1695,9 +1695,16 @@ export default {
       if (ink > 0) this.axisInk = ink;
     },
     // The gap's row has eased, or (no `event`) is there at once from now.
-    // (One cut short goes on to a new value, or ends with the timer.) The
-    // end of an ease this one has replaced can be told late, once this one
-    // is under way: that is no end of this one, whose row is not there yet.
+    // (One cut short goes on to a new value, or ends with the timer.)
+    // An end told while the row is not yet where it eases to is ignored.
+    // What that can stop: an ease that completes in the very frame in which
+    // script has already given the gap a new value, before the styles were
+    // worked out again; the browser still tells that ease's end, and it
+    // would end the new one's state a frame after it began. (Not an ease
+    // replaced on its way: that one is told as cancelled, never as ended.)
+    // Unproven: neither that case nor the settle once seen to skip its ease
+    // (Task 60, review m-2) was ever reproduced. An end wrongly ignored is
+    // made up by the timer.
     gapEased(event = null) {
       if (event && event.propertyName === "--reserve-gap-row") {
         const container = this.$refs.container;
@@ -1919,12 +1926,49 @@ export default {
       const rect = board.getBoundingClientRect();
       return {
         open,
+        going: this.largeLabels ? null : this.labelsGoing(container, open),
         // (the gap under the board, as its row has it)
         gap: this.gapRowNow(),
         unit: (flat ? rect.width : this.squareSize) / this.config.size,
         centre: flat
           ? rect.left + rect.width / 2 - wrapper.getBoundingClientRect().left
           : null,
+      };
+    },
+    // The large coordinates on their way out, `open` shown, as they are
+    // whole, in px, for the scene to draw on its frame and carry on with
+    // (BoardScene's easeLabelsFrom): { em, column, rank, gap, under }, their
+    // em, the numbers' column and the widest of their lines, and the
+    // letters' gap between the board and the reserve or, with none, their
+    // row; null with none to carry on
+    labelsGoing(container, open) {
+      const y = container.querySelector(".y-axis");
+      if (!y || !(open > 0.02)) return null;
+      // (a line as it is whole: it is as far open as its --axis-open)
+      const whole = (el, side) => {
+        if (!el) return 0;
+        const share = el.style.getPropertyValue("--axis-open");
+        return (
+          (parseFloat(getComputedStyle(el)[side]) || 0) /
+          (share === "" ? 1 : Math.max(Number(share), 0.02))
+        );
+      };
+      const between = this.axisInGap("x");
+      const row = between ? this.gapRowNow() : null;
+      return {
+        em: parseFloat(getComputedStyle(container).fontSize),
+        column: whole(y, "width"),
+        rank: Math.max(
+          0,
+          ...[...y.children].map(
+            (el) => parseFloat(getComputedStyle(el).width) || 0
+          )
+        ),
+        // (the gap's row shuts as far as they are shown)
+        gap: row === null ? 0 : row / open,
+        under: between
+          ? 0
+          : whole(container.querySelector(".x-axis"), "height"),
       };
     },
     // What takeLabels holds eases on to the 2D board's own, from now
@@ -1939,6 +1983,7 @@ export default {
     },
     // What takeLabels holds is let go: the 2D board is as it ends, at once
     dropLabels() {
+      cancelAnimationFrame(this.labelsReleaseFrame);
       if (!this.labelsOwed && !this.labelsHeld) return;
       this.labelsOwed = false;
       this.labelsHeld = null;
@@ -3353,6 +3398,7 @@ export default {
     this.sceneAxes = [];
     // Whether what takeLabels holds has yet to ease on (releaseLabels)
     this.labelsOwed = false;
+    this.labelsReleaseFrame = null;
     this.gapHeld = false;
     this.sceneReleaseTimer = null;
     // When the view's turn or zoom last had input (sceneUserBusy); and
@@ -3453,6 +3499,7 @@ export default {
     clearTimeout(this.gapEaseTimer);
     clearTimeout(this.sceneLabelsTimer);
     cancelAnimationFrame(this.labelsLeftFrame);
+    cancelAnimationFrame(this.labelsReleaseFrame);
     clearTimeout(this.sizeHoldTimer);
     cancelAnimationFrame(this.labelEaseFrame);
     this.listenForPinch(false);
@@ -3550,8 +3597,19 @@ export default {
       if (this.labelsOwed) {
         // (what was taken over from the scene eases on once it can; with
         // the board's animations off, it is there at once)
+        // From a frame's own turn (requestAnimationFrame), when the
+        // document's clock is that frame's: a transition begun in a task
+        // inside a long frame (as those after the scene is left are)
+        // starts by the last frame's clock, and would be that frame's
+        // length on its way when first drawn.
+        cancelAnimationFrame(this.labelsReleaseFrame);
         if (eases) {
-          this.releaseLabels();
+          this.labelsReleaseFrame = requestAnimationFrame(() => {
+            this.labelsReleaseFrame = null;
+            if (this.labelsEase) {
+              this.releaseLabels();
+            }
+          });
         } else if (this.disableAnimations) {
           this.dropLabels();
         }

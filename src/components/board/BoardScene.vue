@@ -29,6 +29,7 @@ import {
   shiftTargets,
   shownRing,
   squares as squareTransforms,
+  withLabels,
 } from "../../scene3d/layout";
 import { pickScene } from "../../scene3d/pick";
 import { roadMarks, squareMarks, stackCounts } from "../../scene3d/marks";
@@ -522,11 +523,46 @@ export default {
     // labelsLeft): the board is drawn `unit` px a square at once (this
     // frame), its top edge where the scene has it and its middle `centre`
     // px across the space (or where the scene has it), the coordinates
-    // `open` shown, and all of it eases to the scene's own from there
-    easeLabelsFrom({ open, unit, centre }) {
+    // `open` shown, and all of it eases to the scene's own from there.
+    // Coordinates that were going (`going`, in px of that board: their em,
+    // the numbers' column and their widest line, and the letters' gap or
+    // row, each as it is whole) are drawn on the frame as far shown, and
+    // go on to none.
+    easeLabelsFrom({ open, unit, centre, going = null }) {
       if (!this.scene || this.lost || !this.layout || !this.started) return;
       if (!this.metrics || !this.shown) return;
-      const id = this.scene.easeLayoutFrom({ open });
+      let leaving = null;
+      if (going && this.colors && unit > 0) {
+        const { vertical } = this.metrics;
+        const em = going.em / unit;
+        const rank = going.rank / unit;
+        const layout = withLabels(this.layout, {
+          column: going.column / unit,
+          rank,
+          em,
+          gap: going.gap / unit,
+          under: going.under / unit,
+          vertical,
+        });
+        const container = this.container();
+        leaving = {
+          layout,
+          list: frameLabels(
+            layout,
+            { vertical, em: em * layout.unit, rankWidth: rank * layout.unit },
+            axisLabels({
+              size: layout.size,
+              transform: this.$store.state.ui.boardTransform,
+            })
+          ),
+          color: this.colors.text,
+          font: container
+            ? getComputedStyle(container).fontFamily
+            : "sans-serif",
+          em,
+        };
+      }
+      const id = this.scene.easeLayoutFrom({ open, leaving });
       if (id === null) return;
       const { origin } = this.metrics;
       const { board, size } = this.layout;

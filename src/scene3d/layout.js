@@ -381,6 +381,35 @@ export function withForm(layout, form) {
   };
 }
 
+// `layout` (boardLayout's, with no coordinates on its frame) as it is with
+// them there, for coordinates on their way out to be drawn on (the scene's
+// easeLayoutFrom): the numbers' band `column` squares of the container
+// beside the board and the frame past it (even, as boardLayout has it),
+// the widest number `rank` squares wide; and the letters' either the gap
+// between the board and the panel under it, `gap` squares, or `under`
+// squares of the container under the hole and the frame past them. `em`
+// is the coordinates' in squares; `vertical`, measure()'s. The hole, the
+// board and the panel are the same squares.
+export function withLabels(layout, { column, rank, em, gap, under, vertical }) {
+  const form = layoutForm(layout);
+  const { margin } = layout;
+  const between = gap > 0 && layout.vertical && Boolean(layout.panel);
+  const left = form.bounds[0] + column;
+  const beside = even(margin, left, left - rank);
+  const below = form.bounds[3] + (between ? 0 : under);
+  const past = between
+    ? form.frame[3]
+    : below +
+      (vertical
+        ? Math.min(margin, Math.max(margin - below, left + beside - below))
+        : even(margin, below, below - em));
+  return withForm(between ? withGap(layout, gap) : layout, {
+    margin,
+    bounds: [left, form.bounds[1], form.bounds[2], below],
+    frame: [left + beside, form.frame[1], form.frame[2], past],
+  });
+}
+
 // How far apart two layouts of one shape are drawn, in px, the gap between
 // the board and the panel aside: the most that an edge of the frame or the
 // container, the board's place in the container or the board's width

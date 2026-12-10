@@ -1929,18 +1929,39 @@ for (const [name, width, height, vertical, tilt = [0, 0]] of [
 // board's width and its left edge in the space, in px, the gap under it,
 // and how much the coordinates are shown (the scene's bands; the 2D
 // letters' opacity or, where they open by their line, how far open that
-// is, and the numbers' line)
+// is, and the numbers' line); with the time its frame was
+// drawn for (`t`, ms: the frame's own clock, which the 2D board's
+// transitions go by)
 const VIEW_2D = `() => { const r = window.app.$settingsRegistry; return r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), "2d"); }`;
 const VIEW_3D = `() => { const r = window.app.$settingsRegistry; return r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), "3d"); }`;
 const switchFrames = (page, acts) =>
   page.evaluate(async (acts) => {
     const { camera } = await window.app.$scene3d();
     const { Board } = window.__vm;
+    // (resolved, once the frame is drawn, with the time it was drawn for)
     const frame = () =>
       new Promise((resolve) =>
-        requestAnimationFrame(() => setTimeout(resolve, 0))
+        requestAnimationFrame((time) => setTimeout(() => resolve(time), 0))
       );
-    const last = Math.max(...acts.map(([at]) => at));
+    // (an act is done before the frame of its number, or, given a test of
+    // the last frame instead, a string, before the first frame after one
+    // that passes it)
+    const last = Math.max(
+      0,
+      ...acts.map(([at]) => at).filter((at) => typeof at === "number")
+    );
+    const done = new Set();
+    const due = (at, i) => {
+      if (typeof at === "number") return at === i;
+      if (done.has(at) || !frames.length) return false;
+      if (!new Function("f", `return ${at}`)(frames[frames.length - 1])) {
+        return false;
+      }
+      done.add(at);
+      return true;
+    };
+    const waiting = () =>
+      acts.some(([at]) => typeof at !== "number" && !done.has(at));
     const frames = [];
     const openOf = (el) => {
       if (!el) return 0;
@@ -1949,9 +1970,9 @@ const switchFrames = (page, acts) =>
     };
     for (let i = 0, still = 0, was = ""; i < 900 && still < 20; i++) {
       for (const [at, act] of acts) {
-        if (at === i) await new Function(`return (${act})()`)();
+        if (due(at, i)) await new Function(`return (${act})()`)();
       }
-      await frame();
+      const time = await frame();
       const BoardScene = Board.$refs.scene;
       const scene =
         Board.sceneShowing && BoardScene && BoardScene.scene
@@ -1999,11 +2020,16 @@ const switchFrames = (page, acts) =>
           numbers: openOf(y),
         };
       }
-      frames.push(shot);
       const stats = scene ? scene.stats() : null;
       const key = JSON.stringify(shot);
+      // (the time its frame was drawn for, in ms, and the scene's programs
+      // so far: not part of what has to stand still)
+      shot.t = time;
+      shot.programs = stats ? stats.programs : null;
+      frames.push(shot);
       still =
         i > last &&
+        !waiting() &&
         key === was &&
         !Board.resizing &&
         !(stats && (stats.animating || stats.driving))
@@ -2021,7 +2047,9 @@ const listSwitch = (frames) =>
           1
         )} gap ${f.gap.toFixed(1)} ${f.letters.toFixed(2)} ${f.numbers.toFixed(
           2
-        )}`
+        )}${f.top === undefined ? "" : ` top ${f.top.toFixed(1)}`}${
+          f.t === undefined ? "" : ` +${Math.round(f.t - frames[0].t)} ms`
+        }`
     )
     .join("\n");
 
@@ -2032,8 +2060,16 @@ const listSwitch = (frames) =>
 // coordinates are shown are in the first frame of the new board where the
 // last frame of the old one had them, on their way, and ease on to where
 // that board has them at rest. (The board's top is the scene's own: the
-// two boards' differ at rest.) Coordinates turned off in 2D are not drawn
-// by the scene that takes over: it has none.
+// two boards' differ at rest.) Coordinates on their way out in 2D are
+// drawn by the scene that takes over, as far shown, and go on to none
+// (review I-1b, 2026-12-10), with no program made for them.
+// The ease is by the clock, and the frames after a change of board are
+// long ones (60 to 280 ms on the machine this was written on), so a frame
+// is judged by the time it took (review I-1a): no step is larger than the
+// ease allows in that time, nor is the rest reached sooner than it could
+// be. A step at the takeover itself is bounded whatever the frame took.
+// (A snap inside one long frame after the takeover cannot be told from
+// the ease: the takeover's bar and the short frames are what catch one.)
 for (const [name, from, on] of [
   ["leaving 3D as the large coordinates come", "3d", true],
   ["leaving 3D as the large coordinates go", "3d", false],
@@ -2051,6 +2087,14 @@ for (const [name, from, on] of [
     await enter3D(page);
     await setView(page, "tilt", [0, 0]);
     await atRest(page);
+    // (the programs made behind the first frame are all made)
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => window.__vm.BoardScene.scene.stats().background),
+        { timeout: 60000 }
+      )
+      .toBe(false);
     try {
       if (from === "2d") {
         await choose(page, "2d");
@@ -2058,7 +2102,12 @@ for (const [name, from, on] of [
       }
       const frames = await switchFrames(page, [
         [1, on ? LARGE_ON : LARGE_OFF],
-        [5, from === "3d" ? VIEW_2D : VIEW_3D],
+        // (once the coordinates are a seventh of the way, however long
+        // the frames are)
+        [
+          on ? "f.numbers > 0.15" : "f.numbers < 0.85",
+          from === "3d" ? VIEW_2D : VIEW_3D,
+        ],
       ]);
       const list = listSwitch(frames);
       const at = frames.findIndex((f) => f.view !== from);
@@ -2079,29 +2128,61 @@ for (const [name, from, on] of [
       expect(Math.abs(after.width - before.width), list).toBeLessThan(near);
       expect(Math.abs(after.left - before.left), list).toBeLessThan(near);
       expect(Math.abs(after.gap - before.gap), list).toBeLessThan(nearGap);
-      if (from === "3d" || on) {
-        expect(Math.abs(after.letters - before.letters), list).toBeLessThan(
-          0.15
-        );
-        expect(Math.abs(after.numbers - before.numbers), list).toBeLessThan(
-          0.15
-        );
-      }
-      // On from there, one way, to the rest
+      expect(Math.abs(after.letters - before.letters), list).toBeLessThan(0.15);
+      expect(Math.abs(after.numbers - before.numbers), list).toBeLessThan(0.15);
+      // On from there, one way, to the rest, no faster than the ease goes:
+      // 300 ms on the board's curve (the 2D board's transition and the
+      // scene's PIECE_TRANSITION at speed 1), whose steepest is 1.6 times
+      // its mean, so in `ms` of it no more than 2 * ms / 300 of the way,
+      // a frame's worth of room for when the frame was sampled
+      const EASE = 300;
       const way = end.width - before.width;
+      const ways = {
+        width: [Math.abs(way), 0.5],
+        gap: [Math.abs(end.gap - before.gap), 1],
+        letters: [Math.abs(end.letters - before.letters), 0.03],
+        numbers: [Math.abs(end.numbers - before.numbers), 0.03],
+      };
       frames.slice(at).forEach((f, i) => {
         if (!i) return;
-        const step = f.width - frames[at + i - 1].width;
-        expect(
-          step * Math.sign(way),
-          `${list}\nframe ${at + i}`
-        ).toBeGreaterThan(-0.3);
+        const last = frames[at + i - 1];
+        const label = `${list}\nframe ${at + i}`;
+        expect((f.width - last.width) * Math.sign(way), label).toBeGreaterThan(
+          -0.3
+        );
+        const share = (2 * (f.t - last.t + 17)) / EASE;
+        Object.keys(ways).forEach((key) => {
+          const [whole, slack] = ways[key];
+          expect(Math.abs(f[key] - last[key]), `${label}, ${key}`).toBeLessThan(
+            whole * share + slack
+          );
+        });
       });
-      expect(
-        frames.slice(at).filter((f) => Math.abs(f.width - end.width) > 0.5)
-          .length,
-        list
-      ).toBeGreaterThan(2);
+      // The 2D board that took over goes to its rest as one (review m-1):
+      // its top, which its width, the coordinates' row and the gap under
+      // it move, goes one way, never past where it rests
+      if (from === "3d") {
+        const tops = frames.slice(at).map((f) => f.top);
+        const rise = Math.sign(end.top - tops[0]);
+        tops.forEach((top, i) => {
+          const label = `${list}\nframe ${at + i}, top`;
+          expect((end.top - top) * rise, label).toBeGreaterThan(-0.75);
+          if (i) {
+            expect((top - tops[i - 1]) * rise, label).toBeGreaterThan(-0.75);
+          }
+        });
+      }
+      // (and not at rest before four tenths of the ease's time have gone
+      // by: on the board's curve it is then 0.55 of the way)
+      const there = frames
+        .slice(at)
+        .find((f) => Math.abs(f.width - end.width) <= 0.5);
+      expect(there.t - after.t, list).toBeGreaterThan(0.4 * EASE);
+      // No program is made by a scene taking over
+      const made = frames
+        .filter((f) => f.programs !== null)
+        .map((f) => f.programs);
+      expect(new Set(made).size, `${list}\n${made}`).toBe(1);
       expect(end.letters, list).toBe(on ? 1 : 0);
       expect(end.numbers, list).toBe(on ? 1 : 0);
       // (where that board has it with no toggle under way)
