@@ -4620,14 +4620,21 @@ $radius: 0.35em;
     transition: none !important;
   }
   // While the square size eases (Board's easeLabels), what is sized in its
-  // em in the pieces and squares (the stones' outlines and shadows, the
-  // small coordinates) follows it frame by frame, not each frame's change
-  // eased after it. (The pieces themselves still move and keep to the gap
-  // as they would.)
-  &.labels-easing {
-    .piece *,
-    .square * {
-      transition: none !important;
+  // em and would ease after it (the stones' and rings' outlines and
+  // shadows, Piece.vue's box-shadow) follows it frame by frame, not each
+  // frame's change eased after it. All else runs as it would: a move,
+  // a selection or a road played meanwhile still eases. (Piece.vue's lists
+  // without box-shadow.)
+  &.labels-easing .piece .stone {
+    transition-property: opacity, transform, width, height, left, border-radius,
+      --stone-fill, --stone-stroke;
+    &.instant-radius {
+      transition-property: opacity, transform, width, height, left, --stone-fill,
+        --stone-stroke;
+    }
+    &.ring {
+      transition-property: transform, width, height, left, border-radius,
+        --stone-fill, --stone-stroke;
     }
   }
   &.scrubbing,

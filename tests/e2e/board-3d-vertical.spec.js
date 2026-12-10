@@ -3425,6 +3425,98 @@ test("the large coordinates come and go at once while the 2D board goes at once"
   }
 });
 
+// A move played while the 2D board eases with a toggle of the large
+// coordinates runs its transitions as any move does (the piece's, and the
+// last move's and the players' highlights on the squares): only what is
+// sized in the square size's em (the stones' shadows) is held to the
+// board's ease, frame by frame. Either layout, on and off, a move taken
+// back; animations at a tenth of their speed, so the move lies well
+// inside the ease.
+test("a move played as the 2D board eases with the large coordinates still runs its transitions", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  const LAYOUTS = [
+    ["vertical", 390, 844, true],
+    ["horizontal", 1280, 720, false],
+  ];
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  const cdp = await slowAnimations(page, 0.1);
+  try {
+    for (const [name, width, height, vertical] of LAYOUTS) {
+      await page.setViewportSize({ width, height });
+      await setUI(page, "verticalLayoutAuto", false);
+      await setUI(page, "verticalLayout", vertical);
+      await find(page, "Board");
+      for (const [small, act] of [
+        [false, "PREV"],
+        [true, "PREV"],
+      ]) {
+        await boardSettled(page, vertical);
+        const { easing, running } = await page.evaluate(
+          async ([small, act]) => {
+            const { Board } = window.__vm;
+            const frame = () =>
+              new Promise((resolve) => requestAnimationFrame(resolve));
+            await window.app.$store.dispatch("ui/SET_UI", [
+              "axisLabelsSmall",
+              small,
+            ]);
+            await frame();
+            await frame();
+            await window.app.$store.dispatch("game/" + act, {
+              half: false,
+              times: 1,
+            });
+            await frame();
+            await frame();
+            return {
+              easing: Boolean(Board.labelEase),
+              running: document
+                .getAnimations()
+                .filter(
+                  (a) =>
+                    a.transitionProperty &&
+                    a.effect.target.closest(".board") &&
+                    a.playState === "running"
+                )
+                .map(
+                  (a) =>
+                    `${a.effect.target.classList[0]} ${a.transitionProperty}`
+                ),
+            };
+          },
+          [small, act]
+        );
+        const label = `${name}, ${small ? "off" : "on"}, ${act}: ${[
+          ...new Set(running),
+        ].join("; ")}`;
+        expect(easing, label).toBe(true);
+        expect(running, label).toContain("piece transform");
+        expect(running, label).toContain("hl opacity");
+        expect(running, label).toContain("hl background-color");
+        expect(
+          running.filter((r) => /box-shadow/.test(r)),
+          label
+        ).toEqual([]);
+        // (back where it was for the next)
+        await page.evaluate(async (act) => {
+          await window.app.$store.dispatch(
+            "game/" + (act === "PREV" ? "NEXT" : "PREV"),
+            { half: false, times: 1 }
+          );
+        }, act);
+      }
+    }
+  } finally {
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await cdp.detach();
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // While the rank numbers' column (or the letters' row) eases open or shut,
 // what is clipped of it is only what lies past its edge by the board: the
 // numbers' and letters' text shadow, past their other edges, is never cut
