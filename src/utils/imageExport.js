@@ -79,15 +79,20 @@ export function imageOptions(store, config = store.state.ui.pngConfig) {
     opening: game.config.openingNoEdge ? "swap" : game.config.opening,
     tps: game.position.tps,
     theme: getters["ui/theme"](config.themeID),
-    hlSquares: Boolean(config.highlightSquares && !game.highlighterEnabled),
+    // Hidden while annotations are on screen, as on the board
+    hlSquares: Boolean(
+      config.highlightSquares && !getters["game/annotationsActive"]
+    ),
     hlPieces: Boolean(config.highlightPieces),
     // Inverted, since the renderer draws them unless told not to
     hideFlatWinHighlights: !config.flatWinHighlights,
     transform: state.ui.boardTransform,
   };
 
-  if (game.highlighterEnabled && Object.keys(game.highlighterSquares).length) {
-    options.highlighter = game.highlighterSquares;
+  // The highlights that are on screen
+  const highlighter = getters["game/visibleHighlighterSquares"];
+  if (highlighter && Object.keys(highlighter).length) {
+    options.highlighter = highlighter;
   }
 
   if (options.showAnalysisBoard) {
