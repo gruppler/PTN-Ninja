@@ -1057,10 +1057,11 @@ test("the scene is never measured with the taller gap's move left over", async (
   }
 });
 
-// Outside the 3D view, and in the horizontal layout, the taller gap is not:
-// the 2D and 2.5D boards' gap is their row for the letters, 2 em (half an
-// em each side of the letters' line: Craig, 2026-12-09), the board not
-// moved, before 3D was ever shown and after; and in 3D with the
+// In the 2D view, and in the horizontal layout, the taller gap is not: the
+// 2D board's gap is its row for the letters, 2 em (half an em each side of
+// the letters' line: Craig, 2026-12-09), the board not moved, before 3D was
+// ever shown and after; the 2.5D board's gap is Full's, as in 3D (Craig,
+// 2026-12-10), before 3D and after; and in 3D with the
 // reserve beside the board (or none), the letters' band on the frame is as
 // it was, the row and as much frame past it as past the letters in it, up
 // to the frame's margin.
@@ -1091,6 +1092,50 @@ test("the 2D board's gap and the horizontal layout's bands are as they were", as
         { timeout: 30000, message: label }
       )
       .toBe("true 0px ");
+  // The 2.5D board is always laid out Full (Craig, 2026-12-10): its gap is
+  // the letters' 2 em and the frame's extra height, as in 3D, the board's
+  // top half that extra down. Measured from the grid's row, as the tilt
+  // skews the boxes on screen.
+  const tilted = async (label) => {
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              document.querySelector(".board-container").getAnimations().length
+          ),
+        { timeout: 30000, message: label }
+      )
+      .toBe(0);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const container = document.querySelector(".board-container");
+            const style = getComputedStyle(container);
+            const rows = style.gridTemplateRows.split(/\s+/).map(parseFloat);
+            const em = parseFloat(style.fontSize);
+            const frame = parseFloat(
+              container.style.getPropertyValue("--reserve-gap-frame")
+            );
+            return [
+              frame > 0,
+              Math.abs(frame - window.__vm.Board.ownGapFrame) < 0.01,
+              Math.abs(rows[3] - (2 * em + frame)) < 0.02,
+              container.style.top === frame / 2 + "px",
+            ].join(" ");
+          }),
+        { timeout: 30000, message: label }
+      )
+      .toBe("true true true true");
+    return page.evaluate(() => {
+      const container = document.querySelector(".board-container");
+      return (
+        parseFloat(container.style.getPropertyValue("--reserve-gap-frame")) /
+        window.__vm.Board.squareSize
+      );
+    });
+  };
   try {
     for (const [width, height] of [
       [390, 844],
@@ -1101,21 +1146,32 @@ test("the 2D board's gap and the horizontal layout's bands are as they were", as
       await setUI(page, "verticalLayout", true);
       await setUI(page, "unplayedPieces", true);
       await loadPTN(page, MIDGAME);
+      await find(page, "Board");
       await choose(page, "2d");
       await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
       await flat(`${width}x${height} 2D`);
       await choose(page, "2.5d");
-      await flat(`${width}x${height} 2.5D`);
+      const before = await tilted(`${width}x${height} 2.5D`);
       await enter3D(page);
       await setView(page, "tilt", [0, 0]);
       await atRest(page);
-      // (the taller gap is there in 3D)
-      expect(
-        await page.evaluate(() => window.__vm.Board.sceneMetrics.reserveExtra)
-      ).toBeGreaterThan(5);
+      // (the taller gap is there in 3D, in squares as in 2.5D)
+      const [reserveExtra, square3D] = await page.evaluate(() => [
+        window.__vm.Board.sceneMetrics.reserveExtra,
+        window.__vm.Board.squareSize,
+      ]);
+      expect(reserveExtra).toBeGreaterThan(5);
+      const extra3D = reserveExtra / square3D;
       await choose(page, "2.5d");
       await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
-      await flat(`${width}x${height} 2.5D after 3D`);
+      const after = await tilted(`${width}x${height} 2.5D after 3D`);
+      expect(
+        Math.abs(before - extra3D),
+        "2.5D's extra, in squares"
+      ).toBeLessThan(0.001);
+      expect(Math.abs(after - extra3D), "2.5D's extra after 3D").toBeLessThan(
+        0.001
+      );
       await choose(page, "2d");
       await flat(`${width}x${height} 2D after 3D`);
       // Horizontal, in 3D
