@@ -6258,3 +6258,252 @@ for (const [name, width, height] of [
     }
   });
 }
+
+// The 2D (or 2.5D) board as laid out, whatever the 2.5D board's transform:
+// the square's size, the gap between the board and the panel and the
+// panel's depth (the container's grid's, to the fraction of a px), and the
+// board's top in the space (to the px); the board's and the panel's edges
+// as seen on the page; and how far on its ease the tilt's transition is
+// (a transition of the container's transform that changes it), or null
+// with none running
+const laidOut = () => {
+  const container = document.querySelector(".board-container");
+  const style = getComputedStyle(container);
+  const px = (value) => value.split(/\s+/).map(parseFloat);
+  const rows = px(style.gridTemplateRows);
+  const cols = px(style.gridTemplateColumns);
+  const seen = document.querySelector(".board").getBoundingClientRect();
+  const panel = document.querySelector(".unplayed-bg").getBoundingClientRect();
+  const tilt = container.getAnimations().find((a) => {
+    if (a.transitionProperty !== "transform") return false;
+    const keys = a.effect.getKeyframes();
+    return keys[0].transform !== keys[keys.length - 1].transform;
+  });
+  return {
+    tilt: tilt ? tilt.effect.getComputedTiming().progress : null,
+    square: cols[1] / window.app.$store.state.game.config.size,
+    gap: rows[3],
+    depth: rows[4],
+    top: container.offsetTop + rows[0] + rows[1],
+    boardTop: seen.top,
+    boardBottom: seen.bottom,
+    panelTop: panel.top,
+    panelBottom: panel.bottom,
+  };
+};
+
+// The board laid out, frame by frame, as the view is set to `view` (once
+// no tilt runs), until nothing of it has moved for 20 frames, each with the
+// time its frame was drawn for
+const viewLayoutFrames = (page, view) =>
+  page.evaluate(
+    async ([view, laidOut]) => {
+      const shot = new Function(`return (${laidOut})()`);
+      const frame = () =>
+        new Promise((resolve) =>
+          requestAnimationFrame((time) => setTimeout(() => resolve(time), 0))
+        );
+      for (let i = 0; i < 300 && shot().tilt !== null; i++) await frame();
+      const frames = [{ ...shot(), t: await frame() }];
+      const r = window.app.$settingsRegistry;
+      r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), view);
+      for (let still = 0, i = 0; i < 900 && still < 20; i++) {
+        const time = await frame();
+        const next = shot();
+        const last = frames[frames.length - 1];
+        still =
+          JSON.stringify(next) === JSON.stringify({ ...last, t: undefined })
+            ? still + 1
+            : 0;
+        next.t = time;
+        frames.push(next);
+      }
+      return frames;
+    },
+    [view, laidOut.toString()]
+  );
+
+// Craig, 2026-12-10: the 2.5D View has the whole of Full's layout, "2.5d's
+// gap should be the same as 3d's and 2d's in full mode": in 2.5D, whichever
+// Vertical Layout Style is chosen, the gap between the board and the panel
+// and the panel's depth are 2D Full's, in squares. 2D Full is taken going
+// back from 2.5D with Full chosen there, which changes nothing in 2.5D, so
+// that no ease of the style has just run (one leaves the board a
+// fiftieth of a px off the size the 2.5D board and a 2D board laid out
+// afresh have). With the large coordinates and the small, on a phone
+// (Auto Layout) and on a desktop (made vertical).
+for (const [name, width, height, auto] of [
+  ["a portrait phone, by Auto Layout", 390, 844, true],
+  ["a desktop", 1280, 720, false],
+]) {
+  test(`on ${name}, the 2.5D board's gap is 2D Full's, in squares`, async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", auto);
+    await setUI(page, "verticalLayout", true);
+    await setUI(page, "axisLabels", true);
+    await loadPTN(page, MIDGAME);
+    await find(page, "Board");
+    const found = [];
+    const faults = [];
+    try {
+      for (const small of [false, true]) {
+        await setUI(page, "axisLabelsSmall", small);
+        for (const style of ["compact", "full"]) {
+          await choose(page, "2d");
+          await setUI(page, "verticalLayoutStyle", style);
+          await choose(page, "2.5d");
+          await flatStill(page);
+          const tilted = await page.evaluate(laidOut);
+          await setUI(page, "verticalLayoutStyle", "full");
+          await choose(page, "2d");
+          await flatStill(page);
+          const full = await page.evaluate(laidOut);
+          const label = `${width}x${height}, small coordinates ${small}, ${style}`;
+          found.push(
+            `${label}: 2D Full gap ${full.gap.toFixed(
+              2
+            )} depth ${full.depth.toFixed(2)} square ${full.square.toFixed(
+              2
+            )}; 2.5D gap ${tilted.gap.toFixed(2)} depth ${tilted.depth.toFixed(
+              2
+            )} square ${tilted.square.toFixed(2)}`
+          );
+          if (!small && !(full.gap > full.square / 2)) faults.push(label);
+          // In squares, to a tenth of a px on 2D Full's board
+          ["gap", "depth"].forEach((key) => {
+            const off =
+              Math.abs(tilted[key] / tilted.square - full[key] / full.square) *
+              full.square;
+            if (!(off < 0.1)) faults.push(`${label}: ${key} ${off}`);
+          });
+        }
+      }
+      expect(faults, found.join("\n")).toEqual([]);
+    } finally {
+      await choose(page, "2d");
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}
+
+// Going between 2D Full and 2.5D tilts the board, and moves neither the gap
+// nor the panel: the board as laid out (its top, the gap and the panel's
+// depth) is where it was in every frame. What is seen moves only while the
+// tilt's transitions run: before, as it was, and after, where it rests;
+// they run over four tenths of the ease's time at least. (The edges on the
+// page are not judged by easeAllows: a tilt moves them far from in step
+// with its ease.) Under Compact, the board's layout eases into 2.5D's
+// (Full's) and back as the tilt does, one way, no further in a frame than
+// the ease goes in the time that frame took (easeAllows), and not there
+// before four tenths of its time. Large coordinates.
+for (const [name, width, height, auto] of [
+  ["a portrait phone, by Auto Layout", 390, 844, true],
+  ["a desktop", 1280, 720, false],
+]) {
+  test(`on ${name}, going into 2.5D and out of it eases, with no step`, async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", auto);
+    await setUI(page, "verticalLayout", true);
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", false);
+    await loadPTN(page, MIDGAME);
+    await find(page, "Board");
+    const LAID = ["top", "gap", "depth"];
+    const SEEN = ["boardTop", "boardBottom", "panelTop", "panelBottom"];
+    const EASE = 300;
+    try {
+      for (const style of ["full", "compact"]) {
+        await choose(page, "2d");
+        await setUI(page, "verticalLayoutStyle", style);
+        await flatStill(page);
+        for (const view of ["2.5d", "2d", "2.5d", "2d"]) {
+          const frames = await viewLayoutFrames(page, view);
+          const [start, end] = [frames[0], frames[frames.length - 1]];
+          const list = `${name}, ${style}, to ${view}\n${frames
+            .map(
+              (f, i) =>
+                `${i} ${[...LAID, ...SEEN]
+                  .map((key) => `${key} ${f[key].toFixed(1)}`)
+                  .join(" ")} tilt ${
+                  f.tilt === null ? "-" : f.tilt.toFixed(3)
+                } +${Math.round(f.t - frames[0].t)} ms`
+            )
+            .join("\n")}`;
+          expect(frames.length, list).toBeLessThan(900);
+          // The layout: under Full, where it was; under Compact, easing one
+          // way to where it rests
+          LAID.forEach((key) => {
+            const values = frames.map((f) => f[key]);
+            const range = Math.max(...values) - Math.min(...values);
+            if (style === "full") {
+              expect(range, `${list}\n${key}`).toBeLessThan(
+                key === "top" ? 1.01 : 0.3
+              );
+              return;
+            }
+            const way = end[key] - start[key];
+            expect(Math.abs(way), `${list}\n${key}`).toBeGreaterThan(2);
+            frames.forEach((f, i) => {
+              if (!i) return;
+              const last = frames[i - 1];
+              const label = `${list}\nframe ${i}, ${key}`;
+              expect(
+                (f[key] - last[key]) * Math.sign(way),
+                label
+              ).toBeGreaterThan(-0.5);
+              // (the board's top laid out is to the px)
+              expect(Math.abs(f[key] - last[key]), label).toBeLessThan(
+                Math.abs(way) * easeAllows(f.t - last.t, EASE) +
+                  (key === "top" ? 1 : 0.25)
+              );
+            });
+            // (not there before four tenths of the ease's time)
+            const moved = frames.findIndex(
+              (f) => Math.abs(f[key] - start[key]) > 0.01
+            );
+            const there = frames.find(
+              (f) => Math.abs(f[key] - end[key]) <= 0.5
+            );
+            expect(
+              there.t - frames[moved - 1].t,
+              `${list}\n${key}`
+            ).toBeGreaterThan(0.4 * EASE);
+          });
+          // The tilt eases: its transitions (the tilt's, then the 2.5D
+          // board's fit to the space) run for more than four tenths of the
+          // ease's time. (Their progress is the browser's own, sampled out
+          // of step with the frames' times, so it is not judged frame by
+          // frame.)
+          const running = frames
+            .map((f, i) => (f.tilt === null ? -1 : i))
+            .filter((i) => i >= 0);
+          expect(running.length, list).toBeGreaterThan(1);
+          const [first, last] = [running[0], running[running.length - 1]];
+          expect(frames[last].t - frames[first].t, list).toBeGreaterThan(
+            0.4 * EASE
+          );
+          // What is seen moves with it only
+          frames.forEach((f, i) => {
+            if (i >= first && i <= last) return;
+            const rest = i < first ? start : end;
+            SEEN.forEach((key) =>
+              expect(
+                Math.abs(f[key] - rest[key]),
+                `${list}\nframe ${i}, ${key}`
+              ).toBeLessThan(0.5)
+            );
+          });
+        }
+      }
+    } finally {
+      await choose(page, "2d");
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}

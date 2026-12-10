@@ -925,12 +925,21 @@ export default {
       return this.space && this.space.width - this.estimatedBoardWidth < 136;
     },
     // Whether the 2D board lays the reserve under it as the 3D board does
-    // (Vertical Layout Style: Full), so that nothing moves between the two:
-    // the panel as deep, the gap between the board and the panel as tall
-    // (ownGapFrame), each player's pieces in a line of their own (Piece.vue;
-    // the store's ui/fullLayout)
+    // (Vertical Layout Style: Full, and always in 2.5D), so that nothing
+    // moves between them: the panel as deep, the gap between the board and
+    // the panel as tall (ownGapFrame), each player's pieces in a line of
+    // their own (Piece.vue; the store's ui/fullLayout)
     fullLayout() {
       return this.$store.getters["ui/fullLayout"];
+    },
+    // Which layout the board has (fullLayout), and in which view: a change
+    // of it between 2D and 2.5D eases as a change of the style does
+    // (easeStyle); to or from 3D, the board and the scene hand over instead
+    fullLayoutView() {
+      return {
+        full: this.fullLayout,
+        view: this.$store.getters["ui/boardView"],
+      };
     },
     // How deep the panel under the board is (Vertical Layout), in squares:
     // one in 2D (Vertical Layout Style: Compact), where each unplayed piece
@@ -943,15 +952,14 @@ export default {
     },
     // How much taller than its own 2 em the 2D board's gap between the
     // board and the reserve under it is, in px, when it is laid out as the
-    // 3D board (fullLayout): what the scene's frame adds there
-    // (utils/frameBands.js settled), worked out from the size the container
-    // is going to have, never from one on its way. None in 2.5D, which has
-    // no frame; kept while 3D is wanted, for the board shown until the
-    // scene is, and the one shown again as it is left.
+    // 3D board (fullLayout, as the 2.5D board always is): what the scene's
+    // frame adds there (utils/frameBands.js settled), worked out from the
+    // size the container is going to have, never from one on its way; kept
+    // while 3D is wanted, for the board shown until the scene is, and the
+    // one shown again as it is left.
     ownGapFrame() {
       if (
         !this.fullLayout ||
-        (this.board3D && !this.sceneWanted) ||
         !this.isVertical ||
         !this.labelsBetween ||
         !this.space ||
@@ -1978,14 +1986,14 @@ export default {
     // container's --layout-full eases from 0, Compact, to 1, Full); the
     // panel's depth and the board's size, taken ahead, follow it frame by
     // frame (styleStep), and the reserve's pieces go to their new places
-    // as pieces do. Where nothing eases (the board's animations off, the
-    // layout jumping), or in the tilted views, which are laid out one way
-    // only, it is there at once.
+    // as pieces do; so too going between 2D and 2.5D, which is laid out as
+    // Full, the tilt easing meanwhile. Where nothing eases (the board's
+    // animations off, the layout jumping), or in 3D, it is there at once.
     easeStyle() {
       const was = this.depthShown;
       this.endStyle(true);
       if (
-        this.board3D ||
+        this.sceneWanted ||
         !this.size ||
         !this.isVertical ||
         !this.$store.state.ui.unplayedPieces
@@ -2025,7 +2033,9 @@ export default {
         : NaN;
       const end = this.fullLayout ? 1 : 0;
       const cut =
-        (!this.gapEasing && !this.gapSettling) || this.board3D || this.resizing;
+        (!this.gapEasing && !this.gapSettling) ||
+        this.sceneWanted ||
+        this.resizing;
       const done = isFinite(share) && Math.abs(share - end) < 1e-4;
       if (!isFinite(share) || done || cut) {
         this.endStyle();
@@ -4113,8 +4123,12 @@ export default {
         this.reserveGapFrame = own;
       }
     },
-    // Vertical Layout Style changed
-    fullLayout() {
+    // Vertical Layout Style changed, or the view between 2D and 2.5D
+    fullLayoutView(now, was) {
+      if (now.full === was.full) return;
+      if (now.view !== was.view && (now.view === "3d" || was.view === "3d")) {
+        return;
+      }
       this.easeStyle();
     },
     // (a settle that waited for the layout's jump to end: a frame on, with

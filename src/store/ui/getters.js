@@ -307,8 +307,11 @@ export const overSceneDark = (state, getters) => getters.sceneSurround.dark;
 // Whether the 2D board lays the reserve under it as the 3D board does
 // (Vertical Layout Style: Full): the panel as deep, the gap between the
 // board and the panel as tall, each player's pieces in a line of their own.
-// Board.vue's layout and Piece.vue's reserve both ask it.
-export const fullLayout = (state) => state.verticalLayoutStyle === "full";
+// The 2.5D board always does (Craig, 2026-12-10: its gap "should be the
+// same as 3d's and 2d's in full mode"). Board.vue's layout and Piece.vue's
+// reserve both ask it.
+export const fullLayout = (state, getters) =>
+  state.verticalLayoutStyle === "full" || getters.boardView === "2.5d";
 
 export const labelsBetween = (state) => (vertical) =>
   Boolean(
