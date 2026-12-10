@@ -228,6 +228,7 @@ test.describe("settings registry", () => {
       "ui:animationSpeed",
       "ui:verticalLayout",
       "ui:verticalLayoutAuto",
+      "ui:verticalLayoutStyle",
     ]);
     expect(result.children).toEqual([
       "ui:board3DFadeBuriedOpacity",

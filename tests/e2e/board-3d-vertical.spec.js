@@ -283,7 +283,7 @@ test("from straight above, the vertical board lines up with 2D", async ({
         expect(L.panel.x1, label).toBe(3);
         expect(L.panel.z0, label).toBeCloseTo(3 + (small ? 0 : L.gap), 9);
         expect(L.gap > 0, label).toBe(!small);
-        expect(L.panel.z1 - L.panel.z0, label).toBeCloseTo(1, 2);
+        expect(L.panel.z1 - L.panel.z0, label).toBeCloseTo(1.75, 2);
       }
       // The header, on the container the scene's transform moves, where 2D
       // has it, lifted onto the frame's lip, as the camera draws that

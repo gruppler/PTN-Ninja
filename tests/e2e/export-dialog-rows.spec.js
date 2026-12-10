@@ -602,6 +602,8 @@ const PINNED = {
       turnIndicator: true,
       unplayedPieces: true,
       verticalLayout: false,
+      // Offered since, and Compact, the layout as it was
+      verticalLayoutStyle: "compact",
     },
     url: "fdffd2ce378dcab33a93c458d8adf245eeead95809a0a7153beeb4e0d7ccea18",
   },
@@ -632,8 +634,11 @@ const PINNED = {
       turnIndicator: true,
       unplayedPieces: true,
       verticalLayout: true,
+      // Offered since, and Compact, the layout as it was
+      verticalLayoutStyle: "compact",
     },
-    url: "b6b0319ff07723e32db784b9202eab1afde993c8ff27f39f14041404796ec0e8",
+    // (the request as it was, with verticalLayoutStyle=compact added)
+    url: "2c434787381cea3fc942518847ea545d279623509feb7d28b517fe235c081f0c",
   },
   embed: {
     config: {
@@ -690,6 +695,8 @@ const PINNED = {
         unplayedPieces: true,
         verticalLayout: true,
         verticalLayoutAuto: false,
+        // Offered since, and Compact, as the link leaves it out
+        verticalLayoutStyle: "compact",
       },
       width: "100%",
     },
