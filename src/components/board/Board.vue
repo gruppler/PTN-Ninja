@@ -253,7 +253,7 @@ import {
   turnSign,
 } from "./dragTurn";
 import { wheelDeltaY } from "../../utilities";
-import { EMK, UNPLAYED, boardWidth } from "./boardSize";
+import { EMK, UNPLAYED, boardWidth, letterInk } from "./boardSize";
 import { animationSpeedOf } from "../../utils/animationSpeed";
 import { HOVER_MS, easeHover } from "../../utils/easing";
 import {
@@ -445,6 +445,10 @@ export default {
       // Whether the 2D board, shown again, has yet to ease back from what
       // the scene last drew of the taller gap (settleGap)
       gapSettleOwed: false,
+      // How tall a letter with an ascender is in the coordinates' font, in
+      // em (boardSize.js letterInk; measureInk): the letters between the
+      // board and the reserve under it are centred by it (.x-axis)
+      axisInk: 0.75,
       scale: 1,
       x: 0,
       y: 0,
@@ -800,7 +804,11 @@ export default {
       const timerH = showTimer ? 1.75 * EMK : 0;
       const turnH = showTurn ? 2.25 * EMK : 0;
       const moveNumH = showMoveNum ? 1.75 * EMK : 0;
-      const axisH = axisLabels ? 1.5 * EMK : 0;
+      // (2 em between the board and the reserve under it: .board-container's
+      // --reserve-gap)
+      const axisH = axisLabels
+        ? (showUnplayed && this.isVertical ? 2 : 1.5) * EMK
+        : 0;
 
       let row1H, row2H;
       if (this.isVertical || !showUnplayed) {
@@ -1161,6 +1169,7 @@ export default {
         "margin-top": this.topDeadSpace ? this.topDeadSpace + "px" : "auto",
         "margin-bottom": "auto",
         "--reserve-gap-frame": this.reserveGapFrame + "px",
+        "--axis-ink": this.axisInk,
       };
       // A centred board with the taller gap grows down only, its top where
       // the 2D board's is: down by half of what its gap has more than the
@@ -1658,6 +1667,13 @@ export default {
           this.resizeFrame = requestAnimationFrame(this.endJump);
         });
       }, OBSERVER_DEBOUNCE + 50);
+    },
+    // The coordinates' font's measure (axisInk), as it is drawn now
+    measureInk() {
+      const container = this.$refs.container;
+      if (!container) return;
+      const ink = letterInk(getComputedStyle(container).fontFamily);
+      if (ink > 0) this.axisInk = ink;
     },
     // The gap's row has eased, or (no `event`) is there at once from now.
     // (One cut short goes on to a new value, or ends with the timer.) The
@@ -3261,6 +3277,10 @@ export default {
   },
   mounted() {
     this.watchSpace(true);
+    this.measureInk();
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(this.measureInk, () => {});
+    }
     this.$refs.wrapper.addEventListener("pointerdown", this.dragDown, true);
   },
   beforeDestroy() {
@@ -3628,6 +3648,11 @@ export default {
 <style lang="scss">
 $axis-rows: 1.5;
 $axis-size: $axis-rows * 1em;
+// The gap between the board and the reserve under it, where the letters
+// lie between the two, in em: their line and half an em each side of it,
+// as there is between the letters and the board wherever else they lie
+// (Craig, 2026-12-09)
+$gap-rows: 2;
 $radius: 0.35em;
 
 // The gap between the board and the reserve under it (.board-container's),
@@ -3693,7 +3718,7 @@ $radius: 0.35em;
   --reserve-gap: 0px;
   &.labels-between {
     --reserve-gap: calc(
-      #{$axis-rows} * var(--label-em-end) + var(--reserve-gap-frame, 0px)
+      #{$gap-rows} * var(--label-em-end) + var(--reserve-gap-frame, 0px)
     );
   }
   // The gap's row: the gap, eased as the reserve's pieces are, so that they
@@ -3928,12 +3953,30 @@ $radius: 0.35em;
   grid-column-start: 2;
   grid-row-start: 5;
   // Between the board and the reserve under it, the letters centred in
-  // the gap by their line box
+  // the gap: their line's box in the middle of its row, which is the gap
+  // (the row eases, and this fills it), and in that box their ink in its
+  // middle (Craig, 2026-12-09): as much space from the board to the top of
+  // a letter with an ascender as from its baseline to the panel. Each
+  // letter's baseline lies on the foot of a strut that reaches half such a
+  // letter's height (--axis-ink, in em: Board's axisInk) below the middle
+  // of its box, wherever the font's own line would set it.
   .board-container.show-unplayed-pieces.vertical & {
     grid-row-start: 4;
     align-items: center;
-    // (its line centred in its row as that eases, as at rest)
-    align-self: center;
+    align-self: stretch;
+    height: auto;
+    > div {
+      display: flex;
+      justify-content: center;
+      align-items: baseline;
+      height: 1em;
+      line-height: 0;
+      &::before {
+        content: "";
+        width: 0;
+        height: calc(0.5em + var(--axis-ink, 0.75) * 0.5em);
+      }
+    }
   }
   // Shown as its row (the gap) eases open only once the letters' line fits
   // in it, so never over the board or the panel: two thirds open (a 1em

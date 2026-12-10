@@ -9,6 +9,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace,
 } from "three";
+import { letterInk } from "../components/board/boardSize";
 import { LIP } from "./dimensions";
 import { litShader } from "./lights";
 
@@ -76,18 +77,29 @@ function disposePlane(mesh) {
   mesh.userData.canvas.height = 0;
 }
 
-function paint(mesh, labels, { color, font }) {
+// A label that is centred on its column (a file's letter under the board)
+// is painted with its ink's middle on its `z`: its baseline half the height
+// of a letter with an ascender under it (boardSize.js letterInk), as
+// Board.vue's .x-axis sets the letters between the board and the reserve.
+// One beside the board, with the middle of its em on its `z`.
+function paint(mesh, labels, { color, family, em }) {
   const { canvas, rect, scale } = mesh.userData;
   const ctx = canvas.getContext("2d");
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.scale(scale, scale);
-  ctx.font = font;
+  ctx.font = `400 ${em}px ${family}`;
   ctx.fillStyle = color;
-  ctx.textBaseline = "middle";
+  const ink = letterInk(family) * em;
   labels.forEach((label) => {
+    const centred = label.align === "center";
     ctx.textAlign = label.align;
-    ctx.fillText(label.text, label.x - rect.x0, label.z - rect.z0);
+    ctx.textBaseline = centred ? "alphabetic" : "middle";
+    ctx.fillText(
+      label.text,
+      label.x - rect.x0,
+      label.z - rect.z0 + (centred ? ink / 2 : 0)
+    );
   });
   mesh.material.map.needsUpdate = true;
 }
@@ -149,7 +161,8 @@ export function createLabels(parent, invalidate) {
         invalidate();
         return;
       }
-      const style = { color, font: `400 ${em}px ${font}` };
+      const style = { color, family: font, em };
+      const face = `400 ${em}px ${font}`;
       const groups = rects.map(() => []);
       labels.forEach((label) => {
         const i = bandOf(rects, label);
@@ -161,16 +174,19 @@ export function createLabels(parent, invalidate) {
       built++;
       planes.forEach((mesh) => parent.add(mesh));
       const draw = () => {
-        planes.forEach((mesh, i) => paint(mesh, groups[i], style));
+        planes.forEach((mesh, i) => {
+          mesh.userData.labels = groups[i];
+          paint(mesh, groups[i], style);
+        });
         drawn = groups.reduce((sum, group) => sum + group.length, 0);
         invalidate();
       };
       draw();
       // The font may still be loading: draw again once it has
       const fonts = typeof document !== "undefined" && document.fonts;
-      if (fonts && !fonts.check(style.font)) {
+      if (fonts && !fonts.check(face)) {
         const mine = generation;
-        fonts.load(style.font).then(
+        fonts.load(face).then(
           () => {
             if (!disposed && mine === generation) {
               draw();
@@ -214,6 +230,56 @@ export function createLabels(parent, invalidate) {
         z0: mesh.position.z - depth / 2,
         z1: mesh.position.z + depth / 2,
       };
+    },
+
+    // What is painted of each label, as drawn now: [{ text, x0, z0, x1,
+    // z1 }], the box of its ink in squares (the pixels at least half
+    // covered), read from the planes' canvases (for the tests: it reads
+    // pixels back)
+    ink() {
+      const list = [];
+      planes.forEach((mesh) => {
+        const { canvas, rect, scale, labels: drawn = [] } = mesh.userData;
+        const ctx = canvas.getContext("2d");
+        const left = mesh.position.x - (rect.x1 - rect.x0) / 2;
+        const top = mesh.position.z - (rect.z1 - rect.z0) / 2;
+        drawn.forEach((label) => {
+          // (a letter's column of the band, or a number's row of it)
+          const across = label.align === "center";
+          const px = (v) => Math.round(v * scale);
+          const x = across ? Math.max(0, px(label.x - 0.5 - rect.x0)) : 0;
+          const y = across ? 0 : Math.max(0, px(label.z - 0.5 - rect.z0));
+          const w = across ? px(1) : canvas.width;
+          const h = across ? canvas.height : px(1);
+          const width = Math.min(w, canvas.width - x);
+          const height = Math.min(h, canvas.height - y);
+          if (width < 1 || height < 1) return;
+          const { data } = ctx.getImageData(x, y, width, height);
+          let x0 = width;
+          let x1 = -1;
+          let y0 = height;
+          let y1 = -1;
+          for (let j = 0; j < height; j++) {
+            for (let i = 0; i < width; i++) {
+              if (data[4 * (j * width + i) + 3] >= 128) {
+                if (i < x0) x0 = i;
+                if (i > x1) x1 = i;
+                if (j < y0) y0 = j;
+                if (j > y1) y1 = j;
+              }
+            }
+          }
+          if (x1 < 0) return;
+          list.push({
+            text: label.text,
+            x0: left + (x + x0) / scale,
+            z0: top + (y + y0) / scale,
+            x1: left + (x + x1 + 1) / scale,
+            z1: top + (y + y1 + 1) / scale,
+          });
+        });
+      });
+      return list;
     },
 
     count() {

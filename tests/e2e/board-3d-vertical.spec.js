@@ -386,6 +386,187 @@ for (const [name, width, height] of [
   });
 }
 
+// The space on each side of the large coordinates, by their ink, in px:
+// `letters` is [text, above, below] for each file letter (from the board
+// to the top of its ink, and from the foot of its ink to what lies under
+// it: the panel under the board, else the frame's or the container's
+// edge); `numbers` is [left, right] for the rank numbers together (from
+// the frame's or the container's edge to their ink, and from it to the
+// board); `gap`, the space the letters lie in. In 3D, the scene's (its
+// labels as painted, labels.js ink); in 2D, the page's (each letter's
+// baseline as laid out, and its ink from the font's measures).
+const labelSpaces = (page) =>
+  page.evaluate(() => {
+    const { Board } = window.__vm;
+    const box = (selector) => {
+      const el = document.querySelector(selector);
+      return el ? el.getBoundingClientRect() : null;
+    };
+    const { ui } = window.app.$store.state;
+    const between = ui.isVertical && ui.unplayedPieces;
+    if (Board.sceneShowing) {
+      const L = Board.sceneLayout;
+      const ink = Board.$refs.scene.scene.labelInk();
+      const half = L.size / 2;
+      const under = L.gap ? half + L.gap : L.frame.z1;
+      const digits = ink.filter((l) => /\d/.test(l.text));
+      return {
+        vertical: ui.isVertical,
+        between,
+        gap: (under - half) * L.unit,
+        letters: ink
+          .filter((l) => /[a-h]/.test(l.text))
+          .map((l) => [
+            l.text,
+            (l.z0 - half) * L.unit,
+            (under - l.z1) * L.unit,
+          ]),
+        numbers: [
+          (Math.min(...digits.map((l) => l.x0)) - L.frame.x0) * L.unit,
+          (-half - Math.max(...digits.map((l) => l.x1))) * L.unit,
+        ],
+      };
+    }
+    const container = box(".board-container");
+    const board = box(".board");
+    const ctx = document.createElement("canvas").getContext("2d");
+    const inkOf = (el) => {
+      const style = getComputedStyle(el);
+      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const measured = ctx.measureText(el.textContent.trim());
+      // (its baseline: the foot of an empty inline box set on it)
+      const probe = document.createElement("span");
+      probe.style.cssText =
+        "display:inline-block;width:0;height:0;vertical-align:baseline";
+      el.appendChild(probe);
+      const baseline = probe.getBoundingClientRect().bottom;
+      el.removeChild(probe);
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      return {
+        top: baseline - measured.actualBoundingBoxAscent,
+        bottom: baseline + measured.actualBoundingBoxDescent,
+        left: text.left - measured.actualBoundingBoxLeft,
+        right: text.left + measured.actualBoundingBoxRight,
+      };
+    };
+    const under = between ? box(".unplayed-bg").top : container.bottom;
+    const digits = [...document.querySelectorAll(".y-axis > div")].map(inkOf);
+    return {
+      vertical: ui.isVertical,
+      between,
+      gap: under - board.bottom,
+      em: parseFloat(
+        getComputedStyle(document.querySelector(".board-container")).fontSize
+      ),
+      letters: [...document.querySelectorAll(".x-axis > div")].map((el) => {
+        const ink = inkOf(el);
+        return [
+          el.textContent.trim(),
+          ink.top - board.bottom,
+          under - ink.bottom,
+        ];
+      }),
+      numbers: [
+        Math.min(...digits.map((l) => l.left)) - container.left,
+        board.left - Math.max(...digits.map((l) => l.right)),
+      ],
+    };
+  });
+
+// Until nothing of the 2D board or its coordinates has changed for 30 frames
+const flatStill = (page) =>
+  page.evaluate(async () => {
+    const shot = () =>
+      JSON.stringify(
+        [".board-container", ".board", ".x-axis", ".y-axis", ".unplayed-bg"]
+          .map((selector) => document.querySelector(selector))
+          .map((el) => el && el.getBoundingClientRect().toJSON())
+      );
+    let last = shot();
+    for (let same = 0, i = 0; same < 30 && i < 1200; i++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const now = shot();
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+  });
+
+// Craig, 2026-12-09: the space round the large coordinates is even on both
+// sides of the letter or number. Wherever a coordinate lies between two
+// things, it is centred between them by its ink: a letter with an ascender
+// (the top of "b" to its baseline) between the board and the panel under
+// it, or between the board and the frame's edge; the numbers between the
+// frame's edge and the board. In 3D that is every case; in 2D, the letters
+// between the board and the reserve under it, whose gap is 2 em (half an
+// em each side of the letters' line, as every other 2D case has between
+// the letters and the board).
+for (const [name, width, height] of [
+  ["a portrait phone", 390, 844],
+  ["a desktop", 1280, 720],
+]) {
+  test(`on ${name}, the large coordinates have as much space on one side as on the other`, async ({
+    page,
+  }) => {
+    test.setTimeout(900000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", false);
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", false);
+    const found = [];
+    const faults = [];
+    try {
+      for (const vertical of [true, false]) {
+        await setUI(page, "verticalLayout", vertical);
+        for (const reserve of [true, false]) {
+          await setUI(page, "unplayedPieces", reserve);
+          await loadPTN(page, MIDGAME);
+          for (const view of ["2d", "3d"]) {
+            if (view === "3d") {
+              await enter3D(page);
+              await setView(page, "tilt", [0, 0]);
+              await atRest(page);
+            } else {
+              await choose(page, "2d");
+              await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+              await find(page, "Board");
+              await flatStill(page);
+            }
+            const label = `${width}x${height}, ${
+              vertical ? "vertical" : "horizontal"
+            }, ${reserve ? "with" : "without"} the reserve, ${view}`;
+            const spaces = await labelSpaces(page);
+            expect(spaces.vertical, label).toBe(vertical);
+            const tall = spaces.letters.filter(([text]) => /[bdf]/.test(text));
+            expect(tall.length, label).toBe(3);
+            const line = `${label}: gap ${spaces.gap.toFixed(1)}, letters ${tall
+              .map(([text, a, b]) => `${text} ${a.toFixed(1)}/${b.toFixed(1)}`)
+              .join(" ")}, numbers ${spaces.numbers
+              .map((v) => v.toFixed(1))
+              .join("/")}`;
+            found.push(line);
+            const even = [];
+            if (view === "3d") {
+              even.push(...tall.map(([, a, b]) => a - b));
+              even.push(spaces.numbers[0] - spaces.numbers[1]);
+            } else if (spaces.between) {
+              even.push(...tall.map(([, a, b]) => a - b));
+              if (Math.abs(spaces.gap - 2 * spaces.em) > 0.05) {
+                faults.push(`${line} (gap not 2 em of ${spaces.em})`);
+              }
+            }
+            if (even.some((by) => !(Math.abs(by) < 1))) faults.push(line);
+          }
+        }
+      }
+      expect(faults, found.join("\n")).toEqual([]);
+    } finally {
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}
+
 // The gap under the board and the letters in it, as they are on screen,
 // frame by frame through a run of changes of the view: `steps` is a list of
 // [view, frames], each view chosen once the one before has shown for that
@@ -873,8 +1054,9 @@ test("the scene is never measured with the taller gap's move left over", async (
 });
 
 // Outside the 3D view, and in the horizontal layout, the taller gap is not:
-// the 2D and 2.5D boards' gap is their row for the letters, 1.5 em, the
-// board not moved, before 3D was ever shown and after; and in 3D with the
+// the 2D and 2.5D boards' gap is their row for the letters, 2 em (half an
+// em each side of the letters' line: Craig, 2026-12-09), the board not
+// moved, before 3D was ever shown and after; and in 3D with the
 // reserve beside the board (or none), the letters' band on the frame is as
 // it was, the row and as much frame past it as past the letters in it, up
 // to the frame's margin.
@@ -896,7 +1078,7 @@ test("the 2D board's gap and the horizontal layout's bands are as they were", as
               document.querySelector(".board").getBoundingClientRect().bottom;
             return [
               Math.abs(
-                gap - 1.5 * parseFloat(getComputedStyle(container).fontSize)
+                gap - 2 * parseFloat(getComputedStyle(container).fontSize)
               ) < 0.02,
               container.style.getPropertyValue("--reserve-gap-frame"),
               container.style.top,

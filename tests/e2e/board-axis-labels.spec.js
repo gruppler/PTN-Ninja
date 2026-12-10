@@ -2,7 +2,8 @@
 // The large coordinates round the 2D board (axisLabels on, axisLabelsSmall
 // off): the file letters never flicker while the board's space changes, and
 // in the vertical layout the band that holds them is as tall as the column
-// of rank numbers is wide.
+// of rank numbers is wide, or, between the board and the reserve under it,
+// a third taller (2 em to the column's 1.5).
 const { test, expect, loadPTN } = require("./helpers");
 const { setUI } = require("./scene-helpers");
 
@@ -229,9 +230,13 @@ for (const [name, width, height] of [
         const measured = await bands(page);
         expect(measured.vertical, label).toBe(true);
         expect(measured.row, label).toBeGreaterThan(0);
-        expect(Math.abs(measured.column - measured.row), label).toBeLessThan(
-          0.5
-        );
+        // (between the board and the reserve under it the letters' band
+        // is 2 em, half an em each side of their line: Craig, 2026-12-09;
+        // the numbers' column, 1.5 em)
+        expect(
+          Math.abs(measured.column - (reserve ? 4 / 3 : 1) * measured.row),
+          label
+        ).toBeLessThan(0.5);
       }
     }
   });

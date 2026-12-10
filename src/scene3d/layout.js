@@ -150,8 +150,10 @@ const rankMargin = (metrics, unit, margin, left) =>
 // and `reserveExtra` px more, which Board.vue gives the board under the
 // canvas (--reserve-gap-frame), so that it and the scene agree. The frame
 // past the column depends on the room the taller board leaves under it, so
-// the two are found together: the extra that is the frame's reach beside
-// the numbers once the board has it. The board's top stays where it is,
+// the two are found together: the extra that, with the 2D board's gap,
+// is the column and the frame's reach beside the numbers once the board
+// has it (none where the 2D board's gap is the taller already). The
+// board's top stays where it is,
 // and what lies under the gap moves down. Measured with that extra
 // already (to a fiftieth of a px), `metrics` itself.
 export function settled(metrics, { size }) {
@@ -166,13 +168,18 @@ export function settled(metrics, { size }) {
   // board as it will be with `extra`, its row there
   const rest = metrics.height - metrics.gapRow;
   const top = metrics.origin.y - metrics.height / 2;
+  // (the 2D board's own gap, and how much taller it is than the numbers'
+  // column is wide: half an em, which the band's reach past the column
+  // has first to make up)
+  const own = metrics.reserveGap - applied;
+  const ahead = own - left * unit;
   const reach = (extra) => {
-    const height = rest + metrics.reserveGap - applied + extra;
+    const height = rest + own + extra;
     const y = metrics.centred
       ? metrics.space.height / 2 + extra / 2
       : top + height / 2;
     const then = { ...metrics, height, origin: { ...metrics.origin, y } };
-    return rankMargin(then, unit, frameMargin(then, unit), left) * unit;
+    return rankMargin(then, unit, frameMargin(then, unit), left) * unit - ahead;
   };
   // (the reach only shrinks as the extra grows)
   let low = 0;
@@ -640,14 +647,20 @@ export function axisLabels({ size, transform }) {
 }
 
 // Where each coordinate sits on the frame, in squares: `{ text, x, z, align }`.
-// A file's letter is centered on its column, in the middle of a line one em
-// high on the bottom of the band under the board, and under the panel in the
-// vertical layout (as .x-axis aligns it); or, with a gap between the board
-// and the panel (the layout's `gap`), in the gap's middle, its line box
-// centred there as .x-axis centres it. A
-// rank's number starts at the band's left edge, centered on its row.
+// A file's letter is centered on its column, and `z` is the middle of its
+// ink (labels.js paints it so: the top of a letter with an ascender to its
+// baseline, not its line's box; Craig, 2026-12-09). With a gap between the
+// board and the panel (the layout's `gap`), the gap's middle, as .x-axis
+// has it there; under the board in the vertical layout (no reserve), the
+// middle of the band, which is as tall as the numbers' is wide; else the
+// middle of a line one em high on the bottom of the band's 1.5 em under the
+// board (or the panel), where .x-axis has it. A rank's number is centered
+// on its row and starts at the container's edge, as .y-axis has it; or, in
+// the vertical layout, where the band has less frame past the numbers than
+// between them and the board (even, trimmed to the margin), where the
+// widest of them is in the middle of the band.
 export function frameLabels(layout, metrics, labels) {
-  const { size, unit, bounds, hole } = layout;
+  const { size, unit, bounds, hole, frame } = layout;
   const half = (size - 1) / 2;
   const list = [];
   labels.x.forEach((text, i) => {
@@ -656,12 +669,19 @@ export function frameLabels(layout, metrics, labels) {
       x: i - half,
       z: layout.gap
         ? size / 2 + layout.gap / 2
+        : metrics.vertical
+        ? (hole.z1 + frame.z1) / 2
         : hole.z1 + ((1.5 - 0.5) * metrics.em) / unit,
       align: "center",
     });
   });
+  // (how much less frame the numbers have outside them than inside)
+  const short =
+    hole.x0 - bounds.x0 - metrics.rankWidth / unit - (bounds.x0 - frame.x0);
+  const left =
+    metrics.vertical && short > 0 ? bounds.x0 - short / 2 : bounds.x0;
   labels.y.forEach((text, i) => {
-    list.push({ text, x: bounds.x0, z: half - i, align: "left" });
+    list.push({ text, x: left, z: half - i, align: "left" });
   });
   return list;
 }

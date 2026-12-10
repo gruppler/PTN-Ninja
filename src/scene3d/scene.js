@@ -4732,6 +4732,12 @@ export function createScene(
       return { bottom, top };
     },
 
+    // The ink of each coordinate on the frame as drawn (labels.js ink),
+    // for the tests
+    labelInk() {
+      return labels.ink();
+    },
+
     // The pieces as drawn now, sorted by id: every field each placement was
     // given, and its scale; the air under each, for glass; the number of
     // contact shades, and each shade; the stack counts on
