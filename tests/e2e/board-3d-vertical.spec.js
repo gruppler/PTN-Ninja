@@ -408,6 +408,7 @@ const gapThrough = (page, value, showingAtEnd) =>
         const stone = document.querySelector(".stone.unplayed:not(.ring)");
         return {
           showing: Boolean(scene),
+          at: performance.now(),
           dom,
           // A reserve piece of the board under the canvas, from its panel
           stone: stone
@@ -447,7 +448,12 @@ const gapThrough = (page, value, showingAtEnd) =>
 // Craig's binding rule, nothing pops: the 3D gap under the board is taller
 // than the 2D board's (the test above), so going into 3D and coming out of
 // it, the panel is never shown in one place in one frame and in the other
-// in the next. The gap eases between the two.
+// in the next. The gap eases between the two: it is seen on its way, and
+// goes no more than a part of it in a frame. (A frame that took over
+// SLOW_FRAME_MS is not held to that: the ease goes by the clock, and the
+// scene's first frames back in 3D can be that long where its programs are
+// still being made.)
+const SLOW_FRAME_MS = 50;
 test("the panel under the board never jumps going into 3D or out of it", async ({
   page,
 }) => {
@@ -470,13 +476,29 @@ test("the panel under the board never jumps going into 3D or out of it", async (
         const frames = await gapThrough(page, value, showingAtEnd);
         const gaps = frames.map((f) => f.gap);
         const total = Math.abs(gaps[gaps.length - 1] - gaps[0]);
-        const steps = gaps.slice(1).map((g, i) => Math.abs(g - gaps[i]));
+        const steps = gaps.slice(1).map((g, i) =>
+          // (this frame, or the one before it, whose step the sampler
+          // may see only now: it can run ahead of the scene's own frame)
+          frames[i + 1].at - frames[Math.max(0, i - 1)].at > SLOW_FRAME_MS + 20
+            ? 0
+            : Math.abs(g - gaps[i])
+        );
         const list = `${label}: ${frames
-          .map((f) => `${f.showing ? "3D" : "2D"} ${f.gap.toFixed(1)}`)
+          .map(
+            (f, i) =>
+              `${f.showing ? "3D" : "2D"} ${f.gap.toFixed(1)}${
+                i ? ` +${Math.round(f.at - frames[i - 1].at)}ms` : ""
+              }`
+          )
           .join(", ")}`;
         // The two gaps differ, by the frame's reach beside the numbers
         expect(total, list).toBeGreaterThan(5);
         expect(Math.max(...steps), list).toBeLessThanOrEqual(0.6 * total);
+        const low = Math.min(gaps[0], gaps[gaps.length - 1]);
+        expect(
+          gaps.filter((g) => g > low + 0.5 && g < low + total - 0.5).length,
+          list
+        ).toBeGreaterThanOrEqual(3);
         // And only one way
         const sign = Math.sign(gaps[gaps.length - 1] - gaps[0]);
         gaps
