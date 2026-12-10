@@ -38,7 +38,7 @@ export const shownBoardToggles = (rootState, disabledOptions, fullscreen) => {
     shown.push("transform");
   }
   if (!embed) {
-    shown.push("highlighter");
+    shown.push("highlighter", "arrows");
   }
   return shown;
 };

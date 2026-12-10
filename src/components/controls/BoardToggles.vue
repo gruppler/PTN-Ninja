@@ -230,7 +230,7 @@
       </q-btn>
 
       <q-btn
-        v-if="!isEmbedded"
+        v-if="shown.includes('arrows')"
         @contextmenu.prevent
         @click="toggleArrows"
         @shortkey="toggleArrows"
