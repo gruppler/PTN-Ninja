@@ -3425,6 +3425,82 @@ test("the large coordinates come and go at once while the 2D board goes at once"
   }
 });
 
+// A toggle of the large coordinates in 2D is let go early only once the
+// ease's time is over by the document's clock, which its transitions run
+// by: frames that stop coming for longer than the ease would take at real
+// speed (here 800 ms, the page's own frame callbacks held back while its
+// timers run, with animations at a tenth of their speed: some 80 ms of the
+// ease) do not end it. The coordinates' em goes on from where it was, never
+// to its end at once while the board's width eases.
+test("frames held back in a 2D toggle of the large coordinates do not end its ease", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await setUI(page, "verticalLayoutAuto", false);
+  await setUI(page, "verticalLayout", true);
+  await find(page, "Board");
+  const cdp = await slowAnimations(page, 0.1);
+  try {
+    for (const small of [false, true]) {
+      await boardSettled(page, true);
+      const { easing, ems, held } = await page.evaluate(async (small) => {
+        const { Board } = window.__vm;
+        const container = document.querySelector(".board-container");
+        const em = () => parseFloat(getComputedStyle(container).fontSize);
+        const raf = window.requestAnimationFrame;
+        const frame = () => new Promise((resolve) => raf(resolve));
+        const ems = [em()];
+        await window.app.$store.dispatch("ui/SET_UI", [
+          "axisLabelsSmall",
+          small,
+        ]);
+        await frame();
+        await frame();
+        ems.push(em());
+        // (the page's frame callbacks, Board's among them, held back)
+        const waiting = [];
+        window.requestAnimationFrame = (callback) => {
+          waiting.push(callback);
+          return 0;
+        };
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+        } finally {
+          window.requestAnimationFrame = raf;
+          waiting.forEach((callback) => raf(callback));
+        }
+        await frame();
+        const held = ems.length;
+        const easing = Boolean(Board.labelEase);
+        for (let same = 0, i = 0; same < 30 && i < 900; i++) {
+          ems.push(em());
+          await frame();
+          same = ems[ems.length - 1] === ems[ems.length - 2] ? same + 1 : 0;
+        }
+        return { easing, ems, held };
+      }, small);
+      const label = `${small ? "off" : "on"}: ${ems.join(", ")}`;
+      const total = ems[ems.length - 1] - ems[0];
+      expect(easing, label).toBe(true);
+      expect(Math.abs(total), label).toBeGreaterThan(0.3);
+      // (the frame after: still well short of the end)
+      expect((ems[ems.length - 1] - ems[held]) / total, label).toBeGreaterThan(
+        0.3
+      );
+      // (and the rest eased on, one way)
+      expectEased(ems.slice(held), `${label}, em`, 0.1);
+    }
+  } finally {
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await cdp.detach();
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // A move played while the 2D board eases with a toggle of the large
 // coordinates runs its transitions as any move does (the piece's, and the
 // last move's and the players' highlights on the squares): only what is

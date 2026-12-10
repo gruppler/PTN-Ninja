@@ -297,10 +297,17 @@ const LAYOUT_SETTLE = 400;
 // How long after a size changes Quasar's QResizeObserver reports it, in ms
 // (its default debounce)
 const OBSERVER_DEBOUNCE = 100;
-// How long the 2D board's ease to a square size taken ahead
-// ($generic-hover-transition's 0.3 s) goes on with no frame drawn before it
-// is let go, in ms (Board's labelsEaseStale): that, and an observer's report
+// How long after the 2D board's ease to a square size taken ahead begins
+// ($generic-hover-transition's 0.3 s) it is first looked at for having had
+// its frames stop, in ms (Board's labelsEaseStale): that, and an observer's
+// report
 const SIZE_EASE_MS = ANIMATION_MS + OBSERVER_DEBOUNCE + 100;
+// The document's clock, which transitions run by, in ms (the page's own
+// where there is none)
+const timelineNow = () =>
+  document.timeline && document.timeline.currentTime !== null
+    ? document.timeline.currentTime
+    : performance.now();
 // How long a turn or zoom of the view may go with no input of its own, in
 // ms, and still count as under way for a change of Quality tier (its end
 // may have gone unseen)
@@ -2106,7 +2113,7 @@ export default {
         this.squareSizeEnd = to;
         this.sizeHeld = true;
       }
-      this.labelEaseAt = performance.now();
+      this.labelEaseAt = timelineNow();
       clearTimeout(this.sizeHoldTimer);
       this.sizeHoldTimer = setTimeout(this.labelsEaseStale, SIZE_EASE_MS);
       this.labelEaseFrame = requestAnimationFrame(this.labelsEaseStep);
@@ -2406,14 +2413,17 @@ export default {
         : NaN;
       return isFinite(open) ? open : null;
     },
-    // easeLabels's ease is let go once its frames have stopped coming for
-    // SIZE_EASE_MS (a hidden page draws none)
+    // easeLabels's ease is let go, should its frames have stopped coming
+    // (a hidden page draws none), once its time has gone by on the
+    // document's clock, which its transitions run by: never while they are
+    // still on their way, however long a frame was in coming
     labelsEaseStale() {
-      const since = performance.now() - this.labelEaseAt;
-      if (since < SIZE_EASE_MS) {
+      const left =
+        ANIMATION_MS / this.animationSpeed - (timelineNow() - this.labelEaseAt);
+      if (left > 0) {
         this.sizeHoldTimer = setTimeout(
           this.labelsEaseStale,
-          SIZE_EASE_MS - since
+          Math.max(left, 16)
         );
       } else {
         this.sizeEased();
@@ -2430,7 +2440,6 @@ export default {
       if (!ease) {
         return;
       }
-      this.labelEaseAt = performance.now();
       const open = this.labelsOpenNow();
       if (open === null || Math.abs(open - ease.end) < 1e-4) {
         this.sizeEased();
@@ -3862,7 +3871,8 @@ export default {
     this.squareSizeMisses = 0;
     // While the 2D board eases to a square size taken ahead (largeLabels):
     // whether it is, its timer, the ease (from, to, start) and its frame,
-    // and the last size the board's observer reported meanwhile.
+    // when it began by the document's clock (timelineNow), and the last
+    // size the board's observer reported meanwhile.
     this.sizeHeld = false;
     this.sizeReported = null;
     this.sizeHoldTimer = null;
