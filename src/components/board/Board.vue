@@ -310,7 +310,8 @@ const SIZE_EASE_MS = ANIMATION_MS + OBSERVER_DEBOUNCE + 100;
 const LABEL_LAYERS =
   ":scope > .squares, :scope > .pieces, :scope > .analysis-overlay-wrap";
 // The document's clock, which transitions run by, in ms (the page's own
-// where there is none)
+// where there is none). It moves on only as frames are drawn: within one
+// frame's turn, and on a hidden page, it stands still
 const timelineNow = () =>
   document.timeline && document.timeline.currentTime !== null
     ? document.timeline.currentTime
@@ -2434,9 +2435,12 @@ export default {
       return isFinite(open) ? open : null;
     },
     // easeLabels's ease is let go, should its frames have stopped coming
-    // (a hidden page draws none), once its time has gone by on the
-    // document's clock, which its transitions run by: never while they are
-    // still on their way, however long a frame was in coming
+    // while the page is still drawn (labelsEaseStep's frame lost), once its
+    // time has gone by on the document's clock, which its transitions run
+    // by: never while they are still on their way, however long a frame was
+    // in coming. (That clock moves only as frames are drawn: on a hidden
+    // page it stands still, so this only looks again, and the ease ends at
+    // the first frame once the page is shown, its transitions over by then)
     labelsEaseStale() {
       const left =
         ANIMATION_MS / this.animationSpeed - (timelineNow() - this.labelEaseAt);

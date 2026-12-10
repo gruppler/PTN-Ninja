@@ -3510,13 +3510,18 @@ test("everything on the 2D board keeps to the board's width as it eases with the
               };
             };
             const list = [];
+            const start = performance.now();
             await window.app.$store.dispatch("ui/SET_UI", [
               "axisLabelsSmall",
               small,
             ]);
             for (let i = 0; i < 600; i++) {
               await new Promise((resolve) => requestAnimationFrame(resolve));
-              list.push({ easing: Boolean(Board.labelEase), ...shot() });
+              list.push({
+                easing: Boolean(Board.labelEase),
+                t: performance.now() - start,
+                ...shot(),
+              });
               if (!Board.labelEase && i > 2) break;
             }
             return list;
@@ -3528,7 +3533,12 @@ test("everything on the 2D board keeps to the board's width as it eases with the
         const label = `${name}, ${small ? "off" : "on"}`;
         const rest = frames[frames.length - 1];
         const easing = frames.filter((f) => f.easing);
-        expect(easing.length, label).toBeGreaterThan(5);
+        // (the ease was there to be looked at: it went on for at least half
+        // its time, 0.3 s slowed to a quarter, however long its frames)
+        expect(easing.length, label).toBeGreaterThan(0);
+        expect(easing[easing.length - 1].t, label).toBeGreaterThan(
+          0.5 * (300 / 0.25)
+        );
         const faults = [];
         easing.forEach((f, i) => {
           const k = f.unit / rest.unit;
