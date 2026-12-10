@@ -955,7 +955,7 @@ export default {
 
   settings: {
     "All Settings": "All Settings",
-    alwaysFullIn25D: "Always Full in the 2.5D View",
+    alwaysDeepIn25D: "Always the deeper panel in the 2.5D View",
     alwaysFullIn3D: "Always Full in the 3D View",
     autoTier: "Auto ({tier})",
     categories: {

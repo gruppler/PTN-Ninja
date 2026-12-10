@@ -101,6 +101,7 @@ import {
   layoutsApart,
   mixForms,
   withForm,
+  withDepth,
   withGap,
 } from "./layout";
 import { applyLooks, squareLaying, squareSlot } from "./looks";
@@ -3404,6 +3405,17 @@ export function createScene(
   let labelFade = null;
   let labelsGone = null;
 
+  // How deep the panel is drawn while that ease takes it from the 2D
+  // board's (easeLayoutFrom's `depth`, formEase.depth: the 2D board's
+  // shallower panel, Vertical Layout Style: Compact) to the layout's, in
+  // squares; null where it is the layout's
+  const depthShown = () => {
+    if (!formEase || formEase.depth === null || !layout || !layout.panel) {
+      return null;
+    }
+    const own = layout.panel.z1 - layout.panel.z0;
+    return formEase.depth + (own - formEase.depth) * ease(formEase.t);
+  };
   // The frame's and the container's reach as drawn
   const formShown = () =>
     formEase
@@ -3411,7 +3423,9 @@ export function createScene(
       : layoutForm(layout);
   // The layout as drawn: the gap as it is drawn, and the rest of it
   const shownLayout = () => {
-    const drawn = withGap(layout, gapShown);
+    let drawn = withGap(layout, gapShown);
+    const depth = depthShown();
+    if (depth !== null) drawn = withDepth(drawn, depth);
     return formEase ? withForm(drawn, formShown()) : drawn;
   };
   // How far a toggle of the large coordinates has eased, from 0 to 1 by the
@@ -3520,13 +3534,22 @@ export function createScene(
         piecesMoved = true;
       }
     });
+    // (a panel drawn shallower than the layout's, easeLayoutFrom's depth:
+    // its lines of piles as far across it, by share, so that none lies
+    // off it)
+    const depth = depthShown();
+    const own = depth !== null ? layout.panel.z1 - layout.panel.z0 : 0;
+    const across = (z) =>
+      own > 0 ? layout.panel.z0 + ((z - layout.panel.z0) * depth) / own : z;
     placed.forEach((piece) => {
       if (piece.square || motions.has(piece.id)) {
         return;
       }
-      const drawn = shift ? { ...piece, z: piece.z + shift } : piece;
+      const z = across(piece.z) + shift;
+      const moved = z !== piece.z;
+      const drawn = moved ? { ...piece, z } : piece;
       const was = shown.get(piece.id);
-      if (!was || was.z !== drawn.z || (!shift && was !== piece)) {
+      if (!was || was.z !== drawn.z || (!moved && was !== piece)) {
         shown.set(piece.id, drawn);
         piecesMoved = true;
       }
@@ -3604,6 +3627,7 @@ export function createScene(
             // (with the gap easing too, its step shapes the layout)
             if (!gapEase) {
               shapeLayout(shownLayout());
+              if (formEase.depth !== null) shiftReserve();
             }
             return false;
           },
@@ -3614,12 +3638,14 @@ export function createScene(
     if (labelFade && !labelFade.waiting) {
       labelFade.from = labelsOpacity();
     }
+    // (and a panel eased from the 2D board's depth, from the depth drawn)
     formEase = {
       from,
       start: held ? null : clock(),
       t: 0,
       id: ++formEases,
       animation,
+      depth: depthShown(),
     };
     if (labelFade) {
       labelFade.waiting = false;
@@ -3637,6 +3663,7 @@ export function createScene(
     if (easing) {
       animations = animations.filter((a) => a !== easing.animation);
       if (layout && reshape) shapeLayout(shownLayout());
+      if (easing.depth !== null) shiftReserve();
       settleLabels();
       invalidate();
     }
@@ -4745,8 +4772,11 @@ export function createScene(
     // frame as far on its way from that layout's, and go on to none with
     // the ease, as those turned off in 3D do; their planes' program is the
     // labels' own (labels.js's keeper), so none is made.
+    // A panel under the board that the 2D board had shallower (`depth`, in
+    // squares: Vertical Layout Style, Compact) is drawn so, and eases to
+    // the layout's with the rest, what lies on it and under it with it.
     // Its id, or null with none begun.
-    easeLayoutFrom({ open, leaving = null }) {
+    easeLayoutFrom({ open, leaving = null, depth = null }) {
       if (disposed || lost || paused || !layout) {
         return null;
       }
@@ -4757,6 +4787,11 @@ export function createScene(
           : formShown(),
         true
       );
+      if (depth !== null && layout.vertical && layout.panel) {
+        formEase.depth = depth;
+        shapeLayout(shownLayout());
+        shiftReserve();
+      }
       if (going) {
         const { layout: made, list, ...style } = leaving;
         labels.set(made, list, style);
@@ -5193,7 +5228,7 @@ export function createScene(
         // layout's but while it eases to it), and the panel as drawn there
         // (null with none), in squares
         gap: gapShown,
-        panel: layout && layout.panel ? withGap(layout, gapShown).panel : null,
+        panel: layout && layout.panel ? shownLayout().panel : null,
         // The letters' band in that gap as drawn (labels.js gapBand): {
         // opacity, z0, z1 }, or null with none
         letters: labels.gapBand(),

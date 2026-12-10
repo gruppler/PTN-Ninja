@@ -276,9 +276,9 @@ test("from straight above, the vertical board lines up with 2D", async ({
       );
       if (unplayed) {
         expect(worstOff(drawn.panel, flat.panel), label).toBeLessThan(0.5);
-        // The panel is under the board, as wide as it, as tall as a square:
-        // joined to it with small coordinates, below the large ones' line
-        // (the x-axis's row) with them
+        // The panel is under the board, as wide as it, 1.75 squares deep
+        // (Full's and the scene's): joined to it with small coordinates,
+        // below the large ones' line (the x-axis's row) with them
         expect(L.panel.x0, label).toBe(-3);
         expect(L.panel.x1, label).toBe(3);
         expect(L.panel.z0, label).toBeCloseTo(3 + (small ? 0 : L.gap), 9);
@@ -1933,7 +1933,10 @@ for (const [name, width, height, vertical, tilt = [0, 0]] of [
 // Plays real frames, `acts` as layoutFrames has them, and gives of each
 // frame what a toggle of the large coordinates has on screen, whichever
 // board shows it, sampled once the app's own frame callbacks have run: the
-// board's width and its left edge in the space, in px, the gap under it,
+// board's width, its left edge and its top edge in the space, in px, the
+// panel under it (`panel`: its top and bottom edges in the space, or
+// null with none; the scene's as it draws it, from straight above), the
+// gap under it,
 // and how much the coordinates are shown (the scene's bands; the 2D
 // letters' opacity or, where they open by their line, how far open that
 // is, and the numbers' line); with the time its frame was
@@ -1997,10 +2000,21 @@ const switchFrames = (page, acts) =>
         const b = camera.project(BoardScene.camera, [half, 0, half]);
         const unit = (b[0] - a[0]) / BoardScene.layout.size;
         const bands = (snap.labelBands || []).map((band) => band.opacity);
+        const canvas = BoardScene.$el.getBoundingClientRect();
+        const drawn = scene.layoutShown();
+        const edge = (z) =>
+          canvas.top -
+          space.top +
+          camera.project(BoardScene.camera, [0, 0, z])[1];
         shot = {
           view: "3d",
           left: a[0],
+          top: canvas.top - space.top + a[1],
           width: b[0] - a[0],
+          panel:
+            drawn && drawn.vertical && drawn.panel
+              ? [edge(drawn.panel.z0), edge(drawn.panel.z1)]
+              : null,
           gap: snap.gap * unit,
           letters: bands.length ? bands[0] : 0,
           numbers: bands.length ? bands[1] : 0,
@@ -2013,11 +2027,16 @@ const switchFrames = (page, acts) =>
         const between =
           container.classList.contains("vertical") &&
           container.classList.contains("show-unplayed-pieces");
+        const shelf = panel ? panel.getBoundingClientRect() : null;
         shot = {
           view: "2d",
           left: board.left - space.left,
           top: board.top - space.top,
           width: board.width,
+          panel:
+            between && shelf
+              ? [shelf.top - space.top, shelf.bottom - space.top]
+              : null,
           gap: between ? panel.getBoundingClientRect().top - board.bottom : 0,
           letters: !x
             ? 0
@@ -2029,9 +2048,11 @@ const switchFrames = (page, acts) =>
       }
       const stats = scene ? scene.stats() : null;
       const key = JSON.stringify(shot);
-      // (the time its frame was drawn for, in ms, and the scene's programs
-      // so far: not part of what has to stand still)
+      // (the time its frame was drawn for, in ms, and the time it was
+      // sampled, `at`, which what it shows is no later than, and the
+      // scene's programs so far: not part of what has to stand still)
       shot.t = time;
+      shot.at = performance.now();
       shot.programs = stats ? stats.programs : null;
       frames.push(shot);
       still =
@@ -2089,6 +2110,140 @@ const listSwitch = (frames) =>
 // the takeover (easeAllows: the whole way is allowed by then) cannot be
 // told from the ease and is not caught; the takeover's bar and the short
 // frames are what catch one.
+const carriesOn = async (page, from, on, style) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setUI(page, "verticalLayoutStyle", style);
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", on);
+  await enter3D(page);
+  await setView(page, "tilt", [0, 0]);
+  await atRest(page);
+  // (the programs made behind the first frame are all made)
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => window.__vm.BoardScene.scene.stats().background),
+      { timeout: 60000 }
+    )
+    .toBe(false);
+  try {
+    if (from === "2d") {
+      await choose(page, "2d");
+      await switchFrames(page, [[0, "() => 0"]]);
+    }
+    const frames = await switchFrames(page, [
+      [1, on ? LARGE_ON : LARGE_OFF],
+      // (once the coordinates are a seventh of the way, however long
+      // the frames are)
+      [
+        on ? "f.numbers > 0.15" : "f.numbers < 0.85",
+        from === "3d" ? VIEW_2D : VIEW_3D,
+      ],
+    ]);
+    const list = listSwitch(frames);
+    const at = frames.findIndex((f) => f.view !== from);
+    expect(at, list).toBeGreaterThan(1);
+    const [before, after, end] = [
+      frames[at - 1],
+      frames[at],
+      frames[frames.length - 1],
+    ];
+    // (cut short on its way)
+    expect(Math.abs(before.width - frames[0].width), list).toBeGreaterThan(1);
+    expect(Math.abs(before.width - end.width), list).toBeGreaterThan(1);
+    // Where it was, in the first frame of the other board. (The scene's
+    // first frame is drawn a frame's ease on from what it took over, and
+    // the 2D board eased on until it was taken: a few px of a way of 22
+    // for the width and 35 for the gap.)
+    const [near, nearGap] = from === "3d" ? [1.5, 3] : [3, 5];
+    expect(Math.abs(after.width - before.width), list).toBeLessThan(near);
+    expect(Math.abs(after.left - before.left), list).toBeLessThan(near);
+    expect(Math.abs(after.gap - before.gap), list).toBeLessThan(nearGap);
+    expect(Math.abs(after.letters - before.letters), list).toBeLessThan(0.15);
+    expect(Math.abs(after.numbers - before.numbers), list).toBeLessThan(0.15);
+    // On from there, one way, to the rest, no faster than the ease goes
+    // (easeAllows; 300 ms at speed 1)
+    const EASE = 300;
+    const way = end.width - before.width;
+    const ways = {
+      width: [Math.abs(way), 0.5],
+      gap: [Math.abs(end.gap - before.gap), 1],
+      letters: [Math.abs(end.letters - before.letters), 0.03],
+      numbers: [Math.abs(end.numbers - before.numbers), 0.03],
+    };
+    frames.slice(at).forEach((f, i) => {
+      if (!i) return;
+      const last = frames[at + i - 1];
+      const label = `${list}\nframe ${at + i}`;
+      expect((f.width - last.width) * Math.sign(way), label).toBeGreaterThan(
+        -0.3
+      );
+      const share = easeAllows(f.t - last.t, EASE);
+      Object.keys(ways).forEach((key) => {
+        const [whole, slack] = ways[key];
+        expect(Math.abs(f[key] - last[key]), `${label}, ${key}`).toBeLessThan(
+          whole * share + slack
+        );
+      });
+    });
+    // The 2D board that took over goes to its rest as one (review m-1):
+    // its top, which its width, the coordinates' row and the gap under
+    // it move, goes one way, never past where it rests
+    if (from === "3d") {
+      const tops = frames.slice(at).map((f) => f.top);
+      const rise = Math.sign(end.top - tops[0]);
+      tops.forEach((top, i) => {
+        const label = `${list}\nframe ${at + i}, top`;
+        expect((end.top - top) * rise, label).toBeGreaterThan(-0.75);
+        if (i) {
+          expect((top - tops[i - 1]) * rise, label).toBeGreaterThan(-0.75);
+        }
+      });
+    }
+    // Under Full the two boards lay the board out alike, so its top is
+    // handed over too (review I-2, 2026-12-10): where it was in the first
+    // frame of the other board, and on from there one way, never past where
+    // it rests, no faster than the ease goes
+    if (style === "full") {
+      expect(Math.abs(after.top - before.top), list).toBeLessThan(near);
+      const rise = Math.sign(end.top - before.top);
+      const whole = Math.abs(end.top - before.top);
+      frames.slice(at).forEach((f, i) => {
+        const label = `${list}\nframe ${at + i}, top`;
+        expect((end.top - f.top) * rise, label).toBeGreaterThan(-0.75);
+        if (!i) return;
+        const last = frames[at + i - 1];
+        expect((f.top - last.top) * rise, label).toBeGreaterThan(-0.75);
+        expect(Math.abs(f.top - last.top), label).toBeLessThan(
+          whole * easeAllows(f.at - last.t, EASE) + 0.5
+        );
+      });
+    }
+
+    // by: on the board's curve it is then 0.55 of the way)
+    const there = frames
+      .slice(at)
+      .find((f) => Math.abs(f.width - end.width) <= 0.5);
+    expect(there.t - after.t, list).toBeGreaterThan(0.4 * EASE);
+    // No program is made by a scene taking over
+    const made = frames
+      .filter((f) => f.programs !== null)
+      .map((f) => f.programs);
+    expect(new Set(made).size, `${list}\n${made}`).toBe(1);
+    expect(end.letters, list).toBe(on ? 1 : 0);
+    expect(end.numbers, list).toBe(on ? 1 : 0);
+    // (where that board has it with no toggle under way)
+    await setUI(page, "axisLabelsSmall", !on);
+    const rest = await switchFrames(page, [[0, on ? LARGE_ON : LARGE_OFF]]);
+    const settled = rest[rest.length - 1];
+    expect(end.width, list).toBeCloseTo(settled.width, 0);
+    expect(end.gap, list).toBeCloseTo(settled.gap, 0);
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+};
 for (const [name, from, on] of [
   ["leaving 3D as the large coordinates come", "3d", true],
   ["leaving 3D as the large coordinates go", "3d", false],
@@ -2097,120 +2252,11 @@ for (const [name, from, on] of [
 ]) {
   test(`${name}, the board that shows carries on from what was on screen`, async ({
     page,
-  }) => {
-    test.setTimeout(300000);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await loadPTN(page, MIDGAME);
-    await setUI(page, "axisLabels", true);
-    await setUI(page, "axisLabelsSmall", on);
-    await enter3D(page);
-    await setView(page, "tilt", [0, 0]);
-    await atRest(page);
-    // (the programs made behind the first frame are all made)
-    await expect
-      .poll(
-        () =>
-          page.evaluate(() => window.__vm.BoardScene.scene.stats().background),
-        { timeout: 60000 }
-      )
-      .toBe(false);
-    try {
-      if (from === "2d") {
-        await choose(page, "2d");
-        await switchFrames(page, [[0, "() => 0"]]);
-      }
-      const frames = await switchFrames(page, [
-        [1, on ? LARGE_ON : LARGE_OFF],
-        // (once the coordinates are a seventh of the way, however long
-        // the frames are)
-        [
-          on ? "f.numbers > 0.15" : "f.numbers < 0.85",
-          from === "3d" ? VIEW_2D : VIEW_3D,
-        ],
-      ]);
-      const list = listSwitch(frames);
-      const at = frames.findIndex((f) => f.view !== from);
-      expect(at, list).toBeGreaterThan(1);
-      const [before, after, end] = [
-        frames[at - 1],
-        frames[at],
-        frames[frames.length - 1],
-      ];
-      // (cut short on its way)
-      expect(Math.abs(before.width - frames[0].width), list).toBeGreaterThan(1);
-      expect(Math.abs(before.width - end.width), list).toBeGreaterThan(1);
-      // Where it was, in the first frame of the other board. (The scene's
-      // first frame is drawn a frame's ease on from what it took over, and
-      // the 2D board eased on until it was taken: a few px of a way of 22
-      // for the width and 35 for the gap.)
-      const [near, nearGap] = from === "3d" ? [1.5, 3] : [3, 5];
-      expect(Math.abs(after.width - before.width), list).toBeLessThan(near);
-      expect(Math.abs(after.left - before.left), list).toBeLessThan(near);
-      expect(Math.abs(after.gap - before.gap), list).toBeLessThan(nearGap);
-      expect(Math.abs(after.letters - before.letters), list).toBeLessThan(0.15);
-      expect(Math.abs(after.numbers - before.numbers), list).toBeLessThan(0.15);
-      // On from there, one way, to the rest, no faster than the ease goes
-      // (easeAllows; 300 ms at speed 1)
-      const EASE = 300;
-      const way = end.width - before.width;
-      const ways = {
-        width: [Math.abs(way), 0.5],
-        gap: [Math.abs(end.gap - before.gap), 1],
-        letters: [Math.abs(end.letters - before.letters), 0.03],
-        numbers: [Math.abs(end.numbers - before.numbers), 0.03],
-      };
-      frames.slice(at).forEach((f, i) => {
-        if (!i) return;
-        const last = frames[at + i - 1];
-        const label = `${list}\nframe ${at + i}`;
-        expect((f.width - last.width) * Math.sign(way), label).toBeGreaterThan(
-          -0.3
-        );
-        const share = easeAllows(f.t - last.t, EASE);
-        Object.keys(ways).forEach((key) => {
-          const [whole, slack] = ways[key];
-          expect(Math.abs(f[key] - last[key]), `${label}, ${key}`).toBeLessThan(
-            whole * share + slack
-          );
-        });
-      });
-      // The 2D board that took over goes to its rest as one (review m-1):
-      // its top, which its width, the coordinates' row and the gap under
-      // it move, goes one way, never past where it rests
-      if (from === "3d") {
-        const tops = frames.slice(at).map((f) => f.top);
-        const rise = Math.sign(end.top - tops[0]);
-        tops.forEach((top, i) => {
-          const label = `${list}\nframe ${at + i}, top`;
-          expect((end.top - top) * rise, label).toBeGreaterThan(-0.75);
-          if (i) {
-            expect((top - tops[i - 1]) * rise, label).toBeGreaterThan(-0.75);
-          }
-        });
-      }
-      // (and not at rest before four tenths of the ease's time have gone
-      // by: on the board's curve it is then 0.55 of the way)
-      const there = frames
-        .slice(at)
-        .find((f) => Math.abs(f.width - end.width) <= 0.5);
-      expect(there.t - after.t, list).toBeGreaterThan(0.4 * EASE);
-      // No program is made by a scene taking over
-      const made = frames
-        .filter((f) => f.programs !== null)
-        .map((f) => f.programs);
-      expect(new Set(made).size, `${list}\n${made}`).toBe(1);
-      expect(end.letters, list).toBe(on ? 1 : 0);
-      expect(end.numbers, list).toBe(on ? 1 : 0);
-      // (where that board has it with no toggle under way)
-      await setUI(page, "axisLabelsSmall", !on);
-      const rest = await switchFrames(page, [[0, on ? LARGE_ON : LARGE_OFF]]);
-      const settled = rest[rest.length - 1];
-      expect(end.width, list).toBeCloseTo(settled.width, 0);
-      expect(end.gap, list).toBeCloseTo(settled.gap, 0);
-    } finally {
-      await setUI(page, "axisLabelsSmall", true);
-    }
-  });
+  }) => carriesOn(page, from, on, "compact"));
+  // (the same under Full, where the board's top is the same in both)
+  test(`under Full, ${name}, the board that shows carries on, its top too`, async ({
+    page,
+  }) => carriesOn(page, from, on, "full"));
 }
 
 // Craig, 2026-12-09 (review I-2): in 2D the large coordinates, turned on or
@@ -5245,9 +5291,12 @@ const rectsOff = (a, b) =>
 // Compact is what the app has unless Full is chosen, and is the 2D board
 // as it was before there was a choice: on the phone and the desktop's
 // windows these tests use, its squares and its panel are where they were
-// (measured at 6d56d00a, the commit before the setting, to the hundredth
-// of a px), the panel is a square deep, the gap 2 em with nothing added,
-// and the reserve lies in one line.
+// (measured to the hundredth of a px at cbbbd782, the commit that added
+// the setting, with Compact; at the whole px they are where the 2D
+// pictures taken at 816727dc, before the setting, have them:
+// .superpowers/shots/task-65-{phone,desktop}-vertical-reserve-2d-after.png,
+// the board's and the panel's edges read off them), the panel is a square
+// deep, the gap 2 em with nothing added, and the reserve lies in one line.
 test("Compact, the default Vertical Layout Style, is the 2D board as it was", async ({
   page,
 }) => {
@@ -5546,6 +5595,189 @@ test("under Full, going into 3D and out of it moves nothing", async ({
           `${round}, ${key}`
         ).toBeLessThan(0.05)
       );
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// Under Compact the 2D board lies lower than the 3D one and its panel is a
+// square deep, not 1.75 (Craig, 2026-12-10: nothing pops), so going into
+// 3D and out of it, at rest, the board that shows next carries on from
+// where the other had it: in its first frame, the board's top, its left
+// edge and its width, the panel's top and bottom edges, the gap and the
+// letters are where the last frame of the other board had them (a frame's
+// ease on at most), and from there each goes one way to where that board
+// rests, no faster than the ease goes in the time each frame took
+// (easeAllows), never past it. No program is made by the scene taking
+// over. Phone (Auto Layout) and desktop (made vertical), large coordinates.
+for (const [name, width, height, auto] of [
+  ["a portrait phone, by Auto Layout", 390, 844, true],
+  ["a desktop", 1280, 720, false],
+]) {
+  test(`on ${name}, under Compact, going into 3D and out of it eases the board and its panel`, async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "verticalLayoutAuto", auto);
+    await setUI(page, "verticalLayout", true);
+    await loadPTN(page, MIDGAME);
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", false);
+    try {
+      await enter3D(page);
+      await setView(page, "tilt", [0, 0]);
+      await atRest(page);
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => window.__vm.BoardScene.scene.stats().background
+            ),
+          { timeout: 60000 }
+        )
+        .toBe(false);
+      const EASE = 300;
+      for (const round of ["kept", "again"]) {
+        for (const [from, act] of [
+          ["3d", VIEW_2D],
+          ["2d", VIEW_3D],
+        ]) {
+          const frames = await switchFrames(page, [[1, act]]);
+          const list = `${round}, from ${from}:\n${listSwitch(frames)
+            .split("\n")
+            .map(
+              (line, i) =>
+                `${line} panel ${
+                  frames[i].panel
+                    ? frames[i].panel.map((v) => v.toFixed(1)).join("..")
+                    : "-"
+                }`
+            )
+            .join("\n")}`;
+          const at = frames.findIndex((f) => f.view !== from);
+          expect(at, list).toBeGreaterThan(0);
+          const [before, after, end] = [
+            frames[at - 1],
+            frames[at],
+            frames[frames.length - 1],
+          ];
+          expect(end.view, list).not.toBe(from);
+          const keys = {
+            top: (f) => f.top,
+            left: (f) => f.left,
+            width: (f) => f.width,
+            panelTop: (f) => f.panel[0],
+            panelBottom: (f) => f.panel[1],
+            gap: (f) => f.gap,
+            letters: (f) => f.letters,
+          };
+          frames.forEach((f) => expect(f.panel, list).not.toBe(null));
+          // (there is a way to go: the board lies lower in 2D (the phone)
+          // or is larger (the desktop, whose window's height fits it), and
+          // its panel is shallower)
+          expect(
+            Math.max(
+              Math.abs(end.top - before.top),
+              Math.abs(end.width - before.width)
+            ),
+            list
+          ).toBeGreaterThan(5);
+          expect(
+            Math.abs(
+              end.panel[1] - end.panel[0] - (before.panel[1] - before.panel[0])
+            ),
+            list
+          ).toBeGreaterThan(10);
+          // The takeover: where it was
+          const near = from === "3d" ? 1.5 : 3;
+          Object.entries(keys).forEach(([key, of]) => {
+            const bar = key === "letters" ? 0.15 : key === "gap" ? 5 : near;
+            expect(
+              Math.abs(of(after) - of(before)),
+              `${list}\n${key}`
+            ).toBeLessThan(bar);
+          });
+          // On from there, one way, to the rest, no faster than the ease
+          Object.entries(keys).forEach(([key, of]) => {
+            const whole = Math.abs(of(end) - of(before));
+            const way = Math.sign(of(end) - of(before));
+            const slack = key === "letters" ? 0.03 : 0.5;
+            frames.slice(at).forEach((f, i) => {
+              const label = `${list}\nframe ${at + i}, ${key}`;
+              expect((of(end) - of(f)) * way, label).toBeGreaterThan(-slack);
+              if (!i) return;
+              const last = frames[at + i - 1];
+              expect((of(f) - of(last)) * way, label).toBeGreaterThan(-slack);
+              // (by the time from the frame drawn before it to when this
+              // one was sampled: no less than what lay between the two)
+              expect(Math.abs(of(f) - of(last)), label).toBeLessThan(
+                whole * easeAllows(f.at - last.t, EASE) + slack
+              );
+            });
+          });
+          frames.forEach((f) => expect(f.letters, list).toBeGreaterThan(0.99));
+          const made = frames
+            .filter((f) => f.programs !== null)
+            .map((f) => f.programs);
+          expect(new Set(made).size, `${list}\n${made}`).toBe(1);
+          if (from === "2d") await atRest(page);
+        }
+      }
+    } finally {
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}
+
+// In 3D a toggle of the large coordinates eases the gap under the board
+// with the scene's layout (Board's gapEasing, which the scene is given),
+// and that ease is over when the scene's is: in no frame after the scene's
+// layout has eased is the gap still taken as easing (review of Task 63,
+// item 4: it stayed so till its timer, a second later).
+test("in 3D the gap's ease ends with the scene's layout's", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  try {
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    await atRest(page);
+    for (const small of [true, false]) {
+      const run = await page.evaluate(async (small) => {
+        const { Board } = window.__vm;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        await window.app.$store.dispatch("ui/SET_UI", [
+          "axisLabelsSmall",
+          small,
+        ]);
+        const states = [];
+        const start = performance.now();
+        // (until the scene's layout has eased, and 10 frames on)
+        for (let after = 0; after < 10 && performance.now() - start < 30000; ) {
+          await frame();
+          states.push([Board.sceneLabelsEasing, Board.gapEasing]);
+          if (!Board.sceneLabelsEasing) after++;
+        }
+        return states;
+      }, small);
+      const list = `small ${small}: ${JSON.stringify(run)}`;
+      expect(
+        run.some(([scene]) => scene),
+        list
+      ).toBe(true);
+      expect(
+        run.some(([, gap]) => gap),
+        list
+      ).toBe(true);
+      run
+        .filter(([scene]) => !scene)
+        .forEach(([, gap]) => expect(gap, list).toBe(false));
     }
   } finally {
     await setUI(page, "axisLabelsSmall", true);

@@ -889,7 +889,10 @@ test.describe("settings dialog", () => {
       // stored stays
       for (const [flags, why] of [
         [{ board25D: false, board3D: true }, /always full in the 3D view/i],
-        [{ board25D: true, board3D: true }, /always full in the 2\.5D view/i],
+        [
+          { board25D: true, board3D: true },
+          /always the deeper panel in the 2\.5D view/i,
+        ],
       ]) {
         await setUI(page, flags);
         await expect(buttons.nth(0)).toBeDisabled();

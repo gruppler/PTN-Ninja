@@ -304,6 +304,12 @@ export const overSceneDark = (state, getters) => getters.sceneSurround.dark;
 // shown and the large coordinates (Craig, 2026-12-05), as TPS-Ninja's
 // getReserveGap has it. Board.vue's container (labels-between) and
 // Piece.vue's reserve (--reserve-gap) both ask it.
+// Whether the 2D board lays the reserve under it as the 3D board does
+// (Vertical Layout Style: Full): the panel as deep, the gap between the
+// board and the panel as tall, each player's pieces in a line of their own.
+// Board.vue's layout and Piece.vue's reserve both ask it.
+export const fullLayout = (state) => state.verticalLayoutStyle === "full";
+
 export const labelsBetween = (state) => (vertical) =>
   Boolean(
     vertical &&

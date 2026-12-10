@@ -294,8 +294,9 @@ export const SETTINGS = [
     dependsOn: "ui:verticalLayout",
     sync: "layout",
   }),
-  // The tilted views lay the reserve under the board one way only, as
-  // "full" has it in 2D (Board.vue's fullLayout)
+  // The tilted views lay the reserve under the board one way only: 3D as
+  // "full" has it in 2D (Board.vue's fullLayout); 2.5D with Full's deeper
+  // panel, but not its taller gap (2.5D has no frame for it to match)
   ui("verticalLayoutStyle", {
     label: "Vertical Layout Style",
     keywords: ["compact", "full", "reserve", "panel"],
@@ -312,7 +313,7 @@ export const SETTINGS = [
     disabledHint: (rootState) =>
       getBoardView(rootState.ui) === "3d"
         ? "settings.alwaysFullIn3D"
-        : "settings.alwaysFullIn25D",
+        : "settings.alwaysDeepIn25D",
     sync: "layout",
   }),
 

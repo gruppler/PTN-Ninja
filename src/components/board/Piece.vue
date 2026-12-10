@@ -356,9 +356,9 @@ export default {
       return groupIndex / (totalGroups || 1);
     },
     // Whether the 2D board lays the reserve under it as the 3D board does
-    // (Vertical Layout Style: Full; Board.vue's fullLayout)
+    // (Vertical Layout Style: Full; the store's ui/fullLayout)
     fullLayout() {
-      return this.$store.state.ui.verticalLayoutStyle === "full";
+      return this.$store.getters["ui/fullLayout"];
     },
     // On the 2D board, how far along its player's line the piece lies, from
     // 0 (the first to be played) to 1 (its last capstone)

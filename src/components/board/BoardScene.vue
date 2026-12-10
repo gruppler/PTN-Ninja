@@ -62,6 +62,10 @@ import { autoQuality, measure, qualityTier } from "../../utils/quality";
 import { createTierChange } from "../../scene3d/tiers";
 import { player } from "../../sound";
 
+// How far apart, in px, the 2D board's place (or its panel's depth) and the
+// scene's can be and be taken as the same: no ease for it (easeLabelsFrom)
+const PLACE_SAME_PX = 0.5;
+
 // For tests only: a spec that sets window.__sceneTest before the scene is
 // made has it drawn as cheaply as that says, where it measures nothing that
 // changes. Never set by the app.
@@ -501,14 +505,20 @@ export default {
     },
     // What a toggle of the large coordinates has on screen while the layout
     // eases with it, for the 2D board to carry on from (Board's takeLabels):
-    // { open, board, width, gap }, how much the coordinates are shown, from
-    // 0 to 1, and in px the board's width, the container's and the gap
-    // under the board; null with no such ease under way
+    // { open, board, width, gap, top }, how much the coordinates are shown,
+    // from 0 to 1, and in px the board's width, the container's, the gap
+    // under the board and the board's top edge in the space; null with no
+    // such ease under way
     labelsShown() {
       if (!this.scene || this.lost || !this.layout || !this.placeShown) {
         return null;
       }
       if (this.scene.easeShare() === null) return null;
+      // (not the ease of the 2D board's place alone, easeLabelsFrom's with
+      // no toggle: what it has on screen the 2D board takes as it takes
+      // the gap: depthShown, gapShortPx)
+      const easing = this.scene.layoutEase();
+      if (easing && easing.id === this.placeOnly) return null;
       const drawn = this.scene.layoutShown();
       const { unit } = this.placeShown;
       return {
@@ -516,7 +526,26 @@ export default {
         board: unit * this.layout.size,
         width: (drawn.bounds.x1 - drawn.bounds.x0) * unit,
         gap: this.scene.gapShown() * unit,
+        top: this.boardTopShown(),
       };
+    },
+    // Where the board's top edge is drawn in the space, in px (in the
+    // board's own plane, as the DOM board under the canvas has it); null
+    // with nothing drawn
+    boardTopShown() {
+      const place = this.placeShown;
+      if (!place || !this.layout) return null;
+      return place.y + place.by - (place.unit * this.layout.size) / 2;
+    },
+    // How deep the panel under the board is drawn, in squares (its ease
+    // from the 2D board's, easeLabelsFrom's `depth`, wherever it is); null
+    // with none
+    depthShown() {
+      if (!this.scene || this.lost || !this.layout) return null;
+      const drawn = this.scene.layoutShown();
+      return drawn && drawn.panel && drawn.vertical
+        ? drawn.panel.z1 - drawn.panel.z0
+        : null;
     },
     // The scene, just shown, takes a toggle of the large coordinates over
     // from the 2D board, which was easing with it (`from`: Board's
@@ -528,7 +557,20 @@ export default {
     // the numbers' column and their widest line, and the letters' gap or
     // row, each as it is whole) are drawn on the frame as far shown, and
     // go on to none.
-    easeLabelsFrom({ open, unit, centre, going = null }) {
+    // Given the 2D board's `top` edge (px in the space) and its panel's
+    // `depth` (squares), its board is drawn from there too, and its panel
+    // that deep, easing to the scene's own with the rest (Vertical Layout
+    // Style: Compact, whose 2D board lies lower, its panel shallower). With
+    // `open` null, no toggle of the coordinates is under way: that alone
+    // eases, if anything differs.
+    easeLabelsFrom({
+      open,
+      unit,
+      centre,
+      going = null,
+      top = null,
+      depth = null,
+    }) {
       if (!this.scene || this.lost || !this.layout || !this.started) return;
       if (!this.metrics || !this.shown) return;
       let leaving = null;
@@ -562,18 +604,41 @@ export default {
           em,
         };
       }
-      const id = this.scene.easeLayoutFrom({ open, leaving });
-      if (id === null) return;
       const { origin } = this.metrics;
       const { board, size } = this.layout;
-      this.placeEase = id;
-      this.placeFrom = {
+      const from = {
         x: origin.x,
         y: origin.y,
         unit,
         bx: centre === null ? board.x : centre - origin.x,
-        by: board.y - ((this.layout.unit - unit) * size) / 2,
+        by:
+          top === null
+            ? board.y - ((this.layout.unit - unit) * size) / 2
+            : top - origin.y + (unit * size) / 2,
       };
+      const own = this.depthShown();
+      const deeper =
+        depth !== null && own !== null
+          ? Math.abs(depth - own) * this.layout.unit > PLACE_SAME_PX
+          : false;
+      if (
+        open === null &&
+        !deeper &&
+        Math.abs(from.unit - this.layout.unit) * size <= PLACE_SAME_PX &&
+        Math.abs(from.bx - board.x) <= PLACE_SAME_PX &&
+        Math.abs(from.by - board.y) <= PLACE_SAME_PX
+      ) {
+        return;
+      }
+      const id = this.scene.easeLayoutFrom({
+        open: open === null ? 1 : open,
+        leaving,
+        depth: deeper ? depth : null,
+      });
+      if (id === null) return;
+      this.placeEase = id;
+      this.placeOnly = open === null ? id : null;
+      this.placeFrom = from;
       this.scene.drive(this.stepView);
       this.scene.drawNow();
     },
@@ -1562,9 +1627,11 @@ export default {
     // Plain properties, not data: Vue must not walk three.js
     this.camera = null;
     // The px the layout was last drawn in (showView), and, while the
-    // layout eases, those it began from and the ease's id
+    // layout eases, those it began from and the ease's id; and that id
+    // where the ease is the 2D board's place's alone (easeLabelsFrom)
     this.placeShown = null;
     this.placeFrom = null;
+    this.placeOnly = null;
     this.placeEase = null;
     this.parts = {};
     this.started = false;

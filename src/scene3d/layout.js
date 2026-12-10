@@ -238,6 +238,31 @@ export function withGap(layout, gap) {
   };
 }
 
+// `layout` (boardLayout's, the panel under the board) with its panel
+// `depth` squares deep instead of its own: what lies under the panel (the
+// hole's, the container's and the frame's near edges) that much nearer or
+// further, as the 2D board has them with its shallower panel (Vertical
+// Layout Style: Compact; the scene's easeLayoutFrom eases from there).
+export function withDepth(layout, depth) {
+  if (!layout.vertical || !layout.panel) {
+    return layout;
+  }
+  const shift = depth - (layout.panel.z1 - layout.panel.z0);
+  if (!shift) {
+    return layout;
+  }
+  const down = (rect) => ({ ...rect, z1: rect.z1 + shift });
+  const bounds = down(layout.bounds);
+  return {
+    ...layout,
+    panel: { ...layout.panel, z1: layout.panel.z1 + shift },
+    hole: down(layout.hole),
+    bounds,
+    frame: down(layout.frame),
+    center: { x: layout.center.x, z: (bounds.z0 + bounds.z1) / 2 },
+  };
+}
+
 // What of `layout`, in squares, differs with the large coordinates on the
 // frame or off it, besides the gap: how far its frame and its container
 // reach past its hole on each side ([left, top, right, under]), and its
