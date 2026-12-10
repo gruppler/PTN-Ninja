@@ -66,12 +66,14 @@ test.describe("3D button", () => {
   test("sits between Board Preferences and Transform Board", async ({
     page,
   }) => {
-    // Fullscreen, then the three side by side, then the highlighter
+    // Fullscreen, then the three side by side, then the highlighter and
+    // the arrow tool
     expect(await buttonOrder(page)).toEqual([
       "other",
       "prefs",
       "3d",
       "transform",
+      "other",
       "other",
     ]);
   });
