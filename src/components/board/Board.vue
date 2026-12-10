@@ -33,7 +33,7 @@
       v-show="sceneShowing"
       :wanted="sceneWanted"
       :metrics="sceneMetrics"
-      :layout="sceneLayout"
+      :layout="sceneLayoutShown"
       :perspective="scenePerspective"
       :view="sceneTarget"
       :showing="sceneShowing"
@@ -75,6 +75,7 @@
         'show-unplayed-pieces': $store.state.ui.unplayedPieces,
         'labels-between': labelsBetween,
         'gap-easing': gapEasing,
+        'gap-settling': gapSettling,
         'labels-easing': labelsEasing,
         eog: position.isGameEnd && !position.isGameEndDefault,
         flatwin: position.isGameEndFlats,
@@ -432,6 +433,19 @@ export default {
       // While the gap between the board and the reserve under it eases, as
       // the large coordinates are turned on or off (largeLabels)
       gapEasing: false,
+      // In 3D, how much taller than the 2D board's the gap between the
+      // board and the reserve under it is, in px: with it, the gap is as
+      // tall as the rank numbers' band on the scene's frame is wide
+      // (layout.js settled, which finds it; measure reads it back from the
+      // container). The container has it while the scene shows
+      // (sceneGapExtra); from then on, with the 2D board shown again, its
+      // gap eases back from it (gapSettling).
+      reserveGapFrame: 0,
+      gapSettling: false,
+      // Until the scene shows, it is given the 2D board's gap, which the
+      // board on screen has: once it shows, its gap eases from that to its
+      // own (sceneLayoutShown)
+      sceneGapHeld: true,
       scale: 1,
       x: 0,
       y: 0,
@@ -1133,20 +1147,31 @@ export default {
         !this.resizing
       );
     },
-    // While the scene shows, BoardScene sets the container's transform, and
-    // the transform has no key here, so that no update clears it
-    // In 3D, how much taller than the 2D board's the gap between the board
-    // and the reserve under it is, in px: with it, the gap is as tall as
-    // the rank numbers' band on the scene's frame is wide (layout.js
-    // settled, which finds it; measure reads it back from the container)
-    reserveGapFrame() {
-      return (
-        (this.sceneWanted &&
+    // The scene's share of the gap under the board (reserveGapFrame), in px,
+    // while it shows; else null
+    sceneGapExtra() {
+      return this.sceneShowing
+        ? (this.sceneMetrics && this.sceneMetrics.reserveExtra) || 0
+        : null;
+    },
+    // The layout the scene is given: sceneLayout, but with the 2D board's
+    // gap under the board until the scene shows (sceneGapHeld), so that the
+    // panel is first drawn where the board on screen has it, and eases
+    // down from there. (The view is fitted to sceneLayout throughout.)
+    sceneLayoutShown() {
+      const layout = this.sceneLayout;
+      const extra =
+        (this.sceneGapHeld &&
+          layout &&
           this.sceneMetrics &&
           this.sceneMetrics.reserveExtra) ||
-        0
-      );
+        0;
+      return extra
+        ? this.scene3d.layout.withGap(layout, layout.gap - extra / layout.unit)
+        : layout;
     },
+    // While the scene shows, BoardScene sets the container's transform, and
+    // the transform has no key here, so that no update clears it
     containerStyle() {
       const style = {
         width: this.width,
@@ -1154,9 +1179,23 @@ export default {
         "margin-bottom": "auto",
         "--reserve-gap-frame": this.reserveGapFrame + "px",
       };
-      // A centred board grows down only, its top where the 2D board's is
-      if (this.reserveGapFrame && !this.topDeadSpace) {
-        style.top = this.reserveGapFrame / 2 + "px";
+      // A centred board with the taller gap grows down only, its top where
+      // the 2D board's is: down by half of what its gap has more than the
+      // 2D board's. Only where there is that gap (the reserve under the
+      // board, the letters between them), and gone in the update that it
+      // goes in, so that the scene is never measured with one left over.
+      if (
+        !this.topDeadSpace &&
+        this.isVertical &&
+        this.labelsBetween &&
+        this.$store.state.ui.unplayedPieces
+      ) {
+        if (this.gapSettling) {
+          // (as its row eases back to the 2D board's)
+          style.top = "calc((var(--reserve-gap-row) - var(--reserve-gap)) / 2)";
+        } else if (this.reserveGapFrame) {
+          style.top = this.reserveGapFrame / 2 + "px";
+        }
       }
       if (!this.sceneShowing) {
         style.transform = this.CSS3DTransform;
@@ -1643,7 +1682,20 @@ export default {
       if (!event || event.propertyName === "--reserve-gap-row") {
         clearTimeout(this.gapEaseTimer);
         this.gapEasing = false;
+        this.gapSettling = false;
       }
+    },
+    // The gap under the board eases from now (.gap-easing), or, with
+    // `settling`, eases without the letters fading in (.gap-settling):
+    // ended by its row's transition, else, with none run, after this
+    easeGap(settling = false) {
+      this.gapEasing = !settling;
+      this.gapSettling = settling;
+      clearTimeout(this.gapEaseTimer);
+      this.gapEaseTimer = setTimeout(
+        () => this.gapEased(),
+        (4 * ANIMATION_MS) / this.animationSpeed + 200
+      );
     },
     // The large coordinates turned on or off in 2D (largeLabels): the board
     // eases to the square size `to` taken ahead (or, with none, keeps its
@@ -3196,13 +3248,7 @@ export default {
       if (!this.isVertical || !this.$store.state.ui.unplayedPieces) {
         return;
       }
-      this.gapEasing = true;
-      // (ended by its row's transition, else, with none run, after this)
-      clearTimeout(this.gapEaseTimer);
-      this.gapEaseTimer = setTimeout(
-        () => (this.gapEasing = false),
-        (4 * ANIMATION_MS) / this.animationSpeed + 200
-      );
+      this.easeGap();
     },
     // A new square size changes the coordinates' em, and with it the
     // y-axis's column and the board's place by what may be a fraction of a
@@ -3219,6 +3265,12 @@ export default {
     reserveGapFrame() {
       if (this.sceneWanted) {
         this.$nextTick(this.measureScene);
+      }
+    },
+    // The container has the scene's gap while the scene shows
+    sceneGapExtra(extra) {
+      if (extra !== null) {
+        this.reserveGapFrame = extra;
       }
     },
     // What the board's square size eases with goes at once from now: so
@@ -3446,8 +3498,28 @@ export default {
         this.sceneSwitchFrame = requestAnimationFrame(() => {
           this.sceneSwitchFrame = null;
           this.sceneSwitching = false;
+          // The 2D board, shown again with the scene's taller gap under
+          // it, eases back to its own from here: nothing pops
+          if (!this.sceneShowing && this.reserveGapFrame) {
+            this.easeGap(true);
+            this.reserveGapFrame = 0;
+          }
         });
       });
+      // The scene, first drawn with the 2D board's gap, eases to its own
+      // (sceneLayoutShown), as on a toggle of the large coordinates
+      if (showing) {
+        if (
+          this.sceneGapHeld &&
+          this.sceneMetrics &&
+          this.sceneMetrics.reserveExtra
+        ) {
+          this.easeGap();
+        }
+        this.sceneGapHeld = false;
+      } else {
+        this.sceneGapHeld = true;
+      }
       if (!showing) {
         this.zoomFitAfterDelay();
       }
@@ -3548,6 +3620,14 @@ $radius: 0.35em;
   }
   .board-scene > &.gap-easing {
     transition: transform $generic-hover-transition,
+      --reserve-gap-row $board-transition-duration $transition-easing;
+  }
+  // The gap easing back from the 3D scene's to the 2D board's own, once
+  // the 2D board shows again (Board's gapSettling): the row and the
+  // reserve's pieces, as above, the letters shown all the while
+  &.gap-settling {
+    transition: transform $generic-hover-transition,
+      width $generic-hover-transition,
       --reserve-gap-row $board-transition-duration $transition-easing;
   }
   text-align: center;

@@ -693,7 +693,8 @@ export default {
   transition-timing-function: $transition-easing;
   transition-property: transform, opacity;
   &.crossing,
-  .board-container.gap-easing & {
+  .board-container.gap-easing &,
+  .board-container.gap-settling & {
     transition-property: transform, opacity, translate;
   }
 

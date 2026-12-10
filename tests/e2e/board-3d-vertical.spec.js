@@ -386,6 +386,404 @@ for (const [name, width, height] of [
   });
 }
 
+// The gap between the board and the panel as the page shows it, a frame at
+// a time, while `act` runs and until `showingAtEnd` and the scene and the
+// board under it have both come to rest: the scene's while it shows, else
+// the 2D (or 2.5D) board's own, in px. Seen from straight above.
+const gapThrough = (page, value, showingAtEnd) =>
+  page.evaluate(
+    async ([value, showingAtEnd]) => {
+      const { Board } = window.__vm;
+      const frame = () => new Promise((then) => requestAnimationFrame(then));
+      const shown = () => {
+        const board = document.querySelector(".board");
+        const panel = document.querySelector(".unplayed-bg");
+        const dom =
+          panel.getBoundingClientRect().top -
+          board.getBoundingClientRect().bottom;
+        const scene =
+          Board.sceneShowing && Board.$refs.scene && Board.$refs.scene.scene
+            ? Board.$refs.scene.scene
+            : null;
+        const stone = document.querySelector(".stone.unplayed:not(.ring)");
+        return {
+          showing: Boolean(scene),
+          dom,
+          // A reserve piece of the board under the canvas, from its panel
+          stone: stone
+            ? stone.getBoundingClientRect().top -
+              panel.getBoundingClientRect().top
+            : null,
+          gap: scene ? scene.snapshot().gap * Board.sceneLayout.unit : dom,
+          extra: parseFloat(
+            document
+              .querySelector(".board-container")
+              .style.getPropertyValue("--reserve-gap-frame")
+          ),
+        };
+      };
+      const frames = [shown()];
+      const r = window.app.$settingsRegistry;
+      r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
+      let still = 0;
+      const start = performance.now();
+      while (still < 30 && performance.now() - start < 60000) {
+        await frame();
+        frames.push(shown());
+        const [a, b] = frames.slice(-2);
+        still =
+          b.showing === showingAtEnd &&
+          a.showing === b.showing &&
+          Math.abs(a.gap - b.gap) < 1e-6 &&
+          Math.abs(a.dom - b.dom) < 1e-6
+            ? still + 1
+            : 0;
+      }
+      return frames;
+    },
+    [value, showingAtEnd]
+  );
+
+// Craig's binding rule, nothing pops: the 3D gap under the board is taller
+// than the 2D board's (the test above), so going into 3D and coming out of
+// it, the panel is never shown in one place in one frame and in the other
+// in the next. The gap eases between the two.
+test("the panel under the board never jumps going into 3D or out of it", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  try {
+    // (once, so that the scene's module is loaded and the view set)
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    await atRest(page);
+    for (const round of ["kept", "again"]) {
+      for (const [value, showingAtEnd] of [
+        ["2d", false],
+        ["3d", true],
+      ]) {
+        const label = `${round}, to ${value}`;
+        const frames = await gapThrough(page, value, showingAtEnd);
+        const gaps = frames.map((f) => f.gap);
+        const total = Math.abs(gaps[gaps.length - 1] - gaps[0]);
+        const steps = gaps.slice(1).map((g, i) => Math.abs(g - gaps[i]));
+        const list = `${label}: ${frames
+          .map((f) => `${f.showing ? "3D" : "2D"} ${f.gap.toFixed(1)}`)
+          .join(", ")}`;
+        // The two gaps differ, by the frame's reach beside the numbers
+        expect(total, list).toBeGreaterThan(5);
+        expect(Math.max(...steps), list).toBeLessThanOrEqual(0.6 * total);
+        // And only one way
+        const sign = Math.sign(gaps[gaps.length - 1] - gaps[0]);
+        gaps
+          .slice(1)
+          .forEach((g, i) =>
+            expect((g - gaps[i]) * sign, list).toBeGreaterThan(-1e-6)
+          );
+        // The 2D board's reserve keeps to its panel while it is what shows
+        const stones = frames.filter((f) => !f.showing).map((f) => f.stone);
+        expect(stones.length, list).toBeGreaterThan(0);
+        expect(
+          stones.every((v) => v !== null),
+          list
+        ).toBe(true);
+        expect(Math.max(...stones) - Math.min(...stones), list).toBeLessThan(1);
+        if (showingAtEnd) await atRest(page);
+      }
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// The centred board is moved down by half of what the 3D gap has more
+// than the 2D board's, so that its top stays where 2D has it. When that gap
+// goes (the reserve hidden, the layout turned horizontal), the move goes in
+// the same update: the scene is never measured, or laid out, with the move
+// left over. Every measurement the scene is given through the change has
+// the board's centre where the board then is.
+test("the scene is never measured with the taller gap's move left over", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await setUI(page, "verticalLayoutAuto", false);
+  await setUI(page, "verticalLayout", true);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  try {
+    await loadPTN(page, MIDGAME);
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    for (const [key, value] of [
+      ["unplayedPieces", false],
+      ["verticalLayout", false],
+    ]) {
+      await setUI(page, "unplayedPieces", true);
+      await setUI(page, "verticalLayout", true);
+      await atRest(page);
+      const before = await page.evaluate(() => ({
+        extra: window.__vm.Board.sceneMetrics.reserveExtra,
+        top: parseFloat(document.querySelector(".board-container").style.top),
+      }));
+      // (a centred board with the taller gap: the move is there to go)
+      expect(before.extra, key).toBeGreaterThan(5);
+      expect(before.top, key).toBeCloseTo(before.extra / 2, 6);
+      const given = await page.evaluate(
+        async ([key, value]) => {
+          const { Board } = window.__vm;
+          const { layout } = await window.app.$scene3d();
+          const given = [];
+          const unwatch = Board.$watch(
+            "sceneMetrics",
+            (metrics) => {
+              // The board as it is at this moment, measured afresh
+              const now = layout.measure(
+                document.querySelector(".board-space"),
+                document.querySelector(".board-container")
+              );
+              given.push({
+                y: metrics.origin.y,
+                now: now.origin.y,
+                top: document.querySelector(".board-container").style.top,
+              });
+            },
+            { sync: true }
+          );
+          await window.app.$store.dispatch("ui/SET_UI", [key, value]);
+          for (let i = 0; i < 30; i++) {
+            await new Promise((then) => requestAnimationFrame(then));
+          }
+          unwatch();
+          return given;
+        },
+        [key, value]
+      );
+      await atRest(page);
+      expect(given.length, key).toBeGreaterThan(0);
+      const final = await page.evaluate(
+        () => window.__vm.Board.sceneMetrics.origin.y
+      );
+      given.forEach((g) =>
+        expect(
+          Math.abs(g.y - final),
+          `${key}: ${JSON.stringify(given)}`
+        ).toBeLessThan(0.05)
+      );
+      given.forEach((g) => {
+        expect(g.top, `${key}: ${JSON.stringify(given)}`).toBe("");
+        expect(
+          Math.abs(g.y - g.now),
+          `${key}: ${JSON.stringify(given)}`
+        ).toBeLessThan(0.05);
+      });
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// Outside the 3D view, and in the horizontal layout, the taller gap is not:
+// the 2D and 2.5D boards' gap is their row for the letters, 1.5 em, the
+// board not moved, before 3D was ever shown and after; and in 3D with the
+// reserve beside the board (or none), the letters' band on the frame is as
+// it was, the row and as much frame past it as past the letters in it, up
+// to the frame's margin.
+test("the 2D board's gap and the horizontal layout's bands are as they were", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  const flat = (label) =>
+    expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const container = document.querySelector(".board-container");
+            const gap =
+              document.querySelector(".unplayed-bg").getBoundingClientRect()
+                .top -
+              document.querySelector(".board").getBoundingClientRect().bottom;
+            return [
+              Math.abs(
+                gap - 1.5 * parseFloat(getComputedStyle(container).fontSize)
+              ) < 0.02,
+              container.style.getPropertyValue("--reserve-gap-frame"),
+              container.style.top,
+            ].join(" ");
+          }),
+        { timeout: 30000, message: label }
+      )
+      .toBe("true 0px ");
+  try {
+    for (const [width, height] of [
+      [390, 844],
+      [1280, 720],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await setUI(page, "verticalLayoutAuto", false);
+      await setUI(page, "verticalLayout", true);
+      await setUI(page, "unplayedPieces", true);
+      await loadPTN(page, MIDGAME);
+      await choose(page, "2d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      await flat(`${width}x${height} 2D`);
+      await choose(page, "2.5d");
+      await flat(`${width}x${height} 2.5D`);
+      await enter3D(page);
+      await setView(page, "tilt", [0, 0]);
+      await atRest(page);
+      // (the taller gap is there in 3D)
+      expect(
+        await page.evaluate(() => window.__vm.Board.sceneMetrics.reserveExtra)
+      ).toBeGreaterThan(5);
+      await choose(page, "2.5d");
+      await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      await flat(`${width}x${height} 2.5D after 3D`);
+      await choose(page, "2d");
+      await flat(`${width}x${height} 2D after 3D`);
+      // Horizontal, in 3D
+      await setUI(page, "verticalLayout", false);
+      await enter3D(page);
+      await setView(page, "tilt", [0, 0]);
+      for (const reserve of [true, false]) {
+        await setUI(page, "unplayedPieces", reserve);
+        await atRest(page);
+        const label = `${width}x${height} horizontal, reserve ${reserve}`;
+        const bands = await page.evaluate(() => {
+          const { Board } = window.__vm;
+          const L = Board.sceneLayout;
+          const { em, rankWidth, reserveExtra } = Board.sceneMetrics;
+          const margin = L.margin * L.unit;
+          return {
+            reserveExtra,
+            gap: L.gap,
+            vertical: L.vertical,
+            top: document.querySelector(".board-container").style.top,
+            letters: (L.frame.z1 - L.hole.z1) * L.unit,
+            lettersWere: 1.5 * em + Math.min(0.5 * em, margin),
+            numbers: (L.hole.x0 - L.frame.x0) * L.unit,
+            numbersWere: 1.5 * em + Math.min(1.5 * em - rankWidth, margin),
+          };
+        });
+        expect(bands.reserveExtra, label).toBe(undefined);
+        expect(bands.gap, label).toBe(0);
+        expect(bands.vertical, label).toBe(false);
+        expect(bands.top, label).toBe("");
+        expect(bands.letters, label).toBeCloseTo(bands.lettersWere, 1);
+        expect(bands.numbers, label).toBeCloseTo(bands.numbersWere, 1);
+      }
+    }
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// The scene is laid out twice for a new gap: with the gap it is going to
+// have, and again once the board under the canvas has taken it (measured,
+// within a hundredth of a pixel of the first). The gap's ease runs once:
+// over the pieces' time from the toggle, however the second lands.
+test("the gap's ease runs once though the board is measured again with the gap", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", true);
+  await enter3D(page);
+  await setView(page, "tilt", [0, 0]);
+  await atRest(page);
+  try {
+    const run = await page.evaluate(async () => {
+      const { Board, BoardScene } = window.__vm;
+      const scene = BoardScene.scene;
+      const { layout } = await window.app.$scene3d();
+      const now = performance.now.bind(performance);
+      let t = now();
+      performance.now = () => t;
+      const metrics = [];
+      const unwatch = Board.$watch(
+        "sceneMetrics",
+        (m) => metrics.push(m.reserveGap),
+        { sync: true }
+      );
+      const frames = [];
+      try {
+        const layouts = scene.stats().layouts;
+        const target = BoardScene.layout.gap;
+        await window.app.$store.dispatch("ui/SET_UI", [
+          "axisLabelsSmall",
+          false,
+        ]);
+        for (let i = 0; i < 200 && BoardScene.layout.gap === target; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        // A frame, then the app's own flushes, on a clock a 60th on
+        for (let i = 0; i < 600; i++) {
+          // (and twice more on the way, a hundredth of a pixel off: as a
+          // measurement with the gap lands, whenever it does)
+          if (i === 6 || i === 12) {
+            const to = BoardScene.layout;
+            scene.setLayout(
+              layout.withGap(to, to.gap + (i === 6 ? 0.01 : -0.01) / to.unit),
+              { animate: true }
+            );
+          }
+          scene.drawNow();
+          const shot = scene.snapshot();
+          frames.push({
+            gap: shot.gap,
+            layouts: scene.stats().layouts - layouts,
+          });
+          if (!shot.looping) break;
+          t += 1000 / 60;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+      } finally {
+        performance.now = now;
+        unwatch();
+        scene.setLayout(BoardScene.layout, { animate: false });
+      }
+      return {
+        frames,
+        metrics,
+        gap: BoardScene.layout.gap,
+        unit: BoardScene.layout.unit,
+      };
+    });
+    const { frames, gap, unit, metrics } = run;
+    const list = JSON.stringify({ metrics, frames });
+    // Measured at least twice, a hundredth of a pixel apart at most
+    expect(metrics.length, list).toBeGreaterThanOrEqual(2);
+    expect(frames[frames.length - 1].layouts, list).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...metrics) - Math.min(...metrics), list).toBeLessThan(
+      0.05
+    );
+    // One ease, to the gap as last measured
+    const end = frames[frames.length - 1].gap;
+    expect(Math.abs(end - gap) * unit, list).toBeLessThan(0.02);
+    expect(gap * unit, list).toBeGreaterThan(25);
+    const moving = frames.filter(
+      (f) => f.gap > 1e-6 && Math.abs(f.gap - end) > 1e-6
+    ).length;
+    expect(moving, list).toBeGreaterThanOrEqual(Math.floor(0.3 * 60) - 3);
+    expect(moving, list).toBeLessThanOrEqual(Math.ceil(0.3 * 60));
+    frames
+      .slice(1)
+      .forEach((f, i) =>
+        expect((f.gap - frames[i].gap) * unit, list).toBeGreaterThan(-0.02)
+      );
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // The 2D (or 2.5D) board's order down the page: its squares, the file
 // letters' line boxes, the panel and the reserve's stones, each a page rect
 // [left, top, right, bottom], and the panel's corner radii
