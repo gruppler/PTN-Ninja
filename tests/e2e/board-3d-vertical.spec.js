@@ -2039,6 +2039,16 @@ const switchFrames = (page, acts) =>
     }
     return frames;
   }, acts);
+// How much of its way an ease of `ease` ms on the board's curve
+// (cubic-bezier(0.3, 0.3, 0.5, 1), the 2D board's transitions and the
+// scene's eases: 300 ms over Animation Speed) can go in a frame that took
+// `ms`: the curve's steepest is 1.6 times its mean, so no more than
+// 2 * ms / ease of it, with a frame's worth of room for when the frame was
+// sampled. A step is judged by this, never by the count of frames: the
+// ease goes by the clock, and frames are long ones now and then. (So a
+// snap inside one frame that took ease / 2 - 17 ms or more, 133 ms at
+// speed 1, is not caught by it.)
+const easeAllows = (ms, ease = 300) => (2 * (ms + 17)) / ease;
 const listSwitch = (frames) =>
   frames
     .map(
@@ -2068,8 +2078,10 @@ const listSwitch = (frames) =>
 // is judged by the time it took (review I-1a): no step is larger than the
 // ease allows in that time, nor is the rest reached sooner than it could
 // be. A step at the takeover itself is bounded whatever the frame took.
-// (A snap inside one long frame after the takeover cannot be told from
-// the ease: the takeover's bar and the short frames are what catch one.)
+// Known limit: a snap inside a single frame of some 133 ms or more after
+// the takeover (easeAllows: the whole way is allowed by then) cannot be
+// told from the ease and is not caught; the takeover's bar and the short
+// frames are what catch one.
 for (const [name, from, on] of [
   ["leaving 3D as the large coordinates come", "3d", true],
   ["leaving 3D as the large coordinates go", "3d", false],
@@ -2130,11 +2142,8 @@ for (const [name, from, on] of [
       expect(Math.abs(after.gap - before.gap), list).toBeLessThan(nearGap);
       expect(Math.abs(after.letters - before.letters), list).toBeLessThan(0.15);
       expect(Math.abs(after.numbers - before.numbers), list).toBeLessThan(0.15);
-      // On from there, one way, to the rest, no faster than the ease goes:
-      // 300 ms on the board's curve (the 2D board's transition and the
-      // scene's PIECE_TRANSITION at speed 1), whose steepest is 1.6 times
-      // its mean, so in `ms` of it no more than 2 * ms / 300 of the way,
-      // a frame's worth of room for when the frame was sampled
+      // On from there, one way, to the rest, no faster than the ease goes
+      // (easeAllows; 300 ms at speed 1)
       const EASE = 300;
       const way = end.width - before.width;
       const ways = {
@@ -2150,7 +2159,7 @@ for (const [name, from, on] of [
         expect((f.width - last.width) * Math.sign(way), label).toBeGreaterThan(
           -0.3
         );
-        const share = (2 * (f.t - last.t + 17)) / EASE;
+        const share = easeAllows(f.t - last.t, EASE);
         Object.keys(ways).forEach((key) => {
           const [whole, slack] = ways[key];
           expect(Math.abs(f[key] - last[key]), `${label}, ${key}`).toBeLessThan(
@@ -2203,7 +2212,10 @@ for (const [name, from, on] of [
 // other, and the board's width, its top and the gap under it are where
 // that share of the way puts them between their two rests; turned off and
 // on again on the way, each turns back in the next frame from where it is
-// (no standing, no step), and it ends where it rests with them on. In the
+// (no standing, no step), and it ends where it rests with them on. A frame
+// is judged by the time it took (easeAllows), and one in which nothing
+// moved is no fault (two samples can fall in one frame drawn), but it
+// never stands for more than two frames on its way. In the
 // vertical layout (the letters between the board and the reserve, fading)
 // and the horizontal (their line opening under the board).
 for (const [name, width, height, vertical] of [
@@ -2231,9 +2243,11 @@ for (const [name, width, height, vertical] of [
       // On; off once the numbers are four tenths open; on again once they
       // are a quarter open
       const { frames, offAt, onAt } = await page.evaluate(async () => {
+        // (resolved, once the frame is drawn, with the time it was drawn
+        // for)
         const frame = () =>
           new Promise((resolve) =>
-            requestAnimationFrame(() => setTimeout(resolve, 0))
+            requestAnimationFrame((time) => setTimeout(() => resolve(time), 0))
           );
         const set = (small) =>
           window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", small]);
@@ -2271,17 +2285,21 @@ for (const [name, width, height, vertical] of [
             numbers: openOf(document.querySelector(".y-axis")),
           };
         };
-        const frames = [shot()];
+        const frames = [{ ...shot(), t: await frame() }];
         let [offAt, onAt, still] = [null, null, 0];
         await set(false);
         for (let i = 1; i < 900 && still < 20; i++) {
-          await frame();
+          const time = await frame();
           const next = shot();
+          const last = frames[frames.length - 1];
           still =
             onAt !== null &&
-            JSON.stringify(next) === JSON.stringify(frames[frames.length - 1])
+            JSON.stringify(next) === JSON.stringify({ ...last, t: undefined })
               ? still + 1
               : 0;
+          // (the time its frame was drawn for: not part of what stands
+          // still)
+          next.t = time;
           frames.push(next);
           if (offAt === null && next.numbers > 0.4) {
             offAt = i;
@@ -2304,6 +2322,9 @@ for (const [name, width, height, vertical] of [
         expect(frames[at].numbers, list).toBeGreaterThan(0.02);
         expect(frames[at].numbers, list).toBeLessThan(0.98);
       }
+      // (300 ms over the speed of 0.25 set above)
+      const EASE = 300 / 0.25;
+      let stood = 0;
       frames.forEach((f, i) => {
         const label = `${list}\nframe ${i}`;
         // Together
@@ -2328,8 +2349,17 @@ for (const [name, width, height, vertical] of [
         if (i === offAt + 1 || i === onAt + 1) {
           expect(Math.abs(step), label).toBeLessThan(0.02);
         } else if (frames[i - 1].numbers > 0 && frames[i - 1].numbers < 1) {
-          expect(step * (going ? -1 : 1), label).toBeGreaterThan(0);
+          expect(step * (going ? -1 : 1), label).toBeGreaterThanOrEqual(0);
         }
+        // No faster than the ease goes in the time the frame took
+        expect(Math.abs(step), label).toBeLessThan(
+          easeAllows(f.t - frames[i - 1].t, EASE) + 0.03
+        );
+        // On its way it never stands for more than two frames (the turn's
+        // first among them)
+        const onWay = frames[i - 1].numbers > 0 && frames[i - 1].numbers < 1;
+        stood = onWay && step === 0 ? stood + 1 : 0;
+        expect(stood, label).toBeLessThanOrEqual(2);
       });
       const end = frames[frames.length - 1];
       expect(end.numbers, list).toBe(1);
@@ -2757,11 +2787,19 @@ test("in 2D the letters keep to the gap as it opens, and the corners keep to the
             parseFloat(style.borderTopLeftRadius) / parseFloat(style.fontSize),
         };
       };
-      const list = [shot()];
+      // (as the frame drawn last has it, and that frame's time)
+      const drawn = await new Promise((resolve) =>
+        requestAnimationFrame(resolve)
+      );
+      const list = [{ ...shot(), t: drawn }];
       await window.app.$store.dispatch("ui/SET_UI", ["axisLabelsSmall", small]);
       for (let same = 0, i = 0; same < 20 && i < 600; i++) {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const time = await new Promise((resolve) =>
+          requestAnimationFrame(resolve)
+        );
         const next = shot();
+        // (the time its frame was drawn for)
+        next.t = time;
         same = next.panel === list[list.length - 1].panel ? same + 1 : 0;
         list.push(next);
       }
@@ -2784,7 +2822,9 @@ test("in 2D the letters keep to the gap as it opens, and the corners keep to the
       list.slice(1).forEach((f, i) => {
         const label = `${all}, frame ${i + 1}: ${JSON.stringify(f)}`;
         // Shown wherever the gap is on its way, more (or less) each frame,
-        // never by much at once
+        // never by more than its ease allows in the time the frame took
+        // (easeAllows: 300 ms over the speed of 0.5 set above; review,
+        // 2026-12-10: a frame of 82 to 189 ms is no step)
         if (gaps[i + 1] > 0.5 && gaps[i + 1] < open - 0.5) {
           expect(f.opacity, label).toBeGreaterThan(0);
           expect(f.opacity, label).toBeLessThan(1);
@@ -2793,7 +2833,9 @@ test("in 2D the letters keep to the gap as it opens, and the corners keep to the
           (f.opacity - opacities[i]) * (small ? -1 : 1),
           label
         ).toBeGreaterThanOrEqual(-1e-6);
-        expect(Math.abs(f.opacity - opacities[i]), label).toBeLessThan(0.25);
+        expect(Math.abs(f.opacity - opacities[i]), label).toBeLessThan(
+          easeAllows(f.t - list[i].t, 300 / 0.5) + 0.03
+        );
         if (!f.letters || f.opacity === 0) return;
         expect(f.letters[0], label).toBeGreaterThanOrEqual(f.board - 0.5);
         expect(f.letters[1], label).toBeLessThanOrEqual(f.panel + 0.5);
