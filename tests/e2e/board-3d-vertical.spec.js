@@ -6507,3 +6507,68 @@ for (const [name, width, height, auto] of [
     }
   });
 }
+
+// Craig, 2026-12-10 (I-3): in 3D the rank numbers are centred in their band
+// on the frame, from its outer edge to the squares, in every case: as much
+// frame outside the widest number's line box as between it and the squares,
+// to half a px. On a portrait phone at 8x8 (Auto Layout), where the band is
+// about a px short of even, and on a desktop at 6x6, vertical and not.
+for (const [name, width, height, size, layouts] of [
+  ["a portrait phone, 8x8", 390, 844, 8, [null]],
+  ["a desktop, 6x6", 1280, 720, 6, [true, false]],
+]) {
+  test(`on ${name}, the 3D rank numbers are centred in their band`, async ({
+    page,
+  }) => {
+    test.setTimeout(300000);
+    await page.setViewportSize({ width, height });
+    await setUI(page, "axisLabels", true);
+    await setUI(page, "axisLabelsSmall", false);
+    const found = [];
+    try {
+      for (const vertical of layouts) {
+        await setUI(page, "verticalLayoutAuto", vertical === null);
+        if (vertical !== null) await setUI(page, "verticalLayout", vertical);
+        await loadPTN(page, `[Size "${size}"]\n\n1. a1 b2`);
+        await enter3D(page);
+        await setView(page, "tilt", [0, 0]);
+        await atRest(page);
+        const band = await page.evaluate(async (size) => {
+          const { layout } = await window.app.$scene3d();
+          const { Board } = window.__vm;
+          const L = Board.sceneLayout;
+          const m = Board.sceneMetrics;
+          const numbers = layout
+            .frameLabels(L, m, layout.axisLabels({ size, transform: [0, 0] }))
+            .filter((label) => /\d/.test(label.text));
+          const x = numbers[0].x;
+          return {
+            vertical: window.app.$store.state.ui.isVertical,
+            count: numbers.length,
+            same: numbers.every((label) => label.x === x),
+            outside: (x - L.frame.x0) * L.unit,
+            inside: (L.hole.x0 - x) * L.unit - m.rankWidth,
+          };
+        }, size);
+        const label = `${name}, ${
+          band.vertical ? "vertical" : "horizontal"
+        }: outside ${band.outside.toFixed(2)} px, inside ${band.inside.toFixed(
+          2
+        )} px`;
+        found.push(label);
+        expect(band.vertical, label).toBe(vertical !== false);
+        expect(band.count, label).toBe(size);
+        expect(band.same, label).toBe(true);
+        expect(band.outside, label).toBeGreaterThan(0);
+        expect(
+          Math.abs(band.outside - band.inside),
+          found.join("\n")
+        ).toBeLessThan(0.5);
+        await choose(page, "2d");
+        await expect(showing(page)).toHaveCount(0, { timeout: 30000 });
+      }
+    } finally {
+      await setUI(page, "axisLabelsSmall", true);
+    }
+  });
+}

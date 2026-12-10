@@ -1603,8 +1603,9 @@ test("coordinates are placed where the 2D board has them", async ({ page }) => {
 // frame outside a label's line box as between it and the squares (the
 // panel, under it in the vertical layout): the rank numbers' across the
 // band, the file letters' down it. Only the frame's outer edge moves: the
-// labels keep their place by the squares, and the edges without labels are
-// as they were. A band is never narrower than an edge without labels (the
+// letters keep their place by the squares, the numbers are in the middle of
+// their band (Craig, 2026-12-10), and the edges without labels are as they
+// were. A band is never narrower than an edge without labels (the
 // margin past the squares), nor reaches nearer the space's edge than the
 // margin lets it.
 test("the frame is as wide outside the coordinates as inside them", async ({
@@ -1723,9 +1724,14 @@ test("the frame is as wide outside the coordinates as inside them", async ({
                       z: L.gap ? null : L.hole.z1 + m.em / L.unit,
                       align: "center",
                     })),
+                    // (the widest number's line box in the middle of the
+                    // band; with none on the frame, at the container's edge)
                     ...axes.y.map((text, i) => ({
                       text,
-                      x: L.bounds.x0,
+                      x:
+                        m.rankWidth > 0
+                          ? (L.frame.x0 + L.hole.x0 - m.rankWidth / L.unit) / 2
+                          : L.bounds.x0,
                       z: half - i,
                       align: "left",
                     })),

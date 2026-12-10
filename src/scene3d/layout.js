@@ -679,10 +679,9 @@ export function axisLabels({ size, transform }) {
 // middle of the band, which is as tall as the numbers' is wide; else the
 // middle of a line one em high on the bottom of the band's 1.5 em under the
 // board (or the panel), where .x-axis has it. A rank's number is centered
-// on its row and starts at the container's edge, as .y-axis has it; or, in
-// the vertical layout, where the band has less frame past the numbers than
-// between them and the board (even, trimmed to the margin), where the
-// widest of them is in the middle of the band.
+// on its row and starts where the widest of them is in the middle of the
+// band, from the frame's outer edge to the squares, in every case (or, with
+// no numbers on the frame, at the container's edge, as .y-axis has it).
 export function frameLabels(layout, metrics, labels) {
   const { size, unit, bounds, hole, frame } = layout;
   const half = (size - 1) / 2;
@@ -699,12 +698,12 @@ export function frameLabels(layout, metrics, labels) {
       align: "center",
     });
   });
-  // (how much less frame the numbers have outside them than inside)
-  const short =
-    hole.x0 - bounds.x0 - metrics.rankWidth / unit - (bounds.x0 - frame.x0);
-  // (up to 2 px short, they keep their place)
+  // (the widest number's line box in the middle of the band, from the
+  // frame's outer edge to the squares: Craig, 2026-12-10)
   const left =
-    metrics.vertical && short * unit > 2 ? bounds.x0 - short / 2 : bounds.x0;
+    metrics.rankWidth > 0
+      ? (frame.x0 + hole.x0 - metrics.rankWidth / unit) / 2
+      : bounds.x0;
   labels.y.forEach((text, i) => {
     list.push({ text, x: left, z: half - i, align: "left" });
   });
