@@ -16,6 +16,7 @@ export default {
   "Animate Board": "Animate Board",
   Apply: "Apply",
   "Apply Transformation": "Apply Transformation",
+  "Arrow Annotation Opacity": "Arrow Annotation Opacity",
   Author: "Author",
   "Auto-Annotate Tak": "Auto-Annotate Tak",
   "Auto-send": "Auto-send",
@@ -52,6 +53,7 @@ export default {
   Checker: "Checker",
   Chroma: "Chroma",
   Clear: "Clear",
+  "Clear Annotations": "Clear Annotations",
   Clipboard: "Clipboard",
   Clock: "Clock",
   Close: "Close",
@@ -365,6 +367,7 @@ export default {
   Top: "Top",
   Tournament: "Tournament",
   today: "today",
+  "Toggle Arrows": "Toggle Arrows",
   "Toggle Highlighter": "Toggle Highlighter",
   tomorrow: "tomorrow",
   "Transform Board": "Transform Board",
@@ -651,6 +654,8 @@ export default {
   },
 
   hotkeys: {
+    ANNOTATIONS: "Annotations",
+    ARROWS: "Arrows",
     CONTROLS: "Navigation Controls",
     DIALOGS: "Dialogs",
     EVAL: "Evaluation",
