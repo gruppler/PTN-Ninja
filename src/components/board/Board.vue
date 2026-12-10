@@ -1660,8 +1660,22 @@ export default {
       }, OBSERVER_DEBOUNCE + 50);
     },
     // The gap's row has eased, or (no `event`) is there at once from now.
-    // (One cut short goes on to a new value, or ends with the timer.)
+    // (One cut short goes on to a new value, or ends with the timer.) The
+    // end of an ease this one has replaced can be told late, once this one
+    // is under way: that is no end of this one, whose row is not there yet.
     gapEased(event = null) {
+      if (event && event.propertyName === "--reserve-gap-row") {
+        const container = this.$refs.container;
+        const row = this.gapRowNow();
+        const to = container
+          ? parseFloat(
+              getComputedStyle(container).getPropertyValue("--reserve-gap")
+            )
+          : NaN;
+        if (row !== null && isFinite(to) && Math.abs(row - to) > 0.05) {
+          return;
+        }
+      }
       if (!event || event.propertyName === "--reserve-gap-row") {
         clearTimeout(this.gapEaseTimer);
         this.gapEasing = false;
@@ -1704,6 +1718,8 @@ export default {
       this.gapSettleOwed = false;
       this.gapEased();
       this.reserveGapFrame = held;
+      // (until the scene shows: given up before, the gap eases on)
+      this.gapHeld = held > 0;
     },
     // How much of the scene's taller gap (reserveGapFrame) the scene draws
     // now, in px, its own ease wherever it is; null where it draws none
@@ -3168,6 +3184,7 @@ export default {
     this.sceneSwitchFrame = null;
     this.gapSettleFrame = null;
     this.sceneGapLeft = null;
+    this.gapHeld = false;
     this.sceneReleaseTimer = null;
     // When the view's turn or zoom last had input (sceneUserBusy); and
     // whether the left button's drag was ended for it (endViewGesture), so
@@ -3442,6 +3459,13 @@ export default {
           // (what the scene draws of its taller gap as it is left, for the
           // 2D board to take over: the sceneShowing watcher)
           this.sceneGapLeft = this.sceneGapDrawn();
+          // A gap held for the scene to take over (holdGap), and the scene
+          // has not shown: the 2D board eases on to its own from there
+          if (this.gapHeld && !this.sceneShowing) {
+            this.gapHeld = false;
+            this.gapSettleOwed = true;
+            this.$nextTick(() => this.settleGap());
+          }
           // Back in 3D, the scene shows once it has been measured again and
           // has drawn what is current, as the first time
           this.sceneMetrics = null;
@@ -3563,6 +3587,7 @@ export default {
       // there (settleGap).
       const extra = (this.sceneMetrics && this.sceneMetrics.reserveExtra) || 0;
       let gapFrom = null;
+      this.gapHeld = false;
       if (showing) {
         if (extra && !this.disableAnimations) gapFrom = this.gapRowNow();
         this.gapSettleOwed = false;

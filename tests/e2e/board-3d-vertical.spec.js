@@ -628,6 +628,163 @@ test("the panel never jumps when the view is switched back before the gap has ea
   }
 });
 
+// The 2D board's gap, held where it was as 3D was wanted again while it
+// eased back, is not left there when 3D is given up before the scene has
+// shown (a scene not ready at once: here, 2D chosen again one update
+// later): it eases on to the 2D board's own.
+test("a gap held for a scene that never shows eases on to the 2D board's own", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  try {
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    await atRest(page);
+    const out = await viewFrames(page, [["2d", null]]);
+    expect(out.rested).toBe(true);
+    const in2D = out.frames[out.frames.length - 1].gap;
+    const tall = out.frames[0].gap - in2D;
+    expect(tall).toBeGreaterThan(5);
+    expect((await viewFrames(page, [["3d", null]])).rested).toBe(true);
+    await atRest(page);
+    const run = await page.evaluate(async () => {
+      const { Board } = window.__vm;
+      const r = window.app.$settingsRegistry;
+      const choose = (value) =>
+        r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), value);
+      const frame = () => new Promise((then) => requestAnimationFrame(then));
+      const gap = () =>
+        document.querySelector(".unplayed-bg").getBoundingClientRect().top -
+        document.querySelector(".board").getBoundingClientRect().bottom;
+      choose("2d");
+      for (let n = 0; n < 8; n++) await frame();
+      const held = gap();
+      choose("3d");
+      await Board.$nextTick();
+      const shown = Board.sceneShowing;
+      choose("2d");
+      const gaps = [];
+      const start = performance.now();
+      let still = 0;
+      while (still < 30 && performance.now() - start < 20000) {
+        await frame();
+        gaps.push(gap());
+        const [a, b] = gaps.slice(-2);
+        still = gaps.length > 1 && Math.abs(a - b) < 1e-6 ? still + 1 : 0;
+      }
+      return {
+        held,
+        shown,
+        gaps,
+        showing: Board.sceneShowing,
+        frame: Board.reserveGapFrame,
+        owed: Board.gapSettleOwed,
+        top: document.querySelector(".board-container").style.top,
+      };
+    });
+    const list = run.gaps.map((g) => g.toFixed(1)).join(", ");
+    // (held on its way, and given up before the scene showed)
+    expect(run.held, list).toBeGreaterThan(in2D + 0.5);
+    expect(run.held, list).toBeLessThan(in2D + tall - 0.5);
+    expect(run.shown, list).toBe(false);
+    expect(run.showing, list).toBe(false);
+    // It ends at the 2D board's own gap, nothing of the scene's left over
+    expect(run.gaps[run.gaps.length - 1], list).toBeCloseTo(in2D, 1);
+    expect(run.frame, list).toBe(0);
+    expect(run.owed, list).toBe(false);
+    expect(run.top, list).toBe("");
+    // and gets there by easing on from where it was held, never back
+    [run.held, ...run.gaps].slice(1).forEach((g, i, all) => {
+      const was = i ? all[i - 1] : run.held;
+      expect(was - g, list).toBeGreaterThan(-0.05);
+      expect(was - g, list).toBeLessThanOrEqual(FRAME_STEP * tall);
+    });
+    expect(
+      run.gaps.filter((g) => g > in2D + 0.5 && g < run.held - 0.5).length,
+      list
+    ).toBeGreaterThanOrEqual(2);
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
+// The end of an ease of the gap's row that has since been replaced, told
+// late (its `transitionend` after the next ease began), does not end the
+// ease under way: the 2D board's gap goes on easing to its own.
+test("a late end of an earlier ease of the gap leaves the one under way to run", async ({
+  page,
+}) => {
+  test.setTimeout(300000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loadPTN(page, MIDGAME);
+  await setUI(page, "axisLabels", true);
+  await setUI(page, "axisLabelsSmall", false);
+  try {
+    await enter3D(page);
+    await setView(page, "tilt", [0, 0]);
+    await atRest(page);
+    const run = await page.evaluate(async () => {
+      const r = window.app.$settingsRegistry;
+      const frame = () => new Promise((then) => requestAnimationFrame(then));
+      const container = document.querySelector(".board-container");
+      const gap = () =>
+        document.querySelector(".unplayed-bg").getBoundingClientRect().top -
+        document.querySelector(".board").getBoundingClientRect().bottom;
+      const settling = () => container.classList.contains("gap-settling");
+      r.setValue(window.app.$store.dispatch, r.byId("ui:board3D"), "2d");
+      // (until its settle is seen on its way)
+      const start = performance.now();
+      const from = [];
+      while (performance.now() - start < 20000) {
+        await frame();
+        from.push(gap());
+        const [a, b] = from.slice(-2);
+        if (settling() && from.length > 1 && a - b > 0.2) break;
+      }
+      const told = { gap: gap(), settling: settling() };
+      container.dispatchEvent(
+        new TransitionEvent("transitionend", {
+          propertyName: "--reserve-gap-row",
+          elapsedTime: 0.3,
+        })
+      );
+      const gaps = [];
+      const classes = [];
+      let still = 0;
+      while (still < 30 && performance.now() - start < 40000) {
+        await frame();
+        gaps.push(gap());
+        classes.push(settling());
+        const [a, b] = gaps.slice(-2);
+        still = gaps.length > 1 && Math.abs(a - b) < 1e-6 ? still + 1 : 0;
+      }
+      return { told, gaps, classes };
+    });
+    const list = `${run.told.gap.toFixed(1)}; ${run.gaps
+      .map((g, i) => g.toFixed(1) + (run.classes[i] ? "s" : ""))
+      .join(", ")}`;
+    const end = run.gaps[run.gaps.length - 1];
+    expect(run.told.settling, list).toBe(true);
+    expect(run.told.gap - end, list).toBeGreaterThan(3);
+    // Eased on from there, the class kept while it does, and then let go
+    expect(run.classes[0], list).toBe(true);
+    expect(run.classes[run.classes.length - 1], list).toBe(false);
+    expect(
+      run.gaps.filter((g) => g > end + 0.5 && g < run.told.gap - 0.2).length,
+      list
+    ).toBeGreaterThanOrEqual(3);
+    expect(run.told.gap - run.gaps[0], list).toBeLessThan(
+      (run.told.gap - end) / 2
+    );
+  } finally {
+    await setUI(page, "axisLabelsSmall", true);
+  }
+});
+
 // The centred board is moved down by half of what the 3D gap has more
 // than the 2D board's, so that its top stays where 2D has it. When that gap
 // goes (the reserve hidden, the layout turned horizontal), the move goes in
