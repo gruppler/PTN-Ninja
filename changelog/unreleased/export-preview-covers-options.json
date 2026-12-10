@@ -1,0 +1,9 @@
+{
+  "bump": "patch",
+  "changes": [
+    {
+      "type": "fixed",
+      "description": "In the image, GIF and embed dialogs, the preview stays in place while you scroll only when the dialog has room for it, so it no longer covers the options."
+    }
+  ]
+}

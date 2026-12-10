@@ -185,6 +185,7 @@ import {
   IMAGE_OVERRIDES,
   playerNames,
 } from "../settings/exportScopes";
+import dialogViewHeight from "./dialogViewHeight";
 import { exportSections } from "./exportSections";
 import { imgUIOptions } from "../store/ui/state";
 import { imageOptions } from "../utils/imageExport";
@@ -205,7 +206,7 @@ const entries = {
 export default {
   name: "PNGConfig",
   components: { SettingsSections, ThemeSelector },
-  mixins: [exportSections("png")],
+  mixins: [exportSections("png"), dialogViewHeight],
   // The rows edit this dialog's config, not the live settings
   provide() {
     return {
@@ -249,7 +250,8 @@ export default {
       if (this.wideLayout) return true;
       return (
         this.previewContainerHeight > 0 &&
-        this.$q.screen.height >= 2 * this.previewContainerHeight
+        (this.dialogViewHeight || this.$q.screen.height) >=
+          2 * this.previewContainerHeight
       );
     },
   },

@@ -34,6 +34,7 @@
 
     <div :class="{ 'config-layout': wideLayout }">
       <div
+        ref="previewContainer"
         :class="{
           'config-preview': wideLayout,
           'config-preview-sticky': stickyPreview,
@@ -155,6 +156,7 @@ import ImportButton from "../components/controls/ImportButton";
 import SettingsSections from "../components/settings/SettingsSections";
 import ThemeSelector from "../components/controls/ThemeSelector";
 import { configScope } from "../settings/scope";
+import dialogViewHeight from "./dialogViewHeight";
 import { exportSections } from "./exportSections";
 import {
   EMBED_ENTRIES,
@@ -170,7 +172,7 @@ import { generateName } from "../Game/base";
 export default {
   name: "EmbedConfig",
   components: { ImportButton, SettingsSections, ThemeSelector },
-  mixins: [exportSections("embed")],
+  mixins: [exportSections("embed"), dialogViewHeight],
   // The rows edit this dialog's config, not the live settings
   provide() {
     return {
@@ -222,7 +224,7 @@ export default {
     stickyPreview() {
       if (this.wideLayout) return true;
       const height = parseInt(this.previewHeight) || 333;
-      return this.$q.screen.height >= 2 * height;
+      return (this.dialogViewHeight || this.$q.screen.height) >= 2 * height;
     },
     gameName() {
       return this.$store.state.game.name;
