@@ -1060,6 +1060,46 @@ export function createScene(
     if (clockHeldAt === null) return;
     goOn(0, seen);
   };
+  // Whether the frame loop asked for the next frame, and when the last
+  // frame read the clock
+  let loopAsked = false;
+  let frameReadAt = null;
+  // While programs are made behind the first frame, a frame can take long
+  // to draw (a program it needs made as it is drawn), or the frames stop
+  // coming for a while though nothing on the page's thread holds them up
+  // (some browsers make a program on the thread that puts the page on the
+  // screen). The picture stood still meanwhile, from where the last frame
+  // read the clock: what is in flight does too, the clock set back by all
+  // but a frame of the wait, and the landings ahead with it, as a hold
+  // would have had them
+  const catchUp = () => {
+    if (
+      !loopAsked ||
+      frameReadAt === null ||
+      clockHeldAt !== null ||
+      !background ||
+      !animations.length ||
+      timeScale <= 0
+    ) {
+      return;
+    }
+    const step = frameStep();
+    const late = Math.min(
+      (performance.now() - frameReadAt) / 1000 - step,
+      // (never back past what was read)
+      (clockNow() - given) / timeScale
+    );
+    // (more than three frames' time between two: a frame late now and then
+    // is no stall)
+    if (!(late > 2 * step)) return;
+    clockStart += late * 1000;
+    counts.clockHeld += late * 1000;
+    counts.clockSetBack += late * 1000;
+    if (onClockHeld) {
+      onClockHeld(true, 0);
+      onClockHeld(false, late);
+    }
+  };
   // Calls `then` once the clock has reached `at` (in seconds), timed in
   // real time as the clock runs now, and timed again if it has not by
   // then; one at a time: the next takes its place, and null calls none.
@@ -1420,7 +1460,10 @@ export function createScene(
     let settled = false;
     // (the frame after the one a hold ended in: a frame on from it)
     if (goOnNext) goOn(frameStep());
+    if (looped) catchUp();
+    loopAsked = false;
     const now = clock();
+    frameReadAt = performance.now();
     // A move waiting for its programs starts once they are ready, from
     // where its pieces stand; until then they stand there
     if (waitingMove) {
@@ -1667,8 +1710,12 @@ export function createScene(
   // (a frame drawn: the next, while the loop runs; else a look at the move
   // waiting, if one does)
   const loopOn = () => {
-    if (looping()) invalidate();
-    else pollWaiting();
+    if (looping()) {
+      invalidate();
+      loopAsked = true;
+    } else {
+      pollWaiting();
+    }
   };
 
   // Whether nothing animates or waits to, and the view is not driven
