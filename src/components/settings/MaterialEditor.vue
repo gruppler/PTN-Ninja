@@ -726,10 +726,9 @@ export default {
                           : "hint.seamlessUniqueness",
                     }
                   : {}),
-                // (Cavity: in hundredths, off while Bump is 0)
+                // (Cavity: off while Bump is 0)
                 ...(field === "cavity"
                   ? {
-                      step: 0.01,
                       disabledWhen: (state) => state.material.bump === 0,
                       disabledHint: "hint.cavityNeedsBump",
                     }

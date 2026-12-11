@@ -4984,6 +4984,20 @@ test("Cavity shows for wood alone, after Bump, and is kept as any field is", asy
   }
 });
 
+// (task 70) Cavity steps by 0.05, as every other slider of a material
+test("Cavity steps by 0.05, as the other sliders", async ({ page }) => {
+  await openMaterials(page);
+  await chooseSlot(page, "board");
+  await chooseTexture(page, "Wood");
+  for (const field of ["bump", "cavity"]) {
+    await expect(slider(page, field), field).toHaveAttribute(
+      "data-step",
+      "0.05"
+    );
+  }
+  await closeMaterials(page);
+});
+
 // (task 40) Cavity is a uniform: dragged at each tier, the board is drawn
 // anew, nothing is compiled and no shadow is drawn again
 for (const tier of ["low", "medium", "high"]) {
