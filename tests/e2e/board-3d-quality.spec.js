@@ -649,37 +649,60 @@ const settleWaits = async (page) => {
     during: Math.round(Math.max(0, ...during)),
   };
 };
-test("a scene made again with its programs cached keeps its frames as it settles: high", async ({
-  page,
-}) => {
-  await sceneQuality(page, { tier: "high", full: true });
-  await watchSettle(page);
-  await show(page);
-  const first = await settleWaits(page);
-  console.log(
-    `first scene: longest wait after ${
-      first.gaps ? Math.max(...first.gaps) : "-"
-    } ms; while made behind: ${first.during} ms`
-  );
-  // (a page opened again makes its scene anew, in the same browser, every
-  // program it makes made once before)
-  await setUI(page, "board3D", false);
-  await openApp(page, { timeout: 120000 });
-  await sceneQuality(page, { tier: "high", full: true });
-  await setUI(page, "board3DRotation", "tilt");
-  await setUI(page, "board3DMaterials", emptyMaterialSet());
-  await watchSettle(page);
-  await show(page);
-  expect((await stats(page)).quality.tier).toBe("high");
-  const { gaps, during } = await settleWaits(page);
-  expect(gaps, "programs made behind the first frame").not.toBeNull();
-  const worst = Math.max(...gaps);
-  console.log(
-    `settle: longest wait ${worst} ms (${gaps.length} frames after); ` +
-      `while made behind: ${during} ms`
-  );
-  expect(worst, gaps.join(", ")).toBeLessThanOrEqual(SETTLE_GAP_MS);
-});
+// (and with glass: see-through pieces shown, and see-through pieces none
+// of which is on the board, whose glass programs no frame draws)
+for (const [name, colors] of [
+  ["", null],
+  [
+    ", glass",
+    {
+      player1flat: "#cfd8dc80",
+      player2flat: "#546e7a80",
+      player1special: "#cfd8dc80",
+      player2special: "#546e7a80",
+    },
+  ],
+  // (POSITION has no flat of player 2's)
+  [", glass not shown", { player2flat: "#546e7a80" }],
+]) {
+  test(`a scene made again in the same browser keeps its frames as it settles: high${name}`, async ({
+    page,
+  }) => {
+    await sceneQuality(page, { tier: "high", full: true });
+    await watchSettle(page);
+    await show(page);
+    const first = await settleWaits(page);
+    if (colors) await saveCopy(page, colors);
+    console.log(
+      `first scene: longest wait after ${
+        first.gaps ? Math.max(...first.gaps) : "-"
+      } ms; while made behind: ${first.during} ms`
+    );
+    // (a page opened again makes its scene anew, in the same browser, every
+    // program it makes made once before)
+    await setUI(page, "board3D", false);
+    await openApp(page, { timeout: 120000 });
+    await sceneQuality(page, { tier: "high", full: true });
+    await setUI(page, "board3DRotation", "tilt");
+    await setUI(page, "board3DMaterials", emptyMaterialSet());
+    await watchSettle(page);
+    await show(page);
+    expect((await stats(page)).quality.tier).toBe("high");
+    expect((await stats(page)).glass.mode).toBe("screen");
+    expect(
+      await page.evaluate(() => window.app.$store.state.ui.themeID),
+      "the theme"
+    ).toBe(colors ? SAVED : "classic");
+    const { gaps, during } = await settleWaits(page);
+    expect(gaps, "programs made behind the first frame").not.toBeNull();
+    const worst = Math.max(...gaps);
+    console.log(
+      `settle${name}: longest wait ${worst} ms (${gaps.length} frames after); ` +
+        `while made behind: ${during} ms`
+    );
+    expect(worst, gaps.join(", ")).toBeLessThanOrEqual(SETTLE_GAP_MS);
+  });
+}
 
 // Watches, in the page, every frame the scene draws (by animation frame):
 // its tier, programs and pieces moving; every `compiling` the scene says;
