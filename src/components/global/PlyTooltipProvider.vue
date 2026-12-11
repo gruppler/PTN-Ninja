@@ -10,7 +10,7 @@
       :tps="activePreview.tps"
       :plies="activePreview.plies"
       :hl="activePreview.hl"
-      :config="thumbnailConfig"
+      :config="previewConfig"
       :width="thumbnailSize.width"
       :height="thumbnailSize.height"
     />
@@ -166,6 +166,7 @@ export default {
           plies: this.pvNav.pv.slice(0, idx),
           hl: this.pvNav.pv[idx - 1],
           note: null,
+          annotations: null,
         };
       }
       return this.hoveredPly;
@@ -183,6 +184,23 @@ export default {
           (v) => v !== null && v !== undefined
         ),
       };
+    },
+    // The thumbnail's options, with the highlights and arrows drawn on the
+    // previewed position
+    previewConfig() {
+      const annotations = this.activePreview && this.activePreview.annotations;
+      if (!annotations) {
+        return this.thumbnailConfig;
+      }
+      const config = { ...this.thumbnailConfig };
+      if (Object.keys(annotations.squares || {}).length) {
+        config.highlighter = annotations.squares;
+      }
+      if ((annotations.arrows || []).length) {
+        config.arrows = annotations.arrows;
+        config.arrowOpacity = this.$store.state.ui.arrowOpacity;
+      }
+      return config;
     },
     thumbnailSize() {
       const size = this.$store.state.game.config?.size;
@@ -278,6 +296,14 @@ export default {
       if (!el || !el.dataset) return null;
       const pliesAttr = el.dataset.plies;
       let note = el.dataset.note || null;
+      let annotations = null;
+      if (el.dataset.annotations) {
+        try {
+          annotations = JSON.parse(el.dataset.annotations);
+        } catch (error) {
+          annotations = null;
+        }
+      }
       if (!note) {
         const noteEl = el.querySelector("[data-note]");
         if (noteEl) {
@@ -312,6 +338,7 @@ export default {
         plies: pliesAttr ? JSON.parse(pliesAttr) : null,
         hl: el.dataset.plyText,
         note,
+        annotations,
         pv,
         pvIndex,
         pvTps,
@@ -515,6 +542,7 @@ export default {
           "data-tps-after",
           "data-plies",
           "data-note",
+          "data-annotations",
           "data-pv",
           "data-pv-index",
           "data-pv-moves",

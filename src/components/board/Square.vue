@@ -32,8 +32,8 @@
     }"
     @mouseover="mouseover"
     @mouseout="mouseout"
-    @click.left="select(false, $event)"
-    @click.right.prevent="select(true, $event)"
+    @click.left="select()"
+    @click.right.prevent="select(true)"
   >
     <div v-if="ring" class="hl ring" :class="`ring${ring}`" />
     <div class="hl current" />
@@ -70,7 +70,6 @@
 import { last } from "lodash";
 import { isDark, compositeColors } from "src/themes";
 import { transformCoord } from "src/utils/boardTransform";
-import { isArrowModifier } from "src/utils/annotations";
 
 export default {
   name: "Square",
@@ -440,14 +439,9 @@ export default {
         (this.isEditingTPS ||
           this.$store.getters["ui/isValidSquare"](this.square));
     },
-    select(alt = false, event = null) {
-      // Highlighter / arrow drawing, either as a mode or via a modifier key
-      if (
-        this.isAnnotating ||
-        (event &&
-          !this.$store.state.ui.embed &&
-          (event.shiftKey || isArrowModifier(event)))
-      ) {
+    select(alt = false) {
+      // A drawing mode takes the board's clicks
+      if (this.isAnnotating) {
         return;
       }
 

@@ -104,24 +104,47 @@ export const plyReservePieces = (state) => {
 export const isAnnotating = (state) =>
   Boolean(state.highlighterEnabled || state.arrowsEnabled);
 
-// Persistent annotations are only shown while a drawing mode is on. The
-// temporary layer drawn with modifier keys is always shown.
+// The ply whose annotation note holds the board's annotations: the ply that
+// made the position on the board, or -1 for the position before the first.
+// Unlike a note, an annotation belongs to the position drawn on, so the
+// position before an unplayed ply has the previous ply's annotations, and
+// a ply's preview (the position after it) shows its own.
+export const positionPlyID = (state) => {
+  const boardPly = state.position && state.position.boardPly;
+  return boardPly && boardPly.isDone ? boardPly.id : -1;
+};
+
+const NO_ANNOTATIONS = Object.freeze({
+  squares: Object.freeze({}),
+  arrows: Object.freeze([]),
+});
+
+// The highlights and arrows saved with the current position, from its ply's
+// annotation note
+export const positionAnnotations = (state, getters) => {
+  const notes = state.comments && state.comments.notes;
+  const plyNotes = notes && notes[getters.positionPlyID];
+  const note = plyNotes && plyNotes.find((note) => note.annotation);
+  return note ? note.annotation : NO_ANNOTATIONS;
+};
+
+// What the board shows: the stroke being drawn, or the saved annotations
 export const visibleHighlighterSquares = (state, getters) =>
-  getters.isAnnotating
-    ? { ...state.highlighterSquares, ...state.tempHighlighterSquares }
-    : state.tempHighlighterSquares;
+  state.annotationDraft
+    ? state.annotationDraft.squares
+    : getters.positionAnnotations.squares;
 
 export const visibleHighlighterArrows = (state, getters) =>
-  getters.isAnnotating
-    ? state.highlighterArrows.concat(state.tempHighlighterArrows)
-    : state.tempHighlighterArrows;
+  state.annotationDraft
+    ? state.annotationDraft.arrows
+    : getters.positionAnnotations.arrows;
 
-// Whether any annotations are on screen. Analysis visuals are hidden while
-// this is true, so the two never overlap.
+// Whether any annotations are on screen, or a drawing mode is on. Analysis
+// visuals are hidden while this is true, so the two never overlap.
 export const annotationsActive = (state, getters) =>
   getters.isAnnotating ||
-  Object.keys(state.tempHighlighterSquares).length > 0 ||
-  state.tempHighlighterArrows.length > 0;
+  Object.keys(getters.visibleHighlighterSquares).length > 0 ||
+  getters.visibleHighlighterArrows.length > 0;
 
 export const hasProtectedMainline = (state) =>
   Vue.prototype.$game

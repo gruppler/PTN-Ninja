@@ -595,7 +595,11 @@ export default {
               note.pvAfter !== null
             ) {
               hasAnalysis = true;
-            } else if (note.clock1 === null && note.clock2 === null) {
+            } else if (
+              note.clock1 === null &&
+              note.clock2 === null &&
+              !note.annotation
+            ) {
               // Clock-only comments are filtered out of the notes display, so
               // they must not be counted here either.
               hasUserNote = true;

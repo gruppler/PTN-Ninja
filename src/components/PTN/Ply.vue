@@ -13,6 +13,7 @@
     :data-plies="pliesJson || undefined"
     :data-ply-text="ply.text"
     :data-note="userNoteHtml || undefined"
+    :data-annotations="annotationsJson || undefined"
   >
     <q-chip
       @click="select(ply, isSelected ? !isDone : true)"
@@ -67,6 +68,13 @@
         />
       </q-btn>
       <q-badge v-if="hasUserNotes" class="note-badge" floating />
+      <q-badge
+        v-if="annotationsJson"
+        class="annotation-badge"
+        color="primary"
+        outline
+        floating
+      />
     </q-chip>
     <Result
       v-if="ply.result && !noResult"
@@ -236,11 +244,23 @@ export default {
           n.pv === null &&
           n.pvAfter === null &&
           n.clock1 === null &&
-          n.clock2 === null
+          n.clock2 === null &&
+          !n.annotation
       );
     },
     hasUserNotes() {
       return this.userNotes.length > 0;
+    },
+    // The highlights and arrows drawn on the position after this ply, as
+    // JSON for the ply preview, or null
+    annotationsJson() {
+      const notes = this.$store.state.game.comments.notes[this.ply.id];
+      const note = notes && notes.find((n) => n.annotation);
+      if (!note) return null;
+      const { squares, arrows } = note.annotation;
+      return Object.keys(squares).length || arrows.length
+        ? JSON.stringify({ squares, arrows })
+        : null;
     },
     userNoteText() {
       return this.userNotes
@@ -355,6 +375,14 @@ export default {
 
   .note-badge {
     top: -3px;
+  }
+  // A ring across from the note badge's dot
+  .annotation-badge {
+    top: -3px;
+    right: auto;
+    left: -3px;
+    border-width: 2px;
+    background: transparent;
   }
 
   // Each part in the theme's colour for it on the chip's surface: a played

@@ -2,28 +2,28 @@
 const { test, expect, loadPTN, goTo, settled } = require("./helpers");
 
 /**
- * Drawing on the board: the arrow tool and highlighter (saved marks, shown
- * only while a drawing mode is on) and the scratch marks drawn from anywhere
- * with Shift (highlights) or Ctrl (arrows), which clear when the position
- * changes, on Esc, or on C.
+ * Drawing on the board with the arrow tool and the highlighter. What's drawn
+ * belongs to the position on the board: it's kept in that position's ply as
+ * an annotation note ({draw: ...}), travels with the PTN, is undone as one
+ * change per stroke, shows on the board whenever that position does, and in
+ * the position's preview in the PTN panel.
  */
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 c4';
 
 const game = (page) =>
   page.evaluate(() => {
-    const g = window.app.$store.state.game;
+    const store = window.app.$store;
+    const g = store.state.game;
+    const { squares, arrows } = store.getters["game/positionAnnotations"];
     return {
       arrowsEnabled: g.arrowsEnabled,
       highlighterEnabled: g.highlighterEnabled,
-      squares: { ...g.highlighterSquares },
-      arrows: g.highlighterArrows.map(({ from, to }) => from + ">" + to),
-      tempSquares: { ...g.tempHighlighterSquares },
-      tempArrows: g.tempHighlighterArrows.map(
-        ({ from, to }) => from + ">" + to
-      ),
+      squares: { ...squares },
+      arrows: arrows.map(({ from, to }) => from + ">" + to),
+      plyID: store.getters["game/positionPlyID"],
       plies: window.app.$game.plies.length,
-      plyID: g.position.plyID,
+      ptn: window.app.$game.ptn,
       selected: g.selected.pieces.length,
     };
   });
@@ -142,7 +142,6 @@ test.describe("arrow drawing", () => {
       .poll(async () => (await game(page)).arrows)
       .toEqual(["b1>b4", "b2>b5"]);
     await expect(arrowsDrawn(page)).toHaveCount(2);
-    // Both run up file b; without lanes their shafts would share one x
     const xs = await arrowsDrawn(page).evaluateAll((svgs) =>
       svgs.map((svg) => Number(svg.querySelector("line").getAttribute("x1")))
     );
@@ -160,7 +159,6 @@ test.describe("arrow drawing", () => {
     await drag(page, "a2", "d2");
     await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b4"]);
 
-    // Right-button drag over the arrow erases it
     await drag(page, "b3", "b3", { button: "right" });
     await expect.poll(async () => (await game(page)).arrows).toEqual([]);
     await expect(arrowsDrawn(page)).toHaveCount(0);
@@ -189,27 +187,6 @@ test.describe("arrow drawing", () => {
     expect((await game(page)).plies).toBe(4);
   });
 
-  test("saved marks show only while a drawing mode is on", async ({ page }) => {
-    await toggleMode(page, "a");
-    await drag(page, "a2", "a5");
-    await square(page, "e1").click();
-    await expect(arrowsDrawn(page)).toHaveCount(1);
-    await expect(square(page, "e1")).toHaveClass(/highlighted/);
-
-    await toggleMode(page, "a");
-    await expect.poll(async () => (await game(page)).arrowsEnabled).toBe(false);
-    await expect(arrowsDrawn(page)).toHaveCount(0);
-    await expect(square(page, "e1")).not.toHaveClass(/highlighted/);
-    // Still saved
-    const state = await game(page);
-    expect(state.arrows).toEqual(["a2>a5"]);
-    expect(Object.keys(state.squares)).toEqual(["e1"]);
-
-    await toggleMode(page, "a");
-    await expect(arrowsDrawn(page)).toHaveCount(1);
-    await expect(square(page, "e1")).toHaveClass(/highlighted/);
-  });
-
   test("the opacity setting applies to drawn arrows", async ({ page }) => {
     await toggleMode(page, "a");
     await drag(page, "a2", "a5");
@@ -223,95 +200,213 @@ test.describe("arrow drawing", () => {
   });
 });
 
-test.describe("scratch marks", () => {
+test.describe("annotations belong to the position", () => {
   test.beforeEach(async ({ page }) => {
     await fresh(page);
   });
 
-  test("Ctrl-drag outside a mode draws a scratch arrow and plays nothing", async ({
+  test("they're saved in the PTN as the position's annotation note", async ({
     page,
   }) => {
-    await withKey(page, "Control", () => drag(page, "b2", "b5"));
+    await toggleMode(page, "a");
+    await drag(page, "a2", "a4");
+    await square(page, "e1").click();
     await expect
-      .poll(async () => (await game(page)).tempArrows)
-      .toEqual(["b2>b5"]);
-    const state = await game(page);
-    expect(state.arrows).toEqual([]);
-    expect(state.plies).toBe(4);
-    expect(state.selected).toBe(0);
+      .poll(async () => (await game(page)).ptn)
+      .toMatch(/2\. c3 c4 \{draw: e1=#[0-9a-f]{6,8} a2>a4=#[0-9a-f]{6,8}\}/);
+    // Not a note: the Notes list and the note badge leave it out
+    const noted = await page.evaluate(() =>
+      [...document.querySelectorAll(".ptn.ply .note-badge")].map(
+        (b) => b.closest("[data-ply-id]").dataset.plyId
+      )
+    );
+    expect(noted).toEqual([]);
+  });
+
+  test("they show with their position, in a mode or not", async ({ page }) => {
+    await toggleMode(page, "a");
+    await drag(page, "a2", "a5");
+    await square(page, "e1").click();
+    await toggleMode(page, "a");
+    expect((await game(page)).arrowsEnabled).toBe(false);
+    // Still on the board with the mode off
+    await expect(arrowsDrawn(page)).toHaveCount(1);
+    await expect(square(page, "e1")).toHaveClass(/highlighted/);
+
+    // Another position has none
+    await goTo(page, { text: "e5" });
+    await expect(arrowsDrawn(page)).toHaveCount(0);
+    await expect(square(page, "e1")).not.toHaveClass(/highlighted/);
+    expect((await game(page)).arrows).toEqual([]);
+
+    // Back to it, and there they are
+    await goTo(page, { text: "c4" });
+    await expect(arrowsDrawn(page)).toHaveCount(1);
+    await expect(square(page, "e1")).toHaveClass(/highlighted/);
+  });
+
+  test("the position before an unplayed ply has the previous ply's", async ({
+    page,
+  }) => {
+    await goTo(page, { text: "e5" });
+    await toggleMode(page, "a");
+    await drag(page, "b1", "b3");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b3"]);
+    const e5 = await page.evaluate(
+      () => window.app.$store.state.game.position.plyID
+    );
+    // The same position, as the one before c3 (not played yet)
+    await goTo(page, { text: "c3" }, false);
+    expect((await game(page)).plyID).toBe(e5);
     await expect(arrowsDrawn(page)).toHaveCount(1);
   });
 
-  test("Shift-click highlights without playing a move", async ({ page }) => {
-    const before = await game(page);
-    await withKey(page, "Shift", () => square(page, "b4").click());
+  test("a stroke is one change to undo", async ({ page }) => {
+    await toggleMode(page, "h");
+    // One drag over three squares
+    const a = await center(page, "a2");
+    const c = await center(page, "c2");
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(c.x, c.y, { steps: 12 });
+    await page.mouse.up();
     await expect
-      .poll(async () => Object.keys((await game(page)).tempSquares))
-      .toEqual(["b4"]);
-    const state = await game(page);
-    expect(state.plies).toBe(before.plies);
-    expect(state.plyID).toBe(before.plyID);
-    expect(state.selected).toBe(0);
-    expect(state.squares).toEqual({});
-    // Nothing was placed on b4
-    expect(
-      await page.evaluate(
-        () => window.app.$store.state.game.board.squares.b4?.piece
-      )
-    ).toBeFalsy();
+      .poll(async () => Object.keys((await game(page)).squares).sort())
+      .toEqual(["a2", "b2", "c2"]);
+    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await expect
+      .poll(async () => Object.keys((await game(page)).squares))
+      .toEqual([]);
+    await page.evaluate(() => window.app.$store.dispatch("game/REDO"));
+    await expect
+      .poll(async () => Object.keys((await game(page)).squares).sort())
+      .toEqual(["a2", "b2", "c2"]);
   });
 
-  test("Esc clears scratch marks", async ({ page }) => {
-    await withKey(page, "Shift", () => square(page, "b4").click());
-    await withKey(page, "Control", () => drag(page, "a2", "d2"));
-    await expect
-      .poll(async () => (await game(page)).tempArrows)
-      .toHaveLength(1);
-    await page.keyboard.press("Escape");
-    await expect.poll(async () => (await game(page)).tempArrows).toEqual([]);
-    expect((await game(page)).tempSquares).toEqual({});
+  test("they come back with the PTN in a new game", async ({ page }) => {
+    await toggleMode(page, "a");
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    const ptn = (await game(page)).ptn;
+    await toggleMode(page, "a");
+    await loadPTN(page, ptn, { name: "Copied" });
+    await goTo(page, { text: "c4" });
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
+    await expect(arrowsDrawn(page)).toHaveCount(1);
   });
 
-  test("C clears scratch marks and leaves hidden saved marks alone", async ({
+  test("a turned game turns its annotations", async ({ page }) => {
+    await loadPTN(
+      page,
+      '[Size "5"]\n\n1. a1 e5 {draw: a2=#ff0000 a2>a4=#0000ff}'
+    );
+    const turned = await page.evaluate(() =>
+      window.app.$game.toString({ transform: [2, 0] })
+    );
+    // Half way round, a2 is e4 and a4 is e2
+    expect(turned).toContain("{draw: e4=#ff0000 e4>e2=#0000ff}");
+  });
+
+  test("highlights and arrows saved for a whole game move to its position", async ({
     page,
   }) => {
-    // A saved arrow, then out of the mode so it's hidden
+    // As an old game record has them, outside its PTN
+    await page.evaluate(async (ptn) => {
+      await window.app.$store.dispatch("game/ADD_GAME", {
+        ptn,
+        name: "Old Game",
+        highlighterSquares: { c3: "#ff0000" },
+        highlighterArrows: [{ from: "a2", to: "a4", color: "#0000ff" }],
+      });
+    }, PTN);
+    await settled(page);
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
+    const state = await game(page);
+    expect(Object.keys(state.squares)).toEqual(["c3"]);
+    expect(state.ptn).toContain("{draw: c3=#ff0000 a2>a4=#0000ff}");
+  });
+});
+
+test.describe("modifier keys", () => {
+  test.beforeEach(async ({ page }) => {
+    await fresh(page);
+  });
+
+  test("Shift-click and Ctrl-drag no longer draw", async ({ page }) => {
+    await goTo(page, { text: "e5" });
+    await withKey(page, "Control", () => drag(page, "b2", "b5"));
+    await withKey(page, "Shift", () => square(page, "d2").click());
+    const state = await game(page);
+    expect(state.arrows).toEqual([]);
+    expect(state.squares).toEqual({});
+    await expect(arrowsDrawn(page)).toHaveCount(0);
+  });
+
+  test("C clears the position's annotations in a mode, and nothing outside one", async ({
+    page,
+  }) => {
     await toggleMode(page, "a");
     await drag(page, "a2", "a5");
     await toggleMode(page, "a");
-    await expect(arrowsDrawn(page)).toHaveCount(0);
-
-    await withKey(page, "Control", () => drag(page, "c1", "e1"));
-    await expect
-      .poll(async () => (await game(page)).tempArrows)
-      .toEqual(["c1>e1"]);
     await page.keyboard.press("c");
-    await expect.poll(async () => (await game(page)).tempArrows).toEqual([]);
+    // Outside a mode, C leaves them
     expect((await game(page)).arrows).toEqual(["a2>a5"]);
 
-    // In a mode, C clears the saved marks too
     await toggleMode(page, "a");
-    await expect(arrowsDrawn(page)).toHaveCount(1);
     await page.keyboard.press("c");
     await expect.poll(async () => (await game(page)).arrows).toEqual([]);
+    // With nothing left, C closes the mode
+    await toggleMode(page, "c");
+    expect((await game(page)).arrowsEnabled).toBe(false);
   });
+});
 
-  test("scratch marks clear when the position changes", async ({ page }) => {
-    await withKey(page, "Control", () => drag(page, "a2", "d2"));
+test.describe("the PTN panel", () => {
+  test("an annotated ply has a badge, and its preview draws the annotations", async ({
+    page,
+  }) => {
+    await fresh(page);
+    await toggleMode(page, "a");
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await toggleMode(page, "a");
+    await page.evaluate(() =>
+      window.app.$store.dispatch("ui/SET_UI", ["showPTN", true])
+    );
+
+    const c4 = page.locator('.ptn.ply[data-ply-text="c4"]').first();
+    await expect(c4.locator(".annotation-badge")).toHaveCount(1);
+    await expect(
+      page.locator('.ptn.ply[data-ply-text="c3"] .annotation-badge')
+    ).toHaveCount(0);
+
+    await c4.hover();
+    const config = () =>
+      page.evaluate(() => {
+        const find = (vm) =>
+          vm.$options.name === "PlyTooltipProvider"
+            ? vm
+            : vm.$children.map(find).find(Boolean);
+        const vm = find(window.app);
+        return vm && vm.activePreview
+          ? JSON.parse(JSON.stringify(vm.previewConfig))
+          : null;
+      });
     await expect
-      .poll(async () => (await game(page)).tempArrows)
-      .toHaveLength(1);
-    await goTo(page, { text: "a1" });
-    await expect.poll(async () => (await game(page)).tempArrows).toEqual([]);
+      .poll(async () => {
+        const c = await config();
+        return c && c.arrows && c.arrows.map((a) => a.from + ">" + a.to);
+      })
+      .toEqual(["a2>a4"]);
+    expect((await config()).arrowOpacity).toBe(75);
   });
 });
 
 test.describe("analysis beside annotations", () => {
-  test("suggestions hide while a mode is on or scratch marks show", async ({
+  test("suggestions hide while a mode is on or the position has annotations", async ({
     page,
   }) => {
     await fresh(page);
-    // After 1. a1 e5, white to play, with c3 as an opening move
     await goTo(page, { text: "e5" });
     await page.evaluate(async () => {
       const store = window.app.$store;
@@ -324,14 +419,21 @@ test.describe("analysis beside annotations", () => {
     const suggestion = page.locator("svg.analysis-overlay");
     await expect(suggestion.first()).toBeAttached();
 
-    await withKey(page, "Shift", () => square(page, "e1").click());
+    await toggleMode(page, "a");
     await expect(suggestion).toHaveCount(0);
-    await page.keyboard.press("Escape");
+    await toggleMode(page, "a");
     await expect(suggestion.first()).toBeAttached();
 
-    await toggleMode(page, "a");
+    // A position with annotations shows them instead
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SET_POSITION_ANNOTATIONS", {
+        squares: { e1: "#ff0000" },
+      })
+    );
     await expect(suggestion).toHaveCount(0);
-    await toggleMode(page, "a");
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SET_POSITION_ANNOTATIONS", {})
+    );
     await expect(suggestion.first()).toBeAttached();
   });
 });

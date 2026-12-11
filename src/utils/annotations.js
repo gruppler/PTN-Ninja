@@ -37,10 +37,13 @@ export function isHorizontalArrow(from, to) {
   return Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
 }
 
-// The modifier that draws a temporary arrow from anywhere. On macOS,
-// Ctrl+click is the system's right-click, so Cmd is used there instead.
-export function isArrowModifier(event) {
-  return Boolean(event && (Platform.is.mac ? event.metaKey : event.ctrlKey));
+// A color as the #rrggbb (or #rrggbbaa) hex an annotation note keeps
+export function toHexColor(color) {
+  try {
+    return colors.rgbToHex(colors.textToRgb(color)).toLowerCase();
+  } catch (error) {
+    return "#000000";
+  }
 }
 
 // On macOS, Ctrl+click stands in for a right-click

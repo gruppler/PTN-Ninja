@@ -340,6 +340,33 @@ export const INIT = (state, games) => {
   state.init = true;
 };
 
+// Highlights and arrows used to be kept for the whole game, outside its PTN.
+// A game that still has them, and no annotation note yet, gets them as the
+// annotations of the position it opens at. Until the game is saved again
+// its record keeps them, and loading it again does the same.
+const migrateGameAnnotations = (game) => {
+  const squares = game.highlighterSquares || {};
+  const arrows = game.highlighterArrows || [];
+  game.highlighterSquares = {};
+  game.highlighterArrows = [];
+  if (!Object.keys(squares).length && !arrows.length) {
+    return;
+  }
+  const hasAnnotations = Object.values(game.notes).some((notes) =>
+    notes.some((note) => note.isAnnotation)
+  );
+  if (hasAnnotations) {
+    return;
+  }
+  const boardPly = game.board.boardPly;
+  const plyID = boardPly && boardPly.isDone ? boardPly.id : -1;
+  try {
+    game.setAnnotations(plyID, { squares, arrows });
+  } catch (error) {
+    console.error(error);
+  }
+};
+
 export const SET_GAME = function (state, game) {
   const previousGame = Vue.prototype.$game;
   const loadedPTNUI = game && game.ptnUI ? cloneDeep(game.ptnUI) : null;
@@ -447,6 +474,7 @@ export const SET_GAME = function (state, game) {
     }
   }
   Vue.prototype.$game = game;
+  migrateGameAnnotations(game);
   state.name = game.name;
   state.board = game.board.output.board;
   state.comments = game.board.output.comments;
@@ -462,11 +490,8 @@ export const SET_GAME = function (state, game) {
   state.selected = game.board.output.selected;
   state.editingTPS = game.editingTPS;
   state.highlighterEnabled = game.highlighterEnabled || false;
-  state.highlighterSquares = game.highlighterSquares;
   state.arrowsEnabled = game.arrowsEnabled || false;
-  state.highlighterArrows = game.highlighterArrows || [];
-  state.tempHighlighterSquares = {};
-  state.tempHighlighterArrows = [];
+  state.annotationDraft = null;
   state.ptnUI = Object.freeze(loadedPTNUI || { branchPointOverrides: {} });
 
   // If auto-annotate-tak is enabled, sweep the new game's plies for tak
@@ -833,15 +858,6 @@ export const SET_HIGHLIGHTER_ENABLED = (state, enabled) => {
   }
 };
 
-export const SET_HIGHLIGHTER_SQUARES = (state, squares) => {
-  state.highlighterSquares = squares || {};
-  state.list[0].highlighterSquares = state.highlighterSquares;
-  const game = Vue.prototype.$game;
-  if (game) {
-    game.highlighterSquares = state.highlighterSquares;
-  }
-};
-
 export const SET_ARROWS_ENABLED = (state, enabled) => {
   state.arrowsEnabled = Boolean(enabled);
   if (state.list[0]) {
@@ -853,24 +869,17 @@ export const SET_ARROWS_ENABLED = (state, enabled) => {
   }
 };
 
-export const SET_HIGHLIGHTER_ARROWS = (state, arrows) => {
-  state.highlighterArrows = arrows || [];
-  if (state.list[0]) {
-    Vue.set(state.list[0], "highlighterArrows", state.highlighterArrows);
-  }
-  const game = Vue.prototype.$game;
-  if (game) {
-    game.highlighterArrows = state.highlighterArrows;
-  }
+export const SET_ANNOTATION_DRAFT = (state, draft) => {
+  state.annotationDraft = draft
+    ? Object.freeze({
+        squares: Object.freeze({ ...draft.squares }),
+        arrows: Object.freeze(draft.arrows.concat()),
+      })
+    : null;
 };
 
-export const SET_TEMP_ANNOTATIONS = (state, { squares, arrows } = {}) => {
-  if (squares !== undefined) {
-    state.tempHighlighterSquares = squares || {};
-  }
-  if (arrows !== undefined) {
-    state.tempHighlighterArrows = arrows || [];
-  }
+export const SET_POSITION_ANNOTATIONS = (state, { plyID, squares, arrows }) => {
+  Vue.prototype.$game.setAnnotations(plyID, { squares, arrows });
 };
 
 export const HIGHLIGHT_SQUARES = (state, { squares } = {}) => {
@@ -1464,7 +1473,8 @@ export const REMOVE_POSITION_USER_NOTES = (state, plyID) => {
       notePlyID === String(plyID) &&
       note.output.evaluation === null &&
       note.output.pv === null &&
-      note.output.pvAfter === null
+      note.output.pvAfter === null &&
+      !note.isAnnotation
   );
 };
 
@@ -1473,7 +1483,8 @@ export const REMOVE_ALL_USER_NOTES = () => {
     (note) =>
       note.output.evaluation === null &&
       note.output.pv === null &&
-      note.output.pvAfter === null
+      note.output.pvAfter === null &&
+      !note.isAnnotation
   );
 };
 

@@ -167,9 +167,9 @@ import {
 import {
   arrowKey,
   arrowTouchesSquare,
-  isArrowModifier,
   isSecondaryClick,
   snapToOrthogonal,
+  toHexColor,
 } from "../../utils/annotations";
 
 // How long a position change animates: $transition-duration in
@@ -665,10 +665,6 @@ export default {
     isAnnotating() {
       return this.isHighlighting || this.isDrawingArrows;
     },
-    positionKey() {
-      const position = this.$store.state.game.position;
-      return position ? `${position.plyID}:${position.plyIsDone}` : "";
-    },
     isEditingTPS() {
       return this.$store.state.game.editingTPS !== undefined;
     },
@@ -699,9 +695,6 @@ export default {
     },
     shortkey({ srcKey }) {
       if (srcKey === "cancelMove") {
-        // Esc outside a drawing mode also discards the scratch layer drawn
-        // with the Shift/Ctrl (Cmd on macOS) modifiers
-        this.$store.dispatch("game/CLEAR_TEMP_ANNOTATIONS");
         this.$store.dispatch("game/CANCEL_MOVE");
       } else {
         const count = srcKey.slice(10).toLowerCase();
@@ -726,170 +719,107 @@ export default {
       return this.coordFromTarget(document.elementFromPoint(x, y));
     },
     currentHighlighterColor() {
-      return (
+      return toHexColor(
         this.$store.state.ui.highlighterColor ||
-        this.$store.state.ui.theme.colors.primary
+          this.$store.state.ui.theme.colors.primary
       );
     },
     currentArrowColor() {
-      return (
+      return toHexColor(
         this.$store.state.ui.arrowColor ||
-        this.$store.state.ui.theme.colors.primary
+          this.$store.state.ui.theme.colors.primary
       );
     },
 
-    // Modifier keys win over the active mode: Shift always highlights and
-    // Ctrl (Cmd on macOS) always draws arrows. They draw into the temporary
-    // layer that is discarded when the position changes — unless the
-    // matching mode is already on, in which case the modifier is redundant
-    // and shouldn't quietly downgrade the stroke to a temporary one.
-    annotationTool(event) {
-      // Embedded boards only draw inside a mode, which the embed can't enable
-      const modifiers = !this.$store.state.ui.embed;
-      if (modifiers && isArrowModifier(event)) {
-        return {
-          tool: "arrow",
-          layer: this.isDrawingArrows ? "persistent" : "temp",
-          color: this.currentArrowColor(),
-        };
-      }
-      if (modifiers && event.shiftKey) {
-        return {
-          tool: "highlight",
-          layer: this.isHighlighting ? "persistent" : "temp",
-          color: this.currentHighlighterColor(),
-        };
-      }
+    // The tool of the drawing mode that's on, if any
+    annotationTool() {
       if (this.isDrawingArrows) {
-        return {
-          tool: "arrow",
-          layer: "persistent",
-          color: this.currentArrowColor(),
-        };
+        return { tool: "arrow", color: this.currentArrowColor() };
       }
       if (this.isHighlighting) {
-        return {
-          tool: "highlight",
-          layer: "persistent",
-          color: this.currentHighlighterColor(),
-        };
+        return { tool: "highlight", color: this.currentHighlighterColor() };
       }
       return null;
     },
 
-    setSquares(layer, squares) {
-      if (layer === "temp") {
-        this.$store.dispatch("game/SET_TEMP_ANNOTATIONS", { squares });
-      } else {
-        this.$store.dispatch("game/SET_HIGHLIGHTER_SQUARES", squares);
+    // A stroke edits a copy of the position's annotations, shown on the board
+    // as it goes, and saves it to the position's annotation note when it ends
+    startDraft() {
+      const { squares, arrows } =
+        this.$store.getters["game/positionAnnotations"];
+      return {
+        plyID: this.$store.getters["game/positionPlyID"],
+        squares: { ...squares },
+        arrows: arrows.concat(),
+        changed: false,
+      };
+    },
+    updateDraft() {
+      const draft = this.annotating && this.annotating.draft;
+      if (draft) {
+        draft.changed = true;
+        this.$store.dispatch("game/SET_ANNOTATION_DRAFT", draft);
       }
     },
-    setArrows(layer, arrows) {
-      if (layer === "temp") {
-        this.$store.dispatch("game/SET_TEMP_ANNOTATIONS", { arrows });
+    finishDraft(draft) {
+      if (draft && draft.changed) {
+        this.$store.dispatch("game/SET_POSITION_ANNOTATIONS", {
+          plyID: draft.plyID,
+          squares: draft.squares,
+          arrows: draft.arrows,
+        });
       } else {
-        this.$store.dispatch("game/SET_HIGHLIGHTER_ARROWS", arrows);
+        this.$store.dispatch("game/SET_ANNOTATION_DRAFT", null);
       }
     },
-    squaresOf(layer) {
-      return layer === "temp"
-        ? this.$store.state.game.tempHighlighterSquares
-        : this.$store.state.game.highlighterSquares;
-    },
-    arrowsOf(layer) {
-      return layer === "temp"
-        ? this.$store.state.game.tempHighlighterArrows
-        : this.$store.state.game.highlighterArrows;
-    },
+
     highlightColorAt(coord) {
       return this.$store.getters["game/visibleHighlighterSquares"][coord];
     },
-
-    // Persistent annotations are hidden outside the drawing modes, and hidden
-    // annotations are never touched by drawing or erasing.
-    visibleLayers() {
-      return this.isAnnotating ? ["persistent", "temp"] : ["temp"];
-    },
-    otherLayer(layer) {
-      const other = layer === "temp" ? "persistent" : "temp";
-      return this.visibleLayers().includes(other) ? other : null;
-    },
-    // A square carries at most one highlight, so drawing into one layer
-    // clears whatever the other layer had there. Same idea for arrows below:
-    // the newest stroke wins rather than stacking on the older one.
-    paintSquare(layer, coord, color) {
-      const other = this.otherLayer(layer);
-      if (other && coord in this.squaresOf(other)) {
-        const next = { ...this.squaresOf(other) };
-        delete next[coord];
-        this.setSquares(other, next);
+    // A square carries at most one highlight
+    paintSquare(coord, color) {
+      const squares = this.annotating.draft.squares;
+      if (squares[coord] !== color) {
+        squares[coord] = color;
+        this.updateDraft();
       }
-      const squares = { ...this.squaresOf(layer) };
-      if (squares[coord] === color) {
-        return;
-      }
-      squares[coord] = color;
-      this.setSquares(layer, squares);
     },
-    // Erasing ignores layers - whatever is under the cursor goes.
     eraseSquare(coord) {
-      this.visibleLayers().forEach((layer) => {
-        const squares = this.squaresOf(layer);
-        if (coord in squares) {
-          const next = { ...squares };
-          delete next[coord];
-          this.setSquares(layer, next);
-        }
-      });
+      const squares = this.annotating.draft.squares;
+      if (coord in squares) {
+        delete squares[coord];
+        this.updateDraft();
+      }
     },
     eraseArrowsAt(coord) {
+      const draft = this.annotating.draft;
       const size = this.config.size;
-      this.visibleLayers().forEach((layer) => {
-        const arrows = this.arrowsOf(layer);
-        const kept = arrows.filter(
-          (arrow) => !arrowTouchesSquare(arrow, coord, size)
-        );
-        if (kept.length !== arrows.length) {
-          this.setArrows(layer, kept);
-        }
-      });
+      const kept = draft.arrows.filter(
+        (arrow) => !arrowTouchesSquare(arrow, coord, size)
+      );
+      if (kept.length !== draft.arrows.length) {
+        draft.arrows = kept;
+        this.updateDraft();
+      }
     },
     // Drawing an arrow that already exists in the same color removes it,
     // which is also how touch devices (with no right-click) erase arrows.
     // Drawing it in another color recolors it.
-    addArrow(layer, from, to, color) {
+    addArrow(from, to, color) {
+      const draft = this.annotating.draft;
       const key = arrowKey(from, to);
-      const isMatch = (a) => arrowKey(a.from, a.to) === key;
-      const other = this.otherLayer(layer);
-      if (other) {
-        const otherArrows = this.arrowsOf(other);
-        const existing = otherArrows.find(isMatch);
-        if (existing) {
-          this.setArrows(
-            other,
-            otherArrows.filter((a) => !isMatch(a))
-          );
-          if (existing.color === color) {
-            return;
-          }
-        }
-      }
-      const arrows = this.arrowsOf(layer);
-      const index = arrows.findIndex(isMatch);
-      if (index >= 0) {
-        if (arrows[index].color === color) {
-          this.setArrows(
-            layer,
-            arrows.filter((a, i) => i !== index)
-          );
-          return;
-        }
-        const next = arrows.concat();
-        next[index] = { from, to, color };
-        this.setArrows(layer, next);
+      const index = draft.arrows.findIndex(
+        (arrow) => arrowKey(arrow.from, arrow.to) === key
+      );
+      if (index < 0) {
+        draft.arrows = draft.arrows.concat([{ from, to, color }]);
+      } else if (draft.arrows[index].color === color) {
+        draft.arrows = draft.arrows.filter((arrow, i) => i !== index);
       } else {
-        this.setArrows(layer, arrows.concat([{ from, to, color }]));
+        draft.arrows = draft.arrows.concat();
+        draft.arrows[index] = { from, to, color };
       }
+      this.updateDraft();
     },
 
     annotationStart(event) {
@@ -907,7 +837,7 @@ export default {
       if (!coord) {
         return;
       }
-      const mode = this.annotationTool(event);
+      const mode = this.annotationTool();
       if (!mode) {
         return;
       }
@@ -932,6 +862,7 @@ export default {
         erasing,
         isTouch,
         from: coord,
+        draft: this.startDraft(),
       };
       window.addEventListener("pointerup", this.annotationEnd);
       window.addEventListener("pointercancel", this.annotationEnd);
@@ -1040,39 +971,39 @@ export default {
       if (session && session.cancelled && event && event.buttons) {
         return;
       }
-      this.annotating = null;
       this.arrowPreview = null;
       window.removeEventListener("pointerup", this.annotationEnd);
       window.removeEventListener("pointercancel", this.annotationEnd);
       window.removeEventListener("mousedown", this.annotationChord, true);
 
       if (!session) {
+        this.annotating = null;
         return;
       }
       this.suppressNextClick();
 
-      if (session.cancelled || session.tool !== "arrow" || session.erasing) {
-        return;
+      if (!session.cancelled && session.tool === "arrow" && !session.erasing) {
+        const coord = event
+          ? this.coordFromPoint(event.clientX, event.clientY)
+          : null;
+        const target = coord ? snapToOrthogonal(session.from, coord) : null;
+        if (target) {
+          this.addArrow(session.from, target, session.color);
+        } else if (!coord) {
+          // Let go off the board: nothing to draw
+        } else if (this.highlightColorAt(coord) === session.color) {
+          // Clicking a highlight that already matches the selected color
+          // clears it — and only it, so arrows touching this square survive.
+          this.eraseSquare(coord);
+        } else {
+          // A click with no drag can't be an arrow, so treat it as a quick
+          // highlight in the arrow's color. On an existing highlight of some
+          // other color this recolors it; clicking again then removes it.
+          this.paintSquare(coord, session.color);
+        }
       }
-      const coord = event
-        ? this.coordFromPoint(event.clientX, event.clientY)
-        : null;
-      if (!coord) {
-        return;
-      }
-      const target = snapToOrthogonal(session.from, coord);
-      if (target) {
-        this.addArrow(session.layer, session.from, target, session.color);
-      } else if (this.highlightColorAt(coord) === session.color) {
-        // Clicking a highlight that already matches the selected color clears
-        // it — and only it, so arrows touching this square survive.
-        this.eraseSquare(coord);
-      } else {
-        // A click with no drag can't be an arrow, so treat it as a quick
-        // one-off highlight in the arrow's color. On an existing highlight of
-        // some other color this recolors it; clicking again then removes it.
-        this.paintSquare(session.layer, coord, session.color);
-      }
+      this.annotating = null;
+      this.finishDraft(session.draft);
     },
 
     applyHighlightAt(coord) {
@@ -1083,7 +1014,7 @@ export default {
       if (session.erasing) {
         this.eraseSquare(coord);
       } else {
-        this.paintSquare(session.layer, coord, session.color);
+        this.paintSquare(coord, session.color);
       }
     },
     // The arrow tool's eraser takes both arrows and highlights, since it can
@@ -1562,9 +1493,6 @@ export default {
       if (val !== this.$store.state.ui.toggleLayout) {
         this.$store.commit("ui/SET_UI", ["toggleLayout", val]);
       }
-    },
-    positionKey() {
-      this.$store.dispatch("game/CLEAR_TEMP_ANNOTATIONS");
     },
     boardPly: "zoomFitAfterTransition",
     // Not for the size a resize of the space has fitted the board to already

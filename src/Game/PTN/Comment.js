@@ -3,12 +3,67 @@ import { pick } from "lodash";
 
 export const USER_NOTE_PREFIX = "*";
 
+// A position's drawn annotations, kept as one note on its ply:
+//   {draw: c3=#8bc34a e1=#f44336 a2>a5=#2196f3}
+// Each token is a highlighted square or an arrow, with its color.
+export const ANNOTATION_PREFIX = "draw:";
+const ANNOTATION_TOKEN = /^([a-h][1-8])(?:>([a-h][1-8]))?=(#[0-9a-f]{3,8})$/i;
+
+// The squares and arrows of an annotation note, or null for any other note
+export const parseAnnotation = (message) => {
+  if (!message || !message.startsWith(ANNOTATION_PREFIX)) {
+    return null;
+  }
+  const squares = {};
+  const arrows = [];
+  message
+    .slice(ANNOTATION_PREFIX.length)
+    .trim()
+    .split(/\s+/)
+    .forEach((token) => {
+      const match = token.match(ANNOTATION_TOKEN);
+      if (!match) {
+        return;
+      }
+      const from = match[1].toLowerCase();
+      const to = match[2] ? match[2].toLowerCase() : null;
+      const color = match[3].toLowerCase();
+      if (!to) {
+        squares[from] = color;
+      } else if (
+        to !== from &&
+        !arrows.some((arrow) => arrow.from === from && arrow.to === to)
+      ) {
+        arrows.push({ from, to, color });
+      }
+    });
+  return Object.freeze({ squares, arrows });
+};
+
+// The message of an annotation note, or null when there's nothing to keep.
+// `mapCoord` rewrites each square, as a board transform does.
+export const formatAnnotation = (
+  { squares = {}, arrows = [] } = {},
+  mapCoord = (coord) => coord
+) => {
+  const tokens = Object.keys(squares)
+    .sort()
+    .map((coord) => `${mapCoord(coord)}=${squares[coord]}`)
+    .concat(
+      arrows.map(
+        ({ from, to, color }) => `${mapCoord(from)}>${mapCoord(to)}=${color}`
+      )
+    );
+  return tokens.length ? `${ANNOTATION_PREFIX} ${tokens.join(" ")}` : null;
+};
+
 const outputProps = [
   "time",
   "player",
   "message",
   "displayMessage",
   "isUserNote",
+  "annotation",
   "botName",
   "depth",
   "evalMark",
@@ -359,6 +414,16 @@ export default class Comment {
     return this.message.startsWith(USER_NOTE_PREFIX);
   }
 
+  // The squares and arrows drawn on this note's position, if it's an
+  // annotation note
+  get annotation() {
+    return this.isUserNote ? null : parseAnnotation(this.message);
+  }
+
+  get isAnnotation() {
+    return this.annotation !== null;
+  }
+
   get displayMessage() {
     return this.isUserNote
       ? this.message.slice(USER_NOTE_PREFIX.length)
@@ -366,59 +431,75 @@ export default class Comment {
   }
 
   get depth() {
-    return this.isUserNote ? null : getDepth(this.message);
+    return this.isUserNote || this.isAnnotation ? null : getDepth(this.message);
   }
 
   get evaluation() {
-    return this.isUserNote ? null : getEvaluation(this.message);
+    return this.isUserNote || this.isAnnotation
+      ? null
+      : getEvaluation(this.message);
   }
 
   get wdl() {
-    return this.isUserNote ? null : getWDL(this.message);
+    return this.isUserNote || this.isAnnotation ? null : getWDL(this.message);
   }
 
   get rawCp() {
-    return this.isUserNote ? null : getRawCp(this.message);
+    return this.isUserNote || this.isAnnotation ? null : getRawCp(this.message);
   }
 
   get scoreText() {
-    return this.isUserNote ? null : getScoreText(this.message);
+    return this.isUserNote || this.isAnnotation
+      ? null
+      : getScoreText(this.message);
   }
 
   get ms() {
-    return this.isUserNote ? null : getMS(this.message);
+    return this.isUserNote || this.isAnnotation ? null : getMS(this.message);
   }
 
   get nodes() {
-    return this.isUserNote ? null : getNodes(this.message);
+    return this.isUserNote || this.isAnnotation ? null : getNodes(this.message);
   }
 
   get pv() {
-    return this.isUserNote ? null : getPV(this.message);
+    return this.isUserNote || this.isAnnotation ? null : getPV(this.message);
   }
 
   get pvAfter() {
-    return this.isUserNote ? null : getPVAfter(this.message);
+    return this.isUserNote || this.isAnnotation
+      ? null
+      : getPVAfter(this.message);
   }
 
   get visits() {
-    return this.isUserNote ? null : getVisits(this.message);
+    return this.isUserNote || this.isAnnotation
+      ? null
+      : getVisits(this.message);
   }
 
   get clock1() {
-    return this.isUserNote ? null : getClockMs(this.message, 1);
+    return this.isUserNote || this.isAnnotation
+      ? null
+      : getClockMs(this.message, 1);
   }
 
   get clock2() {
-    return this.isUserNote ? null : getClockMs(this.message, 2);
+    return this.isUserNote || this.isAnnotation
+      ? null
+      : getClockMs(this.message, 2);
   }
 
   get botName() {
-    return this.isUserNote ? null : getBotName(this.message);
+    return this.isUserNote || this.isAnnotation
+      ? null
+      : getBotName(this.message);
   }
 
   get evalMark() {
-    return this.isUserNote ? null : getEvalMark(this.message);
+    return this.isUserNote || this.isAnnotation
+      ? null
+      : getEvalMark(this.message);
   }
 
   get output() {
@@ -436,7 +517,12 @@ export default class Comment {
 
   toString(options = {}) {
     let message = this.message;
-    if (options.size && options.transform) {
+    if (options.size && options.transform && this.isAnnotation) {
+      // Its squares aren't plies, so they're transformed one by one
+      message = formatAnnotation(this.annotation, (coord) =>
+        String(Ply.parse(coord).transform(options.size, options.transform))
+      );
+    } else if (options.size && options.transform) {
       message = message.replace(
         /(^|\s+)[1-8]?[CS]?[a-h][1-8]([<>+-][1-8]*)?\*?/gi,
         (ptn) => {

@@ -106,12 +106,12 @@ export default {
         }
       },
     },
+    // The colors of the position's highlights and arrows
     usedColors() {
-      const game = this.$store.state.game;
-      return Object.values(game.highlighterSquares)
-        .concat(Object.values(game.tempHighlighterSquares))
-        .concat(map(game.highlighterArrows, "color"))
-        .concat(map(game.tempHighlighterArrows, "color"));
+      const getters = this.$store.getters;
+      return Object.values(getters["game/visibleHighlighterSquares"]).concat(
+        map(getters["game/visibleHighlighterArrows"], "color")
+      );
     },
     palette() {
       const themeColors = this.$store.state.ui.theme.colors;
@@ -128,13 +128,12 @@ export default {
     pickerPalette() {
       return this.palette.slice(1).concat(this.recentColors);
     },
+    // Whether the position has no highlights or arrows to clear
     isEmpty() {
-      const game = this.$store.state.game;
+      const getters = this.$store.getters;
       return (
-        isEmpty(game.highlighterSquares) &&
-        isEmpty(game.tempHighlighterSquares) &&
-        isEmpty(game.highlighterArrows) &&
-        isEmpty(game.tempHighlighterArrows)
+        isEmpty(getters["game/visibleHighlighterSquares"]) &&
+        isEmpty(getters["game/visibleHighlighterArrows"])
       );
     },
     isDialogOpen() {

@@ -14,13 +14,10 @@ export default {
   selected: null,
   editingTPS: undefined,
   highlighterEnabled: false,
-  highlighterSquares: {},
   arrowsEnabled: false,
-  highlighterArrows: [],
-  // Temporary annotation layer, drawn with the Shift/Ctrl (Cmd on macOS)
-  // modifier keys. Never persisted; cleared whenever the position changes.
-  tempHighlighterSquares: {},
-  tempHighlighterArrows: [],
+  // The current position's highlights and arrows while a stroke is being
+  // drawn ({ squares, arrows }), saved to its annotation note when it ends
+  annotationDraft: null,
   hlSquares: [],
   hoveredSquare: null,
   evaluation: null,

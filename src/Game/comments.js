@@ -1,4 +1,4 @@
-import Comment, { setBotName } from "./PTN/Comment";
+import Comment, { formatAnnotation, setBotName } from "./PTN/Comment";
 import Evaluation from "./PTN/Evaluation";
 
 import { isFunction, omit } from "lodash";
@@ -248,6 +248,44 @@ export default class GameComments {
         this._addComment("notes", message, plyID);
       });
     }
+    this._updatePTN(true);
+    this.board.updateCommentsOutput();
+  }
+
+  // Replaces the drawn annotations of a position (its ply's annotation note)
+  // with `annotations` ({ squares, arrows }), as one undoable change. Empty
+  // annotations remove the note. The note keeps its place among the ply's
+  // other notes.
+  setAnnotations(plyID, annotations) {
+    plyID = Number(plyID);
+    if (!(plyID in this.plies) && plyID !== -1) {
+      throw "Invalid plyID";
+    }
+    const message = formatAnnotation(annotations);
+    const notes = this.notes[plyID] ? this.notes[plyID].concat() : [];
+    const index = notes.findIndex((note) => note.isAnnotation);
+    if (index < 0 && !message) {
+      return;
+    }
+    if (index >= 0 && message && notes[index].message === message) {
+      return;
+    }
+    if (message) {
+      const note = Comment.parse("{" + message + "}");
+      if (index >= 0) {
+        notes[index] = note;
+      } else {
+        notes.push(note);
+      }
+    } else {
+      notes.splice(index, 1);
+    }
+    if (notes.length) {
+      this.notes = { ...this.notes, [plyID]: notes };
+    } else {
+      this.notes = omit(this.notes, plyID);
+    }
+    this.board.dirtyComment("notes", plyID);
     this._updatePTN(true);
     this.board.updateCommentsOutput();
   }

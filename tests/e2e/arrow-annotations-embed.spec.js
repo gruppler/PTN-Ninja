@@ -3,9 +3,8 @@ const { test, expect } = require("@playwright/test");
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 
 /**
- * An embedded board has no drawing tools: no arrow or highlighter button,
- * and Shift-click, Ctrl-drag and C neither draw nor clear anything. A Shift
- * or Ctrl click is an ordinary click there.
+ * An embedded board shows the annotations its PTN holds, but has no drawing
+ * tools: no arrow or highlighter button, and A, H and C do nothing.
  */
 
 // Chrome refuses a framed app on another origin without this
@@ -28,7 +27,7 @@ async function openEmbed(page, baseURL) {
         "window.replies.push(data));</script>" +
         '<iframe id="embed" style="width:900px;height:700px" ' +
         `src="http://127.0.0.1:${port}/${compress(
-          '[Size "5"]\n\n1. a1 e5'
+          '[Size "5"]\n\n1. a1 e5 {draw: c3=#ff0000 a2>a4=#0000ff}'
         )}"></iframe>`,
     })
   );
@@ -44,17 +43,17 @@ async function openEmbed(page, baseURL) {
 
 const marks = (frame) =>
   frame.evaluate(() => {
-    const g = window.app.$store.state.game;
+    const store = window.app.$store;
+    const { squares, arrows } = store.getters["game/positionAnnotations"];
     return {
-      squares: Object.keys(g.tempHighlighterSquares).concat(
-        Object.keys(g.highlighterSquares)
-      ),
-      arrows: g.tempHighlighterArrows.length + g.highlighterArrows.length,
-      arrowsEnabled: g.arrowsEnabled,
+      squares: Object.keys(squares),
+      arrows: arrows.map(({ from, to }) => from + ">" + to),
+      arrowsEnabled: store.state.game.arrowsEnabled,
+      highlighterEnabled: store.state.game.highlighterEnabled,
     };
   });
 
-test("an embedded board has no drawing tools or modifier shortcuts", async ({
+test("an embedded board shows its annotations but has no drawing tools", async ({
   page,
   baseURL,
 }) => {
@@ -69,37 +68,35 @@ test("an embedded board has no drawing tools or modifier shortcuts", async ({
   await expect(frame.locator(".mdi-arrow-top-right")).toHaveCount(0);
   await expect(frame.locator(".mdi-format-color-highlight")).toHaveCount(0);
 
-  const center = async (coord) => {
-    const box = await frame
-      .locator(`.square[data-coord="${coord}"]`)
-      .boundingBox();
-    if (!box) throw new Error("no square " + coord);
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  };
+  // The last position's annotations, from the PTN (an embed opens at the
+  // start of the game)
+  await page.evaluate(() =>
+    document
+      .getElementById("embed")
+      .contentWindow.postMessage({ action: "LAST" }, "*")
+  );
+  await expect
+    .poll(() => marks(frame))
+    .toEqual({
+      squares: ["c3"],
+      arrows: ["a2>a4"],
+      arrowsEnabled: false,
+      highlighterEnabled: false,
+    });
+  await expect(frame.locator("svg.annotation-overlay")).toHaveCount(1);
+  await expect(frame.locator('.square[data-coord="c3"]')).toHaveClass(
+    /highlighted/
+  );
 
-  // Shift-click draws no highlight
-  const b3 = await center("b3");
-  await page.keyboard.down("Shift");
-  await page.mouse.click(b3.x, b3.y);
-  await page.keyboard.up("Shift");
-
-  // Ctrl-drag draws no arrow
-  const a2 = await center("a2");
-  const d2 = await center("d2");
-  await page.keyboard.down("Control");
-  await page.mouse.move(a2.x, a2.y);
-  await page.mouse.down();
-  await page.mouse.move(d2.x, d2.y, { steps: 6 });
-  await page.mouse.up();
-  await page.keyboard.up("Control");
-
-  // A turns nothing on
-  await page.keyboard.press("a");
-
+  // A, H and C neither turn a tool on nor clear anything
+  await frame.locator("body").evaluate(() => document.activeElement?.blur());
+  for (const key of ["a", "h", "c"]) {
+    await page.keyboard.press(key);
+  }
   expect(await marks(frame)).toEqual({
-    squares: [],
-    arrows: 0,
+    squares: ["c3"],
+    arrows: ["a2>a4"],
     arrowsEnabled: false,
+    highlighterEnabled: false,
   });
-  await expect(frame.locator("svg.annotation-overlay")).toHaveCount(0);
 });

@@ -1317,9 +1317,7 @@ export const SAVE_CURRENT_GAME = function ({ commit }, rebuildState) {
         ptnUI: this.state.game.ptnUI,
         editingTPS: game.editingTPS,
         highlighterEnabled: game.highlighterEnabled,
-        highlighterSquares: game.highlighterSquares,
         arrowsEnabled: game.arrowsEnabled,
-        highlighterArrows: game.highlighterArrows,
         history: game.history,
         historyIndex: game.historyIndex,
         lastSeen: new Date(),
@@ -1542,55 +1540,50 @@ export const SET_HIGHLIGHTER_ENABLED = async ({ commit, state }, enabled) => {
   );
 };
 
-export const SET_HIGHLIGHTER_SQUARES = async ({ commit, state }, squares) => {
-  commit("SET_HIGHLIGHTER_SQUARES", squares);
-  await saveCurrentGameAnnotation(state, "highlighterSquares", squares || {});
-};
-
 export const SET_ARROWS_ENABLED = async ({ commit, state }, enabled) => {
   commit("SET_ARROWS_ENABLED", enabled);
   await saveCurrentGameAnnotation(state, "arrowsEnabled", Boolean(enabled));
 };
 
-export const SET_HIGHLIGHTER_ARROWS = async ({ commit, state }, arrows) => {
-  commit("SET_HIGHLIGHTER_ARROWS", arrows);
-  await saveCurrentGameAnnotation(state, "highlighterArrows", arrows || []);
+// The stroke being drawn, shown in place of the position's annotations until
+// it's saved, or null
+export const SET_ANNOTATION_DRAFT = ({ commit }, draft) => {
+  commit("SET_ANNOTATION_DRAFT", draft);
 };
 
-export const SET_TEMP_ANNOTATIONS = ({ commit }, args) => {
-  commit("SET_TEMP_ANNOTATIONS", args || {});
+// Saves the highlights and arrows of a position (the current one unless
+// plyID is given) to its annotation note, as one undoable change, and ends
+// any stroke being drawn
+export const SET_POSITION_ANNOTATIONS = (
+  { commit, dispatch, getters },
+  { plyID, squares = {}, arrows = [] }
+) => {
+  commit("SET_POSITION_ANNOTATIONS", {
+    plyID: plyID === undefined ? getters.positionPlyID : plyID,
+    squares,
+    arrows,
+  });
+  commit("SET_ANNOTATION_DRAFT", null);
+  dispatch("SAVE_CURRENT_GAME", true);
 };
 
-export const CLEAR_TEMP_ANNOTATIONS = ({ commit, state }) => {
-  if (
-    Object.keys(state.tempHighlighterSquares).length ||
-    state.tempHighlighterArrows.length
-  ) {
-    commit("SET_TEMP_ANNOTATIONS", { squares: {}, arrows: [] });
+// Removes the current position's highlights and arrows
+export const CLEAR_ANNOTATIONS = ({ dispatch, getters }) => {
+  const { squares, arrows } = getters.positionAnnotations;
+  if (Object.keys(squares).length || arrows.length) {
+    dispatch("SET_POSITION_ANNOTATIONS", {});
   }
 };
 
-// Wipes every visible annotation. Persistent annotations are only visible,
-// and so only cleared, while a drawing mode is on.
-export const CLEAR_ANNOTATIONS = ({ dispatch, state, getters }) => {
-  dispatch("CLEAR_TEMP_ANNOTATIONS");
+// What both the Clear button and the Esc/C hotkeys do, in a drawing mode:
+// remove the current position's annotations, or close the mode if it has
+// none. Outside a mode they do nothing, so a stray C never erases anything.
+export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, state, getters }) => {
   if (!getters.isAnnotating) {
     return;
   }
-  if (Object.keys(state.highlighterSquares).length) {
-    dispatch("SET_HIGHLIGHTER_SQUARES", {});
-  }
-  if (state.highlighterArrows.length) {
-    dispatch("SET_HIGHLIGHTER_ARROWS", []);
-  }
-};
-
-// What both the Clear button and the Esc/C hotkeys do: wipe the visible
-// annotations, or close the active drawing mode if there's nothing left.
-export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, state, getters }) => {
-  const visibleSquares = getters.visibleHighlighterSquares;
-  const visibleArrows = getters.visibleHighlighterArrows;
-  if (Object.keys(visibleSquares).length || visibleArrows.length) {
+  const { squares, arrows } = getters.positionAnnotations;
+  if (Object.keys(squares).length || arrows.length) {
     dispatch("CLEAR_ANNOTATIONS");
     return;
   }
