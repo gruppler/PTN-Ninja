@@ -2450,6 +2450,7 @@ test.describe("what moves while the rest are made", () => {
         const sound = history[history.length - 1];
         const lands = window.__born + sound.start * 1000;
         let stalledAt = null;
+        let stalledBehind = null;
         for (;;) {
           await frame();
           const stats = record();
@@ -2457,6 +2458,8 @@ test.describe("what moves while the rest are made", () => {
             stalledAt = performance.now();
             const until = stalledAt + 650;
             while (performance.now() < until);
+            // (the rest still being made as it ended: catchUp on)
+            stalledBehind = scene.stats().background;
           } else if (stalledAt !== null && !stats.moving) {
             break;
           }
@@ -2470,7 +2473,7 @@ test.describe("what moves while the rest are made", () => {
           frames,
           lands,
           stalledAt,
-          background: scene.stats().background,
+          stalledBehind,
         };
       });
       const sound = (await lastSound(page)).at;
@@ -2490,6 +2493,9 @@ test.describe("what moves while the rest are made", () => {
           `sounds ${Math.round(sound - run.lands)} ms after, seen landed ` +
           `${Math.round(frames[landed].t - sound)} ms after its sound ` +
           `(${landed - heard} frames on from the first after it)`
+      );
+      expect(run.stalledBehind, "the rest still made through the stall").toBe(
+        true
       );
       expect(sound).not.toBeNull();
       expect(sound, "sounded in the stall").toBeGreaterThan(run.stalledAt);
