@@ -2309,6 +2309,108 @@ test.describe("what moves while the rest are made", () => {
     }
   });
 
+  // A stall while the rest are made over a piece's landing: its sound,
+  // timed on the audio thread, was heard during the stall, so the clock is
+  // set back no further than the landing; the piece is seen landed in the
+  // first frame drawn after its sound, or the next
+  test("a stall over a landing while the rest are made lands the piece with its sound", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      scene: { programDelay: 3000 },
+    });
+    try {
+      await fakeAudio(page);
+      expect((await sceneStats(page)).background).toBe(true);
+      const run = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        const place = () =>
+          Object.fromEntries(
+            scene.snapshot().pieces.map(({ id, x, y, z }) => [id, [x, y, z]])
+          );
+        const frames = [];
+        let last = scene.stats().frames;
+        const record = () => {
+          const stats = scene.stats();
+          if (stats.frames === last) return stats;
+          last = stats.frames;
+          frames.push({ t: performance.now(), pieces: place() });
+          return stats;
+        };
+        scene.setTimeScale(0.5);
+        const played = performance.now();
+        await $store.dispatch("game/INSERT_PLY", "e1");
+        let started = null;
+        while (started === null) {
+          await frame();
+          const stats = record();
+          if (stats.moving && stats.moveStartedAt >= played) {
+            started = stats.moveStartedAt;
+          }
+        }
+        // (the frames stop from 200 ms before its landing's sound, for
+        // 650 ms)
+        const { history } = window.app.$sound.player;
+        const sound = history[history.length - 1];
+        const lands = window.__born + sound.start * 1000;
+        let stalledAt = null;
+        for (;;) {
+          await frame();
+          const stats = record();
+          if (stalledAt === null && performance.now() >= lands - 200) {
+            stalledAt = performance.now();
+            const until = stalledAt + 650;
+            while (performance.now() < until);
+          } else if (stalledAt !== null && !stats.moving) {
+            break;
+          }
+        }
+        for (let i = 0; i < 2; i++) {
+          await frame();
+          record();
+        }
+        scene.setTimeScale(1);
+        return {
+          frames,
+          lands,
+          stalledAt,
+          background: scene.stats().background,
+        };
+      });
+      const sound = (await lastSound(page)).at;
+      const { frames } = run;
+      const end = frames[frames.length - 1].pieces;
+      const still = (pieces) =>
+        Object.keys(end).every((id) =>
+          end[id].every((v, i) => Math.abs(v - pieces[id][i]) < 1e-4)
+        );
+      let landed = frames.length - 1;
+      while (landed > 0 && still(frames[landed - 1].pieces)) landed--;
+      const heard = frames.findIndex(({ t }) => t >= sound);
+      console.log(
+        `stalled ${Math.round(
+          run.stalledAt - run.lands
+        )} ms from its landing; ` +
+          `sounds ${Math.round(sound - run.lands)} ms after, seen landed ` +
+          `${Math.round(frames[landed].t - sound)} ms after its sound ` +
+          `(${landed - heard} frames on from the first after it)`
+      );
+      expect(sound).not.toBeNull();
+      expect(sound, "sounded in the stall").toBeGreaterThan(run.stalledAt);
+      expect(heard, "a frame after its sound").toBeGreaterThanOrEqual(0);
+      expect(landed - heard, "landed within a frame of it").toBeLessThanOrEqual(
+        1
+      );
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
   // Animation Speed changed while an edit holds the clock, a piece in
   // flight: the landing, and its sound, move with the new speed together
   test("a speed changed while an edit holds the clock is its landing's sound's too", async ({

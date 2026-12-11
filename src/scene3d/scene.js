@@ -247,6 +247,10 @@ const FRAME_STEP_MAX = 8 * FRAME_SECONDS;
 const STALL_FRAMES = 3;
 const STALL_GAPS = 3;
 const STALL_UNKNOWN = 0.25;
+// How soon (s, as they pass) a landing's sound is too near to move
+// (player.js's RETIME_MARGIN): catchUp sets the clock back past none
+// sooner
+const SOUNDED_MARGIN = 0.01;
 // How often (ms) a move waiting for its programs, with nothing else moving,
 // is looked at to see whether it may start
 const WAIT_POLL_MS = 50;
@@ -1099,11 +1103,28 @@ export function createScene(
         ? Math.max(STALL_FRAMES * pace, STALL_UNKNOWN)
         : STALL_FRAMES * pace;
     if (!(gap > stall)) return;
-    const late = Math.min(
+    const at = clockNow();
+    let late = Math.min(
       gap - pace,
       // (never back past what was read)
-      (clockNow() - given) / timeScale
+      (at - given) / timeScale
     );
+    // (nor past a landing in the stall: its sound, timed on the audio
+    // thread, was heard as it came, or is too near to move; the piece is
+    // seen landed with it)
+    const sounded = at + SOUNDED_MARGIN * timeScale;
+    motions.forEach((motion) => {
+      if (
+        (motion.kind !== "arc" && motion.kind !== "drop") ||
+        !(motion.to && motion.to.square)
+      ) {
+        return;
+      }
+      const lands = motion.start + motion.delay + motion.duration;
+      if (lands <= sounded && lands > at - late * timeScale) {
+        late = (at - lands) / timeScale;
+      }
+    });
     if (!(late > 0)) return;
     clockStart += late * 1000;
     counts.clockHeld += late * 1000;
