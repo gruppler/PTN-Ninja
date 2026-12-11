@@ -374,14 +374,14 @@ export default {
       if (this.isVertical && this.board3D) {
         // Vertical Layout, tilted: the horizontal layout's two columns
         // laid as two rows across the panel, each player's piles from the
-        // right to its capstones at the left
-        x = 100 * (this.config.size - 1) * (1 - this.pileAlong);
+        // left to its capstones at the right
+        x = 100 * (this.config.size - 1) * this.pileAlong;
       } else if (this.isVertical && this.fullLayout) {
         // Vertical Layout, Full: the horizontal layout's two columns laid
         // as two rows across the panel, where the tilted views have their
-        // piles, each player's pieces from the right to its capstones at
-        // the left
-        x = 100 * (this.config.size - 1) * (1 - this.lineAlong);
+        // piles, each player's pieces from the left to its capstones at
+        // the right
+        x = 100 * (this.config.size - 1) * this.lineAlong;
       } else if (this.isVertical) {
         // Vertical Layout
         const spacing = -0.125;

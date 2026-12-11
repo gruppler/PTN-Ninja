@@ -804,12 +804,12 @@ function stackIndex(piece, color, config) {
 // and a column, and between the two. Under it (vertical) the panel is as
 // deep as the one beside the board is wide (Board.vue's grid), and the
 // reserve is the one beside the board laid over the diagonal through the
-// board's near right corner: the two columns lie as two rows across it, as
+// board's near left corner: the two columns lie as two rows across it, as
 // far apart and as far from its edges, player 1's by the board and player
-// 2's in front of it, both from beside the board's right column (the
-// panel's near end, beside it) to their capstones beside its left (its far
-// end), where the 2D board has player 1's; `gap` squares further from the
-// board where the panel lies that far below it (the layout's `gap`).
+// 2's in front of it, both from beside the board's left column (the panel's
+// near end, beside it) to their capstones beside its right (its far end);
+// `gap` squares further from the board where the panel lies that far below
+// it (the layout's `gap`).
 function unplayedPlace(piece, id, config, vertical, gap = 0) {
   const size = config.size;
   const dbs = config.openingDoubleBlackStack ? 1 : 0;
@@ -839,8 +839,8 @@ function unplayedPlace(piece, id, config, vertical, gap = 0) {
     return { col: size - 1 + across, row: up, y };
   }
   // Under it, the same laid over the board's diagonal: as far below the
-  // board's bottom row (and the gap), as far along it from its right column
-  return { col: size - 1 - up, row: -across - gap, y };
+  // board's bottom row (and the gap), as far along it from its left column
+  return { col: up, row: -across - gap, y };
 }
 
 // A piece's kind: "flat", "wall" or "cap"

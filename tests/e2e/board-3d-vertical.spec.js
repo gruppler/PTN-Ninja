@@ -5138,15 +5138,14 @@ const layVertical = async (page, vertical, size, label) => {
 };
 
 // The reserve under the board is the reserve beside it, laid over the
-// diagonal through the board's near right corner, so that what lies beside
-// the board lies under it, the panel's near end at its right end and its
-// far end, with the capstones, at its left (where 2D has player 1's): the
-// panel as deep as the other is wide; each player's piles in a row of
-// their own, player 1's by the board and player 2's in front of it, the
-// same gap between the two rows and the same margin at the panel's edges;
-// the piles as far apart along their row; each pile the same pieces; both
-// rows' capstones at the left end. With the large coordinates, all of it
-// the gap further from the
+// diagonal through the board's near left corner, so that what lies beside
+// the board lies under it, the panel's near end at its left end and its
+// far end, with the capstones, at its right: the panel as deep as the
+// other is wide; each player's piles in a row of their own, player 1's by
+// the board and player 2's in front of it, the same gap between the two
+// rows and the same margin at the panel's edges; the piles as far apart
+// along their row; each pile the same pieces; both rows' capstones at the
+// right end. With the large coordinates, all of it the gap further from the
 // board. (The opening swap lends each player the other's first flat, which
 // waits in the lender's row.) With more pieces than a board's own, and
 // fewer, alike. The next piece in a reserve for a placement not yet done is
@@ -5166,8 +5165,8 @@ test("the reserve under the board is the one beside it, laid under it", async ({
       .map((p) => ({ ...p, x: +p.x.toFixed(6), z: +p.z.toFixed(6) }))
       .sort((a, b) => a.z - b.z || a.x - b.x);
   // A reserve beside the board, laid under it (its x and z changed
-  // about), `gap` further from it
-  const turned = (p, gap) => ({ ...p, x: p.z, z: p.x + gap });
+  // about, the far end to the right), `gap` further from it
+  const turned = (p, gap) => ({ ...p, x: -p.z, z: p.x + gap });
   try {
     for (const small of [true, false]) {
       await setUI(page, "axisLabelsSmall", small);
@@ -5232,12 +5231,12 @@ test("the reserve under the board is the one beside it, laid under it", async ({
             )
           );
           // No pile taller than a board's size of pieces, and the
-          // capstones at the row's left end
+          // capstones at the row's right end
           row.forEach((p) => expect(p.n, label).toBeLessThanOrEqual(size));
           const caps = row.filter((p) => p.kind === "cap");
           expect(caps.length, label).toBe(under.counts[player].cap ? 1 : 0);
           if (caps.length) {
-            expect(caps[0], label).toBe(row[0]);
+            expect(caps[0], label).toBe(row[row.length - 1]);
             expect(caps[0].n, label).toBe(under.counts[player].cap);
           }
           // Its piles clear of each other along it
@@ -5271,17 +5270,17 @@ test("the reserve under the board is the one beside it, laid under it", async ({
         const xs = under.piles.map((p) => p.x);
         const zs = beside.piles.map((p) => p.z);
         expect(Math.min(...xs) - U.x0, label).toBeCloseTo(
-          Math.min(...zs) - B.z0,
+          B.z1 - Math.max(...zs),
           6
         );
         expect(U.x1 - Math.max(...xs), label).toBeCloseTo(
-          B.z1 - Math.max(...zs),
+          Math.min(...zs) - B.z0,
           6
         );
       }
     }
     // A capstone placement selected but not done: the next capstone in its
-    // reserve is outlined where it waits, at the left end of player 2's
+    // reserve is outlined where it waits, at the right end of player 2's
     // row, in front: where the other layout has it, laid under the board
     await setUI(page, "axisLabelsSmall", true);
     await setUI(page, "highlightPieces", true);
@@ -5302,9 +5301,9 @@ test("the reserve under the board is the one beside it, laid under it", async ({
     expect([id, square]).toEqual(["2c1", null]);
     await layVertical(page, true, 6, "outline");
     const under = await reserveOf(page);
-    await expect.poll(outlined).toEqual([["2c1", null, z, x]]);
-    // (the left end of the front row)
-    expect(z).toBeCloseTo(Math.min(...under.piles.map((p) => p.x)), 6);
+    await expect.poll(outlined).toEqual([["2c1", null, -z, x]]);
+    // (the right end of the front row)
+    expect(-z).toBeCloseTo(Math.max(...under.piles.map((p) => p.x)), 6);
     expect(x).toBeCloseTo(Math.max(...under.piles.map((p) => p.z)), 6);
   } finally {
     await setUI(page, "highlightPieces", false);
