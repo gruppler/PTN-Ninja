@@ -2762,10 +2762,6 @@ test.describe("what a frame leaves out", () => {
   });
 });
 
-// Behind the first frame, the background stops when 3D is left and goes on
-// when it is shown again; failing or losing the context while it runs, 3D
-// still shows; and nothing is compiled on the page's thread after the first
-// frame
 // A move given while a piece is in flight, its own work (the commit, the
 // save, the scene's) holding the page's thread for a while: the clock
 // stands still through it, as the picture does, so the piece in flight
@@ -3038,6 +3034,10 @@ test.describe("what moves while a move is given", () => {
   });
 });
 
+// Behind the first frame, the background stops when 3D is left and goes on
+// when it is shown again; failing or losing the context while it runs, 3D
+// still shows; and nothing is compiled on the page's thread after the first
+// frame
 test.describe("behind the first frame", () => {
   test("leaving 3D stops it, coming back goes on", async ({
     playwright,
