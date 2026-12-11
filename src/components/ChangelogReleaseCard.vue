@@ -8,7 +8,13 @@
       <q-item-section>
         <q-item-label class="text-bold">
           {{ $t("Version {version}", { version: release.version }) }}
-          <q-badge v-if="isLatest" color="primary" :label="$t('Latest')" />
+          <q-badge
+            v-if="release.unreleased"
+            color="primary"
+            outline
+            :label="$t('Unreleased')"
+          />
+          <q-badge v-else-if="isLatest" color="primary" :label="$t('Latest')" />
         </q-item-label>
       </q-item-section>
       <q-item-section v-if="formattedDate" side>

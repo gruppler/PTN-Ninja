@@ -48,6 +48,11 @@ module.exports = function (ctx) {
         PLAYTAK_BETA: ctx.dev || ctx.debug,
         PLAYTAK_USE_PROXY: ctx.dev,
         APP_VERSION: appVersion,
+        // Show changelog/unreleased/ entries in What's New: always on the dev
+        // server, and in a build made with SHOW_UNRELEASED=1 (preview
+        // deploys). Without it a build doesn't bundle those files at all.
+        SHOW_UNRELEASED:
+          ctx.dev || ["1", "true"].includes(process.env.SHOW_UNRELEASED),
       },
       scopeHoisting: true,
       vueRouterMode: "history",

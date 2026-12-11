@@ -382,6 +382,7 @@ export default {
   "Unlock Position": "Unlock Position",
   Unrated: "Unrated",
   "Unplayed Pieces": "Unplayed Pieces",
+  Unreleased: "Unreleased",
   Update: "Update",
   Usage: "Usage",
   "Verify Email Address": "Verify Email Address",

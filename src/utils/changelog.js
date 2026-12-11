@@ -1,5 +1,6 @@
 import Vue from "vue";
 import changelog from "../changelog.json";
+import { buildUnreleasedRelease } from "./unreleasedChangelog";
 
 // Current app version, injected at build time from package.json via
 // quasar.conf.js (buildEnv.APP_VERSION). Falls back to INITIAL_VERSION so the app
@@ -50,6 +51,41 @@ export function isVersionNewerThan(version, sinceVersion) {
 export function getReleases() {
   const releases = (changelog && changelog.releases) || [];
   return [...releases].sort((a, b) => compareVersions(b.version, a.version));
+}
+
+// The entries waiting in changelog/unreleased/, shown as one release at the top
+// of What's New. Bundled only when SHOW_UNRELEASED is set at build time (always
+// on the dev server, opt-in for preview builds): the build swaps
+// process.env.SHOW_UNRELEASED for a literal, so a release build sees
+// `if (false)` and webpack never adds the require.context or the files.
+const unreleasedState = Vue.observable({ entries: [] });
+
+if (process.env.SHOW_UNRELEASED) {
+  const loadUnreleased = () => {
+    const context = require.context(
+      "../../changelog/unreleased",
+      false,
+      /\.json$/
+    );
+    unreleasedState.entries = context
+      .keys()
+      .sort()
+      .map((key) => context(key));
+    return context;
+  };
+  const context = loadUnreleased();
+  // The dev server re-runs this when an entry is added, edited or removed, and
+  // the reactive state carries the change into the open dialog.
+  if (module.hot) {
+    module.hot.accept(context.id, loadUnreleased);
+  }
+}
+
+// The unreleased entries as one release labelled with the version the next
+// collect would give them, or null. Kept out of getReleases()/getChangelog()
+// so the menu badge and the after-update popup only ever see real releases.
+export function getUnreleasedRelease() {
+  return buildUnreleasedRelease(unreleasedState.entries, APP_VERSION);
 }
 
 export const LAST_SEEN_STORAGE_KEY = "changelog.lastSeenVersion";
