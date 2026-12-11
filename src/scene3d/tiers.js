@@ -220,7 +220,8 @@ const MAX_AT_ONCE = 8;
 // programs made as that pass makes them): a frame waits for theirs too.
 // `delay` (ms, for tests only) holds each program "not ready" that long
 // after it is first seen; `fail` (for tests only), "first" or
-// "background", throws there. Returns { ready (→
+// "background" (or a function giving it, read as they are made), throws
+// there. Returns { ready (→
 // true, false once cancelled, or "failed"), settled (likewise, once the
 // background is done), drawable (shown) (each frame: → { hold, hide }),
 // canStart (objects) (whether a move drawing them may start),
@@ -478,7 +479,8 @@ export function prepareTier(
     timer = null;
     if (stopped || paused) return;
     try {
-      if (fail && fail === (readied ? "background" : "first")) {
+      const failing = typeof fail === "function" ? fail() : fail;
+      if (failing && failing === (readied ? "background" : "first")) {
         throw new Error(`prepareTier: failed in the ${fail} set (a test's)`);
       }
       const begun = performance.now();

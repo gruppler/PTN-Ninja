@@ -1769,6 +1769,127 @@ test.describe("what moves while the rest are made", () => {
     }
   });
 
+  // The programs made behind the first frame settle (here, failing) while
+  // an edit holds the clock with a piece in flight, and their settling
+  // holds the page's thread (300 ms, as precompile or the next frame can):
+  // the clock goes on a frame after the first frame in the new look, as
+  // for an edit's own hold, so the piece steps on evenly
+  test("the rest settling while an edit holds the clock goes on a frame later", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      scene: { programDelay: 1500 },
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const run = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        const place = () =>
+          Object.fromEntries(
+            scene.snapshot().pieces.map(({ id, x, y, z }) => [id, [x, y, z]])
+          );
+        const before = place();
+        const frames = [];
+        let last = scene.stats().frames;
+        const record = () => {
+          const stats = scene.stats();
+          if (stats.frames === last) return stats;
+          last = stats.frames;
+          frames.push({
+            t: performance.now(),
+            clock: scene.now(),
+            background: stats.background,
+            pieces: place(),
+          });
+          return stats;
+        };
+        // (slowed to four times its length: still on its way after)
+        scene.setTimeScale(0.25);
+        const played = performance.now();
+        await $store.dispatch("game/INSERT_PLY", "e1");
+        let onWay = 0;
+        while (onWay < 3) {
+          await frame();
+          const count = frames.length;
+          const stats = record();
+          if (
+            frames.length > count &&
+            stats.moving &&
+            stats.moveStartedAt >= played
+          ) {
+            onWay++;
+          }
+        }
+        // (the clock held by the edit, its frames held for its programs)
+        const was = scene.stats().heldFrames;
+        $store.dispatch("ui/SET_THEME", "bubbletron");
+        while (scene.stats().heldFrames === was) {
+          await frame();
+          record();
+        }
+        Object.assign(window.__sceneTest, {
+          settleStall: 300,
+          prepareFails: "background",
+        });
+        const hooked = performance.now();
+        let settledAt = null;
+        for (;;) {
+          await frame();
+          const stats = record();
+          if (settledAt === null && !stats.background) {
+            settledAt = frames.length - 1;
+          }
+          if (settledAt !== null && !stats.moving) break;
+        }
+        Object.assign(window.__sceneTest, {
+          settleStall: 0,
+          prepareFails: null,
+        });
+        scene.setTimeScale(1);
+        return { before, frames, settledAt, hooked };
+      });
+      const steps = stepsOf(run).map(({ step }) => step);
+      const at = run.settledAt;
+      console.log(
+        `steps about the settle: ${steps
+          .slice(Math.max(0, at - 2), at + 4)
+          .map(
+            (step, i) =>
+              `${step.toFixed(2)} (${Math.round(
+                run.frames[Math.max(0, at - 2) + i].t -
+                  run.frames[Math.max(0, at - 3) + i].t
+              )} ms, the clock ${Math.round(
+                (run.frames[Math.max(0, at - 2) + i].clock -
+                  run.frames[Math.max(0, at - 3) + i].clock) *
+                  1000
+              )} ms)`
+          )
+          .join(", ")} squares`
+      );
+      console.log(
+        `settled ${Math.round(run.frames[at].t - run.hooked)} ms after`
+      );
+      expect(at, "the rest settled while it moved").not.toBeNull();
+      expect(at, "the rest settled while it moved").toBeLessThan(
+        steps.length - 2
+      );
+      // (the first two frames after: no step over 1.5 times its
+      // neighbours')
+      for (const i of [at, at + 1]) {
+        expect(steps[i], `step ${i - at} after the settle`).toBeLessThanOrEqual(
+          1.5 * Math.max(steps[i - 1], steps[i + 1])
+        );
+      }
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
   // A landing put off with the clock (an edit's frame held for its
   // programs) when 3D is left, or its context lost: its piece is put down
   // unseen, and the landing is never heard, even one whose sound was still

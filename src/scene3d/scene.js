@@ -397,9 +397,14 @@ export function createScene(
     split = true,
     // For tests only: each program made behind the first frame is taken as
     // not ready for this long (ms) after it is first seen; and "first" or
-    // "background", where making them fails (tiers.js prepareTier)
+    // "background", where making them fails (tiers.js prepareTier: a value,
+    // or a function read as they are made)
     programDelay = 0,
     prepareFails = null,
+    // For tests only: how long (ms) the page's thread is held as the
+    // programs made behind the first frame settle, as precompile, or the
+    // frame after a failure, can hold it; read then
+    settleStall = () => 0,
     // For tests only: each frame is held (not drawn) while this says so, as
     // one whose programs are not ready
     holdFrames = () => false,
@@ -1188,12 +1193,16 @@ export function createScene(
     }
     return 0;
   };
-  // (`seen`: whether a move waiting for it is seen as it starts)
+  // (`seen`: whether a move waiting for it is seen as it starts. Seen, a
+  // clock held stays held for the next frame, the first in the new look,
+  // which is drawn at it: it goes on as the frame after begins. Unseen, it
+  // goes on now.)
   const dropBackground = (seen = true) => {
     const prepared = background;
     background = null;
     heldSince = null;
-    resumeClock(seen);
+    if (!seen) resumeClock(false);
+    else if (clockHeldAt !== null) invalidate();
     if (waitingMove) startWaiting(clock(), seen ? "started" : "dropped");
     if (prepared) prepared.dispose();
   };
@@ -4951,8 +4960,14 @@ export function createScene(
           }
           background = null;
           heldSince = null;
-          resumeClock();
+          // (a clock held stays held: the next frame, the first in the new
+          // look, is drawn at it, and it goes on as the frame after begins)
           if (waitingMove) startWaiting(clock());
+          const stall = settleStall();
+          if (stall > 0) {
+            const until = performance.now() + stall;
+            while (performance.now() < until);
+          }
           // Then precompile, where any had to be made (on a return to 3D
           // none was, and it would only draw the shadows again), which
           // finds them all made; not while 3D is left, but once it is

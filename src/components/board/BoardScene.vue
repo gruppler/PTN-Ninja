@@ -69,13 +69,7 @@ const PLACE_SAME_PX = 0.5;
 // For tests only: a spec that sets window.__sceneTest before the scene is
 // made has it drawn as cheaply as that says, where it measures nothing that
 // changes. Never set by the app.
-const TEST_OPTIONS = [
-  "shadowSize",
-  "antialias",
-  "split",
-  "programDelay",
-  "prepareFails",
-];
+const TEST_OPTIONS = ["shadowSize", "antialias", "split", "programDelay"];
 const testQuality = () => {
   const test = window.__sceneTest;
   const options = {};
@@ -90,6 +84,15 @@ const testQuality = () => {
     options.lateSetOff = () => {
       const now = window.__sceneTest;
       return (now && Number(now.lateSetOff)) || 0;
+    };
+    // (read as programs are made, and as they settle, likewise)
+    options.prepareFails = () => {
+      const now = window.__sceneTest;
+      return (now && now.prepareFails) || null;
+    };
+    options.settleStall = () => {
+      const now = window.__sceneTest;
+      return (now && Number(now.settleStall)) || 0;
     };
   }
   return options;
