@@ -124,6 +124,44 @@ const DRAWN_SETTINGS = new Set([
 const drawnSetting = (key) =>
   DRAWN_SETTINGS.has(key) ||
   (key.startsWith("board3D") && !VIEW_SETTINGS.has(key));
+// The game's actions that may give the pieces a new position (a ply
+// played, stepped to or taken back, a branch, a selection in hand, another
+// game, a transform)
+const PIECE_ACTIONS = new Set(
+  [
+    "APPEND_PLIES",
+    "APPEND_PLY",
+    "APPLY_TRANSFORM",
+    "CANCEL_MOVE",
+    "DELETE_BRANCH",
+    "DELETE_PLY",
+    "EDIT_TPS",
+    "FIRST",
+    "GO_TO_PLY",
+    "INSERT_PLIES",
+    "INSERT_PLY",
+    "LAST",
+    "LAST_CHILD_BRANCH",
+    "NEXT",
+    "NEXT_BRANCH",
+    "PARENT_BRANCH",
+    "PARENT_MAIN_BRANCH",
+    "PREV",
+    "PREV_BRANCH",
+    "REDO",
+    "SAVE_TPS",
+    "SELECT_DROP_PIECES",
+    "SELECT_GAME",
+    "SELECT_PIECE",
+    "SELECT_SQUARE",
+    "SET_GAME",
+    "SET_TARGET",
+    "TRIM_BRANCHES",
+    "TRIM_TO_BOARD",
+    "TRIM_TO_PLY",
+    "UNDO",
+  ].map((name) => `game/${name}`)
+);
 const sameSetting = (a, b) =>
   a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -1207,7 +1245,7 @@ export default {
     // scene let go), their pieces put down unseen, and they are not heard
     onClockHeld(held, back = 0, seen = true) {
       if (held) {
-        this.suspendedSounds = player.suspend();
+        this.suspendedSounds = player.suspend(back);
       } else if (this.suspendedSounds) {
         if (seen) {
           player.resume(this.suspendedSounds, back);
@@ -1669,6 +1707,14 @@ export default {
       if (type === "ui/SET_UI" || edited) drawn = settings(state.ui);
       if (edited && this.scene) this.scene.editing();
     });
+    // A change of the game that may give pieces (before its commit, and
+    // before any other subscriber's work): the scene holds its clock while
+    // a piece is in flight, until its next frame
+    this.stopGiving = this.$store.subscribeAction({
+      before: ({ type }) => {
+        if (PIECE_ACTIONS.has(type) && this.scene) this.scene.givingPieces();
+      },
+    });
     this.lost = false;
     // On in the flush that comes back to 3D
     this.entering = false;
@@ -1738,6 +1784,7 @@ export default {
     setSceneShown(false);
     setScenePreparing(null);
     this.stopEditing();
+    this.stopGiving();
     this.dropOrigin();
     if (this.tuning) {
       this.tuning.$el.remove();

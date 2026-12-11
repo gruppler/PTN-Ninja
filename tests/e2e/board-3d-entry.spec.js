@@ -2174,6 +2174,100 @@ test.describe("what a frame leaves out", () => {
 // when it is shown again; failing or losing the context while it runs, 3D
 // still shows; and nothing is compiled on the page's thread after the first
 // frame
+// A move given while a piece is in flight, its own work (the commit, the
+// save, the scene's) holding the page's thread for a while: the clock
+// stands still through it, as the picture does, so the piece in flight
+// steps on from where it was drawn, never jumps
+test.describe("what moves while a move is given", () => {
+  test("a piece in flight steps on evenly through the next move's work", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+    });
+    try {
+      await backgroundDone(page);
+      const run = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        const place = () =>
+          Object.fromEntries(
+            scene.snapshot().pieces.map(({ id, x, y, z }) => [id, [x, y, z]])
+          );
+        const before = place();
+        const frames = [];
+        let last = scene.stats().frames;
+        const record = () => {
+          const stats = scene.stats();
+          if (stats.frames === last) return stats;
+          last = stats.frames;
+          frames.push({ t: performance.now(), pieces: place() });
+          return stats;
+        };
+        // (the second move's commit holds the page 300 ms, as under load)
+        let stall = false;
+        const stop = $store.subscribe(({ type }) => {
+          if (!stall || !type.startsWith("game/")) return;
+          stall = false;
+          const until = performance.now() + 300;
+          while (performance.now() < until);
+        });
+        // A flat onto e1, slowed to four times its length; three frames
+        // into its flight, a flat onto e6
+        scene.setTimeScale(0.25);
+        const played = performance.now();
+        await $store.dispatch("game/INSERT_PLY", "e1");
+        let onWay = 0;
+        while (onWay < 3) {
+          await frame();
+          const count = frames.length;
+          const stats = record();
+          if (
+            frames.length > count &&
+            stats.moving &&
+            stats.moveStartedAt >= played
+          ) {
+            onWay++;
+          }
+        }
+        const given = frames.length;
+        stall = true;
+        await $store.dispatch("game/INSERT_PLY", "e6");
+        stop();
+        for (;;) {
+          await frame();
+          const stats = record();
+          if (frames.length > given + 2 && !stats.moving) break;
+        }
+        scene.setTimeScale(1);
+        return { before, frames, given };
+      });
+      const steps = stepsOf(run).map(({ step }) => step);
+      const at = run.given;
+      console.log(
+        `steps about the move given: ${steps
+          .slice(Math.max(0, at - 2), at + 4)
+          .map((step) => step.toFixed(2))
+          .join(", ")} squares`
+      );
+      expect(steps.length, "frames after").toBeGreaterThan(at + 2);
+      // (the first two frames after: no step over 1.5 times its
+      // neighbours')
+      for (const i of [at, at + 1]) {
+        expect(steps[i], `step ${i - at} after`).toBeLessThanOrEqual(
+          1.5 * Math.max(steps[i - 1], steps[i + 1])
+        );
+      }
+      expect(moveJumps(run)).toEqual([]);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+});
+
 test.describe("behind the first frame", () => {
   test("leaving 3D stops it, coming back goes on", async ({
     playwright,

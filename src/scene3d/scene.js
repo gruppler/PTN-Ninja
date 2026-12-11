@@ -1014,7 +1014,7 @@ export function createScene(
     clockBack = timeScale > 0 ? (at - clockBase) / timeScale : 0;
     counts.clockSetBack += clockBack * 1000;
     clockHeldAt = performance.now();
-    if (onClockHeld) onClockHeld(true);
+    if (onClockHeld) onClockHeld(true, clockBack);
   };
   // The clock goes on from where it stands, `ahead` (in seconds as they
   // pass) on from it; not `seen`, where what it held ended unseen (the scene
@@ -5006,6 +5006,20 @@ export function createScene(
     // with it (onClockHeld), so that none is heard before its piece lands.
     editing() {
       if (disposed || lost || paused || !background || moving === 0) {
+        return;
+      }
+      holdClock();
+      invalidate();
+    },
+
+    // A change of the game that may give pieces begins (its commit's work,
+    // the save's and setPieces', holds the page's thread, the picture
+    // frozen with it). While a piece is in flight, the clock stands still
+    // from here until a frame is drawn, and the landings ahead with it, as
+    // for an edit: what flies steps on from where it was drawn, and the
+    // move given starts from there.
+    givingPieces() {
+      if (disposed || lost || paused || moving === 0) {
         return;
       }
       holdClock();

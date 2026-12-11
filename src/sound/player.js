@@ -216,9 +216,10 @@ export const player = {
       }
     });
     // (suspended: as far ahead as they were, at the new speed)
-    suspendedNow.forEach((suspended) =>
-      suspended.forEach((entry) => (entry.left *= stretch))
-    );
+    suspendedNow.forEach((suspended) => {
+      suspended.forEach((entry) => (entry.left *= stretch));
+      suspended.setBack *= stretch;
+    });
   },
 
   /**
@@ -272,12 +273,16 @@ export const player = {
 
   /**
    * Every landing still ahead waits, unheard, until resume: the 3D board's
-   * clock stands still (a frame held while programs are made), and its
-   * pieces in the air with it
+   * clock stands still (a frame held while programs are made, or a move's
+   * own work), and its pieces in the air with it, `setBack` seconds behind
+   * where it was. A landing asked for meanwhile waits with them, from the
+   * clock as it stands.
+   * @param {number} [setBack]
    * @returns {object[]} what resume takes
    */
-  suspend() {
+  suspend(setBack = 0) {
     const suspended = [];
+    suspended.setBack = setBack;
     suspendedNow.add(suspended);
     const context = player.context;
     if (!context) return suspended;
@@ -703,8 +708,43 @@ function startAt(context, samples, start, request = null) {
   }
 }
 
+// The landings suspend holds now (its latest list, not yet resumed or
+// dropped), or null
+function suspension() {
+  let last = null;
+  suspendedNow.forEach((suspended) => (last = suspended));
+  return last;
+}
+
+// A landing scheduled while the 3D board's clock stands still (`suspended`,
+// suspend's) waits with the rest: its piece sets off from the clock as it
+// stands, `setBack` behind where the landings held were timed from
+function holdWith(suspended, context, request) {
+  const now = context.currentTime;
+  const due = now + RETIME_MARGIN;
+  const left = (start) => start - now - suspended.setBack;
+  upcoming = upcoming.filter((sound) => {
+    if (
+      sound.request !== request ||
+      sound.start <= due ||
+      typeof sound.node.stop !== "function"
+    ) {
+      return true;
+    }
+    sound.node.stop();
+    suspended.push({ sound, left: left(sound.start), context });
+    return false;
+  });
+  making.forEach((slot) => {
+    if (slot.request !== request || slot.start <= due) return;
+    suspended.push({ slot, left: left(slot.start), context });
+    slot.move(now + SUSPEND_FAR);
+  });
+}
+
 function schedule(context, requests, elapsed, volume) {
   master.gain.value = volume;
+  const suspended = suspension();
   for (const request of requests) {
     const ahead = Math.max(0, request.at - elapsed);
     const start = context.currentTime + ahead;
@@ -721,6 +761,7 @@ function schedule(context, requests, elapsed, volume) {
         request
       );
     }
+    if (suspended) holdWith(suspended, context, request);
     pending.push(start);
     request.played = true;
   }
