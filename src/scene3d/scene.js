@@ -1642,6 +1642,12 @@ export function createScene(
     }
     // The programs made in this frame, if pieces move in it
     const programsBefore = programCount();
+    // (at rest, what was made behind the first frame drawn once, one thing
+    // at a time, under this frame: its shadow too, which this frame then
+    // draws over)
+    if (background && background.warm()) {
+      renderer.shadowMap.needsUpdate = true;
+    }
     // The first render updates the shadow maps, if they need it
     if (frontContext) {
       drawFront();
@@ -5173,7 +5179,7 @@ export function createScene(
           }
           // Then precompile, where any had to be made (on a return to 3D
           // none was, and it would only draw the shadows again), which
-          // finds them all made; not while 3D is left, but once it is
+          // finds them all made, and drawn once (warm); not while 3D is left, but once it is
           // shown again. Where making them failed, what a frame needs is
           // made as it needs it, as without the background.
           if (all === true && prepared.fresh() && !lost && !disposed) {

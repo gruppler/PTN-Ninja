@@ -185,6 +185,9 @@ const SLICE_MS = 20;
 // at once at most
 const SLOW_FRAME_MS = 100;
 const MAX_AT_ONCE = 8;
+// The layer (three.js's Layers) `warm` draws in, which nothing else uses
+const WARM_LAYER = 31;
+const NOTHING = () => {};
 
 // The programs `precompile` makes, made the same way but not waited for:
 // with KHR_parallel_shader_compile, the browser compiles them off the page's
@@ -215,6 +218,8 @@ const MAX_AT_ONCE = 8;
 // beginning none while `busy()` (the scene animates: a compile can hold up
 // the page's frames), until `settled`; and none while a frame waits for
 // what it asked for, which `wake()` asks for a frame for once it is made.
+// Each thing they are made for is then drawn once, a frame at a time
+// (`warm`, which `wake()` asks a frame for), before `settled`.
 // `passes()` gives what a frame draws besides the scene, in a scene and
 // target of its own (glass.js's places), each `{ object, compile }` (its
 // programs made as that pass makes them): a frame waits for theirs too.
@@ -224,7 +229,8 @@ const MAX_AT_ONCE = 8;
 // there. Returns { ready (→
 // true, false once cancelled, or "failed"), settled (likewise, once the
 // background is done), drawable (shown) (each frame: → { hold, hide }),
-// canStart (objects) (whether a move drawing them may start),
+// canStart (objects) (whether a move drawing them may start), warm ()
+// (each frame drawn, before it is: → whether the shadow maps were drawn),
 // pause (), resume (), pending (), fresh (), cancel (stops looking: `ready`
 // resolves false), dispose (lets the stand-ins go; after precompile, whose
 // meshes then hold the programs, or after cancel) }.
@@ -336,8 +342,9 @@ export function prepareTier(
     }
     return true;
   };
-  // The steps that make every program, each giving the materials it made
-  // them for: the likeliest needed first (`rank`), the variants last
+  // The steps that make every program, each { run (giving the materials it
+  // made them for), warm (what draws with them, for `warm`, or null) }: the
+  // likeliest needed first (`rank`), the variants last
   const steps = (drawnOnly = false) => {
     const list = [];
     scene.traverse((object) => {
@@ -347,9 +354,9 @@ export function prepareTier(
           : object.isMesh || object.isLine || object.isPoints
       ) {
         const at = drawnOnly ? 0 : rank(object);
-        list.push({ at, run: () => compile(object) });
+        list.push({ at, run: () => compile(object), warm: object });
         if (object.isMesh && object.castShadow) {
-          list.push({ at, run: () => shadowOf(object) });
+          list.push({ at, run: () => shadowOf(object), warm: object });
         }
       }
     });
@@ -359,17 +366,17 @@ export function prepareTier(
         mesh.castShadow = Boolean(castShadow);
         castFront(mesh);
         if (depth) mesh.customDepthMaterial = depth;
-        list.push({ at: Infinity, run: () => compile(mesh) });
+        list.push({ at: Infinity, run: () => compile(mesh), warm: mesh });
         if (castShadow) {
-          list.push({ at: Infinity, run: () => shadowOf(mesh) });
+          list.push({ at: Infinity, run: () => shadowOf(mesh), warm: mesh });
         }
       }
     );
-    list.push({ at: -Infinity, run: extra });
+    list.push({ at: -Infinity, run: extra, warm: null });
     return list
       .map((step, i) => ({ ...step, i }))
       .sort((a, b) => (a.at === b.at ? a.i - b.i : a.at < b.at ? -1 : 1))
-      .map((step) => step.run);
+      .map(({ run, warm }) => ({ run, warm }));
   };
   const programsOf = (materials) => {
     const programs = new Set();
@@ -414,6 +421,42 @@ export function prepareTier(
   let woken = false;
   // Whether any program behind the first set had to be made
   let fresh = false;
+  // What draws with the programs made behind the first frame, each to be
+  // drawn once (`warm`), in the order they were made; the programs drawn
+  // with so far (or by the frames: the first set's); and whether a frame
+  // has been asked for to draw the next
+  const toWarm = [];
+  const warmed = new Set();
+  let warmAsked = false;
+  // The animation frames since the last was drawn once
+  let sinceWarm = Infinity;
+  // The programs drawing `object` uses: its own and all in it, for the
+  // canvas and, where they cast one, for the shadow maps
+  const programsDrawnBy = (object) => {
+    const materials = [];
+    object.traverse((it) => {
+      if (!(it.isMesh || it.isLine || it.isPoints)) return;
+      materials.push(
+        ...(Array.isArray(it.material) ? it.material : [it.material])
+      );
+      const shadow = shadows.get(it);
+      if (it.isMesh && it.castShadow && shadow) materials.push(shadow.copy);
+    });
+    return programsOf(materials);
+  };
+  // Whether something is still to be drawn once: what is first in line,
+  // past what has nothing left to draw for the first time
+  const drawnOnce = (object) =>
+    [...programsDrawnBy(object)].every(
+      (program) => gone(program) || warmed.has(program)
+    );
+  const warmable = () => {
+    while (toWarm.length && drawnOnce(toWarm[0])) toWarm.shift();
+    return toWarm.length > 0;
+  };
+  const queueWarm = (object) => {
+    if (!toWarm.includes(object) && !drawnOnce(object)) toWarm.push(object);
+  };
   const end = (done) => {
     if (stopped) return;
     stopped = true;
@@ -438,6 +481,7 @@ export function prepareTier(
   const tick = (now) => {
     if (lastFrame !== null) gap = Math.max(gap, now - lastFrame);
     lastFrame = now;
+    sinceWarm++;
     frame = requestAnimationFrame(tick);
   };
   // A round: its steps left and their count, its programs, those still
@@ -453,7 +497,7 @@ export function prepareTier(
     again,
   });
   let round = before
-    ? roundOf([before.make], before.then)
+    ? roundOf([{ run: before.make, warm: null }], before.then)
     : roundOf(steps(split), null);
   // The programs a frame or a move asked for (made by `need`), still
   // compiling
@@ -517,7 +561,11 @@ export function prepareTier(
         !held() &&
         left()
       ) {
-        programsOf(round.list.shift()()).forEach((program) => {
+        const step = round.list.shift();
+        const programs = programsOf(step.run());
+        // (behind the first frame: drawn once each, by `warm`)
+        if (readied && step.warm) queueWarm(step.warm);
+        programs.forEach((program) => {
           if (round.programs.has(program)) return;
           round.programs.add(program);
           if (!isReady(program)) {
@@ -532,9 +580,27 @@ export function prepareTier(
         });
       }
       tell();
+      // (a frame for the next to be drawn once, where none is under way)
+      if (
+        readied &&
+        !warmAsked &&
+        !held() &&
+        !compiling() &&
+        warmable() &&
+        [...programsDrawnBy(toWarm[0])].every(isReady)
+      ) {
+        warmAsked = true;
+        wake();
+      }
       if (!round.list.length && !round.pending.size && !held()) {
         if (round.again && [...round.programs].every((p) => read.has(p))) {
-          end(true);
+          // (once what is left has been drawn once, and the frame after the
+          // last of it has come: its cost is the background's)
+          if (!warmable() && sinceWarm >= 2) {
+            end(true);
+            return;
+          }
+          timer = setTimeout(look, READY_POLL_MS);
           return;
         }
         const unread = [...round.programs].filter((p) => !read.has(p));
@@ -552,6 +618,8 @@ export function prepareTier(
             // go on behind it
             first = true;
             readied = true;
+            // (the first frame draws these)
+            round.programs.forEach((program) => warmed.add(program));
             finish(true);
             round = roundOf(steps(), null);
           } else {
@@ -650,6 +718,7 @@ export function prepareTier(
     });
     waiting = hold || hide.length > 0;
     woken = false;
+    warmAsked = false;
     return { hold, hide, drawing };
   };
   // Whether a move drawing `objects` (at any time on its way) may start:
@@ -661,11 +730,125 @@ export function prepareTier(
     const all = objects.every((object) => usable(need(object)));
     return all && !compiling();
   };
+  // Draws what is first in line once, into the canvas's corner pixel, for
+  // the frame about to be drawn (which then draws over it), with its shadow
+  // where it casts one (into the shadow maps, which that frame must then
+  // draw again): the first draw with a program can cost the driver more
+  // than making it did (ANGLE on OpenGL, a page's scene made again: its
+  // compile put off to then), and so it comes one at a time, as it is made,
+  // not all in precompile's draw once the background ends. Nothing while
+  // anything animates or compiles, or where its programs are not ready.
+  // True if the shadow maps were drawn.
+  const warm = () => {
+    if (stopped || paused || !readied || busy() || compiling()) return false;
+    if (!warmable()) return false;
+    const object = toWarm[0];
+    const programs = programsDrawnBy(object);
+    if (!usable(programs)) return false;
+    toWarm.shift();
+    warmAsked = false;
+    sinceWarm = 0;
+    const inScene = (it) => {
+      for (let at = it; at; at = at.parent) if (at === scene) return true;
+      return false;
+    };
+    if (object.parent && !inScene(object)) return false;
+    // (each thing changed, put back as it was in reverse order)
+    const undo = [];
+    const set = (target, key, value) => {
+      const own = Object.prototype.hasOwnProperty.call(target, key);
+      const was = target[key];
+      if (was === value) return;
+      target[key] = value;
+      undo.push(() => {
+        if (own) target[key] = was;
+        else delete target[key];
+      });
+    };
+    const layer = (it) => {
+      if (it.layers.isEnabled(WARM_LAYER)) return;
+      it.layers.enable(WARM_LAYER);
+      undo.push(() => it.layers.disable(WARM_LAYER));
+    };
+    const mask = camera.layers.mask;
+    const target = renderer.getRenderTarget();
+    const scissor = new Vector4();
+    renderer.getScissor(scissor);
+    const scissorTest = renderer.getScissorTest();
+    const shadowUpdate = renderer.shadowMap.needsUpdate;
+    let shadow = false;
+    try {
+      if (!object.parent) {
+        scene.add(object);
+        undo.push(() => scene.remove(object));
+      }
+      // The lamps as a frame has them (a lamp's map left to be drawn, as
+      // when frozen, left so), and only `object`, shown, as it was made (its
+      // hooks left out: they would draw more)
+      scene.traverseVisible((it) => {
+        if (!it.isLight || !it.layers.test(camera.layers)) return;
+        layer(it);
+        if (it.shadow) {
+          const { shadow: map } = it;
+          const needs = map.needsUpdate;
+          undo.push(() => (map.needsUpdate = needs));
+        }
+      });
+      for (let at = object.parent; at && at !== scene; at = at.parent) {
+        set(at, "visible", true);
+      }
+      object.traverse((it) => {
+        layer(it);
+        set(it, "visible", true);
+        set(it, "frustumCulled", false);
+        set(it, "onBeforeRender", NOTHING);
+        set(it, "onAfterRender", NOTHING);
+        if (
+          it.isInstancedMesh &&
+          it.count === 0 &&
+          it.instanceMatrix.count > 0
+        ) {
+          set(it, "count", 1);
+        }
+        if (it.isMesh && it.castShadow) shadow = true;
+      });
+      camera.layers.set(WARM_LAYER);
+      renderer.setRenderTarget(null);
+      renderer.setScissorTest(true);
+      renderer.setScissor(0, 0, 1, 1);
+      renderer.shadowMap.needsUpdate = shadow;
+      renderer.render(scene, camera);
+      // (what it drew with: not every program its materials have, which
+      // may be another mesh's, as a variant's)
+      object.traverse((it) => {
+        if (!(it.isMesh || it.isLine || it.isPoints)) return;
+        (Array.isArray(it.material) ? it.material : [it.material]).forEach(
+          (material) => {
+            const { currentProgram } = renderer.properties.get(material);
+            if (currentProgram) warmed.add(currentProgram);
+          }
+        );
+        const kept = shadows.get(it);
+        if (it.isMesh && it.castShadow && kept) {
+          programsOf([kept.copy]).forEach((program) => warmed.add(program));
+        }
+      });
+    } finally {
+      camera.layers.mask = mask;
+      renderer.shadowMap.needsUpdate = shadowUpdate;
+      renderer.setScissor(scissor);
+      renderer.setScissorTest(scissorTest);
+      renderer.setRenderTarget(target);
+      undo.reverse().forEach((put) => put());
+    }
+    return shadow;
+  };
   return {
     ready,
     settled,
     drawable,
     canStart,
+    warm,
     // Stops making programs, and every timer, until resume: what is under
     // way finishes in the browser
     pause() {
