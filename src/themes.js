@@ -1043,7 +1043,7 @@ export const THEMES = [
     // Its 3D materials (utils/materials.js), Craig's of 2026-12-04 (task 47),
     // written out in full: player 1's pieces wood and player 2's stone, each
     // in its texture's own look, with painted borders; a polished stone board
-    // in one piece
+    // in one piece (at Scale 0.4 since task 70, Craig's of 2026-12-11)
     materials: {
       players: {
         1: {
@@ -1199,7 +1199,7 @@ export const THEMES = [
       board: {
         texture: "stone",
         pattern: 0.3,
-        scale: 0.5,
+        scale: 0.4,
         uniqueness: 0.5,
         roughness: 0,
         sheen: 0,

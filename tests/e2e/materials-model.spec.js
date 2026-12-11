@@ -2534,15 +2534,27 @@ const PASTED_MATERIALS = {
     '{"all":{"texture":"stone","pattern":0.3,"uniqueness":1,"roughness":0.2,"sheen":0.1,"clearcoat":0,"bump":0.15,"border":"none"},"players":{"1":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"2":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"sync":true},"board":{"texture":"metal","pattern":0.05,"scale":0,"uniqueness":0.3,"roughness":0.3,"sheen":0,"clearcoat":0.4,"bump":0.05,"frost":0,"scaleY":1,"scaleZ":1,"layout":"seamless","angle":90,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":null,"frame":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.6,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"}}',
 };
 
+// (task 70) Craig's changes since, to the paste: Atlas's board at Scale 0.4
+const SINCE_PASTED = {
+  atlas: (materials) => {
+    materials.board.scale = 0.4;
+  },
+};
+const pastedOf = (id) => {
+  const materials = JSON.parse(PASTED_MATERIALS[id]);
+  (SINCE_PASTED[id] || (() => {}))(materials);
+  return materials;
+};
+
 test("the built-in themes carry Craig's materials as pasted", () => {
   const { THEMES } = require("../../src/themes.js");
-  for (const [id, pasted] of Object.entries(PASTED_MATERIALS)) {
+  for (const id of Object.keys(PASTED_MATERIALS)) {
     const theme = THEMES.find((theme) => theme.id === id);
     expect(normalizeMaterialSet(theme.materials), id).toEqual(
-      normalizeMaterialSet(JSON.parse(pasted))
+      normalizeMaterialSet(pastedOf(id))
     );
     // (written out in full)
-    expect(theme.materials, id).toEqual(whole(JSON.parse(pasted)));
+    expect(theme.materials, id).toEqual(whole(pastedOf(id)));
   }
 });
 
