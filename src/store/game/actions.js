@@ -239,9 +239,6 @@ export const ADD_GAME = async function (
   if (game.highlighterSquares !== undefined) {
     newGame.highlighterSquares = game.highlighterSquares;
   }
-  if (game.highlighterArrows !== undefined) {
-    newGame.highlighterArrows = game.highlighterArrows;
-  }
 
   try {
     Loading.show();
@@ -1317,7 +1314,6 @@ export const SAVE_CURRENT_GAME = function ({ commit }, rebuildState) {
         ptnUI: this.state.game.ptnUI,
         editingTPS: game.editingTPS,
         highlighterEnabled: game.highlighterEnabled,
-        arrowsEnabled: game.arrowsEnabled,
         history: game.history,
         historyIndex: game.historyIndex,
         lastSeen: new Date(),
@@ -1540,11 +1536,6 @@ export const SET_HIGHLIGHTER_ENABLED = async ({ commit, state }, enabled) => {
   );
 };
 
-export const SET_ARROWS_ENABLED = async ({ commit, state }, enabled) => {
-  commit("SET_ARROWS_ENABLED", enabled);
-  await saveCurrentGameAnnotation(state, "arrowsEnabled", Boolean(enabled));
-};
-
 // The stroke being drawn, shown in place of the position's annotations until
 // it's saved, or null
 export const SET_ANNOTATION_DRAFT = ({ commit }, draft) => {
@@ -1575,9 +1566,8 @@ export const CLEAR_ANNOTATIONS = ({ dispatch, getters }) => {
   }
 };
 
-// What both the Clear button and the Esc/C hotkeys do, in a drawing mode:
-// remove the current position's annotations, or close the mode if it has
-// none. Outside a mode they do nothing, so a stray C never erases anything.
+// What both the Clear button and Esc do in the annotation mode: remove the
+// current position's annotations, or close the mode if it has none
 export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, state, getters }) => {
   if (!getters.isAnnotating) {
     return;
@@ -1586,9 +1576,6 @@ export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, state, getters }) => {
   if (Object.keys(squares).length || arrows.length) {
     dispatch("CLEAR_ANNOTATIONS");
     return;
-  }
-  if (state.arrowsEnabled) {
-    dispatch("SET_ARROWS_ENABLED", false);
   }
   if (state.highlighterEnabled) {
     dispatch("SET_HIGHLIGHTER_ENABLED", false);

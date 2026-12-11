@@ -53,7 +53,7 @@
       "board": [66, 305.7, 260]
     },
     "1160×400": {
-      "toggles": "sm column",
+      "toggles": "md column",
       "board": [66, 305.7, 260]
     },
     "320×740": {
@@ -225,8 +225,8 @@
       "board": [84, 152.9, 130]
     },
     "700×308": {
-      "toggles": "sm row",
-      "board": [84, 157.6, 134]
+      "toggles": "sm column",
+      "board": [66, 197.5, 168]
     },
     "700×348": {
       "toggles": "sm column",
@@ -301,23 +301,23 @@
       "board": [94, 318, 426.6]
     },
     "1280×312": {
-      "toggles": "md row",
-      "board": [94, 150.5, 128]
+      "toggles": "sm column",
+      "board": [66, 202.3, 172]
     },
     "1280×316": {
-      "toggles": "md row",
-      "board": [94, 155.2, 132]
+      "toggles": "sm column",
+      "board": [66, 207, 176]
     },
     "1280×364": {
       "toggles": "sm column",
       "board": [66, 263.4, 224]
     },
     "1280×368": {
-      "toggles": "sm column",
+      "toggles": "md column",
       "board": [66, 268.1, 228]
     },
     "1280×500": {
-      "toggles": "sm column",
+      "toggles": "md column",
       "board": [69.6, 414.9, 352.8]
     },
     "1280×504": {

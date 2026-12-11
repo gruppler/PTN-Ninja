@@ -67,12 +67,9 @@
           v-model="menu"
         />
       </q-btn>
-      <q-badge v-if="hasUserNotes" class="note-badge" floating />
       <q-badge
-        v-if="annotationsJson"
-        class="annotation-badge"
-        color="primary"
-        outline
+        v-if="hasUserNotes || annotationsJson"
+        class="note-badge"
         floating
       />
     </q-chip>
@@ -375,14 +372,6 @@ export default {
 
   .note-badge {
     top: -3px;
-  }
-  // A ring across from the note badge's dot
-  .annotation-badge {
-    top: -3px;
-    right: auto;
-    left: -3px;
-    border-width: 2px;
-    background: transparent;
   }
 
   // Each part in the theme's colour for it on the chip's surface: a played

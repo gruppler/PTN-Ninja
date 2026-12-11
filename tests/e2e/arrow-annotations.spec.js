@@ -2,11 +2,12 @@
 const { test, expect, loadPTN, goTo, settled } = require("./helpers");
 
 /**
- * Drawing on the board with the arrow tool and the highlighter. What's drawn
- * belongs to the position on the board: it's kept in that position's ply as
- * an annotation note ({draw: ...}), travels with the PTN, is undone as one
- * change per stroke, shows on the board whenever that position does, and in
- * the position's preview in the PTN panel.
+ * The annotation mode (H): a drag draws an arrow and a click highlights a
+ * square. What's drawn belongs to the position on the board: it's kept in
+ * that position's ply as an annotation note ({draw: ...}), travels with the
+ * PTN, is undone as one change per stroke, shows on the board while the mode
+ * is on, and always in the position's preview in the PTN panel, whose ply
+ * carries the notes indicator.
  */
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 c4';
@@ -17,8 +18,7 @@ const game = (page) =>
     const g = store.state.game;
     const { squares, arrows } = store.getters["game/positionAnnotations"];
     return {
-      arrowsEnabled: g.arrowsEnabled,
-      highlighterEnabled: g.highlighterEnabled,
+      annotating: g.highlighterEnabled,
       squares: { ...squares },
       arrows: arrows.map(({ from, to }) => from + ">" + to),
       plyID: store.getters["game/positionPlyID"],
@@ -38,8 +38,8 @@ async function center(page, coord) {
 }
 
 /**
- * Wait for the board to stop moving: a drawing mode's color bar opens and
- * closes under the board, which resizes it
+ * Wait for the board to stop moving: the mode's color bar opens and closes
+ * under the board, which resizes it
  */
 async function steady(page) {
   // The board waits up to 200ms for its space to settle, then animates, so
@@ -70,8 +70,8 @@ async function steady(page) {
     .toBe(true);
 }
 
-/** Press a hotkey that toggles a drawing mode, and wait for the board */
-async function toggleMode(page, key) {
+/** Press a key that turns the mode on or off, and wait for the board */
+async function toggleMode(page, key = "h") {
   await page.keyboard.press(key);
   await steady(page);
 }
@@ -96,14 +96,12 @@ async function withKey(page, key, fn) {
   }
 }
 
-/** A fresh game at its end, with no drawing mode on and no marks */
+/** A fresh game at its end, with the mode off */
 async function fresh(page) {
   await loadPTN(page, PTN);
   await page.evaluate(async () => {
     const store = window.app.$store;
-    await store.dispatch("game/SET_ARROWS_ENABLED", false);
     await store.dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
-    await store.dispatch("ui/SET_UI", ["arrowColor", ""]);
     await store.dispatch("ui/SET_UI", ["highlighterColor", ""]);
     await store.dispatch("ui/SET_UI", ["arrowOpacity", 75]);
   });
@@ -112,16 +110,16 @@ async function fresh(page) {
   await steady(page);
 }
 
-test.describe("arrow drawing", () => {
+test.describe("drawing", () => {
   test.beforeEach(async ({ page }) => {
     await fresh(page);
   });
 
-  test("A turns arrow mode on; a drag draws an arrow, snapped to the file", async ({
+  test("H turns the mode on; a drag draws an arrow, snapped to the file", async ({
     page,
   }) => {
-    await toggleMode(page, "a");
-    await expect.poll(async () => (await game(page)).arrowsEnabled).toBe(true);
+    await toggleMode(page);
+    await expect.poll(async () => (await game(page)).annotating).toBe(true);
 
     // Leaning toward the file: b4 snaps to a4
     await drag(page, "a2", "b4");
@@ -135,7 +133,7 @@ test.describe("arrow drawing", () => {
   });
 
   test("overlapping arrows fan out side by side", async ({ page }) => {
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await drag(page, "b1", "b4");
     await drag(page, "b2", "b5");
     await expect
@@ -151,7 +149,7 @@ test.describe("arrow drawing", () => {
   test("drawing an arrow again in its color removes it; right-drag erases", async ({
     page,
   }) => {
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await drag(page, "a2", "d2");
     await drag(page, "b1", "b4");
     await expect.poll(async () => (await game(page)).arrows).toHaveLength(2);
@@ -164,31 +162,28 @@ test.describe("arrow drawing", () => {
     await expect(arrowsDrawn(page)).toHaveCount(0);
   });
 
-  test("a click without a drag highlights, in arrow mode and highlighter mode", async ({
+  test("a click highlights a square, and a click in its color removes it", async ({
     page,
   }) => {
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await square(page, "d1").click();
     await expect
       .poll(async () => Object.keys((await game(page)).squares))
       .toEqual(["d1"]);
     await expect(square(page, "d1")).toHaveClass(/highlighted/);
-
-    // H switches to the highlighter, which turns arrow mode off
-    await toggleMode(page, "h");
-    await expect
-      .poll(async () => (await game(page)).highlighterEnabled)
-      .toBe(true);
-    expect((await game(page)).arrowsEnabled).toBe(false);
     await square(page, "d2").click();
     await expect
       .poll(async () => Object.keys((await game(page)).squares).sort())
       .toEqual(["d1", "d2"]);
+    await square(page, "d1").click();
+    await expect
+      .poll(async () => Object.keys((await game(page)).squares))
+      .toEqual(["d2"]);
     expect((await game(page)).plies).toBe(4);
   });
 
   test("the opacity setting applies to drawn arrows", async ({ page }) => {
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await drag(page, "a2", "a5");
     const opacity = () =>
       arrowsDrawn(page).locator("g").first().getAttribute("opacity");
@@ -208,36 +203,41 @@ test.describe("annotations belong to the position", () => {
   test("they're saved in the PTN as the position's annotation note", async ({
     page,
   }) => {
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await drag(page, "a2", "a4");
     await square(page, "e1").click();
     await expect
       .poll(async () => (await game(page)).ptn)
       .toMatch(/2\. c3 c4 \{draw: e1=#[0-9a-f]{6,8} a2>a4=#[0-9a-f]{6,8}\}/);
-    // Not a note: the Notes list and the note badge leave it out
-    const noted = await page.evaluate(() =>
-      [...document.querySelectorAll(".ptn.ply .note-badge")].map(
-        (b) => b.closest("[data-ply-id]").dataset.plyId
-      )
+    // Not a note: the Notes list leaves it out
+    const listed = await page.evaluate(
+      () =>
+        Object.values(window.app.$store.state.game.comments.notes)
+          .flat()
+          .filter((note) => !note.annotation).length
     );
-    expect(noted).toEqual([]);
+    expect(listed).toBe(0);
   });
 
-  test("they show with their position, in a mode or not", async ({ page }) => {
-    await toggleMode(page, "a");
+  test("they show with their position, only in the mode", async ({ page }) => {
+    await toggleMode(page);
     await drag(page, "a2", "a5");
     await square(page, "e1").click();
-    await toggleMode(page, "a");
-    expect((await game(page)).arrowsEnabled).toBe(false);
-    // Still on the board with the mode off
     await expect(arrowsDrawn(page)).toHaveCount(1);
     await expect(square(page, "e1")).toHaveClass(/highlighted/);
 
+    // Hidden with the mode off, and still saved
+    await toggleMode(page);
+    expect((await game(page)).annotating).toBe(false);
+    await expect(arrowsDrawn(page)).toHaveCount(0);
+    await expect(square(page, "e1")).not.toHaveClass(/highlighted/);
+    expect((await game(page)).ptn).toContain("{draw:");
+
     // Another position has none
+    await toggleMode(page);
     await goTo(page, { text: "e5" });
     await expect(arrowsDrawn(page)).toHaveCount(0);
     await expect(square(page, "e1")).not.toHaveClass(/highlighted/);
-    expect((await game(page)).arrows).toEqual([]);
 
     // Back to it, and there they are
     await goTo(page, { text: "c4" });
@@ -249,7 +249,7 @@ test.describe("annotations belong to the position", () => {
     page,
   }) => {
     await goTo(page, { text: "e5" });
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await drag(page, "b1", "b3");
     await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b3"]);
     const e5 = await page.evaluate(
@@ -262,35 +262,32 @@ test.describe("annotations belong to the position", () => {
   });
 
   test("a stroke is one change to undo", async ({ page }) => {
-    await toggleMode(page, "h");
-    // One drag over three squares
-    const a = await center(page, "a2");
-    const c = await center(page, "c2");
-    await page.mouse.move(a.x, a.y);
-    await page.mouse.down();
-    await page.mouse.move(c.x, c.y, { steps: 12 });
-    await page.mouse.up();
-    await expect
-      .poll(async () => Object.keys((await game(page)).squares).sort())
-      .toEqual(["a2", "b2", "c2"]);
+    await toggleMode(page);
+    await drag(page, "a2", "d2");
+    await square(page, "e1").click();
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>d2"]);
     await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    // The click's highlight goes, the arrow stays
     await expect
       .poll(async () => Object.keys((await game(page)).squares))
       .toEqual([]);
+    expect((await game(page)).arrows).toEqual(["a2>d2"]);
     await page.evaluate(() => window.app.$store.dispatch("game/REDO"));
     await expect
-      .poll(async () => Object.keys((await game(page)).squares).sort())
-      .toEqual(["a2", "b2", "c2"]);
+      .poll(async () => Object.keys((await game(page)).squares))
+      .toEqual(["e1"]);
   });
 
   test("they come back with the PTN in a new game", async ({ page }) => {
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await drag(page, "a2", "a4");
     await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
     const ptn = (await game(page)).ptn;
-    await toggleMode(page, "a");
     await loadPTN(page, ptn, { name: "Copied" });
     await goTo(page, { text: "c4" });
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
+    );
     await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
     await expect(arrowsDrawn(page)).toHaveCount(1);
   });
@@ -307,7 +304,7 @@ test.describe("annotations belong to the position", () => {
     expect(turned).toContain("{draw: e4=#ff0000 e4>e2=#0000ff}");
   });
 
-  test("highlights and arrows saved for a whole game move to its position", async ({
+  test("highlights saved for a whole game move to its position", async ({
     page,
   }) => {
     // As an old game record has them, outside its PTN
@@ -316,23 +313,22 @@ test.describe("annotations belong to the position", () => {
         ptn,
         name: "Old Game",
         highlighterSquares: { c3: "#ff0000" },
-        highlighterArrows: [{ from: "a2", to: "a4", color: "#0000ff" }],
       });
     }, PTN);
     await settled(page);
-    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
-    const state = await game(page);
-    expect(Object.keys(state.squares)).toEqual(["c3"]);
-    expect(state.ptn).toContain("{draw: c3=#ff0000 a2>a4=#0000ff}");
+    await expect
+      .poll(async () => Object.keys((await game(page)).squares))
+      .toEqual(["c3"]);
+    expect((await game(page)).ptn).toContain("{draw: c3=#ff0000}");
   });
 });
 
-test.describe("modifier keys", () => {
+test.describe("keys", () => {
   test.beforeEach(async ({ page }) => {
     await fresh(page);
   });
 
-  test("Shift-click and Ctrl-drag no longer draw", async ({ page }) => {
+  test("Shift-click and Ctrl-drag don't draw", async ({ page }) => {
     await goTo(page, { text: "e5" });
     await withKey(page, "Control", () => drag(page, "b2", "b5"));
     await withKey(page, "Shift", () => square(page, "d2").click());
@@ -342,42 +338,48 @@ test.describe("modifier keys", () => {
     await expect(arrowsDrawn(page)).toHaveCount(0);
   });
 
-  test("C clears the position's annotations in a mode, and nothing outside one", async ({
+  test("Esc clears the position's annotations, then closes the mode", async ({
     page,
   }) => {
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await drag(page, "a2", "a5");
-    await toggleMode(page, "a");
-    await page.keyboard.press("c");
-    // Outside a mode, C leaves them
-    expect((await game(page)).arrows).toEqual(["a2>a5"]);
-
-    await toggleMode(page, "a");
-    await page.keyboard.press("c");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await page.keyboard.press("Escape");
     await expect.poll(async () => (await game(page)).arrows).toEqual([]);
-    // With nothing left, C closes the mode
-    await toggleMode(page, "c");
-    expect((await game(page)).arrowsEnabled).toBe(false);
+    await toggleMode(page, "Escape");
+    expect((await game(page)).annotating).toBe(false);
+  });
+
+  test("A shows and hides the Suggestion Bar, as before", async ({ page }) => {
+    const bar = () =>
+      page.evaluate(() => window.app.$store.state.ui.showToolbarAnalysis);
+    const before = await bar();
+    await page.keyboard.press("a");
+    await expect.poll(bar).toBe(!before);
+    await page.keyboard.press("a");
+    await expect.poll(bar).toBe(before);
+    expect((await game(page)).annotating).toBe(false);
   });
 });
 
 test.describe("the PTN panel", () => {
-  test("an annotated ply has a badge, and its preview draws the annotations", async ({
+  test("an annotated ply has the notes indicator, and its preview draws the annotations", async ({
     page,
   }) => {
     await fresh(page);
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await drag(page, "a2", "a4");
     await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
-    await toggleMode(page, "a");
+    // The preview shows them with the mode off too
+    await toggleMode(page);
     await page.evaluate(() =>
       window.app.$store.dispatch("ui/SET_UI", ["showPTN", true])
     );
 
     const c4 = page.locator('.ptn.ply[data-ply-text="c4"]').first();
-    await expect(c4.locator(".annotation-badge")).toHaveCount(1);
+    await expect(c4.locator(".note-badge")).toHaveCount(1);
     await expect(
-      page.locator('.ptn.ply[data-ply-text="c3"] .annotation-badge')
+      page.locator('.ptn.ply[data-ply-text="c3"] .note-badge')
     ).toHaveCount(0);
 
     await c4.hover();
@@ -403,9 +405,7 @@ test.describe("the PTN panel", () => {
 });
 
 test.describe("analysis beside annotations", () => {
-  test("suggestions hide while a mode is on or the position has annotations", async ({
-    page,
-  }) => {
+  test("suggestions hide only in the mode", async ({ page }) => {
     await fresh(page);
     await goTo(page, { text: "e5" });
     await page.evaluate(async () => {
@@ -414,26 +414,18 @@ test.describe("analysis beside annotations", () => {
       store.commit("analysis/SET", ["analysisSource", "openings"]);
       const c3 = window.app.$game.plies.find((p) => p.text === "c3");
       store.commit("analysis/SET_OPENING_MOVES", [{ ply: c3 }]);
+      // Annotations on the position don't hide them outside the mode
+      await store.dispatch("game/SET_POSITION_ANNOTATIONS", {
+        squares: { e1: "#ff0000" },
+      });
     });
     await settled(page);
     const suggestion = page.locator("svg.analysis-overlay");
     await expect(suggestion.first()).toBeAttached();
 
-    await toggleMode(page, "a");
+    await toggleMode(page);
     await expect(suggestion).toHaveCount(0);
-    await toggleMode(page, "a");
-    await expect(suggestion.first()).toBeAttached();
-
-    // A position with annotations shows them instead
-    await page.evaluate(() =>
-      window.app.$store.dispatch("game/SET_POSITION_ANNOTATIONS", {
-        squares: { e1: "#ff0000" },
-      })
-    );
-    await expect(suggestion).toHaveCount(0);
-    await page.evaluate(() =>
-      window.app.$store.dispatch("game/SET_POSITION_ANNOTATIONS", {})
-    );
+    await toggleMode(page);
     await expect(suggestion.first()).toBeAttached();
   });
 });
@@ -454,7 +446,7 @@ test.describe("touch", () => {
     );
     await fresh(page);
     await page.evaluate(() =>
-      window.app.$store.dispatch("game/SET_ARROWS_ENABLED", true)
+      window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
     );
     await steady(page);
     const cdp = await context.newCDPSession(page);
@@ -491,14 +483,16 @@ test.describe("touch", () => {
 });
 
 test.describe("toggles and settings", () => {
-  test("the board has arrow and highlighter buttons", async ({ page }) => {
+  test("the board has one annotation button", async ({ page }) => {
     await fresh(page);
-    await expect(page.locator(".mdi-arrow-top-right").first()).toBeVisible();
-    await expect(
-      page.locator(".mdi-format-color-highlight").first()
-    ).toBeVisible();
-    await page.locator(".mdi-arrow-top-right").first().click();
-    await expect.poll(async () => (await game(page)).arrowsEnabled).toBe(true);
+    await expect(page.locator(".mdi-arrow-top-right")).toHaveCount(0);
+    const button = page.locator(".mdi-format-color-highlight").first();
+    await expect(button).toBeVisible();
+    await button.click();
+    await expect.poll(async () => (await game(page)).annotating).toBe(true);
+    await steady(page);
+    await button.click();
+    await expect.poll(async () => (await game(page)).annotating).toBe(false);
   });
 
   test("Arrow Annotation Opacity is in Settings, under Annotations", async ({

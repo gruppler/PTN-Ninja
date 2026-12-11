@@ -11,8 +11,6 @@ const defaultState = {
     positionNotes: true,
   },
   animateBoard: true,
-  arrowColor: "",
-  arrowCustomColor: "",
   arrowOpacity: 75,
   autoAnnotateTak: false,
   axisLabels: true,

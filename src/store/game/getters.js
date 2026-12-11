@@ -100,9 +100,8 @@ export const plyReservePieces = (state) => {
   };
 };
 
-// Whether either drawing mode (highlighter or arrows) is on
-export const isAnnotating = (state) =>
-  Boolean(state.highlighterEnabled || state.arrowsEnabled);
+// Whether the annotation mode is on
+export const isAnnotating = (state) => Boolean(state.highlighterEnabled);
 
 // The ply whose annotation note holds the board's annotations: the ply that
 // made the position on the board, or -1 for the position before the first.
@@ -128,23 +127,24 @@ export const positionAnnotations = (state, getters) => {
   return note ? note.annotation : NO_ANNOTATIONS;
 };
 
-// What the board shows: the stroke being drawn, or the saved annotations
+// What the board shows: only in the annotation mode, the stroke being drawn
+// or the position's saved annotations
 export const visibleHighlighterSquares = (state, getters) =>
-  state.annotationDraft
+  !getters.isAnnotating
+    ? NO_ANNOTATIONS.squares
+    : state.annotationDraft
     ? state.annotationDraft.squares
     : getters.positionAnnotations.squares;
 
 export const visibleHighlighterArrows = (state, getters) =>
-  state.annotationDraft
+  !getters.isAnnotating
+    ? NO_ANNOTATIONS.arrows
+    : state.annotationDraft
     ? state.annotationDraft.arrows
     : getters.positionAnnotations.arrows;
 
-// Whether any annotations are on screen, or a drawing mode is on. Analysis
-// visuals are hidden while this is true, so the two never overlap.
-export const annotationsActive = (state, getters) =>
-  getters.isAnnotating ||
-  Object.keys(getters.visibleHighlighterSquares).length > 0 ||
-  getters.visibleHighlighterArrows.length > 0;
+// Analysis visuals are hidden while annotating, so the two never overlap
+export const annotationsActive = (state, getters) => getters.isAnnotating;
 
 export const hasProtectedMainline = (state) =>
   Vue.prototype.$game

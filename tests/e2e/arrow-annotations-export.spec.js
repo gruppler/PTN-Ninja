@@ -3,9 +3,9 @@ const fs = require("fs");
 const { test, expect, loadPTN } = require("./helpers");
 
 /**
- * Image exports include the position's drawn arrows and highlights, as the
- * board shows them, drawn by the renderer (tps-ninja) in their own colors.
- * A GIF spans several positions and leaves them out.
+ * Image exports include the position's arrows and highlights while the
+ * annotation mode shows them on the board, drawn by the renderer (tps-ninja)
+ * in their own colors. A GIF spans several positions and leaves them out.
  */
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 c4';
@@ -34,13 +34,12 @@ const fromDialog = (page, name, read) =>
     [name, read]
   );
 
-async function setup(page, { mode = false, arrows = [], squares = {} }) {
+async function setup(page, { mode = true, arrows = [], squares = {} }) {
   await loadPTN(page, PTN);
   await page.evaluate(
     async ({ mode, arrows, squares }) => {
       const store = window.app.$store;
-      await store.dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
-      await store.dispatch("game/SET_ARROWS_ENABLED", mode);
+      await store.dispatch("game/SET_HIGHLIGHTER_ENABLED", mode);
       await store.dispatch("game/SET_POSITION_ANNOTATIONS", {
         squares,
         arrows,
@@ -96,7 +95,20 @@ test.describe("drawn arrows in exports", () => {
     await closeDialog(page);
   });
 
-  test("a position without annotations carries none", async ({ page }) => {
+  test("outside the mode, or without annotations, the image carries none", async ({
+    page,
+  }) => {
+    await setup(page, {
+      mode: false,
+      arrows: [RED],
+      squares: { c1: "#00ff00" },
+    });
+    await openDialog(page, "image", "PNGConfig");
+    const hidden = await fromDialog(page, "PNGConfig", "vm.getExportConfig()");
+    expect(hidden.arrows).toBeUndefined();
+    expect(hidden.highlighter).toBeUndefined();
+    await closeDialog(page);
+
     await setup(page, {});
     await openDialog(page, "image", "PNGConfig");
     const config = await fromDialog(page, "PNGConfig", "vm.getExportConfig()");

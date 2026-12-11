@@ -14,7 +14,6 @@ export default {
   selected: null,
   editingTPS: undefined,
   highlighterEnabled: false,
-  arrowsEnabled: false,
   // The current position's highlights and arrows while a stroke is being
   // drawn ({ squares, arrows }), saved to its annotation note when it ends
   annotationDraft: null,

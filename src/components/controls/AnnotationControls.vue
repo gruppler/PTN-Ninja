@@ -45,31 +45,16 @@ import { HOTKEYS, HOTKEY_NAMES } from "../../keymap";
 import { isModalRoute } from "../../utils/seamlessDialogs";
 import { compact, isEmpty, map, omit, uniq } from "lodash";
 
-// The highlighter and the arrow tool share this toolbar but remember their
-// selected color independently.
-const MODES = {
-  highlighter: {
-    section: "HIGHLIGHTER",
-    colorKey: "highlighterColor",
-    customColorKey: "highlighterCustomColor",
-  },
-  arrows: {
-    section: "ARROWS",
-    colorKey: "arrowColor",
-    customColorKey: "arrowCustomColor",
-  },
+// The annotation mode's hotkeys and the settings its color is kept in
+const CONFIG = {
+  section: "HIGHLIGHTER",
+  colorKey: "highlighterColor",
+  customColorKey: "highlighterCustomColor",
 };
 
 export default {
   name: "AnnotationControls",
   components: { ColorPicker },
-  props: {
-    mode: {
-      type: String,
-      default: "highlighter",
-      validator: (value) => value in MODES,
-    },
-  },
   data() {
     return {
       recentColors: [],
@@ -77,7 +62,7 @@ export default {
   },
   computed: {
     config() {
-      return MODES[this.mode];
+      return CONFIG;
     },
     hotkeys() {
       return {

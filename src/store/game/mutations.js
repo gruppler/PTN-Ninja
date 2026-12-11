@@ -340,16 +340,14 @@ export const INIT = (state, games) => {
   state.init = true;
 };
 
-// Highlights and arrows used to be kept for the whole game, outside its PTN.
+// Highlights used to be kept for the whole game, outside its PTN.
 // A game that still has them, and no annotation note yet, gets them as the
 // annotations of the position it opens at. Until the game is saved again
 // its record keeps them, and loading it again does the same.
 const migrateGameAnnotations = (game) => {
   const squares = game.highlighterSquares || {};
-  const arrows = game.highlighterArrows || [];
   game.highlighterSquares = {};
-  game.highlighterArrows = [];
-  if (!Object.keys(squares).length && !arrows.length) {
+  if (!Object.keys(squares).length) {
     return;
   }
   const hasAnnotations = Object.values(game.notes).some((notes) =>
@@ -361,7 +359,7 @@ const migrateGameAnnotations = (game) => {
   const boardPly = game.board.boardPly;
   const plyID = boardPly && boardPly.isDone ? boardPly.id : -1;
   try {
-    game.setAnnotations(plyID, { squares, arrows });
+    game.setAnnotations(plyID, { squares });
   } catch (error) {
     console.error(error);
   }
@@ -490,7 +488,6 @@ export const SET_GAME = function (state, game) {
   state.selected = game.board.output.selected;
   state.editingTPS = game.editingTPS;
   state.highlighterEnabled = game.highlighterEnabled || false;
-  state.arrowsEnabled = game.arrowsEnabled || false;
   state.annotationDraft = null;
   state.ptnUI = Object.freeze(loadedPTNUI || { branchPointOverrides: {} });
 
@@ -522,8 +519,6 @@ export const ADD_GAME = (state, game) => {
     editingTPS: game.editingTPS,
     highlighterEnabled: game.highlighterEnabled,
     highlighterSquares: game.highlighterSquares,
-    arrowsEnabled: game.arrowsEnabled,
-    highlighterArrows: game.highlighterArrows,
   });
 };
 
@@ -546,8 +541,6 @@ export const ADD_GAMES = (state, { games, index }) => {
       editingTPS: game.editingTPS,
       highlighterEnabled: game.highlighterEnabled,
       highlighterSquares: game.highlighterSquares,
-      arrowsEnabled: game.arrowsEnabled,
-      highlighterArrows: game.highlighterArrows,
     }))
   );
 };
@@ -855,17 +848,6 @@ export const SET_HIGHLIGHTER_ENABLED = (state, enabled) => {
   const game = Vue.prototype.$game;
   if (game) {
     game.highlighterEnabled = state.highlighterEnabled;
-  }
-};
-
-export const SET_ARROWS_ENABLED = (state, enabled) => {
-  state.arrowsEnabled = Boolean(enabled);
-  if (state.list[0]) {
-    Vue.set(state.list[0], "arrowsEnabled", state.arrowsEnabled);
-  }
-  const game = Vue.prototype.$game;
-  if (game) {
-    game.arrowsEnabled = state.arrowsEnabled;
   }
 };
 

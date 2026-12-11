@@ -612,8 +612,6 @@ export const SETTINGS = [
  */
 export const UNLISTED = {
   "ui:analysisSections": "layout",
-  "ui:arrowColor": "always",
-  "ui:arrowCustomColor": "always",
   "ui:boardMenuSections": "never",
   // The board's tilt is the device's own, and a backup leaves it out
   "ui:boardRotation": "never",

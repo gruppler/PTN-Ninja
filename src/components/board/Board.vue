@@ -659,11 +659,8 @@ export default {
     isHighlighting() {
       return this.$store.state.game.highlighterEnabled;
     },
-    isDrawingArrows() {
-      return this.$store.state.game.arrowsEnabled;
-    },
     isAnnotating() {
-      return this.isHighlighting || this.isDrawingArrows;
+      return this.isHighlighting;
     },
     isEditingTPS() {
       return this.$store.state.game.editingTPS !== undefined;
@@ -724,22 +721,14 @@ export default {
           this.$store.state.ui.theme.colors.primary
       );
     },
-    currentArrowColor() {
-      return toHexColor(
-        this.$store.state.ui.arrowColor ||
-          this.$store.state.ui.theme.colors.primary
-      );
-    },
 
-    // The tool of the drawing mode that's on, if any
+    // In the annotation mode, a drag draws an arrow and a click highlights
+    // a square, in the selected color; the secondary button erases
     annotationTool() {
-      if (this.isDrawingArrows) {
-        return { tool: "arrow", color: this.currentArrowColor() };
+      if (!this.isAnnotating) {
+        return null;
       }
-      if (this.isHighlighting) {
-        return { tool: "highlight", color: this.currentHighlighterColor() };
-      }
-      return null;
+      return { tool: "arrow", color: this.currentHighlighterColor() };
     },
 
     // A stroke edits a copy of the position's annotations, shown on the board
@@ -868,14 +857,7 @@ export default {
       window.addEventListener("pointercancel", this.annotationEnd);
       window.addEventListener("mousedown", this.annotationChord, true);
 
-      if (mode.tool === "highlight") {
-        if (isTouch) {
-          // Match the highlighter's existing touch behavior: the first
-          // square decides whether the whole drag paints or erases.
-          this.annotating.erasing = this.highlightColorAt(coord) === mode.color;
-        }
-        this.applyHighlightAt(coord);
-      } else if (erasing) {
+      if (erasing) {
         this.eraseAnnotationsAt(coord);
       } else {
         this.arrowPreview = null;
@@ -894,12 +876,7 @@ export default {
     // release that follows draws nothing, so a new drag has to be started.
     cancelArrowDraw() {
       const session = this.annotating;
-      if (
-        session &&
-        !session.cancelled &&
-        session.tool === "arrow" &&
-        !session.erasing
-      ) {
+      if (session && !session.cancelled && !session.erasing) {
         session.cancelled = true;
         this.arrowPreview = null;
       }
@@ -919,13 +896,6 @@ export default {
       }
       const coord = this.coordFromTarget(event.target);
       const session = this.annotating;
-
-      if (session.tool === "highlight") {
-        if (coord) {
-          this.applyHighlightAt(coord);
-        }
-        return;
-      }
 
       if (session.erasing) {
         if (coord) {
@@ -982,7 +952,7 @@ export default {
       }
       this.suppressNextClick();
 
-      if (!session.cancelled && session.tool === "arrow" && !session.erasing) {
+      if (!session.cancelled && !session.erasing) {
         const coord = event
           ? this.coordFromPoint(event.clientX, event.clientY)
           : null;
@@ -1006,17 +976,6 @@ export default {
       this.finishDraft(session.draft);
     },
 
-    applyHighlightAt(coord) {
-      const session = this.annotating;
-      if (!session) {
-        return;
-      }
-      if (session.erasing) {
-        this.eraseSquare(coord);
-      } else {
-        this.paintSquare(coord, session.color);
-      }
-    },
     // The arrow tool's eraser takes both arrows and highlights, since it can
     // draw both. The highlighter's eraser only takes highlights.
     eraseAnnotationsAt(coord) {

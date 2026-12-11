@@ -3,8 +3,9 @@ const { test, expect } = require("@playwright/test");
 const { compressToEncodedURIComponent: compress } = require("lz-string");
 
 /**
- * An embedded board shows the annotations its PTN holds, but has no drawing
- * tools: no arrow or highlighter button, and A, H and C do nothing.
+ * An embedded board has no annotation mode: no button, H turns nothing on,
+ * and the annotations its PTN holds stay hidden, as they are outside the
+ * mode.
  */
 
 // Chrome refuses a framed app on another origin without this
@@ -48,12 +49,12 @@ const marks = (frame) =>
     return {
       squares: Object.keys(squares),
       arrows: arrows.map(({ from, to }) => from + ">" + to),
-      arrowsEnabled: store.state.game.arrowsEnabled,
-      highlighterEnabled: store.state.game.highlighterEnabled,
+      annotating: store.state.game.highlighterEnabled,
+      shown: store.getters["game/visibleHighlighterArrows"].length,
     };
   });
 
-test("an embedded board shows its annotations but has no drawing tools", async ({
+test("an embedded board has no annotation mode, so it hides its annotations", async ({
   page,
   baseURL,
 }) => {
@@ -62,14 +63,14 @@ test("an embedded board shows its annotations but has no drawing tools", async (
     true
   );
 
-  // No arrow or highlighter button
+  // No annotation button
   // (the board's other toggles are there, so the check can see buttons)
   await expect(frame.locator(".q-page-sticky .q-btn").first()).toBeVisible();
   await expect(frame.locator(".mdi-arrow-top-right")).toHaveCount(0);
   await expect(frame.locator(".mdi-format-color-highlight")).toHaveCount(0);
 
-  // The last position's annotations, from the PTN (an embed opens at the
-  // start of the game)
+  // At the last position, whose annotations the PTN holds (an embed opens
+  // at the start of the game)
   await page.evaluate(() =>
     document
       .getElementById("embed")
@@ -80,23 +81,23 @@ test("an embedded board shows its annotations but has no drawing tools", async (
     .toEqual({
       squares: ["c3"],
       arrows: ["a2>a4"],
-      arrowsEnabled: false,
-      highlighterEnabled: false,
+      annotating: false,
+      shown: 0,
     });
-  await expect(frame.locator("svg.annotation-overlay")).toHaveCount(1);
-  await expect(frame.locator('.square[data-coord="c3"]')).toHaveClass(
+  await expect(frame.locator("svg.annotation-overlay")).toHaveCount(0);
+  await expect(frame.locator('.square[data-coord="c3"]')).not.toHaveClass(
     /highlighted/
   );
 
-  // A, H and C neither turn a tool on nor clear anything
+  // H turns nothing on, and A and C clear nothing
   await frame.locator("body").evaluate(() => document.activeElement?.blur());
-  for (const key of ["a", "h", "c"]) {
+  for (const key of ["h", "a", "c"]) {
     await page.keyboard.press(key);
   }
   expect(await marks(frame)).toEqual({
     squares: ["c3"],
     arrows: ["a2>a4"],
-    arrowsEnabled: false,
-    highlighterEnabled: false,
+    annotating: false,
+    shown: 0,
   });
 });

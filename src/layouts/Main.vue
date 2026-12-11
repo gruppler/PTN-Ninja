@@ -3,7 +3,7 @@
     v-if="gameExists"
     class="non-selectable"
     view="lHr LpR lFr"
-    v-shortkey="miscHotkeys"
+    v-shortkey="hotkeys.MISC"
     @shortkey="miscShortkey"
   >
     <q-header elevated class="bg-ui">
@@ -325,7 +325,6 @@
         >
           <AnnotationControls
             v-if="isAnnotating"
-            :mode="isDrawingArrows ? 'arrows' : 'highlighter'"
             class="justify-around items-center"
             style="width: 100%; max-width: 500px; margin: 0 auto"
           />
@@ -513,14 +512,8 @@ export default {
     isHighlighting() {
       return this.$store.state.game.highlighterEnabled;
     },
-    isDrawingArrows() {
-      return this.$store.state.game.arrowsEnabled;
-    },
     isAnnotating() {
-      return this.isHighlighting || this.isDrawingArrows;
-    },
-    miscHotkeys() {
-      return { ...HOTKEYS.MISC, ...HOTKEYS.ANNOTATIONS };
+      return this.isHighlighting;
     },
     isEditingTPS() {
       return this.$store.state.game.editingTPS !== undefined;
@@ -997,9 +990,6 @@ export default {
     },
     miscShortkey({ srcKey }) {
       switch (srcKey) {
-        case "clear":
-          this.$store.dispatch("game/CLEAR_ANNOTATIONS_OR_CLOSE");
-          break;
         case "focusGame":
           this.$refs.gameSelector.$refs.select.showPopup();
           break;
