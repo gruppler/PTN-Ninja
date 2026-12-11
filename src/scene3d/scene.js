@@ -234,18 +234,20 @@ const KINDS = ["flat", "wall", "cap"];
 // A frame, in seconds, as the clock is held a frame on from the picture
 // (holdClock)
 const FRAME_SECONDS = 1 / 60;
-// The frames' pace: the middle of the last FRAME_GAPS_KEPT gaps between
-// the loop's frames, however long (a slow device's frames are all long; one
-// held up by work is outvoted), and no less than FRAME_SECONDS. A held
-// clock goes on by a frame at that pace, no more than FRAME_STEP_MAX
-// seconds
+// The frames' pace: the middle (the lower of two) of the last
+// FRAME_GAPS_KEPT gaps between the loop's frames, however long (a slow
+// device's frames are all long; one held up by work is outvoted), and no
+// less than FRAME_SECONDS. It is known once PACE_GAPS gaps tell it, in a
+// loop. A held clock goes on by a frame at that pace, no more than
+// FRAME_STEP_MAX seconds (FRAME_SECONDS while it is not known: one of the
+// first gaps may be work)
 const FRAME_GAPS_KEPT = 5;
+const PACE_GAPS = 3;
 const FRAME_STEP_MAX = 8 * FRAME_SECONDS;
 // A stall in the frames (catchUp): a gap more than STALL_FRAMES times the
-// frames' pace; and, while fewer than STALL_GAPS gaps tell the pace (the
-// loop just begun), no less than STALL_UNKNOWN seconds
+// frames' pace; and, while the pace is not known (the loop just begun), no
+// less than STALL_UNKNOWN seconds
 const STALL_FRAMES = 3;
-const STALL_GAPS = 3;
 const STALL_UNKNOWN = 0.25;
 // How soon (s, as they pass) a landing's sound is too near to move
 // (player.js's RETIME_MARGIN): catchUp sets the clock back past none
@@ -1008,9 +1010,12 @@ export function createScene(
   const framePace = () => {
     if (!frameGaps.length) return FRAME_SECONDS;
     const sorted = [...frameGaps].sort((a, b) => a - b);
-    return Math.max(FRAME_SECONDS, sorted[Math.floor(sorted.length / 2)]);
+    return Math.max(FRAME_SECONDS, sorted[Math.floor((sorted.length - 1) / 2)]);
   };
-  const frameStep = () => Math.min(FRAME_STEP_MAX, framePace());
+  const frameStep = () =>
+    frameGaps.length < PACE_GAPS
+      ? FRAME_SECONDS
+      : Math.min(FRAME_STEP_MAX, framePace());
   // The latest clock read for anything (a frame's step, a motion, a turn or
   // an easing started from it): a hold never sets the clock back past it (a
   // motion ended there is over, and one started there would stand still)
@@ -1075,6 +1080,15 @@ export function createScene(
   // frame read the clock
   let loopAsked = false;
   let frameReadAt = null;
+  // The frame loop ended, or the frames stopped (3D left, the context
+  // lost): its pace is not the next loop's, nor is the time until it
+  // begins a gap between frames, or a stall
+  const loopEnded = () => {
+    frameGaps.length = 0;
+    lastDrawnAt = null;
+    loopAsked = false;
+    frameReadAt = null;
+  };
   // While programs are made behind the first frame, a frame can take long
   // to draw (a program it needs made as it is drawn), or the frames stop
   // coming for a while though nothing on the page's thread holds them up
@@ -1099,7 +1113,7 @@ export function createScene(
     const pace = framePace();
     const gap = (performance.now() - frameReadAt) / 1000;
     const stall =
-      frameGaps.length < STALL_GAPS
+      frameGaps.length < PACE_GAPS
         ? Math.max(STALL_FRAMES * pace, STALL_UNKNOWN)
         : STALL_FRAMES * pace;
     if (!(gap > stall)) return;
@@ -1741,15 +1755,14 @@ export function createScene(
       }
     }, WAIT_POLL_MS);
   };
-  // (a frame drawn: the next, while the loop runs; else a look at the move
-  // waiting, if one does, the loop ended: the time until it begins again is
-  // no gap between its frames)
+  // (a frame drawn: the next, while the loop runs; else, the loop ended, a
+  // look at the move waiting, if one does)
   const loopOn = () => {
     if (looping()) {
       invalidate();
       loopAsked = true;
     } else {
-      lastDrawnAt = null;
+      loopEnded();
       pollWaiting();
     }
   };
@@ -1912,6 +1925,7 @@ export function createScene(
     event.preventDefault();
     lost = true;
     cancel();
+    loopEnded();
     dropBackground(false);
     clearFront();
     // Its owner hears of the loss, not of the turn's end
@@ -4843,6 +4857,7 @@ export function createScene(
       paused = Boolean(value);
       if (paused) {
         cancel();
+        loopEnded();
         driver = null;
         clearFront();
         // Its owner knows it has left: no piece waits mid-way to be seen,
@@ -5461,6 +5476,8 @@ export function createScene(
         // (ms) between the frame loop's last frames it is taken from
         frameStep: frameStep() * 1000,
         frameGaps: frameGaps.map((gap) => gap * 1000),
+        // The clock as the last frame drawn had it (s), or null
+        clockDrawn: drawnClock,
         // three.js's count of the geometries and textures it holds
         memory: { ...renderer.info.memory },
         // ANALYSIS-3D: the geometries the suggestions have made
