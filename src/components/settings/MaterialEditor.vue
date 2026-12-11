@@ -287,8 +287,9 @@ import {
   slotColors,
   slotMaterial,
   slotSource,
+  RELIEF_FIELDS,
+  RELIEF_TEXTURES,
   TEXTURES,
-  WOOD_FIELDS,
   textureDefaults,
 } from "../../utils/materials";
 import { pieceColor } from "../../utils/pieceColors";
@@ -303,8 +304,9 @@ import { configScope, localEntry } from "../../settings/scope";
 // and sliders; the rest are sliders (Scale Y and Z, apart from Scale,
 // shown with it: the template; Frost is glass's, under its Opacity). No
 // Metalness: the texture decides it, utils/materials.js textureMetalness.
-// Wood's own (utils/materials.js WOOD_FIELDS), its Cavity, is shown for wood
-// alone, and off while Bump, which scales it, is 0.
+// The relief's own (utils/materials.js RELIEF_FIELDS), its Cavity, is shown
+// for a texture with a relief alone (stone, wood and brushed metal), and
+// off while Bump, which scales it, is 0.
 // The pattern's own: not shown without a texture
 const PATTERN_FIELDS = ["scale", "pattern", ...LAYING_FIELDS];
 // The fields an edit writes besides FIELDS
@@ -536,9 +538,7 @@ export default {
         [...FIELDS, ...PATTERN_WAYS, ...PIECE_WAYS].every(
           (field) => field === "frost" || this.material[field] === look[field]
         ) &&
-        WOOD_FIELDS.every(
-          (field) => (this.material[field] || 0) === (look[field] || 0)
-        )
+        RELIEF_FIELDS.every((field) => this.material[field] === look[field])
       );
     },
     // What its reset puts back: Glass's Opacity and Frost (it stays Glass),
@@ -615,9 +615,9 @@ export default {
                 : this.material.scale,
             ])
           ),
-          // (wood's own, absent at 0)
+          // (the relief's own, absent at 0: not shown then)
           ...Object.fromEntries(
-            WOOD_FIELDS.map((field) => [field, this.material[field] || 0])
+            RELIEF_FIELDS.map((field) => [field, this.material[field] || 0])
           ),
           texture: this.look,
           // (as it is drawn: a capstone holds no Edge)
@@ -758,7 +758,8 @@ export default {
         : FIELD_ORDER.filter(
             (field) =>
               (this.look !== "none" || !PATTERN_FIELDS.includes(field)) &&
-              (this.look === "wood" || !WOOD_FIELDS.includes(field)) &&
+              (RELIEF_TEXTURES.includes(this.look) ||
+                !RELIEF_FIELDS.includes(field)) &&
               (!LAYING_FIELDS.includes(field) ||
                 layingShown(this.slot, this.material).includes(field))
           );
@@ -1198,7 +1199,7 @@ export default {
     setField(field, value) {
       if (
         FIELDS.includes(field) ||
-        WOOD_FIELDS.includes(field) ||
+        RELIEF_FIELDS.includes(field) ||
         PATTERN_WAYS.includes(field) ||
         PIECE_WAYS.includes(field)
       ) {
@@ -1243,14 +1244,9 @@ export default {
         }
         this.emitSet(setSlot(this.set, "all", this.player, all));
       } else {
+        // (a relief texture's look holds its Cavity, which any other
+        // texture drops)
         const look = textureDefaults(texture, this.group);
-        // (no look has wood's own fields: each at 0, which is not stored,
-        // or the part's would outlive its look)
-        WOOD_FIELDS.forEach((field) => {
-          if (!(field in look)) {
-            look[field] = 0;
-          }
-        });
         if (keep) {
           KEPT_WAYS.forEach((field) => delete look[field]);
         }

@@ -4,7 +4,12 @@
 // defines) and applies the texture to the colour, the roughness and
 // metalness to three.js's, and sheen and clearcoat to its layers. Stone, wood
 // and brushed metal are drawn in the theme's colours (TEXTURE_HEAD).
-import { DEFAULTS, textureMetalness } from "../utils/materials";
+import {
+  DEFAULTS,
+  DEFAULT_CAVITY,
+  RELIEF_TEXTURES,
+  textureMetalness,
+} from "../utils/materials";
 import { CAP_DIAMETER } from "./dimensions";
 
 export const TEXTURE_INDEX = { none: 0, stone: 1, wood: 2, metal: 3, glass: 4 };
@@ -62,8 +67,9 @@ export const RELIEF_AZIMUTH = 45;
 export const SKY_LIGHT = 0;
 export const SKY_FOCUS = 2;
 
-// The cavity (a prototype, the tuning panel's, task 21; and on wood the
-// material's Cavity added to it, task 40): the colour darkened in the
+// The cavity (a prototype, the tuning panel's, task 21; and the material's
+// Cavity added to it, wood's since task 40, stone's and metal's since task
+// 70): the colour darkened in the
 // relief's low places and lifted on its high ones by the height itself,
 // plus the colour before its pattern times CAVITY × Bump × (h − its mean),
 // h the height surfaceAt gives (about −1 to 1), so that a face's average
@@ -130,8 +136,9 @@ export const woodAmounts = (
 // takes to its colour variation by uWood; 0 for any other texture), along
 // the board's rows (of Scale Y), up the stack's height (of Scale Z)], Y
 // and Z Scale's where it has none of its own: TEXTURE_FRAGMENT lays them on
-// the part's x, z and y; d = [wood's Cavity (0 for any other texture), 0,
-// 0, 0]. Glass is its gloss and frost
+// the part's x, z and y; d = [its Cavity, a relief texture's
+// (utils/materials.js RELIEF_TEXTURES; its DEFAULT_CAVITY where it has
+// none), 0 for any other texture, 0, 0, 0]. Glass is its gloss and frost
 // alone; with `lowGlass`, a glass piece drawn as today's see-through piece,
 // in the default piece material. Glass has no Cavity. (A surface, the
 // board, panel or frame, is never glass: looks.js surfaceLooks.)
@@ -155,6 +162,7 @@ export function packMaterial(look, { lowGlass = false } = {}) {
   const piece = DEFAULTS.piece;
   const field = (name) => unit(look[name], piece[name]);
   const wood = look.texture === "wood";
+  const relief = RELIEF_TEXTURES.includes(look.texture);
   const contrast = field("pattern");
   return {
     a: [
@@ -175,7 +183,7 @@ export function packMaterial(look, { lowGlass = false } = {}) {
       patternScale(unit(look.scaleY, field("scale")), look.texture),
       patternScale(unit(look.scaleZ, field("scale")), look.texture),
     ],
-    d: [wood ? unit(look.cavity, 0) : 0, 0, 0, 0],
+    d: [relief ? unit(look.cavity, DEFAULT_CAVITY[look.texture]) : 0, 0, 0, 0],
   };
 }
 
@@ -464,7 +472,7 @@ export const TEXTURE_HEAD = /* glsl */ `
   uniform vec4 uMatA[3];
   uniform vec4 uMatB[3];
   uniform vec4 uMatC[3];
-  // (wood's Cavity, and room for more)
+  // (a relief's Cavity, and room for more)
   uniform vec4 uMatD[3];
   uniform float uMatFade;
   // The relief light: its direction in the room, and its strength (w)
@@ -1431,14 +1439,14 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // The cavity (CAVITY): on stone, wood and brushed metal, by the height
   // less its mean (stone's veins' crests, −0.3 of PROC_VEINS on average;
   // the others' 0), never past 1 nor below 0. Its strength is the tuning
-  // panel's (uCavity), and on wood the material's Cavity (matD.x, task 40)
-  // added to it: the colour plus the colour before its pattern times
+  // panel's (uCavity), and the material's Cavity (matD.x: task 40, wood's;
+  // task 70, stone's and metal's too) added to it: the colour plus the colour before its pattern times
   // (uCavity + Cavity) × Bump × (h − its mean). Added to, not multiplied:
   // the height follows the pattern's light and dark (wood's is the same
   // fBm, stone's clouds are in both), and a product of the two lifted the
   // face's mean (a wood board 4 levels at Cavity 1, Bump 0.5). At 0 it is
   // never applied.
-  float texCavity = uCavity + (texKind == 2 ? matD.x : 0.0);
+  float texCavity = uCavity + matD.x;
   if (texCavity > 0.0 && texKind >= 1 && texKind <= 3) {
     float texHMean = texKind == 1 ? -0.3 * PROC_VEINS : 0.0;
     diffuseColor.rgb = clamp(

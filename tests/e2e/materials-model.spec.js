@@ -41,7 +41,9 @@ const {
   textureMetalness,
   TEXTURE_LOOKS,
   TEXTURES,
-  WOOD_FIELDS,
+  DEFAULT_CAVITY,
+  RELIEF_FIELDS,
+  RELIEF_TEXTURES,
   withAlpha,
 } = require("../../src/utils/materials.js");
 const {
@@ -74,12 +76,14 @@ const PIECE = {
   ringAngle: 0,
   border: "ring",
 };
-const W = { ...PIECE, texture: "wood", roughness: 0.3 };
-const S = { ...PIECE, texture: "stone", roughness: 0.7 };
-const X = { ...PIECE, texture: "metal" };
-const B = { ...PIECE, texture: "wood", roughness: 0.9 };
-const D = { ...PIECE, texture: "stone", roughness: 0.2 };
-const R = { ...PIECE, texture: "metal", roughness: 0.4 };
+// (each a relief's, whole: its Cavity its texture's own, task 70)
+const CAVITY = { cavity: 0.5 };
+const W = { ...PIECE, texture: "wood", roughness: 0.3, ...CAVITY };
+const S = { ...PIECE, texture: "stone", roughness: 0.7, ...CAVITY };
+const X = { ...PIECE, texture: "metal", ...CAVITY };
+const B = { ...PIECE, texture: "wood", roughness: 0.9, ...CAVITY };
+const D = { ...PIECE, texture: "stone", roughness: 0.2, ...CAVITY };
+const R = { ...PIECE, texture: "metal", roughness: 0.4, ...CAVITY };
 
 const withSlots = (edits) => {
   let set = emptyMaterialSet();
@@ -140,12 +144,14 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       roughness: 0.6,
       sheen: 0.3,
       pattern: 0.5,
+      ...CAVITY,
     });
     expect(r.board1).toEqual({
       ...PIECE,
       texture: "wood",
       roughness: 0.7,
       pattern: 0.5,
+      ...CAVITY,
     });
     expect(r.board2.roughness).toBe(0.7);
     expect(r.panel.roughness).toBe(0.7);
@@ -155,6 +161,7 @@ test("all gives only what it sets: the rest are each part's defaults", () => {
       roughness: 0.65,
       pattern: 0.5,
       layout: "seamless",
+      ...CAVITY,
     });
   }
   // What all sets reaches every part; a part's own still beats it
@@ -785,63 +792,112 @@ test("wood's Contrast packs its colour variation and its light and dark", () => 
   ).toBeCloseTo(0.2, 6);
 });
 
-// (task 40) Cavity (`cavity`, 0 to 1) is wood's alone: it darkens the
-// relief's low places and lifts its high ones (textures.js TEXTURE_FRAGMENT,
-// by Bump), kept on wood, clamped, dropped from any other texture, in a
-// part and in all, and absent means 0 (as does 0 itself, which is dropped:
-// a wood at Cavity 0 is wood's own look). The shader gets it in d[0]: 0 for
-// any other texture and for glass.
-test("Cavity is wood's alone", () => {
+// (task 40, task 70) Cavity (`cavity`, 0 to 1) is a relief's: stone's,
+// wood's and brushed metal's. It darkens the relief's low places and lifts
+// its high ones (textures.js TEXTURE_FRAGMENT, by Bump), kept on those
+// textures, clamped, dropped from any other, in a part and in all. Absent,
+// it is the texture's own (DEFAULT_CAVITY: 0.5); 0 is kept as any number
+// is, and written out where the default is another, so that a part at 0
+// stays at 0. The shader gets it in d[0]: 0 for any other texture and for
+// glass.
+test("Cavity is a relief's: stone's, wood's and metal's", () => {
   expect(FIELDS).not.toContain("cavity");
-  expect(WOOD_FIELDS).toEqual(["cavity"]);
-  expect(normalizeMaterial({ texture: "wood", cavity: 0.4 }).cavity).toBe(0.4);
-  expect(normalizeMaterial({ texture: "wood", cavity: 2 }).cavity).toBe(1);
-  for (const cavity of [0, -1, "x", null, undefined]) {
-    expect(
-      normalizeMaterial({ texture: "wood", cavity }),
-      String(cavity)
-    ).not.toHaveProperty("cavity");
+  expect(RELIEF_FIELDS).toEqual(["cavity"]);
+  expect(RELIEF_TEXTURES).toEqual(["stone", "wood", "metal"]);
+  for (const texture of RELIEF_TEXTURES) {
+    const at = DEFAULT_CAVITY[texture];
+    expect(at, texture).toBeGreaterThan(0);
+    expect(normalizeMaterial({ texture, cavity: 0.4 }).cavity).toBe(0.4);
+    expect(normalizeMaterial({ texture, cavity: 2 }).cavity).toBe(1);
+    expect(normalizeMaterial({ texture, cavity: -1 }).cavity).toBe(0);
+    // (0 kept: not the default)
+    expect(normalizeMaterial({ texture, cavity: 0 }).cavity).toBe(0);
+    for (const cavity of ["x", null, undefined]) {
+      expect(
+        normalizeMaterial({ texture, cavity }).cavity,
+        `${texture} ${cavity}`
+      ).toBe(at);
+    }
+    // (its look's own, in every group)
+    for (const group of ["piece", "board", "panel", "frame"]) {
+      expect(textureDefaults(texture, group).cavity, group).toBe(at);
+    }
   }
-  expect(normalizeMaterial({ texture: "wood" })).toEqual(
-    normalizeMaterial({ texture: "wood", cavity: 0 })
-  );
-  for (const texture of ["none", "stone", "metal", undefined]) {
+  expect(textureDefaults("none")).not.toHaveProperty("cavity");
+  for (const texture of ["none", undefined]) {
     expect(
       normalizeMaterial({ texture, cavity: 0.5 }),
       String(texture)
     ).not.toHaveProperty("cavity");
   }
-  // (all's: only on wood, as a part's)
+  // (all's: only on a relief, as a part's, and only what it sets, 0 too)
   const set = normalizeMaterialSet({
     all: { texture: "wood", cavity: 0.3 },
-    board: { texture: "stone", cavity: 0.3 },
-    frame: { texture: "wood", cavity: 0.7 },
+    board: { texture: "stone" },
+    frame: { texture: "wood", cavity: 0 },
+    panel: { texture: "none", cavity: 0.4 },
     players: { sync: true, 1: { cap: { texture: "metal", cavity: 1 } } },
   });
   expect(set.all).toEqual({ texture: "wood", cavity: 0.3 });
-  expect(set.board).not.toHaveProperty("cavity");
-  expect(set.frame.cavity).toBe(0.7);
-  expect(set.players[1].cap).not.toHaveProperty("cavity");
+  expect(set.board.cavity).toBe(DEFAULT_CAVITY.stone);
+  expect(set.frame.cavity).toBe(0);
+  expect(set.panel).not.toHaveProperty("cavity");
+  expect(set.players[1].cap.cavity).toBe(1);
   expect(
-    normalizeMaterialSet({ all: { texture: "stone", cavity: 1 } }).all
-  ).toEqual({ texture: "stone" });
+    normalizeMaterialSet({ all: { texture: "none", cavity: 1 } }).all
+  ).toEqual({ texture: "none" });
+  expect(
+    normalizeMaterialSet({ all: { texture: "stone", cavity: 0 } }).all
+  ).toEqual({ texture: "stone", cavity: 0 });
+  expect(normalizeMaterialSet({ all: { texture: "stone" } }).all).toEqual({
+    texture: "stone",
+  });
   const r = resolveMaterials(set);
   expect(r.pieces[1].flat.cavity).toBe(0.3);
-  expect(r.pieces[1].cap).not.toHaveProperty("cavity");
-  expect(r.board1).not.toHaveProperty("cavity");
-  expect(r.frame.cavity).toBe(0.7);
-  // (wood's own look has none: 0)
-  expect(textureDefaults("wood")).not.toHaveProperty("cavity");
+  expect(r.pieces[1].cap.cavity).toBe(1);
+  expect(r.board1.cavity).toBe(DEFAULT_CAVITY.stone);
+  expect(r.panel).not.toHaveProperty("cavity");
+  expect(r.frame.cavity).toBe(0);
+  // (a part taking all's with none set: its texture's own)
+  expect(
+    resolveMaterials({ all: { texture: "metal" } }).pieces[1].flat.cavity
+  ).toBe(DEFAULT_CAVITY.metal);
+  // Written out and read back: the default left out, 0 written
+  const min = minimizeMaterialSet(set);
+  expect(min.board).toEqual({ texture: "stone" });
+  expect(min.frame.cavity).toBe(0);
+  expect(min.all).toEqual({ texture: "wood", cavity: 0.3 });
+  expect(normalizeMaterialSet(min)).toEqual(set);
+  expect(
+    minimizeMaterialSet({ board: { texture: "wood", cavity: 0 } }).board
+  ).toEqual({ texture: "wood", cavity: 0 });
+  expect(
+    normalizeMaterialSet(
+      JSON.parse(
+        JSON.stringify(
+          minimizeMaterialSet({ board: { texture: "wood", cavity: 0 } })
+        )
+      )
+    ).board.cavity
+  ).toBe(0);
   // What the shader gets
-  expect(packMaterial({ texture: "wood", cavity: 0.6 }).d).toEqual([
-    0.6, 0, 0, 0,
-  ]);
-  expect(packMaterial({ texture: "wood" }).d).toEqual([0, 0, 0, 0]);
-  for (const texture of ["none", "stone", "metal"]) {
+  for (const texture of RELIEF_TEXTURES) {
     expect(packMaterial({ texture, cavity: 0.6 }).d, texture).toEqual([
+      0.6, 0, 0, 0,
+    ]);
+    expect(packMaterial({ texture, cavity: 0 }).d, texture).toEqual([
       0, 0, 0, 0,
     ]);
+    expect(packMaterial({ texture }).d, texture).toEqual([
+      DEFAULT_CAVITY[texture],
+      0,
+      0,
+      0,
+    ]);
   }
+  expect(packMaterial({ texture: "none", cavity: 0.6 }).d).toEqual([
+    0, 0, 0, 0,
+  ]);
   // (glass: dropped, and none in the shader, at every tier's way of
   // drawing it)
   const glass = slotLook({ texture: "wood", cavity: 0.6 }, 0.5);
@@ -853,8 +909,9 @@ test("Cavity is wood's alone", () => {
       JSON.stringify(options)
     ).toEqual([0, 0, 0, 0]);
   }
-  // (and kept on a wood part drawn opaque)
+  // (and kept on a relief part drawn opaque, 0 among them)
   expect(slotLook({ texture: "wood", cavity: 0.6 }, 1).cavity).toBe(0.6);
+  expect(slotLook({ texture: "stone", cavity: 0 }, 1).cavity).toBe(0);
 });
 
 // Metalness is no setting: Metal is metal and every other texture
@@ -1368,6 +1425,7 @@ test("metal's and stone's own looks", () => {
   expect(textureDefaults("metal", "board")).toEqual({
     ...PIECE,
     texture: "metal",
+    cavity: DEFAULT_CAVITY.metal,
     pattern: 0.05,
     scale: 0.95,
     scaleY: 0.1,
@@ -1381,6 +1439,7 @@ test("metal's and stone's own looks", () => {
   expect(textureDefaults("metal", "piece")).toEqual({
     ...PIECE,
     texture: "metal",
+    cavity: DEFAULT_CAVITY.metal,
     roughness: 0.1,
     sheen: 0.6,
     clearcoat: 0.25,
@@ -1392,6 +1451,7 @@ test("metal's and stone's own looks", () => {
   expect(textureDefaults("stone", "piece")).toEqual({
     ...PIECE,
     texture: "stone",
+    cavity: DEFAULT_CAVITY.stone,
     uniqueness: 1,
     roughness: 0.3,
     sheen: 0.1,
@@ -1413,18 +1473,21 @@ test("metal's and stone's own looks", () => {
   expect(textureDefaults("metal", "panel")).toEqual({
     ...PIECE,
     texture: "metal",
+    cavity: DEFAULT_CAVITY.metal,
     roughness: 0.5,
     pattern: 0.4,
   });
   expect(textureDefaults("metal", "frame")).toEqual({
     ...PIECE,
     texture: "metal",
+    cavity: DEFAULT_CAVITY.metal,
     roughness: 0.4,
     layout: "seamless",
   });
   expect(textureDefaults("stone", "board")).toEqual({
     ...PIECE,
     texture: "stone",
+    cavity: DEFAULT_CAVITY.stone,
     roughness: 0.6,
     bump: 0.4,
   });
@@ -2009,16 +2072,41 @@ const LUNA_EXPORT = {
     border: "ring",
   },
 };
+// (task 70) A set pasted or exported while a missing Cavity was 0, as it
+// read then: each relief part without one at 0 (it is the texture's own
+// since, DEFAULT_CAVITY)
+const asPasted = (input) => {
+  const materials = JSON.parse(JSON.stringify(input));
+  const pinned = (material) =>
+    material &&
+    RELIEF_TEXTURES.includes(material.texture) &&
+    !("cavity" in material)
+      ? { ...material, cavity: 0 }
+      : material;
+  ["all", ...BOARD_SLOTS].forEach((slot) => {
+    if (materials[slot]) {
+      materials[slot] = pinned(materials[slot]);
+    }
+  });
+  [1, 2].forEach((player) =>
+    PIECE_SLOTS.forEach((slot) => {
+      const slots = materials.players && materials.players[player];
+      if (slots && slots[slot]) {
+        slots[slot] = pinned(slots[slot]);
+      }
+    })
+  );
+  return materials;
+};
 test("built-in Luna's materials are Craig's", () => {
   const { THEMES } = require("../../src/themes.js");
   const luna = THEMES.find((theme) => theme.id === "luna");
   expect(luna.materials).toBeTruthy();
+  const exported = asPasted(LUNA_EXPORT);
   expect(normalizeMaterialSet(luna.materials)).toEqual(
-    normalizeMaterialSet(LUNA_EXPORT)
+    normalizeMaterialSet(exported)
   );
-  expect(resolveMaterials(luna.materials)).toEqual(
-    resolveMaterials(LUNA_EXPORT)
-  );
+  expect(resolveMaterials(luna.materials)).toEqual(resolveMaterials(exported));
   // Stored compact, as the other built-ins: no empty slots, the players
   // together and storing none of their own
   expect(luna.materials.players).toEqual({ sync: true });
@@ -2035,7 +2123,7 @@ test("built-in Luna's materials are Craig's", () => {
       expect(luna.materials[slot][key], `${slot} ${key}`).toBe(value);
     }
   }
-  expect(luna.materials.all).toEqual(LUNA_EXPORT.all);
+  expect(luna.materials.all).toEqual(exported.all);
 });
 
 // (task 31) The textures a theme's materials draw, each once, for the theme
@@ -2380,7 +2468,7 @@ test("a minimized set reads back as the set it was", () => {
     }
     return [0, 0.05, 0.3, at, 1].filter((value) => value !== undefined);
   };
-  const OWN = [...FIELDS, "scaleY", "scaleZ", ...WOOD_FIELDS];
+  const OWN = [...FIELDS, "scaleY", "scaleZ", ...RELIEF_FIELDS];
   for (const texture of TEXTURES) {
     for (const slot of SLOTS) {
       for (const field of [...OWN, ...LAYING_FIELDS, "border"]) {
@@ -2547,7 +2635,7 @@ const PASTED_TASK_70 =
 const pastedOf = (id) => {
   const materials = JSON.parse(PASTED_MATERIALS[id] || PASTED_TASK_70);
   (SINCE_PASTED[id] || (() => {}))(materials);
-  return materials;
+  return asPasted(materials);
 };
 
 test("the built-in themes carry Craig's materials as pasted", () => {

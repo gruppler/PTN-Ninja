@@ -33,12 +33,19 @@ export const FIELDS = [
   "bump",
   "frost",
 ];
-// Wood's own numbers, kept only on a wood material: its Cavity (task 40),
-// 0 to 1, how far its colour darkens in the relief's low places and lifts
-// on its high ones, scaled by Bump (scene3d/textures.js TEXTURE_FRAGMENT).
-// Dropped from any other texture; absent means 0, and 0 is dropped, so that
-// a wood at Cavity 0 is wood's own look.
-export const WOOD_FIELDS = ["cavity"];
+// The relief's own numbers, kept only on a texture with a relief
+// (RELIEF_TEXTURES: stone, wood and brushed metal): its Cavity (task 40;
+// stone's and metal's since task 70), 0 to 1, how far its colour darkens in
+// the relief's low places and lifts on its high ones, scaled by Bump
+// (scene3d/textures.js TEXTURE_FRAGMENT). Dropped from any other texture.
+// Absent, it is its texture's own (DEFAULT_CAVITY, in textureDefaults); 0
+// is kept as any number is, so that a part at Cavity 0 stays at 0 when the
+// default is another.
+export const RELIEF_FIELDS = ["cavity"];
+export const RELIEF_TEXTURES = ["stone", "wood", "metal"];
+// Each relief texture's Cavity by default (task 70, Craig: "The default
+// should be a reasonable value, not zero")
+export const DEFAULT_CAVITY = { stone: 0.5, wood: 0.5, metal: 0.5 };
 
 // How the board's squares lay their pattern, four fields of a material
 // (scene3d/layout.js squarePattern):
@@ -77,9 +84,9 @@ export const ORIENTED_SLOTS = ["board", "board1", "board2"];
 // The order the material editor shows a part's fields in, under its
 // texture and a piece's border (every one that applies, at once): how the
 // pattern is laid, the pattern itself, then the surface (Scale Y and Z
-// with Scale; Glass shows Opacity and Frost alone; wood's Cavity, on wood
-// alone, after Bump, which scales it: task 40). Craig's, 2026-11-30: one
-// list, which the editor and its tests both read.
+// with Scale; Glass shows Opacity and Frost alone; Cavity, on a texture
+// with a relief alone, after Bump, which scales it: task 40). Craig's,
+// 2026-11-30: one list, which the editor and its tests both read.
 export const FIELD_ORDER = [
   ...LAYING_FIELDS,
   "uniqueness",
@@ -184,7 +191,8 @@ export const DEFAULTS = {
 // Each texture's own look, by group: what a part given that texture starts
 // from (the editor's choice of a texture, and its Reset to the texture's
 // defaults), and what a stored material of that texture lacks of its
-// numbers. Only what differs from DEFAULTS is listed (but wood's Contrast,
+// numbers (a relief's Cavity, DEFAULT_CAVITY, added by textureDefaults).
+// Only what differs from DEFAULTS is listed (but wood's Contrast,
 // Craig's 0.5 of 2026-11-30, written out), and only numbers (a
 // material's fields, Scale Y and Z among them): a look never holds a
 // piece's border or how the board lays its pattern (Craig, 2026-11-29: "no
@@ -231,13 +239,17 @@ export const TEXTURE_LOOKS = {
 // gives it to the shader.
 export const textureMetalness = (texture) => (texture === "metal" ? 1 : 0);
 
-// The look a part of `group` takes with `texture`: every number
+// The look a part of `group` takes with `texture`: every number (a
+// relief's Cavity among them)
 export function textureDefaults(texture, group = "piece") {
   texture = TEXTURES.includes(texture) ? texture : "none";
   const looks = TEXTURE_LOOKS[texture] || {};
   return {
     ...cloneDeep(DEFAULTS[group] || DEFAULTS.piece),
     ...cloneDeep(looks[group] || looks.piece || {}),
+    ...(RELIEF_TEXTURES.includes(texture)
+      ? { cavity: DEFAULT_CAVITY[texture] }
+      : {}),
     texture,
   };
 }
@@ -376,14 +388,18 @@ const carriedContrast = (input, pattern, group = null) => {
   return clamp((fallback * (noise + variation)) / 2);
 };
 const isPlayer = (player) => player === 1 || player === 2;
-// WOOD_FIELDS as kept on a material of `texture`: on wood, each above 0
-// (clamped); on any other texture, none
-const woodFields = (input, texture) => {
+// RELIEF_FIELDS as kept on a material of `texture`: on a relief texture,
+// each that is a number (clamped, 0 among them), else its value in
+// `defaults` where that has one (all's has none: it keeps only what it
+// sets); on any other texture, none
+const reliefFields = (input, texture, defaults = {}) => {
   const kept = {};
-  if (texture === "wood") {
-    WOOD_FIELDS.forEach((field) => {
-      if (isNumber(input[field]) && clamp(input[field]) > 0) {
+  if (RELIEF_TEXTURES.includes(texture)) {
+    RELIEF_FIELDS.forEach((field) => {
+      if (isNumber(input[field])) {
         kept[field] = clamp(input[field]);
+      } else if (isNumber(defaults[field])) {
+        kept[field] = defaults[field];
       }
     });
   }
@@ -408,7 +424,7 @@ export function normalizeMaterial(input, group = "piece") {
   result.pattern = carriedContrast(input, result.pattern, group);
   result.scaleY = isNumber(input.scaleY) ? clamp(input.scaleY) : null;
   result.scaleZ = isNumber(input.scaleZ) ? clamp(input.scaleZ) : null;
-  Object.assign(result, woodFields(input, result.texture));
+  Object.assign(result, reliefFields(input, result.texture, defaults));
   // (how it lays its pattern, any slot's: normalizeSlot keeps each slot's
   // own; an old Orientation read as its fields, and never kept)
   Object.assign(result, readLaying(input, false, group === "frame"));
@@ -478,7 +494,7 @@ const normalizeAll = (input) => {
       result[field] = clamp(input[field]);
     }
   });
-  Object.assign(result, woodFields(input, result.texture));
+  Object.assign(result, reliefFields(input, result.texture));
   // (its border, when it sets one, reaches the pieces)
   if (BORDERS.includes(input.border)) {
     result.border = input.border;
@@ -709,14 +725,14 @@ export function resolveMaterials(set) {
 }
 
 // What a part shows: glass below an alpha of 1, at that alpha and the
-// material's frost (and none of wood's own fields); else its texture,
+// material's frost (and none of a relief's own fields); else its texture,
 // opaque and unfrosted
 export function slotLook(material, alpha) {
   material = normalizeMaterial(material) || cloneDeep(DEFAULTS.piece);
   alpha = isNumber(alpha) ? clamp(alpha) : 1;
   if (alpha < 1) {
     const glass = { ...material, texture: "glass", alpha };
-    WOOD_FIELDS.forEach((field) => delete glass[field]);
+    RELIEF_FIELDS.forEach((field) => delete glass[field]);
     return glass;
   }
   return { ...material, texture: material.texture, alpha: 1, frost: 0 };

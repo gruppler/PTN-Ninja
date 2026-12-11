@@ -20,6 +20,7 @@ const {
 } = require("./helpers");
 const { pick } = require("lodash");
 const {
+  DEFAULT_CAVITY,
   FIELD_ORDER,
   LAYING_FIELDS,
   emptyMaterialSet,
@@ -172,10 +173,10 @@ const rowsOf = (leaving = [], apart = false) =>
   FIELD_ORDER.filter((field) => !leaving.includes(field)).flatMap((field) =>
     field === "scale" && apart ? ["scale", "scaleY", "scaleZ"] : [field]
   );
-const WOOD_PIECE_ROWS = rowsOf(LAYING_FIELDS);
-// (any other texture's: no Cavity, wood's alone)
-const notWood = (rows) => rows.filter((field) => field !== "cavity");
-const PIECE_ROWS = notWood(WOOD_PIECE_ROWS);
+// (stone's, wood's and brushed metal's, with a Cavity: task 40, task 70)
+const RELIEF_PIECE_ROWS = rowsOf(LAYING_FIELDS);
+// (any other texture's: no Cavity, a relief's alone)
+const unrelieved = (rows) => rows.filter((field) => field !== "cavity");
 const row = (page, field) =>
   dialog(page).locator(`[data-setting="material:${field}"]`).first();
 // The field rows shown under the textures, in order, by their field
@@ -383,7 +384,7 @@ test("Glass writes the theme colour, both ways", async ({ page }) => {
   // (every field at once, none under a More (Craig, 2026-11-30): the
   // pattern, then the surface; wood has one Contrast, no Color Variation
   // of its own; and no Metalness: the texture decides it)
-  expect(await fieldRows(page)).toEqual(WOOD_PIECE_ROWS);
+  expect(await fieldRows(page)).toEqual(RELIEF_PIECE_ROWS);
   await expect(row(page, "pattern")).toContainText("Contrast");
   // (the same Contrast on every patterned texture)
   for (const texture of ["Stone", "Metal"]) {
@@ -3721,7 +3722,7 @@ test("every field shows at once, laid out from the texture to the surface", asyn
 }) => {
   // (the order itself, written out once: Craig's of 2026-11-30, fix round
   // 1; every other test reads it from FIELD_ORDER, as the editor does;
-  // Cavity, wood's alone, after Bump: task 40)
+  // Cavity, a relief's alone, after Bump: task 40, task 70)
   expect(FIELD_ORDER).toEqual([
     "layout",
     "angle",
@@ -3744,15 +3745,19 @@ test("every field shows at once, laid out from the texture to the surface", asyn
   await chooseSlot(page, "frame");
   await chooseTexture(page, "Metal");
   // (One Piece, the frame's default since task 47, has an Angle)
-  expect(await fieldRows(page)).toEqual(["layout", "angle", ...PIECE_ROWS]);
+  expect(await fieldRows(page)).toEqual([
+    "layout",
+    "angle",
+    ...RELIEF_PIECE_ROWS,
+  ]);
   // (no texture: what needs none, Uniqueness and Bump shown off)
   await chooseTexture(page, "Painted");
   expect(await fieldRows(page)).toEqual(
-    notWood(rowsOf([...LAYING_FIELDS, "scale", "pattern"]))
+    unrelieved(rowsOf([...LAYING_FIELDS, "scale", "pattern"]))
   );
   await chooseSlot(page, "flat");
   await chooseTexture(page, "Stone");
-  expect(await fieldRows(page)).toEqual(PIECE_ROWS);
+  expect(await fieldRows(page)).toEqual(RELIEF_PIECE_ROWS);
   await chooseTexture(page, "Glass");
   expect(await fieldRows(page)).toEqual(["opacity", "frost"]);
   await chooseTexture(page, "Wood");
@@ -4019,7 +4024,7 @@ test("the link beside Scale shows Scale Y and Z apart, and drops them linked aga
     await chooseTexture(page, "Wood");
     // Linked (by default): Scale alone
     await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "true");
-    expect(await fieldRows(page)).toEqual(WOOD_PIECE_ROWS);
+    expect(await fieldRows(page)).toEqual(RELIEF_PIECE_ROWS);
     await expect(row(page, "scale")).toContainText("Scale");
     await setSlider(page, "scale", 0.3);
     const own = async () => {
@@ -4056,7 +4061,7 @@ test("the link beside Scale shows Scale Y and Z apart, and drops them linked aga
     // Linked again: Scale Y and Z dropped
     await scaleLink(page).click();
     await expect(scaleLink(page)).toHaveAttribute("aria-pressed", "true");
-    expect(await fieldRows(page)).toEqual(WOOD_PIECE_ROWS);
+    expect(await fieldRows(page)).toEqual(RELIEF_PIECE_ROWS);
     if (slot === "all") {
       await expect.poll(own).not.toHaveProperty("scaleY");
       expect(await own()).not.toHaveProperty("scaleZ");
@@ -4889,12 +4894,14 @@ test("the footer fits at 360px wide", async ({ page }) => {
   }
 });
 
-// (task 40) Cavity, wood's alone (utils/materials.js WOOD_FIELDS): shown
-// for wood only, right after Bump, which scales it, and off with a hint
-// while Bump is 0; an ordinary edit: My Materials keep it at once and the
-// board draws it, This Theme's waits for Save, and Copy and Import carry it,
-// as does a page opened again
-test("Cavity shows for wood alone, after Bump, and is kept as any field is", async ({
+// (task 40, task 70) Cavity, a relief's (utils/materials.js RELIEF_FIELDS):
+// shown for stone, wood and brushed metal, right after Bump, which scales
+// it, and off with a hint while Bump is 0; at its texture's own
+// (DEFAULT_CAVITY) until set. An ordinary edit: My Materials keep it at
+// once and the board draws it, This Theme's waits for Save, and Copy and
+// Import carry it, as does a page opened again, 0 among them (kept, not
+// read as the default); Reset puts the texture's own back
+test("Cavity shows for a relief, after Bump, and is kept as any field is", async ({
   page,
 }) => {
   test.setTimeout(400000);
@@ -4907,39 +4914,47 @@ test("Cavity shows for wood alone, after Bump, and is kept as any field is", asy
   await chooseTexture(page, "Glass");
   expect(await fieldRows(page)).not.toContain("cavity");
   await chooseTexture(page, "Painted");
+  expect(await fieldRows(page)).not.toContain("cavity");
   await chooseSlot(page, "board");
-  for (const texture of ["Stone", "Metal", "Painted"]) {
-    await chooseTexture(page, texture);
-    expect(await fieldRows(page), texture).not.toContain("cavity");
+  for (const [texture, label] of [
+    ["stone", "Stone"],
+    ["metal", "Metal"],
+    ["wood", "Wood"],
+  ]) {
+    await chooseTexture(page, label);
+    const rows = await fieldRows(page);
+    expect(rows.indexOf("cavity"), texture).toBe(rows.indexOf("bump") + 1);
+    expect(await sliderValue(page, "cavity"), texture).toBe(
+      DEFAULT_CAVITY[texture]
+    );
+    await expect
+      .poll(() => store(page, 'getters["ui/materials"].board1.cavity'))
+      .toBe(DEFAULT_CAVITY[texture]);
   }
+  await chooseTexture(page, "Painted");
+  expect(await fieldRows(page)).not.toContain("cavity");
   await chooseTexture(page, "Wood");
-  const rows = await fieldRows(page);
-  expect(rows.indexOf("cavity")).toBe(rows.indexOf("bump") + 1);
   await expect(row(page, "cavity")).toContainText("Cavity");
-  expect(await sliderValue(page, "cavity")).toBe(0);
   expect(await disabled(page, "cavity")).toBe(false);
-  // My Materials: kept at once, and drawn
-  await setSlider(page, "cavity", 0.5);
-  const mine = await sliderValue(page, "cavity");
-  expect(near(mine, 0.5), String(mine)).toBe(true);
-  await expect
-    .poll(async () => (await materials(page)).board.cavity)
-    .toBe(mine);
+  // My Materials: 0, kept at once, and drawn
+  await setSlider(page, "cavity", 0);
+  await expect.poll(() => sliderValue(page, "cavity")).toBe(0);
+  await expect.poll(async () => (await materials(page)).board.cavity).toBe(0);
   await expect
     .poll(() => store(page, 'getters["ui/materials"].board1.cavity'))
-    .toBe(mine);
+    .toBe(0);
   // Off with a hint while Bump is 0, its value kept
   await setSlider(page, "bump", 0);
   await expect.poll(async () => (await materials(page)).board.bump).toBe(0);
   expect(await disabled(page, "cavity")).toBe(true);
   await expect(row(page, "cavity")).toContainText("Needs a Bump");
-  expect(await sliderValue(page, "cavity")).toBe(mine);
+  expect(await sliderValue(page, "cavity")).toBe(0);
   await setSlider(page, "bump", 0.5);
   await expect.poll(() => disabled(page, "cavity")).toBe(false);
   // This Theme's: drawn, kept only on Save
   await chooseTarget(page, "theme");
   await chooseSlot(page, "board");
-  await chooseTexture(page, "Wood");
+  await chooseTexture(page, "Stone");
   await setSlider(page, "cavity", 0.75);
   const theirs = await sliderValue(page, "cavity");
   expect(near(theirs, 0.75), String(theirs)).toBe(true);
@@ -4952,11 +4967,12 @@ test("Cavity shows for wood alone, after Bump, and is kept as any field is", asy
   await expect
     .poll(async () => (await savedTheme(page, id)).materials.board.cavity)
     .toBe(theirs);
-  // A page opened again: both kept
+  // A page opened again: both kept, mine at 0
   await openApp(page, { timeout: 120000 });
   expect((await savedTheme(page, id)).materials.board.cavity).toBe(theirs);
-  expect((await materials(page)).board.cavity).toBe(mine);
-  // Copy, and Import into My Materials
+  expect((await materials(page)).board.cavity).toBe(0);
+  // Copy, and Import into My Materials; mine's 0 written out, and read
+  // back as 0
   try {
     await openMaterials(page);
     await stubClipboard(page, "");
@@ -4964,20 +4980,30 @@ test("Cavity shows for wood alone, after Bump, and is kept as any field is", asy
     const code = await copied(page);
     expect(code.board.cavity).toBe(theirs);
     await chooseTarget(page, "mine");
+    const mine = await copied(page);
+    expect(mine.board).toMatchObject({ texture: "wood", cavity: 0 });
     await importCode(page, JSON.stringify(code));
     await expect
       .poll(async () => (await materials(page)).board.cavity)
       .toBe(theirs);
     await chooseSlot(page, "board");
     expect(await sliderValue(page, "cavity")).toBe(theirs);
-    // Reset: wood's own look again, which has no Cavity
+    // Reset: stone's own look again, its own Cavity
     await expect(resetLook(page)).toBeEnabled();
     await resetLook(page).click();
     await expect
-      .poll(async () => "cavity" in ((await materials(page)).board || {}))
-      .toBe(false);
-    expect(await sliderValue(page, "cavity")).toBe(0);
+      .poll(async () => (await materials(page)).board.cavity)
+      .toBe(DEFAULT_CAVITY.stone);
+    expect(await sliderValue(page, "cavity")).toBe(DEFAULT_CAVITY.stone);
     await expect(resetLook(page)).toBeDisabled();
+    // Mine's code again: its 0 back
+    await toList(page);
+    await importCode(page, JSON.stringify(mine));
+    await expect
+      .poll(async () => (await materials(page)).board)
+      .toMatchObject({ texture: "wood", cavity: 0 });
+    await chooseSlot(page, "board");
+    expect(await sliderValue(page, "cavity")).toBe(0);
     await closeMaterials(page);
   } finally {
     await unstubClipboard(page);
