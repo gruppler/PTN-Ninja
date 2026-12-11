@@ -242,7 +242,9 @@ const FRAME_SECONDS = 1 / 60;
 // FRAME_STEP_MAX seconds (FRAME_SECONDS while it is not known: one of the
 // first gaps may be work), nor than the shorter of the last two gaps
 // (frames that speed up are followed at once, though the frame a hold
-// began in was slow with its work; the pace takes a few frames to tell it)
+// began in was slow with its work; the pace takes a few frames to tell it),
+// though no less than FRAME_SECONDS (a frame drawn soon after a late one
+// is no pace)
 const FRAME_GAPS_KEPT = 5;
 const PACE_GAPS = 3;
 const FRAME_STEP_MAX = 8 * FRAME_SECONDS;
@@ -1020,7 +1022,11 @@ export function createScene(
   const frameStep = () =>
     frameGaps.length < PACE_GAPS
       ? FRAME_SECONDS
-      : Math.min(FRAME_STEP_MAX, framePace(), ...frameGaps.slice(-2));
+      : Math.min(
+          FRAME_STEP_MAX,
+          framePace(),
+          Math.max(FRAME_SECONDS, Math.min(...frameGaps.slice(-2)))
+        );
   // The latest clock read for anything (a frame's step, a motion, a turn or
   // an easing started from it): a hold never sets the clock back past it (a
   // motion ended there is over, and one started there would stand still)
