@@ -575,6 +575,46 @@ test("Glass on a built-in theme makes a theme of your own only on Save", async (
   expect(await store(page, "state.ui.themes")).toEqual(before);
 });
 
+// (task 70) The name bar sits on the dialog's footer, the accent colour: its
+// hint and its Name field read light on a dark accent and dark on a light
+// one, whatever the ui colour (Atlas: a light ui, a dark blue accent)
+test("the name bar's text follows the footer's colour", async ({ page }) => {
+  const themes = await store(page, "state.ui.themes");
+  // (a colour's mean channel, 0 to 255)
+  const lightness = (locator) =>
+    locator.evaluate((element) => {
+      const [r, g, b] = getComputedStyle(element)
+        .color.match(/[\d.]+/g)
+        .map(Number);
+      return (r + g + b) / 3;
+    });
+  for (const id of ["atlas", "zen"]) {
+    await setUI(page, "themeID", id);
+    const dark = await store(page, "state.ui.theme.accentDark");
+    await openMaterials(page);
+    await chooseTarget(page, "theme");
+    await chooseSlot(page, "board");
+    await chooseTexture(page, "Metal");
+    const bar = dialog(page).locator("[data-material-save]");
+    await expect(bar).toContainText(/changes to a built-in theme/i);
+    const texts = [
+      bar.locator(".q-item__label--caption"),
+      bar.locator(".q-field__label"),
+    ];
+    await bar.locator("input").fill("Light");
+    texts.push(bar.locator("input"));
+    for (const text of texts) {
+      const value = await lightness(text);
+      expect(
+        value > 128,
+        `${id}: ${await text.evaluate((e) => e.className)}`
+      ).toBe(dark);
+    }
+    await closeMaterials(page, "/", { asks: true });
+  }
+  expect(await store(page, "state.ui.themes")).toEqual(themes);
+});
+
 // The editor is seamless: it has no backdrop, and a click beside it is the
 // page's, as with no dialog open (src/utils/seamlessDialogs.js). So it stays
 // open, its materials changed or not. The click lands at the edge of the

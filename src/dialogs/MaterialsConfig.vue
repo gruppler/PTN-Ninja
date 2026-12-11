@@ -126,11 +126,13 @@
 
     <template v-slot:footer>
       <!-- Glass on a built-in theme: its colours kept only as a theme of
-           your own -->
+           your own. On the footer, the accent colour: its hint and its
+           Name light or dark by the accent's darkness, not the ui's (which
+           Quasar's dark mode follows) -->
       <smooth-reflow height-only>
         <div v-if="unsaved" data-material-save class="materials-save">
-          <q-separator />
-          <q-item dense>
+          <q-separator :dark="accentDark" />
+          <q-item :dark="accentDark" dense>
             <q-item-section>
               <q-item-label caption>{{
                 $t(
@@ -148,6 +150,7 @@
               v-model.trim="name"
               :maxlength="maxNameLength"
               :error="Boolean(name) && !isValid"
+              :dark="accentDark"
               hide-bottom-space
               dense
               filled
@@ -300,6 +303,11 @@ export default {
     };
   },
   computed: {
+    // Whether the footer's colour, the accent, is dark, as the app shows
+    // it (the theme the body's classes follow: app.scss .bg-accent)
+    accentDark() {
+      return Boolean(this.$store.state.ui.theme.accentDark);
+    },
     // The theme as closing puts it back: one for both editors (store/
     // themeEditor.js)
     initialTheme() {
