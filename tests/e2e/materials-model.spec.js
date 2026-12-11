@@ -2072,20 +2072,23 @@ const LUNA_EXPORT = {
     border: "ring",
   },
 };
-// (task 70) A set pasted or exported while a missing Cavity was 0, as it
-// read then: each relief part without one at 0 (it is the texture's own
-// since, DEFAULT_CAVITY)
-const asPasted = (input) => {
+// (task 70) A set pasted or exported while a missing Cavity was 0, as the
+// built-ins keep it: each wood part without one at 0, as it read then
+// (absent is wood's own since, DEFAULT_CAVITY), and each of the parts
+// `kept` (Atlas's polished stone board) too; every other stone or metal part
+// takes its texture's own
+const asPasted = (input, kept = []) => {
   const materials = JSON.parse(JSON.stringify(input));
-  const pinned = (material) =>
+  const pinned = (material, slot) =>
     material &&
-    RELIEF_TEXTURES.includes(material.texture) &&
+    (material.texture === "wood" ||
+      (kept.includes(slot) && RELIEF_TEXTURES.includes(material.texture))) &&
     !("cavity" in material)
       ? { ...material, cavity: 0 }
       : material;
   ["all", ...BOARD_SLOTS].forEach((slot) => {
     if (materials[slot]) {
-      materials[slot] = pinned(materials[slot]);
+      materials[slot] = pinned(materials[slot], slot);
     }
   });
   [1, 2].forEach((player) =>
@@ -2632,10 +2635,12 @@ const SINCE_PASTED = {
 // (2026-12-11), as an export writes them
 const PASTED_TASK_70 =
   '{"all":{"texture":"wood","pattern":0.1,"scale":0.5,"uniqueness":0.5,"roughness":0.15,"sheen":0.2,"clearcoat":0,"bump":0.15,"frost":0,"cavity":0.25},"board":{"texture":"wood","pattern":0.3,"scale":0.75,"roughness":0.5,"scaleY":0.25,"scaleZ":0.5},"board2":{"texture":"none","layout":"seamless"},"panel":{"texture":"none"},"frame":{"texture":"none"}}';
+// (task 70) The stone and metal parts a built-in keeps at Cavity 0
+const KEPT_AT_ZERO = { atlas: ["board"] };
 const pastedOf = (id) => {
   const materials = JSON.parse(PASTED_MATERIALS[id] || PASTED_TASK_70);
   (SINCE_PASTED[id] || (() => {}))(materials);
-  return asPasted(materials);
+  return asPasted(materials, KEPT_AT_ZERO[id]);
 };
 
 test("the built-in themes carry Craig's materials as pasted", () => {

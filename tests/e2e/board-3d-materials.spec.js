@@ -2914,7 +2914,6 @@ const BUILT_IN_MATERIALS = {
       clearcoat: 0,
       bump: 0.15,
       border: "none",
-      cavity: 0,
     },
     white: {
       flat: {
@@ -2946,7 +2945,6 @@ const BUILT_IN_MATERIALS = {
       clearcoat: 0,
       bump: 0.2,
       border: "none",
-      cavity: 0,
     },
     board1: {
       texture: "wood",
@@ -3014,7 +3012,6 @@ const BUILT_IN_MATERIALS = {
       clearcoat: 0,
       bump: 0.5,
       border: "none",
-      cavity: 0,
     },
     board1: {
       texture: "stone",
