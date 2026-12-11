@@ -188,6 +188,8 @@ const MAX_AT_ONCE = 8;
 // The layer (three.js's Layers) `warm` draws in, which nothing else uses
 const WARM_LAYER = 31;
 const NOTHING = () => {};
+// What `warm` draws for the passes (prepareTier's warmPasses)
+const PASSES = { passes: true };
 
 // The programs `precompile` makes, made the same way but not waited for:
 // with KHR_parallel_shader_compile, the browser compiles them off the page's
@@ -223,6 +225,9 @@ const NOTHING = () => {};
 // `passes()` gives what a frame draws besides the scene, in a scene and
 // target of its own (glass.js's places), each `{ object, compile }` (its
 // programs made as that pass makes them): a frame waits for theirs too.
+// `warmPasses`, where given, { materials (), draw () } draws theirs once:
+// `materials()` gives the materials a pass draws with, and `draw()` draws
+// each once, as precompile does, and gives those it drew.
 // `delay` (ms, for tests only) holds each program "not ready" that long
 // after it is first seen; `fail` (for tests only), "first" or
 // "background" (or a function giving it, read as they are made), throws
@@ -247,6 +252,7 @@ export function prepareTier(
     busy = () => false,
     wake = () => {},
     passes = () => [],
+    warmPasses = null,
     rank = () => 0,
     delay = 0,
     fail = null,
@@ -372,7 +378,7 @@ export function prepareTier(
         }
       }
     );
-    list.push({ at: -Infinity, run: extra, warm: null });
+    list.push({ at: -Infinity, run: extra, warm: warmPasses ? PASSES : null });
     return list
       .map((step, i) => ({ ...step, i }))
       .sort((a, b) => (a.at === b.at ? a.i - b.i : a.at < b.at ? -1 : 1))
@@ -428,11 +434,27 @@ export function prepareTier(
   const toWarm = [];
   const warmed = new Set();
   let warmAsked = false;
-  // The animation frames since the last was drawn once
+  // The animation frames since the last was drawn once; and whether the
+  // passes' were made in the first set
   let sinceWarm = Infinity;
+  let firstPasses = false;
+  // The programs of the steps with nothing of the scene's to draw (`extra`)
+  // in the first set: the first frame need not draw them
+  const unshown = new Set();
+  // The programs a shadow `object` casts is drawn with
+  const shadowPrograms = (object) => {
+    const materials = [];
+    object.traverse((it) => {
+      const shadow = shadows.get(it);
+      if (it.isMesh && it.castShadow && shadow) materials.push(shadow.copy);
+    });
+    return programsOf(materials);
+  };
   // The programs drawing `object` uses: its own and all in it, for the
-  // canvas and, where they cast one, for the shadow maps
+  // canvas and, where they cast one, for the shadow maps (PASSES: the
+  // passes' own)
   const programsDrawnBy = (object) => {
+    if (object === PASSES) return programsOf([...warmPasses.materials()]);
     const materials = [];
     object.traverse((it) => {
       if (!(it.isMesh || it.isLine || it.isPoints)) return;
@@ -454,8 +476,16 @@ export function prepareTier(
     while (toWarm.length && drawnOnce(toWarm[0])) toWarm.shift();
     return toWarm.length > 0;
   };
+  // (a variant's first, as soon as it is made: the pieces' looks no frame
+  // has drawn yet, which can cost the most)
   const queueWarm = (object) => {
-    if (!toWarm.includes(object) && !drawnOnce(object)) toWarm.push(object);
+    if (toWarm.includes(object) || drawnOnce(object)) return;
+    if (meshes.includes(object)) {
+      const at = toWarm.findIndex((it) => !meshes.includes(it));
+      toWarm.splice(at < 0 ? toWarm.length : at, 0, object);
+    } else {
+      toWarm.push(object);
+    }
   };
   const end = (done) => {
     if (stopped) return;
@@ -565,6 +595,10 @@ export function prepareTier(
         const programs = programsOf(step.run());
         // (behind the first frame: drawn once each, by `warm`)
         if (readied && step.warm) queueWarm(step.warm);
+        if (!readied && (!step.warm || step.warm === PASSES)) {
+          programs.forEach((program) => unshown.add(program));
+          if (step.warm === PASSES) firstPasses = true;
+        }
         programs.forEach((program) => {
           if (round.programs.has(program)) return;
           round.programs.add(program);
@@ -618,8 +652,12 @@ export function prepareTier(
             // go on behind it
             first = true;
             readied = true;
-            // (the first frame draws these)
-            round.programs.forEach((program) => warmed.add(program));
+            // (the first frame draws these: what it shows, not the passes'
+            // or `extra`'s, which it may not; those are drawn once behind it)
+            round.programs.forEach(
+              (program) => !unshown.has(program) && warmed.add(program)
+            );
+            if (firstPasses) queueWarm(PASSES);
             finish(true);
             round = roundOf(steps(), null);
           } else {
@@ -748,6 +786,13 @@ export function prepareTier(
     toWarm.shift();
     warmAsked = false;
     sinceWarm = 0;
+    if (object === PASSES) {
+      warmPasses.draw().forEach((material) => {
+        const { currentProgram } = renderer.properties.get(material);
+        if (currentProgram) warmed.add(currentProgram);
+      });
+      return false;
+    }
     const inScene = (it) => {
       for (let at = it; at; at = at.parent) if (at === scene) return true;
       return false;
@@ -776,7 +821,12 @@ export function prepareTier(
     renderer.getScissor(scissor);
     const scissorTest = renderer.getScissorTest();
     const shadowUpdate = renderer.shadowMap.needsUpdate;
-    let shadow = false;
+    // (its shadow only where it has a program not yet drawn, and a lamp
+    // draws its map)
+    let shadow = [...shadowPrograms(object)].some(
+      (program) => !gone(program) && !warmed.has(program)
+    );
+    let lamps = false;
     try {
       if (!object.parent) {
         scene.add(object);
@@ -788,6 +838,9 @@ export function prepareTier(
       scene.traverseVisible((it) => {
         if (!it.isLight || !it.layers.test(camera.layers)) return;
         layer(it);
+        if (it.castShadow && it.shadow) {
+          lamps = lamps || it.shadow.autoUpdate || it.shadow.needsUpdate;
+        }
         if (it.shadow) {
           const { shadow: map } = it;
           const needs = map.needsUpdate;
@@ -810,8 +863,8 @@ export function prepareTier(
         ) {
           set(it, "count", 1);
         }
-        if (it.isMesh && it.castShadow) shadow = true;
       });
+      shadow = shadow && lamps;
       camera.layers.set(WARM_LAYER);
       renderer.setRenderTarget(null);
       renderer.setScissorTest(true);
@@ -828,11 +881,10 @@ export function prepareTier(
             if (currentProgram) warmed.add(currentProgram);
           }
         );
-        const kept = shadows.get(it);
-        if (it.isMesh && it.castShadow && kept) {
-          programsOf([kept.copy]).forEach((program) => warmed.add(program));
-        }
       });
+      if (shadow) {
+        shadowPrograms(object).forEach((program) => warmed.add(program));
+      }
     } finally {
       camera.layers.mask = mask;
       renderer.shadowMap.needsUpdate = shadowUpdate;

@@ -5151,6 +5151,11 @@ export function createScene(
         wake: invalidate,
         // (and the places of the nearest glass, drawn into their own target)
         passes: () => glass.passObjects(camera),
+        // (each drawn once behind the first frame as precompile draws it)
+        warmPasses: {
+          materials: () => glass.idMaterials(),
+          draw: () => glass.precompile(camera),
+        },
         rank: backgroundRank,
         delay: programDelay,
         fail: prepareFails,
@@ -5178,10 +5183,11 @@ export function createScene(
             while (performance.now() < until);
           }
           // Then precompile, where any had to be made (on a return to 3D
-          // none was, and it would only draw the shadows again), which
-          // finds them all made, and drawn once (warm); not while 3D is left, but once it is
-          // shown again. Where making them failed, what a frame needs is
-          // made as it needs it, as without the background.
+          // none was, and it would only draw the shadows again). It finds
+          // them all made, and each drawn once (warm). Not while 3D is
+          // left, but once it is shown again. Where making them failed,
+          // what a frame needs is made as it needs it, as without the
+          // background.
           if (all === true && prepared.fresh() && !lost && !disposed) {
             if (paused) {
               precompileOwed = true;

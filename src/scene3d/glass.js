@@ -1244,7 +1244,8 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
     },
     // Its program, made now as `draw` draws with it: a mesh of one
     // degenerate triangle drawn from the places' scene into a target of
-    // its own (a pixel: any render target keys a program alike)
+    // its own (a pixel: any render target keys a program alike). Gives the
+    // materials it drew with.
     compile(camera) {
       const geometry = hookGeometry();
       const mesh = new InstancedMesh(geometry, material, 1);
@@ -1253,6 +1254,7 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
       places.add(mesh);
       try {
         into(pixel, () => renderer.render(places, camera));
+        return new Set([material]);
       } finally {
         places.remove(mesh);
         mesh.dispose();
@@ -1260,6 +1262,8 @@ export function createGlassIds(renderer, uniforms = glassUniforms()) {
         pixel.dispose();
       }
     },
+    // The material it draws with
+    materials: () => new Set([material]),
     // Its program, made now as `compile` makes it, but not waited for
     // (renderer.compile: off the page's thread where the browser compiles
     // in parallel): the materials it was made for
@@ -1812,10 +1816,13 @@ export function createGlassLayer(
       idCalls = shownGlass().length ? ids.draw(camera) : 0;
     },
     // The places' program, made now (createGlassIds compile), at Medium and
-    // High, so that the first frame with glass makes none
+    // High, so that the first frame with glass makes none: the materials
+    // drawn with
     precompile(camera) {
-      if (mode !== "today") ids.compile(camera);
+      return mode !== "today" ? ids.compile(camera) : new Set();
     },
+    // The materials the places are drawn with (none at Low)
+    idMaterials: () => (mode !== "today" ? ids.materials() : new Set()),
     // The same program, made but not waited for (createGlassIds prepare):
     // the materials it was made for, none at Low. And, where a part is glass,
     // the hooks' own (one program, hookMaterial's): a hook shows only
