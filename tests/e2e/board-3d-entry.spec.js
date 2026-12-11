@@ -3124,6 +3124,100 @@ test.describe("what moves while a move is given", () => {
       await browser.close();
     }
   });
+
+  // Frames that speed up in a loop (70 ms of the page's own work in each,
+  // then none), a piece in flight, and a move given in the first quick
+  // frame: its hold steps by the quick frame, not by the slow frames' pace
+  test("a move given as the frames speed up steps by the quick frame", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+    });
+    try {
+      await backgroundDone(page);
+      const run = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        let work = 70;
+        let busy = true;
+        const spin = () => {
+          if (!busy) return;
+          const until = performance.now() + work;
+          while (performance.now() < until);
+          requestAnimationFrame(spin);
+        };
+        requestAnimationFrame(spin);
+        scene.setTimeScale(0.25);
+        const frames = [];
+        let last = scene.stats().frames;
+        const record = () => {
+          const stats = scene.stats();
+          if (stats.frames === last) return null;
+          last = stats.frames;
+          frames.push({ t: performance.now(), clock: stats.clockDrawn });
+          return stats;
+        };
+        const played = performance.now();
+        await $store.dispatch("game/INSERT_PLY", "e1");
+        // (slow frames on its way, the pace known)
+        let slow = 0;
+        while (slow < 5) {
+          await frame();
+          const stats = record();
+          if (stats && stats.moving && stats.moveStartedAt >= played) slow++;
+        }
+        work = 0;
+        // (the first quick frame drawn)
+        let pace = null;
+        for (;;) {
+          await frame();
+          const stats = record();
+          if (!stats) continue;
+          const gaps = stats.frameGaps;
+          if (gaps[gaps.length - 1] < 40) {
+            pace = stats.frameStep;
+            break;
+          }
+        }
+        busy = false;
+        const given = frames.length;
+        await $store.dispatch("game/INSERT_PLY", "e6");
+        while (frames.length < given + 3) {
+          await frame();
+          record();
+        }
+        scene.setTimeScale(1);
+        return { pace, frames, given };
+      });
+      const { frames, given } = run;
+      const steps = frames.slice(1).map((frame, i) => ({
+        clock: (frame.clock - frames[i].clock) / 0.25,
+        real: (frame.t - frames[i].t) / 1000,
+      }));
+      const after = steps.slice(given - 1, given + 2);
+      console.log(
+        `a held step as the frames sped up ${Math.round(
+          run.pace
+        )} ms; steps after the move given: ${after
+          .map(
+            ({ clock, real }) =>
+              `${Math.round(clock * 1000)} ms in ${Math.round(real * 1000)} ms`
+          )
+          .join(", ")}`
+      );
+      after.forEach(({ clock, real }, i) =>
+        expect(clock, `step ${i} after`).toBeLessThanOrEqual(
+          2 * Math.max(1 / 60, real)
+        )
+      );
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
 });
 
 // Behind the first frame, the background stops when 3D is left and goes on
