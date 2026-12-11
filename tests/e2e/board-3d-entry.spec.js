@@ -3067,8 +3067,13 @@ test.describe("what moves while a move is given", () => {
           slow = stats.frameStep;
         }
         busy = false;
-        // (the loop ended, the page at rest a while)
-        for (let i = 0; i < 10; i++) await frame();
+        // (the loop ended: no frame asked for over two frames)
+        let resting = 0;
+        while (resting < 2) {
+          await frame();
+          const { frameRequested, looping } = scene.snapshot();
+          resting = frameRequested || looping ? 0 : resting + 1;
+        }
         scene.setTimeScale(0.25);
         const frames = [];
         let last = scene.stats().frames;
