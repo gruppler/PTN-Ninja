@@ -2138,6 +2138,177 @@ test.describe("what moves while the rest are made", () => {
     }
   });
 
+  // Frames slow but steady while the rest are made, a piece in flight (the
+  // page's own work in each frame, `work` ms: at 70, about 12 frames a
+  // second, as on a weak GPU): no frame is a stall, and the clock keeps its
+  // pace, the piece flying at its speed
+  for (const work of [0, 20, 70]) {
+    test(`frames slow but steady while the rest are made keep the clock's pace: ${work} ms a frame`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      const { browser, page } = await enterFresh(playwright, baseURL, {
+        ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+        scene: { programDelay: 3000 },
+      });
+      try {
+        expect((await sceneStats(page)).background).toBe(true);
+        const run = await page.evaluate(async (work) => {
+          const { scene } = window.__vm.BoardScene;
+          const { $store } = window.app;
+          const frame = () =>
+            new Promise((then) => requestAnimationFrame(then));
+          let busy = true;
+          const spin = () => {
+            if (!busy) return;
+            const until = performance.now() + work;
+            while (performance.now() < until);
+            requestAnimationFrame(spin);
+          };
+          requestAnimationFrame(spin);
+          scene.setTimeScale(0.25);
+          const played = performance.now();
+          await $store.dispatch("game/INSERT_PLY", "e1");
+          let last = scene.stats().frames;
+          let onWay = 0;
+          while (onWay < 3) {
+            await frame();
+            const stats = scene.stats();
+            if (stats.frames === last) continue;
+            last = stats.frames;
+            if (stats.moving && stats.moveStartedAt >= played) onWay++;
+          }
+          const from = {
+            t: performance.now(),
+            clock: scene.now(),
+            stats: scene.stats(),
+          };
+          let to = from;
+          for (let i = 0; i < 20; i++) {
+            await frame();
+            const stats = scene.stats();
+            if (!stats.moving) break;
+            to = { t: performance.now(), clock: scene.now(), stats };
+          }
+          busy = false;
+          scene.setTimeScale(1);
+          return {
+            real: (to.t - from.t) / 1000,
+            clock: to.clock - from.clock,
+            frames: to.stats.frames - from.stats.frames,
+            background: to.stats.background,
+            setBack: to.stats.clockSetBack - from.stats.clockSetBack,
+          };
+        }, work);
+        const rate = run.clock / (run.real * 0.25);
+        console.log(
+          `${work} ms a frame: ${run.frames} frames over ${Math.round(
+            run.real * 1000
+          )} ms, the clock at ${rate.toFixed(
+            2
+          )} of its pace, set back ${Math.round(run.setBack)} ms`
+        );
+        expect(run.background, "still made behind it").toBe(true);
+        expect(run.frames, "frames drawn").toBeGreaterThan(8);
+        expect(rate).toBeGreaterThanOrEqual(0.95);
+        expect(appErrors(page)).toEqual([]);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
+
+  // A stall while the rest are made (the frames stop for 650 ms, as when a
+  // browser makes a program on the thread that puts the page on screen), a
+  // piece in flight: the picture stood still, and the piece with it, set
+  // back by all but a frame of the stall; it steps on from where it was
+  // drawn, never jumps
+  test("a stall while the rest are made stands what flies still with the picture", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      scene: { programDelay: 3000 },
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const run = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        const place = () =>
+          Object.fromEntries(
+            scene.snapshot().pieces.map(({ id, x, y, z }) => [id, [x, y, z]])
+          );
+        const before = place();
+        const frames = [];
+        let last = scene.stats().frames;
+        const record = () => {
+          const stats = scene.stats();
+          if (stats.frames === last) return stats;
+          last = stats.frames;
+          frames.push({ t: performance.now(), pieces: place() });
+          return stats;
+        };
+        scene.setTimeScale(0.25);
+        const played = performance.now();
+        await $store.dispatch("game/INSERT_PLY", "e1");
+        let onWay = 0;
+        while (onWay < 4) {
+          await frame();
+          const count = frames.length;
+          const stats = record();
+          if (
+            frames.length > count &&
+            stats.moving &&
+            stats.moveStartedAt >= played
+          ) {
+            onWay++;
+          }
+        }
+        const was = scene.stats();
+        await frame();
+        record();
+        const stalled = frames.length;
+        const until = performance.now() + 650;
+        while (performance.now() < until);
+        for (;;) {
+          await frame();
+          const stats = record();
+          if (frames.length > stalled + 3 && !stats.moving) break;
+        }
+        const stats = scene.stats();
+        scene.setTimeScale(1);
+        return {
+          before,
+          frames,
+          stalled,
+          background: stats.background,
+          setBack: stats.clockSetBack - was.clockSetBack,
+        };
+      });
+      const steps = stepsOf(run).map(({ step }) => step);
+      const at = run.stalled;
+      console.log(
+        `set back ${Math.round(run.setBack)} ms; steps about the stall: ${steps
+          .slice(Math.max(0, at - 2), at + 4)
+          .map((step) => step.toFixed(2))
+          .join(", ")} squares`
+      );
+      expect(run.setBack, "set back by all but a frame").toBeGreaterThan(550);
+      for (const i of [at, at + 1]) {
+        expect(steps[i], `step ${i - at} after`).toBeLessThanOrEqual(
+          1.5 * Math.max(steps[i - 1], steps[i + 1])
+        );
+      }
+      expect(moveJumps(run)).toEqual([]);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
   // Animation Speed changed while an edit holds the clock, a piece in
   // flight: the landing, and its sound, move with the new speed together
   test("a speed changed while an edit holds the clock is its landing's sound's too", async ({
@@ -2585,6 +2756,7 @@ test.describe("what moves while a move is given", () => {
       await browser.close();
     }
   });
+
 });
 
 test.describe("behind the first frame", () => {

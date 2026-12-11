@@ -234,12 +234,19 @@ const KINDS = ["flat", "wall", "cap"];
 // A frame, in seconds, as the clock is held a frame on from the picture
 // (holdClock)
 const FRAME_SECONDS = 1 / 60;
-// A held clock goes on by a frame as the frames are drawn now (the middle of
-// the last FRAME_GAPS_KEPT gaps between the loop's frames, those no longer
-// than FRAME_STEP_MAX seconds: a longer one was held up by work, or began
-// the loop), and no less than FRAME_SECONDS
+// The frames' pace: the middle of the last FRAME_GAPS_KEPT gaps between
+// the loop's frames, however long (a slow device's frames are all long; one
+// held up by work is outvoted), and no less than FRAME_SECONDS. A held
+// clock goes on by a frame at that pace, no more than FRAME_STEP_MAX
+// seconds
 const FRAME_GAPS_KEPT = 5;
-const FRAME_STEP_MAX = 4 * FRAME_SECONDS;
+const FRAME_STEP_MAX = 8 * FRAME_SECONDS;
+// A stall in the frames (catchUp): a gap more than STALL_FRAMES times the
+// frames' pace; and, while fewer than STALL_GAPS gaps tell the pace (the
+// loop just begun), no less than STALL_UNKNOWN seconds
+const STALL_FRAMES = 3;
+const STALL_GAPS = 3;
+const STALL_UNKNOWN = 0.25;
 // How often (ms) a move waiting for its programs, with nothing else moving,
 // is looked at to see whether it may start
 const WAIT_POLL_MS = 50;
@@ -994,12 +1001,12 @@ export function createScene(
   // dragged) slow nothing that moves
   const frameGaps = [];
   let lastDrawnAt = null;
-  const frameStep = () => {
+  const framePace = () => {
     if (!frameGaps.length) return FRAME_SECONDS;
     const sorted = [...frameGaps].sort((a, b) => a - b);
-    const typical = sorted[Math.floor(sorted.length / 2)];
-    return Math.min(FRAME_STEP_MAX, Math.max(FRAME_SECONDS, typical));
+    return Math.max(FRAME_SECONDS, sorted[Math.floor(sorted.length / 2)]);
   };
+  const frameStep = () => Math.min(FRAME_STEP_MAX, framePace());
   // The latest clock read for anything (a frame's step, a motion, a turn or
   // an easing started from it): a hold never sets the clock back past it (a
   // motion ended there is over, and one started there would stand still)
@@ -1083,15 +1090,21 @@ export function createScene(
     ) {
       return;
     }
-    const step = frameStep();
+    // (a gap that stands out from the frames' pace: slow frames, one after
+    // another, are no stall, nor is a frame late now and then)
+    const pace = framePace();
+    const gap = (performance.now() - frameReadAt) / 1000;
+    const stall =
+      frameGaps.length < STALL_GAPS
+        ? Math.max(STALL_FRAMES * pace, STALL_UNKNOWN)
+        : STALL_FRAMES * pace;
+    if (!(gap > stall)) return;
     const late = Math.min(
-      (performance.now() - frameReadAt) / 1000 - step,
+      gap - pace,
       // (never back past what was read)
       (clockNow() - given) / timeScale
     );
-    // (more than three frames' time between two: a frame late now and then
-    // is no stall)
-    if (!(late > 2 * step)) return;
+    if (!(late > 0)) return;
     clockStart += late * 1000;
     counts.clockHeld += late * 1000;
     counts.clockSetBack += late * 1000;
@@ -1557,11 +1570,11 @@ export function createScene(
     if (clockHeldAt !== null) goOnNext = true;
     drawnClock = now;
     // (the loop's frames: one drawn at once besides them is no gap, nor is
-    // the time at rest before the loop began, or work that held one up)
+    // the time at rest before the loop began)
     if (looped) {
       const drawnAt = performance.now();
       const gap = lastDrawnAt === null ? null : (drawnAt - lastDrawnAt) / 1000;
-      if (gap !== null && gap <= FRAME_STEP_MAX) {
+      if (gap !== null) {
         frameGaps.push(gap);
         if (frameGaps.length > FRAME_GAPS_KEPT) frameGaps.shift();
       }
@@ -1708,12 +1721,14 @@ export function createScene(
     }, WAIT_POLL_MS);
   };
   // (a frame drawn: the next, while the loop runs; else a look at the move
-  // waiting, if one does)
+  // waiting, if one does, the loop ended: the time until it begins again is
+  // no gap between its frames)
   const loopOn = () => {
     if (looping()) {
       invalidate();
       loopAsked = true;
     } else {
+      lastDrawnAt = null;
       pollWaiting();
     }
   };
