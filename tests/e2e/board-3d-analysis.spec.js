@@ -842,6 +842,104 @@ test("a piece in front covers a suggestion", async ({ page }) => {
   expect(await shownAt(page, top)).toEqual(low);
 });
 
+// White's flat on e3, black's on a1: a placement on e4 and the arrow of
+// white's flat onto it (e3+), its head rising off e4 toward the eye, each
+// at its own strength; c3, the best, keeps both below whole
+const OVERLAP_PTN = '[Size "5"]\n[TPS "x5/x5/x4,1/x5/2,x4 1 2"]\n\n';
+const overlapping = ({ placement, arrow }) => [
+  { ptn: "c3", evaluation: 50 },
+  ...(placement ? [{ ptn: "e4", evaluation: placement }] : []),
+  ...(arrow ? [{ ptn: "e3+", evaluation: arrow }] : []),
+];
+
+test("a stronger placement shows through a weaker arrow's head", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, OVERLAP_PTN);
+  // Low enough that the head, rising off e4, lies over the placement
+  await enter3D(page, "high", [0, 1]);
+  // The colours about the head's tip with `strengths`, once they are all
+  // where they are going (`offsets` in pixels from it); and the order they
+  // are drawn in
+  const about = async (tip, offsets, strengths) => {
+    await seedSuggestions(page, overlapping(strengths));
+    const { state } = await settled(page);
+    const colors = [];
+    for (const offset of offsets) {
+      colors.push(await shownAt(page, tip, offset));
+    }
+    return { keys: state.map(({ key }) => key), colors };
+  };
+  // Each pixel about the head's tip with both, with neither, with the
+  // arrow alone and with the placement alone
+  const measure = async (strengths) => {
+    await seedSuggestions(page, overlapping(strengths));
+    const { shapes } = await settled(page);
+    const { tip } = shapes.arrows.find(({ key }) => key === "e3+").head;
+    const offsets = [];
+    for (let y = -24; y <= 24; y += 3) {
+      for (let x = -12; x <= 12; x += 3) {
+        offsets.push([x, y]);
+      }
+    }
+    const both = await about(tip, offsets, strengths);
+    const bare = await about(tip, offsets, {});
+    const arrow = await about(tip, offsets, { arrow: strengths.arrow });
+    const piece = await about(tip, offsets, {
+      placement: strengths.placement,
+    });
+    return offsets.map((offset, i) => ({
+      offset,
+      both: both.colors[i],
+      bare: bare.colors[i],
+      arrow: arrow.colors[i],
+      piece: piece.colors[i],
+      keys: both.keys,
+    }));
+  };
+  const say = ({ offset, both, arrow, piece }) =>
+    `at ${offset}: both ${both}, the arrow alone ${arrow}, ` +
+    `the placement alone ${piece}`;
+
+  // The placement as strong in both, so as large: a weaker arrow, then a
+  // stronger one
+  const weakerArrow = await measure({ placement: 45, arrow: 40 });
+  // Where the head and the placement meet, as the eye sees them: where
+  // each alone shows
+  const meet = weakerArrow.filter(
+    ({ bare, arrow, piece }) =>
+      !colorMatches(arrow, bare) && !colorMatches(piece, bare)
+  );
+  // and of those, where the head is the nearer (where the placement is,
+  // drawn first, it alone shows)
+  const front = meet.filter(({ both, piece }) => !colorMatches(both, piece));
+  expect(front.length, "the head lies over the placement").toBeGreaterThan(5);
+  // The stronger placement is drawn before the weaker arrow, and shows
+  // under its faint head rather than cut away by it
+  meet.forEach((pixel) => {
+    expect(colorMatches(pixel.both, pixel.arrow), say(pixel)).toBe(false);
+  });
+  expect(weakerArrow[0].keys.indexOf("e4")).toBeLessThan(
+    weakerArrow[0].keys.indexOf("e3+")
+  );
+
+  // The other way round, the stronger arrow is drawn first and its head
+  // covers the weaker placement where it is the nearer, as it covers any
+  // weaker suggestion
+  const strongerArrow = await measure({ placement: 45, arrow: 49 });
+  expect(strongerArrow[0].keys.indexOf("e3+")).toBeLessThan(
+    strongerArrow[0].keys.indexOf("e4")
+  );
+  front.forEach(({ offset }) => {
+    const pixel = strongerArrow.find(
+      (p) => p.offset[0] === offset[0] && p.offset[1] === offset[1]
+    );
+    expect(colorMatches(pixel.both, pixel.arrow), say(pixel)).toBe(true);
+  });
+});
+
 test("a running engine does not blink", async ({ page }) => {
   await loadPTN(page, STACKS_PTN);
   await enter3D(page, "medium");
@@ -1937,9 +2035,23 @@ test("hovering a suggestion dims the others", async ({ page }) => {
       .poll(async () => (await drawn(page)).shapes.arrows[0].key)
       .toBe("e3<");
     const hovered = await settled(page);
+    // Drawn first of all
+    expect(hovered.state[0].key).toBe("e3<");
     hovered.state.forEach(({ key, opacity }) => {
       expect(opacity, key).toBeCloseTo(
         key === "e3<" ? strength[key] : strength[key] * 0.2,
+        6
+      );
+    });
+    // A hovered placement too, before the stronger arrows
+    await hover("a1");
+    await expect
+      .poll(async () => (await drawn(page)).state.map(({ key }) => key))
+      .toEqual(["a1", "4c2+112", "e3<"]);
+    const placed = await settled(page);
+    placed.state.forEach(({ key, opacity }) => {
+      expect(opacity, key).toBeCloseTo(
+        key === "a1" ? strength[key] : strength[key] * 0.2,
         6
       );
     });
@@ -1948,6 +2060,8 @@ test("hovering a suggestion dims the others", async ({ page }) => {
       .poll(async () => (await drawn(page)).shapes.arrows[0].key)
       .toBe("4c2+112");
     const back = await settled(page);
+    // Strongest first again
+    expect(back.state.map(({ key }) => key)).toEqual(["4c2+112", "e3<", "a1"]);
     back.state.forEach(({ key, opacity }) => {
       expect(opacity, key).toBeCloseTo(strength[key], 6);
     });

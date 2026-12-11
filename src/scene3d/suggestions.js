@@ -25,10 +25,12 @@
 // They are blended by their alpha over everything of the board, the pieces
 // and the last move's outline, by render order. Unlike the squares' marks
 // (highlights.js) they write
-// depth, and are drawn strongest first under a strict depth test, each
-// arrow's depth a little nearer the eye than the next weaker's: where two
-// cross the stronger shows, and a faint one fades as one shape, its far
-// side never showing through its near side.
+// depth, and are drawn strongest first under a strict depth test, arrows
+// and pieces in one order (suggestionShapes.js drawOrder), each one's depth
+// a little nearer the eye than the next weaker's: where two cross the
+// stronger shows, a weaker one in front of it blended over it, never
+// cutting it away, and a faint one fades as one shape, its far side never
+// showing through its near side.
 //
 // A badge is part of its arrow, as its head is. Against the board and the
 // pieces its depth is pulled BADGE_PULL toward the eye, so that the stack
@@ -87,7 +89,7 @@ import { FLAT_THICKNESS, WALL_YAW } from "./dimensions";
 import { capGeometry, flatGeometry } from "./geometry";
 import { FADE_DURATION } from "./highlights";
 import { hullOf } from "./outline";
-import { BADGE_SIZE, arcAt, arcTangent } from "./suggestionShapes";
+import { BADGE_SIZE, arcAt, arcTangent, drawOrder } from "./suggestionShapes";
 import { DIMMED, PLACEMENT_OUTLINE } from "../utils/suggestions";
 
 // Among the see-through things (`transparent`, which three.js draws after
@@ -100,8 +102,8 @@ export const SUGGESTION_ORDER = 1.22;
 // How far a hovered suggestion's fellows fade (utils/suggestions.js, which
 // the 2D overlay shares)
 export { DIMMED };
-// How much nearer the eye each arrow's depth is than the next weaker's, in
-// squares
+// How much nearer the eye each suggestion's depth is than the next
+// weaker's, in squares
 const RANK_PULL = 0.002;
 // How many steps a tube takes along each arc, and how many sides it has
 const TUBE_STEPS = 16;
@@ -277,7 +279,7 @@ const strokeMaterial = (side) =>
           }
           gl_Position = projectionMatrix * eye;
           // Its depth, as if it were "pull" nearer the eye: the stronger of
-          // two arrows that cross lies over the other (or, "pull" below
+          // two suggestions that meet lies over the other (or, "pull" below
           // nothing, farther: the hull within the head it leaves)
           if (pull != 0.0) {
             vec4 near = projectionMatrix * (eye + vec4(0.0, 0.0, pull, 0.0));
@@ -887,16 +889,19 @@ export function createSuggestions(parent, invalidate = () => {}) {
       ranges.set(key, range);
     };
     const all = sequence;
+    // Each one's depth pulled toward the eye by its place in the order, the
+    // first the nearest, where two meet: arrow or piece alike
+    const rank = new Map(all.map((shape, i) => [shape, i]));
+    const pullOf = (shape) => (all.length - rank.get(shape)) * RANK_PULL;
 
     const arrowsDrawn = all.filter((shape) => shape.arcs);
-    arrowsDrawn.forEach((arrow, rank) => {
+    arrowsDrawn.forEach((arrow) => {
       const player = colors[arrow.color] || PLACEHOLDER;
       const fill = colorOf(player.flat);
       const border = colorOf(player.border);
       const alpha = fades.get(arrow.key).opacity;
       const from = stroke.count;
-      // The first is the nearest the eye, where two cross
-      const pull = (arrowsDrawn.length - rank) * RANK_PULL;
+      const pull = pullOf(arrow);
       const none = [NO_EDGE, NO_EDGE, NO_EDGE];
       // Its line: a round tube along the arcs in the one colour, and its
       // hull, the border's width out all round. Round, so that it is the
@@ -1137,6 +1142,7 @@ export function createSuggestions(parent, invalidate = () => {}) {
           ? fill.clone().multiplyScalar(1 - SIDE_SHADE)
           : fill.clone().lerp(border, EDGE_TINT);
         const alpha = fades.get(piece.key).opacity;
+        const pull = pullOf(piece);
         // A flat lies with its base on the board; a wall is the flat stood
         // on edge on its diagonal; a capstone's base is at its origin
         const turn = new Quaternion();
@@ -1180,7 +1186,10 @@ export function createSuggestions(parent, invalidate = () => {}) {
             shade.copy(sides).lerp(fill, face),
             border,
             [NO_EDGE, NO_EDGE, NO_EDGE],
-            alpha
+            alpha,
+            NOWHERE,
+            0,
+            pull
           );
         }
         span(piece.key, "pieces", solid, from);
@@ -1196,7 +1205,17 @@ export function createSuggestions(parent, invalidate = () => {}) {
             .applyQuaternion(turn)
             .multiplyScalar(rim);
           point.add(normal);
-          vertex(outline, point, border, border, [0, 0, 0], alpha);
+          vertex(
+            outline,
+            point,
+            border,
+            border,
+            [0, 0, 0],
+            alpha,
+            NOWHERE,
+            0,
+            pull
+          );
         }
         // TRIAL: and a second, wider, in the theme's primary colour, which
         // shows outside the first
@@ -1209,7 +1228,17 @@ export function createSuggestions(parent, invalidate = () => {}) {
               .applyQuaternion(turn)
               .multiplyScalar(rim + PLACEMENT_OUTLINE);
             point.add(normal);
-            vertex(outline, point, primary, primary, [0, 0, 0], alpha);
+            vertex(
+              outline,
+              point,
+              primary,
+              primary,
+              [0, 0, 0],
+              alpha,
+              NOWHERE,
+              0,
+              pull
+            );
           }
         }
         span(piece.key, "hulls", outline, first);
@@ -1285,7 +1314,8 @@ export function createSuggestions(parent, invalidate = () => {}) {
     });
   };
 
-  const keysOf = (list) => [...list.arrows, ...list.pieces];
+  // Arrows and pieces together, strongest first, a hovered one first of all
+  const keysOf = (list) => drawOrder(list);
 
   return {
     // The shapes to show (suggestionShapes's { arrows, pieces }). `colors`:
@@ -1403,9 +1433,10 @@ export function createSuggestions(parent, invalidate = () => {}) {
     // How many geometries it has made, its first, empty ones too: one
     // more only where a build needs more room than it has
     geometries: () => geometriesMade,
-    // Each one drawn: its key, its opacity now and where that is going
+    // Each one drawn, in the order it is drawn: its key, its opacity now
+    // and where that is going
     state: () =>
-      [...keysOf(shapes), ...leaving].map((shape) => {
+      sequence.map((shape) => {
         const fade = fades.get(shape.key);
         return { key: shape.key, opacity: fade.opacity, target: fade.to };
       }),

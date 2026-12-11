@@ -52,7 +52,13 @@ const shapesOf = (page, { hovered = null, samples = 0 } = {}) =>
           )
         )
       );
-      return JSON.parse(JSON.stringify({ shapes, tops, constants, sampled }));
+      // The keys in the order they are drawn, arrows and pieces together
+      const order = suggestionShapes
+        .drawOrder(shapes)
+        .map((shape) => shape.key);
+      return JSON.parse(
+        JSON.stringify({ shapes, tops, constants, sampled, order })
+      );
     },
     { hovered, samples }
   );
@@ -302,6 +308,20 @@ test("strongest first, a hovered one first of all", async ({ page }) => {
   // A hover that names nothing on the board dims nothing
   const other = await shapesOf(page, { hovered: "b5" });
   expect(other.shapes).toEqual(plain.shapes);
+
+  // Drawn in one order, arrows and pieces together: strongest first, a
+  // hovered one first of all, whichever it is
+  expect(plain.order).toEqual(["4c2+112", "c2+", "e3<", "a1"]);
+  expect(hovered.order).toEqual(["e3<", "4c2+112", "c2+", "a1"]);
+  const piece = await shapesOf(page, { hovered: "a1" });
+  expect(piece.order).toEqual(["a1", "4c2+112", "c2+", "e3<"]);
+  await seedSuggestions(page, [
+    STACK_MOVES[0],
+    { ptn: "a1", evaluation: 20 },
+    ...STACK_MOVES.slice(1),
+  ]);
+  const between = await shapesOf(page);
+  expect(between.order).toEqual(["4c2+112", "a1", "c2+", "e3<"]);
 });
 
 test("small pieces lay out as the 2D board's icons", async ({ page }) => {

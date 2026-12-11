@@ -373,3 +373,20 @@ export function suggestionShapes({ moves, board, squares, hovered = null }) {
   }
   return { arrows: sortedArrows, pieces: sortedPieces };
 }
+
+// The arrows and pieces of `shapes` (as suggestionShapes gives them) in one
+// list, in the order they are drawn: strongest first, whether arrow or
+// piece, and a hovered one (the one not `dimmed` while others are) first of
+// all; arrows before pieces, each as given, among equals. Each drawn later
+// lies behind those before it where they meet.
+export function drawOrder({ arrows = [], pieces = [] } = {}) {
+  return [...arrows, ...pieces]
+    .map((shape, i) => [shape, i])
+    .sort(
+      ([a, i], [b, j]) =>
+        Boolean(a.dimmed) - Boolean(b.dimmed) ||
+        b.strength - a.strength ||
+        i - j
+    )
+    .map(([shape]) => shape);
+}
