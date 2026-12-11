@@ -2540,15 +2540,19 @@ const SINCE_PASTED = {
     materials.board.scale = 0.4;
   },
 };
+// (task 70) Craig's materials for Aaron and Essence, as pasted
+// (2026-12-11), as an export writes them
+const PASTED_TASK_70 =
+  '{"all":{"texture":"wood","pattern":0.1,"scale":0.5,"uniqueness":0.5,"roughness":0.15,"sheen":0.2,"clearcoat":0,"bump":0.15,"frost":0,"cavity":0.25},"board":{"texture":"wood","pattern":0.3,"scale":0.75,"roughness":0.5,"scaleY":0.25,"scaleZ":0.5},"board2":{"texture":"none","layout":"seamless"},"panel":{"texture":"none"},"frame":{"texture":"none"}}';
 const pastedOf = (id) => {
-  const materials = JSON.parse(PASTED_MATERIALS[id]);
+  const materials = JSON.parse(PASTED_MATERIALS[id] || PASTED_TASK_70);
   (SINCE_PASTED[id] || (() => {}))(materials);
   return materials;
 };
 
 test("the built-in themes carry Craig's materials as pasted", () => {
   const { THEMES } = require("../../src/themes.js");
-  for (const id of Object.keys(PASTED_MATERIALS)) {
+  for (const id of [...Object.keys(PASTED_MATERIALS), "aaron", "essence"]) {
     const theme = THEMES.find((theme) => theme.id === id);
     expect(normalizeMaterialSet(theme.materials), id).toEqual(
       normalizeMaterialSet(pastedOf(id))

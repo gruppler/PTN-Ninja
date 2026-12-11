@@ -588,45 +588,24 @@ export const THEMES = [
       "piece-border-width": 1,
       "rings-opacity": 0.42,
     },
-    // Its 3D materials (utils/materials.js), Craig's of 2026-11-30: wood
-    // flats for both players, their capstones Everything's wood (written
-    // out with wood's piece look as it was then, so that a later look
-    // leaves them as they are), a wood board whose dark squares are plain,
-    // and the panel and frame plain; every wood at Contrast 0.3 (Craig,
-    // 2026-11-30)
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-11 (task 70),
+    // written out in full: every piece Everything's wood, smooth and faint;
+    // a wood board whose dark squares are plain; and the panel and frame
+    // plain
     materials: {
       all: {
         texture: "wood",
-        pattern: 0.3,
+        pattern: 0.1,
         scale: 0.5,
         uniqueness: 0.5,
-        roughness: 0.6,
-        sheen: 0.3,
+        roughness: 0.15,
+        sheen: 0.2,
         clearcoat: 0,
-        bump: 0.5,
+        bump: 0.15,
         frost: 0,
+        cavity: 0.25,
       },
       players: {
-        1: {
-          flat: {
-            texture: "wood",
-            pattern: 0.3,
-            scale: 0.5,
-            uniqueness: 0.5,
-            roughness: 0.6,
-            sheen: 0.3,
-            clearcoat: 0.2,
-            bump: 0.5,
-            frost: 0,
-            scaleY: null,
-            scaleZ: null,
-            layout: "alternating",
-            angle: 0,
-            rings: 0,
-            ringAngle: 0,
-            border: "ring",
-          },
-        },
         sync: true,
       },
       board: {
@@ -1440,45 +1419,24 @@ export const THEMES = [
       "piece-border-width": 1,
       "rings-opacity": 0.33,
     },
-    // Its 3D materials (utils/materials.js), Craig's of 2026-11-30: wood
-    // flats for both players, their capstones Everything's wood (written
-    // out with wood's piece look as it was then, so that a later look
-    // leaves them as they are), a wood board whose dark squares are plain,
-    // and the panel and frame plain; every wood at Contrast 0.3 (Craig,
-    // 2026-11-30)
+    // Its 3D materials (utils/materials.js), Craig's of 2026-12-11 (task 70),
+    // written out in full: every piece Everything's wood, smooth and faint;
+    // a wood board whose dark squares are plain; and the panel and frame
+    // plain
     materials: {
       all: {
         texture: "wood",
-        pattern: 0.3,
+        pattern: 0.1,
         scale: 0.5,
         uniqueness: 0.5,
-        roughness: 0.6,
-        sheen: 0.3,
+        roughness: 0.15,
+        sheen: 0.2,
         clearcoat: 0,
-        bump: 0.5,
+        bump: 0.15,
         frost: 0,
+        cavity: 0.25,
       },
       players: {
-        1: {
-          flat: {
-            texture: "wood",
-            pattern: 0.3,
-            scale: 0.5,
-            uniqueness: 0.5,
-            roughness: 0.6,
-            sheen: 0.3,
-            clearcoat: 0.2,
-            bump: 0.5,
-            frost: 0,
-            scaleY: null,
-            scaleZ: null,
-            layout: "alternating",
-            angle: 0,
-            rings: 0,
-            ringAngle: 0,
-            border: "ring",
-          },
-        },
         sync: true,
       },
       board: {
