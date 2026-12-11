@@ -2509,6 +2509,82 @@ test.describe("what moves while the rest are made", () => {
     }
   });
 
+  // A stall while a move waits for its programs, something else animating:
+  // the waiting move's landings are not heard (their sounds wait with it),
+  // so they bound no set-back; the clock is set back by all but a frame of
+  // the stall
+  test("a stall while a move waits sets the clock back past its landings", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "3"]\n\n1. a1 c3 2. b1 b3 3. b1< b3> 4. b1 b2 5. b1< b2> 6. b1 a2',
+      scene: { programDelay: 3000 },
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const run = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        const waited = scene.stats().waitedMoves;
+        const played = performance.now();
+        await $store.dispatch("game/INSERT_PLY", "b1<");
+        // (a frame drawn with the move waiting and the loop running)
+        let last = scene.stats().frames;
+        let looping = false;
+        for (let i = 0; i < 30 && !looping; i++) {
+          await frame();
+          const stats = scene.stats();
+          if (stats.frames === last) continue;
+          last = stats.frames;
+          looping = stats.moveStartedAt < played && scene.snapshot().looping;
+        }
+        const was = scene.stats();
+        const stalledAt = performance.now();
+        const until = stalledAt + 1000;
+        while (performance.now() < until);
+        const stalledBehind = scene.stats().background;
+        for (;;) {
+          await frame();
+          if (scene.stats().frames > last) break;
+        }
+        const after = scene.stats();
+        for (;;) {
+          await frame();
+          const stats = scene.stats();
+          if (stats.waitedMoves > waited && !stats.moving) break;
+        }
+        return {
+          looping,
+          stalledAt,
+          stalledBehind,
+          setBack: after.clockSetBack - was.clockSetBack,
+          startedAt: scene.stats().moveStartedAt,
+        };
+      });
+      console.log(
+        `stalled 1000 ms with the move waiting; set back ${Math.round(
+          run.setBack
+        )} ms; the move started ${Math.round(
+          run.startedAt - run.stalledAt
+        )} ms after the stall began`
+      );
+      expect(run.looping, "the loop ran while the move waited").toBe(true);
+      expect(run.stalledBehind, "the rest still made through the stall").toBe(
+        true
+      );
+      expect(
+        run.startedAt,
+        "the move waited through the stall"
+      ).toBeGreaterThan(run.stalledAt + 1000);
+      expect(run.setBack, "set back by all but a frame").toBeGreaterThan(900);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
   // Animation Speed changed while an edit holds the clock, a piece in
   // flight: the landing, and its sound, move with the new speed together
   test("a speed changed while an edit holds the clock is its landing's sound's too", async ({

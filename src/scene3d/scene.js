@@ -1132,10 +1132,13 @@ export function createScene(
     // thread, was heard as it came, or is too near to move; the piece is
     // seen landed with it)
     const sounded = at + SOUNDED_MARGIN * timeScale;
+    // (but a waiting move's: its sounds wait with it, unheard)
+    const waiting = new Set(waitingMove ? waitingMove.motions : []);
     motions.forEach((motion) => {
       if (
         (motion.kind !== "arc" && motion.kind !== "drop") ||
-        !(motion.to && motion.to.square)
+        !(motion.to && motion.to.square) ||
+        waiting.has(motion)
       ) {
         return;
       }
