@@ -245,9 +245,12 @@ const FRAME_GAPS_KEPT = 5;
 const PACE_GAPS = 3;
 const FRAME_STEP_MAX = 8 * FRAME_SECONDS;
 // A stall in the frames (catchUp): a gap more than STALL_FRAMES times the
-// frames' pace; and, while the pace is not known (the loop just begun), no
-// less than STALL_UNKNOWN seconds
+// frames' pace, and more than STALL_FLOOR seconds (frames that slow
+// suddenly, as when the background's compiles begin, are slow frames, not
+// stalls, before the pace tells it); and, while the pace is not known (the
+// loop just begun), no less than STALL_UNKNOWN seconds
 const STALL_FRAMES = 3;
+const STALL_FLOOR = 0.1;
 const STALL_UNKNOWN = 0.25;
 // How soon (s, as they pass) a landing's sound is too near to move
 // (player.js's RETIME_MARGIN): catchUp sets the clock back past none
@@ -1112,10 +1115,10 @@ export function createScene(
     // another, are no stall, nor is a frame late now and then)
     const pace = framePace();
     const gap = (performance.now() - frameReadAt) / 1000;
-    const stall =
-      frameGaps.length < PACE_GAPS
-        ? Math.max(STALL_FRAMES * pace, STALL_UNKNOWN)
-        : STALL_FRAMES * pace;
+    const stall = Math.max(
+      STALL_FRAMES * pace,
+      frameGaps.length < PACE_GAPS ? STALL_UNKNOWN : STALL_FLOOR
+    );
     if (!(gap > stall)) return;
     const at = clockNow();
     let late = Math.min(

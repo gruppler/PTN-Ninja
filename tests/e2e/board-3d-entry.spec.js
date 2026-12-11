@@ -2218,6 +2218,98 @@ test.describe("what moves while the rest are made", () => {
     });
   }
 
+  // Frames that slow suddenly while the rest are made (16 ms, then 70 ms
+  // of the page's own work in each, as when the background's compiles
+  // begin), a piece in flight: the first slow frames are no stall, and the
+  // clock keeps its pace across the change
+  test("frames slowing suddenly while the rest are made keep the clock's pace", async ({
+    playwright,
+    baseURL,
+  }) => {
+    const { browser, page } = await enterFresh(playwright, baseURL, {
+      ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      scene: { programDelay: 3000 },
+    });
+    try {
+      expect((await sceneStats(page)).background).toBe(true);
+      const run = await page.evaluate(async () => {
+        const { scene } = window.__vm.BoardScene;
+        const { $store } = window.app;
+        const frame = () => new Promise((then) => requestAnimationFrame(then));
+        let work = 0;
+        let busy = true;
+        const spin = () => {
+          if (!busy) return;
+          const until = performance.now() + work;
+          while (performance.now() < until);
+          requestAnimationFrame(spin);
+        };
+        requestAnimationFrame(spin);
+        scene.setTimeScale(0.25);
+        const played = performance.now();
+        await $store.dispatch("game/INSERT_PLY", "e1");
+        let last = scene.stats().frames;
+        // (drawn frames only)
+        const drawn = async () => {
+          for (;;) {
+            await frame();
+            const stats = scene.stats();
+            if (stats.frames === last) continue;
+            last = stats.frames;
+            return stats;
+          }
+        };
+        let onWay = 0;
+        while (onWay < 4) {
+          const stats = await drawn();
+          if (stats.moving && stats.moveStartedAt >= played) onWay++;
+        }
+        // (the clock as drawn, and the real time between the frames drawn,
+        // each frame's own gap: reading the clock would bound a set-back,
+        // and the page's work after a frame is no part of it)
+        const stats = scene.stats();
+        const from = { clock: stats.clockDrawn, stats };
+        const quick = from.stats.frameStep;
+        let to = from;
+        let real = 0;
+        for (let i = 0; i < 10; i++) {
+          if (i === 2) work = 70;
+          const stats = await drawn();
+          if (!stats.moving) break;
+          real += stats.frameGaps[stats.frameGaps.length - 1];
+          to = { clock: stats.clockDrawn, stats };
+        }
+        busy = false;
+        scene.setTimeScale(1);
+        return {
+          quick,
+          real: real / 1000,
+          clock: to.clock - from.clock,
+          frames: to.stats.frames - from.stats.frames,
+          gaps: to.stats.frameGaps,
+          background: to.stats.background,
+          setBack: to.stats.clockSetBack - from.stats.clockSetBack,
+        };
+      });
+      const rate = run.clock / (run.real * 0.25);
+      console.log(
+        `from ${Math.round(run.quick)} ms frames to ${run.gaps
+          .map(Math.round)
+          .join(", ")} ms: ${run.frames} frames over ${Math.round(
+          run.real * 1000
+        )} ms, the clock at ${rate.toFixed(
+          2
+        )} of its pace, set back ${Math.round(run.setBack)} ms`
+      );
+      expect(run.background, "still made behind it").toBe(true);
+      expect(run.frames, "frames drawn").toBeGreaterThan(6);
+      expect(rate).toBeGreaterThanOrEqual(0.95);
+      expect(appErrors(page)).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+
   // A stall while the rest are made (the frames stop for 650 ms, as when a
   // browser makes a program on the thread that puts the page on screen), a
   // piece in flight: the picture stood still, and the piece with it, set
