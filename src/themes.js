@@ -2101,15 +2101,18 @@ export const THEMES = [
     // Its 3D materials (utils/materials.js), Craig's of 2026-11-30: stone
     // pieces without a border for both players, a wood board in one piece
     // with its grain up the files, a wood panel, and a smooth stone frame in
-    // one piece (2026-11-30, in place of the metal one)
+    // one piece (2026-11-30, in place of the metal one); the pieces' stone
+    // at Contrast 0.2, Bump 0.2 and Roughness 0.15, and the frame's at
+    // Contrast 0.25 (Craig, 2026-12-11: task 70)
     materials: {
       all: {
         texture: "stone",
+        pattern: 0.2,
         uniqueness: 1,
-        roughness: 0.3,
+        roughness: 0.15,
         sheen: 0.2,
         clearcoat: 0,
-        bump: 0.5,
+        bump: 0.2,
         border: "none",
       },
       players: {
@@ -2153,7 +2156,7 @@ export const THEMES = [
       },
       frame: {
         texture: "stone",
-        pattern: 0.5,
+        pattern: 0.25,
         scale: 0.75,
         uniqueness: 1,
         roughness: 0.65,

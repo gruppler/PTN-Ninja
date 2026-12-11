@@ -2932,15 +2932,18 @@ const BUILT_IN_MATERIALS = {
   },
   // (Craig's Zen of 2026-11-30, task 25: stone pieces for both players,
   // a wood board in one piece up the files; task 27: a smooth stone frame
-  // in one piece, its Scale Y and Z linked to its Scale)
+  // in one piece, its Scale Y and Z linked to its Scale; task 70: the
+  // pieces' stone at Contrast 0.2, Bump 0.2 and Roughness 0.15, the
+  // frame's at Contrast 0.25)
   zen: {
     all: {
       texture: "stone",
+      pattern: 0.2,
       uniqueness: 1,
-      roughness: 0.3,
+      roughness: 0.15,
       sheen: 0.2,
       clearcoat: 0,
-      bump: 0.5,
+      bump: 0.2,
       border: "none",
     },
     board1: {
@@ -2967,7 +2970,7 @@ const BUILT_IN_MATERIALS = {
     },
     frame: {
       texture: "stone",
-      pattern: 0.5,
+      pattern: 0.25,
       scale: 0.75,
       scaleY: null,
       scaleZ: null,
@@ -2985,13 +2988,14 @@ const BUILT_IN_MATERIALS = {
       flat: {
         texture: "stone",
         border: "none",
+        pattern: 0.2,
         uniqueness: 1,
-        roughness: 0.3,
+        roughness: 0.15,
         sheen: 0.2,
         clearcoat: 0,
-        bump: 0.5,
+        bump: 0.2,
       },
-      flatEdge: { texture: "stone", uniqueness: 1, roughness: 0.3 },
+      flatEdge: { texture: "stone", uniqueness: 1, roughness: 0.15 },
       cap: { texture: "stone", border: "none", sheen: 0.2 },
     },
   },
