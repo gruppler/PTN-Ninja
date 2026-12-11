@@ -54,6 +54,7 @@ export default {
   Checker: "Checker",
   Chroma: "Chroma",
   Clear: "Clear",
+  "Clear Annotations": "Clear Annotations",
   Clipboard: "Clipboard",
   Clock: "Clock",
   Close: "Close",
@@ -652,6 +653,7 @@ export default {
   },
 
   hotkeys: {
+    ANNOTATIONS: "Annotations",
     CONTROLS: "Navigation Controls",
     DIALOGS: "Dialogs",
     EVAL: "Evaluation",

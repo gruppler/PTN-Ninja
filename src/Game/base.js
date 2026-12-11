@@ -73,6 +73,8 @@ export default class GameBase {
       "config",
       "history",
       "historyIndex",
+      // Rebuilding the game (undo, redo, trimming) keeps the mode it's in
+      "highlighterEnabled",
     ]);
     params.state = this.minState;
     return params;

@@ -2,7 +2,7 @@
 const { test, expect, loadPTN, goTo, settled } = require("./helpers");
 
 /**
- * The annotation mode (H): a drag draws an arrow and a click highlights a
+ * The annotation mode (A): a drag draws an arrow and a click highlights a
  * square. What's drawn belongs to the position on the board: it's kept in
  * that position's ply as an annotation note ({draw: ...}), travels with the
  * PTN, is undone as one change per stroke, shows on the board while the mode
@@ -71,7 +71,7 @@ async function steady(page) {
 }
 
 /** Press a key that turns the mode on or off, and wait for the board */
-async function toggleMode(page, key = "h") {
+async function toggleMode(page, key = "a") {
   await page.keyboard.press(key);
   await steady(page);
 }
@@ -115,7 +115,7 @@ test.describe("drawing", () => {
     await fresh(page);
   });
 
-  test("H turns the mode on; a drag draws an arrow, snapped to the file", async ({
+  test("A turns the mode on; a drag draws an arrow, snapped to the file", async ({
     page,
   }) => {
     await toggleMode(page);
@@ -350,15 +350,49 @@ test.describe("keys", () => {
     expect((await game(page)).annotating).toBe(false);
   });
 
-  test("A shows and hides the Suggestion Bar, as before", async ({ page }) => {
+  test("C clears the position's annotations in the mode, and nothing outside it", async ({
+    page,
+  }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "a5");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await toggleMode(page);
+    await page.keyboard.press("c");
+    // Outside the mode, C leaves the hidden annotations alone
+    expect((await game(page)).arrows).toEqual(["a2>a5"]);
+
+    await toggleMode(page);
+    await page.keyboard.press("c");
+    await expect.poll(async () => (await game(page)).arrows).toEqual([]);
+    // With nothing left, C closes the mode
+    await toggleMode(page, "c");
+    expect((await game(page)).annotating).toBe(false);
+  });
+
+  test("Shift+A shows and hides the Suggestion Bar", async ({ page }) => {
     const bar = () =>
       page.evaluate(() => window.app.$store.state.ui.showToolbarAnalysis);
     const before = await bar();
-    await page.keyboard.press("a");
+    await page.keyboard.press("Shift+A");
     await expect.poll(bar).toBe(!before);
-    await page.keyboard.press("a");
+    await page.keyboard.press("Shift+A");
     await expect.poll(bar).toBe(before);
     expect((await game(page)).annotating).toBe(false);
+  });
+
+  test("undoing a stroke keeps the mode on", async ({ page }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "a5");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await game(page)).arrows).toEqual([]);
+    expect((await game(page)).annotating).toBe(true);
+    await expect(
+      page.locator(".mdi-format-color-highlight").first()
+    ).toBeVisible();
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a5"]);
+    expect((await game(page)).annotating).toBe(true);
   });
 });
 

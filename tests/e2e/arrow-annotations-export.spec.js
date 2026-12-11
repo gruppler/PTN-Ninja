@@ -147,16 +147,66 @@ test.describe("drawn arrows in exports", () => {
     }
   });
 
-  test("a GIF leaves them out", async ({ page }) => {
-    await setup(page, {
-      mode: true,
-      arrows: [RED],
-      squares: { c1: "#00ff00" },
+  test("a GIF takes each position's annotations for its frame, in the mode", async ({
+    page,
+  }) => {
+    await setup(page, {});
+    // On the positions after c3 and after c4
+    await page.evaluate(async () => {
+      const store = window.app.$store;
+      const id = (text) =>
+        window.app.$game.plies.find((p) => p.text === text).id;
+      await store.dispatch("game/SET_POSITION_ANNOTATIONS", {
+        plyID: id("c3"),
+        squares: { c1: "#00ff00" },
+      });
+      await store.dispatch("game/SET_POSITION_ANNOTATIONS", {
+        plyID: id("c4"),
+        arrows: [{ from: "a2", to: "a5", color: "#ff0000" }],
+      });
+    });
+    await page.evaluate(async () => {
+      const store = window.app.$store;
+      await store.dispatch("ui/SET_UI", [
+        "gifConfig",
+        { ...store.state.ui.gifConfig, plyRange: { min: 0, max: 3 } },
+      ]);
     });
     await openDialog(page, "gif", "GIFConfig");
     const options = await fromDialog(page, "GIFConfig", "vm.options");
-    expect(options.arrows).toBeUndefined();
-    expect(options.highlighter).toBeUndefined();
+    // The first position, then after a1, e5, c3 and c4
+    expect(options.highlighterByFrame).toEqual([
+      null,
+      null,
+      null,
+      { c1: "#00ff00" },
+      null,
+    ]);
+    expect(options.arrowsByFrame).toEqual([null, null, null, null, [RED]]);
+    expect(options.arrowOpacity).toBe(60);
+    // The server's request carries them as JSON, and the options stay as
+    // they were
+    const url = decodeURIComponent(
+      await fromDialog(page, "GIFConfig", "vm.url")
+    );
+    expect(url).toContain(
+      "arrowsByFrame=" + JSON.stringify([null, null, null, null, [RED]])
+    );
+    expect(
+      Array.isArray(
+        await fromDialog(page, "GIFConfig", "vm.options.arrowsByFrame")
+      )
+    ).toBe(true);
+    await closeDialog(page);
+
+    // Outside the mode, none
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", false)
+    );
+    await openDialog(page, "gif", "GIFConfig");
+    const hidden = await fromDialog(page, "GIFConfig", "vm.options");
+    expect(hidden.highlighterByFrame).toBeUndefined();
+    expect(hidden.arrowsByFrame).toBeUndefined();
     await closeDialog(page);
   });
 });

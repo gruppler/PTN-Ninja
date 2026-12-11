@@ -3,7 +3,7 @@
     v-if="gameExists"
     class="non-selectable"
     view="lHr LpR lFr"
-    v-shortkey="hotkeys.MISC"
+    v-shortkey="miscHotkeys"
     @shortkey="miscShortkey"
   >
     <q-header elevated class="bg-ui">
@@ -515,6 +515,9 @@ export default {
     isAnnotating() {
       return this.isHighlighting;
     },
+    miscHotkeys() {
+      return { ...HOTKEYS.MISC, ...HOTKEYS.ANNOTATIONS };
+    },
     isEditingTPS() {
       return this.$store.state.game.editingTPS !== undefined;
     },
@@ -990,6 +993,9 @@ export default {
     },
     miscShortkey({ srcKey }) {
       switch (srcKey) {
+        case "clear":
+          this.$store.dispatch("game/CLEAR_ANNOTATIONS_OR_CLOSE");
+          break;
         case "focusGame":
           this.$refs.gameSelector.$refs.select.showPopup();
           break;

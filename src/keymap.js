@@ -51,7 +51,10 @@ export const HOTKEYS = {
     color5: ["4"],
     color6: ["5"],
     clear: ["esc"],
-    toggle: ["h"],
+    toggle: ["a"],
+  },
+  ANNOTATIONS: {
+    clear: ["c"],
   },
   MOVES: {
     selectDropFriendly: ["`"],
@@ -95,7 +98,7 @@ export const HOTKEYS = {
     showText: ["w"],
     showAnalysisBoard: ["v"],
     toggleAnalysisVisuals: ["shift", "v"],
-    showToolbarAnalysis: ["a"],
+    showToolbarAnalysis: ["shift", "a"],
     showAllBranches: ["shift", "b"],
     axisLabels: ["x"],
     axisLabelsSmall: ["shift", "x"],
@@ -169,6 +172,9 @@ export const HOTKEY_NAMES = {
     color6: "theme.primary",
     clear: "Clear",
     toggle: "Annotate",
+  },
+  ANNOTATIONS: {
+    clear: "Clear Annotations",
   },
   MOVES: {
     selectDropFriendly: "Select/Drop Next Friendly",

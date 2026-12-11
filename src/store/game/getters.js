@@ -118,14 +118,18 @@ const NO_ANNOTATIONS = Object.freeze({
   arrows: Object.freeze([]),
 });
 
-// The highlights and arrows saved with the current position, from its ply's
-// annotation note
-export const positionAnnotations = (state, getters) => {
+// The highlights and arrows saved with the position a ply made (or with the
+// first position, for -1), from the ply's annotation note
+export const plyAnnotations = (state) => (plyID) => {
   const notes = state.comments && state.comments.notes;
-  const plyNotes = notes && notes[getters.positionPlyID];
+  const plyNotes = notes && notes[plyID];
   const note = plyNotes && plyNotes.find((note) => note.annotation);
   return note ? note.annotation : NO_ANNOTATIONS;
 };
+
+// The highlights and arrows saved with the current position
+export const positionAnnotations = (state, getters) =>
+  getters.plyAnnotations(getters.positionPlyID);
 
 // What the board shows: only in the annotation mode, the stroke being drawn
 // or the position's saved annotations

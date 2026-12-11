@@ -1566,8 +1566,9 @@ export const CLEAR_ANNOTATIONS = ({ dispatch, getters }) => {
   }
 };
 
-// What both the Clear button and Esc do in the annotation mode: remove the
-// current position's annotations, or close the mode if it has none
+// What the Clear button, Esc and C do in the annotation mode: remove the
+// current position's annotations, or close the mode if it has none. Outside
+// the mode they do nothing, so a stray C never erases hidden annotations.
 export const CLEAR_ANNOTATIONS_OR_CLOSE = ({ dispatch, state, getters }) => {
   if (!getters.isAnnotating) {
     return;
