@@ -238,18 +238,26 @@ const firstFrameDrawn = (page) =>
     .toBe(true);
 
 // Waits until the scene has drawn nothing for a second, and nothing is
-// still made behind its first frame
+// still made behind its first frame, nor a frame asked for (a page the
+// browser gives no frame, as while the GPU is busy, draws nothing either)
 const sceneAtRest = async (page) => {
   let last = -1;
   let still = 0;
   await expect
     .poll(
       async () => {
-        const { frames, background } = await page.evaluate(() =>
-          window.__vm.BoardScene.scene.stats()
+        const { frames, background, frameRequested } = await page.evaluate(
+          () => {
+            const { scene } = window.__vm.BoardScene;
+            return {
+              ...scene.stats(),
+              frameRequested: scene.snapshot().frameRequested,
+            };
+          }
         );
         // (and nothing still made behind the first frame)
-        still = frames === last && !background ? still + 1 : 0;
+        still =
+          frames === last && !background && !frameRequested ? still + 1 : 0;
         last = frames;
         return still >= 2;
       },
