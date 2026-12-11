@@ -1209,7 +1209,7 @@ export default {
         if (seen) {
           player.resume(this.suspendedSounds, back);
         } else {
-          player.forget(this.suspendedSounds);
+          player.dropSuspended(this.suspendedSounds);
         }
         this.suspendedSounds = null;
       }

@@ -54,7 +54,7 @@ const making = new Set();
 // those not claimed
 let held = [];
 let heldTimer = null;
-// The landings suspend has held and resume or forget not yet taken (each
+// The landings suspend has held and resume or dropSuspended not yet taken (each
 // suspend's list), which retime moves with the rest
 const suspendedNow = new Set();
 // Landings waiting for a suspended context to start, each until the time, on
@@ -345,7 +345,7 @@ export const player = {
    * unseen (the 3D board left, its context lost, or let go)
    * @param {object[]} suspended
    */
-  forget(suspended) {
+  dropSuspended(suspended) {
     suspendedNow.delete(suspended);
     suspended.forEach(({ slot }) => {
       // (a sound started ahead was stopped as it was suspended)
@@ -767,7 +767,7 @@ function makeInTime(context, sound, start, ahead, request = null) {
     fallbacks.delete(timer);
     making.delete(slot);
   };
-  // (never heard: player.forget's)
+  // (never heard: player.dropSuspended's)
   slot.cancel = finish;
   // Whether the sound is still wanted: not if its context is gone, nor if
   // its time has passed, when it is dropped

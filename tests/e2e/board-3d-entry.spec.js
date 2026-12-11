@@ -1771,7 +1771,8 @@ test.describe("what moves while the rest are made", () => {
 
   // A landing put off with the clock (an edit's frame held for its
   // programs) when 3D is left, or its context lost: its piece is put down
-  // unseen, and the landing is never heard
+  // unseen, and the landing is never heard, even one whose sound was still
+  // being made (none made ahead, the worker held back)
   for (const how of ["3D left", "the context lost"]) {
     test(`a landing held with the clock is dropped: ${how}`, async ({
       playwright,
@@ -1784,6 +1785,24 @@ test.describe("what moves while the rest are made", () => {
       try {
         await fakeAudio(page, { started: true });
         expect((await sceneStats(page)).background).toBe(true);
+        await page.evaluate(() => {
+          // (nothing made ahead, and nothing made again for a minute; every
+          // sound asked of the worker reaching it 3 s late)
+          window.app.$sound.player.forget(null, { wait: 60000 });
+          const post = Worker.prototype.postMessage;
+          window.__held = 0;
+          Worker.prototype.postMessage = function (message, transfer) {
+            if (message && message.type === "synth") {
+              window.__held++;
+              setTimeout(() => {
+                window.__held--;
+                post.call(this, message, transfer);
+              }, 3000);
+            } else {
+              post.call(this, message, transfer);
+            }
+          };
+        });
         const held = await page.evaluate(async () => {
           const { scene } = window.__vm.BoardScene;
           const { $store } = window.app;
@@ -1808,12 +1827,15 @@ test.describe("what moves while the rest are made", () => {
             clock: scene.now() === from,
             moving: scene.stats().moving,
             suspended: (window.__vm.BoardScene.suspendedSounds || []).length,
+            making: window.__held,
           };
         });
-        // (the clock held, a piece in the air, its landing put off)
+        // (the clock held, a piece in the air, its landing put off, its
+        // sound still being made)
         expect(held.clock, "the clock held").toBe(true);
         expect(held.moving, "moving").toBeGreaterThan(0);
         expect(held.suspended, "landings put off").toBeGreaterThan(0);
+        expect(held.making, "sounds still being made").toBeGreaterThan(0);
         const left = await page.evaluate(() => performance.now());
         if (how === "3D left") {
           await choose(page, "2d");
@@ -1831,6 +1853,13 @@ test.describe("what moves while the rest are made", () => {
             .toBe("lost");
         }
         await frames(page, 60);
+        // (and after the worker has answered: every sound held back made)
+        await expect
+          .poll(() => page.evaluate(() => window.__held), { timeout: 10000 })
+          .toBe(0);
+        await page.evaluate(() =>
+          window.app.$sound.player.makeSound("flat", { seed: 1 })
+        );
         const heard = await page.evaluate(
           (left) => window.__started.filter(({ at }) => at >= left),
           left
