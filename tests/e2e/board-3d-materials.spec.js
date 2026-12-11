@@ -1732,14 +1732,25 @@ for (const tier of TIERED)
         if (texture === "metal") {
           await setMaterials(
             page,
-            allOf(texture, { pattern: 0, uniqueness: 1, ...matte(texture) })
+            allOf(texture, {
+              pattern: 0,
+              uniqueness: 1,
+              cavity: 0,
+              ...matte(texture),
+            })
           );
           plain = await means();
         }
         for (const pattern of [0.5, 1]) {
+          // (Cavity 0: this test measures the pattern's mean; Cavity has its own tests)
           await setMaterials(
             page,
-            allOf(texture, { pattern, uniqueness: 1, ...matte(texture) })
+            allOf(texture, {
+              pattern,
+              uniqueness: 1,
+              cavity: 0,
+              ...matte(texture),
+            })
           );
           const mean = await means();
           [0, 1].forEach((kind) =>
@@ -2386,6 +2397,8 @@ test("wood's colour variation keeps a saturated colour's mean and hue", async ({
         (set[slot] = {
           ...textureDefaults("wood", "board"),
           uniqueness: 1,
+          // (Cavity 0: this test measures the grain's colour; Cavity has its own tests)
+          cavity: 0,
           ...fields,
         })
     );
@@ -2831,7 +2844,8 @@ test("close up, wood's end grain and stone's relief keep task 48's measure", asy
     for (const bump of [0, 1]) {
       await setMaterials(
         page,
-        allOf(texture, { pattern: 0, uniqueness: 0, bump })
+        // (Cavity 0: this test measures the bump; Cavity has its own tests)
+        allOf(texture, { pattern: 0, uniqueness: 0, bump, cavity: 0 })
       );
       sd.push((await patches3D(page, [spot]))[0].sd);
     }
@@ -4772,12 +4786,18 @@ test("bump draws no ticks where a piece's slots meet", async ({ page }) => {
   await setUI(page, "board3DZoom", 3);
   await sceneAtRest(page);
   const dots = {};
-  const border = allOf("wood", { pattern: 0, bump: 1 });
-  border.players[1].flatBorder = { texture: "wood", pattern: 0, bump: 0 };
+  // (Cavity 0: this test measures the bump; Cavity has its own tests)
+  const border = allOf("wood", { pattern: 0, bump: 1, cavity: 0 });
+  border.players[1].flatBorder = {
+    texture: "wood",
+    pattern: 0,
+    bump: 0,
+    cavity: 0,
+  };
   const count = async () => {
-    await setMaterials(page, allOf("wood", { pattern: 0, bump: 0 }));
+    await setMaterials(page, allOf("wood", { pattern: 0, bump: 0, cavity: 0 }));
     const flat = await dotsRound(page, 12);
-    await setMaterials(page, allOf("wood", { pattern: 0, bump: 1 }));
+    await setMaterials(page, allOf("wood", { pattern: 0, bump: 1, cavity: 0 }));
     const bumped = await dotsRound(page, 12);
     await setMaterials(page, border);
     const borderFlat = await dotsRound(page, 12);
@@ -4802,7 +4822,8 @@ test("bump draws no ticks where a piece's slots meet", async ({ page }) => {
 
 test("bump keeps the colour from straight above", async ({ page }) => {
   await show(page, "classic", WHITE_CAP, [0, 0]);
-  await setMaterials(page, allOf("stone", { pattern: 0, bump: 1 }));
+  // (Cavity 0: this test measures the bump; Cavity has its own tests)
+  await setMaterials(page, allOf("stone", { pattern: 0, bump: 1, cavity: 0 }));
   const spots = await spotsOf(page);
   const [top] = await patches3D(page, [{ ...spots.centre, half: 0.15 }]);
   expect(colorMatches(top.mean, rgbOf("#cfd8dc")), `${top.mean}, #cfd8dc`).toBe(
@@ -4829,13 +4850,14 @@ test("bump keeps the colour from straight above, close up", async ({
     if (texture === "metal") {
       await setMaterials(
         page,
-        allOf(texture, { pattern: 0, bump: 0, ...matte(texture) })
+        allOf(texture, { pattern: 0, bump: 0, cavity: 0, ...matte(texture) })
       );
       plain = await pieceTops(page, 0.13);
     }
+    // (Cavity 0: this test measures the bump; Cavity has its own tests)
     await setMaterials(
       page,
-      allOf(texture, { pattern: 0, bump: 1, ...matte(texture) })
+      allOf(texture, { pattern: 0, bump: 1, cavity: 0, ...matte(texture) })
     );
     const tops = await pieceTops(page, 0.13);
     tops.forEach((top, i) =>
@@ -6738,6 +6760,8 @@ test("wood's Contrast follows the panel's woodShade and woodContrastMax", async 
           (set[slot] = {
             ...textureDefaults("wood", "board"),
             uniqueness: 1,
+            // (Cavity 0: this test measures the grain's colour; Cavity has its own tests)
+            cavity: 0,
             pattern,
           })
       );
