@@ -56,8 +56,9 @@ const enter3D = async (
 };
 
 // What the scene holds of the suggestions: the shapes last given, each
-// one's opacity now and where it is going, how many of each it draws, and
-// the shader programs made so far
+// one's opacity now and where it is going (in the order they are drawn),
+// whether shapes given wait for the next frame, how many of each it draws,
+// and the shader programs made so far
 const drawn = (page) =>
   page.evaluate(() => {
     const { scene } = window.__vm.BoardScene;
@@ -67,24 +68,30 @@ const drawn = (page) =>
       JSON.stringify({
         shapes: shot.suggestions,
         state: shot.suggestionState,
+        waiting: shot.suggestionsWaiting,
         count: stats.suggestions,
         programs: stats.programs,
       })
     );
   });
 
-// Once every suggestion is where it is going
+// Once every suggestion is where it is going, none given waiting to be
+// shown: what the scene then holds
 const settled = async (page) => {
+  let shown = null;
   await expect
     .poll(
       async () => {
-        const { state } = await drawn(page);
-        return state.every(({ opacity, target }) => opacity === target);
+        shown = await drawn(page);
+        return (
+          !shown.waiting &&
+          shown.state.every(({ opacity, target }) => opacity === target)
+        );
       },
       { timeout: 30000 }
     )
     .toBe(true);
-  return drawn(page);
+  return shown;
 };
 
 // The colour shown at a point of the board's space, as the page shows it:
@@ -907,10 +914,14 @@ test("a stronger placement shows through a weaker arrow's head", async ({
   // stronger one
   const weakerArrow = await measure({ placement: 45, arrow: 40 });
   // Where the head and the placement meet, as the eye sees them: where
-  // each alone shows
+  // each alone shows, the placement by a margin. (Under the weaker head,
+  // at about 0.56, only 0.44 of the placement's difference from the board
+  // is left to tell "both" from the arrow alone: 30 levels leaves 13, over
+  // twice colorMatches' tolerance.)
+  const spread = (a, b) => Math.max(...a.map((c, i) => Math.abs(c - b[i])));
   const meet = weakerArrow.filter(
     ({ bare, arrow, piece }) =>
-      !colorMatches(arrow, bare) && !colorMatches(piece, bare)
+      !colorMatches(arrow, bare) && spread(piece, bare) >= 30
   );
   // and of those, where the head is the nearer (where the placement is,
   // drawn first, it alone shows)
@@ -2056,11 +2067,12 @@ test("hovering a suggestion dims the others", async ({ page }) => {
       );
     });
     await hover(null);
-    await expect
-      .poll(async () => (await drawn(page)).shapes.arrows[0].key)
-      .toBe("4c2+112");
-    const back = await settled(page);
     // Strongest first again
+    await expect
+      .poll(async () => (await drawn(page)).state.map(({ key }) => key))
+      .toEqual(["4c2+112", "e3<", "a1"]);
+    const back = await settled(page);
+    expect(back.shapes.arrows[0].key).toBe("4c2+112");
     expect(back.state.map(({ key }) => key)).toEqual(["4c2+112", "e3<", "a1"]);
     back.state.forEach(({ key, opacity }) => {
       expect(opacity, key).toBeCloseTo(strength[key], 6);
@@ -2088,18 +2100,26 @@ const bar = (page) =>
       JSON.stringify(window.__vm.BoardScene.scene.snapshot().evalBar || null)
     )
   );
-// The bar once it has stopped moving
+// The bar once it has stopped moving, as the scene judges it: neither
+// sliding nor fading
 const barAtRest = async (page) => {
-  let last = null;
+  let shown = null;
   await expect
     .poll(async () => {
-      const now = JSON.stringify(await bar(page));
-      const still = now === last;
-      last = now;
-      return still;
+      const { moving, bar } = await page.evaluate(() => {
+        const shot = window.__vm.BoardScene.scene.snapshot();
+        return JSON.parse(
+          JSON.stringify({
+            moving: shot.evalBarMoving,
+            bar: shot.evalBar || null,
+          })
+        );
+      });
+      shown = bar;
+      return moving;
     })
-    .toBe(true);
-  return bar(page);
+    .toBe(false);
+  return shown;
 };
 const expectSegments = (shown, wanted) => {
   expect(shown.segments.map((segment) => segment.key)).toEqual(

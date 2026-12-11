@@ -54,6 +54,11 @@
 // A change fades over the squares' marks' FADE_DURATION: a suggestion that
 // stays eases to its new strength, one that goes eases out and is then
 // dropped. The scene runs `step` in its frame loop meanwhile.
+// The order, though, changes at once: where two suggestions overlap and
+// their strengths cross (an arrow and a placement, as two arrows), the
+// one in front of the other goes from blended over it to cutting it, or
+// back, in one frame. At the crossing they are as strong as each other,
+// so the change is slight.
 import {
   BackSide,
   BufferAttribute,

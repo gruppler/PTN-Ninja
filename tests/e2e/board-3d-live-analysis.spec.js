@@ -391,20 +391,29 @@ const bar = (page) =>
       JSON.stringify(window.__vm.BoardScene.scene.snapshot().evalBar || null)
     )
   );
+// The bar once it has stopped moving, as the scene judges it: neither
+// sliding nor fading
 const barAtRest = async (page) => {
-  let last = null;
+  let shown = null;
   await expect
     .poll(
       async () => {
-        const now = JSON.stringify(await bar(page));
-        const still = now === last;
-        last = now;
-        return still;
+        const { moving, bar } = await page.evaluate(() => {
+          const shot = window.__vm.BoardScene.scene.snapshot();
+          return JSON.parse(
+            JSON.stringify({
+              moving: shot.evalBarMoving,
+              bar: shot.evalBar || null,
+            })
+          );
+        });
+        shown = bar;
+        return moving;
       },
       { timeout: 30000 }
     )
-    .toBe(true);
-  return bar(page);
+    .toBe(false);
+  return shown;
 };
 // The pixels drawn per point of evaluation where player 1's segment ends
 // (at `to`, 0 to 1 along the panel), as the 3D camera shows it: tilt,
