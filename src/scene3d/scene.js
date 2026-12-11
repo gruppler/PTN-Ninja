@@ -234,6 +234,15 @@ const KINDS = ["flat", "wall", "cap"];
 // A frame, in seconds, as the clock is held a frame on from the picture
 // (holdClock)
 const FRAME_SECONDS = 1 / 60;
+// A held clock goes on by a frame as the frames are drawn now (the middle of
+// the last FRAME_GAPS_KEPT gaps between the loop's frames, those no longer
+// than FRAME_STEP_MAX seconds: a longer one was held up by work, or began
+// the loop), and no less than FRAME_SECONDS
+const FRAME_GAPS_KEPT = 5;
+const FRAME_STEP_MAX = 4 * FRAME_SECONDS;
+// How often (ms) a move waiting for its programs, with nothing else moving,
+// is looked at to see whether it may start
+const WAIT_POLL_MS = 50;
 // (the faded pieces' meshes' keys end in FADED, glass.js's)
 // How near a piece's base must be to another's top, in squares, to lie on it
 const STACK_TOLERANCE = 0.01;
@@ -777,6 +786,13 @@ export function createScene(
   // is drawn now, by id: the target itself when the piece is at rest
   let placed = [];
   let shown = new Map();
+  // The pieces a move put off whole places that were not drawn before it
+  // (unplayed pieces hidden: none waited in the reserve), by id: not drawn
+  // until it starts (takeOver), as they would not be had it not waited
+  let unshown = new Set();
+  // (placed, less those)
+  const drawnPlaced = () =>
+    unshown.size ? placed.filter((piece) => !unshown.has(piece.id)) : placed;
   // Whether a piece has been moved since its matrix was last written
   let piecesMoved = false;
   // While the board turns, the pieces riding it as they were before it
@@ -972,6 +988,18 @@ export function createScene(
   // ended in was drawn at the held clock, its cost (the first in a new look)
   // none of the clock's
   let goOnNext = false;
+  // The real time (s) between the last few frames drawn, and when the last
+  // was: a frame's step on the clock, where a hold sets it (frameStep), is
+  // as long as the frames are, so that edits made every frame (a slider
+  // dragged) slow nothing that moves
+  const frameGaps = [];
+  let lastDrawnAt = null;
+  const frameStep = () => {
+    if (!frameGaps.length) return FRAME_SECONDS;
+    const sorted = [...frameGaps].sort((a, b) => a - b);
+    const typical = sorted[Math.floor(sorted.length / 2)];
+    return Math.min(FRAME_STEP_MAX, Math.max(FRAME_SECONDS, typical));
+  };
   // The latest clock read for anything (a frame's step, a motion, a turn or
   // an easing started from it): a hold never sets the clock back past it (a
   // motion ended there is over, and one started there would stand still)
@@ -1003,16 +1031,16 @@ export function createScene(
   const holdClock = () => {
     if (clockHeldAt !== null) return;
     const at = clockNow();
-    // (a frame on from the picture, and never back past what was read)
+    // (a frame on from the picture, as the frames are drawn now, though
+    // that is a little ahead of now: a hold every frame, a slider dragged,
+    // then moves what flies on a frame in each, evenly; and never back past
+    // what was read)
     clockBase =
       drawnClock === null
         ? at
-        : Math.max(
-            Math.min(given, at),
-            Math.min(at, drawnClock + FRAME_SECONDS * timeScale)
-          );
+        : Math.max(Math.min(given, at), drawnClock + frameStep() * timeScale);
     clockBack = timeScale > 0 ? (at - clockBase) / timeScale : 0;
-    counts.clockSetBack += clockBack * 1000;
+    counts.clockSetBack += Math.max(0, clockBack) * 1000;
     clockHeldAt = performance.now();
     if (onClockHeld) onClockHeld(true, clockBack);
   };
@@ -1139,11 +1167,15 @@ export function createScene(
       takeOver(now, deferred);
     } else if (deferred && end === "dropped") {
       // (where it was going, with nothing on the way)
+      unshown = new Set();
       stopMotions();
       shown = new Map(placed.map((piece) => [piece.id, piece]));
       piecesMoved = true;
     }
     if (end === "cut") {
+      // (the change that cut it places them)
+      unshown = new Set();
+      piecesMoved = true;
       if (told && onMoveCut) onMoveCut();
       return;
     }
@@ -1387,7 +1419,7 @@ export function createScene(
     }
     let settled = false;
     // (the frame after the one a hold ended in: a frame on from it)
-    if (goOnNext) goOn(FRAME_SECONDS);
+    if (goOnNext) goOn(frameStep());
     const now = clock();
     // A move waiting for its programs starts once they are ready, from
     // where its pieces stand; until then they stand there
@@ -1464,6 +1496,8 @@ export function createScene(
       // holdFrames, which hold every frame)
       if (hold) holdClock();
       counts.heldFrames++;
+      // (what it would have left out, drawn: nothing is shown new)
+      counts.leftOut = unready.length;
       invalidate();
       if (settled && onSettled) {
         onSettled();
@@ -1479,6 +1513,17 @@ export function createScene(
     // as the next frame begins)
     if (clockHeldAt !== null) goOnNext = true;
     drawnClock = now;
+    // (the loop's frames: one drawn at once besides them is no gap, nor is
+    // the time at rest before the loop began, or work that held one up)
+    if (looped) {
+      const drawnAt = performance.now();
+      const gap = lastDrawnAt === null ? null : (drawnAt - lastDrawnAt) / 1000;
+      if (gap !== null && gap <= FRAME_STEP_MAX) {
+        frameGaps.push(gap);
+        if (frameGaps.length > FRAME_GAPS_KEPT) frameGaps.shift();
+      }
+      lastDrawnAt = drawnAt;
+    }
     unready.forEach((object) => (object.visible = false));
     counts.leftOut = unready.length;
     if (unready.length) counts.leftOutFrames++;
@@ -1572,7 +1617,7 @@ export function createScene(
     counts.calls = renderer.info.render.calls;
     counts.triangles = renderer.info.render.triangles;
     // (no next frame comes where nothing moves: on from here)
-    if (goOnNext && !busy()) resumeClock();
+    if (goOnNext && !looping()) resumeClock();
     if (settled && onSettled) {
       onSettled();
     }
@@ -1588,6 +1633,43 @@ export function createScene(
   // Whether the frame loop runs: while something animates or the view moves
   const busy = () =>
     (animations.length > 0 || driver !== null || waitingMove !== null) && !lost;
+  // Whether the frame loop runs: while something animates or the view
+  // moves. A move waiting for its programs with nothing else moving draws
+  // no frame of an unchanged picture: whether it may start is looked at
+  // every WAIT_POLL_MS (and the background's wake gives a frame for what a
+  // frame waited for), and a frame is drawn once it may.
+  const looping = () => {
+    if (lost) return false;
+    if (driver !== null) return true;
+    if (!waitingMove) return animations.length > 0;
+    // (the waiting move's own motions and fades stand still)
+    const own = new Set(waitingMove.motions);
+    const fades = new Set(waitingMove.fades);
+    return (
+      animations.some((animation) => animation !== pieceMotion) ||
+      [...motions.values()].some((motion) => !own.has(motion)) ||
+      [...fadeLater.keys()].some((id) => !fades.has(id))
+    );
+  };
+  let waitPoll = null;
+  const pollWaiting = () => {
+    if (waitPoll !== null || !waitingMove || looping()) return;
+    waitPoll = setTimeout(() => {
+      waitPoll = null;
+      if (!waitingMove || paused || disposed || lost || looping()) return;
+      if (!background || background.canStart(waitingMove.objects)) {
+        invalidate();
+      } else {
+        pollWaiting();
+      }
+    }, WAIT_POLL_MS);
+  };
+  // (a frame drawn: the next, while the loop runs; else a look at the move
+  // waiting, if one does)
+  const loopOn = () => {
+    if (looping()) invalidate();
+    else pollWaiting();
+  };
 
   // Whether nothing animates or waits to, and the view is not driven
   const atRest = () => !animations.length && driver === null && queued === null;
@@ -1601,9 +1683,7 @@ export function createScene(
     pending = requestAnimationFrame(() => {
       pending = null;
       draw(true);
-      if (busy()) {
-        invalidate();
-      }
+      loopOn();
     });
   };
 
@@ -1619,9 +1699,7 @@ export function createScene(
     } finally {
       drawingNow = false;
     }
-    if (busy()) {
-      invalidate();
-    }
+    loopOn();
   };
 
   // Draws a frame now, or, while the frame loop runs, leaves it to the loop's
@@ -2676,10 +2754,11 @@ export function createScene(
   const writePieces = () => {
     Object.values(groups).forEach((group) => (group.length = 0));
     above.clear();
-    const drawn = placed.map((piece) => shown.get(piece.id) || piece);
+    const list = drawnPlaced();
+    const drawn = list.map((piece) => shown.get(piece.id) || piece);
     // Faded or not as placed, but for a piece being buried, which fades as
     // its burier lands
-    const faded = placed.map(
+    const faded = list.map(
       (piece) => Boolean(piece.faded) && !fadeLater.has(piece.id)
     );
     // A piece keeps it all the way to its place
@@ -2700,7 +2779,7 @@ export function createScene(
         const where = stackKey(piece);
         (columns[where] = columns[where] || []).push(piece);
       }
-      if (placed[i].lifted) {
+      if (list[i].lifted) {
         lifted.add(piece.id);
       }
     });
@@ -2729,7 +2808,7 @@ export function createScene(
     drawn.forEach((piece, i) => {
       const id = piece.id;
       let shade =
-        piece === placed[i] || (motions.has(id) && !underWay.has(id))
+        piece === list[i] || (motions.has(id) && !underWay.has(id))
           ? piece
           : null;
       if (!shade && nearness.has(id) && floors.get(id) <= STACK_TOLERANCE) {
@@ -3140,6 +3219,7 @@ export function createScene(
   // where its pieces are drawn, those still in flight at the speed they
   // have, as setPieces would have started it then
   const takeOver = (now, { was, jump, together }) => {
+    unshown = new Set();
     if (motions.size) placeMoving(now);
     // (the faded looks put off for the motions it takes over, kept)
     const fading = new Map(fadeLater);
@@ -3200,11 +3280,16 @@ export function createScene(
       stopMotions();
       deferral.running.forEach((motion, id) => motions.set(id, motion));
       deferral.fading.forEach((until, id) => fadeLater.set(id, until));
+      // (a piece not drawn before it, not drawn until it starts)
       shown = new Map(
-        placed.map((piece) => [
-          piece.id,
-          deferral.before.get(piece.id) || piece,
-        ])
+        placed
+          .filter((piece) => deferral.before.has(piece.id))
+          .map((piece) => [piece.id, deferral.before.get(piece.id)])
+      );
+      unshown = new Set(
+        placed
+          .filter((piece) => !deferral.before.has(piece.id))
+          .map((piece) => piece.id)
       );
       if (motions.size) {
         animations.push(pieceMotion);
@@ -4071,9 +4156,10 @@ export function createScene(
       }
       outlines.setColor(primary);
       outlinedIds = new Set(ids || []);
+      const list = drawnPlaced();
       writeOutlines(
-        placed.map((piece) => shown.get(piece.id) || piece),
-        placed.map((piece) => Boolean(piece.faded) && !fadeLater.has(piece.id))
+        list.map((piece) => shown.get(piece.id) || piece),
+        list.map((piece) => Boolean(piece.faded) && !fadeLater.has(piece.id))
       );
       invalidate();
     },
@@ -4375,6 +4461,11 @@ export function createScene(
       if (how === "queue") {
         Object.assign(enqueue(turn), { pieces, pieceCounts });
         return;
+      }
+      // (shown again, unless a move put off whole keeps them back again)
+      if (unshown.size) {
+        unshown = new Set();
+        piecesMoved = true;
       }
       // (carried from the pieces as placed: after finishTurns, if it runs,
       // whose queued pieces ride the turn they waited for)
@@ -5101,7 +5192,7 @@ export function createScene(
     // only while the board turns, the `body`: { angle, lift }
     snapshot() {
       return {
-        pieces: placed.map((piece) => {
+        pieces: drawnPlaced().map((piece) => {
           const drawn = shown.get(piece.id) || piece;
           return {
             ...drawn,
@@ -5181,7 +5272,7 @@ export function createScene(
         // Whether a frame is asked for and not yet drawn, and whether the
         // frame loop runs (something animates, or the view is driven)
         frameRequested: pending !== null,
-        looping: busy(),
+        looping: looping(),
         // Each outlined piece's hull as last written: its id, the height
         // below which it is brought up (null for none) and how far over
         // that (outline.js's PIECE_LIFT on a piece, BASE_LIFT on the board,
@@ -5283,6 +5374,10 @@ export function createScene(
         programs: renderer.info.programs ? renderer.info.programs.length : 0,
         // Whether programs are still being made behind the first frame
         background: Boolean(background),
+        // A held clock's step on (ms): the frames' pace now, and the gaps
+        // (ms) between the frame loop's last frames it is taken from
+        frameStep: frameStep() * 1000,
+        frameGaps: frameGaps.map((gap) => gap * 1000),
         // three.js's count of the geometries and textures it holds
         memory: { ...renderer.info.memory },
         // ANALYSIS-3D: the geometries the suggestions have made

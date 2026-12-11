@@ -109,6 +109,16 @@ export const player = {
    * @param {{delay?: number, gap?: number, volume?: number, held?: boolean}} [options]
    */
   play(sounds, { delay = 0, gap = 0, volume = 1, held: hold = false } = {}) {
+    // (one there is no such sound for is reported, and not played)
+    const unknown = sounds.filter(({ name }) => !SOUNDS[name]);
+    if (unknown.length) {
+      console.error(
+        new Error(
+          `No sound ${unknown.map(({ name }) => `"${name}"`).join(", ")}`
+        )
+      );
+      sounds = sounds.filter(({ name }) => SOUNDS[name]);
+    }
     const seq = ++player.played;
     const requests = sounds.map(({ name, material = "stone" }, i) => ({
       name,
@@ -785,7 +795,16 @@ function makeInTime(context, sound, start, ahead, request = null) {
   // nothing on screen for the work to hold up
   const hidden = typeof document !== "undefined" && document.hidden;
   if (hidden || ahead < needs || !soundWorker()) {
-    startAt(context, makeHere(sound), start, request);
+    // (a failure is reported, never thrown: this can run in a timer, or in
+    // a move's commit)
+    let samples;
+    try {
+      samples = makeHere(sound);
+    } catch (error) {
+      console.error(error);
+      return;
+    }
+    startAt(context, samples, start, request);
     return;
   }
   let done = false;
