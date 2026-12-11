@@ -75,6 +75,20 @@ export const SKY_FOCUS = 2;
 // h the height surfaceAt gives (about −1 to 1), so that a face's average
 // colour stays (TEXTURE_FRAGMENT). Off (0) by default.
 export const CAVITY = 0;
+// Each relief's height's mean, as measured (task 70, fix 1), beside the
+// part of it known in closed form (stone's veins' crests, −0.3 of
+// PROC_VEINS): the noise and its clamps leave stone's 0.032 above 0,
+// wood's 0.017 below, metal's 0.028 above. Measured as the cavity's lift
+// of a classic board seen from straight above, at Bump 0.5 and Cavity 0.5,
+// over 30 noise offsets (Uniqueness 0.1 to 1, Scale 0.3, 0.5 and 0.7) at
+// Medium: its mean over those, divided by Cavity × Bump (metal's taken
+// again with its first value in place, which overshot: a metal's colour
+// is its reflection's, not quite in step with the centre). Its spread
+// from one face to the next is the noise's own (stone's 0.012, wood's
+// 0.04, metal's 0.06), which no constant takes away. Without it Cavity
+// lifted a stone or metal face by its bias times Cavity × Bump: at Cavity
+// 0.5, a stone board 2 levels lighter.
+export const CAVITY_MEAN = { stone: 0.032, wood: -0.017, metal: 0.028 };
 // The relief light's direction in the room, toward the light, from its
 // elevation and azimuth in degrees
 export const reliefDirection = (elevation, azimuth) => {
@@ -492,6 +506,9 @@ export const TEXTURE_HEAD = /* glsl */ `
   const float TEX_CONTRAST[5] = ${byKind("contrast")};
   const float TEX_ROUGH[5] = ${byKind("rough")};
   const float TEX_BUMP[5] = ${byKind("bump")};
+  const float TEX_CAVITY_MEAN[5] = float[5](0.0, ${["stone", "wood", "metal"]
+    .map((name) => glslFloat(CAVITY_MEAN[name]))
+    .join(", ")}, 0.0);
   const float WOOD_RAMP[5] = float[5](${RECIPES.wood.ramp
     .map(glslFloat)
     .join(", ")});
@@ -1437,8 +1454,9 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
     );
   }
   // The cavity (CAVITY): on stone, wood and brushed metal, by the height
-  // less its mean (stone's veins' crests, −0.3 of PROC_VEINS on average;
-  // the others' 0), never past 1 nor below 0. Its strength is the tuning
+  // less its mean (CAVITY_MEAN, and stone's veins' crests, −0.3 of
+  // PROC_VEINS on average), faded by uMatFade as the height is, so that a
+  // face's mean stays where it was at every fade; never past 1 nor below 0. Its strength is the tuning
   // panel's (uCavity), and the material's Cavity (matD.x: task 40, wood's;
   // task 70, stone's and metal's too) added to it: the colour plus the colour before its pattern times
   // (uCavity + Cavity) × Bump × (h − its mean). Added to, not multiplied:
@@ -1448,7 +1466,9 @@ export const TEXTURE_FRAGMENT = /* glsl */ `
   // never applied.
   float texCavity = uCavity + matD.x;
   if (texCavity > 0.0 && texKind >= 1 && texKind <= 3) {
-    float texHMean = texKind == 1 ? -0.3 * PROC_VEINS : 0.0;
+    float texHMean = uMatFade * (
+      TEX_CAVITY_MEAN[texKind] + (texKind == 1 ? -0.3 * PROC_VEINS : 0.0)
+    );
     diffuseColor.rgb = clamp(
       diffuseColor.rgb
         + texBase * texCavity * matA.w * (tex.h - texHMean),

@@ -14,6 +14,7 @@ const { packMaterial, patternScale } = require("../../src/scene3d/textures.js");
 const { squarePattern } = require("../../src/scene3d/layout.js");
 const {
   DEFAULTS,
+  DEFAULT_CAVITY,
   LAYING_FIELDS,
   ORIENTATION_LAYINGS,
   emptyMaterialSet,
@@ -1753,6 +1754,55 @@ for (const tier of TIERED)
       }
     });
   }
+
+// Cavity keeps a face's mean (task 70, fix 1): from straight above, a
+// relief board's light and dark squares at Cavity 0.5 (its default) average
+// to what they do at 0, by the colour match's tolerance, for stone, wood
+// and brushed metal: the cavity's height is centred on its texture's mean
+// (textures.js CAVITY_MEAN), so that it darkens the low places by what it
+// lightens the high ones
+for (const tier of TIERED)
+  test(`from straight above, Cavity keeps a relief board's mean colour${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    await show(page, "classic", EMPTY_8, [0, 0]);
+    await atTier(page, tier);
+    const dark = (coord) =>
+      (coord.charCodeAt(0) - 97) % 2 === (Number(coord.slice(1)) - 1) % 2;
+    const means = async () => {
+      const { squares } = await snapshot(page);
+      const patches = await patches3D(
+        page,
+        squares.map(({ x, z }) => ({ x, y: 0, z, half: 0.3 }))
+      );
+      return [0, 1].map((kind) =>
+        meanOf(
+          patches
+            .filter((_, i) => Number(dark(squares[i].coord)) === kind)
+            .map((p) => p.mean)
+        )
+      );
+    };
+    for (const texture of TEXTURES) {
+      const at = async (cavity) => {
+        await setMaterials(
+          page,
+          allOf(texture, { uniqueness: 1, cavity, ...matte(texture) })
+        );
+        return means();
+      };
+      const off = await at(0);
+      const on = await at(0.5);
+      [0, 1].forEach((kind) =>
+        expect(
+          colorMatches(on[kind], off[kind]),
+          `${texture} ${kind ? "dark" : "light"}: ${on[kind]} at 0.5, ${
+            off[kind]
+          } at 0`
+        ).toBe(true)
+      );
+    }
+  });
 
 for (const tier of TIERED)
   test(`from straight above, textured pieces average to their colours${tierTitle(
@@ -6417,16 +6467,22 @@ for (const tier of ["medium", "low"]) {
   });
 }
 
-// B. The cavity (textures.js CAVITY): off (0) by default, where the frame is
-// the frame with it set to 0, at Medium and Low; on, a plain stone top's
-// relief shows in its colour, its average colour near what it was
+// B. The cavity: a relief's own Cavity (task 70), where absent is its
+// texture's default (DEFAULT_CAVITY) and an explicit 0 is kept, at Medium
+// and Low. A plain stone top with no Cavity of its own is drawn as at the
+// default, and its relief shows in its colour, its average colour near
+// what it is at 0; at an explicit 0 the relief leaves its colour. The
+// tuning panel's cavity (textures.js CAVITY) stays off (0) by default,
+// where the frame is the frame with it set to 0, and adds to the
+// material's: set to 0.25 on a top at 0, it shows the relief again, its
+// average colour near what it was.
 for (const tier of ["medium", "low"]) {
-  test(`the cavity is off by default, and on darkens a top's low places${tierTitle(
+  test(`a relief's Cavity is its texture's default when absent, an explicit 0 is kept, and it darkens a top's low places${tierTitle(
     tier
   )}`, async ({ page }) => {
     await show(page, "classic", LONE_FLAT);
-    await setMaterials(page, allOf("stone", { bump: 0.75, pattern: 0 }));
     await atTier(page, tier);
+    const top = { bump: 0.75, pattern: 0 };
     const programs = await programsOf(page);
     expect(await tuningDiff(page, {}, { cavity: 0 })).toEqual({
       count: 0,
@@ -6435,13 +6491,24 @@ for (const tier of ["medium", "low"]) {
     // (with the relief light off: on by default since task 35, it shows
     // the relief in the light as the cavity does in the colour, and the
     // top's detail is then the light's)
-    const off = await topAt(page, { reliefLight: 0 });
-    const on = await topAt(page, { reliefLight: 0, cavity: 0.25 });
-    const text = JSON.stringify({ off, on });
-    expect(on.detail, text).toBeGreaterThan(2 * off.detail);
+    const dim = { reliefLight: 0 };
+    await setMaterials(page, allOf("stone", top));
+    const absent = await topAt(page, dim);
+    await setMaterials(
+      page,
+      allOf("stone", { ...top, cavity: DEFAULT_CAVITY.stone })
+    );
+    const atDefault = await topAt(page, dim);
+    await setMaterials(page, allOf("stone", { ...top, cavity: 0 }));
+    const zero = await topAt(page, dim);
+    const tuned = await topAt(page, { ...dim, cavity: 0.25 });
+    const text = JSON.stringify({ absent, atDefault, zero, tuned });
+    expect(absent, text).toEqual(atDefault);
+    expect(absent.detail, text).toBeGreaterThan(2 * zero.detail);
+    expect(tuned.detail, text).toBeGreaterThan(2 * zero.detail);
     // (the mean of the height over one top is not quite 0: on this top, at
-    // 0.5, 6 levels lighter)
-    expect(apart(on.mean, off.mean), text).toBeLessThanOrEqual(4);
+    // 0.5, 5 levels lighter)
+    expect(apart(tuned.mean, zero.mean), text).toBeLessThanOrEqual(4);
     expect(await programsOf(page)).toBe(programs);
     expect(
       (await page.evaluate(() => window.__vm.BoardScene.scene.tuning())).cavity
