@@ -586,6 +586,101 @@ for (const tier of TIERS) {
   });
 }
 
+// (task 41c) A scene made again in the same browser (its page opened again)
+// has its programs ready at once, but the driver puts much of their compile
+// off to their first draw (ANGLE on OpenGL, NVIDIA: not the browser's
+// program cache, which, turned off, changes nothing). Where all of that came
+// at once, as the background ended (the settle's precompile drawing each of
+// them for the first time), the page got no frame for seconds. From the last
+// animation frame at which programs were still made behind the first frame
+// until the scene is at rest, no wait between two animation frames is over
+// SETTLE_GAP_MS.
+const SETTLE_GAP_MS = 250;
+// Every animation frame, from before the scene is made: when, and whether
+// programs were still made behind its first frame (null: no scene yet)
+const watchSettle = (page) =>
+  page.evaluate(() => {
+    const walk = (vm) =>
+      vm.$options.name === "BoardScene"
+        ? vm
+        : vm.$children.map(walk).find(Boolean);
+    const samples = [];
+    let vm = null;
+    let frame = null;
+    const look = (now) => {
+      if (!vm || !vm.scene) vm = walk(window.app) || null;
+      const scene = vm && vm.scene;
+      samples.push({
+        at: now,
+        background: scene ? scene.stats().background : null,
+      });
+      frame = requestAnimationFrame(look);
+    };
+    frame = requestAnimationFrame(look);
+    window.__settleWatch = {
+      stop() {
+        cancelAnimationFrame(frame);
+        return samples;
+      },
+    };
+  });
+// What watchSettle saw: the waits (ms) between animation frames from the
+// last at which programs were still made behind the first frame (`gaps`;
+// null where none was), and the longest while they were (`during`)
+const settleWaits = async (page) => {
+  // (two frames more first: a wait still under way ends in the next frame)
+  const samples = await page.evaluate(async () => {
+    for (let i = 0; i < 2; i++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return window.__settleWatch.stop();
+  });
+  const last = samples.map((s) => s.background).lastIndexOf(true);
+  const during = samples
+    .slice(1, last + 1)
+    .map((s, i) => (samples[i].background ? s.at - samples[i].at : 0));
+  return {
+    gaps:
+      last < 0
+        ? null
+        : samples
+            .slice(last + 1)
+            .map((s, i) => Math.round(s.at - samples[last + i].at)),
+    during: Math.round(Math.max(0, ...during)),
+  };
+};
+test("a scene made again with its programs cached keeps its frames as it settles: high", async ({
+  page,
+}) => {
+  await sceneQuality(page, { tier: "high", full: true });
+  await watchSettle(page);
+  await show(page);
+  const first = await settleWaits(page);
+  console.log(
+    `first scene: longest wait after ${
+      first.gaps ? Math.max(...first.gaps) : "-"
+    } ms; while made behind: ${first.during} ms`
+  );
+  // (a page opened again makes its scene anew, in the same browser, every
+  // program it makes made once before)
+  await setUI(page, "board3D", false);
+  await openApp(page, { timeout: 120000 });
+  await sceneQuality(page, { tier: "high", full: true });
+  await setUI(page, "board3DRotation", "tilt");
+  await setUI(page, "board3DMaterials", emptyMaterialSet());
+  await watchSettle(page);
+  await show(page);
+  expect((await stats(page)).quality.tier).toBe("high");
+  const { gaps, during } = await settleWaits(page);
+  expect(gaps, "programs made behind the first frame").not.toBeNull();
+  const worst = Math.max(...gaps);
+  console.log(
+    `settle: longest wait ${worst} ms (${gaps.length} frames after); ` +
+      `while made behind: ${during} ms`
+  );
+  expect(worst, gaps.join(", ")).toBeLessThanOrEqual(SETTLE_GAP_MS);
+});
+
 // Watches, in the page, every frame the scene draws (by animation frame):
 // its tier, programs and pieces moving; every `compiling` the scene says;
 // and every value Board's spinner (sceneLoading) takes, as it takes it.
