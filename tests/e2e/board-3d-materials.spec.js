@@ -1742,7 +1742,8 @@ for (const tier of TIERED)
           plain = await means();
         }
         for (const pattern of [0.5, 1]) {
-          // (Cavity 0: this test measures the pattern's mean; Cavity has its own tests)
+          // (Cavity 0: this test measures the pattern's mean;
+          // Cavity has its own tests)
           await setMaterials(
             page,
             allOf(texture, {
@@ -2397,7 +2398,8 @@ test("wood's colour variation keeps a saturated colour's mean and hue", async ({
         (set[slot] = {
           ...textureDefaults("wood", "board"),
           uniqueness: 1,
-          // (Cavity 0: this test measures the grain's colour; Cavity has its own tests)
+          // (Cavity 0: this test measures the grain's colour;
+          // Cavity has its own tests)
           cavity: 0,
           ...fields,
         })
@@ -6505,6 +6507,9 @@ for (const tier of ["medium", "low"]) {
     await show(page, "classic", LONE_FLAT);
     await atTier(page, tier);
     const top = { bump: 0.75, pattern: 0 };
+    // (a relief first: on a Painted part the panel's cavity does nothing,
+    // and the frame check below would hold whatever its default)
+    await setMaterials(page, allOf("stone", top));
     const programs = await programsOf(page);
     expect(await tuningDiff(page, {}, { cavity: 0 })).toEqual({
       count: 0,
@@ -6514,7 +6519,6 @@ for (const tier of ["medium", "low"]) {
     // the relief in the light as the cavity does in the colour, and the
     // top's detail is then the light's)
     const dim = { reliefLight: 0 };
-    await setMaterials(page, allOf("stone", top));
     const absent = await topAt(page, dim);
     await setMaterials(
       page,
@@ -6537,6 +6541,40 @@ for (const tier of ["medium", "low"]) {
     ).toBe(0);
   });
 }
+
+// The default Cavity keeps a piece top's average colour (task 70, fix 3):
+// close up, from straight above, a lone stone flat's top and a lone
+// capstone's, at stone's own piece look with no Cavity of their own
+// (DEFAULT_CAVITY.stone), match their colours at an explicit 0 by the
+// colour match's tolerance, at every tier; their relief shows in the colour
+// at the default, as it does not at 0. (Each alone by the board's middle,
+// where the close view keeps it: LONE_FLAT's, LONE_CAP's.)
+for (const tier of TIERED)
+  test(`close up, the default Cavity keeps a stone piece top's colour${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    // eslint-disable-next-line no-unused-vars
+    const { cavity, ...look } = textureDefaults("stone", "piece");
+    for (const position of [LONE_FLAT, LONE_CAP]) {
+      await show(page, "classic", position, [0, 0]);
+      await atTier(page, tier);
+      await orthographic(page);
+      await setUI(page, "board3DZoom", 3);
+      await sceneAtRest(page);
+      const top = async (fields) => {
+        await setMaterials(page, allOf("stone", fields));
+        const [patch] = (await pieceTops(page, 0.13)).filter(
+          (p) => p.color === 1
+        );
+        return patch;
+      };
+      const zero = await top({ ...look, cavity: 0 });
+      const absent = await top(look);
+      const text = `${absent.id}: ${absent.mean} (sd ${absent.sd}), at 0 ${zero.mean} (sd ${zero.sd})`;
+      expect(colorMatches(absent.mean, zero.mean), text).toBe(true);
+      expect(absent.sd, text).toBeGreaterThan(zero.sd);
+    }
+  });
 
 // The sheen layer's roughness (textures.js SHEEN_ROUGHNESS, the panel's
 // sheenRoughness): 0.15 by default (Craig's, task 36), and the frame is the
@@ -6760,7 +6798,8 @@ test("wood's Contrast follows the panel's woodShade and woodContrastMax", async 
           (set[slot] = {
             ...textureDefaults("wood", "board"),
             uniqueness: 1,
-            // (Cavity 0: this test measures the grain's colour; Cavity has its own tests)
+            // (Cavity 0: this test measures the grain's colour;
+            // Cavity has its own tests)
             cavity: 0,
             pattern,
           })

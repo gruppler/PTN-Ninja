@@ -28,6 +28,7 @@ const {
   normalizeMaterialSet,
   textureDefaults,
 } = require("../../src/utils/materials.js");
+const { THEMES } = require("../../src/themes.js");
 const {
   setUI,
   sceneQuality,
@@ -589,7 +590,14 @@ test("the name bar's text follows the footer's colour", async ({ page }) => {
         .map(Number);
       return (r + g + b) / 3;
     });
-  for (const id of ["atlas", "zen"]) {
+  // (Atlas: a light ui, a dark accent; Zen: light, light; and a dark ui
+  // with a light accent, where the bar's explicit light must win over the
+  // page's dark)
+  const darkOverLight = THEMES.find(
+    (theme) => theme.isDark && !theme.accentDark
+  );
+  expect(darkOverLight).toBeTruthy();
+  for (const id of ["atlas", "zen", darkOverLight.id]) {
     await setUI(page, "themeID", id);
     const dark = await store(page, "state.ui.theme.accentDark");
     await openMaterials(page);
