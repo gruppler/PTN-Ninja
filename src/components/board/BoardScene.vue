@@ -126,9 +126,20 @@ const drawnSetting = (key) =>
   (key.startsWith("board3D") && !VIEW_SETTINGS.has(key));
 // The game's actions that may give the pieces a new position (a ply
 // played, stepped to or taken back, a branch, a selection in hand, another
-// game, a transform)
+// game, a game added, replaced or removed, the PTN edited, a transform).
+// Named by hand: which of the store's actions gives pieces shows only as
+// it runs, and holding the clock on all of them would hold the landings'
+// sounds on every square hovered. An action that gives them after an await
+// (a game loaded, fetched or removed) does so through one of these (SET_GAME,
+// ADD_GAMES, REPLACE_GAME, INSERT_PLIES, APPEND_PLY...), its own hold from
+// there, and a hold sets the clock back to a frame on from the picture: the
+// work before it in the same task stands still with it.
 const PIECE_ACTIONS = new Set(
   [
+    "ADD_GAME",
+    "ADD_GAMES",
+    "ADD_PLAYTAK_GAME",
+    "ADD_TAKEXPLORER_GAME",
     "APPEND_PLIES",
     "APPEND_PLY",
     "APPLY_TRANSFORM",
@@ -142,18 +153,28 @@ const PIECE_ACTIONS = new Set(
     "INSERT_PLY",
     "LAST",
     "LAST_CHILD_BRANCH",
+    "MAKE_BRANCH_MAIN",
     "NEXT",
     "NEXT_BRANCH",
+    "OPEN_FILES",
+    "OPEN_PLAYTAK_GAME",
+    "OPEN_TAKEXPLORER_GAME",
     "PARENT_BRANCH",
     "PARENT_MAIN_BRANCH",
     "PREV",
     "PREV_BRANCH",
+    "PROMOTE_BRANCH",
     "REDO",
+    "REMOVE_GAME",
+    "REMOVE_MULTIPLE_GAMES",
+    "REPLACE_GAME",
     "SAVE_TPS",
     "SELECT_DROP_PIECES",
     "SELECT_GAME",
     "SELECT_PIECE",
     "SELECT_SQUARE",
+    "SET_BRANCH_POINT_OVERRIDES",
+    "SET_CURRENT_PTN",
     "SET_GAME",
     "SET_TARGET",
     "TRIM_BRANCHES",

@@ -2859,6 +2859,86 @@ test.describe("what moves while a move is given", () => {
     }
   });
 
+  // The same through any action that may give pieces (another game, a game
+  // replaced or removed, the PTN edited): with a piece in flight, the clock
+  // stands still through the action's work
+  for (const [action, payload] of [
+    ["SET_CURRENT_PTN", "edited"],
+    ["REPLACE_GAME", "edited"],
+    ["ADD_GAME", "added"],
+  ]) {
+    test(`the clock stands still through the work of ${action}`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      const { browser, page } = await enterFresh(playwright, baseURL, {
+        ptn: '[Size "6"]\n\n1. a1 f6 2. c3 c4',
+      });
+      try {
+        await backgroundDone(page);
+        const run = await page.evaluate(
+          async ([action, payload]) => {
+            const { scene } = window.__vm.BoardScene;
+            const { $store } = window.app;
+            const frame = () =>
+              new Promise((then) => requestAnimationFrame(then));
+            // (the action's first commit holds the page 300 ms, as under
+            // load)
+            let stall = false;
+            const stop = $store.subscribe(({ type }) => {
+              if (!stall || !type.startsWith("game/")) return;
+              stall = false;
+              const until = performance.now() + 300;
+              while (performance.now() < until);
+            });
+            scene.setTimeScale(0.25);
+            const played = performance.now();
+            await $store.dispatch("game/INSERT_PLY", "e1");
+            let onWay = 0;
+            let last = scene.stats().frames;
+            while (onWay < 3) {
+              await frame();
+              const stats = scene.stats();
+              if (stats.frames === last) continue;
+              last = stats.frames;
+              if (stats.moving && stats.moveStartedAt >= played) onWay++;
+            }
+            const ptn = $store.state.game.list[0].ptn.replace(
+              "1. a1",
+              `{${payload}} 1. a1`
+            );
+            const was = scene.stats();
+            stall = true;
+            const given = {
+              SET_CURRENT_PTN: ptn,
+              REPLACE_GAME: { index: 0, ptn },
+              ADD_GAME: { ptn, name: payload },
+            }[action];
+            await $store.dispatch(`game/${action}`, given);
+            stop();
+            await frame();
+            await frame();
+            scene.setTimeScale(1);
+            const stats = scene.stats();
+            return {
+              stalled: !stall,
+              held: stats.clockHeld - was.clockHeld,
+            };
+          },
+          [action, payload]
+        );
+        console.log(
+          `${action}: the clock stood still ${Math.round(run.held)} ms`
+        );
+        expect(run.stalled, "its commit stalled").toBe(true);
+        expect(run.held, "held through its work").toBeGreaterThan(250);
+        expect(appErrors(page)).toEqual([]);
+      } finally {
+        await browser.close();
+      }
+    });
+  }
+
   // A move given early in a piece's flight, the frames quick again after a
   // loop of slow ones (45 ms of the page's own work in each) that ended:
   // the clock held through its work goes on by a frame as the frames are
