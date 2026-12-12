@@ -58,7 +58,7 @@ import {
   setSlowMotion,
 } from "../../scene3d/slowMotion";
 import { animationSpeedOf } from "../../utils/animationSpeed";
-import { autoQuality, measure, qualityTier } from "../../utils/quality";
+import { AUTO, autoQuality, measure, qualityTier } from "../../utils/quality";
 import { createTierChange } from "../../scene3d/tiers";
 import { player } from "../../sound";
 
@@ -1324,7 +1324,19 @@ export default {
       if (this.engineRan || this.localEngineRunning) {
         this.engineRan = this.localEngineRunning;
         if (this.scene) this.scene.clearMotionIntervals();
-        return { ...autoSession, remember: null, verdict: null, engine: true };
+        Object.assign(this.qualityReadout, {
+          median: null,
+          p75: null,
+          period: null,
+          verdict: "engine",
+        });
+        return {
+          ...autoSession,
+          settled: autoSession.checks >= AUTO.settleChecks,
+          remember: null,
+          verdict: null,
+          engine: true,
+        };
       }
       const list =
         intervals || (this.scene ? this.scene.motionIntervals() : []);

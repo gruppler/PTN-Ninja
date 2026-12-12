@@ -89,6 +89,8 @@ export default class SyntaksWasm extends TeiBot {
     // The node limit becomes a soft one that finishes the current depth, with
     // the hard cap at this multiple of it. Needs `go softnodes`
     this.meta.softNodesCap = SOFT_NODES_SUPPORTED ? 4 : 0;
+    // It runs in a worker in this tab (store/analysis/localEngine.js)
+    this.meta.runsInTab = true;
     this.meta.evalMarkThresholds = {
       brilliant: 6,
       good: 3,

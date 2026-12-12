@@ -127,7 +127,9 @@ export function judge(intervals) {
 // either way streak 0, trial false. Fast: streak + 1; at AUTO.checks, when
 // the next tier up exists and is not refused: step up, streak 0, trial
 // true. Between: streak 0. A check that is not slow ends a trial, and sets
-// slow to 0. Settled: nothing changes, but a trial still open is decided
+// slow to 0. ("In a row" counts the checks with a verdict only: one with
+// too few intervals, or one BoardScene sets aside while an engine runs in
+// the tab, comes between two slow checks without parting them.) Settled: nothing changes, but a trial still open is decided
 // as above. `remember`: the tier to store, or null (a tier stepped down to;
 // one stepped up to when its trial ends without being slow). `settled`:
 // whether Auto has settled for the session, after this check.

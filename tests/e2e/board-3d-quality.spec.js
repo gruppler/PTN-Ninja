@@ -1250,17 +1250,51 @@ test("Auto judges no moves while an engine in the tab analyses", async ({
         }),
       on
     );
+  const engineRunning = () =>
+    page.evaluate(
+      () => window.app.$store.getters["analysis/localEngineRunning"]
+    );
+  // The engines in a worker in the tab say so in the store; TEI, over the
+  // network, does not
+  const metas = await page.evaluate(() => {
+    const { botMetas } = window.app.$store.state.analysis;
+    return Object.fromEntries(
+      Object.entries(botMetas).map(([id, meta]) => [id, meta.runsInTab])
+    );
+  });
+  expect(metas).toMatchObject({ tiltak: true, "tinue-solver": true });
+  if ("tei" in metas) expect(metas.tei).toBeFalsy();
+  // An engine reached over the network running (Tiltak Cloud's meta, which
+  // has no requiresConnect) is not one in the tab
+  await page.evaluate(() => {
+    const { commit } = window.app.$store;
+    commit("analysis/SET_BOT_META", {
+      botID: "tiltak-cloud",
+      changes: { requiresConnect: false, concurrency: 10 },
+    });
+    commit("analysis/SET_BOT_STATE", {
+      botID: "tiltak-cloud",
+      changes: { isRunning: true },
+    });
+  });
+  try {
+    expect(await engineRunning()).toBe(false);
+  } finally {
+    await page.evaluate(() =>
+      window.app.$store.commit("analysis/SET_BOT_STATE", {
+        botID: "tiltak-cloud",
+        changes: { isRunning: false },
+      })
+    );
+  }
   await running(true);
   try {
-    expect(
-      await page.evaluate(
-        () => window.app.$store.getters["analysis/localEngineRunning"]
-      )
-    ).toBe(true);
+    expect(await engineRunning()).toBe(true);
     for (let i = 0; i < 8; i++) {
       expect(await autoCheck(page, 40)).toMatchObject({
         tier: "medium",
         checks: 0,
+        settled: false,
         engine: true,
         remember: null,
       });

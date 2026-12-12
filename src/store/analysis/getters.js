@@ -18,17 +18,8 @@ export const canAddBot = (state) => {
   return unadded > empty;
 };
 
-// Whether an engine that runs in this tab (in a worker, as the wasm engines
-// do; not one reached through a connection) is analysing: its work loads
-// the device as the board draws
-export const localEngineRunning = (state) =>
-  Object.keys(state.botStates || {}).some((botID) => {
-    const botState = state.botStates[botID];
-    const meta = state.botMetas && state.botMetas[botID];
-    return Boolean(
-      botState && botState.isRunning && !(meta && meta.requiresConnect)
-    );
-  });
+// Whether an engine that runs in this tab is at work (localEngine.js)
+export { localEngineRunning } from "./localEngine";
 
 // Whether there are any actual saved analysis results in the current game's notes
 export const hasAnySavedResults = (state, getters, rootState) => {
