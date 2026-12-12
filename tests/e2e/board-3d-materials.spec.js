@@ -6677,8 +6677,8 @@ for (const tier of ["medium", "high"]) {
     await show(page, "discord");
     // (Cavity 0: this test measures the sheen, recorded before Discord's
     // stone took Cavity's default 0.5 in task 70; Cavity has its own
-    // tests. Discord's own materials, its pieces' at an explicit 0, shown
-    // as mine.)
+    // tests. Discord's own materials, with Everything's Cavity at an
+    // explicit 0 for every part that sets none, shown as mine.)
     const discord = await page.evaluate(() =>
       JSON.parse(
         JSON.stringify(

@@ -1613,7 +1613,9 @@ export const TEXTURE_METALNESS = /* glsl */ `
 // six levels under its unfiltered mean, at 0 it rose some seven over (and
 // stayed broken), where the scene drawn at twice the resolution lies some
 // three over; at 0.5 it keeps its mean within two levels, and the line is
-// whole.
+// whole. The pair (the whole kernel on α, the albedo at 0.5) is chosen by
+// measurement, not derived: a variance-matched widening would add half the
+// kernel to α with the albedo at 1, which measured a little more broken.
 //
 // Out of scope: the bump and the reliefs (their normal maps), whose own
 // aliasing this neither sees (the kernel is from the normal before the
