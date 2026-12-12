@@ -125,11 +125,16 @@ import {
   PLACEMENT_OUTLINE,
   arrowLanes,
   dropColors,
-  laneOffset,
   sizeOf,
   suggestedMoves,
   suggestionsHidden,
 } from "../../utils/suggestions";
+import {
+  ARROW_STROKE_WIDTH,
+  arrow3DStyle,
+  arrowGeometry,
+  stackTopOffset,
+} from "src/utils/arrowGeometry";
 
 export default {
   name: "AnalysisOverlay",
@@ -138,7 +143,11 @@ export default {
   },
   computed: {
     active() {
-      return this.$store.state.ui.showAnalysisBoard;
+      // Drawn annotations and analysis visuals are never shown together
+      return (
+        this.$store.state.ui.showAnalysisBoard &&
+        !this.$store.getters["game/annotationsActive"]
+      );
     },
     board3D() {
       return this.$store.state.ui.board3D;
@@ -271,19 +280,7 @@ export default {
 
         let style = {};
         if (this.board3D && m.ply.squares) {
-          let maxHeight = 0;
-          m.ply.squares.forEach((coord) => {
-            const sq = this.boardSquares[coord];
-            if (sq && sq.pieces) {
-              maxHeight = Math.max(maxHeight, sq.pieces.length);
-            }
-          });
-          if (maxHeight > 0) {
-            const z = (maxHeight - 1) / 5 + 0.15;
-            style = {
-              transform: `translateZ(calc(var(--square-size) * ${z}))`,
-            };
-          }
+          style = arrow3DStyle(m.ply.squares, this.boardSquares);
         }
         if (hoveredPlyText && m.ply.text === hoveredPlyText) {
           style = {
@@ -407,119 +404,41 @@ export default {
       const to = this.coordToSvg(squares[squares.length - 1]);
       const p = move.color;
 
-      const dx = to.x - from.x;
-      const dy = to.y - from.y;
-      const len = Math.sqrt(dx * dx + dy * dy);
-      if (len === 0) return null;
+      const stackOffset = (coord) =>
+        this.board3D
+          ? 0
+          : stackTopOffset(
+              this.boardSquares[coord],
+              this.boardPieces,
+              this.boardSize
+            );
+      const geometry = arrowGeometry({
+        from,
+        to,
+        fromStack: stackOffset(squares[0]),
+        toStack: stackOffset(squares[squares.length - 1]),
+        indexInGroup,
+        groupSize,
+      });
+      if (!geometry) return null;
+      const {
+        ndx,
+        ndy,
+        px,
+        py,
+        ox,
+        oy,
+        sourceAdvance,
+        baseX,
+        baseY,
+        tipX: finalTipX,
+        tipY: finalTipY,
+      } = geometry;
 
-      const ndx = dx / len;
-      const ndy = dy / len;
-
-      // Perpendicular offset for grouped arrows
-      const perpOffset = laneOffset({ index: indexInGroup, groupSize });
-      // World-consistent perpendicular so opposite directions do not collapse
-      const isVertical = Math.abs(dy) > Math.abs(dx);
-      const px = isVertical ? 1 : 0;
-      const py = isVertical ? 0 : 1;
-      const ox = px * perpOffset;
-      const oy = py * perpOffset;
-
-      const startShorten = 0.3;
-      const endShorten = 0.15;
-      const headLen = 0.2;
-      const headHalf = 0.1;
       const borderWidth = this.pieceBorderWidth;
-      const strokeWidth = 0.08 * strengthScale;
+      const strokeWidth = ARROW_STROKE_WIDTH * strengthScale;
       const borderStrokeWidth = strokeWidth + borderWidth * 2;
-      const shaftStartInset = 0.05;
       const pickup = parseInt(ply.pieceCount, 10) || 1;
-
-      // Determine if this arrow is vertical on screen (after board transform)
-      const isVerticalOnScreen = Math.abs(dy) > Math.abs(dx);
-      let bottomOffset = 0;
-
-      if (isVerticalOnScreen && !this.board3D) {
-        // Find which square is visually lower in SVG coordinates
-        // SVG y increases downward, so larger y = lower on screen
-        const fromIsBottom = from.y > to.y;
-        const bottomSquare = fromIsBottom
-          ? squares[0]
-          : squares[squares.length - 1];
-        const sq = this.boardSquares[bottomSquare];
-        if (sq && sq.pieces && sq.pieces.length > 0) {
-          const SPACING = 0.07; // 7% of square size
-          const stackHeight = sq.pieces.length;
-          const topRef = sq.piece || sq.pieces[stackHeight - 1];
-          const topPiece =
-            typeof topRef === "string" ? this.boardPieces[topRef] : topRef;
-          const topIsWall =
-            !!topPiece &&
-            (topPiece.isStanding ||
-              topPiece.typeCode === "S" ||
-              topPiece.type === "wall");
-          // Stacks taller than boardSize overflow (top piece clamps at boardSize-1 levels).
-          const effectiveTop = Math.min(stackHeight - 1, this.boardSize - 1);
-          // Wall stacks are lowered by one SPACING in 2D, so subtract it.
-          let offset = SPACING * effectiveTop;
-          if (topIsWall && stackHeight > 1) {
-            offset -= SPACING;
-          }
-          bottomOffset = offset;
-        }
-      }
-
-      // Tip of the arrowhead
-      const tipX = to.x - ndx * endShorten + ox;
-      const tipY = to.y - ndy * endShorten + oy;
-      // Base center of the arrowhead
-      let baseX = tipX - ndx * headLen;
-      let baseY = tipY - ndy * headLen;
-
-      // Compute final arrowhead tip position early for drop count calculation
-      let finalTipX = tipX;
-      let finalTipY = tipY;
-      let sourceAdvance = startShorten;
-
-      // Line stops at arrowhead base
-      // For vertical arrows, shorten from bottom side by the stack height offset
-      let x1 = from.x + ndx * (startShorten + shaftStartInset) + ox;
-      let y1 = from.y + ndy * (startShorten + shaftStartInset) + oy;
-      let x2 = baseX;
-      let y2 = baseY;
-
-      if (isVerticalOnScreen && !this.board3D && bottomOffset > 0) {
-        // Apply additional offset to the bottom-most endpoint
-        // SVG y increases downward, so larger y = visually lower
-        // If from.y > to.y: from is lower on screen, arrow points up, offset at source
-        // If from.y < to.y: to is lower on screen, arrow points down, offset at destination
-        if (from.y > to.y) {
-          // Arrow points up, from is lower - offset the source end
-          sourceAdvance = startShorten + bottomOffset;
-          x1 = from.x + ndx * (sourceAdvance + shaftStartInset) + ox;
-          y1 = from.y + ndy * (sourceAdvance + shaftStartInset) + oy;
-        } else {
-          // Arrow points down, to is lower - offset the destination end
-          const adjustedEndShorten = endShorten + bottomOffset;
-          finalTipX = to.x - ndx * adjustedEndShorten + ox;
-          finalTipY = to.y - ndy * adjustedEndShorten + oy;
-          baseX = finalTipX - ndx * headLen;
-          baseY = finalTipY - ndy * headLen;
-          x2 = baseX;
-          y2 = baseY;
-        }
-      }
-
-      // (a line that would begin past the arrowhead's base begins at it)
-      if ((x2 - x1) * ndx + (y2 - y1) * ndy < 0) {
-        x1 = x2;
-        y1 = y2;
-      }
-
-      // Arrowhead wing points (perpendicular to direction)
-      const lx = baseX + px * headHalf;
-      const ly = baseY + py * headHalf;
-      const rx = baseX - px * headHalf;
-      const ry = baseY - py * headHalf;
 
       // Compute drop count indicators
       const drops = [];
@@ -608,11 +527,11 @@ export default {
 
       return {
         shape: "arrow",
-        x1,
-        y1,
-        x2,
-        y2,
-        headPoints: `${finalTipX},${finalTipY} ${lx},${ly} ${rx},${ry}`,
+        x1: geometry.x1,
+        y1: geometry.y1,
+        x2: geometry.x2,
+        y2: geometry.y2,
+        headPoints: geometry.headPoints,
         headClass: "head-p" + p,
         headBorderClass: "head-border-p" + p,
         borderClass: "arrow-border-p" + p,

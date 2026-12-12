@@ -237,7 +237,8 @@ const chooseHarmony = async (page, id, name) => {
     .locator(".q-select__dropdown-icon")
     .click();
   await page.getByRole("option", { name, exact: true }).click();
-  await page.keyboard.press("Escape");
+  // One at a time: the menu closes as it's chosen
+  await expect(page.getByRole("option")).toHaveCount(0);
 };
 const clearHarmony = (page, id) =>
   page
@@ -312,7 +313,9 @@ test.describe("theme editor sections", () => {
         section(page, id).locator(`[data-harmonies="${id}"]`)
       ).toHaveCount(1);
       await expect(section(page, id)).toContainText(
-        id === "rings" ? "Tints the rings" : "Same as theme"
+        id === "rings"
+          ? "Tints the automatic rings"
+          : "Overrides the theme's harmony"
       );
       for (const text of controls[id] || []) {
         await expect(section(page, id)).toContainText(text);
@@ -436,6 +439,186 @@ test.describe("theme editor sections", () => {
     await expect.poll(() => themeColors(page)).toEqual(auto);
   });
 
+  test("a harmony is one at a time: another replaces it, and a theme saved with several follows its first", async ({
+    page,
+  }) => {
+    const field = (id) =>
+      page
+        .locator(".theme-config .q-field")
+        .filter({ has: page.locator(`[data-harmonies="${id}"]`) });
+    const harmonies = () =>
+      page.evaluate(() => {
+        const { harmonies, sectionHarmonies } =
+          window.app.$store.state.ui.theme;
+        return { harmonies, sectionHarmonies };
+      });
+
+    // Saved while several could be chosen: the first of each
+    await useTheme(
+      page,
+      {},
+      {
+        harmonies: ["triadic", "complementary"],
+        sectionHarmonies: { board: ["analogous", "tetradic"] },
+      }
+    );
+    const firstOnly = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.app.$store.state.ui.theme.colors))
+    );
+    await useTheme(
+      page,
+      {},
+      {
+        harmonies: ["triadic"],
+        sectionHarmonies: { board: ["analogous"] },
+      }
+    );
+    expect(
+      await page.evaluate(() =>
+        JSON.parse(JSON.stringify(window.app.$store.state.ui.theme.colors))
+      )
+    ).toEqual(firstOnly);
+    await useTheme(
+      page,
+      {},
+      {
+        harmonies: ["triadic", "complementary"],
+        sectionHarmonies: { board: ["analogous", "tetradic"] },
+      }
+    );
+    await openEditor(page);
+    await expect(field("theme")).toContainText("Triadic");
+    await expect(field("theme")).not.toContainText("Complementary");
+    await expect(field("board")).toContainText("Analogous");
+    await expect(field("board")).not.toContainText("Tetradic");
+
+    // Another chosen: in its place
+    await chooseHarmony(page, "theme", "Complementary");
+    await chooseHarmony(page, "board", "Tetradic");
+    await expect.poll(harmonies).toEqual({
+      harmonies: ["complementary"],
+      sectionHarmonies: { board: ["tetradic"] },
+    });
+    await expect(field("theme")).not.toContainText("Triadic");
+    await expect(field("board")).not.toContainText("Analogous");
+
+    // A section without its own shows the theme's it follows; the rings,
+    // which only follow their own, none
+    await expect(field("pieces")).toContainText(
+      "Same as theme (Complementary)"
+    );
+    await expect(field("rings")).toContainText("None");
+  });
+
+  test("a harmony is based on Primary, or another of the five Colors chosen in Based On, shown while any harmony is", async ({
+    page,
+  }) => {
+    // Player 1 red, far from Primary's green
+    await useTheme(page, { player1: "#d32f2f" });
+    await openEditor(page);
+    const base = page
+      .locator(".theme-config .q-field")
+      .filter({ has: page.locator("[data-harmony-base]") });
+    const stored = () =>
+      page.evaluate(() => window.app.$store.state.ui.theme.harmonyBase);
+    const firstShown = () =>
+      page
+        .locator(".theme-config .q-field")
+        .filter({ has: page.locator('[data-harmonies="theme"]') })
+        .locator(".harmony-preview span")
+        .first()
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+
+    // No harmony: nothing to base
+    await expect(base).toHaveCount(0);
+    await chooseHarmony(page, "theme", "Complementary");
+    await expect(base).toContainText("Primary");
+    await expect(section(page, "colors")).toContainText(
+      "hues that go with Primary"
+    );
+    // Its first colour is the base colour itself
+    expect(await firstShown()).toBe("rgb(139, 195, 74)");
+    const before = await themeColors(page);
+
+    // Based on Player 1: its colours, and the automatic ones, follow it
+    await base.locator(".q-select__dropdown-icon").click();
+    await page.getByRole("option", { name: "Player 1", exact: true }).click();
+    await expect.poll(stored).toBe("player1");
+    await expect(base).toContainText("Player 1");
+    await expect(section(page, "colors")).toContainText(
+      "hues that go with Player 1"
+    );
+    await expect.poll(firstShown).toBe("rgb(211, 47, 47)");
+    await expect
+      .poll(async () => (await themeColors(page)).board1)
+      .not.toBe(before.board1);
+
+    // Back to Primary: as it was, and nothing stored
+    await base.locator(".q-select__dropdown-icon").click();
+    await page.getByRole("option", { name: "Primary", exact: true }).click();
+    await expect.poll(stored).toBe(undefined);
+    await expect.poll(() => themeColors(page)).toEqual(before);
+
+    // A section's harmony alone shows it too
+    await clearHarmony(page, "theme");
+    await expect(base).toHaveCount(0);
+    await chooseHarmony(page, "board", "Triadic");
+    await expect(base).toHaveCount(1);
+  });
+
+  test("a harmony's colours are offered in its colours' pickers, as its option shows them", async ({
+    page,
+  }) => {
+    await useTheme(page);
+    await openEditor(page);
+    await chooseHarmony(page, "theme", "Triadic");
+    const field = page
+      .locator(".theme-config .q-field")
+      .filter({ has: page.locator('[data-harmonies="theme"]') });
+    // The colours beside its name
+    const shown = await field
+      .locator(".harmony-preview span")
+      .evaluateAll((els) =>
+        els.map((el) => getComputedStyle(el).backgroundColor)
+      );
+    expect(shown).toHaveLength(3);
+
+    // In Colors' pickers: the same three, and one picks its colour
+    await page
+      .locator(".theme-config .q-field")
+      .filter({ has: page.locator('input[data-color="secondary"]') })
+      .locator(".q-field__append .q-btn")
+      .click();
+    const offered = page.locator(".oklch-picker [data-harmony-colors] > *");
+    await expect(offered).toHaveCount(3);
+    expect(
+      await offered.evaluateAll((els) =>
+        els.map((el) => getComputedStyle(el).backgroundColor)
+      )
+    ).toEqual(shown);
+    const hex = await offered.nth(1).getAttribute("aria-label");
+    await offered.nth(1).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.app.$store.state.ui.theme.colors.secondary)
+      )
+      .toBe(hex);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".oklch-picker")).toHaveCount(0);
+
+    // And in a section's, which follows the theme's
+    await modeButton(page, "board", "Custom").click();
+    await page
+      .locator(".theme-config .q-field")
+      .filter({ has: page.locator('input[data-color="board1"]') })
+      .locator(".q-field__append .q-btn")
+      .last()
+      .click();
+    await expect(
+      page.locator(".oklch-picker [data-harmony-colors] > *")
+    ).toHaveCount(3);
+  });
+
   test("a Board harmony steers Board's automatic colours and no other section's; cleared, they're as they were", async ({
     page,
   }) => {
@@ -469,7 +652,7 @@ test.describe("theme editor sections", () => {
       .last()
       .click();
     await expect(
-      page.locator(".oklch-picker [data-harmonies] > *")
+      page.locator(".oklch-picker [data-harmony-colors] > *")
     ).toHaveCount(2);
     await page.keyboard.press("Escape");
     await expect(page.locator(".oklch-picker")).toHaveCount(0);

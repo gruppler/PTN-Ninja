@@ -13,6 +13,7 @@
     :data-plies="pliesJson || undefined"
     :data-ply-text="ply.text"
     :data-note="userNoteHtml || undefined"
+    :data-annotations="annotationsJson || undefined"
   >
     <q-chip
       @click="select(ply, isSelected ? !isDone : true)"
@@ -66,7 +67,11 @@
           v-model="menu"
         />
       </q-btn>
-      <q-badge v-if="hasUserNotes" class="note-badge" floating />
+      <q-badge
+        v-if="hasUserNotes || annotationsJson"
+        class="note-badge"
+        floating
+      />
     </q-chip>
     <Result
       v-if="ply.result && !noResult"
@@ -236,11 +241,23 @@ export default {
           n.pv === null &&
           n.pvAfter === null &&
           n.clock1 === null &&
-          n.clock2 === null
+          n.clock2 === null &&
+          !n.annotation
       );
     },
     hasUserNotes() {
       return this.userNotes.length > 0;
+    },
+    // The highlights and arrows drawn on the position after this ply, as
+    // JSON for the ply preview, or null
+    annotationsJson() {
+      const annotations = this.$store.state.game.comments.annotations;
+      const annotation = annotations && annotations[this.ply.id];
+      if (!annotation) return null;
+      const { squares, arrows } = annotation;
+      return Object.keys(squares).length || arrows.length
+        ? JSON.stringify({ squares, arrows })
+        : null;
     },
     userNoteText() {
       return this.userNotes

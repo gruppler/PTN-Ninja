@@ -9231,7 +9231,9 @@ test.describe("with WebGL", () => {
       await page.evaluate(async () => {
         const { dispatch } = window.app.$store;
         await dispatch("game/SET_HIGHLIGHTER_ENABLED", true);
-        await dispatch("game/SET_HIGHLIGHTER_SQUARES", { c3: "#ff0000" });
+        await dispatch("game/SET_POSITION_ANNOTATIONS", {
+          squares: { c3: "#ff0000" },
+        });
       });
       await expect
         .poll(() =>
@@ -9264,7 +9266,7 @@ test.describe("with WebGL", () => {
     } finally {
       await page.evaluate(async (tilt) => {
         const { dispatch } = window.app.$store;
-        await dispatch("game/SET_HIGHLIGHTER_SQUARES", {});
+        await dispatch("game/SET_POSITION_ANNOTATIONS", { squares: {} });
         await dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
         window.__vm.Board.boardRotation = tilt;
         return dispatch("ui/SET_UI", ["boardRotation", tilt]);

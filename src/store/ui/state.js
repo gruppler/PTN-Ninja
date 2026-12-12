@@ -22,6 +22,7 @@ const defaultState = {
   animateBoard: true,
   // How many times as fast every board animation runs (utils/animationSpeed.js)
   animationSpeed: 1,
+  arrowOpacity: 75,
   autoAnnotateTak: false,
   axisLabels: true,
   axisLabelsSmall: true,

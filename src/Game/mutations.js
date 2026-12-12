@@ -176,15 +176,24 @@ export default class GameMutations {
     return taken;
   }
 
+  // Replaces the PTN, keeping the stored annotations as they are (unlike an
+  // edit of the PTN, which takes in changes to its annotation notes)
   replacePTN(ptn, state = this.minState) {
     this.recordChange(() => {
       this.init({ ...this.params, ptn, state });
     });
   }
 
+  // Turns or flips the game, and its annotations with it
   transform(transform) {
-    let ptn = this.toString({ transform });
-    this.replacePTN(ptn);
+    const ptn = this.toString({ transform });
+    const annotations = this._transformAnnotations(transform);
+    this.recordChange(
+      () => {
+        this.init({ ...this.params, ptn, state: this.minState, annotations });
+      },
+      { annotations: { transform } }
+    );
     return ptn;
   }
 
@@ -384,6 +393,7 @@ export default class GameMutations {
     };
     this.notes = remap(this.notes);
     this.chatlog = remap(this.chatlog);
+    this.annotationsByPly = Object.freeze(remap(this.annotationsByPly));
     plies.forEach((ply, id) => {
       ply.id = id;
     });

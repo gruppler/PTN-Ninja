@@ -327,13 +327,6 @@ export default {
       options.hideFlatWinHighlights = !options.flatWinHighlights;
       options.transform = this.$store.state.ui.boardTransform;
 
-      if (
-        this.$store.state.game.highlighterEnabled &&
-        Object.keys(this.$store.state.game.highlighterSquares).length
-      ) {
-        options.highlighter = this.$store.state.game.highlighterSquares;
-      }
-
       if (options.plyRange.min > 0) {
         options.tps =
           (selectedPlies[0] && selectedPlies[0].tpsBefore) ||
@@ -354,6 +347,35 @@ export default {
         options.tps,
         ...selectedPlies.map((ply) => ply.tpsAfter || null),
       ];
+
+      // Each frame's highlights and arrows, while the annotation mode shows
+      // them on the board: those of the ply that made its position, or of
+      // the first position
+      if (this.$store.getters["game/isAnnotating"]) {
+        const getAnnotations = this.$store.getters["game/plyAnnotations"];
+        const framePlyIDs = [
+          options.plyRange.min > 0
+            ? this.branchPlies[options.plyRange.min - 1].id
+            : -1,
+          ...selectedPlies.map((ply) => ply.id),
+        ];
+        const frames = framePlyIDs.map((id) => getAnnotations(id));
+        if (frames.some(({ squares }) => Object.keys(squares).length)) {
+          options.highlighterByFrame = frames.map(({ squares }) =>
+            Object.keys(squares).length ? squares : null
+          );
+          options.highlighter = options.highlighterByFrame[0];
+        }
+        if (frames.some(({ arrows }) => arrows.length)) {
+          options.arrowsByFrame = frames.map(({ arrows }) =>
+            arrows.length
+              ? arrows.map(({ from, to, color }) => ({ from, to, color }))
+              : null
+          );
+          options.arrows = options.arrowsByFrame[0];
+          options.arrowOpacity = this.$store.state.ui.arrowOpacity;
+        }
+      }
 
       if (options.showAnalysisBoard) {
         const getSuggestionsForTps =
@@ -547,15 +569,20 @@ export default {
       const evaluationsByFrame = this.options.evaluationsByFrame || [];
       const startFrameIndex = this.options.plies?.length ? 1 : 0;
       const endFrameIndex = this.options.plies?.length || 0;
+      const byFrame = (key, index) => (this.options[key] || [])[index] || null;
       const optionsStart = {
         ...this.options,
         plies: this.options.plies[0],
+        highlighter: byFrame("highlighterByFrame", startFrameIndex),
+        arrows: byFrame("arrowsByFrame", startFrameIndex),
         suggestions: suggestionsByFrame[startFrameIndex] || null,
         evaluation: evaluationsByFrame[startFrameIndex] || null,
         wdl: (this.options.wdlsByFrame || [])[startFrameIndex] || null,
       };
       const optionsEnd = {
         ...this.options,
+        highlighter: byFrame("highlighterByFrame", endFrameIndex),
+        arrows: byFrame("arrowsByFrame", endFrameIndex),
         suggestions: suggestionsByFrame[endFrameIndex] || null,
         evaluation: evaluationsByFrame[endFrameIndex] || null,
         wdl: (this.options.wdlsByFrame || [])[endFrameIndex] || null,
@@ -566,6 +593,10 @@ export default {
       delete optionsEnd.evaluationsByFrame;
       delete optionsStart.wdlsByFrame;
       delete optionsEnd.wdlsByFrame;
+      ["highlighterByFrame", "arrowsByFrame"].forEach((key) => {
+        delete optionsStart[key];
+        delete optionsEnd[key];
+      });
 
       TPStoPNG(optionsStart).toBlob((blob) => {
         this.previewStart = URL.createObjectURL(blob);

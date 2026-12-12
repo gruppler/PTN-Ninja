@@ -833,7 +833,7 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 - **The checkered slider** changes how transparent the color is.
 - **L, C, H, A** are the same four values as numbers: lightness, chroma, hue and opacity.
 - **The hex box** accepts a color code typed or pasted in.
-- **The round swatches** are the same color at each hue of the Color Harmony, or of its section's Harmony.
+- **Harmony** shows the colors of the Color Harmony, or of its section's Harmony, the same ones its menu shows. **Click** one to use it. For a color with a hue of its own, a smaller row below keeps its lightness and vividness and turns it to each of the harmony's hues.
 - **The small squares** are the theme's other colors. **Click** one to copy it.
 - The arrow in the title puts the color back to what it was when the theme editor opened.
 
@@ -854,19 +854,21 @@ PTN Ninja offers a variety of built-in themes, but you can also create your own.
 
 ## Color Harmony
 
-**Color Harmony**, at the top of the theme editor's colors, chooses how the theme's colors relate to its Primary color. Colors you haven't set yourself shift toward the chosen hues, so the whole theme looks like it belongs together.
+**Color Harmony**, at the top of the theme editor's colors, chooses how the theme's colors relate to one of them: Primary, unless you choose another. Automatic colors (the ones you haven't set yourself) shift toward the harmony's hues, so the whole theme looks like it belongs together.
 
 :::
 
-- **Monochromatic**: the Primary color's own hue.
+- **Based On**, shown while a harmony is chosen, picks that color from the five above: Primary, Background, UI, Player 1 or Player 2. The harmonies of every section turn on it too.
+- **Monochromatic**: the base color's own hue.
 - **Analogous**: its neighbors on the color wheel.
 - **Complementary**: its opposite.
 - **Split Complementary**: the two hues beside its opposite.
 - **Triadic**: three hues evenly spaced.
 - **Tetradic**: four hues evenly spaced.
-- Choose more than one to combine them, or none to leave colors as they are.
+- **None** (the clear button) leaves colors as they are.
 - Colors you have set stay as you set them.
-- Each section has a **Harmony** of its own, which its automatic colors follow instead. With none chosen, they follow the theme's, except the rings: the theme's harmony leaves them as they are, and only the Rings section's own harmony tints them, each ring taking its hues in turn.
+- Each section has a **Harmony** of its own. Choose one to use it for that section's automatic colors in place of the theme's. With none chosen, a section follows the theme's harmony, and shows "Same as theme".
+- Rings are the exception: the theme's harmony leaves them as they are, and only the Rings section's own harmony tints them, each ring taking its hues in turn.
 
 :::
 

@@ -7,7 +7,7 @@
     },
     {
       "type": "added",
-      "description": "A theme's Color Harmony (complementary, triadic, and others) steers the hues of the colors it derives from others, and of its automatic PTN colors. Each section can have a harmony of its own."
+      "description": "A theme's Color Harmony (complementary, triadic, and others) steers the hues of the colors it derives from others, and of its automatic PTN colors. It's based on the primary color unless you choose another of the theme's main colors, and each section can have a harmony of its own."
     },
     {
       "type": "changed",
@@ -19,7 +19,7 @@
     },
     {
       "type": "changed",
-      "description": "Colors are picked by lightness, chroma and hue (OKLCH), with the theme's harmony hues on offer."
+      "description": "Colors are picked by lightness, chroma and hue (OKLCH), and the color picker includes harmonic suggestions."
     },
     {
       "type": "added",

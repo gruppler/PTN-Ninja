@@ -78,6 +78,8 @@ export const gif_filename =
   };
 
 export const gif_url = () => (options) => {
+  // A copy, since the dialog renders from the same options
+  options = { ...options };
   // Theme
   if (options.theme && !isString(options.theme)) {
     options.theme = JSON.stringify(themeForExport(options.theme));
@@ -90,6 +92,14 @@ export const gif_url = () => (options) => {
   if (options.suggestionsByFrame && !isString(options.suggestionsByFrame)) {
     options.suggestionsByFrame = JSON.stringify(options.suggestionsByFrame);
   }
+
+  ["arrows", "highlighter", "highlighterByFrame", "arrowsByFrame"].forEach(
+    (key) => {
+      if (options[key] && !isString(options[key])) {
+        options[key] = JSON.stringify(options[key]);
+      }
+    }
+  );
 
   const params = [];
   Object.keys(options).forEach((key) =>

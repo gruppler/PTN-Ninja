@@ -465,6 +465,55 @@ test.describe("the theme editor, alone", () => {
     });
   }
 
+  // Maximized, the Contents dock beside the sections wherever the sections
+  // beside them are still as wide as in the card; narrower, they're behind
+  // their button
+  test("maximized, docks its Contents where the sections keep the card's width", async ({
+    page,
+  }) => {
+    const sections = (card) =>
+      card
+        .locator(".theme-config-list")
+        .evaluate((el) => el.getBoundingClientRect().width);
+    const isDocked = async (card) =>
+      (await card.locator(".contents-drawer").count()) > 0 &&
+      (await card.locator(".contents-drawer--overlay").count()) === 0;
+    const maximize = async (card) => {
+      await card.locator(".dialog-maximize").click();
+      await expect(page.locator(".q-dialog__inner--maximized")).toHaveCount(1);
+    };
+
+    // The card, beside the board: its sections' width
+    let card = await open(page, EDITORS.theme);
+    const cardWidth = await sections(card);
+    expect(await isDocked(card)).toBe(true);
+
+    for (const [width, height, docked] of [
+      [1024, 768, true],
+      [540, 800, true],
+      [480, 800, false],
+    ]) {
+      await page.evaluate(async () => {
+        localStorage.removeItem("dialogMaximized:ThemeConfig");
+        await window.app.$router.replace("/").catch(() => {});
+      });
+      await expect(page.locator(".q-dialog")).toHaveCount(0);
+      await page.setViewportSize({ width, height });
+      card = await open(page, EDITORS.theme);
+      // In the card, narrower than 1200, they're behind their button
+      if (width >= 600) {
+        expect(await isDocked(card)).toBe(false);
+      }
+      await maximize(card);
+      await expect
+        .poll(() => isDocked(card), `${width}x${height}`)
+        .toBe(docked);
+      if (docked) {
+        expect(await sections(card)).toBeGreaterThanOrEqual(cardWidth);
+      }
+    }
+  });
+
   test("moves by its header", async ({ page }) => {
     const card = await open(page, EDITORS.theme);
     const before = await card.boundingBox();

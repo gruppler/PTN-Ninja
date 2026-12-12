@@ -201,7 +201,8 @@ export default {
             note.pv === null &&
             note.pvAfter === null &&
             note.clock1 === null &&
-            note.clock2 === null
+            note.clock2 === null &&
+            !note.annotation
           ) {
             filteredNotes.push(
               Object.freeze({ ...note, _originalIndex: originalIndex })
@@ -246,7 +247,8 @@ export default {
               note.pv === null &&
               note.pvAfter === null &&
               note.clock1 === null &&
-              note.clock2 === null
+              note.clock2 === null &&
+              !note.annotation
           )
         ) {
           return true;

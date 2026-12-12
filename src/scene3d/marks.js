@@ -82,11 +82,13 @@ export function stackCounts({ ui, game, disabled }) {
 // styles that give its .hl.current, .hl.player and .hl.highlighter layers
 // their colour and opacity. `ui` and `game` are the store's state.ui and
 // state.game; `hover` is Board's sceneHoverState, { coord, valid }, the
-// square under the mouse and whether it takes a tap (2D's valid:hover).
+// square under the mouse and whether it takes a tap (2D's valid:hover);
+// `highlights` the store's game/visibleHighlighterSquares, the colour of each
+// highlighted square, as Square.vue's are.
 // Returns { [coord]: { current?: opacity, player?: { color, opacity },
 // highlighter?: { color, opacity } } }, colours as the theme gives them, with
 // a square that shows nothing left out, and a layer that shows nothing too.
-export function squareMarks({ ui, game, hover }) {
+export function squareMarks({ ui, game, hover, highlights }) {
   const colors = (ui.theme && ui.theme.colors) || {};
   const { board, position } = game;
   const ply = position.ply;
@@ -97,7 +99,7 @@ export function squareMarks({ ui, game, hover }) {
     game.editingTPS !== undefined ? ui.selectedPiece.color : position.turn;
   const piecesSelected = game.selected.pieces.length > 0;
   const hlSquares = game.hlSquares || [];
-  const highlighterSquares = game.highlighterSquares || {};
+  const highlighterSquares = highlights || {};
   const selected = game.selected.squares;
   const road = (color) => colors[`player${color}road`];
   const result = {};
@@ -175,7 +177,7 @@ export function squareMarks({ ui, game, hover }) {
       }
 
       // .hl.highlighter
-      if (highlighter && highlighted) {
+      if (highlighted) {
         marks.highlighter = {
           color: highlighterSquares[coord] || ui.highlighterColor,
           opacity: 0.75,

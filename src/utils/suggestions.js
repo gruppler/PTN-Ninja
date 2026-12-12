@@ -5,6 +5,11 @@
 // a computed property tracks what it reads.
 import { parseAnalyzedSuggestions } from "../utilities";
 import { bots } from "../bots";
+import {
+  LANE_SPACING,
+  groupOverlappingArrows,
+  laneOffset,
+} from "./arrowGeometry";
 
 // Whether `candidate` is the better result for the same move: the one
 // searched further, or else the one with the stronger evaluation
@@ -47,11 +52,14 @@ function sourceOf(state) {
   return (state.analysis || {}).analysisSource || "openings";
 }
 
-// The suggestions for the position shown, as their source gives them
+// The suggestions for the position shown, as their source gives them. None
+// in Annotate: drawn annotations and suggestions are never shown together.
 function rawMoves({ state, getters }) {
   const tps = state.game.position.tps;
   const turn = state.game.position.turn;
-  if (!state.ui.showAnalysisBoard) return [];
+  if (!state.ui.showAnalysisBoard || getters["game/annotationsActive"]) {
+    return [];
+  }
 
   // In embed mode the `analysis` Vuex module isn't registered; fall back to
   // positions pushed by the host via SET_ANALYSIS (or inline PTN eval).
@@ -333,62 +341,13 @@ export const DIMMED = 0.2;
 // squares lie side by side: a Map from each of `movements` to { index (its
 // lane), groupSize (how many share its busiest step) }. Arrows share a lane
 // group when they run along the same axis over any step between the same two
-// squares.
-export function arrowLanes(movements) {
-  const result = new Map();
-  const edgesOf = (ply) => {
-    const squares = ply.squares || [];
-    const edges = new Set();
-    for (let i = 0; i < squares.length - 1; i++) {
-      const a = squares[i];
-      const b = squares[i + 1];
-      edges.add(a < b ? a + "-" + b : b + "-" + a);
-    }
-    return edges;
-  };
-  const byAxis = {};
-  movements.forEach((m) => {
-    const dir = m.ply.direction || "";
-    const axis = dir === ">" || dir === "<" ? "h" : "v";
-    if (!byAxis[axis]) byAxis[axis] = [];
-    byAxis[axis].push(m);
-  });
-  for (const axis in byAxis) {
-    const axisArrows = byAxis[axis];
-    const edgeSets = axisArrows.map((m) => edgesOf(m.ply));
-    const edgeToArrows = {};
-    axisArrows.forEach((_, i) => {
-      for (const e of edgeSets[i]) {
-        if (!edgeToArrows[e]) edgeToArrows[e] = [];
-        edgeToArrows[e].push(i);
-      }
-    });
-    // Greedy lane assignment
-    const lane = new Array(axisArrows.length).fill(-1);
-    for (let i = 0; i < axisArrows.length; i++) {
-      const usedLanes = new Set();
-      for (const e of edgeSets[i]) {
-        for (const j of edgeToArrows[e]) {
-          if (j !== i && lane[j] >= 0) usedLanes.add(lane[j]);
-        }
-      }
-      let l = 0;
-      while (usedLanes.has(l)) l++;
-      lane[i] = l;
-    }
-    for (let i = 0; i < axisArrows.length; i++) {
-      let maxOnEdge = 1;
-      for (const e of edgeSets[i]) {
-        maxOnEdge = Math.max(maxOnEdge, edgeToArrows[e].length);
-      }
-      result.set(axisArrows[i], { index: lane[i], groupSize: maxOnEdge });
-    }
-  }
-  return result;
-}
+// squares, as drawn annotations' do (utils/arrowGeometry.js).
+export const arrowLanes = (movements) =>
+  groupOverlappingArrows(
+    movements,
+    (m) => m.ply.squares,
+    (m) => m.ply.direction === ">" || m.ply.direction === "<"
+  );
 
-// How far apart two lanes lie, in squares, and how far to the side of its
-// squares' middles an arrow in lane `index` of `groupSize` lies
-export const LANE_SPACING = 0.22;
-export const laneOffset = ({ index, groupSize }) =>
-  groupSize > 1 ? (-(groupSize - 1) / 2 + index) * LANE_SPACING : 0;
+// How far apart two lanes lie, and how far to the side an arrow's lane lies
+export { LANE_SPACING, laneOffset };

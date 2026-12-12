@@ -19,8 +19,8 @@ export function squareIsValid(vm, coord) {
 // A click on the square at `coord`; `alt` for the right button
 export function selectSquare(vm, coord, alt = false) {
   const { state } = vm.$store;
-  // Highlighter
-  if (state.game.highlighterEnabled) {
+  // A drawing mode takes the board's clicks
+  if (vm.$store.getters["game/isAnnotating"]) {
     return;
   }
   if (!squareIsValid(vm, coord)) {

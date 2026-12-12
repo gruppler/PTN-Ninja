@@ -153,13 +153,16 @@ const tapPiece = async (page, id, button = "left") => {
 
 const store = (page) =>
   page.evaluate(() => {
-    const { game, ui } = window.app.$store.state;
+    const { state, getters } = window.app.$store;
+    const { game, ui } = state;
+    const annotations = getters["game/positionAnnotations"];
     return {
       ply: game.position.plyID,
       selected: game.selected.pieces.length,
       hovered: game.hoveredSquare,
       editingTPS: game.editingTPS,
-      highlighted: Object.keys(game.highlighterSquares || {}).sort(),
+      highlighted: Object.keys(annotations.squares).sort(),
+      arrows: annotations.arrows.map(({ from, to }) => from + "-" + to),
       rotation: [...ui.boardRotation],
       zoom: ui.board3DZoom,
     };
@@ -541,7 +544,9 @@ test("TPS editing places pieces in 3D", async ({ page }) => {
   await expect.poll(async () => (await store(page)).editingTPS).toBe(first);
 });
 
-test("the highlighter paints in 3D", async ({ page }) => {
+// Annotate on the 3D board, as on the 2D: a click highlights a square (a
+// second clears it), a drag draws an arrow, the right button erases both
+test("Annotate highlights and draws arrows in 3D", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page);
   await page.evaluate(() =>
@@ -549,37 +554,56 @@ test("the highlighter paints in 3D", async ({ page }) => {
   );
   const at = async (coord) => drawnAt(page, await squareTop(page, coord));
   const [a3, a4, a5] = [await at("a3"), await at("a4"), await at("a5")];
-  const stroke = async (button) => {
-    await page.mouse.move(a3.x, a3.y);
+  const { ply } = await store(page);
+  const frame = () =>
+    page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(resolve))
+    );
+  const stroke = async (from, to, button) => {
+    await page.mouse.move(from.x, from.y);
     await page.mouse.down({ button });
-    for (const p of [a4, a5]) {
-      // A frame apart, as a hand moves
-      await page.mouse.move(p.x, p.y, { steps: 4 });
-      await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(resolve))
-      );
-    }
+    // A frame apart, as a hand moves
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+    await frame();
     await page.mouse.up({ button });
   };
-  await stroke("left");
+  const click = async (p) => {
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+  await click(a3);
   await expect
     .poll(async () => (await store(page)).highlighted)
-    .toEqual(["a3", "a4", "a5"]);
-  // The right button erases, from a4 on
-  await page.mouse.move(a4.x, a4.y);
-  await page.mouse.down({ button: "right" });
-  await page.mouse.move(a4.x + 1, a4.y);
-  await page.evaluate(
-    () => new Promise((resolve) => requestAnimationFrame(resolve))
-  );
-  await page.mouse.up({ button: "right" });
+    .toEqual(["a3"]);
+  await click(a4);
   await expect
     .poll(async () => (await store(page)).highlighted)
-    .toEqual(["a3", "a5"]);
+    .toEqual(["a3", "a4"]);
+  // A second click clears the square's highlight
+  await click(a3);
+  await expect
+    .poll(async () => (await store(page)).highlighted)
+    .toEqual(["a4"]);
+  await stroke(a3, a5, "left");
+  await expect.poll(async () => (await store(page)).arrows).toEqual(["a3-a5"]);
+  // The right button erases the highlight and the arrow over a4
+  await stroke(a4, { x: a4.x + 1, y: a4.y }, "right");
+  await expect
+    .poll(async () => {
+      const { highlighted, arrows } = await store(page);
+      return { highlighted, arrows };
+    })
+    .toEqual({ highlighted: [], arrows: [] });
+  // Nothing played
+  expect((await store(page)).ply).toBe(ply);
 });
 
-// A finger paints as the mouse does
-test("the highlighter paints in 3D by touch", async ({ browser, baseURL }) => {
+// A finger annotates as the mouse does
+test("Annotate highlights and draws arrows in 3D by touch", async ({
+  browser,
+  baseURL,
+}) => {
   // A touchscreen from the start, as the pinch's
   const context = await browser.newContext({
     ...devices["Desktop Chrome"],
@@ -607,6 +631,13 @@ test("the highlighter paints in 3D by touch", async ({ browser, baseURL }) => {
         type,
         touchPoints: points.map(([x, y], id) => ({ x, y, id })),
       });
+    // A tap highlights
+    await touch("touchStart", [[a4.x, a4.y]]);
+    await touch("touchEnd", []);
+    await expect
+      .poll(async () => (await store(page)).highlighted)
+      .toEqual(["a4"]);
+    // A drag draws an arrow
     await touch("touchStart", [[a3.x, a3.y]]);
     for (const [p, q] of [
       [a3, a4],
@@ -624,8 +655,11 @@ test("the highlighter paints in 3D by touch", async ({ browser, baseURL }) => {
     }
     await touch("touchEnd", []);
     await expect
-      .poll(async () => (await store(page)).highlighted)
-      .toEqual(["a3", "a4", "a5"]);
+      .poll(async () => {
+        const { highlighted, arrows } = await store(page);
+        return { highlighted, arrows };
+      })
+      .toEqual({ highlighted: ["a4"], arrows: ["a3-a5"] });
   } finally {
     await context.close();
   }
@@ -1635,7 +1669,9 @@ test("a flip fades the squares' marks by place", async ({ page }) => {
     await page.evaluate(async () => {
       const { dispatch } = window.app.$store;
       await dispatch("game/SET_HIGHLIGHTER_ENABLED", true);
-      await dispatch("game/SET_HIGHLIGHTER_SQUARES", { a4: "#ff0000" });
+      await dispatch("game/SET_POSITION_ANNOTATIONS", {
+        squares: { a4: "#ff0000" },
+      });
     });
     await expect
       .poll(async () => {
@@ -1664,7 +1700,7 @@ test("a flip fades the squares' marks by place", async ({ page }) => {
       const { dispatch } = window.app.$store;
       const { BoardScene } = window.__vm;
       if (BoardScene.scene) BoardScene.scene.setTimeScale(1);
-      await dispatch("game/SET_HIGHLIGHTER_SQUARES", {});
+      await dispatch("game/SET_POSITION_ANNOTATIONS", { squares: {} });
     });
     await setUI(page, "boardTransform", [0, 0]);
   }
@@ -1877,7 +1913,9 @@ test("hovering and highlighting leave the board at rest", async ({ page }) => {
   await page.evaluate(async () => {
     const { dispatch } = window.app.$store;
     await dispatch("game/SET_HIGHLIGHTER_ENABLED", true);
-    await dispatch("game/SET_HIGHLIGHTER_SQUARES", { b4: "#ff0000" });
+    await dispatch("game/SET_POSITION_ANNOTATIONS", {
+      squares: { b4: "#ff0000" },
+    });
   });
   await expect
     .poll(() =>
@@ -1888,7 +1926,7 @@ test("hovering and highlighting leave the board at rest", async ({ page }) => {
     .toBeTruthy();
   await rests();
   await page.evaluate(() =>
-    window.app.$store.dispatch("game/SET_HIGHLIGHTER_SQUARES", {})
+    window.app.$store.dispatch("game/SET_POSITION_ANNOTATIONS", { squares: {} })
   );
 });
 

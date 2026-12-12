@@ -99,12 +99,17 @@ test("stack counts follow the 2D board's rules", async ({ page }) => {
   ]);
 });
 
-// marks.squareMarks with the live store and `hover`
+// marks.squareMarks with the live store and `hover`, as BoardScene calls it
 const squareMarks = (page, hover = { coord: null, valid: false }) =>
   page.evaluate(async (hover) => {
     const { marks } = await window.app.$scene3d();
-    const { state } = window.app.$store;
-    return marks.squareMarks({ ui: state.ui, game: state.game, hover });
+    const { state, getters } = window.app.$store;
+    return marks.squareMarks({
+      ui: state.ui,
+      game: state.game,
+      hover,
+      highlights: getters["game/visibleHighlighterSquares"],
+    });
   }, hover);
 
 test("square marks follow the 2D board's styles", async ({ page }) => {
@@ -187,7 +192,9 @@ test("square marks follow the 2D board's styles", async ({ page }) => {
     // (h) The highlighter: its squares only, over no last move and no
     // suggestions (still given)
     await dispatch("game/SET_HIGHLIGHTER_ENABLED", true);
-    await dispatch("game/SET_HIGHLIGHTER_SQUARES", { a4: "#ff0000" });
+    await dispatch("game/SET_POSITION_ANNOTATIONS", {
+      squares: { a4: "#ff0000" },
+    });
     expect(await squareMarks(page)).toEqual({
       a4: { highlighter: { color: "#ff0000", opacity: 0.75 } },
     });
@@ -195,7 +202,7 @@ test("square marks follow the 2D board's styles", async ({ page }) => {
     await page.evaluate(async () => {
       const { dispatch, state } = window.app.$store;
       await dispatch("game/HIGHLIGHT_SQUARES", []);
-      await dispatch("game/SET_HIGHLIGHTER_SQUARES", {});
+      await dispatch("game/SET_POSITION_ANNOTATIONS", { squares: {} });
       if (state.game.highlighterEnabled) {
         await dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
       }

@@ -54,6 +54,7 @@ export default class Board extends Aggregation(
         chatlog: {},
         evaluations: {},
         pvs: {},
+        annotations: {},
       },
       position: {
         isAtEndOfMainBranch: false,
@@ -470,6 +471,7 @@ export default class Board extends Aggregation(
       });
       output[type] = logOutput;
     });
+    output.annotations = this.game.annotationsByPly;
 
     return Object.assign(this.output.comments, output);
   }

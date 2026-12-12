@@ -441,6 +441,7 @@ export default {
         ui,
         game,
         hover: this.hover || { coord: null, valid: false },
+        highlights: this.$store.getters["game/visibleHighlighterSquares"],
       });
     },
     // The evaluation bar on the panel: { bar } (utils/wdlBar.js wdlBar's, or

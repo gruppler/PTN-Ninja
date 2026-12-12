@@ -98,12 +98,18 @@ export default {
         this.game.position.isGameEndFlats
       );
     },
-    isHighlighting() {
-      return this.game.highlighterEnabled;
+    isAnnotating() {
+      return this.$store.getters["game/isAnnotating"];
+    },
+    annotationsActive() {
+      return this.$store.getters["game/annotationsActive"];
+    },
+    visibleHighlighterSquares() {
+      return this.$store.getters["game/visibleHighlighterSquares"];
     },
     highlighterColor() {
       return (
-        this.game.highlighterSquares?.[this.coord] ||
+        this.visibleHighlighterSquares[this.coord] ||
         this.$store.state.ui.highlighterColor
       );
     },
@@ -145,7 +151,7 @@ export default {
         );
       }
 
-      if (this.isHighlighting && this.isHighlighted) {
+      if (this.isHighlighted) {
         composited = compositeColors(composited, this.highlighterColor, 0.75);
       } else if (this.highlightSquares && this.current) {
         composited = compositeColors(
@@ -160,7 +166,7 @@ export default {
         : theme.colors.textDark;
     },
     isHighlighted() {
-      return this.coord in (this.game.highlighterSquares || {});
+      return this.coord in this.visibleHighlighterSquares;
     },
     square() {
       return this.board.squares[this.coord];
@@ -183,7 +189,7 @@ export default {
       return ring;
     },
     current() {
-      if (this.isHighlighting) {
+      if (this.isAnnotating) {
         return false;
       }
       return (
@@ -193,7 +199,7 @@ export default {
     },
     suggestion() {
       return (
-        !this.isHighlighting &&
+        !this.annotationsActive &&
         this.game.hlSquares.length > 0 &&
         this.game.hlSquares.includes(this.square.static.coord)
       );
@@ -411,7 +417,7 @@ export default {
       hoverSquare(this, null);
     },
     select(alt = false) {
-      if (!this.isHighlighting) {
+      if (!this.isAnnotating) {
         this.valid = squareIsValid(this, this.coord);
       }
       selectSquare(this, this.coord, alt);
@@ -549,22 +555,15 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
       opacity: 0.8;
     }
   }
-  .board-container.highlighter & .hl {
+  .board-container.annotating & .hl {
     pointer-events: none;
   }
-  .board-container.highlighter &,
-  .board-container.highlighter & .hl.highlighter {
-    cursor: cell !important;
+  .board-container.annotating &,
+  .board-container.annotating & .hl.highlighter {
+    cursor: crosshair !important;
   }
-  .board-container.highlighter:not(.diamonds3) &.highlighted {
-    .hl.highlighter {
-      opacity: 0.75;
-    }
-  }
-  .board-container.highlighter.diamonds3 &.highlighted {
-    .hl.highlighter {
-      opacity: 0.75;
-    }
+  &.highlighted .hl.highlighter {
+    opacity: 0.75;
   }
 
   .numbers {
@@ -660,7 +659,7 @@ $transition-easing-road-out: cubic-bezier(0, 1, 0.5, 1);
   @media (pointer: fine) {
     &.valid:hover {
       cursor: pointer;
-      .board-container:not(.highlighter) & .hl.player {
+      .board-container:not(.annotating) & .hl.player {
         opacity: 0.35;
       }
     }

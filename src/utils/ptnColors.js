@@ -9,11 +9,12 @@
 // colour where they're close, as vivid as the theme's own colours, and as
 // light or as dark as it takes to read on that surface.
 //
-// A theme can name colour harmonies (`theme.harmonies`): the hues that stand
-// in those relationships to its primary colour. Each part's hue is then drawn
+// A theme can name a colour harmony (`theme.harmonies`, a list of one): the
+// hues that stand in that relationship to its primary colour, or the colour
+// it names as their base (`theme.harmonyBase`). Each part's hue is then drawn
 // towards the nearest of them instead, as is the hue of every colour the
 // theme derives from another (themes.js). A section of the theme editor can
-// name harmonies of its own (`theme.sectionHarmonies`), which stand in for
+// name a harmony of its own (`theme.sectionHarmonies`), which stands in for
 // the theme's for the colours of that section left to the theme.
 
 import { colors } from "quasar";
@@ -89,24 +90,55 @@ const HARMONY_PULL = 0.65;
 // Less chroma than this has no hue to speak of
 const GREY = 0.04;
 
-// The hue the theme's harmonies turn on: its primary colour's, or, if that's
+// The colours a theme's harmonies can be based on (`theme.harmonyBase`):
+// the five of the theme editor's Colors. Without one, the primary colour.
+export const HARMONY_BASE_IDS = [
+  "primary",
+  "secondary",
+  "ui",
+  "player1",
+  "player2",
+];
+const DEFAULT_HARMONY_BASE = "primary";
+
+// The colour a theme's harmonies are based on, by key
+export const harmonyBase = (theme) =>
+  HARMONY_BASE_IDS.includes(theme.harmonyBase) &&
+  theme.colors &&
+  theme.colors[theme.harmonyBase]
+    ? theme.harmonyBase
+    : DEFAULT_HARMONY_BASE;
+
+// The hue the theme's harmonies turn on: their base colour's, or, if that's
 // grey, its most vivid other colour's; null if they're all grey
 const themeHue = (theme) => {
-  const candidates = ["primary", "player1", "player2", "secondary"]
+  const base = harmonyBase(theme);
+  const candidates = [base, "primary", "player1", "player2", "secondary"]
+    .filter((key, index, all) => all.indexOf(key) === index)
     .filter((key) => theme.colors[key])
     .map((key) => toOklch(opaque(theme.colors[key])));
   if (!candidates.length) {
     return null;
   }
-  if (candidates[0].c > GREY && theme.colors.primary) {
+  if (candidates[0].c > GREY && theme.colors[base]) {
     return candidates[0].h;
   }
   const most = candidates.reduce((a, b) => (b.c > a.c ? b : a));
   return most.c > GREY ? most.h : null;
 };
 
+// A list of harmonies as stored, with the one there is: a theme or section
+// follows one harmony at a time, the first it names (one saved while several
+// could be chosen keeps its first)
 const harmonyList = (ids) =>
-  Array.isArray(ids) ? ids.filter((id) => id in HARMONIES) : [];
+  Array.isArray(ids) ? ids.filter((id) => id in HARMONIES).slice(0, 1) : [];
+
+// The theme's harmonies, as stored, with only the one it follows; null if
+// there's none
+export const cleanHarmonies = (ids) => {
+  const list = harmonyList(ids);
+  return list.length ? list : null;
+};
 
 // The sections whose colours follow only harmonies of their own, never the
 // theme's: the rings, which a theme's harmonies left as they were
@@ -125,16 +157,14 @@ export const sectionHarmonyIds = (theme, section = null) => {
 };
 
 // A theme's section harmonies with only the sections and harmonies there are,
-// each once; null if that leaves none
+// one each; null if that leaves none
 export const cleanSectionHarmonies = (sectionHarmonies) => {
   if (!sectionHarmonies || typeof sectionHarmonies !== "object") {
     return null;
   }
   const clean = {};
   THEME_SECTION_IDS.forEach((section) => {
-    const ids = harmonyList(sectionHarmonies[section]).filter(
-      (id, index, all) => all.indexOf(id) === index
-    );
+    const ids = harmonyList(sectionHarmonies[section]);
     if (ids.length) {
       clean[section] = ids;
     }
@@ -165,22 +195,29 @@ export const harmonyHues = (theme, section = null) => {
   return hues;
 };
 
-// The colours a harmony offers a theme: its primary colour turned to each of
+// The colours a harmony offers a theme: its base colour turned to each of
 // the harmony's hues, to show what choosing it would bring
 export const harmonyPreview = (theme, id) => {
   const base = themeHue(theme);
-  const primary = theme.colors && theme.colors.primary;
-  if (base === null || typeof primary !== "string" || !(id in HARMONIES)) {
+  const from = theme.colors && theme.colors[harmonyBase(theme)];
+  if (base === null || typeof from !== "string" || !(id in HARMONIES)) {
     return [];
   }
-  const color = toOklch(opaque(primary));
-  // A grey primary colour has no hue to show: the previews are vivid instead
+  const color = toOklch(opaque(from));
+  // A grey base colour has no hue to show: the previews are vivid instead
   if (color.c <= GREY) {
     color.c = VIVID_REFERENCE;
   }
   return HARMONIES[id].map((turn) =>
     fromOklch({ ...color, h: (base + turn + 360) % 360 })
   );
+};
+
+// The colours of the harmony a section's colours follow (sectionHarmonyIds),
+// as its option shows them (harmonyPreview), for the colour pickers
+export const harmonyColors = (theme, section = null) => {
+  const ids = sectionHarmonyIds(theme, section);
+  return ids.length ? harmonyPreview(theme, ids[0]) : [];
 };
 
 // A hue drawn towards the nearest of the theme's harmony hues
