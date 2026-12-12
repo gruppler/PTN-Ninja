@@ -33,6 +33,7 @@ test.afterEach(async ({ page }) => {
   await page.evaluate(async () => {
     const { dispatch, state } = window.app.$store;
     await dispatch("ui/SET_UI", ["arrowOpacity", 75]);
+    await dispatch("ui/SET_UI", ["highlighterColor", ""]);
     if (state.game.highlighterEnabled) {
       await dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
     }
@@ -41,8 +42,10 @@ test.afterEach(async ({ page }) => {
 });
 
 const RED = "#ff0000";
-// The scene's key for the drawn arrow from one square to another
+// The scene's id for the drawn arrow from one square to another; its key
+// is that, then what it looks like after a "#"
 const KEY = (from, to) => `annotation:${from}>${to}`;
+const idOf = (key) => key.split("#")[0];
 
 // Into 3D at `tier`, at rest, seen from `rotation` (straight above: [0, 0])
 const enter3D = async (page, tier = "high", rotation = [0, 0]) => {
@@ -120,17 +123,48 @@ const settled = async (page) => {
   return shown;
 };
 
-// The drawn arrow `key`'s shape, once settled with it shown
-const arrowShape = async (page, key) => {
-  await expect
-    .poll(async () => (await drawn(page)).state.map((s) => s.key))
-    .toContain(key);
+// The ids of what the scene holds
+const idsOf = (state) => state.map((s) => idOf(s.key));
+
+// The drawn arrow `id`'s shape, once settled with it shown
+const arrowShape = async (page, id) => {
+  await expect.poll(async () => idsOf((await drawn(page)).state)).toContain(id);
   const { shapes, state } = await settled(page);
   return {
-    shape: shapes.arrows.find((arrow) => arrow.key === key),
-    state: state.find((s) => s.key === key),
+    shape: shapes.arrows.find((arrow) => idOf(arrow.key) === id),
+    state: state.find((s) => idOf(s.key) === id),
   };
 };
+
+// Records, every frame, each drawn arrow's id and opacity in the scene,
+// until `recorded` returns them: [[{ id, opacity }]]
+const record = (page) =>
+  page.evaluate(() => {
+    window.__frames = [];
+    window.__recording = true;
+    const frame = () => {
+      const { suggestionState } = window.__vm.BoardScene.scene.snapshot();
+      window.__frames.push(
+        suggestionState.map((s) => ({
+          id: s.key.split("#")[0],
+          opacity: s.opacity,
+        }))
+      );
+      if (window.__recording) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+const recorded = (page) =>
+  page.evaluate(() => {
+    window.__recording = false;
+    return window.__frames;
+  });
+// Whether an opacity is between none and `full`, as a fade's is
+const fading = (opacity, full = 0.75) =>
+  opacity > 0.01 && opacity < full - 0.01;
+// A frame apart
+const frame = (page) =>
+  page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
 
 // Where a point of the board's space is drawn, on the page
 const onPage = (page, point) =>
@@ -265,28 +299,174 @@ test("a drag in Annotate draws an arrow, previewed as it goes", async ({
   await page.mouse.move(b5.x, b5.y, { steps: 8 });
   // Shown before it is let go, and not yet saved
   await expect
-    .poll(async () => (await drawn(page)).state.map((s) => s.key))
+    .poll(async () => idsOf((await drawn(page)).state))
     .toEqual([KEY("a3", "a5")]);
   expect((await store(page)).arrows).toEqual([]);
+  // Let go: the same arrow, kept as it was in every frame, not faded out
+  // and in again
+  await record(page);
   await page.mouse.up();
   await expect.poll(async () => (await store(page)).arrows).toEqual(["a3>a5"]);
-  // The same arrow, kept as it was, not faded out and in again
-  const { state } = await settled(page);
-  expect(state.map((s) => s.key)).toEqual([KEY("a3", "a5")]);
+  await settled(page);
+  await frame(page);
+  const frames = await recorded(page);
+  expect(frames.length).toBeGreaterThan(1);
+  frames.forEach((shown, i) => {
+    expect(shown.length, `frame ${i}`).toBe(1);
+    expect(shown[0].id, `frame ${i}`).toBe(KEY("a3", "a5"));
+    expect(shown[0].opacity, `frame ${i}`).toBeCloseTo(0.75, 6);
+  });
   const after = await store(page);
   // The view did not turn, and nothing was played
   expect(after.rotation).toEqual(before.rotation);
   expect(after.ply).toBe(before.ply);
 });
 
+test("the arrow being drawn follows the pointer at once", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page, "low", [0, 0]);
+  await annotate(page);
+  const at = async (coord) => onPage(page, await squareTop(page, coord));
+  const [b2, b3, b4, b5] = [
+    await at("b2"),
+    await at("b3"),
+    await at("b4"),
+    await at("b5"),
+  ];
+  await page.mouse.move(b2.x, b2.y);
+  await page.mouse.down();
+  await record(page);
+  // Up the file, a square every few frames, as a quick hand
+  for (const p of [b3, b4, b5]) {
+    await page.mouse.move(p.x, p.y, { steps: 2 });
+    await frame(page);
+    await frame(page);
+  }
+  await expect
+    .poll(async () => idsOf((await drawn(page)).state))
+    .toEqual([KEY("b2", "b5")]);
+  await frame(page);
+  // Given up (the right button pressed too): gone at once
+  await page.mouse.down({ button: "right" });
+  await expect.poll(async () => (await drawn(page)).state).toEqual([]);
+  await frame(page);
+  const frames = await recorded(page);
+  await page.mouse.up({ button: "right" });
+  await page.mouse.up();
+  // In every frame, the one arrow where the pointer is, whole: none fading
+  // in, and none left behind fading out
+  const seen = new Set();
+  frames.forEach((shown, i) => {
+    expect(shown.length, `frame ${i}: ${JSON.stringify(shown)}`).toBeLessThan(
+      2
+    );
+    shown.forEach(({ id, opacity }) => {
+      seen.add(id);
+      expect(opacity, `frame ${i}: ${id}`).toBeCloseTo(0.75, 6);
+    });
+  });
+  expect(seen.has(KEY("b2", "b5"))).toBe(true);
+  expect((await store(page)).arrows).toEqual([]);
+});
+
+test("drawing an arrow again takes it away, fading", async ({ page }) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page, "low", [0, 0]);
+  // Drawing in red
+  await setUI(page, "highlighterColor", RED);
+  await annotate(page);
+  await setArrows(page, [["b2", "b5", RED]]);
+  await arrowShape(page, KEY("b2", "b5"));
+  const [b2, b5] = [
+    await onPage(page, await squareTop(page, "b2")),
+    await onPage(page, await squareTop(page, "b5")),
+  ];
+  await record(page);
+  await page.mouse.move(b2.x, b2.y);
+  await page.mouse.down();
+  await page.mouse.move(b5.x, b5.y, { steps: 4 });
+  await frame(page);
+  await page.mouse.up();
+  await expect.poll(async () => (await store(page)).arrows).toEqual([]);
+  await expect.poll(async () => (await drawn(page)).state).toEqual([]);
+  const frames = await recorded(page);
+  // Whole while it is drawn over, then fading out
+  expect(
+    frames.some((shown) => shown.some(({ opacity }) => fading(opacity))),
+    JSON.stringify(frames)
+  ).toBe(true);
+});
+
+test("where two arrows cross, the newer lies over the older", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page, "high", [0, 0]);
+  await setUI(page, "arrowOpacity", 100);
+  await annotate(page);
+  const GREEN = "#00ff00";
+  // b1 up to b4, then a2 across to d2: they cross over b2
+  await setArrows(page, [
+    ["b1", "b4", RED],
+    ["a2", "d2", GREEN],
+  ]);
+  const { shape } = await arrowShape(page, KEY("b1", "b4"));
+  // (b2 is where its first arc ends)
+  const point = shape.arcs[0].to;
+  const shown = await shownAt(page, point);
+  expect(colorMatches(shown, rgbOf(GREEN)), `${shown}`).toBe(true);
+  // And the other way round, once the order is
+  await setArrows(page, [
+    ["a2", "d2", GREEN],
+    ["b1", "b4", RED],
+  ]);
+  await settled(page);
+  await sceneAtRest(page);
+  const swapped = await shownAt(page, point);
+  expect(colorMatches(swapped, rgbOf(RED)), `${swapped}`).toBe(true);
+});
+
+test("an arrow's colour change fades, and keeps the colour's alpha", async ({
+  page,
+}) => {
+  await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
+  await enter3D(page, "low");
+  await setUI(page, "arrowOpacity", 100);
+  await annotate(page);
+  await setArrows(page, [["b2", "b5", RED]]);
+  expect((await arrowShape(page, KEY("b2", "b5"))).state.opacity).toBe(1);
+  await record(page);
+  await setArrows(page, [["b2", "b5", "#00ff0080"]]);
+  await expect.poll(async () => (await settled(page)).state.length).toBe(1);
+  await frame(page);
+  const frames = await recorded(page);
+  // The red one fading out as the green one fades in
+  expect(
+    frames.some(
+      (shown) =>
+        shown.length === 2 && shown.every(({ opacity }) => fading(opacity, 1))
+    ),
+    JSON.stringify(frames)
+  ).toBe(true);
+  // At half its strength: its colour's alpha
+  const { state, shape } = await arrowShape(page, KEY("b2", "b5"));
+  expect(shape.fill).toBe("#00ff0080");
+  expect(state.opacity).toBeCloseTo(128 / 255, 6);
+});
+
 test("a click highlights its square in 3D", async ({ page }) => {
   await loadPTN(page, '[Size "6"]\n\n1. a1 f6');
   await enter3D(page, "low", [0, 0.65]);
   await annotate(page);
-  const color = await page.evaluate(
-    () =>
+  // The colour chosen, as the store keeps it (lower case hex)
+  const color = await page.evaluate(() =>
+    (
       window.app.$store.state.ui.highlighterColor ||
       window.app.$store.state.ui.theme.colors.primary
+    )
+      .slice(0, 7)
+      .toLowerCase()
   );
   const b3 = await onPage(page, await squareTop(page, "b3"));
   await page.mouse.move(b3.x, b3.y);
@@ -295,7 +475,11 @@ test("a click highlights its square in 3D", async ({ page }) => {
   await expect
     .poll(async () => (await store(page)).highlighted)
     .toEqual(["b3"]);
-  // On the 3D board's square
+  const saved = await page.evaluate(
+    () => window.app.$store.getters["game/positionAnnotations"].squares.b3
+  );
+  expect(saved.slice(0, 7)).toBe(color);
+  // On the 3D board's square, in that colour
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -303,8 +487,7 @@ test("a click highlights its square in 3D", async ({ page }) => {
         return marks && marks.highlighter && marks.highlighter.color;
       })
     )
-    .toBeTruthy();
-  expect(color).toBeTruthy();
+    .toBe(saved);
   // No arrow
   expect((await drawn(page)).state).toEqual([]);
 });
@@ -343,31 +526,46 @@ test("arrows fade with the position, rather than pop", async ({ page }) => {
   await setArrows(page, [["c2", "c5", RED]]);
   await arrowShape(page, KEY("c2", "c5"));
   // Each frame's opacity of the arrow, while the position changes
-  const sample = (step) =>
-    page.evaluate(async (step) => {
-      const seen = [];
-      let going = true;
-      const frame = () => {
-        const entry = window.__vm.BoardScene.scene
-          .snapshot()
-          .suggestionState.find((s) => s.key === "annotation:c2>c5");
-        seen.push(entry ? entry.opacity : null);
-        if (going) requestAnimationFrame(frame);
-      };
-      requestAnimationFrame(frame);
-      await window.app.$store.dispatch(step, {});
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      going = false;
-      return seen;
-    }, step);
-  const between = (seen) =>
-    seen.filter((o) => o !== null && o > 0.01 && o < 0.74).length;
+  // (until it is where it is going: gone, or whole)
+  const sample = (step, end) =>
+    page.evaluate(
+      ({ step, end }) =>
+        new Promise((resolve, reject) => {
+          const seen = [];
+          let frames = 0;
+          const frame = () => {
+            const shot = window.__vm.BoardScene.scene.snapshot();
+            const entry = shot.suggestionState.find((s) =>
+              s.key.startsWith("annotation:c2>c5#")
+            );
+            seen.push(entry ? entry.opacity : null);
+            const done =
+              !shot.suggestionsWaiting &&
+              (end === null
+                ? !entry
+                : entry &&
+                  entry.opacity === entry.target &&
+                  entry.opacity === end);
+            if (done && frames > 1) {
+              resolve(seen);
+            } else if (++frames > 2000) {
+              reject(new Error(`never settled: ${seen}`));
+            } else {
+              requestAnimationFrame(frame);
+            }
+          };
+          window.app.$store.dispatch(step, {});
+          requestAnimationFrame(frame);
+        }),
+      { step, end }
+    );
+  const between = (seen) => seen.filter((o) => o !== null && fading(o)).length;
   // Away: it fades out
-  const out = await sample("game/PREV");
+  const out = await sample("game/PREV", null);
   expect(out[out.length - 1]).toBe(null);
   expect(between(out), `${out}`).toBeGreaterThan(0);
   // And back: it fades in
-  const back = await sample("game/NEXT");
+  const back = await sample("game/NEXT", 0.75);
   expect(back[back.length - 1]).toBeCloseTo(0.75, 6);
   expect(between(back), `${back}`).toBeGreaterThan(0);
 });
@@ -483,7 +681,7 @@ test("suggestions and their squares hide in Annotate in 3D", async ({
     window.app.$store.dispatch("game/HIGHLIGHT_SQUARES", ["e3", "d3"])
   );
   await expect
-    .poll(async () => (await settled(page)).state.map((s) => s.key))
+    .poll(async () => idsOf((await settled(page)).state))
     .toEqual(["e3<"]);
   const marked = () =>
     page.evaluate(() => {
@@ -495,13 +693,13 @@ test("suggestions and their squares hide in Annotate in 3D", async ({
   await annotate(page);
   await setArrows(page, [["a1", "a4", RED]]);
   await expect
-    .poll(async () => (await settled(page)).state.map((s) => s.key))
+    .poll(async () => idsOf((await settled(page)).state))
     .toEqual([KEY("a1", "a4")]);
   expect(await marked()).toBe(false);
   // And off again: back as they were
   await annotate(page, false);
   await expect
-    .poll(async () => (await settled(page)).state.map((s) => s.key))
+    .poll(async () => idsOf((await settled(page)).state))
     .toEqual(["e3<"]);
   expect(await marked()).toBe(true);
 });

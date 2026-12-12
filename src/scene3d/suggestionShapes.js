@@ -11,6 +11,7 @@
 // line, and arrows along the same squares lie side by side in its lanes
 // (utils/suggestions.js arrowLanes). A suggested placement is a small piece
 // on its square.
+import { parseHexRgba } from "../themes";
 import { FLAT_SIZE, FLAT_THICKNESS, PIECE_HEIGHT } from "./dimensions";
 import {
   arrowLanes,
@@ -401,9 +402,17 @@ export const ANNOTATION_KEY = "annotation:";
 // and the one being drawn), as shapes on `board` (the store's
 // state.game.board) of `size`, whose squares lie as `squares` gives them
 // (layout.squares): suggestionShapes's arrows, each `strength` (Arrow
-// Annotation Opacity), with no tail and no badges, and in its own colours:
-// `fill` and `border` (hex). Each of `arrows` is { from, to, color, border
-// }. In the 2D board's order, which its lanes go by.
+// Annotation Opacity) and `alpha` (its colour's own), with no tail and no
+// badges, and in its own colours: `fill` and `border` (hex). Each of
+// `arrows` is { from, to, color, border, live? (the one being drawn) },
+// oldest first, as the 2D board takes them for its lanes.
+//
+// Each shape's `id` is its arrow's (ANNOTATION_KEY and its arrowKey); its
+// `key` that and what it looks like on the board (its colour, its lane and
+// the heights of the stacks it passes), so that a change of any of them
+// fades from the one to the other, as an arrow that comes and one that
+// goes. Newest first, so that where two cross the newer lies over the
+// older, as in 2D, whose newer arrow is painted over the older.
 export function annotationShapes({ arrows, board, squares, size, strength }) {
   const places = {};
   (squares || []).forEach((square) => {
@@ -415,22 +424,28 @@ export function annotationShapes({ arrows, board, squares, size, strength }) {
   );
   const shapes = [];
   (arrows || []).forEach((arrow) => {
-    const path = pathOf(
-      routeOf(arrow),
-      board,
-      places,
-      lanes.get(arrow),
-      LINE_START
-    );
+    const route = routeOf(arrow);
+    const lane = lanes.get(arrow);
+    const path = pathOf(route, board, places, lane, LINE_START);
     if (!path) {
       return;
     }
+    const id = ANNOTATION_KEY + arrowKey(arrow.from, arrow.to);
+    const heights = route
+      .map((coord) => stackTop(board.squares[coord], board.pieces).toFixed(3))
+      .join(",");
+    const { a } = parseHexRgba(arrow.color || "#000000");
     shapes.push({
-      key: ANNOTATION_KEY + arrowKey(arrow.from, arrow.to),
+      key: `${id}#${arrow.color}@${lane ? lane.index : 0}/${
+        lane ? lane.groupSize : 1
+      }:${heights}`,
+      id,
+      ...(arrow.live ? { live: true } : {}),
       color: null,
       fill: arrow.color,
       border: arrow.border,
       strength,
+      alpha: isNaN(a) ? 1 : a,
       width: LINE_WIDTH,
       arcs: path.arcs,
       head: path.head,
@@ -438,7 +453,7 @@ export function annotationShapes({ arrows, board, squares, size, strength }) {
       badges: [],
     });
   });
-  return shapes;
+  return shapes.reverse();
 }
 
 // The arrows and pieces of `shapes` (as suggestionShapes gives them) in one

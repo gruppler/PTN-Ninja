@@ -849,8 +849,13 @@ export function createSuggestions(parent, invalidate = () => {}) {
   let ranges = new Map();
   let lastNow = 0;
 
+  // (a drawn arrow's `alpha` its colour's own)
   const target = (shape) =>
-    shape.gone ? 0 : shape.strength * (shape.dimmed ? DIMMED : 1);
+    shape.gone
+      ? 0
+      : shape.strength *
+        (shape.alpha === undefined ? 1 : shape.alpha) *
+        (shape.dimmed ? DIMMED : 1);
 
   // The meshes' geometry, from the shapes given and those leaving
   const build = () => {
@@ -1354,23 +1359,46 @@ export function createSuggestions(parent, invalidate = () => {}) {
         pieces: (next && next.pieces) || [],
       };
       const staying = new Set(keysOf(given).map((shape) => shape.key));
+      // The arrow being drawn (`live`) follows the pointer, as the 2D
+      // board's does: it comes at its strength at once, and goes at once.
+      // Where one given anew has the `id` of one that goes (the arrow being
+      // drawn let go and saved, or drawn over a saved one in another
+      // colour, or that drawing given up), and either is live, the new one
+      // takes the old one's place as it is, with no fade either way.
+      const arriving = new Map();
+      keysOf(given).forEach((shape) => {
+        if (shape.id && !fades.has(shape.key)) {
+          arriving.set(shape.id, shape);
+        }
+      });
+      const handed = new Map();
       // Those shown that are not given go, as they were last shown
       const before = sequence;
       leaving = [];
       before.forEach((shape) => {
         if (
-          !staying.has(shape.key) &&
-          !leaving.some((l) => l.key === shape.key)
+          staying.has(shape.key) ||
+          leaving.some((l) => l.key === shape.key)
         ) {
-          leaving.push({ ...shape, gone: true });
+          return;
         }
+        const heir = shape.id ? arriving.get(shape.id) : null;
+        if (shape.live || (heir && heir.live)) {
+          if (heir && !heir.live && !handed.has(heir.key)) {
+            handed.set(heir.key, fades.get(shape.key));
+          }
+          fades.delete(shape.key);
+          return;
+        }
+        leaving.push({ ...shape, gone: true });
       });
       shapes = given;
       lastNow = now;
       let fading = false;
       [...keysOf(shapes), ...leaving].forEach((shape) => {
         const to = target(shape);
-        const fade = fades.get(shape.key) || { opacity: 0 };
+        const fade = fades.get(shape.key) ||
+          handed.get(shape.key) || { opacity: shape.live ? to : 0 };
         if (!animate) {
           fade.opacity = to;
         }

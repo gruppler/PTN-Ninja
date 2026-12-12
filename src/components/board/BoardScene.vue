@@ -482,6 +482,8 @@ export default {
         return [];
       }
       const { state, getters } = this.$store;
+      const primary = state.ui.theme.colors.primary;
+      const colorOf = (arrow) => String(arrow.color || primary).toLowerCase();
       let arrows = getters["game/visibleHighlighterArrows"].filter(
         (arrow) => arrow && arrow.from && arrow.to && arrow.from !== arrow.to
       );
@@ -493,20 +495,26 @@ export default {
         preview.from !== preview.to
       ) {
         // The preview replaces an identical arrow rather than sitting beside
-        // it, and is drawn as it will be: let go, it stays as it is
+        // it, and follows the pointer (`live`). Over one already there in
+        // its colour, it is that one, which, let go, it takes away.
         const key = arrowKey(preview.from, preview.to);
-        arrows = arrows
-          .filter((arrow) => arrowKey(arrow.from, arrow.to) !== key)
-          .concat(preview);
+        const there = arrows.find(
+          (arrow) => arrowKey(arrow.from, arrow.to) === key
+        );
+        if (!there || colorOf(there) !== colorOf(preview)) {
+          arrows = arrows
+            .filter((arrow) => arrow !== there)
+            .concat({ ...preview, live: true });
+        }
       }
-      const primary = state.ui.theme.colors.primary;
       const opacity = state.ui.arrowOpacity;
       return annotationShapes({
-        arrows: arrows.map(({ from, to, color }) => ({
-          from,
-          to,
-          color: color || primary,
-          border: annotationBorderColor(color || primary),
+        arrows: arrows.map((arrow) => ({
+          from: arrow.from,
+          to: arrow.to,
+          color: colorOf(arrow),
+          border: annotationBorderColor(colorOf(arrow)),
+          live: Boolean(arrow.live),
         })),
         board: state.game.board,
         squares: this.squares,
