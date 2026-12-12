@@ -1601,8 +1601,26 @@ export const TEXTURE_METALNESS = /* glsl */ `
 // sheen's narrow lobe (SHEEN_ROUGHNESS) on pieces' rims and the clearcoat
 // on bevels were the jagged highlights. Each of the three takes the
 // filter, the base lobe the wider of three.js's and this.
+//
+// The sheen's lobe (three.js's Charlie) is not GGX's: near its peak it
+// spreads as its α (sheenRoughness squared), not α², so the kernel is
+// added to α itself; added to α², as for the others, it widened the sheen
+// far more and brightened a sheen-1 bevel's band by some ten levels. A
+// wider Charlie lobe also reflects more in all (three.js's IBLSheenBRDF,
+// its albedo, rises with roughness), so the sheen's strength is scaled by
+// the narrow lobe's albedo over the wide one's, to the power
+// SHEEN_AA_ALBEDO. On that bevel (task 38's test), at 1 the band fell some
+// six levels under its unfiltered mean, at 0 it rose some seven over (and
+// stayed broken), where the scene drawn at twice the resolution lies some
+// three over; at 0.5 it keeps its mean within two levels, and the line is
+// whole.
+//
+// Out of scope: the bump and the reliefs (their normal maps), whose own
+// aliasing this neither sees (the kernel is from the normal before the
+// bump) nor smooths.
 export const SPECULAR_AA_VARIANCE = 0.15915494;
 export const SPECULAR_AA_MAX = 0.18;
+export const SHEEN_AA_ALBEDO = 0.5;
 
 // After <lights_physical_fragment>: the sheen's and the clearcoat's layers,
 // where the material has them (pieceMaterial's and surfaceMaterial's
@@ -1624,8 +1642,18 @@ export const TEXTURE_LAYERS = /* glsl */ `
     AA_ROUGHNESS(max(roughnessFactor, 0.045))
   );
   #ifdef USE_SHEEN
-    material.sheenColor = vec3(matB.z * ${SHEEN_MAX.toFixed(4)});
-    material.sheenRoughness = AA_ROUGHNESS(uSheenRoughness);
+    // (the kernel added to the Charlie lobe's α, and its strength kept)
+    material.sheenRoughness = sqrt(
+      min(pow2(uSheenRoughness) + aaKernel, 1.0)
+    );
+    vec3 aaView = isOrthographic
+      ? vec3(0.0, 0.0, 1.0)
+      : normalize(vViewPosition);
+    material.sheenColor = vec3(matB.z * ${SHEEN_MAX.toFixed(4)}) * pow(
+      IBLSheenBRDF(normal, aaView, uSheenRoughness) /
+        max(IBLSheenBRDF(normal, aaView, material.sheenRoughness), 1e-4),
+      ${SHEEN_AA_ALBEDO.toFixed(4)}
+    );
   #endif
   #ifdef USE_CLEARCOAT
     material.clearcoat = matB.w;
@@ -1633,4 +1661,5 @@ export const TEXTURE_LAYERS = /* glsl */ `
       4
     )});
   #endif
+  #undef AA_ROUGHNESS
 `;

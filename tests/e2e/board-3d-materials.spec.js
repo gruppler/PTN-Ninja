@@ -6675,6 +6675,20 @@ for (const tier of ["medium", "high"]) {
     tier
   )}`, async ({ page }) => {
     await show(page, "discord");
+    // (Cavity 0: this test measures the sheen, recorded before Discord's
+    // stone took Cavity's default 0.5 in task 70; Cavity has its own
+    // tests. Discord's own materials, its pieces' at an explicit 0, shown
+    // as mine.)
+    const discord = await page.evaluate(() =>
+      JSON.parse(
+        JSON.stringify(
+          window.app.$store.getters["ui/theme"]("discord").materials
+        )
+      )
+    );
+    discord.all.cavity = 0;
+    await setUI(page, "board3DMyMaterials", "always");
+    await setMaterials(page, discord);
     await atTier(page, tier);
     const names = Object.keys(DISCORD_BEFORE[tier]);
     const shown = await read(page, names);
@@ -6726,17 +6740,36 @@ const litEdges = (page) =>
     const H = gl.drawingBufferHeight;
     const data = new Uint8Array(W * H * 4);
     gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, data);
-    const lum = ([x, y]) => {
-      x = Math.round(x);
-      y = Math.round(y);
-      if (x < 0 || y < 0 || x >= W || y >= H) return 0;
-      const i = ((H - 1 - y) * W + x) * 4;
+    // A pixel's luminance in levels, and in linear light (0 to 1)
+    const lin = (v) =>
+      v <= 10.31475 ? v / 3294.6 : Math.pow((v / 255 + 0.055) / 1.055, 2.4);
+    const at = ([x, y]) => {
+      x = Math.floor(x);
+      y = Math.floor(y);
+      if (x < 0 || y < 0 || x >= W || y >= H) return null;
+      return ((H - 1 - y) * W + x) * 4;
+    };
+    const lum = (p) => {
+      const i = at(p);
+      if (i === null) return 0;
       return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
     };
+    const lumLinear = (p) => {
+      const i = at(p);
+      if (i === null) return 0;
+      return (
+        0.2126 * lin(data[i]) +
+        0.7152 * lin(data[i + 1]) +
+        0.0722 * lin(data[i + 2])
+      );
+    };
     const px = (p) => camera.project(cam, p).map((v) => v * ratio);
-    // The brightest pixel on an arc (t from 0 to 1 to a point in the room)
+    // The brightest pixel on an arc (t from 0 to 1 to a point in the room),
+    // and the mean of its pixels in linear light
     const brightest = (arc) => {
       let best = 0;
+      let total = 0;
+      let count = 0;
       let a = px(arc(0));
       for (let k = 1; k <= 24; k++) {
         const b = px(arc(k / 24));
@@ -6746,14 +6779,24 @@ const litEdges = (page) =>
         );
         for (let j = 0; j <= n; j++) {
           const t = j / n;
-          best = Math.max(
-            best,
-            lum([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
-          );
+          const p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          best = Math.max(best, lum(p));
+          total += lumLinear(p);
+          count++;
         }
         a = b;
       }
-      return best;
+      return [best, total / count];
+    };
+    // A line's brightest pixels, step by step, and its band's mean (every
+    // arc's pixels, in linear light), in levels
+    const edge = (steps) => {
+      const mean = steps.reduce((sum, [, m]) => sum + m, 0) / steps.length;
+      const level =
+        mean <= 0.0031308
+          ? mean * 12.92
+          : 1.055 * Math.pow(mean, 1 / 2.4) - 0.055;
+      return { line: steps.map(([best]) => best), mean: level * 255 };
     };
     const STEP = 0.004;
     const quarter = (t) => (t * Math.PI) / 2;
@@ -6778,7 +6821,7 @@ const litEdges = (page) =>
           ])
         );
       }
-      return line;
+      return edge(line);
     };
     edges.left = side(f.x0, -1);
     edges.right = side(f.x1, 1);
@@ -6804,7 +6847,7 @@ const litEdges = (page) =>
             })
           );
         }
-        edges[`cap ${p.square}`] = line;
+        edges[`cap ${p.square}`] = edge(line);
       });
     return edges;
   });
@@ -6821,25 +6864,48 @@ const jaggedness = (line) => {
 };
 
 // Specular antialiasing (task 38, textures.js SPECULAR_AA_*): a narrow
-// highlight on a rounded edge is a continuous line, not a broken one. At
-// Medium and High (Low has no sheen or clearcoat, and its base lobe was
-// already filtered by three.js), at TILT, on a dark frame (classic's, with
-// a dark brown page: a frame as dark as Gioco's, where Craig saw it) with
-// a clearcoat, and with a sheen, its two sides' outer bevels each jump by
-// no more than CLEARCOAT_EDGE and SHEEN_EDGE levels a step; and on Aaron
-// (sheen 0.2 on its wood pieces since task 70), close up (zoom 2.5), its
-// dark capstone's top rim jumps by no more than SHEEN_RIM. Before the
-// filter (00f6cc9d) they jumped by (Medium; High within a hundredth): the
-// clearcoat's bevels 1.52 and 1.54, the sheen's 4.84 and 4.20, the rim
-// 1.72; with it, 0.53 and 0.32, 2.11 and 1.81, 1.33 (with the sheen made
-// broad, sheenRoughness 1, the rim reads 0.65: what is left is mostly
-// where the rim is the capstone's outline against the board, which the
-// multisampling draws, not the lobe). Nothing is compiled for any of it.
+// highlight on a rounded edge is a continuous line, not a broken one, and
+// no brighter or darker on the whole. At Medium and High (Low has no sheen
+// or clearcoat, and its base lobe was already filtered by three.js), at
+// TILT, on a dark frame (classic's, with a dark brown page: a frame as dark
+// as Gioco's, where Craig saw it) with a clearcoat, and with a sheen, its
+// two sides' outer bevels each jump by no more than CLEARCOAT_EDGE and
+// SHEEN_EDGE levels a step; and on Aaron (sheen 0.2 on its wood pieces
+// since task 70), its dark capstone's top rim jumps by no more than
+// SHEEN_RIM in Craig's own far view (zoom 1, a flat and the capstone side
+// by side mid-board: where he saw it) and close up (zoom 2.5). The sheen's
+// bevels and the rims each keep their band's mean (every arc's pixels, in
+// linear light) within BAND_SHIFT levels of SHEEN_BAND, its mean before
+// the filter: the filter widens the sheen's lobe, and must not brighten
+// it. Nothing is compiled for any of it.
+//
+// Jumps a step (Medium; High within a hundredth or two), before the filter
+// (00f6cc9d) and with it, and, for the rims, with Aaron's sheen off (sheen
+// 0, its own materials otherwise: what the rim's outline and diffuse
+// shading leave, which no lobe filter touches):
+//   clearcoat bevels   2.01, 1.56  ->  0.54, 0.43
+//   sheen bevels       4.98, 4.07  ->  2.30, 2.02
+//   rim, far view      2.30        ->  1.53        (sheen 0: 1.60)
+//   rim, close up      1.44        ->  1.52        (sheen 0: 2.55)
+// With the filter each rim is under its control: what is left is the
+// outline and the diffuse shading, not the sheen. Close up the sheen never
+// was what broke the rim (it hides the outline's steps a little, and the
+// wider lobe a hundredth less), so that view only guards the rim; the far
+// view is the one that tells the filter from none. Bands, before and with
+// it: the bevels 67.6, 62.4 -> 67.7, 60.5; the rims 74.3, 74.9 -> 74.0,
+// 74.3 (the old filter, the sheen's α² widened as GGX's, had the bevels at
+// some 78 and 71).
 const EDGE_POSITION =
   '[Size "6"]\n[TPS "x6/x6/x2,2C,x3/x3,2,x2/x,1S,x4/x6 1 5"]';
+const FAR_POSITION = '[Size "6"]\n[TPS "x6/x6/x3,2,x2/x2,2C,x3/x6/x6 1 3"]';
 const CLEARCOAT_EDGE = 0.8;
 const SHEEN_EDGE = 2.5;
-const SHEEN_RIM = 1.5;
+const SHEEN_RIM = 1.9;
+const BAND_SHIFT = 4;
+const SHEEN_BAND = {
+  medium: { left: 67.63, right: 62.41, near: 74.28, far: 74.89 },
+  high: { left: 67.53, right: 62.31, near: 74.26, far: 74.81 },
+};
 for (const tier of ["medium", "high"]) {
   test(`a narrow highlight on a rounded edge is a continuous line${tierTitle(
     tier
@@ -6849,6 +6915,7 @@ for (const tier of ["medium", "high"]) {
     await atTier(page, tier);
     const programs = await programsOf(page);
     const found = {};
+    const bands = {};
     for (const [name, layer, most] of [
       ["clearcoat", { clearcoat: 1 }, CLEARCOAT_EDGE],
       ["sheen", { sheen: 1 }, SHEEN_EDGE],
@@ -6859,19 +6926,53 @@ for (const tier of ["medium", "high"]) {
       );
       const edges = await litEdges(page);
       for (const way of ["left", "right"]) {
-        found[`${name} ${way}`] = [jaggedness(edges[way]), most];
+        found[`${name} ${way}`] = [jaggedness(edges[way].line), most];
+        if (name === "sheen") {
+          bands[way] = edges[way].mean;
+        }
       }
     }
     await setMaterials(page, emptyMaterialSet());
     await themeMaterials(page, "aaron", true);
     await selectTheme(page, "aaron");
-    await setUI(page, "board3DZoom", 2.5);
-    await sceneAtRest(page);
-    const rim = await litEdges(page);
-    found["Aaron's capstone rim"] = [jaggedness(rim["cap c4"]), SHEEN_RIM];
-    const text = JSON.stringify(found);
+    const controls = {};
+    for (const [view, position, zoom, cap] of [
+      ["near", EDGE_POSITION, 2.5, "cap c4"],
+      ["far", FAR_POSITION, 1, "cap c3"],
+    ]) {
+      await loadPTN(page, position);
+      await setUI(page, "board3DZoom", zoom);
+      await sceneAtRest(page);
+      const rim = (await litEdges(page))[cap];
+      found[`Aaron's capstone rim, ${view}`] = [
+        jaggedness(rim.line),
+        SHEEN_RIM,
+      ];
+      bands[view] = rim.mean;
+      // (the control, for the message: Aaron's own materials, its sheen off)
+      const off = await page.evaluate(() =>
+        JSON.parse(
+          JSON.stringify(
+            window.app.$store.getters["ui/theme"]("aaron").materials
+          )
+        )
+      );
+      off.all.sheen = 0;
+      await setUI(page, "board3DMyMaterials", "always");
+      await setMaterials(page, off);
+      controls[view] = jaggedness((await litEdges(page))[cap].line);
+      await setUI(page, "board3DMyMaterials", "unset");
+      await setMaterials(page, emptyMaterialSet());
+    }
+    const text = JSON.stringify({ found, bands, controls });
     for (const [name, [jag, most]] of Object.entries(found)) {
       expect(jag, `${name}: ${text}`).toBeLessThanOrEqual(most);
+    }
+    for (const [name, mean] of Object.entries(bands)) {
+      expect(
+        Math.abs(mean - SHEEN_BAND[tier][name]),
+        `${name}'s band: ${text}`
+      ).toBeLessThanOrEqual(BAND_SHIFT);
     }
     // (none of it compiled anything)
     expect(await programsOf(page)).toBe(programs);
