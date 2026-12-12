@@ -11858,6 +11858,10 @@ test.describe("the last move's outline", () => {
           expect(next.square, label).toBeFalsy();
           // The next in its reserve, and nothing on the board
           await expect.poll(outlined, { message: label }).toEqual([next.id]);
+          // (drawn once it rests there: a piece going back to its reserve
+          // is drawn where it set off from until its motion begins, which a
+          // move waiting for its programs, just in 3D, puts off)
+          await sceneAtRest(page);
           const drawn = await page.evaluate(
             (id) =>
               window.__vm.BoardScene.scene
