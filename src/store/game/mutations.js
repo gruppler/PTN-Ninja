@@ -2,6 +2,7 @@ import Vue from "vue";
 import { cloneDeep, every, isEmpty, omit } from "lodash";
 import { postMessage } from "../../utilities";
 import Game from "../../Game";
+import { formatAnnotation } from "../../Game/PTN/Comment";
 import Evaluation from "../../Game/PTN/Evaluation";
 import Linenum from "../../Game/PTN/Linenum";
 import Nop from "../../Game/PTN/Nop";
@@ -489,6 +490,9 @@ export const SET_GAME = function (state, game) {
   if (previousGame !== game) {
     state.annotationHistory = [];
     state.annotationHistoryIndex = 0;
+    state.annotationSessionStart = game.highlighterEnabled
+      ? game.annotations
+      : null;
   }
   state.ptnUI = Object.freeze(loadedPTNUI || { branchPointOverrides: {} });
 
@@ -852,6 +856,9 @@ export const SET_HIGHLIGHTER_ENABLED = (state, enabled) => {
     // Annotate's undo history lasts while it's on
     state.annotationHistory = [];
     state.annotationHistoryIndex = 0;
+    state.annotationSessionStart = null;
+  } else if (!state.annotationSessionStart) {
+    state.annotationSessionStart = Vue.prototype.$game.annotations;
   }
   state.list[0].highlighterEnabled = state.highlighterEnabled;
   const game = Vue.prototype.$game;
@@ -886,8 +893,36 @@ export const SET_ANNOTATION_HISTORY_INDEX = (state, index) => {
   state.annotationHistoryIndex = index;
 };
 
-export const SAVE_ANNOTATIONS_TO_NOTES = () => {
-  Vue.prototype.$game.saveAnnotationsToNotes();
+export const SAVE_ANNOTATIONS_TO_NOTES = (state) => {
+  const game = Vue.prototype.$game;
+  game.saveAnnotationsToNotes();
+  if (state.highlighterEnabled) {
+    // The PTN is in step from here, so closing Annotate records changes since
+    state.annotationSessionStart = game.annotations;
+  }
+};
+
+// Writes the annotations into the PTN as Annotate closes. Undoing this
+// takes the annotations back to how they were when it opened, and opens it
+// again to show them.
+export const SYNC_ANNOTATIONS_TO_NOTES = (state) => {
+  const game = Vue.prototype.$game;
+  const start = state.annotationSessionStart || {};
+  const end = game.annotations;
+  const changes = {};
+  Object.keys({ ...start, ...end }).forEach((key) => {
+    const before = start[key] || null;
+    const after = end[key] || null;
+    if (
+      formatAnnotation(before || undefined) !==
+      formatAnnotation(after || undefined)
+    ) {
+      changes[key] = [before, after];
+    }
+  });
+  game.saveAnnotationsToNotes({
+    annotations: { changes, reopen: true },
+  });
 };
 
 export const HIGHLIGHT_SQUARES = (state, { squares } = {}) => {

@@ -29,12 +29,13 @@
     <q-btn
       @click="saveToNotes"
       icon="add_note"
+      :color="canSaveToNotes ? 'primary' : undefined"
       :disable="!canSaveToNotes"
       :dense="$q.screen.lt.sm"
       stretch
       flat
     >
-      <hint>{{ $t("Save Annotations to Notes") }}</hint>
+      <hint>{{ $t("Save All Annotations to Notes") }}</hint>
     </q-btn>
 
     <q-btn
@@ -132,19 +133,9 @@ export default {
         isEmpty(getters["game/visibleHighlighterArrows"])
       );
     },
-    // Whether the game has annotations to save to its notes, or annotation
-    // notes to update
+    // Whether the PTN's annotation notes are out of date
     canSaveToNotes() {
-      if (this.$store.getters["game/hasAnnotations"]) {
-        return true;
-      }
-      const comments = this.$store.state.game.comments;
-      return Boolean(
-        comments &&
-          Object.values(comments.notes).some((notes) =>
-            notes.some((note) => note.annotation)
-          )
-      );
+      return this.$store.getters["game/annotationsOutOfSync"];
     },
     isDialogOpen() {
       return isModalRoute(this.$route);

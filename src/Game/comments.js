@@ -469,8 +469,8 @@ export default class GameComments {
   }
 
   // Writes the drawn annotations into the PTN as annotation notes, replacing
-  // any there already, as one undoable change
-  saveAnnotationsToNotes() {
+  // any there already, as one undoable change, with `meta` for its history
+  saveAnnotationsToNotes(meta) {
     let changed = false;
     const plyIDs = new Set(
       Object.keys(this.notes)
@@ -503,7 +503,7 @@ export default class GameComments {
       changed = true;
     });
     if (changed) {
-      this._updatePTN(true);
+      this._updatePTN(true, meta);
       this.board.updateCommentsOutput();
     }
     return changed;

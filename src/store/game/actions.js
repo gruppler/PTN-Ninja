@@ -1531,7 +1531,21 @@ const saveCurrentGameAnnotation = async (state, key, value) => {
   }
 };
 
-export const SET_HIGHLIGHTER_ENABLED = async ({ commit, state }, enabled) => {
+// Closing Annotate in a game whose PTN has annotation notes writes the
+// annotations there, as one change to the game for the session
+export const SET_HIGHLIGHTER_ENABLED = async (
+  { commit, dispatch, getters, state },
+  enabled
+) => {
+  if (
+    !enabled &&
+    state.highlighterEnabled &&
+    getters.hasNoteAnnotations &&
+    getters.annotationsOutOfSync
+  ) {
+    commit("SYNC_ANNOTATIONS_TO_NOTES");
+    dispatch("SAVE_CURRENT_GAME", true);
+  }
   commit("SET_HIGHLIGHTER_ENABLED", enabled);
   await saveCurrentGameAnnotation(
     state,
@@ -1880,6 +1894,7 @@ export const UNDO = function ({ commit, dispatch }) {
     commit("UNDO");
     dispatch("SAVE_CURRENT_GAME", true);
     followSavedBotName.call(this, entry, "after", "before");
+    reopenAnnotate(dispatch, entry, true);
   });
 };
 
@@ -1890,6 +1905,7 @@ export const REDO = function ({ commit, dispatch }) {
     commit("REDO");
     dispatch("SAVE_CURRENT_GAME", true);
     followSavedBotName.call(this, entry, "before", "after");
+    reopenAnnotate(dispatch, entry, false);
   });
 };
 
@@ -2509,6 +2525,15 @@ export const RENAME_BOT_ANALYSIS_NOTES = function (
     dispatch("analysis/SET", ["savedBotName", newName], { root: true });
   }
   return true;
+};
+
+// After UNDO of an Annotate session's change to the PTN, open Annotate to
+// show the annotations it took back; after REDO, close it again
+const reopenAnnotate = (dispatch, entry, isUndo) => {
+  const meta = entry && entry.meta && entry.meta.annotations;
+  if (meta && meta.reopen) {
+    dispatch("SET_HIGHLIGHTER_ENABLED", isUndo);
+  }
 };
 
 // After UNDO or REDO of `entry`, move the saved-results selection from one

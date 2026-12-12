@@ -21,6 +21,9 @@ export default {
   // ([{ plyID, before, after }]), for its own undo and redo
   annotationHistory: [],
   annotationHistoryIndex: 0,
+  // The game's stored annotations (by line key) when Annotate was turned on,
+  // to record what closing it changed
+  annotationSessionStart: null,
   hlSquares: [],
   hoveredSquare: null,
   evaluation: null,

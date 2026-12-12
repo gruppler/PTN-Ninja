@@ -296,7 +296,7 @@ export default {
   Round: "Round",
   Save: "Save",
   "Save All": "Save All",
-  "Save Annotations to Notes": "Save Annotations to Notes",
+  "Save All Annotations to Notes": "Save All Annotations to Notes",
   "Save Current Position": "Save Current Position",
   Saved: "Saved",
   "Saved Results": "Saved Results",

@@ -6,8 +6,9 @@ const { test, expect, loadPTN, goTo, settled } = require("./helpers");
  * square. What's drawn belongs to the position on the board and is saved
  * with the game, not in its PTN, so drawing isn't a change to the game's
  * undo history: in the mode, undo and redo work on strokes instead. "Save
- * Annotations to Notes" writes them into the PTN as notes ({draw: ...}),
- * which a game loaded from that PTN starts with. Annotations show on the
+ * All Annotations to Notes" writes them into the PTN as notes ({draw: ...}),
+ * which a game loaded from that PTN starts with. Once a PTN has them,
+ * closing the mode keeps them in step, as one change to the game. Annotations show on the
  * board while the mode is on, and always in the position's preview in the
  * PTN panel, whose ply carries the notes indicator.
  */
@@ -362,6 +363,88 @@ test.describe("annotations belong to the position", () => {
     expect((await game(page)).arrows).toEqual(["a2>a4"]);
   });
 
+  test("closing Annotate keeps a PTN with annotation notes in step", async ({
+    page,
+  }) => {
+    const history = () =>
+      page.evaluate(() => window.app.$store.state.game.historyIndex);
+    await toggleMode(page);
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SAVE_ANNOTATIONS_TO_NOTES")
+    );
+    await expect.poll(async () => (await game(page)).ptn).toContain("a2+2");
+    const saved = await history();
+
+    // A session: change this position, and draw on another
+    await drag(page, "a2", "a4");
+    await square(page, "c1").click();
+    await goTo(page, { text: "e5" });
+    await drag(page, "b1", "b3");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b3"]);
+    expect((await game(page)).ptn).toContain("a2+2");
+    await toggleMode(page);
+    // One change to the game, with the PTN in step
+    await expect.poll(history).toBe(saved + 1);
+    const ptn = (await game(page)).ptn;
+    expect(ptn).not.toContain("a2+2");
+    expect(ptn).toMatch(/c4 \{draw: c1=#[0-9a-f]{6,8}\}/);
+    expect(ptn).toMatch(/e5 \{draw: b1\+2=#[0-9a-f]{6,8}\}/);
+
+    // Undoing it opens Annotate on the session's starting annotations
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await game(page)).annotating).toBe(true);
+    await steady(page);
+    expect((await game(page)).arrows).toEqual([]);
+    await goTo(page, { text: "c4" });
+    expect((await game(page)).arrows).toEqual(["a2>a4"]);
+    expect((await game(page)).squares).toEqual({});
+    expect((await game(page)).ptn).not.toContain("b1+2");
+
+    // Closing again changes nothing, and redo brings the session back
+    await toggleMode(page);
+    expect(await history()).toBe(saved);
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(async () => (await game(page)).ptn).toContain("b1+2");
+    expect((await game(page)).annotating).toBe(false);
+    expect(await history()).toBe(saved + 1);
+  });
+
+  test("clearing the last annotations and closing Annotate removes their notes", async ({
+    page,
+  }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/SAVE_ANNOTATIONS_TO_NOTES")
+    );
+    await expect.poll(async () => (await game(page)).ptn).toContain("draw:");
+    await page.keyboard.press("c");
+    await expect.poll(async () => (await game(page)).arrows).toEqual([]);
+    await toggleMode(page);
+    await expect
+      .poll(async () => (await game(page)).ptn)
+      .not.toContain("draw:");
+  });
+
+  test("closing Annotate leaves a PTN without annotation notes alone", async ({
+    page,
+  }) => {
+    const before = await page.evaluate(
+      () => window.app.$store.state.game.historyIndex
+    );
+    await toggleMode(page);
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await toggleMode(page);
+    expect((await game(page)).ptn).not.toContain("draw:");
+    expect(
+      await page.evaluate(() => window.app.$store.state.game.historyIndex)
+    ).toBe(before);
+  });
+
   test("Save Annotations to Notes writes them into the PTN", async ({
     page,
   }) => {
@@ -372,7 +455,11 @@ test.describe("annotations belong to the position", () => {
     await drag(page, "b1", "b3");
     await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b3"]);
     const button = page.locator(".highlighter .q-btn:has(.mdi-message-plus)");
+    // Primary while the PTN is out of date, and disabled once it isn't
+    await expect(button).toHaveClass(/text-primary/);
     await button.click();
+    await expect(button).toBeDisabled();
+    await expect(button).not.toHaveClass(/text-primary/);
     await expect
       .poll(async () => (await game(page)).ptn)
       .toMatch(/2\. c3 c4 \{draw: e1=#[0-9a-f]{6,8} a2\+2=#[0-9a-f]{6,8}\}/);

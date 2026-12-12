@@ -1,3 +1,4 @@
+import { formatAnnotation } from "../../Game/PTN/Comment";
 import Vue from "vue";
 import { parseURLparams } from "../../router/routes";
 import router from "../../router";
@@ -132,6 +133,36 @@ export const hasAnnotations = (state) =>
       state.comments.annotations &&
       Object.keys(state.comments.annotations).length
   );
+
+// Whether the PTN has annotation notes, which closing Annotate keeps in step
+// with the annotations
+export const hasNoteAnnotations = (state) =>
+  Boolean(
+    state.comments &&
+      Object.values(state.comments.notes).some((notes) =>
+        notes.some((note) => note.annotation)
+      )
+  );
+
+// Whether the PTN's annotation notes differ from the annotations
+export const annotationsOutOfSync = (state) => {
+  const comments = state.comments;
+  if (!comments) {
+    return false;
+  }
+  const annotations = comments.annotations || {};
+  const plyIDs = new Set(
+    Object.keys(annotations).concat(Object.keys(comments.notes))
+  );
+  return [...plyIDs].some((plyID) => {
+    const notes = comments.notes[plyID];
+    const note = notes && notes.find((note) => note.annotation);
+    return (
+      formatAnnotation(annotations[plyID]) !==
+      (note ? formatAnnotation(note.annotation) : null)
+    );
+  });
+};
 
 // Annotate's own undo and redo, for the strokes drawn since it was turned on
 export const canUndoAnnotation = (state) => state.annotationHistoryIndex > 0;
