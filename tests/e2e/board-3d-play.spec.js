@@ -67,7 +67,11 @@ const enter3D = async (page, rotation = [0, 0.65]) => {
   await atRest(page);
 };
 
-// Once the view is shown where it is going, and nothing on the board moves
+// Once the view is shown where it is going, nothing on the board moves, and
+// nothing is still made behind the first frame: a move that needs a
+// program not made yet waits for it, and frames drawn on a held clock
+// (shadeFrames, smashFrames), one after another with no break, give it
+// none to be made in, so that it would wait through all of them
 const atRest = (page) =>
   expect
     .poll(
@@ -87,10 +91,12 @@ const atRest = (page) =>
             JSON.stringify(BoardScene.camera) === JSON.stringify(expected) &&
             !stats.animating &&
             !stats.driving &&
-            !BoardScene.isTurning()
+            !BoardScene.isTurning() &&
+            !stats.background
           );
         }),
-      { timeout: 30000 }
+      // (as sceneAtRest: the programs behind the first frame take a while)
+      { timeout: 60000 }
     )
     .toBe(true);
 
