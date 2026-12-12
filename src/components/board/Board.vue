@@ -25,6 +25,7 @@
         'show-move-number': $store.state.ui.moveNumber,
         'highlight-squares': $store.state.ui.highlightSquares,
         highlighter: isHighlighting,
+        annotating: isAnnotating,
         'show-unplayed-pieces': $store.state.ui.unplayedPieces,
         eog: position.isGameEnd && !position.isGameEndDefault,
         flatwin: position.isGameEndFlats,
@@ -91,8 +92,8 @@
         class="board relative-position all-pointer-events"
         @touchstart.stop
         @mousedown.stop
-        @pointerdown="highlightStart"
-        @pointermove="highlightMove"
+        @pointerdown="annotationStart"
+        @pointermove="annotationMove"
       >
         <div class="squares absolute-fit column reverse-wrap">
           <Square
@@ -111,6 +112,7 @@
           />
         </div>
         <AnalysisOverlay />
+        <AnnotationOverlay :preview="arrowPreview" />
         <q-resize-observer class="absolute-fit" @resize="resizeSquare" />
       </div>
 
@@ -138,6 +140,7 @@
 
 <script>
 import AnalysisOverlay from "./AnalysisOverlay";
+import AnnotationOverlay from "./AnnotationOverlay";
 import GameTimer from "./GameTimer";
 import Piece from "./Piece";
 import Square from "./Square";
@@ -161,6 +164,13 @@ import {
   fullscreenCapable,
   shownBoardToggles,
 } from "../controls/boardToggles";
+import {
+  arrowKey,
+  arrowTouchesSquare,
+  isSecondaryClick,
+  snapToOrthogonal,
+  toHexColor,
+} from "../../utils/annotations";
 
 // How long a position change animates: $transition-duration in
 // src/css/quasar.variables.scss, and a little more, since a transition only
@@ -186,6 +196,7 @@ export default {
   name: "Board",
   components: {
     AnalysisOverlay,
+    AnnotationOverlay,
     GameTimer,
     Square,
     Piece,
@@ -204,7 +215,8 @@ export default {
       x: 0,
       y: 0,
       deltaY: 0,
-      highlighting: false,
+      annotating: null,
+      arrowPreview: null,
       rotating: false,
       // Shift held while scrolling steps half a ply at a time
       isHalfStepScroll: false,
@@ -278,7 +290,7 @@ export default {
         this.$parent.$parent.$parent.$parent.$refs.gameSelector;
       return (
         this.isDialogOpen ||
-        this.isHighlighting ||
+        this.isAnnotating ||
         this.isEditingTPS ||
         this.$store.state.ui.disableBoard ||
         ($gameSelector &&
@@ -647,6 +659,9 @@ export default {
     isHighlighting() {
       return this.$store.state.game.highlighterEnabled;
     },
+    isAnnotating() {
+      return this.isHighlighting;
+    },
     isEditingTPS() {
       return this.$store.state.game.editingTPS !== undefined;
     },
@@ -689,55 +704,283 @@ export default {
         }
       }
     },
-    highlightStart(event) {
-      if (!event || !event.target || !event.target.dataset.coord) {
+    coordFromTarget(target) {
+      const square =
+        target && target.closest ? target.closest("[data-coord]") : null;
+      return square ? square.dataset.coord : null;
+    },
+    coordFromPoint(x, y) {
+      if (typeof x !== "number" || typeof y !== "number") {
+        return null;
+      }
+      return this.coordFromTarget(document.elementFromPoint(x, y));
+    },
+    currentHighlighterColor() {
+      return toHexColor(
+        this.$store.state.ui.highlighterColor ||
+          this.$store.state.ui.theme.colors.primary
+      );
+    },
+
+    // In the annotation mode, a drag draws an arrow and a click highlights
+    // a square, in the selected color; the secondary button erases
+    annotationTool() {
+      if (!this.isAnnotating) {
+        return null;
+      }
+      return { tool: "arrow", color: this.currentHighlighterColor() };
+    },
+
+    // A stroke edits a copy of the position's annotations, shown on the board
+    // as it goes, and saves it to the position's annotation note when it ends
+    startDraft() {
+      const { squares, arrows } =
+        this.$store.getters["game/positionAnnotations"];
+      return {
+        plyID: this.$store.getters["game/positionPlyID"],
+        squares: { ...squares },
+        arrows: arrows.concat(),
+        changed: false,
+      };
+    },
+    updateDraft() {
+      const draft = this.annotating && this.annotating.draft;
+      if (draft) {
+        draft.changed = true;
+        this.$store.dispatch("game/SET_ANNOTATION_DRAFT", draft);
+      }
+    },
+    finishDraft(draft) {
+      if (draft && draft.changed) {
+        this.$store.dispatch("game/SET_POSITION_ANNOTATIONS", {
+          plyID: draft.plyID,
+          squares: draft.squares,
+          arrows: draft.arrows,
+        });
+      } else {
+        this.$store.dispatch("game/SET_ANNOTATION_DRAFT", null);
+      }
+    },
+
+    highlightColorAt(coord) {
+      return this.$store.getters["game/visibleHighlighterSquares"][coord];
+    },
+    // A square carries at most one highlight
+    paintSquare(coord, color) {
+      const squares = this.annotating.draft.squares;
+      if (squares[coord] !== color) {
+        squares[coord] = color;
+        this.updateDraft();
+      }
+    },
+    eraseSquare(coord) {
+      const squares = this.annotating.draft.squares;
+      if (coord in squares) {
+        delete squares[coord];
+        this.updateDraft();
+      }
+    },
+    eraseArrowsAt(coord) {
+      const draft = this.annotating.draft;
+      const size = this.config.size;
+      const kept = draft.arrows.filter(
+        (arrow) => !arrowTouchesSquare(arrow, coord, size)
+      );
+      if (kept.length !== draft.arrows.length) {
+        draft.arrows = kept;
+        this.updateDraft();
+      }
+    },
+    // Drawing an arrow that already exists in the same color removes it,
+    // which is also how touch devices (with no right-click) erase arrows.
+    // Drawing it in another color recolors it.
+    addArrow(from, to, color) {
+      const draft = this.annotating.draft;
+      const key = arrowKey(from, to);
+      const index = draft.arrows.findIndex(
+        (arrow) => arrowKey(arrow.from, arrow.to) === key
+      );
+      if (index < 0) {
+        draft.arrows = draft.arrows.concat([{ from, to, color }]);
+      } else if (draft.arrows[index].color === color) {
+        draft.arrows = draft.arrows.filter((arrow, i) => i !== index);
+      } else {
+        draft.arrows = draft.arrows.concat();
+        draft.arrows[index] = { from, to, color };
+      }
+      this.updateDraft();
+    },
+
+    annotationStart(event) {
+      if (!event) {
         return;
       }
-      if (event.target.hasPointerCapture(event.pointerId)) {
+      if (this.annotating) {
+        // Right-clicking mid-drag abandons the arrow instead of finalizing it
+        if (isSecondaryClick(event)) {
+          this.cancelArrowDraw();
+        }
+        return;
+      }
+      const coord = this.coordFromTarget(event.target);
+      if (!coord) {
+        return;
+      }
+      const mode = this.annotationTool();
+      if (!mode) {
+        return;
+      }
+      // Without this the whole drag is delivered to the starting square, so
+      // we would never learn which square the pointer ends up on.
+      if (
+        event.target.hasPointerCapture &&
+        event.target.hasPointerCapture(event.pointerId)
+      ) {
         event.target.releasePointerCapture(event.pointerId);
       }
-      if (event.pointerType === "touch") {
-        const coord = event.target.dataset.coord;
-        const color =
-          this.$store.state.ui.highlighterColor ||
-          this.$store.state.ui.theme.colors.primary;
-        const squares = { ...this.$store.state.game.highlighterSquares };
-        this.highlighting =
-          !(coord in squares) || squares[coord] !== color ? 1 : 2;
-      } else {
-        this.highlighting = event.which;
-      }
-      window.addEventListener("pointerup", this.highlightEnd);
-      this.highlightMove(event);
-    },
-    highlightMove(event) {
-      if (
-        !event ||
-        !event.target ||
-        !event.target.dataset.coord ||
-        !this.highlighting
-      ) {
+
+      const isTouch = event.pointerType === "touch";
+      // Touch has no second button, so it can only ever draw.
+      const erasing = !isTouch && isSecondaryClick(event);
+      if (!isTouch && event.button !== 0 && event.button !== 2) {
         return;
       }
-      const coord = event.target.dataset.coord;
-      const color =
-        this.$store.state.ui.highlighterColor ||
-        this.$store.state.ui.theme.colors.primary;
-      const squares = { ...this.$store.state.game.highlighterSquares };
-      if (
-        this.highlighting === 1 &&
-        (!(coord in squares) || squares[coord] !== color)
-      ) {
-        squares[coord] = color;
-        this.$store.dispatch("game/SET_HIGHLIGHTER_SQUARES", squares);
-      } else if (this.highlighting > 1 && coord in squares) {
-        delete squares[coord];
-        this.$store.dispatch("game/SET_HIGHLIGHTER_SQUARES", squares);
+
+      this.annotating = {
+        ...mode,
+        erasing,
+        isTouch,
+        from: coord,
+        draft: this.startDraft(),
+      };
+      window.addEventListener("pointerup", this.annotationEnd);
+      window.addEventListener("pointercancel", this.annotationEnd);
+      window.addEventListener("mousedown", this.annotationChord, true);
+
+      if (erasing) {
+        this.eraseAnnotationsAt(coord);
+      } else {
+        this.arrowPreview = null;
       }
     },
-    highlightEnd(event) {
-      this.highlighting = false;
-      window.removeEventListener("pointerup", this.highlightEnd);
+
+    // Mouse events fire on every button press, including one made while
+    // another button is already held, so this catches the right-click that
+    // abandons an in-progress arrow.
+    annotationChord(event) {
+      if (event && event.button === 2) {
+        this.cancelArrowDraw();
+      }
+    },
+    // Abandons an in-progress arrow: the preview vanishes at once and the
+    // release that follows draws nothing, so a new drag has to be started.
+    cancelArrowDraw() {
+      const session = this.annotating;
+      if (session && !session.cancelled && !session.erasing) {
+        session.cancelled = true;
+        this.arrowPreview = null;
+      }
+    },
+
+    annotationMove(event) {
+      if (!this.annotating || !event) {
+        return;
+      }
+      // A chorded press fires pointermove rather than pointerdown, so the
+      // right button showing up in the bitmask mid-drag is the same signal.
+      if (event.buttons & 2) {
+        this.cancelArrowDraw();
+      }
+      if (this.annotating.cancelled) {
+        return;
+      }
+      const coord = this.coordFromTarget(event.target);
+      const session = this.annotating;
+
+      if (session.erasing) {
+        if (coord) {
+          this.eraseAnnotationsAt(coord);
+        }
+        return;
+      }
+
+      // Drawing an arrow: preview it until the pointer is released
+      const target = coord ? snapToOrthogonal(session.from, coord) : null;
+      if (target) {
+        this.arrowPreview = {
+          from: session.from,
+          to: target,
+          color: session.color,
+        };
+      } else {
+        this.arrowPreview = null;
+      }
+    },
+
+    // A pointerup is followed by a click/contextmenu, and Square only knows
+    // to ignore those while a modifier is still held. Letting go of Shift or
+    // Ctrl before the mouse button would otherwise land a real move on the
+    // square we just drew on, so swallow the trailing event outright.
+    suppressNextClick() {
+      const suppress = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        cleanup();
+      };
+      const cleanup = () => {
+        window.removeEventListener("click", suppress, true);
+        window.removeEventListener("contextmenu", suppress, true);
+      };
+      window.addEventListener("click", suppress, true);
+      window.addEventListener("contextmenu", suppress, true);
+      setTimeout(cleanup, 0);
+    },
+
+    annotationEnd(event) {
+      const session = this.annotating;
+      if (session && session.cancelled && event && event.buttons) {
+        return;
+      }
+      this.arrowPreview = null;
+      window.removeEventListener("pointerup", this.annotationEnd);
+      window.removeEventListener("pointercancel", this.annotationEnd);
+      window.removeEventListener("mousedown", this.annotationChord, true);
+
+      if (!session) {
+        this.annotating = null;
+        return;
+      }
+      this.suppressNextClick();
+
+      if (!session.cancelled && !session.erasing) {
+        const coord = event
+          ? this.coordFromPoint(event.clientX, event.clientY)
+          : null;
+        const target = coord ? snapToOrthogonal(session.from, coord) : null;
+        if (target) {
+          this.addArrow(session.from, target, session.color);
+        } else if (!coord) {
+          // Let go off the board: nothing to draw
+        } else if (this.highlightColorAt(coord) === session.color) {
+          // Clicking a highlight that already matches the selected color
+          // clears it — and only it, so arrows touching this square survive.
+          this.eraseSquare(coord);
+        } else {
+          // A click with no drag can't be an arrow, so treat it as a quick
+          // highlight in the arrow's color. On an existing highlight of some
+          // other color this recolors it; clicking again then removes it.
+          this.paintSquare(coord, session.color);
+        }
+      }
+      this.annotating = null;
+      this.finishDraft(session.draft);
+    },
+
+    // The arrow tool's eraser takes both arrows and highlights, since it can
+    // draw both. The highlighter's eraser only takes highlights.
+    eraseAnnotationsAt(coord) {
+      this.eraseSquare(coord);
+      this.eraseArrowsAt(coord);
     },
     dropPiece() {
       if (this.selected.pieces.length === 1) {

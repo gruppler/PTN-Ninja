@@ -27,6 +27,18 @@
     </q-btn>
 
     <q-btn
+      @click="saveToNotes"
+      icon="add_note"
+      :color="canSaveToNotes ? 'primary' : undefined"
+      :disable="!canSaveToNotes"
+      :dense="$q.screen.lt.sm"
+      stretch
+      flat
+    >
+      <hint>{{ $t("Save All Annotations to Notes") }}</hint>
+    </q-btn>
+
+    <q-btn
       @click="clear"
       :icon="isEmpty ? 'close' : 'clear'"
       :dense="$q.screen.lt.sm"
@@ -43,41 +55,65 @@ import ColorPicker from "./ColorPicker";
 import { colors } from "quasar";
 import { HOTKEYS, HOTKEY_NAMES } from "../../keymap";
 import { isModalRoute } from "../../utils/seamlessDialogs";
-import { compact, isEmpty, omit, uniq } from "lodash";
+import { compact, isEmpty, map, omit, uniq } from "lodash";
+
+// The annotation mode's hotkeys and the settings its color is kept in
+const CONFIG = {
+  section: "HIGHLIGHTER",
+  colorKey: "highlighterColor",
+  customColorKey: "highlighterCustomColor",
+};
 
 export default {
-  name: "Highlighter",
+  name: "AnnotationControls",
   components: { ColorPicker },
   data() {
     return {
-      hotkeys: { ...omit(HOTKEYS.HIGHLIGHTER, "toggle"), ...HOTKEYS.CONTROLS },
-      colorNames: HOTKEY_NAMES.HIGHLIGHTER,
       recentColors: [],
     };
   },
   computed: {
+    config() {
+      return CONFIG;
+    },
+    hotkeys() {
+      return {
+        ...omit(HOTKEYS[this.config.section], "toggle"),
+        ...HOTKEYS.CONTROLS,
+      };
+    },
+    colorNames() {
+      return HOTKEY_NAMES[this.config.section];
+    },
     selectedColor: {
       get() {
         return (
-          this.$store.state.ui.highlighterColor ||
+          this.$store.state.ui[this.config.colorKey] ||
           this.$store.state.ui.theme.colors.primary
         );
       },
       set(color) {
-        this.$store.dispatch("ui/SET_UI", ["highlighterColor", color || ""]);
+        this.$store.dispatch("ui/SET_UI", [this.config.colorKey, color || ""]);
         if (color && !this.palette.includes(color)) {
-          this.$store.dispatch("ui/SET_UI", ["highlighterCustomColor", color]);
+          this.$store.dispatch("ui/SET_UI", [
+            this.config.customColorKey,
+            color,
+          ]);
           this.$set(this.palette, 0, color);
         }
       },
     },
+    // The colors of the position's highlights and arrows
     usedColors() {
-      return Object.values(this.$store.state.game.highlighterSquares);
+      const getters = this.$store.getters;
+      return Object.values(getters["game/visibleHighlighterSquares"]).concat(
+        map(getters["game/visibleHighlighterArrows"], "color")
+      );
     },
     palette() {
       const themeColors = this.$store.state.ui.theme.colors;
       const palette = [
-        this.$store.state.ui.highlighterCustomColor || themeColors.primary,
+        this.$store.state.ui[this.config.customColorKey] || themeColors.primary,
         themeColors.player1,
         themeColors.player2,
         colors.getBrand("positive"),
@@ -89,8 +125,17 @@ export default {
     pickerPalette() {
       return this.palette.slice(1).concat(this.recentColors);
     },
+    // Whether the position has no highlights or arrows to clear
     isEmpty() {
-      return isEmpty(this.$store.state.game.highlighterSquares);
+      const getters = this.$store.getters;
+      return (
+        isEmpty(getters["game/visibleHighlighterSquares"]) &&
+        isEmpty(getters["game/visibleHighlighterArrows"])
+      );
+    },
+    // Whether the PTN's annotation notes are out of date
+    canSaveToNotes() {
+      return this.$store.getters["game/annotationsOutOfSync"];
     },
     isDialogOpen() {
       return isModalRoute(this.$route);
@@ -98,11 +143,21 @@ export default {
   },
   methods: {
     clear() {
-      if (this.isEmpty) {
-        this.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", false);
-      } else {
-        this.$store.dispatch("game/SET_HIGHLIGHTER_SQUARES", {});
+      this.$store.dispatch("game/CLEAR_ANNOTATIONS_OR_CLOSE");
+    },
+    // Writes the annotations into the PTN; undone from the notification,
+    // since the undo button undoes strokes while annotating
+    saveToNotes() {
+      const historyIndex = this.$store.state.game.historyIndex;
+      this.$store.dispatch("game/SAVE_ANNOTATIONS_TO_NOTES");
+      if (this.$store.state.game.historyIndex === historyIndex) {
+        return;
       }
+      this.notifyUndo({
+        icon: "add_note",
+        message: this.$t("success.annotationsSaved"),
+        handler: () => this.$store.dispatch("game/UNDO"),
+      });
     },
     hotkey(key) {
       if (key.startsWith("color")) {
@@ -140,7 +195,7 @@ export default {
   mounted() {
     this.recentColors = uniq(
       compact(
-        [this.$store.state.ui.highlighterCustomColor].concat(
+        [this.$store.state.ui[this.config.customColorKey]].concat(
           this.recentColors,
           this.usedColors
         )
@@ -149,7 +204,7 @@ export default {
   },
   watch: {
     usedColors(colors) {
-      this.recentColors = uniq(this.recentColors.concat(colors));
+      this.recentColors = uniq(compact(this.recentColors.concat(colors)));
     },
   },
 };

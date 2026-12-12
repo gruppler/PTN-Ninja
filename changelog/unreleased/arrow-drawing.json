@@ -1,0 +1,34 @@
+{
+  "bump": "minor",
+  "changes": [
+    {
+      "type": "changed",
+      "description": "The highlighter is now Annotate (A): click to highlight a square, drag to draw an arrow."
+    },
+    {
+      "type": "changed",
+      "description": "Annotations belong to the position they're drawn on, with their own undo while Annotate is on."
+    },
+    {
+      "type": "added",
+      "description": "Annotations can be saved to the PTN as notes, which then stay up to date."
+    },
+    {
+      "type": "added",
+      "description": "Annotated plies show the notes indicator, and their previews show the annotations."
+    },
+    {
+      "type": "added",
+      "description": "Images and GIFs include annotations while Annotate is on."
+    },
+    {
+      "type": "changed",
+      "description": "The Suggestion Bar hotkey is now Shift+A."
+    },
+    {
+      "type": "fixed",
+      "description": "Saving highlights could remove a game from the game list."
+    }
+  ],
+  "deploy": "Publish tps-ninja with its arrows, per-frame annotation and highlighter transform changes (TPS-Ninja branch drawn-arrows) and bump it in package.json and functions/package.json; until then exports and previews leave the arrows out."
+}

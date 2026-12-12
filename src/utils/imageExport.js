@@ -79,15 +79,27 @@ export function imageOptions(store, config = store.state.ui.pngConfig) {
     opening: game.config.openingNoEdge ? "swap" : game.config.opening,
     tps: game.position.tps,
     theme: getters["ui/theme"](config.themeID),
-    hlSquares: Boolean(config.highlightSquares && !game.highlighterEnabled),
+    // Hidden while annotations are on screen, as on the board
+    hlSquares: Boolean(
+      config.highlightSquares && !getters["game/annotationsActive"]
+    ),
     hlPieces: Boolean(config.highlightPieces),
     // Inverted, since the renderer draws them unless told not to
     hideFlatWinHighlights: !config.flatWinHighlights,
     transform: state.ui.boardTransform,
   };
 
-  if (game.highlighterEnabled && Object.keys(game.highlighterSquares).length) {
-    options.highlighter = game.highlighterSquares;
+  // The highlights that are on screen
+  const highlighter = getters["game/visibleHighlighterSquares"];
+  if (highlighter && Object.keys(highlighter).length) {
+    options.highlighter = highlighter;
+  }
+
+  // The drawn arrows that are on screen, by the same rule
+  const arrows = getters["game/visibleHighlighterArrows"];
+  if (arrows && arrows.length) {
+    options.arrows = arrows.map(({ from, to, color }) => ({ from, to, color }));
+    options.arrowOpacity = state.ui.arrowOpacity;
   }
 
   if (options.showAnalysisBoard) {
@@ -130,7 +142,8 @@ export function imageOptions(store, config = store.state.ui.pngConfig) {
 
 // The options a link carries. The server draws a link's image with the same
 // renderer, from these options as a query string. What isn't listed doesn't
-// travel in a link: the board's rotation, highlighter squares and analysis.
+// travel in a link: the board's rotation, highlighter squares, drawn arrows
+// and analysis.
 const LINK_OPTIONS = [
   "tps",
   "ply",

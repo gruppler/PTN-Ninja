@@ -221,8 +221,8 @@
         round
       >
         <hint>
-          {{ $t("Toggle Highlighter") }}
-          <div v-if="hotkeys.TRANSFORMS.applyTransform">
+          {{ $t("Annotate") }}
+          <div v-if="hotkeys.HIGHLIGHTER.toggle">
             {{ $t("Hotkey") }}:
             {{ hotkeysFormatted.HIGHLIGHTER.toggle }}
           </div>

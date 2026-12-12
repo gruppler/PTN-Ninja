@@ -14,7 +14,16 @@ export default {
   selected: null,
   editingTPS: undefined,
   highlighterEnabled: false,
-  highlighterSquares: {},
+  // The current position's highlights and arrows while a stroke is being
+  // drawn ({ squares, arrows }), saved with the game when it ends
+  annotationDraft: null,
+  // The changes made in Annotate since it was turned on
+  // ([{ plyID, before, after }]), for its own undo and redo
+  annotationHistory: [],
+  annotationHistoryIndex: 0,
+  // The game's stored annotations (by line key) when Annotate was turned on,
+  // to record what closing it changed
+  annotationSessionStart: null,
   hlSquares: [],
   hoveredSquare: null,
   evaluation: null,

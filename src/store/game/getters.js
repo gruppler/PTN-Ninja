@@ -1,3 +1,4 @@
+import { formatAnnotation } from "../../Game/PTN/Comment";
 import Vue from "vue";
 import { parseURLparams } from "../../router/routes";
 import router from "../../router";
@@ -99,6 +100,98 @@ export const plyReservePieces = (state) => {
     indices: isDBS ? [next, next + 1] : [next],
   };
 };
+
+// Whether the annotation mode is on
+export const isAnnotating = (state) => Boolean(state.highlighterEnabled);
+
+// The ply whose annotations are the board's: the ply that
+// made the position on the board, or -1 for the position before the first.
+// Unlike a note, an annotation belongs to the position drawn on, so the
+// position before an unplayed ply has the previous ply's annotations, and
+// a ply's preview (the position after it) shows its own.
+export const positionPlyID = (state) => {
+  const boardPly = state.position && state.position.boardPly;
+  return boardPly && boardPly.isDone ? boardPly.id : -1;
+};
+
+const NO_ANNOTATIONS = Object.freeze({
+  squares: Object.freeze({}),
+  arrows: Object.freeze([]),
+});
+
+// The highlights and arrows saved with the position a ply made (or with the
+// first position, for -1)
+export const plyAnnotations = (state) => (plyID) => {
+  const annotations = state.comments && state.comments.annotations;
+  return (annotations && annotations[plyID]) || NO_ANNOTATIONS;
+};
+
+// Whether any position of the game has highlights or arrows
+export const hasAnnotations = (state) =>
+  Boolean(
+    state.comments &&
+      state.comments.annotations &&
+      Object.keys(state.comments.annotations).length
+  );
+
+// Whether the PTN has annotation notes, which closing Annotate keeps in step
+// with the annotations
+export const hasNoteAnnotations = (state) =>
+  Boolean(
+    state.comments &&
+      Object.values(state.comments.notes).some((notes) =>
+        notes.some((note) => note.annotation)
+      )
+  );
+
+// Whether the PTN's annotation notes differ from the annotations
+export const annotationsOutOfSync = (state) => {
+  const comments = state.comments;
+  if (!comments) {
+    return false;
+  }
+  const annotations = comments.annotations || {};
+  const plyIDs = new Set(
+    Object.keys(annotations).concat(Object.keys(comments.notes))
+  );
+  return [...plyIDs].some((plyID) => {
+    const notes = comments.notes[plyID];
+    const note = notes && notes.find((note) => note.annotation);
+    return (
+      formatAnnotation(annotations[plyID]) !==
+      (note ? formatAnnotation(note.annotation) : null)
+    );
+  });
+};
+
+// Annotate's own undo and redo, for the strokes drawn since it was turned on
+export const canUndoAnnotation = (state) => state.annotationHistoryIndex > 0;
+
+export const canRedoAnnotation = (state) =>
+  state.annotationHistoryIndex < state.annotationHistory.length;
+
+// The highlights and arrows saved with the current position
+export const positionAnnotations = (state, getters) =>
+  getters.plyAnnotations(getters.positionPlyID);
+
+// What the board shows: only in the annotation mode, the stroke being drawn
+// or the position's saved annotations
+export const visibleHighlighterSquares = (state, getters) =>
+  !getters.isAnnotating
+    ? NO_ANNOTATIONS.squares
+    : state.annotationDraft
+    ? state.annotationDraft.squares
+    : getters.positionAnnotations.squares;
+
+export const visibleHighlighterArrows = (state, getters) =>
+  !getters.isAnnotating
+    ? NO_ANNOTATIONS.arrows
+    : state.annotationDraft
+    ? state.annotationDraft.arrows
+    : getters.positionAnnotations.arrows;
+
+// Analysis visuals are hidden while annotating, so the two never overlap
+export const annotationsActive = (state, getters) => getters.isAnnotating;
 
 export const hasProtectedMainline = (state) =>
   Vue.prototype.$game

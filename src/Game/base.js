@@ -73,8 +73,11 @@ export default class GameBase {
       "config",
       "history",
       "historyIndex",
+      // Rebuilding the game (undo, redo, trimming) keeps the mode it's in
+      "highlighterEnabled",
     ]);
     params.state = this.minState;
+    params.annotations = this.annotations;
     return params;
   }
 
@@ -100,6 +103,7 @@ export default class GameBase {
     editingTPS,
     highlighterEnabled,
     highlighterSquares,
+    annotations,
     ptnUI,
     skipToEndOnLoad,
     onInit,
@@ -165,6 +169,8 @@ export default class GameBase {
     this.plies = [];
     this.chatlog = {};
     this.notes = {};
+    this.annotationsByPly = Object.freeze({});
+    this.annotationsElsewhere = {};
     this.warnings = [];
 
     //#region Parse HEAD
@@ -510,6 +516,8 @@ export default class GameBase {
     if (this.tags.tps || this.editingTPS) {
       this.board.doTPS(this.editingTPS);
     }
+
+    this._loadAnnotations(annotations);
 
     this.board.updateOutput();
 
@@ -928,9 +936,15 @@ export default class GameBase {
   }
 
   updatePTN(ptn, recordChange = true) {
-    const update = () => this.init({ ...this.params, ptn });
+    const meta = {};
+    const update = () => {
+      const changes = this._initKeepingNoteAnnotations({ ...this.params, ptn });
+      if (changes) {
+        meta.annotations = { changes };
+      }
+    };
     if (recordChange) {
-      this.recordChange(update);
+      this.recordChange(update, meta);
     } else {
       update();
     }
