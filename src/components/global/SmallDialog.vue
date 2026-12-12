@@ -204,6 +204,8 @@ export default {
     // Held at its size till Quasar's dialog (drawn on its own) has taken
     // the new one, then eased there (`sheetHold`).
     maximized(maximized) {
+      // For a dialog laid out by it (the theme editor's contents)
+      this.$emit("maximized", maximized);
       if (maximized) {
         this.raise();
       }
@@ -267,6 +269,8 @@ export default {
     },
   },
   mounted() {
+    // As it opens (the maximized watcher tells of changes)
+    this.$emit("maximized", this.maximized);
     if (this.seamless) {
       this.raise();
     }

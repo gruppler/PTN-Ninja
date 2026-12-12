@@ -27,6 +27,7 @@ export default {
   "Background Opacity": "Background Opacity",
   Backward: "Backward",
   "Backward Half-Step": "Backward Half-Step",
+  "Based On": "Based On",
   Beginning: "Beginning",
   Board: "Board",
   "Board Evaluation Bar": "Board Evaluation Bar",
@@ -291,6 +292,7 @@ export default {
   "Rotate Left": "Rotate Left",
   "Rotate Right": "Rotate Right",
   Round: "Round",
+  "Same as theme ({harmony})": "Same as theme ({harmony})",
   Save: "Save",
   "Save All": "Save All",
   "Save Current Position": "Save Current Position",
@@ -632,8 +634,7 @@ export default {
   hint: {
     autodetectScroll: "Scroll one mouse wheel tick here",
     checkingForUpdates: "Checking for updates...",
-    colorHarmony:
-      "Colors left to the theme lean toward hues in these relationships with the primary color",
+    colorHarmony: "Shifts automatic colors toward hues that go with {color}",
     exportSettings: "Save your settings and themes to a file",
     importSettings: "Load settings from a file",
     pasteCode: "Paste the code here",
@@ -644,8 +645,9 @@ export default {
     ptnColors:
       "Picked to read well on each background. Choose Custom to set your own.",
     ringHarmony:
-      "Tints the rings, which the theme's harmony leaves as they are",
-    sectionHarmony: "Same as theme, unless any are chosen here",
+      "Tints the automatic rings. The theme's harmony doesn't change them.",
+    sectionHarmony:
+      "Overrides the theme's harmony for this section's automatic colors",
     spectate: "Share this with other spectators",
     tpsEditMode: "Edit in TPS Mode",
     url: "Share this with your opponent and spectators",

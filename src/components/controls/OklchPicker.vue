@@ -86,18 +86,43 @@
       </template>
     </q-input>
 
-    <!-- The same lightness and chroma at each hue of the theme's harmonies -->
-    <div v-if="harmonySwatches.length" class="oklch-swatches" data-harmonies>
-      <button
-        v-for="swatch in harmonySwatches"
-        :key="swatch.hue"
-        type="button"
-        class="oklch-swatch-btn oklch-swatch-btn--round"
-        :class="{ current: swatch.current }"
-        :style="{ background: swatch.hex }"
-        :aria-label="$t('Hue') + ' ' + swatch.hue + '°'"
-        @click="setHue(swatch.hue)"
-      />
+    <!-- The harmony: its colours, as its option shows them, and this
+         colour's lightness and chroma at each of its hues (but for a grey,
+         which has none to turn) -->
+    <div v-if="harmonyColorSwatches.length || harmonySwatches.length">
+      <div class="oklch-caption">{{ $t("Harmony") }}</div>
+      <div
+        v-if="harmonyColorSwatches.length"
+        class="oklch-swatches"
+        data-harmony-colors
+      >
+        <button
+          v-for="swatch in harmonyColorSwatches"
+          :key="swatch.hex"
+          type="button"
+          class="oklch-swatch-btn oklch-swatch-btn--round"
+          :class="{ current: swatch.current }"
+          :style="{ background: swatch.hex }"
+          :aria-label="swatch.hex"
+          @click="setColor(swatch.hex)"
+        />
+      </div>
+      <div
+        v-if="harmonySwatches.length"
+        class="oklch-swatches oklch-hues"
+        data-harmonies
+      >
+        <button
+          v-for="swatch in harmonySwatches"
+          :key="swatch.hue"
+          type="button"
+          class="oklch-swatch-btn oklch-swatch-btn--round"
+          :class="{ current: swatch.current }"
+          :style="{ background: swatch.hex }"
+          :aria-label="$t('Hue') + ' ' + swatch.hue + '°'"
+          @click="setHue(swatch.hue)"
+        />
+      </div>
     </div>
 
     <div v-if="swatches.length" class="oklch-swatches oklch-palette">
@@ -128,6 +153,9 @@ import {
 
 const HEX = /^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
+// Less chroma than this has no hue to speak of
+const GREY = 0.04;
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 export default {
@@ -137,8 +165,10 @@ export default {
     value: String,
     // Colours to pick from, as hex
     palette: Array,
-    // Hues to offer, in degrees: those of the theme's colour harmonies
+    // Hues to offer, in degrees: those of the theme's colour harmony
     harmonyHues: Array,
+    // Colours to offer, as hex: the harmony's own
+    harmonyColors: Array,
   },
   data() {
     return {
@@ -239,7 +269,31 @@ export default {
         },
       ];
     },
+    harmonyColorSwatches() {
+      return (this.harmonyColors || []).map((hex) => {
+        const color = toOklch(hex);
+        return {
+          hex,
+          current:
+            Math.abs(color.l - this.l) < 0.005 &&
+            Math.abs(color.c - this.c) < 0.002 &&
+            Math.abs(hueDelta(color.h, this.h)) < 1,
+        };
+      });
+    },
+    // A grey has no hue to turn: they'd all be the same grey. A colour as
+    // light and as vivid as the harmony's own colours would repeat them.
     harmonySwatches() {
+      if (this.c < GREY) {
+        return [];
+      }
+      const own = this.harmonyColors && this.harmonyColors[0];
+      if (own) {
+        const { l, c } = toOklch(own);
+        if (Math.abs(l - this.l) < 0.01 && Math.abs(c - this.c) < 0.01) {
+          return [];
+        }
+      }
       return (this.harmonyHues || []).map((hue) => ({
         hue,
         hex: fromOklch({ l: this.l, c: this.c, h: hue }),
@@ -301,6 +355,11 @@ export default {
     },
     setHue(hue) {
       this.set({ h: ((hue % 360) + 360) % 360 });
+    },
+    // A colour offered, at this colour's opacity
+    setColor(hex) {
+      const { l, c, h } = toOklch(opaque(hex));
+      this.set({ l, c, h });
     },
     setAlpha(a) {
       this.set({ a });
@@ -532,6 +591,19 @@ export default {
     display: flex;
     flex-wrap: wrap;
     gap: 3px;
+  }
+  .oklch-caption {
+    font-size: 0.75em;
+    opacity: 0.7;
+    margin-bottom: 2px;
+  }
+  // This colour at the harmony's hues: smaller than its own colours
+  .oklch-hues {
+    margin-top: 4px;
+    .oklch-swatch-btn--round {
+      width: 16px;
+      height: 16px;
+    }
   }
   .oklch-swatch-btn {
     width: 18px;

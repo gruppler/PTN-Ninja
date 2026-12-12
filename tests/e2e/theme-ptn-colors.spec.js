@@ -378,7 +378,7 @@ test.describe("theme editor", () => {
 
     await page.locator('.theme-config [data-harmonies="theme"]').click();
     await page.getByRole("option", { name: "Triadic" }).click();
-    await page.keyboard.press("Escape");
+    await expect(page.getByRole("option")).toHaveCount(0);
     await expect
       .poll(async () => (await themeColors(page)).ptnSpecial1)
       .not.toBe(before.ptnSpecial1);
@@ -411,7 +411,7 @@ test.describe("theme editor", () => {
         .locator(".q-select__dropdown-icon")
         .click();
       await page.getByRole("option", { name, exact: true }).click();
-      await page.keyboard.press("Escape");
+      await expect(page.getByRole("option")).toHaveCount(0);
     };
     const hue = (hex) =>
       page.evaluate((hex) => {

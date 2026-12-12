@@ -12,8 +12,10 @@ import {
 import {
   PTN_COLOR_KEYS,
   autoPtnColors,
+  cleanHarmonies,
   cleanSectionHarmonies,
   harmonizeColor,
+  harmonyBase,
   harmonyHues,
   pickPtnColors,
   withoutAutoPtnColors,
@@ -341,7 +343,17 @@ export const computeFrom = (
 };
 
 export const computeMissing = (theme) => {
-  // Only the sections and harmonies there are
+  // Only the sections and harmonies there are, one each
+  const harmonies = cleanHarmonies(theme.harmonies);
+  if (harmonies) {
+    theme.harmonies = harmonies;
+  } else {
+    delete theme.harmonies;
+  }
+  // A base for them that's one of the five, and not the default
+  if (harmonyBase(theme) === "primary") {
+    delete theme.harmonyBase;
+  }
   const sectionHarmonies = cleanSectionHarmonies(theme.sectionHarmonies);
   if (sectionHarmonies) {
     theme.sectionHarmonies = sectionHarmonies;

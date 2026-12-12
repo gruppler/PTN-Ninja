@@ -7,6 +7,7 @@
     :value="true"
     @before-hide="restore"
     @show="onShow"
+    @maximized="maximized = $event"
     :content-class="{
       seethrough,
       disablePointerEvents,
@@ -43,6 +44,10 @@
         </template>
       </dialog-header>
     </template>
+
+    <!-- The dialog's width, which decides, maximized, whether the contents
+         are docked -->
+    <q-resize-observer @resize="dialogWidth = $event.width" />
 
     <!-- A layout of its own, for the contents: as tall as the window lets
          the dialog be, or the sheet is, its sections scrolling inside it -->
@@ -128,31 +133,39 @@
             <q-item-label class="settings-section-header" header>
               {{ $t("Colors") }}
             </q-item-label>
-            <!-- The relationships to the primary colour that the hues of the
+            <!-- The relationship to the base colour that the hues of the
              colours left to the theme lean towards -->
-            <q-select
+            <HarmonySelect
               data-harmonies="theme"
-              :value="theme.harmonies || []"
-              @input="setHarmonies"
+              :value="themeHarmony"
+              @input="setHarmony"
               :options="harmonyOptions"
               :label="$t('Color Harmony')"
-              :hint="$t('hint.colorHarmony')"
-              style="padding-bottom: 2.5em"
+              :hint="$t('hint.colorHarmony', { color: $t('theme.' + baseKey) })"
+              :empty-label="$t('None')"
+            />
+            <!-- The colour the harmonies are based on, while any is chosen -->
+            <q-select
+              v-if="harmonyInUse"
+              data-harmony-base
+              :value="baseKey"
+              @input="setHarmonyBase"
+              :options="baseOptions"
+              :label="$t('Based On')"
               behavior="menu"
               transition-show="none"
               transition-hide="none"
               emit-value
               map-options
-              multiple
-              use-chips
-              clearable
               item-aligned
               filled
             >
               <template v-slot:prepend>
-                <q-icon name="color" />
+                <div
+                  class="theme-base-swatch"
+                  :style="{ background: theme.colors[baseKey] }"
+                />
               </template>
-              <!-- Each harmony with the colours it would bring -->
               <template v-slot:option="scope">
                 <q-item
                   v-bind="scope.itemProps"
@@ -160,17 +173,14 @@
                   role="option"
                   :aria-selected="scope.selected ? 'true' : 'false'"
                 >
+                  <q-item-section avatar>
+                    <div
+                      class="theme-base-swatch"
+                      :style="{ background: scope.opt.color }"
+                    />
+                  </q-item-section>
                   <q-item-section>
                     <q-item-label>{{ scope.opt.label }}</q-item-label>
-                  </q-item-section>
-                  <q-item-section side>
-                    <div class="harmony-preview row no-wrap">
-                      <span
-                        v-for="(hex, i) in scope.opt.preview"
-                        :key="i"
-                        :style="{ background: hex }"
-                      />
-                    </div>
                   </q-item-section>
                 </q-item>
               </template>
@@ -197,6 +207,7 @@
                   :value="theme.colors[key]"
                   :palette="palette"
                   :harmony-hues="themeHues"
+                  :harmony-colors="themeHarmonyColors"
                   @input="setColor(key, $event)"
                   @before-show="hide(true)"
                   @before-hide="unhide"
@@ -345,59 +356,17 @@
               </q-item>
             </template>
 
-            <!-- The harmonies its colours left to the theme follow, in place of
+            <!-- The harmony its colours left to the theme follow, in place of
              the theme's -->
-            <q-select
+            <HarmonySelect
               :data-harmonies="section.id"
-              :value="sectionHarmonies[section.id] || []"
-              @input="setSectionHarmonies(section.id, $event)"
+              :value="sectionHarmony(section.id)"
+              @input="setSectionHarmony(section.id, $event)"
               :options="harmonyOptions"
               :label="$t('Harmony')"
-              :hint="
-                $t(
-                  section.id === 'rings'
-                    ? 'hint.ringHarmony'
-                    : 'hint.sectionHarmony'
-                )
-              "
-              style="padding-bottom: 2.5em"
-              behavior="menu"
-              transition-show="none"
-              transition-hide="none"
-              emit-value
-              map-options
-              multiple
-              use-chips
-              clearable
-              item-aligned
-              filled
-            >
-              <template v-slot:prepend>
-                <q-icon name="color" />
-              </template>
-              <!-- Each harmony with the colours it would bring -->
-              <template v-slot:option="scope">
-                <q-item
-                  v-bind="scope.itemProps"
-                  v-on="scope.itemEvents"
-                  role="option"
-                  :aria-selected="scope.selected ? 'true' : 'false'"
-                >
-                  <q-item-section>
-                    <q-item-label>{{ scope.opt.label }}</q-item-label>
-                  </q-item-section>
-                  <q-item-section side>
-                    <div class="harmony-preview row no-wrap">
-                      <span
-                        v-for="(hex, i) in scope.opt.preview"
-                        :key="i"
-                        :style="{ background: hex }"
-                      />
-                    </div>
-                  </q-item-section>
-                </q-item>
-              </template>
-            </q-select>
+              :hint="sectionHarmonyHint(section.id)"
+              :empty-label="sectionHarmonyEmpty(section.id)"
+            />
 
             <template v-if="sectionModes[section.id] === 'custom'">
               <!-- The rings: as many as there are, and a way to turn them
@@ -441,6 +410,7 @@
                         :value="theme.colors[key]"
                         :palette="palette"
                         :harmony-hues="sectionHues.rings"
+                        :harmony-colors="sectionColors.rings"
                         @input="setColor(key, $event)"
                         @before-show="hide(true)"
                         @before-hide="unhide"
@@ -518,6 +488,7 @@
                         :value="theme.colors[color.key]"
                         :palette="palette"
                         :harmony-hues="sectionHues.ptn"
+                        :harmony-colors="sectionColors.ptn"
                         @input="setColor(color.key, $event)"
                         round
                       />
@@ -563,6 +534,7 @@
                       :value="theme.colors[key]"
                       :palette="palette"
                       :harmony-hues="sectionHues[section.id]"
+                      :harmony-colors="sectionColors[section.id]"
                       @input="setColor(key, $event)"
                       @before-show="hide(true)"
                       @before-hide="unhide"
@@ -608,6 +580,7 @@
 import ImportButton from "../components/controls/ImportButton";
 import ThemeSelector from "../components/controls/ThemeSelector";
 import ColorPicker from "../components/controls/ColorPicker";
+import HarmonySelect from "../components/controls/HarmonySelect";
 import PtnPreview from "../components/PTN/PtnPreview";
 
 import { scroll } from "quasar";
@@ -627,11 +600,14 @@ import {
   themeForExport,
 } from "../themes";
 import {
+  HARMONY_BASE_IDS,
   HARMONY_IDS,
   harmonyPreview,
   PTN_ROLE_IDS,
   PTN_SURFACE_IDS,
   THEME_SECTION_IDS,
+  harmonyBase,
+  harmonyColors,
   harmonyHues,
   ptnColorKey,
   ptnSurfaceColor,
@@ -641,7 +617,9 @@ const MAX_NAME_LENGTH = 16;
 
 // The sections' width, the contents' docked beside them, and the narrowest
 // window they're docked in: narrower, the card is the sections alone (the
-// contents behind their button), so it leaves the board in sight beside it
+// contents behind their button), so it leaves the board in sight beside it.
+// Maximized, the dialog's own width decides: the contents are docked where
+// the sections beside them are still as wide as they are in the card.
 const SECTIONS_WIDTH = 320;
 const CONTENTS_WIDTH = 180;
 const DOCKED_WINDOW_WIDTH = 1200;
@@ -676,7 +654,13 @@ const layoutTop = (element) => {
 
 export default {
   name: "ThemeConfig",
-  components: { ImportButton, ThemeSelector, ColorPicker, PtnPreview },
+  components: {
+    ImportButton,
+    ThemeSelector,
+    ColorPicker,
+    HarmonySelect,
+    PtnPreview,
+  },
   data() {
     const theme = cloneDeep(this.$store.state.ui.theme);
     return {
@@ -696,6 +680,9 @@ export default {
       contentsOpen: false,
       // The section at the top of the scroll area
       currentSection: "theme",
+      // Whether the dialog fills the window, and its width then
+      maximized: false,
+      dialogWidth: 0,
     };
   },
   computed: {
@@ -713,8 +700,14 @@ export default {
       return this.$q.screen.width < this.$q.screen.sizes.sm;
     },
     // The contents docked beside the sections where the window is wide
-    // enough for both and the board (DOCKED_WINDOW_WIDTH)
+    // enough for both and the board (DOCKED_WINDOW_WIDTH), or, maximized,
+    // where the dialog is wide enough for both. Measured on the whole
+    // dialog, which docking doesn't widen once it's maximized, so it can't
+    // go back and forth.
     docked() {
+      if (this.maximized) {
+        return this.dialogWidth >= SECTIONS_WIDTH + CONTENTS_WIDTH;
+      }
       return this.$q.screen.width >= DOCKED_WINDOW_WIDTH;
     },
     // The sections, and the contents if docked beside them: the layout's
@@ -814,10 +807,37 @@ export default {
     sectionHarmonies() {
       return this.theme.sectionHarmonies || {};
     },
-    // The hues of the theme's harmonies, offered in each colour picker of
-    // Colors
+    // The colour the harmonies are based on, and the colours they can be
+    baseKey() {
+      return harmonyBase(this.theme);
+    },
+    baseOptions() {
+      return HARMONY_BASE_IDS.filter((key) => key in this.theme.colors).map(
+        (key) => ({
+          value: key,
+          label: this.$t("theme." + key),
+          color: this.theme.colors[key],
+        })
+      );
+    },
+    // Whether the theme or any section follows a harmony
+    harmonyInUse() {
+      return (
+        Boolean(this.themeHarmony) ||
+        Object.keys(this.sectionHarmonies).length > 0
+      );
+    },
+    // The theme's harmony, or null
+    themeHarmony() {
+      return (this.theme.harmonies || [])[0] || null;
+    },
+    // The hues of the theme's harmony, offered in each colour picker of
+    // Colors, and its colours
     themeHues() {
       return harmonyHues(this.theme);
+    },
+    themeHarmonyColors() {
+      return harmonyColors(this.theme);
     },
     // Those a section's colours follow, offered in its colour pickers
     sectionHues() {
@@ -826,6 +846,13 @@ export default {
         hues[section] = harmonyHues(this.theme, section);
       });
       return hues;
+    },
+    sectionColors() {
+      const colors = {};
+      THEME_SECTION_IDS.forEach((section) => {
+        colors[section] = harmonyColors(this.theme, section);
+      });
+      return colors;
     },
     canShare() {
       return this.$store.state.nativeSharing;
@@ -1020,23 +1047,52 @@ export default {
       this.updatePalette();
       this.preview();
     },
-    // The colours left to the theme follow the harmonies
-    setHarmonies(harmonies) {
+    // The harmonies turn on another colour: those left to the theme follow
+    setHarmonyBase(key) {
       const auto = this.autoKeys;
-      if (harmonies && harmonies.length) {
-        this.$set(this.theme, "harmonies", harmonies);
+      if (key && key !== "primary") {
+        this.$set(this.theme, "harmonyBase", key);
+      } else {
+        this.$delete(this.theme, "harmonyBase");
+      }
+      this.applyAuto(auto);
+    },
+    // A section's own harmony, or null
+    sectionHarmony(section) {
+      return (this.sectionHarmonies[section] || [])[0] || null;
+    },
+    // What a section's harmony shows with none of its own: the rings are
+    // left as they are; the rest follow the theme's
+    sectionHarmonyEmpty(section) {
+      if (section === "rings" || !this.themeHarmony) {
+        return this.$t("None");
+      }
+      return this.$t("Same as theme ({harmony})", {
+        harmony: this.$t("harmony." + this.themeHarmony),
+      });
+    },
+    sectionHarmonyHint(section) {
+      return this.$t(
+        section === "rings" ? "hint.ringHarmony" : "hint.sectionHarmony"
+      );
+    },
+    // The colours left to the theme follow the harmony
+    setHarmony(harmony) {
+      const auto = this.autoKeys;
+      if (harmony) {
+        this.$set(this.theme, "harmonies", [harmony]);
       } else {
         this.$delete(this.theme, "harmonies");
       }
       this.applyAuto(auto);
     },
-    // A section's colours left to the theme follow its harmonies, or, with
+    // A section's colours left to the theme follow its harmony, or, with
     // none, the theme's
-    setSectionHarmonies(section, harmonies) {
+    setSectionHarmony(section, harmony) {
       const auto = this.autoKeys;
       const all = { ...this.sectionHarmonies };
-      if (harmonies && harmonies.length) {
-        all[section] = harmonies;
+      if (harmony) {
+        all[section] = [harmony];
       } else {
         delete all[section];
       }
@@ -1264,12 +1320,12 @@ body
   max-height: 60vh;
 }
 
-// In a harmony menu, which is outside the dialog: the colours an option brings
-.harmony-preview span {
-  width: 1.25em;
-  height: 1.25em;
+// A colour in the harmony's Based On, and in its menu, which is outside
+// the dialog
+.theme-base-swatch {
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  margin-left: 0.25em;
   box-shadow: 0 0 0 1px rgba(128, 128, 128, 0.5);
 }
 

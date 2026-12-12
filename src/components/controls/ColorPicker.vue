@@ -44,6 +44,7 @@
           @input="color = $event"
           :palette="palette"
           :harmony-hues="harmonyHues"
+          :harmony-colors="harmonyColors"
         />
       </div>
     </q-menu>
@@ -64,9 +65,11 @@ export default {
     value: String,
     label: String,
     icon: String,
-    // Colours to pick from, and hues to offer (OklchPicker)
+    // Colours to pick from, and the harmony's hues and colours to offer
+    // (OklchPicker)
     palette: Array,
     harmonyHues: Array,
+    harmonyColors: Array,
   },
   data() {
     return {
