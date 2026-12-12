@@ -590,7 +590,7 @@ export const THEMES = [
     },
     // Its 3D materials (utils/materials.js), Craig's of 2026-12-11 (task 70),
     // written out in full: every piece Everything's wood, smooth and faint;
-    // a wood board whose dark squares are plain; and the panel and frame
+    // a wood board, its Cavity 0.25 as the pieces', whose dark squares are plain; and the panel and frame
     // plain
     materials: {
       all: {
@@ -620,7 +620,7 @@ export const THEMES = [
         frost: 0,
         scaleY: 0.25,
         scaleZ: 0.5,
-        cavity: 0,
+        cavity: 0.25,
         layout: "alternating",
         angle: 0,
         rings: 0,
@@ -1432,7 +1432,7 @@ export const THEMES = [
     },
     // Its 3D materials (utils/materials.js), Craig's of 2026-12-11 (task 70),
     // written out in full: every piece Everything's wood, smooth and faint;
-    // a wood board whose dark squares are plain; and the panel and frame
+    // a wood board, its Cavity 0.25 as the pieces', whose dark squares are plain; and the panel and frame
     // plain
     materials: {
       all: {
@@ -1462,7 +1462,7 @@ export const THEMES = [
         frost: 0,
         scaleY: 0.25,
         scaleZ: 0.5,
-        cavity: 0,
+        cavity: 0.25,
         layout: "alternating",
         angle: 0,
         rings: 0,

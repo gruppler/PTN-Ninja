@@ -2625,10 +2625,18 @@ const PASTED_MATERIALS = {
     '{"all":{"texture":"stone","pattern":0.3,"uniqueness":1,"roughness":0.2,"sheen":0.1,"clearcoat":0,"bump":0.15,"border":"none"},"players":{"1":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"2":{"flat":null,"flatEdge":null,"flatBorder":null,"cap":null,"capBorder":null},"sync":true},"board":{"texture":"metal","pattern":0.05,"scale":0,"uniqueness":0.3,"roughness":0.3,"sheen":0,"clearcoat":0.4,"bump":0.05,"frost":0,"scaleY":1,"scaleZ":1,"layout":"seamless","angle":90,"rings":0,"ringAngle":0,"border":"ring"},"board1":null,"board2":null,"panel":null,"frame":{"texture":"none","pattern":0.5,"scale":0.5,"uniqueness":0.5,"roughness":0.6,"sheen":0,"clearcoat":0,"bump":0.5,"frost":0,"scaleY":null,"scaleZ":null,"layout":"seamless","angle":0,"rings":0,"ringAngle":0,"border":"ring"}}',
 };
 
-// (task 70) Craig's changes since, to the paste: Atlas's board at Scale 0.4
+// Craig's changes since, to the paste: Atlas's board at Scale 0.4
+// (task 70); and Aaron's and Essence's wood boards at Cavity 0.25, as their
+// pieces (2026-12-12)
 const SINCE_PASTED = {
   atlas: (materials) => {
     materials.board.scale = 0.4;
+  },
+  aaron: (materials) => {
+    materials.board.cavity = 0.25;
+  },
+  essence: (materials) => {
+    materials.board.cavity = 0.25;
   },
 };
 // (task 70) Craig's materials for Aaron and Essence, as pasted
