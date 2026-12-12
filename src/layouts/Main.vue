@@ -812,10 +812,10 @@ export default {
       this.$store.dispatch("game/SET_GAME", game);
     },
     undo() {
-      return this.$store.dispatch("game/UNDO");
+      return this.$store.dispatch("game/UNDO_OR_UNDRAW");
     },
     redo() {
-      return this.$store.dispatch("game/REDO");
+      return this.$store.dispatch("game/REDO_OR_REDRAW");
     },
     uiShortkey({ srcKey }) {
       if (this.disabledOptions.includes(srcKey)) {
@@ -1018,9 +1018,13 @@ export default {
           }
           this.textTab = tabs[(tabs.indexOf(this.textTab) + 1) % tabs.length];
           break;
-        case "game/IMPORT_FROM_CLIPBOARD":
         case "game/UNDO":
+          this.undo();
+          break;
         case "game/REDO":
+          this.redo();
+          break;
+        case "game/IMPORT_FROM_CLIPBOARD":
         case "ui/OPEN":
           this.$store.dispatch(srcKey);
           break;

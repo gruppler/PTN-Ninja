@@ -103,7 +103,7 @@ export const plyReservePieces = (state) => {
 // Whether the annotation mode is on
 export const isAnnotating = (state) => Boolean(state.highlighterEnabled);
 
-// The ply whose annotation note holds the board's annotations: the ply that
+// The ply whose annotations are the board's: the ply that
 // made the position on the board, or -1 for the position before the first.
 // Unlike a note, an annotation belongs to the position drawn on, so the
 // position before an unplayed ply has the previous ply's annotations, and
@@ -119,13 +119,25 @@ const NO_ANNOTATIONS = Object.freeze({
 });
 
 // The highlights and arrows saved with the position a ply made (or with the
-// first position, for -1), from the ply's annotation note
+// first position, for -1)
 export const plyAnnotations = (state) => (plyID) => {
-  const notes = state.comments && state.comments.notes;
-  const plyNotes = notes && notes[plyID];
-  const note = plyNotes && plyNotes.find((note) => note.annotation);
-  return note ? note.annotation : NO_ANNOTATIONS;
+  const annotations = state.comments && state.comments.annotations;
+  return (annotations && annotations[plyID]) || NO_ANNOTATIONS;
 };
+
+// Whether any position of the game has highlights or arrows
+export const hasAnnotations = (state) =>
+  Boolean(
+    state.comments &&
+      state.comments.annotations &&
+      Object.keys(state.comments.annotations).length
+  );
+
+// Annotate's own undo and redo, for the strokes drawn since it was turned on
+export const canUndoAnnotation = (state) => state.annotationHistoryIndex > 0;
+
+export const canRedoAnnotation = (state) =>
+  state.annotationHistoryIndex < state.annotationHistory.length;
 
 // The highlights and arrows saved with the current position
 export const positionAnnotations = (state, getters) =>

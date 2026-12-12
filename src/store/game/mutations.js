@@ -340,8 +340,8 @@ export const INIT = (state, games) => {
   state.init = true;
 };
 
-// Highlights used to be kept for the whole game, outside its PTN.
-// A game that still has them, and no annotation note yet, gets them as the
+// Highlights used to be kept for the whole game, not by position.
+// A game that still has them, and no annotations yet, gets them as the
 // annotations of the position it opens at. Until the game is saved again
 // its record keeps them, and loading it again does the same.
 const migrateGameAnnotations = (game) => {
@@ -350,10 +350,7 @@ const migrateGameAnnotations = (game) => {
   if (!Object.keys(squares).length) {
     return;
   }
-  const hasAnnotations = Object.values(game.notes).some((notes) =>
-    notes.some((note) => note.isAnnotation)
-  );
-  if (hasAnnotations) {
+  if (Object.keys(game.annotationsByPly).length) {
     return;
   }
   const boardPly = game.board.boardPly;
@@ -489,6 +486,10 @@ export const SET_GAME = function (state, game) {
   state.editingTPS = game.editingTPS;
   state.highlighterEnabled = game.highlighterEnabled || false;
   state.annotationDraft = null;
+  if (previousGame !== game) {
+    state.annotationHistory = [];
+    state.annotationHistoryIndex = 0;
+  }
   state.ptnUI = Object.freeze(loadedPTNUI || { branchPointOverrides: {} });
 
   // If auto-annotate-tak is enabled, sweep the new game's plies for tak
@@ -519,6 +520,7 @@ export const ADD_GAME = (state, game) => {
     editingTPS: game.editingTPS,
     highlighterEnabled: game.highlighterEnabled,
     highlighterSquares: game.highlighterSquares,
+    annotations: game.annotations,
   });
 };
 
@@ -541,6 +543,7 @@ export const ADD_GAMES = (state, { games, index }) => {
       editingTPS: game.editingTPS,
       highlighterEnabled: game.highlighterEnabled,
       highlighterSquares: game.highlighterSquares,
+      annotations: game.annotations,
     }))
   );
 };
@@ -583,6 +586,7 @@ export const SAVE_CURRENT_GAME = (state) => {
       state.list[0].state = cloneDeep(game.minState);
       state.list[0].history = game.history.concat();
       state.list[0].historyIndex = game.historyIndex;
+      Vue.set(state.list[0], "annotations", game.annotations);
     }
   }
 };
@@ -844,6 +848,11 @@ export const SELECT_GAME = (state, index) => {
 
 export const SET_HIGHLIGHTER_ENABLED = (state, enabled) => {
   state.highlighterEnabled = Boolean(enabled);
+  if (!state.highlighterEnabled) {
+    // Annotate's undo history lasts while it's on
+    state.annotationHistory = [];
+    state.annotationHistoryIndex = 0;
+  }
   state.list[0].highlighterEnabled = state.highlighterEnabled;
   const game = Vue.prototype.$game;
   if (game) {
@@ -862,6 +871,23 @@ export const SET_ANNOTATION_DRAFT = (state, draft) => {
 
 export const SET_POSITION_ANNOTATIONS = (state, { plyID, squares, arrows }) => {
   Vue.prototype.$game.setAnnotations(plyID, { squares, arrows });
+};
+
+// Adds a change ({ plyID, before, after }) to Annotate's undo history,
+// dropping whatever was undone before it
+export const RECORD_ANNOTATION_CHANGE = (state, change) => {
+  state.annotationHistory = state.annotationHistory
+    .slice(0, state.annotationHistoryIndex)
+    .concat(Object.freeze(change));
+  state.annotationHistoryIndex = state.annotationHistory.length;
+};
+
+export const SET_ANNOTATION_HISTORY_INDEX = (state, index) => {
+  state.annotationHistoryIndex = index;
+};
+
+export const SAVE_ANNOTATIONS_TO_NOTES = () => {
+  Vue.prototype.$game.saveAnnotationsToNotes();
 };
 
 export const HIGHLIGHT_SQUARES = (state, { squares } = {}) => {

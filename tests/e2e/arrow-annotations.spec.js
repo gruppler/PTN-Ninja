@@ -3,11 +3,13 @@ const { test, expect, loadPTN, goTo, settled } = require("./helpers");
 
 /**
  * The annotation mode (A): a drag draws an arrow and a click highlights a
- * square. What's drawn belongs to the position on the board: it's kept in
- * that position's ply as an annotation note ({draw: ...}), travels with the
- * PTN, is undone as one change per stroke, shows on the board while the mode
- * is on, and always in the position's preview in the PTN panel, whose ply
- * carries the notes indicator.
+ * square. What's drawn belongs to the position on the board and is saved
+ * with the game, not in its PTN, so drawing isn't a change to the game's
+ * undo history: in the mode, undo and redo work on strokes instead. "Save
+ * Annotations to Notes" writes them into the PTN as notes ({draw: ...}),
+ * which a game loaded from that PTN starts with. Annotations show on the
+ * board while the mode is on, and always in the position's preview in the
+ * PTN panel, whose ply carries the notes indicator.
  */
 
 const PTN = '[Size "5"]\n\n1. a1 e5 2. c3 c4';
@@ -200,23 +202,51 @@ test.describe("annotations belong to the position", () => {
     await fresh(page);
   });
 
-  test("they're saved in the PTN as the position's annotation note", async ({
+  test("they're saved with the game, not in its PTN or undo history", async ({
     page,
   }) => {
+    const before = await page.evaluate(
+      () => window.app.$store.state.game.historyIndex
+    );
     await toggleMode(page);
     await drag(page, "a2", "a4");
     await square(page, "e1").click();
     await expect
-      .poll(async () => (await game(page)).ptn)
-      .toMatch(/2\. c3 c4 \{draw: e1=#[0-9a-f]{6,8} a2>a4=#[0-9a-f]{6,8}\}/);
-    // Not a note: the Notes list leaves it out
-    const listed = await page.evaluate(
-      () =>
-        Object.values(window.app.$store.state.game.comments.notes)
-          .flat()
-          .filter((note) => !note.annotation).length
+      .poll(async () => (await game(page)).squares)
+      .toHaveProperty("e1");
+    expect((await game(page)).ptn).not.toContain("{draw:");
+    expect(
+      await page.evaluate(() => window.app.$store.state.game.historyIndex)
+    ).toBe(before);
+    // Stored by the moves leading to the position
+    const stored = await page.evaluate(
+      () => window.app.$store.state.game.list[0].annotations
     );
-    expect(listed).toBe(0);
+    expect(Object.keys(stored)).toEqual(["a1 e5 c3 c4"]);
+    expect(stored["a1 e5 c3 c4"].arrows).toEqual([
+      expect.objectContaining({ from: "a2", to: "a4" }),
+    ]);
+  });
+
+  test("they come back after a reload", async ({ page }) => {
+    await goTo(page, { text: "e5" });
+    await toggleMode(page);
+    await drag(page, "b1", "b4");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b4"]);
+    await page.reload();
+    await page.waitForFunction(
+      () => window.app && window.app.$store && window.app.$game
+    );
+    await settled(page);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window.app.$store.getters["game/plyAnnotations"](1).arrows.map(
+            ({ from, to }) => from + ">" + to
+          )
+        )
+      )
+      .toEqual(["b1>b4"]);
   });
 
   test("they show with their position, only in the mode", async ({ page }) => {
@@ -231,7 +261,7 @@ test.describe("annotations belong to the position", () => {
     expect((await game(page)).annotating).toBe(false);
     await expect(arrowsDrawn(page)).toHaveCount(0);
     await expect(square(page, "e1")).not.toHaveClass(/highlighted/);
-    expect((await game(page)).ptn).toContain("{draw:");
+    expect((await game(page)).arrows).toEqual(["a2>a5"]);
 
     // Another position has none
     await toggleMode(page);
@@ -261,53 +291,153 @@ test.describe("annotations belong to the position", () => {
     await expect(arrowsDrawn(page)).toHaveCount(1);
   });
 
-  test("a stroke is one change to undo", async ({ page }) => {
+  test("in the mode, undo and redo work on strokes, and leave the game alone", async ({
+    page,
+  }) => {
+    const history = () =>
+      page.evaluate(() => window.app.$store.state.game.historyIndex);
+    const before = await history();
     await toggleMode(page);
     await drag(page, "a2", "d2");
     await square(page, "e1").click();
     await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>d2"]);
-    await page.evaluate(() => window.app.$store.dispatch("game/UNDO"));
+    await expect
+      .poll(async () => Object.keys((await game(page)).squares))
+      .toEqual(["e1"]);
+    await page.keyboard.press("Control+z");
     // The click's highlight goes, the arrow stays
     await expect
       .poll(async () => Object.keys((await game(page)).squares))
       .toEqual([]);
     expect((await game(page)).arrows).toEqual(["a2>d2"]);
-    await page.evaluate(() => window.app.$store.dispatch("game/REDO"));
+    await page.keyboard.press("Control+Shift+z");
     await expect
       .poll(async () => Object.keys((await game(page)).squares))
       .toEqual(["e1"]);
+    expect(await history()).toBe(before);
+    expect((await game(page)).plies).toBe(4);
   });
 
-  test("they come back with the PTN in a new game", async ({ page }) => {
+  test("undoing a stroke on another position goes back to it", async ({
+    page,
+  }) => {
     await toggleMode(page);
     await drag(page, "a2", "a4");
     await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
-    const ptn = (await game(page)).ptn;
-    await loadPTN(page, ptn, { name: "Copied" });
+    await goTo(page, { text: "e5" });
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await game(page)).plyID).toBe(3);
+    await expect.poll(async () => (await game(page)).arrows).toEqual([]);
+  });
+
+  test("turning the mode off ends its undo history", async ({ page }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await toggleMode(page);
+    await toggleMode(page);
+    const canUndo = await page.evaluate(
+      () => window.app.$store.getters["game/canUndoAnnotation"]
+    );
+    expect(canUndo).toBe(false);
+    expect((await game(page)).arrows).toEqual(["a2>a4"]);
+  });
+
+  test("outside the mode, undo is the game's", async ({ page }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toHaveLength(1);
+    await toggleMode(page);
+    await page.evaluate(() =>
+      window.app.$store.dispatch(
+        "game/DELETE_PLY",
+        window.app.$game.plies[3].id
+      )
+    );
+    await expect.poll(async () => (await game(page)).ptn).not.toContain("c4");
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await game(page)).ptn).toContain("c4");
+    // The ply comes back with its annotations
+    await goTo(page, { text: "c4" });
+    expect((await game(page)).arrows).toEqual(["a2>a4"]);
+  });
+
+  test("Save Annotations to Notes writes them into the PTN", async ({
+    page,
+  }) => {
+    await toggleMode(page);
+    await drag(page, "a2", "a4");
+    await square(page, "e1").click();
+    await goTo(page, { text: "e5" });
+    await drag(page, "b1", "b3");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["b1>b3"]);
+    const button = page.locator(".highlighter .q-btn:has(.mdi-message-plus)");
+    await button.click();
+    await expect
+      .poll(async () => (await game(page)).ptn)
+      .toMatch(/2\. c3 c4 \{draw: e1=#[0-9a-f]{6,8} a2>a4=#[0-9a-f]{6,8}\}/);
+    expect((await game(page)).ptn).toMatch(/e5 \{draw: b1>b3=#[0-9a-f]{6,8}\}/);
+    // Not a note: the Notes list leaves them out
+    const listed = await page.evaluate(
+      () =>
+        Object.values(window.app.$store.state.game.comments.notes)
+          .flat()
+          .filter((note) => !note.annotation).length
+    );
+    expect(listed).toBe(0);
+
+    // One change to the game, undone from its notification
+    await page.getByRole("button", { name: "Undo" }).last().click();
+    await expect
+      .poll(async () => (await game(page)).ptn)
+      .not.toContain("draw:");
+    expect((await game(page)).arrows).toEqual(["b1>b3"]);
+  });
+
+  test("a game loaded from PTN with annotation notes starts with them", async ({
+    page,
+  }) => {
+    await loadPTN(
+      page,
+      '[Size "5"]\n\n1. a1 e5 2. c3 c4 {draw: e1=#ff0000 a2>a4=#0000ff}',
+      { name: "Copied" }
+    );
     await goTo(page, { text: "c4" });
     await page.evaluate(() =>
       window.app.$store.dispatch("game/SET_HIGHLIGHTER_ENABLED", true)
     );
     await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
+    expect((await game(page)).squares).toEqual({ e1: "#ff0000" });
     await expect(arrowsDrawn(page)).toHaveCount(1);
   });
 
   test("a turned game turns its annotations", async ({ page }) => {
-    await loadPTN(
-      page,
-      '[Size "5"]\n\n1. a1 e5 {draw: a2=#ff0000 a2>a4=#0000ff}'
+    await goTo(page, { text: "e5" });
+    await toggleMode(page);
+    await square(page, "a2").click();
+    await drag(page, "a2", "a4");
+    await expect.poll(async () => (await game(page)).arrows).toEqual(["a2>a4"]);
+    await page.evaluate(() =>
+      window.app.$store.dispatch("game/APPLY_TRANSFORM", [2, 0])
     );
-    const turned = await page.evaluate(() =>
-      window.app.$game.toString({ transform: [2, 0] })
-    );
-    // Half way round, a2 is e4 and a4 is e2
-    expect(turned).toContain("{draw: e4=#ff0000 e4>e2=#0000ff}");
+    // Half way round, a2 is e4 and a4 is e2, and e5 is a1
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.app.$store.state.game.list[0].annotations)
+      )
+      .toEqual({
+        "e5 a1": {
+          squares: { e4: expect.any(String) },
+          arrows: [expect.objectContaining({ from: "e4", to: "e2" })],
+        },
+      });
+    expect((await game(page)).arrows).toEqual(["e4>e2"]);
   });
 
   test("highlights saved for a whole game move to its position", async ({
     page,
   }) => {
-    // As an old game record has them, outside its PTN
+    // As an old game record has them, for the whole game
     await page.evaluate(async (ptn) => {
       await window.app.$store.dispatch("game/ADD_GAME", {
         ptn,
@@ -319,7 +449,7 @@ test.describe("annotations belong to the position", () => {
     await expect
       .poll(async () => Object.keys((await game(page)).squares))
       .toEqual(["c3"]);
-    expect((await game(page)).ptn).toContain("{draw: c3=#ff0000}");
+    expect((await game(page)).ptn).not.toContain("{draw:");
   });
 });
 

@@ -77,6 +77,7 @@ export default class GameBase {
       "highlighterEnabled",
     ]);
     params.state = this.minState;
+    params.annotations = this.annotations;
     return params;
   }
 
@@ -102,6 +103,7 @@ export default class GameBase {
     editingTPS,
     highlighterEnabled,
     highlighterSquares,
+    annotations,
     ptnUI,
     skipToEndOnLoad,
     onInit,
@@ -167,6 +169,8 @@ export default class GameBase {
     this.plies = [];
     this.chatlog = {};
     this.notes = {};
+    this.annotationsByPly = Object.freeze({});
+    this.annotationsElsewhere = {};
     this.warnings = [];
 
     //#region Parse HEAD
@@ -512,6 +516,8 @@ export default class GameBase {
     if (this.tags.tps || this.editingTPS) {
       this.board.doTPS(this.editingTPS);
     }
+
+    this._loadAnnotations(annotations);
 
     this.board.updateOutput();
 

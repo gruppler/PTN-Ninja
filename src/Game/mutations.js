@@ -176,15 +176,15 @@ export default class GameMutations {
     return taken;
   }
 
-  replacePTN(ptn, state = this.minState) {
+  replacePTN(ptn, state = this.minState, annotations = this.annotations) {
     this.recordChange(() => {
-      this.init({ ...this.params, ptn, state });
+      this.init({ ...this.params, ptn, state, annotations });
     });
   }
 
   transform(transform) {
     let ptn = this.toString({ transform });
-    this.replacePTN(ptn);
+    this.replacePTN(ptn, this.minState, this._transformAnnotations(transform));
     return ptn;
   }
 
@@ -384,6 +384,7 @@ export default class GameMutations {
     };
     this.notes = remap(this.notes);
     this.chatlog = remap(this.chatlog);
+    this.annotationsByPly = Object.freeze(remap(this.annotationsByPly));
     plies.forEach((ply, id) => {
       ply.id = id;
     });

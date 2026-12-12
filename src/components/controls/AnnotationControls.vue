@@ -27,6 +27,17 @@
     </q-btn>
 
     <q-btn
+      @click="saveToNotes"
+      icon="add_note"
+      :disable="!canSaveToNotes"
+      :dense="$q.screen.lt.sm"
+      stretch
+      flat
+    >
+      <hint>{{ $t("Save Annotations to Notes") }}</hint>
+    </q-btn>
+
+    <q-btn
       @click="clear"
       :icon="isEmpty ? 'close' : 'clear'"
       :dense="$q.screen.lt.sm"
@@ -121,6 +132,20 @@ export default {
         isEmpty(getters["game/visibleHighlighterArrows"])
       );
     },
+    // Whether the game has annotations to save to its notes, or annotation
+    // notes to update
+    canSaveToNotes() {
+      if (this.$store.getters["game/hasAnnotations"]) {
+        return true;
+      }
+      const comments = this.$store.state.game.comments;
+      return Boolean(
+        comments &&
+          Object.values(comments.notes).some((notes) =>
+            notes.some((note) => note.annotation)
+          )
+      );
+    },
     isDialogOpen() {
       return isModalRoute(this.$route);
     },
@@ -128,6 +153,20 @@ export default {
   methods: {
     clear() {
       this.$store.dispatch("game/CLEAR_ANNOTATIONS_OR_CLOSE");
+    },
+    // Writes the annotations into the PTN; undone from the notification,
+    // since the undo button undoes strokes while annotating
+    saveToNotes() {
+      const historyIndex = this.$store.state.game.historyIndex;
+      this.$store.dispatch("game/SAVE_ANNOTATIONS_TO_NOTES");
+      if (this.$store.state.game.historyIndex === historyIndex) {
+        return;
+      }
+      this.notifyUndo({
+        icon: "add_note",
+        message: this.$t("success.annotationsSaved"),
+        handler: () => this.$store.dispatch("game/UNDO"),
+      });
     },
     hotkey(key) {
       if (key.startsWith("color")) {

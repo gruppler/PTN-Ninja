@@ -296,6 +296,7 @@ export default {
   Round: "Round",
   Save: "Save",
   "Save All": "Save All",
+  "Save Annotations to Notes": "Save Annotations to Notes",
   "Save Current Position": "Save Current Position",
   Saved: "Saved",
   "Saved Results": "Saved Results",
@@ -585,6 +586,7 @@ export default {
   },
 
   success: {
+    annotationsSaved: "Saved the annotations to notes",
     closedMultipleGames: "Closed 1 game | Closed {count} games",
     copied: "Copied!",
     copiedItem: "Copied {item}",

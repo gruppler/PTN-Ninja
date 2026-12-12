@@ -251,10 +251,10 @@ export default {
     // The highlights and arrows drawn on the position after this ply, as
     // JSON for the ply preview, or null
     annotationsJson() {
-      const notes = this.$store.state.game.comments.notes[this.ply.id];
-      const note = notes && notes.find((n) => n.annotation);
-      if (!note) return null;
-      const { squares, arrows } = note.annotation;
+      const annotations = this.$store.state.game.comments.annotations;
+      const annotation = annotations && annotations[this.ply.id];
+      if (!annotation) return null;
+      const { squares, arrows } = annotation;
       return Object.keys(squares).length || arrows.length
         ? JSON.stringify({ squares, arrows })
         : null;
