@@ -33,7 +33,15 @@ import {
 } from "../../scene3d/layout";
 import { pickScene } from "../../scene3d/pick";
 import { roadMarks, squareMarks, stackCounts } from "../../scene3d/marks";
-import { suggestionShapes } from "../../scene3d/suggestionShapes";
+import {
+  annotationShapes,
+  suggestionShapes,
+} from "../../scene3d/suggestionShapes";
+import {
+  DEFAULT_ARROW_OPACITY,
+  annotationBorderColor,
+  arrowKey,
+} from "../../utils/annotations";
 import { suggestedMoves, suggestionsHidden } from "../../utils/suggestions";
 import { wdlBar } from "../../utils/wdlBar";
 import {
@@ -264,6 +272,9 @@ export default {
     // Whether the user is doing something with the board that a change of
     // Quality tier must not land in (Board's sceneUserBusy)
     busy: { type: Function, default: () => false },
+    // The arrow being drawn in Annotate, { from, to, color }, or null
+    // (Board's arrowPreview, which the 2D board's AnnotationOverlay takes)
+    arrowPreview: { type: Object, default: null },
   },
   data() {
     const test = testHook();
@@ -463,17 +474,60 @@ export default {
           : null,
       };
     },
-    // The suggested moves, as shapes on the board (Visualize Suggestions)
+    // The arrows drawn in Annotate, and the one being drawn, as shapes on
+    // the board: as the 2D board's AnnotationOverlay has them, in their
+    // colours and borders, at Arrow Annotation Opacity
+    annotations() {
+      if (!this.wanted || !this.squares) {
+        return [];
+      }
+      const { state, getters } = this.$store;
+      let arrows = getters["game/visibleHighlighterArrows"].filter(
+        (arrow) => arrow && arrow.from && arrow.to && arrow.from !== arrow.to
+      );
+      const preview = this.arrowPreview;
+      if (
+        preview &&
+        preview.from &&
+        preview.to &&
+        preview.from !== preview.to
+      ) {
+        // The preview replaces an identical arrow rather than sitting beside
+        // it, and is drawn as it will be: let go, it stays as it is
+        const key = arrowKey(preview.from, preview.to);
+        arrows = arrows
+          .filter((arrow) => arrowKey(arrow.from, arrow.to) !== key)
+          .concat(preview);
+      }
+      const primary = state.ui.theme.colors.primary;
+      const opacity = state.ui.arrowOpacity;
+      return annotationShapes({
+        arrows: arrows.map(({ from, to, color }) => ({
+          from,
+          to,
+          color: color || primary,
+          border: annotationBorderColor(color || primary),
+        })),
+        board: state.game.board,
+        squares: this.squares,
+        size: state.game.config.size,
+        strength: (opacity == null ? DEFAULT_ARROW_OPACITY : opacity) / 100,
+      });
+    },
+    // The suggested moves, as shapes on the board (Visualize Suggestions),
+    // and the arrows drawn in Annotate: one or the other, as suggestions
+    // never show in Annotate (utils/suggestions.js)
     suggestions() {
       if (!this.wanted || !this.squares) {
         return null;
       }
       const { state, getters } = this.$store;
+      const drawn = this.annotations;
       // None while pieces are in the hand, as on the 2D board
       if (suggestionsHidden(state)) {
-        return { arrows: [], pieces: [] };
+        return { arrows: drawn, pieces: [] };
       }
-      return suggestionShapes({
+      const shapes = suggestionShapes({
         moves: suggestedMoves({ state, getters }),
         board: state.game.board,
         squares: this.squares,
@@ -481,6 +535,7 @@ export default {
         hovered:
           (state.analysis && state.analysis.hoveredOverlayPlyText) || null,
       });
+      return { arrows: shapes.arrows.concat(drawn), pieces: shapes.pieces };
     },
     // The road segments on the squares, as the 2D board's
     roads() {

@@ -52,13 +52,12 @@ import {
   stackTopOffset,
 } from "../../utils/arrowGeometry";
 import {
+  DEFAULT_ARROW_OPACITY,
   annotationBorderColor,
   arrowKey,
   isHorizontalArrow,
   squaresOnSegment,
 } from "../../utils/annotations";
-
-const DEFAULT_ARROW_OPACITY = 75;
 
 // Drawn arrows share their geometry with the analysis move visualizations
 // (see utils/arrowGeometry), minus the pickup and drop-count markers.

@@ -10,6 +10,9 @@ const SHAFT_START_INSET = 0.05;
 const STACK_SPACING = 0.07; // 7% of square size
 
 export const ARROW_STROKE_WIDTH = 0.08;
+// How far from its first square's middle an arrow's line begins, with no
+// stack to clear there (the 3D board's drawn arrows begin there too)
+export const LINE_START = START_SHORTEN + SHAFT_START_INSET;
 
 // How far apart two lanes lie, in squares, and how far to the side of its
 // squares' middles an arrow in lane `index` of `groupSize` lies

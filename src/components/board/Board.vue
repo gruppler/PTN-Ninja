@@ -49,6 +49,7 @@
       :hover="sceneHoverState"
       :evaluation="sceneEvaluation"
       :busy="sceneUserBusy"
+      :arrow-preview="arrowPreview"
       ref="scene"
       @ready="sceneReady"
       @settled="sceneRehover"

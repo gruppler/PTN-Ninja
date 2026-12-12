@@ -18,6 +18,12 @@ import {
   laneOffset,
   sizeOf,
 } from "../utils/suggestions";
+import { LINE_START, groupOverlappingArrows } from "../utils/arrowGeometry";
+import {
+  arrowKey,
+  isHorizontalArrow,
+  squaresOnSegment,
+} from "../utils/annotations";
 
 export { FLAT_SIZE };
 // How far an arc's top is over the higher of its two ends, about
@@ -161,10 +167,12 @@ function groupOffsets(count) {
   return offsets;
 }
 
-// One suggested stack move's arrow, or null where it has no arrow to draw
-function arrowOf(move, board, places, lane) {
-  const { ply } = move;
-  const route = ply.squares;
+// An arrow's line along `route` (the squares it passes over, in order) and
+// its head, in its `lane` (arrowLanes's, or none), its line beginning
+// `reach` from the first square's middle toward the move: { at (each
+// arc's end, the first and the last moved to where the line begins and
+// the head's base), arcs, head }, or null where it has no line to draw
+function pathOf(route, board, places, lane, reach) {
   if (!route || route.length < 2 || !route.every((coord) => places[coord])) {
     return null;
   }
@@ -188,9 +196,9 @@ function arrowOf(move, board, places, lane) {
   }
   const way = { x: (last.x - first.x) / span, z: (last.z - first.z) / span };
   at[0] = {
-    x: first.x + way.x * SOURCE_REACH,
+    x: first.x + way.x * reach,
     y: first.y,
-    z: first.z + way.z * SOURCE_REACH,
+    z: first.z + way.z * reach,
   };
   // The head: its point short of the last square's middle, over its stack;
   // its base HEAD_LENGTH back the way the last arc comes down onto it, so
@@ -233,7 +241,19 @@ function arrowOf(move, board, places, lane) {
       peak: Math.max(from.y, to.y) + (ARC_RISE * 4) / 3,
     });
   }
-  const head = { tip, base, halfWidth: HEAD_HALF, way };
+  return { at, arcs, head: { tip, base, halfWidth: HEAD_HALF, way } };
+}
+
+// One suggested stack move's arrow, or null where it has no arrow to draw
+function arrowOf(move, board, places, lane) {
+  const { ply } = move;
+  const route = ply.squares;
+  const path = pathOf(route, board, places, lane, SOURCE_REACH);
+  if (!path) {
+    return null;
+  }
+  const { at, arcs, head } = path;
+  const { tip, base } = head;
 
   // The counts, as the 2D arrow's: what is picked up, where it leaves; what
   // each square between gets, where its arc lands; what the last gets, in
@@ -372,6 +392,53 @@ export function suggestionShapes({ moves, board, squares, hovered = null }) {
     sortedPieces = first(sortedPieces);
   }
   return { arrows: sortedArrows, pieces: sortedPieces };
+}
+
+// What the scene keys a drawn arrow by, before its arrowKey
+export const ANNOTATION_KEY = "annotation:";
+
+// The arrows drawn in Annotate (the store's game/visibleHighlighterArrows,
+// and the one being drawn), as shapes on `board` (the store's
+// state.game.board) of `size`, whose squares lie as `squares` gives them
+// (layout.squares): suggestionShapes's arrows, each `strength` (Arrow
+// Annotation Opacity), with no tail and no badges, and in its own colours:
+// `fill` and `border` (hex). Each of `arrows` is { from, to, color, border
+// }. In the 2D board's order, which its lanes go by.
+export function annotationShapes({ arrows, board, squares, size, strength }) {
+  const places = {};
+  (squares || []).forEach((square) => {
+    places[square.coord] = square;
+  });
+  const routeOf = (arrow) => squaresOnSegment(arrow.from, arrow.to, size);
+  const lanes = groupOverlappingArrows(arrows || [], routeOf, (arrow) =>
+    isHorizontalArrow(arrow.from, arrow.to)
+  );
+  const shapes = [];
+  (arrows || []).forEach((arrow) => {
+    const path = pathOf(
+      routeOf(arrow),
+      board,
+      places,
+      lanes.get(arrow),
+      LINE_START
+    );
+    if (!path) {
+      return;
+    }
+    shapes.push({
+      key: ANNOTATION_KEY + arrowKey(arrow.from, arrow.to),
+      color: null,
+      fill: arrow.color,
+      border: arrow.border,
+      strength,
+      width: LINE_WIDTH,
+      arcs: path.arcs,
+      head: path.head,
+      tail: null,
+      badges: [],
+    });
+  });
+  return shapes;
 }
 
 // The arrows and pieces of `shapes` (as suggestionShapes gives them) in one

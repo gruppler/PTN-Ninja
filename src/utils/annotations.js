@@ -2,6 +2,10 @@ import { colors, Platform } from "quasar";
 import { coordToXY, xyToCoord } from "./boardTransform";
 import { isDark, isDarkDark } from "../themes";
 
+// How opaque drawn arrows are, in percent, where Arrow Annotation Opacity
+// is not set
+export const DEFAULT_ARROW_OPACITY = 75;
+
 // A drawn arrow is identified by its start/end pair, so any number of arrows
 // may share a starting square as long as they end on different ones.
 export function arrowKey(from, to) {

@@ -3,6 +3,10 @@
 // where it ends and where it leaves, as long and as wide as the 2D arrow's,
 // which faces the eye and points the way it does as the eye sees it, and
 // its counts on round badges; and each suggested placement's small piece.
+// The arrows drawn in Annotate are drawn here too, as arrows with no counts
+// and no head where they leave, in their own colours (suggestionShapes.js
+// annotationShapes): the board shows them or the suggestions, never both
+// (utils/suggestions.js), and they cost no programs of their own.
 //
 // They are drawn marks, not things on the table: unlit, in the theme's flat
 // colours with the pieces' border colour round them, casting and taking no
@@ -901,9 +905,10 @@ export function createSuggestions(parent, invalidate = () => {}) {
 
     const arrowsDrawn = all.filter((shape) => shape.arcs);
     arrowsDrawn.forEach((arrow) => {
+      // (a drawn arrow in its own colours, a suggestion in its player's)
       const player = colors[arrow.color] || PLACEHOLDER;
-      const fill = colorOf(player.flat);
-      const border = colorOf(player.border);
+      const fill = colorOf(arrow.fill || player.flat);
+      const border = colorOf(arrow.border || player.border);
       const alpha = fades.get(arrow.key).opacity;
       const from = stroke.count;
       const pull = pullOf(arrow);

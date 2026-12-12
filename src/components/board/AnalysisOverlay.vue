@@ -142,13 +142,6 @@ export default {
     this.DIMMED = DIMMED;
   },
   computed: {
-    active() {
-      // Drawn annotations and analysis visuals are never shown together
-      return (
-        this.$store.state.ui.showAnalysisBoard &&
-        !this.$store.getters["game/annotationsActive"]
-      );
-    },
     board3D() {
       return this.$store.state.ui.board3D;
     },
