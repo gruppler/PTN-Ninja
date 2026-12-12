@@ -6706,6 +6706,178 @@ for (const tier of ["medium", "high"]) {
   });
 }
 
+// Lit edges as drawn now, each the brightest pixel across its rounded edge
+// at every step (0.004 squares) along it: "left" and "right", the frame's
+// outer bevel down its two sides (between its rounded corners), and, for
+// each capstone on the board, "cap <square>", its top's rounded rim, all
+// the way round. Each step's arc across the edge is walked in the room
+// (the bevel's or the rim's quarter circle), projected, and read half a
+// pixel apart. One frame is drawn for all of them.
+const litEdges = (page) =>
+  page.evaluate(async () => {
+    const { camera, dimensions: d } = await window.app.$scene3d();
+    const vm = window.__vm.BoardScene;
+    const { scene, camera: cam, layout } = vm;
+    const front = vm.front();
+    const ratio = front.width / front.getBoundingClientRect().width;
+    scene.readPixel(0, 0);
+    const gl = vm.$el.getContext("webgl2");
+    const W = gl.drawingBufferWidth;
+    const H = gl.drawingBufferHeight;
+    const data = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const lum = ([x, y]) => {
+      x = Math.round(x);
+      y = Math.round(y);
+      if (x < 0 || y < 0 || x >= W || y >= H) return 0;
+      const i = ((H - 1 - y) * W + x) * 4;
+      return 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    };
+    const px = (p) => camera.project(cam, p).map((v) => v * ratio);
+    // The brightest pixel on an arc (t from 0 to 1 to a point in the room)
+    const brightest = (arc) => {
+      let best = 0;
+      let a = px(arc(0));
+      for (let k = 1; k <= 24; k++) {
+        const b = px(arc(k / 24));
+        const n = Math.max(
+          1,
+          Math.ceil(2 * Math.hypot(b[0] - a[0], b[1] - a[1]))
+        );
+        for (let j = 0; j <= n; j++) {
+          const t = j / n;
+          best = Math.max(
+            best,
+            lum([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+          );
+        }
+        a = b;
+      }
+      return best;
+    };
+    const STEP = 0.004;
+    const quarter = (t) => (t * Math.PI) / 2;
+    const edges = {};
+    const f = layout.frame;
+    const corner = Math.min(
+      d.FRAME_CORNER,
+      (f.x1 - f.x0) / 2,
+      (f.z1 - f.z0) / 2
+    );
+    const b = d.FRAME_BEVEL;
+    const side = (x, out) => {
+      const n = Math.floor((f.z1 - f.z0 - 2 * corner) / STEP);
+      const line = [];
+      for (let i = 0; i <= n; i++) {
+        const z = f.z0 + corner + ((f.z1 - f.z0 - 2 * corner) * i) / n;
+        line.push(
+          brightest((t) => [
+            x + out * b * Math.sin(quarter(t)),
+            d.LIP - b * (1 - Math.cos(quarter(t))),
+            z,
+          ])
+        );
+      }
+      return line;
+    };
+    edges.left = side(f.x0, -1);
+    edges.right = side(f.x1, 1);
+    const R = d.CAP_DIAMETER / 2;
+    const r = d.CAP_RADIUS;
+    scene
+      .snapshot()
+      .pieces.filter((p) => p.square && p.kind === "cap")
+      .forEach((p) => {
+        const top = p.y + d.CAP_HEIGHT;
+        const n = Math.floor((2 * Math.PI * R) / STEP);
+        const line = [];
+        for (let i = 0; i < n; i++) {
+          const a = (2 * Math.PI * i) / n;
+          line.push(
+            brightest((t) => {
+              const out = R - r + r * Math.sin(quarter(t));
+              return [
+                p.x + out * Math.cos(a),
+                top - r * (1 - Math.cos(quarter(t))),
+                p.z + out * Math.sin(a),
+              ];
+            })
+          );
+        }
+        edges[`cap ${p.square}`] = line;
+      });
+    return edges;
+  });
+// How much a lit edge's brightness jumps from step to step: the mean of
+// how far each step lies from the middle of its two neighbours, in levels
+// (a highlight's slow rise and fall along the edge counts for nothing; a
+// broken, dashed line, bright on one pixel and dark on the next, much)
+const jaggedness = (line) => {
+  let sum = 0;
+  for (let i = 1; i < line.length - 1; i++) {
+    sum += Math.abs(line[i] - (line[i - 1] + line[i + 1]) / 2);
+  }
+  return sum / (line.length - 2);
+};
+
+// Specular antialiasing (task 38, textures.js SPECULAR_AA_*): a narrow
+// highlight on a rounded edge is a continuous line, not a broken one. At
+// Medium and High (Low has no sheen or clearcoat, and its base lobe was
+// already filtered by three.js), at TILT, on a dark frame (classic's, with
+// a dark brown page: a frame as dark as Gioco's, where Craig saw it) with
+// a clearcoat, and with a sheen, its two sides' outer bevels each jump by
+// no more than CLEARCOAT_EDGE and SHEEN_EDGE levels a step; and on Aaron
+// (sheen 0.2 on its wood pieces since task 70), close up (zoom 2.5), its
+// dark capstone's top rim jumps by no more than SHEEN_RIM. Before the
+// filter (00f6cc9d) they jumped by (Medium; High within a hundredth): the
+// clearcoat's bevels 1.52 and 1.54, the sheen's 4.84 and 4.20, the rim
+// 1.72; with it, 0.53 and 0.32, 2.11 and 1.81, 1.33 (with the sheen made
+// broad, sheenRoughness 1, the rim reads 0.65: what is left is mostly
+// where the rim is the capstone's outline against the board, which the
+// multisampling draws, not the lobe). Nothing is compiled for any of it.
+const EDGE_POSITION =
+  '[Size "6"]\n[TPS "x6/x6/x2,2C,x3/x3,2,x2/x,1S,x4/x6 1 5"]';
+const CLEARCOAT_EDGE = 0.8;
+const SHEEN_EDGE = 2.5;
+const SHEEN_RIM = 1.5;
+for (const tier of ["medium", "high"]) {
+  test(`a narrow highlight on a rounded edge is a continuous line${tierTitle(
+    tier
+  )}`, async ({ page }) => {
+    await show(page, "classic", EDGE_POSITION);
+    await saveCopy(page, "classic", { secondary: "#3e322c" });
+    await atTier(page, tier);
+    const programs = await programsOf(page);
+    const found = {};
+    for (const [name, layer, most] of [
+      ["clearcoat", { clearcoat: 1 }, CLEARCOAT_EDGE],
+      ["sheen", { sheen: 1 }, SHEEN_EDGE],
+    ]) {
+      await setMaterials(
+        page,
+        only("frame", { texture: "none", roughness: 0.6, ...layer })
+      );
+      const edges = await litEdges(page);
+      for (const way of ["left", "right"]) {
+        found[`${name} ${way}`] = [jaggedness(edges[way]), most];
+      }
+    }
+    await setMaterials(page, emptyMaterialSet());
+    await themeMaterials(page, "aaron", true);
+    await selectTheme(page, "aaron");
+    await setUI(page, "board3DZoom", 2.5);
+    await sceneAtRest(page);
+    const rim = await litEdges(page);
+    found["Aaron's capstone rim"] = [jaggedness(rim["cap c4"]), SHEEN_RIM];
+    const text = JSON.stringify(found);
+    for (const [name, [jag, most]] of Object.entries(found)) {
+      expect(jag, `${name}: ${text}`).toBeLessThanOrEqual(most);
+    }
+    // (none of it compiled anything)
+    expect(await programsOf(page)).toBe(programs);
+  });
+}
+
 // A capstone's shade on the board measured as a flat's (contact.js
 // CAP_SHADE, the panel's capBoardShade): at its default the frame is the
 // frame with it set to 0; at 1, from straight above, the ring round the

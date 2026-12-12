@@ -1583,17 +1583,54 @@ export const TEXTURE_METALNESS = /* glsl */ `
   metalnessFactor = matB.y;
 `;
 
+// Specular antialiasing (task 38): Tokuyoshi and Kaplanyan's filter
+// ("Improved Geometric Specular Antialiasing", 2019). Where the surface's
+// own normal (three.js's nonPerturbedNormal, before the bump) turns across
+// a pixel, as on a bevel or a piece's rounded rim, a narrow highlight is
+// under a pixel wide and the shader, run once a pixel, catches it on some
+// and misses it on others: a broken, dashed line that crawls as the view
+// turns (multisampling smooths only the outlines). The filter widens each
+// lobe by that turn: the variance SPECULAR_AA_VARIANCE (the paper's σ²,
+// 1/2π) times the normal's change across the pixel, squared, both ways,
+// added to the lobe's α² (α is three.js's roughness squared), at most
+// SPECULAR_AA_MAX (the paper's κ). On a flat face
+// the normal does not turn, and nothing changes. three.js widens the base
+// lobe by the normal's change already (lights_physical_fragment's
+// geometryRoughness, roughly as much), but not the sheen, and the
+// clearcoat's widening is lost as TEXTURE_LAYERS sets its roughness: the
+// sheen's narrow lobe (SHEEN_ROUGHNESS) on pieces' rims and the clearcoat
+// on bevels were the jagged highlights. Each of the three takes the
+// filter, the base lobe the wider of three.js's and this.
+export const SPECULAR_AA_VARIANCE = 0.15915494;
+export const SPECULAR_AA_MAX = 0.18;
+
 // After <lights_physical_fragment>: the sheen's and the clearcoat's layers,
 // where the material has them (pieceMaterial's and surfaceMaterial's
 // `layers`), at their strengths (the sheen's to SHEEN_MAX); at 0 each adds
-// nothing
+// nothing. Each lobe filtered for specular antialiasing (SPECULAR_AA_*).
 export const TEXTURE_LAYERS = /* glsl */ `
+  vec3 aaDx = dFdx(nonPerturbedNormal);
+  vec3 aaDy = dFdy(nonPerturbedNormal);
+  float aaKernel = min(
+    2.0 * ${SPECULAR_AA_VARIANCE.toFixed(
+      8
+    )} * (dot(aaDx, aaDx) + dot(aaDy, aaDy)),
+    ${SPECULAR_AA_MAX.toFixed(4)}
+  );
+  // (a roughness, filtered: its α² widened by the kernel)
+  #define AA_ROUGHNESS(r) sqrt(sqrt(min(pow2(pow2(r)) + aaKernel, 1.0)))
+  material.roughness = max(
+    material.roughness,
+    AA_ROUGHNESS(max(roughnessFactor, 0.045))
+  );
   #ifdef USE_SHEEN
     material.sheenColor = vec3(matB.z * ${SHEEN_MAX.toFixed(4)});
-    material.sheenRoughness = uSheenRoughness;
+    material.sheenRoughness = AA_ROUGHNESS(uSheenRoughness);
   #endif
   #ifdef USE_CLEARCOAT
     material.clearcoat = matB.w;
-    material.clearcoatRoughness = ${CLEARCOAT_ROUGHNESS.toFixed(4)};
+    material.clearcoatRoughness = AA_ROUGHNESS(${CLEARCOAT_ROUGHNESS.toFixed(
+      4
+    )});
   #endif
 `;
