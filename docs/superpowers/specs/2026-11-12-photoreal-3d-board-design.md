@@ -725,13 +725,16 @@ backup except where unset there: **Low**, **Medium**, **High**, and
 Resolution never exceeds the screen's own. **Auto** starts at Medium (or
 the tier it last kept), steps down after two slow checks of moving frames
 in a row, and steps up on trial after several checks in a row that keep
-pace with the display; a tier that runs slow on trial is dropped for the
-session, and one that holds is remembered. The trial is Craig's request
-_(2026-11-15)_. Auto settles after its first five checks of a session (a
-trial still open then is decided by the next) and keeps its tier for the
-rest of it; moves drawn while an engine analyses in the tab are not judged
-(task 29, Craig's request _(2026-11-30)_). Its thresholds are provisional
-until measured on Craig's devices.
+pace with the display; a tier that runs slow on trial, two checks in a
+row as anywhere else, is dropped for the session, and one that holds is
+remembered. The trial is Craig's request _(2026-11-15)_. Auto settles
+after its first five checks of a session (a trial still open then is
+decided by the checks after) and keeps its tier for the rest of it; moves
+drawn while an engine analyses in the tab are not judged (task 29, Craig's
+request _(2026-11-30)_), but their checks count toward the five, so a
+session that analyses from its start keeps the tier it started on (task
+29b, Craig's request _(2026-12-12)_). Its thresholds are provisional until
+measured on Craig's devices.
 
 ## Where the work stands
 

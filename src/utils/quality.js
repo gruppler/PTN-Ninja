@@ -53,11 +53,13 @@ const isTier = (tier) => TIERS.includes(tier);
 //   keepPace: fast when the 75th percentile is at most keepPace × the period
 //     (the 10th percentile), and periodMax: the period at most this;
 //   checks: fast checks in a row before stepping up; slowChecks: slow
-//     checks in a row before stepping down (one slow check, a brief stall,
-//     drops nothing); minIntervals: fewer change nothing;
-//   settleChecks: the checks with a verdict, from the session's start of
-//     Auto, after which it has settled and changes nothing more that
-//     session (a trial still open then is decided by the next check)
+//     checks in a row before stepping down, a tier on trial too (one slow
+//     check, a brief stall, drops nothing); minIntervals: fewer change
+//     nothing;
+//   settleChecks: the checks, from the session's start of Auto, with a
+//     verdict or set aside while an engine runs in the tab, after which it
+//     has settled and changes nothing more that session (a trial still
+//     open then is decided by the checks after)
 export const AUTO = {
   slowMs: 25,
   keepPace: 1.2,
@@ -121,20 +123,26 @@ export function judge(intervals) {
 
 // One check of Auto, after a move settles; pure. state = { tier, streak,
 // trial, refused, slow, checks } (slow and checks 0 where not given).
-// While settling (fewer than AUTO.settleChecks checks with a verdict): slow
-// on trial: one tier down, the tier left joins `refused`; slow otherwise:
-// slow + 1, and at AUTO.slowChecks one tier down (stay at Low), slow 0;
-// either way streak 0, trial false. Fast: streak + 1; at AUTO.checks, when
-// the next tier up exists and is not refused: step up, streak 0, trial
-// true. Between: streak 0. A check that is not slow ends a trial, and sets
-// slow to 0. ("In a row" counts the checks with a verdict only: one with
-// too few intervals, or one BoardScene sets aside while an engine runs in
-// the tab, comes between two slow checks without parting them.) Settled: nothing changes, but a trial still open is decided
-// as above. `remember`: the tier to store, or null (a tier stepped down to;
+// While settling (fewer than AUTO.settleChecks checks): slow: slow + 1, and
+// at AUTO.slowChecks one tier down (stay at Low), slow 0, streak 0, trial
+// false, and the tier left, if on trial, joins `refused`; one slow check
+// steps nothing down, on trial or not, and leaves a trial open. Fast:
+// streak + 1; at AUTO.checks, when the next tier up exists and is not
+// refused: step up, streak 0, trial true. Between: streak 0. A check that
+// is not slow ends a trial, and sets slow to 0. Settled: nothing changes,
+// but a trial still open is decided as above.
+// A check counts toward settling when it has a verdict, or is set aside
+// (`engine` true: BoardScene's, while an engine runs in the tab or the
+// first after one ran): that judges nothing, its intervals unseen, but
+// counts all the same, so a session that analyses from its start settles
+// on the tier it started on. ("In a row" counts the checks with a verdict
+// only: one with too few intervals, or one set aside, comes between two
+// slow checks without parting them, nor ends a trial or a run of fast
+// ones.) `remember`: the tier to store, or null (a tier stepped down to;
 // one stepped up to when its trial ends without being slow). `settled`:
 // whether Auto has settled for the session, after this check.
-export function autoQuality(state, intervals) {
-  const verdict = judge(intervals);
+export function autoQuality(state, intervals, { engine = false } = {}) {
+  const verdict = engine ? null : judge(intervals);
   let { tier, streak, trial } = state;
   let slow = state.slow || 0;
   let checks = state.checks || 0;
@@ -150,29 +158,30 @@ export function autoQuality(state, intervals) {
     settled: checks >= AUTO.settleChecks,
     remember,
     verdict,
+    ...(engine ? { engine: true } : {}),
   });
   const settled = checks >= AUTO.settleChecks;
+  if (engine) {
+    if (!settled) checks += 1;
+    return result();
+  }
   if (verdict === null || (settled && !trial)) {
     return result();
   }
   if (!settled) checks += 1;
   const index = TIERS.indexOf(tier);
   if (verdict === "slow") {
-    if (trial) {
-      if (!refused.includes(tier)) refused.push(tier);
-      slow = AUTO.slowChecks;
-    } else {
-      slow += 1;
-    }
+    slow += 1;
+    streak = 0;
     if (slow >= AUTO.slowChecks) {
+      if (trial && !refused.includes(tier)) refused.push(tier);
       if (index > 0) {
         tier = TIERS[index - 1];
         remember = tier;
       }
       slow = 0;
+      trial = false;
     }
-    streak = 0;
-    trial = false;
     return result();
   }
   slow = 0;

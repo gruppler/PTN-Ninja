@@ -129,11 +129,39 @@ test.describe("Auto's step", () => {
       trial: false,
       remember: "high",
     });
-    expect(autoQuality(trial, slow)).toMatchObject({
+    expect(run(trial, [slow, slow])).toMatchObject({
       tier: "medium",
       refused: ["high"],
       trial: false,
       remember: "medium",
+    });
+  });
+
+  test("a trial steps back down only after AUTO.slowChecks slow checks in a row", () => {
+    const trial = run(fresh(), [fast, fast, fast]);
+    const one = autoQuality(trial, slow);
+    expect(one).toMatchObject({
+      tier: "high",
+      trial: true,
+      refused: [],
+      slow: 1,
+      remember: null,
+    });
+    expect(one.verdict).toBe("slow");
+    expect(autoQuality(one, slow)).toMatchObject({
+      tier: "medium",
+      trial: false,
+      refused: ["high"],
+      slow: 0,
+      remember: "medium",
+    });
+    // (one slow check, a brief stall, then one that is not: the trial holds)
+    expect(autoQuality(one, mid)).toMatchObject({
+      tier: "high",
+      trial: false,
+      refused: [],
+      slow: 0,
+      remember: "high",
     });
   });
 
@@ -216,7 +244,7 @@ test.describe("Auto settles", () => {
     });
   });
 
-  test("a trial open as settling ends is decided by the next check", () => {
+  test("a trial open as settling ends is decided by the checks after it", () => {
     const trial = run(fresh(), [mid, mid, fast, fast, fast]);
     expect(trial).toMatchObject({ tier: "high", trial: true, settled: true });
     expect(autoQuality(trial, mid)).toMatchObject({
@@ -224,7 +252,13 @@ test.describe("Auto settles", () => {
       trial: false,
       remember: "high",
     });
-    const failed = autoQuality(trial, slow);
+    expect(autoQuality(trial, slow)).toMatchObject({
+      tier: "high",
+      trial: true,
+      remember: null,
+      settled: true,
+    });
+    const failed = run(trial, [slow, slow]);
     expect(failed).toMatchObject({
       tier: "medium",
       trial: false,
@@ -237,6 +271,85 @@ test.describe("Auto settles", () => {
       remember: null,
     });
     expect(run(failed, repeat(5, slow))).toMatchObject({
+      tier: "medium",
+      remember: null,
+    });
+  });
+});
+
+test.describe("Auto with an engine in the tab", () => {
+  const fast = repeat(30, 16.7);
+  const slow = repeat(30, 30);
+  const mid = repeat(30, 20);
+  const fresh = (tier = "medium") => ({
+    tier,
+    streak: 0,
+    trial: false,
+    refused: [],
+  });
+  const run = (state, checks) =>
+    checks.reduce((s, intervals) => autoQuality(s, intervals), state);
+  // A check set aside because an engine runs in the tab
+  const aside = (state, intervals = slow) =>
+    autoQuality(state, intervals, { engine: true });
+
+  test("a check set aside judges nothing", () => {
+    const one = aside(fresh());
+    expect(one).toMatchObject({
+      tier: "medium",
+      streak: 0,
+      trial: false,
+      refused: [],
+      slow: 0,
+      checks: 1,
+      settled: false,
+      remember: null,
+      verdict: null,
+      engine: true,
+    });
+    // (nor parts two slow checks, nor ends a trial or a run of fast ones)
+    expect(aside(aside(fresh()), fast)).toMatchObject({ streak: 0 });
+    expect(autoQuality(aside(autoQuality(fresh(), slow)), slow)).toMatchObject({
+      tier: "low",
+      remember: "low",
+    });
+    const trial = run(fresh(), [fast, fast, fast]);
+    expect(aside(trial)).toMatchObject({ tier: "high", trial: true });
+    expect(run(aside(run(fresh(), [fast, fast])), [fast])).toMatchObject({
+      tier: "high",
+      trial: true,
+    });
+  });
+
+  test("checks set aside count toward settling", () => {
+    let state = fresh();
+    for (let i = 1; i <= AUTO.settleChecks; i++) {
+      state = aside(state);
+      expect(state).toMatchObject({
+        tier: "medium",
+        checks: i,
+        settled: i >= AUTO.settleChecks,
+        remember: null,
+      });
+    }
+    // Settled on the tier it started on: a later run of slow checks, or of
+    // fast ones, changes nothing
+    expect(run(state, repeat(20, slow))).toMatchObject({
+      tier: "medium",
+      trial: false,
+      remember: null,
+      settled: true,
+    });
+    expect(run(state, repeat(20, fast))).toMatchObject({
+      tier: "medium",
+      trial: false,
+      remember: null,
+      settled: true,
+    });
+    // Some set aside, the rest judged: five in all
+    const mixed = run(aside(aside(fresh())), [mid, mid, mid]);
+    expect(mixed).toMatchObject({ checks: 5, settled: true });
+    expect(run(mixed, [slow, slow])).toMatchObject({
       tier: "medium",
       remember: null,
     });

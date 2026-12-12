@@ -6,7 +6,7 @@ const path = require("path");
 const { devices } = require("@playwright/test");
 const { test, expect, loadPTN, openApp } = require("./helpers");
 const { emptyMaterialSet } = require("../../src/utils/materials.js");
-const { QUALITY } = require("../../src/utils/quality.js");
+const { AUTO, QUALITY } = require("../../src/utils/quality.js");
 const {
   setUI,
   sceneQuality,
@@ -1199,8 +1199,9 @@ test("Auto climbs to High and keeps it once it holds", async ({ page }) => {
   expect((await stats(page)).quality.tier).toBe("high");
 });
 
-// Auto, after AUTO.settleChecks checks with a verdict, keeps its tier for
-// the session, however the moves go after; Auto chosen again settles afresh
+// Auto, after AUTO.settleChecks checks with a verdict (or set aside for an
+// engine in the tab: the test after this), keeps its tier for the session,
+// however the moves go after; Auto chosen again settles afresh
 test("Auto, once settled, keeps its tier however slow the moves", async ({
   page,
 }) => {
@@ -1234,8 +1235,10 @@ test("Auto, once settled, keeps its tier however slow the moves", async ({
 });
 
 // The moves drawn while an engine in this tab analyses (the store's
-// analysis/localEngineRunning) are not judged, nor counted toward settling
-test("Auto judges no moves while an engine in the tab analyses", async ({
+// analysis/localEngineRunning) are not judged, but their checks count
+// toward settling: a session that analyses from its start settles on the
+// tier it started on, and slow moves after change nothing
+test("Auto judges no moves while an engine in the tab analyses, and settles", async ({
   page,
 }) => {
   await sceneQuality(page, { auto: true });
@@ -1290,11 +1293,11 @@ test("Auto judges no moves while an engine in the tab analyses", async ({
   await running(true);
   try {
     expect(await engineRunning()).toBe(true);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 1; i <= 8; i++) {
       expect(await autoCheck(page, 40)).toMatchObject({
         tier: "medium",
-        checks: 0,
-        settled: false,
+        checks: Math.min(i, AUTO.settleChecks),
+        settled: i >= AUTO.settleChecks,
         engine: true,
         remember: null,
       });
@@ -1306,10 +1309,18 @@ test("Auto judges no moves while an engine in the tab analyses", async ({
   // (the check after it stops: the moves since the last, drawn while it
   // ran, unjudged too)
   expect(await autoCheck(page, 40)).toMatchObject({ engine: true });
-  await autoCheck(page, 40);
-  await autoCheck(page, 40);
-  await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("low");
-  expect(await stored(page)).toBe("low");
+  // Settled: slow moves judged now step nothing down
+  for (let i = 0; i < 3; i++) {
+    expect(await autoCheck(page, 40)).toMatchObject({
+      tier: "medium",
+      settled: true,
+      remember: null,
+      verdict: "slow",
+    });
+  }
+  await sceneAtRest(page);
+  expect(await tierShown(page)).toBe("medium");
+  expect(await stored(page)).toBe(null);
 });
 
 test("a tier that fails its trial is dropped for the session", async ({
@@ -1322,7 +1333,19 @@ test("a tier that fails its trial is dropped for the session", async ({
     await autoCheck(page, 16.7);
   }
   await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("high");
-  await autoCheck(page, 40);
+  // One slow check on trial (a brief stall) fails nothing; two in a row do
+  expect(await autoCheck(page, 40)).toMatchObject({
+    tier: "high",
+    trial: true,
+    remember: null,
+  });
+  expect(await stored(page)).toBe(null);
+  expect(await autoCheck(page, 40)).toMatchObject({
+    tier: "medium",
+    trial: false,
+    refused: ["high"],
+    remember: "medium",
+  });
   await expect.poll(() => tierShown(page), { timeout: 60000 }).toBe("medium");
   expect(await stored(page)).toBe("medium");
   for (let i = 0; i < 3; i++) {

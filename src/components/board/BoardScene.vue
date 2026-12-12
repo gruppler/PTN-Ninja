@@ -66,7 +66,7 @@ import {
   setSlowMotion,
 } from "../../scene3d/slowMotion";
 import { animationSpeedOf } from "../../utils/animationSpeed";
-import { AUTO, autoQuality, measure, qualityTier } from "../../utils/quality";
+import { autoQuality, measure, qualityTier } from "../../utils/quality";
 import { createTierChange } from "../../scene3d/tiers";
 import { player } from "../../sound";
 
@@ -1382,25 +1382,23 @@ export default {
     // applies a changed tier, and stores the tier to remember. Returns the
     // check's result, or null where Auto is off. Where an engine in this
     // tab has analysed since the last check, its intervals are let go
-    // unjudged, and the check counts for nothing (`engine` true).
+    // unjudged, and the check judges nothing but counts toward settling
+    // (`engine` true).
     autoQualityCheck(intervals) {
       if (!this.autoOn) return null;
       if (this.engineRan || this.localEngineRunning) {
         this.engineRan = this.localEngineRunning;
         if (this.scene) this.scene.clearMotionIntervals();
+        const next = autoQuality(autoSession, [], { engine: true });
+        const { tier, streak, trial, refused, slow, checks } = next;
+        autoSession = { tier, streak, trial, refused, slow, checks };
         Object.assign(this.qualityReadout, {
           median: null,
           p75: null,
           period: null,
           verdict: "engine",
         });
-        return {
-          ...autoSession,
-          settled: autoSession.checks >= AUTO.settleChecks,
-          remember: null,
-          verdict: null,
-          engine: true,
-        };
+        return next;
       }
       const list =
         intervals || (this.scene ? this.scene.motionIntervals() : []);
