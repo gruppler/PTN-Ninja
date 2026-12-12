@@ -45,7 +45,7 @@ export const formats = {
   date: /^\d{4}\.\d\d?\.\d\d?$/,
   event: /^[^"]+$/,
   komi: /^-?\d*(\.5)?$/,
-  opening: /^swap|no-swap|double black stack$/i,
+  opening: /^(swap|no-swap|no-edge swap|double black stack)$/i,
   player1: /^[^"{}]+$/,
   player2: /^[^"{}]+$/,
   playtakid: /^\d+$/,

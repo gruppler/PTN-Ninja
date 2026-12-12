@@ -423,6 +423,7 @@ export default {
   "Unlock Position": "Unlock Position",
   Unrated: "Unrated",
   "Unplayed Pieces": "Unplayed Pieces",
+  Unreleased: "Unreleased",
   Update: "Update",
   Usage: "Usage",
   "Use My Materials": "Use My Materials",
@@ -454,6 +455,7 @@ export default {
 
   openings: {
     "double black stack": "Double Black Stack",
+    "no-edge swap": "No-Edge Swap",
     "no-swap": "No Swap",
     swap: "Swap",
   },

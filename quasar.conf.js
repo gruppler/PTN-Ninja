@@ -55,6 +55,11 @@ module.exports = function (ctx) {
         PLAYTAK_BETA: ctx.dev || ctx.debug,
         PLAYTAK_USE_PROXY: ctx.dev,
         APP_VERSION: appVersion,
+        // Show changelog/unreleased/ entries in What's New: always on the dev
+        // server, and in a build made with SHOW_UNRELEASED=1 (preview
+        // deploys). Without it a build doesn't bundle those files at all.
+        SHOW_UNRELEASED:
+          ctx.dev || ["1", "true"].includes(process.env.SHOW_UNRELEASED),
       },
       scopeHoisting: true,
       vueRouterMode: "history",
@@ -180,7 +185,7 @@ module.exports = function (ctx) {
         // Workbox leaves a file of more than 2 MB out of the precache unless
         // told otherwise, and the vendor script is bigger than that. The
         // page can't start without it (see the check below). The Syntaks
-        // engines, at 17.6 MB each, stay out and are fetched when used.
+        // engines, at 27.8 MB each, stay out and are fetched when used.
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         // Worker scripts must carry the COEP header once the page is
         // cross-origin isolated, or the browser blocks them. Copies cached

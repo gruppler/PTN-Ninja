@@ -123,6 +123,17 @@ export default class BoardNavigation {
               `Cannot place into occupied square ${square.static.coord}`
             );
           }
+          if (
+            this.game.openingNoEdge &&
+            this.isFirstMove &&
+            ply &&
+            ply.player === 1 &&
+            square.static.isEdge
+          ) {
+            throw new Error(
+              `Cannot place on edge square ${square.static.coord}`
+            );
+          }
           const piece = this.playPiece(color, type, square);
           if (!piece) {
             throw new Error(`No remaining ${type} pieces`);

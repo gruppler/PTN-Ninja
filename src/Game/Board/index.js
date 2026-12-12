@@ -884,6 +884,12 @@ export default class Board extends Aggregation(
     return this.game.config.player || this.turn;
   }
 
+  // Whether the next placement must keep off the edges of the board: player
+  // 1's first move in a no-edge swap opening
+  get isNoEdgePlacement() {
+    return this.game.openingNoEdge && this.isFirstMove && this.turn === 1;
+  }
+
   get color() {
     if (this.isFirstMove && this.game.openingSwap) {
       return this.turn === 1 ? 2 : 1;

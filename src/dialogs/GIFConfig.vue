@@ -220,6 +220,7 @@ import {
   IMAGE_OVERRIDES,
   playerNames,
 } from "../settings/exportScopes";
+import dialogViewHeight from "./dialogViewHeight";
 import { exportSections } from "./exportSections";
 import { imgUIOptions } from "../store/ui/state";
 import {
@@ -251,7 +252,7 @@ const delayAnalysis = localEntry("export:delayAnalysis", {
 export default {
   name: "GIFConfig",
   components: { SettingsSections, ThemeSelector },
-  mixins: [exportSections("gif")],
+  mixins: [exportSections("gif"), dialogViewHeight],
   // The rows edit this dialog's config, not the live settings
   provide() {
     return {
@@ -303,7 +304,8 @@ export default {
       if (this.wideLayout) return true;
       return (
         this.previewContainerHeight > 0 &&
-        this.$q.screen.height >= 2 * this.previewContainerHeight
+        (this.dialogViewHeight || this.$q.screen.height) >=
+          2 * this.previewContainerHeight
       );
     },
     options() {

@@ -11,7 +11,7 @@ export default class BoardIX {
       // Piece selected
       if (!this.selected.pieces[0].square) {
         // Unplayed piece selected
-        return !piece;
+        return !piece && !(this.isNoEdgePlacement && square.static.isEdge);
       } else {
         // Move in progress
         const currentSquare = this.selected.pieces[0].square;
@@ -68,8 +68,8 @@ export default class BoardIX {
       if (this.turn === this.player) {
         // It's the user's turn
         if (!piece) {
-          // Empty square
-          return true;
+          // Empty square, unless the opening keeps this move off the edges
+          return !(this.isNoEdgePlacement && square.static.isEdge);
         }
 
         if (
