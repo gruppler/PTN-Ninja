@@ -277,7 +277,11 @@ These are in **Settings** under Board, 3D, and in the 3D section of the **Board 
 - **Materials** opens the materials editor (see Materials).
 - **Show My Materials** sets which themes show your materials: **Never** (a theme without materials of its own then shows none: every part Painted), **If Theme Has None** (the default: on a theme without materials of its own), or **Always**, over a theme's own too.
 - **Disorder** sets how far 3D pieces sit askew, on each other and on the board, as if placed by hand.
-- **Quality** sets how finely the 3D view is drawn: Auto (the default) adjusts it to how smoothly pieces move on this device; Low, Medium and High fix it. Glass looks most like glass at High.
+- **Quality** sets how finely the 3D view is drawn. Low, Medium and High each fix it at one level:
+  - **Low** is the lightest to draw: at your screen's standard sharpness, with less detail in the textures' patterns, and without Sheen or Clearcoat. Glass pieces are drawn see-through.
+  - **Medium** is sharper on a high-resolution screen, with more detail in the patterns, relief that stays smooth close up, and Sheen and Clearcoat. Glass pieces show their thickness and reflections.
+  - **High** is sharper still, with the most detail in the patterns and finer shadows. What is behind a glass piece bends and blurs through it.
+  - **Auto**, the default, chooses one of the three for you, early in each session, by how smoothly pieces move on this device, and then keeps it for the rest of the session. It remembers its choice on this device and starts from it next time, and the setting names it, as in "Auto (Medium)". It doesn't judge the moves made while an engine is analyzing in this tab, and choosing Auto again after a fixed level starts a fresh choice.
 
 ### Materials
 
